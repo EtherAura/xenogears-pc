@@ -25,7 +25,8 @@ namespace assets {
 struct Image {
     int w = 0, h = 0;
     int ox = 0, oy = 0; // where the sprite's origin is inside the picture (the game places sprites by it)
-    uint32_t* rgba = nullptr;
+    int scale = 1; // w, h and origin are logical. The bitmap is (w * scale) by (h * scale).
+    uint32_t* rgba = nullptr; // caller frees with free()
 };
 
 // Reads everything once; true when the disc gave it all. image: the image to
@@ -36,13 +37,13 @@ bool load(const char* image = nullptr);
 bool loaded();
 
 // Sprite `id` of the menu sprite table as one picture (its pieces placed as
-// the game places them), or nullptr. semi: STP texels at half alpha (the
+// the game places them), or empty. semi: STP texels at half alpha (the
 // game draws the sprite semi-transparent), else opaque.
-const Image* sprite(int id, bool semi);
+Image sprite(int id, bool semi, int cel = 0);
 
 // A rectangle of the menu's VRAM through a CLUT: depth 0 4-bit, 1 8-bit;
 // tpage the texture page's VRAM x, y; u, v inside the page.
-Image vramImage(int depth, int tpageX, int tpageY, int clutX, int clutY, int u, int v, int w, int h, bool semi);
+Image vramImage(int depth, int tpageX, int tpageY, int clutX, int clutY, int u, int v, int w, int h, bool semi, int cel = 0);
 // Where the menu file's strip of face-button pictures (8-bit at 448,120, CLUT 0,511) has a picture: 0 circle,
 // 1 square, 2 triangle, 3 cross (the release's order, u 0, 12, 24, 36), found by its colour, as a mod may
 // ship them in other places (Perfect Works' JPN controls: its Japanese buttons').
@@ -59,7 +60,9 @@ int facePictureU(int picture);
 // glyphs. menu_jp_disc can name that image explicitly or disable discovery.
 int fallbackFontCode(uint32_t codepoint);
 int fontCode(uint32_t codepoint);
-bool fontGlyph(int code, uint8_t pixels[13][14], int* advance);
+// Optional indices: the compact dialogue plane (13 rows of advance bytes)
+// for the glyph pack, preserving places where ink and outline overlap.
+bool fontGlyph(int code, uint8_t pixels[13][14], int* advance, uint8_t* indices = nullptr);
 
 // The text colours (fontPalettes, main's data): body and outline, 15-bit.
 void fontColors(uint16_t* body, uint16_t* outline);

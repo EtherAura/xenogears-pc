@@ -5,6 +5,8 @@
  */
 #include "common.h"
 #include "main/debug_font.h"
+#include "battle_loader/battle_loader.h"
+#include "pc_camera.h"
 #include "pc_wide.h"
 #include "pc_interpolation.h"
 #include "field_mecha/mecha.h"
@@ -89,6 +91,7 @@ extern SVECTOR pcBattle60DrawnAt;
 #include "pollhost.h"
 #include "main/filesystem.h"
 extern s32 battleRenderCount;
+extern s32 battleCameraMode;
 extern s16 spriteCallback2Var4;
 extern s32 fieldDrawEnvsInitialized;
 extern u16 isFxFragmentsSetup;
@@ -808,7 +811,8 @@ static s32 pcBattleDrawnCx, pcBattleDrawnCy;
 /* The GTE reads here and below are the port's, not the PS1's: no time on
  * the stepped clock (hwClockHold), or the game's own timing would move. */
 static void pcBattleSceneSave(void) {
-    pcBattleDrawnMatrix = battleCameraBlock.m20_renderingMatrix;
+    const MATRIX* drawn = pcBattleCameraDrawn();
+    pcBattleDrawnMatrix = drawn ? *drawn : battleCameraBlock.m20_renderingMatrix;
     hwClockHold(1);
     ReadGeomOffset(&pcBattleDrawnCx, &pcBattleDrawnCy);
     hwClockHold(0);
@@ -872,6 +876,7 @@ void battleRender(void) {
     }
     clearShapeTransfertTableEntry(battleBssBlock.m8C84_oddOrEven);
     updateBattleCamera();
+    pcBattleCameraStep(battleCameraMode, currentBattleConfig.m2_arenaId);
     pcBattle60SceneBegin(); /* Enhanced, 60 Hz (b_800B7C28.c) */
     renderBattleScene();
     setCurrentRenderingMatrix(&battleCameraBlock.m20_renderingMatrix);
@@ -883,6 +888,10 @@ void battleRender(void) {
     STACK_SWITCH(PSX_SCRATCH(0x1F8003FC));
     uploadCharacterSprites();
     execSpritesCallbacksList1();
+    /* Sprite scripts (including 0xBC) read the game's matrix. */
+    if (pcBattleCameraEnd(&battleCameraBlock.m20_renderingMatrix)) {
+        setCurrentRenderingMatrix(&battleCameraBlock.m20_renderingMatrix);
+    }
     execSpritesCallbacksList2();
     i = spriteCallback2Var4;
     while (--i != -1) {
@@ -907,6 +916,9 @@ void battleRender(void) {
     if (spriteCallback2Var4 > 4) {
         spriteCallback2Var4 = 4;
     }
+    if (fieldDrawEnvsInitialized == 0) {
+        spriteCallback2Var4 = pcBattleExtraTicks(spriteCallback2Var4);
+    }
     battleBssBlock.m8DAC_frameRate = spriteCallback2Var4 + fieldDrawEnvsInitialized;
     if (fieldDrawEnvsInitialized == 0) {
         pcBattleVSync();
@@ -918,6 +930,7 @@ void battleRender(void) {
     shapeTransfert();
     pcBattleSceneDepth(); /* Enhanced (xg-rgcf.5.3): the scene's depth, for the display copy's effects */
     pcDrawSceneOTag(&battleBssBlock.m8C50_currentRenderStruct->m70_ot[0xFFF], &battleBssBlock.m8C50_currentRenderStruct->m70_ot[2]);
+    pcVSyncFlipMark(); /* a vblank before this draw cannot show it */
     pcInterpolationFrameEnd();
     battlePreviewEndFrame();
     battleLoadFileFrom0xC();

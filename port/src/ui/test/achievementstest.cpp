@@ -2,7 +2,8 @@
 //   1. Disabled/unavailable states (no schema, JP disc, standing still), settings.ini neutrality,
 //      mode-0600 token file, sign-out lifecycle.
 //   2. End-to-end UI test against a local 127.0.0.1 fake server (XG_HTTP_LOCAL=1) with a made-up
-//      4-achievement set (unlocked, locked with measured progress + challenge, unsynced, unsupported),
+//      4-achievement set (unlocked, locked with measured progress + challenge, unsynced, unsupported)
+//      and a service warning in the reserved ID range,
 //      serving a valid synthetic PNG badge + a corrupt-IDAT PNG badge:
 //        - Unlock popup queue: opens, renders inside visible picture, avoids touch controls, pauses while
 //          menu is open, fades & expires, handles back-to-back unlocks, and plays disc chime.
@@ -203,7 +204,7 @@ static bool hasNotice(const char* needle) {
     return false;
 }
 
-static void drawFrame() {
+static void drawFrame(bool compact = false) {
     drawnTexts.clear();
     drawnGroups.clear();
     lastSpecRowKey.clear();
@@ -211,7 +212,7 @@ static void drawFrame() {
     lastTextInputKind = menu::TextInputKind::Default;
     ImGui::NewFrame();
     ImGui::Begin("##host", nullptr, ImGuiWindowFlags_NoDecoration);
-    menu::achievementsRows();
+    menu::achievementsRows(compact);
     ImGui::End();
     ImGui::Render();
 }
@@ -392,6 +393,9 @@ static const char UI_SYNTH_4_JSON[] =
     "  \"AchievementSetId\":6001,\"GameId\":88801,\"Title\":\"UI Synthetic Set\",\"Type\":\"core\","
     "  \"ImageIconUrl\":\"http://127.0.0.1/s.png\","
     "  \"Achievements\":["
+    "    {\"ID\":101000001,\"Title\":\"Warning: Unknown Emulator\",\"Description\":\"Only casual unlocks count.\","
+    "     \"Flags\":3,\"Points\":0,\"MemAddr\":\"0xH001010=1\",\"Author\":\"test\",\"BadgeName\":\"00000\","
+    "     \"Created\":1700000000,\"Modified\":1700000000,\"Type\":\"\"},"
     "    {\"ID\":201,\"Title\":\"Already Earned\",\"Description\":\"First synthetic achievement\",\"Flags\":3,"
     "     \"Points\":5,\"MemAddr\":\"0xH001000=42\",\"Author\":\"test\",\"BadgeName\":\"00201\","
     "     \"Created\":1700000000,\"Modified\":1700000000,\"Type\":\"\"},"
@@ -673,6 +677,116 @@ static void removeTree(const char* dir) {
     SDL_RemovePath(dir);
 }
 
+#ifndef VERSION_JP
+static AchievementsStatus waitForAccount() {
+    AchievementsStatus st{};
+    Uint64 start = SDL_GetTicks();
+    do {
+        achievementsPoll();
+        achievementsStatus(&st);
+        if (st.kind != ACHIEVEMENTS_STATUS_SIGNING_IN && st.kind != ACHIEVEMENTS_STATUS_LOADING_GAME) break;
+        SDL_Delay(5);
+    } while (SDL_GetTicks() - start < 5000);
+    return st;
+}
+
+static void testSetupAndStartup(const char* host) {
+    char why[256];
+    auto localClient = [&]() {
+        bool started = achievementsInitForTest(host, fakeRead, why, sizeof why) != 0;
+        EXPECTF(started, "local setup client: %s", why);
+        return started;
+    };
+    auto pending = []() { return settingsGet("achievements_popup_pending") != nullptr; };
+    postedNotices.clear();
+    achievementsBeginSetup();
+    drawFrame(true);
+    EXPECT(achievementsSetting() == 0 && !achievementsActive() && !pending());
+    achievementsSetSetting(1);
+    EXPECT(!achievementsActive() && pending());
+    if (!localClient()) return;
+
+    // The wizard can sign in before there is any disc. A failed attempt keeps the popup pending.
+    EXPECT(!achievementsSignIn("UiTester", ""));
+    EXPECT(pending());
+    menu::achievementsOpenSignInForTest();
+    drawFrame(true);
+    ImGuiWindow* signIn = ImGui::FindWindowByName("##achievements-signin");
+    EXPECT(signIn != nullptr && menu::achievementsSignInOpenForTest());
+    if (signIn == nullptr) return;
+    ImGuiIO& io = ImGui::GetIO();
+    auto type = [&](const char* field, const char* text) {
+        ImGui::ActivateItemByID(signIn->GetID(field));
+        drawFrame(true);
+        drawFrame(true);
+        io.AddInputCharactersUTF8(text);
+        drawFrame(true);
+    };
+    type("##ach_user", "UiTester");
+    type("##ach_pass", "example");
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    drawFrame(true);
+    EXPECT(menu::achievementsPasswordEmptyForTest());
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    AchievementsStatus st = waitForAccount();
+    EXPECT(st.inSetup && st.signedIn && st.hasSavedToken && !st.gameLoaded && st.lastError == ACHIEVEMENTS_OK);
+    drawFrame(true);
+    EXPECT(!menu::achievementsSignInOpenForTest());
+    EXPECT(hasDrawn("Signed in as UiTester") && postedNotices.empty() && pending());
+
+    // Start Game uses the disc chosen after sign-in. Loading it twice cannot repeat the count.
+    achievementsSetDiscHashForTest(FAKE_SOLO_HASH);
+    achievementsStartup();
+    achievementsStartup();
+    st = waitForAccount();
+    EXPECT(!st.inSetup && st.gameLoaded && st.kind == ACHIEVEMENTS_STATUS_READY);
+    EXPECT(postedNotices.size() == 1 && hasNotice("0 of 1 achievements (casual)") && !pending());
+    achievementsShutdown();
+    postedNotices.clear();
+    if (!localClient()) return;
+    achievementsStartup();
+    EXPECT(waitForAccount().gameLoaded && postedNotices.empty());
+    achievementsSetSetting(1);
+    EXPECT(!pending());
+
+    // Turning it off keeps the account but prevents auto-login. A new opt-in can
+    // survive an engine hand-off and gets one warning instead of a second popup.
+    achievementsSetSetting(0);
+    achievementsStartup();
+    EXPECT(!achievementsActive() && achievementsTokenExists());
+    achievementsBeginSetup();
+    achievementsSetSetting(1);
+    EXPECT(!achievementsActive() && pending());
+    achievementsSetDiscHashForTest(FAKE_UI_HASH);
+    for (int boot = 0; boot < 2; ++boot) {
+        if (!localClient()) return;
+        achievementsStartup();
+        EXPECT(waitForAccount().gameLoaded && postedNotices.empty());
+        memset(fakeRam, 0, sizeof fakeRam);
+        achievementsVBlank(0);
+        fakeRam[0x1010] = 1;
+        achievementsVBlank(1);
+        EXPECT(menu::achievementsToastQueueCountForTest() == (boot == 0 ? 1 : 0));
+        EXPECT(!pending() && achievementsPendingCount() == 0);
+        achievementsShutdown();
+        EXPECT(!menu::achievementsOverlayActive());
+    }
+    achievementsSignOut();
+    achievementsSetSetting(0);
+    // F1 in a running game must start the set without going through boot again.
+    achievementsSetSetting(1);
+    if (!localClient()) return;
+    achievementsSetDiscHashForTest(FAKE_SOLO_HASH);
+    EXPECT(achievementsSignIn("UiTester", "example"));
+    st = waitForAccount();
+    EXPECT(!st.inSetup && st.gameLoaded && st.kind == ACHIEVEMENTS_STATUS_READY);
+    EXPECT(postedNotices.size() == 1 && !pending());
+    achievementsSignOut();
+    achievementsSetSetting(0);
+    achievementsSetDiscHashForTest(nullptr);
+}
+#endif
+
 static void testOverlaysListAndBadges(const char* dir) {
     const char* httpName = nullptr;
     if (!httpReady(&httpName) || !startServer()) return;
@@ -682,11 +796,14 @@ static void testOverlaysListAndBadges(const char* dir) {
     SDL_Environment* env = SDL_GetEnvironment();
     SDL_SetEnvironmentVariable(env, "XG_HTTP_LOCAL", "1", true);
 
-    achievementsSetSetting(1);
     achievementsSetDataDirForTest(dir);
     menu::achievementsResetUiForTest();
     menu::achievementsSetClockForTest(fakeClock);
     uiAchievementsInit();
+#ifndef VERSION_JP
+    testSetupAndStartup(host);
+#endif
+    achievementsSetSetting(1);
 
     EXPECTF(achievementsInitForTest(host, fakeRead, why, sizeof why) == 1, "ui init: %s", why);
     achievementsSetStandingStillForTest(0);
@@ -702,9 +819,35 @@ static void testOverlaysListAndBadges(const char* dir) {
     EXPECT(!menu::achievementsOverlayActive());
     EXPECT(drawOverlayFrame(960, 600, pic, false, nullptr, 0).vertices == 0);
 
-    /* 2. Arm triggers, then activate measured progress (2/3 on 202) + challenge indicator (primed 203). */
+    /* 2. A service warning uses the same trigger mechanism but is never an earned award. */
     memset(fakeRam, 0, sizeof fakeRam);
     achievementsVBlank(0);
+    fakeRam[0x1010] = 1;
+    achievementsVBlank(1);
+    EXPECT(achievementsPendingCount() == 0);
+    EXPECT(!hasNotice("Warning: Unknown Emulator")); /* no server text in the log */
+    AchievementsEntry* entries = nullptr;
+    const int count = achievementsList(&entries);
+    EXPECT(count == 5);
+    int notices = 0;
+    for (int i = 0; i < count; ++i) {
+        if (entries[i].bucket != ACHIEVEMENTS_BUCKET_NOTICE) continue;
+        ++notices;
+        EXPECT(entries[i].id == 101000001 && entries[i].unlocked == 0 && entries[i].unlockTime == 0);
+        EXPECT(entries[i].badgeName[0] == '\0' && entries[i].badgeUrl[0] == '\0');
+    }
+    EXPECT(notices == 1);
+    achievementsFreeList(entries);
+    sfxChimes = 0;
+    EXPECT(drawOverlayFrame(960, 600, pic, false, nullptr, 0).vertices > 0);
+    testClockMs += 500;
+    EXPECT(drawOverlayFrame(960, 600, pic, false, nullptr, 0).vertices > 0);
+    EXPECT(sfxChimes == 0);
+    testClockMs += 6000;
+    (void)drawOverlayFrame(960, 600, pic, false, nullptr, 0);
+    EXPECT(menu::achievementsToastQueueCountForTest() == 0);
+
+    /* 3. Activate measured progress (2/3 on 202) + challenge indicator (primed 203). */
     fakeRam[0x1008] = 2; /* 2/3 measured progress on 202 */
     fakeRam[0x100C] = 1; /* non-trigger condition met while T:0xH001004=99 is false -> primes 203! */
     achievementsVBlank(1);
@@ -821,9 +964,12 @@ static void testOverlaysListAndBadges(const char* dir) {
     EXPECT(hasDrawn("20 / 50 pts"));
     EXPECT(hasDrawn("Disc 1"));
     EXPECT(hasDrawn("Achievements pause while you play an extra mode or online."));
+    EXPECT(hasDrawn("Warning: Unknown Emulator"));
+    EXPECT(hasDrawn("Only casual unlocks count."));
     EXPECT(hasDrawn("Unsynced (1)"));
     EXPECT(hasDrawn("In progress (1)"));
     EXPECT(hasDrawn("Unlocked (1)"));
+    EXPECT(!hasDrawn("Unlocked (2)"));
     EXPECT(hasDrawn("Not supported (1)"));
     /* Locked bucket is empty (202 is in In progress), so it must be hidden cleanly! */
     EXPECT(!hasDrawn("Locked ("));
@@ -1037,6 +1183,8 @@ int main() {
     SDL_UnsetEnvironmentVariable(env, "XG_BOOT_MODE");
     SDL_UnsetEnvironmentVariable(env, "XG_FIELD");
     SDL_UnsetEnvironmentVariable(env, "XG_QUIT_AT");
+    SDL_UnsetEnvironmentVariable(env, "XG_ACHIEVEMENTS");
+    SDL_UnsetEnvironmentVariable(env, "XG_ACHIEVEMENTS_POPUP_PENDING");
     SDL_SetEnvironmentVariable(env, "XG_DATA_DIR", dir, true);
     SDL_SetEnvironmentVariable(env, "XG_SETTINGS", iniPath, true);
 

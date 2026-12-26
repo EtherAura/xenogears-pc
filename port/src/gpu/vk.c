@@ -4588,6 +4588,43 @@ void gvkUploadWide(VRect r, const uint16_t* src, int pitch) {
     }
 }
 
+/* pcWideCaptureZoom has populated the whole slot, including the black
+ * margins. Overlay only the part covered by the movie. These are packed
+ * R32_UINT pixels, so nearest keeps the colour and STP bit together. */
+void gvkHiMovieZoom(VRect src, VRect dst, double zoom, double centreY, int displayHeight) {
+    int n = vk.hiN;
+    if (!n || vk.widePictureBuilding) return;
+    /* Wide captures occupy aligned slots which never cross a split. */
+    int tail = dst.y0 >= vk.hiWideSplit;
+    VkImage target = tail ? vk.hiWideTail : vk.hiWide;
+    if (tail) dst.y0 -= vk.hiWideSplit, dst.y1 -= vk.hiWideSplit;
+    if (!target || dst.x1 >= (tail ? vk.hiWideTailW : vk.hiWideW) ||
+        dst.y1 >= (tail ? vk.hiWideTailH : vk.hiWideH)) return;
+    VkFormatProperties props;
+    vkGetPhysicalDeviceFormatProperties(vk.physical, VK_FORMAT_R32_UINT, &props);
+    VkFormatFeatureFlags blit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+    if ((props.optimalTilingFeatures & blit) != blit) return;
+
+    int w = src.x1 - src.x0 + 1, h = src.y1 - src.y0 + 1;
+    int width = dst.x1 - dst.x0 + 1, height = dst.y1 - dst.y0 + 1;
+    double x = (width - w * zoom) * 0.5, y = centreY - displayHeight * zoom * 0.5;
+    VkImageBlit b = {.srcSubresource = colorLayers, .dstSubresource = colorLayers};
+    for (int end = 0; end < 2; end++) {
+        double u = end ? fmin(w, (width - x) / zoom) : fmax(0, -x / zoom);
+        double v = end ? fmin(h, (height - y) / zoom) : fmax(0, -y / zoom);
+        b.srcOffsets[end] = (VkOffset3D){lround((src.x0 + u) * n), lround((src.y0 + v) * n), end};
+        b.dstOffsets[end] = (VkOffset3D){lround((dst.x0 + x + u * zoom) * n), lround((dst.y0 + y + v * zoom) * n), end};
+    }
+    cpuResolveFlush();
+    endBatch();
+    VkCommandBuffer cmd = recording();
+    barrierIfNeeded(cmd);
+    int q = gtStart(cmd, GT_COPY);
+    vkCmdBlitImage(cmd, vk.hiVram, VK_IMAGE_LAYOUT_GENERAL, target, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
+    gtStop(cmd, q);
+    vk.needBarrier = 1;
+}
+
 int gvkWideUsedWidth(void) {
     return vk.wideExtent;
 }

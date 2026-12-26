@@ -6,6 +6,23 @@
 #include <common.h> /* <>: the including engine's own (engine/include forwards here) */
 #include <psyq.h>
 void pcFieldCamera(VECTOR* eye, VECTOR* at);
+/* The battle camera (port/src/system/battlecam.c), both engines. Step once per
+ * frame. View can then be called for either the game eye or a halfway eye. */
+int pcBattleCameraMode(void);
+void pcBattleCameraSetMode(int mode);
+int pcBattleCameraShown(void);
+u16 pcBattleCameraButtons(u16 pressed);
+void pcBattleCameraReset(void);
+void pcBattleCameraStep(int mode, int arena);
+int pcBattleCameraView(const SVECTOR* eye, const SVECTOR* at, SVECTOR* out);
+/* Keep the game's matrix just before drawing with the player's. End exchanges
+ * the drawn matrix for the kept one before scripts run. Drawn still has the
+ * player's matrix for post-processing until the next Step. */
+void pcBattleCameraKeep(const MATRIX* game);
+int pcBattleCameraEnd(MATRIX* view);
+const MATRIX* pcBattleCameraDrawn(void);
+int pcBattleCameraMirrored(void);
+int pcBattleCameraSoundDepth(const MATRIX* shadow, s16 scale, s16 x, s16 z, int divider, int drawn);
 /* Enhanced first-person view. Only navigation changes the heading used for movement. */
 int pcFirstPersonEnabled(void);
 void pcFirstPersonSet(int on);
@@ -32,6 +49,7 @@ void pcFreeCameraSet(int on);
 int pcFreeCameraActive(void);
 /* The world map's free camera (port/src/system/freecam.c): input once a frame, the turn to add to
  * the world camera's target heading, and the drawn pitch and distance from the game's. */
+void pcWorldCameraResetHeading(void); /* the game chose a new absolute heading */
 void pcWorldCameraFrame(void);
 int pcWorldCameraTurn(void);
 int pcWorldCameraActive(void);

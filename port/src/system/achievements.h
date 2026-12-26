@@ -60,7 +60,8 @@ typedef enum {
     ACHIEVEMENTS_EVENT_PROGRESS_HIDE,
     ACHIEVEMENTS_EVENT_DISCONNECTED,
     ACHIEVEMENTS_EVENT_RECONNECTED,
-    ACHIEVEMENTS_EVENT_SERVER_ERROR
+    ACHIEVEMENTS_EVENT_SERVER_ERROR,
+    ACHIEVEMENTS_EVENT_NOTICE
 } AchievementsEventType;
 
 typedef struct {
@@ -106,7 +107,8 @@ typedef enum {
     ACHIEVEMENTS_BUCKET_RECENT = 5,
     ACHIEVEMENTS_BUCKET_CHALLENGE = 6,
     ACHIEVEMENTS_BUCKET_ALMOST = 7,
-    ACHIEVEMENTS_BUCKET_UNSYNCED = 8
+    ACHIEVEMENTS_BUCKET_UNSYNCED = 8,
+    ACHIEVEMENTS_BUCKET_NOTICE = 9 /* service message, excluded from the game summary */
 } AchievementsBucket;
 
 typedef struct {
@@ -148,6 +150,7 @@ typedef struct {
     int signedIn;
     int gameLoaded;
     int hasSavedToken;
+    int inSetup;
     int pendingUnlocks;
     char username[128];
 } AchievementsStatus;
@@ -161,6 +164,9 @@ void achievementsShutdown(void);
 
 int achievementsSetting(void);
 void achievementsSetSetting(int mode);
+/* During setup the account can sign in before there is a disc. Startup
+ * finishes setup with the chosen disc mounted in the selected engine. */
+void achievementsBeginSetup(void);
 void achievementsStartup(void);
 void achievementsStatus(AchievementsStatus* out);
 int achievementsSignIn(const char* username, const char* password);

@@ -69,7 +69,7 @@
  * XG_CAMERA_SCRIPT=file: scripted camera input for headless runs (the
  * channel's videos, tools/publish/reel.py), as XG_PAD_SCRIPT is the pad's:
  * each line is "<vsync> <turn> <tilt> <zoom>", and from that vblank on the
- * free camera and the first-person view (freecam.c) get those values as from
+ * free camera, first-person view and battle camera get those values as from
  * the right stick (-1..1: turn right, tilt up and zoom out positive, as the
  * keys L, I and O give them); "<vsync> recenter" returns to the game's view.
  * '#' starts a comment. The line is found by the vblank count each time, so
@@ -133,6 +133,7 @@ extern int perfectWorksJapaneseControlsData(void) __attribute__((weak));
 extern int pcArenaPad2Playing(void) __attribute__((weak));
 /* freecam.c (weak, as above): the free camera works on the world map with either engine */
 extern int pcFreeCameraEnabled(void) __attribute__((weak));
+extern int pcBattleCameraShown(void) __attribute__((weak));
 #ifndef __ANDROID__
 extern int secondWindowEvent(SDL_Event* e) __attribute__((weak)); /* absent from the pad test */
 extern void secondScreenAfterEvents(void) __attribute__((weak));
@@ -1231,6 +1232,10 @@ void padTestWaitProbe(void (*fn)(void)) {
 }
 #endif
 
+/* A click may begin and end between samples. Keep it until sampleCamera
+ * checks whether the game owns input, then until a camera frame takes it. */
+static struct { float turn, tilt, zoom; int pressed, recenter; } camIn, heldCamIn;
+
 /* The window's events; the settings menu takes its input first while open. */
 void padPumpEvents(void) {
     SDL_Event e;
@@ -1281,8 +1286,13 @@ void padPumpEvents(void) {
             /* The window closed: the game never polls for it. */
             quitNow();
             break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK && gamepadPort(e.gbutton.which) == 0)
+                camIn.pressed = 1;
+            break;
         case SDL_EVENT_KEY_DOWN:
             if (!e.key.repeat) {
+                if (e.key.scancode == SDL_SCANCODE_HOME && !keyBound(e.key.scancode)) camIn.pressed = 1;
                 keyDown(e.key.scancode, e.key.mod);
             }
             break;
@@ -1551,10 +1561,8 @@ static u16 readKeyboard(void) {
 /* The free field camera's input (port/src/system/freecam.c): the right stick (a gamepad's,
  * the touch pad's) and the camera keys (J/L turn, I/K tilt, U/O zoom, Home recentre; a key
  * bound to a game button stays the game's), sampled each vblank; R3, Home or the touch pad's
- * button recentres. As in Xenoblade (ZL + right stick), holding the game's L2 turns the
- * stick's up/down into zoom: up closer, down out. L2 still reaches the game (L2 + R2
- * together boards the Gear, as before). */
-static struct { float turn, tilt, zoom; int recenter; } camIn, heldCamIn;
+ * button recentres. L2 with the right stick up/down zooms. L2 still reaches
+ * the game in fields (L2 + R2 together boards the Gear, as before). */
 
 void padCameraHold(int put) {
     if (put) camIn = heldCamIn;
@@ -1673,8 +1681,11 @@ static const struct CameraLine* cameraScriptAt(int64_t vsync) {
     for (int i = 0; i < cameraScriptCount && cameraScript[i].vsync <= vsync; i++) at = &cameraScript[i];
     return at;
 }
+static int battleCameraShown(void) { return pcBattleCameraShown != NULL && pcBattleCameraShown(); }
 static int sampleCamera(int live, u16 held) {
-    float turn = 0, tilt = 0, zoom = 0; int rc = 0;
+    float turn = 0, tilt = 0, zoom = 0;
+    int rc = live && camIn.pressed;
+    camIn.pressed = 0;
     float scriptTurn = 0, scriptTilt = 0, scriptZoom = 0;
     loadCameraScript();
     loadCameraSettings();
@@ -1689,7 +1700,7 @@ static int sampleCamera(int live, u16 held) {
     }
     int zoomHeld = held & BTN_L2;
 #if XG_ENGINE_ENHANCED
-    if (pcFirstPersonActive()) zoomHeld = 0;
+    if (pcFirstPersonActive() && !battleCameraShown()) zoomHeld = 0;
 #endif
     if (live) {
         const bool* k = SDL_GetKeyboardState(NULL);
@@ -1721,7 +1732,7 @@ static int sampleCamera(int live, u16 held) {
 #if XG_ENGINE_ENHANCED
     static int chordHeld;
     int chord = (held & (BTN_L2 | BTN_L3)) == (BTN_L2 | BTN_L3);
-    if (live && !replayScript.count && chord && !chordHeld) pcFirstPersonToggle();
+    if (live && !replayScript.count && chord && !chordHeld && !battleCameraShown()) pcFirstPersonToggle();
     chordHeld = chord;
 #endif
     if (rc) camIn.recenter = 1;
@@ -1732,16 +1743,14 @@ void padCameraInput(float* turn, float* tilt, float* zoom, int* recenter) {
     *turn = camIn.turn; *tilt = camIn.tilt; *zoom = camIn.zoom;
     *recenter = camIn.recenter; camIn.recenter = 0;
 }
-/* For the touch pad (touch.c): what its camera controls have to drive here (1 the free
- * camera, 2 the first-person view allowed, 4 that view showing; the free camera works on
- * the world map in the Original engine too), and its first-person button, as the V key. */
+/* For the touch pad (touch.c): 1 the free or battle camera, 2 first-person
+ * view allowed, 4 that view showing. Both engines can use the right stick. */
 int padCameraFeatures(void) {
+    int features = battleCameraShown() || (pcFreeCameraEnabled != NULL && pcFreeCameraEnabled());
 #if XG_ENGINE_ENHANCED
-    return (pcFreeCameraEnabled != NULL && pcFreeCameraEnabled() ? 1 : 0) |
-           (pcFirstPersonEnabled() ? 2 : 0) | (pcFirstPersonActive() ? 4 : 0);
-#else
-    return (pcFreeCameraEnabled != NULL && pcFreeCameraEnabled()) ? 1 : 0;
+    features |= (pcFirstPersonEnabled() ? 2 : 0) | (pcFirstPersonActive() ? 4 : 0);
 #endif
+    return features;
 }
 void padFirstPerson(void) {
 #if XG_ENGINE_ENHANCED

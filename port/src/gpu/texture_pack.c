@@ -19,6 +19,7 @@
 #include "pack_text.h"
 #include "pngfast.h"
 #include "texture.h"
+#include "pose_motion.h"
 #include "system/settings.h"
 #include "system/cputime.h"
 #include "system/cores.h"
@@ -330,6 +331,15 @@ static struct { uint64_t key; uint8_t valid, found, a, b, c, e; } probeMemo[CELL
 #define POSE_BYTES (512u * 1024u * 1024u)     /* default; the sprite pack's pack.ini cache_mb */
 #define POSE_THREADS 4                        /* at most; a quarter of the logical cores (a Lahan room's 1900 poses in ~25 vblanks) */
 typedef struct { int status; SpritePose pose; uint8_t* indices; } PoseRead; /* status 1 loaded, 0 no .pose, -1 invalid */
+/* Each directed pair owns one motion field, or two when there is a real
+ * middle drawing. Only materialise fractions the game has actually drawn. */
+typedef struct PosePhase {
+    struct PosePhase* next;
+    unsigned step, ticks;
+    SpritePose pose;
+    uint8_t pixels[];
+} PosePhase;
+typedef struct { PoseGrid grid; PosePhase* phases; } PoseFlow;
 typedef struct PoseJob { struct PoseJob* next; int slot; uint64_t serial, key; size_t estimate; SDL_AtomicInt cancel; PoseRead r; } PoseJob;
 typedef struct {
     uint64_t key, touched, serial;
@@ -338,29 +348,53 @@ typedef struct {
     size_t bytes;
     SpritePose pose;
     PoseJob* job;      /* state 3 */
+    PoseFlow* flow[2];
+    int motion;        /* 0 unchecked, -1 cut, 1 direct, 2 through a drawing */
+    int noCells;       /* missing pose that cannot be assembled for motion */
 } PoseSlot;
 static PoseSlot poses[POSE_SLOTS];
 static int32_t poseBucket[POSE_HASH], poseChain[POSE_SLOTS], poseFree[POSE_SLOTS]; /* chains: index + 1, 0 end */
 static int poseFreeCount=-1;                  /* -1: the free list not made yet */
-static size_t poseBytes, posePendingBytes, posePeak, poseLimit=POSE_BYTES;
+static size_t poseBytes, posePendingBytes, posePeak, poseLimit=POSE_BYTES, motionBytes;
 static uint64_t poseClock, poseSerials, poseRoomMark;
 static unsigned poseRoom;                     /* rooms preloaded so far (partPoseRoom) */
 static SDL_Mutex* poseLock; static SDL_Condition* poseWake; static SDL_Thread* poseThreads[POSE_THREADS];
 static PoseJob *poseTodo, **poseTodoTail=&poseTodo, *poseDone; static SDL_AtomicInt poseReady; static int poseQuit;
 unsigned widePoseSerial(void) __attribute__((weak)); /* wide.c; standalone GPU tests have none */
 static unsigned poseNow(void) { return widePoseSerial ? widePoseSerial() : 0; }
-static int poseHeld(const PoseSlot* s, unsigned now) { return s->state==1 && now-s->used<2; }
+static int poseHeld(const PoseSlot* s, unsigned now) { return s->bytes && now-s->used<2; }
 static uint32_t poseHash(uint64_t key) { return (uint32_t)((key^(key>>33))*UINT64_C(0xFF51AFD7ED558CCD)>>40)&(POSE_HASH-1); }
 static PoseSlot* poseFind(uint64_t key) {
     for (int32_t i=poseBucket[poseHash(key)];i;i=poseChain[i-1]) if (poses[i-1].key==key) return &poses[i-1];
     return NULL;
 }
+static void poseFreeMotion(PoseSlot* s) {
+    size_t bytes=0;
+    for (int i=0; i<2; ++i) if (s->flow[i]) {
+        PosePhase* phase=s->flow[i]->phases;
+        while (phase) {
+            PosePhase* next=phase->next;
+            bytes+=sizeof(*phase)+(size_t)phase->pose.w*phase->pose.h*MOTION_SCALE*MOTION_SCALE;
+            free(phase);
+            phase=next;
+        }
+        bytes+=sizeof(PoseFlow);
+        free(s->flow[i]);
+        s->flow[i]=NULL;
+    }
+    s->bytes-=bytes;
+    poseBytes-=bytes;
+    motionBytes-=bytes;
+}
+
 static void poseDrop(PoseSlot* s) {
     int32_t idx=(int32_t)(s-poses)+1, *at=&poseBucket[poseHash(s->key)];
     while (*at && *at!=idx) at=&poseChain[*at-1];
     if (*at==idx) *at=poseChain[idx-1];
     if (s->job) SDL_SetAtomicInt(&s->job->cancel,1);
-    if (s->state==1) { ++stats.poseEvictions; poseBytes-=s->bytes; }
+    poseFreeMotion(s);
+    if (s->state==1) ++stats.poseEvictions;
+    poseBytes-=s->bytes;
     free((void*)s->pose.indices); memset(s,0,sizeof(*s));
     poseFree[poseFreeCount++]=idx-1;
 }
@@ -370,11 +404,27 @@ static int touchedOrder(const void* x, const void* y) {
     uint64_t a=poses[*(const int32_t*)x].touched, b=poses[*(const int32_t*)y].touched;
     return a<b ? -1 : a>b;
 }
+/* Discard recomputable phases before dropping any original drawings,
+ * even when the phases were built in this room. */
+static size_t motionEvict(size_t need) {
+    if (!motionBytes || !need) return 0;
+    static int32_t order[POSE_SLOTS];
+    unsigned now=poseNow(); int n=0; size_t before=motionBytes;
+    for (int i=0; i<POSE_SLOTS; ++i) {
+        PoseSlot* s=&poses[i];
+        if ((s->flow[0] || s->flow[1]) && !poseHeld(s,now)) order[n++]=i;
+    }
+    qsort(order,(size_t)n,sizeof(order[0]),touchedOrder);
+    for (int i=0; i<n && before-motionBytes<need; ++i) poseFreeMotion(&poses[order[i]]);
+    return before-motionBytes;
+}
+
 static size_t poseEvict(size_t need) {
     static int32_t order[POSE_SLOTS];
-    unsigned now=poseNow(); int n=0; size_t freed=0;
+    unsigned now=poseNow(); int n=0; size_t freed=motionEvict(need);
+    if (freed>=need) return freed;
     for (int i=0;i<POSE_SLOTS;++i)
-        if (poses[i].state==1 && poses[i].touched<poseRoomMark && !poseHeld(&poses[i],now)) order[n++]=i;
+        if (poses[i].bytes && poses[i].touched<poseRoomMark && !poseHeld(&poses[i],now)) order[n++]=i;
     qsort(order,(size_t)n,sizeof(order[0]),touchedOrder);
     for (int i=0;i<n && freed<need;++i) { freed+=poses[order[i]].bytes; poseDrop(&poses[order[i]]); }
     return freed;
@@ -498,6 +548,17 @@ static void posesQueue(PoseJob* head, PoseJob** tail) {
     *poseTodoTail=head; poseTodoTail=tail;
     SDL_BroadcastCondition(poseWake); SDL_UnlockMutex(poseLock);
 }
+/* Derived images share the pose budget, but never displace an original
+ * drawing. Reclaim idle transitions first, including in the current room. */
+static int motionRoom(size_t need) {
+    size_t cap=poseLimit/8;
+    if (need>cap || poseBytes-motionBytes+posePendingBytes+need>poseLimit) return 0;
+    size_t available=SDL_min(cap,poseLimit-(poseBytes-motionBytes)-posePendingBytes);
+    if (motionBytes+need<=available) return 1;
+    size_t excess=motionBytes+need-available;
+    return motionEvict(excess)>=excess;
+}
+
 /* Every pose of these parts (indices into spritePartNames) queued for the loaders, a pose of each part
  * in turn (each actor's first poses come first); the ones already here are touched (this room keeps
  * them). Earlier rooms' poses make way within the budget; what still does not fit is left out (its
@@ -532,13 +593,29 @@ static void posesQueueParts(const int* parts, int n) {
     }
     posesQueue(head,tail);
 }
+static int poseRow(uint64_t key) {
+    int lo=0, hi=spritePoseCount;
+    while (lo<hi) { int mid=(lo+hi)/2; if (spritePoses[spritePoseByKey[mid]].key<key) lo=mid+1; else hi=mid; }
+    return lo;
+}
+
+/* A key may belong to several actors. An unlinked pair needs a common
+ * owner in an indexed pack, even if two lookalikes use the same CLUT. */
+static int poseSamePart(uint64_t from, uint64_t to) {
+    if (!spritePoseCount) return 1;
+    int first=poseRow(to);
+    for (int i=poseRow(from); i<spritePoseCount && spritePoses[spritePoseByKey[i]].key==from; ++i)
+        for (int j=first; j<spritePoseCount && spritePoses[spritePoseByKey[j]].key==to; ++j)
+            if (spritePoses[spritePoseByKey[i]].part==spritePoses[spritePoseByKey[j]].part) return 1;
+    return 0;
+}
+
 /* A pose drawn that no preload asked for: the rest of its parts' poses (a scene's actor, a doll with
  * no NPC slot), once a room. */
 static void poseFirstSight(uint64_t key) {
     if (!spritePreloadOn || !spritePoseCount) return;
-    int lo=0, hi=spritePoseCount, parts[8], n=0;
-    while (lo<hi) { int mid=(lo+hi)/2; if (spritePoses[spritePoseByKey[mid]].key<key) lo=mid+1; else hi=mid; }
-    for (int i=lo;i<spritePoseCount && n<8 && spritePoses[spritePoseByKey[i]].key==key;++i) {
+    int parts[8], n=0;
+    for (int i=poseRow(key);i<spritePoseCount && n<8 && spritePoses[spritePoseByKey[i]].key==key;++i) {
         int part=spritePoses[spritePoseByKey[i]].part;
         if (partPoseRoom[part]==poseRoom+1) continue;
         partPoseRoom[part]=poseRoom+1; parts[n++]=part;
@@ -548,9 +625,12 @@ static void poseFirstSight(uint64_t key) {
 }
 static void posesClear(void) {
     posesStop();
-    for (int i=0;i<POSE_SLOTS;++i) free((void*)poses[i].pose.indices);
+    for (int i=0;i<POSE_SLOTS;++i) {
+        poseFreeMotion(&poses[i]);
+        free((void*)poses[i].pose.indices);
+    }
     memset(poses,0,sizeof(poses)); memset(poseBucket,0,sizeof(poseBucket));
-    poseFreeCount=-1; poseBytes=posePendingBytes=0;
+    poseFreeCount=-1; poseBytes=posePendingBytes=motionBytes=0;
 }
 /* The pack files into the page cache, in the background, as the packs are chosen: sprite
  * poses, glyphs, Cel UI and portraits are read on the game thread at their first draw, and a
@@ -1116,14 +1196,17 @@ static int packFile(char* path, size_t size, uint64_t texel, uint64_t palette, i
 static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, int h, int limit) {
     poll();
     int isPage=indexed<=1 || indexed==BEETLE_KIND || indexed==WIDE_L_KIND || indexed==WIDE_R_KIND;
+    /* Field 490 draws the direct-colour title strips only after the opening movie, long
+     * after the room's first frames. Have them ready for the very first crossfade draw. */
+    int title=lookupDraw && roomField==490 && indexed==0 && limit==0;
     Entry* e=entryFind(texel,palette,indexed,w,h,limit);
     if (e) {
         e->touched=++useClock;
-        if (e->pending && isPage && lookupDraw) pageDrawnLoading(e);
-        if (!(e->pending && indexed==4)) return e;
-        /* a preloaded cel drawn before its decode finished: decoded here, now, as before the
-         * preload (the picture never shows the native pose first); the loader's result is dropped */
-        ++stats.celLate; e->pending=0; e->serial=++serials;
+        if (e->pending && isPage && lookupDraw && !title) pageDrawnLoading(e);
+        if (!e->pending || (indexed!=4 && !title)) return e;
+        /* A cel or title strip already queued but not ready: decode here and drop the loader's result. */
+        if (indexed==4) ++stats.celLate;
+        e->pending=0; e->serial=++serials;
     } else e=entryNew(texel,palette,indexed,w,h,limit);
     char path[sizeof(dir)+80]; SDL_PathInfo info;
     if (!packFile(path,sizeof(path),texel,palette,indexed,&info)) { /* Negative cache; explicit reload retries. */
@@ -1137,7 +1220,7 @@ static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, in
     }
     int page=isPage && info.size>ASYNC_FROM;
     /* a page drawn first in a room's first frames is decoded here (its draw would show the original) */
-    int here=page && (pageSyncAlways || (lookupDraw && roomFirstFrames()));
+    int here=page && (pageSyncAlways || title || (lookupDraw && roomFirstFrames()));
     if (page && !here && enqueue(e,path,0,1)) { if (lookupDraw) pageDrawnLoading(e); return e; }
     Decoded dec; int found=0;
     uint64_t t0=cpuTimingOn||here?SDL_GetTicksNS():0;
@@ -1145,7 +1228,7 @@ static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, in
     int decoded=decodeImage(path,w,h,indexed,limit,&dec,&found);
     CPU_TIME_END(CPU_LOAD);
     uint64_t ns=t0?SDL_GetTicksNS()-t0:0;
-    if (here && !pageSyncAlways) roomWaited(ns);   /* counted as a room wait (and its load time) */
+    if (here && !pageSyncAlways && !title) roomWaited(ns);   /* counted as a room wait (and its load time) */
     else if (cpuTimingOn) loadTimed(indexed==4?0:1,ns);
     if (!decoded) {
         if (found) invalid(path,texel); else ++stats.misses;
@@ -1851,6 +1934,148 @@ const SpritePose* texturePoseGet(uint64_t key) {
     if (spriteLogOn()) fprintf(stderr,"sprite pose: %016" PRIx64 " decoded on the game thread (%s)\n",key,fresh?"not queued":"queued, not decoded yet");
     if (fresh) poseFirstSight(key);
     return &s->pose;
+}
+
+/* Some actors (notably world-map followers) have only cell redraws.
+ * Assemble the cells once in the key's reference frame, retaining native
+ * indices for any missing part. Borrow each image for one copy only.
+ * No scene projection, baked CLUT, or change to the endpoint renderer. */
+const SpritePose* texturePoseFromCells(const PoseGroup* g) {
+    PoseSlot* s=poseFind(g->key);
+    if (!s || s->state!=2 || s->noCells || g->n<1 || g->n>POSE_PARTS || g->ref<0 || g->ref>=g->n) return NULL;
+    const PosePart* ref=&g->part[g->ref];
+    int sx=ref->sx[1]-ref->sx[0], sy=ref->sy[2]-ref->sy[0];
+    if (!sx || !sy) return NULL;
+    int x[POSE_PARTS], y[POSE_PARTS], dx[POSE_PARTS], dy[POSE_PARTS];
+    int left=0, top=0, right=0, bottom=0, redrawn=0;
+    uint64_t keys[POSE_PARTS];
+    for (int i=0; i<g->n; ++i) {
+        const PosePart* part=&g->part[i];
+        TextureRequest r=part->cell;
+        if (!part->space || part->sx[2]!=part->sx[0] || part->sy[1]!=part->sy[0] ||
+            r.w<1 || r.h<1 || r.w>256 || r.h>256 || r.clut!=ref->cell.clut || (r.tpage&0x180)) return NULL;
+        int ox=(part->sx[0]-ref->sx[0])*ref->cell.w, oy=(part->sy[0]-ref->sy[0])*ref->cell.h;
+        int ux=(part->sx[1]-part->sx[0])*ref->cell.w, vy=(part->sy[2]-part->sy[0])*ref->cell.h;
+        if (ox%sx || oy%sy || abs(ux)!=abs(sx)*r.w || abs(vy)!=abs(sy)*r.h) return NULL;
+        if (s->pose.indices) continue; /* the pose key omits the palettes and exact scale */
+        x[i]=ox/sx; y[i]=oy/sy; dx[i]=ux/sx; dy[i]=vy/sy;
+        left=SDL_min(left,x[i]+SDL_min(0,dx[i])); top=SDL_min(top,y[i]+SDL_min(0,dy[i]));
+        right=SDL_max(right,x[i]+SDL_max(0,dx[i])); bottom=SDL_max(bottom,y[i]+SDL_max(0,dy[i]));
+        uint64_t key=textureTexelKey(r);
+        keys[i]=key && cellKnown(key) ? key : 0;
+        redrawn+=keys[i]!=0;
+    }
+    if (s->pose.indices) { s->used=poseNow(); return &s->pose; }
+    int w=right-left, h=bottom-top;
+    if (!redrawn || w>MOTION_MAX || h>MOTION_MAX) { s->noCells=1; return NULL; }
+    size_t area=(size_t)w*h*MOTION_SCALE*MOTION_SCALE;
+    if (area>1024*1024 || poseBytes+posePendingBytes+area>poseLimit) return NULL;
+    uint8_t* pixels=calloc(area,1);
+    if (!pixels) return NULL;
+    /* sprite.c prepends each packet to the ordering table. Paint the
+     * last submitted part first so the frontmost parts stay in front. */
+    for (int i=g->n-1; i>=0; --i) {
+        TextureRequest r=g->part[i].cell;
+        const uint8_t* data;
+        int scale;
+        if (keys[i]) {
+            TexturePackImage image;
+            if (texturePackFind(TEXTURE_FIND_CEL,keys[i],0,r.w,r.h,16,&image)!=1 ||
+                !image.indices || image.scale!=MOTION_SCALE) { free(pixels); return NULL; }
+            data=image.indices;
+            scale=MOTION_SCALE;
+        } else {
+            const DecodedTexture* d=textureCacheGet(r);
+            if (!d || d->paletteSize!=16 || !d->texels) { free(pixels); return NULL; }
+            data=d->texels;
+            scale=1;
+        }
+        int ox=(x[i]-left)*MOTION_SCALE-(dx[i]<0), oy=(y[i]-top)*MOTION_SCALE-(dy[i]<0);
+        for (int v=0; v<r.h*MOTION_SCALE; ++v) {
+            int row=oy+(dy[i]<0?-v:v);
+            const uint8_t* src=data+(v*scale/MOTION_SCALE)*r.w*scale;
+            for (int u=0; u<r.w*MOTION_SCALE; ++u) {
+                uint8_t ink=src[u*scale/MOTION_SCALE];
+                if (ink) pixels[row*w*MOTION_SCALE+ox+(dx[i]<0?-u:u)]=ink;
+            }
+        }
+    }
+    s->pose=(SpritePose){w,h,MOTION_SCALE,{left,right,left},{top,top,bottom},pixels,newRevision()};
+    s->bytes+=area; poseBytes+=area;
+    if (poseBytes>posePeak) posePeak=poseBytes;
+    s->used=poseNow();
+    return &s->pose;
+}
+
+/* texturePoseGet has already looked up the transition. Its slot owns
+ * the samples even on a cached miss. No generated image masquerades as
+ * an authored drawing and no pointers to the other slots are retained. */
+const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
+                                  float* startWeight) {
+    PoseSlot* s=poseFind(tween);
+    if (!s || (s->state!=1 && s->state!=2) || s->motion<0 ||
+        !step || step>=ticks || ticks>POSE_MOTION_TICKS) return NULL;
+    PoseSlot *prev=poseFind(from), *dest=poseFind(to);
+    if (!prev || !prev->pose.indices || !dest || !dest->pose.indices) return NULL;
+    const SpritePose *a=&prev->pose, *b=&dest->pose, *mid=&s->pose;
+    if (!s->motion) {
+        s->motion=-1;
+        if (!motionCel(a) || !motionCel(b)) return NULL;
+        if (s->state==2) {
+            if (prev->state==1 && dest->state==1 && !poseSamePart(from,to)) return NULL;
+            if (!motionRelated(a,b)) return NULL;
+        }
+        int authored=s->state==1 && !motionRepeated(mid,b);
+        if (authored && (!motionCel(mid) || (mid->a[1]<mid->a[0])!=(b->a[1]<b->a[0]) ||
+                         (mid->b[2]<mid->b[0])!=(b->b[2]<b->b[0]))) return NULL;
+        s->motion=authored?2:1;
+    }
+    s->used=poseNow();
+    int leg=0;
+    if (s->motion==2) {
+        unsigned half=(ticks+1)/2;
+        if (step==half) { *startWeight=0; return mid; }
+        if (step<half) { b=mid; ticks=half; }
+        else { leg=1; a=mid; step-=half; ticks-=half; }
+    }
+    float t=(float)step/ticks;
+    *startWeight=leg?0:1-t;
+    PoseFlow* flow=s->flow[leg];
+    if (flow) for (PosePhase* f=flow->phases; f; f=f->next)
+        if (f->step*ticks==step*f->ticks) return &f->pose;
+
+    int w=(SDL_max(a->w,b->w)+2*MOTION_PAD+MOTION_STEP-1)/MOTION_STEP*MOTION_STEP;
+    int h=(SDL_max(a->h,b->h)+2*MOTION_PAD+MOTION_STEP-1)/MOTION_STEP*MOTION_STEP;
+    size_t area=(size_t)w*h*MOTION_SCALE*MOTION_SCALE;
+    size_t bytes=sizeof(PosePhase)+area+(flow?0:sizeof(PoseFlow));
+    if (area>1024*1024 || !motionRoom(bytes)) return NULL;
+    PosePhase* f=malloc(sizeof(*f)+area);
+    if (!f) return NULL;
+    if (!flow) {
+        flow=malloc(sizeof(*flow));
+        if (!flow) { free(f); return NULL; }
+        flow->phases=NULL;
+        motionTrack(flow->grid,a,b,w,h);
+        s->flow[leg]=flow;
+    }
+    motionDraw(f->pixels,w,h,flow->grid,t<0.5f?a:b,t);
+    /* The middle drawing already names its foot in B's frame. The caller
+     * supplies A's travel separately for each actor and facing. */
+    const SpritePose* end=&dest->pose;
+    float sx=end->a[1]<end->a[0]?-1:1, sy=end->b[2]<end->b[0]?-1:1;
+    float x=(end->a[0]+end->a[1])*0.5f, y=end->b[2];
+    if (s->motion==2) {
+        float weight=leg?1-t:t;
+        x+=weight*((mid->a[0]+mid->a[1])*0.5f-x);
+        y+=weight*(mid->b[2]-y);
+    }
+    x-=sx*w*0.5f; y+=sy*(MOTION_PAD-h);
+    f->pose=(SpritePose){w,h,MOTION_SCALE,{x,x+sx*w,x},{y,y,y+sy*h},f->pixels,newRevision()};
+    f->step=step; f->ticks=ticks;
+    f->next=flow->phases; flow->phases=f;
+    s->bytes+=bytes; poseBytes+=bytes; motionBytes+=bytes;
+    if (poseBytes>posePeak) posePeak=poseBytes;
+    return &f->pose;
 }
 
 /* The library is keyed by the cell a part was packed from (the primitive's

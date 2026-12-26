@@ -1,0 +1,382 @@
+/* Exercise the battle camera through the same hooks both engines call. */
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "pc_camera.h"
+#include "pc_wide.h"
+#include "system/hw.h"
+#include "system/pad.h"
+#include "system/photo.h"
+#include "system/settings.h"
+#include "system/world.h"
+#include "test/env.h"
+
+static int checks;
+#include "test/check.h"
+#define PI 3.14159265358979323846
+#define DEG (PI / 180)
+#define NEAR(a, b) (fabs((a) - (b)) < 0.001)
+
+SVECTOR battleCameraEye = {6000, -3000, 0}, battleCameraAt;
+static struct HwWorld { int dummy; } world;
+static uint32_t now;
+static int arena = 7; /* open desert */
+static int held, extras, screen = PC_WIDE_BATTLE, recenter;
+static float turn, tilt, zoom;
+int pcWideGetMode(void) { return screen; }
+int photoActive(void) { return held; }
+HwWorld* hwWorldCurrent(void) { return extras ? &world : NULL; }
+uint32_t hwVSyncCount(void) { return now; }
+void padCameraInput(float* x, float* y, float* z, int* back) {
+    *x = turn; *y = tilt; *z = zoom; *back = recenter;
+    recenter = 0;
+}
+
+static void frames(int n, int mode, float x, float y, float z) {
+    turn = x; tilt = y; zoom = z;
+    while (n-- > 0) {
+        now++;
+        pcBattleCameraStep(mode, arena);
+    }
+}
+
+/* The four vblanks after a release finish a gesture. */
+static void settle(void) { frames(4, 1, 0, 0, 0); }
+
+static void start(void) {
+    pcBattleCameraReset();
+    frames(24, 1, 0, 0, 0);
+}
+
+static int view(SVECTOR* out) {
+    return pcBattleCameraView(&battleCameraEye, &battleCameraAt, out);
+}
+
+static double heading(void) {
+    SVECTOR eye = battleCameraEye;
+    view(&eye);
+    return atan2(eye.vz, eye.vx);
+}
+
+static double pitch(SVECTOR eye) { return atan2(-eye.vy, hypot(eye.vx, eye.vz)); }
+static double distance(SVECTOR eye) { return hypot(hypot(eye.vx, eye.vz), eye.vy); }
+
+static int draw(int mirrored) {
+    MATRIX game = {.m = {{12}}, .t = {123, -10, 55}}, player = {.m = {{-34}}, .t = {-4, 5, 100}}, current = player;
+    CHECK(!pcBattleCameraMirrored());
+    pcBattleCameraKeep(&game);
+    CHECK(pcBattleCameraMirrored() == mirrored);
+    CHECK(pcBattleCameraEnd(&current));
+    CHECK(!pcBattleCameraMirrored());
+    CHECK(!memcmp(current.m, game.m, sizeof game.m) && !memcmp(current.t, game.t, sizeof game.t));
+    const MATRIX* drawn = pcBattleCameraDrawn();
+    CHECK(drawn && !memcmp(drawn->m, player.m, sizeof player.m) && !memcmp(drawn->t, player.t, sizeof player.t));
+    CHECK(!pcBattleCameraEnd(&current));
+    return 0;
+}
+
+static int gearSound(void) {
+    MATRIX game = {.m = {{0}, {0}, {-2048, 0, 3547}}, .t = {0, 0, 3000}};
+    MATRIX shadow = {.m = {{4096, 0, 0}, {0, 4096, 0}, {0, 0, 4096}}, .t = {320, 0, 0}};
+    MATRIX view = {0};
+    CHECK(pcBattleCameraSoundDepth(&shadow, 4096, 80, 128, 1, 17) == 17);
+    pcBattleCameraKeep(&game);
+    /* 3000 - 160 - ceil(40 + 3547*128/4096), then SZ / 4 and the OT shift. */
+    CHECK(pcBattleCameraSoundDepth(&shadow, 4096, 80, 128, 1, 17) == 336);
+    CHECK(pcBattleCameraSoundDepth(&shadow, 2048, 80, 128, 0, 99) == 691);
+    shadow.t[2] = -4096;
+    CHECK(pcBattleCameraSoundDepth(&shadow, 2048, 80, 128, 0, 99) == 0);
+    CHECK(pcBattleCameraEnd(&view));
+    CHECK(pcBattleCameraSoundDepth(&shadow, 2048, 80, 128, 0, 99) == 99);
+    return 0;
+}
+
+static int orbit(void) {
+    SVECTOR eye;
+    start();
+    CHECK(!view(&eye));
+    double before = 0;
+    for (int i = 1; i <= 171; i++) {
+        frames(1, 1, 1, 0, 0);
+        CHECK(view(&eye));
+        CHECK(fabs(distance(eye) - distance(battleCameraEye)) < 1);
+        double angle = heading();
+        static const double ramp[] = {1, 5, 11, 15};
+        double speed = i <= 4 ? ramp[i - 1] / 16 : 1;
+        CHECK(NEAR(remainder(angle - before, 2 * PI), speed * 2.2 / 60));
+        if (i == 60) CHECK(NEAR(angle, 2.2 * 58 / 60));
+        before = angle;
+    }
+    frames(1, 1, 2 * PI * 60 / 2.2 - 171, 0, 0);
+    settle();
+    CHECK(!view(&eye));
+
+    /* Hysteresis holds through 90 degrees in either direction. */
+    for (int sign = -1; sign <= 1; sign += 2) {
+        start();
+        float degree = sign * DEG * 60 / 2.2;
+        frames(94, 1, degree, 0, 0);
+        settle();
+        CHECK(!draw(0));
+        frames(2, 1, degree, 0, 0);
+        settle();
+        CHECK(!draw(1));
+        frames(10, 1, -degree, 0, 0);
+        settle();
+        CHECK(!draw(1));
+        frames(2, 1, -degree, 0, 0);
+        settle();
+        CHECK(!draw(0));
+        frames(86, 1, degree, 0, 0);
+        settle();
+        CHECK(!draw(1) && NEAR(heading(), sign * 170 * DEG));
+        recenter = 1;
+        frames(1, 1, 0, 0, 0);
+        CHECK(NEAR(heading(), sign * 170 * DEG * exp(-8.0 / 60)));
+        frames(60, 1, 0, 0, 0);
+        CHECK(!view(&eye));
+    }
+
+    /* Hold a 170-degree turn through an attack, crossing the wrap as it returns. */
+    start();
+    frames(170, 1, DEG * 60 / 2.2, 0, 0);
+    settle();
+    frames(12, 0, 0, 0, 0);
+    CHECK(NEAR(heading(), 85 * DEG));
+    frames(12, 0, 0, 0, 0);
+    CHECK(!view(&eye) && !pcBattleCameraMirrored());
+    before = 0;
+    for (int i = 0; i < 24; i++) {
+        frames(1, 1, 1, 0, 0);
+        double angle = heading();
+        CHECK(fabs(remainder(angle - before, 2 * PI)) < 0.3);
+        before = angle;
+    }
+    settle();
+    CHECK(NEAR(heading(), remainder(170 * DEG + 2.2 * 0.4, 2 * PI)));
+    return 0;
+}
+
+static int edges(void) {
+    SVECTOR eye;
+    arena = 13; /* Aveh Castle */
+    for (int sign = -1; sign <= 1; sign += 2) {
+        start();
+        double last = 0;
+        int slowing = 0;
+        for (int i = 0; i < 100; i++) {
+            frames(1, 1, sign, 0, 0);
+            double angle = sign * heading();
+            CHECK(angle >= last - 0.0005 && angle < 65 * DEG);
+            if (angle > 35 * DEG && angle - last > 0.001 && angle - last < 0.02) slowing++;
+            last = angle;
+        }
+        CHECK(slowing >= 3 && last > 40 * DEG);
+        frames(40, 1, sign, 0, 1);
+        CHECK(NEAR(sign * heading(), last));
+        CHECK(view(&eye) && distance(eye) <= distance(battleCameraEye) * 1.101);
+        frames(3, 1, -sign, 0, 0);
+        CHECK(sign * heading() < last);
+        recenter = 1;
+        frames(100, 1, 0, 0, 0);
+        CHECK(!view(&eye));
+    }
+    /* The gate is much closer on one side. Pushing past that side
+     * must neither wrap the camera nor build up a hidden turn. */
+    arena = 14;
+    start();
+    frames(150, 1, 1, 0, 1);
+    CHECK(heading() > 0 && heading() < 8 * DEG);
+    CHECK(view(&eye) && NEAR(distance(eye) / distance(battleCameraEye), 1));
+    frames(150, 1, -1, 0, 0);
+    CHECK(heading() < -20 * DEG && heading() > -32 * DEG);
+    arena = 30;
+    start();
+    frames(150, 1, 0, 1, -1);
+    CHECK(view(&eye) && NEAR(distance(eye) / distance(battleCameraEye), 0.40));
+    CHECK(NEAR(pitch(eye), 55 * DEG));
+    arena = 7;
+    return 0;
+}
+
+static int scripts(void) {
+    SVECTOR player, eye;
+    start();
+    frames(50, 1, 1, 0.2, -0.5);
+    settle();
+    CHECK(view(&player));
+    frames(1, 1, NAN, NAN, NAN);
+    CHECK(view(&eye) && !memcmp(&eye, &player, sizeof eye));
+    const int modes[] = {0, 2, 3, 4};
+    for (size_t i = 0; i < SDL_arraysize(modes); i++) {
+        CHECK(!draw(1));
+        frames(12, modes[i], -1, -1, 1);
+        CHECK(!pcBattleCameraDrawn());
+        CHECK(view(&eye) && !draw(0));
+        CHECK(NEAR(heading(), 2.2 * 50 / 120));
+        CHECK(NEAR(pitch(eye), pitch(battleCameraEye) + 1.1 * 0.2 * 50 / 120));
+        CHECK(NEAR(distance(eye) / distance(battleCameraEye), (1 + exp(-0.45 * 50 / 60)) / 2));
+        frames(12, modes[i], -1, -1, 1);
+        CHECK(!view(&eye) && !pcBattleCameraDrawn());
+        frames(24, 1, 0, 0, 0);
+        CHECK(view(&eye) && !memcmp(&eye, &player, sizeof eye));
+    }
+    extras = 1;
+    frames(30, 1, 1, 1, 1);
+    pcBattleCameraReset();
+    CHECK(!view(&eye));
+    extras = 0;
+    held = 1;
+    frames(10, 1, 1, 1, 1);
+    held = 0;
+    CHECK(view(&eye) && !memcmp(&eye, &player, sizeof eye));
+    frames(24, 0, 0, 0, 0);
+    recenter = 1;
+    frames(1, 0, 0, 0, 0);
+    frames(1, 1, 0, 0, 0);
+    CHECK(!view(&eye)); /* R3 during the shot: no swing back to the old view */
+    frames(24, 1, 1, 1, 1);
+    CHECK(view(&eye));
+    recenter = 1;
+    pcBattleCameraReset();
+    CHECK(!recenter && !view(&eye) && !pcBattleCameraDrawn());
+    start();
+    now += 29;
+    frames(1, 1, 1, 0, 0);
+    CHECK(NEAR(heading(), 2.2 / (60 * 16)));
+    now += 3;
+    frames(1, 1, 1, 0, 0);
+    CHECK(NEAR(heading(), 2.2 * 3 / 60));
+    settle();
+    CHECK(NEAR(heading(), 2.2 * 5 / 60));
+    return 0;
+}
+
+static int motion(void) {
+    SVECTOR eye, samples[16];
+    for (int ticks = 1; ticks <= 2; ticks++) {
+        start();
+        double before = heading();
+        for (int i = ticks; i <= 32; i += ticks) {
+            float input = i <= 12 ? 1 : i <= 22 ? -0.5 : 0;
+            now += ticks - 1;
+            frames(1, 1, input, input, input);
+            CHECK(view(&eye));
+            if (!(i & 1)) {
+                if (ticks == 1) samples[i / 2 - 1] = eye;
+                else CHECK(!memcmp(&samples[i / 2 - 1], &eye, sizeof eye));
+            }
+            double angle = heading();
+            if (i <= 12) CHECK(angle > before);
+            else if (i <= 26) CHECK(angle < before);
+            else CHECK(angle == before);
+            before = angle;
+        }
+        frames(10, 1, 1, 1, 1);
+        before = heading();
+        frames(24, 2, 1, 1, 1);
+        frames(24, 1, 0, 0, 0);
+        CHECK(heading() == before);
+        frames(6, 1, 1, 1, 1);
+        before = heading();
+        recenter = 1;
+        frames(1, 1, 0, 0, 0);
+        CHECK(heading() < before);
+        frames(10, 1, 1, 1, 1);
+        recenter = 1;
+        frames(80, 1, 1, 1, 1);
+        CHECK(!view(&eye)); /* R3 takes priority even while the stick is held */
+        frames(1, 1, 0, 0, 0);
+        frames(6, 1, 1, 1, 1);
+        CHECK(view(&eye));
+        recenter = 1;
+        frames(6, 2, 1, 1, 1);
+        frames(80, 1, 1, 1, 1);
+        CHECK(!view(&eye));
+        frames(1, 1, 0, 0, 0);
+        frames(6, 1, 1, 1, 1);
+        pcBattleCameraSetMode(0);
+        frames(1, 1, 1, 1, 1);
+        pcBattleCameraSetMode(1);
+        frames(24, 1, 0, 0, 0);
+        CHECK(!view(&eye));
+    }
+    return 0;
+}
+
+static int pitchAndZoom(void) {
+    SVECTOR eye;
+    start();
+    frames(10, 1, 0, 1, 0);
+    settle();
+    CHECK(view(&eye) && NEAR(pitch(eye), pitch(battleCameraEye) + 1.1 / 6));
+    frames(120, 1, 0, 1, 0);
+    CHECK(view(&eye) && NEAR(pitch(eye), 75 * DEG));
+    frames(1, 1, 0, -1, 0);
+    CHECK(view(&eye) && NEAR(pitch(eye), 75 * DEG - 1.1 / (60 * 16)));
+    frames(120, 1, 0, -1, 0);
+    CHECK(view(&eye) && NEAR(pitch(eye), 8 * DEG));
+    SVECTOR flat = {1000, 0, 0};
+    CHECK(!pcBattleCameraView(&flat, &battleCameraAt, &eye));
+
+    start();
+    frames(10, 1, 0, 0, 1);
+    settle();
+    CHECK(view(&eye) && NEAR(distance(eye) / distance(battleCameraEye), exp(0.9 / 6)));
+    frames(60, 1, 0, 0, 1);
+    CHECK(view(&eye) && NEAR(distance(eye) / distance(battleCameraEye), 1.4));
+    SVECTOR far = {32000, -32000, 32000};
+    CHECK(pcBattleCameraView(&far, &battleCameraAt, &eye));
+    CHECK(eye.vx == 32767 && eye.vy == -32768 && eye.vz == 32767);
+    CHECK(!pcBattleCameraView(&far, &far, &eye));
+    frames(120, 1, 0, 0, -1);
+    CHECK(view(&eye) && NEAR(distance(eye) / distance(battleCameraEye), 0.3));
+    SVECTOR close = {1, 0, 0};
+    CHECK(!pcBattleCameraView(&close, &battleCameraAt, &eye));
+    recenter = 1;
+    frames(60, 1, 0, 0, 0);
+    CHECK(!view(&eye));
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 3) {
+        char path[1200];
+        snprintf(path, sizeof path, "%s/camera.ini", argv[1]);
+        CHECK(!testSetEnv("XG_SETTINGS", path));
+        if (!strcmp(argv[2], "write")) {
+            CHECK(!pcBattleCameraMode());
+            pcBattleCameraSetMode(1);
+        }
+        CHECK(pcBattleCameraMode() == 1);
+        return 0;
+    }
+    CHECK(!testSetEnv("XG_SETTINGS", "none"));
+    SVECTOR eye;
+    CHECK(!pcBattleCameraMode() && !pcBattleCameraShown());
+    CHECK(pcBattleCameraButtons(0xFFFF) == 0xFFFF);
+    frames(60, 1, 1, 1, 1);
+    CHECK(!view(&eye) && !pcBattleCameraMirrored());
+    pcBattleCameraSetMode(2);
+    CHECK(!pcBattleCameraMode());
+    settingsSetInt("battle_camera", -1);
+    CHECK(!pcBattleCameraMode());
+    pcBattleCameraSetMode(1);
+    CHECK(pcBattleCameraMode() && pcBattleCameraShown());
+    CHECK(pcBattleCameraButtons(0xFFFF) == 0xFFFE);
+    screen = PC_WIDE_FIELD;
+    CHECK(!pcBattleCameraShown());
+    screen = PC_WIDE_BATTLE;
+    CHECK(!gearSound() && !orbit() && !edges() && !scripts() && !pitchAndZoom() && !motion());
+    frames(60, 1, 1, 0, 0);
+    CHECK(view(&eye));
+    settingsPin("battle_camera", "0");
+    CHECK(!view(&eye) && !pcBattleCameraShown() && pcBattleCameraButtons(1) == 1);
+    settingsUnpinAll();
+    CHECK(view(&eye));
+    pcBattleCameraSetMode(0);
+    CHECK(!view(&eye) && !pcBattleCameraShown());
+    printf("battle camera: %d checks passed\n", checks);
+    return 0;
+}

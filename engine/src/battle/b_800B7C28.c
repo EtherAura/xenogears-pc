@@ -13,6 +13,7 @@
 #include "pc_arena.h"
 
 #include "battle_loader/battle_loader.h"
+#include "pc_camera.h"
 #include "pc_gameplay.h"
 #include "pollhost.h"
 #include "stack.h"
@@ -1849,6 +1850,7 @@ void resetBattleCameraMode(void) {
     battleCameraControlSpriteActiveCount = 0;
     battleCameraModeInterpolation = 1;
     setBattleCameraMode(0);
+    pcBattleCameraReset();
 }
 
 /* look-at matrix from eye/at/up (VectorNormal/OuterProduct12) - Noah lookAtNoDivide-like */
@@ -1919,6 +1921,32 @@ static s16 pcBattle60Mid(s16 a, s16 b) {
     if (d > 0x800 || d < -0x800) return b; /* a cut: drawn where it is */
     return (s16)(a + d / 2);
 }
+
+/* Draw from copies: the camera and its targets still belong to the game's
+ * scripts. On a deferred frame the game's matrix here is the halfway view
+ * and battleRender has already set currentRenderingMatrix. */
+static void pcBattleDrawScene(SVECTOR eye, SVECTOR at) {
+    MATRIX* m = &battleCameraBlock.m20_renderingMatrix;
+    SVECTOR view;
+
+    if (pcBattleCameraView(&eye, &at, &view)) {
+        pcBattleCameraKeep(m);
+        hwClockHold(1); /* no time on the stepped clock for the extra matrix */
+        lookAtNoDivide(m, &view, &at, &battleCameraUp);
+        hwClockHold(0);
+        m->t[0] += battleSceneRenderingMatrixOffset.vx;
+        m->t[1] += battleSceneRenderingMatrixOffset.vy;
+        m->t[2] += battleSceneRenderingMatrixOffset.vz;
+        eye = view;
+        currentRenderingMatrix = *m;
+    }
+    pcBattle60DrawnEye = eye;
+    pcBattle60DrawnAt = at;
+    if (renderBattleSceneDisabled == 0) {
+        battleDrawEnv(m, 0, 0, battleBssBlock.m8C54_currentOT, battleBssBlock.m8C84_oddOrEven, &eye, &at, 0x1000);
+    }
+}
+
 /* renderMechasBattle, after the Gears' step: the scene from the halfway camera. */
 void pcBattle60SceneAfterStep(void) {
     SVECTOR eye;
@@ -1950,11 +1978,7 @@ void pcBattle60SceneAfterStep(void) {
         eye = pcBattle60Eye;
         at = pcBattle60At;
     }
-    pcBattle60DrawnEye = eye;
-    pcBattle60DrawnAt = at;
-    if (renderBattleSceneDisabled == 0) {
-        battleDrawEnv(&battleCameraBlock.m20_renderingMatrix, 0, 0, battleBssBlock.m8C54_currentOT, battleBssBlock.m8C84_oddOrEven, &eye, &at, 0x1000);
-    }
+    pcBattleDrawScene(eye, at);
 }
 /* Once the frame is drawn: the game's rendering matrices back. */
 void pcBattle60SceneEnd(void) {
@@ -1976,10 +2000,8 @@ void renderBattleScene(void) {
     cam->m20_renderingMatrix.t[0] += battleSceneRenderingMatrixOffset.vx;
     cam->m20_renderingMatrix.t[1] += battleSceneRenderingMatrixOffset.vy;
     cam->m20_renderingMatrix.t[2] += battleSceneRenderingMatrixOffset.vz;
-    if (pcBattle60Defer) {
-        /* Enhanced, 60 Hz: drawn after the Gears' step (pcBattle60SceneAfterStep) */
-    } else if (renderBattleSceneDisabled == 0) {
-        battleDrawEnv(&battleCameraBlock.m20_renderingMatrix, 0, 0, battleBssBlock.m8C54_currentOT, battleBssBlock.m8C84_oddOrEven, &battleCameraEye, &battleCameraAt, 0x1000);
+    if (!pcBattle60Defer) {
+        pcBattleDrawScene(battleCameraEye, battleCameraAt);
     }
 }
 

@@ -23,9 +23,105 @@ static const SpritePose* poseTable(uint64_t key, const SpritePose* pose) {
     static int actor;
     OTag packet = 0;
     pcSpritePosePart(&actor, &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
-    const SpritePose* drawing = spritePoseTimed(&actor, key, pose);
+    const SpritePose* drawing = spritePoseTimed(widePoseGroup(1), key, pose, 0);
     widePacketsDone();
     return drawing;
+}
+
+/* The same pair can be used travelling either way. A picture held and
+ * replayed for a photo must choose the same quarter and the same anchor. */
+static void quarterPoses(void) {
+    static const SpritePose a = {.revision = 1}, b = {.revision = 2}, tween = {.revision = 3};
+    static const SpritePose frames[3] = {{.revision = 4}, {.revision = 5}, {.revision = 6}};
+    static int actor;
+    hostileChanged = "four-table pose";
+    gpuTweenKey = spritePoseTween(1, 2);
+    gpuTween = &tween;
+    gpuSteps = frames;
+    for (int pass = 0; pass < 4; ++pass) {
+        int dir = pass & 1 ? -1 : 1;
+        for (int i = 0; i < 8; ++i) {
+            if (i == 5) { wideHold(0); gp0Hold(0); }
+            int x = i < 4 ? 0 : dir * 4, y = i < 4 ? 0 : 2;
+            int w = pass == 2 && i >= 4 ? -4 : 4;
+            OTag packet = 0;
+            pcSpritePosePart(&actor, &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
+            pcSpritePoseSpace(&packet, x, y, x + w, y, x, y + 4);
+            PoseGroup* g = widePoseGroup(1);
+            const SpritePose* shown = spritePoseTimed(g, i < 4 ? 1 : 2, i < 4 ? &a : &b, pass != 3);
+            if (i >= 4) {
+                int moving = pass < 2 && i < 7;
+                EXPECT(shown == (moving ? &frames[i - 4] : i < 6 ? &tween : &b));
+                EXPECT(g->poseDx == (moving ? dir * (i - 7) : 0));
+                EXPECT(g->poseDy == (moving ? (i - 7) * 0.5f : 0));
+            }
+            widePacketsDone();
+            if (i == 5) {
+                wideHold(1); gp0Hold(1);
+                pcSpritePosePart(&actor, &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
+                pcSpritePoseSpace(&packet, x, y, x + w, y, x, y + 4);
+                EXPECT(spritePoseTimed(widePoseGroup(1), 2, &b, pass != 3) == shown);
+                widePacketsDone();
+            }
+        }
+    }
+    gpuSteps = gpuTween = NULL;
+}
+
+static int smoothScene;
+int pcGameplayField60(void) { return smoothScene == PC_WIDE_FIELD; }
+int pcGameplayBattle60(void) { return smoothScene == PC_WIDE_BATTLE; }
+int pcGameplayWorldmap60(void) { return smoothScene == PC_WIDE_WORLDMAP; }
+
+/* No packed transition. Each scene has its own switch, and each original
+ * drawing must be reached on the final tick, even at an odd cadence. */
+static void scenePoses(void) {
+    static const SpritePose a = {.revision = 1}, b = {.revision = 2};
+    static const SpritePose frames[POSE_MOTION_TICKS];
+    static int actors[POSE_MOTION_TICKS + 2];
+    int modes[] = {PC_WIDE_FIELD, PC_WIDE_BATTLE, PC_WIDE_WORLDMAP};
+    int old = pcWideGetMode();
+    hostileChanged = "sprite scene and cadence";
+    gpuTweenKey = spritePoseTween(1, 2);
+    gpuSteps = frames;
+    for (int m = 0; m < 3; ++m) {
+        pcWideSetMode(modes[m]);
+        smoothScene = modes[(m + 1) % 3];
+        EXPECT(poseMotionScene() == 0);
+        smoothScene = modes[m];
+        EXPECT(poseMotionScene() == modes[m]);
+        for (int ticks = 1; ticks <= POSE_MOTION_TICKS + 1; ++ticks) {
+            for (int i = 0; i < ticks * 2; ++i) {
+                OTag packet = 0;
+                int next = i >= ticks, x = next ? 4 : 0;
+                pcSpritePosePart(&actors[ticks], &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
+                pcSpritePoseSpace(&packet, x, 0, x + 4, 0, x, 4);
+                PoseGroup* g = widePoseGroup(1);
+                const SpritePose* shown = spritePoseTimed(g, next ? 2 : 1, next ? &b : &a, poseMotionScene());
+                int moving = next && ticks <= POSE_MOTION_TICKS && i + 1 < ticks * 2;
+                EXPECT(shown == (moving ? &frames[i - ticks] : next ? &b : &a));
+                EXPECT(fabs(g->poseDx - (moving ? -4.0 * (2*ticks - i - 1) / ticks : 0)) < 0.00001);
+                widePacketsDone();
+            }
+        }
+    }
+    /* A six-tick step followed by a three-tick step. After the first
+     * loop the renderer knows the short step ends at tick three. */
+    static int walker;
+    for (int i = 0; i < 18; ++i) {
+        OTag packet = 0;
+        pcSpritePosePart(&walker, &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
+        pcSpritePoseSpace(&packet, 0, 0, 4, 0, 0, 4);
+        int second = i % 9 >= 6;
+        const SpritePose* shown = spritePoseTimed(widePoseGroup(1), second ? 2 : 1, second ? &b : &a, poseMotionScene());
+        if (i >= 15) EXPECT(shown == (i == 17 ? &b : &frames[i - 15]));
+        widePacketsDone();
+    }
+    pcWideSetMode(PC_WIDE_MENU);
+    EXPECT(poseMotionScene() == 0);
+    pcWideSetMode(old);
+    gpuSteps = NULL;
+    smoothScene = 0;
 }
 
 static void heldPoses(void) {
@@ -128,6 +224,8 @@ static void run(void) {
 
 int main(void) {
     heldPoses();
+    quarterPoses();
+    scenePoses();
     hostileMemory(gpuPackets, sizeof gpuPackets);
     hostileMemory(gpuPixels, sizeof gpuPixels);
     hostilePointer("gp.cmdAddr", 0, 8);

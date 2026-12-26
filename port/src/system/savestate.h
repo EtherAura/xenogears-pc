@@ -261,7 +261,6 @@ void stateWriteQuit(void);
 
 /* ---- requests (keys, F1 > States, the harness) ------------------------- */
 
-#define STATE_SLOTS 10
 #define STATE_UNDO 0 /* the slot "Before the last load" */
 /* "Before the last save": the state the last save over a slot replaced, kept until the next
  * one. Known to stateSlotInfo and stateDeleteSlot; never saved to or loaded from. */
@@ -276,7 +275,7 @@ void stateRequestLoadFileCli(const char* path) XG_STATE_WEAK;
  * the raw BLAKE2b-256 file digest so TOCTOU cannot swap the file across the restart. */
 void stateRequestApprovedLoad(const StatePendingLoad* pending) XG_STATE_WEAK;
 int stateSelectedSlot(void) XG_STATE_WEAK;
-void stateSelectSlot(int slot) XG_STATE_WEAK;          /* wraps around (F9 past 10 is 1) */
+void stateSelectSlot(int slot) XG_STATE_WEAK;          /* wraps around (F9 past the last slot is 1) */
 void stateNoteSlot(void) XG_STATE_WEAK;                /* a corner note: the selected slot's contents */
 /* Whether states can be used at all; else why not (a sentence). */
 int stateAvailable(const char** why);

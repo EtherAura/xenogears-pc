@@ -196,6 +196,50 @@ static void olderSchemaChecks(void) {
 
 /* ---- the blocks' parts ------------------------------------------------------------------------------ */
 
+/* Two retired arenas and one that can still hold a pending draw. */
+static void packetChecks(const StateSchema* s) {
+    static const struct {
+        int stackless, arena, count, other, warnings;
+        const char* what;
+    } cases[] = {
+        {1, 2, 0, 0, 0, "eight spent links and nine idle command addresses are cleared quietly"},
+        {1, 2, 0, 1, 1, "a separate pointer into the same arena still warns"},
+        {1, 2, 1, 0, 9, "command in progress"},
+        {1, 2, -1, 0, 9, "missing command count"},
+        {1, 0, 0, 0, 4, "four links to the active arena"},
+        {1, 1, 0, 0, 13, "four links and nine addresses in the active arena"},
+        {1, 3, 0, 0, 17, "invalid arena index"},
+        {1, -1, 0, 0, 17, "missing arena index"},
+        {0, 2, 0, 0, 17, "outside a stackless conversion"},
+    };
+    const uint64_t length = UINT64_C(4) << 56;
+    ProgState st;
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        progSound(&st, TAGS);
+        if (cases[i].arena >= 0) progPut(progChunk(&st, "wide.wd.arena", 4), cases[i].arena, 4);
+        progChunk(&st, "wide.wd.arenaMem", 32);
+        if (cases[i].count >= 0) progPut(progChunk(&st, "gp0.gp.count", 4), cases[i].count, 4);
+        uint8_t* cmd = progChunk(&st, "gp0.gp.cmdAddr", 128);
+        uint8_t* ot = st.heap + BLOCK;
+        for (int j = 0; j < 8; j++) progPut(ot + 8 * j, length | (WIDE + 16 + 256 * (j % 2)), 8);
+        for (int j = 0; j < 9; j++) progPut(cmd + 8 * j, WIDE + 16 + 256 + 4 * j, 8);
+        if (cases[i].other) progPut(st.data + PTR, WIDE + 16, 8);
+        int ok = guard(&st, s, cases[i].stackless) && takenOut() == cases[i].warnings && !progGet(st.data + PTR);
+        for (int j = 0; j < 8; j++) ok = ok && progGet(ot + 8 * j) == (length | END);
+        for (int j = 0; j < 9; j++) ok = ok && progGet(cmd + 8 * j) == 0;
+        check(ok, cases[i].what);
+    }
+    progSound(&st, TAGS);
+    progPut(progChunk(&st, "wide.wd.arena", 4), 2, 4);
+    progChunk(&st, "wide.wd.arenaMem", 32);
+    progChunk(&st, "gp0.gp.count", 4);
+    uint8_t* cmd = progChunk(&st, "gp0.gp.cmdAddr", 128);
+    progPut(cmd, WIDE + 8, 8);
+    progPut(st.data + LINK, length | (WIDE + 8), 8);
+    check(guard(&st, s, 1) && takenOut() == 2 && !progGet(cmd) && progGet(st.data + LINK) == (length | END),
+          "links and idle commands pointing outside the packet array still warn");
+}
+
 static void partChecks(const StateSchema* s) {
     ProgState* st = malloc(sizeof *st);
     if (!st) return;
@@ -507,6 +551,7 @@ int main(void) {
         wordChecks(s);
         chosenChecks(s);
         olderSchemaChecks();
+        packetChecks(s);
         partChecks(s);
         partialChecks(s);
         rangeChecks(s);

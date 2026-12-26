@@ -164,6 +164,15 @@ static struct {
     int arena;
 } wd;
 
+/* The replacement lives only in the enhanced copy. Follow bootField's two
+ * moves from the converted frame to its transition strips, even before the
+ * first wide display. This is presentation state, never part of a save. */
+static VRect movieFrame;
+
+void wideMovieFrame(void) {
+    movieFrame = (VRect){0, 256, 319, 479};
+}
+
 /* ---- setup and policy ------------------------------------------------------------ */
 
 static void parseModes(const char* s) {
@@ -193,6 +202,7 @@ static void parseModes(const char* s) {
 
 void wideReset(void) {
     gvkHiEffectReset();
+    movieFrame = (VRect){0};
     memset(&wd, 0, sizeof(wd));
     pcWideView = pcWideCull = pcVerticalCull = 0;
     wideSlotsLive = 0;
@@ -830,7 +840,8 @@ static void dropSlots(VRect r) {
 }
 
 void wideNoteWrite(VRect r) {
-    dropSlots(r);
+    if (movieFrame.x1 && overlaps(movieFrame, r)) movieFrame = (VRect){0};
+    if (wideSlotsLive) dropSlots(r);
 }
 
 /* A slot for a new capture: a free one, else the oldest part of a screen
@@ -976,6 +987,8 @@ static WideSlot* slotAt(VRect r) {
  * already be zooming it to the wide frame; preserve that framing when the
  * field starts animating its capture. Only the private display copy changes. */
 void pcWideCaptureZoom(int x, int y) {
+    int movie = movieFrame.x0 == 704 && x == 704 && y == 256;
+    movieFrame = (VRect){0};
     if (!wideActive() || wd.m == 0 || presentFillMode() != 1) return;
     int aw, ah;
     if (presentAspect(&aw, &ah) != PRESENT_ASPECT_WIDE || wd.disp.clocks <= 0 || ah <= 0) return;
@@ -1007,7 +1020,12 @@ void pcWideCaptureZoom(int x, int y) {
         s->row += top-s->top;
         s->top = top; s->bottom = bottom;
         s->narrow = 0; s->shifted = 1;
-        gvkUploadWide((VRect){WIDE_SLOT_X,s->row-top,WIDE_SLOT_X+width-1,s->row-top+height-1},out,width);
+        VRect dst = {WIDE_SLOT_X,s->row-top,WIDE_SLOT_X+width-1,s->row-top+height-1};
+        gvkUploadWide(dst,out,width);
+        /* The upload replicated the 1x zoom. Apply the same crop to the
+         * replacement in the strips before the field starts drawing them. */
+        if (movie && w == 320 && h == 224 && hiresHasDetail(s->r))
+            gvkHiMovieZoom(s->r, dst, z, centreY + top, wd.disp.h);
         free(pixels);
         return;
     }
@@ -1263,9 +1281,7 @@ int wideTransitionCaptureRect(VRect* rect) {
 /* ---- transfers ------------------------------------------------------------------------ */
 
 void wideFill(VRect r, uint32_t rgb) {
-    if (wideSlotsLive) {
-        dropSlots(r);
-    }
+    wideNoteWrite(r);
     if (!wideActive()) {
         return;
     }
@@ -1318,9 +1334,7 @@ static void pictureInto(VRect r) {
 }
 
 void wideLoad(VRect r) {
-    if (wideSlotsLive) {
-        dropSlots(r);
-    }
+    wideNoteWrite(r);
     if (!wideActive()) {
         return;
     }
@@ -1332,6 +1346,13 @@ void wideLoad(VRect r) {
 }
 
 void wideMove(VRect src, VRect dst) {
+    if (movieFrame.x1) {
+        if (src.x0 == 0 && src.y0 == movieFrame.y0 && src.x1 == 319 && src.y1 == src.y0 + 223 &&
+            movieFrame.x0 == 0 && (src.y0 == 256 ? dst.x0 == 0 && dst.y0 == 0 : dst.x0 == 704 && dst.y0 == 256))
+            movieFrame = dst;
+        else if (movieFrame.x0 == 0 || overlaps(movieFrame, dst))
+            movieFrame = (VRect){0};
+    }
     WideSlot* s = wideSlotsLive ? slotAt(src) : NULL;
     if (s == NULL && wideSlotsLive && src.y1 - src.y0 + 1 >= 192) {
         /* The world map captures 216 rows; menus restore 224. The extra
@@ -2230,6 +2251,7 @@ static void wideStateIoImpl(XgState* s, int fallback) {
         xgStateIo(s, STATE_WIDE_HEAD, &wd, headSize);
     }
     if (xgStateLoading(s)) {
+        movieFrame = (VRect){0};
         wd.guard = guard;
         wd.noShift = noShift;
         wd.logMoves = logMoves;

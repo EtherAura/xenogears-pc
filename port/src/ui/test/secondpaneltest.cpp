@@ -11,6 +11,8 @@
 
 extern "C" {
 #include "cd/cd_internal.h"
+#include "gpu/menu_art.h"
+const uint8_t* textureMenuCel(int, int, int, int, int, const uint8_t*, int, int*) { return nullptr; }
 #include "system/gamedata.h"
 #include "system/settings.h"
 }

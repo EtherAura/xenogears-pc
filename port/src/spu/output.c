@@ -178,6 +178,26 @@ void spuOutputApplySettings(void) {
     }
 }
 
+/* SDL can move the same logical device to a different rate or block size.
+ * Keep the last good reserve during a switch, and only reset the drift
+ * average when the required number of input frames actually changes. */
+static bool refreshDevice(bool opening) {
+    SDL_AudioDeviceID device = SDL_GetAudioStreamDevice(stream);
+    SDL_AudioSpec dev = {0};
+    int frames = 0;
+    int previous = deviceFrames;
+    if (device && SDL_GetAudioDeviceFormat(device, &dev, &frames) && dev.freq > 0 && frames > 0) {
+        deviceFrames = (int)(((int64_t)frames * SPU_RATE + dev.freq - 1) / dev.freq) + OUTPUT_FRAMES;
+    }
+    if (!opening && deviceFrames == previous) return false;
+    spuOutputApplySettings();
+    if (logStats) {
+        fprintf(stderr, "spu: audio out via %s, device %d Hz, %d-frame buffer, target queue %d frames\n",
+                SDL_GetCurrentAudioDriver(), dev.freq, frames, targetFrames);
+    }
+    return true;
+}
+
 static void openOutput(void) {
     const char* path = envText("XG_AUDIO_DUMP");
     SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, SPU_RATE};
@@ -204,17 +224,8 @@ static void openOutput(void) {
         return;
     }
     SDL_SetAudioStreamGetCallback(stream, onDeviceGet, NULL);
-    SDL_AudioSpec dev = {0};
-    int frames = 0;
-    if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream), &dev, &frames) && dev.freq > 0) {
-        deviceFrames = (int)(((int64_t)frames * SPU_RATE + dev.freq - 1) / dev.freq) + OUTPUT_FRAMES;
-    }
-    spuOutputApplySettings();
+    refreshDevice(true);
     prefillOutput();
-    if (logStats) {
-        fprintf(stderr, "spu: audio out via %s, device %d Hz, %d-frame buffer, target queue %d frames\n",
-                SDL_GetCurrentAudioDriver(), dev.freq, frames, targetFrames);
-    }
 }
 
 /* Into the stream, and into the ring (what may have to be faded out). */
@@ -235,6 +246,7 @@ void spuOutputPause(int on) {
         return;
     }
     if (on) flushPending();
+    else if (stream != NULL) refreshDevice(false);
     SDL_SetAtomicInt(&paused, on);
     skippedWhileDry = 0;
     SDL_SetAtomicInt(&owed, 0); /* the pause's fades replace any skip */
@@ -422,6 +434,7 @@ void spuOutputClockGap(void) {
     if (stream == NULL || SDL_GetAtomicInt(&paused) || SDL_GetAtomicInt(&prefilling)) {
         return;
     }
+    refreshDevice(false);
     int queued = SDL_GetAudioStreamQueued(stream) / (int)(sizeof(int16_t) * 2);
     if (queued > 0) {
         flushPending(); /* still playing: the batch follows it */
@@ -463,6 +476,13 @@ void spuOutputPush(const int16_t* frames, uint32_t count) {
         }
     }
     payOwed(&frames, &count);
+    /* Poll on the game thread, once per arrival that can submit a batch.
+     * A new block needs its reserve before playback continues, and the
+     * new target must also govern the overflow cut below. */
+    if (count >= OUTPUT_FRAMES - pendingFrames && refreshDevice(false) && !SDL_GetAtomicInt(&prefilling) &&
+        SDL_GetAudioStreamQueued(stream) / (int)(sizeof(int16_t) * 2) < deviceFrames) {
+        prefillOutput();
+    }
     if (count > (uint32_t)targetFrames * OVERFLOW_FACTOR) {
         /* Lossy for the host only (the file's comment): the dump above has
          * every frame. */

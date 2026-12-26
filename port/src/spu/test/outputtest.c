@@ -5,6 +5,18 @@
 static int devicePaused, resumes;
 static float playbackRatio;
 static SDL_Semaphore* underrunReady;
+/* One logical device whose hardware can change under the live stream. */
+static int blockFrames;
+static SDL_AudioSpec deviceSpec;
+static SDL_AudioDeviceID testStreamDevice(SDL_AudioStream* s) {
+    return blockFrames ? 1 : SDL_GetAudioStreamDevice(s);
+}
+static bool testDeviceFormat(SDL_AudioDeviceID id, SDL_AudioSpec* spec, int* frames) {
+    if (!blockFrames) return SDL_GetAudioDeviceFormat(id, spec, frames);
+    *spec = deviceSpec;
+    *frames = blockFrames;
+    return id == 1;
+}
 static void SDLCALL observeDeviceGet(void* user, SDL_AudioStream* s, int additional, int total);
 static SDL_AudioStreamCallback deviceGet;
 static void* deviceGetUser;
@@ -30,15 +42,19 @@ static bool testResume(SDL_AudioStream* s) {
 }
 /* Inspect queued PCM before the device's intentional drift resampling. */
 static bool testRatio(SDL_AudioStream* s, float ratio) {
-    if (underrunReady) return SDL_SetAudioStreamFrequencyRatio(s, ratio);
+    if (underrunReady || blockFrames) return SDL_SetAudioStreamFrequencyRatio(s, ratio);
     playbackRatio = ratio;
     return true;
 }
+#define SDL_GetAudioStreamDevice testStreamDevice
+#define SDL_GetAudioDeviceFormat testDeviceFormat
 #define SDL_PauseAudioStreamDevice testPause
 #define SDL_ResumeAudioStreamDevice testResume
 #define SDL_SetAudioStreamFrequencyRatio testRatio
 #define SDL_SetAudioStreamGetCallback testSetGetCallback
 #include "../output.c"
+#undef SDL_GetAudioStreamDevice
+#undef SDL_GetAudioDeviceFormat
 #undef SDL_PauseAudioStreamDevice
 #undef SDL_ResumeAudioStreamDevice
 #undef SDL_SetAudioStreamFrequencyRatio
@@ -48,6 +64,64 @@ static int checks;
 /* hw.c's virtual clock rate (the display lock's), which the stream follows. */
 static double testClockRate = 1;
 double hwClockRate(void) { return testClockRate; }
+
+static bool changeDevice(int frames, int rate) {
+    blockFrames = frames;
+    deviceSpec = (SDL_AudioSpec){SDL_AUDIO_S16, 2, rate};
+    return SDL_SetAudioStreamFormat(stream, NULL, &deviceSpec);
+}
+
+enum SwitchTiming { PLAYING, PAUSED_WITH_TAIL, PAUSED_DRAINED };
+static int switchPlayback(enum SwitchTiming timing, int frames, int rate, const int16_t* pcm) {
+    if (timing != PLAYING) spuOutputPause(1);
+    if (timing == PAUSED_DRAINED) {
+        int16_t tail[512 * 2];
+        CHECK(SDL_FlushAudioStream(stream)); /* include the resampler's last few frames */
+        CHECK(SDL_GetAudioStreamData(stream, tail, sizeof(tail)) > 0);
+        CHECK(!SDL_GetAudioStreamQueued(stream));
+    }
+    CHECK(changeDevice(frames, rate));
+    if (timing != PLAYING) spuOutputPause(0);
+    else spuOutputPush(pcm, OUTPUT_FRAMES);
+    return 0;
+}
+
+static int deviceRoundTrip(enum SwitchTiming timing, const int16_t* pcm) {
+    int16_t got[4096 * 2];
+    SpuOutputLevels levels;
+    int before = spuOutputStarved();
+    CHECK(changeDevice(512, SPU_RATE));
+    spuOutputStateLoaded(0);
+    spuOutputPush(pcm, 512);
+    spuOutputPush(pcm, 384);
+    spuOutputLevels(&levels);
+    CHECK(!levels.prefilling && levels.base == 882 && levels.target == 882 && levels.max == 1764);
+    CHECK(SDL_GetAudioStreamData(stream, got, 512 * 4) == 512 * 4);
+
+    CHECK(switchPlayback(timing, 4096, 48000, pcm) == 0);
+    spuOutputLevels(&levels);
+    /* ceil(4096 * 44100 / 48000) plus one 128-frame input batch. */
+    CHECK(levels.base >= 3892 && levels.target >= 3892 && levels.max >= 3892);
+    if (timing == PAUSED_WITH_TAIL) {
+        CHECK(!devicePaused && !levels.prefilling); /* filled behind the fade */
+    } else {
+        CHECK(devicePaused && levels.prefilling);
+    }
+    for (int i = 0; devicePaused && i < 32; i++) spuOutputPush(pcm, OUTPUT_FRAMES);
+    spuOutputLevels(&levels);
+    CHECK(!devicePaused && !levels.prefilling && !SDL_GetAtomicInt(&paused));
+    CHECK(SDL_GetAudioStreamQueued(stream) >= 3892 * 4);
+    CHECK(SDL_GetAudioStreamData(stream, got, 4096 * 4) == 4096 * 4);
+    CHECK(!SDL_GetAtomicInt(&owed) && spuOutputStarved() == before);
+
+    CHECK(switchPlayback(timing, 512, SPU_RATE, pcm) == 0);
+    spuOutputLevels(&levels);
+    CHECK(levels.base == 882 && levels.target == 882 && levels.max == 1764);
+    for (int i = 0; devicePaused && i < 7; i++) spuOutputPush(pcm, OUTPUT_FRAMES);
+    CHECK(!devicePaused && SDL_GetAudioStreamData(stream, got, 512 * 4) == 512 * 4);
+    CHECK(!SDL_GetAtomicInt(&owed) && spuOutputStarved() == before);
+    return 0;
+}
 
 static SDL_ThreadID outputOwner;
 enum UnderrunPhase { NO_PHASE, MENU_PHASE, GAMEPLAY_PHASE };
@@ -378,8 +452,20 @@ int main(void) {
     CHECK(targetFrames == 1024);
 
     fclose(dump);
-    SDL_DestroyAudioStream(stream);
     dump = NULL;
+    settingsSetInt("audio_latency", 20);
+    settingsSetInt("audio_latency_max", 40);
+    spuOutputApplySettings();
+    CHECK(deviceRoundTrip(PLAYING, steady) == 0);
+    CHECK(deviceRoundTrip(PAUSED_WITH_TAIL, steady) == 0);
+    CHECK(deviceRoundTrip(PAUSED_DRAINED, steady) == 0);
+    /* A change in either device answer alone also updates the reserve. */
+    CHECK(switchPlayback(PLAYING, 4096, SPU_RATE, steady) == 0);
+    CHECK(baseFrames == 4096 + OUTPUT_FRAMES);
+    CHECK(switchPlayback(PLAYING, 4096, 48000, steady) == 0);
+    CHECK(baseFrames == 3892);
+    blockFrames = 0;
+    SDL_DestroyAudioStream(stream);
     stream = NULL;
     opened = 0;
     deviceFrames = 0;

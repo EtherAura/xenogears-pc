@@ -69,7 +69,7 @@ TABLE = (
     (FILE, "packaging", """
         deb-package-us deb-assets-us deb-build-us deb-ubuntu-us deb-container-us deb-container-run-us
         deps-tests dav1d-helper android-start-tests update-manifest-tests apt-repo-tests freebsd-release-tests"""),
-    (FILE, "catalog", "l10n modsig publish-classes tool-manifest"),
+    (FILE, "catalog", "l10n menu-paths modsig publish-classes tool-manifest"),
     # Tests of the tools on fixtures, the save-state tools' too: the checks on the game itself are above.
     (FILE, "tools' own tests", """
         tool-tests beetle-capture retail-heap interpolation-coverage payload-tests port-runner state-runner

@@ -2132,9 +2132,9 @@ static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, i
  * movie frame is, its origin where the frame sits in the display area; the
  * rest of the area shows black). Nearest becomes linear: the picture is not
  * the game's pixels. 1 when it shows. */
-static int moviePicture(VkCommandBuffer cmd, FrameCtx* f, const GpuDisplay* d, PresentConstants* pc) {
+static int moviePicture(VkCommandBuffer cmd, FrameCtx* f, const GpuDisplay* d, uint32_t vblank, PresentConstants* pc) {
     MoviePicture m;
-    if (!pc->rgb24 || pc->src != 0 || !pc->enabled || !moviePackPicture(d->x, d->y, d->w, d->h, &m)) {
+    if (!pc->rgb24 || pc->src != 0 || !pc->enabled || !moviePackPicture(d->x, d->y, d->w, d->h, vblank, &m)) {
         return 0;
     }
     if (f->movieW != m.w || f->movieH != m.h) {
@@ -2341,7 +2341,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
          * between them. Nearest must not average authored text/HUD edges. */
     }
     if (!interpolated) selectEnhancedPicture(&pc);
-    if (!interpolated) moviePicture(cmd, f, d, &pc);
+    if (!interpolated) moviePicture(cmd, f, d, vblank, &pc);
     if (words > 0 && f->spanUsed + (size_t)words * 4 <= SPAN_BYTES) {
         memcpy(f->spans.map + f->spanUsed, bits, (size_t)words * 4);
         pc.osdBase = (int32_t)(f->spanUsed / 4);
@@ -2362,7 +2362,8 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     }
 
     barrierIfNeeded(cmd);
-    int chain = shaderChainUse(pc.rgb24) && recordChainPicture(cmd, &pc, nativeW, nativeH);
+    int useChain = pc.src == 4 ? shaderChainUseReplacement() : shaderChainUse(pc.rgb24);
+    int chain = useChain && recordChainPicture(cmd, &pc, nativeW, nativeH);
     if (!chain) {
         recordPicturePrepass(cmd, f, &pc);
     }

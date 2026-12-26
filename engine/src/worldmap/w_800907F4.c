@@ -497,6 +497,7 @@ s32 processYggdrasilInputs(sWorldmapStateEntry* p) {
 s32 worldmap_taskWorldCamera_init(s32 index) {
     sWorldmapStateEntry* p = &gWorldmapState->m0_entries[index];
 
+    PC_ONLY(pcWorldCameraResetHeading());
     p->m28_position = worldmapRadarPosition;
     worldmapRotation.vy = worldmapPlayerDirection;
     worldmapRotation.vz = 0;
@@ -521,27 +522,32 @@ s32 worldmap_taskWorldCamera_updateNative(s32 index) {
     PC_ONLY(pcWorldCameraFrame()); /* the free camera's input (port/src/system/freecam.c) */
     switch (p->m4_request) {
     case 9:
+        PC_ONLY(pcWorldCameraResetHeading());
         p->m4_request = 0;
         p->m20_subState = 2;
         p->m50 = worldmapPlayerDirection;
         p->m58 = worldmapRotation.vy << 12;
         break;
     case 10:
+        PC_ONLY(pcWorldCameraResetHeading());
         p->m4_request = 0;
         p->m20_subState = 0;
         p->m50 = worldmapRotation.vy;
         break;
     case 15:
+        PC_ONLY(pcWorldCameraResetHeading());
         p->m20_subState = 0x10;
         p->m4_request = 0;
         p->m50 = 0x800;
         break;
     case 16:
+        PC_ONLY(pcWorldCameraResetHeading());
         p->m20_subState = 0x10;
         p->m4_request = 0;
         p->m50 = 0xA00;
         break;
     case 17:
+        PC_ONLY(pcWorldCameraResetHeading());
         p->m20_subState = 0x10;
         p->m4_request = 0;
         p->m50 = 0xC00;

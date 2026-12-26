@@ -18,11 +18,18 @@
 
 #ifdef XG_HAVE_DAV1D
 #include <dav1d/dav1d.h>
+#include <SDL3/SDL_cpuinfo.h>
+
+#if defined(__x86_64__) && defined(__GNUC__)
+#include <immintrin.h>
+#define MOVIE_AVX2 1
+#endif
 
 struct MovieVideo {
     Webm webm;
     Dav1dContext* dec;
     int next;       /* the next frame to send */
+    int queued;     /* frames already sent beyond the last picture returned */
     Dav1dData data; /* its data not taken yet */
     /* The last picture the decoder gave, this struct's own reference: frame
      * pic.m.timestamp's, shown again without the decoder when that frame is
@@ -54,8 +61,13 @@ MovieVideo* movieVideoOpen(const char* path, char* err, size_t errCap) {
     }
     Dav1dSettings s;
     dav1d_default_settings(&s);
-    s.n_threads = 2;       /* the game, the audio and the GPU keep the rest */
-    s.max_frame_delay = 1; /* a picture per frame sent */
+    /* At high rates overlap decoding the next picture with converting this
+     * one. Keep the single-frame path on smaller machines and movies. */
+    int64_t interval = v->webm.frames > 1 ? movieVideoTime(v, 1) : 0;
+    int parallel = v->webm.width >= 1920 && v->webm.height >= 1080 && interval > 0 && interval <= 25000000 &&
+                   SDL_GetNumLogicalCPUCores() >= 8;
+    s.n_threads = parallel ? 4 : 2;
+    s.max_frame_delay = parallel ? 2 : 1;
     /* No picture larger than a movie pack may hold: dav1d refuses a frame
      * header past it before it allocates the frame (the sides: toRgba). */
     s.frame_size_limit = MOVIE_PACK_MAX_PIXELS;
@@ -137,6 +149,54 @@ static uint8_t clamp8(int v) {
     return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
 }
 
+#ifdef MOVIE_AVX2
+/* Most HD videos use 8-bit 4:2:0. Share each chroma calculation between
+ * four pixels, keeping toRgba's exact 16.16 arithmetic and rounding.
+ * Only whole 16 x 2 blocks, so no row padding or alignment is required. */
+__attribute__((target("avx2")))
+static void convert420(const Dav1dPicture* p, uint8_t* out, int y0, int kY, int kRv, int kBu, int kGu, int kGv) {
+    const int w = p->p.w, h = p->p.h;
+    const __m256i middle = _mm256_set1_epi32(128);
+    const __m256i offset = _mm256_set1_epi32(32768 - y0 * kY);
+    const __m256i alpha = _mm256_set1_epi32(255 << 16);
+    for (int y = 0; y < h; y += 2) {
+        const uint8_t* yr = (const uint8_t*)p->data[0] + (ptrdiff_t)y * p->stride[0];
+        const uint8_t* ur = (const uint8_t*)p->data[1] + (ptrdiff_t)(y >> 1) * p->stride[1];
+        const uint8_t* vr = (const uint8_t*)p->data[2] + (ptrdiff_t)(y >> 1) * p->stride[1];
+        for (int x = 0; x < w; x += 16) {
+            __m256i u = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)(ur + x / 2)));
+            __m256i v = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)(vr + x / 2)));
+            u = _mm256_sub_epi32(u, middle);
+            v = _mm256_sub_epi32(v, middle);
+            __m256i r = _mm256_add_epi32(offset, _mm256_mullo_epi32(v, _mm256_set1_epi32(kRv)));
+            __m256i g = _mm256_add_epi32(offset, _mm256_add_epi32(_mm256_mullo_epi32(u, _mm256_set1_epi32(-kGu)),
+                                                                  _mm256_mullo_epi32(v, _mm256_set1_epi32(-kGv))));
+            __m256i b = _mm256_add_epi32(offset, _mm256_mullo_epi32(u, _mm256_set1_epi32(kBu)));
+            for (int i = 0; i < 2; i++) {
+                const uint8_t* yp = yr + i * p->stride[0] + x;
+                uint8_t* o = out + ((size_t)(y + i) * w + x) * 4;
+                /* Each dword holds one pair of neighbouring luma samples. */
+                __m256i pair = _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)yp));
+                __m256i ye = _mm256_mullo_epi32(_mm256_and_si256(pair, _mm256_set1_epi32(255)), _mm256_set1_epi32(kY));
+                __m256i yo = _mm256_mullo_epi32(_mm256_srli_epi32(pair, 8), _mm256_set1_epi32(kY));
+                /* High words are signed channel values, ready for saturating pack. */
+                __m256i re = _mm256_srli_epi32(_mm256_add_epi32(ye, r), 16);
+                __m256i ro = _mm256_srli_epi32(_mm256_add_epi32(yo, r), 16);
+                __m256i be = _mm256_srli_epi32(_mm256_add_epi32(ye, b), 16);
+                __m256i bo = _mm256_srli_epi32(_mm256_add_epi32(yo, b), 16);
+                __m256i rg = _mm256_packus_epi16(_mm256_blend_epi16(re, _mm256_add_epi32(ye, g), 0xaa),
+                                                 _mm256_blend_epi16(ro, _mm256_add_epi32(yo, g), 0xaa));
+                __m256i ba = _mm256_packus_epi16(_mm256_or_si256(be, alpha), _mm256_or_si256(bo, alpha));
+                __m256i even = _mm256_unpacklo_epi16(rg, ba), odd = _mm256_unpackhi_epi16(rg, ba);
+                __m256i lo = _mm256_unpacklo_epi32(even, odd), hi = _mm256_unpackhi_epi32(even, odd);
+                _mm256_storeu_si256((__m256i*)o, _mm256_permute2x128_si256(lo, hi, 0x20));
+                _mm256_storeu_si256((__m256i*)(o + 32), _mm256_permute2x128_si256(lo, hi, 0x31));
+            }
+        }
+    }
+}
+#endif
+
 /* The picture as RGBA bytes; NULL when it is larger than a movie pack's
  * (MOVIE_PACK_MAX_SIDE, MOVIE_PACK_MAX_PIXELS) or there is no memory. */
 static uint8_t* toRgba(const Dav1dPicture* p) {
@@ -166,6 +226,12 @@ static uint8_t* toRgba(const Dav1dPicture* p) {
     if (out == NULL) {
         return NULL;
     }
+#ifdef MOVIE_AVX2
+    if (ssy && !rgb && !hbd && w % 16 == 0 && h % 2 == 0 && SDL_HasAVX2()) {
+        convert420(p, out, y0, kY, kRv, kBu, kGu, kGv);
+        return out;
+    }
+#endif
     for (int y = 0; y < h; y++) {
         const uint8_t* yr = (const uint8_t*)p->data[0] + (ptrdiff_t)y * p->stride[0];
         const uint8_t* ur = mono ? NULL : (const uint8_t*)p->data[1] + (ptrdiff_t)(y >> ssy) * p->stride[1];
@@ -231,11 +297,15 @@ uint8_t* movieVideoDecode(MovieVideo* v, int i, int* w, int* h, char* err, size_
     while (key > 0 && !v->webm.frame[key].key) {
         key--;
     }
-    if (i < v->next || key > v->next) {
+    if (i < v->next - v->queued || key > v->next) {
         dav1d_data_unref(&v->data);
         dav1d_flush(v->dec);
         v->next = key;
     }
+    /* With a frame delay the next picture may already be in the decoder.
+     * Only count that lookahead after a successful receive. On error a
+     * retry of a consumed packet must start again at its keyframe. */
+    v->queued = 0;
     for (int guard = 0; guard < 100000; guard++) {
         if (v->data.sz == 0 && v->next < v->webm.frames) {
             size_t n = webmRead(&v->webm, v->next, &v->buf, &v->cap);
@@ -263,6 +333,9 @@ uint8_t* movieVideoDecode(MovieVideo* v, int i, int* w, int* h, char* err, size_
             /* kept in the last one's place, its reference with it */
             dav1d_picture_unref(&v->pic);
             v->pic = pic;
+            if (pic.m.timestamp >= i) {
+                v->queued = v->next - (int)pic.m.timestamp - 1;
+            }
             if (pic.m.timestamp == i) {
                 return keptRgba(v, i, w, h, err, errCap);
             }

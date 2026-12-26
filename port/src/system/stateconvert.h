@@ -93,8 +93,8 @@ void stateConvertResultFree(StateConvertResult* r);
 
 /* The last step of stateConvert, on the reader's body it made: every word there the reader's game takes for an
  * address, by the reader's schema alone, names the reader's game's own memory, code or constants, or what a part
- * saves of the platform's; one that names anything else is taken out (null, a list's end; a decode warning in out,
- * which gets nothing else), whatever the writer's state and schema held. In a state a game saved there is none.
+ * saves of the platform's. Any other address is cleared or replaced by a list end. This gives a decode warning
+ * except for spent drawing links and idle command addresses into retired widescreen buffers at a safe point.
  * 1 on success; 0 with a message in err when the memory's blocks do not make a chain inside the reader's memory, or
  * memory ran out. */
 int stateConvertGuard(uint8_t* body, size_t size, const StateSchema* reader, int stackless, StateConvertResult* out,

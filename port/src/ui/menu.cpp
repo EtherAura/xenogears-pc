@@ -39,6 +39,7 @@ extern "C" {
 #include "cd/regional.h"
 #include "cd/setup.h"
 #include "spu/output.h"
+#include "system/achievements.h"
 #include "system/arena.h"
 #include "system/engine.h"
 #include "system/env.h"
@@ -78,14 +79,14 @@ const char* const listLines[SECTION_COUNT] = {
     N_("Depth of field, light, shadows, fog and colour for the scene. Enhanced engine only."),
     N_("Volume, headphone sound and the Japanese voices."),
     N_("Controller, button and key bindings, vibration, mouse, and a touch pad on touchscreens."),
-    N_("Free camera, first-person view and the camera stick."),
+    N_("Free camera, battle camera, first-person view and the camera stick."),
     N_("The keys and buttons that work in this menu and in the game."),
     N_("Speed, 60 Hz and motion smoothing, and fixes to the original game."),
     N_("Difficulty, encounters, EXP and gold, help in battle, and cheats."),
     N_("Menu and game language, translations, text speed and subtitles."),
     N_("Folders of replacement art: textures, HUD, portraits, sprites, letters and movies."),
     N_("The game's own saves: two cards, their backups, saves to import or export, and the save folder."),
-    N_("Save or load the game anywhere: ten slots with pictures, and an undo."),
+    N_("Save or load the game anywhere: 30 slots with pictures, and an undo."),
 #ifdef XG_UPDATER
     N_("Engine, updates, this menu's size, discs and BIOS, version information."),
 #else
@@ -2844,6 +2845,7 @@ void frame(SDL_Window* window) {
             sfx::opened(); // and its sounds
         }
     }
+    skin::refreshArt();
     updateScale(window);
     ImGuiIO& io = ImGui::GetIO();
     const bool mousePrompt = st.mouseAsk || st.mouseAskOpen;
@@ -4359,6 +4361,7 @@ extern "C" int uiVBlank(void) {
 
 extern "C" int uiDiscSetup(const char* region, int flags, char* chosen, unsigned long size) {
     if (!begin()) return 0;
+    achievementsBeginSetup();
     if (!st.scriptLoaded) { st.scriptLoaded = true; loadScript(); }
     bool startup = (flags & UI_SETUP_STARTUP) != 0;
     discSetupOpened(region, (flags & UI_SETUP_NO_DISC) != 0, startup);
@@ -4593,6 +4596,7 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
             if (visibleWidth<16 || visibleHeight<24) text = nullptr;
         }
         if (!text && !pad && !notice && !pwSubs && !gameNotice && !timer && !card && !achOverlay) return;
+        skin::refreshArt();
         ImGui_ImplVulkan_NewFrame();
         gameStackForJava(ImGui_ImplSDL3_NewFrame); // (its cursor calls: pointer.h)
         ImGuiIO& io = ImGui::GetIO();

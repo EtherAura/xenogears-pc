@@ -8,6 +8,7 @@
 #include "main/debug_font.h"
 #include "battle/battle.h"
 #include "pc_arena.h"
+#include "pc_camera.h"
 
 extern sBattle800cdd40 partyBattleStats[3];
 extern sBattle800CEF10 mechaBattleStats[3];
@@ -283,6 +284,7 @@ void battleHandleInput(u8 arg0) {
                     newPadButtonForField = 0;
                     newPadButtonForDialogs &= 0x800;
                 }
+                newPadButtonForDialogs = pcBattleCameraButtons(newPadButtonForDialogs);
                 if (battleRunningVar1[0] != 0 || battleVar2->m2DB_turnEnded != 0) {
                     button = 0xFF;
                     break;

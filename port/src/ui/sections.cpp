@@ -7,6 +7,7 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 extern "C" int pcFreeCameraEnabled(void); /* port/src/system/freecam.c */
+extern "C" int pcBattleCameraMode(void); /* port/src/system/battlecam.c */
 extern "C" void pcFreeCameraSet(int on);
 extern "C" int pcFreeCameraWallTransparency(void);
 extern "C" void pcFreeCameraSetWallTransparency(int on);
@@ -2809,13 +2810,15 @@ void cameraSection() {
     opt::categories(); // its groups listed, one opened at a time
     opt::group(NC_("camera", "View"));
     if (opt::previewing())
-        opt::mainValue(tr(pcFreeCameraEnabled() ? N_("Free camera") : pcFirstPersonEnabled() ? N_("First-person look")
-                                                                                             : N_("Off")),
-                       "free_camera first_person_look");
-    enhancedEngineRow(N_("The Original engine is running: Free camera works on the world map only, and the other "
-                         "settings of this page need the Enhanced engine."));
-    if (opt::specRow("free_camera") && engineThis() == ENGINE_ENHANCED && touchRowsWanted()) // (else no right stick: pad.c)
-        hint("By touch: the touch pad's Buttons and sticks layout (Controls > Touch pad); its right stick is the camera's.");
+        opt::mainValue(tr(pcFreeCameraEnabled() ? N_("Free camera") : pcBattleCameraMode() ? N_("Battle camera")
+                          : pcFirstPersonEnabled() ? N_("First-person look") : N_("Off")),
+                       "free_camera battle_camera first_person_look");
+    enhancedEngineRow(N_("The Original engine is running: Battle camera works, Free camera on the world map only, "
+                         "and the other rows of View need the Enhanced engine."));
+    const char* const stickHint =
+        N_("By touch: the touch pad's Buttons and sticks layout (Controls > Touch pad); its right stick is the camera's.");
+    if (opt::specRow("free_camera") && touchRowsWanted()) hint(stickHint);
+    if (opt::specRow("battle_camera") && touchRowsWanted()) hint(stickHint);
     opt::specRow("free_camera_wall_transparency");
     if (opt::specRow("first_person_look") && touchRowsWanted())
         hint("By touch: the eye beside the touch pad's right stick (the Buttons and sticks layout).");
@@ -2953,11 +2956,12 @@ void hotkeysSection() {
             {fieldSpeedKeys, N_("on the field and the world map: field speed 1x, 2x, 4x (Gameplay > Field speed on)")},
             {"H, Select+Square", N_("the dialogue backlog: the text shown so far (Language & text > Dialogue backlog on)")},
         };
-        if (engineThis() == ENGINE_ENHANCED) {
+        if (engineThis() == ENGINE_ENHANCED)
             gameKeys.push_back({"V, L2+L3", N_("first-person look (Camera > View > First-person look on)")});
-            gameKeys.push_back(
-                {camKeys, N_("free camera: turn, tilt, zoom and return to the game's view (Camera > View > Free camera on)")});
-        }
+        gameKeys.push_back({camKeys, engineThis() == ENGINE_ENHANCED
+            ? N_("turn, tilt, zoom and return to the game's view (Camera > View > Free camera or Battle camera)")
+            : N_("turn, tilt, zoom and return to the game's view in battles (Camera > View > Battle camera)")});
+        gameKeys.push_back({"L2, R3", N_("hold L2 and move the right stick up or down to zoom. R3 resets the view.")});
         drawHotkeyTable("game_hotkeys", gameKeys);
         ImGui::Dummy(ImVec2(0, 4 * scale()));
         ImGui::PushStyleColor(ImGuiCol_Text, skin::textHint);
@@ -5503,6 +5507,7 @@ void setupWizardStep2() {
     }
     fullscreenRow(window(), true);
     resolutionRow(true);
+    achievementsRows(true);
     if (!simple && row("Settings")) {
         if (opt::actionRow({{tr("Configure")}}) == 0) openPreGameSettings();
         hint("Open the full F1 settings menu.");
@@ -5537,6 +5542,7 @@ void setupPresets() {
     opt::beginPage("setup-presets", -1);
     opt::group(N_("Presets"));
     opt::presetRows(false, setup.first);
+    achievementsRows(true);
     opt::endPage();
 }
 

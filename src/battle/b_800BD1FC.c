@@ -6,8 +6,11 @@
 #include "common.h"
 #include "main/debug_font.h"
 #ifdef PLATFORM_PC
+#include "battle_loader/battle_loader.h"
+#include "pc_camera.h"
 #include "pc_wide.h"
 #include "pc_interpolation.h"
+#include "pc_host.h"
 #include "field_mecha/mecha.h"
 #include "pc_speedup.h"
 #include "pc_scene.h"
@@ -78,6 +81,9 @@ s32 mecha_battle_op3(void);
 #include "pollhost.h"
 #include "main/filesystem.h"
 extern s32 battleRenderCount;
+#ifdef PLATFORM_PC
+extern s32 battleCameraMode;
+#endif
 extern s16 spriteCallback2Var4;
 extern s32 fieldDrawEnvsInitialized;
 extern u16 isFxFragmentsSetup;
@@ -818,6 +824,9 @@ void battleRender(void) {
 #endif
     clearShapeTransfertTableEntry(battleBssBlock.m8C84_oddOrEven);
     updateBattleCamera();
+#ifdef PLATFORM_PC
+    pcBattleCameraStep(battleCameraMode, currentBattleConfig.m2_arenaId);
+#endif
     renderBattleScene();
     setCurrentRenderingMatrix(&battleCameraBlock.m20_renderingMatrix);
     setCharacterRenderingOT(battleBssBlock.m8C54_currentOT);
@@ -828,6 +837,12 @@ void battleRender(void) {
     STACK_SWITCH(PSX_SCRATCH(0x1F8003FC));
     uploadCharacterSprites();
     execSpritesCallbacksList1();
+#ifdef PLATFORM_PC
+    /* Sprite scripts (including 0xBC) read the game's matrix. */
+    if (pcBattleCameraEnd(&battleCameraBlock.m20_renderingMatrix)) {
+        setCurrentRenderingMatrix(&battleCameraBlock.m20_renderingMatrix);
+    }
+#endif
     execSpritesCallbacksList2();
     i = spriteCallback2Var4;
     while (--i != -1) {
@@ -850,6 +865,11 @@ void battleRender(void) {
     if (spriteCallback2Var4 > 4) {
         spriteCallback2Var4 = 4;
     }
+#ifdef PLATFORM_PC
+    if (fieldDrawEnvsInitialized == 0) {
+        spriteCallback2Var4 = pcBattleExtraTicks(spriteCallback2Var4);
+    }
+#endif
     battleBssBlock.m8DAC_frameRate = spriteCallback2Var4 + fieldDrawEnvsInitialized;
     if (fieldDrawEnvsInitialized == 0) {
 #ifdef PLATFORM_PC
@@ -865,6 +885,7 @@ void battleRender(void) {
     shapeTransfert();
 #ifdef PLATFORM_PC
     pcDrawSceneOTag(&battleBssBlock.m8C50_currentRenderStruct->m70_ot[0xFFF], &battleBssBlock.m8C50_currentRenderStruct->m70_ot[2]);
+    pcVSyncFlipMark(); /* a vblank before this draw cannot show it */
     pcInterpolationFrameEnd();
     battlePreviewEndFrame();
 #else

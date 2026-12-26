@@ -10,6 +10,7 @@
 #include "pc_retail_heap.h"
 #ifdef PLATFORM_PC
 #include "pc_gameplay.h"
+#include "pc_camera.h"
 #include "pc_wide.h"
 #endif
 #include "psyq.h"
@@ -630,11 +631,26 @@ void setupSpriteActorTransform(SpriteActorCore* actor) {
 }
 
 void renderSpriteActor(SpriteActorCore* actor, OTag* ot) {
+#ifdef PLATFORM_PC
+    /* From behind the fighters the other side faces the opponent. The
+     * anchor and the picture change together, for this draw alone. */
+    int mirror = isBattleOverlayLoaded && pcBattleCameraMirrored();
+    if (mirror) {
+        actor->mAC_x2_facing ^= 1;
+        actor->m3C_x3_flipX ^= 1;
+    }
+#endif
     setupSpriteActorTransform(actor);
     submitSpriteActorToRendering(actor, ot);
     if (actor->m3C_x2) {
         renderSpriteSquishedShadow(actor, ot);
     }
+#ifdef PLATFORM_PC
+    if (mirror) {
+        actor->mAC_x2_facing ^= 1;
+        actor->m3C_x3_flipX ^= 1;
+    }
+#endif
 }
 
 void renderSpriteActorUpperPart(SpriteActorCore* actor, OTag* ot, s32 arg2) {

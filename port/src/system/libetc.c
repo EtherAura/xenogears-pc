@@ -35,8 +35,8 @@ static s32 videoMode;
  * a busy wait for the vblank). The host's presentation only, never a state. */
 static int pollRun;
 static uint32_t pollCount;
-/* The vblank a picture between reached (pcVSyncFlipMark): the main flip's
- * catch-up counts from it when it is later than lastVSync. Host only. */
+/* The vblank reached by a field picture between ticks or a battle draw
+ * (pcVSyncFlipMark). Catch-up counts from it if later than lastVSync. */
 static uint32_t flipMark;
 
 void etcVBlank(void) {
@@ -116,10 +116,13 @@ s32 VSync(s32 mode) {
  * explicit waits in fades, loading, the field's final frame cap and slower
  * authored modes still call VSync. `site` is the game's call, as VSync's
  * return address is (the replay tells the callers apart by it). */
-static void mainFlipVSync(const void* site) {
+static int mainFlipCatchUp(void) {
     int64_t replay;
-    int catchUp = speedupEnabled() && !netplayActive() && !slowdownLogVBlank(&replay);
-    vsyncWork(0, catchUp);
+    return speedupEnabled() && !netplayActive() && !slowdownLogVBlank(&replay);
+}
+
+static void mainFlipVSync(const void* site) {
+    vsyncWork(0, mainFlipCatchUp());
     slowdownVSyncReturn(site);
 }
 
@@ -138,7 +141,10 @@ void pcFieldVSync(void) {
  * picture never shown and the next vblank showing the same again. The frame
  * between marks the vblank it reached; the catch-up counts from the later of
  * the two (a mark after a state load that lies outside lastVSync..now is
- * ignored). The stepped clock never catches up (hwWaitVSyncSince). */
+ * ignored). In battle a vblank can fall between the flip and the ordering
+ * table, e.g. during sprite uploads. Mark the draw so the next flip cannot
+ * spend that vblank and put two draws in the same interval.
+ * The stepped clock never catches up (hwWaitVSyncSince). */
 void pcVSyncFlipMark(void) {
     if (pcPhotoDrawing()) return;
     flipMark = hwVSyncCount();
@@ -150,6 +156,17 @@ static uint32_t flipSince(void) {
         return flipMark;
     }
     return lastVSync;
+}
+
+/* Battle runs one update plus one per vblank spent drawing. Native VSync
+ * always waits one more vblank for the base update. When the real-time
+ * flip can use a vblank already counted by the game, reserve it for that
+ * update. Never add ticks for time outside the game's measurement. */
+int pcBattleExtraTicks(int measured) {
+    if (measured <= 0 || hwSteppedClock() || !mainFlipCatchUp() || pcPhotoDrawing()) return measured;
+    uint32_t elapsed = hwVSyncCount() - lastVSync;
+    if (elapsed && elapsed <= (uint32_t)measured) return (int)elapsed - 1;
+    return measured;
 }
 
 /* The Enhanced engine's pictures between two vblanks (xg-hbc.19.4): a loop

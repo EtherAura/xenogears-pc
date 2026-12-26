@@ -65,6 +65,8 @@ static int testPwJpControls;
 int pcPerfectWorks(int feature) { return feature == PW_JP_CONTROLS && testPwJpControls; }
 int perfectWorksJapaneseControlsData(void) { return testPwJpControls; }
 extern int padCameraFeatures(void);
+static int battleCamera;
+int pcBattleCameraShown(void) { return battleCamera; }
 
 static int fixtureReplay, fixtureMissed;
 static int64_t fixtureReplayOffset;
@@ -1940,6 +1942,38 @@ int main(int argc, char** argv) {
         CHECK(!padCameraInvertX() && !padCameraInvertY());
         /* freecam.c is not linked into pad_profiletest: weak pcFreeCameraEnabled stays NULL. */
         CHECK(padCameraFeatures() == 0);
+        battleCamera = 1;
+        CHECK(padCameraFeatures() == 1);
+        battleCamera = 0;
+        CHECK(padCameraFeatures() == 0);
+        /* A physical right stick click between vblanks, one held across
+         * samples, and a press taken by a camera running at half rate. */
+        CHECK(SDL_SetJoystickVirtualButton(pj, SDL_GAMEPAD_BUTTON_RIGHT_STICK, true));
+        SDL_UpdateJoysticks();
+        CHECK(SDL_SetJoystickVirtualButton(pj, SDL_GAMEPAD_BUTTON_RIGHT_STICK, false));
+        SDL_UpdateJoysticks();
+        STICK(16384, 0);
+        CHECK(recenter && turn > 0);
+        STICK(0, 0);
+        CHECK(!recenter);
+        CHECK(SDL_SetJoystickVirtualButton(pj, SDL_GAMEPAD_BUTTON_RIGHT_STICK, true));
+        STICK(0, 0);
+        CHECK(recenter);
+        padVBlank();
+        CHECK(SDL_SetJoystickVirtualButton(pj, SDL_GAMEPAD_BUTTON_RIGHT_STICK, false));
+        STICK(0, 0);
+        CHECK(recenter);
+        STICK(0, 0);
+        CHECK(!recenter);
+        SDL_Event home = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_HOME, .down = true}};
+        CHECK(SDL_PushEvent(&home));
+        home.type = SDL_EVENT_KEY_UP;
+        home.key.down = false;
+        CHECK(SDL_PushEvent(&home));
+        STICK(0, 0);
+        CHECK(recenter);
+        STICK(0, 0);
+        CHECK(!recenter);
         STICK(16384, -16384); /* half right, half up: (0.5 - 0.2) / 0.8 */
         CHECK(NEAR(turn, 0.375f) && NEAR(tilt, 0.375f) && zoom == 0);
         STICK(6000, 6000); /* inside the dead zone */
@@ -1964,6 +1998,10 @@ int main(int argc, char** argv) {
         SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
         STICK(16384, 16384);
         CHECK(NEAR(turn, -0.375f) && NEAR(tilt, 0.375f) && zoom == 0);
+        SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MAX);
+        STICK(0, 16384);
+        CHECK(NEAR(tilt, 0.375f) && !zoom); /* L2 alone modifies the stick */
+        SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
         float dx = 10, dy = -4;
         padCameraMouse(&dx, &dy);
         CHECK(dx == -10 && dy == 4);

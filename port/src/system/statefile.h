@@ -59,6 +59,7 @@ extern "C" {
 #endif
 
 #define STATE_FORMAT 1
+#define STATE_SLOTS 30 /* numbered save slots, shared with the engine-restart handoff */
 #define STATE_MAC_SIZE 32 /* a MAC's tag, and stateDigest's */
 #define STATE_PK_SIZE 32
 #define STATE_SIG_SIZE 64
@@ -96,7 +97,7 @@ typedef struct {
 
 typedef struct {
     uint32_t targetEngine;
-    uint32_t slot; /* 1..10 for slot load, 0 for explicit path */
+    uint32_t slot; /* 1..STATE_SLOTS for slot load, 0 for explicit path */
     uint32_t starterPid;
     int64_t createdAt;
     uint8_t fileDigest[STATE_MAC_SIZE];
@@ -347,7 +348,7 @@ int stateFileCheckStored(const char* path, char* why, size_t whySize);
  * the settings file's path or the folder beside it is longer than 1099 bytes:
  * a path is never cut, as that names another folder. */
 const char* stateDir(void);
-/* A slot's file: slot1.xgs..slot10.xgs, undo.xgs (STATE_UNDO). (stateslots.c keeps the state a
+/* A slot's file: slot<n>.xgs, undo.xgs (STATE_UNDO). (stateslots.c keeps the state a
  * save replaced beside them: slot<n>.replaced.xgs.) 0 without a slots' folder, or when the name
  * does not fit out's size (out is then not to be used). */
 int stateSlotPath(int slot, char* out, size_t size);

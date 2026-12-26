@@ -57,6 +57,20 @@ static int poseFiles(const char* root, uint64_t key, int w, int h, int scale, in
     snprintf(path,sizeof(path),"%s/%s/poses/%016" PRIx64 ".indices.png",root,texturePackVersion(),key);
     int ok=sf && SDL_SavePNG(sf,path); SDL_DestroySurface(sf); free(px); return ok;
 }
+/* A two-colour strip moving two native texels right inside the same bounds. */
+static int stripPose(const char* root, uint64_t key, int offset) {
+    if (!poseFiles(root,key,16,16,8,0)) return 0;
+    uint8_t pixels[128*128*4];
+    for (int y=0;y<128;y++) for (int x=0;x<128;x++) {
+        int u=x-offset;
+        uint8_t* p=pixels+4*(y*128+x);
+        memset(p,u<0 || u>=64 ? 0 : u<32 ? 2 : 12,3);
+        p[3]=255;
+    }
+    char path[3400];
+    snprintf(path,sizeof(path),"%s/%s/poses/%016" PRIx64 ".indices.png",root,texturePackVersion(),key);
+    return packPngAt(path,128,128,pixels);
+}
 static void waitPreloads(void) { for (int i=0;i<4000 && texturePackPreloadPending();++i) SDL_Delay(5); }
 #ifdef XG_TEST_PACK_DIR
 /* Both passes look for default libraries only in the test's scratch folder. */
@@ -303,6 +317,9 @@ int main(int argc, char** argv) {
             for (size_t i=0;i<2048u*2048u;++i) { seed=seed*1664525u+1013904223u; memset(noise+i*4,(int)(seed>>28),3); noise[i*4+3]=255; }
             CHECK(packPng(argv[1],&pg[k],1,2048,2048,noise));   /* 8x, about 2 MB: above ASYNC_FROM */
         }
+        DecodedTexture title={0};
+        title.request=(TextureRequest){0,0,0,0,0,255,224,0,0}; title.depth=15; title.texelKey=0x7a05;
+        CHECK(packPng(argv[1],&title,0,255*8,224*8,noise));
         free(noise);
         char rooms[3400], ini[3400];
         snprintf(rooms,sizeof(rooms),"%s/%s/rooms.txt",argv[1],texturePackVersion());
@@ -337,6 +354,20 @@ int main(int argc, char** argv) {
         pcSpritePackPreload(7,-1); texturePackStats(&stats); CHECK(stats.pageSync==2 && stats.pagePreloads==0 && !texturePackPreloadPending());
         CHECK(texturePackSample(&pg[0],pg[0].request,0,&s)); texturePackStats(&stats); CHECK(stats.pageWaits==0 && stats.pageNative==0);
         settingsSet("texture_pack_sync","0");
+        /* The movie outlasts field 490's initial wait window. The first direct-colour title draw
+         * still needs the replacement immediately. Indexed pages and other rooms stay asynchronous. */
+        texturePackReload(); testField=490;
+        CHECK(!texturePackSample(&pg[2],pg[2].request,0,&s));
+        testVblank+=1200;
+        CHECK(texturePackSample(&title,title.request,0,&s) && s.scale==8);
+        CHECK(texturePackSample(&title,title.request,0,&s));
+        texturePackStats(&stats); CHECK(stats.pageSync==1 && stats.pageNative==1 && stats.pageWaits==0);
+        texturePackReload(); testField=8;
+        CHECK(!texturePackSample(&title,title.request,0,&s));
+        testField=490;
+        CHECK(texturePackSample(&title,title.request,0,&s) && s.scale==8);
+        texturePackReload();   /* release any loader still reading the fixture before removing it */
+        packPath(path,sizeof(path),argv[1],&title,0); CHECK(SDL_RemovePath(path));
         for (int k=0;k<4;++k) { packPath(path,sizeof(path),argv[1],&pg[k],1); CHECK(SDL_RemovePath(path)); }
         CHECK(SDL_RemovePath(rooms)); CHECK(rawFile(ini,meta,sizeof(meta)-1)); testField=-1; texturePackReload();
     }
@@ -600,7 +631,97 @@ int main(int argc, char** argv) {
         CHECK(SDL_RenamePath(own,other)); texturePackReload(); CHECK(textureSpriteCelEnabled());
         pose=texturePoseGet(villager[0]); CHECK(pose && pose->w==4 && pose->indices[0]==3);
         CHECK(SDL_RenamePath(other,own));
+        texturePackReload();
+        CHECK(stripPose(sprites,1,24) && stripPose(sprites,2,40) && stripPose(sprites,3,40) && stripPose(sprites,4,32));
+        const SpritePose* from=texturePoseGet(1);
+        const SpritePose* to=texturePoseGet(2);
+        CHECK(from && to && texturePoseGet(3) && texturePoseGet(4));
+        float weight;
+        CHECK(!texturePoseStep(1,2,3,0,4,&weight) && !texturePoseStep(1,2,3,4,4,&weight));
+        CHECK(!texturePoseStep(1,2,3,1,POSE_MOTION_TICKS+1,&weight));
+        /* Use both sides of a real midpoint. The drawing itself, including
+         * its authored anchor, must win at the middle of the transition. */
+        CHECK(texturePoseStep(1,2,4,1,4,&weight) && weight==0.5f);
+        CHECK(texturePoseStep(1,2,4,2,4,&weight)==texturePoseGet(4) && weight==0);
+        CHECK(texturePoseStep(1,2,4,3,4,&weight) && weight==0);
+        CHECK(texturePoseStep(1,2,4,2,3,&weight)==texturePoseGet(4));
+        texturePackPoseCache(&bytes,&peak,&limit);
+        size_t original=bytes;
+        uint64_t prev=from->revision;
+        int last=24;
+        for (unsigned i=1;i<=3;i++) {
+            const SpritePose* step=texturePoseStep(1,2,3,i,4,&weight);
+            CHECK(step && step->revision!=prev && step->revision!=to->revision);
+            CHECK(step==texturePoseStep(1,2,3,i,4,&weight));
+            int left=step->w*8;
+            for (int x=0;x<step->w*8;x++) {
+                int index=step->indices[step->h*4*step->w*8+x];
+                CHECK(index==0 || index==2 || index==12);
+                if (index && x<left) left=x;
+            }
+            left-=(step->w-16)*4;
+            CHECK(left>last && left<40);
+            last=left; prev=step->revision;
+        }
+        texturePackPoseCache(&bytes,&peak,&limit);
+        CHECK(bytes>original && peak>=bytes && bytes<=limit);
+        /* Two names can share a drawing. Match any common part and
+         * keep the synthetic samples out of normal library lookups. */
+        const char owners[]="other 1 16 16 8 -1\ndoll 1 16 16 8 -1\ndoll 2 16 16 8 -1\nstranger 3 16 16 8 -1\n"
+                            "doll 5 16 16 8 -1\ndoll 6 80 50 8 -1\ndoll 7 78 52 8 -1\n";
+        snprintf(file,sizeof(file),"%s/poses.tsv",sprites);
+        CHECK(rawFile(file,owners,sizeof(owners)-1));
+        CHECK(stripPose(sprites,5,88));
+        CHECK(poseFiles(sprites,6,80,50,8,3) && poseFiles(sprites,7,78,52,8,3));
+        texturePackReload();
+        CHECK(texturePoseGet(1) && texturePoseGet(2) && texturePoseGet(3) && texturePoseGet(5));
+        CHECK(!texturePoseGet(10) && !texturePoseGet(11) && !texturePoseGet(12));
+        CHECK(!texturePoseStep(1,3,11,1,2,&weight)); /* unrelated actor */
+        CHECK(!texturePoseStep(1,5,12,1,2,&weight)); /* disjoint silhouettes */
+        const SpritePose* half=texturePoseStep(1,2,10,1,2,&weight);
+        CHECK(half && weight==0.5f && !texturePoseGet(10));
+        CHECK(texturePoseStep(1,2,10,3,6,&weight)==half);
+        CHECK(texturePoseStep(1,2,10,2,6,&weight)!=half);
+        CHECK(texturePoseGet(6) && texturePoseGet(7) && !texturePoseGet(13));
+        CHECK(texturePoseStep(6,7,13,1,6,&weight));
+        /* A pair of swapped, mirrored world-map cells. The transition
+         * endpoints are borrowed for motion only, never a library hit. */
+        TextureRequest cell={5,0,0,40,100,8,10,0,0};
+        const DecodedTexture* dc=textureCacheGet(cell);
+        uint8_t pixels[64*80*4];
+        for (int i=0;i<64*80;++i) { memset(pixels+i*4,(i%64)<32?3:7,3); pixels[i*4+3]=255; }
+        CHECK(dc && packPng(sprites,dc,1,64,80,pixels));
+        PoseGroup body={.n=2,.part={{.cell=cell,.sx={0,8,0},.sy={0,0,10},.space=1},
+                                    {.cell=cell,.sx={16,8,16},.sy={0,0,10},.space=1}},.key=14};
+        CHECK(!texturePoseGet(body.key));
+        const SpritePose* assembled=texturePoseFromCells(&body);
+        CHECK(assembled && assembled->w==16 && assembled->h==10 && assembled->scale==8);
+        CHECK(assembled->indices[0]==3 && assembled->indices[63]==7 &&
+              assembled->indices[64]==7 && assembled->indices[127]==3);
+        CHECK(!texturePoseGet(body.key) && texturePoseFromCells(&body)==assembled);
+        body.part[1].cell.clut=1;
+        CHECK(!texturePoseFromCells(&body)); /* a cached pose must still check the palettes */
+        body.key=15;
+        CHECK(!texturePoseGet(15) && !texturePoseFromCells(&body));
+        body.part[1].cell.clut=0;
+        body.part[1].cell.u+=1;
+        CHECK(texturePoseFromCells(&body));
+        CHECK(!texturePoseGet(16) && texturePoseStep(14,15,16,1,2,&weight));
+        /* Overlap the two cells. The first packet submitted is on top. */
+        body.key=18;
+        body.part[1].cell=cell;
+        body.part[1].sx[0]=body.part[1].sx[2]=8;
+        body.part[1].sx[1]=0;
+        CHECK(!texturePoseGet(18));
+        assembled=texturePoseFromCells(&body);
+        CHECK(assembled && assembled->w==8 && assembled->indices[0]==3 && assembled->indices[63]==7);
+        body.key=17;
+        body.part[0].sx[1]=0;
+        CHECK(!texturePoseGet(17) && !texturePoseFromCells(&body));
+        texturePackPoseCache(&bytes,&peak,&limit);
+        CHECK(bytes>original && peak>=bytes && bytes<=limit);
         settingsSet("sprite_preload","1"); settingsSet("sprite_packs","none"); texturePackReload();
+        texturePackPoseCache(&bytes,&peak,&limit); CHECK(bytes==0);
     }
     /* A truncated native version path must never select an existing prefix directory. */
     {

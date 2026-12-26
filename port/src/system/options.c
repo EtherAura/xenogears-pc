@@ -258,8 +258,9 @@ int portBootMode(void) {
     if (mode == PORT_START_ENVIRONMENT) {
         const char* s = envText("XG_BOOT_MODE");
         if (s != NULL) {
-            mode = atoi(s);
-            return mode >= 0 && mode <= 6 ? mode : -1;
+            char* end;
+            long n = strtol(s, &end, 0);
+            return end != s && *end == '\0' && n >= 0 && n <= 6 ? (int)n : -1;
         }
         mode = -1;
     }

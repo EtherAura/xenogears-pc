@@ -3,6 +3,9 @@
 #include "psyq.h"
 #include "gte.h"
 #include "pc_geometry.h"
+#ifdef PLATFORM_PC
+#include "pc_camera.h"
+#endif
 #include "pc_interpolation.h"
 #include "stack.h"
 #include "main/memory.h"
@@ -658,6 +661,9 @@ void submitMechaForRendering_battle(sLoadedMechas* mecha, MATRIX* m1, MATRIX* m2
             sp20->t[0] = v2.vx;
             sp20->t[1] = mecha->m60_groundY;
             sp20->t[2] = v2.vz;
+#ifdef PLATFORM_PC
+            MATRIX shadow = *sp20;
+#endif
             CompMatrix(m1, sp20, sp20);
             s = mecha->m1C_scale - (mecha->m60_groundY - mecha->m4_bones->m5C_translation[1]) / 4;
             if (s < 0) {
@@ -709,6 +715,10 @@ void submitMechaForRendering_battle(sLoadedMechas* mecha, MATRIX* m1, MATRIX* m2
             }
             z >>= gDepthDivider;
             addPrim(ot + z, &mecha->mB8_Polys[oddOrEven]);
+#ifdef PLATFORM_PC
+            /* Gear animation sounds use this depth as their volume. */
+            z = pcBattleCameraSoundDepth(&shadow, s, mecha->m24_dimensions[1], mecha->m24_dimensions[2], gDepthDivider, z);
+#endif
             if (z > 0x2D8) {
                 z = 0x2D8;
             }

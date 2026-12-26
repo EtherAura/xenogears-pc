@@ -2,8 +2,8 @@
  * The movie pack's readers (moviepack.c): how far ahead of the movie they read
  * and how many pictures stay in memory, by the pictures' size. Without a GPU, a
  * video or a pack: the video decoder, the renderer and the texture pack are
- * stand-ins below, and a "decoded" picture is memory nobody writes, so the large
- * sizes cost next to none.
+ * stand-ins below. Only the first pixel, a frame number, is written so the
+ * large sizes cost next to none.
  *
  * Frames 1 to 40 of a stream complete one after another, each once the readers
  * rest after the one before. At rest, for every frame f:
@@ -67,7 +67,7 @@ static int checks, failures;
 #define WAIT_MS 20000  /* for the readers to rest; they take a few milliseconds */
 #define LATE_MS 50     /* the same once they have not: only to say how far the other frames get */
 #define HELD_MS (2 * WAIT_MS) /* a held decode or close goes on by itself after this: only when a check hangs */
-#define FRAME_NS (1000000000 / 15)
+static int frameNs = 1000000000 / 15;
 
 typedef struct {
     const char* name;
@@ -168,12 +168,12 @@ int movieVideoFrames(const MovieVideo* v) {
 
 int64_t movieVideoTime(const MovieVideo* v, int i) {
     (void)v;
-    return (int64_t)i * FRAME_NS;
+    return (int64_t)i * frameNs;
 }
 
 int movieVideoFrameAt(const MovieVideo* v, int64_t t) {
     (void)v;
-    return t < 0 ? -1 : (int)(t / FRAME_NS);
+    return t < 0 ? -1 : (int)(t / frameNs);
 }
 
 uint8_t* movieVideoDecode(MovieVideo* v, int i, int* w, int* h, char* err, size_t errCap) {
@@ -198,7 +198,9 @@ uint8_t* movieVideoDecode(MovieVideo* v, int i, int* w, int* h, char* err, size_
     }
     *w = playing->w;
     *h = playing->h;
-    return malloc((size_t)playing->w * playing->h * 4);
+    uint8_t* rgba = malloc((size_t)playing->w * playing->h * 4);
+    if (rgba) memcpy(rgba, &frame, sizeof(frame));
+    return rgba;
 }
 
 /* ---- stand-ins: the texture pack, texture discovery, VRAM and the renderer ---- */
@@ -241,11 +243,13 @@ int gvkHiScale(void) {
     return 1;
 }
 
+static int slicePicture;
 int gvkHiPicture(int x0, int y0, int x1, int y1, const uint8_t* rgba, int w, int h, uint64_t id, int fx, int fy,
                  int fw, int fh, int mask) {
-    (void)x0, (void)y0, (void)x1, (void)y1, (void)rgba, (void)w, (void)h, (void)id;
+    (void)x0, (void)y0, (void)x1, (void)y1, (void)w, (void)h, (void)id;
     (void)fx, (void)fy, (void)fw, (void)fh, (void)mask;
-    return 0;
+    memcpy(&slicePicture, rgba, sizeof(slicePicture));
+    return 1;
 }
 
 /* ---- the checks ---- */
@@ -294,7 +298,7 @@ static int bufferOf(int f) {
 
 static int shows(const Case* c, int f) {
     MoviePicture p;
-    return moviePackPicture(0, bufferOf(f), 320, 224, &p) && (uint32_t)p.id == (uint32_t)f && p.w == c->w &&
+    return moviePackPicture(0, bufferOf(f), 320, 224, 0, &p) && (uint32_t)p.id == (uint32_t)f && p.w == c->w &&
            p.h == c->h;
 }
 
@@ -350,7 +354,7 @@ static void play(const Case* c) {
 static int ask(int f, int complete) {
     MoviePicture p;
     if (complete) {
-        return moviePackPicture(0, bufferOf(f), 320, 224, &p);
+        return moviePackPicture(0, bufferOf(f), 320, 224, 0, &p);
     }
     moviePackSlice(f, 0, 0, 320, 16, 0, 0, 320, 224, 0);
     return 0;
@@ -613,6 +617,73 @@ static void ended(void) {
     printf("moviepackreadertest: ended: the video opened %d times, closed %d\n", seen.opens, seen.closes);
 }
 
+/* The display flips after the second buffer is uploaded. A repeated present,
+ * a missing vblank, the counter wrapping and a long hold all follow the
+ * display's own clock. The next STR frame always starts on its own picture. */
+static void highRate(void) {
+    static const Case c = {"60 fps", 3088, 2160, 0, 4, 8, 0, 8};
+    playing = &c;
+    seen.asked = seen.misordered = seen.peak = seen.opens = seen.closes = 0;
+    frameNs = 1000000000 / 60;
+    moviePackBegin(1, 5, 1);
+    moviePackFrame(1, 0, bufferOf(1), 480, bufferOf(1) + 224, 1);
+    MoviePicture p;
+    Reading r;
+    uint32_t vb = UINT32_MAX - 2;
+    for (int f = 1; f <= 15; f++) {
+        for (int phase = 0; phase < 4; phase++, vb++) {
+            int index = (f - 1) * 4 + 1 + phase;
+            EXPECT(rest(&c, index - 1, WAIT_MS, &r));
+            if (phase == 2) {
+                int y = bufferOf(f + 1);
+                moviePackFrame(f + 1, 0, y, 480, y + 224, 1);
+            }
+            for (int pause = 0; pause < 2; pause++) {
+                EXPECT(moviePackPicture(0, bufferOf(f), 320, 224, vb, &p) && (int)(uint32_t)p.id == index);
+            }
+        }
+    }
+    MoviePackStats stats;
+    moviePackStats(&stats);
+    EXPECT(stats.shown == 60 && stats.invalid == 0 && stats.late == 0 && stats.missing == 0);
+    EXPECT(moviePackPicture(0, bufferOf(15), 320, 224, vb + 10, &p) && (uint32_t)p.id == 60);
+    EXPECT(moviePackPicture(0, bufferOf(16), 320, 224, vb + 11, &p) && (uint32_t)p.id == 61);
+    EXPECT(moviePackPicture(0, bufferOf(16), 320, 224, vb + 13, &p) && (uint32_t)p.id == 63);
+    moviePackShutdown();
+    EXPECT(seen.misordered == 0 && seen.peak <= c.peak);
+    /* A nonzero start and a loop are also on the STR timeline. */
+    seen.asked = 0;
+    moviePackBegin(1, 5, 21);
+    moviePackFrame(21, 0, 0, 480, 224, 1);
+    EXPECT(rest(&c, 81, WAIT_MS, &r));
+    EXPECT(moviePackPicture(0, 0, 320, 224, 1000, &p) && (uint32_t)p.id == 81);
+    EXPECT(moviePackPicture(0, 0, 320, 224, 1003, &p) && (uint32_t)p.id == 84);
+    moviePackBegin(1, 5, 21);
+    moviePackFrame(21, 0, 0, 480, 224, 1);
+    int ready = 0;
+    for (int i = 0; i < WAIT_MS && !ready; i++) {
+        ready = moviePackPicture(0, 0, 320, 224, 1004, &p) && (uint32_t)p.id == 81;
+        if (!ready) SDL_Delay(1);
+    }
+    EXPECT(ready);
+    moviePackShutdown();
+    /* A background drawn under sprites uses the STR picture at each
+     * slice upload, even when the video has the intervening pictures. */
+    seen.asked = 0;
+    moviePackBegin(1, 5, 1);
+    for (int f = 1; f <= 15; f++) {
+        moviePackFrame(f, 0, 0, 320, 224, 0);
+        int picture = (f - 1) * 4 + 1;
+        EXPECT(rest(&c, picture, WAIT_MS, &r));
+        slicePicture = 0;
+        moviePackSlice(f, 0, 0, 16, 224, 0, 0, 320, 224, 0);
+        EXPECT(slicePicture == picture);
+    }
+    moviePackShutdown();
+    frameNs = 1000000000 / 15;
+    printf("moviepackreadertest: 60 fps, 15 STR frames with four display samples each\n");
+}
+
 int main(void) {
     static const Case cases[] = {
         {"2560 x 1440", 2560, 1440, 0, 8, 13, 0, 14},
@@ -640,6 +711,7 @@ int main(void) {
         }
         refused();
         ended();
+        highRate();
     }
     EXPECT(SDL_RemovePath(video) && SDL_RemovePath(movies) && SDL_RemovePath(version) && SDL_RemovePath(root));
     SDL_DestroySemaphore(seen.go);

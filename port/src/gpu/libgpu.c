@@ -30,6 +30,7 @@
 #include "../system/savestate.h"
 #include "../system/env.h"
 #include "texture.h"
+#include "moviepack.h"
 #include "portrait_pack.h"
 #include "gte_pc.h"
 #include "pc_geometry.h"
@@ -45,6 +46,7 @@
 void ps1timeDrawSync(void) __attribute__((weak));
 void ps1timeGpuQueued(char what) __attribute__((weak));
 void startNotesPicture(void) __attribute__((weak));
+int moviePackTitleMove(int relocate) __attribute__((weak));
 static void queued(char what) {
     if (ps1timeGpuQueued != NULL) {
         ps1timeGpuQueued(what);
@@ -1360,9 +1362,20 @@ s32 MoveImage(RECT* rect, s32 x, s32 y) {
                       ((rect->w - 1) & 0x3FF) + 1, ((rect->h - 1) & 0x1FF) + 1);
         return 0;
     }
+    /* bootField copies the converted logo into the outgoing title strips.
+     * Give the display copy the same detail as the movie before it moves. */
+    if (moviePackTitleMove && !x && !y && rect->x == 0 && rect->y == 256 && rect->w == 320 &&
+        rect->h == 224 && moviePackTitleMove(0)) {
+        VRect frame = {0, 256, 319, 479};
+        hiresMarkDetail(frame);
+        wideLoad(frame);
+        wideMovieFrame();
+    }
     /* GP0(80h) sizes count from 1 and wrap like the hardware's. */
     gpuMove(rect->x & 0x3FF, rect->y & 0x1FF, x & 0x3FF, y & 0x1FF, ((rect->w - 1) & 0x3FF) + 1,
             ((rect->h - 1) & 0x1FF) + 1);
+    if (moviePackTitleMove && !x && !y && rect->x == 0 && rect->y == 240 && rect->w == 480 && rect->h == 240)
+        moviePackTitleMove(1);
     ps1timeGpuRect(PT_COPY, ((rect->w - 1) & 0x3FF) + 1, ((rect->h - 1) & 0x1FF) + 1);
     queued('M');
     requestDone();

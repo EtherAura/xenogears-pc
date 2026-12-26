@@ -110,15 +110,15 @@ variables, set the card paths.
 
 ![F1 > Save states](img/gameplay-states.png)
 
-Ten slots with a picture of each. F7 saves, F8 loads, F9 and Shift+F9 choose
-the slot. Shift+F8 undoes the last load, and Shift+F7 undoes the last save
-over a slot: the state it replaced is kept until the next such save. Memory
-cards are never changed by a state.
+There are 30 slots, each with a picture. F7 saves and F8 loads. F9 moves to
+the next slot and Shift+F9 to the previous one. Shift+F8 undoes the last load.
+Shift+F7 undoes the last save over a slot. The state it replaced is kept
+until the next such save. Memory cards are never changed by a state.
 
-F1 > Save states shows the ten pictures at once. Choose one to load it, save
-to it or delete it; New save takes the first empty slot, or the oldest when
-all are full. On a gamepad, with Save state buttons on there, Select+R1 saves
-to the selected slot and Select+L1 loads it.
+Scroll through the pictures in F1 > Save states. Choose one to load it,
+save to it or delete it. New save takes the first empty slot, or the oldest
+when all are full. On a gamepad, with Save state buttons on there, Select+R1
+saves to the selected slot and Select+L1 loads it.
 
 **Sharing between devices.** To move a portable slot to another device, open
 F1 > Save states, pick the slot, and choose **Share save state...** (on

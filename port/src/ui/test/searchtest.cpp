@@ -1238,6 +1238,28 @@ void checkOtherVersionsStates() {
 // What the Save states page was doing when the menu closed is over when it opens again.
 void checkStatesReopen() {
     using namespace menu;
+    // Enter from the commands. With menu_reopen on, F1 deliberately restores
+    // the old cursor, which need not be on the current F7/F8 slot.
+    withStatesPage(0, [](StatesPage& page) {
+        page.close();
+        stateSelectSlot(1);
+        page.tap(SDL_SCANCODE_F9, SDLK_F9, SDL_KMOD_LSHIFT);
+        expect(stateSelectedSlot() == STATE_SLOTS, "Shift+F9 wraps to the final slot");
+        page.tap(SDL_SCANCODE_F9, SDLK_F9);
+        expect(stateSelectedSlot() == 1, "F9 wraps back to the first slot");
+        page.tap(SDL_SCANCODE_F9, SDLK_F9, SDL_KMOD_LSHIFT);
+        page.reopen();
+        showSetupSection(STATES);
+        for (int i = 0; i < 30; ++i) page.draw();
+        ImGuiWindow* pane = GImGui->NavWindow;
+        expect(pane && pane->Scroll.y > 0 && pane->InnerRect.Contains(
+                   ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]).GetCenter()),
+               "entering Save states brings the final selected slot into view");
+        page.confirm();
+        page.draw();
+        expect(modalOpen("##stateslot") && stateSelectedSlot() == STATE_SLOTS && page.kept(3),
+               "confirm opens the last slot without disturbing earlier saves");
+    });
     withStatesPage(1, [](StatesPage& page) {
         page.askDelete();
         page.close();
@@ -2852,7 +2874,8 @@ void checkRowBoxes() {
             {AUDIO, "Sound", "Audio > Sound", {"Output"}, false, false},
             {AUDIO, "Japanese audio", "Audio > Japanese audio", {"Japanese Disc 1", "Japanese Disc 2"}, true, false},
             {GAMEPLAY, "60 Hz & motion", "Gameplay > 60 Hz & motion", {"60 Hz fields"}, false, false},
-            {EFFECTS, "HD-2D preset", "Effects > HD-2D preset", {"Engine"}, false, false},
+            {EFFECTS, "HD-2D preset", "Effects > HD-2D preset",
+             {engineThis() == ENGINE_ORIGINAL ? "Engine" : "All effects"}, false, false},
             {CONTROLS, "Vibration", "Controls > Vibration", {"Vibration strength"}, false, false},
             {BATTLES, "Difficulty", "Battles > Difficulty", {"Reset difficulty"}, false, false},
             {BATTLES, "Encounters and rewards", "Battles > Encounters and rewards", {"Reset rewards"}, false, false},
@@ -6425,7 +6448,8 @@ void checkEngineRow() {
                 engineSetSetting(ENGINE_ORIGINAL);
                 openPage(keys, section, category.c_str());
                 expect(says("Engine | Original [ Switch to Enhanced... ]"), (where + "the engine that runs and the way to the other").c_str());
-                expect(says(section == CAMERA ? "Free camera works on the world map only" : "The Enhanced engine draws these effects"),
+                expect(says(section == CAMERA ? "Battle camera works, Free camera on the world map only"
+                                              : "The Enhanced engine draws these effects"),
                        (where + "its description says what the engine means there").c_str());
                 ask(offer, starts);
                 keys.tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
@@ -6522,6 +6546,8 @@ void checkEngineNotes() {
         openPage(keys, CAMERA, "camera\004View");
         keys.tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // from Engine to Free camera,
         expect(says("Turn and tilt the camera") && !says(engine), "Original: Free camera works there, on the world map");
+        keys.tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // and to Battle camera
+        expect(says("Turn and tilt the camera in battles") && !says(engine), "Original: Battle camera works too");
         keys.tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // and to Wall transparency
         inOrder({engine, "Fade walls and scenery"}, "Original: a row of the Enhanced engine says so first");
         engineSetSetting(ENGINE_ENHANCED);
@@ -6554,7 +6580,9 @@ void checkEngineNotes() {
         openPage(keys, GAMEPLAY, "60 Hz & motion");
         expect(says("| 20 and 15 fps rooms |") && !says("engine only"), "Enhanced: the 60 Hz rows have their choices");
         openPage(keys, CAMERA, "camera\004View");
-        keys.tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // from Free camera to Wall transparency
+        keys.tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // from Free camera to Battle camera
+        expect(says("Turn and tilt the camera in battles") && !says(engine), "Enhanced: Battle camera works");
+        keys.tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // and to Wall transparency
         expect(says("Fade walls and scenery") && !says(engine), "Enhanced: a row of its own needs no such sentence");
 
         if (voicesBefore) settingsSet("japanese_battle_voices", voicesBefore->c_str());
@@ -9331,9 +9359,9 @@ void checkWrappedLabelsAndOldNames() {
                (std::string("old-name Search: ") + check.query + " -> " + check.label).c_str());
     }
 
-    // Compare row y positions in a narrow pane (column 0 narrower than "Straight textures (perspective)",
-    // wider than "Short"): the short row keeps exact single-line pitch, the long label wraps to a second line.
-    auto measureRows = [](const char* middle) {
+    // Test wrapping within column 0 separately from a word too wide for it.
+    // The latter starts a new full-width table, with its own cell padding.
+    auto measureRows = [](const char* middle, bool fullWidth) {
         std::vector<float> ys;
         ImGui::GetIO().DisplaySize = ImVec2(960, 720);
         ImGui::NewFrame();
@@ -9343,7 +9371,12 @@ void checkWrappedLabelsAndOldNames() {
         opt::rowsNow.clear();
         opt::beginPage("wrap", DISPLAY);
         for (const char* label : {"Short", middle, "After"}) {
-            if (opt::row(label)) ImGui::TextUnformatted("Value");
+            if (opt::row(label)) {
+                if (label == middle)
+                    expect(!opt::pg.stacked && opt::pg.fullRow == fullWidth,
+                           "only a label with a word wider than its column spans both columns");
+                ImGui::TextUnformatted("Value");
+            }
         }
         opt::endPage();
         for (const auto& r : opt::rowsNow) ys.push_back(r.y);
@@ -9352,8 +9385,11 @@ void checkWrappedLabelsAndOldNames() {
         ImGui::EndFrame();
         return ys;
     };
-    const std::vector<float> single = measureRows("One line");
-    const std::vector<float> wrapped = measureRows("Straight textures (perspective)");
+    const std::vector<float> single = measureRows("One line", false);
+    const std::vector<float> wrapped = measureRows("Straight textures on the field", false);
+    const std::vector<float> wide = measureRows("Straight textures (perspective)", true);
+    expect(single.size() == 3 && wide.size() == 3 && wide[2] - wide[1] > single[1] - single[0],
+           "the next row clears the full-width label and its value");
     expect(single.size() == 3 && wrapped.size() == 3, "wrap test recorded all three rows");
     if (single.size() == 3 && wrapped.size() == 3) {
         const float oneLinePitch = single[1] - single[0];
@@ -9861,12 +9897,15 @@ std::string setupPresetHelp() {
 void checkPresetTexts() {
     using namespace menu;
     opt::resetAllToDefaults();
+    opt::setupPreset = -1; // No preset chosen in this setup, regardless of earlier engine tests.
     opt::invalidateSearchIndex();
     frame(SEARCH, "television's colours");
     int briefs = 0;
+    std::string enhanced60;
     for (const auto& preset : opt::presets()) {
         const auto* entry = opt::entryFor(PRESETS, "", "Presets", preset.name);
         const std::string text = preset.brief ? std::string(preset.brief) + "\n" + preset.about : preset.about;
+        if (!strcmp(preset.name, "Enhanced 60 Hz")) enhanced60 = preset.about;
         briefs += preset.brief != nullptr;
         expect(entry && entry->text.compare(0, text.size(), text) == 0,
                (std::string("Presets: ") + preset.name + " is described by its short text first, then the whole one").c_str());
@@ -9877,12 +9916,14 @@ void checkPresetTexts() {
     const std::string choose = "Choose a preset to review its changes.", original = "The Original engine with every extra off.";
     const bool originalRuns = engineThis() == ENGINE_ORIGINAL;
     std::string help = setupPresetHelp();
-    expect(help == (originalRuns ? original + "\n" + choose : choose),
-           ("Setup: with nothing changed, Current settings is described as the original game: " + help).c_str());
-    settingsSetInt("auto_run", 1);
+    expect(help == (originalRuns ? original : enhanced60) + "\n" + choose,
+           ("Setup: the closed list describes this engine's defaults: " + help).c_str());
+    // Enhanced starts with Enhanced 60 Hz active. Change a setting that preset names.
+    const char* key = originalRuns ? "auto_run" : "battle60";
+    settingsSetInt(key, originalRuns ? 1 : 0);
     help = setupPresetHelp();
-    expect(help == choose, ("Setup: with a setting changed, Current settings no longer is: " + help).c_str());
-    settingsUnset("auto_run");
+    expect(help == choose, ("Setup: custom settings have no preset description: " + help).c_str());
+    settingsUnset(key);
     opt::applyPresetNamed("Performance");
     help = setupPresetHelp();
     expect(help.find("For handhelds and integrated graphics") == 0,
@@ -9953,7 +9994,10 @@ void checkPresetsPage() {
             expect(shown[simple].find("(1 changed)") != std::string::npos, (mode + "the page counts what Reset all resets").c_str());
             for (const auto& preset : opt::presets()) {
                 const std::string asked = presets.choose("Presets", preset.name);
-                expect(modalOpen("##presetask") && asked.find(std::string("Apply ") + preset.name + "?") != std::string::npos,
+                const bool active = engineThis() == ENGINE_ENHANCED && !strcmp(preset.name, "Enhanced 60 Hz");
+                const std::string title = active ? std::string(preset.name) + ": every setting it names is already so."
+                                                 : std::string("Apply ") + preset.name + "?";
+                expect(modalOpen("##presetask") && asked.find(title) != std::string::npos,
                        (mode + "a result of Search has the cursor on " + preset.name).c_str());
                 presets.escape();
                 expect(!modalOpen("##presetask"), (mode + "Escape leaves the question about " + preset.name).c_str());
@@ -10807,6 +10851,11 @@ void checkSearch() {
     frame(SEARCH, "threshold");
     expect(matched(CONTROLS, "Controller", "Stick dead zone") != baseline,
            baseline ? "clipped lane tip: threshold misses Stick dead zone" : "clipped index: threshold -> Stick dead zone");
+    frame(SEARCH, "battle camera");
+    expect(matched(CAMERA, "camera\004View", "Battle camera"), "battle camera -> Camera > View > Battle camera");
+    frame(SEARCH, "L2 zoom R3");
+    expect(matched(CAMERA, "camera\004View", "Free camera") && matched(CAMERA, "camera\004View", "Battle camera"),
+           "L2 zoom R3 finds the zoom and reset controls on both camera rows");
     frame(SEARCH, "sensitivity");
     expect(matched(CAMERA, "Camera stick", "Horizontal speed") != baseline,
            baseline ? "clipped lane tip: sensitivity misses Horizontal speed" : "clipped index: sensitivity -> Horizontal speed");
@@ -12855,7 +12904,7 @@ void checkMouseOffPrompt() {
 }
 
 // Hotkeys > This menu and In the game: accurate rows, dynamic settings.ini keys, no false rows,
-// and Enhanced-only camera keys only on the Enhanced engine.
+// and only the Enhanced engine shows the first-person shortcut.
 void checkHotkeysPage() {
     using namespace menu;
     const KeepSettings keep{"menu_mode", "perf_overlay_key", "speed_key", "present_shader_next_key"};
@@ -12903,8 +12952,10 @@ void checkHotkeysPage() {
                has(gameText, "replacements_ab_key"),
            ("Hotkeys > In the game lists Space, moves settings.ini names to the end, and includes Shift+F2 (" + gameText + ")").c_str());
     const bool enhanced = engineThis() == ENGINE_ENHANCED;
-    expect(has(gameText, "V, L2+L3") == enhanced && has(gameText, "J/L, I/K, U/O, Home") == enhanced,
-           "Hotkeys > In the game shows V and free camera keys only on the Enhanced engine");
+    expect(has(gameText, "V, L2+L3") == enhanced && has(gameText, "J/L, I/K, U/O, Home") &&
+               has(gameText, "L2, R3") && has(gameText, "R3 resets the view") &&
+               has(gameText, "Battle camera") && has(gameText, "Free camera") == enhanced,
+           "Hotkeys > In the game lists the battle camera keys for both engines and V for Enhanced");
 
     // Reconfigured settings.ini hotkeys show their live labels.
     settingsSet("perf_overlay_key", "F9");
@@ -13372,15 +13423,16 @@ void checkSaveStatesHints() {
 // Disc folder / Starting disc / Other disc without the duplicate Engine row.
 void checkPreGameSetupPages() {
     using namespace menu;
-    const KeepSettings keep{"menu_mode"};
+    const KeepSettings keep{"menu_mode", "achievements"};
     settingsSet("menu_mode", "advanced");
+    settingsSet("achievements", "off");
     discSetupOpened("US", true, true);
-    auto drawSetupText = [](int section) {
+    auto drawSetupText = [](int section, bool wizard = false) {
         ImGui::NewFrame();
         ImGui::SetNextWindowSize(ImVec2(800, 650));
         ImGui::Begin("Setup");
         ImGui::LogToBuffer();
-        drawSetupSection(section, false);
+        drawSetupSection(section, wizard);
         const std::string text = spaced(GImGui->LogBuffer.c_str());
         ImGui::LogFinish();
         ImGui::End();
@@ -13392,6 +13444,7 @@ void checkPreGameSetupPages() {
     const std::string presetsText = drawSetupText(SETUP_PRESETS);
     expect(has(presetsText, "Presets") && !has(presetsText, "Startup menu") && !has(presetsText, "--- Startup"),
            ("Pre-game Presets page has no Startup menu row (" + presetsText + ")").c_str());
+    expect(has(presetsText, "Achievements"), "pre-game Presets includes Achievements");
 
     const std::string discsText = drawSetupText(SETUP_DISCS);
     expect(has(discsText, "Disc folder") && has(discsText, "Starting disc") && has(discsText, "Other disc") &&
@@ -13400,6 +13453,14 @@ void checkPreGameSetupPages() {
            ("Pre-game Discs page uses Disc folder/Starting disc/Other disc with no Engine row (" + discsText + ")")
                .c_str());
 
+    for (const char* mode : {"simple", "advanced"}) {
+        settingsSet("menu_mode", mode);
+        discSetupOpened("US", true, false);
+        const std::string gameSetup = drawSetupText(1, true);
+        expect(has(gameSetup, "Achievements") && has(gameSetup, "Start Game") && !has(gameSetup, "Account"),
+               ("Game setup offers Achievements without requiring an account in " + std::string(mode) +
+                " (" + gameSetup + ")").c_str());
+    }
     discSetupOpened("", false, false);
     sectionsOpened(false);
 }

@@ -4440,10 +4440,10 @@ static void encodeWriter(Ctx* c, const StateConvertSide* writer) {
 
 /* A state comes from elsewhere, and so does the schema that says what its bytes are. Whatever the two hold, each word
  * the reader's game takes for an address names an object of the reader's: the result is read once more, as a state
- * of the reader's own, by the reader's schema alone, and a word that names nothing it may name is taken out. A
- * state a game saved has none (tools/statecanon.py, the converter's reference, has no guard for that reason). What it
- * does not hold to anything is what the game itself never checks: that a pointer's object is of the pointer's type (the
- * game's own disagree: what is left of freed blocks, unions, void*), its indexes and its scripts. */
+ * of the reader's own, by the reader's schema alone, and a word that names nothing it may name is taken out. Even
+ * a game's own save can hold old drawing addresses (spentPacket below). The guard does not check indexes, scripts
+ * or that each target has the pointer's type. The game itself can disagree on types in unions, freed blocks and
+ * void pointers. */
 
 /* No process has memory below this: a number so small stays where the game keeps one in a pointer's place. */
 #define SMALL_NUMBER 0x10000
@@ -4458,7 +4458,9 @@ typedef struct {
 typedef struct Guard {
     uint64_t (*saved)[2]; /* the platform's own memory a state holds (its parts' variables): lo, hi */
     int32_t nsaved;
-    int views;            /* inside a union: its words are judged at its end, for one view is enough */
+    uint64_t packets, packetBytes, arenaBytes, activeArena; /* wide.c's rotating drawing buffers */
+    const Mem* idleCmd; /* gp0.gp.cmdAddr when no command is in progress */
+    int views; /* inside a union: its words are judged at its end, for one view is enough */
     GuardedWord* words;
     int32_t n, cap;
 } Guard;
@@ -4504,8 +4506,26 @@ static const char* guardRefuses(Ctx* c, int kind, const StType* t, uint64_t v) {
     }
 }
 
+/* widePacketsDone rotates the arena after DrawOTag. Links into older arenas
+ * are rebuilt on the next draw. gp0Write also replaces every command address
+ * before using it again when the command buffer is empty. */
+static int spentPacket(const Guard* g, const GuardedWord* w) {
+    if (!g->arenaBytes || w->why != NOT_THE_GAMES) return 0;
+    if (w->kind == GUARD_LINK) {
+        if (w->n != 7) return 0;
+    } else {
+        if (w->kind != GUARD_PTR || w->n != 8 || !g->idleCmd) return 0;
+        uintptr_t off = (uintptr_t)w->at - (uintptr_t)g->idleCmd->p;
+        if (off >= (uint64_t)g->idleCmd->n || off % 8) return 0;
+    }
+    uint64_t offset = bytesInt(w->at, w->n, 0).v - g->packets;
+    return offset < g->packetBytes && offset / g->arenaBytes != g->activeArena;
+}
+
 static void guardTakeOut(Ctx* c, const GuardedWord* w) {
-    warn(c, &c->dec, w->kind == GUARD_LINK ? "link to nothing known (the list ends there)" : w->why);
+    if (!spentPacket(c->guard, w)) {
+        warn(c, &c->dec, w->kind == GUARD_LINK ? "link to nothing known (the list ends there)" : w->why);
+    }
     memset(w->at, w->kind == GUARD_LINK ? 0xFF : 0, (size_t)w->n);
 }
 
@@ -4648,6 +4668,17 @@ static void guardChains(Ctx* c) {
     }
 }
 
+/* Missing or ambiguous counters cannot establish that a drawing buffer is idle. */
+static int64_t guardCounter(const Ctx* c, const char* tag) {
+    int64_t value = -1;
+    for (int32_t i = 0; i < c->nac; i++) {
+        if (!tagIs(c->ac[i].tag, c->ac[i].tagLen, tag)) continue;
+        if (value != -1 || c->ac[i].size != 4) return -1;
+        value = (int64_t)memU(&c->acMem[i], 0, 4);
+    }
+    return value;
+}
+
 /* What a part's chunk saves of the platform's variables, and a chunk of another size than its variable's type
  * (which the walk could not read): where that type holds an address, nothing of it stays. */
 static void guardParts(Ctx* c, Guard* g) {
@@ -4656,13 +4687,23 @@ static void guardParts(Ctx* c, Guard* g) {
         fail(c, "out of memory");
         return;
     }
+    int64_t arena = c->stackless ? guardCounter(c, "wide.wd.arena") : -1;
+    int idle = arena >= 0 && guardCounter(c, "gp0.gp.count") == 0;
     for (int32_t i = 0; i < c->nac; i++) {
         const Chunk* k = &c->ac[i];
         PartTarget pt;
         if ((k->tagLen >= 4 && memcmp(k->tag, "mem.", 4) == 0) || !partTarget(&c->a, k->tag, k->tagLen, &pt)) continue;
         const StType* t = ty(&c->a, pt.tid);
         int64_t size = tsize(&c->a, pt.tid);
+        if (arena >= 0 && t && t->kind == ST_ARR && arena < t->n && size > 0 && size % t->n == 0 &&
+            tagIs(k->tag, k->tagLen, "wide.wd.arenaMem")) {
+            g->packets = stateSchemaVarAt(c->a.s, pt.var)->addr + (uint64_t)pt.off;
+            g->packetBytes = (uint64_t)size;
+            g->arenaBytes = (uint64_t)(size / t->n);
+            g->activeArena = (uint64_t)arena;
+        }
         if (size == k->size) {
+            if (idle && tagIs(k->tag, k->tagLen, "gp0.gp.cmdAddr")) g->idleCmd = &c->acMem[i];
             uint64_t at = stateSchemaVarAt(c->a.s, pt.var)->addr + (uint64_t)pt.off;
             g->saved[g->nsaved][0] = at;
             g->saved[g->nsaved++][1] = at + (uint64_t)size;

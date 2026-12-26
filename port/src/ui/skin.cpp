@@ -17,6 +17,9 @@
 
 extern "C" {
 #include "cd/cd.h"
+#include "gpu/gpu.h"
+#include "gpu/menu_art.h"
+#include "pc_wide.h"
 #include "system/settings.h"
 #include "system/pad.h"
 }
@@ -87,6 +90,9 @@ struct State {
     float touchSliderFloat = 0.0f;
     RowWords* words = nullptr; // the row is read, not drawn (readRow)
     int fontScale = FONT_SCALE_DEFAULT; // menu_font_scale applied in setUnit
+    int cel = 0, controlScale = 1;
+    uint64_t hudGeneration = 0, glyphGeneration = 0;
+    bool smooth = false;
     Sprite sprites[0x200];
     Sprite buttons[4]; // SPRITE_CROSS...
     ImFontAtlasRectId frameRect = ImFontAtlasRectId_Invalid; // the window frame's 48 x 16 pieces
@@ -149,38 +155,50 @@ bool fontBakedInit(ImFontAtlas*, ImFontConfig* src, ImFontBaked* baked, void*) {
     return true;
 }
 
+// The two call sites order the face buttons differently. Here they use
+// the disc's canonical picture order (assets.h), even on a modified disc.
+assets::Image face(int picture, int cel) {
+    return assets::vramImage(1, 448, 0, 0, 511, assets::facePictureU(picture), 120, 12, 12, false, cel);
+}
+
+// The port draws its own checkboxes, navigation arrows and non-PS buttons.
+// Use the HUD's Scale2x corner rule for these small icons only. Disc art
+// and missing letters retain their native pixels unless a pack matches.
+std::vector<uint32_t> upscaleControl(const uint32_t* src, int w, int h, int scale) {
+    std::vector<uint32_t> pixels(src, src + w * h);
+    for (int s = 1; s < scale; s *= 2, w *= 2, h *= 2) {
+        std::vector<uint32_t> next(w * h * 4);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const uint32_t c = pixels[y * w + x];
+                const uint32_t t = y ? pixels[(y - 1) * w + x] : c;
+                const uint32_t b = y + 1 < h ? pixels[(y + 1) * w + x] : c;
+                const uint32_t l = x ? pixels[y * w + x - 1] : c;
+                const uint32_t r = x + 1 < w ? pixels[y * w + x + 1] : c;
+                const bool corner = t != b && l != r;
+                uint32_t* dst = next.data() + 4 * w * y + 2 * x;
+                dst[0] = corner && l == t ? l : c;
+                dst[1] = corner && r == t ? r : c;
+                dst[2 * w] = corner && l == b ? l : c;
+                dst[2 * w + 1] = corner && r == b ? r : c;
+            }
+        }
+        pixels.swap(next);
+    }
+    return pixels;
+}
+
 bool fontLoadGlyph(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, void*, ImWchar c, ImFontGlyph* out,
                    float* outAdvance) {
     uint8_t px[13][14];
-    uint32_t icon[13][14] = {};
+    uint8_t indices[13 * 14];
     int advance = 8;
     bool fallback = (src->FontLoaderFlags & FALLBACK_FONT) != 0;
     int code = fallback ? assets::fallbackFontCode(c) : assets::fontCode(c);
     bool button = !fallback && c >= 0xe000 && c < 0xe000 + PAD_GLYPH_COUNT;
-    if (button) {
-        memset(px,0,sizeof(px));
-        int glyph = c - 0xe000;
-        advance = 14;
-        if (glyph < 4) {
-            static const int picture[] = {0, 3, 2, 1}; // circle, cross, triangle, square: assets.h facePictureU's
-            const int u[] = {assets::facePictureU(picture[0]), assets::facePictureU(picture[1]),
-                             assets::facePictureU(picture[2]), assets::facePictureU(picture[3])};
-            assets::Image im = assets::vramImage(1,448,0,0,511,u[glyph],120,12,12,false);
-            for (int y=0;im.rgba && y<12;++y) for (int x=0;x<12;++x) {
-                icon[y][x]=im.rgba[y*12+x];
-                px[y][x]=icon[y][x] != 0;
-            }
-            free(im.rgba);
-        } else {
-            for (int y=0;y<12;++y) for (int x=0;x<12;++x) {
-                uint32_t texel = promptTexel(glyph,x,y);
-                icon[y][x]=texel ? assets::rgba(texel,false) : 0;
-                px[y][x]=texel != 0;
-            }
-        }
-    } else if (code < 0 || !assets::fontGlyph(code, px, &advance)) {
-        return false;
-    }
+    bool enhanced = st.glyphGeneration && !fallback && !button;
+    if (button) advance = 14;
+    else if (code < 0 || !assets::fontGlyph(code, px, &advance, enhanced ? indices : nullptr)) return false;
     float density;
     float k = glyphScale(src, baked, &density);
     // Whole pixels from one letter to the next (at a fraction of a pixel per game pixel too), so each
@@ -193,8 +211,8 @@ bool fontLoadGlyph(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, vo
     out->Codepoint = c;
     out->Colored = button;
     out->AdvanceX = advancePixels / density;
-    bool visible = false;
-    for (int y = 0; y < 13; y++) {
+    bool visible = button;
+    for (int y = 0; !visible && y < 13; y++) {
         for (int x = 0; x < 14; x++) {
             visible |= px[y][x] != 0;
         }
@@ -211,31 +229,63 @@ bool fontLoadGlyph(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, vo
     ImVector<uint32_t> pixels;
     pixels.resize(w * h);
     const int palette = src->FontLoaderFlags & 1;
-    auto texel = [&](int ty, int tx) -> uint32_t {
-        uint8_t v = px[ty][tx];
+    // The pack supplies shape only. Keep the two game palettes, pen,
+    // line height and hit boxes identical at every menu scale.
+    assets::Image icon;
+    const uint8_t* art = nullptr;
+    int scale = 1;
+    int glyph = c - 0xe000;
+    if (button && glyph < 4) {
+        static const int picture[] = {0, 3, 2, 1}; // circle, cross, triangle, square
+        icon = face(picture[glyph], st.cel);
+        scale = icon.scale;
+    } else if (enhanced) {
+        uint64_t key = textureGlyphKey(indices, advance, 13, 4);
+        if (!texturePackGlyph(key, advance, 13, 4, &art, &scale))
+            textureHDGlyph(key, advance, 13, 4, &art, &scale);
+    }
+    auto source = [&](int ty, int tx) -> uint32_t {
+        if (button) {
+            if (tx >= 12 * scale || ty >= 12 * scale) return 0;
+            if (glyph < 4) return icon.rgba ? icon.rgba[ty * 12 * scale + tx] : 0;
+            return assets::rgba(promptTexel(glyph, tx, ty), false);
+        }
+        uint8_t v = art ? (tx < advance * scale ? art[ty * advance * scale + tx] : 0) : px[ty][tx];
         if (fallback) return v == 1 ? IM_COL32_WHITE : 0;
-        if (button) return icon[ty][tx];
-        return v == 1 ? st.textBody[palette] : v == 2 ? st.textOutline[palette] : 0;
+        return (v & 1) ? st.textBody[palette] : v == 2 ? st.textOutline[palette] : 0;
     };
-    if (k == roundf(k)) {
-        // A whole number of pixels per game pixel: each its block.
+    std::vector<uint32_t> control;
+    bool arrow = c == '<' || c == '>' || c == 0x2039 || c == 0x203a || (c >= 0x2190 && c <= 0x2193);
+    if (st.controlScale > 1 && !art && ((button && glyph >= 4) || arrow)) {
+        uint32_t native[13 * 14];
+        for (int y = 0; y < 13; ++y)
+            for (int x = 0; x < 14; ++x) native[y * 14 + x] = source(y, x);
+        scale = st.controlScale;
+        control = upscaleControl(native, 14, 13, scale);
+    }
+    auto texel = [&](int ty, int tx) {
+        return control.empty() ? source(ty, tx) : control[ty * 14 * scale + tx];
+    };
+    k /= scale;
+    if (k == roundf(k) || (art && !st.smooth)) {
+        float center = scale > 1 ? 0.5f : 0;
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
-                pixels[y * w + x] = texel(std::min(12, (int)(y / k)), std::min(13, (int)(x / k)));
+                pixels[y * w + x] = texel(std::min(13 * scale - 1, (int)((y + center) / k)),
+                                          std::min(14 * scale - 1, (int)((x + center) / k)));
             }
         }
     } else {
-        // Every game pixel k pixels across and down: a pixel takes the game pixels it covers, each by
-        // the part of it that one covers (k > 1: two at most each way), their colours weighed by
-        // their opacity. Along an edge of the letter the part covered shows as the pixel's opacity.
+        // Coverage-weighted sampling, including downsampling an 8x
+        // replacement to a fractional menu size (at most nine taps).
         struct Span {
-            int n, at[3];
-            float part[3];
+            int n, at[9];
+            float part[9];
         };
         auto spans = [k](int p, int texels) {
             Span s{};
             float a = p / k, b = (p + 1) / k;
-            for (int t = (int)a; t < texels && t < b && s.n < 3; t++) {
+            for (int t = (int)a; t < texels && t < b && s.n < IM_COUNTOF(s.at); t++) {
                 float part = (fminf(b, (float)(t + 1)) - fmaxf(a, (float)t)) * k;
                 if (part <= 0.0f) continue;
                 s.at[s.n] = t;
@@ -244,9 +294,9 @@ bool fontLoadGlyph(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, vo
             return s;
         };
         std::vector<Span> across(w);
-        for (int x = 0; x < w; x++) across[x] = spans(x, 14);
+        for (int x = 0; x < w; x++) across[x] = spans(x, 14 * scale);
         for (int y = 0; y < h; y++) {
-            Span down = spans(y, 13);
+            Span down = spans(y, 13 * scale);
             for (int x = 0; x < w; x++) {
                 float sum[4] = {};
                 for (int i = 0; i < down.n; i++) {
@@ -269,6 +319,7 @@ bool fontLoadGlyph(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, vo
             }
         }
     }
+    free(icon.rgba);
     // The picture starts at the pen (its first column is the outline).
     out->X0 = 0.0f;
     out->Y0 = 0.0f;
@@ -300,40 +351,21 @@ uint16_t optionColor(uint16_t c) {
 }
 
 const Sprite* getSprite(int id) {
-    if (st.native && id >= SPRITE_CROSS && id <= SPRITE_SQUARE) {
-        // The buttons' 12 x 12 pictures, 8-bit at page (448, 0) row 120 with
-        // the CLUT at (0, 511): cross, circle, triangle, square.
-        static const int picture[4] = {3, 0, 2, 1}; // cross, circle, triangle, square: assets.h facePictureU's
-        const int u[4] = {assets::facePictureU(picture[0]), assets::facePictureU(picture[1]),
-                          assets::facePictureU(picture[2]), assets::facePictureU(picture[3])};
-        Sprite& b = st.buttons[id - SPRITE_CROSS];
-        if (!b.tried) {
-            b.tried = true;
-            b.rect = ImFontAtlasRectId_Invalid;
-            assets::Image im = assets::vramImage(1, 448, 0, 0, 511, u[id - SPRITE_CROSS], 120, 12, 12, false);
-            if (im.rgba != nullptr) {
-                b.rect = addPicture(im.rgba, im.w, im.h);
-                b.w = im.w;
-                b.h = im.h;
-                free(im.rgba);
-            }
-        }
-        return b.rect != ImFontAtlasRectId_Invalid ? &b : nullptr;
-    }
-    if (!st.native || id < 0 || id >= (int)IM_COUNTOF(st.sprites)) {
-        return nullptr;
-    }
-    Sprite& s = st.sprites[id];
+    bool button = id >= SPRITE_CROSS && id <= SPRITE_SQUARE;
+    if (!st.native || (!button && (id < 0 || id >= (int)IM_COUNTOF(st.sprites)))) return nullptr;
+    Sprite& s = button ? st.buttons[id - SPRITE_CROSS] : st.sprites[id];
     if (!s.tried) {
         s.tried = true;
         s.rect = ImFontAtlasRectId_Invalid;
-        const assets::Image* im = assets::sprite(id, false);
-        if (im != nullptr) {
-            s.rect = addPicture(im->rgba, im->w, im->h);
-            s.w = im->w;
-            s.h = im->h;
-            s.ox = im->ox;
-            s.oy = im->oy;
+        static const int picture[] = {3, 0, 2, 1}; // cross, circle, triangle, square
+        assets::Image im = button ? face(picture[id - SPRITE_CROSS], st.cel) : assets::sprite(id, false, st.cel);
+        if (im.rgba) {
+            s.rect = addPicture(im.rgba, im.w * im.scale, im.h * im.scale);
+            s.w = im.w;
+            s.h = im.h;
+            s.ox = im.ox;
+            s.oy = im.oy;
+            free(im.rgba);
         }
     }
     return s.rect != ImFontAtlasRectId_Invalid ? &s : nullptr;
@@ -343,7 +375,7 @@ const Sprite* getSprite(int id) {
 // or v1 < v0, over [p0, p1].
 void framePiece(ImDrawList* dl, const ImFontAtlasRect& r, ImVec2 p0, ImVec2 p1, float u0, float v0, float u1,
                 float v1) {
-    const float tw = (r.uv1.x - r.uv0.x) / r.w, th = (r.uv1.y - r.uv0.y) / r.h;
+    const float tw = (r.uv1.x - r.uv0.x) / 48, th = (r.uv1.y - r.uv0.y) / 16;
     dl->AddImage(atlas()->TexRef, p0, p1, ImVec2(r.uv0.x + u0 * tw, r.uv0.y + v0 * th),
                  ImVec2(r.uv0.x + u1 * tw, r.uv0.y + v1 * th));
 }
@@ -358,10 +390,12 @@ ImFontAtlasRectId checkboxRect(bool checked, bool hot) {
         for (int i = 0; i < 4; i++) st.checkRects[i] = ImFontAtlasRectId_Invalid;
     }
     int idx = (checked ? 2 : 0) + (hot ? 1 : 0);
-    if (st.checkRects[idx] != ImFontAtlasRectId_Invalid) {
-        return st.checkRects[idx];
-    }
     constexpr int S = 13;
+    const int size = S * st.controlScale;
+    // A new ImGui context may reuse the previous atlas address.
+    ImFontAtlasRect cached;
+    if (st.checkRects[idx] != ImFontAtlasRectId_Invalid && current->GetCustomRect(st.checkRects[idx], &cached) &&
+        cached.w == size && cached.h == size) return st.checkRects[idx];
     uint32_t px[S * S];
     const uint32_t outer = IM_COL32(20, 20, 28, 255);
     const uint32_t fill = hot ? IM_COL32(38, 38, 52, 255) : IM_COL32(28, 28, 38, 255);
@@ -409,7 +443,8 @@ ImFontAtlasRectId checkboxRect(bool checked, bool hot) {
             }
         }
     }
-    st.checkRects[idx] = addPicture(px, S, S);
+    st.checkRects[idx] = size == S ? addPicture(px, S, S)
+                                  : addPicture(upscaleControl(px, S, S, st.controlScale).data(), size, size);
     return st.checkRects[idx];
 }
 
@@ -448,14 +483,7 @@ bool init(const char* image) {
             merge.MergeMode = true;
             io.Fonts->AddFontDefaultVector(&merge);
         }
-        // The window frame: the 48 x 16 pieces of loadMenuSharedResources's
-        // border sprites (0xFD-0x104), 4-bit at page (448, 0) with the CLUT at
-        // (272, 508), drawn semi-transparent (initMenuTiles1Sub).
-        assets::Image frame = assets::vramImage(0, 448, 0, 272, 508, 0, 132, 48, 16, true);
-        if (frame.rgba != nullptr) {
-            st.frameRect = addPicture(frame.rgba, frame.w, frame.h);
-            free(frame.rgba);
-        }
+        refreshArt();
         if (again) {
             io.FontDefault = io.Fonts->Fonts[1]; // the game's (Fonts[0]: ImGui's, from the try without a disc)
         }
@@ -470,6 +498,51 @@ bool init(const char* image) {
         io.Fonts->AddFont(&merge);
     }
     return st.native;
+}
+
+void refreshArt() {
+    if (!st.native) return;
+    bool show = textureReplacementsShown();
+    int cel = show ? textureCelScale(PC_TEX_HUD) : 0;
+    uint64_t hud = cel ? textureCelGeneration() : 0;
+    uint64_t glyphs = show && textureUseGlyphs(PC_TEX_TEXT) ? texturePackGeneration() : 0;
+    bool smooth = glyphs && textureGlyphSmooth();
+    bool picturesChanged = cel != st.cel || hud != st.hudGeneration;
+    if (picturesChanged || glyphs != st.glyphGeneration || smooth != st.smooth) {
+        // Inline controller buttons live in both fonts. Only discard
+        // their bakes between frames. Other atlas users keep their data.
+        st.cel = cel;
+        st.hudGeneration = hud;
+        st.glyphGeneration = glyphs;
+        st.smooth = smooth;
+        st.dialogueFont->ClearOutputData();
+        st.optionFont->ClearOutputData();
+    }
+    if (picturesChanged) {
+        st.controlScale = cel && textureCelCount(cel) ? cel : 1;
+        if (st.checkAtlas == atlas()) {
+            for (auto& id : st.checkRects) {
+                if (id != ImFontAtlasRectId_Invalid) atlas()->RemoveCustomRect(id);
+                id = ImFontAtlasRectId_Invalid;
+            }
+        }
+        auto discard = [](Sprite& s) {
+            if (s.tried && s.rect != ImFontAtlasRectId_Invalid) atlas()->RemoveCustomRect(s.rect);
+            s = {};
+        };
+        for (Sprite& s : st.sprites) discard(s);
+        for (Sprite& s : st.buttons) discard(s);
+        if (st.frameRect != ImFontAtlasRectId_Invalid) atlas()->RemoveCustomRect(st.frameRect);
+        st.frameRect = ImFontAtlasRectId_Invalid;
+    }
+    if (st.frameRect == ImFontAtlasRectId_Invalid) {
+        // All eight frame pieces share a single 48 x 16 picture.
+        assets::Image frame = assets::vramImage(0, 448, 0, 272, 508, 0, 132, 48, 16, true, cel);
+        if (frame.rgba) {
+            st.frameRect = addPicture(frame.rgba, frame.w * frame.scale, frame.h * frame.scale);
+            free(frame.rgba);
+        }
+    }
 }
 
 bool native() {
@@ -537,7 +610,7 @@ void beginFrame() {
     st.rowFit = nullptr;
     st.rowChanged = false;
     st.rowTap = false;
-    // Every texel of the menu to a whole block of pixels: no filtering.
+    // Letters are baked at display size. Keep the atlas sampler crisp.
     if (ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest != nullptr) {
         ImGui::GetBackgroundDrawList()->AddCallback(ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest, nullptr);
     }

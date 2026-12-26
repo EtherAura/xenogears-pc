@@ -15,6 +15,15 @@ layout(set=0,binding=4,r32ui) uniform uimage2D hiWide;
 // A registered scene's batch (vk.c drawOrdered): the scene's depth image and
 // where the target's pixels fall in it, as hires.frag's depthOrigin/Size.
 layout(set=2,binding=0,r32ui) uniform uimage2D sceneDepth;
+#include "wet.glsl"
+
+// Only ORD_DEPTH operations reach here. The collector bounds-checks dp.
+// Water marks the bed under it, from this list or an earlier batch.
+uint ordDepth(uint id, uint flags, ivec2 dp, uint z, bool haveZ) {
+    uint blend = flags & 7u, surface = opDepth[id];
+    if (blend == 0u) return surface;
+    return wetDepth(haveZ ? z : imageLoad(sceneDepth, dp).r, blend - 1u, surface);
+}
 #endif
 #ifdef ORDERED_MSAA
 // The scratch is shared across bands, but all triangle groups in one band
@@ -95,6 +104,7 @@ void main() {
     // sorted chunks; short lists avoid a 64-entry array's register pressure.
     uint ids[8],last=0u;bool haveLast=false;
 #ifdef DEPTH
+    ivec2 dp=p-pc.origin;
     uint z=0u;bool haveZ=false;
 #endif
     for(int chunk=0;chunk<8;chunk++) {
@@ -118,7 +128,7 @@ void main() {
             uint mask = (op.w >> ORD_SAMPLE_SHIFT) & allSamples;
 #ifdef DEPTH
             if ((mask & 1u) != 0u && (op.w & ORD_DEPTH) != 0u && ordWrites(split ? words[0] : dst, op, false)) {
-                z = opDepth[ids[k]];
+                z = ordDepth(ids[k], op.w, dp, z, haveZ);
                 haveZ = true;
             }
 #endif
@@ -132,7 +142,10 @@ void main() {
             }
 #else
 #ifdef DEPTH
-            if((op.w&ORD_DEPTH)!=0u&&ordWrites(dst,op,kind<2u)){z=opDepth[ids[k]];haveZ=true;}
+            if ((op.w & ORD_DEPTH) != 0u && ordWrites(dst, op, kind < 2u)) {
+                z = ordDepth(ids[k], op.w, dp, z, haveZ);
+                haveZ = true;
+            }
 #endif
             dst=ordApply(dst,op,kind<2u);
 #endif
@@ -141,7 +154,6 @@ void main() {
         last=ordered.operation[ids[7]].y;haveLast=true;
     }
 #ifdef DEPTH
-    ivec2 dp=p-pc.origin;
     if(haveZ&&all(greaterThanEqual(dp,ivec2(0)))&&all(lessThan(dp,pc.size)))imageStore(sceneDepth,dp,uvec4(z));
 #endif
 #ifdef ORDERED_MSAA

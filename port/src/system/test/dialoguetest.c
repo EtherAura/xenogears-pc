@@ -51,9 +51,14 @@ static int netplayHoldTerms(void) {
             CHECK(npGetSettings(&joiner, packet, &received, &receivedPage));
             CHECK(receivedPage == page);
         }
+        settingsSetInt("battle_camera", 1);
         npTestApplySettings(&received);
+        CHECK(settingsPinned("battle_camera") && settingsInt("battle_camera", 1) == 0);
+        settingsSetInt("battle_camera", 1);
+        CHECK(settingsInt("battle_camera", 1) == 0);
         int applied = pcGameplayTextHold();
         settingsUnpinAll();
+        CHECK(!settingsPinned("battle_camera") && settingsInt("battle_camera", 0) == 1);
         CHECK(applied == selected);
         CHECK(pcGameplayTextHold() == 4);
     }

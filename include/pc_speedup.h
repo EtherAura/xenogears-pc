@@ -4,6 +4,8 @@
 /* Battle's VSync(0): optional deadline-based pacing after a host overrun.
  * Original timing remains available with Speedup off. */
 void pcBattleVSync(void);
+/* Extra sprite, camera and input ticks before that flip. */
+int pcBattleExtraTicks(int measured);
 /* Field's main flip uses the same optional catch-up. The field still
  * enforces its authored minimum frame interval after drawing. */
 void pcFieldVSync(void);

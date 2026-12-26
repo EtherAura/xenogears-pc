@@ -7420,8 +7420,8 @@ msgstr ""
 "tactile."
 
 #: port/src/ui/menu.cpp
-msgid "Free camera, first-person view and the camera stick."
-msgstr "Caméra libre, vue subjective et stick de caméra."
+msgid "Free camera, battle camera, first-person view and the camera stick."
+msgstr "Caméra libre, caméra de combat, vue subjective et stick de caméra."
 
 #: port/src/ui/menu.cpp
 msgid "The keys and buttons that work in this menu and in the game."
@@ -7447,9 +7447,9 @@ msgstr ""
 
 #: port/src/ui/menu.cpp
 msgid ""
-"Save or load the game anywhere: ten slots with pictures, and an undo."
+"Save or load the game anywhere: 30 slots with pictures, and an undo."
 msgstr ""
-"Sauvegardez ou chargez partout : dix emplacements avec image et annulation."
+"Sauvegardez ou chargez partout : 30 emplacements avec image et annulation."
 
 #: port/src/ui/menu.cpp
 msgid ""
@@ -8333,6 +8333,32 @@ msgstr "Opacité de la manette tactile"
 #: port/src/ui/options.cpp
 msgid "Touch pad size"
 msgstr "Taille de la manette tactile"
+
+#: port/src/ui/options.cpp
+msgctxt "camera"
+msgid "The game's"
+msgstr "Celle du jeu"
+
+#: port/src/ui/options.cpp
+msgid "Right stick"
+msgstr "Stick droit"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Battle camera"
+msgstr "Caméra de combat"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Turn and tilt the camera in battles with the right stick. Hold L2 and move "
+"the stick up or down to zoom (keyboard: J/L turn, I/K tilt, U/O zoom). R3 "
+"or Home resets the view even with the stick held. Attacks keep their "
+"original camera moves, then your view returns."
+msgstr ""
+"Faites pivoter et inclinez la caméra en combat avec le stick droit. "
+"Maintenez L2 et poussez le stick vers le haut ou le bas pour zoomer "
+"(clavier : J/L pivoter, I/K incliner, U/O zoomer). R3 ou Origine rétablit "
+"la vue du jeu même si vous maintenez le stick incliné. Les attaques gardent "
+"leurs mouvements de caméra. Vous retrouvez ensuite votre vue."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Wall transparency"
@@ -10838,20 +10864,18 @@ msgstr ""
 msgid "Layout"
 msgstr "Disposition"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Buttons and sticks adds a left stick, which moves as the D-pad does. In the "
-"Enhanced engine, with the free camera or the first-person look turned on "
-"(Camera), a right stick turns and tilts the camera and, with L2 held, zooms "
-"it; the button over the stick returns to the game's view, and the eye "
-"enters and leaves the first-person view."
+"Buttons and sticks adds a left stick that works like the D-pad. The free "
+"and battle cameras use the right stick to turn and tilt. Hold L2 and move "
+"the stick up or down to zoom. Tap the button over the stick to reset the "
+"view. The eye toggles first-person look on the Enhanced engine."
 msgstr ""
-"Boutons et sticks ajoute un stick gauche, qui agit comme la croix "
-"directionnelle. Avec le moteur Amélioré, quand la caméra libre ou la vue "
-"subjective est activée (Caméra), un stick droit fait pivoter et incline la "
-"caméra et, L2 maintenu, la fait zoomer ; le bouton au-dessus du stick "
-"revient à la vue du jeu, et l'œil fait entrer dans la vue subjective et en "
-"sortir."
+"Boutons et sticks ajoute un stick gauche qui agit comme la croix "
+"directionnelle. Le stick droit fait pivoter et incline la caméra libre et "
+"la caméra de combat. Maintenez L2 et poussez le stick vers le haut ou le "
+"bas pour zoomer. Touchez le bouton au-dessus du stick pour rétablir la vue "
+"du jeu. L'œil active ou désactive la vue subjective sur le moteur Amélioré."
 
 #: port/src/ui/sections.cpp
 msgid "Touch opacity"
@@ -11148,21 +11172,21 @@ msgstr ""
 msgid "Camera stick"
 msgstr "Stick de caméra"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Invert the right stick's horizontal turning for free camera, world map and "
-"first-person look."
+"Invert the right stick's horizontal turning for free camera, battle camera, "
+"world map and first-person look."
 msgstr ""
 "Inverse la rotation horizontale du stick droit pour la caméra libre, la "
-"carte du monde et la vue subjective."
+"caméra de combat, la carte du monde et la vue subjective."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Invert the right stick's vertical tilting for free camera, world map and "
-"first-person look."
+"Invert the right stick's vertical tilting for free camera, battle camera, "
+"world map and first-person look."
 msgstr ""
 "Inverse l'inclinaison verticale du stick droit pour la caméra libre, la "
-"carte du monde et la vue subjective."
+"caméra de combat, la carte du monde et la vue subjective."
 
 #: port/src/ui/sections.cpp
 msgid "Horizontal speed"
@@ -16962,12 +16986,12 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"The Original engine is running: Free camera works on the world map only, "
-"and the other settings of this page need the Enhanced engine."
+"The Original engine is running: Battle camera works, Free camera on the "
+"world map only, and the other rows of View need the Enhanced engine."
 msgstr ""
-"Le moteur Original est actif : Caméra libre ne fonctionne que sur la carte "
-"du monde, et les autres paramètres de cette page nécessitent le moteur "
-"Amélioré."
+"Le moteur Original est actif. La caméra de combat fonctionne et la caméra "
+"libre est disponible sur la carte du monde uniquement. Les autres options "
+"de Vue nécessitent le moteur Amélioré."
 
 #: port/src/ui/options.cpp
 msgid "The Original engine with every extra off."
@@ -17157,15 +17181,15 @@ msgid ""
 "Turn and tilt the camera around the party with the right stick: on the "
 "world map with either engine, in fields only with the Enhanced engine. Hold "
 "L2 and move the stick up or down to zoom (keyboard: J/L turn, I/K tilt, U/O "
-"zoom). R3 or Home returns to the game's view. Scenes and rooms with a fixed "
-"camera keep the game's."
+"zoom). R3 or Home resets the view even with the stick held. Scenes and "
+"rooms with a fixed camera keep the game's."
 msgstr ""
 "Faites pivoter et inclinez la caméra autour de l'équipe avec le stick droit "
 ": sur la carte du monde avec les deux moteurs, dans les zones uniquement "
 "avec le moteur Amélioré. Maintenez L2 et poussez le stick vers le haut ou "
 "le bas pour zoomer (clavier : J/L pivoter, I/K incliner, U/O zoomer). R3 ou "
-"Origine revient à la vue du jeu. Les scènes et les salles à caméra fixe "
-"gardent celle du jeu."
+"Origine rétablit la vue du jeu même si vous maintenez le stick incliné. Les "
+"scènes et les salles à caméra fixe gardent celle du jeu."
 
 #: port/src/ui/options.cpp
 msgid "Undo: %s"
@@ -17356,11 +17380,26 @@ msgstr "vue subjective (Caméra > Vue > Vue subjective activé)"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"free camera: turn, tilt, zoom and return to the game's view (Camera > View "
-"> Free camera on)"
+"turn, tilt, zoom and return to the game's view (Camera > View > Free camera "
+"or Battle camera)"
 msgstr ""
-"caméra libre : pivoter, incliner, zoomer et revenir à la vue du jeu (Caméra "
-"> Vue > Caméra libre activé)"
+"pivoter, incliner, zoomer et revenir à la vue du jeu (Caméra > Vue > Caméra "
+"libre ou Caméra de combat)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"turn, tilt, zoom and return to the game's view in battles (Camera > View > "
+"Battle camera)"
+msgstr ""
+"pivoter, incliner, zoomer et revenir à la vue du jeu en combat (Caméra > "
+"Vue > Caméra de combat)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"hold L2 and move the right stick up or down to zoom. R3 resets the view."
+msgstr ""
+"maintenez L2 et poussez le stick droit vers le haut ou le bas pour zoomer. "
+"R3 rétablit la vue du jeu."
 
 #: port/src/ui/sections.cpp
 msgid "fullscreen"

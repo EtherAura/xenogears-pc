@@ -3111,7 +3111,7 @@ int stateDevicesRemove(const uint8_t pk[STATE_PK_SIZE]) {
 
 int statePendingWrite(uint32_t targetEngine, uint32_t slot, const char* path,
                       const uint8_t fileDigest[STATE_MAC_SIZE], char* why, size_t whySize) {
-    if (targetEngine > 1 || slot > 10 || path == NULL || fileDigest == NULL) {
+    if (targetEngine > 1 || slot > STATE_SLOTS || path == NULL || fileDigest == NULL) {
         snprintf(why, whySize, "invalid pending load request");
         return 0;
     }
@@ -3203,7 +3203,7 @@ int statePendingConsume(StatePendingLoad* out) {
     uint32_t starterPid = get32(buf + 20);
     int64_t createdAt = (int64_t)get64(buf + 24);
     uint32_t pathLen = get32(buf + 64);
-    if (targetEngine > 1 || slot > 10 || pathLen == 0 || pathLen >= sizeof out->path ||
+    if (targetEngine > 1 || slot > STATE_SLOTS || pathLen == 0 || pathLen >= sizeof out->path ||
         (size_t)PENDING_HEAD + pathLen + STATE_MAC_SIZE != got) {
         return 0;
     }

@@ -336,7 +336,7 @@ constexpr uint32_t kUiVulkanDescriptorPoolSize = 320;
 constexpr size_t kAchievementsMaxBadgeTextures = 256;
 
 // achievements.cpp: System's Achievements group, progress list, badge cache, and overlays.
-void achievementsRows();
+void achievementsRows(bool compact = false);
 void achievementsMenuOpened();
 void achievementsMenuClosed();
 void achievementsVulkanShutdown();

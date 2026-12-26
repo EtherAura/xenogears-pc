@@ -823,6 +823,26 @@ static void checkSharingSlots(const char* dir) {
         CHECK(SDL_RemovePath(outSlotPath));
     }
 
+    /* Slot 11 used to be the in-memory index for the state kept on overwrite.
+     * It must have its own file now, independent of the last slot and its undo. */
+    char slot11[1100];
+    CHECK(stateSlotPath(11, slot11, sizeof slot11));
+    CHECK(stateSlotPath(STATE_SLOTS, outSlotPath, sizeof outSlotPath));
+    CHECK(writeSave(slot11, body, "eleven"));
+    CHECK(stateSlotImport(extGood, STATE_SLOTS, &outSlot, why, sizeof why) && outSlot == STATE_SLOTS);
+    uint8_t next[BODY_SIZE] = {0x42};
+    stateWrite(outSlotPath, "last slot", bodyCopy(next), BODY_SIZE, 1, 0, STATE_SLOTS);
+    CHECK(bodyIs(outSlotPath, next) && stateReplacedSlot() == STATE_SLOTS);
+    CHECK(stateUndoSave() == STATE_SLOTS && bodyIs(outSlotPath, body));
+    dropSavePath = slot11;
+    CHECK(stateDeleteSlot(11) && !SDL_GetPathInfo(slot11, NULL));
+    dropSavePath = NULL;
+    CHECK(stateReplacedSlot() == STATE_SLOTS && stateUndoSave() == -STATE_SLOTS);
+    CHECK(bodyIs(outSlotPath, next));
+    CHECK(SDL_RemovePath(outSlotPath));
+    snprintf(outSlotPath, sizeof outSlotPath, "%s/slot%d.replaced.xgs", dir, STATE_SLOTS);
+    CHECK(SDL_RemovePath(outSlotPath));
+
     int s2 = stateSerial();
     stateSlotsInvalidateTrust();
     CHECK(stateSerial() > s2);

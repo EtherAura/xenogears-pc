@@ -38,6 +38,8 @@ int shaderChainActive(void);
  * calls below: 1 when one is in use for it. A movie with the built-in
  * smoothing as its own takes the picture's preset instead while one is in use. */
 int shaderChainUse(int movie);
+/* A replacement has no MDEC block grid. Keep user presets, skip Smooth. */
+int shaderChainUseReplacement(void);
 /* That chain's preset takes the picture at the PS1's resolution
  * (present_shader_native): vk.c averages the display copy down to it. */
 int shaderChainWantsNative(void);

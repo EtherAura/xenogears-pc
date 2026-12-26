@@ -3,6 +3,7 @@
 #include "common.h"
 #include "game/field/wide_room.h"
 #include "gpu/gpu_internal.h"
+#include "gpu/moviepack.h"
 #include "psyq.h"
 #include "system/settings.h"
 #include "test/env.h"
@@ -139,6 +140,53 @@ static int narrowZoom(void) {
     }
     /* Preparing or preparing again cannot change the native capture. */
     pcWideCaptureZoom(704,256);gpuReadVram(expanded);
+    CHECK(!memcmp(native,expanded,sizeof(native)));
+    presentSetFill(0);
+    return 0;
+}
+
+/* bootField converts the final frame, then moves it twice. The native
+ * picture is red and the enhanced one encodes its own source coordinates. */
+static int movieZoom(void) {
+    int n = gvkHiScale();
+    if (!n) return 0;
+    wideReset();
+    presentSetAspectText("16:9");presentSetExpandedVertical(1);presentSetFill(1);
+    pcWideSetMode(PC_WIDE_FIELD);display(0,216);
+    static uint8_t rgba[224][320][4];
+    for (int y = 0; y < 224; y++) for (int x = 0; x < 320; x++) {
+        captured[y*320+x] = 0x801f;
+        rgba[y][x][0] = x / 2;
+        rgba[y][x][1] = y;
+        rgba[y][x][2] = 200;
+    }
+    RECT back = {0,256,320,224}, front = {0,0,320,224}, grab = {704,256,320,224};
+    LoadImage(&back, captured);
+    CHECK(gvkHiPicture(0,256,319,479,&rgba[0][0][0],320,224,1,0,256,320,224,1));
+    hiresMarkDetail((VRect){0,256,319,479});
+    wideMovieFrame();
+    MoveImage(&back,0,0);
+    MoveImage(&front,704,256);
+    MoveImage(&front,0,256);
+    gpuReadVram(native);
+    for (int pass = 0; pass < 2; pass++) {
+        pcWideCaptureVram(&grab);
+        pcWideCaptureZoom(704,256);
+        VRect slot;
+        int shifted;
+        CHECK(wideEffectRect((VRect){704,256,1023,479}, &slot, &shifted) && shifted);
+        uint32_t p;
+        CHECK(gvkHiRead(1,&p,(slot.x0+16)*n,(slot.y0-10+4)*n,1,1));
+        if (!pass) {
+            /* Zoom maps (16,4) to (10,21) in the source, with STP intact. */
+            CHECK((p & 255) >= 4 && (p & 255) <= 6);
+            CHECK(((p >> 8) & 255) >= 20 && ((p >> 8) & 255) <= 22);
+            CHECK((p >> 16) == 0x1c8);
+        } else {
+            CHECK((p & 0xffff00) == 0); /* a later capture has no movie tag */
+        }
+    }
+    gpuReadVram(expanded);
     CHECK(!memcmp(native,expanded,sizeof(native)));
     presentSetFill(0);
     return 0;
@@ -566,6 +614,7 @@ int main(int argc, char **argv) {
     CHECK(!sky());
     CHECK(!parkedText());
     CHECK(!narrowZoom());
+    CHECK(!movieZoom());
     gpuShutdown();
     SDL_Quit();
     printf("Vertical expansion: %d checks passed\n", checks);

@@ -43,7 +43,7 @@ static const struct {
     {"bokeh", 4.0f, 1, {{0, WIDE}}},
     {"water glints", 1.0f, 2, {{0, 40}, {46, 76}}}, /* the sea, then the pool */
     {"metal sheen", 0.42f, 1, {{0, WIDE}}},
-    {"leaf shadows", 0.62f, 2, {{0, 40}, {50, 62}}}, /* the ground, then the character */
+    {"leaf shadows", 0.42f, 2, {{0, 40}, {50, 62}}}, /* the ground, then the character */
     {"the light water throws", 1.0f, 3, {{46, 52}, {52, 58}, {66, 70}}}, /* a pool's bed, a post and a figure standing in it */
     {"lamp halos", 0.11f, 1, {{12, 25}}}, /* the wall round the lamp */
     {"lamp shadows", 0.6f, 1, {{38, 60}}}, /* the ground behind the character away from the lamp */
@@ -160,6 +160,8 @@ static int makeReference(int effect) {
 /* ---- the scenes */
 
 static int drawWide; /* the wide picture is drawn too */
+static int floorBlend; /* not 0: the glints' scene is a blue floor with a patch on it, blended this way */
+static float floorDepth; /* the patch's depth relative to the ground */
 
 /* A rectangle of the wide picture's columns x0..x1 and rows y0..y1, at view
  * depth `top` along its top edge and `bottom` along the other (SCENE_Z_NONE:
@@ -177,6 +179,10 @@ static void piece(int x0, int y0, int x1, int y1, float top, float bottom, uint3
             .clipMax = (uint32_t)((wide ? WIDE : W) - 1) | (H - 1) << 16,
             .rasterShift = drawWide && !wide ? MARGIN : 0
         };
+        /* Vary W on the additive patch so it uses the ordered lists on the
+         * fallback, even when constant-W rectangles get a pass of their own. */
+        if (floorBlend == 1 && (mode & DRAW_SEMI))
+            for (int i = 0; i < 6; ++i) v[i].w = corners[i][1] ? 0.5f : 1.0f;
         if (wide) gvkHiDrawWide(v, 6);
         else gvkHiDraw(v, 6);
     }
@@ -187,7 +193,6 @@ static float ground(int y) { return (float)(FLOOR * SCREEN) / (float)(y - HORIZO
 
 enum { FOOT = 36 }; /* the row the figure in the pool stands at */
 
-static int floorBlend; /* not 0: the glints' scene is a blue floor with a patch on it, blended this way */
 /* The glints' scene as level ground with a blue quad on it from the game's own packet, whose near edge lies on the
  * ground. In degrees: how far the camera looks down, and how far the quad slants up from level. */
 static struct {
@@ -233,7 +238,8 @@ static void drawScene(int effect, int marks) {
     } else if (floorBlend) {
         piece(0, 0, WIDE, 20, 200, 200, 0x907860, 0);
         piece(0, 20, WIDE, H, ground(20), ground(H), 0x3C5AA0, 0);
-        piece(26, 24, 56, 46, ground(24) * wet, ground(46) * wet, 0x202020, DRAW_SEMI | (uint32_t)floorBlend << DRAW_SEMI_SHIFT);
+        piece(26, 24, 56, 46, ground(24) * wet * floorDepth, ground(46) * wet * floorDepth, 0x202020,
+              DRAW_SEMI | (uint32_t)floorBlend << DRAW_SEMI_SHIFT);
     } else if (effect == BOKEH) {
         /* Lamps in the blurred distance, by a near post and one in focus. */
         piece(0, 0, WIDE, H, 200, 200, 0x101820, 0);
@@ -583,8 +589,6 @@ static int offIsBefore(int effect) {
         CHECK(render(effect, form, 1, effects[effect].normal, &now) == 0);
         for (int wide = 0; wide <= forms[form].wide; ++wide) {
             for (int i = 0; i < effects[effect].parts; ++i) {
-                /* GPU ordering marks no blended water: only the sea glints, and no pool throws light. */
-                if (((effect == GLINTS && i == 1) || effect == WATER_LIGHT) && vk.orderedEnabled) continue;
                 CHECK(changed(&before, &now, wide, effects[effect].part[i][0], effects[effect].part[i][1]) > 0);
             }
             most[wide] = SDL_max(most[wide], changed(&before, &now, wide, 0, WIDE));
@@ -611,14 +615,42 @@ static int offIsBefore(int effect) {
     return 0;
 }
 
+/* Exercise the setting through the field view too. In Blackmoon Forest the
+ * former Subtle is now Medium, the strength used in the render checks. */
+static int leafLevels(void) {
+    static const short view[3][3] = {{4096, 0, 0}, {0, 4096, 0}, {0, 0, 4096}};
+    static const int here[3];
+    static const float strength[] = {0, 0.21f, 0.42f, 0.62f};
+    pcSceneLoaded();
+    pcSceneView(view, here, SCREEN, W / 2, HORIZON, 22);
+    pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);
+    for (int level = 3; level >= 0; --level) {
+        SceneParams scene = {0};
+        sceneSetLeafShadows(level);
+        sceneParams(&scene);
+        CHECK(scene.light.leaves == (level != 0));
+        CHECK(scene.light.clouds == strength[level]);
+    }
+    CHECK(strength[2] == effects[LEAVES].normal);
+    return 0;
+}
+
 /* A blend that only darkens (B - F, 2) is a character's own shadow: on a blue
- * floor it does not sparkle, where a pool (B + F/4, 3) does. */
+ * floor it does not sparkle, where a pool (B + F/4, 3) does. A fully additive
+ * layer (B + F, 1) sparkles on its bed but not in the air above it. */
 static int shadowIsNoWater(void) {
+    static const struct {
+        int blend;
+        float depth;
+        int water;
+    } patches[] = {{2, 1, 0}, {3, 1, 1}, {1, 1, 1}, {1, 0.5f, 0}};
     static Picture plain, now;
-    for (floorBlend = 2; floorBlend <= 3; ++floorBlend) {
+    for (size_t i = 0; i < SDL_arraysize(patches); ++i) {
+        floorBlend = patches[i].blend;
+        floorDepth = patches[i].depth;
         CHECK(render(GLINTS, 0, 1, 0, &plain) == 0);
         CHECK(render(GLINTS, 0, 1, effects[GLINTS].normal, &now) == 0);
-        CHECK((changed(&plain, &now, 0, 0, WIDE) > 0) == (floorBlend == 3 && !vk.orderedEnabled));
+        CHECK((changed(&plain, &now, 0, 0, WIDE) > 0) == patches[i].water);
     }
     floorBlend = 0;
     return 0;
@@ -650,7 +682,7 @@ static int standingIsNoWater(void) {
         CHECK(render(GLINTS, 0, 1, effects[GLINTS].normal, &now) == 0);
         int sparkles = changed(&plain, &now, 0, 0, WIDE);
         printf("a quad %g degrees from level, the camera looking %g down: %d words sparkle\n", quads[i].slant, quads[i].pitch, sparkles);
-        CHECK((sparkles > 0) == (quads[i].water && !vk.orderedEnabled));
+        CHECK((sparkles > 0) == quads[i].water);
     }
     packetPool.drawn = 0;
     sceneSetWaterGlints(0);
@@ -701,6 +733,7 @@ int main(void) {
     }
     failed += shadowIsNoWater();
     failed += standingIsNoWater();
+    failed += leafLevels();
     dropReference();
     gpuShutdown();
     SDL_Quit();

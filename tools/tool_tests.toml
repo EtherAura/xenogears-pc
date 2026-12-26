@@ -397,6 +397,10 @@ file = "test_pc_srcdata_metadata.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_battle_camera.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_battle_speed_device_loss.py"
 run = "tool-tests"
 

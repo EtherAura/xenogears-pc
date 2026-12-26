@@ -5,6 +5,10 @@
  * mark some editors put in front.
  */
 
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L /* readlink, lstat and O_CLOEXEC under strict C11 */
+#endif
+
 #include <SDL3/SDL.h>
 #include <ctype.h>
 #include <errno.h>

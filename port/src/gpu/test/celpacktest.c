@@ -115,6 +115,15 @@ int main(int argc,char** argv) {
     uint8_t texels[256*256]; TextureSample s;
     DecodedTexture d=texture(texels,26,0,0,4,4,1); /* x 2560, y 256 */
     CHECK(textureCelSample(&d,d.request,2,&s) && s.indices && s.scale==2 && s.keep);
+    int pitch=0;
+    uint64_t before=textureCelGeneration();
+    CHECK(textureMenuCel(4,2561,257,2,2,texels,2,&pitch)==s.indices+18 && pitch==8);
+    texels[2]=3;
+    CHECK(!textureMenuCel(4,2561,257,2,2,texels,2,&pitch));
+    texels[2]=1;
+    textureReplacementsShow(0);
+    CHECK(!textureMenuCel(4,2561,257,2,2,texels,2,&pitch));
+    textureReplacementsShow(1);
     CHECK(textureCelSample(&d,d.request,4,&s) && s.indices && s.scale==4 && s.indices[0]==3);
     d=texture(texels,26,4,0,4,4,1); CHECK(!textureCelSample(&d,d.request,2,&s)); /* noart */
     d=texture(texels,26,0,0,4,4,2); CHECK(!textureCelSample(&d,d.request,2,&s)); /* changed pixels */
@@ -134,6 +143,7 @@ int main(int argc,char** argv) {
     CHECK(grey(dir,"big.native.png",256,256,1) && grey(dir,"big.indices.png",1024,1024,1));
     CHECK(grey(dir,"small.native.png",16,16,3) && grey(dir,"small.indices.png",64,64,4));
     textureCelSetRoot(b);
+    CHECK(textureCelGeneration()!=before);
     d=texture(texels,0,0,0,16,16,3);
     CHECK(textureCelSample(&d,d.request,4,&s) && s.w==16 && s.indices[0]==4);
     status=textureCelStatus();

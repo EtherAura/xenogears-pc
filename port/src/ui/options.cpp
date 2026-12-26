@@ -60,6 +60,8 @@ int diagnosticsOverlay(void); /* port/src/ui/diagnostics.cpp: the performance ov
 void diagnosticsSetOverlay(int on);
 int pcFreeCameraEnabled(void); /* port/src/system/freecam.c */
 void pcFreeCameraSet(int on);
+int pcBattleCameraMode(void); /* port/src/system/battlecam.c */
+void pcBattleCameraSetMode(int mode);
 int pcFreeCameraWallTransparency(void);
 void pcFreeCameraSetWallTransparency(int on);
 int pcFirstPersonEnabled(void);
@@ -1169,10 +1171,9 @@ std::vector<Spec>& table() {
     add("touch_pad_layout", N_("Layout"), [](int) { return touchLayout(); },
         [](int, int v) { touchSetLayout(v); }, 0, touchLayouts, 2).inSimple()
         .titled(N_("Touch pad layout"))
-        .describe({N_("Buttons and sticks adds a left stick, which moves as the D-pad does. In the Enhanced engine, with "
-                      "the free camera or the first-person look turned on (Camera), a right stick turns and tilts the "
-                      "camera and, with L2 held, zooms it; the button over the stick returns to the game's view, and the "
-                      "eye enters and leaves the first-person view.")})
+        .describe({N_("Buttons and sticks adds a left stick that works like the D-pad. The free and battle cameras use "
+                      "the right stick to turn and tilt. Hold L2 and move the stick up or down to zoom. Tap the "
+                      "button over the stick to reset the view. The eye toggles first-person look on the Enhanced engine.")})
         .mine = false;
     {
         Spec& s = add("touch_pad_opacity", N_("Touch opacity"), [](int) { return touchOpacityPercent(); },
@@ -1193,8 +1194,15 @@ std::vector<Spec>& table() {
         .foundBy("zoom in, zoom out, rotate")
         .describe({N_("Turn and tilt the camera around the party with the right stick: on the world map with either "
                       "engine, in fields only with the Enhanced engine. Hold L2 and move the stick up or down to zoom "
-                      "(keyboard: J/L turn, I/K tilt, U/O zoom). R3 or Home returns to the game's view. Scenes and rooms "
-                      "with a fixed camera keep the game's.")});
+                      "(keyboard: J/L turn, I/K tilt, U/O zoom). R3 or Home resets the view even with the stick held. "
+                      "Scenes and rooms with a fixed camera keep the game's.")});
+    static const char* const battleCamera[] = {NC_("camera", "The game's"), N_("Right stick")};
+    add("battle_camera", N_("Battle camera"), [](int) { return pcBattleCameraMode(); },
+        [](int, int v) { pcBattleCameraSetMode(v); }, 0, battleCamera, 2).inSimple()
+        .foundBy("zoom in, zoom out, rotate, orbit")
+        .describe({N_("Turn and tilt the camera in battles with the right stick. Hold L2 and move the stick up or down "
+                      "to zoom (keyboard: J/L turn, I/K tilt, U/O zoom). R3 or Home resets the view even with the stick "
+                      "held. Attacks keep their original camera moves, then your view returns.")});
     add("free_camera_wall_transparency", N_("Wall transparency"), [](int) { return pcFreeCameraWallTransparency(); },
         [](int, int v) { pcFreeCameraSetWallTransparency(v); }, 0)
         .describe({N_("Fade walls and scenery that hide the character while using the free camera.")})
@@ -1216,14 +1224,16 @@ std::vector<Spec>& table() {
             settingsSave();
         },
         0).inSimple()
-        .describe({N_("Invert the right stick's horizontal turning for free camera, world map and first-person look.")});
+        .describe({N_("Invert the right stick's horizontal turning for free camera, battle camera, world map and "
+                      "first-person look.")});
     add("camera_invert_y", N_("Invert vertical"), [](int) { return padCameraInvertY(); },
         [](int, int v) {
             padSetCameraInvertY(v);
             settingsSave();
         },
         0).inSimple()
-        .describe({N_("Invert the right stick's vertical tilting for free camera, world map and first-person look.")});
+        .describe({N_("Invert the right stick's vertical tilting for free camera, battle camera, world map and "
+                      "first-person look.")});
     add("camera_turn_speed", N_("Horizontal speed"), [](int) { return padCameraTurnSpeed(); },
         [](int, int v) {
             padSetCameraTurnSpeed(v);
@@ -4363,6 +4373,7 @@ constexpr PresetValue faithfulValues[] = {
     {"speedup_transitions", 0, nullptr},
     {"dialogue_backlog", 0, nullptr},
     {"free_camera", 0, nullptr},
+    {"battle_camera", 0, nullptr},
     {"first_person_look", 0, nullptr},
     {"binaural_headphones", 0, nullptr},
     {"japanese_battle_voices", 0, nullptr},
@@ -4522,6 +4533,7 @@ constexpr PresetValue enhancedValues[] = {
     {"mouse_target", 0, nullptr},
     {"mouse_camera", 0, nullptr},
     {"free_camera", 1, nullptr},
+    {"battle_camera", 0, nullptr},
     {"free_camera_wall_transparency", 0, nullptr},
     {"first_person_look", 1, nullptr},
     {"first_person_navigation", 1, nullptr},

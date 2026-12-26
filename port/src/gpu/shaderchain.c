@@ -1398,6 +1398,14 @@ int shaderChainUse(int movie) {
     return shaderChainActive();
 }
 
+int shaderChainUseReplacement(void) {
+    /* Smooth deblocks the original 8x8 MDEC grid and upscales it. On a
+     * replacement the grid no longer lines up, and both deblock passes
+     * would run at the pack's resolution. Keep the player's other presets,
+     * including the picture's own chain when it takes precedence. */
+    return shaderChainUse(1) && !(cur == &chains[1] && strcmp(sc.path, MOVIE_SMOOTH) == 0);
+}
+
 int shaderChainActive(void) {
     return sc.ready && sc.loaded && !sc.broken;
 }

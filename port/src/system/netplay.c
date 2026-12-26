@@ -417,6 +417,8 @@ static void logicPin(const NpTerms* t) {
          * m10C_camera2Tan; a field script reads it: a desync at vblank 669 in field 22), and its
          * right-stick turns are not in the pad bytes the sides exchange (xg-htn.35.139). */
         {"free_camera", "0"},
+        /* The battle camera also takes L2 away from battle menus. */
+        {"battle_camera", "0"},
     };
     for (int i = 0; i < logicCount; i++) {
         char text[16];

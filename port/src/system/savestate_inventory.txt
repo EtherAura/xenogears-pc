@@ -282,6 +282,7 @@ gpu/vram.c savings derived the snapshot a save or rewind capture takes of the CP
 gpu/vram.c stampTiles derived per-tile stamp summaries, dropped on load with the stamps
 gpu/wide.c kindWhy derived text a view's reason points at
 gpu/wide.c last host environment switches
+gpu/wide.c movieFrame derived location of the replacement logo during the title transition, cleared on reset and load
 gpu/wide.c optOut host environment switches
 gpu/wide.c pcMirrorScope derived set only around pcFieldWideMirror's one model submission (game/field/wide.c, as pcWideOnlyScope), where no VSync wait or safe point comes: 0 wherever a state is taken or put back
 gpu/wide.c pcVerticalCull state
@@ -430,6 +431,8 @@ system/arena.c versusPending state
 system/arena.c versusTable state
 system/arena.c what host environment (XG_ARENA_MATCH), taken once
 system/backlog.c * host the dialogue backlog: what the player saw, its setting and its controls (never in a state)
+system/battlecam.c camera host the player's battle view and draw matrices
+system/battlecam.c described host the battle_camera setting's comment
 system/battlespeed.c battleText state the latest battle frame's text and wait (battleSpeedStateIo)
 system/battlespeed.c battleWait state
 system/battlespeed.c cachedChosen host the battle_speed setting

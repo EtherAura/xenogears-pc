@@ -45,6 +45,9 @@ enum {
 // screen's starting image before the first start (assets.h load).
 bool init(const char* image = nullptr);
 bool native();
+// Between frames, before ImGui::NewFrame. Picks up live pack changes,
+// including reloading the same folder and hiding replacement art.
+void refreshArt();
 
 // A movie's caption (cd/regional.h) over the part of its picture that is
 // seen, [min, max] (screen pixels): the game's dialogue font at a whole

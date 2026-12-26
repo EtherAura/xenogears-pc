@@ -19,26 +19,67 @@
 #include <string>
 #include <vector>
 
+static bool discReady, packsShown, smooth;
+static int cel, glyphs;
+static uint64_t generation = 1;
+static int foundGlyphs, frames;
+
 extern "C" {
 #include "cd/cd.h"
+#include "gpu/gpu.h"
+#include "gpu/menu_art.h"
 #include "system/pad.h"
 #include "system/settings.h"
 
-int cdDiscSectorCount(void) { return 0; }
+int cdDiscSectorCount(void) { return discReady; }
+int textureReplacementsShown(void) { return packsShown; }
+int textureCelScale(int) { return cel; }
+int textureCelCount(int scale) { return scale == cel ? 1 : 0; }
+int textureUseGlyphs(int) { return glyphs; }
+int textureGlyphSmooth() { return smooth; }
+uint64_t textureCelGeneration() { return generation; }
+uint64_t texturePackGeneration() { return generation; }
+uint64_t textureGlyphKey(const uint8_t* p, int w, int h, int depth) {
+    return w == 8 && h == 13 && depth == 4 && p[0] == 3 ? 123 : 0;
+}
+int texturePackGlyph(uint64_t, int, int, int, const uint8_t**, int*) { return 0; }
+int textureHDGlyph(uint64_t key, int, int, int limit, const uint8_t** art, int* scale) {
+    static uint8_t bitmap[8 * 13 * 64];
+    if (key != 123 || limit != 4) return 0;
+    ++foundGlyphs;
+    *scale = 8;
+    memset(bitmap, 2, sizeof bitmap); // outline, with one column of ink
+    for (int i = 0; i < 13 * 8; i++) bitmap[i * 64] = 3;
+    *art = bitmap;
+    return 1;
+}
 int padActionGlyph(const char*) { return PAD_GLYPH_NONE; }
 int padInputGlyph(int) { return PAD_GLYPH_NONE; }
 }
 
 namespace assets {
-bool load(const char*) { return false; }
-const Image* sprite(int, bool) { return nullptr; }
-Image vramImage(int, int, int, int, int, int, int, int, int, bool) { return {}; }
+bool load(const char*) { return discReady; }
+Image vramImage(int, int, int, int, int, int, int, int w, int h, bool, int scale) {
+    if (w == 48) ++frames;
+    Image im;
+    im.w = w;
+    im.h = h;
+    im.scale = std::max(1, scale);
+    im.rgba = (uint32_t*)calloc(w * h * im.scale * im.scale, 4);
+    return im;
+}
+Image sprite(int, bool, int scale) { return vramImage(0, 0, 0, 0, 0, 0, 0, 8, 11, false, scale); }
 int facePictureU(int picture) { return 12 * picture; }
 int fallbackFontCode(uint32_t) { return -1; }
-int fontCode(uint32_t) { return -1; }
-bool fontGlyph(int, uint8_t[13][14], int*) { return false; }
-void fontColors(uint16_t* body, uint16_t* outline) { *body = *outline = 0; }
-uint32_t rgba(uint16_t, bool) { return 0; }
+int fontCode(uint32_t c) { return discReady && c == 'A' ? 1 : -1; }
+bool fontGlyph(int, uint8_t px[13][14], int* advance, uint8_t* indices) {
+    *advance = 8;
+    memset(px, 1, 13 * 14);
+    if (indices) memset(indices, 3, 13 * 8);
+    return true;
+}
+void fontColors(uint16_t* body, uint16_t* outline) { *body = 1; *outline = 2; }
+uint32_t rgba(uint16_t c, bool) { return c == 1 ? IM_COL32_WHITE : IM_COL32(0, 0, 128, 255); }
 } // namespace assets
 
 static int checks, failures;
@@ -531,6 +572,70 @@ static ImGuiContext* widgetContext() {
     io.DeltaTime = 1.0f / 60.0f;
     skin::setUnit(1.0f);
     return ctx;
+}
+
+// Switch in place, including a reload of the same pack and the A/B hotkey.
+// Glyphs change in both palettes without resizing rows or controller prompts.
+static void checkMenuArt() {
+    ImGuiContext* ctx = widgetContext();
+    discReady = true;
+    EXPECT(skin::init());
+    auto draw = []() {
+        skin::refreshArt();
+        ImGui::NewFrame();
+        ImFont* font = skin::dialogueFont();
+        ImFontGlyph* g = font->GetFontBaked(13)->FindGlyph('A');
+        EXPECT(g && g->AdvanceX == 8);
+        EXPECT(font->GetFontBaked(13)->FindGlyph(0xe000)->AdvanceX == 14);
+        EXPECT(font->GetFontBaked(13)->FindGlyph(0xe004)->AdvanceX == 14);
+        EXPECT(sameVec2(skin::spriteSize(skin::SPRITE_POINTER), ImVec2(8, 11)));
+        ImFontAtlasRect rect;
+        ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+        ImGui::SetNextWindowSize(ImVec2(300, 160));
+        ImGui::Begin("Checkbox");
+        bool checked = true;
+        ImDrawList* list = ImGui::GetWindowDrawList();
+        int first = list->VtxBuffer.Size;
+        skin::checkbox("##check", &checked);
+        EXPECT(list->VtxBuffer.Size >= first + 4);
+        if (list->VtxBuffer.Size >= first + 4) {
+            const ImDrawVert* box = &list->VtxBuffer[list->VtxBuffer.Size - 4];
+            EXPECT(box[2].pos.x - box[0].pos.x == ImGui::GetFrameHeight());
+            EXPECT(roundf((box[2].uv.x - box[0].uv.x) * atlas->TexData->Width) ==
+                   13 * (packsShown && cel ? cel : 1));
+        }
+        ImGui::End();
+        g = font->GetFontBaked(13)->FindGlyph('A');
+        uint32_t color = 0;
+        if (atlas->GetCustomRect(g->PackId, &rect))
+            memcpy(&color, atlas->TexData->GetPixelsAt(rect.x, rect.y), 4);
+        ImGui::Render();
+        finishTextures();
+        return color;
+    };
+    const uint32_t original = draw();
+    EXPECT(original == IM_COL32_WHITE && frames == 1);
+    packsShown = true;
+    cel = 8;
+    glyphs = 1;
+    const uint32_t packed = draw();
+    EXPECT(packed == IM_COL32(0, 0, 128, 255) && frames == 2 && foundGlyphs > 0);
+    int count = foundGlyphs;
+    EXPECT(draw() == packed && foundGlyphs == count && frames == 2);
+    ++generation;
+    EXPECT(draw() == packed && foundGlyphs > count && frames == 3);
+    smooth = true;
+    const uint32_t edge = draw();
+    EXPECT(edge != original && edge != packed && frames == 3);
+    packsShown = false;
+    EXPECT(draw() == original && frames == 4);
+    packsShown = true;
+    cel = 0;
+    EXPECT(draw() == edge && frames == 4);
+    glyphs = 0;
+    cel = 4;
+    EXPECT(draw() == original && frames == 5);
+    ImGui::DestroyContext(ctx);
 }
 
 static void checkNameItems() {
@@ -1159,6 +1264,7 @@ int main(int argc, char** argv) {
     const int hideResult = checkMouseSlider(true, skin::MENU_POINTER_HIDE, true);
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
 
+    checkMenuArt();
     std::printf("skintest: %d checks, %d failed\n", checks, failures);
     return showResult || hideResult || failures != 0;
 }

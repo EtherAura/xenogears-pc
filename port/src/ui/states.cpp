@@ -1,5 +1,5 @@
 // F1 > Save states (port/src/system/savestate.h, rewind.h; xg-htn.34.10,
-// xg-dv76): the ten slots as a grid of their pictures, each chosen to load it,
+// xg-dv76): the slots as a scrolling grid of pictures, each chosen to load it,
 // save to it or delete it; a save to the next free slot; the undo of the last
 // load and of the last save over a slot; the gamepad's buttons; and rewind's
 // settings: the Save states group and the Rewind group (options.h rows).
@@ -53,7 +53,7 @@ namespace {
 
 // The slots, "before the last load" (index 0 in savestate.h) and "before the last save" (the last).
 const int SLOT_ROWS = STATE_SLOTS + 2;
-const int GRID_COLUMNS = 5; // two rows of five: all ten show at once
+const int GRID_COLUMNS = 5;
 
 struct Slot {
     XgStateInfo info{};
@@ -62,7 +62,7 @@ struct Slot {
 };
 
 struct {
-    Slot slot[SLOT_ROWS]; // [0] undo, [1..10] the slots, [STATE_REPLACED] the state the last save replaced
+    Slot slot[SLOT_ROWS]; // [0] undo, [1..STATE_SLOTS] the slots, [STATE_REPLACED] the state the last save replaced
     int replacedSlot = 0; // the slot that one was in (0: none kept)
     int others = 0;       // how many only another version loads (savestate.h otherVersionOnly)
     int serial = -1;      // stateSerial when read (-1: to be read, statesOpened)

@@ -296,6 +296,7 @@ netplaymenutest             plain
 netplaypacetest             plain
 netplaytest                 plain
 nettest                     plain
+options_bootmodetest        plain
 options_gamestatetest       plain
 optionstest                 plain
 orderedgputest              plain

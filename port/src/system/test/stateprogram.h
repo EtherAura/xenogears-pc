@@ -24,6 +24,7 @@ enum {
     THING = 0x5000,     /* a platform variable a part saves */
     SECRET = 0x5010,    /* one that no part of the state saves */
     HOLDER = 0x5030,
+    WIDE = 0x6000,
     HEAP = 0x10000,
     STACK = 0x20000,
     PAD = 0x30000,
@@ -72,6 +73,12 @@ static const char progSchemaText[] =
     " \"ps32\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false, \"to\": \"s32\"},"
     " \"pchar\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false, \"to\": \"char\"},"
     " \"pvoid\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false},"
+    " \"arenas\": {\"k\": \"arr\", \"of\": \"bytes\", \"n\": 3, \"size\": 768},"
+    " \"wide\": {\"k\": \"struct\", \"size\": 784, \"name\": \"Wide\", \"owner\": \"port\", \"fields\": ["
+    "   {\"name\": \"arenaMem\", \"off\": 16, \"type\": \"arenas\", \"retail\": null}]},"
+    " \"cmd\": {\"k\": \"arr\", \"of\": \"pvoid\", \"n\": 16, \"size\": 128},"
+    " \"gpu\": {\"k\": \"struct\", \"size\": 128, \"name\": \"Gpu\", \"owner\": \"port\", \"fields\": ["
+    "   {\"name\": \"cmdAddr\", \"off\": 0, \"type\": \"cmd\", \"retail\": null}]},"
     " \"pfn\": {\"k\": \"ptr\", \"size\": 8, \"fn\": true},"
     " \"arg\": {\"k\": \"struct\", \"size\": 0, \"name\": \"HwEventArg\", \"owner\": \"port\", \"fields\": []},"
     " \"parg\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false, \"to\": \"arg\"},"
@@ -131,6 +138,10 @@ static const char progSchemaText[] =
     "   \"platform\": \"system/hw.c\", \"tid\": \"s32\"},"
     "  {\"name\": \"secret\", \"addr\": 20496, \"size\": 4, \"module\": null, \"section\": null, \"retail\": null,"
     "   \"platform\": \"system/hw.c\", \"tid\": \"s32\"},"
+    "  {\"name\": \"wd\", \"addr\": 24576, \"size\": 784, \"module\": null, \"section\": null, \"retail\": null,"
+    "   \"platform\": \"gpu/wide.c\", \"tid\": \"wide\"},"
+    "  {\"name\": \"gp\", \"addr\": 28672, \"size\": 128, \"module\": null, \"section\": null, \"retail\": null,"
+    "   \"platform\": \"gpu/gp0.c\", \"tid\": \"gpu\"},"
     "  {\"name\": \"queue\", \"addr\": 20512, \"size\": 8, \"module\": null, \"section\": null, \"retail\": null,"
     "   \"platform\": \"system/hw.c\", \"tid\": \"ppair\"},"
     "  {\"name\": \"holder\", \"addr\": 20528, \"size\": 16, \"module\": null, \"section\": null, \"retail\": null,"
@@ -143,7 +154,7 @@ static const char progSchemaText[] =
     "%s"
     " \"sections\": {\"main.data\": [4096, 4352], \"main.bss\": [12288, 12544]},"
     " \"regions\": {\"heapArena\": [65536, 66048], \"gameStack\": [131072, 135168], \"pcScratchpad\": [196608, 197632]},"
-    " \"parts\": {\"hw\": \"system/hw.c\"},"
+    " \"parts\": {\"hw\": \"system/hw.c\", \"wide\": \"gpu/wide.c\", \"gp0\": \"gpu/gp0.c\"},"
     " \"heap_types\": {\"00000011\": {\"name\": \"Pair\", \"spec\": {\"tid\": \"pair\"}},"
     "                \"00000012\": {\"name\": \"uptr\", \"spec\": \"ptrs\"},"
     "                \"00000013\": {\"name\": \"OTag\", \"spec\": \"otags\"},"

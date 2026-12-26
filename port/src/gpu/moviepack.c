@@ -7,7 +7,8 @@
  * (uncompressed ones without inflating, pngfast.c; others with SDL's
  * reader) or its AV1 video (av1video.c, one thread at a time, in order).
  *
- * 24-bit movies: the present pass asks for the frame the display shows and
+ * 24-bit movies: the present pass asks for the frame the display shows (and
+ * on a 60 fps video, which of its four pictures this vblank shows) and
  * gets the picture when it is ready, else the original frame shows (a
  * picture read late keeps the last one up to two frames): a slow disk costs
  * a replaced frame, never a late one. A frame is the display's only while
@@ -49,6 +50,7 @@
 #define MAX_PIXELS MOVIE_PACK_MAX_PIXELS
 #define PNG_BYTES (128u * 1024u * 1024u)
 #define STR_FPS 15 /* the streams' frames a second (double speed, 10 sectors a frame) */
+#define SAMPLES 4  /* pictures per STR frame in a 60 fps replacement */
 
 enum { SLOT_EMPTY, SLOT_LOADING, SLOT_READY, SLOT_MISSING, SLOT_INVALID };
 enum { SRC_NONE, SRC_PNG, SRC_AV1 };
@@ -63,6 +65,8 @@ typedef struct {
 
 typedef struct {
     int valid, frame, rgb24;
+    int displayed;
+    uint32_t firstVBlank; /* the buffer first reached the display, often after the upload */
     VRect r;          /* inclusive, VRAM halfwords */
     int w, h;         /* the frame in pixels */
     uint64_t gen;     /* the newest tile generation in r when it completed */
@@ -79,9 +83,14 @@ static struct {
     int active, kind, disc, stream;
     int playing; /* between the player's begin and end (with or without pictures in the pack) */
     char dir[3400];   /* SRC_PNG: its folder; SRC_AV1: the video file */
-    int want; /* the last completed frame: the workers read want .. want + AHEAD */
+    int want; /* the last completed STR frame, also in save states */
+    int samples, cursor, field; /* pictures per STR frame, first wanted picture, 15-bit background */
     int w, h; /* the last picture's size (0 before the stream's first) */
     Buffer buf[2];
+    /* Only the logo's final picture outlives its reader. The field converts
+     * that buffer into the outgoing side of the title transition. */
+    Buffer titleBuffer;
+    Slot title;
     Slot slot[CACHE];
     uint64_t clock;
     MoviePackStats stats;
@@ -208,17 +217,34 @@ static void freeSlot(Slot* s) {
     memset(s, 0, sizeof(*s));
 }
 
-/* The oldest slot not loading and not wanted (frames before `want` or too far
+/* Slots are numbered by picture, from 1. STR frame numbers are unchanged on
+ * disk and in states. Even a corrupt state has to leave room for read-ahead. */
+static int firstPicture(int frame) {
+    if (frame < 1 || frame > (INT_MAX - AHEAD * SAMPLES) / mp.samples) {
+        return 0;
+    }
+    return (frame - 1) * mp.samples + 1;
+}
+
+/* The field samples the picture at the slice upload. Reading only those
+ * pictures keeps the next upload ready even on a large video. */
+static int stride(void) {
+    return mp.field ? mp.samples : 1;
+}
+
+/* The oldest slot not loading and not wanted (pictures before the cursor or too far
  * after it, or another session's); NULL when there is none. */
 static Slot* oldestStale(void) {
     Slot* best = NULL;
+    int step = stride();
     for (int i = 0; i < CACHE; i++) {
         Slot* s = &mp.slot[i];
         if (s->state == SLOT_EMPTY || s->state == SLOT_LOADING) {
             continue;
         }
-        /* the two frames before `want` stay: one of them may be on screen */
-        int stale = s->session != mp.session || s->frame < mp.want - 2 || s->frame > mp.want + AHEAD;
+        /* the two pictures before the cursor stay: one may be on screen */
+        int stale = s->session != mp.session || s->frame < mp.cursor - 2 * step ||
+                    s->frame > mp.cursor + AHEAD * step || (s->frame - 1) % step != 0;
         if (stale && (best == NULL || s->used < best->used)) {
             best = s;
         }
@@ -258,12 +284,13 @@ static size_t heldBytes(void) {
     return n;
 }
 
-/* STR frame `frame`'s picture from the video (the worker holds videoBusy,
+/* Picture `frame` from the video (the worker holds videoBusy,
  * not the lock). The file is opened once for a start of the stream: when it is
  * refused (not AV1, laced, damaged), that frame has no usable picture and the
  * later ones are missing. */
-static uint8_t* readVideo(int frame, int* w, int* h, int* missing, uint32_t session, const char* path) {
+static uint8_t* readVideo(int frame, int* w, int* h, int* missing, uint32_t session, const char* path, int* samples) {
     char err[256];
+    int fps = STR_FPS * *samples;
     *missing = 0;
     if (mp.videoSession != session) {
         movieVideoClose(mp.video);
@@ -273,14 +300,23 @@ static uint8_t* readVideo(int frame, int* w, int* h, int* missing, uint32_t sess
             fprintf(stderr, "movie pack: %s\n", err);
             return NULL;
         }
+        /* The opening request is always an STR frame. Discover a 60 fps
+         * stream for the following reads, keeping other videos on the
+         * original schedule. Allow 1 ms rounding of WebM timestamps. */
+        int last = movieVideoFrames(mp.video) - 1;
+        if (last >= SAMPLES - 1 &&
+            llabs(movieVideoTime(mp.video, 1) - 1000000000 / (STR_FPS * SAMPLES)) <= 1000000 &&
+            llabs(movieVideoTime(mp.video, last) - (int64_t)last * 1000000000 / (STR_FPS * SAMPLES)) <= 1000000) {
+            *samples = SAMPLES;
+        }
     }
     if (mp.video == NULL) {
         *missing = 1; /* refused already */
         return NULL;
     }
-    /* the frame shown at (frame - 1) / 15 s; a millisecond of slack for
+    /* the picture shown at the requested time; a millisecond of slack for
      * timestamps rounded to milliseconds */
-    int64_t t = (int64_t)(frame - 1) * 1000000000 / STR_FPS + 1000000;
+    int64_t t = (int64_t)(frame - 1) * 1000000000 / fps + 1000000;
     int i = movieVideoFrameAt(mp.video, t);
     if (i < 0 || (i == movieVideoFrames(mp.video) - 1 && t > movieVideoTime(mp.video, i) + 1000000000 / 2)) {
         *missing = 1; /* before the video, or well past its end */
@@ -319,17 +355,18 @@ static int SDLCALL worker(void* user) {
         }
         int frame = -1;
         int video = mp.kind == SRC_AV1;
-        if (mp.active && mp.want > 0 && !(video && mp.videoBusy)) {
+        if (mp.active && mp.cursor > 0 && !(video && mp.videoBusy)) {
             /* large pictures: the old ones go before the slots run out, or
              * they would hold up the reading ahead for good */
             Slot* old;
             while (heldBytes() > HELD_BYTES && (old = oldestStale()) != NULL) {
                 freeSlot(old);
             }
-            for (int f = mp.want; f <= mp.want + AHEAD; f++) {
-                if (f > mp.want + 1 && heldBytes() > HELD_BYTES) {
+            for (int offset = 0; offset <= AHEAD; offset++) {
+                if (offset > 1 && heldBytes() > HELD_BYTES) {
                     break; /* large pictures: read less far ahead */
                 }
+                int f = mp.cursor + offset * stride();
                 if (findSlot(f) == NULL) {
                     frame = f;
                     break;
@@ -348,13 +385,14 @@ static int SDLCALL worker(void* user) {
         char dir[sizeof(mp.dir)];
         memcpy(dir, mp.dir, sizeof(dir));
         uint32_t session = mp.session;
+        int samples = mp.samples;
         if (video) {
             mp.videoBusy = 1;
         }
         SDL_UnlockMutex(mp.lock);
         int w = 0, h = 0, missing = 0, stored = 0;
         uint64_t t0 = SDL_GetTicksNS();
-        uint8_t* rgba = video ? readVideo(frame, &w, &h, &missing, session, dir)
+        uint8_t* rgba = video ? readVideo(frame, &w, &h, &missing, session, dir, &samples)
                               : readPng(dir, frame, &w, &h, &missing, &stored);
         double ms = (double)(SDL_GetTicksNS() - t0) / 1e6;
         SDL_LockMutex(mp.lock);
@@ -368,6 +406,13 @@ static int SDLCALL worker(void* user) {
             free(rgba);
             freeSlot(s);
             continue;
+        }
+        if (samples != mp.samples) {
+            /* The first AV1 read is serial. Rekey it before another starts. */
+            mp.samples = samples;
+            mp.cursor = firstPicture(mp.want);
+            s->frame = firstPicture(frame);
+            snprintf(mp.stats.format, sizeof(mp.stats.format), "AV1 video, 60 fps");
         }
         if (rgba != NULL) {
             /* any size up to MAX_SIDE and MAX_PIXELS (readPng, readVideo):
@@ -421,11 +466,13 @@ void moviePackBegin(int disc, int stream, int first) {
         mp.wake = SDL_CreateCondition();
     }
     SDL_LockMutex(mp.lock);
+    freeSlot(&mp.title);
     mp.playing = 1;
     memset(mp.buf, 0, sizeof(mp.buf));
     if (mp.active && disc == mp.disc && stream == mp.stream) {
         /* the same stream again (a loop, a read retried): its pictures stay */
         mp.want = first;
+        mp.cursor = firstPicture(first);
         SDL_BroadcastCondition(mp.wake);
         SDL_UnlockMutex(mp.lock);
         return;
@@ -435,6 +482,9 @@ void moviePackBegin(int disc, int stream, int first) {
     mp.disc = mp.stats.disc = disc;
     mp.stream = mp.stats.stream = stream;
     mp.want = first; /* read ahead from the first frame */
+    mp.field = 0;
+    mp.samples = 1;
+    mp.cursor = firstPicture(first);
     mp.w = mp.h = mp.stats.w = mp.stats.h = 0;
     mp.active = 0;
     mp.kind = SRC_NONE;
@@ -482,12 +532,41 @@ void moviePackBegin(int disc, int stream, int first) {
     }
 }
 
+static uint64_t newestGeneration(VRect r);
+
+static void keepTitle(void) {
+    if (!mp.enabled || !mp.active || !((mp.disc == 1 && mp.stream == 16) || (mp.disc == 2 && mp.stream == 7))) {
+        return;
+    }
+    for (int i = 0; i < 2; ++i) {
+        Buffer* b = &mp.buf[i];
+        if (!b->valid || !b->rgb24 || b->frame != mp.want || b->r.x0 != 0 ||
+            (b->r.y0 != 0 && b->r.y0 != 240) || b->w != 320 || b->h != 224 ||
+            b->gen != newestGeneration(b->r)) continue;
+        /* The last buffer can flip before its first present. Keep the
+         * displayed sample when available and respect the late-read limit. */
+        int first = firstPicture(b->frame);
+        int shown = (uint32_t)(mp.shownId >> 32) == mp.session ? (int)(uint32_t)mp.shownId : 0;
+        int n = shown >= first && shown < first + mp.samples ? shown : first;
+        for (; n > 0 && n >= first - 2 * mp.samples; --n) {
+            Slot* s = findSlot(n);
+            if (!s || s->state != SLOT_READY) continue;
+            mp.titleBuffer = *b;
+            mp.title = *s;
+            memset(s, 0, sizeof(*s));
+            return;
+        }
+    }
+}
+
 void moviePackEnd(void) {
     mp.playing = 0;
     if (mp.lock == NULL) {
         return;
     }
     SDL_LockMutex(mp.lock);
+    /* freeStrPlayer can end the stream again while the same buffer shows. */
+    keepTitle();
     mp.session++;
     mp.active = 0;
     mp.want = 0;
@@ -510,6 +589,26 @@ static uint64_t newestGeneration(VRect r) {
         }
     }
     return g;
+}
+
+/* The player can first move its last 24-bit buffer to the top of VRAM.
+ * When the field copies its 15-bit conversion, seed only the display copy. */
+int moviePackTitleMove(int relocate) {
+    if (!mp.title.rgba) return 0;
+    Buffer* b = &mp.titleBuffer;
+    int ready = mp.enabled && newestGeneration(b->r) == b->gen;
+    if (relocate && ready && b->r.y0 == 240) {
+        b->r.y0 = 0;
+        b->r.y1 = b->h - 1;
+        b->gen = newestGeneration(b->r);
+        return 0;
+    }
+    Slot* s = &mp.title;
+    uint64_t id = (uint64_t)s->session << 32 | (uint32_t)s->frame;
+    int copied = !relocate && ready && b->r.y0 == 0 &&
+                 gvkHiPicture(0, 256, 319, 479, s->rgba, s->w, s->h, id, 0, 256, 320, 224, 0);
+    freeSlot(s);
+    return copied;
 }
 
 /* Texture discovery (texture_dump): the decoded frame, for upscaling. */
@@ -573,6 +672,7 @@ void moviePackFrame(int frame, int x0, int y0, int x1, int y1, int rgb24) {
         }
     }
     b->valid = 1;
+    b->displayed = 0;
     b->frame = frame;
     b->rgb24 = rgb24;
     b->r = r;
@@ -580,6 +680,13 @@ void moviePackFrame(int frame, int x0, int y0, int x1, int y1, int rgb24) {
     b->h = h;
     b->gen = newestGeneration(r);
     if (mp.active) {
+        mp.field = !rgb24;
+        int start = firstPicture(frame);
+        /* The other buffer can still be on screen for two vblanks. Keep
+         * reading from the displayed picture until the display flips. */
+        if (!rgb24 || mp.samples == 1 || !start || mp.cursor < start - mp.samples || mp.cursor > start) {
+            mp.cursor = start;
+        }
         mp.want = frame;
         SDL_BroadcastCondition(mp.wake);
     }
@@ -592,7 +699,12 @@ void moviePackSlice(int frame, int x0, int y0, int x1, int y1, int fx0, int fy0,
         return;
     }
     SDL_LockMutex(mp.lock);
-    Slot* s = findSlot(frame);
+    if (!mp.field) {
+        mp.field = 1;
+        mp.cursor = firstPicture(mp.want);
+        SDL_BroadcastCondition(mp.wake);
+    }
+    Slot* s = findSlot(firstPicture(frame));
     if (s != NULL && s->state == SLOT_READY) {
         int mask = (vramShadow[y0][x0] & 0x8000) != 0;
         uint64_t id = (uint64_t)mp.session << 32 | (uint32_t)frame;
@@ -614,7 +726,14 @@ void moviePackSlice(int frame, int x0, int y0, int x1, int y1, int fx0, int fy0,
 
 /* ---- the present pass ---- */
 
-int moviePackPicture(int x, int y, int w, int h, MoviePicture* out) {
+int moviePackPicture(int x, int y, int w, int h, uint32_t vblank, MoviePicture* out) {
+    if (!mp.active && mp.title.rgba && mp.enabled) {
+        Buffer* b = &mp.titleBuffer;
+        if (x != 0 || y != b->r.y0 || w != b->w || h <= 0 || h > b->h || b->gen != newestGeneration(b->r)) return 0;
+        Slot* s = &mp.title;
+        *out = (MoviePicture){(uint64_t)s->session << 32 | (uint32_t)s->frame, s->w, s->h, {0, 0, b->w, b->h}};
+        return 1;
+    }
     if (mp.lock == NULL || !mp.active || !mp.enabled) {
         return 0;
     }
@@ -632,26 +751,58 @@ int moviePackPicture(int x, int y, int w, int h, MoviePicture* out) {
         if (newestGeneration(b->r) != b->gen) {
             continue; /* drawn or loaded over since */
         }
-        Slot* s = findSlot(b->frame);
+        if (!b->displayed) {
+            b->displayed = 1;
+            b->firstVBlank = vblank;
+        }
+        int picture = firstPicture(b->frame);
+        if (!picture) break;
+        if (mp.samples > 1) {
+            /* Count native vblanks since this buffer appeared, never calls
+             * to present or wall time. Each new STR frame reanchors the
+             * timeline even after a skip, seek or a longer hold. */
+            uint32_t age = vblank - b->firstVBlank;
+            picture += age < SAMPLES ? (int)age : SAMPLES - 1;
+            /* After a backwards seek the other buffer can still show
+             * the end of the previous run. Don't seek the reader back. */
+            if (b->frame <= mp.want && picture > mp.cursor) {
+                mp.cursor = picture;
+                SDL_BroadcastCondition(mp.wake);
+            }
+        }
+        Slot* s = findSlot(picture);
         if (s == NULL || s->state == SLOT_LOADING) {
             /* not read yet: the last picture stays a frame or two rather
              * than the original flashing in between */
-            if (b->frame != mp.countedFrame) {
-                mp.countedFrame = b->frame;
+            if (picture != mp.countedFrame) {
+                mp.countedFrame = picture;
                 mp.stats.late++;
             }
-            Slot* last = (uint32_t)(mp.lastId >> 32) == mp.session && b->frame - mp.lastFrame <= 2 &&
-                                 b->frame > mp.lastFrame
-                             ? findSlot(mp.lastFrame)
-                             : NULL;
+            Slot* last = NULL;
+            /* If the decoder is behind, a newer intermediate picture may
+             * already be ready. Never show one from the future. */
+            if (mp.samples == 1) {
+                if ((uint32_t)(mp.lastId >> 32) == mp.session && picture - mp.lastFrame <= 2 &&
+                    picture > mp.lastFrame) {
+                    last = findSlot(mp.lastFrame);
+                }
+            } else {
+                for (int n = picture - 1; n > 0 && n >= picture - 2 * mp.samples; n--) {
+                    Slot* prior = findSlot(n);
+                    if (prior && prior->state == SLOT_READY) {
+                        last = prior;
+                        break;
+                    }
+                }
+            }
             if (last == NULL || last->state != SLOT_READY) {
                 found = -1;
                 break;
             }
             s = last;
         } else if (s->state != SLOT_READY) {
-            if (b->frame != mp.countedFrame) {
-                mp.countedFrame = b->frame;
+            if (picture != mp.countedFrame) {
+                mp.countedFrame = picture;
                 mp.stats.missing += s->state == SLOT_MISSING;
             }
             found = -1;
@@ -659,7 +810,7 @@ int moviePackPicture(int x, int y, int w, int h, MoviePicture* out) {
         }
         s->used = ++mp.clock;
         out->id = (uint64_t)mp.session << 32 | (uint32_t)s->frame;
-        if (s->frame == b->frame) {
+        if (s->frame == picture) {
             mp.lastId = out->id;
             mp.lastFrame = s->frame;
         }
@@ -686,6 +837,9 @@ int moviePackCopy(uint64_t id, uint8_t* dst, size_t pitch) {
     int ok = 0;
     SDL_LockMutex(mp.lock);
     Slot* s = (uint32_t)(id >> 32) == mp.session ? findSlot((int)(uint32_t)id) : NULL;
+    if (mp.title.rgba && (uint32_t)(id >> 32) == mp.title.session && (uint32_t)id == (uint32_t)mp.title.frame) {
+        s = &mp.title;
+    }
     if (s != NULL && s->state == SLOT_READY) {
         for (int y = 0; y < s->h; y++) {
             memcpy(dst + (size_t)y * pitch, s->rgba + (size_t)y * s->w * 4, (size_t)s->w * 4);
@@ -719,6 +873,7 @@ void moviePackShutdown(void) {
     for (int i = 0; i < CACHE; i++) {
         freeSlot(&mp.slot[i]);
     }
+    freeSlot(&mp.title);
     SDL_DestroyCondition(mp.wake);
     SDL_DestroyMutex(mp.lock);
     int enabled = mp.enabled, read = mp.settingsRead;
@@ -768,5 +923,6 @@ void moviePackStateIo(XgState* s) {
         moviePackBegin(disc, stream, want);
     } else {
         moviePackEnd();
+        freeSlot(&mp.title);
     }
 }

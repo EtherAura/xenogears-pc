@@ -94,8 +94,8 @@ class Verdicts(ToolCase):
                               "0 not run that could have held it (full outputs in build/gates/)\n")
 
     def test_other_failures_are_filed_and_the_release_goes(self):
-        files = ["check_bss", "hostcheck-enhanced-jp", "l10n", "deb-package-us", "payload", "payload-four-part",
-                 "darwin-link", "state-compat-tests", "tool-tests"]
+        files = ["check_bss", "hostcheck-enhanced-jp", "l10n", "menu-paths", "deb-package-us", "payload",
+                 "payload-four-part", "darwin-link", "state-compat-tests", "tool-tests"]
         status, report = self.judged(full_run(*[("FAIL", g, f"{g}: 2 problem(s)") for g in files]))
         self.assertEqual((status, report["verdict"], report["hold"]), (0, "go", []))
         self.assertEqual([(e["gate"], e["detail"]) for e in report["file"]], [(g, f"{g}: 2 problem(s)") for g in files])

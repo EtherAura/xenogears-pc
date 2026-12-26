@@ -43,6 +43,15 @@
 static int sent, flushed; /* the frames the decoder accepted, its flushes */
 static int held;          /* the pictures it handed out that are not released */
 static int tooWide;       /* they say they are wider than a movie pack's may be */
+static int delayed;       /* exercise lookahead with the small fixture, too */
+
+static int countedOpen(Dav1dContext** c, const Dav1dSettings* settings) {
+    Dav1dSettings s = *settings;
+    if (delayed) {
+        s.max_frame_delay = 2;
+    }
+    return dav1d_open(c, &s);
+}
 
 static int countedSend(Dav1dContext* c, Dav1dData* in) {
     int r = dav1d_send_data(c, in);
@@ -71,6 +80,7 @@ static void countedUnref(Dav1dPicture* p) {
     dav1d_picture_unref(p);
 }
 
+#define dav1d_open countedOpen
 #define dav1d_send_data countedSend
 #define dav1d_flush countedFlush
 #define dav1d_get_picture countedGet
@@ -169,6 +179,39 @@ static void order(void) {
     free(shows(v, 5, 5, 1, 0, "the next frame after going back"));
     closed(v, "the fixture");
     printf("av1videotest: the fixture: %d frames sent in order, %d checks failed\n", total, failures - before);
+}
+
+/* The decoder can take several frames before returning the first picture.
+ * It must still take each packet just once during playback, drain the last
+ * picture, and seek (including backwards within the queued pictures). */
+static void lookahead(void) {
+    uint8_t* frames[FRAMES] = {0};
+    char err[256] = "";
+    int w, h;
+    delayed = 1;
+    MovieVideo* v = opened(FIXTURE, FRAMES, "lookahead");
+    delayed = 0;
+    if (v == NULL) {
+        return;
+    }
+    sent = flushed = 0;
+    for (int i = 0; i < FRAMES; i++) {
+        frames[i] = movieVideoDecode(v, i, &w, &h, err, sizeof(err));
+        EXPECTF(frames[i] && w == WIDTH && h == HEIGHT, "lookahead frame %d: %s", i, err);
+    }
+    EXPECT(sent == FRAMES && flushed == 0);
+    const int seek[] = {0, 1, 1, 0, 4, 3, 5, 2};
+    for (size_t j = 0; j < sizeof(seek) / sizeof(seek[0]); j++) {
+        int i = seek[j];
+        uint8_t* p = movieVideoDecode(v, i, &w, &h, err, sizeof(err));
+        EXPECTF(p && frames[i] && w == WIDTH && h == HEIGHT && memcmp(p, frames[i], WIDTH * HEIGHT * 4) == 0,
+                "lookahead seek to %d: %s", i, err);
+        free(p);
+    }
+    for (int i = 0; i < FRAMES; i++) {
+        free(frames[i]);
+    }
+    closed(v, "lookahead");
 }
 
 /* A picture refused for its size (the decoder's, called too wide): refused again
@@ -590,16 +633,47 @@ static void ownChroma(void) {
     printf("av1videotest: each pixel's own chroma: %d checks failed\n", failures - before);
 }
 
+/* Compare the 4:2:0 fast path, including saturation, with the general
+ * conversion of the same samples in full-sized chroma planes. */
+static void same420(void) {
+    for (int i = 0; i < MATRICES * 2; i++) {
+        Made sub, full;
+        int ok = made(&sub, DAV1D_PIXEL_LAYOUT_I420, 48, 18, 8, i % 2, &matrices[i / 2]);
+        ok &= made(&full, DAV1D_PIXEL_LAYOUT_I444, 48, 18, 8, i % 2, &matrices[i / 2]);
+        if (ok) {
+            for (int y = 0; y < 18; y++) {
+                for (int x = 0; x < 48; x++) {
+                    for (int c = 0; c < 3; c++) {
+                        int u = c ? x / 2 : x, v = c ? y / 2 : y;
+                        int sample = (u * (71 + 7 * c) + v * (131 + 13 * c) + c * 17) & 255;
+                        set(&sub, c, u, v, sample);
+                        set(&full, c, x, y, sample);
+                    }
+                }
+            }
+            uint8_t* a = toRgba(&sub.p);
+            uint8_t* b = toRgba(&full.p);
+            EXPECTF(a && b && memcmp(a, b, 48 * 18 * 4) == 0, "%s: different 4:2:0 bytes", sub.what);
+            free(a);
+            free(b);
+        }
+        drop(&sub);
+        drop(&full);
+    }
+}
+
 int main(void) {
     printf("av1videotest: dav1d %s\n", dav1d_version());
     EXPECTF(movieVideoAvailable() == 1, "movieVideoAvailable: %d, want 1", movieVideoAvailable());
     order();
+    lookahead();
     refusedAgain();
     withoutPicture();
     damaged();
     identity();
     colourMatrices();
     ownChroma();
+    same420();
     printf("av1videotest: at most %.3f levels off, %.3f in full range at 10 and 12 bits\n", largest[0], largest[1]);
     printf("av1videotest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

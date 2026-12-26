@@ -6948,8 +6948,8 @@ msgid ""
 msgstr "控制器、按键绑定、振动、鼠标，以及触屏上的虚拟手柄。"
 
 #: port/src/ui/menu.cpp
-msgid "Free camera, first-person view and the camera stick."
-msgstr "自由镜头、第一人称视角和镜头摇杆。"
+msgid "Free camera, battle camera, first-person view and the camera stick."
+msgstr "自由镜头、战斗镜头、第一人称视角和镜头摇杆。"
 
 #: port/src/ui/menu.cpp
 msgid "The keys and buttons that work in this menu and in the game."
@@ -6971,8 +6971,8 @@ msgstr "替换素材的文件夹：纹理、HUD、头像、精灵、字形和影
 
 #: port/src/ui/menu.cpp
 msgid ""
-"Save or load the game anywhere: ten slots with pictures, and an undo."
-msgstr "随时随地保存和读取游戏：十个带截图的槽位，还可撤销。"
+"Save or load the game anywhere: 30 slots with pictures, and an undo."
+msgstr "随时随地保存和读取游戏：30个带截图的槽位，还可撤销。"
 
 #: port/src/ui/menu.cpp
 msgid ""
@@ -7827,6 +7827,29 @@ msgstr "虚拟手柄不透明度"
 #: port/src/ui/options.cpp
 msgid "Touch pad size"
 msgstr "虚拟手柄大小"
+
+#: port/src/ui/options.cpp
+msgctxt "camera"
+msgid "The game's"
+msgstr "游戏原有"
+
+#: port/src/ui/options.cpp
+msgid "Right stick"
+msgstr "右摇杆"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Battle camera"
+msgstr "战斗镜头"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Turn and tilt the camera in battles with the right stick. Hold L2 and move "
+"the stick up or down to zoom (keyboard: J/L turn, I/K tilt, U/O zoom). R3 "
+"or Home resets the view even with the stick held. Attacks keep their "
+"original camera moves, then your view returns."
+msgstr ""
+"战斗中用右摇杆转动和俯仰镜头。按住 L2 并上下推动摇杆可缩放（键盘：J/L 转动，I/K 俯仰，U/O 缩放）。即使摇杆仍处于倾斜状态，按 R3 或 "
+"Home 也能返回游戏视角。攻击时镜头按游戏原有的方式移动，结束后会恢复你选择的视角。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Wall transparency"
@@ -10021,16 +10044,15 @@ msgstr ""
 msgid "Layout"
 msgstr "布局"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Buttons and sticks adds a left stick, which moves as the D-pad does. In the "
-"Enhanced engine, with the free camera or the first-person look turned on "
-"(Camera), a right stick turns and tilts the camera and, with L2 held, zooms "
-"it; the button over the stick returns to the game's view, and the eye "
-"enters and leaves the first-person view."
+"Buttons and sticks adds a left stick that works like the D-pad. The free "
+"and battle cameras use the right stick to turn and tilt. Hold L2 and move "
+"the stick up or down to zoom. Tap the button over the stick to reset the "
+"view. The eye toggles first-person look on the Enhanced engine."
 msgstr ""
-"“按键与摇杆”会增加一个左摇杆，其作用与方向键相同。在增强引擎中开启自由镜头或第一人称视角（“镜头”）后，右摇杆可转动和俯仰镜头，按住 L2 "
-"时可缩放；摇杆上方的按钮返回游戏视角，眼睛按钮用于进入和离开第一人称视角。"
+"“按键与摇杆”会增加一个左摇杆，其作用与方向键相同。自由镜头和战斗镜头都用右摇杆转动和俯仰镜头。按住 L2 "
+"并上下推动摇杆可缩放。轻触摇杆上方的按钮可返回游戏视角。在增强引擎中，眼睛按钮可切换第一人称视角。"
 
 #: port/src/ui/sections.cpp
 msgid "Touch opacity"
@@ -10271,17 +10293,17 @@ msgstr "启用第一人称视角后，移动方向以视角为准。此项关闭
 msgid "Camera stick"
 msgstr "镜头摇杆"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Invert the right stick's horizontal turning for free camera, world map and "
-"first-person look."
-msgstr "在自由镜头、世界地图和第一人称视角中，反转右摇杆的水平转动方向。"
+"Invert the right stick's horizontal turning for free camera, battle camera, "
+"world map and first-person look."
+msgstr "在自由镜头、战斗镜头、世界地图和第一人称视角中，反转右摇杆的水平转动方向。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Invert the right stick's vertical tilting for free camera, world map and "
-"first-person look."
-msgstr "在自由镜头、世界地图和第一人称视角中，反转右摇杆的垂直俯仰方向。"
+"Invert the right stick's vertical tilting for free camera, battle camera, "
+"world map and first-person look."
+msgstr "在自由镜头、战斗镜头、世界地图和第一人称视角中，反转右摇杆的垂直俯仰方向。"
 
 #: port/src/ui/sections.cpp
 msgid "Horizontal speed"
@@ -15397,9 +15419,9 @@ msgstr "高清字形素材库（显示 > 纹理与美术 > 文字 -> 增强文�
 
 #: port/src/ui/sections.cpp
 msgid ""
-"The Original engine is running: Free camera works on the world map only, "
-"and the other settings of this page need the Enhanced engine."
-msgstr "当前运行的是原版引擎：“自由镜头”仅在世界地图上可用，本页的其他设置需要增强引擎。"
+"The Original engine is running: Battle camera works, Free camera on the "
+"world map only, and the other rows of View need the Enhanced engine."
+msgstr "当前运行的是原版引擎。战斗镜头可用，自由镜头仅在世界地图上可用。“视角”中的其他设置需要增强引擎。"
 
 #: port/src/ui/options.cpp
 msgid "The Original engine with every extra off."
@@ -15554,11 +15576,11 @@ msgid ""
 "Turn and tilt the camera around the party with the right stick: on the "
 "world map with either engine, in fields only with the Enhanced engine. Hold "
 "L2 and move the stick up or down to zoom (keyboard: J/L turn, I/K tilt, U/O "
-"zoom). R3 or Home returns to the game's view. Scenes and rooms with a fixed "
-"camera keep the game's."
+"zoom). R3 or Home resets the view even with the stick held. Scenes and "
+"rooms with a fixed camera keep the game's."
 msgstr ""
 "用右摇杆绕队伍转动和俯仰镜头：世界地图上两个引擎都可用，场景中仅增强引擎可用。按住 L2 并上下推动摇杆可缩放（键盘：J/L 转动，I/K "
-"俯仰，U/O 缩放）。按 R3 或 Home 返回游戏视角。镜头固定的过场和房间保持游戏原有的镜头。"
+"俯仰，U/O 缩放）。即使摇杆仍处于倾斜状态，按 R3 或 Home 也能返回游戏视角。镜头固定的过场和房间保持游戏原有的镜头。"
 
 #: port/src/ui/options.cpp
 msgid "Undo: %s"
@@ -15718,9 +15740,20 @@ msgstr "第一人称视角（“镜头 > 视角 > 第一人称视角”开启时
 
 #: port/src/ui/sections.cpp
 msgid ""
-"free camera: turn, tilt, zoom and return to the game's view (Camera > View "
-"> Free camera on)"
-msgstr "自由镜头：转动、俯仰、缩放和返回游戏视角（“镜头 > 视角 > 自由镜头”开启时）"
+"turn, tilt, zoom and return to the game's view (Camera > View > Free camera "
+"or Battle camera)"
+msgstr "转动、俯仰、缩放和返回游戏视角（镜头 > 视角 > 自由镜头或战斗镜头）"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"turn, tilt, zoom and return to the game's view in battles (Camera > View > "
+"Battle camera)"
+msgstr "战斗中转动、俯仰、缩放和返回游戏视角（镜头 > 视角 > 战斗镜头）"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"hold L2 and move the right stick up or down to zoom. R3 resets the view."
+msgstr "按住 L2 并上下推动右摇杆可缩放。按 R3 返回游戏视角。"
 
 #: port/src/ui/sections.cpp
 msgid "fullscreen"

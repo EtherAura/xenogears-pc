@@ -27,7 +27,7 @@ static CelSprite sprites[CEL_SPRITES];
 static int loaded,count,ignored,badFiles,unreadable,capped;
 static char root[3072],message[256],status[512];
 static size_t bytes;
-static uint64_t revision;
+static uint64_t revision,generation;
 /* Diagnostics (xg-j85.40), Cel draws only: the last complete frame's
  * samples by outcome; under XG_TEXTURE_LOG each distinct patch that keeps
  * native pixels is logged once (until a reload). */
@@ -119,6 +119,7 @@ static void readSet(int scale) {
     }
 }
 void textureCelReload(void) {
+    ++generation;
     int wasLoaded=loaded;char selected[sizeof(root)];SDL_strlcpy(selected,root,sizeof(selected));
     textureCelShutdown();loaded=1;
     if(wasLoaded)SDL_strlcpy(root,selected,sizeof(root));
@@ -138,6 +139,7 @@ void textureCelReload(void) {
     if(badFiles)snprintf(message+strlen(message),sizeof(message)-strlen(message),". %d sprites.txt unreadable or over 32 KiB",badFiles);
 }
 static void load(void){if(!loaded)textureCelReload();}
+uint64_t textureCelGeneration(void){load();return generation;}
 const char* textureCelRoot(void){load();return root;}
 const char* textureCelStatus(void) {
     load();
@@ -224,7 +226,7 @@ static CelFrame* frame(void) {
     }
     return &celNow;
 }
-int textureCelSample(const DecodedTexture* d,TextureRequest p,int scale,TextureSample* out) {
+static int celSample(const DecodedTexture* d,TextureRequest p,int scale,TextureSample* out,int menu) {
     load();if(!d || !d->texels || (d->depth!=4 && d->depth!=8) || p.w<1 || p.h<1 || p.w>256 || p.h>256 ||
         p.u<d->request.u || p.v<d->request.v || p.u+p.w>d->request.u+d->request.w ||
         p.v+p.h>d->request.v+d->request.h){++frame()->uncovered;return 0;}
@@ -262,14 +264,32 @@ int textureCelSample(const DecodedTexture* d,TextureRequest p,int scale,TextureS
         }
         if(!same){differs=s;continue;}
         if(!textureReplacementsShown())return 0; /* the A/B comparison: found, not shown */
-        ++frame()->matched;
+        if(!menu)++frame()->matched;
         *out=(TextureSample){NULL,s->revision,s->x-tx,s->y-ty,s->w,s->h,scale,s->art,1,p.window!=0};return 1;
     }
+    if(menu)return 0; /* F1 lookups do not count as draws or misses in the paused game. */
     CelFrame* f=frame();
     if(differs){++f->changed;kept(p,x,y,differs,"native indices differ from ");}
     else if(missing){++f->unavailable;kept(p,x,y,NULL,"its sprite's PNGs are unreadable or over the limit");}
     else{++f->uncovered;kept(p,x,y,NULL,"no sprite covers it");}
     return 0;
+}
+
+int textureCelSample(const DecodedTexture* d,TextureRequest p,int scale,TextureSample* out) {
+    return celSample(d,p,scale,out,0);
+}
+
+const uint8_t* textureMenuCel(int depth,int x,int y,int w,int h,const uint8_t* native,int scale,int* stride) {
+    if(!native || !stride || (depth!=4 && depth!=8) || w<1 || h<1 || w>256 || h>256 ||
+       x<0 || x>1024*(16/depth)-w || y<0 || y>512-h)return NULL;
+    DecodedTexture d={0};
+    d.depth=depth; d.texels=native;
+    /* Page zero lets the menu name a rectangle by absolute VRAM position. */
+    d.request=(TextureRequest){0,0,0,x,y,w,h,0,0};
+    TextureSample s;
+    if(!celSample(&d,d.request,scale,&s,1))return NULL;
+    *stride=s.w*scale;
+    return s.indices+((y-s.v)*(*stride)+x-s.u)*scale;
 }
 
 /* Font quads exclude the high UV endpoint. Only a whole indexed sprite or

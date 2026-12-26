@@ -1,3 +1,4 @@
+#include "system/statefile.h"
 #include "ui/state_slot_actions.h"
 
 #include <cstdio>
@@ -16,7 +17,7 @@ using menu::StateSlotPreview;
 using menu::UndoLastStateLoad;
 using menu::UndoLastStateSave;
 
-constexpr int slotCount = 10;
+constexpr int slotCount = STATE_SLOTS;
 
 static void expect(bool condition, const char* step) {
     if (!condition) {
@@ -410,7 +411,7 @@ int main() {
     checkDispatch(StateSlotAction::Load, "Load should request slot 7 exactly once");
     checkDispatch(StateSlotAction::Save, "Save should request slot 7 exactly once");
     checkDispatch(StateSlotAction::Delete, "confirming Delete should request slot 7 exactly once");
-    checkManualSave(10, {false, false}, "manual Save should request empty slot 10 exactly once");
+    checkManualSave(slotCount, {false, false}, "manual Save should request the last empty slot exactly once");
     checkManualSave(1, {true, false}, "manual Save should request occupied unusable slot 1 exactly once");
     checkDeleteResult(1);
     checkDeleteResult(0);
@@ -421,6 +422,7 @@ int main() {
     checkQuestionIsWhole();
     checkNewSave(false, 8, "New save should request the empty slot 8 exactly once");
     checkNewSave(true, 4, "New save should request the oldest slot 4 exactly once");
+    checkNewSave(true, slotCount, "New save should use the final free slot before replacing a state", 108, {slotCount});
     checkNewSave(true, 4, "New save should request the lower-numbered tied slot 4 exactly once", 10);
     // Slots 3 and 9 empty, slot 4 the oldest, slot 9 selected: the first empty
     // slot wins over the last empty one, the selected one and the oldest one.

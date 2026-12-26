@@ -1178,6 +1178,8 @@ static void slotPathCheck(const char* dir) {
     CHECK(stateSlotPath(1, path, sizeof path) == 1 && strcmp(path, expected) == 0);
     snprintf(expected, sizeof expected, "%s/slot10.xgs", dir);
     CHECK(stateSlotPath(10, path, sizeof path) == 1 && strcmp(path, expected) == 0);
+    snprintf(expected, sizeof expected, "%s/slot%d.xgs", dir, STATE_SLOTS);
+    CHECK(stateSlotPath(STATE_SLOTS, path, sizeof path) == 1 && strcmp(path, expected) == 0);
     CHECK(SDL_RemovePath(dir));
 }
 
@@ -1248,7 +1250,7 @@ static int noFolderChild(const char* log) {
     CHECK(freopen(log, "w", stderr) != NULL);
     char path[PATH_ROOM];
     CHECK(stateDir() == NULL && stateDir() == NULL);
-    for (int slot = 0; slot <= 10; slot++) CHECK(stateSlotPath(slot, path, sizeof path) == 0);
+    for (int slot = 0; slot <= STATE_SLOTS; slot++) CHECK(stateSlotPath(slot, path, sizeof path) == 0);
     CHECK(stateSchemaFilePath(1, path, sizeof path) == 0);
     fflush(stderr);
     char* said = SDL_LoadFile(log, NULL);
@@ -1293,7 +1295,7 @@ static int slotsChild(const char* dir) {
     SDL_PathInfo info;
     CHECK(stateDir() != NULL && strcmp(stateDir(), dir) == 0);
     CHECK(SDL_GetPathInfo(dir, &info) && info.type == SDL_PATHTYPE_DIRECTORY);
-    for (int slot = 0; slot <= 10; slot++) {
+    for (int slot = 0; slot <= STATE_SLOTS; slot++) {
         if (slot == 0) {
             snprintf(whole, sizeof whole, "%s/undo.xgs", dir);
         } else {
@@ -1663,6 +1665,10 @@ static void sharingChecks(const char* base, const StateHeader* h, const uint8_t*
     CHECK(statePendingConsume(&pend) == 1 && pend.targetEngine == 1 && pend.slot == 3 &&
           memcmp(pend.fileDigest, dig, 32) == 0 && strcmp(pend.path, sharedPath) == 0);
     CHECK(statePendingConsume(&pend) == 0); /* single-use */
+    CHECK(statePendingWrite(0, STATE_SLOTS, sharedPath, dig, why, sizeof why));
+    CHECK(statePendingConsume(&pend) == 1 && pend.targetEngine == 0 && pend.slot == STATE_SLOTS);
+    CHECK(!statePendingWrite(0, STATE_SLOTS + 1, sharedPath, dig, why, sizeof why));
+    CHECK(statePendingConsume(&pend) == 0);
 
     /* 5b. stateFileImageBoundsOk + non-portable non-zero schemaDigest refusal. */
     {

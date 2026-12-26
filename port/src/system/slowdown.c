@@ -666,6 +666,7 @@ void slowdownModeEntry(int mode) {
         fprintf(stderr, "slowdown: mode %d is not in the log any more: the replay ends\n", mode);
         finish();
         active = 0;
+        spreadDone();
         recCount = readCount = commandCount = 0;
         curRead = -1;
     }
@@ -694,71 +695,73 @@ int slowdownMatched(void) {
 
 void slowdownVSync(int32_t arg) {
     initOnce();
-    int first = !(inRun && runArg == arg);
-    /* Logs list each waiting call on its own line: the next call of the PC's
-     * run is the log's next line (the line just after, or none). */
-    int next = !first && waits(arg) && runRec >= 0 && runCalls >= recs[runRec].calls;
-    if (first) {
-        endMidFrame(arg);
-        runRec = -1;
-    }
-    spreadDone();
-    if (active && (first || next)) {
-        /* Line the call up with the log's. */
-        uint32_t now = hwVSyncCount();
-        int j = pos, k = 0;
-        while (j < recCount && recs[j].kind == 'v' && k < (next ? 0 : LOOKAHEAD) && recs[j].arg != arg) {
-            j++;
-            k++;
-        }
-        if (j < recCount && recs[j].kind == 'v' && recs[j].arg == arg) {
-            int64_t want = recs[j].at - offset;
-            if ((int64_t)now < want) {
-                stall(want - (int64_t)now);
-            } else if ((int64_t)now > want && arg == 1) {
-                /* VSync(1) only reads the time. Battling calls it from its DrawSync callback
-                 * (recordBattlingGpuTime), which the PS1 runs when its GPU finishes, often after the
-                 * frame's VSync(0) and next to the next frame's own VSync(1): reaching that
-                 * run a vblank "late" says nothing about the PC's pacing, so the offset stays
-                 * (moving it drifted battling 5 vblanks every 86). The next waiting or
-                 * VSync(-1) call lines up as usual. */
-                late1++;
-            } else if ((int64_t)now > want) {
-                offset = recs[j].at - (int64_t)now;
-                late++;
-            }
-            if ((int64_t)hwVSyncCount() == recs[j].at - offset) {
-                double at = hwVBlankToTime(recs[j].atFrac - (double)offset);
-                if (at > hwNow()) {
-                    hwBusy(at - hwNow());
-                }
-            }
-            matched++;
-            lastMatched = 1;
-            pos = j + 1;
-            runRec = j;
-            runCalls = 0;
-            planMidFrame(j);
-        } else {
-            unmatched++;
-            lastMatched = 0;
+    if (active) {
+        int first = !(inRun && runArg == arg);
+        /* Logs list each waiting call on its own line: the next call of the PC's
+         * run is the log's next line (the line just after, or none). */
+        int next = !first && waits(arg) && runRec >= 0 && runCalls >= recs[runRec].calls;
+        if (first) {
+            endMidFrame(arg);
             runRec = -1;
         }
-    } else if (active && runRec >= 0 && waits(arg) && runCalls < recs[runRec].calls) {
-        /* Older logs merge a run of waiting calls into one line: spread its
-         * calls evenly from the first's vblank to the last's. */
-        const Record* r = &recs[runRec];
-        int64_t want = r->at + (r->last - r->at) * runCalls / (r->calls - 1) - offset;
-        uint32_t now = hwVSyncCount();
-        if ((int64_t)now < want) {
-            stall(want - (int64_t)now);
+        spreadDone();
+        if (first || next) {
+            /* Line the call up with the log's. */
+            uint32_t now = hwVSyncCount();
+            int j = pos, k = 0;
+            while (j < recCount && recs[j].kind == 'v' && k < (next ? 0 : LOOKAHEAD) && recs[j].arg != arg) {
+                j++;
+                k++;
+            }
+            if (j < recCount && recs[j].kind == 'v' && recs[j].arg == arg) {
+                int64_t want = recs[j].at - offset;
+                if ((int64_t)now < want) {
+                    stall(want - (int64_t)now);
+                } else if ((int64_t)now > want && arg == 1) {
+                    /* VSync(1) only reads the time. Battling calls it from its DrawSync callback
+                     * (recordBattlingGpuTime), which the PS1 runs when its GPU finishes, often after the
+                     * frame's VSync(0) and next to the next frame's own VSync(1): reaching that
+                     * run a vblank "late" says nothing about the PC's pacing, so the offset stays
+                     * (moving it drifted battling 5 vblanks every 86). The next waiting or
+                     * VSync(-1) call lines up as usual. */
+                    late1++;
+                } else if ((int64_t)now > want) {
+                    offset = recs[j].at - (int64_t)now;
+                    late++;
+                }
+                if ((int64_t)hwVSyncCount() == recs[j].at - offset) {
+                    double at = hwVBlankToTime(recs[j].atFrac - (double)offset);
+                    if (at > hwNow()) {
+                        hwBusy(at - hwNow());
+                    }
+                }
+                matched++;
+                lastMatched = 1;
+                pos = j + 1;
+                runRec = j;
+                runCalls = 0;
+                planMidFrame(j);
+            } else {
+                unmatched++;
+                lastMatched = 0;
+                runRec = -1;
+            }
+        } else if (runRec >= 0 && waits(arg) && runCalls < recs[runRec].calls) {
+            /* Older logs merge a run of waiting calls into one line: spread its
+             * calls evenly from the first's vblank to the last's. */
+            const Record* r = &recs[runRec];
+            int64_t want = r->at + (r->last - r->at) * runCalls / (r->calls - 1) - offset;
+            uint32_t now = hwVSyncCount();
+            if ((int64_t)now < want) {
+                stall(want - (int64_t)now);
+            }
         }
+        if (runCalls < INT_MAX) { /* counts calls in a run; a long busy-wait would overflow */
+            runCalls++;
+        }
+        inRun = 1;
+        runArg = arg;
     }
-    if (runCalls < INT_MAX) { /* counts calls in a run; without a log it would overflow */
-        runCalls++;
-    }
-    inRun = 1;
-    runArg = arg;
     if (out != NULL) {
         uint32_t now = hwVSyncCount();
         if (outRun && outArg == arg && !waits(arg)) {

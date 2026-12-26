@@ -2234,15 +2234,20 @@ class TestFileTests(unittest.TestCase):
                                              XG_PORT_TESTS_OUT=str(self.out)),
                                     capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
-            return [line.split() for line in result.stdout.splitlines()]
+            return [line.split() for line in result.stdout.splitlines() if line.startswith("  ")]
         return plan
 
     def test_a_file_alone_adds_the_test_to_the_plan(self):
         # The plan printed before and after one more file.
         plan = self.tree()
         before = plan()
-        for name in P.TESTS_DIR.glob("*.cmake"):
-            self.assertIn(name.stem, [line[0] for line in before if line])
+        # --list prints the run name first. Several runs can share the executable named by the file.
+        programs = {name: program for name, program, *args in before}
+        for path in P.TESTS_DIR.glob("*.cmake"):
+            self.assertIn(path.stem, programs.values())
+        for target, runs in P.RUNS.items():
+            for run in runs:
+                self.assertEqual(programs.get(run.name), target, run.name)
         self.file("newtest")
         after = plan()
         self.assertEqual([line for line in after if line not in before], [["newtest", "newtest"]])
@@ -2251,10 +2256,10 @@ class TestFileTests(unittest.TestCase):
     def test_a_file_alone_adds_a_test_with_arguments_to_the_plan(self):
         plan = self.tree()
         before = plan()
-        self.file("newtest", 'planned\n# run: newtest {scratch}\n# run: newtest-read read "{scratch:saved}/a b.ini"')
+        self.file("newtest", 'planned\n# run: newtest-write {scratch}\n# run: newtest-read read "{scratch:saved}/a b.ini"')
         after = plan()
         scratch = self.out / "scratch"
-        added = [["newtest", "newtest", str(scratch / "newtest")],
+        added = [["newtest-write", "newtest", str(scratch / "newtest-write")],
                  ["newtest-read", "newtest", "read", f"{scratch / 'newtest+saved'}/a", "b.ini"]]
         self.assertEqual([line for line in after if line not in before], added)
         self.assertEqual([line for line in after if line not in added], before)

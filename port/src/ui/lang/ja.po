@@ -6985,8 +6985,8 @@ msgid ""
 msgstr "コントローラー、ボタンとキーの割り当て、振動、マウス、タッチ画面用のタッチパッドです。"
 
 #: port/src/ui/menu.cpp
-msgid "Free camera, first-person view and the camera stick."
-msgstr "自由カメラ、ファーストパーソン視点、カメラのスティック操作です。"
+msgid "Free camera, battle camera, first-person view and the camera stick."
+msgstr "自由カメラ、戦闘カメラ、ファーストパーソン視点、カメラのスティック操作です。"
 
 #: port/src/ui/menu.cpp
 msgid "The keys and buttons that work in this menu and in the game."
@@ -7008,8 +7008,8 @@ msgstr "差し替え素材のフォルダ: テクスチャ、HUD、顔グラフ�
 
 #: port/src/ui/menu.cpp
 msgid ""
-"Save or load the game anywhere: ten slots with pictures, and an undo."
-msgstr "どこでもセーブとロードができます。画像付きのスロットが 10 個あり、取り消しもできます。"
+"Save or load the game anywhere: 30 slots with pictures, and an undo."
+msgstr "どこでもセーブとロードができます。画像付きのスロットが 30 個あり、取り消しもできます。"
 
 #: port/src/ui/menu.cpp
 msgid ""
@@ -7866,6 +7866,30 @@ msgstr "タッチパッドの不透明度"
 #: port/src/ui/options.cpp
 msgid "Touch pad size"
 msgstr "タッチパッドのサイズ"
+
+#: port/src/ui/options.cpp
+msgctxt "camera"
+msgid "The game's"
+msgstr "ゲーム本来"
+
+#: port/src/ui/options.cpp
+msgid "Right stick"
+msgstr "右スティック"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Battle camera"
+msgstr "戦闘カメラ"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Turn and tilt the camera in battles with the right stick. Hold L2 and move "
+"the stick up or down to zoom (keyboard: J/L turn, I/K tilt, U/O zoom). R3 "
+"or Home resets the view even with the stick held. Attacks keep their "
+"original camera moves, then your view returns."
+msgstr ""
+"戦闘中に右スティックでカメラを回したり上下に向けたりできます。L2 を押したままスティックを上下に動かすとズームします(キーボードでは J/L "
+"で回転、I/K で上下、U/O でズーム)。スティックを倒したままでも R3 か Home "
+"でゲームの視点にもどります。攻撃中はゲーム本来のカメラの動きになり、その後、選んだ視点にもどります。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Wall transparency"
@@ -10098,15 +10122,14 @@ msgstr ""
 msgid "Layout"
 msgstr "配置"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Buttons and sticks adds a left stick, which moves as the D-pad does. In the "
-"Enhanced engine, with the free camera or the first-person look turned on "
-"(Camera), a right stick turns and tilts the camera and, with L2 held, zooms "
-"it; the button over the stick returns to the game's view, and the eye "
-"enters and leaves the first-person view."
+"Buttons and sticks adds a left stick that works like the D-pad. The free "
+"and battle cameras use the right stick to turn and tilt. Hold L2 and move "
+"the stick up or down to zoom. Tap the button over the stick to reset the "
+"view. The eye toggles first-person look on the Enhanced engine."
 msgstr ""
-"「ボタンとスティック」では、方向キーと同じように動く左スティックが加わります。強化エンジンで自由カメラかファーストパーソン視点をオンにしているとき(「カメラ」)は、右スティックでカメラを回したり上下に向けたりし、L2 を押しながらでズームします。スティックの上のボタンでゲームの視点にもどり、目のボタンでファーストパーソン視点に出入りします。"
+"「ボタンとスティック」では、方向キーと同じように動く左スティックが加わります。自由カメラと戦闘カメラでは、右スティックでカメラを回したり上下に向けたりできます。L2 を押したままスティックを上下に動かすとズームします。スティックの上のボタンでゲームの視点にもどります。強化エンジンでは目のボタンでファーストパーソン視点に出入りします。"
 
 #: port/src/ui/sections.cpp
 msgid "Touch opacity"
@@ -10353,17 +10376,17 @@ msgstr "ファーストパーソン視点が有効なとき、視線に合わせ
 msgid "Camera stick"
 msgstr "カメラのスティック操作"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Invert the right stick's horizontal turning for free camera, world map and "
-"first-person look."
-msgstr "自由カメラ、ワールドマップ、ファーストパーソン視点で、右スティックの左右の回転を反転します。"
+"Invert the right stick's horizontal turning for free camera, battle camera, "
+"world map and first-person look."
+msgstr "自由カメラ、戦闘カメラ、ワールドマップ、ファーストパーソン視点で、右スティックの左右の回転を反転します。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Invert the right stick's vertical tilting for free camera, world map and "
-"first-person look."
-msgstr "自由カメラ、ワールドマップ、ファーストパーソン視点で、右スティックの上下の向きを反転します。"
+"Invert the right stick's vertical tilting for free camera, battle camera, "
+"world map and first-person look."
+msgstr "自由カメラ、戦闘カメラ、ワールドマップ、ファーストパーソン視点で、右スティックの上下の向きを反転します。"
 
 #: port/src/ui/sections.cpp
 msgid "Horizontal speed"
@@ -15591,9 +15614,10 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"The Original engine is running: Free camera works on the world map only, "
-"and the other settings of this page need the Enhanced engine."
-msgstr "オリジナルエンジンで動いています: 「自由カメラ」はワールドマップだけで働き、このページのほかの設定には強化エンジンが必要です。"
+"The Original engine is running: Battle camera works, Free camera on the "
+"world map only, and the other rows of View need the Enhanced engine."
+msgstr ""
+"オリジナルエンジンで動いています。戦闘カメラが使え、自由カメラはワールドマップだけで使えます。「視点」のほかの設定には強化エンジンが必要です。"
 
 #: port/src/ui/options.cpp
 msgid "The Original engine with every extra off."
@@ -15754,12 +15778,10 @@ msgid ""
 "Turn and tilt the camera around the party with the right stick: on the "
 "world map with either engine, in fields only with the Enhanced engine. Hold "
 "L2 and move the stick up or down to zoom (keyboard: J/L turn, I/K tilt, U/O "
-"zoom). R3 or Home returns to the game's view. Scenes and rooms with a fixed "
-"camera keep the game's."
+"zoom). R3 or Home resets the view even with the stick held. Scenes and "
+"rooms with a fixed camera keep the game's."
 msgstr ""
-"右スティックでパーティの周りのカメラを回したり上下に向けたりします(ワールドマップではどちらのエンジンでも、フィールドでは強化エンジンでのみ有効)。L2"
-" を押しながらスティックを上下に動かすとズームします(キーボード: J/L で回転、I/K で上下、U/O でズーム)。R3 か Home "
-"でゲームの視点にもどります。カメラが固定されたシーンや部屋では、ゲームのカメラのままです。"
+"右スティックでパーティの周りのカメラを回したり上下に向けたりします(ワールドマップではどちらのエンジンでも、フィールドでは強化エンジンでのみ有効)。L2 を押しながらスティックを上下に動かすとズームします(キーボード: J/L で回転、I/K で上下、U/O でズーム)。スティックを倒したままでも R3 か Home でゲームの視点にもどります。カメラが固定されたシーンや部屋では、ゲームのカメラのままです。"
 
 #: port/src/ui/options.cpp
 msgid "Undo: %s"
@@ -15920,9 +15942,20 @@ msgstr "ファーストパーソン視点(カメラ > 視点 > ファースト�
 
 #: port/src/ui/sections.cpp
 msgid ""
-"free camera: turn, tilt, zoom and return to the game's view (Camera > View "
-"> Free camera on)"
-msgstr "自由カメラ: 回転、上下、ズーム、ゲームの視点にもどる(カメラ > 視点 > 自由カメラ がオン)"
+"turn, tilt, zoom and return to the game's view (Camera > View > Free camera "
+"or Battle camera)"
+msgstr "回転、上下、ズーム、ゲームの視点にもどる(カメラ > 視点 > 自由カメラ または 戦闘カメラ)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"turn, tilt, zoom and return to the game's view in battles (Camera > View > "
+"Battle camera)"
+msgstr "戦闘中の回転、上下、ズーム、ゲームの視点にもどる(カメラ > 視点 > 戦闘カメラ)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"hold L2 and move the right stick up or down to zoom. R3 resets the view."
+msgstr "L2 を押したまま右スティックを上下に動かすとズームします。R3 でゲームの視点にもどります。"
 
 #: port/src/ui/sections.cpp
 msgid "fullscreen"

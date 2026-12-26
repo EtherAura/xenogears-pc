@@ -430,6 +430,7 @@ void gvkHiMove(const VPiece* src, int ns, const VPiece* dst, int nd, int w, int 
 /* An upload into the wide target whose only change is the mask bit on every
  * pixel (pcWideCaptureMask): the copy keeps its pixels and gets the bit. */
 void gvkUploadWideMasked(VRect r, const uint16_t* src, int pitch);
+void gvkHiMovieZoom(VRect src, VRect dst, double zoom, double centreY, int displayHeight);
 /* Read hi-res pixels (x, y, w, h in the copy's pixels) of the copy of VRAM
  * (wide 0) or of the wide target (1), waiting; 0 if it cannot. */
 int gvkHiRead(int wide, uint32_t* dst, int x, int y, int w, int h);
@@ -892,6 +893,7 @@ extern int wideSlotsLive;
 /* libgpu.c transfers, after VRAM has them. */
 void wideFill(VRect r, uint32_t rgb);
 void wideLoad(VRect r);
+void wideMovieFrame(void);
 void wideMove(VRect src, VRect dst);
 void wideStripPadding(int defer);
 /* pcWidePrim's table: the treatment of a packet, and the end of a DrawOTag. */

@@ -248,10 +248,10 @@ static const float cloudDark[] = {0, 0.24f, 0.38f, 0.52f};
 #define CLOUD_PERIOD SCENE_CLOUD_PERIOD
 /* Leaf shadows (xg-rgcf.5.36): the forests by day have leaves on the clouds'
  * layer (light.comp leafCover). How much a leaf takes of the shown colour per
- * level (Medium the prototype that was chosen, which left (1 - 0.38)^2 of it;
- * the others so from the clouds' levels), a patch's width (PS1 pixels, at the
+ * level (Medium is the former Subtle, Strong the former Medium, and Subtle
+ * half as dark as Medium), a patch's width (PS1 pixels, at the
  * focus distance when the room starts) and the drift, in patches a second. */
-static const float leafDark[] = {0, 0.42f, 0.62f, 0.77f};
+static const float leafDark[] = {0, 0.21f, 0.42f, 0.62f};
 #define LEAF_PICTURE 22.0f
 #define LEAF_DRIFT_ALONG (0.35 / 22.0)
 #define LEAF_DRIFT_ACROSS (0.15 / 22.0)

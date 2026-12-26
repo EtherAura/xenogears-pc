@@ -22,12 +22,13 @@ void ResetCallback(void);
 void etcSoftReset(void);
 void* VSyncCallbacks(int idx, void (*func)(void));
 void pcBattleVSync(void);
+int pcBattleExtraTicks(int measured);
 void pcFieldVSync(void);
 void pcVSyncBetween(void (*draw)(void));
 void pcVSyncFlipMark(void);
 static uint32_t count;
 static double fraction;
-static int waits, catchups, resumes, online, presents, checks;
+static int waits, catchups, resumes, online, presents, checks, stepped;
 static const void* lastSite;
 #include "test/check.h"
 static int observeGpuReset, gpuResetCalls, gpuResetSpeedup;
@@ -39,6 +40,7 @@ void gpuHostReset(void) {
 }
 void hwSafePoint(void) { slowdownSafePoint(); }
 uint32_t hwVSyncCount(void) { return count; }
+int hwSteppedClock(void) { return stepped; }
 double hwVBlankNow(void) { return count + fraction; }
 double hwVSyncPeriod(void) { return 1.0 / 60.0; }
 double hwVBlankToTime(double vblank) { return vblank / 60.0; }
@@ -205,6 +207,7 @@ static int replayPacing(void) {
     beforeWaits = waits;
     count += 2;
     int beforeResumes = resumes;
+    CHECK(pcBattleExtraTicks(2) == 2); /* slowdown replay waits for a fresh vblank */
     pcBattleVSync();
     CHECK(resumes - beforeResumes == 1);
     CHECK(slowdownMatched() && count == 104 && waits == beforeWaits + 1 && catchups == beforeCatchups);
@@ -547,6 +550,23 @@ static int flipMarkCatchUp(void) {
     pcFieldVSync();
     CHECK(catchups == beforeCatchups && waits == beforeWaits + 1 && count == last + 2);
 
+    /* 9. A late battle upload crosses a vblank before the ordering table.
+     * Wait once after that draw, then let a vblank during the next game's
+     * work pay for just one update. */
+    speedupSetEnabled(1);
+    last = ++count;
+    pcVSyncFlipMark();
+    beforeWaits = waits;
+    pcBattleVSync();
+    CHECK(sinceArg == last && waits == beforeWaits + 1 && count == last + 1);
+    pcVSyncFlipMark();
+    count++;
+    CHECK(pcBattleExtraTicks(1) == 0);
+    pcBattleVSync();
+    CHECK(sinceArg == last + 1 && waits == beforeWaits + 1 && count == last + 2);
+    count += 5;
+    CHECK(pcBattleExtraTicks(4) == 4); /* retain the game's cap after a long stall */
+
     /* Restore: a fresh library start drops the mark (etcSoftReset). */
     count = entryCount;
     fraction = 0;
@@ -763,17 +783,29 @@ int main(int argc, char** argv) {
     CHECK(!speedupEnabled());
     CHECK(settingsOverride("speedup") == NULL);
     testSetEnv("XG_SPEEDUP","0");
-    speedupSetEnabled(1); count+=2; pcBattleVSync();
+    speedupSetEnabled(1);
+    CHECK(pcBattleExtraTicks(0)==0);
+    count++;
+    CHECK(pcBattleExtraTicks(1)==0); /* this tick already pays for the flip */
+    stepped=1; CHECK(pcBattleExtraTicks(1)==1); stepped=0;
+    drawing=1; CHECK(pcBattleExtraTicks(1)==1); drawing=0;
+    count++;
+    CHECK(pcBattleExtraTicks(2)==1);
+    CHECK(pcBattleExtraTicks(1)==1); /* one tick before the game started timing */
+    CHECK(pcBattleExtraTicks(0)==0);
+    pcBattleVSync();
     CHECK(count==16 && waits==2 && catchups==1);
     pcBattleVSync(); CHECK(count==17 && waits==3 && catchups==2); /* cap at one/frame */
     count+=2; VSync(0); CHECK(count==20 && waits==4); /* other modes unchanged */
     VSync(2); CHECK(count==22 && waits==6); /* authored two-vblank wait */
-    online=1; count+=2; pcBattleVSync(); CHECK(count==25 && waits==7 && catchups==2);
-    online=0; speedupSetEnabled(0); count+=2; pcBattleVSync();
+    online=1; count+=2; CHECK(pcBattleExtraTicks(2)==2);
+    pcBattleVSync(); CHECK(count==25 && waits==7 && catchups==2);
+    online=0; speedupSetEnabled(0); count+=2; CHECK(pcBattleExtraTicks(2)==2); pcBattleVSync();
     CHECK(count==28 && waits==8 && catchups==2);
     CHECK(resumes==8);
     /* Establish the last native wait across the uint32 vblank wrap. */
     count=UINT32_MAX-2; VSync(0); speedupSetEnabled(1); count+=3;
+    CHECK(pcBattleExtraTicks(3)==2);
     pcBattleVSync(); CHECK(count==1 && waits==9 && catchups==3);
     count+=2; pcFieldVSync(); CHECK(count==3 && waits==9 && catchups==4);
     pcFieldVSync(); CHECK(count==4 && waits==10 && catchups==5);

@@ -108,13 +108,14 @@ static struct {
     float x, y;  /* the finger now, window pixels */
 } fingers[FINGERS];
 
-static int autoShown, rowOpen;
+static int autoShown, rowOpen, recentreTap;
 static float winW, winH;
 
 /* The settings menu: the touch's mouse pressed on a control, its events the pad's until it lifts. */
 static int menuMouseHeld;
 
 static void releaseAll(void) {
+    recentreTap = 0;
     for (int f = 0; f < FINGERS; f++) fingers[f].used = 0;
     menuMouseHeld = 0;
 }
@@ -547,9 +548,9 @@ static void fingerDown(SDL_FingerID id, float x, float y) {
     fingers[f].x = x;
     fingers[f].y = y;
     /* at the touch, as a key; not while the settings menu or extras are open (the game's camera) */
-    if (i >= 0 && cs[i].kind == TOUCH_VIEW && padFirstPerson != NULL && !uiIsOpen() &&
-        !(extrasIsOpen != NULL && extrasIsOpen())) {
-        padFirstPerson();
+    if (i >= 0 && !uiIsOpen() && !(extrasIsOpen != NULL && extrasIsOpen())) {
+        if (cs[i].kind == TOUCH_VIEW && padFirstPerson != NULL) padFirstPerson();
+        if (cs[i].kind == TOUCH_RECENTRE) recentreTap = 1;
     }
 }
 
@@ -574,6 +575,7 @@ static void fingerUp(SDL_FingerID id, float x, float y, int cancelled) {
         if (!fingers[f].used || fingers[f].id != id) continue;
         fingers[f].used = 0;
         int k = fingers[f].kind;
+        if (cancelled && k == TOUCH_RECENTRE) recentreTap = 0;
         if (cancelled || (k != TOUCH_MENU && k != TOUCH_HOTKEYS && k != TOUCH_HOTKEY)) continue;
         TouchControl cs[MAX_CONTROLS];
         int n = buildLayout(cs, MAX_CONTROLS, winW, winH);
@@ -810,8 +812,10 @@ int touchButtonHeld(const char* name) {
 int touchCamera(float* x, float* y, int* recentre) {
     *x = *y = 0;
     *recentre = 0;
+    int tap = recentreTap;
+    recentreTap = 0;
     if (touchDisabled()) return 0;
-    int any = 0;
+    int any = tap;
     for (int f = 0; f < FINGERS; f++)
         any |= fingers[f].used && (fingers[f].kind == TOUCH_STICK_RIGHT || fingers[f].kind == TOUCH_RECENTRE);
     if (!any) return 0;
@@ -821,7 +825,7 @@ int touchCamera(float* x, float* y, int* recentre) {
         if (cs[i].kind == TOUCH_STICK_RIGHT && cs[i].held) {
             *x = cs[i].sx;
             *y = cs[i].sy;
-        } else if (cs[i].kind == TOUCH_RECENTRE && cs[i].pressed) {
+        } else if (cs[i].kind == TOUCH_RECENTRE && (cs[i].pressed || tap)) {
             *recentre = 1;
         }
     }

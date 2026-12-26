@@ -1277,7 +1277,7 @@ enum { REQ_NONE, REQ_SAVE, REQ_LOAD, REQ_REWIND, REQ_RESTART, REQ_RETURN, REQ_AN
 
 static struct {
     int kind;
-    int slot;            /* 1..10, STATE_UNDO, -1: path */
+    int slot;            /* 1..STATE_SLOTS, STATE_UNDO, -1: path */
     char path[1100];
     int sync;            /* write before going on (the harness) */
     int followSymlink;   /* 1 ONLY for explicit CLI --state FILE */

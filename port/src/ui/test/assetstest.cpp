@@ -45,6 +45,18 @@ static void countedFree(void* block) {
 static int checks, failures;
 #include "test/check.h"
 
+// A guarded 2x pack slice using the test picture's native indices.
+extern "C" const uint8_t* textureMenuCel(int depth, int x, int y, int w, int h, const uint8_t* native,
+                                         int scale, int* stride) {
+    static uint8_t art[4 * 18];
+    if (scale == 8) return nullptr;
+    EXPECT(depth == 4 && x == 1288 && y == 259 && w == 8 && h == 2 && scale == 2);
+    for (int i = 0; i < 16; ++i) EXPECT(native[i] == i);
+    *stride = 18;
+    for (int i = 0; i < 64; ++i) art[i/16*18 + i%16] = i%16;
+    return art;
+}
+
 // ---- the made-up font ----------------------------------------------------------------------
 
 // Glyph n's rows hold n, n + 1 ... n + 10, 12 bits each, the highest four in the last four columns: no two
@@ -619,7 +631,7 @@ static void retryNeither() {
     EXPECT(assets::spritesSize == 0 && assets::spriteCount == 0 && assets::fontSize == 0);
     assets::Piece piece;
     EXPECT(assets::pieces(0, &piece, 1) == 0);
-    EXPECT(assets::sprite(0, false) == nullptr);
+    EXPECT(!assets::sprite(0, false).rgba);
     uint8_t px[13][14];
     int advance = 0;
     EXPECT(!assets::fontGlyph(0x10 + 17, px, &advance));
@@ -660,8 +672,7 @@ static bool pictureThere() {
     return true;
 }
 
-// (15) The sprite count: as many as the table has room for offsets, no more. No sprite is asked for here:
-// sprite() makes room for all of them.
+// (15) The sprite count: as many as the table has room for offsets, no more.
 static void damagedSpriteCount() {
     std::vector<uint8_t> table = spriteTable();
     for (int more = 0; more < 2; more++) { // an even and an odd size
@@ -776,15 +787,37 @@ static void retryGood() {
     settingJpDisc = "none";
 
     usLetters();
-    const assets::Image* im = assets::sprite(0, false);
-    EXPECT(im != nullptr && im->rgba != nullptr);
-    if (im == nullptr || im->rgba == nullptr) return;
-    EXPECTF(im->w == 8 && im->h == 2 && im->ox == 3 && im->oy == -5, "%d x %d, origin %d, %d", im->w, im->h, im->ox,
-            im->oy);
-    for (int i = 0; i < 16 && i < im->w * im->h; i++) {
-        EXPECTF(im->rgba[i] == assets::rgba((uint16_t)colour(i), false), "pixel %d is %08x", i, (unsigned)im->rgba[i]);
+    assets::Image im = assets::sprite(0, false);
+    EXPECT(im.rgba != nullptr);
+    if (!im.rgba) return;
+    EXPECT(im.w == 8 && im.h == 2 && im.ox == 3 && im.oy == -5 && im.scale == 1);
+    for (int i = 0; i < 16; i++) EXPECT(im.rgba[i] == assets::rgba((uint16_t)colour(i), false));
+    free(im.rgba);
+    im = assets::sprite(0, false, 8); // selected pack has no matching picture
+    EXPECT(im.rgba && im.scale == 1 && im.w == 8 && im.h == 2);
+    if (im.rgba) {
+        for (int i = 0; i < 16; i++) EXPECT(im.rgba[i] == assets::rgba((uint16_t)colour(i), false));
+        free(im.rgba);
     }
-    EXPECT(assets::sprite(1, false) == nullptr);
+    EXPECT(!assets::sprite(1, false).rgba);
+    for (int flipped : {0, 1}) {
+        assets::sprites[12 + 26] = (uint8_t)flipped;
+        im = assets::sprite(0, true, 2);
+        EXPECT(im.rgba && im.scale == 2 && im.w == 8 && im.h == 2 && im.ox == 3 && im.oy == -5);
+        if (!im.rgba) break;
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 16; ++x)
+                EXPECT(im.rgba[16*y+x] == assets::rgba((uint16_t)colour(flipped ? 15-x : x), true));
+        free(im.rgba);
+    }
+
+    uint8_t px[13][14], compact[13*14];
+    int advance = 0;
+    EXPECT(assets::fontGlyph(0x10 + 3, px, &advance, compact));
+    EXPECT(advance == 8);
+    // The last ink pixel of row one meets the outline from row two.
+    // The pack key keeps both bits, even though the menu draws it as ink.
+    EXPECT(compact[7] == 2 && compact[8 + 7] == 3 && px[1][7] == 1);
 }
 
 int main() {

@@ -3471,8 +3471,30 @@ static uint64_t spritePoseTween(uint64_t a, uint64_t b) {
     uint64_t h = fnvBytes(UINT64_C(0xcbf29ce484222325), "xgtween1", 8);
     return fnvLE(fnvLE(h, a, 8), b, 8);
 }
-#define POSE_ACTORS 64
-static struct { const void* actor; uint64_t cur, prev; unsigned changed, hold, seen; } poseActors[POSE_ACTORS];
+/* The pose key omits translation. Track the bottom centre in the actor's
+ * own coordinates, so a step reused on the return half of a stance follows
+ * that half's travel. Never carry screen positions across a camera move. */
+typedef struct { double x, y, sx, sy; } PoseAnchor;
+static PoseAnchor poseAnchor(const PoseGroup* g, const SpritePose* p) {
+    PoseFrame f;
+    if (!poseSpaceFrame(&g->part[g->ref], &f) || f.bx || f.ay) return (PoseAnchor){0};
+    return (PoseAnchor){f.ox + f.ax * (p->a[0] + p->a[1]) * 0.5, f.oy + f.by * p->b[2],
+                        p->a[1] < p->a[0] ? -f.ax : f.ax, p->b[2] < p->b[0] ? -f.by : f.by};
+}
+
+#define POSE_ACTORS 256
+typedef struct {
+    const void* actor;
+    uint64_t cur, prev;
+    unsigned changed, hold, seen;
+    int scene;
+    PoseAnchor anchor, start;
+    /* A walk can alternate short and long holds. Learn the length of B
+     * on A -> B for this actor only. The first pass uses A's duration. */
+    uint64_t pair[16];
+    uint8_t length[16], next;
+} PoseActor;
+static PoseActor poseActors[POSE_ACTORS];
 static __typeof__(poseActors) heldPoseActors;
 
 void gp0Hold(int put) {
@@ -3480,39 +3502,87 @@ void gp0Hold(int put) {
     else memcpy(heldPoseActors, poseActors, sizeof poseActors);
 }
 
-static const SpritePose* spritePoseTimed(const void* actor, uint64_t key, const SpritePose* pose) {
+static const SpritePose* spritePoseTimed(PoseGroup* g, uint64_t key, const SpritePose* pose, int scene) {
     unsigned now = widePoseTime(), slot = POSE_ACTORS, oldest = 0;
     for (unsigned i = 0; i < POSE_ACTORS; i++) {
-        if (poseActors[i].actor == actor) { slot = i; break; }
+        if (poseActors[i].actor == g->actor) { slot = i; break; }
         if (poseActors[i].seen < poseActors[oldest].seen) oldest = i;
     }
-    if (slot == POSE_ACTORS) {
-        slot = oldest;
-        poseActors[slot] = (__typeof__(poseActors[0])){actor, key, 0, now, 0, now};
+    g->poseDx = g->poseDy = 0;
+    PoseAnchor here = scene ? poseAnchor(g, pose) : (PoseAnchor){0};
+    PoseActor* a = &poseActors[slot == POSE_ACTORS ? oldest : slot];
+    if (slot == POSE_ACTORS || now - a->seen > 8 || a->scene != scene) {
+        *a = (PoseActor){.actor = g->actor, .cur = key, .changed = now, .seen = now, .scene = scene, .anchor = here};
         return pose;
     }
-    if (now - poseActors[slot].seen > 8) poseActors[slot].prev = 0; /* not drawn lately: no transition */
-    poseActors[slot].seen = now;
-    if (poseActors[slot].cur != key) {
-        poseActors[slot].hold = now - poseActors[slot].changed;
-        poseActors[slot].prev = poseActors[slot].cur;
-        poseActors[slot].cur = key;
-        poseActors[slot].changed = now;
+    if (a->cur != key) {
+        unsigned elapsed = now - a->changed;
+        a->hold = elapsed;
+        if (scene && now - a->seen == 1 && elapsed && elapsed <= POSE_MOTION_TICKS) {
+            uint64_t pair = spritePoseTween(a->cur, key);
+            for (unsigned i = 0; i < 16; ++i)
+                if (a->pair[i] == pair && a->length[i]) a->hold = a->length[i];
+            if (a->prev && a->start.sx) {
+                uint64_t last = spritePoseTween(a->prev, a->cur);
+                unsigned i = 0;
+                while (i < 16 && a->pair[i] != last) ++i;
+                if (i == 16) i = a->next++ % 16;
+                a->pair[i] = last;
+                a->length[i] = (uint8_t)elapsed;
+            }
+        }
+        a->prev = a->cur;
+        a->cur = key;
+        a->changed = now;
+        a->start = now - a->seen == 1 ? a->anchor : (PoseAnchor){0};
     }
-    unsigned half = poseActors[slot].hold / 2;
-    if (poseActors[slot].prev && now - poseActors[slot].changed < (half ? half : 1)) {
-        const SpritePose* tween = texturePoseGet(spritePoseTween(poseActors[slot].prev, key));
-        static int log = -1;
-        if (log < 0) log = envLevel("XG_TEXTURE_LOG") != 0;
-        if (log) fprintf(stderr, "sprite pose: in-between %016llx -> %016llx %s\n", (unsigned long long)poseActors[slot].prev,
-                         (unsigned long long)key, tween ? "drawn" : "not in the library");
-        if (tween) return tween;
+    a->anchor = here;
+    a->seen = now;
+    unsigned age = now - a->changed, half = a->hold / 2;
+    int first = age < (half ? half : 1) && (!scene || (a->hold > 1 && a->hold <= POSE_MOTION_TICKS));
+    /* Only consecutive draws in the same direction and at the same scale
+     * can share motion. A pose held for a long pause does not set the
+     * speed of the next walk, and a single draw has no spare interval. */
+    int step = a->hold >= 2 && a->hold <= POSE_MOTION_TICKS && age < a->hold - 1 &&
+               here.sx && here.sy && here.sx == a->start.sx && here.sy == a->start.sy;
+    if (!a->prev || !(first || step)) return pose;
+    uint64_t tk = spritePoseTween(a->prev, key);
+    const SpritePose* tween = texturePoseGet(tk);
+    static int log = -1;
+    if (log < 0) log = envLevel("XG_TEXTURE_LOG") != 0;
+    if (step) {
+        double dx = (a->start.x - here.x) / here.sx, dy = (a->start.y - here.y) / here.sy;
+        float weight;
+        const SpritePose* q = fabs(dx) <= 8 && fabs(dy) <= 8 ?
+            texturePoseStep(a->prev, key, tk, age + 1, a->hold, &weight) : NULL;
+        if (q) {
+            g->poseDx = (float)(dx * weight * (pose->a[1] < pose->a[0] ? -1 : 1));
+            g->poseDy = (float)(dy * weight * (pose->b[2] < pose->b[0] ? -1 : 1));
+            if (log) fprintf(stderr, "sprite pose: in-between %016llx -> %016llx drawn %u/%u at %.3f,%.3f\n",
+                             (unsigned long long)a->prev, (unsigned long long)key, age + 1, a->hold, g->poseDx, g->poseDy);
+            return q;
+        }
     }
-    return pose;
+    if (first && log) fprintf(stderr, "sprite pose: in-between %016llx -> %016llx %s\n", (unsigned long long)a->prev,
+                              (unsigned long long)key, tween ? "drawn" : "not in the library");
+    return first && tween ? tween : pose;
 }
 
-/* texture_pack.c; weak: the tests that include this file whole link no pack layer */
+/* Standalone GPU tests can lack the pack layer or the game settings. */
 int textureReplacementsShown(void) __attribute__((weak));
+int pcGameplayBattle60(void) __attribute__((weak));
+int pcGameplayField60(void) __attribute__((weak));
+int pcGameplayWorldmap60(void) __attribute__((weak));
+static int poseMotionScene(void) {
+    int mode = pcWideGetMode();
+    switch (mode) {
+    case PC_WIDE_BATTLE: return pcGameplayBattle60 && pcGameplayBattle60() ? mode : 0;
+    case PC_WIDE_FIELD: return pcGameplayField60 && pcGameplayField60() ? mode : 0;
+    case PC_WIDE_WORLDMAP: return pcGameplayWorldmap60 && pcGameplayWorldmap60() ? mode : 0;
+    default: return 0;
+    }
+}
+
 /* At a part of a grouped sprite actor: draw its pose once per pass. 1 when
  * the pose stands for the part in the copy and the recording. */
 static int spritePose(PoseGroup* g, uint32_t mode, const PVertex* colour) {
@@ -3522,10 +3592,14 @@ static int spritePose(PoseGroup* g, uint32_t mode, const PVertex* colour) {
     if (!g->computed) {
         g->computed = 1;
         g->key = spritePoseKey(g, NULL);
-        g->pose = g->key ? texturePoseGet(g->key) : NULL;
-        if (g->pose) g->pose = spritePoseTimed(g->actor, g->key, g->pose);
+        int scene = poseMotionScene();
+        const SpritePose* pose = g->key ? texturePoseGet(g->key) : NULL;
+        int cells = !pose && g->key && scene;
+        if (cells) pose = texturePoseFromCells(g);
+        g->pose = pose ? spritePoseTimed(g, g->key, pose, scene) : NULL;
+        if (cells && g->pose == pose) g->pose = NULL; /* leave the endpoint's part quads intact */
         if (log) fprintf(stderr, "sprite pose: %d parts key %016llx %s\n", g->n, (unsigned long long)g->key,
-                         g->pose ? "drawn" : g->key ? "not in the library" : "unnamed");
+                         g->pose ? "drawn" : pose ? "cells" : g->key ? "not in the library" : "unnamed");
         if ((log > 1 && !g->pose && g->key) || log > 2) spritePoseKey(g, stderr);
     }
     const SpritePose* s = g->pose;
@@ -3538,6 +3612,8 @@ static int spritePose(PoseGroup* g, uint32_t mode, const PVertex* colour) {
     const PosePart* r = &g->part[g->ref];
     PoseFrame f;
     if (!poseFrame(r, &f)) return 1;
+    f.ox += g->poseDx * f.ax + g->poseDy * f.bx;
+    f.oy += g->poseDx * f.ay + g->poseDy * f.by;
     double tl[2] = {f.ox + s->a[0] * f.ax + s->b[0] * f.bx, f.oy + s->a[0] * f.ay + s->b[0] * f.by};
     double tr[2] = {f.ox + s->a[1] * f.ax + s->b[1] * f.bx, f.oy + s->a[1] * f.ay + s->b[1] * f.by};
     double bl[2] = {f.ox + s->a[2] * f.ax + s->b[2] * f.bx, f.oy + s->a[2] * f.ay + s->b[2] * f.by};

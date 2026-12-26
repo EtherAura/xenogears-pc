@@ -66,6 +66,7 @@ char userBuf[128];
 char passBuf[128];
 bool openSignInPopup;
 bool signInOpenNow;
+bool setupSignInPending;
 bool openListPopup;
 bool listOpenNow;
 bool eventHandlerInstalled;
@@ -305,7 +306,7 @@ void drawGameProgressBar(ImDrawList* dl, float x, float y, float w, float h, flo
 
 /* ---- Overlay state: unlock toast queue, progress & challenge indicators ---- */
 
-enum class ToastKind { Unlocked, GameCompleted };
+enum class ToastKind { Unlocked, GameCompleted, Notice };
 
 struct ToastItem {
     ToastKind kind = ToastKind::Unlocked;
@@ -374,6 +375,17 @@ void removeChallenge(uint32_t id) {
 void onAchievementEvent(const AchievementsEvent* ev, void*) {
     if (ev == nullptr) return;
     switch (ev->type) {
+    case ACHIEVEMENTS_EVENT_NOTICE: {
+        // Keep service text in the overlay and list, out of the notice log.
+        ToastItem t;
+        t.kind = ToastKind::Notice;
+        t.title = ev->title != nullptr ? ev->title : "";
+        t.subtitle = ev->description != nullptr ? ev->description : "";
+        if (OV.queue.size() < kMaxToastQueue) OV.queue.push_back(std::move(t));
+        OV.listDirty = true;
+        updateKeepAlive();
+        break;
+    }
     case ACHIEVEMENTS_EVENT_UNLOCKED: {
         ToastItem t;
         t.kind = ToastKind::Unlocked;
@@ -517,8 +529,10 @@ bool advanceToasts(bool menuOpen) {
         OV.current.startedMs = now;
         OV.current.endMs = now + OV.current.durationMs;
         OV.current.pausedLeft = 0;
-        sfx::opened();
-        sfx::play(sfx::CHOOSE);
+        if (OV.current.kind != ToastKind::Notice) {
+            sfx::opened();
+            sfx::play(sfx::CHOOSE);
+        }
         updateKeepAlive();
     }
     return OV.current.active || OV.progress.active || !OV.challenges.empty();
@@ -562,28 +576,40 @@ void drawToastOverlay(ImDrawList* dl, ImFont* font, float u, float picL, float p
     const float subSize = headerSize;
     const float padX = 10.0f * u;
     const float padY = 8.0f * u;
-    const float badgeSz = 32.0f * u;
-    const float gap = 8.0f * u;
+    const bool notice = OV.current.kind == ToastKind::Notice;
+    const float badgeSz = notice ? 0.0f : 32.0f * u;
+    const float gap = notice ? 0.0f : 8.0f * u;
     const float glow = 8.0f * u;
 
-    const char* headerText =
-        OV.current.kind == ToastKind::GameCompleted ? tr("All achievements unlocked") : tr("Achievement unlocked");
+    const char* headerText;
+    const char* titleText = OV.current.title.c_str();
     char subBuf[128] = "";
-    if (OV.current.kind == ToastKind::GameCompleted) {
+    if (notice) {
+        headerText = OV.current.title.c_str();
+        titleText = OV.current.subtitle.c_str();
+    } else if (OV.current.kind == ToastKind::GameCompleted) {
+        headerText = tr("All achievements unlocked");
         snprintf(subBuf, sizeof subBuf, "%s", OV.current.subtitle.c_str());
-    } else if (OV.current.points > 0) {
-        snprintf(subBuf, sizeof subBuf, tr("%u pts (casual)"), (unsigned)OV.current.points);
     } else {
-        snprintf(subBuf, sizeof subBuf, "%s", tr("Casual mode"));
+        headerText = tr("Achievement unlocked");
+        if (OV.current.points > 0) {
+            snprintf(subBuf, sizeof subBuf, tr("%u pts (casual)"), (unsigned)OV.current.points);
+        } else {
+            snprintf(subBuf, sizeof subBuf, "%s", tr("Casual mode"));
+        }
     }
 
     const float maxBoxW = std::max(120.0f * u, std::min(252.0f * u, (picR - picL) - (glow + 8.0f * u) * 2.0f));
     const float maxTextW = std::max(60.0f * u, maxBoxW - padX * 2.0f - badgeSz - gap);
 
     ImVec2 hdrDim = font->CalcTextSizeA(headerSize, FLT_MAX, maxTextW, headerText);
-    ImVec2 titleDim = font->CalcTextSizeA(titleSize, FLT_MAX, maxTextW, OV.current.title.c_str());
-    if (titleDim.y > titleSize * 2.3f) titleDim.y = titleSize * 2.2f;
-    ImVec2 subDim = font->CalcTextSizeA(subSize, FLT_MAX, maxTextW, subBuf);
+    ImVec2 titleDim = font->CalcTextSizeA(titleSize, FLT_MAX, maxTextW, titleText);
+    if (notice) {
+        titleDim.y = std::min(titleDim.y, titleSize * 4.0f);
+    } else if (titleDim.y > titleSize * 2.3f) {
+        titleDim.y = titleSize * 2.2f;
+    }
+    ImVec2 subDim = notice ? ImVec2(0, 0) : font->CalcTextSizeA(subSize, FLT_MAX, maxTextW, subBuf);
 
     float textW = std::min(maxTextW, std::max({hdrDim.x, titleDim.x, subDim.x}));
     float textH = hdrDim.y + titleDim.y + subDim.y + 6.0f * u;
@@ -631,8 +657,10 @@ void drawToastOverlay(ImDrawList* dl, ImFont* font, float u, float picL, float p
     if (showContents) {
         ImVec2 badgeMin(x + padX, y + floorf((boxH - badgeSz) * 0.5f / u) * u);
         ImVec2 badgeMax(badgeMin.x + badgeSz, badgeMin.y + badgeSz);
-        ImTextureData* tex = badgeTextureFor(OV.current.badgeKey, OV.current.badgeUrl, true);
-        drawBadgeThumb(dl, badgeMin, badgeMax, u, tex, true);
+        if (!notice) {
+            ImTextureData* tex = badgeTextureFor(OV.current.badgeKey, OV.current.badgeUrl, true);
+            drawBadgeThumb(dl, badgeMin, badgeMax, u, tex, true);
+        }
 
         float tx = floorf((badgeMax.x + gap) / u) * u;
         float ty = floorf((y + padY) / u) * u;
@@ -641,7 +669,7 @@ void drawToastOverlay(ImDrawList* dl, ImFont* font, float u, float picL, float p
                     wrapW);
         ty = floorf((ty + hdrDim.y + u) / u) * u;
         dl->PushClipRect(ImVec2(tx, ty), ImVec2(boxMax.x - padX, ty + titleDim.y + u), true);
-        dl->AddText(font, titleSize, ImVec2(tx, ty), IM_COL32_WHITE, OV.current.title.c_str(), nullptr, wrapW);
+        dl->AddText(font, titleSize, ImVec2(tx, ty), IM_COL32_WHITE, titleText, nullptr, wrapW);
         dl->PopClipRect();
         ty = floorf((ty + titleDim.y + 2.0f * u) / u) * u;
         dl->AddText(font, subSize, ImVec2(tx, ty), IM_COL32_WHITE, subBuf, nullptr, wrapW);
@@ -823,7 +851,7 @@ bool beginSignInModal() {
     return open;
 }
 
-void drawSignInModal(bool busy) {
+void drawSignInModal(bool busy, bool inSetup) {
     if (openSignInPopup) {
         ImGui::OpenPopup("##achievements-signin");
         openSignInPopup = false;
@@ -837,6 +865,26 @@ void drawSignInModal(bool busy) {
 
     textLines("Sign in to RetroAchievements");
     ImGui::Spacing();
+
+    // Starting immediately can hand off to a different engine. Give the
+    // sign-in a chance to save the key before leaving, with Cancel available.
+    if (setupSignInPending) {
+        if (busy) {
+            textLines("Signing in...");
+            if (ImGui::Button(tr("Cancel##ach")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+                achievementsShutdown();
+                sfx::play(sfx::BACK);
+            } else {
+                ImGui::EndPopup();
+                return;
+            }
+        }
+        setupSignInPending = signInOpenNow = false;
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
 
     auto styledInput = [&](const char* id, char* buf, size_t cap, ImGuiInputTextFlags flags,
                            menu::TextInputKind kind) {
@@ -876,12 +924,14 @@ void drawSignInModal(bool busy) {
     bool clickedSubmit = ImGui::Button(tr("Sign in##go"));
     ImGui::EndDisabled();
     if ((clickedSubmit || (submit && canSubmit)) && canSubmit) {
-        achievementsSignIn(userBuf, passBuf);
+        setupSignInPending = achievementsSignIn(userBuf, passBuf) && inSetup;
         scrubBytes(passBuf, sizeof passBuf);
         sfx::play(sfx::CHOOSE);
         ImGui::ClearActiveID();
-        signInOpenNow = false;
-        ImGui::CloseCurrentPopup();
+        if (!setupSignInPending) {
+            signInOpenNow = false;
+            ImGui::CloseCurrentPopup();
+        }
     }
 
     sameLineFor("Cancel##ach");
@@ -1012,6 +1062,13 @@ void drawAchievementsListModal(const AchievementsStatus& st) {
     } else {
         std::vector<const AchievementsEntry*> groups[(int)DisplayBucket::Count];
         for (const AchievementsEntry& e : LC.entries) {
+            if (e.bucket == ACHIEVEMENTS_BUCKET_NOTICE) {
+                // Keep messages scrollable without a badge, score, timestamp or selectable row.
+                colouredText(skin::textWarning, e.title);
+                if (e.description[0] != '\0') wrappedText("%s", e.description);
+                ImGui::Spacing();
+                continue;
+            }
             groups[(int)classifyEntry(e)].push_back(&e);
         }
 
@@ -1243,6 +1300,10 @@ void drawAchievementsListModal(const AchievementsStatus& st) {
 
 void clearSessionOverlay() {
     OV.disconnected = false;
+    if (OV.current.kind == ToastKind::Notice) OV.current = {};
+    OV.queue.erase(std::remove_if(OV.queue.begin(), OV.queue.end(),
+                                  [](const ToastItem& item) { return item.kind == ToastKind::Notice; }),
+                   OV.queue.end());
     OV.progress = {};
     OV.challenges.clear();
     OV.listDirty = true;
@@ -1252,6 +1313,7 @@ void clearSessionOverlay() {
 void closeAchievementPopups() {
     openSignInPopup = false;
     signInOpenNow = false;
+    setupSignInPending = false;
     openListPopup = false;
     listOpenNow = false;
     if (GImGui != nullptr) {
@@ -1345,8 +1407,8 @@ void achievementsOverlayDraw(ImDrawList* dl, int w, int h, const int picture[4],
     ImGui::GetStyle() = oldStyle;
 }
 
-void achievementsRows() {
-    opt::group(N_("Achievements"));
+void achievementsRows(bool compact) {
+    if (!compact) opt::group(N_("Achievements"));
 
     if (!opt::indexing() && achievementsActive()) {
         ensureEventHandler();
@@ -1366,7 +1428,7 @@ void achievementsRows() {
     bool automated = unavail == ACHIEVEMENTS_UNAVAIL_AUTOMATED;
     bool disabled = noSchema || noHttp || jpDisc || automated;
 
-    if (opt::specRow("achievements", disabled)) {
+    if (opt::specRow("achievements", disabled, !compact)) {
         setting = achievementsSetting();
         if (noSchema) {
             colouredText(skin::textWarning, tr("Not available in this build."));
@@ -1381,6 +1443,7 @@ void achievementsRows() {
         }
     }
 
+    if (compact && (!setting || disabled)) return;
     if (opt::row("Account", nullptr, opt::SIMPLE)) {
         AchievementsStatus st;
         achievementsStatus(&st);
@@ -1397,7 +1460,7 @@ void achievementsRows() {
             } else if (noHttp) {
                 colouredText(skin::textDimmed, tr("Not available on this system."));
             }
-        } else if (setting == 0) {
+        } else if (setting == 0 || (st.inSetup && st.hasSavedToken && !st.signedIn && !busy)) {
             if (!opt::indexing()) clearSessionOverlay();
             if (st.hasSavedToken) {
                 colouredText(skin::textDimmed, tr("A sign-in key is kept on this device until you sign out."));
@@ -1472,7 +1535,7 @@ void achievementsRows() {
         }
 
         if (!opt::indexing()) {
-            drawSignInModal(busy);
+            drawSignInModal(busy, st.inSetup);
             drawAchievementsListModal(st);
         }
     }
@@ -1489,6 +1552,7 @@ void achievementsResetUiForTest() {
     LC = {};
     openSignInPopup = false;
     signInOpenNow = false;
+    setupSignInPending = false;
     openListPopup = false;
     listOpenNow = false;
     eventHandlerInstalled = false;

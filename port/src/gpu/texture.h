@@ -2,6 +2,7 @@
 #define XG_GPU_TEXTURE_H
 
 #include "gpu_internal.h"
+#include "menu_art.h"
 
 /* An ordered patch of logical UVs, before page wrap and texture-window
  * remapping. Width/height 1..256; origins -32768..32767. Cache identity
@@ -70,6 +71,12 @@ typedef struct {
 } SpritePose;
 /* The pose with this key (gp0.c spritePoseKey), or NULL; cached, missing ones too. */
 const SpritePose* texturePoseGet(uint64_t key);
+/* Progress through a transition on the actor's own clock. startWeight
+ * scales the previous anchor's offset in the destination's sprite space.
+ * Longer pauses are holds, not slow motion. */
+#define POSE_MOTION_TICKS 32
+const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
+                                  float* startWeight);
 
 /* Enhanced field sprites: one actor's part quads, in one ordering table
  * (pcSpritePosePart, reset with the packets at each DrawOTag); gp0.c draws
@@ -88,7 +95,11 @@ typedef struct {
     int computed, ref, drawn[2];
     uint64_t key;
     const SpritePose* pose;
+    float poseDx, poseDy; /* transition offset in the current reference part's texels */
 } PoseGroup;
+/* A borrowed motion endpoint for a sprite drawn as separate cel parts.
+ * Its original frames continue to use the part quads. */
+const SpritePose* texturePoseFromCells(const PoseGroup* group);
 PoseGroup* widePoseGroup(int group); /* WidePacket.poseGroup */
 unsigned widePoseSerial(void);        /* tables drawn, including photos (cache lifetime) */
 unsigned widePoseTime(void);          /* the game's tables (pose hold times) */
@@ -226,9 +237,6 @@ int textureSpriteCelCorners(TextureRequest patch, TextureRequest corners, int mi
 /* Independent portrait lookup (kind: PC_TEX_*); shared by live drawing and motion snapshots,
  * including the authored transparent silhouette. */
 int portraitPackClassSample(const DecodedTexture* texture, TextureRequest patch, int kind, TextureSample* out);
-uint64_t texturePackGeneration(void);
-int texturePackGlyph(uint64_t key, int w, int h, int limit, const uint8_t** indices, int* scale);
-int textureHDGlyph(uint64_t key,int w,int h,int limit,const uint8_t** indices,int* scale);
 
 void textureGlyphReset(void);
 void textureGlyphUpload(int x, int y, int w, int h, const uint16_t* data);
@@ -243,7 +251,6 @@ int textureGlyphCanvas(TextureRequest canvas);
 int texturePromptRemap(TextureRequest from, TextureRequest* to);
 /* The internal prompt texture's id for a glyph in a style (prompt.glsl promptTexel). */
 unsigned texturePromptId(int glyph, int style);
-uint64_t textureGlyphKey(const uint8_t* indices, int w, int h, int depth);
 
 /* Opt-in draw observer, independent of resolution. Unset XG_TEXDUMP: no
  * allocations, decodes, readbacks or files. Dump I/O failures disable it. */

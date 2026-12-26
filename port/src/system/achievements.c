@@ -68,6 +68,7 @@ extern const char* stateImageIdText(void) __attribute__((weak));
 extern const char* settingsPath(void) __attribute__((weak));
 extern const char* settingsGet(const char* key) __attribute__((weak));
 extern void settingsSet(const char* key, const char* value) __attribute__((weak));
+extern void settingsUnset(const char* key) __attribute__((weak));
 extern void settingsDescribe(const char* key, const char* comment) __attribute__((weak));
 extern int settingsSave(void) __attribute__((weak));
 extern char* userFolder(void) __attribute__((weak));
@@ -190,6 +191,7 @@ static struct {
 
     AchievementsStatusKind statusKind;
     AchievementsResult lastError;
+    int inSetup;
 
     uint32_t refusedAddrs[MAX_REFUSED_LOG];
     uint32_t refusedCount;
@@ -1021,11 +1023,16 @@ int achievementsSetting(void) {
 
 void achievementsSetSetting(int mode) {
     int on = mode != 0 ? 1 : 0;
+    int wasOn = achievementsSetting();
     if (settingsDescribe != NULL) {
         settingsDescribe("achievements", "achievements: off (default) or casual");
     }
     if (settingsSet != NULL) {
         settingsSet("achievements", on ? "casual" : "off");
+        /* Carry a new opt-in across a restart before sign-in or an unsuccessful login.
+         * A saved Casual setting on its own (including older profiles) starts quietly. */
+        if (on && !wasOn) settingsSet("achievements_popup_pending", "1");
+        if (!on && settingsUnset != NULL) settingsUnset("achievements_popup_pending");
     }
     if (settingsSave != NULL) {
         settingsSave();
@@ -1034,27 +1041,59 @@ void achievementsSetSetting(int mode) {
         if (achievementsActive()) achievementsShutdown();
         A.statusKind = ACHIEVEMENTS_STATUS_IDLE;
         A.lastError = ACHIEVEMENTS_OK;
-    } else if (!achievementsActive()) {
+    } else if (!A.inSetup && !achievementsActive()) {
         achievementsStartup();
     }
+}
+
+static int popupPending(void) {
+    if (!achievementsSetting() || settingsUnset == NULL) return 0;
+    const char* pending = settingsGet("achievements_popup_pending");
+    return pending != NULL && strcmp(pending, "1") == 0;
+}
+
+static void popupShown(void) {
+    settingsUnset("achievements_popup_pending");
+    if (settingsSave != NULL) settingsSave();
+}
+
+/* Give a service warning the one popup in place of the count. Leave its timing
+ * to the actual trigger. Both are always available under View achievements. */
+static int hasServiceNotice(void) {
+    AchievementsEntry* entries = NULL;
+    int count = achievementsList(&entries);
+    int i = 0;
+    while (i < count && entries[i].bucket != ACHIEVEMENTS_BUCKET_NOTICE) ++i;
+    achievementsFreeList(entries);
+    return i < count;
 }
 
 static void onManagedLoad(AchievementsResult result, int rawCode, const char* message, void* user) {
     (void)rawCode;
     (void)message;
-    int notify = user != NULL;
+    (void)user;
     if (result == ACHIEVEMENTS_OK) {
         A.statusKind = ACHIEVEMENTS_STATUS_READY;
         A.lastError = ACHIEVEMENTS_OK;
-        if (notify && presentNotice != NULL) {
+        if (presentNotice != NULL && popupPending() && !hasServiceNotice()) {
             AchievementsSummary sum;
             if (achievementsSummary(&sum)) {
                 presentNotice(N_("%d of %d achievements (casual)"), (int)sum.unlocked, (int)sum.coreTotal);
+                popupShown();
             }
         }
     } else {
         A.statusKind = ACHIEVEMENTS_STATUS_ERROR;
         A.lastError = result;
+    }
+}
+
+static void loadManagedGame(void) {
+    A.statusKind = ACHIEVEMENTS_STATUS_LOADING_GAME;
+    A.lastError = ACHIEVEMENTS_OK;
+    if (!achievementsLoadGame(NULL, onManagedLoad, NULL)) {
+        A.statusKind = ACHIEVEMENTS_STATUS_ERROR;
+        A.lastError = ACHIEVEMENTS_ERR_NO_GAME;
     }
 }
 
@@ -1074,18 +1113,29 @@ static void onManagedLogin(AchievementsResult result, int rawCode, const char* m
             wipeBytes(&u, sizeof u);
         }
     }
-    A.statusKind = ACHIEVEMENTS_STATUS_LOADING_GAME;
-    A.lastError = ACHIEVEMENTS_OK;
-    if (!achievementsLoadGame(NULL, onManagedLoad, saveToken ? NULL : (void*)1)) {
-        A.statusKind = ACHIEVEMENTS_STATUS_ERROR;
-        A.lastError = ACHIEVEMENTS_ERR_NO_GAME;
+    if (A.inSetup) {
+        A.statusKind = ACHIEVEMENTS_STATUS_IDLE;
+        A.lastError = ACHIEVEMENTS_OK;
+        return;
     }
+    loadManagedGame();
+}
+
+void achievementsBeginSetup(void) {
+    A.inSetup = 1;
 }
 
 void achievementsStartup(void) {
+    A.inSetup = 0;
     if (!achievementsSetting()) return;
     if (netplayActive != NULL && netplayActive()) return;
+    if (A.statusKind == ACHIEVEMENTS_STATUS_SIGNING_IN || A.statusKind == ACHIEVEMENTS_STATUS_LOADING_GAME ||
+        A.statusKind == ACHIEVEMENTS_STATUS_READY) return;
     if (achievementsAvailability(NULL, 0) != ACHIEVEMENTS_UNAVAIL_NONE) return;
+    if (achievementsSignedIn()) {
+        loadManagedGame();
+        return;
+    }
 
     char user[128], tok[128];
     if (!achievementsTokenLoad(user, sizeof user, tok, sizeof tok)) {
@@ -1148,6 +1198,7 @@ void achievementsStatus(AchievementsStatus* out) {
     out->signedIn = achievementsSignedIn();
     out->gameLoaded = A.client != NULL && rc_client_is_game_loaded(A.client);
     out->hasSavedToken = achievementsTokenExists();
+    out->inSetup = A.inSetup;
     if (out->signedIn) {
         const rc_client_user_t* u = rc_client_get_user_info(A.client);
         if (u != NULL && u->username != NULL) {
@@ -1644,10 +1695,24 @@ static void RC_CCONV onClientEvent(const rc_client_event_t* event, rc_client_t* 
     (void)client;
     if (event == NULL || A.suppressEvents > 0) return;
 
+    /* The library also raises triggers for service warnings. It excludes these
+     * reserved IDs from the score and never submits them as achievements. */
+    if (event->achievement != NULL && event->achievement->id >= ACHIEVEMENT_WARNING_ID_MIN) {
+        if (event->type == RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED && A.eventFn != NULL && popupPending()) {
+            AchievementsEvent notice = {.type = ACHIEVEMENTS_EVENT_NOTICE,
+                                        .id = event->achievement->id,
+                                        .title = event->achievement->title,
+                                        .description = event->achievement->description};
+            A.eventFn(&notice, A.eventUser);
+            popupShown();
+        }
+        return;
+    }
+
     /* Persist every real casual unlock to disk immediately before server confirmation
      * so a crash or shutdown before confirmation can replay it on the next start. */
     if (event->type == RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED && event->achievement != NULL &&
-        event->achievement->id > 0 && event->achievement->id < ACHIEVEMENT_WARNING_ID_MIN && A.client != NULL) {
+        event->achievement->id > 0 && A.client != NULL) {
         const rc_client_user_t* u = rc_client_get_user_info(A.client);
         const rc_client_game_t* g = rc_client_get_game_info(A.client);
         const char* hash = A.activeHash[0] != '\0' ? A.activeHash : (g != NULL ? g->hash : NULL);
@@ -2211,6 +2276,12 @@ int achievementsList(AchievementsEntry** out) {
             const rc_client_achievement_t* src = bucket->achievements[i];
             AchievementsEntry* dst = &entries[n++];
             dst->id = src->id;
+            if (src->title != NULL) snprintf(dst->title, sizeof dst->title, "%s", src->title);
+            if (src->description != NULL) snprintf(dst->description, sizeof dst->description, "%s", src->description);
+            if (src->id >= ACHIEVEMENT_WARNING_ID_MIN) {
+                dst->bucket = ACHIEVEMENTS_BUCKET_NOTICE;
+                continue;
+            }
             dst->points = src->points;
             dst->state = src->state;
             dst->bucket = bucket->bucket_type;
@@ -2222,8 +2293,6 @@ int achievementsList(AchievementsEntry** out) {
             dst->unlockTime = (int64_t)src->unlock_time;
             dst->measuredPercent = src->measured_percent;
             snprintf(dst->measuredProgress, sizeof dst->measuredProgress, "%s", src->measured_progress);
-            if (src->title != NULL) snprintf(dst->title, sizeof dst->title, "%s", src->title);
-            if (src->description != NULL) snprintf(dst->description, sizeof dst->description, "%s", src->description);
             snprintf(dst->badgeName, sizeof dst->badgeName, "%s", src->badge_name);
             (void)achievementImageUrl(src, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, dst->badgeUrl, sizeof dst->badgeUrl);
             (void)achievementImageUrl(src, RC_CLIENT_ACHIEVEMENT_STATE_ACTIVE, dst->badgeLockedUrl,

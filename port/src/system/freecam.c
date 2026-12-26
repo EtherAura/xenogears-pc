@@ -52,9 +52,11 @@
 #endif
 #include <limits.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <stdio.h>
 
+#include "camera_motion.h"
 #include "common.h"
 #include "field/field.h"
 #include "hw.h"
@@ -87,12 +89,14 @@ extern s32 fieldMapNumber;
 
 static struct {
     int read, forced, enabled;
+    CameraMotion motion;
+    int motionField;
     double turn, pitch, zoom;      /* the free camera: turn from the game's heading, pitch (moving with the game's), zoom of the game's distance */
     double blend;                  /* 0 the game's camera .. 1 the free one */
     double gamePitch;              /* the game's own pitch this frame */
     double startPitch, startZoom, startTurn;
     uint32_t vblank;
-    int recentring;
+    int recentring, waitNeutral;
     double clip;                   /* radians the walls lift the camera's pitch (wallClip) */
 } fc, heldFc;
 
@@ -210,6 +214,7 @@ static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > 
 static double wrap(double a) { return a >= -M_PI && a <= M_PI ? a : remainder(a, 2 * M_PI); }
 
 int pcFreeCameraEnabled(void) {
+    if (settingsPinned("free_camera")) return 0; /* online, including test overrides */
     if (!fc.read) {
         fc.read = 1;
         settingsDescribe("free_camera", "free_camera: 1: a third-person camera on the world map and in fields (there the Enhanced engine only), turned, tilted "
@@ -229,7 +234,12 @@ int pcFreeCameraEnabled(void) {
     }
     return fc.forced || sweepRequested() || settingsBool("free_camera", 0);
 }
-void pcFreeCameraSet(int on) { settingsSetInt("free_camera", on ? 1 : 0); settingsSave(); }
+static void stopMotion(void);
+void pcFreeCameraSet(int on) {
+    if (!on) stopMotion();
+    settingsSetInt("free_camera", on ? 1 : 0);
+    settingsSave();
+}
 
 int pcFreeCameraWallTransparency(void) { return settingsBool("free_camera_wall_transparency", 0); }
 
@@ -506,15 +516,24 @@ int pcFreeCameraActive(void) {
 }
 
 void pcFieldCamera(VECTOR* eye, VECTOR* at) {
-    if (!pcFreeCameraEnabled()) { fc.blend = 0; return; }
+    if (!pcFreeCameraEnabled()) {
+        fc.blend = 0;
+        fc.recentring = fc.waitNeutral = fc.vblank = 0;
+        fc.motion = (CameraMotion){0};
+        return;
+    }
     uint32_t now = hwVSyncCount();
-    double dt = fc.vblank && now - fc.vblank < 30 ? (now - fc.vblank) / 60.0 : 1 / 60.0;
+    uint32_t elapsed = now - fc.vblank;
+    int ticks = fc.vblank && elapsed < 30 ? (int)elapsed : 1;
+    double dt = ticks / 60.0;
+    if (elapsed >= 30 || fc.motionField != fieldMapNumber) fc.motion = (CameraMotion){0};
+    fc.motionField = fieldMapNumber;
     fc.vblank = now;
 
     /* the game's own view of this frame */
     double gx = (double)eye->vx - at->vx, gy = (double)eye->vy - at->vy, gz = (double)eye->vz - at->vz;
     double gdist = sqrt(gx * gx + gy * gy + gz * gz);
-    if (gdist <= 0) return;
+    if (gdist <= 0) { fc.motion = (CameraMotion){0}; return; }
     double gHeading = atan2(gz, gx), gPitch = atan2(-gy, sqrt(gx * gx + gz * gz));
     fc.pitch += gPitch - fc.gamePitch;   /* the room tilted its own camera: the player's tilt stays on top of it */
     fc.gamePitch = gPitch;
@@ -522,6 +541,7 @@ void pcFieldCamera(VECTOR* eye, VECTOR* at) {
     double sh, sp, sz; int chars;
     int posed = sweepPose(now, &sh, &sp, &sz, &chars);
     if (sw.on) {
+        fc.motion = (CameraMotion){0};
         op9DVar1.m18_backgroundClearColor[0] = 255; op9DVar1.m18_backgroundClearColor[1] = 0;
         op9DVar1.m18_backgroundClearColor[2] = 255;
         if (posed || sw.hid) { renderCharsDisabled = posed && !chars; sw.hid = renderCharsDisabled; }
@@ -545,19 +565,25 @@ void pcFieldCamera(VECTOR* eye, VECTOR* at) {
     float turn, tilt, zoom; int recenter;
     padCameraInput(&turn, &tilt, &zoom, &recenter);
     if (look.active) { turn = tilt = zoom = 0; recenter = 0; }
+    cameraResetInput(&fc.waitNeutral, recenter, &turn, &tilt, &zoom);
+    if (recenter) fc.recentring = 1;
     int free = playerCamera();
+    if (look.active || !free || recenter || fc.blend <= 0) fc.motion = (CameraMotion){0};
     if (fc.blend <= 0) {   /* the game's camera: the free one waits where it is */
         fc.turn = fc.forced ? fc.startTurn * M_PI / 180 : 0;
         fc.pitch = fc.forced && fc.startPitch ? fc.startPitch * M_PI / 180 : gPitch;
         fc.zoom = fc.forced ? fc.startZoom : 1;
     }
     if (free) {
-        if (recenter) fc.recentring = 1;
+        cameraSmooth(&fc.motion, ticks, &turn, &tilt, &zoom);
         if (turn || tilt || zoom) fc.recentring = 0;
         if (fc.recentring) {   /* back to the game's view, eased */
             double k = 1 - exp(-dt * 8);
             fc.turn -= fc.turn * k; fc.pitch += (gPitch - fc.pitch) * k; fc.zoom += (1 - fc.zoom) * k;
-            if (fabs(fc.turn) < 0.002 && fabs(gPitch - fc.pitch) < 0.002 && fabs(1 - fc.zoom) < 0.002) fc.recentring = 0;
+            if (fabs(fc.turn) < 0.002 && fabs(gPitch - fc.pitch) < 0.002 && fabs(1 - fc.zoom) < 0.002) {
+                fc.turn = 0; fc.pitch = gPitch; fc.zoom = 1;
+                fc.recentring = 0;
+            }
         }
         double was = fc.turn, lo, hi;
         int wasOpen = turnBand(gHeading, gPitch, was, fc.zoom, &lo, &hi);
@@ -671,7 +697,8 @@ int pcFieldLookAtPrecise(MATRIX* m, double exactT[3], const VECTOR* eye, const V
  *
  * The same controls on the world map: the right stick turns (the world camera's own target
  * heading, which L1/R1 step and the game eases toward: walking follows it as it follows L1/R1),
- * tilts (pitch) and, with L2, zooms (distance); recentre puts tilt and zoom back. Tilt and zoom
+ * tilts (pitch) and, with L2, zooms (distance). Recentre undoes just the turns the game took
+ * from the stick. A scripted heading replaces those turns, L1/R1 add to them. Tilt and zoom
  * only change what is drawn: the camera task's eye and target and the ground's view matrix are
  * built from copies (pcWorldCameraPitch, pcWorldCameraDistance), the game's own angles and
  * distance stay as they are. */
@@ -680,10 +707,16 @@ int pcFieldLookAtPrecise(MATRIX* m, double exactT[3], const VECTOR* eye, const V
 #define WORLD_ZOOM_MIN 0.5
 #define WORLD_ZOOM_MAX 1.8
 static struct {
-    double tilt, zoom, turn;
+    CameraMotion motion;
+    double tilt, zoom, turnRemainder;
     uint32_t vblank;
-    int recentring, start;
+    int turn, yaw, recentring, waitNeutral, start, turnUsed;
 } wc = {.zoom = 1, .start = 1}, heldWc;
+
+static void stopMotion(void) {
+    fc.motion = wc.motion = (CameraMotion){0};
+    wc.turnRemainder = 0;
+}
 
 void freecamHold(int put) {
     if (put) {
@@ -692,6 +725,7 @@ void freecamHold(int put) {
         wc = heldWc;
         sw = heldSw;
     } else {
+        stopMotion();
         heldFc = fc;
         heldLook = look;
         heldWc = wc;
@@ -699,12 +733,27 @@ void freecamHold(int put) {
     }
 }
 
+void pcWorldCameraResetHeading(void) {
+    wc.yaw = wc.turn = wc.turnUsed = 0;
+    wc.turnRemainder = 0;
+    memset(wc.motion.turn, 0, sizeof wc.motion.turn);
+}
+
 void pcWorldCameraFrame(void) {
     float turn, tilt, zoom; int recenter;
     uint32_t now = hwVSyncCount();
-    double dt = wc.vblank && now - wc.vblank < 30 ? (now - wc.vblank) / 60.0 : 1 / 30.0;
+    uint32_t elapsed = now - wc.vblank;
+    int ticks = wc.vblank && elapsed < 30 ? (int)elapsed : 2;
+    double dt = ticks / 60.0;
     wc.vblank = now;
     wc.turn = 0;
+    /* The game takes turns only in the free-steering state. Discard a
+     * turn it ignored, while tilt and zoom still belong to the view. */
+    if (!wc.turnUsed) {
+        memset(wc.motion.turn, 0, sizeof wc.motion.turn);
+        wc.turnRemainder = 0;
+    }
+    wc.turnUsed = 0;
     if (wc.start) {   /* XG_WORLDCAM=tilt,zoom (tests): degrees from the game's pitch, distance factor */
         const char* e = envText("XG_WORLDCAM");
         double t = 0, z = 1;
@@ -718,22 +767,53 @@ void pcWorldCameraFrame(void) {
         }
         wc.start = 0;
     }
+    if (look.active || elapsed >= 30) stopMotion();
     if (look.active) return;
-    if (!pcFreeCameraEnabled()) { wc.tilt = 0; wc.zoom = 1; return; }
+    if (!pcFreeCameraEnabled()) {
+        stopMotion();
+        pcWorldCameraResetHeading();
+        wc.tilt = 0; wc.zoom = 1; wc.recentring = wc.waitNeutral = 0; wc.vblank = 0;
+        return;
+    }
     padCameraInput(&turn, &tilt, &zoom, &recenter);
-    if (recenter) wc.recentring = 1;
-    if (tilt || zoom) wc.recentring = 0;
+    cameraResetInput(&wc.waitNeutral, recenter, &turn, &tilt, &zoom);
+    if (recenter) { stopMotion(); wc.recentring = 1; }
+    cameraSmooth(&wc.motion, ticks, &turn, &tilt, &zoom);
+    if (turn || tilt || zoom) wc.recentring = 0;
     if (wc.recentring) {
         double k = 1 - exp(-dt * 8);
         wc.tilt -= wc.tilt * k; wc.zoom += (1 - wc.zoom) * k;
-        if (fabs(wc.tilt) < 0.002 && fabs(1 - wc.zoom) < 0.002) { wc.tilt = 0; wc.zoom = 1; wc.recentring = 0; }
+        /* Take the shorter arc. The game accepts this step only in its
+         * steering state, and eases its actual heading toward the target. */
+        if (wc.yaw && ticks) {
+            wc.turn = -(int)lround(wc.yaw * k);
+            if (!wc.turn) wc.turn = wc.yaw > 0 ? -1 : 1;
+        }
+        if (fabs(wc.tilt) < 0.002 && fabs(1 - wc.zoom) < 0.002) {
+            wc.tilt = 0; wc.zoom = 1;
+            if (!wc.yaw) wc.recentring = 0;
+        }
     }
-    wc.turn = turn * TURN_SPEED * dt * 4096 / (2 * M_PI);
+    /* Carry fractions of a heading unit through a gesture. Rounding each
+     * eased step separately can lose a slow stick or a quick tap. */
+    if (turn) {
+        double delta = turn * TURN_SPEED * dt * 4096 / (2 * M_PI) + wc.turnRemainder;
+        wc.turn = (int)lround(delta);
+        wc.turnRemainder = delta - wc.turn;
+    } else if (ticks) wc.turnRemainder = 0;
     wc.tilt = fmax(WORLD_TILT_MIN, fmin(WORLD_TILT_MAX, wc.tilt + tilt * TILT_SPEED * dt));
     wc.zoom = fmax(WORLD_ZOOM_MIN, fmin(WORLD_ZOOM_MAX, wc.zoom * exp(zoom * ZOOM_SPEED * dt)));
 }
 
-int pcWorldCameraTurn(void) { return (int)lround(wc.turn); }
+int pcWorldCameraTurn(void) {
+    if (!wc.turnUsed) {
+        wc.turnUsed = 1;
+        wc.yaw += wc.turn;
+        if (wc.yaw > 0x800) wc.yaw -= 0x1000;
+        if (wc.yaw < -0x800) wc.yaw += 0x1000;
+    }
+    return wc.turn;
+}
 
 int pcWorldCameraActive(void) { return fabs(wc.tilt) > 1e-4 || fabs(wc.zoom - 1) > 1e-4; }
 

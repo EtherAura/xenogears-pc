@@ -1,6 +1,7 @@
 // The settings menu's pictures and font from the player's disc (assets.h).
 
 #include "assets.h"
+#include "gpu/menu_art.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -141,7 +142,6 @@ uint16_t* vram;     // 1024 x 512, the menu file's TIMs uploaded
 uint8_t* sprites;   // the sprite table (bundle entry 3)
 int spritesSize;
 int spriteCount;
-Image* spriteCache[2]; // [semi][id]
 
 uint8_t* font;      // the dialogue font, decompressed
 int fontSize;
@@ -379,17 +379,12 @@ void loadJapaneseFont() {
     }
 }
 
-// A texel: depth 0 4-bit, 1 8-bit (CLUT at cx, cy), 2 15-bit.
-uint16_t texel(int depth, int tpx, int tpy, int u, int v, int cx, int cy) {
-    u &= 0xFF;
-    v &= 0xFF;
-    if (depth == 0) {
-        return vramAt(cx + ((vramAt(tpx + u / 4, tpy + v) >> ((u & 3) * 4)) & 15), cy);
-    }
-    if (depth == 1) {
-        return vramAt(cx + ((vramAt(tpx + u / 2, tpy + v) >> ((u & 1) * 8)) & 255), cy);
-    }
-    return vramAt(tpx + u, tpy + v);
+// The palette index before CLUT lookup, depth 0 for 4-bit, 1 for 8-bit.
+uint8_t indexAt(int depth, int tpx, int tpy, int u, int v) {
+    u &= 255;
+    v &= 255;
+    if (depth == 0) return (vramAt(tpx + u / 4, tpy + v) >> ((u & 3) * 4)) & 15;
+    return (vramAt(tpx + u / 2, tpy + v) >> ((u & 1) * 8)) & 255;
 }
 
 // A sprite table entry (Noah sFontGlyph): s16 piece count, u16, then 0x1C-byte
@@ -510,31 +505,40 @@ int facePictureU(int picture) {
     return 12 * perms[best][picture];
 }
 
-Image vramImage(int depth, int tpageX, int tpageY, int clutX, int clutY, int u, int v, int w, int h, bool semi) {
+Image vramImage(int depth, int tpx, int tpy, int cx, int cy, int u, int v, int w, int h, bool semi, int cel) {
     Image im;
+    if (w < 1 || h < 1 || w > 512 || h > 512) return im;
     im.w = w;
     im.h = h;
-    im.rgba = (uint32_t*)calloc((size_t)(w * h), 4);
-    for (int y = 0; vram != nullptr && im.rgba != nullptr && y < h; y++) {
-        for (int x = 0; x < w; x++) {
-            im.rgba[y * w + x] = rgba(texel(depth, tpageX, tpageY, u + x, v + y, clutX, clutY), semi);
+    int stride = 0;
+    const uint8_t* art = nullptr;
+    if (cel && vram && (depth == 0 || depth == 1) && w <= 256 && h <= 256) {
+        std::vector<uint8_t> native(w * h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) native[y * w + x] = indexAt(depth, tpx, tpy, u + x, v + y);
+        art = textureMenuCel(4 << depth, tpx * (4 >> depth) + (u & 255), tpy + (v & 255),
+                             w, h, native.data(), cel, &stride);
+        if (art) im.scale = cel;
+    }
+    const int width = w * im.scale, height = h * im.scale;
+    im.rgba = (uint32_t*)calloc((size_t)width * height, 4);
+    for (int y = 0; vram && im.rgba && y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            uint16_t c;
+            if (art) c = vramAt(cx + art[y * stride + x], cy);
+            else if (depth == 0 || depth == 1) c = vramAt(cx + indexAt(depth, tpx, tpy, u + x, v + y), cy);
+            else c = vramAt(tpx + ((u + x) & 255), tpy + ((v + y) & 255));
+            im.rgba[y * width + x] = rgba(c, semi);
         }
     }
     return im;
 }
 
-const Image* sprite(int id, bool semi) {
-    if (!ok || id < 0 || id >= spriteCount) {
-        return nullptr;
-    }
-    Image*& cache = spriteCache[semi ? 1 : 0];
-    if (cache == nullptr) {
-        cache = new Image[spriteCount];
-    }
-    Image& im = cache[id];
-    if (im.rgba != nullptr) {
-        return &im;
-    }
+// The atlas caches the assembled sprite. Rebuild it from the disc pieces
+// when the active pack changes, applying flips to the complete HD piece.
+Image sprite(int id, bool semi, int cel) {
+    if (!ok || id < 0 || id >= spriteCount) return {};
+    Image im;
     Piece p[16];
     int n = pieces(id, p, 16);
     int x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);
@@ -544,29 +548,41 @@ const Image* sprite(int id, bool semi) {
         x1 = p[i].x + p[i].w > x1 ? p[i].x + p[i].w : x1;
         y1 = p[i].y + p[i].h > y1 ? p[i].y + p[i].h : y1;
     }
-    if (n == 0 || x1 <= x0 || y1 <= y0 || x1 - x0 > 512 || y1 - y0 > 512) {
-        return nullptr;
-    }
+    if (n == 0 || x1 <= x0 || y1 <= y0 || x1 - x0 > 512 || y1 - y0 > 512) return {};
     im.w = x1 - x0;
     im.h = y1 - y0;
     im.ox = -x0;
     im.oy = -y0;
-    im.rgba = (uint32_t*)calloc((size_t)(im.w * im.h), 4);
-    // Each piece shows its texels, mirrored where it is flipped (the game
-    // steps u or v back one so the mirrored quad samples the same texels).
-    for (int i = 0; i < n && im.rgba != nullptr; i++) {
-        for (int y = 0; y < p[i].h; y++) {
-            for (int x = 0; x < p[i].w; x++) {
-                int u = p[i].u + (p[i].fx ? p[i].w - 1 - x : x);
-                int v = p[i].v + (p[i].fy ? p[i].h - 1 - y : y);
-                uint16_t t = texel(p[i].depth, p[i].tpx, p[i].tpy, u, v, p[i].cx, p[i].cy);
-                if (t != 0) {
-                    im.rgba[(p[i].y - y0 + y) * im.w + (p[i].x - x0 + x)] = rgba(t, semi);
-                }
+    // Bound malformed sprite tables to the original allocation budget.
+    if (cel < 0 || cel > 8 || im.w * cel > 512 || im.h * cel > 512) cel = 0;
+    Image parts[16];
+    for (int i = 0; i < n; ++i) {
+        const Piece& c = p[i];
+        parts[i] = vramImage(c.depth, c.tpx, c.tpy, c.cx, c.cy, c.u, c.v, c.w, c.h, semi, cel);
+        im.scale = std::max(im.scale, parts[i].scale);
+    }
+    const int width = im.w * im.scale;
+    im.rgba = (uint32_t*)calloc((size_t)width * im.h * im.scale, 4);
+    for (int i = 0; i < n; ++i) {
+        const Piece& c = p[i];
+        const Image& part = parts[i];
+        if (!im.rgba || !part.rgba) {
+            free(part.rgba);
+            continue;
+        }
+        int repeat = im.scale / part.scale; // a part without artwork keeps its native texels
+        for (int y = 0; y < c.h * im.scale; ++y) {
+            int v = (c.fy ? c.h * im.scale - 1 - y : y) / repeat;
+            uint32_t* row = im.rgba + ((c.y - y0) * im.scale + y) * width + (c.x - x0) * im.scale;
+            for (int x = 0; x < c.w * im.scale; ++x) {
+                int u = (c.fx ? c.w * im.scale - 1 - x : x) / repeat;
+                uint32_t t = part.rgba[v * c.w * part.scale + u];
+                if (t) row[x] = t;
             }
         }
+        free(part.rgba);
     }
-    return &im;
+    return im;
 }
 
 // Characters a font lacks, drawn here in its manner (5 pixels wide, capitals
@@ -877,7 +893,7 @@ int fontCode(uint32_t c) {
     }
 }
 
-bool fontGlyph(int code, uint8_t px[13][14], int* advance) {
+bool fontGlyph(int code, uint8_t px[13][14], int* advance, uint8_t* indices) {
     memset(px, 0, 13 * 14);
     bool bits[11][12] = {};
     bool proportionalFallback = false, latinFallback = false, proportionalKnown = false;
@@ -973,6 +989,9 @@ bool fontGlyph(int code, uint8_t px[13][14], int* advance) {
     // Its own width; a Latin letter or mark never less than the game's own letters' (8), so an
     // accented i keeps the place of an i.
     if (proportionalFallback && inkWidth > 0) *advance = latinFallback && inkWidth < 6 ? 8 : inkWidth + 2;
+    // The game's packed dialogue plane ORs each stroke with the outline of
+    // its neighbours. F1 normally flattens 1 and 3 to the same body colour.
+    if (indices) memset(indices, 0, 13 * *advance);
     // Each pixel is drawn one right and one down of its place, with the
     // outline in the eight around it.
     for (int r = 0; r < 11; r++) {
@@ -980,6 +999,8 @@ bool fontGlyph(int code, uint8_t px[13][14], int* advance) {
             for (int dy = 0; bits[r][c] && dy < 3; dy++) {
                 for (int dx = 0; dx < 3; dx++) {
                     px[r + dy][c + dx] |= 2;
+                    if (indices && c + 1 < *advance && c + dx < *advance)
+                        indices[(r + dy) * *advance + c + dx] |= (dx == 1 && dy == 1) ? 1 : 2;
                 }
             }
         }

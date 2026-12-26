@@ -659,6 +659,13 @@ int main(void) {
     finger(SDL_EVENT_FINGER_UP, 0, bx, by);
     EXPECT(!touchCamera(&cx, &cy, &back) && !back);
     EXPECT(toggles == 0);
+    finger(SDL_EVENT_FINGER_DOWN, 0, bx, by);
+    finger(SDL_EVENT_FINGER_UP, 0, bx, by);
+    EXPECT(touchCamera(&cx, &cy, &back) && back); /* a complete tap between samples */
+    EXPECT(!touchCamera(&cx, &cy, &back) && !back);
+    finger(SDL_EVENT_FINGER_DOWN, 0, bx, by);
+    finger(SDL_EVENT_FINGER_CANCELED, 0, bx, by);
+    EXPECT(!touchCamera(&cx, &cy, &back) && !back);
     finger(SDL_EVENT_FINGER_DOWN, 0, vx, vy);
     EXPECT(toggles == 1); /* at the touch */
     finger(SDL_EVENT_FINGER_MOTION, 0, vx + 2, vy);

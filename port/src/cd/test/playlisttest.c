@@ -6,6 +6,7 @@
 #include "system/hw.h"
 #include "system/release.h"
 #include "system/settings.h"
+#include "system/statefile.h"
 #include "ui/ui.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -177,6 +178,7 @@ void portModulesInit(void) {}
 void kromInit(const char* path) { (void)path; }
 const char* kromPath(void) { return playlistLaunch ? NULL : "synthetic BIOS"; }
 void stateRememberBoot(void) {}
+int statePendingConsume(StatePendingLoad* out) { (void)out; return 0; }
 void gpuPrepareSceneMsaa(void) {}
 void portStartPrepare(void) { abort(); }
 void portSoftReset(void) { abort(); }

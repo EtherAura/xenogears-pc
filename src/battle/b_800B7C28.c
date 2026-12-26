@@ -16,7 +16,9 @@
 
 #ifdef PLATFORM_PC
 #include "battle_loader/battle_loader.h"
+#include "pc_camera.h"
 #include "pc_gameplay.h"
+#include "pc_host.h"
 #endif
 #include "pollhost.h"
 #include "stack.h"
@@ -1870,6 +1872,9 @@ void resetBattleCameraMode(void) {
     battleCameraControlSpriteActiveCount = 0;
     battleCameraModeInterpolation = 1;
     setBattleCameraMode(0);
+#ifdef PLATFORM_PC
+    pcBattleCameraReset();
+#endif
 }
 
 /* look-at matrix from eye/at/up (VectorNormal/OuterProduct12) - Noah lookAtNoDivide-like */
@@ -1905,6 +1910,29 @@ void lookAtNoDivide(MATRIX* m, SVECTOR* eye, SVECTOR* at, SVECTOR* up) {
     PopMatrix();
 }
 
+#ifdef PLATFORM_PC
+/* Draw from copies: the camera and its targets still belong to the game's
+ * scripts. Keep the original matrix (shake included) for battleRender. */
+static void pcBattleDrawScene(SVECTOR eye, SVECTOR at) {
+    MATRIX* m = &battleCameraBlock.m20_renderingMatrix;
+    SVECTOR view;
+
+    if (pcBattleCameraView(&eye, &at, &view)) {
+        pcBattleCameraKeep(m);
+        hwClockHold(1); /* no time on the stepped clock for the extra matrix */
+        lookAtNoDivide(m, &view, &at, &battleCameraUp);
+        hwClockHold(0);
+        m->t[0] += battleSceneRenderingMatrixOffset.vx;
+        m->t[1] += battleSceneRenderingMatrixOffset.vy;
+        m->t[2] += battleSceneRenderingMatrixOffset.vz;
+        eye = view;
+    }
+    if (renderBattleSceneDisabled == 0) {
+        battleDrawEnv(m, 0, 0, battleBssBlock.m8C54_currentOT, battleBssBlock.m8C84_oddOrEven, &eye, &at, 0x1000);
+    }
+}
+#endif
+
 /* build battle rendering matrix from camera eye/at + offset, render scene */
 void renderBattleScene(void);
 void renderBattleScene(void) {
@@ -1915,9 +1943,13 @@ void renderBattleScene(void) {
     cam->m20_renderingMatrix.t[0] += battleSceneRenderingMatrixOffset.vx;
     cam->m20_renderingMatrix.t[1] += battleSceneRenderingMatrixOffset.vy;
     cam->m20_renderingMatrix.t[2] += battleSceneRenderingMatrixOffset.vz;
+#ifdef PLATFORM_PC
+    pcBattleDrawScene(battleCameraEye, battleCameraAt);
+#else
     if (renderBattleSceneDisabled == 0) {
         battleDrawEnv(&battleCameraBlock.m20_renderingMatrix, 0, 0, battleBssBlock.m8C54_currentOT, battleBssBlock.m8C84_oddOrEven, &battleCameraEye, &battleCameraAt, 0x1000);
     }
+#endif
 }
 
 /* Noah updateBattleCamera (GTE gpf12 via gte.h; unused locals keep retail's frame layout) */

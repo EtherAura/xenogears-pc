@@ -14,6 +14,7 @@
  *   moviepacktest <scratch dir>
  *   moviepacktest <scratch dir> bench <png folder | webm>   reading time a picture
  *   moviepacktest <scratch dir> playbench <pack root> <frames> [prime ms]
+ *   moviepacktest <scratch dir> playbench60 <pack root> <STR frames> [prime ms]
  */
 
 #include <SDL3/SDL.h>
@@ -29,6 +30,7 @@
 #include "gpu/moviepack.h"
 #include "gpu/pngfast.h"
 #include "gpu/shaderchain.h"
+#include "gpu/shaderchain_vk.h"
 #include "gpu/webm.h"
 #include "test/env.h"
 
@@ -38,6 +40,8 @@ static int checks, failures;
 
 static char dumps[1100], frames[3500];
 static uint32_t vblanks;
+static const int colours[6][3] = {{200, 40, 10}, {10, 200, 40}, {40, 10, 200},
+                                  {240, 240, 240}, {128, 64, 32}, {16, 128, 200}};
 
 static SDL_EnumerationResult SDLCALL removeDump(void* user, const char* dirname, const char* name) {
     (void)user;
@@ -232,10 +236,11 @@ static int bench(const char* what) {
     return 0;
 }
 
-/* The real reader's 15 Hz schedule, without GPU uploads or MDEC work.
+/* The real reader's 15 Hz STR schedule, with one or four display samples
+ * per frame and without GPU uploads or MDEC work.
  * A fixed optional prime interval is reported separately; deadlines never
  * wait for the replacement. The player's original would show on a miss. */
-static int playbench(const char* root, int count, int primeMs) {
+static int playbench(const char* root, int count, int primeMs, int samples) {
     if (count < 1 || count > 10000 || primeMs < 0 || primeMs > 10000) return 2;
     texturePackSetRoot(root);
     moviePackSetEnabled(1);
@@ -252,14 +257,17 @@ static int playbench(const char* root, int count, int primeMs) {
     unsigned maxFrames = 0, maxLoading = 0;
     int current = 0, repeated = 0, fallback = 0;
     int width = 0, height = 0;
+    count *= samples;
     for (int f = 1; f <= count; f++) {
-        uint64_t at = t0 + (uint64_t)(f - 1) * 1000000000 / 15;
+        uint64_t at = t0 + (uint64_t)(f - 1) * 1000000000 / (15 * samples);
         uint64_t now = SDL_GetTicksNS();
         if (now < at) SDL_DelayNS(at - now);
         /* No change of VRAM is needed: the hook marks its current contents. */
-        moviePackFrame(f, 0, 0, 480, 224, 1);
+        if ((f - 1) % samples == 0) {
+            moviePackFrame((f - 1) / samples + 1, 0, 0, 480, 224, 1);
+        }
         MoviePicture p;
-        if (moviePackPicture(0, 0, 320, 224, &p)) {
+        if (moviePackPicture(0, 0, 320, 224, (uint32_t)f, &p)) {
             current += (uint32_t)p.id == (uint32_t)f;
             repeated += (uint32_t)p.id != (uint32_t)f;
             width = p.w, height = p.h;
@@ -290,8 +298,9 @@ int main(int argc, char** argv) {
     }
     testSetEnv("XG_SETTINGS", "none");
     if (argc > 3 && strcmp(argv[2], "bench") == 0) return bench(argv[3]);
-    if (argc > 4 && strcmp(argv[2], "playbench") == 0)
-        return playbench(argv[3], atoi(argv[4]), argc > 5 ? atoi(argv[5]) : 0);
+    if (argc > 4 && (strcmp(argv[2], "playbench") == 0 || strcmp(argv[2], "playbench60") == 0))
+        return playbench(argv[3], atoi(argv[4]), argc > 5 ? atoi(argv[5]) : 0,
+                         strcmp(argv[2], "playbench60") == 0 ? 4 : 1);
     char root[1100];
     snprintf(dumps, sizeof(dumps), "%s/present", argv[1]);
     snprintf(root, sizeof(root), "%s/pack", argv[1]);
@@ -396,8 +405,6 @@ int main(int argc, char** argv) {
         }
         webmClose(&wm);
         if (movieVideoAvailable()) {
-            static const int colours[6][3] = {{200, 40, 10}, {10, 200, 40}, {40, 10, 200},
-                                              {240, 240, 240}, {128, 64, 32}, {16, 128, 200}};
             MovieVideo* v = movieVideoOpen(webmPath, err, sizeof(err));
             EXPECT(v != NULL);
             static const int order[9] = {0, 1, 2, 3, 4, 5, 4, 1, 5}; /* in order, then back and forth */
@@ -449,7 +456,7 @@ int main(int argc, char** argv) {
     playerFrame(1, 100);
     EXPECT(waitFor(mx, my, 200, 40, 10));
     MoviePicture picture;
-    EXPECT(moviePackPicture(0, 0, 320, 224, &picture) && picture.w == 640 && picture.h == 448);
+    EXPECT(moviePackPicture(0, 0, 320, 224, vblanks, &picture) && picture.w == 640 && picture.h == 448);
     /* frame 2: its picture, both halves where they belong */
     playerFrame(2, 110);
     EXPECT(waitFor(lx, my, 10, 200, 40));
@@ -469,7 +476,7 @@ int main(int argc, char** argv) {
     /* frame 4's different-size picture still covers the whole movie frame */
     playerFrame(4, 130);
     EXPECT(waitFor(mx, my, 40, 10, 200));
-    EXPECT(moviePackPicture(0, 0, 320, 224, &picture) && picture.w == 320 && picture.h == 224);
+    EXPECT(moviePackPicture(0, 0, 320, 224, vblanks, &picture) && picture.w == 320 && picture.h == 224);
     /* frame 6 is corrupt: fall back to the player's original picture */
     playerFrame(6, 135);
     EXPECT(waitFor(mx, my, 135, 135, 135));
@@ -493,7 +500,19 @@ int main(int argc, char** argv) {
         EXPECT(shaderChainSetPath(invert) && shaderChainMovieMode() == 2);
         shaderChainEdit(0);
         shaderChainSetPath("");
+        EXPECT(shaderChainUseReplacement());
         EXPECT(waitFor(mx, my, 55, 215, 245));
+        shaderChainEdit(1);
+        /* Smooth applies only to the original. A missing replacement can
+         * fall back to that path on the very next present. */
+        EXPECT(shaderChainSetPath("builtin:movie-smooth.slangp"));
+        EXPECT(shaderChainUse(1) && !shaderChainUseReplacement() && shaderChainUse(1));
+        EXPECT(waitFor(mx, my, 200, 40, 10));
+        shaderChainEdit(0);
+        EXPECT(shaderChainSetPath(invert));
+        EXPECT(shaderChainUseReplacement());
+        EXPECT(waitFor(mx, my, 55, 215, 245));
+        shaderChainSetPath("");
         shaderChainEdit(1);
         shaderChainSetPath("same");
         EXPECT(shaderChainMovieMode() == 0);
@@ -530,9 +549,8 @@ int main(int argc, char** argv) {
         char dst[3600];
         snprintf(dst, sizeof(dst), "%s/%s/movies/d1s06.webm", root, texturePackVersion());
         size_t n = 0;
-        void* data = SDL_LoadFile(webmPath, &n);
+        uint8_t* data = SDL_LoadFile(webmPath, &n);
         EXPECT(data != NULL && SDL_SaveFile(dst, data, n));
-        SDL_free(data);
         moviePackBegin(1, 6, 1);
         playerFrame(1, 100);
         EXPECT(waitFor(mx, my, 200, 40, 10) || waitFor(mx, my, 199, 40, 10));
@@ -543,6 +561,36 @@ int main(int argc, char** argv) {
         moviePackStats(&st);
         EXPECT(strstr(st.format, "AV1") != NULL && st.w == 64);
         moviePackEnd();
+
+        /* Give the same six colours a quarter of the timestamp scale
+         * (1000000 ns -> 250000 ns). The first four must now reach the
+         * present pass on consecutive vblanks of a single STR frame. */
+        static const uint8_t scale[] = {0x2a, 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40};
+        size_t pos = 0;
+        while (data && pos + sizeof(scale) <= n && memcmp(data + pos, scale, sizeof(scale))) pos++;
+        EXPECT(data && pos + sizeof(scale) <= n);
+        if (data && pos + sizeof(scale) <= n) {
+            data[pos + 4] = 0x03;
+            data[pos + 5] = 0xd0;
+            data[pos + 6] = 0x90;
+            snprintf(dst, sizeof(dst), "%s/%s/movies/d1s07.webm", root, texturePackVersion());
+            EXPECT(SDL_SaveFile(dst, data, n));
+            moviePackBegin(1, 7, 1);
+            for (int i = 0; i < 1000; i++) {
+                moviePackStats(&st);
+                if (st.cacheFrames >= 6) break;
+                SDL_Delay(2);
+            }
+            EXPECT(st.cacheFrames >= 6);
+            for (int i = 0; i < 6; i++) {
+                if (i % 4 == 0) playerFrame(1 + i / 4, 100);
+                EXPECT(present(mx, my, c) && near3(c, colours[i][0], colours[i][1], colours[i][2]));
+            }
+            moviePackStats(&st);
+            EXPECT(st.shown == 6 && st.late == 0 && st.invalid == 0);
+            moviePackEnd();
+        }
+        SDL_free(data);
     }
 
     /* uncompressed PNGs for stream 8: shown, counted as such */
@@ -572,6 +620,63 @@ int main(int argc, char** argv) {
     hiresSetSeamGuard(0);
     hiresSetColor(HIRES_COLOR_RAW);
     if (gvkHiConfigure(2, HIRES_COLOR_RAW) == 2) {
+        /* Boot stops the player twice, then displays the logo while it
+         * converts the last frame to 15-bit and moves it into the zoom. */
+        snprintf(frames, sizeof(frames), "%s/%s/movies/d1s16", root, texturePackVersion());
+        SDL_CreateDirectory(frames);
+        EXPECT(packFrame(233, 640, 448, red, red));
+        moviePackBegin(1, 16, 233);
+        playerFrame(233, 110);
+        EXPECT(waitFor(mx, my, 200, 40, 10));
+        moviePackEnd();
+        moviePackEnd();
+        EXPECT(moviePackPicture(0, 0, 320, 216, vblanks, &picture));
+        EXPECT(!moviePackPicture(0, 240, 320, 216, vblanks, &picture));
+        static uint8_t copy[448][640 * 4];
+        EXPECT(moviePackCopy(picture.id, copy[0], sizeof(copy[0])) && near3(copy[0], 200, 40, 10));
+        static uint16_t converted[224][320];
+        RECT source = {0, 256, 320, 224}, screen = {0, 0, 320, 224}, one = {40, 100, 1, 1};
+        LoadImage(&source, converted);
+        MoveImage(&source, 0, 0);
+        EXPECT(!moviePackPicture(0, 0, 320, 216, vblanks, &picture));
+        uint32_t native = 0xffffffff, pixel = 0;
+        StoreImage(&one, &native);
+        EXPECT((native & 0xffff) == 0);
+        EXPECT(gvkHiRead(0, &pixel, 80, 200, 1, 1));
+        EXPECTF((pixel & 0xffffff) == (200u | 40u << 8 | 10u << 16), "%08x", pixel);
+        MoveImage(&screen, 704, 256);
+        EXPECT(gvkHiRead(0, &pixel, 2 * (704 + 40), 2 * (256 + 100), 1, 1));
+        EXPECTF((pixel & 0xffffff) == (200u | 40u << 8 | 10u << 16), "%08x", pixel);
+        /* Overwriting the movie invalidates the still before the move. */
+        moviePackBegin(1, 16, 233);
+        playerFrame(233, 110);
+        EXPECT(waitFor(mx, my, 200, 40, 10));
+        moviePackEnd();
+        LoadImage(&one, &native);
+        EXPECT(!moviePackPicture(0, 0, 320, 216, vblanks, &picture));
+        EXPECT(!moviePackTitleMove(0));
+
+        /* Stopping on the other display buffer (including an early skip)
+         * relocates the 24-bit frame before the field starts. */
+        snprintf(frames, sizeof(frames), "%s/%s/movies/d2s07", root, texturePackVersion());
+        SDL_CreateDirectory(frames);
+        EXPECT(packFrame(10, 640, 448, green, green));
+        moviePackBegin(2, 7, 10);
+        RECT alternate = {0, 240, 480, 224};
+        LoadImage(&alternate, frameData);
+        moviePackFrame(10, 0, 240, 480, 464, 1);
+        for (int tries = 0; tries < 400; ++tries) {
+            if (moviePackPicture(0, 240, 320, 216, vblanks, &picture)) break;
+            SDL_Delay(2);
+        }
+        moviePackEnd();
+        EXPECT(moviePackPicture(0, 240, 320, 216, vblanks, &picture));
+        alternate.h = 240;
+        MoveImage(&alternate, 0, 0);
+        EXPECT(moviePackPicture(0, 0, 320, 216, vblanks, &picture));
+        EXPECT(moviePackCopy(picture.id, copy[0], sizeof(copy[0])) && near3(copy[0], 10, 200, 40));
+        EXPECT(!moviePackPicture(0, 240, 320, 216, vblanks, &picture));
+
         moviePackBegin(1, 5, 2); /* frame 2: 640x448, left half (10, 200, 40), right (40, 10, 200) */
         static uint16_t grey[224][160];
         for (int i = 0; i < 224 * 160; i++) {

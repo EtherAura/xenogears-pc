@@ -13,7 +13,8 @@
  * two digits), frame its number in the STR headers (from 1; five digits;
  * every stream on the four discs counts from 1 at its first sector, none
  * starts again). A video's frame for frame N is the one shown at (N - 1) /
- * 15 s, so a video of the whole stream at any frame rate lines up.
+ * 15 s. For a 60 fps video the 24-bit display also shows the three pictures
+ * after that one on the next three vblanks, while that frame stays on screen.
  * PNGs: compressed, or uncompressed (stored deflate blocks: read without
  * inflating, pngfast.c). Any size up to 4096 x 4096 (16 M pixels), best
  * one size for a stream; the picture covers the frame's rectangle
@@ -52,6 +53,9 @@ void moviePackFrame(int frame, int x0, int y0, int x1, int y1, int rgb24);
  * is drawn from). */
 void moviePackSlice(int frame, int x0, int y0, int x1, int y1, int fx0, int fy0, int fx1, int fy1, int rgb24);
 void moviePackEnd(void);
+/* Boot moves the last logo frame to the top of VRAM (relocate), then
+ * copies its 15-bit conversion. Returns 1 if the latter has HD pixels. */
+int moviePackTitleMove(int relocate);
 /* The device goes (gvkShutdown): the reader thread stops, pictures freed. */
 void moviePackShutdown(void);
 
@@ -70,7 +74,7 @@ typedef struct {
      * being read then is freed as its read returns). A stream that another
      * start followed with no end between keeps the pictures it had read until
      * their slots are needed. Excludes the decoder's working memory and the
-     * pictures being read (loadingFrames). */
+     * pictures being read (loadingFrames) and the detached title still. */
     uint64_t cacheBytes;
     unsigned cacheFrames, loadingFrames;
     /* pictures shown; frames with no picture; frames whose picture was not
@@ -84,13 +88,14 @@ void moviePackStats(MoviePackStats* out);
 /* The present pass (vk.c): for a 24-bit display of VRAM (x, y in halfwords;
  * w, h in pixels), the replacement of the movie frame it shows, if one is
  * ready: 1 and *out. The frame counts only while its VRAM is as the player
- * left it (nothing drawn or loaded over it since). */
+ * left it (nothing drawn or loaded over it since). Repeated presentations of
+ * one vblank (for instance while paused) stay at the same movie time. */
 typedef struct {
     uint64_t id;  /* another picture, another id */
     int w, h;     /* the picture's size */
     int rect[4];  /* the movie frame in display pixels: x, y, width, height */
 } MoviePicture;
-int moviePackPicture(int x, int y, int w, int h, MoviePicture* out);
+int moviePackPicture(int x, int y, int w, int h, uint32_t vblank, MoviePicture* out);
 /* Picture id's pixels (bytes R, G, B, A) into dst, pitch bytes a row; 0 if
  * it is no longer held. */
 int moviePackCopy(uint64_t id, uint8_t* dst, size_t pitch);

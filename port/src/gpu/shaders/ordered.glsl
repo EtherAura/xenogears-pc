@@ -10,8 +10,8 @@ const uint ORD_SURFACE = 128u;
 const uint ORD_FRINGE = 256u;
 const uint ORD_CLEAR = 512u;
 const uint ORD_QUARTER5 = 1024u;
-// The operation replaces the scene's depth there (a DEPTH build: hires.frag's
-// rule) with its entry in OrderedDepths; the resolve keeps the last such.
+// The operation carries a scene depth in OrderedDepths. Opaque fragments
+// replace the depth. Water can mark it without replacing it.
 const uint ORD_DEPTH = 2048u;
 // Bits 12-15: the hardware coverage mask in the multisampled collector.
 const uint ORD_SAMPLE_SHIFT = 12u;

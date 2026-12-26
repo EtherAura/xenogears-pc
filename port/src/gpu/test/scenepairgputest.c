@@ -422,7 +422,7 @@ static int compare(int n, int color, int offset) {
         CHECK(compareLight(n, offset, 0, 0, 0, 1, 0, 0, 0, &reference, &paired) == 0);
         CHECK(render(n, offset, 0, 0, 0, 0, 0, 0, 0, 0, &reference) == 0);
         static const int lit[][2] = {{13, 22}, {6, 16}, {17, 22}};
-        for (int i = 0; i < 3 && !vk.orderedEnabled; i++) {
+        for (int i = 0; i < 3; i++) {
             int differ = 0;
             for (int y = lit[i][1] * n; y < (lit[i][1] + 5) * n; y++)
                 for (int x = lit[i][0] * n; x < (lit[i][0] + 3) * n; x++)

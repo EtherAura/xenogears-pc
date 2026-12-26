@@ -139,7 +139,7 @@ static void play(void) {
 /* The present pass asks for frame n: 1 with its picture. */
 static int shown(int n) {
     MoviePicture p;
-    if (!moviePackPicture(0, buffer(n), 320, 224, &p)) return 0;
+    if (!moviePackPicture(0, buffer(n), 320, 224, 0, &p)) return 0;
     static uint8_t copy[24][32 * 4];
     EXPECT(p.w == 32 && p.h == 24 && moviePackCopy(p.id, copy[0], sizeof copy[0]));
     return (uint32_t)p.id == (uint32_t)n;

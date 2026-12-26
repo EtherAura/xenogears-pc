@@ -676,6 +676,9 @@ xg_port_test(corestest src/system/test/corestest.c LIBS SDL3::SDL3)
 xg_port_test(parcopytest src/system/test/parcopytest.c PORT src/system/parcopy.c LIBS SDL3::SDL3)
 # An XG_* int switch's long brought into an int's range (env.h's envIntClamp).
 xg_port_test(envparsetest src/system/test/envparsetest.c)
+# Boot mode parsing and the field fallback (system/options.c).
+xg_port_test(options_bootmodetest src/system/test/options_bootmodetest.c PORT src/system/options.c
+    LIBS SDL3::SDL3)
 # The worker pool's size from XG_WORKERS (workers.c), one child run per value.
 xg_port_test(workerstest src/system/test/workerstest.c PORT src/system/workers.c LIBS SDL3::SDL3)
 # The content sweeps' state log (system/sweeplog.c, xg-jip7f): the line format, XG_SWEEP_STOP's count ("V" lines

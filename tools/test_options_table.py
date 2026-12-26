@@ -3821,6 +3821,15 @@ def checks(rec: Records, others: dict[str, list[str]], calls: list[Call], check)
                            "Enhanced (Normal Mode, Undub)": "0", "Enhanced (Hard Mode, Undub)": "0"},
           "hold dropdown: Faithful and Enhanced presets keep Off", str(hold_presets))
 
+    camera = rec.specs.get("battle_camera", {})
+    camera_presets = {p["preset"]: p["value"] for p in rec.presets if p["key"] == "battle_camera"}
+    check(camera.get("simple") and camera.get("default") == "0" and camera.get("values") == ["0", "1"]
+          and camera.get("names") == ["camera\x04The game's", "Right stick"],
+          "battle camera: Simple dropdown defaults to the game's view", str(camera))
+    check(camera_presets == {"Faithful": "0", "Enhanced (Normal Mode)": "0", "Enhanced (Hard Mode)": "0",
+                             "Enhanced (Normal Mode, Undub)": "0", "Enhanced (Hard Mode, Undub)": "0"},
+          "battle camera: Faithful and Enhanced presets keep the game's view", str(camera_presets))
+
     bad = []
     for key, s in rec.specs.items():
         if s["tracked"] and not s["label"]:
@@ -5893,6 +5902,7 @@ SIMPLE_REQUIRED = {
     ("", "Game text language", "text_dialogue text_battle text_menus text_names"),
     ("", "Settings mode", ""), ("", "Current disc", ""), ("", "Other disc", "disc2 disc_swap"), ("", "Setup", ""),
     ("", "Horizontal speed", "camera_turn_speed"), ("", "Vertical speed", "camera_tilt_speed"),
+    ("", "Battle camera", "battle_camera"),
     ("", "Battle speed", "battle_speed battle_speed_key speed_key"),
     ("", "Field speed", "field_speed field_speed_key speed_key"),
     ("", "Invincible party", "cheat_invincible"), ("", "Infinite EP", "cheat_infinite_ep"),

@@ -166,6 +166,11 @@ void gvkDraw(const GpuVertex* v, int n) { gpuTriangles(v, n, 0); }
 void gvkDrawWide(const GpuVertex* v, int n) { gpuTriangles(v, n, 1); }
 void gvkDrawSpans(GpuVertex* v, int n, const int32_t* spans, int ints) { gpuSpans(v, n, spans, ints, 0); }
 void gvkDrawSpansWide(GpuVertex* v, int n, const int32_t* spans, int ints) { gpuSpans(v, n, spans, ints, 1); }
+void gvkHiMovieZoom(VRect src, VRect dst, double zoom, double centreY, int displayHeight) {
+    (void)src; (void)dst; (void)zoom; (void)centreY; (void)displayHeight;
+    failures++; /* A restored state never owns a movie replacement. */
+}
+
 void gvkHiPacketBegin(void) {}
 void gvkHiPacketEnd(void) {}
 void gvkHiEffectReset(void) {}
@@ -393,6 +398,15 @@ uint64_t textureTexelKey(TextureRequest r) { return r.tpage; }
 static uint64_t gpuTweenKey;
 static const SpritePose* gpuTween;
 const SpritePose* texturePoseGet(uint64_t key) { return key == gpuTweenKey ? gpuTween : NULL; }
+const SpritePose* texturePoseFromCells(const PoseGroup* group) { (void)group; return NULL; }
+static const SpritePose* gpuSteps;
+const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
+                                  float* startWeight) {
+    if (!gpuSteps || from != 1 || to != 2 || tween != gpuTweenKey || !step || step >= ticks || ticks > POSE_MOTION_TICKS)
+        return NULL;
+    *startWeight = 1.0f - (float)step / ticks;
+    return &gpuSteps[step - 1];
+}
 int textureFilter(int kind) { return (void)kind, 0; }
 int textureInterfaceFilter(void) { return 0; }
 int textureHudScale(int kind) { return (void)kind, 0; }

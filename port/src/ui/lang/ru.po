@@ -7303,8 +7303,8 @@ msgstr ""
 "Контроллер, клавиши, вибрация, мышь и геймпад для сенсорных экранов."
 
 #: port/src/ui/menu.cpp
-msgid "Free camera, first-person view and the camera stick."
-msgstr "Свободная камера, вид от первого лица и стик камеры."
+msgid "Free camera, battle camera, first-person view and the camera stick."
+msgstr "Свободная камера, камера в бою, вид от первого лица и стик камеры."
 
 #: port/src/ui/menu.cpp
 msgid "The keys and buttons that work in this menu and in the game."
@@ -7326,9 +7326,9 @@ msgstr "Папки для замены текстур, HUD, портретов, 
 
 #: port/src/ui/menu.cpp
 msgid ""
-"Save or load the game anywhere: ten slots with pictures, and an undo."
+"Save or load the game anywhere: 30 slots with pictures, and an undo."
 msgstr ""
-"Сохранение и загрузка где угодно: десять слотов с картинками и отмена."
+"Сохранение и загрузка где угодно: 30 слотов с картинками и отмена."
 
 #: port/src/ui/menu.cpp
 msgid ""
@@ -8205,6 +8205,32 @@ msgstr "Непрозрачность сенсорного геймпада"
 #: port/src/ui/options.cpp
 msgid "Touch pad size"
 msgstr "Размер сенсорного геймпада"
+
+#: port/src/ui/options.cpp
+msgctxt "camera"
+msgid "The game's"
+msgstr "Как в игре"
+
+#: port/src/ui/options.cpp
+msgid "Right stick"
+msgstr "Правый стик"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Battle camera"
+msgstr "Камера в бою"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Turn and tilt the camera in battles with the right stick. Hold L2 and move "
+"the stick up or down to zoom (keyboard: J/L turn, I/K tilt, U/O zoom). R3 "
+"or Home resets the view even with the stick held. Attacks keep their "
+"original camera moves, then your view returns."
+msgstr ""
+"В бою поворачивайте и наклоняйте камеру правым стиком. Удерживайте L2 и "
+"двигайте стик вверх или вниз, чтобы приблизить или отдалить камеру "
+"(клавиатура: J/L — поворот, I/K — наклон, U/O — масштаб). R3 или Home "
+"возвращает вид как в игре, даже если стик отклонён. Во время атак камера "
+"движется как в игре. Затем возвращается ваш ракурс."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Wall transparency"
@@ -10653,19 +10679,18 @@ msgstr ""
 msgid "Layout"
 msgstr "Раскладка"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Buttons and sticks adds a left stick, which moves as the D-pad does. In the "
-"Enhanced engine, with the free camera or the first-person look turned on "
-"(Camera), a right stick turns and tilts the camera and, with L2 held, zooms "
-"it; the button over the stick returns to the game's view, and the eye "
-"enters and leaves the first-person view."
+"Buttons and sticks adds a left stick that works like the D-pad. The free "
+"and battle cameras use the right stick to turn and tilt. Hold L2 and move "
+"the stick up or down to zoom. Tap the button over the stick to reset the "
+"view. The eye toggles first-person look on the Enhanced engine."
 msgstr ""
-"«Кнопки и стики» добавляет левый стик, который двигает так же, как "
-"крестовина. В движке «Улучшенный», когда включена свободная камера или вид "
-"от первого лица («Камера»), правый стик поворачивает и наклоняет камеру, а "
-"при удержании L2 — приближает и отдаляет её; кнопка над стиком возвращает "
-"вид как в игре, а кнопка с глазом включает и выключает вид от первого лица."
+"В раскладке «Кнопки и стики» левый стик работает как крестовина. Правый "
+"стик поворачивает и наклоняет свободную камеру и камеру в бою. Удерживайте "
+"L2 и двигайте стик вверх или вниз для изменения масштаба. Нажмите кнопку "
+"над стиком, чтобы вернуть вид как в игре. В движке «Улучшенный» кнопка с "
+"глазом включает и выключает вид от первого лица."
 
 #: port/src/ui/sections.cpp
 msgid "Touch opacity"
@@ -10958,21 +10983,21 @@ msgstr ""
 msgid "Camera stick"
 msgstr "Стик камеры"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Invert the right stick's horizontal turning for free camera, world map and "
-"first-person look."
+"Invert the right stick's horizontal turning for free camera, battle camera, "
+"world map and first-person look."
 msgstr ""
 "Инвертирует горизонтальный поворот правым стиком для свободной камеры, "
-"карты мира и вида от первого лица."
+"камеры в бою, карты мира и вида от первого лица."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Invert the right stick's vertical tilting for free camera, world map and "
-"first-person look."
+"Invert the right stick's vertical tilting for free camera, battle camera, "
+"world map and first-person look."
 msgstr ""
-"Инвертирует вертикальный наклон правым стиком для свободной камеры, карты "
-"мира и вида от первого лица."
+"Инвертирует вертикальный наклон правым стиком для свободной камеры, камеры "
+"в бою, карты мира и вида от первого лица."
 
 #: port/src/ui/sections.cpp
 msgid "Horizontal speed"
@@ -16648,7 +16673,7 @@ msgstr ""
 
 #: port/src/ui/options.cpp
 msgid "Straight textures (perspective)"
-msgstr "Ровные текстуры (перспектива)"
+msgstr "Текстуры по перспективе"
 
 #: port/src/ui/options.cpp
 msgid "Subtitles in the movies"
@@ -16685,12 +16710,12 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"The Original engine is running: Free camera works on the world map only, "
-"and the other settings of this page need the Enhanced engine."
+"The Original engine is running: Battle camera works, Free camera on the "
+"world map only, and the other rows of View need the Enhanced engine."
 msgstr ""
-"Сейчас работает движок «Оригинал»: «Свободная камера» действует только на "
-"карте мира, а остальным настройкам на этой странице нужен движок "
-"«Улучшенный»."
+"Сейчас работает движок «Оригинал». Камера в бою доступна, свободная камера "
+"работает только на карте мира. Для остальных настроек раздела «Вид» нужен "
+"движок «Улучшенный»."
 
 #: port/src/ui/options.cpp
 msgid "The Original engine with every extra off."
@@ -16877,14 +16902,15 @@ msgid ""
 "Turn and tilt the camera around the party with the right stick: on the "
 "world map with either engine, in fields only with the Enhanced engine. Hold "
 "L2 and move the stick up or down to zoom (keyboard: J/L turn, I/K tilt, U/O "
-"zoom). R3 or Home returns to the game's view. Scenes and rooms with a fixed "
-"camera keep the game's."
+"zoom). R3 or Home resets the view even with the stick held. Scenes and "
+"rooms with a fixed camera keep the game's."
 msgstr ""
 "Правый стик поворачивает и наклоняет камеру вокруг отряда: на карте мира на "
 "любом движке, в локациях — только на движке «Улучшенный». Удерживайте L2 и "
 "двигайте стик вверх или вниз, чтобы приблизить или отдалить (клавиатура: "
 "J/L — поворот, I/K — наклон, U/O — масштаб). R3 или Home возвращает вид как "
-"в игре. В сценах и комнатах с фиксированной камерой остаётся камера игры."
+"в игре, даже если стик отклонён. В сценах и комнатах с фиксированной "
+"камерой остаётся камера игры."
 
 #: port/src/ui/options.cpp
 msgid "Undo: %s"
@@ -17071,11 +17097,26 @@ msgstr "вид от первого лица (когда включено «Ка�
 
 #: port/src/ui/sections.cpp
 msgid ""
-"free camera: turn, tilt, zoom and return to the game's view (Camera > View "
-"> Free camera on)"
+"turn, tilt, zoom and return to the game's view (Camera > View > Free camera "
+"or Battle camera)"
 msgstr ""
-"свободная камера: поворот, наклон, масштаб и возврат к виду игры (когда "
-"включено «Камера > Вид > Свободная камера»)"
+"поворот, наклон, масштаб и возврат к виду игры (Камера > Вид > Свободная "
+"камера или Камера в бою)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"turn, tilt, zoom and return to the game's view in battles (Camera > View > "
+"Battle camera)"
+msgstr ""
+"поворот, наклон, масштаб и возврат к виду игры в бою (Камера > Вид > Камера "
+"в бою)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"hold L2 and move the right stick up or down to zoom. R3 resets the view."
+msgstr ""
+"удерживайте L2 и двигайте правый стик вверх или вниз для изменения "
+"масштаба. R3 возвращает вид как в игре."
 
 #: port/src/ui/sections.cpp
 msgid "fullscreen"
