@@ -265,11 +265,17 @@ void presentShowNote(const char* text);
 typedef struct {
     char text[256], why[256];
     uint64_t openedNs, postedNs, nowNs; /* SDL_GetTicksNS: shown first, posted last, now */
-    int below; /* target pixels the performance overlay's panel takes from the top (0: none) */
+    int below; /* performance panel bottom in target pixels (0 even with a bitmap note alone) */
 } PresentNotice;
 int presentNoticeGet(PresentNotice* out);
 int presentNoticeActive(void);
 void presentNoticeDrawer(int ui);
+/* For the title card, the bottom of the performance panel or a lone bitmap
+ * note in target pixels (0 if neither is drawn). */
+int presentPanelBottom(void);
+/* Game thread: keep presenting through a title's animation (SDL_GetTicks,
+ * 0 clears it), even over a picture that does not change. */
+void presentTitleCardUntil(uint64_t untilMs);
 
 /* Hotkeys (port/src/system/pad.c): each changes an option, writes
  * settings.ini and shows a notice (presentNotice). */
@@ -344,6 +350,9 @@ void gpuSetHdrHighlightStrength(int percent);
 int presentWindowToDisplay(float x, float y, float* dx, float* dy);
 /* The inverse, from display pixels to the window's target. 0: no picture. */
 int presentDisplayToWindow(float dx, float dy, float* x, float* y);
+/* Visible part of the picture in target pixels (x,y,w,h), after clipping
+ * a zoomed picture. Returns 0 when there is no visible picture. */
+int presentPictureRect(int rect[4]);
 
 /* The aspect setting (aspect=, XG_ASPECT): its kind, and w:h (4:3, 1:1 or
  * the wide shape asked for, e.g. 16:9). The widescreen renderer reads it. */

@@ -11,6 +11,7 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -41,6 +42,7 @@ void finishSearchTestImport();
 void shaderPresetRows();
 void movieShaderRows();
 void resetSearchTestMenu();
+void searchTestOpenSetup(bool wizard);
 void searchTestRestoreInputAfterExtras();
 int searchTestMenuFrame(SDL_Window* window);
 int searchTestToggleFrame(SDL_Window* window);
@@ -48,6 +50,7 @@ bool searchTestLeavingFrame(SDL_Window* window);
 void searchTestSetReady(bool ready);
 bool searchTestTogglePending();
 bool searchTestClosing();
+const HelpPage* searchTestHelpPage();
 bool searchTestResetWanted();
 int searchTestArcTop();
 ImGuiID searchTestQueryId();
@@ -85,6 +88,30 @@ int failures;
 void expect(bool ok, const char* description) {
     printf("%s: %s\n", ok ? "PASS" : "FAIL", description);
     failures += !ok;
+}
+
+// Settings a check changes, put back when it ends.
+struct KeepSettings {
+    std::map<std::string, std::optional<std::string>> before;
+
+    explicit KeepSettings(std::initializer_list<const char*> keys) {
+        for (const char* key : keys) {
+            const char* value = settingsGet(key);
+            before[key] = value ? std::optional<std::string>(value) : std::nullopt;
+        }
+    }
+    ~KeepSettings() {
+        for (const auto& [key, value] : before) {
+            if (value) settingsSet(key.c_str(), value->c_str());
+            else settingsUnset(key.c_str());
+        }
+    }
+};
+
+// A setting at its default and not kept as chosen (Subpixel geometry's default follows the resolution only then).
+void restoreSetting(const menu::opt::Spec& s) {
+    s.restore();
+    if (s.tracked) settingsUnset(s.key.c_str());
 }
 
 void pushKey(SDL_Window* window, SDL_Scancode scancode, SDL_Keycode key,
@@ -596,19 +623,47 @@ std::string stateBytes(int slot) {
 }
 
 // A made-up state of no build's: its slot is filled, and cannot be loaded.
-bool writeState(int slot) {
+bool writeState(const std::string& path, int number, const char* region, int engine, int disc) {
     uint8_t body[512];
-    memset(body, slot, sizeof body);
+    memset(body, number, sizeof body);
     StateHeader h{};
-    memcpy(h.region, "US", 3);
-    snprintf(h.label, sizeof h.label, "Made-up state %d", slot);
-    h.savedAt = 86400 * slot;
+    memcpy(h.region, region, 3);
+    h.engine = (uint32_t)engine;
+    h.disc = (uint32_t)disc;
+    snprintf(h.label, sizeof h.label, "Made-up state %d", number);
+    h.savedAt = 86400 * number;
     h.bodySize = sizeof body;
     h.bodyHash = stateHash(body, sizeof body, 0);
     char why[256] = "";
-    const bool written = stateFileWrite(stateFile(slot).c_str(), &h, nullptr, body, why, sizeof why) != 0;
-    if (!written) printf("  slot %d: %s\n", slot, why);
+    const bool written = stateFileWrite(path.c_str(), &h, nullptr, body, why, sizeof why) != 0;
+    if (!written) printf("  %s: %s\n", path.c_str(), why);
     return written;
+}
+
+bool writeState(int slot) {
+    return writeState(stateFile(slot), slot, "US", 0, 0);
+}
+
+// Every state file there is, by its name.
+std::map<std::string, std::string> stateFiles() {
+    std::map<std::string, std::string> found;
+    for (const auto& entry : std::filesystem::directory_iterator(stateDir())) {
+        if (entry.path().extension() != ".xgs") continue;
+        std::ifstream file(entry.path(), std::ios::binary);
+        found[entry.path().filename().string()] = {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    }
+    return found;
+}
+
+// A text as one line, however it was wrapped.
+std::string oneLine(const std::string& text) {
+    std::string line;
+    for (const char c : text) {
+        const bool space = c == ' ' || c == '\n' || c == '\r' || c == '\t';
+        if (!space) line += c;
+        else if (!line.empty() && line.back() != ' ') line += ' ';
+    }
+    return line;
 }
 
 // F1 > Save states with slots 1 to 3 filled, the cursor on slot 3.
@@ -738,6 +793,81 @@ void checkStateDelete() {
                "Delete then Yes removes slot 3's file");
         expect(page.kept(2), "Delete then Yes leaves slots 1 and 2 as they were");
         expect(StatesPage::saysDeleted(page.text()), "Delete then Yes says that slot 3 was deleted");
+    });
+}
+
+// "Other versions' states" (the Android app's row, and this fixture's) counts and deletes the states that only the
+// version that made them loads, savestate.h's otherVersionOnly: here slot 1's and the one kept from slot 4. Every
+// other is refused for a reason of its own, or is the undo state.
+void checkOtherVersionsStates() {
+    using namespace menu;
+#ifdef VERSION_JP
+    const char* const here = "JP";
+    const char* const elsewhere = "US";
+#else
+    const char* const here = "US";
+    const char* const elsewhere = "JP";
+#endif
+    withStatesPage(1, [&](StatesPage& page) {
+        const int engine = engineThis(), other = engine == ENGINE_ORIGINAL ? ENGINE_ENHANCED : ENGINE_ORIGINAL;
+        const int disc = cdBootDiscNumber(), missing = disc == 2 ? 1 : 2;
+        const std::string kept = std::string(stateDir()) + "/slot4.replaced.xgs";
+        const char* const row = "Other versions' states";
+        auto says = [](const std::string& shown, const char* label, int count) {
+            char line[200];
+            snprintf(line, sizeof line, tr(label), count);
+            return oneLine(shown).find(line) != std::string::npos;
+        };
+        auto ask = [&] {
+            opt::jump.section = STATES;
+            opt::jump.label = row;
+            opt::jump.scroll = true;
+            page.draw();
+            page.draw();
+            const bool there = !opt::jump.scroll;
+            opt::jump = {};
+            if (there) page.confirm();
+            page.draw();
+            expect(there && modalOpen("##stateask"), "the button of Other versions' states asks");
+        };
+        page.close();
+        expect(writeState(stateFile(1), 1, here, engine, disc) && writeState(stateFile(2), 2, here, other, disc) &&
+                   writeState(stateFile(3), 3, elsewhere, engine, disc) &&
+                   writeState(stateFile(5), 5, here, engine, missing) &&
+                   writeState(stateFile(6), 6, here, engine, disc) && writeState(kept, 4, here, engine, disc) &&
+                   writeState(stateFile(STATE_UNDO), 7, here, engine, disc),
+               "write states that cannot be loaded, each for its reason");
+        std::string damaged = stateBytes(6);
+        damaged.back() ^= 1;
+        expect(SDL_SaveFile(stateFile(6).c_str(), damaged.data(), damaged.size()), "damage slot 6's state");
+
+        auto files = stateFiles();
+        expect(files.size() == 7, "seven state files");
+        expect(says(page.reopen(), "Delete %d that load only there", 2),
+               "Other versions' states counts the two states that only another version loads");
+        ask();
+        expect(says(page.text(), "Delete every state that only another version can load? Your other states are kept.", 0),
+               "it asks whether to delete those");
+        page.tap(SDL_SCANCODE_RIGHT, SDLK_RIGHT);
+        page.confirm();
+        expect(!modalOpen("##stateask") && stateFiles() == files, "No deletes none");
+        ask();
+        page.confirm();
+        files.erase("slot1.xgs");
+        files.erase("slot4.replaced.xgs");
+        expect(!modalOpen("##stateask") && stateFiles() == files, "Yes deletes those two and leaves the others as they were");
+        std::string shown = page.text();
+        expect(says(shown, "%d states deleted.", 2), "Yes says that two states were deleted");
+        expect(!says(shown, row, 0), "Other versions' states is gone with the last of them");
+
+        page.close();
+        expect(writeState(stateFile(1), 1, here, engine, disc), "write slot 1's state again");
+        expect(says(page.reopen(), "Delete 1 that loads only there", 1), "Other versions' states counts the one state");
+        ask();
+        page.confirm();
+        expect(stateFiles() == files, "Yes deletes the one");
+        expect(says(page.text(), "One state deleted.", 1), "Yes says that one state was deleted");
+        SDL_RemovePath(stateFile(STATE_UNDO).c_str());
     });
 }
 
@@ -2107,7 +2237,7 @@ void checkBindingReset() {
 
             // Select has a second key by default, Right Shift: put back beside the first, which comes back too where the
             // button has none left or has Right Shift there.
-            constexpr int circle = 5, square = 6, select = 13;
+            constexpr int circle = 5, start = 12, select = 13;
             const SDL_Scancode first = padDefaultKey(select, 0), second = padDefaultKey(select, 1);
             expect(!strcmp(padButtonName(select), "select") && second != SDL_SCANCODE_UNKNOWN, "Select has two keys");
             padSetKey(circle, 0, first); // taken from Select, whose Right Shift moves up
@@ -2118,11 +2248,12 @@ void checkBindingReset() {
             reset(select, 1, "Delete on Select's second key while it has none");
             expect(padKey(select, 0) == first && padKey(select, 1) == second, "gives Select both its keys back too");
 
-            // Square's key puts it back, and becomes this very button's: still the one press, not Cross's on the box.
+            // Start's key puts it back, and becomes this very button's: still the one press, not Cross's on the box.
             padResetKeys();
             const SDL_Scancode held = padDefaultKey(cross, 0);
-            padSetKey(square, 0, held);
-            padSetKey(cross, 0, padDefaultKey(square, 0));
+            expect(!strcmp(padButtonName(start), "start"), "the button of the held reset key is the one it names");
+            padSetKey(start, 0, held);
+            padSetKey(cross, 0, padDefaultKey(start, 0));
             focus(cross, 0);
             const SDL_Keycode code = SDL_GetKeyFromScancode(held, SDL_KMOD_NONE, true);
             pushKey(window, held, code, true);
@@ -2665,7 +2796,7 @@ void checkScrollbarDrags(const MenuTouch& touch, ImGuiWindow* pane) {
             for (int i = 0; i < frames; ++i) {
                 draw();
                 steady &= pane->Scroll.y == before;
-                closed &= !modalOpen(optionHelpPopup);
+                closed &= !searchTestHelpPage();
             }
         };
         auto move = [&](ImVec2 from, ImVec2 to) {
@@ -2689,15 +2820,15 @@ void checkScrollbarDrags(const MenuTouch& touch, ImGuiWindow* pane) {
         sample(6);
         expect(steady, queued ? "queued help drag and release never scroll the pane" :
                                 "help drag and release never scroll the pane");
-        expect(closed && !g.ActiveId && !g.IO.MouseDown[0], "releasing the help drag leaves Option help closed");
+        expect(closed && !g.ActiveId && !g.IO.MouseDown[0], "releasing the help drag leaves the full page closed");
     }
     clickAt(touch.window, text, draw);
-    expect(modalOpen(optionHelpPopup), "a fresh click on the description opens Option help");
+    expect(searchTestHelpPage(), "a fresh click on the description opens its full page");
     pushKey(touch.window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
     draw();
     pushKey(touch.window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
     draw();
-    expect(!modalOpen(optionHelpPopup), "Escape closes Option help");
+    expect(!searchTestHelpPage(), "Escape closes the full page");
 }
 
 void checkTouchScroll() {
@@ -3338,9 +3469,9 @@ void checkArcWheel() {
         touch.check(wheel(-0.25f) == 0, "opening a pane drops the fraction");
         touch.check(wheel(-0.5f) == 0, "leave a fraction before opening help");
         press(SDL_SCANCODE_H, SDLK_H);
-        touch.check(modalOpen(optionHelpPopup) && wheel(-1) == 0, "help takes the wheel");
+        touch.check(searchTestHelpPage() && wheel(-1) == 0, "help takes the wheel");
         press(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
-        touch.check(!modalOpen(optionHelpPopup) && wheel(-0.25f) == 0, "opening help drops the fraction");
+        touch.check(!searchTestHelpPage() && wheel(-0.25f) == 0, "opening help drops the fraction");
         touch.check(wheel(-0.75f) == 1, "the arc counts only fractions since closing help");
 
         opt::opened(false);
@@ -3466,11 +3597,10 @@ void checkPopupWheel() {
     for (Case test : {OpenHelp, CloseHelp, CloseDropdown}) {
         withMenuWindow([&](SDL_Window* window) {
             const bool dropdown = test == CloseDropdown;
-            expect(SDL_SetWindowSize(window, 300, 216), "size the dummy window for scrollable popups");
+            expect(SDL_SetWindowSize(window, 300, 216), "size the dummy window for scrollable popups and help");
             openControlsForKeyCapture(window);
-            if (dropdown) showSetupSection(DISPLAY);
-            if (dropdown) opt::openCategory(DISPLAY, "Quality");
-            else opt::openCategory(CONTROLS, "Button bindings");
+            showSetupSection(DISPLAY);
+            opt::openCategory(DISPLAY, dropdown ? "Quality" : "Textures and art"); // (that one has the longest descriptions)
             auto draw = [&](int frames = 1) {
                 for (int i = 0; i < frames; ++i) searchTestToggleFrame(window);
             };
@@ -3524,16 +3654,16 @@ void checkPopupWheel() {
                 draw();
                 pushKey(window, SDL_SCANCODE_H, SDLK_H, false);
                 draw(4);
-                mouse.check(modalOpen(optionHelpPopup), "H opens Option help");
+                mouse.check(searchTestHelpPage(), "H opens the full page of the help");
             }
-            ImGuiWindow* popup = g.OpenPopupStack.empty() ? nullptr : g.OpenPopupStack.back().Window;
-            mouse.check(popup && g.HoveredWindow == popup && popup->ScrollMax.y > popup->Scroll.y,
-                        "the pointer is over a scrollable popup");
-            if (!popup) return;
-            const float start = popup->Scroll.y;
+            ImGuiWindow* over = g.HoveredWindow; // the dropdown's list, or the full page's text
+            const bool there = over && (dropdown ? over == g.OpenPopupStack.back().Window : over != pane);
+            mouse.check(there && over->ScrollMax.y > over->Scroll.y, "the pointer is over what scrolls");
+            if (!there) return;
+            const float start = over->Scroll.y;
             const int scrolled = wheel();
-            mouse.check(popup->Scroll.y > start && g.WheelingWindow == popup && pane->Scroll.y == before,
-                        "the notch scrolls the popup alone on its input frame");
+            mouse.check(over->Scroll.y > start && g.WheelingWindow == over && pane->Scroll.y == before,
+                        "the notch scrolls that alone on its input frame");
             if (test == OpenHelp) {
                 withinLock(lastNotch);
                 bool steady = true;
@@ -3545,8 +3675,9 @@ void checkPopupWheel() {
             } else {
                 pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
                 draw();
-                mouse.check(g.OpenPopupStack.empty(), "Escape closes the scrolled popup");
+                mouse.check(g.OpenPopupStack.empty() && !searchTestHelpPage(), "Escape closes it, scrolled");
                 pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+                if (!dropdown) draw(); // (the page was not drawn meanwhile: a frame until the pointer is over it)
                 wheel();
                 withinLock(scrolled);
                 mouse.check(g.HoveredWindow == pane && g.WheelingWindow == pane && pane->Scroll.y > before,
@@ -3729,8 +3860,8 @@ void checkHeldMenuArrow() {
         for (int age = 0; age <= 36; ++age) {
             if (age == 30 || age == 34) pushKey(window, SDL_SCANCODE_DOWN, SDLK_DOWN, true, SDL_KMOD_NONE, true);
             const int next = draw();
-            // The first Down reveals the cursor, with the move applied on the next frame.
-            stepped &= (next != section) == (age == 1 || age == 32 || age == 36);
+            // The cursor shows from the start: the first Down moves it at once.
+            stepped &= (next != section) == (age == 0 || age == 32 || age == 36);
             section = next;
         }
         pushKey(window, SDL_SCANCODE_DOWN, SDLK_DOWN, false);
@@ -3739,47 +3870,68 @@ void checkHeldMenuArrow() {
     });
 }
 
-void checkHeldTriangleKeyAfterBind() {
+// The cursor on a setting's row, as from a result of the Search.
+template <typename Draw>
+void jumpToRow(const menu::opt::Entry& row, Draw draw) {
+    using namespace menu;
+    opt::jump = {};
+    opt::jump.pending = true;
+    opt::jump.section = row.section;
+    opt::jump.submenu = row.submenu;
+    opt::jump.group = row.group;
+    opt::jump.label = row.label;
+    for (int i = 0; i < 4; ++i) draw();
+}
+
+// The press that binds Start or Select is only that, held or let go: it resets nothing and opens no help. Pressed again it does.
+void checkHeldMenuKeyAfterBind() {
     withMenuWindow([](SDL_Window* window) {
         using namespace menu;
-        constexpr int triangle = 7; // PS1 Triangle in pad.h's button order.
-        bool unused = true;
-        for (int button = 0; button < PAD_BUTTONS; ++button)
-            for (int slot = 0; slot < PAD_KEYS; ++slot)
-                unused &= padKey(button, slot) != SDL_SCANCODE_J;
-        expect(unused, "J starts unbound");
-        if (!unused) return;
-        const auto original = padKey(triangle, 0);
-        const char* value = settingsGet("key_triangle");
-        const auto saved = value ? std::optional<std::string>(value) : std::nullopt;
-        openControlsForKeyCapture(window);
-        auto draw = [&] { return searchTestToggleFrame(window); };
-        startSearchTestKeyCapture(triangle);
-        draw();
-        expect(capturing() && modalOpen("Bind"), "Bind asks for a Triangle key");
+        for (int button = 0; button < PAD_BUTTONS; ++button) {
+            const std::string name = padButtonName(button), setting = "key_" + name;
+            if (name != "start" && name != "select") continue;
+            bool unused = true;
+            for (int b = 0; b < PAD_BUTTONS; ++b)
+                for (int slot = 0; slot < PAD_KEYS; ++slot) unused &= padKey(b, slot) != SDL_SCANCODE_J;
+            expect(unused, "J starts unbound");
+            if (!unused) return;
+            const auto original = padKey(button, 0);
+            const KeepSettings keep{setting.c_str(), "pad_stick_deadzone"};
+            const opt::Spec& zone = *opt::findSpec("pad_stick_deadzone");
+            const int before = zone.value(), changed = zone.fallback() + 10;
+            zone.set(zone.arg, changed);
+            openControlsForKeyCapture(window);
+            auto draw = [&] { return searchTestToggleFrame(window); };
+            jumpToRow({CONTROLS, "", "Controller", zone.label, "", ""}, draw);
+            expect(opt::inCategory(CONTROLS) && opt::cursorRowChanged(), "the cursor is on a changed row");
+            startSearchTestKeyCapture(button);
+            draw();
+            expect(capturing() && modalOpen("Bind"), ("Bind asks for a key of " + name).c_str());
 
-        pushKey(window, SDL_SCANCODE_J, SDLK_J, true);
-        draw();
-        expect(!capturing() && !modalOpen("Bind") && padKey(triangle, 0) == SDL_SCANCODE_J,
-               "J closes Bind and becomes Triangle");
-        bool noHelp = !modalOpen(optionHelpPopup);
-        for (int i = 0; i < 40; ++i) {
-            noHelp &= draw() == CONTROLS && !modalOpen(optionHelpPopup);
+            auto quiet = [&] { return !searchTestHelpPage() && zone.value() == changed && !searchTestClosing(); };
+            pushKey(window, SDL_SCANCODE_J, SDLK_J, true);
+            draw();
+            expect(!capturing() && !modalOpen("Bind") && padKey(button, 0) == SDL_SCANCODE_J,
+                   ("J closes Bind and becomes " + name).c_str());
+            bool still = quiet();
+            for (int i = 0; i < 40; ++i) still &= draw() == CONTROLS && quiet();
+            expect(still, ("the key held after binding " + name + " does nothing for 40 frames").c_str());
+            pushKey(window, SDL_SCANCODE_J, SDLK_J, false);
+            draw();
+            const bool let = quiet();
+            pushKey(window, SDL_SCANCODE_J, SDLK_J, true);
+            draw();
+            expect(let && (name == "start" ? zone.value() == zone.fallback() && !searchTestHelpPage() :
+                                             searchTestHelpPage() && zone.value() == changed),
+                   name == "start" ? "a fresh Start key resets the row" : "a fresh Select key opens the row's full page");
+            pushKey(window, SDL_SCANCODE_J, SDLK_J, false);
+            draw();
+
+            zone.set(zone.arg, before);
+            padSetKey(button, 0, original);
+            opt::opened(false);
+            resetSearchTestMenu();
         }
-        expect(noHelp, "held Triangle key leaves Option help closed for 40 frames");
-        pushKey(window, SDL_SCANCODE_J, SDLK_J, false);
-        draw();
-        const bool closed = !modalOpen(optionHelpPopup);
-        pushKey(window, SDL_SCANCODE_J, SDLK_J, true);
-        draw();
-        expect(closed && modalOpen(optionHelpPopup), "fresh Triangle key opens Option help after release");
-        pushKey(window, SDL_SCANCODE_J, SDLK_J, false);
-        draw();
-
-        padSetKey(triangle, 0, original);
-        if (saved) settingsSet("key_triangle", saved->c_str());
-        else settingsUnset("key_triangle");
-        resetSearchTestMenu();
     });
 }
 
@@ -4154,11 +4306,11 @@ void checkSearchHeadingReset() {
             const ImGuiID heading = ImHashStr(title.c_str(), 0, ImHashStr(title.c_str(), 0, system));
             auto focused = [&](ImGuiID id) { return g.NavWindow == pane && g.NavId == id && g.NavIdIsAlive; };
             auto center = [&] { return ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[g.NavLayer]).GetCenter(); };
-            auto reset = [&](bool square, int expectedHold, const char* description) {
+            auto reset = [&](bool start, int expectedHold, const char* description) {
                 for (bool down : {true, false}) {
-                    if (square) {
-                        expect(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_WEST, down),
-                               "set Square on the virtual controller");
+                    if (start) {
+                        expect(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_START, down),
+                               "set Start on the virtual controller");
                         SDL_UpdateJoysticks();
                     } else {
                         pushKey(window, SDL_SCANCODE_DELETE, SDLK_DELETE, down);
@@ -4180,10 +4332,10 @@ void checkSearchHeadingReset() {
             expect(focused(heading) && g.NavCursorVisible && !opt::cursorRowChanged(),
                    "the cursor on System > Advanced offers no reset");
             reset(false, 4, "Delete on the focused heading leaves both settings changed");
-            reset(true, 4, "Square on the focused heading leaves both settings changed");
+            reset(true, 4, "Start on the focused heading leaves both settings changed");
             press(SDL_SCANCODE_UP, SDLK_UP);
             expect(focused(hold) && opt::cursorRowChanged(), "Up returns to the changed text speed result");
-            reset(true, 0, "Square resets only the focused text speed result");
+            reset(true, 0, "Start resets only the focused text speed result");
 
             // Click the label to put the mouse in charge without opening the combo.
             clickAt(window, ImVec2(pane->WorkRect.Min.x, rowPoint.y), draw);
@@ -4220,14 +4372,16 @@ void checkSearchHeadingReset() {
     });
 }
 
-void checkSearchHeldSquare() {
+void checkSearchHeldStart() {
     withMenuWindow([](SDL_Window* window) {
         using namespace menu;
-        const char* keys[] = {"menu_mode", "pause_minimized"};
-        std::optional<std::string> previous[2];
-        for (int i = 0; i < 2; ++i) {
+        const char* keys[] = {"menu_mode", "pause_minimized", "key_start", "key_square"};
+        std::optional<std::string> previous[IM_COUNTOF(keys)];
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
             if (const char* value = settingsGet(keys[i])) previous[i] = value;
         }
+        constexpr int square = 6, start = 12; // pad.h's button order: Z, Square's own key, is Start's here
+        padSetKey(start, 1, SDL_SCANCODE_Z);
         settingsSet("menu_mode", "advanced");
         settingsSetInt("pause_minimized", 1);
         auto pause = [] { return settingsInt("pause_minimized", -1); };
@@ -4279,10 +4433,12 @@ void checkSearchHeldSquare() {
         pushKey(window, SDL_SCANCODE_Z, SDLK_Z, false);
         draw();
 
+        padSetKey(start, 1, SDL_SCANCODE_UNKNOWN);
+        padSetKey(square, 0, SDL_SCANCODE_Z);
         opt::query[0] = '\0';
         opt::opened(false);
         resetSearchTestMenu();
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
             if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
             else settingsUnset(keys[i]);
         }
@@ -6249,6 +6405,1367 @@ void checkSearch() {
     opt::invalidateSearchIndex();
 }
 
+// ---- the preview beside the section list, and changed values in purple (xg-8ps9k) ----------------
+
+// F1's list in its order; Back, Reset and Quit follow.
+constexpr int listSections[] = {
+    menu::STATES,   menu::CARDS,   menu::DISPLAY,  menu::EFFECTS, menu::AUDIO,  menu::CONTROLS, menu::CAMERA, menu::HOTKEYS,
+    menu::GAMEPLAY, menu::BATTLES, menu::LANGUAGE, menu::PACKS,   menu::SYSTEM, menu::EXTRAS,   menu::SEARCH, menu::PRESETS};
+static_assert(IM_COUNTOF(listSections) == menu::SECTION_COUNT);
+constexpr int listEntries = menu::SECTION_COUNT + 3;
+
+// What a window drew, read back from its vertices: its letters, and the backgrounds of its boxes (skin::box).
+struct Drawn {
+    struct Letter {
+        ImRect at;
+        bool purple;
+        bool cut; // its head or its foot is not drawn
+    };
+    struct Box {
+        ImRect at;
+        size_t letters; // how many were drawn before it
+        float right;    // and how far right anything had reached
+    };
+    std::vector<Letter> letters;
+    std::vector<ImRect> back; // the letters of "< Back" and the steppers
+    std::vector<Box> boxes;
+
+    explicit Drawn(const ImDrawList& list) {
+        const ImU32 background = IM_COL32(0x68, 0x68, 0x68, 128), text = ImGui::GetColorU32(ImGuiCol_Text),
+                    hint = ImGui::GetColorU32(skin::textHint);
+        auto purple = [](ImU32 col) { return (col & ~IM_COL32_A_MASK) == IM_COL32(255, 48, 255, 0); }; // greyed too
+        const ImVector<ImDrawVert>& v = list.VtxBuffer;
+        std::vector<ImVec4> clip(v.Size); // where each vertex is drawn
+        for (const ImDrawCmd& cmd : list.CmdBuffer) {
+            for (unsigned i = 0; i < cmd.ElemCount; ++i) clip[cmd.VtxOffset + list.IdxBuffer[cmd.IdxOffset + i]] = cmd.ClipRect;
+        }
+        float right = 0;
+        for (int i = 0; i < v.Size;) {
+            const bool quad = i + 3 < v.Size && v[i].col == v[i + 2].col && v[i].pos.y == v[i + 1].pos.y &&
+                              v[i + 1].pos.x == v[i + 2].pos.x && v[i + 2].pos.y == v[i + 3].pos.y &&
+                              v[i + 3].pos.x == v[i].pos.x && v[i].pos.x < v[i + 2].pos.x && v[i].pos.y < v[i + 2].pos.y;
+            const ImRect at(v[i].pos, quad ? v[i + 2].pos : v[i].pos);
+            if (quad && v[i].col == background) boxes.push_back({at, letters.size(), right});
+            else if (quad && (v[i].col == text || purple(v[i].col))) letters.push_back({at, purple(v[i].col), at.Min.y < clip[i].y || at.Max.y > clip[i].w});
+            else if (quad && v[i].col == hint) back.push_back(at);
+            right = std::max(right, at.Max.x);
+            i += quad ? 4 : 1;
+        }
+    }
+    // Letters in the lines they are on, from the top.
+    static std::vector<std::vector<Letter>> lines(std::vector<Letter> letters) {
+        std::sort(letters.begin(), letters.end(),
+                  [](const Letter& a, const Letter& b) { return a.at.GetCenter().y < b.at.GetCenter().y; });
+        std::vector<std::vector<Letter>> out;
+        for (const Letter& letter : letters) {
+            if (out.empty() || letter.at.GetCenter().y > out.back()[0].at.GetCenter().y + 0.6f * skin::rowHeight())
+                out.emplace_back();
+            out.back().push_back(letter);
+        }
+        return out;
+    }
+};
+
+// F1's section list, its keys pressed as a player does.
+struct SectionList : StatesPage {
+    void press(SDL_Scancode scancode, SDL_Keycode code, bool down) const {
+        SDL_Event event{};
+        event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        event.key.windowID = SDL_GetWindowID(window);
+        event.key.scancode = scancode;
+        event.key.key = code;
+        event.key.down = down;
+        if (!SDL_PushEvent(&event)) expect(false, "queue SDL keyboard event");
+        draw();
+    }
+    // A key pressed and let go, a frame each.
+    void key(SDL_Scancode scancode, SDL_Keycode code) const {
+        for (bool down : {true, false}) press(scancode, code, down);
+    }
+    void help() const { key(SDL_SCANCODE_H, SDLK_H); }
+    void reset() const { key(SDL_SCANCODE_DELETE, SDLK_DELETE); }
+    void mouse(SDL_EventType type, ImVec2 at, Uint8 button = SDL_BUTTON_LEFT) const {
+        SDL_Event event{};
+        event.type = type;
+        if (type == SDL_EVENT_MOUSE_MOTION) {
+            event.motion.windowID = SDL_GetWindowID(window);
+            event.motion.x = at.x;
+            event.motion.y = at.y;
+        } else {
+            event.button.windowID = SDL_GetWindowID(window);
+            event.button.button = button;
+            event.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            event.button.x = at.x;
+            event.button.y = at.y;
+        }
+        if (!SDL_PushEvent(&event)) expect(false, "queue SDL mouse event");
+        draw();
+    }
+    void click(ImVec2 at, Uint8 button = SDL_BUTTON_LEFT) const {
+        for (SDL_EventType type : {SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) mouse(type, at, button);
+    }
+    void down() const { key(SDL_SCANCODE_DOWN, SDLK_DOWN); }
+    void up() const { key(SDL_SCANCODE_UP, SDLK_UP); }
+    void confirm() const { key(SDL_SCANCODE_RETURN, SDLK_RETURN); }
+    void escape() const { key(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE); }
+    void open() const {
+        menu::resetSearchTestMenu();
+        key(SDL_SCANCODE_F1, SDLK_F1);
+    }
+    void openPage(int section) const {
+        menu::showSetupSection(section);
+        draw();
+        draw();
+    }
+    static ImGuiWindow* screen() { return ImGui::FindWindowByName("Settings"); }
+    // The full page of the help: its window, with the legend, and in it that of its box and its text.
+    static ImGuiWindow* helpScreen() { return ImGui::FindWindowByName("Help"); }
+    static ImGuiWindow* helpText() { return helpScreen()->DC.ChildWindows.back(); }
+    static Drawn drawn() { return Drawn(*screen()->DrawList); }
+    // The entry the cursor is on (-1: none).
+    static int entry() {
+        ImGuiWindow* list = screen();
+        for (int i = 0; list && GImGui->NavWindow == list && i < listEntries; ++i) {
+            if (GImGui->NavId == ImHashStr("##entry", 0, list->GetID(i))) return i;
+        }
+        return -1;
+    }
+    // What the box shows of a section, read in a frame as the list reads it (with Preview pane off it reads none).
+    menu::SectionPreview preview(int section) const {
+        static int wanted;
+        static menu::SectionPreview shown;
+        wanted = section;
+        ImGuiContextHook hook{};
+        hook.Type = ImGuiContextHookType_EndFramePre;
+        hook.Callback = [](ImGuiContext*, ImGuiContextHook*) { shown = menu::sectionPreview(wanted); };
+        const ImGuiID id = ImGui::AddContextHook(GImGui, &hook);
+        draw();
+        ImGui::RemoveContextHook(GImGui, id);
+        return shown;
+    }
+    // All the help's full page says: its title, then each line's name=value, a * for purple. "": it is not open.
+    static std::string page() {
+        const menu::HelpPage* page = menu::searchTestHelpPage();
+        if (!page) return "";
+        std::string all = page->name.empty() ? page->page : page->page + " > " + page->name;
+        for (const auto& line : page->lines) all += "|" + line.name + (line.value.empty() ? "" : "=" + line.value) + (line.changed ? "*" : "");
+        return all;
+    }
+    // The help box says this, whatever lines it is on.
+    bool says(const char* sentence) const {
+        std::string shown = text(), wanted = sentence;
+        for (std::string* s : {&shown, &wanted}) s->erase(std::remove_if(s->begin(), s->end(), isspace), s->end());
+        return shown.find(wanted) != std::string::npos;
+    }
+};
+
+// The legend's letters are whole, under the boxes (bottom) and on the screen. Empty: so they are.
+std::string legendMisplaced(const Drawn& screen, float bottom) {
+    bool any = false;
+    for (const auto& letter : screen.letters) {
+        if (letter.at.Max.y <= bottom) continue;
+        any = true;
+        if (letter.at.Min.y < bottom) return "the legend is over a box";
+        if (letter.cut || letter.at.Max.y > ImGui::GetIO().DisplaySize.y) return "the legend is cut";
+    }
+    return any ? "" : "no legend";
+}
+
+// Wherever the list's cursor and its scrolling are, the boxes beside it are clear of its names, its arrow and the legend,
+// where a page's own boxes end (panel: both of those), and stay in their place; each line in the upper one is inside it,
+// its value off its name. Empty: so it is, on every one of its entries. left: the boxes' left edge (0: none are drawn).
+std::string previewMisplaced(const SectionList& list, int entries, float& left, ImRect& panel) {
+    using namespace menu;
+    const float u = skin::unit(), pitch = skin::rowHeight();
+    for (int i = 0; i < entries && list.draw() != DISPLAY; ++i) list.down(); // (before a game the order is another)
+    list.confirm();
+    list.draw();
+    const Drawn page(*GImGui->NavWindow->DrawList), below = SectionList::drawn();
+    list.escape();
+    if (page.boxes.size() != 1 || below.boxes.size() != 1) return "a page draws other boxes than its own and the help box";
+    const ImRect sheet = page.boxes[0].at, help = below.boxes[0].at;
+    panel = ImRect(sheet.Min, help.Max);
+    if (const std::string wrong = legendMisplaced(below, help.Max.y); !wrong.empty()) return wrong + " (on a page)";
+    left = -1;
+    float reach = 0; // how far right the list's names go
+    const int first = SectionList::entry();
+    for (int i = 0; i < entries; ++i, list.down()) {
+        const int at = SectionList::entry(), section = list.draw();
+        const std::string on = " (on entry " + std::to_string(at) + ")";
+        if (at != (first + i) % entries) return "Down skips an entry" + on;
+        const Drawn now = SectionList::drawn();
+        if (const std::string wrong = legendMisplaced(now, help.Max.y); !wrong.empty()) return wrong + on;
+        const size_t boxes = now.boxes.size();
+        if (left < 0) left = boxes ? now.boxes[0].at.Min.x : 0;
+        if (boxes != (left == 0 ? 0u : at < SECTION_COUNT ? 2u : 1u)) return "a box too many or too few" + on;
+        for (size_t n = 0; n < (boxes ? now.boxes[0].letters : now.letters.size()); ++n) {
+            const ImRect& letter = now.letters[n].at;
+            if (!boxes && letter.Min.y > help.Max.y) break; // the legend
+            reach = std::max(reach, letter.Max.x);
+            // The red arrow's point is 2 game pixels left of a name's first letter; it reaches 30 to the right.
+            const bool first = n == 0 || letter.Min.x < now.letters[n - 1].at.Min.x;
+            if (boxes && first && letter.Min.x + 28 * u > left) return "the arrow is over a box" + on;
+        }
+        if (!boxes) continue;
+        // (A box's frame is drawn 8 game pixels wider than the box.)
+        if (now.boxes[0].right + 8 * u > left) return "a name is at a box" + on;
+        const ImRect& lower = now.boxes[boxes - 1].at;
+        if (lower.Min.x != left || lower.Min.y != help.Min.y || lower.Max.x != help.Max.x || lower.Max.y != help.Max.y)
+            return "the help box is elsewhere" + on;
+        if (boxes < 2) continue;
+        const ImRect& upper = now.boxes[0].at;
+        if (upper.Min.x != left || upper.Min.y != sheet.Min.y || upper.Max.x != sheet.Max.x || upper.Max.y != sheet.Max.y)
+            return "the upper box is elsewhere" + on;
+        std::map<int, std::vector<ImRect>> lines;
+        for (size_t n = now.boxes[0].letters; n < now.boxes[1].letters; ++n) {
+            const ImRect& letter = now.letters[n].at;
+            if (!upper.Contains(letter)) return "a line leaves its box" + on;
+            std::vector<ImRect>& line = lines[(int)((letter.GetCenter().y - upper.Min.y - 4 * u) / pitch)];
+            if (!line.empty() && letter.Min.x < line.back().Max.x - u) return "a value is over its name" + on;
+            line.push_back(letter);
+        }
+        if (lines.empty()) return "a box without its title" + on;
+        const bool full = upper.Max.y - upper.Min.y - 4 * u - (lines.size() + 1) * pitch < 2 * u;
+        if (lines.size() < sectionPreview(section).lines.size() + 1 && !(full && lines.rbegin()->second.size() == 3))
+            return "lines are missing without \"...\"" + on;
+    }
+    if (left == 0) return sheet.Max.x - reach - 16 * u > 122 * u ? "no box where one has room" : "";
+    return sheet.Max.x - left < 120 * u ? "the boxes are too narrow to read" : "";
+}
+
+// The full page of the help as it shows: its box where a page's and the help box are (panel), its letters inside and off
+// each other, the title between "< Back" and the edge, the legend below, and nothing else on the screen. Empty: so it is.
+std::string helpMisplaced(const ImRect& panel) {
+    const float u = skin::unit(), pitch = skin::rowHeight(), head = panel.Min.y + std::max(16 * u, pitch);
+    if (!menu::searchTestHelpPage()) return "it is not open";
+    const ImDrawList *text = SectionList::helpText()->DrawList, *screen = SectionList::helpScreen()->DrawList;
+    const Drawn page(*text);
+    if (page.boxes.size() != 1 || memcmp(&page.boxes[0].at, &panel, sizeof panel) != 0) return "its box is elsewhere";
+    float back = 0, title = panel.Max.x, end = 0, count = panel.Max.x;
+    for (const ImRect& letter : page.back) {
+        if (!panel.Contains(letter)) return "\"< Back\" leaves the box";
+        back = std::max(back, letter.Max.x);
+    }
+    std::map<int, float> reach; // how far right the letters of each line go
+    for (const auto& letter : page.letters) {
+        const ImRect& at = letter.at;
+        if (!panel.Contains(at) || at.Max.x > panel.Max.x - 8 * u) return "a letter leaves the box";
+        if (letter.cut) return "a letter is cut";
+        if (at.GetCenter().y < head) {
+            if (letter.purple) count = std::min(count, at.Min.x); // ("1 changed")
+            else title = std::min(title, at.Min.x), end = std::max(end, at.Max.x);
+            continue;
+        }
+        float& right = reach[(int)((at.GetCenter().y - head - 4 * u) / pitch)];
+        if (at.Min.x < right - u) return "a letter is over another";
+        right = std::max(right, at.Max.x);
+    }
+    if (!back || !end || reach.empty()) return "a part of it is missing";
+    if (title < back + 4 * u || end > count - 4 * u) return "the title is at \"< Back\" or the edge";
+    if (const std::string wrong = legendMisplaced(Drawn(*screen), panel.Max.y); !wrong.empty()) return wrong;
+    for (const ImDrawList* other : ImGui::GetDrawData()->CmdLists) {
+        if (other == text || other == screen) continue;
+        for (const ImDrawVert& v : other->VtxBuffer) {
+            if ((v.col & IM_COL32_A_MASK) && ImRect(ImVec2(), ImGui::GetIO().DisplaySize).Contains(v.pos)) return "something else is drawn";
+        }
+    }
+    return "";
+}
+
+void checkPreviewPlace() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const KeepSettings keep{"touch_pad", "menu_mode", "menu_reopen", "menu_scale", "menu_font_scale", "menu_dark", "ui_language"};
+        const float previousUnit = skin::unit();
+        const int language = l10nIsAutomatic() ? (int)L10N_AUTOMATIC : l10nLanguage();
+        touchSetMode(0);
+        settingsSet("menu_mode", "advanced");
+        settingsSetInt("menu_reopen", 0);
+        settingsSetInt("menu_dark", 0);
+        const SectionList list{{window, {}}};
+        // Every language as it comes, with either size larger and with both at their largest; every size once more in English.
+        struct Look {
+            int language, scale, font;
+        };
+        std::vector<Look> looks;
+        for (int i = 0; i < l10nLanguageCount(); ++i) {
+            for (const auto& [scale, font] : {std::pair(100, 100), std::pair(150, 100), std::pair(100, 150), std::pair(200, 150)})
+                looks.push_back({i, scale, font});
+        }
+        for (int scale : {50, 75, 125, 200}) looks.push_back({0, scale, 100});
+        for (int font : {75, 85}) looks.push_back({0, 100, font});
+        const opt::Entry longest{DISPLAY, "", "Textures and art", opt::findSpec("texture_style_3d")->label, "", ""};
+        const int sizes[][2] = {{1920, 1080}, {1440, 1080}, {1280, 800}, {960, 720}, {2400, 1080}};
+        for (const auto& size : sizes) {
+            const std::string at = std::to_string(size[0]) + "x" + std::to_string(size[1]);
+            int panes = 0, pages = 0;
+            bool clear = true, whole = true;
+            for (const Look& look : looks) {
+                l10nSetLanguage(look.language);
+                settingsSetInt("menu_scale", look.scale);
+                settingsSetInt("menu_font_scale", look.font);
+                SDL_SetWindowSize(window, size[0], size[1]);
+                const std::string shown = "  " + at + " " + l10nLanguageCode(look.language) + " menu_scale=" +
+                                          std::to_string(look.scale) + " menu_font_scale=" + std::to_string(look.font);
+                ImRect panel;
+                auto pane = [&](int entries, const char* where) {
+                    float left = 0;
+                    const std::string wrong = previewMisplaced(list, entries, left, panel);
+                    if (!wrong.empty()) printf("%s, %s: %s\n", shown.c_str(), where, wrong.c_str());
+                    clear &= wrong.empty();
+                    panes += wrong.empty() && left > 0;
+                };
+                auto page = [&](const char* of) {
+                    list.help();
+                    list.draw();
+                    const std::string wrong = helpMisplaced(panel);
+                    if (!wrong.empty()) printf("%s, the full page of %s: %s\n", shown.c_str(), of, wrong.c_str());
+                    whole &= wrong.empty();
+                    pages += wrong.empty();
+                    list.help();
+                };
+                if (look.scale != 150) { // (the setup screen's Settings, before a game)
+                    list.open();
+                    openPreGameSettings();
+                    list.draw();
+                    pane(SECTION_COUNT + 1, "before a game");
+                }
+                list.open();
+                pane(listEntries, "in a game");
+                opt::findSpec("aspect")->setText("16:9");
+                page("a section");
+                list.openPage(DISPLAY);
+                page("a category");
+                jumpToRow(longest, [&] { list.draw(); });
+                page("an option");
+                restoreSetting(*opt::findSpec("aspect"));
+            }
+            expect(clear, (at + ": the pane is clear of the list and the legend where it is drawn (" + std::to_string(panes) + " times)").c_str());
+            expect(whole, (at + ": the full page of the help is whole, and alone on the screen (" + std::to_string(pages) + " times)").c_str());
+        }
+        l10nSetLanguage(language);
+        opt::opened(false);
+        resetSearchTestMenu();
+        skin::setUnit(previousUnit);
+    });
+}
+
+// The list's keys do what they did without the preview; the help box opens its text; looking at every section opens
+// nothing, moves nothing and saves nothing.
+void checkPreviewKeys() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const KeepSettings keep{"menu_mode", "menu_reopen", "menu_mouse"};
+        settingsSet("menu_mode", "advanced");
+        settingsSetInt("menu_reopen", 0);
+        settingsSetInt("menu_mouse", 1);
+        const SectionList list{{window, {}}};
+        list.open();
+        expect(SectionList::entry() == 0 && list.draw() == STATES, "F1 starts on Save states");
+        const unsigned saved = settingsRevision();
+        bool order = true, still = true, closed = true;
+        auto walk = [&](void (SectionList::*step)() const, int by) {
+            for (int i = 1; i <= listEntries; ++i) {
+                (list.*step)();
+                const int at = ((i * by) % listEntries + listEntries) % listEntries;
+                // (A command leaves the section last looked at.)
+                order &= SectionList::entry() == at && (at >= SECTION_COUNT || list.draw() == listSections[at]);
+                for (int n = 0; n < 40; ++n) list.draw(); // past the preview's next reading
+                still &= SectionList::entry() == at;
+                closed &= GImGui->OpenPopupStack.empty() && !ImGui::IsAnyItemActive();
+            }
+        };
+        walk(&SectionList::down, 1);
+        walk(&SectionList::up, -1);
+        expect(order, "Up and Down go from entry to entry, around both ends");
+        expect(still && closed, "a section looked at moves no cursor and opens nothing");
+        expect(settingsRevision() == saved, "a section looked at changes no setting");
+
+        order = true;
+        for (int i = 1; i <= SECTION_COUNT; ++i) {
+            list.key(SDL_SCANCODE_E, SDLK_E);
+            order &= SectionList::entry() == i % SECTION_COUNT && list.draw() == listSections[i % SECTION_COUNT];
+        }
+        for (int i = SECTION_COUNT - 1; i >= 0; --i) {
+            list.key(SDL_SCANCODE_Q, SDLK_Q);
+            order &= SectionList::entry() == i && list.draw() == listSections[i];
+        }
+        expect(order, "L1 and R1 go from section to section");
+
+        list.down();
+        list.down();
+        list.key(SDL_SCANCODE_LEFT, SDLK_LEFT);
+        list.key(SDL_SCANCODE_RIGHT, SDLK_RIGHT);
+        expect(SectionList::entry() == 2, "Left and Right stay on the list");
+        const char* const display = "The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art and movies.";
+        expect(list.says(tr(display)), "the help box says what Display is for");
+        list.help();
+        expect(SectionList::page().rfind("Display|" + std::string(display), 0) == 0, "H opens that as a full page");
+        list.escape();
+        list.draw();
+        expect(SectionList::page().empty() && SectionList::entry() == 2, "Escape closes it, the cursor on Display");
+        clickAt(window, SectionList::drawn().boxes.back().at.GetCenter(), [&] { list.draw(); });
+        expect(!SectionList::page().empty(), "a click on the help box opens it too");
+        list.escape();
+        list.down();
+        expect(SectionList::page().empty() && SectionList::entry() == 3, "Down goes on from Display after it");
+        list.up();
+        clickAt(window, SectionList::drawn().boxes.front().at.GetCenter(), [&] { list.draw(); });
+        list.down();
+        expect(GImGui->OpenPopupStack.empty() && SectionList::entry() == 3, "a click on the upper box does nothing");
+        list.up();
+
+        list.confirm();
+        list.draw();
+        expect(list.draw() == DISPLAY && GImGui->NavWindow && GImGui->NavWindow != SectionList::screen(), "Enter opens Display's page");
+        list.escape();
+        expect(SectionList::entry() == 2, "Escape comes back to the list");
+        const char* const commands[] = {"Back to the game.", "Start the game again from the beginning. Asks first.",
+                                        "Leave the game. Asks first."};
+        for (int i = 0; i < 3; ++i) list.up(); // to Quit
+        for (int i = 2; i >= 0; --i, list.up()) expect(list.says(tr(commands[i])), commands[i]);
+        expect(SectionList::entry() == SECTION_COUNT - 1, "Up goes from Back to Presets");
+        list.escape();
+        expect(searchTestClosing(), "Escape on the list goes back to the game");
+
+        list.open();
+        openPreGameSettings();
+        list.draw();
+        list.up();
+        expect(list.says(tr("Back to the startup menu.")) && SectionList::drawn().boxes.size() == 1,
+               "before a game the list ends with Back to start");
+        opt::opened(false);
+        resetSearchTestMenu();
+    });
+}
+
+// A value of a setting that is not its default (false: this build takes none).
+bool changeSetting(const menu::opt::Spec& s) {
+    static const std::map<std::string, const char*> typed = {{"aspect", "16:9"},
+                                                             {"present_shader", "builtin:movie-smooth.slangp"},
+                                                             {"present_shader_dir", "./build/ui-search-no-shader-folder"},
+                                                             {"cutscene_caption_language", "ja"}};
+    if (s.text()) {
+        const auto value = typed.find(s.key);
+        if (value != typed.end()) s.setText(value->second);
+        for (int i = 0; s.texts && i < s.count && !s.isChanged(); ++i) s.setText(s.texts[i]);
+        return s.isChanged();
+    }
+    const int def = s.fallback();
+    for (int i = 0; s.names && i < s.count && !s.isChanged(); ++i) s.set(s.arg, s.values ? s.values[i] : i);
+    for (int v : {def + 10, def - 10, def + 1, def - 1}) {
+        if (!s.names && !s.isChanged()) s.set(s.arg, v);
+    }
+    return s.isChanged();
+}
+
+// A word that only settings.ini has: a setting's key, or a value it stores under another name than its row shows.
+bool storedWord(const std::string& shown) {
+    std::set<std::string> stored, named;
+    for (const menu::opt::Spec& s : menu::opt::table()) {
+        stored.insert(s.key);
+        if (s.text()) stored.insert(s.defText);
+        for (int i = 0; i < s.count; ++i) {
+            if (s.texts) stored.insert(s.texts[i]);
+            if (s.names) named.insert(tr(s.names[i]));
+        }
+    }
+    return !shown.empty() && stored.count(shown) && !named.count(shown);
+}
+
+bool samePreview(const menu::SectionPreview& a, const menu::SectionPreview& b) {
+    return a.changed == b.changed && a.lines.size() == b.lines.size() &&
+           std::equal(a.lines.begin(), a.lines.end(), b.lines.begin(), [](const auto& x, const auto& y) {
+               return x.name == y.name && x.value == y.value && x.changed == y.changed;
+           });
+}
+
+// The rows the pages show in a settings mode, as the Search finds them.
+std::vector<menu::opt::Entry> pageRows(const char* mode) {
+    using namespace menu;
+    settingsSet("menu_mode", mode);
+    opt::indexReady = false;
+    frame(SEARCH, "sound");
+    opt::query[0] = '\0';
+    return opt::entries;
+}
+
+// Each section's lines are its page's categories, in either settings mode. Each setting a page shows, changed alone, turns
+// its category's line purple: with its own value if it is the main one, else "1 changed"; put back, the line is as it was.
+void checkPreviewValues() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode", "menu_reopen", "present_shader_dir"};
+    settingsSetInt("menu_reopen", 0);
+    for (const opt::Spec& s : opt::table()) restoreSetting(s); // (as the checks before this one left them)
+    char oneChanged[64];
+    snprintf(oneChanged, sizeof oneChanged, tr("%d changed"), 1);
+    for (const char* mode : {"advanced", "simple"}) {
+        const std::vector<opt::Entry> rows = pageRows(mode);
+        expect(std::any_of(rows.begin(), rows.end(), [](const opt::Entry& e) { return e.section == SYSTEM && e.keys == "menu_preview"; }),
+               (std::string(mode) + ": System has the Preview pane").c_str());
+        withMenuWindow([&](SDL_Window* window) {
+            const SectionList list{{window, {}}};
+            list.open();
+            for (int place = 0; place < SECTION_COUNT; ++place, list.down()) {
+                const int section = listSections[place];
+                if (!opt::categoryPage(section)) continue;
+                const std::string at = std::string(mode) + " " + sectionNames[section] + ": ";
+                list.openPage(section);
+                std::vector<std::string> categories;
+                for (const auto& category : opt::lastCategories[section]) {
+                    if (category.rows > 0) categories.push_back(category.id);
+                }
+                list.escape();
+                const SectionPreview plain = sectionPreview(section);
+                bool same = SectionList::entry() == place && plain.changed == 0 && plain.lines.size() == categories.size();
+                for (size_t i = 0; same && i < categories.size(); ++i) {
+                    same = plain.lines[i].name == tr(categories[i].c_str()) && !plain.lines[i].changed;
+                }
+                expect(same, (at + "a line for each of its page's categories, white").c_str());
+
+                int tried = 0, skipped = 0;
+                std::string wrong;
+                for (const opt::Entry& row : rows) {
+                    const size_t i = std::find(categories.begin(), categories.end(), row.group) - categories.begin();
+                    if (row.section != section) continue;
+                    for (const opt::Spec* s : opt::specsOf(row.keys.c_str())) {
+                        if (!s->tracked) continue;
+                        const bool changed = changeSetting(*s);
+                        const SectionPreview now = list.preview(section);
+                        bool main = false;
+                        for (const auto& c : opt::previewed) {
+                            if (c.name != row.group) continue;
+                            main = c.worded ? std::count(c.wordedSpecs.begin(), c.wordedSpecs.end(), s) != 0 :
+                                              c.main == s && !(c.flags & opt::NO_MAIN);
+                        }
+                        bool ok = i < now.lines.size() && now.lines[i].changed == changed;
+                        if (ok && changed) {
+                            const std::string& value = now.lines[i].value;
+                            // (On the Original engine 60 Hz fields says that only the Enhanced one has it, whatever its value.)
+                            const bool said = engineThis() != ENGINE_ENHANCED && s->key == "field60" && value == plain.lines[i].value;
+                            ok = main ? value != oneChanged && (said || value != plain.lines[i].value) : value == oneChanged;
+                            // Counted once in each category with a row of it. (All effects shows other rows' settings.)
+                            std::set<std::string> shownIn;
+                            for (const opt::Entry& other : rows) {
+                                const auto specs = opt::specsOf(other.keys.c_str());
+                                if (other.section == section && std::count(specs.begin(), specs.end(), s)) shownIn.insert(other.group);
+                            }
+                            ok &= now.changed == (int)shownIn.size();
+                        }
+                        for (const PreviewLine& line : now.lines) ok &= !storedWord(line.value);
+                        restoreSetting(*s);
+                        ok &= samePreview(list.preview(section), plain);
+                        ++(changed ? tried : skipped);
+                        if (ok) continue;
+                        wrong += (wrong.empty() ? "" : ", ") + s->key;
+                        printf("  %s: %s\n", s->key.c_str(), i < now.lines.size() ? now.lines[i].value.c_str() : "no line");
+                    }
+                }
+                const std::string counted = std::to_string(tried) + " settings changed one by one and put back" +
+                                            (skipped ? " (" + std::to_string(skipped) + " take no other value here)" : "");
+                expect(wrong.empty(), (at + (wrong.empty() ? counted : "wrong for " + wrong)).c_str());
+            }
+            opt::opened(false);
+            resetSearchTestMenu();
+        });
+    }
+}
+
+// The sections whose lines are no categories, and the values of a category with more than one setting changed.
+void checkPreviewLists() {
+    withStatesPage(0, [](StatesPage& page) {
+        using namespace menu;
+        const KeepSettings keep{"ui_language", "present_shader_dir"};
+        const int language = l10nIsAutomatic() ? (int)L10N_AUTOMATIC : l10nLanguage();
+        l10nSetLanguage(0); // English
+        settingsUnset("present_shader_dir"); // (a changed setting, as main() has it)
+        // How many changed, then the lines: name=value, a * for purple.
+        auto shows = [](int section, const std::string& wanted) {
+            const SectionPreview& shown = sectionPreview(section);
+            std::string all = std::to_string(shown.changed);
+            for (const PreviewLine& line : shown.lines) all += "|" + line.name + "=" + line.value + (line.changed ? "*" : "");
+            if (all != wanted) printf("  %s\n", all.c_str());
+            return all == wanted;
+        };
+        const SectionList list{page};
+        // The newest state in slot 1, none in slot 3.
+        std::error_code error;
+        std::filesystem::copy_file(stateFile(3), stateFile(1), std::filesystem::copy_options::overwrite_existing, error);
+        SDL_RemovePath(stateFile(3).c_str());
+        list.open();
+        for (int i = 0; i < STATE_SLOTS; ++i) list.draw(); // (a slot a frame at the slowest)
+        expect(!error && shows(STATES, "0|Slot 1=Made-up state 3|Slot 2=Made-up state 2"),
+               "Save states lists the filled slots, the newest first");
+        for (int slot = 1; slot <= 2; ++slot) SDL_RemovePath(stateFile(slot).c_str());
+        list.open();
+        for (int i = 0; i < STATE_SLOTS; ++i) list.draw();
+        std::string empty = "0";
+        for (int slot = 1; slot <= STATE_SLOTS; ++slot) empty += "|Slot " + std::to_string(slot) + "=Empty";
+        expect(shows(STATES, empty), "Save states with no state lists every slot, empty");
+        list.down();
+        expect(shows(CARDS, "0|Slot 1=No card in this slot|Slot 2=No card in this slot"), "Memory cards lists its two slots");
+
+        // The mock-up's settings.
+        list.down();
+        const int before = sectionPreview(SEARCH).changed; // (the checks' own settings)
+        opt::findSpec("aspect")->setText("16:9");
+        opt::findSpec("upscale")->set(0, 5);
+        list.draw();
+        const std::string others = "|Textures and art=Original|Shaders=Off|Movies=Same as the filter|TV colour=Off|Advanced=Defaults";
+        expect(shows(DISPLAY, "2|Picture=16:9 wide*|HDR=Off|Quality=5x*" + others), "Display with its shape and sharpness changed");
+        const std::string all = std::to_string(before + 2), active = opt::activePreset() ? opt::activePreset() : "Custom";
+        expect(shows(SEARCH, all) && shows(PRESETS, all + "|Active=" + active),
+               "Search and Presets count the whole menu's");
+        opt::findSpec("scene_msaa")->set(0, 1);
+        opt::findSpec("texture_anisotropy")->set(0, 1);
+        list.draw();
+        expect(shows(DISPLAY, "4|Picture=16:9 wide*|HDR=Off|Quality=5x*" + others), "the main setting's value stands before the others'");
+        restoreSetting(*opt::findSpec("upscale"));
+        list.draw();
+        expect(shows(DISPLAY, "3|Picture=16:9 wide*|HDR=Off|Quality=2 changed*" + others), "the others are counted once it is at its default");
+        for (const char* key : {"aspect", "scene_msaa", "texture_anisotropy"}) restoreSetting(*opt::findSpec(key));
+        list.draw();
+        expect(sectionPreview(DISPLAY).changed == 0 && shows(EXTRAS, "0"), "nothing is counted once each is");
+        l10nSetLanguage(language);
+    });
+}
+
+// System > This menu > Preview pane, chosen as a player does. Off: nothing is at the right of the list, no page and no save
+// slot is read for it, and H still opens the full page of the entry under the cursor. On: the pane again, at once.
+void checkPreviewSetting() {
+    withStatesPage(0, [](StatesPage& page) {
+        using namespace menu;
+        const KeepSettings keep{"menu_preview"};
+        settingsUnset("menu_preview");
+        const SectionList list{page};
+        const opt::Spec& pane = *opt::findSpec("menu_preview");
+        const int system = (int)(std::find(std::begin(listSections), std::end(listSections), SYSTEM) - listSections);
+        auto choose = [&](bool on) {
+            showSetupSection(SYSTEM);
+            opt::openCategory(SYSTEM, "This menu");
+            for (int i = 0; i < 4; ++i) list.draw();
+            for (int i = 0; i < 20 && !list.says(tr(pane.about[0])); ++i) list.down();
+            list.confirm();
+            list.draw();
+            on ? list.down() : list.up();
+            list.confirm();
+            for (int i = 0; i < 2; ++i) list.escape(); // the category, the page
+        };
+        list.open();
+        const Drawn shown = SectionList::drawn();
+        expect(menuPreview() && shown.boxes.size() == 2, "the pane shows until Preview pane is Off");
+        if (shown.boxes.size() != 2) return;
+        const float left = shown.boxes[0].at.Min.x, bottom = shown.boxes[1].at.Max.y;
+        const int before = list.preview(SYSTEM).changed; // (Menu opens, which this check sets)
+
+        choose(false);
+        expect(!menuPreview() && SectionList::entry() == system && SectionList::drawn().boxes.empty(),
+               "Off: the pane is gone when the list is back");
+        const SectionPreview counted = list.preview(SYSTEM);
+        const auto line = std::find_if(counted.lines.begin(), counted.lines.end(),
+                                       [](const PreviewLine& l) { return l.name == tr("This menu"); });
+        char oneMore[64];
+        snprintf(oneMore, sizeof oneMore, tr("%d changed"), before + 1);
+        expect(counted.changed == before + 1 && line != counted.lines.end() && line->changed && line->value == oneMore,
+               "Off counts as a changed setting of System");
+
+        opt::previewed.assign(1, {});
+        opt::previewed[0].name = "none read"; // (a page read for the pane replaces it)
+        list.open();
+        bool alone = true, order = true;
+        for (int i = 0; i < listEntries; ++i, list.down()) {
+            for (int n = 0; n < 40; ++n) list.draw();
+            order &= SectionList::entry() == i;
+            for (const ImDrawVert& v : SectionList::screen()->DrawList->VtxBuffer) alone &= v.pos.x < left || v.pos.y > bottom;
+        }
+        expect(alone && order, "Off: only the list is drawn, on every entry");
+        expect(opt::previewed.size() == 1 && opt::previewed[0].name == "none read", "Off: no page is read");
+        auto opens = [&](int entry, const char* wanted) {
+            while (SectionList::entry() != entry) list.down();
+            list.help();
+            const bool said = SectionList::page().rfind(wanted, 0) == 0;
+            list.escape();
+            list.draw();
+            return said && SectionList::page().empty() && SectionList::entry() == entry;
+        };
+        expect(opens(2, "Display|The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art and movies.|\n|Picture=") &&
+                   opens(listEntries - 1, "Quit|Leave the game. Asks first."),
+               "Off: H opens the full page of a section, with its categories, and of a command");
+
+        list.open();
+        for (int i = 0; i < 2 * STATE_SLOTS; ++i) list.draw();
+        SDL_RemovePath(stateFile(1).c_str());
+        settingsSetInt("menu_preview", 1);
+        for (int i = 0; i < STATE_SLOTS; ++i) list.draw();
+        expect(sectionPreview(STATES).lines.size() == 2, "Off: no save slot is read (one deleted meanwhile is not listed)");
+        SDL_RemovePath(stateFile(2).c_str());
+        for (int i = 0; i < 40; ++i) list.draw();
+        expect(sectionPreview(STATES).lines.size() == 2, "On: the save slots are read once");
+        settingsSetInt("menu_preview", 0);
+        choose(true);
+        expect(menuPreview() && SectionList::entry() == system && SectionList::drawn().boxes.size() == 2,
+               "On: the pane is there when the list is back");
+
+        bool named = false;
+        for (const opt::Preset& preset : opt::presets()) {
+            for (const auto& value : preset.values) named |= strcmp(value.key, "menu_preview") == 0;
+        }
+        expect(!named && pane.mine && pane.resetAll, "no built-in preset sets it; My setup keeps it and Reset all resets it");
+    });
+}
+
+// On a page a changed setting's value is purple, its name is not; on the cursor's row both are. A greyed value stays grey,
+// and an opened list has only its cursor's entry in purple.
+void checkPurpleValues() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode", "menu_reopen", "menu_dark"};
+    settingsSetInt("menu_reopen", 0);
+    settingsSetInt("menu_dark", 0);
+    pageRows("advanced"); // (opt::entries: the rows of each page, in their order)
+    withMenuWindow([](SDL_Window* window) {
+        const SectionList list{{window, {}}};
+        list.open();
+        // A row's letters in white (n: its name's, v: its value's) and in purple (N, V). The category open has a line for
+        // each of its rows.
+        auto row = [](const char* category, const char* key) {
+            const ImGuiWindow* pane = GImGui->NavWindow;
+            std::vector<Drawn::Letter> letters;
+            for (const auto& letter : Drawn(*pane->DrawList).letters) {
+                if (letter.at.Min.y > pane->Pos.y) letters.push_back(letter); // (not the pane's header)
+            }
+            const auto lines = Drawn::lines(letters);
+            size_t rows = 0, place = 0;
+            for (const opt::Entry& e : opt::entries) {
+                if (e.group != category || e.section != opt::pg.section) continue;
+                if (e.keys == key) place = rows;
+                ++rows;
+            }
+            if (place >= lines.size()) return "lines: " + std::to_string(lines.size()) + ", rows: " + std::to_string(rows);
+            std::set<char> seen;
+            for (const auto& letter : lines[place]) {
+                const bool value = letter.at.GetCenter().x > pane->InnerRect.GetCenter().x;
+                seen.insert(letter.purple ? (value ? 'V' : 'N') : value ? 'v' : 'n');
+            }
+            return std::string(seen.begin(), seen.end());
+        };
+        auto openCategory = [&](int section, const char* category) {
+            showSetupSection(section);
+            opt::openCategory(section, category);
+            for (int i = 0; i < 4; ++i) list.draw();
+        };
+        // The row as it is (or, changed, as it becomes).
+        auto check = [&](const char* category, const char* key, bool change, const char* wanted, const char* what) {
+            if (change) expect(changeSetting(*opt::findSpec(key)), "change the setting");
+            for (int i = 0; i < 2; ++i) list.draw();
+            const std::string seen = row(category, key);
+            if (seen != wanted) printf("  %s: %s\n", key, seen.c_str());
+            expect(seen == wanted, what);
+        };
+        openCategory(DISPLAY, "Quality");
+        check("Quality", "upscale", false, "NV", "the cursor's drop-down is purple");
+        check("Quality", "texture_anisotropy", false, "nv", "another one is white");
+        check("Quality", "texture_anisotropy", true, "Vn", "a changed drop-down's value is purple, its name white");
+        for (int i = 0; i < 20 && row("Quality", "texture_anisotropy") != "NV"; ++i) {
+            list.down();
+            for (int n = 0; n < 2; ++n) list.draw(); // (the name's colour follows a frame later)
+        }
+        check("Quality", "texture_anisotropy", false, "NV", "both are purple under the cursor");
+        list.confirm();
+        for (int i = 0; i < 4; ++i) list.draw();
+        expect(!GImGui->OpenPopupStack.empty(), "Enter opens the drop-down");
+        if (!GImGui->OpenPopupStack.empty()) {
+            std::string entries; // a letter for each: p purple, w white, m both
+            for (const auto& line : Drawn::lines(Drawn(*GImGui->OpenPopupStack.back().Window->DrawList).letters)) {
+                const size_t purple = std::count_if(line.begin(), line.end(), [](const auto& letter) { return letter.purple; });
+                entries += purple == 0 ? 'w' : purple == line.size() ? 'p' : 'm';
+            }
+            if (entries != "wpww") printf("  entries: %s\n", entries.c_str());
+            expect(entries == "wpww", "an opened list has one entry in purple, the cursor's");
+        }
+        list.escape();
+        restoreSetting(*opt::findSpec("texture_anisotropy"));
+
+        openCategory(CAMERA, "Camera stick");
+        check("Camera stick", "camera_turn_speed", false, "nv", "a slider off the cursor is white");
+        check("Camera stick", "camera_turn_speed", true, "Vn", "a changed slider's number is purple, its name white");
+        restoreSetting(*opt::findSpec("camera_turn_speed"));
+
+        openCategory(DISPLAY, "Advanced");
+        check("Advanced", "upscale_gpu_ms", false, "n", "a greyed row's number is grey");
+        check("Advanced", "upscale_gpu_ms", true, "n", "changed, it stays grey");
+        opt::findSpec("upscale")->set(0, HIRES_UPSCALE_AUTO); // (the row works with that resolution)
+        check("Advanced", "upscale_gpu_ms", false, "Vn", "it is purple once the row is not greyed");
+        for (const char* key : {"upscale", "upscale_gpu_ms"}) restoreSetting(*opt::findSpec(key));
+        opt::opened(false);
+        resetSearchTestMenu();
+    });
+}
+
+// ---- the full page of the help (xg-8ps9k) --------------------------------------------------------
+
+// What is wrong with the full page as it shows for this row, whose settings are at their defaults ("": nothing).
+std::string helpFault(const menu::opt::Entry& row) {
+    using namespace menu;
+    const HelpPage* page = searchTestHelpPage();
+    if (!page) return "no page";
+    const bool option = row.label == "Preset" || (row.section != PRESETS && row.label != "Licences"); // (else what the help box says)
+    if (page->name != (option ? tr(row.label.c_str()) : "")) return "the page of \"" + page->name + "\"";
+    if (page->page != tr(opt::categoryPage(row.section) ? row.group.c_str() : sectionNames[row.section])) return "on \"" + page->page + "\"";
+    if (page->changed) return "changed";
+    const std::string choices = tr("Choices: %s"), before = choices.substr(0, choices.find("%s"));
+    bool told = false;
+    for (const PreviewLine& line : page->lines) {
+        const bool list = line.name.rfind(before, 0) == 0;
+        if (storedWord(line.value)) return "the word \"" + line.value + "\"";
+        told |= line.value.empty() && !line.indent && !list && line.name != "\n" && !line.name.empty();
+        for (size_t from = before.size(), to = 0; list && to != std::string::npos; from = to + 2) {
+            to = line.name.find(", ", from);
+            const std::string choice = line.name.substr(from, to == std::string::npos ? to : to - from);
+            if (choice.empty() || storedWord(choice)) return "the choice \"" + choice + "\"";
+        }
+    }
+    if (!told) return "no description";
+    if (page->lines[0].name == tr(NC_("value", "Now")) &&
+        (page->lines[0].changed || page->lines[1].name != tr("Default") || page->lines[0].value != page->lines[1].value))
+        return page->lines[0].value + " now, " + page->lines[1].value + " by default";
+    return "";
+}
+
+// H on every row of every page opens its full page: its name in the title, what there is to say of it, no word that only
+// settings.ini has. Closed, the cursor and the page's scrolling are as they were. With a setting changed the page says so, and
+// Delete puts it back, there and on the page itself: all as before; again, it refuses. (A greyed row takes no cursor, only the
+// mouse.) The same for every category: a line for each of its rows.
+void checkHelpRows() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode", "menu_mouse", "present_shader_dir"};
+    for (const opt::Spec& s : opt::table()) restoreSetting(s); // (as the checks before this one left them)
+    for (const char* mode : {"advanced", "simple"}) {
+        const std::vector<opt::Entry> rows = pageRows(mode);
+        withMenuWindow([&](SDL_Window* window) {
+            const SectionList list{{window, {}}};
+            const ImGuiContext& g = *GImGui;
+            list.open();
+            std::string wrong, longest;
+            int keyboard = 0, mouse = 0, changed = 0;
+            for (const opt::Entry& row : rows) {
+                jumpToRow(row, [&] { list.draw(); });
+                if (ImGui::IsAnyItemActive()) list.escape(); // (a slider or a text it went to is being typed in)
+                ImGuiWindow* pane = g.NavWindow;
+                float still = pane->Scroll.y;
+                for (int n = 0; n < 4; n = pane->Scroll.y == still ? n + 1 : 0) { // (it scrolls there; its last pixels take a few frames each)
+                    still = pane->Scroll.y;
+                    list.draw();
+                }
+                const ImGuiID cursor = g.NavId;
+                const float scroll = pane->Scroll.y;
+                auto back = [&] { return !searchTestHelpPage() && list.draw() == row.section && g.NavWindow == pane && g.NavId == cursor; };
+                list.help();
+                std::string fault = helpFault(row);
+                const std::string plain = SectionList::page();
+                list.help();
+                if (fault.rfind("the page of", 0) == 0) {
+                    const ImRect& page = pane->InnerRect;
+                    settingsSetInt("menu_mouse", 1);
+                    list.click(ImVec2(page.Min.x + 1, page.Max.y - 1));
+                    for (float y = page.Min.y + 2; y < page.Max.y && !fault.empty(); y += skin::rowHeight() / 2) {
+                        list.mouse(SDL_EVENT_MOUSE_MOTION, ImVec2(page.Min.x + 40, y));
+                        list.help();
+                        fault = helpFault(row);
+                        list.help();
+                    }
+                    settingsUnset("menu_mouse");
+                    mouse += fault.empty();
+                } else if (fault.empty()) {
+                    if (plain.size() > longest.size()) longest = plain;
+                    if (!back() || pane->Scroll.y != scroll) fault = "the cursor or the page moved";
+                    keyboard += fault.empty();
+                    const opt::Spec* setting = nullptr;
+                    for (const opt::Spec* s : opt::specsOf(row.keys.c_str())) {
+                        if (!setting && s->tracked && s->key != "menu_mode") setting = s;
+                    }
+                    for (bool full : {true, false}) {
+                        if (!fault.empty() || !setting || !changeSetting(*setting)) break;
+                        list.draw();
+                        list.draw();
+                        if (!full && !opt::cursorRowChanged()) fault = "not changed on its page";
+                        if (full) {
+                            list.help();
+                            const HelpPage* page = searchTestHelpPage();
+                            const bool now = page && page->changed && page->name == tr(row.label.c_str());
+                            if (!now) fault = "not changed";
+                            else if (page->lines[0].name == tr(NC_("value", "Now")) && (!page->lines[0].changed || SectionList::page() == plain))
+                                fault = "its value is not in purple";
+                        }
+                        const unsigned sounds = sfx::plays();
+                        list.reset();
+                        const unsigned saved = settingsRevision();
+                        if (setting->isChanged() || sfx::plays() != sounds + 1) fault = "not put back";
+                        list.reset();
+                        if (settingsRevision() != saved || sfx::plays() != sounds + 2) fault = "put back twice";
+                        if (full && SectionList::page() != plain) fault = "not as it was: " + SectionList::page();
+                        if (full) list.help();
+                        if (!back()) fault = "the cursor moved";
+                        changed += full && fault.empty();
+                    }
+                    if (setting) restoreSetting(*setting);
+                }
+                if (fault.empty()) continue;
+                wrong += (wrong.empty() ? "" : ", ") + row.label;
+                printf("  %s > %s > %s: %s\n", sectionNames[row.section], row.group.c_str(), row.label.c_str(), fault.c_str());
+            }
+            printf("  the longest, %zu letters: %s\n", longest.size(), longest.substr(0, longest.find('|')).c_str());
+            const std::string all = std::to_string(keyboard) + " by key, " + std::to_string(mouse) + " greyed ones by mouse, " +
+                                    std::to_string(changed) + " changed and put back";
+            expect(wrong.empty() && keyboard + mouse == (int)rows.size(),
+                   (std::string(mode) + ": the full page of every row, " + (wrong.empty() ? all : "wrong for " + wrong)).c_str());
+
+            int categories = 0;
+            wrong.clear();
+            for (int section : listSections) {
+                if (!opt::categoryPage(section)) continue;
+                list.open();
+                list.openPage(section);
+                std::vector<std::string> shown;
+                for (const auto& c : opt::lastCategories[section]) {
+                    if (c.rows > 0) shown.push_back(c.id);
+                }
+                for (size_t i = 0; i < shown.size(); ++i, ++categories) {
+                    const ImGuiID cursor = g.NavId;
+                    list.help();
+                    // (The Search has not all of them: diagnostics.cpp's, a drop-down of several settings' values.)
+                    std::vector<std::string> wanted;
+                    for (const opt::Entry& row : rows) {
+                        if (row.section == section && row.group == shown[i]) wanted.push_back(tr(row.label.c_str()));
+                    }
+                    const HelpPage* page = searchTestHelpPage();
+                    std::string got = SectionList::page();
+                    bool ok = opt::focusedCategory[section] == shown[i] && page && page->page == tr(sectionNames[section]) &&
+                              page->name == tr(shown[i].c_str()) && !page->lines.empty() && !page->lines[0].name.empty();
+                    size_t found = 0;
+                    for (size_t n = 0; page && n < page->lines.size(); ++n) {
+                        found += found < wanted.size() && page->lines[n].name == wanted[found];
+                        ok &= !storedWord(page->lines[n].value) && !page->lines[n].changed;
+                    }
+                    if (found < wanted.size()) got += ", without " + wanted[found];
+                    const unsigned saved = settingsRevision();
+                    list.reset(); // (nothing there to put back)
+                    ok &= found == wanted.size() && searchTestHelpPage() && settingsRevision() == saved;
+                    list.help();
+                    ok &= !searchTestHelpPage() && list.draw() == section && !opt::inSubmenu(section) && g.NavId == cursor;
+                    if (!ok) {
+                        wrong += (wrong.empty() ? "" : ", ") + shown[i];
+                        printf("  %s\n", got.c_str());
+                    }
+                    if (i % 2 == 0) {
+                        list.key(SDL_SCANCODE_RIGHT, SDLK_RIGHT);
+                    } else {
+                        list.key(SDL_SCANCODE_LEFT, SDLK_LEFT);
+                        list.down();
+                    }
+                }
+            }
+            expect(wrong.empty() && categories > 20, (std::string(mode) + ": the full page of " + std::to_string(categories) + " categories" +
+                                                      (wrong.empty() ? "" : ", wrong for " + wrong)).c_str());
+            opt::opened(false);
+            resetSearchTestMenu();
+        });
+    }
+}
+
+// The full page of each entry of the list: its name, its sentence as in the help box, and the lines beside a section.
+void checkHelpEntries() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode", "menu_reopen", "menu_preview", "ui_language", "present_shader_dir"};
+    for (const opt::Spec& s : opt::table()) restoreSetting(s); // (as the checks before this one left them)
+    const int language = l10nIsAutomatic() ? (int)L10N_AUTOMATIC : l10nLanguage();
+    l10nSetLanguage(0); // English
+    settingsSet("menu_mode", "advanced");
+    settingsSetInt("menu_reopen", 0);
+    withMenuWindow([](SDL_Window* window) {
+        const char* const names[listEntries] = {"Save states", "Memory cards", "Display",  "Effects", "Audio",  "Controls", "Camera",
+                                                "Hotkeys",     "Gameplay",     "Battles",  "Language", "Packs", "System",   "Extras",
+                                                "Search",      "Presets",      "Back",     "Reset",    "Quit"};
+        const SectionList list{{window, {}}};
+        opt::findSpec("aspect")->setText("16:9");
+        std::string shown[listEntries];
+        for (int pane : {1, 0}) {
+            settingsSetInt("menu_preview", pane);
+            list.open();
+            for (int i = 0; i < STATE_SLOTS; ++i) list.draw(); // (a slot a frame at the slowest)
+            std::string wrong;
+            for (int i = 0; i < listEntries; ++i, list.down()) {
+                list.help();
+                const HelpPage* page = searchTestHelpPage();
+                bool ok = page && page->page == names[i] && page->name.empty() && !page->changed && !page->lines.empty();
+                const std::string sentence = ok ? page->lines[0].name : "";
+                if (ok && pane) {
+                    shown[i] = SectionList::page();
+                    std::string beside = std::string(names[i]) + "|" + sentence;
+                    if (i < SECTION_COUNT && !sectionPreview(listSections[i]).lines.empty()) {
+                        beside += "|\n";
+                        for (const PreviewLine& line : sectionPreview(listSections[i]).lines)
+                            beside += "|" + line.name + (line.value.empty() ? "" : "=" + line.value) + (line.changed ? "*" : "");
+                    }
+                    ok = shown[i] == beside;
+                }
+                ok &= SectionList::page() == shown[i] || (!pane && listSections[i] == SYSTEM); // (Preview pane is one of its settings)
+                size_t purple = 0;
+                for (const auto& letter : Drawn(*SectionList::helpText()->DrawList).letters) purple += letter.purple;
+                if (i == 2) ok &= purple == strlen("1changed") + strlen("16:9wide");
+                list.help();
+                list.draw();
+                ok &= !searchTestHelpPage() && SectionList::entry() == i && (!pane || (!sentence.empty() && list.says(sentence.c_str())));
+                if (!ok) wrong += (wrong.empty() ? "" : ", ") + std::string(names[i]) + " (" + shown[i] + ")";
+            }
+            expect(wrong.empty(), (std::string("the full page of every entry of the list, the pane ") + (pane ? "on" : "off") +
+                                   (wrong.empty() ? "" : ", wrong for " + wrong)).c_str());
+        }
+        restoreSetting(*opt::findSpec("aspect"));
+        opt::opened(false);
+        resetSearchTestMenu();
+    });
+    l10nSetLanguage(language);
+}
+
+// F1's list and pages with the keys and a gamepad's buttons, held as long as a check likes.
+struct HelpKeys : SectionList {
+    SDL_Joystick* joystick;
+
+    struct Press {
+        const char* name;
+        int input;        // a key's scancode
+        bool pad = false; // or a gamepad's button
+    };
+    void hold(const Press& p, bool down) const {
+        const SDL_Scancode code = (SDL_Scancode)p.input;
+        if (!p.pad) return press(code, SDL_GetKeyFromScancode(code, SDL_KMOD_NONE, false), down);
+        SDL_SetJoystickVirtualButton(joystick, p.input, down);
+        SDL_UpdateJoysticks();
+        draw();
+    }
+    // Pressed, held for 40 frames and let go.
+    void tap(const Press& p) const {
+        hold(p, true);
+        for (int i = 0; i < 40; ++i) draw();
+        hold(p, false);
+        draw();
+    }
+    // All that a key without a job here leaves as it is.
+    auto state() const {
+        const int section = draw();
+        const ImGuiContext& g = *GImGui;
+        return std::make_tuple(section, menu::opt::inSubmenu(section), entry(), g.NavWindow, g.NavId, g.NavCursorVisible, g.NavWindow ? g.NavWindow->Scroll.y : 0.0f,
+                               g.OpenPopupStack.Size, page(), page().empty() ? 0.0f : helpText()->Scroll.y, settingsRevision(),
+                               menu::searchTestClosing());
+    }
+};
+constexpr HelpKeys::Press helpKey{"H", SDL_SCANCODE_H}, selectButton{"Select", SDL_GAMEPAD_BUTTON_BACK, true},
+    startButton{"Start", SDL_GAMEPAD_BUTTON_START, true}, deleteKey{"Delete", SDL_SCANCODE_DELETE};
+
+// Select and H open the full page and close it, as Back and confirm do; so does the mouse. Held, each does no more than that, and
+// the menu is as it was. Start and Delete put an option back to its default, there and on its page; on the list Start leaves.
+// Whatever else the menu has a key for does nothing there, and Triangle, Square, Right Shift and Backspace do nothing anywhere.
+void checkHelpKeys() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode", "menu_reopen", "menu_mouse", "menu_scale", "menu_font_scale", "upscale", "camera_turn_speed"};
+    settingsSet("menu_mode", "advanced");
+    settingsSetInt("menu_mouse", 1);
+    withMenuGamepad("F1 help probe", [](SDL_Window* window, SDL_Joystick* joystick) {
+        const HelpKeys list{{{window, {}}}, joystick};
+        const ImGuiContext& g = *GImGui;
+        using Press = HelpKeys::Press;
+        const Press closing[] = {helpKey, selectButton, {"Escape", SDL_SCANCODE_ESCAPE}, {"Enter", SDL_SCANCODE_RETURN},
+                                 {"the keypad's Enter", SDL_SCANCODE_KP_ENTER}, {"Space", SDL_SCANCODE_SPACE},
+                                 {"Cross", SDL_GAMEPAD_BUTTON_SOUTH, true}, {"Circle", SDL_GAMEPAD_BUTTON_EAST, true},
+                                 {"Cross's key", SDL_SCANCODE_X}, {"Circle's key", SDL_SCANCODE_C}};
+        const std::vector<Press> idle = {{"Triangle", SDL_GAMEPAD_BUTTON_NORTH, true}, {"Square", SDL_GAMEPAD_BUTTON_WEST, true},
+                                         {"Triangle's key", SDL_SCANCODE_S}, {"Square's key", SDL_SCANCODE_Z},
+                                         {"Right Shift", SDL_SCANCODE_RSHIFT}, {"Backspace", SDL_SCANCODE_BACKSPACE}};
+        std::vector<Press> idleThere = {{"L1", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true}, {"R1", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, true},
+                                        {"L1's key", SDL_SCANCODE_Q}, {"R1's key", SDL_SCANCODE_E}, {"L2's key", SDL_SCANCODE_1},
+                                        {"R2's key", SDL_SCANCODE_3}, {"Left", SDL_SCANCODE_LEFT}, {"Right", SDL_SCANCODE_RIGHT},
+                                        {"the D-pad's Left", SDL_GAMEPAD_BUTTON_DPAD_LEFT, true},
+                                        {"the D-pad's Right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true}, {"Tab", SDL_SCANCODE_TAB}};
+        idleThere.insert(idleThere.end(), idle.begin(), idle.end());
+        const opt::Spec &resolution = *opt::findSpec("upscale"), &speed = *opt::findSpec("camera_turn_speed");
+        auto row = [&](int section, const char* group, const char* label) {
+            settingsSetInt("menu_reopen", 0);
+            list.open();
+            jumpToRow({section, "", group, label, "", ""}, [&] { list.draw(); });
+        };
+        auto option = [&] {
+            resolution.set(0, 5);
+            row(DISPLAY, "Quality", resolution.label);
+        };
+        const std::pair<const char*, std::function<void()>> places[] = {
+            {"the list", [&] { list.open(); list.down(); list.down(); }},
+            {"a page's categories", [&] { list.open(); list.openPage(DISPLAY); }},
+            {"an option", option},
+            {"a save slot", [&] { list.open(); list.openPage(STATES); }},
+        };
+        for (const auto& [name, go] : places) {
+            go();
+            for (int i = 0; i < 10; ++i) list.draw();
+            const auto before = list.state();
+            std::string wrong;
+            auto still = [&](const auto& as, const Press& p, const char* where) {
+                if (list.state() != as) wrong += std::string(wrong.empty() ? "" : ", ") + p.name + where;
+            };
+            for (const Press& p : idle) list.tap(p), still(before, p, "");
+            for (int i = 0; i < IM_COUNTOF(closing); ++i) {
+                const unsigned sounds = sfx::plays();
+                list.tap(i % 2 ? selectButton : helpKey);
+                const auto open = list.state();
+                if (SectionList::page().empty()) wrong += " (not opened)";
+                for (const Press& p : idleThere) {
+                    if (i == 0) list.tap(p), still(open, p, " on the full page");
+                }
+                if (i == 0) {
+                    list.StatesPage::tap(SDL_SCANCODE_F, SDLK_F, SDL_KMOD_LCTRL);
+                    still(open, {"Ctrl+F", 0}, " on the full page");
+                }
+                list.tap(closing[i]);
+                still(before, closing[i], " to close it");
+                if (sfx::plays() != sounds + 2) wrong += " (" + std::to_string(sfx::plays() - sounds) + " sounds)";
+            }
+            expect(wrong.empty(), (std::string("on ") + name + " each key of the full page does its one job" +
+                                   (wrong.empty() ? "" : ", but not " + wrong)).c_str());
+        }
+
+        // The mouse: the help box and the legend's help open it, "< Back", the legend's back and the right button close it.
+        for (int n = 0; n < 3; ++n) {
+            places[n].second();
+            const ImGuiID cursor = g.NavId;
+            const int entry = SectionList::entry(), section = list.draw();
+            bool ok = true;
+            for (int i = 0; i < 3; ++i) {
+                const Drawn shown = SectionList::drawn();
+                list.click((i == 1 ? shown.letters.back().at : shown.boxes.back().at).GetCenter());
+                list.draw();
+                const HelpPage* page = searchTestHelpPage();
+                ok &= page && (n != 2 || page->name == tr(resolution.label));
+                if (!page) break;
+                const ImRect back = i == 0 ? Drawn(*SectionList::helpText()->DrawList).back.front() :
+                                             Drawn(*SectionList::helpScreen()->DrawList).letters.front().at;
+                list.click(i == 2 ? ImVec2(300, 300) : back.GetCenter(), i == 2 ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT);
+                for (int k = 0; k < 3; ++k) list.draw();
+                ok &= !searchTestHelpPage() && list.draw() == section && SectionList::entry() == entry && g.NavId == cursor;
+            }
+            expect(ok, (std::string("on ") + places[n].first + " the mouse opens it and closes it").c_str());
+        }
+
+        // It scrolls, and each time from its top.
+        settingsSetInt("menu_scale", 150);
+        settingsSetInt("menu_font_scale", 150);
+        row(DISPLAY, "Textures and art", opt::findSpec("texture_style_3d")->label);
+        list.help();
+        list.draw();
+        const float pitch = skin::rowHeight();
+        auto at = [&] { // the line at the top
+            list.draw();
+            return (int)lroundf(SectionList::helpText()->Scroll.y / pitch);
+        };
+        const int most = (int)lroundf(SectionList::helpText()->ScrollMax.y / pitch);
+        std::string lines = std::to_string(most) + " more lines:";
+        auto note = [&] { lines += " " + std::to_string(at()); return at(); };
+        list.down();
+        bool ok = most > 2 && note() == 1;
+        list.tap({"Down", SDL_GAMEPAD_BUTTON_DPAD_DOWN, true});
+        ok &= note() > 2;
+        list.key(SDL_SCANCODE_PAGEUP, SDLK_PAGEUP);
+        ok &= note() == 0;
+        list.key(SDL_SCANCODE_PAGEDOWN, SDLK_PAGEDOWN);
+        const int leaf = note();
+        list.up();
+        ok &= leaf > 2 && note() == leaf - 1;
+        for (int i = 0; i < 2; ++i) list.help();
+        ok &= note() == 0;
+        const MenuTouch finger{window, "a finger on the full page - "};
+        const ImVec2 from = SectionList::helpText()->Rect().GetCenter(), to(from.x, from.y - 3 * pitch), by(0, to.y - from.y);
+        finger.pushMotion(from);
+        finger.pushTouch(SDL_EVENT_FINGER_DOWN, 1, from);
+        list.draw();
+        finger.pushMotion(to, by);
+        finger.pushTouch(SDL_EVENT_FINGER_MOTION, 1, to, by);
+        list.draw();
+        finger.pushTouch(SDL_EVENT_FINGER_UP, 1, to);
+        ok &= note() > 0;
+        expect(ok, ("Up, Down, Page Up, Page Down and a finger scroll it, and it opens at its top (" + lines + ")").c_str());
+        list.help();
+        for (const char* key : {"menu_scale", "menu_font_scale"}) settingsUnset(key);
+
+        // F1, Guide and both sticks close the menu from there; it opens again without it, where it was.
+        for (int reopen : {0, 1}) {
+            for (int with = 0; with < 3; ++with) {
+                option();
+                settingsSetInt("menu_reopen", reopen);
+                const ImGuiID cursor = g.NavId;
+                auto toggle = [&] {
+                    const Press sticks[] = {{"L3", SDL_GAMEPAD_BUTTON_LEFT_STICK, true}, {"R3", SDL_GAMEPAD_BUTTON_RIGHT_STICK, true}};
+                    for (bool down : {true, false}) {
+                        if (with == 0) list.hold({"F1", SDL_SCANCODE_F1}, down);
+                        if (with == 1) pushGamepadButton(SDL_GetJoystickID(joystick), SDL_GAMEPAD_BUTTON_GUIDE, down); // (SDL delays its release)
+                        for (const Press& p : sticks) {
+                            if (with == 2) list.hold(p, down);
+                        }
+                        list.draw();
+                    }
+                };
+                list.help();
+                const bool open = searchTestHelpPage() != nullptr;
+                toggle();
+                const bool closed = list.draw() == -1 && !uiIsOpen();
+                toggle();
+                const int section = list.draw();
+                expect(open && closed && uiIsOpen() && !searchTestHelpPage() &&
+                           (reopen ? section == DISPLAY && opt::inCategory(DISPLAY) && g.NavId == cursor : section == STATES),
+                       (std::string(with == 0 ? "F1" : with == 1 ? "Guide" : "L3+R3") +
+                        " closes the menu from the full page, and opens it without" + (reopen ? " where it was" : "")).c_str());
+            }
+        }
+
+        // A button already held when the menu opens is no press.
+        settingsSetInt("menu_reopen", 0);
+        for (const Press& p : {selectButton, startButton}) {
+            resetSearchTestMenu();
+            list.hold(p, true);
+            list.key(SDL_SCANCODE_F1, SDLK_F1);
+            const auto before = list.state();
+            for (int i = 0; i < 40; ++i) list.draw();
+            list.hold(p, false);
+            const bool quiet = list.state() == before && SectionList::entry() == 0 && SectionList::page().empty();
+            list.hold(p, true);
+            const bool pressed = p.input == selectButton.input ? searchTestHelpPage() != nullptr : searchTestClosing();
+            expect(quiet && pressed, (std::string(p.name) + " held when the menu opens does nothing until it is pressed again").c_str());
+            list.hold(p, false);
+        }
+
+        // Start and Delete, on the page and on its full page.
+        for (const Press& p : {startButton, deleteKey}) {
+            for (bool full : {false, true}) {
+                option();
+                if (full) list.help();
+                const ImGuiID cursor = g.NavId;
+                const unsigned sounds = sfx::plays();
+                list.tap(p);
+                const bool put = !resolution.isChanged() && sfx::plays() == sounds + 1;
+                const auto after = list.state();
+                list.tap(p);
+                expect(put && list.state() == after && sfx::plays() == sounds + 2 && g.NavId == cursor &&
+                           (searchTestHelpPage() != nullptr) == full && opt::inCategory(DISPLAY),
+                       (std::string(p.name) + " puts a changed option back to its default and stays, then refuses" +
+                        (full ? ", on its full page" : "")).c_str());
+            }
+        }
+
+        // Not while a list, a slider or a text has the keys.
+        auto quiet = [&](const opt::Spec& setting, const char* what) {
+            const int value = setting.value();
+            bool ok = true;
+            for (const Press& p : {selectButton, helpKey, startButton, deleteKey}) {
+                list.tap(p);
+                ok &= !searchTestHelpPage() && setting.value() == value && !searchTestClosing();
+            }
+            expect(ok, what);
+        };
+        option();
+        list.confirm();
+        list.draw();
+        expect(!g.OpenPopupStack.empty(), "Enter opens the drop-down of Resolution");
+        quiet(resolution, "an open drop-down keeps Select, H, Start and Delete");
+        expect(!g.OpenPopupStack.empty(), "it stays open");
+        list.escape();
+        speed.set(0, speed.fallback() + 10);
+        row(CAMERA, "Camera stick", speed.label);
+        quiet(speed, "a slider being typed in keeps them");
+        list.escape();
+        for (bool down : {true, false}) list.hold({"Cross", SDL_GAMEPAD_BUTTON_SOUTH, true}, down); // (held longer it types)
+        expect(ImGui::IsAnyItemActive() && !g.IO.WantTextInput, "Cross takes a slider");
+        quiet(speed, "a slider being set keeps them");
+        list.escape();
+        activateSearchQuery(window);
+        quiet(resolution, "the Search's text keeps them");
+        list.escape();
+        applySearchTextInput(window);
+        opt::query[0] = '\0';
+
+        list.open();
+        list.tap(startButton);
+        expect(!uiIsOpen(), "Start on the list leaves the menu");
+        restoreSetting(resolution);
+        restoreSetting(speed);
+        opt::opened(false);
+        resetSearchTestMenu();
+    });
+}
+
+// Before a game: Start on the setup screen's list is that list's own Start (a blank disc is refused, on the page of the discs); in an
+// open page and in the first start's wizard it does nothing; on the list of the Settings there it goes back. Select shows the full
+// page in all of them, and closed, all is as it was.
+void checkHelpSetup() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode"};
+    withMenuGamepad("F1 setup probe", [](SDL_Window* window, SDL_Joystick* joystick) {
+        const HelpKeys list{{{window, {}}}, joystick};
+        auto open = [&](bool wizard) {
+            opt::opened(false);
+            searchTestOpenSetup(wizard);
+            for (int i = 0; i < 4; ++i) list.draw();
+        };
+        // Select opens the page headed `title` and closes it.
+        auto reads = [&](const std::string& title) {
+            const auto before = list.state();
+            list.tap(selectButton);
+            const HelpPage* page = searchTestHelpPage();
+            const bool said = page && page->page == title && !page->lines.empty() && !page->lines[0].name.empty();
+            if (!said) printf("  %s\n", SectionList::page().c_str());
+            list.tap(selectButton);
+            return said && list.state() == before;
+        };
+        auto quiet = [&] {
+            const auto before = list.state();
+            list.tap(startButton);
+            return list.state() == before;
+        };
+        settingsSet("menu_mode", "advanced");
+        open(false);
+        expect(SectionList::entry() == SETUP_SECTIONS + 1 && reads(""), "Select reads the setup screen's list");
+        list.confirm();
+        list.draw();
+        const auto refused = list.state();
+        expect(list.draw() == SETUP_DISCS && SectionList::entry() == -1 && !searchTestClosing(), "its Start refuses a blank disc on the page of the discs");
+        expect(quiet() && reads(tr(setupSectionNames[SETUP_DISCS])), "there Start does nothing, and Select reads that page");
+        open(false);
+        list.down();
+        list.tap(startButton);
+        expect(std::get<0>(list.state()) == std::get<0>(refused) && SectionList::entry() == -1 && !searchTestClosing(),
+               "the Start button on that list, from any entry, is the same");
+        open(false);
+        openPreGameSettings();
+        list.draw();
+        list.help();
+        const bool shown = searchTestHelpPage() != nullptr;
+        list.key(SDL_SCANCODE_F1, SDLK_F1);
+        list.draw();
+        expect(shown && !searchTestHelpPage() && SectionList::entry() == SETUP_SECTIONS && !searchTestClosing(),
+               "F1 on the full page of the Settings there goes back to the setup screen");
+        openPreGameSettings();
+        list.draw();
+        list.tap(startButton);
+        expect(SectionList::entry() == SETUP_SECTIONS && !searchTestClosing(), "Start on their list goes back to it");
+        for (bool choose : {true, false}) {
+            if (choose) settingsUnset("menu_mode");
+            else settingsSet("menu_mode", "advanced");
+            open(true);
+            expect(quiet() && reads(tr(choose ? "Settings mode" : wizardStepNames[0])),
+                   choose ? "in the wizard Start does nothing, and Select reads the choice of the settings mode" :
+                            "in the wizard Start does nothing, and Select reads its step");
+        }
+        opt::opened(false);
+        resetSearchTestMenu();
+    });
+}
+
 int main(int argc, char** argv) {
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_SETTINGS", "none", true);
     // Earlier menu frames can read and cache the input setting before the callback test.
@@ -6322,7 +7839,7 @@ int main(int argc, char** argv) {
         checkTouchAfterLifecycle();
         checkExtrasReopenKeys();
         checkHeldMenuArrow();
-        checkHeldTriangleKeyAfterBind();
+        checkHeldMenuKeyAfterBind();
         checkGuideKeepsGamepadCapture();
         checkStickChordTogglesMenu();
         checkStickChordCompletesGamepadCapture();
@@ -6335,7 +7852,7 @@ int main(int argc, char** argv) {
         checkCategorySwitchResetsPane();
         checkSearchShortcuts();
         checkSearchFirstLetters();
-        checkSearchHeldSquare();
+        checkSearchHeldStart();
         checkSearchHeldR1();
         checkSearchHeadingReset();
         checkSearchReopen();
@@ -6349,7 +7866,18 @@ int main(int argc, char** argv) {
     if (!movieOnly) {
         checkMenuReopen();
         checkStateDelete();
+        checkOtherVersionsStates();
         checkStatesReopen();
+        checkPreviewPlace();
+        checkPreviewKeys();
+        checkPreviewValues();
+        checkPreviewLists();
+        checkPreviewSetting();
+        checkPurpleValues();
+        checkHelpRows();
+        checkHelpEntries();
+        checkHelpKeys();
+        checkHelpSetup();
     }
 #else
     (void)argc;
@@ -6382,7 +7910,7 @@ int main(int argc, char** argv) {
     checkTouchAfterLifecycle();
     checkExtrasReopenKeys();
     checkHeldMenuArrow();
-    checkHeldTriangleKeyAfterBind();
+    checkHeldMenuKeyAfterBind();
     checkGuideKeepsGamepadCapture();
     checkStickChordTogglesMenu();
     checkStickChordCompletesGamepadCapture();
@@ -6394,14 +7922,25 @@ int main(int argc, char** argv) {
     checkCategorySwitchResetsPane();
     checkSearchShortcuts();
     checkSearchFirstLetters();
-    checkSearchHeldSquare();
+    checkSearchHeldStart();
     checkSearchHeldR1();
     checkSearchHeadingReset();
     checkSearchReopen();
     checkSearch();
     checkMenuReopen();
     checkStateDelete();
+    checkOtherVersionsStates();
     checkStatesReopen();
+    checkPreviewPlace();
+    checkPreviewKeys();
+    checkPreviewValues();
+    checkPreviewLists();
+    checkPreviewSetting();
+    checkPurpleValues();
+    checkHelpRows();
+    checkHelpEntries();
+    checkHelpKeys();
+    checkHelpSetup();
 #endif
 
     ImGui::DestroyContext();

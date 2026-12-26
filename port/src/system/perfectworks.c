@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "l10n.h"
 #include "pc_perfectworks.h"
 #include "perfectworks_internal.h"
 #include "settings.h"
@@ -125,6 +126,22 @@ int perfectWorksPartOnDisc(int part) {
 
 int perfectWorksParts(void) {
     return PWP_PARTS;
+}
+
+int perfectWorksPartNames(int perfectWorks, const char* names[PWP_PARTS]) {
+    static const char* const partNames[] = {
+        N_("bug fixes"),           N_("battle rules"),   N_("no battle flashes"), N_("Basic arena"),
+        N_("arena names"),         N_("fast text"),      N_("Japanese controls"), N_("movie subtitles"),
+        N_("half encounters"),     N_("story mode"),     N_("Drives"),            N_("Gear parts"),
+        N_("Gear shop Ether amp"), N_("names' final s"), N_("battle dialogue"),
+    };
+    _Static_assert(sizeof partNames / sizeof partNames[0] == PWP_PARTS, "one name per part");
+    int count = 0;
+    for (int p = 0; p < perfectWorksParts(); p++) {
+        if (!perfectWorksPartOnDisc(p)) continue;
+        names[count++] = p == PWP_BATTLE_FIXES && !perfectWorks ? N_("battle fixes") : partNames[p];
+    }
+    return count;
 }
 
 int gameplayModOnDisc(void) {

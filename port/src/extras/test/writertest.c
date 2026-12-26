@@ -20,15 +20,23 @@
  * hierarchy, the interpolations, the animation times' ranges and the morph
  * targets, weights and channel; test_align.glb's buffer view offsets, padding
  * and positions, and that a morph target without weights is not written. The
- * PNG and the WAV are not read back.
+ * PNG and the WAV are not read back. Temporary GIFs are decoded here and
+ * removed after the comparison.
  */
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/resource.h>
+#endif
 
 #include "../writers.h"
+
+static int checks, failures;
+#include "test/check.h"
 
 /* A GLB file read back. json and bin are its chunks' data, inside `data`: NULL
  * and of size 0 unless the chunk has its type and lies within the file. */
@@ -95,10 +103,267 @@ static int occurrences(const Glb* f, const char* text) {
 
 /* One of the read-back checks: 1, with its message, if it failed. */
 static int check(int number, int ok, const char* message) {
+    checks++;
     if (!ok) {
         fprintf(stderr, "glb: check %d: %s\n", number, message);
     }
     return !ok;
+}
+
+/* A GIF reader just for these tests. Read codes across data sub-blocks
+ * and expand strings backwards, following the decoder's prefix links. */
+enum { Width = 320, Height = 224, Pixels = Width * Height };
+typedef struct {
+    FILE* file;
+    int x, y, w, h, delay, kept, clears;
+    uint32_t canvas[Pixels];
+} GifReader;
+
+static int decodeIndices(GifReader* r, uint8_t* out) {
+    FILE* f = r->file;
+    int minimum = fgetc(f);
+    if (minimum < 2 || minimum > 8) return 0;
+    int clear = 1 << minimum, width = minimum + 1, next = clear + 2;
+    uint16_t prefix[4096];
+    uint8_t suffix[4096], stack[4096];
+    int left = 0, bits = 0, available = 0, previous = -1, first = 0, written = 0;
+    r->clears = 0;
+    for (;;) {
+        while (available < width) {
+            if (!left && (left = fgetc(f)) <= 0) return 0;
+            int byte = fgetc(f);
+            if (byte == EOF) return 0;
+            bits |= byte << available;
+            available += 8;
+            left--;
+        }
+        int code = bits & ((1 << width) - 1);
+        bits >>= width;
+        available -= width;
+        if (code == clear) {
+            if (r->clears && next != 4096) return 0;
+            r->clears++;
+            previous = -1;
+            width = minimum + 1;
+            next = clear + 2;
+            continue;
+        }
+        if (code == clear + 1) return written == r->w * r->h && !left && fgetc(f) == 0;
+        if (!r->clears || code > next || next == 4096) return 0;
+        int entry = code, n = 0;
+        if (entry == next) { /* previous string followed by its own first byte */
+            if (previous < 0) return 0;
+            stack[n++] = (uint8_t)first;
+            entry = previous;
+        }
+        while (entry >= clear) {
+            if (entry < clear + 2 || entry >= next || n >= 4095) return 0;
+            stack[n++] = suffix[entry];
+            entry = prefix[entry];
+        }
+        first = entry;
+        stack[n++] = (uint8_t)first;
+        if (written + n > r->w * r->h) return 0;
+        while (n) out[written++] = stack[--n];
+        if (previous >= 0) {
+            prefix[next] = (uint16_t)previous;
+            suffix[next++] = (uint8_t)first;
+            if (next == (1 << width) && width < 12) width++;
+        }
+        previous = code;
+    }
+}
+
+static int little16(const uint8_t* p) {
+    return p[0] + 256 * p[1];
+}
+
+static int gifHeader(GifReader* r) {
+    uint8_t h[13], app[19];
+    return r->file && fread(h, 1, sizeof(h), r->file) == sizeof(h) && !memcmp(h, "GIF89a", 6) &&
+           little16(h + 6) == Width && little16(h + 8) == Height && !(h[10] & 128) &&
+           fread(app, 1, sizeof(app), r->file) == sizeof(app) && app[0] == 0x21 && app[1] == 255 &&
+           app[2] == 11 && !memcmp(app + 3, "NETSCAPE2.0", 11) && app[14] == 3 && app[15] == 1 &&
+           little16(app + 16) == 0 && !app[18];
+}
+
+static int nextPicture(GifReader* r) {
+    uint8_t h[18], table[256][3], indices[Pixels];
+    if (!r->file || fread(h, 1, sizeof(h), r->file) != sizeof(h) || h[0] != 0x21 || h[1] != 0xf9 ||
+        h[2] != 4 || h[3] != 5 || h[7] || h[8] != 0x2c || (h[17] & 0xc0) != 0x80) return 0;
+    r->delay = little16(h + 4);
+    r->x = little16(h + 9);
+    r->y = little16(h + 11);
+    r->w = little16(h + 13);
+    r->h = little16(h + 15);
+    size_t entries = 2u << (h[17] & 7);
+    if (!r->w || !r->h || r->x + r->w > Width || r->y + r->h > Height || h[6] >= entries ||
+        fread(table, 3, entries, r->file) != entries || !decodeIndices(r, indices)) return 0;
+    r->kept = 0;
+    for (int i = 0; i < r->w * r->h; i++) {
+        int pos = (r->y + i / r->w) * Width + r->x + i % r->w;
+        if (indices[i] >= entries) return 0;
+        if (indices[i] == h[6]) {
+            r->kept++;
+        } else {
+            const uint8_t* rgb = table[indices[i]];
+            r->canvas[pos] = 0xff000000u | rgb[0] | rgb[1] << 8 | rgb[2] << 16;
+        }
+    }
+    return 1;
+}
+
+static int gifTrailer(GifReader* r) {
+    return r->file && fgetc(r->file) == 0x3b && fgetc(r->file) == EOF && feof(r->file);
+}
+
+/* In order, starting from scratch at 0. The two sparse edits also test
+ * compositing: untouched pixels within the rectangle must stay untouched. */
+static void pattern(uint32_t* pixels, int picture) {
+    uint32_t random = 37;
+    if (picture == 1) {
+        pixels[45 * Width + 73] = 0xff123456;
+        return;
+    }
+    if (picture == 2) {
+        pixels[45 * Width + 72] = 0xff003f40;
+        pixels[49 * Width + 75] = 0xfffeac31;
+        return;
+    }
+    for (int i = 0; i < Pixels; i++) {
+        if (picture == 0) {
+            pixels[i] = (i + i / Width) % 2 ? 0xff337fd1 : 0xff796400;
+        } else if (picture == 3) { /* all 255 greys in noisy order */
+            random = random * 1664525u + 1013904223u;
+            pixels[i] = 0xff000000u | 0x010101u * (i < 255 ? (unsigned)i : (random >> 8) % 255);
+        } else if (picture == 4) { /* 256 colours */
+            pixels[i] = 0xff0000ffu | (uint32_t)(i % 256) << 8;
+        } else { /* 16 x 16 x 16 RGB cube */
+            pixels[i] = 0xff000000u | 17u * (i % 16) | 17u * (i / 16 % 16) << 8 | 17u * (i / 256 % 16) << 16;
+        }
+    }
+}
+
+static int writeAnimation(const char* path, uint32_t* pixels) {
+    XgGif* g = xgGifCreate(path, Width, Height);
+    if (!g) return 0;
+    for (int i = 0; i < 6; i++) {
+        pattern(pixels, i);
+        if (!xgGifAdd(g, pixels, i + 3) || (i == 0 && !xgGifAdd(g, pixels, 300))) {
+            xgGifCancel(g);
+            return 0;
+        }
+    }
+    return xgGifClose(g);
+}
+
+static int sameFiles(const char* a, const char* b) {
+    FILE* f = fopen(a, "rb");
+    FILE* g = fopen(b, "rb");
+    int equal = f && g;
+    while (equal) {
+        int byte = fgetc(f);
+        equal = byte == fgetc(g);
+        if (byte == EOF) {
+            equal = equal && feof(f) && feof(g);
+            break;
+        }
+    }
+    if (f) fclose(f);
+    if (g) fclose(g);
+    return equal;
+}
+
+static int exists(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
+#ifndef _WIN32
+/* Leave room for just the header. On buffered streams even a successful
+ * trailer write now has to report failure when close flushes the file. */
+static int closeWithoutRoom(XgGif* g) {
+    struct rlimit saved;
+    if (getrlimit(RLIMIT_FSIZE, &saved) != 0) {
+        xgGifCancel(g);
+        return 0;
+    }
+    struct rlimit limit = saved;
+    limit.rlim_cur = 32;
+    void (*previous)(int) = signal(SIGXFSZ, SIG_IGN);
+    int limited = previous != SIG_ERR && setrlimit(RLIMIT_FSIZE, &limit) == 0;
+    int failed = limited && !xgGifClose(g) && *xgWriterError();
+    if (!limited) xgGifCancel(g);
+    int restored = !limited || setrlimit(RLIMIT_FSIZE, &saved) == 0;
+    if (previous != SIG_ERR) signal(SIGXFSZ, previous);
+    return failed && restored;
+}
+#endif
+
+static void testGif(const char* dir) {
+    char path[1024], other[1024], part[1030];
+    snprintf(path, sizeof(path), "%s/test.gif", dir);
+    snprintf(other, sizeof(other), "%s/test-repeat.gif", dir);
+    snprintf(part, sizeof(part), "%s.part", path);
+    static uint32_t pixels[Pixels];
+    GifReader r = {0};
+    EXPECTF(writeAnimation(path, pixels), "%s", xgWriterError());
+    EXPECT(!exists(part));
+    EXPECTF(writeAnimation(other, pixels), "%s", xgWriterError());
+    EXPECT(sameFiles(path, other));
+#ifndef _WIN32
+    XgGif* shortFile = xgGifCreate(path, 1, 1);
+    EXPECT(shortFile && xgGifAdd(shortFile, pixels, 3));
+    EXPECT(closeWithoutRoom(shortFile));
+    EXPECT(!exists(part) && sameFiles(path, other));
+#endif
+    r.file = fopen(path, "rb");
+    EXPECT(gifHeader(&r));
+    for (int frame = 0; frame < 6; frame++) {
+        pattern(pixels, frame);
+        EXPECTF(nextPicture(&r), "could not decode GIF picture %d", frame);
+        EXPECT(r.delay == (frame ? frame + 3 : 303));
+        if (!frame) EXPECT(!r.kept && r.w == Width && r.h == Height);
+        if (frame == 1) EXPECT(r.x == 73 && r.y == 45 && r.w == 1 && r.h == 1);
+        if (frame == 2) EXPECT(r.x == 72 && r.y == 45 && r.w == 4 && r.h == 5 && r.kept == 18);
+        if (frame == 3) EXPECT(r.clears >= 3); /* initial clear and at least two full dictionaries */
+        int maximum = 0;
+        for (int i = 0; i < Pixels; i++) {
+            for (int shift = 0; shift <= 16; shift += 8) {
+                int delta = abs((int)((pixels[i] >> shift) & 255) - (int)((r.canvas[i] >> shift) & 255));
+                if (delta > maximum) maximum = delta;
+            }
+        }
+        int allowed = frame < 4 ? 0 : frame == 4 ? 1 : 34;
+        EXPECTF(maximum <= allowed, "picture %d: maximum channel error %d (limit %d)", frame, maximum, allowed);
+    }
+    EXPECT(gifTrailer(&r));
+    if (r.file) fclose(r.file);
+
+    /* Replace the animation with a single unchanging picture. */
+    pattern(pixels, 0);
+    XgGif* g = xgGifCreate(path, Width, Height);
+    EXPECT(g && xgGifAdd(g, pixels, 3) && xgGifAdd(g, pixels, 50));
+    EXPECT(xgGifClose(g) && !exists(part));
+    r.file = fopen(path, "rb");
+    EXPECT(gifHeader(&r) && nextPicture(&r) && r.delay == 53 && !memcmp(pixels, r.canvas, sizeof(pixels)));
+    EXPECT(gifTrailer(&r));
+    if (r.file) fclose(r.file);
+    g = xgGifCreate(path, Width, Height);
+    EXPECT(g && !xgGifAdd(g, NULL, 3) && *xgWriterError());
+    EXPECT(!exists(part) && exists(path));
+    xgGifCancel(g);
+    g = xgGifCreate(path, Width, Height);
+    EXPECT(g && !xgGifClose(g) && *xgWriterError());
+    EXPECT(!exists(part) && exists(path));
+    remove(other);
+    remove(path);
+    g = xgGifCreate(path, Width, Height);
+    EXPECT(g && xgGifAdd(g, pixels, 10) && exists(part));
+    xgGifCancel(g);
+    EXPECT(!exists(path) && !exists(part));
 }
 
 int main(int argc, char** argv) {
@@ -243,6 +508,8 @@ int main(int argc, char** argv) {
     free(align.data);
     xgGltfDestroy(g2);
 
-    printf("writertest: %s (%s)%s\n", failed ? "FAILED" : "written", dir, failed ? "" : ", 14 checks");
+    testGif(dir);
+    failed += failures;
+    printf("writertest: %s (%s), %d checks\n", failed ? "FAILED" : "written", dir, checks);
     return failed;
 }

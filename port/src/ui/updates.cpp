@@ -295,6 +295,8 @@ void updatesRows() {
         if (blocked != nullptr) {
             colouredText(skin::textWarning, tr(releaseKind() == RELEASE_DEV
                                                    ? "This is a development build: it never checks."
+                                               : updateByLauncher()
+                                                   ? "The launcher that started the game updates this copy."
                                                    : "Not in this run (headless, or an online session)."));
         } else if (!canFetch) {
             ImGui::PushStyleColor(ImGuiCol_Text, skin::textWarning);

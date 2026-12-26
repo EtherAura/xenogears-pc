@@ -99,7 +99,7 @@ void deleteConfirmedSlot(int slot, Remove remove, Refresh refresh, Announce anno
 template <typename Translate>
 std::string deleteQuestion(StateDeletePrompt prompt, int askedSlot, Translate tr) {
     if (prompt == StateDeletePrompt::OtherVersions) {
-        return tr("Delete every state other versions of the app made? This version cannot load them.");
+        return tr("Delete every state that only another version can load? Your other states are kept.");
     }
     const char* const format = tr("Delete the state in slot %d?");
     const int length = snprintf(nullptr, 0, format, askedSlot);

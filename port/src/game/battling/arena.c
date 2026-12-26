@@ -18,7 +18,7 @@
  * the disc and runs the game's own sound driver in the game's memory: both
  * games of a session do the same at the same frame.
  *
- * The end (xg-htn.35.142, .150): PLAYER1 VS PLAYER2's victory screen
+ * The end (xg-htn.35.142, .150): the winner's screen
  * (src/battling/bl_800725B0.c updateBattlingVictoryScreen) holds the players'
  * Rematch / Leave (port/src/game/main/arena.c) in a local match or an online
  * session, in place of the winner's confirm that ends it: the winning Gear
@@ -32,15 +32,24 @@
  * glyphs a frame, which the result's text nearly fills: the prompt's glyphs
  * are polygons of their own, put in place of battlingGlyphPolys while it
  * prints, so the game's text is drawn as before. Only drawing: the choice is
- * the game's memory and pads.
+ * the game's memory and pads. The game has that screen for a player's Gear
+ * alone; after the COM's win it is back at its main menu at once
+ * (battlingMainTask). A match has the screen for the COM's Gear too, so it
+ * asks whoever won (pcArenaBattlingWinnerScreen, xg-l7i33).
  *
- * Rematch: the same two Gears again, as many wins needed and the same COM
- * level, from the match's start: the game's soft reset into Battling, its
- * entry bytes (battlingEntryParams and the five after it, main's data, which
- * a soft reset keeps, as on the PS1; on the PC each is an object of its own,
- * so each is written by its name) asking for the PC's own entry 3, the
- * bout's mode without the menus (src/battling/bl_80083DCC.c battlingMainTask,
- * match type 3 PLAYER1 VS PLAYER2, 4 PLAYER1 VS COM, 5 COM VS COM).
+ * Rematch: the same two Gears again, as many wins needed, the same COM
+ * level and RUBBER BAND, from the match's start: the game's soft reset into
+ * Battling, its entry bytes (battlingEntryParams and the five after it,
+ * main's data, which a soft reset keeps, as on the PS1, or in an online
+ * session the platform keeps over it: port/src/system/arena.c; on the PC each
+ * is an object of its own, so each is written by its name) asking for the
+ * PC's own entry 3 (4 with RUBBER BAND on), the bout's mode without the menus
+ * (src/battling/bl_80083DCC.c battlingMainTask, match type 3 PLAYER1 VS
+ * PLAYER2, 4 PLAYER1 VS COM, 5 COM VS COM). Once taken it is the main menu's
+ * entry (1), as in the match before it: the same Gears to choose from
+ * (buildBattlingGearList; the two of the match are found there by
+ * pcArenaBattlingRematchGears), the 4th and 5th rounds in their own light, and
+ * GIVE UP back to the main menu.
  * Leave: the platform takes the game back (the kept game, or the session's
  * end). Against the COM, or COM against COM, player 1 decides alone. Without
  * a match, or in another mode than BONUS BATTLING's three, nothing changes.
@@ -60,7 +69,8 @@
 #include "battling/battling.h"
 #include "pc_arena.h"
 
-#define ENTRY_REMATCH 3 /* battlingEntryParams[0]: neither the menu (1) nor a story fight (2, 0 once taken) */
+#define ENTRY_REMATCH 3 /* battlingEntryParams[0]: neither the menu (1) nor a story fight (0 or 2), */
+#define ENTRY_REMATCH_BAND 4 /* and with RUBBER BAND on */
 #define MATCH_PVP 3     /* battlingEntryParams[1]: PLAYER1 VS PLAYER2 (the PC's) */
 #define MATCH_PVC 4     /* PLAYER1 VS COM (the PC's) */
 #define MATCH_CVC 5     /* COM VS COM (the PC's) */
@@ -70,6 +80,7 @@
 #define MODE_PRACTICE 4 /* PRACTICE: Gear 2 the COM's unless its settings give it to USER2 (pad 2) */
 #define MENU_MAIN 3     /* battlingMenus: the main menu, */
 #define MENU_BONUS 4    /* BONUS BATTLING (its first item; its modes 1-3 in order) */
+#define GEAR_ARGENTO 22 /* listed once every other Gear is beaten (unlockBattlingBonusGear) */
 
 extern u8 battlingEntryParams;     /* the entry's kind */
 extern u8 battlingEntryMatchType;  /* battlingEntryParams[1] on the PS1 */
@@ -78,10 +89,19 @@ extern u8 battlingEntryGear2;      /* [3] */
 extern u8 battlingEntryWinsNeeded; /* [4] */
 extern u8 battlingEntryComLevel;   /* [5] */
 extern s32 battlingGameMode;
+extern u8 battlingRubberBandMode;
 extern BattlingGear battlingGear1;
 extern BattlingGear battlingGear2;
 extern BattlingSettings battlingSettings;
 extern BattlingMenu battlingMenus[8];
+extern BattlingGearEntry battlingGearEntries[49];
+extern BattlingGearEntry** battlingGearList; /* the Gears to choose from: battlingGearListCount, room for all 49 */
+extern s32 battlingGearListCount;
+extern u8 battlingBonusGearUnlocked;
+extern s32 battlingSelectedGear1; /* places in that list */
+extern s32 battlingSelectedGear2;
+extern s32 battlingPrevSelectedGear1;
+extern s32 battlingPrevSelectedGear2;
 void playBattlingSfx(s32 id);
 void startBattlingGearSelect(s32 mode); /* src/battling/bl_8007E528.c */
 void softReboot(void); /* src/main/kernel.c */
@@ -124,7 +144,7 @@ void pcArenaBattlingMusic(void) {
 #define PROMPT_X 0x18     /* the result's left edge (updateBattlingVictoryScreen) */
 #define PROMPT_INDENT 0x30
 #define PROMPT_GAP 0x20
-#define PROMPT_TOP 0x0C   /* above the result (y 0x9A..) and left of the Gear */
+#define PROMPT_TOP 0x0C   /* above the result (from y 0x9A, against the COM 0x86) and left of the Gear */
 #define ROW 0x14          /* printBattlingText's line */
 
 extern POLY_FT4* battlingGlyphPolys[2];
@@ -178,6 +198,7 @@ static void promptDraw(void) {
     s32 pick[2];
     s32 ready[2];
     s32 players;
+    s32 top;
     s32 p;
     s32 i;
     POLY_FT4* polys = battlingGlyphPolys[battlingBufferIndex];
@@ -195,8 +216,10 @@ static void promptDraw(void) {
     battlingGlyphPolys[battlingBufferIndex] = promptGlyphs[battlingBufferIndex];
     battlingGlyphCount = 0;
     setBattlingTextScale(0x1C0); /* the result's: the screen is 640 wide */
+    top = players == 2 && battlingGameMode == MODE_PVC ? 0x06 : PROMPT_TOP;
     for (p = 0; p < players; p++) {
-        promptPlayer(PROMPT_TOP + p * 3 * ROW + p * 8, p, pick[p], ready[p]);
+        /* two players (online) after PLAYER1 VS COM: higher and closer, as its result starts a line higher (LEVEL) */
+        promptPlayer(top + p * (3 * ROW + (battlingGameMode == MODE_PVC ? 4 : 8)), p, pick[p], ready[p]);
     }
     pcWideBattlingGlyphs(0, battlingGlyphCount, 0); /* true widescreen: to the left edge, with the result */
     for (i = 0; i < battlingGlyphCount; i++) {
@@ -227,15 +250,47 @@ void pcArenaBattlingOpenMode(void) {
     pcArenaLog("Battling: the match's mode %d at its Gear select, COM level %d", mode, level);
 }
 
+/* A Gear's place in the Gear select's list. One that is not there any more (every Gear was switched off since it was
+ * chosen) is put at its end. */
+static s32 gearPlace(s32 id) {
+    s32 i;
+
+    for (i = 0; i < battlingGearListCount; i++) {
+        if (battlingGearList[i]->m0_id == id) {
+            return i;
+        }
+    }
+    if (id == GEAR_ARGENTO) {
+        battlingBonusGearUnlocked = 1; /* listed now: not a second time */
+    }
+    battlingGearList[battlingGearListCount++] = &battlingGearEntries[id];
+    return i;
+}
+
+/* battlingMainTask, a rematch's start. */
+void pcArenaBattlingRematchGears(void) {
+    battlingSelectedGear1 = battlingPrevSelectedGear1 = gearPlace(battlingEntryGear1);
+    battlingSelectedGear2 = battlingPrevSelectedGear2 = gearPlace(battlingEntryGear2);
+}
+
 int pcBattlingPad2Playing(void) {
     return battlingGameMode == MODE_PVP || (battlingGameMode == MODE_PRACTICE && battlingSettings.m6_p2Com == 0);
+}
+
+/* A match in one of BONUS BATTLING's three modes: its end asks Rematch / Leave. */
+static int endAsks(void) {
+    return battlingGameMode >= MODE_PVC && battlingGameMode <= MODE_CVC && pcArenaMatchOn() != 0;
+}
+
+int pcArenaBattlingWinnerScreen(int com) {
+    return !com || endAsks();
 }
 
 int pcArenaBattlingVictory(void) {
     int sound;
     int d;
 
-    if (battlingGameMode < MODE_PVC || battlingGameMode > MODE_CVC || !pcArenaMatchOn()) {
+    if (!endAsks()) {
         return 0;
     }
     if (!pcArenaPromptActive()) {
@@ -250,14 +305,15 @@ int pcArenaBattlingVictory(void) {
         playBattlingSfx(0x24);
     }
     if (d == PC_PROMPT_REMATCH) {
-        battlingEntryParams = ENTRY_REMATCH;
+        battlingEntryParams = battlingRubberBandMode ? ENTRY_REMATCH_BAND : ENTRY_REMATCH;
         battlingEntryMatchType = battlingGameMode == MODE_PVP ? MATCH_PVP : battlingGameMode == MODE_PVC ? MATCH_PVC : MATCH_CVC;
         battlingEntryGear1 = battlingGear1.m909_gearId;
         battlingEntryGear2 = battlingGear2.m909_gearId;
         battlingEntryWinsNeeded = battlingSettings.m7_winsNeeded;
         battlingEntryComLevel = battlingSettings.m0_comLevel;
-        pcArenaLog("rematch: mode %d, Gears %d and %d, %d wins needed, COM level %d", battlingGameMode,
-                   battlingEntryGear1, battlingEntryGear2, battlingEntryWinsNeeded, battlingEntryComLevel);
+        pcArenaLog("rematch: mode %d, Gears %d and %d, %d wins needed, COM level %d%s", battlingGameMode,
+                   battlingEntryGear1, battlingEntryGear2, battlingEntryWinsNeeded, battlingEntryComLevel,
+                   battlingRubberBandMode ? ", rubber band" : "");
         pcArenaMatchRematch();
         softReboot();
     } else if (d == PC_PROMPT_LEAVE) {

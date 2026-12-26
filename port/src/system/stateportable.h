@@ -48,12 +48,14 @@ int statePortableOn(void);
  * this build only; the note says why). */
 int statePortableMake(const uint8_t* body, size_t size, StatePortable* out, char* why, size_t whySize);
 
-/* Preflight for another build's state (h, in the file at path) reads its
- * trailer, checks for this build's schema and checks that any required
- * writer schema is present in the save folder. statePortableConvert later
- * reads the filed schema, verifies its bytes against the trailer's hash and
- * refuses a schema filed under the wrong name. 0 with why (a sentence part
- * beginning "saved by ..."). */
+/* Whether another build's state (h, in the file at path) converts here, as the
+ * slot list says it: its trailer is whole, this build's schema is usable, and
+ * the writer's is in the save folder, undamaged and trusted (this
+ * installation filed it, or a published release's). A schema found good is
+ * not read again while its file stays as it is: the list asks often.
+ * statePortableConvert reads the files again and can still refuse: here the
+ * body is not looked at, nor whether this build understands a newer
+ * version's schema. 0 with why (a sentence part beginning "saved by ..."). */
 int statePortableCanLoad(const StateHeader* h, const char* path, char* why, size_t whySize);
 
 /* The conversion: another build's state (h, body, from path) as this

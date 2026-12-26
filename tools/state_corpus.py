@@ -1722,6 +1722,10 @@ def cmd_release(argv: list[str]) -> int:
                     "(0: every case of every release)")
     ap.add_argument("--full", type=int, default=3, metavar="K", help="with --sample: how many of the newest releases "
                     "are loaded in full, as the first canonical one is (at least 1; default 3)")
+    ap.add_argument("--max-older", type=int, default=0, metavar="M", help="with --gate: at most M evenly spaced "
+                    "releases between the first canonical one and the --full newest (0: every earlier release)")
+    ap.add_argument("--backward-recent", type=int, default=-1, metavar="B", help="with --gate: load the new release's "
+                    "states backward only into the B newest earlier releases (-1: every checked release, 0: none)")
     ap.add_argument("--defer-admission", action="store_true",
                     help="stage a passed release corpus until the published schemas have been registered")
     ap.add_argument("--case", action="append", default=[])
@@ -1733,10 +1737,10 @@ def cmd_release(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     if args.defer_admission and not args.gate:
         ap.error("--defer-admission requires --gate")
-    if args.sample and not args.gate:
-        ap.error("--sample requires --gate")
-    if args.sample < 0 or args.full < 1:
-        ap.error("--sample takes 0 or more cases, --full 1 or more releases")
+    if (args.sample or args.max_older or args.backward_recent >= 0) and not args.gate:
+        ap.error("--sample, --max-older and --backward-recent require --gate")
+    if args.sample < 0 or args.full < 1 or args.max_older < 0 or args.backward_recent < -1:
+        ap.error("--sample and --max-older take 0 or more, --full 1 or more, --backward-recent -1 or more")
     try:
         if args.gate and args.case:
             raise CorpusError("the release gate requires every corpus case")
@@ -1797,7 +1801,8 @@ def cmd_release(argv: list[str]) -> int:
             import state_compat
             gate = state_compat.run(args.corpora, new_corpus=staged, new_builds={b.config: b for b in builds},
                                     new_release=args.tag, cache=cache, jobs=args.jobs, discs=args.discs,
-                                    work=args.cache / args.tag / "gate", sample=args.sample, full=args.full)
+                                    work=args.cache / args.tag / "gate", sample=args.sample, full=args.full,
+                                    max_older=args.max_older, backward_recent=args.backward_recent)
             gate.errors.extend(gate.uncovered + gate.left_out)
             m["gate"] = gate.summary()
             print(gate.line())

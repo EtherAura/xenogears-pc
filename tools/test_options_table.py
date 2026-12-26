@@ -144,6 +144,9 @@ Checks:
                 ones: the unpatched one found for a mod's, else none, in place of a saved path that is gone or
                 another disc's. One that still is that disc stays. Text from the other release becomes the
                 disc's, a text pack stays, and a control layout chosen is carried over.
+                With both releases, a search that finds just the other release, a click in Found or a
+                verified Starting image opens its setup. Opening on a folder alone does not switch.
+                With one release, its hints, disabled choices and messages stay.
                 Disc folder (synthetic paths): the folder of the disc the setup opened on is searched
                 once; a path being typed is not searched and saves nothing until Enter or Browse.
                 The other release's discs (synthetic paths): US draws Battle voices once Japanese discs put in
@@ -740,6 +743,7 @@ const char* padActionLabel(const char* button) {
     if (strcmp(button, "circle") == 0) return "Back";
     if (strcmp(button, "cross") == 0) return "Circle";
     if (strcmp(button, "start") == 0) return "Start";
+    if (strcmp(button, "select") == 0) return "Share";
     return nullptr;
 }
 const char* l10nTextIn(const char* context, const char* english) {
@@ -747,6 +751,7 @@ const char* l10nTextIn(const char* context, const char* english) {
         if (strcmp(english, "Back") == 0) return "Bouton retour";
         if (strcmp(english, "Circle") == 0) return "Rond";
         if (strcmp(english, "Start") == 0) return "Bouton démarrer";
+        if (strcmp(english, "Share") == 0) return "Bouton partage";
     }
     return english;
 }
@@ -984,11 +989,17 @@ const char* actionGlyph(const char* button) {
     if (strcmp(button, "circle") == 0) return "O";
     if (strcmp(button, "cross") == 0) return "X";
     if (strcmp(button, "start") == 0) return ">";
+    if (strcmp(button, "select") == 0) return "<";
     return nullptr;
 }
 }
 
 static int hotkeysProbe() {
+    // The rows that name a button of the pad's or its key.
+    static const char* const actions[] = {"back; from the list, leave this menu", "choose",
+                                          "the whole description of what the cursor is on",
+                                          "reset the setting the cursor is on (purple: changed)",
+                                          "from the section list, leave this menu"};
     menu::setup.noDisc = true;
     for (int layout = 0; layout < 4; ++layout) {
         localizedPad = layout != 0;
@@ -999,8 +1010,11 @@ static int hotkeysProbe() {
         menu::hotkeysSection();
         for (size_t i = 1; i < hotkeyCells.size(); i += 2) {
             const auto& action = hotkeyCells[i];
-            if (action == "choose" || action == "back; from the list, leave this menu")
-                printf("%d\t%s\t%s\n", layout, action.c_str(), hotkeyCells[i - 1].c_str());
+            if (!std::count(std::begin(actions), std::end(actions), action)) continue;
+            std::string keys = hotkeyCells[i - 1];
+            const size_t sense = keys.find("key\004"); // (this l10nText leaves NC_("key", "Delete") whole)
+            if (sense != std::string::npos) keys.erase(sense, 4);
+            printf("%d\t%s\t%s\n", layout, action.c_str(), keys.c_str());
         }
     }
     return 0;
@@ -2092,9 +2106,11 @@ static std::vector<std::string> pairImages;
 // build's release and read from its path ("Disc 2" Disc 2, else Disc 1; "mod" a mod's edition); the place in the
 // Starting disc list of the disc clicked (-1: none, and again after the click), the one in the Found list, and what the
 // player types in Starting image. A button is then pressed once (Other image has a Verify too). "JP" or "US" in a path
-// makes it that release's; with one of the other release (chosenOther) that release's executable is there too.
+// makes it that release's; with one of the other release (chosenOther) its executable is there too unless --single.
+// The translation cases include a mod in the text search too, or there alone for "text-only".
 static bool chosenCase, chosenOther, clickOnce;
 static std::vector<std::string> chosenImages;
+static const char* chosenText;
 static int choosePlace = -1, foundPlace;
 static const char* firstInput;
 static int disabledDepth, nextSection, configureCalls, closeCalls;
@@ -2125,7 +2141,8 @@ bool selectable(const char* label, bool, ImGuiSelectableFlags, ImVec2) {
     const char* const item = strstr(label, "##found");
     if (!chooseFound || !item || atoi(item + strlen("##found")) != foundPlace) return false;
     chooseFound = false;
-    return true;
+    if (chosenCase) printf("chosen_enabled\t%d\n", !disabledDepth);
+    return !disabledDepth;
 }
 }
 
@@ -2219,7 +2236,13 @@ SDL_Window* window() { return fakeWindow; }
 void hint(const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
-    keepBiosText("BIOS folder", biosHint, fmt, args);
+    if (chosenCase && (opt::pg.rowLabel == "Disc folder" || opt::pg.rowLabel == "Found")) {
+        printf("chosen_hint\t%s\t", opt::pg.rowLabel.c_str());
+        vprintf(fmt, args);
+        printf("\n");
+    } else {
+        keepBiosText("BIOS folder", biosHint, fmt, args);
+    }
     va_end(args);
 }
 void overrideNote(const char*) {}
@@ -2272,9 +2295,12 @@ int cdVerifyPair(const char* first, const char* other, const char* region, CdIma
         const char* const images[] = {first, other};
         memset(info, 0, 2 * sizeof *info);
         for (int i = 0; i < 2 && (i == 0 || (images[i] && images[i][0])); i++) {
-            if (std::find(chosenImages.begin(), chosenImages.end(), images[i]) != chosenImages.end())
-                info[i] = chosenInfo(images[i]);
-            if (!info[i].disc || (i == 1 && info[1].disc == info[0].disc)) {
+            if (!cdVerifyImage(images[i], &info[i], why, size)) return 0;
+            if (i == 0 && region && strcmp(info[0].region, region)) {
+                snprintf(why, size, "This is a %s disc; this game build requires %s images.", info[0].region, region);
+                return 0;
+            }
+            if (i == 1 && (info[1].disc == info[0].disc || strcmp(info[1].region, info[0].region))) {
                 snprintf(why, size, "Fixture pair rejected");
                 return 0;
             }
@@ -2329,10 +2355,9 @@ int cdSetupFindImages(const char* dir, CdSetupImage* out, int max) {
     out[1].info.disc = 2;
     return 2;
 }
-// The "found" cases' images, and the "chosen" ones' with both releases' discs, by their paths alone (nothing is read);
-// none in the others.
+// The "found" and "chosen" cases' images, by their paths alone (nothing is read); none in the others.
 int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size) {
-    if (chosenOther) {
+    if (chosenCase) {
         const bool there = std::find(chosenImages.begin(), chosenImages.end(), path) != chosenImages.end();
         *info = there ? chosenInfo(path) : CdImageInfo{};
         if (!there) snprintf(why, size, "Fixture image missing");
@@ -2371,6 +2396,11 @@ int cdFindImageBeside(const char* image, const char* region, int disc, char* out
 // The Disc folder cases' disc of the other release, found from any folder above it, the "found" cases' images
 // under the folder, and the "pairs" cases' images; none in the others.
 int cdSetupFindTextImages(const char* dir, CdSetupImage* out, int max) {
+    if (chosenText && max && !strncmp(chosenText, dir, strlen(dir))) {
+        snprintf(out->path, sizeof out->path, "%s", chosenText);
+        out->info = chosenInfo(chosenText);
+        return 1;
+    }
     if (pairsCase) {
         int count = 0;
         for (const std::string& path : pairImages) {
@@ -2415,10 +2445,10 @@ int cdSetupPartner(const CdSetupImage* found, int count, int i) {
     }
     return !otherCase ? 0 : count > 1 ? 1 - i : -1;
 }
-int cdSetupPick(const CdSetupImage* found, int count, const char*, int* first, int* other) {
+int cdSetupPick(const CdSetupImage* found, int count, const char* region, int* first, int* other) {
     if (!besideCase || count == 0) return 0;
     *first = 0;
-    while (chosenCase && strcmp(found[*first].info.region, fixtureRegion)) // the first of this build's release
+    while (chosenCase && region && strcmp(found[*first].info.region, region))
         if (++*first == count) return 0;
     *other = chosenCase ? cdSetupPartner(found, count, *first) : count > 1 ? 1 : -1;
     return 1;
@@ -2682,51 +2712,67 @@ int main(int argc, char** argv) {
         }
         if (!strcmp(argv[1], "chosen") && argc >= 6) {
             // The setup opened without a disc in the drive, its pages the wizard's ("wizard") or the pre-game menu's
-            // ("menu"), the one BIOS image there is, the disc images up to "--", then steps of two arguments, each
-            // drawing the page with the discs once: "enter" a path in the disc folder (with Enter), "choose" a place in
-            // Starting disc (the wizard's), and "found" a place in Found or "verify" a path typed in Starting image (the
-            // menu's). Then Start: Next and Start Game, or the menu's own. Whether it was taken and the question about
-            // the BIOS asked. A disc of the other release chosen closes the setup instead: the folder handed to that
-            // release's setup, and how often the menu was closed.
+            // ("menu"), the one BIOS image there is, optionally "--single", the disc images up to "--", then steps
+            // of two arguments. Each draws the page once, except the setup-folder command. A final "status" reports
+            // the open setup without pressing Start. A switch ends the steps with the folder handed to the other
+            // release's setup and how often the menu was closed.
             using namespace menu;
             besideCase = chosenCase = clickOnce = true;
             const bool wizard = !strcmp(argv[3], "wizard");
             biosFiles = {argv[4]};
             int i = 5;
+            const bool single = !strcmp(argv[i], "--single");
+            if (single) i++;
             for (; i < argc && strcmp(argv[i], "--"); i++) {
-                chosenImages.push_back(argv[i]);
-                chosenOther = chosenOther || strcmp(chosenInfo(argv[i]).region, fixtureRegion);
+                if (strstr(argv[i], "mod")) chosenText = argv[i];
+                if (!strstr(argv[i], "text-only")) chosenImages.push_back(argv[i]);
+                if (!single && strcmp(chosenInfo(argv[i]).region, fixtureRegion)) chosenOther = true;
             }
             discSetupOpened(fixtureRegion, true, false);
-            for (i++; i + 1 < argc; i += 2) {
+            for (i++; i + 1 < argc && !setup.releaseSwitch; i += 2) {
+                const bool command = !strcmp(argv[i], "setup-folder");
                 const bool verify = !strcmp(argv[i], "verify");
+                const bool search = !strcmp(argv[i], "search");
                 folderEnter = !strcmp(argv[i], "enter");
                 chooseFound = !strcmp(argv[i], "found");
-                if (folderEnter) {
+                if (command) {
+                    discSetupCommand(argv[i], argv[i + 1]);
+                } else if (folderEnter || search) {
                     folderInput = argv[i + 1];
                 } else if (chooseFound) {
                     foundPlace = atoi(argv[i + 1]);
                 } else if (verify) {
                     firstInput = argv[i + 1];
-                } else {
+                } else if (!strcmp(argv[i], "other")) {
+                    otherInput = argv[i + 1];
+                } else if (!strcmp(argv[i], "browse")) {
+                    if (!beginDialog(40)) return 2;
+                    const char* const paths[] = {argv[i + 1], nullptr};
+                    dialogDone(nullptr, paths, 0);
+                } else if (!strcmp(argv[i], "choose")) {
                     clickCombo = "##starting-disc";
                     clickItem = ""; // by its place, no label
                     choosePlace = atoi(argv[i + 1]);
-                }
-                if (wizard) {
+                } else return 2;
+                if (!command && wizard) {
                     wizardFrame(0, nullptr);
-                } else {
-                    clickButton = verify ? "Verify" : nullptr;
+                } else if (!command) {
+                    clickButton = verify ? "Verify" : search ? "Search" : nullptr;
                     setupDiscs();
                 }
                 // The page has no such row, list, place or button.
-                if (folderInput || chooseFound || firstInput || clickButton || choosePlace >= 0) return 2;
+                if (folderInput || chooseFound || firstInput || otherInput || clickButton || choosePlace >= 0 ||
+                    !dialog.ready.empty()) return 2;
                 clickCombo = clickItem = nullptr;
                 printf("chosen_step\t%s\t%s\n", setup.first, setup.other);
             }
             char handed[4096];
             if (discSetupReleaseSwitch(handed, sizeof handed)) {
                 printf("chosen_switch\t%s\t%d\n", handed, closeCalls);
+                return 0;
+            }
+            if (i < argc && !strcmp(argv[i], "status")) {
+                printf("chosen_open\t%d\t%s\t%s\t%s\n", closeCalls, setup.first, setup.other, setup.message.text);
                 return 0;
             }
             if (wizard) {
@@ -3798,17 +3844,21 @@ def no_disc_hotkeys_checks(exe: Path, work: Path, check) -> None:
     if p.returncode != 0:
         raise fx.Broken(f"no-disc Hotkeys probe: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
     lines = p.stdout.splitlines()
-    for layout, (case, choose, back) in enumerate((
-        ("English fallback", "Back/Enter", "Circle/Esc/Start"),
-        ("localized pad labels", "Bouton retour/Enter", "Rond/Esc/Bouton démarrer"),
-        ("native glyphs", "O/Enter", "X/Esc/>"),
-        ("no controller", "Enter", "Esc"),
+    for layout, (case, choose, back, whole, reset, leave) in enumerate((
+        ("English fallback", "Back/Enter", "Circle/Esc", "Share/H", "Start/Delete", "Start"),
+        ("localized pad labels", "Bouton retour/Enter", "Rond/Esc", "Bouton partage/H", "Bouton démarrer/Delete",
+         "Bouton démarrer"),
+        ("native glyphs", "O/Enter", "X/Esc", "</H", ">/Delete", ">"),
+        ("no controller", "Enter", "Esc", "H", "Delete", "Bouton démarrer"),
     )):
         observed = [line for line in lines if line.startswith(f"{layout}\t")]
         check(observed == [
             f"{layout}\tback; from the list, leave this menu\t{back}",
             f"{layout}\tchoose\t{choose}",
-        ], f"No-disc Hotkeys {case}: choose and back bindings", repr(observed))
+            f"{layout}\tthe whole description of what the cursor is on\t{whole}",
+            f"{layout}\treset the setting the cursor is on (purple: changed)\t{reset}",
+            f"{layout}\tfrom the section list, leave this menu\t{leave}",
+        ], f"No-disc Hotkeys {case}: the menu's buttons and keys", repr(observed))
 
 
 def subtitle_checks(exe: Path, work: Path, check) -> None:
@@ -3877,6 +3927,7 @@ def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, ver: str, chec
     wizard_other_disc_checks(exe, work, ver, check)
     wizard_chosen_disc_checks(exe, work, ver, check)
     wizard_release_switch_checks(exe, work, ver, check)
+    setup_release_checks(exe, work, ver, check)
     wizard_typed_folder_checks(exe, work, ver, check)
     wizard_found_disc_checks(exe, work, ver, check)
     wizard_typed_path_checks(exe, work, ver, check)
@@ -4292,6 +4343,100 @@ def wizard_release_switch_checks(exe: Path, work: Path, ver: str, check) -> None
         stored, changed = fx.keys(ini), {"disc": chosen[-1], "disc2": "", **after}
         check(stored == {**before, **changed}, f"Setup release switch ({name}): the INI gets "
               + ", ".join(f"{key}={value}" for key, value in changed.items()) + " and nothing else", repr(stored))
+
+
+def setup_release_checks(exe: Path, work: Path, ver: str, check) -> None:
+    """A folder search, Found and Starting image with the other release's discs, with and without its executable.
+    Observe the setup before Start, the menu closes, the folder handed over and the whole saved INI."""
+    own, other = ("US", "JP") if ver == "us" else ("JP", "US")
+    folder = "/games/xeno"
+    own1, own2 = (f"{folder}/{own}/Disc {n}.cue" for n in (1, 2))
+    new1, new2 = (f"{folder}/{other}/Disc {n}.cue" for n in (1, 2))
+    mixed = [new1, own1, new2, own2]
+    left = "text_other_disc" if ver == "us" else "japanese_disc"
+    missing = f"No {own} Xenogears image in {folder} or the folders in it (only another release's)."
+    verified = "Image identity and file-table checks passed for both discs"
+    wrong = f"This is a {other} disc; this game build requires {own} images."
+    ini = work / "setup-release.ini"
+
+    def probe(name, images, *steps, single=False, opened=False, save=None, picked=("", ""), message=""):
+        page = "wizard" if steps[:1] == ("enter",) else "menu"
+        initial = "menu_mode=simple\nbios=none\n"
+        ini.write_text(initial, encoding="utf-8")
+        env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+        if opened:
+            env["XG_SETUP_FOLDER"] = folder
+        p = fx.run([exe, "chosen", own, page, "-", *(["--single"] if single else []), *images, "--", *steps, "status"],
+                   120, env=env)
+        if p.returncode != 0:
+            raise fx.Broken(f"setup release ({name}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        stored = fx.keys(ini)
+        if save is not None:
+            handed = folder if steps[0] in ("enter", "search", "setup-folder") else ""
+            check(lines[-1] == ["chosen_switch", handed, "1"],
+                  f"Setup release ({name}): switches once and hands over the folder", repr(lines[-1]))
+            check(stored == {"menu_mode": "simple", "bios": "none", **save},
+                  f"Setup release ({name}): saves {save} and nothing else", repr(stored))
+        else:
+            check(lines[-1] == ["chosen_open", "0", *picked, message] and ini.read_text(encoding="utf-8") == initial,
+                  f"Setup release ({name}): stays open with the expected images and message, saves nothing",
+                  repr((lines[-1], stored)))
+        return lines
+
+    for action in ("enter", "search", "setup-folder"):
+        for images in ([new1], [new2], [new1, new2]):
+            name = f"{action}, {other} " + " and ".join(Path(path).stem for path in images)
+            probe(name, images, action, folder, save={"disc": images[0], "disc2": new2 if len(images) == 2 else ""})
+            probe(f"{name}, single release", images, action, folder, single=True, message=missing)
+        probe(f"{action}, both releases found", mixed, action, folder, picked=(own1, own2), message=verified)
+
+    probe("opened on the folder", [new1, new2], opened=True, message=missing)
+    lines = probe("search after opening", [new1, new2], "enter", folder, opened=True,
+                  save={"disc": new1, "disc2": new2})
+    check(["chosen_hint", "Disc folder", missing] not in lines,
+          "Setup release: the error from opening is gone on the closing frame", repr(lines))
+    mod = f"{folder}/{other}-mod/Disc 1.cue"
+    probe("playable translation", [mod], "enter", folder, save={"disc": mod, "disc2": ""})
+    release = "US" if ver == "us" else "Japanese"
+    translation = (f"Only a translation's discs are in {folder} (Fixture mod). Put your unpatched {release} discs in "
+                   "this folder too: the game starts from them, and the translation is chosen under Game text language.")
+    probe("text only", [f"{folder}/{other}-mod/text-only.cue"], "enter", folder, message=translation)
+    probe("translation, single release", [mod], "enter", folder, single=True, message=translation)
+
+    both_hint = ("Your unpatched US or Japanese discs, or both: the US release can then play the Japanese voices. "
+                 "A translation's discs can go here as well.")
+    own_hint = ("Your unpatched US discs. For Japanese voices, put your unpatched Japanese discs here too. "
+                "A translation's discs can go here as well." if ver == "us" else
+                "Your unpatched Japanese discs. A translation's discs can go here as well.")
+    found_hint = "Choose the disc to start on; the other disc of the same release goes with it."
+    for single in (False, True):
+        build = "single release" if single else "both releases"
+        lines = probe(f"wizard, {build}", mixed, "enter", folder, single=single, picked=(own1, own2), message=verified)
+        hints = [line[2] for line in lines if line[:2] == ["chosen_hint", "Disc folder"] and line[2].startswith("Your ")]
+        check(hints == [own_hint if single else both_hint], f"Setup release ({build}): Disc folder hint", repr(hints))
+        save = {"disc": new1, "disc2": new2, left + "1": own1, left + "2": own2}
+        lines = probe(f"Found, {build}", mixed, "search", folder, "found", "0", single=single,
+                      save=None if single else save, picked=(own1, own2), message=verified)
+        picked = [line[1:] for line in lines if line[0] == "chosen_step"]
+        check(["chosen_enabled", "0" if single else "1"] in lines and picked == [[own1, own2], [own1, own2]],
+              f"Setup release ({build}): Found availability and the discs left behind", repr(lines))
+        hints = [line[2] for line in lines if line[:2] == ["chosen_hint", "Found"]]
+        ending = " This build plays its own release's images only." if single else ""
+        check(hints and all(hint == found_hint + ending for hint in hints),
+              f"Setup release ({build}): Found hint", repr(hints))
+
+    for partner, saved in (("", ""), (own2, ""), (new1, ""), ("/gone.cue", ""), (new2, new2)):
+        probe(f"Starting image, Other image {partner or 'empty'}", mixed, "other", partner, "verify", new1,
+              save={"disc": new1, "disc2": saved})
+    probe("Starting image over the selected pair", mixed, "search", folder, "verify", new1,
+          save={"disc": new1, "disc2": ""})
+    probe("Starting image browsed", mixed, "browse", new2, save={"disc": new2, "disc2": ""})
+    probe("Starting image, single release", mixed, "verify", new1, single=True, picked=(new1, ""), message=wrong)
+    probe("unreadable Starting image", mixed, "verify", "/bad.cue", picked=("/bad.cue", ""),
+          message="Fixture image missing")
+    probe("own Starting image, invalid pair", mixed, "other", new2, "verify", own1, picked=(own1, new2),
+          message="Fixture pair rejected")
 
 
 def wizard_typed_folder_checks(exe: Path, work: Path, ver: str, check) -> None:

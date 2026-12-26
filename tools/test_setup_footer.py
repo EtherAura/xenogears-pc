@@ -52,11 +52,12 @@ PROBE = r'''
 #include "@MENU@"
 
 static bool nativeSkin, translated = true, noDisc = true, boundReset = true;
-static bool squareTranslation = true;
+static bool startTranslation = true;
 // The keyboard reset hint's Delete key (menu.cpp resetText): off, the catalog
 // gives nothing for it (as before); on, the real catalog's key entry (@KEY_TEXT@,
 // fr.po's msgctxt "key") and " or " answer.
 static bool keyCatalog, keyEntry = true, boundKey = true;
+static bool ownKey; // Start's key is Return, which chooses in the menu
 static const char keyId[] = @KEY_ID@;
 // The keyboard legend's Enter and Esc (menu.cpp legend): the same catalog
 // switches, fr.po's msgctxt "key" entries (@ENTER_TEXT@, @ESC_TEXT@); with
@@ -87,7 +88,8 @@ bool native() { return nativeSkin; }
 const char* actionGlyph(const char* button) {
     if (!strcmp(button, "circle")) return "glyph-circle";
     if (!strcmp(button, "cross")) return "glyph-cross";
-    if (!strcmp(button, "square")) return "glyph-square";
+    if (!strcmp(button, "start")) return "glyph-start";
+    if (!strcmp(button, "select")) return "glyph-select";
     return nullptr;
 }
 }
@@ -97,7 +99,8 @@ const char* padCancelButton() { return "cross"; }
 const char* padActionLabel(const char* button) {
     if (!strcmp(button, "circle")) return "Back";
     if (!strcmp(button, "cross")) return "Circle";
-    if (!strcmp(button, "square")) return boundReset ? "Options" : "";
+    if (!strcmp(button, "start")) return boundReset ? "Options" : "";
+    if (!strcmp(button, "select")) return "Share";
     if (!strcmp(button, "l1")) return "LB";
     if (boundMoves && !strcmp(button, "up")) return "D-pad up";
     if (boundMoves && !strcmp(button, "down")) return "D-pad down";
@@ -124,7 +127,8 @@ const char* l10nTextIn(const char* context, const char* english) {
     if (!strcmp(english, "Back")) return "Bouton retour";
     if (!strcmp(english, "Circle")) return "Rond";
     if (!strcmp(english, "Options")) return "Bouton options";
-    if (squareTranslation && !strcmp(english, "Square")) return "Carré";
+    if (!strcmp(english, "Share")) return "Partager";
+    if (startTranslation && !strcmp(english, "Start")) return "Démarrer";
     if (!strcmp(english, "D-pad up")) return overlongMove ? OVERLONG : "Croix directionnelle haut";
     if (!strcmp(english, "D-pad down")) return "Croix directionnelle bas";
     if (!strcmp(english, "D-pad left")) return "Croix directionnelle gauche";
@@ -132,7 +136,7 @@ const char* l10nTextIn(const char* context, const char* english) {
     return english;
 }
 const char* padButtonName(int button) {
-    if (button == 0) return "square";
+    if (button == 0) return "start";
     if (boundMenuKeys && button == 1) return "circle";
     if (boundMenuKeys && button == 2) return "cross";
     return "";
@@ -141,7 +145,7 @@ SDL_Scancode padKey(int button, int slot) {
     if (slot != 0) return SDL_SCANCODE_UNKNOWN;
     if (button == 1) return wordKey ? SDL_SCANCODE_LSHIFT : SDL_SCANCODE_C;
     if (button == 2) return SDL_SCANCODE_V;
-    return boundKey ? SDL_SCANCODE_X : SDL_SCANCODE_UNKNOWN;
+    return ownKey ? SDL_SCANCODE_RETURN : boundKey ? SDL_SCANCODE_X : SDL_SCANCODE_UNKNOWN;
 }
 const char* SDLCALL SDL_GetScancodeName(SDL_Scancode key) {
     if (key == SDL_SCANCODE_LSHIFT) return "Left Shift";
@@ -178,12 +182,13 @@ int main() {
     expect("configured choose", labels.choose, "Bouton retour");
     expect("configured back", labels.back, "Rond");
     expect("configured reset", resetText(), "Bouton options");
+    expect("configured help", labels.help, "Partager");
     expect("missing catalog entry and missing R1", labels.section, "LB");
     boundReset = false;
-    expect("translated empty reset binding", resetText(), "Carré");
-    squareTranslation = false;
-    expect("empty reset binding with missing catalog entry", resetText(), "Square");
-    squareTranslation = true;
+    expect("translated empty reset binding", resetText(), "Démarrer");
+    startTranslation = false;
+    expect("empty reset binding with missing catalog entry", resetText(), "Start");
+    startTranslation = true;
     boundReset = true;
 
     translated = false;
@@ -192,7 +197,7 @@ int main() {
     expect("English back", labels.back, "Circle");
     expect("English reset", resetText(), "Options");
     boundReset = false;
-    expect("empty reset binding", resetText(), "Square");
+    expect("empty reset binding", resetText(), "Start");
     boundReset = true;
 
     translated = true;
@@ -218,6 +223,8 @@ int main() {
     labels = legend();
     expect("four long direction names", labels.move,
            "Croix directionnelle hautCroix directionnelle basCroix directionnelle gaucheCroix directionnelle droite");
+    expect("the full page of the help scrolls with two of them", legend(true).move,
+           "Croix directionnelle hautCroix directionnelle bas");
     overlongMove = true;
     expect("overlong direction name cut at a whole character", wholeCut(legend().move, OVERLONG));
     overlongMove = false;
@@ -229,7 +236,8 @@ int main() {
     labels = legend();
     expect("native choose", labels.choose, "glyph-circle");
     expect("native back", labels.back, "glyph-cross");
-    expect("native reset", resetText(), "glyph-square");
+    expect("native reset", resetText(), "glyph-start");
+    expect("native help", labels.help, "glyph-select");
     expect("native skips pad translation", padLookups ? "lookup" : "none", "none");
 
     nativeSkin = false;
@@ -238,7 +246,11 @@ int main() {
     expect("keyboard choose", labels.choose, "Enter");
     expect("keyboard back", labels.back, "Esc");
     expect("keyboard movement", labels.move, "Arrows");
+    expect("keyboard help", labels.help, "H");
     expect("keyboard reset", resetText(), "X or Delete");
+    ownKey = true;
+    expect("keyboard reset without Start's own key, which chooses", resetText(), "Delete");
+    ownKey = false;
     expect("keyboard skips pad translation", padLookups ? "lookup" : "none", "none");
 
     // The Delete key's name from the catalog (the key, not the verb), with

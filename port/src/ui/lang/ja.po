@@ -176,8 +176,8 @@ msgstr "(ギア)"
 
 #: port/src/extras/battle.cpp
 #, c-format
-msgid "Saved battle preview: %s"
-msgstr "バトルのプレビューを保存しました: %s"
+msgid "Saved a frame from the Attack viewer: %s"
+msgstr "攻撃ビューアーのフレームを保存しました: %s"
 
 #: port/src/extras/battle.cpp
 msgid "Scene + moves"
@@ -206,12 +206,24 @@ msgid "Enemy %03d / %d"
 msgstr "敵 %03d / %d"
 
 #: port/src/extras/battle.cpp
+msgid "Find an enemy"
+msgstr "敵を探す"
+
+#: port/src/extras/battle.cpp
 msgid "Enemy acts"
 msgstr "敵が動く"
 
 #: port/src/extras/battle.cpp
-msgid "Load scene"
-msgstr "シーンを読む"
+msgid "Order"
+msgstr "並び順"
+
+#: port/src/extras/battle.cpp
+msgid "As in the game"
+msgstr "ゲームと同じ順"
+
+#: port/src/extras/battle.cpp
+msgid "By name"
+msgstr "名前順"
 
 #: port/src/extras/battle.cpp
 msgid "Moves"
@@ -230,12 +242,37 @@ msgid "Find a move"
 msgstr "技を探す"
 
 #: port/src/extras/battle.cpp
-msgid "Choose an arena and actors, then load the scene."
-msgstr "闘技場と出演者を選んで、シーンを読んでください。"
+msgid "Deathblows"
+msgstr "必殺技"
 
 #: port/src/extras/battle.cpp
-msgid "Battle preview"
-msgstr "バトルプレビュー"
+msgid "Infinity"
+msgstr "インフィニティ"
+
+#: port/src/extras/battle.cpp
+msgid "Ethers"
+msgstr "エーテル"
+
+#: port/src/extras/battle.cpp
+msgid "Specials"
+msgstr "特殊"
+
+#: port/src/extras/battle.cpp
+msgid "Enemy turns"
+msgstr "敵のターン"
+
+#: port/src/extras/battle.cpp
+msgid "Other animations"
+msgstr "その他のアニメーション"
+
+#: port/src/extras/battle.cpp port/src/extras/bestiary.cpp port/src/extras/visuals.cpp
+msgid "Attack viewer"
+msgstr "攻撃ビューアー"
+
+#: port/src/extras/battle.cpp
+#, c-format
+msgid "Saving: %d pictures"
+msgstr "保存中: %d 枚"
 
 #: port/src/extras/battle.cpp
 msgid "Full battle"
@@ -300,6 +337,18 @@ msgid "Export PNG"
 msgstr "PNG を書き出す"
 
 #: port/src/extras/battle.cpp
+msgid "Picture size"
+msgstr "画像サイズ"
+
+#: port/src/extras/battle.cpp
+msgid "Save animation"
+msgstr "アニメーションを保存"
+
+#: port/src/extras/battle.cpp
+msgid "Saves the move as a moving picture (GIF), without sound, up to 20 seconds."
+msgstr "技をアニメーション GIF として保存します。音声はなく、長さは最長 20 秒です。"
+
+#: port/src/extras/battle.cpp
 msgid ""
 "L2/R2: previous/next arena. Square: play/pause. Triangle: one frame. R3: "
 "fit."
@@ -310,8 +359,8 @@ msgid "Options"
 msgstr "オプション"
 
 #: port/src/extras/battle.cpp
-msgid "Native battle arena, actors and moves"
-msgstr "ゲーム本来のバトル闘技場、出演者と技"
+msgid "Watch any move of any character, Gear or enemy, frame by frame."
+msgstr "キャラクター、ギア、敵のあらゆる技を 1 フレームずつ見られます。"
 
 #: port/src/extras/battlefx.cpp
 msgid "Ability sprites"
@@ -388,9 +437,9 @@ msgstr "エフェクトのタスク %d / ゲームのコマンド %d"
 
 #: port/src/extras/battlefx.cpp
 msgid ""
-"Effect assets isolate the effect on a preview stage. Use Battle scene for "
-"the arena, actor, camera and audio."
-msgstr "エフェクトのデータはエフェクトだけを確認用の舞台に置きます。闘技場、出演者、カメラ、音は「バトルシーン」で。"
+"Effect assets isolate the effect on a preview stage. Use the Attack viewer "
+"for the arena, actor, camera and audio."
+msgstr "エフェクトのデータはエフェクトだけを確認用の舞台に置きます。闘技場、出演者、カメラ、音は「攻撃ビューアー」で。"
 
 #: port/src/extras/battlefx.cpp
 msgid "Orbit"
@@ -505,8 +554,8 @@ msgid "No turn of its scripts plays this ability with fixed values"
 msgstr "この能力を固定の値で使うターンはスクリプトにありません"
 
 #: port/src/extras/bestiary.cpp
-msgid "The Battle scene could not be opened"
-msgstr "バトルシーンを開けませんでした"
+msgid "The Attack viewer could not be opened"
+msgstr "攻撃ビューアーを開けませんでした"
 
 #: port/src/extras/bestiary.cpp port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/jukebox.cpp port/src/extras/sprites.cpp port/src/extras/tablesview.cpp
 msgid "Previous"
@@ -758,8 +807,8 @@ msgstr "スクリプトに決まった攻撃がありません(変数から選�
 #: port/src/extras/bestiary.cpp
 msgid ""
 "Choose an attack or ability to play the enemy's turn that uses it in the "
-"Battle scene."
-msgstr "攻撃か能力を選ぶと、それを使う敵のターンをバトルシーンで再生します。"
+"Attack viewer."
+msgstr "攻撃か能力を選ぶと、それを使う敵のターンを攻撃ビューアーで再生します。"
 
 #: port/src/extras/bestiary.cpp
 msgid "In the game's words"
@@ -1003,10 +1052,6 @@ msgstr "その名前は JP フォントの文字ではありません(文字で�
 #: port/src/extras/bestiary.cpp
 msgid "Its name has no spelling in the game font's narrow letters."
 msgstr "名前をゲームフォントの半角文字で書き表せません。"
-
-#: port/src/extras/bestiary.cpp port/src/extras/visuals.cpp
-msgid "Battle scene"
-msgstr "バトルシーン"
 
 #: port/src/extras/bestiary.cpp port/src/extras/sprites.cpp
 msgid "Sprite viewer"
@@ -3568,8 +3613,8 @@ msgid "Visual library"
 msgstr "ビジュアルライブラリー"
 
 #: port/src/extras/shell.cpp
-msgid "Sprites, models, animations and battle previews"
-msgstr "スプライト、モデル、アニメーション、バトルプレビュー"
+msgid "Sprites, models, animations and the Attack viewer"
+msgstr "スプライト、モデル、アニメーション、攻撃ビューアー"
 
 #: port/src/extras/shell.cpp
 msgid "Music and sound effects"
@@ -4018,6 +4063,16 @@ msgstr "書き出し先のフォルダ"
 msgid "Default"
 msgstr "標準"
 
+#: port/src/ui/options.cpp
+msgctxt "value"
+msgid "Now"
+msgstr "現在"
+
+#: port/src/ui/options.cpp
+#, c-format
+msgid "Choices: %s"
+msgstr "選べる値: %s"
+
 #: port/src/extras/shell.cpp port/src/ui/sections.cpp
 msgid "Reset"
 msgstr "リセット"
@@ -4102,9 +4157,9 @@ msgstr ""
 
 #: port/src/extras/shell.cpp
 msgid ""
-"Right stick: camera. L2/R2: zoom (arena in Battle scene). R3: fit the "
+"Right stick: camera. L2/R2: zoom (arena in the Attack viewer). R3: fit the "
 "picture."
-msgstr "右スティック: カメラ。L2/R2: ズーム(バトルシーンでは闘技場)。R3: 絵を合わせる。"
+msgstr "右スティック: カメラ。L2/R2: ズーム(攻撃ビューアーでは闘技場)。R3: 絵を合わせる。"
 
 #: port/src/extras/shell.cpp
 msgid ""
@@ -4763,8 +4818,8 @@ msgid "Pictures, movies and story scenes."
 msgstr "絵、ムービー、ストーリーのシーン。"
 
 #: port/src/extras/visuals.cpp
-msgid "Sprites, models, battle previews, maps and gallery"
-msgstr "スプライト、モデル、バトルプレビュー、マップ、ギャラリー"
+msgid "Sprites, models, the Attack viewer, maps and gallery"
+msgstr "スプライト、モデル、攻撃ビューアー、マップ、ギャラリー"
 
 #: port/src/ui/arena.cpp
 #, c-format
@@ -6334,6 +6389,10 @@ msgid ""
 msgstr "日本語: 日本語版での表記のまま、日本語の文字で表示します。文字は日本語版のディスクから読み込みます（「サウンド」→「日本語版の音声」）。"
 
 #: port/src/ui/gametext.cpp
+msgid "How the game's text spells this name."
+msgstr "ゲームの文章に出てくるこの名前の書き方です。"
+
+#: port/src/ui/gametext.cpp
 msgid ""
 "Custom: a spelling of your own, written on the game's name entry screen."
 msgstr "カスタム: 自分で決めた表記。ゲームの名前入力画面で入力します。"
@@ -6917,6 +6976,87 @@ msgid "Language"
 msgstr "言語"
 
 #: port/src/ui/menu.cpp
+msgid ""
+"The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art "
+"and movies."
+msgstr "アスペクト比、画質、シェーダー、テレビの色、HDR、描き直した画像、ムービーの設定です。"
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Depth of field, light, shadows, fog and colour for the scene. Enhanced "
+"engine only."
+msgstr "場面にピントの奥行き、光と影、フォグ、色合いを加えます。強化エンジンのみです。"
+
+#: port/src/ui/menu.cpp
+msgid "Volume, headphone sound and the Japanese voices."
+msgstr "音量、ヘッドホン向けの音、日本語版の音声の設定です。"
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Controller, button and key bindings, vibration, mouse, and a touch pad on "
+"touchscreens."
+msgstr "コントローラー、ボタンとキーの割り当て、振動、マウス、タッチ画面用のタッチパッドです。"
+
+#: port/src/ui/menu.cpp
+msgid "Free camera, first-person view and the camera stick."
+msgstr "自由カメラ、ファーストパーソン視点、カメラのスティック操作です。"
+
+#: port/src/ui/menu.cpp
+msgid "The keys and buttons that work in this menu and in the game."
+msgstr "このメニューとゲームで使えるキーとボタンの一覧です。"
+
+#: port/src/ui/menu.cpp
+msgid "Speed, 60 Hz and motion smoothing, and fixes to the original game."
+msgstr "ゲームの速さ、60 Hz と動きの補間、原作の不具合修正の設定です。"
+
+#: port/src/ui/menu.cpp
+msgid "Difficulty, encounters, EXP and gold, and cheats."
+msgstr "難易度、エンカウント、経験値とゴールド、チートの設定です。"
+
+#: port/src/ui/menu.cpp
+msgid "Menu and game language, translations, text speed and subtitles."
+msgstr "メニューとゲームの言語、翻訳、文字の速さ、字幕の設定です。"
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Folders of replacement art: textures, HUD, portraits, sprites, letters and "
+"movies."
+msgstr "差し替え素材のフォルダ: テクスチャ、HUD、顔グラフィック、スプライト、文字、ムービー。"
+
+#: port/src/ui/menu.cpp
+msgid ""
+"The game's own saves: two cards, their backups, and saves to import or "
+"export."
+msgstr "ゲーム本来のセーブ: カード 2 枚とそのバックアップ、セーブの取り込みと書き出し。"
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Save or load the game anywhere: ten slots with pictures, and an undo."
+msgstr "どこでもセーブとロードができます。画像付きのスロットが 10 個あり、取り消しもできます。"
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Engine, updates, this menu's size, discs and BIOS, version information."
+msgstr "エンジン、アップデート、メニューの大きさ、ディスクと BIOS、バージョン情報です。"
+
+#: port/src/ui/menu.cpp
+msgid "Engine, this menu's size, discs and BIOS, version information."
+msgstr "エンジン、メニューの大きさ、ディスクと BIOS、バージョン情報です。"
+
+#: port/src/ui/menu.cpp
+msgid "Galleries, music, battle modes, minigames and tools."
+msgstr "ギャラリー、音楽、バトルモード、ミニゲーム、ツールです。"
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Find a setting by its name or what it does, or list the ones you changed."
+msgstr "設定を名前や説明から探せます。変更した設定だけの一覧も出せます。"
+
+#: port/src/ui/menu.cpp
+msgid "Ready-made setups that change many settings at once."
+msgstr "用意された設定の組み合わせです。多くの設定を一度に変えられます。"
+
+#: port/src/ui/menu.cpp
 msgid "Discs"
 msgstr "ディスク"
 
@@ -6946,8 +7086,24 @@ msgid "Reset"
 msgstr "リセット"
 
 #: port/src/ui/menu.cpp
-msgid "Choose a section to open it."
-msgstr "セクションを選ぶと開きます。"
+msgid "Galleries, music, battle modes, minigames and tools. Opens at once."
+msgstr "ギャラリー、音楽、バトルモード、ミニゲーム、ツールです。選ぶとすぐに開きます。"
+
+#: port/src/ui/menu.cpp
+msgid "Back to the startup menu."
+msgstr "ゲーム開始前のメニューにもどります。"
+
+#: port/src/ui/menu.cpp
+msgid "Back to the game."
+msgstr "ゲームにもどります。"
+
+#: port/src/ui/menu.cpp
+msgid "Start the game again from the beginning. Asks first."
+msgstr "ゲームを最初からやり直します。その前に確認します。"
+
+#: port/src/ui/menu.cpp
+msgid "Leave the game. Asks first."
+msgstr "ゲームを終了します。その前に確認します。"
 
 #: port/src/ui/menu.cpp
 msgid "< Quit"
@@ -6991,6 +7147,10 @@ msgstr "もどる"
 #: port/src/ui/menu.cpp
 msgid "move"
 msgstr "移動"
+
+#: port/src/ui/menu.cpp
+msgid "scroll"
+msgstr "スクロール"
 
 #: port/src/ui/menu.cpp
 msgid "section"
@@ -7254,6 +7414,13 @@ msgstr "拡張"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Field compass"
 msgstr "フィールドのコンパス"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Where a wide picture shows the compass of a field: at the screen's edge, or "
+"where a narrower frame's edge would be. Off: no compass."
+msgstr ""
+"横に広い画面でフィールドのコンパスを出す位置です。画面の端か、それより幅のせまいフレームの端になる位置から選びます。オフ: コンパスを出しません。"
 
 msgid "Screen edge"
 msgstr "画面の端"
@@ -7602,6 +7769,14 @@ msgstr "メニューの大きさ"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Menu font size"
 msgstr "メニューの文字の大きさ"
+
+#: port/src/ui/options.cpp
+msgid "Preview pane"
+msgstr "プレビューパネル"
+
+#: port/src/ui/options.cpp
+msgid "Shows what is in a section beside the list, before you open it."
+msgstr "セクションの内容を、開く前に一覧の横に表示します。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Dark mode"
@@ -8037,6 +8212,11 @@ msgstr "選ぶと、これらの設定をまた隠します。"
 #: port/src/ui/options.cpp
 msgid "Settings most players never need: choose to show them."
 msgstr "ほとんどのプレイヤーには要らない設定です: 選ぶと表示します。"
+
+#: port/src/ui/menu.cpp port/src/ui/options.cpp
+#, c-format
+msgid "%d changed"
+msgstr "変更 %d 件"
 
 #: port/src/ui/options.cpp
 #, c-format
@@ -10263,16 +10443,20 @@ msgid "back to the section list"
 msgstr "一覧にもどる"
 
 #: port/src/ui/sections.cpp
+msgid "the whole description of what the cursor is on"
+msgstr "カーソルのある項目の説明をすべて表示"
+
+#: port/src/ui/sections.cpp
+msgid "from the section list, leave this menu"
+msgstr "セクションの一覧で、このメニューを閉じる"
+
+#: port/src/ui/sections.cpp
 msgid "the previous and next section"
 msgstr "前と次のセクション"
 
 #: port/src/ui/sections.cpp
-msgid "Square / Delete"
-msgstr "□ / Delete"
-
-#: port/src/ui/sections.cpp
-msgid "reset the setting the cursor is on (gold: changed)"
-msgstr "カーソルのある設定をリセット(金色: 変更あり)"
+msgid "reset the setting the cursor is on (purple: changed)"
+msgstr "カーソルのある設定をリセット(紫色: 変更あり)"
 
 #: port/src/ui/sections.cpp
 msgid "search the settings"
@@ -11854,6 +12038,11 @@ msgstr "プリセット自身のパラメーター(名前は作者が付けた�
 msgid "Defaults"
 msgstr "標準に戻す"
 
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgctxt "value"
+msgid "Defaults"
+msgstr "標準"
+
 #: port/src/ui/shaders.cpp
 msgid ""
 "This build has no shader compiler (Khronos glslang): presets cannot be used."
@@ -12030,11 +12219,11 @@ msgid ""
 "else (another computer, another version, a download) is converted and "
 "resumes from the last point it can, a little earlier (in a movie or a long "
 "scene: from before it), or is refused if it cannot be converted: a state is "
-"as trusted as a program. Older saves marked \"This version only\" load in "
-"the build that saved them. Keep long-term progress on memory cards."
+"as trusted as a program. A slot that cannot be loaded says why. Keep "
+"long-term progress on memory cards."
 msgstr ""
 "ステートセーブはある瞬間のゲーム全体です: ロードするとそのときへそのままもどります。ロードでメモリーカードは変わりません: "
-"その後のセーブはカードに残り、ゲームはカードを読み直します。スロットへはどこでもすぐにセーブできます。このインストールでセーブしたステートは、そのままロードできます。ほかの場所(別のコンピューター、別のバージョン、ダウンロード)から来たステートは変換して、再開できる最後の地点(少し前)から再開します(ムービーや長いシーンの途中なら、その前から)。変換できないものは使えません: ステートのロードには、プログラムの実行と同じだけの信用が必要です。「このバージョンのみ」と表示される古いステートは、セーブしたビルドでロードできます。長く残す進み具合はメモリーカードにセーブしてください。"
+"その後のセーブはカードに残り、ゲームはカードを読み直します。スロットへはどこでもすぐにセーブできます。このインストールでセーブしたステートは、そのままロードできます。ほかの場所(別のコンピューター、別のバージョン、ダウンロード)から来たステートは変換して、再開できる最後の地点(少し前)から再開します(ムービーや長いシーンの途中なら、その前から)。変換できないものは使えません: ステートのロードには、プログラムの実行と同じだけの信用が必要です。ロードできないスロットには、その理由が表示されます。長く残す進み具合はメモリーカードにセーブしてください。"
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -12045,12 +12234,11 @@ msgid ""
 "before that, or anywhere else (another computer, another version, a "
 "download), is converted and resumes from the last point it can, a little "
 "earlier (in a movie or a long scene: from before it), or is refused if it "
-"cannot be converted: a state is as trusted as a program. Saves marked "
-"\"This run only\" load only until the game is closed. Keep long-term "
-"progress on memory cards."
+"cannot be converted: a state is as trusted as a program. A slot that cannot "
+"be loaded says why. Keep long-term progress on memory cards."
 msgstr ""
 "ステートセーブはある瞬間のゲーム全体です: ロードするとそのときへそのままもどります。ロードでメモリーカードは変わりません: "
-"その後のセーブはカードに残り、ゲームはカードを読み直します。スロットへはどこでもすぐにセーブできます。ゲームを起動してからセーブしたステートは、そのままロードできます。それより前にセーブしたものや、ほかの場所(別のコンピューター、別のバージョン、ダウンロード)から来たステートは変換して、再開できる最後の地点(少し前)から再開します(ムービーや長いシーンの途中なら、その前から)。変換できないものは使えません: ステートのロードには、プログラムの実行と同じだけの信用が必要です。「この起動中のみ」と表示されるステートは、ゲームを終了するまでしかロードできません。長く残す進み具合はメモリーカードにセーブしてください。"
+"その後のセーブはカードに残り、ゲームはカードを読み直します。スロットへはどこでもすぐにセーブできます。ゲームを起動してからセーブしたステートは、そのままロードできます。それより前にセーブしたものや、ほかの場所(別のコンピューター、別のバージョン、ダウンロード)から来たステートは変換して、再開できる最後の地点(少し前)から再開します(ムービーや長いシーンの途中なら、その前から)。変換できないものは使えません: ステートのロードには、プログラムの実行と同じだけの信用が必要です。ロードできないスロットには、その理由が表示されます。長く残す進み具合はメモリーカードにセーブしてください。"
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -12144,22 +12332,23 @@ msgid "Other versions' states"
 msgstr "ほかのバージョンのステート"
 
 #: port/src/ui/states.cpp
-msgid "Delete the state another version made"
-msgstr "別のバージョンが作ったステートを消す"
+msgid "Delete 1 that loads only there"
+msgstr "そのバージョン専用の 1 個を消す"
 
 #: port/src/ui/states.cpp
 #, c-format
-msgid "Delete the %d states other versions made"
-msgstr "ほかのバージョンが作ったステート %d 個を消す"
+msgid "Delete %d that load only there"
+msgstr "そのバージョン専用の %d 個を消す"
 
 #: port/src/ui/states.cpp
 msgid ""
-"States made before an update of the app cannot be loaded by this version: a "
-"state holds the program's own memory, which an update moves. Memory card "
-"saves carry over."
+"These load only in the version that made them: they were saved during a "
+"movie, a prompt or a memory card access, or before states carried over to "
+"later versions. States of the other engine, or of a disc that is not there, "
+"are kept."
 msgstr ""
-"アプリの更新より前に作ったステートは、このバージョンではロードできません: "
-"ステートはプログラム自身のメモリーを持っていて、更新でその場所が変わるためです。メモリーカードのセーブはそのまま使えます。"
+"これらは、それを作ったバージョンでしかロードできません: "
+"ムービー、確認画面、メモリーカードへのアクセスの途中でセーブしたか、ステートがあとのバージョンでも使えるようになる前のものです。もう一方のエンジンのステートと、見つからないディスクのステートは残ります。"
 
 #: port/src/ui/states.cpp
 msgid "Load"
@@ -12171,14 +12360,18 @@ msgstr "セーブ"
 
 #: port/src/ui/states.cpp
 msgid ""
-"Delete every state other versions of the app made? This version cannot load "
-"them."
-msgstr "アプリのほかのバージョンが作ったステートをすべて消しますか? このバージョンではロードできません。"
+"Delete every state that only another version can load? Your other states "
+"are kept."
+msgstr "別のバージョンでしかロードできないステートをすべて消しますか? ほかのステートは残ります。"
 
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Delete the state in slot %d?"
 msgstr "スロット %d のステートを消しますか?"
+
+#: port/src/ui/states.cpp
+msgid "One state deleted."
+msgstr "ステートを 1 個消しました。"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -12391,6 +12584,10 @@ msgstr ""
 #: port/src/ui/updates.cpp
 msgid "This is a development build: it never checks."
 msgstr "これはテスト用ビルドです: 確認はしません。"
+
+#: port/src/ui/updates.cpp
+msgid "The launcher that started the game updates this copy."
+msgstr "このゲームを起動したランチャーが、このコピーを更新します。"
 
 #: port/src/ui/updates.cpp
 msgid "Not in this run (headless, or an online session)."
@@ -13134,6 +13331,13 @@ msgstr "ディスクのフォルダにディスクがある翻訳は、名前で
 
 #: port/src/ui/sections.cpp
 msgid ""
+"Your unpatched US or Japanese discs, or both: the US release can then play "
+"the Japanese voices. A translation's discs can go here as well."
+msgstr ""
+"パッチを当てていない US 版か日本語版のディスク、または両方です。両方あると、US 版で日本語音声を使えます。翻訳のディスクもここに置けます。"
+
+#: port/src/ui/sections.cpp
+msgid ""
 "Your unpatched US discs. For Japanese voices, put your unpatched Japanese "
 "discs here too. A translation's discs can go here as well."
 msgstr ""
@@ -13315,6 +13519,12 @@ msgstr "前のグループ/次のグループ"
 
 msgid "Settings mode"
 msgstr "設定モード"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Simple shows the settings most players need, Advanced every one. A setting "
+"not shown keeps its value."
+msgstr "「シンプル」はほとんどのプレイヤーが使う設定だけを、「詳細設定」はすべての設定を表示します。表示されない設定の値も、そのまま残ります。"
 
 msgid "Simple"
 msgstr "シンプル"
@@ -13762,6 +13972,43 @@ msgid ""
 msgstr ""
 "スロット %d: %s\n"
 "%s"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid ""
+"The app's version changed (%s to %s).\n"
+"\n"
+"One save state loads only in the version that made it: it was saved during "
+"a movie, a prompt or a memory card access, or before save states carried "
+"over to later versions. It is kept; F1 > Save states can delete it.\n"
+"\n"
+"Memory card saves are not affected."
+msgstr ""
+"アプリのバージョンが変わりました(%s から %s へ)。\n"
+"\n"
+"ステート 1 個は、それを作ったバージョンでしかロードできません: "
+"ムービー、確認画面、メモリーカードへのアクセスの途中でセーブしたか、ステートがあとのバージョンでも使えるようになる前のものです。ステートは残してあります。F1 > ステートセーブ で消せます。\n"
+"\n"
+"メモリーカードのセーブに影響はありません。"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid ""
+"The app's version changed (%s to %s).\n"
+"\n"
+"%d save states load only in the versions that made them: they were saved "
+"during a movie, a prompt or a memory card access, or before save states "
+"carried over to later versions. They are kept; F1 > Save states can delete "
+"them.\n"
+"\n"
+"Memory card saves are not affected."
+msgstr ""
+"アプリのバージョンが変わりました(%s から %s へ)。\n"
+"\n"
+"ステート %d 個は、それを作ったバージョンでしかロードできません: "
+"ムービー、確認画面、メモリーカードへのアクセスの途中でセーブしたか、ステートがあとのバージョンでも使えるようになる前のものです。ステートは残してあります。F1 > ステートセーブ で消せます。\n"
+"\n"
+"メモリーカードのセーブに影響はありません。"
 
 #: port/src/system/stateslots.c
 msgid "No save to undo"

@@ -1,5 +1,6 @@
 /* Reachable field media references, from our field VM handlers. No game execution. */
 #include "gallery.h"
+#include "field_graph.h"
 #include <stdlib.h>
 #include <string.h>
 static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -253,38 +254,20 @@ static int immediate(const uint8_t* p) {
 
 /* ---- the way to a command ----------------------------------------------------------------------- */
 
-/* From an instruction to one that can follow it: without a test, as a test held (the script goes on) or failed (it
- * jumps), or as a computed jump's pick. */
-enum { STEP_PLAIN, STEP_HELD, STEP_FAILED, STEP_PICK };
-typedef struct {
-    int from, to, kind;
-    int next; /* the next step to the same instruction, -1 */
-} Step;
-typedef struct {
-    const XgFieldScript* s;
-    const uint8_t* marks;
-    Step* steps;
-    int stepCount, stepCap;
-    int* into;  /* per instruction: a step that leads to it, -1 */
-    int* queue; /* two lists of stepCap + 1 */
-    int* runs;  /* the commands that run an actor's routine */
-    int runCount;
-} Graph;
-
 static void addStep(Graph* g, int from, int to, int kind) {
     if (to < 0 || to >= g->s->codeSize || g->marks[to] == 0 || g->stepCount >= g->stepCap) return;
     g->steps[g->stepCount] = (Step){from, to, kind, g->into[to]};
     g->into[to] = g->stepCount++;
 }
 
-static void graphFree(Graph* g) {
+void xgFieldGraphFree(Graph* g) {
     free(g->steps);
     free(g->into);
     free(g->queue);
     free(g->runs);
 }
 
-static int graphBuild(Graph* g, const XgFieldScript* s, const uint8_t* marks) {
+int xgFieldGraphBuild(Graph* g, const XgFieldScript* s, const uint8_t* marks) {
     int size = s->codeSize;
     /* At most two steps an instruction, and one to each entry of a computed jump's table. */
     *g = (Graph){.s = s, .marks = marks, .stepCap = 3 * size + 1};
@@ -293,7 +276,7 @@ static int graphBuild(Graph* g, const XgFieldScript* s, const uint8_t* marks) {
     g->queue = malloc(sizeof(int) * 2 * (size_t)(g->stepCap + 1));
     g->runs = malloc(sizeof(int) * (size_t)size);
     if (g->steps == NULL || g->into == NULL || g->queue == NULL || g->runs == NULL) {
-        graphFree(g);
+        xgFieldGraphFree(g);
         return 0;
     }
     for (int i = 0; i < size; i++) g->into[i] = -1;
@@ -381,7 +364,6 @@ static void hold(XgFieldWay* w, const uint8_t* c, int held) {
     }
 }
 
-#define WAY_DEPTH 3 /* routines that run routines, so deep */
 #define WAY_RUNS 8  /* and so many commands looked at that run one */
 static const XgFieldHeld free_ = {0, -1, 0, 0x7FFF, 0};
 
@@ -432,13 +414,13 @@ static int wayTo(const Graph* g, XgFieldWay* w, int depth, int under) {
 
 void xgFieldWays(const XgFieldScript* s, const uint8_t* marks, XgFieldWay* ways, int count) {
     Graph g;
-    int built = s != NULL && marks != NULL && count > 0 && graphBuild(&g, s, marks);
+    int built = s != NULL && marks != NULL && count > 0 && xgFieldGraphBuild(&g, s, marks);
     for (int i = 0; i < count; i++) {
         XgFieldWay* w = &ways[i];
         w->entrance = w->progress = free_;
         if (built && w->pc >= 0 && w->pc < s->codeSize && marks[w->pc] != 0) wayTo(&g, w, 0, 0x7FFFFFFF);
     }
-    if (built) graphFree(&g);
+    if (built) xgFieldGraphFree(&g);
 }
 
 static int passes(const XgFieldHeld* h, int v) {

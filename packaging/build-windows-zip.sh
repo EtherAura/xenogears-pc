@@ -487,7 +487,7 @@ def stage(stage, build=None):
     for n in sorted(seen):
         print(f"stage: {n} {sha(stage / n)}")
 
-def zipcheck(root, tag, archive, sidecar, stagedir, audited):
+def zipcheck(root, tag, region, archive, sidecar, stagedir, audited):
     n = release(root).release_names(tag)
     archive, sidecar, stagedir, audited = Path(archive), Path(sidecar), Path(stagedir), Path(audited)
     if archive.name != n["zip"] or sidecar.name != n["zip"] + ".sha256":
@@ -498,12 +498,13 @@ def zipcheck(root, tag, archive, sidecar, stagedir, audited):
         if z.testzip() is not None:
             fail(f"{archive.name}: a damaged entry")
         listed = z.namelist()
-        own = release(root).RELEASE_FILE  # the .zip's own release.txt, after the stage's files
-        if listed != [f"{top}/"] + [f"{top}/{f}" for f in files] + [f"{top}/{own}"]:
-            fail(f"{archive.name}: entries {listed} are not the stage's and its {own}")
-        if z.read(f"{top}/{own}") != release(root).release_text(n["version"], "zip"):
-            fail(f"{archive.name}: {own} is not version {n['version']}, kind zip")
-        print(f"zip: {top}/{own} version {n['version']}, kind zip")
+        own = release(root).zip_own_files(n["version"], set(files), region)  # after the stage's files
+        if listed != [f"{top}/"] + [f"{top}/{f}" for f in files] + [f"{top}/{name}" for name, _ in own]:
+            fail(f"{archive.name}: entries {listed} are not the stage's and its {', '.join(name for name, _ in own)}")
+        for name, data in own:
+            if z.read(f"{top}/{name}") != data:
+                fail(f"{archive.name}: {name} is not the one of version {n['version']}, kind zip")
+            print(f"zip: {top}/{name} of version {n['version']}")
         if any(e.endswith((".map", ".payload.json")) for e in listed):
             fail(f"{archive.name}: holds a link map or seal")
         for f in files:
@@ -756,17 +757,17 @@ mkdir -p "$ASSETS"
 if [ "$INSTALLER" = 1 ]; then
     log "Installer, ZIP and checksums from the audited stage"
     chmod a-w "$STAGE" "$STAGE/"*
-    "$PY" -I "$ROOT/packaging/windows_release.py" package --tag "$TAG" --stage "$STAGE" --out-dir "$ASSETS" \
+    "$PY" -I "$ROOT/packaging/windows_release.py" package --tag "$TAG" --ver "$REGION" --stage "$STAGE" --out-dir "$ASSETS" \
         --makensis "$MAKENSIS" </dev/null >/dev/null || die "windows_release.py package failed"
 else
     log "Zip and checksum"
-    "$PY" -I "$ROOT/packaging/windows_release.py" zip --tag "$TAG" --stage "$STAGE" --out-dir "$ASSETS" </dev/null >/dev/null \
+    "$PY" -I "$ROOT/packaging/windows_release.py" zip --tag "$TAG" --ver "$REGION" --stage "$STAGE" --out-dir "$ASSETS" </dev/null >/dev/null \
         || die "windows_release.py zip failed"
     "$PY" -I "$ROOT/packaging/windows_release.py" sha256 --tag "$TAG" "$ASSETS/$ZIP" </dev/null >/dev/null \
         || die "windows_release.py sha256 failed"
 fi
 py only "$ASSETS" "${outputs[@]}"
-py zipcheck "$ROOT" "$TAG" "$ASSETS/$ZIP" "$ASSETS/$ZIP.sha256" "$STAGE" "$AUDIT/all"
+py zipcheck "$ROOT" "$TAG" "$REGION" "$ASSETS/$ZIP" "$ASSETS/$ZIP.sha256" "$STAGE" "$AUDIT/all"
 if [ "$INSTALLER" = 1 ]; then
     py installercheck "$ROOT" "$TAG" "$ASSETS" "${nsis[1]}"
 fi

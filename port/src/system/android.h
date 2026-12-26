@@ -48,8 +48,8 @@ typedef struct {
 int androidListPacks(AndroidPack* out, int max);
 /* Removes <packs folder>/<library>/<name> (a library above, a name with no "/"): 1 when gone. */
 int androidRemovePack(const char* library, const char* name);
-/* At the start: when the app's version changed since the last start and the earlier version's
- * save states are there (this one cannot load them), says so once (a message box). */
+/* At the start, with the discs open: when the app's version changed since the last start and there are save
+ * states that only another version loads (savestate.h stateUpdateNote), says so once (a message box). */
 void androidUpdateCheck(SDL_Window* window);
 /* XgActivity's String method() into out ("" when there is none). */
 const char* androidActivityText(const char* method, char* out, size_t size);

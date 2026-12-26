@@ -2,6 +2,8 @@
 #define PC_GAMEPLAY_H
 
 #ifdef PLATFORM_PC
+/* Square sorts the Item page (XG_MENU_COMFORT, off by default). */
+int pcGameplayMenuComfort(void);
 /* The caller owns the fractional countdown tick in its overlay, so reset
  * and extras sandboxes keep independent encounter clocks. No random draws. */
 int pcGameplayEncounterTicks(int* fraction);

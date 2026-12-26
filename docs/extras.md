@@ -50,6 +50,10 @@ ones the game loops go round without a pause.
 
 Battle effects: ability sprites, effects and Gear trails.
 
+Attack viewer: every move of every character, Gear and enemy in a battle
+arena, listed by kind, with step and pause.
+A move can be saved as a PNG picture or as an animated GIF.
+
 ![A field with its walkmesh, triggers and exits](img/extras-maps-walkmesh.png)
 
 Map viewer: fields with the walkmesh, triggers, exits and actors marked,
@@ -87,9 +91,9 @@ with WAV export.
 Every enemy: its numbers, weaknesses, drops, attacks and where it appears.
 Everything, or only what you have met (My progress).
 
-![An enemy's attack in the battle scene](img/extras-bestiary-battle.webp)
+![An enemy's attack in the attack viewer](img/extras-bestiary-battle.webp)
 
-An attack played in the battle scene.
+An attack played in the attack viewer.
 
 ## Tables and scripts
 

@@ -150,8 +150,13 @@ UpdateOutcome updateCheckFrom(UpdateFetch fetch, const char* base, const char* f
 long long updateSeenDate(void);
 void updateSawDate(long long date);
 
-/* Why no check may run in this process, or NULL: a development build, a
- * headless run, a netplay session (the setting is not looked at). */
+/* A launcher that updates this copy itself started the game: RECOMPLAUNCHER=1, set by the one that reads the
+ * recomplauncher.json of the portable downloads (packaging/launcher_setup.py). The game then never looks for,
+ * asks about or installs an update: two updaters would undo each other's files. */
+int updateByLauncher(void);
+/* Why no check may run in this process, or NULL: a development build, a copy
+ * its launcher updates, a headless run, a netplay session (the setting is not
+ * looked at). */
 const char* updateBlocked(void);
 /* The daily check is due at now (seconds since 1970): on, not blocked, and a
  * day since update_last. */

@@ -1,6 +1,8 @@
 #ifndef PC_PAD_H
 #define PC_PAD_H
 #ifdef PLATFORM_PC
+/* Square in updateMenuInput's numbering for the active layout. */
+int pcPadMenuSquare(void);
 int pcPadPromptSlot(int slot);
 void pcPadAttackPositions(int positions[4]); /* right, bottom, left, top */
 int pcPadDialogSlot(int slot);

@@ -78,6 +78,18 @@ const char* const anisotropyNames[4] = {N_("Off"), "2x", "4x", "8x"};
 const int anisotropyLevels[4] = {0, 2, 4, 8};
 const char* const sceneScaleNames[13] = {N_("Match Resolution"), "1x", "2x", "3x", "4x", "5x", "6x",
                                          "7x", "8x", "9x", "10x", "11x", "12x"};
+const char* const aspectShapes[7] = {"4:3tv", "4:3fill", "1:1", "16:9", "16:10", "21:9", "32:9"};
+const char* const aspectNames[7] = {N_("4:3 TV"),     N_("4:3 fill"),  N_("1:1 square pixels"), N_("16:9 wide"),
+                                    N_("16:10 wide"), N_("21:9 wide"), N_("32:9 wide")};
+const char* const aspectHints[7] = {
+    N_("The picture as a TV showed it: the 4:3 frame, Xenogears' 216 lines at their size and place."),
+    N_("The picture stretched to fill 4:3 (its 216 lines drawn 11% taller)."),
+    N_("Each PS1 pixel square: 320x216 is 1.48:1."),
+    N_("Widescreen: more of the scene at the sides. Movies stay 4:3."),
+    N_("Widescreen: more of the scene at the sides. Movies stay 4:3."),
+    N_("Widescreen: more of the scene at the sides. Movies stay 4:3."),
+    N_("Widescreen: more of the scene at the sides. Movies stay 4:3."),
+};
 
 namespace {
 
@@ -186,6 +198,19 @@ struct Spec {
         return v;
     }
     std::string showNow() const { return text() ? showText(getText()) : show(value()); }
+    // The value (or the default) in its row's words, never as it is stored: Custom for a number that is none of
+    // the names (listChoice), "" for a text without a name (a path, a shape typed: its page says it, mainValue).
+    std::string words(bool byDefault = false) const {
+        if (text()) {
+            const char* v = byDefault ? defText : getText();
+            for (int i = 0; texts != nullptr && i < count; i++) {
+                if (strcmp(texts[i], v != nullptr ? v : "") == 0) return tr(names[i]);
+            }
+            return "";
+        }
+        int v = byDefault ? fallback() : value();
+        return names != nullptr && indexOf(v) < 0 ? tr("Custom") : show(v);
+    }
     std::string showDefault() const { return text() ? showText(defText) : show(fallback()); }
 };
 
@@ -303,8 +328,11 @@ std::vector<Spec>& table() {
         return t.back();
     };
     // Display
-    addText("aspect", N_("Aspect"), [] { return presentAspectText(); }, [](const char* v) { presentSetAspectText(v); },
-            "4:3tv").inSimple();
+    Spec& aspect = addText("aspect", N_("Aspect"), [] { return presentAspectText(); },
+                           [](const char* v) { presentSetAspectText(v); }, "4:3tv").inSimple().perValue(aspectHints);
+    aspect.texts = aspectShapes;
+    aspect.names = aspectNames;
+    aspect.count = IM_COUNTOF(aspectNames);
     static const char* const framing[] = {N_("Original"), N_("Expanded")};
     add("expanded_vertical", N_("Vertical framing"), [](int) { return presentExpandedVertical(); },
         [](int, int v) { presentSetExpandedVertical(v); }, 0, framing).inSimple()
@@ -325,7 +353,10 @@ std::vector<Spec>& table() {
                                                N_("Off")};
     add("field_compass", N_("Field compass"), [](int) { return (int)pcFieldCompassAnchor(); },
         [](int, int v) { keySet("field_compass", v); }, PC_FIELD_COMPASS_SCREEN_EDGE, compassNames,
-        IM_COUNTOF(compassNames)).mine = false;
+        IM_COUNTOF(compassNames))
+        .describe({N_("Where a wide picture shows the compass of a field: at the screen's edge, or where a narrower "
+                      "frame's edge would be. Off: no compass.")})
+        .mine = false;
     add("fullscreen", N_("Fullscreen"),
         [](int) {
             return presentWindow() != NULL && (SDL_GetWindowFlags(presentWindow()) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
@@ -759,6 +790,10 @@ std::vector<Spec>& table() {
     add("menu_font_scale", N_("Menu font size"), [](int) { return skin::fontScalePercent(); },
         [](int, int v) { skin::setFontScalePercent(v); }, skin::FONT_SCALE_DEFAULT, nullptr).inSimple()
         .unit = "%";
+    // (The player's own: no built-in preset sets it.)
+    add("menu_preview", N_("Preview pane"), [](int) { return menuPreview() ? 1 : 0; },
+        [](int, int v) { setMenuPreview(v != 0); }, 1).inSimple()
+        .describe({N_("Shows what is in a section beside the list, before you open it.")});
     static const char* const darkHints[] = {N_("This menu's windows in the game's own half-clear grey."),
                                             N_("This menu's windows darker than the game's grey.")};
     add("menu_dark", N_("Dark mode"), [](int) { return skin::darkWindows() ? 1 : 0; },
@@ -876,8 +911,13 @@ std::vector<Spec>& table() {
     known("movie_video", N_("Subtitles"));
     known("movie_image1", N_("Subtitles"));
     known("movie_image2", N_("Subtitles"));
-    addText("cutscene_caption_language", N_("Caption language"), [] { return regionalCaptionLanguage(); },
-            [](const char* v) { regionalSetCaptionLanguage(v); }, "auto").inSimple();
+    static const char* const captionTexts[] = {"auto"};
+    static const char* const captionNames[] = {N_("Interface language")}; // (the others: gametext.cpp's row)
+    Spec& captions = addText("cutscene_caption_language", N_("Caption language"), [] { return regionalCaptionLanguage(); },
+                             [](const char* v) { regionalSetCaptionLanguage(v); }, "auto").inSimple();
+    captions.texts = captionTexts;
+    captions.names = captionNames;
+    captions.count = 1;
     static const char* const soundCaptions[] = {N_("Off"), N_("Voices"), N_("All sounds")};
     add("cutscene_sound_captions", N_("Sound captions"), [](int) { return regionalSoundCaptions(); },
         [](int, int v) { regionalSetSoundCaptions(v); }, 0, soundCaptions, 3).inSimple()
@@ -1520,7 +1560,7 @@ void restoreAll(const std::vector<const Spec*>& specs) {
 
 // ---- pages, groups and rows --------------------------------------------------------------
 
-enum Mode { MODE_NORMAL, MODE_FILTER, MODE_INDEX };
+enum Mode { MODE_NORMAL, MODE_FILTER, MODE_INDEX, MODE_PREVIEW, MODE_READ };
 Mode mode = MODE_NORMAL;
 
 // A category of a category page (opt::categories): one of its groups, as the page's root lists them.
@@ -1596,6 +1636,17 @@ struct Entry {
 std::vector<Entry> entries;
 bool indexReady;
 int indexLanguage = -1;
+
+// The full page of the help (readHelp): the row or the category it is of, and its rows as the page has them.
+const HelpRow* wanted;
+struct ReadRow {
+    std::string label;
+    std::vector<const Spec*> specs;
+    bool changed;
+    skin::RowWords control; // what its first drop-down or slider shows
+    std::string text;       // its description, a line each
+};
+std::vector<ReadRow> readRows;
 
 char query[128];
 bool changedOnly, searchFocus;
@@ -1676,16 +1727,19 @@ void endAligned() {
     }
 }
 
-// The last row's own lines, after its controls (Square or Delete resets a changed row: finishPage).
+// The last row's own lines, after its controls (Start or Delete resets a changed row: finishPage).
 void emitTail() {
     if (!pg.tail) return;
-    pg.tail = false;
     endAligned();
-    if (mode == MODE_INDEX) return;
-    if (pg.tailNote != nullptr) overrideNote(pg.tailNote);
-    if (pg.tailFlags & RESTART) hint("Takes effect the next time the game starts.");
-    if ((pg.tailFlags & ENHANCED) && engineThis() != ENGINE_ENHANCED)
-        hint("Only the Enhanced engine has this (System > Engine).");
+    skin::setRowChanged(false);
+    skin::readRow(nullptr);
+    if (mode != MODE_INDEX) {
+        if (pg.tailNote != nullptr) overrideNote(pg.tailNote);
+        if (pg.tailFlags & RESTART) hint("Takes effect the next time the game starts.");
+        if ((pg.tailFlags & ENHANCED) && engineThis() != ENGINE_ENHANCED)
+            hint("Only the Enhanced engine has this (System > Engine).");
+    }
+    pg.tail = false; // (these lines are the row's too: noteHint)
 }
 
 void lower(std::string& s) {
@@ -1747,12 +1801,46 @@ void resultHeading(const char* label) {
     hint("Choose to open %s at this setting.", tr(sectionNames[pg.section]));
 }
 
+// A category as the section list's preview reads it (previewPage), in the page's order.
+struct PreviewCategory {
+    std::string name;              // its group's heading (N_)
+    int flags = 0;                 // and flags
+    int rows = 0;                  // its rows (and plain blocks) the settings mode in use shows
+    const char* mainKey = nullptr; // mainRow's
+    const Spec* main = nullptr;    // the setting whose value stands for it
+    bool worded = false;           // mainValue's words do, and the settings they show
+    std::string words;
+    std::vector<const Spec*> wordedSpecs;
+    std::vector<std::vector<const Spec*>> changed; // for each row that differs, its settings that do
+};
+std::vector<PreviewCategory> previewed;
+
+// A file or folder the player chose ("none": told to use none).
+bool fileChosen(const Spec* s) {
+    const char* v = s->tracked ? nullptr : settingsGet(s->key.c_str());
+    return v != nullptr && v[0] != '\0' && SDL_strcasecmp(v, "none") != 0;
+}
+
+void previewRow(const char* keys) {
+    if (previewed.empty()) previewed.emplace_back(); // (above the first heading)
+    PreviewCategory& c = previewed.back();
+    c.rows++;
+    std::vector<const Spec*> differ;
+    for (const Spec* s : specsOf(keys)) {
+        if (s->tracked && (c.main == nullptr || (c.mainKey != nullptr && s->key == c.mainKey))) c.main = s;
+        if (s->isChanged() || ((c.flags & COUNT_FILES) && fileChosen(s))) differ.push_back(s);
+    }
+    if (!differ.empty()) c.changed.push_back(std::move(differ));
+}
+
 } // namespace
 
 // ---- options.h -------------------------------------------------------------------------
 
-bool indexing() { return mode == MODE_INDEX; }
+bool indexing() { return mode == MODE_INDEX || mode == MODE_PREVIEW || mode == MODE_READ; }
 bool filtering() { return mode == MODE_FILTER; }
+bool previewing() { return mode == MODE_PREVIEW; }
+bool reading() { return mode == MODE_READ; }
 
 static bool simpleFilter;
 
@@ -1909,6 +1997,7 @@ static void drawCategories() {
             if (focused) {
                 focusedNow = c.id;
                 skin::pointerRow(ImGui::GetCurrentWindow(), at.x, at.y, at.y + skin::rowHeight());
+                markRow({pg.section, "", c.id, "", ""});
                 hint("%s", c.words.c_str());
             }
             if (chosen) {
@@ -1926,7 +2015,8 @@ static void drawCategories() {
 void endPage() {
     emitTail();
     closeTable();
-    if (!pg.group.empty() && !hiddenBySubmenu()) groupChangedCount[groupKey(pg.section, pg.group)] = pg.changedInGroup;
+    if (!pg.group.empty() && !indexing() && !hiddenBySubmenu())
+        groupChangedCount[groupKey(pg.section, pg.group)] = pg.changedInGroup;
     if (pg.categories && mode == MODE_NORMAL) {
         lastCategories[pg.section] = pg.cats;
         if (pg.activeCategory.empty()) {
@@ -1945,7 +2035,15 @@ void endPage() {
 void group(const char* heading, int flags) {
     emitTail();
     closeTable();
-    if (!pg.group.empty() && !hiddenBySubmenu()) groupChangedCount[groupKey(pg.section, pg.group)] = pg.changedInGroup;
+    if (mode == MODE_PREVIEW) {
+        pg.groupFlags = flags;
+        previewed.emplace_back();
+        previewed.back().name = heading;
+        previewed.back().flags = flags;
+        return;
+    }
+    if (!pg.group.empty() && !indexing() && !hiddenBySubmenu())
+        groupChangedCount[groupKey(pg.section, pg.group)] = pg.changedInGroup;
     pg.group = heading;
     pg.groupFlags = flags;
     pg.changedInGroup = 0;
@@ -2000,7 +2098,7 @@ void group(const char* heading, int flags) {
 }
 
 float resetReserve() {
-    return 0.0f; // no inline Reset any more (Square or Delete resets the cursor's row)
+    return 0.0f; // no inline Reset any more (Start or Delete resets the cursor's row)
 }
 
 bool beginSubmenu(const char* id, const char* label, const char* summary, const char* about, int flags) {
@@ -2009,7 +2107,7 @@ bool beginSubmenu(const char* id, const char* label, const char* summary, const 
     knownSubmenus.insert(submenuKey(pg.section, id));
     if (flags & SIMPLE) simpleSubmenus.insert(submenuKey(pg.section, id));
     if (simpleFilter && !(flags & SIMPLE)) return false;
-    if (mode == MODE_INDEX || mode == MODE_FILTER) {
+    if (mode != MODE_NORMAL) {
         pg.submenu = id;
         pg.submenuLabel = label;
         pg.changedInSubmenu = 0;
@@ -2149,16 +2247,28 @@ static std::string hintText(const char* text) {
     return out;
 }
 
+// The row is the one the full page of the help is of, or one of its category's.
+static bool rowWanted(const char* label, const std::string& keys) {
+    return pg.group == wanted->group &&
+           (wanted->label.empty() || (pg.submenu == wanted->submenu && wanted->label == label && wanted->keys == keys));
+}
+
 static bool rowWithHint(const char* label, const char* keys, int flags, const char* clippedHint) {
     emitTail();
     if (!pg.active) return true; // outside a page (no table): the caller lays it out
     if (simpleFilter && !simpleRow(keys, flags)) return false;
+    if (mode == MODE_PREVIEW) {
+        previewRow(keys);
+        return false;
+    }
     if (pg.categories && mode == MODE_NORMAL && !pg.cats.empty()) {
         Category& c = pg.cats.back();
         if (c.rows++ < 8) c.words += std::string(c.words.empty() ? "" : ", ") + tr(label);
         else if (c.rows == 9) c.words += ", ...";
     }
     if (hiddenBySubmenu()) return false;
+    const std::string keyList = keys != nullptr ? keys : "";
+    if (mode == MODE_READ && !rowWanted(label, keyList)) return false;
     std::vector<const Spec*> specs = specsOf(keys);
     bool isChanged = mode != MODE_INDEX && anyChanged(specs);
     if (isChanged) {
@@ -2172,7 +2282,7 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
         e.submenu = pg.submenu;
         e.group = pg.group;
         e.label = label;
-        e.keys = keys != nullptr ? keys : "";
+        e.keys = keyList;
         entries.push_back(e);
         // The table's description of the row's settings (each value's line too), as specRow writes
         // it: searchable even when this pass cannot open the row's table (the menu drawn transparent
@@ -2196,7 +2306,7 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
             resultHeading(label);
         }
     } else {
-        shown = pg.groupOpen;
+        shown = pg.groupOpen || mode == MODE_READ; // (a Search result's group may be closed)
     }
     if (!shown) return false;
     pendingHeading();
@@ -2213,9 +2323,10 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
     if (!pg.markPending) markBlock();
     pg.markPending = false;
     bool focused = false;
-    if (mode != MODE_INDEX) {
+    if (!indexing()) {
         focused = (int)rowsNow.size() == currentRow;
         rowsNow.push_back({ImGui::GetCursorScreenPos().y, ImGui::GetCursorScreenPos().x, specs});
+        markRow({pg.section, pg.submenu, pg.group, label, keyList});
     }
     bool target = mode == MODE_NORMAL && jump.scroll && jump.section == pg.section && jump.submenu == pg.submenu &&
                   jump.label == label;
@@ -2231,7 +2342,7 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
     pg.alignShift = 0.0f;
     if (!pg.stacked) {
         ImGui::TableSetColumnIndex(1);
-        if (mode != MODE_INDEX) {
+        if (!indexing()) {
             // The value on the right: laid out from last frame's width back from the edge.
             // Pass the full column width to skin::valueWidth() so shifting never shrinks combos.
             pg.alignId = ImGui::GetID(label);
@@ -2251,7 +2362,7 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
             pg.aligned = true;
         }
     }
-    if (isChanged) {
+    if (isChanged && mode != MODE_READ && pg.section >= 0) { // (the setup's pages reset nothing)
         // The description's first line: what it was, and how to get it back.
         // (Each default once: a row of several settings, Game text language's four, says Disc once.)
         std::string defaults;
@@ -2272,6 +2383,11 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
     pg.tailFlags = flags;
     pg.tailNote = nullptr;
     pg.rowChanged = isChanged;
+    skin::setRowChanged(isChanged);
+    if (mode == MODE_READ) {
+        readRows.push_back({label, specs, isChanged, {}, ""});
+        skin::readRow(&readRows.back().control);
+    }
     pg.rowLabel = label;
     pg.rowSpecs = std::move(specs);
     return true;
@@ -2287,13 +2403,15 @@ bool row(const char* label, const char* keys, int flags, const char* clippedHint
 
 void nameLabelsRefresh() {
     static unsigned shown = 0;
+    static int language = -1;
     if (nameLabelBuffers == nullptr || nameValueBuffers == nullptr) return;
     gtNamesOffered(GT_NAME_ORIGINAL); // every release's spellings read first: the id after them
     gtNamesOffered(GT_NAME_JAPANESE);
     gtNameSpelling(0, GT_NAME_DISC);
     const unsigned id = gtNamesSpellingsId();
-    if (id == shown) return;
+    if (id == shown && language == l10nSerial()) return;
     shown = id;
+    language = l10nSerial();
     static const char* const forms[3][2] = {{"Disc", "Disc (%s)"}, {"English", "English (%s)"},
                                             {"Japanese", "Japanese (%s)"}};
     static const int which[3] = {GT_NAME_DISC, GT_NAME_ORIGINAL, GT_NAME_JAPANESE};
@@ -2303,8 +2421,8 @@ void nameLabelsRefresh() {
         for (int k = 0; k < 3; k++) {
             std::array<char, 96>& v = (*nameValueBuffers)[i][k];
             const char* spelling = gtNameSpelling(i, which[k]);
-            if (spelling[0]) snprintf(v.data(), v.size(), forms[k][1], spelling);
-            else snprintf(v.data(), v.size(), "%s", forms[k][0]);
+            if (spelling[0]) snprintf(v.data(), v.size(), tr(forms[k][1]), spelling);
+            else snprintf(v.data(), v.size(), "%s", tr(forms[k][0]));
         }
     }
 }
@@ -2363,7 +2481,7 @@ bool specRow(const char* key, bool disabled, bool keyed) {
     // The table's lines are formats without arguments ("%%" a percent sign), as hint() takes them.
     auto line = [](const char* text) { hint("%s", hintText(tr(text)).c_str()); };
     for (const char* text : s->about) line(text);
-    if (at >= 0 && s->hints != nullptr) line(s->hints[at]);
+    if (at >= 0 && s->hints != nullptr && !reading()) line(s->hints[at]); // (readHelp lists every value's)
     if (keyed) pg.tailNote = s->key.c_str();
     return true;
 }
@@ -2390,6 +2508,7 @@ bool plain() {
                           (pg.categories && (pg.groupFlags & SIMPLE_GROUP));
     if (pg.categories && mode == MODE_NORMAL && simpleOk && !pg.cats.empty() && pg.cats.back().rows == 0)
         pg.cats.back().rows = 1; // (a category of plain blocks alone)
+    if (mode == MODE_PREVIEW && simpleOk && !previewed.empty()) previewed.back().rows++;
     bool shown = simpleOk && mode == MODE_NORMAL && !hiddenBySubmenu() && pg.groupOpen;
     if (shown) {
         pendingHeading();
@@ -2406,16 +2525,28 @@ void fullWidth() {
 }
 
 void noteHint(const char* text) {
-    if (mode == MODE_INDEX && !entries.empty() && entries.back().section == pg.section) {
-        std::string& words = entries.back().text;
-        if (words.find(text) != std::string::npos) return; // (the table's lines, noted as the row registered)
+    auto add = [text](std::string& words) {
         if (!words.empty()) words += "\n";
         words += text;
+    };
+    if (mode == MODE_INDEX && !entries.empty() && entries.back().section == pg.section) {
+        // (not the table's lines again: noted as the row registered)
+        if (entries.back().text.find(text) == std::string::npos) add(entries.back().text);
+    } else if (mode == MODE_READ && pg.tail) {
+        add(readRows.back().text);
     }
 }
 
 bool cursorRowChanged() {
     return currentChanged;
+}
+
+// A row's settings put back to their defaults (true), or the sound for nothing to put back.
+static bool resetRow(const std::vector<const Spec*>& specs) {
+    const bool changed = anyChanged(specs);
+    if (changed) restoreAll(specs);
+    sfx::play(changed ? sfx::CHOOSE : sfx::BUZZ);
+    return changed;
 }
 
 // The box of ownBox() that the cursor is on this frame, and the one that the reset key was pressed on in the last.
@@ -2444,7 +2575,6 @@ bool ownBox(bool changed, const char* standard) {
 }
 
 bool finishPage(float cursorY, bool resetWanted) {
-    bool done = false;
     currentRow = -1;
     for (int i = 0; cursorY != -FLT_MAX && i < (int)rowsNow.size() && rowsNow[i].y <= cursorY; i++) currentRow = i;
     if (currentRow >= 0 && cursorY >= rowsNow[currentRow].endY) currentRow = -1;
@@ -2456,15 +2586,13 @@ bool finishPage(float cursorY, bool resetWanted) {
         skin::pointerRow(ImGui::GetCurrentWindow(), rowsNow[currentRow].labelX, y0, std::min(y1, y0 + skin::rowHeight()));
     }
     box.reset = 0; // (one that its box did not take)
-    if (resetWanted && (currentRow >= 0 || box.here != 0)) {
-        if (currentChanged) {
-            if (box.here != 0) box.reset = box.here;
-            else restoreAll(rowsNow[currentRow].specs);
-            sfx::play(sfx::CHOOSE);
-            done = true;
-        } else {
-            sfx::play(sfx::BUZZ); // nothing to reset there
-        }
+    bool done = false;
+    if (resetWanted && box.here != 0) {
+        done = box.changed;
+        if (done) box.reset = box.here;
+        sfx::play(done ? sfx::CHOOSE : sfx::BUZZ);
+    } else if (resetWanted && currentRow >= 0) {
+        done = resetRow(rowsNow[currentRow].specs);
     }
     box.here = 0;
     rowsNow.clear();
@@ -2518,6 +2646,169 @@ void reset(const char* key) {
     if (s != nullptr) s->restore();
 }
 
+void mainRow(const char* key) {
+    if (mode == MODE_PREVIEW && !previewed.empty()) previewed.back().mainKey = key;
+}
+
+void mainValue(const std::string& words, const char* keys) {
+    if (mode != MODE_PREVIEW || previewed.empty()) return;
+    previewed.back().worded = true;
+    previewed.back().words = words;
+    previewed.back().wordedSpecs = specsOf(keys);
+}
+
+// How many of a category's rows differ. A row whose settings others show too counts by them alone (the
+// Names preset over each name's own row; the other disc's row and Automatic disc swap).
+static int rowsChanged(std::vector<std::vector<const Spec*>>& rows) {
+    std::stable_sort(rows.begin(), rows.end(),
+                     [](const std::vector<const Spec*>& a, const std::vector<const Spec*>& b) { return a.size() < b.size(); });
+    std::set<const Spec*> seen;
+    int n = 0;
+    for (const std::vector<const Spec*>& row : rows) {
+        bool more = false;
+        for (const Spec* s : row) more |= seen.insert(s).second;
+        n += more ? 1 : 0;
+    }
+    return n;
+}
+
+void previewPage(void (*drawPage)(int section), int section, SectionPreview& out) {
+    // Nothing a page draws outside its rows shows either.
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    const bool skipped = window->SkipItems;
+    window->SkipItems = true;
+    previewed.clear();
+    mode = MODE_PREVIEW;
+    drawPage(section);
+    mode = MODE_NORMAL;
+    pg.active = false;
+    window->SkipItems = skipped;
+
+    out = {};
+    std::set<const Spec*> counted;
+    for (const PreviewCategory& c : previewed) {
+        for (const std::vector<const Spec*>& row : c.changed) counted.insert(row.begin(), row.end());
+    }
+    for (PreviewCategory& c : previewed) {
+        if (c.rows == 0) continue; // (not on the page in this settings mode)
+        int n = rowsChanged(c.changed);
+        const Spec* main = c.worded || (c.flags & NO_MAIN) ? nullptr : c.main;
+        bool mainChanged = main != nullptr && main->isChanged();
+        // Settings the words show that no row of the page does (Simple's Shaders has no Shader row; All
+        // effects' are the other categories'): one more, unless they are counted where their rows are.
+        bool elsewhere = false;
+        for (const Spec* s : c.wordedSpecs) {
+            if (!s->isChanged()) continue;
+            mainChanged = true;
+            elsewhere |= counted.count(s) != 0;
+        }
+        if (c.worded && mainChanged && n == 0 && !elsewhere) n = 1;
+        out.changed += n;
+        if (c.name.empty()) continue;
+        PreviewLine line;
+        line.name = tr(c.name.c_str());
+        line.changed = mainChanged || n > 0;
+        if (c.worded || c.main != nullptr || (c.flags & NO_MAIN) || n > 0) {
+            line.value = c.worded ? c.words : main != nullptr ? main->words() : "";
+            if (n > 0 && (!mainChanged || line.value.empty())) {
+                char text[64];
+                snprintf(text, sizeof text, tr("%d changed"), n);
+                line.value = text;
+                line.count = n;
+            } else if (line.value.empty()) {
+                line.value = tr(NC_("value", "Defaults"));
+            }
+        }
+        out.lines.push_back(std::move(line));
+    }
+}
+
+// Pages drawn where nobody sees them, for what their rows say: `pages` draws them.
+template <typename Pages>
+static void runUnseen(Mode pass, Pages pages) {
+    float width = ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextWindowPos(ImVec2(-30000.0f, -30000.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(width, 60000.0f), ImGuiCond_Always);
+    ImGui::Begin("##settings index", nullptr,
+                 ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDecoration |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                     ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoBackground);
+    // Transparent from here, not before Begin: a window begun at alpha 0 skips its items, so no row's
+    // table opens and no description (hint) would reach the index.
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
+    mode = pass;
+    pages();
+    mode = MODE_NORMAL;
+    pg.active = false;
+    ImGui::PopStyleVar();
+    ImGui::End();
+}
+
+void readHelp(void (*drawPage)(int section), const HelpRow& row, bool reset, HelpPage& page) {
+    const bool category = row.label.empty();
+    auto read = [&] {
+        readRows.clear();
+        wanted = &row;
+        runUnseen(MODE_READ, [&] { drawPage(row.section); });
+    };
+    read();
+    if (reset) {
+        resetRow(category || readRows.empty() ? std::vector<const Spec*>() : readRows[0].specs);
+        read();
+    }
+    page.name = tr(category ? row.group.c_str() : row.label.c_str());
+    page.changed = !category && !readRows.empty() && readRows[0].changed;
+    if (readRows.empty()) return;
+    page.lines.clear();
+    if (category) {
+        for (const ReadRow& r : readRows) page.lines.push_back({tr(r.label.c_str()), r.control.value, r.control.changed});
+        return;
+    }
+    const ReadRow& r = readRows[0];
+    const std::vector<std::string>& choices = r.control.choices;
+    const bool onOff = choices == std::vector<std::string>{tr(offOn[0]), tr(offOn[1])};
+    // What it is and its default, when the row shows one setting whose values have words.
+    const Spec* s = nullptr;
+    int settings = 0;
+    for (const Spec* spec : r.specs) {
+        if (!spec->tracked) continue;
+        s = spec;
+        settings++;
+    }
+    if (settings != 1) s = nullptr;
+    if (s != nullptr) {
+        std::string byDefault = s->words(true);
+        if (!r.control.format.empty()) {
+            char text[64];
+            snprintf(text, sizeof text, r.control.format.c_str(), s->fallback());
+            byDefault = text;
+        } else if (onOff && s->names == nullptr) {
+            byDefault = tr(offOn[s->fallback() != 0]); // (a number the row shows as Off and On)
+        }
+        if (!r.control.value.empty() && !byDefault.empty()) {
+            page.lines.push_back({tr(NC_("value", "Now")), r.control.value, r.control.changed});
+            page.lines.push_back({tr("Default"), byDefault});
+            page.lines.push_back({"\n"});
+        }
+    }
+    const bool each = s != nullptr && s->hints != nullptr;
+    const bool list = !each && !onOff && choices.size() > 1 && choices.size() <= 20; // (not a folder's files: hundreds)
+    if (!r.text.empty()) page.lines.push_back({r.text});
+    if (!r.text.empty() && (each || list)) page.lines.push_back({"\n"});
+    if (each) {
+        for (int i = 0; i < s->count; i++) {
+            page.lines.push_back({tr(s->names[i])});
+            page.lines.push_back({hintText(tr(s->hints[i])), "", false, 0, true});
+        }
+    } else if (list) {
+        std::string all;
+        for (const std::string& choice : choices) all += (all.empty() ? "" : ", ") + choice;
+        char text[2048];
+        snprintf(text, sizeof text, tr("Choices: %s"), all.c_str());
+        page.lines.push_back({text});
+    }
+}
+
 void searchPage(void (*drawPage)(int section), int sections) {
     // The box and the filter: rows of their own, before the results.
     if (searchFocus) {
@@ -2556,23 +2847,10 @@ void searchPage(void (*drawPage)(int section), int sections) {
     }
     // Build the index invisibly on first use and after a language or row key change.
     if (query[0] != '\0' && (!indexReady || indexLanguage != l10nLanguage())) {
-        float width = ImGui::GetContentRegionAvail().x;
-        ImGui::SetNextWindowPos(ImVec2(-30000.0f, -30000.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(width, 60000.0f), ImGuiCond_Always);
-        ImGui::Begin("##settings index", nullptr,
-                     ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDecoration |
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                         ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoBackground);
-        // Transparent from here, not before Begin: a window begun at alpha 0 skips its items, so no row's
-        // table opens and no description (hint) would reach the index.
-        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
         entries.clear();
-        mode = MODE_INDEX;
-        for (int s = 0; s < sections; s++) drawPage(s);
-        mode = MODE_NORMAL;
-        pg.active = false;
-        ImGui::PopStyleVar();
-        ImGui::End();
+        runUnseen(MODE_INDEX, [&] {
+            for (int s = 0; s < sections; s++) drawPage(s);
+        });
         indexReady = true;
         indexLanguage = l10nLanguage();
         fprintf(stderr, "ui: search index: %d rows\n", (int)entries.size());
@@ -3329,6 +3607,25 @@ void saveCurrentPreset() {
     sfx::play(sfx::CHOOSE);
 }
 
+// The preset active now (-1: none): of those whose every setting holds, the one that names the
+// most. A preset that names a few of them (Enhanced 60 Hz inside an Enhanced setup) holds too; it
+// shows its change count (`diffs`, each preset's), 0, instead of a second Active.
+int activeOf(int total, std::vector<int>& diffs) {
+    int count = (int)presets().size();
+    diffs.assign(total, 0);
+    int active = -1;
+    size_t activeNames = 0;
+    for (int i = 0; i < total; i++) {
+        diffs[i] = (int)changesOf(i).size();
+        size_t names = i < count ? presets()[i].values.size() : mine().size();
+        if (diffs[i] == 0 && (active < 0 || names > activeNames)) {
+            active = i;
+            activeNames = names;
+        }
+    }
+    return active;
+}
+
 bool beginModal(const char* name) {
     nextModal();
     bool open = ImGui::BeginPopupModal(name, NULL,
@@ -3346,20 +3643,8 @@ void presetRows(bool compact, const char* startingImage) {
     bool haveMine = settingsGet(MINE_KEY) != nullptr && settingsGet(MINE_KEY)[0] != '\0';
     int total = count + (haveMine ? 1 : 0);
     auto presetName = [count](int i) { return i < count ? presets()[i].name : N_("My setup"); };
-    // One preset is the active one: of those whose every setting holds now, the one that names
-    // the most. A preset that names a few of them (Enhanced 60 Hz inside an Enhanced setup)
-    // holds too; it shows its change count, 0, instead of a second Active.
-    std::vector<int> diffs(total);
-    int active = -1;
-    size_t activeNames = 0;
-    for (int i = 0; i < total; i++) {
-        diffs[i] = (int)changesOf(i).size();
-        size_t names = i < count ? presets()[i].values.size() : mine().size();
-        if (diffs[i] == 0 && (active < 0 || names > activeNames)) {
-            active = i;
-            activeNames = names;
-        }
-    }
+    std::vector<int> diffs;
+    const int active = activeOf(total, diffs);
     if (compact && row("Preset", nullptr, SIMPLE)) {
         int current = active >= 0 ? active : total;
         const char* preview = current < total ? tr(presetName(current)) : tr("Current settings");
@@ -3505,6 +3790,16 @@ void presetRows(bool compact, const char* startingImage) {
         }
         ImGui::EndPopup();
     }
+}
+
+int resetAllCount() { return resetAllChanged(); }
+
+const char* activePreset() {
+    const int count = (int)presets().size();
+    const char* saved = settingsGet(MINE_KEY);
+    std::vector<int> diffs;
+    const int active = activeOf(count + (saved != nullptr && saved[0] != '\0' ? 1 : 0), diffs);
+    return active < 0 ? nullptr : active < count ? presets()[active].name : N_("My setup");
 }
 
 int resetAllToDefaults() {

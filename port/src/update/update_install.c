@@ -186,6 +186,10 @@ int updateInstallPlace(UpdateInstallPlace* p, char* why, size_t whySize) {
         say(why, whySize, "a package manager updates this copy");
         return 0;
     }
+    if (updateByLauncher()) {
+        say(why, whySize, "the launcher that started the game updates this copy");
+        return 0;
+    }
 #ifndef __ANDROID__
     if (p->kind == RELEASE_ANDROID) {
         say(why, whySize, "an Android release's file outside Android");

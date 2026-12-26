@@ -462,7 +462,7 @@ int main(int argc, char** argv) {
     setVar("XG_SETTINGS", "none");
     static const char* const OURS[] = {"XG_UPDATE_CHECK", "XG_UPDATE_LAST", "XG_UPDATE_AVAILABLE", "XG_UPDATE_PAGE",
                                        "XG_UPDATE_SKIP", "XG_UPDATE_MANIFEST_DATE", "XG_UPDATE_URL", "XG_UPDATE_SHOW",
-                                       "XG_HEADLESS"};
+                                       "XG_HEADLESS", "RECOMPLAUNCHER"};
     for (size_t i = 0; i < sizeof OURS / sizeof OURS[0]; i++) setVar(OURS[i], NULL);
     if (argc == 3 && (strcmp(argv[1], "--fetch") == 0 || strcmp(argv[1], "--check") == 0)) return manual(argc, argv);
     if (argc != 1) {
@@ -668,6 +668,13 @@ int main(int argc, char** argv) {
     settingsSet("update_check", "ask");
     CHECK(!updateShouldAsk());
     setVar("XG_HEADLESS", NULL);
+    setVar("RECOMPLAUNCHER", "1"); /* a launcher started it: no question, and no check even when on */
+    CHECK(updateByLauncher() && strstr(updateBlocked(), "launcher") != NULL && !updateShouldAsk());
+    settingsSet("update_check", "on");
+    CHECK(!updateDue(now) && !updateStart(1));
+    setVar("RECOMPLAUNCHER", NULL);
+    CHECK(!updateByLauncher() && updateDue(now));
+    settingsSet("update_check", "ask");
     useRelease(path, NULL); /* a development build */
     CHECK(strstr(updateBlocked(), "development") != NULL && !updateShouldAsk());
     settingsSet("update_check", "on");

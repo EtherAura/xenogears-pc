@@ -1458,6 +1458,26 @@ static int listFile(void* user, const UpdateArchiveFile* f, char* why, size_t wh
     return 1;
 }
 
+/* Started by a launcher that updates this copy: never installed from here, whatever the copy could do itself. */
+static void launcherTests(void) {
+    const char* path = "updateinstalltest-release.txt";
+    static const char text[] = "version=2026.11.27\nkind=tarball\n";
+    CHECK(SDL_SaveFile(path, text, sizeof text - 1));
+    testSetEnv("XG_RELEASE_FILE", path);
+    releaseForget();
+    UpdateInstallPlace place;
+    char why[256] = "";
+    testSetEnv("RECOMPLAUNCHER", "1");
+    CHECK(!updateInstallPlace(&place, why, sizeof why) && strstr(why, "launcher") != NULL);
+    testSetEnv("RECOMPLAUNCHER", "0");
+    why[0] = '\0';
+    updateInstallPlace(&place, why, sizeof why); /* (it may have another reason here, such as no way to download) */
+    CHECK(strstr(why, "launcher") == NULL);
+    testSetEnv("XG_RELEASE_FILE", "none");
+    releaseForget();
+    SDL_RemovePath(path);
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && strcmp(argv[1], "--unpack") == 0) {
         char top[256], why[256] = "";
@@ -1481,6 +1501,7 @@ int main(int argc, char** argv) {
     refusalTests();
     failedUndoTests();
     installTests();
+    launcherTests();
     free(S.asset.b);
     if (failures) {
         printf("updateinstalltest: %d failure(s)\n", failures);

@@ -301,10 +301,90 @@ static const char* schemaTrusted(uint64_t hash, const uint8_t* json, size_t n, i
     return NULL;
 }
 
-/* Whether hash names this build's own schema (read, and usable). */
-static int ownHashIs(uint64_t hash) {
-    char why[300];
-    return ownSchema(why, sizeof why) != NULL && own.hash == hash;
+/* A writer's schema in the save folder: there, whole, and one of those above. */
+typedef enum { FILED_OK, FILED_MISSING, FILED_DAMAGED, FILED_UNTRUSTED } Filed;
+
+/* The schema named hash read from the save folder, and why it may be read (schemaTrusted): its JSON (malloc'd)
+ * with FILED_OK alone. */
+static Filed filedSchema(uint64_t hash, uint8_t** json, size_t* n, const char** trust) {
+    char path[1100], err[200];
+    int mac = 0;
+    *json = NULL;
+    *n = 0;
+    *trust = NULL;
+    if (!stateSchemaFilePath(hash, path, sizeof path) || !isRegularFile(path)) {
+        return FILED_MISSING;
+    }
+    Filed found = FILED_OK;
+    if (!stateSchemaFileReadTrusted(path, json, n, &mac, err, sizeof err) || stateHash(*json, *n, 0) != hash) {
+        found = FILED_DAMAGED; /* (or another version's under this name) */
+    } else if ((*trust = schemaTrusted(hash, *json, *n, mac)) == NULL) {
+        found = FILED_UNTRUSTED;
+    }
+    if (found != FILED_OK) {
+        free(*json);
+        *json = NULL;
+        *n = 0;
+    }
+    return found;
+}
+
+/* The same for the slot list, which asks often: a look reads the file whole (about 2 MB packed), so a good
+ * schema is remembered while its file and its MAC's stay as they were. A refusal is not: the read may have failed
+ * for a moment only (another program at the file), and the state would be refused until the next start. */
+static Filed filedFound(uint64_t hash) {
+    static struct {
+        uint64_t hash;
+        SDL_PathInfo file, mac; /* (file.type SDL_PATHTYPE_NONE: a free entry) */
+    } good[STATE_SLOTS + 2]; /* a schema per slot at most, and the kept states' */
+    static int next;
+    const int count = (int)(sizeof good / sizeof good[0]);
+    char path[1100], macPath[1110];
+    SDL_PathInfo file, mac;
+    if (!stateSchemaFilePath(hash, path, sizeof path) || !SDL_GetPathInfo(path, &file) ||
+        file.type != SDL_PATHTYPE_FILE) {
+        return FILED_MISSING;
+    }
+    snprintf(macPath, sizeof macPath, "%s.mac", path);
+    if (!SDL_GetPathInfo(macPath, &mac)) {
+        SDL_zero(mac);
+    }
+    int at = 0;
+    while (at < count && (good[at].file.type == SDL_PATHTYPE_NONE || good[at].hash != hash)) {
+        at++;
+    }
+    if (at < count && good[at].file.size == file.size && good[at].file.modify_time == file.modify_time &&
+        good[at].mac.size == mac.size && good[at].mac.modify_time == mac.modify_time) {
+        return FILED_OK;
+    }
+    uint8_t* json;
+    size_t n;
+    const char* trust;
+    Filed found = filedSchema(hash, &json, &n, &trust);
+    free(json);
+    if (found == FILED_OK) {
+        if (at == count) {
+            at = next;
+            next = (next + 1) % count;
+        }
+        good[at].hash = hash;
+        good[at].file = file;
+        good[at].mac = mac;
+    }
+    return found;
+}
+
+/* Why a writer's schema converts nothing here (not FILED_OK): the slot list has 160 characters for it. */
+static void filedRefusal(Filed found, const char* writer, uint64_t hash, char* why, size_t size) {
+    static const char* const formats[] = {
+        [FILED_MISSING] = "saved by %s: the schema of that version is missing from the save folder "
+                          "(schemas/%016llx.xgschema)",
+        [FILED_DAMAGED] = "saved by %s: its schema in the save folder (schemas/%016llx.xgschema) is damaged or "
+                          "cannot be read",
+        [FILED_UNTRUSTED] = "saved by %s: its schema (schemas/%016llx.xgschema) is not trusted: neither a published "
+                            "release's nor filed by this installation",
+    };
+    snprintf(why, size, formats[found], writer, (unsigned long long)hash);
 }
 
 /* The read-only ranges as this process has them (the schema rebased by its load bias: its own addresses). */
@@ -457,7 +537,7 @@ void statePortableWriter(const StateHeader* h, char* out, size_t size) {
 }
 
 int statePortableCanLoad(const StateHeader* h, const char* path, char* why, size_t whySize) {
-    char writer[64], err[200], schema[1100];
+    char writer[64], err[300];
     statePortableWriter(h, writer, sizeof writer);
     StatePortable p;
     if (!(h->flags & STATE_FLAG_PORTABLE)) {
@@ -475,12 +555,17 @@ int statePortableCanLoad(const StateHeader* h, const char* path, char* why, size
         snprintf(why, whySize, "saved by %s: this build has no state schema, so it cannot convert states", writer);
         return 0;
     }
-    if (ownHashIs(hash)) {
+    if (ownSchema(err, sizeof err) == NULL) { /* (the log has why) */
+        snprintf(why, whySize, "saved by %s: this build's state schema cannot be used, so it cannot convert states",
+                 writer);
+        return 0;
+    }
+    if (hash == own.hash) {
         return 1; /* this build's schema: its own copy, not the folder's */
     }
-    if (!stateSchemaFilePath(hash, schema, sizeof schema) || !isRegularFile(schema)) {
-        snprintf(why, whySize, "saved by %s: the schema of that version is missing from the save folder "
-                 "(schemas/%016llx.xgschema)", writer, (unsigned long long)hash);
+    Filed found = filedFound(hash);
+    if (found != FILED_OK) {
+        filedRefusal(found, writer, hash, why, whySize);
         return 0;
     }
     return 1;
@@ -494,17 +579,13 @@ static void logWarnings(const char* side, const StateConvertWarning* w, int32_t 
 
 int statePortableConvert(const StateHeader* h, const uint8_t* body, const char* path, const uint8_t* now,
                          size_t nowSize, StateConvertResult* out, char* why, size_t whySize) {
-    char writer[64], err[300], schemaPath[1100] = "";
+    char writer[64], err[300];
     memset(out, 0, sizeof(*out));
     if (!statePortableCanLoad(h, path, why, whySize)) {
         return 0;
     }
     statePortableWriter(h, writer, sizeof writer);
-    const StateSchema* mine = ownSchema(err, sizeof err);
-    if (mine == NULL) {
-        snprintf(why, whySize, "saved by %s: %s", writer, err);
-        return 0;
-    }
+    const StateSchema* mine = ownSchema(err, sizeof err); /* (there: statePortableCanLoad) */
     uint64_t t0 = SDL_GetTicksNS();
     StatePortable p;
     uint8_t* json = NULL;
@@ -516,7 +597,7 @@ int statePortableConvert(const StateHeader* h, const uint8_t* body, const char* 
         return 0;
     }
     const char* trust = NULL;
-    int filed = 0;
+    Filed found;
     if (p.schemaHash == own.hash) {
         /* this build's own: from where this build has it, never the folder's copy */
         json = readSchema(ownPath(), &n);
@@ -525,13 +606,8 @@ int statePortableConvert(const StateHeader* h, const uint8_t* body, const char* 
         } else {
             trust = "this build's";
         }
-    } else if (!stateSchemaFilePath(p.schemaHash, schemaPath, sizeof schemaPath) ||
-               !stateSchemaFileReadTrusted(schemaPath, &json, &n, &filed, err, sizeof err) ||
-               stateHash(json, n, 0) != p.schemaHash) {
-        snprintf(why, whySize, "saved by %s: its schema in the save folder (%s) is damaged", writer, schemaPath);
-    } else if ((trust = schemaTrusted(p.schemaHash, json, n, filed)) == NULL) {
-        snprintf(why, whySize, "saved by %s: its schema (schemas/%016llx.xgschema) is not one this installation "
-                 "trusts: neither a published release's nor one it saved", writer, (unsigned long long)p.schemaHash);
+    } else if ((found = filedSchema(p.schemaHash, &json, &n, &trust)) != FILED_OK) {
+        filedRefusal(found, writer, p.schemaHash, why, whySize); /* (the file changed since the list's look at it) */
     }
     if (trust == NULL) {
         /* (why says it) */

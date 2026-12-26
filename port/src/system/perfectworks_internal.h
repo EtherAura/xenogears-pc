@@ -22,6 +22,9 @@ enum PwPart {
     PWP_PARTS
 };
 
+/* The detected parts' names for startup and F1, in enum order. The disc's identity selects the fixes label. */
+int perfectWorksPartNames(int perfectWorks, const char* names[PWP_PARTS]);
+
 /* A place in one of PW's modules that differs from the release exactly when the part is on the disc. */
 typedef struct {
     int part;           /* enum PwPart */

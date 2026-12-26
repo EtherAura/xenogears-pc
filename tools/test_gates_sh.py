@@ -713,8 +713,15 @@ class ConfigureDefault(StandInBuilds):
         out = self.run_gates(self.PIE + '\nTESTS=1\ntouch build/pie/state_schema.json\n' + state_gate.group(),
                              only="state-compat", require="state-compat", STATE_HISTORY="all",
                              XG_STATE_COMPAT_WORK="compat-work",
-                             XG_STATE_COMPAT_CASES="us-original/disc2 us-enhanced/field")
+                             XG_STATE_COMPAT_CASES="us-original/disc2 us-enhanced/field",
+                             XG_STATE_COMPAT_MAX_OLDER="4", XG_STATE_COMPAT_BACKWARD_RECENT="1")
         self.assertIn("--new build/pie --case us-original/disc2 --case us-enhanced/field --work compat-work ", out[1])
+        self.assertIn("--max-older 4 --backward-recent 1 ", out[1])
+        scoped = self.run_gates(self.PIE + '\nTESTS=1\ntouch build/pie/state_schema.json\n' + state_gate.group(),
+                                only="state-compat", require="state-compat", STATE_HISTORY="latest",
+                                XG_STATE_COMPAT_WORK="compat-work")
+        self.assertNotIn("--max-older", scoped[1])
+        self.assertNotIn("--backward-recent", scoped[1])
 
     def test_without_address_randomisation_both_skip_and_nothing_is_built(self):
         off = "kernel.randomize_va_space is 0"

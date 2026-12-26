@@ -134,6 +134,7 @@ static struct {
     GpuDisplay last;
     int lastTargetW, lastTargetH;
     PresentMap map; /* where the last picture went */
+    int32_t clip[4]; /* the part of the target where it may show */
 } pr;
 
 /* ---- options -------------------------------------------------------------------- */
@@ -770,8 +771,11 @@ static struct {
     SDL_SpinLock lock;
     char text[256], why[256]; /* in the menu's language */
     uint64_t openedNs, postedNs;
+    /* Only the game thread uses these fields, before handing off the picture. */
     int uiDraws; /* presentNoticeDrawer */
-    int below;   /* the panel's bottom (presentConstants), for the window below it */
+    int below;   /* bottom of the performance panel, for the notice window and title */
+    int noteBottom; /* bottom of a bitmap note drawn alone, for the title only */
+    uint64_t cardUntilMs;
 } nt;
 
 /* English text without an NC_() context ("context\004text"). */
@@ -875,7 +879,19 @@ int presentNoticeGet(PresentNotice* out) {
 }
 
 int presentNoticeActive(void) {
+    /* A non-cacheable picture invalidates the held copy in presentPicture.
+     * The first picture after expiry therefore draws once, without the card,
+     * and becomes the new held copy. */
+    if (nt.cardUntilMs && SDL_GetTicks() < nt.cardUntilMs) return 1;
     return nt.uiDraws && presentNoticeGet(NULL);
+}
+
+void presentTitleCardUntil(uint64_t untilMs) {
+    nt.cardUntilMs = untilMs;
+}
+
+int presentPanelBottom(void) {
+    return nt.below ? nt.below : nt.noteBottom;
 }
 
 void presentNoticeDrawer(int ui) {
@@ -1058,6 +1074,8 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
     memcpy(pc->dest, lay.dest, sizeof(pc->dest));
     memcpy(pc->clip, lay.clip, sizeof(pc->clip));
     memcpy(pr.map.dest, lay.dest, sizeof(pr.map.dest));
+    memcpy(pr.clip, pc->clip, sizeof(pr.clip));
+    if (!pc->enabled) pr.clip[2] = pr.clip[3] = 0;
     pr.map.srcW = pc->disp[2];
     pr.map.srcH = pc->disp[3];
     pr.map.margin = pc->src ? wideCurrentView()->m : 0;
@@ -1080,7 +1098,8 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
      * game's message window: presentNoticeDrawer). */
     char line[sizeof(pr.note)] = "";
     if (bits != NULL) {
-        nt.below = 0; /* (the panel's, drawn below: the target's pass, not a size query's) */
+        /* Size queries leave the target's corner measurements alone. */
+        nt.below = nt.noteBottom = 0;
     }
     SDL_LockSpinlock(&nt.lock);
     if (!nt.uiDraws && pr.noteLeft > 0) {
@@ -1137,6 +1156,7 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
     if (words == 0) {
         return 0;
     }
+    nt.noteBottom = (NOTE_MARGIN + bh) * scale;
     pc->osd[0] = NOTE_MARGIN * scale;
     pc->osd[1] = NOTE_MARGIN * scale;
     pc->osd[2] = bw * scale;
@@ -1144,6 +1164,22 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
     pc->osdScale = scale;
     pc->osdStride = bw;
     return words;
+}
+
+int presentPictureRect(int rect[4]) {
+    for (int i = 0; i < 2; ++i) {
+        int start = pr.map.dest[i], end = start + pr.map.dest[i + 2];
+        int clipEnd = pr.clip[i] + pr.clip[i + 2];
+        if (start < pr.clip[i]) start = pr.clip[i];
+        if (end > clipEnd) end = clipEnd;
+        int limit = i ? pr.lastTargetH : pr.lastTargetW;
+        if (start < 0) start = 0;
+        if (end > limit) end = limit;
+        if (end <= start) return 0;
+        rect[i] = start;
+        rect[i + 2] = end - start;
+    }
+    return 1;
 }
 
 int presentWindowToDisplay(float x, float y, float* dx, float* dy) {

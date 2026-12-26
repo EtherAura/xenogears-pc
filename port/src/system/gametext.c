@@ -1884,6 +1884,28 @@ static int textBytes(const u8* s, int max) {
     return at < max ? at + 1 : 0;
 }
 
+static int upperAscii(u8 c) {
+    return c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
+}
+
+s32 pcGameTextCompare(const u8* a, const u8* b) {
+    enum { max = 4096 }; /* As in packEncoded. Each code takes at most three UTF-8 bytes. */
+    char left[3 * max + 1], right[3 * max + 1];
+    if (a == b) return 0;
+    if (gtTextToUtf8(THIS_REGION, a, max, left, sizeof left) &&
+        gtTextToUtf8(THIS_REGION, b, max, right, sizeof right)) {
+        for (int i = 0; left[i] || right[i]; i++) {
+            int difference = upperAscii((u8)left[i]) - upperAscii((u8)right[i]);
+            if (difference) return difference;
+        }
+    }
+    /* A second byte of a glyph can itself be zero. */
+    int na = textBytes(a, max), nb = textBytes(b, max);
+    if (!na || !nb) return strncmp((const char*)a, (const char*)b, max);
+    int order = memcmp(a, b, (size_t)(na < nb ? na : nb));
+    return order ? order : na - nb;
+}
+
 /* The text with the player's spellings (made once for these choices, kept in the arena: the game keeps
  * pointers to it, a save state restores it); `text` itself when none changes. */
 static u8* namesText(u8* text, unsigned scope) {

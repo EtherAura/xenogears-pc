@@ -359,6 +359,21 @@ static const char* partName(const char* module) {
     return module;
 }
 
+/* Build both lists directly in the notice so neither has a smaller limit of its own. */
+static void appendText(char* out, size_t size, const char* text) {
+    if (size > 0) {
+        size_t at = strlen(out);
+        snprintf(out + at, size - at, "%s", text);
+    }
+}
+
+static void appendNames(char* out, size_t size, const char* const* names, int count) {
+    for (int i = 0; i < count; i++) {
+        if (i) appendText(out, size, i == count - 1 ? " and " : ", ");
+        appendText(out, size, names[i]);
+    }
+}
+
 int portDataNotice(char* out, size_t size) {
     if (size > 0) {
         out[0] = '\0';
@@ -367,14 +382,14 @@ int portDataNotice(char* out, size_t size) {
         return 0;
     }
     const char* who = report.mod[0] ? report.mod : "This disc";
-    if (report.perfectWorks && perfectWorksSetting()) {
+    int enabled = perfectWorksSetting();
+    if (report.perfectWorks && enabled) {
         snprintf(out, size,
                  "%s plays as Perfect Works. The port uses the disc's data and its own code for the features "
                  "it detects (F1 > Gameplay > Perfect Works).",
                  who);
         return 1;
     }
-    char parts[256] = "";
     const char* seen[PORT_DATA_CHANGES];
     int count = 0;
     for (int i = 0; i < report.changes; i++) {
@@ -392,27 +407,27 @@ int portDataNotice(char* out, size_t size) {
         }
         seen[count++] = part;
     }
-    for (int k = 0; k < count; k++) {
-        size_t at = strlen(parts);
-        snprintf(parts + at, sizeof parts - at, "%s%s", k == 0 ? "" : k == count - 1 ? " and " : ", ", seen[k]);
-    }
-    int fixes = perfectWorksPartOnDisc(PWP_BATTLE_FIXES);
-    int controls = perfectWorksPartOnDisc(PWP_JP_CONTROLS);
-    if ((fixes || controls) && perfectWorksSetting()) {
-        const char* shared = fixes && controls ? "battle fixes and Japanese controls"
-                                              : fixes ? "battle fixes" : "Japanese controls";
-        snprintf(out, size,
-                 "%s is modified. The port uses the disc's data and provides %s in its own code. "
-                 "It does not run the disc's modified code%s%s.%s",
-                 who, shared, count ? " for " : "", parts, controls ? " Your control settings still apply." : "");
+    const char* shared[PWP_PARTS];
+    int features = enabled ? perfectWorksPartNames(report.perfectWorks, shared) : 0;
+    if (features) {
+        snprintf(out, size, "%s is modified. The port uses the disc's data and provides ", who);
+        appendNames(out, size, shared, features);
+        appendText(out, size, " in its own code. It does not run the disc's modified code");
+        if (count) {
+            appendText(out, size, " for ");
+            appendNames(out, size, seen, count);
+        }
+        appendText(out, size, ".");
+        if (perfectWorksPartOnDisc(PWP_JP_CONTROLS)) appendText(out, size, " Your control settings still apply.");
     } else if (count == 0) {
         snprintf(out, size, "%s is modified. The port plays its changes, all of them data, as the mod made them.",
                  who);
     } else {
         snprintf(out, size,
                  "%s is modified. The port plays its data (text, places, enemies, items) as the mod made it. "
-                 "The mod's changes to the program code of %s do not apply: the port runs its own code.",
-                 who, parts);
+                 "The mod's changes to the program code of ", who);
+        appendNames(out, size, seen, count);
+        appendText(out, size, " do not apply: the port runs its own code.");
     }
     return 1;
 }

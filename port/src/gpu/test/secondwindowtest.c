@@ -1,0 +1,195 @@
+/* Real SDL windows and software renderer, no display or Vulkan device. */
+#include <SDL3/SDL.h>
+
+#include "gpu/secondwindow.h"
+#include "system/secondscreen.h"
+#include "system/settings.h"
+#include "test/env.h"
+
+static int checks;
+#define CHECK_DETAIL SDL_GetError()
+#include "test/check.h"
+
+static SDL_Window* game;
+SDL_Window* presentWindow(void) { return game; }
+
+static int windows(int count, SDL_Window** other) {
+    int n;
+    SDL_Window** all = SDL_GetWindows(&n);
+    CHECK(all && n == count);
+    if (other) {
+        *other = all[0] == game ? all[1] : all[0];
+        CHECK(*other && *other != game);
+    } else {
+        CHECK(all[0] == game);
+    }
+    SDL_free(all);
+    return 0;
+}
+
+/* Run for the game alone, then for each window with both open. CLOSE is
+ * checked separately because it changes the window count or the event. */
+static int events(SDL_WindowID id, int other) {
+    for (Uint32 type = SDL_EVENT_WINDOW_FIRST; type <= SDL_EVENT_WINDOW_LAST; type++) {
+        if (type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) continue;
+        SDL_Event e = {.window = {.type = type, .windowID = id}};
+        int focus = type == SDL_EVENT_WINDOW_FOCUS_GAINED || type == SDL_EVENT_WINDOW_FOCUS_LOST;
+        CHECK(secondWindowEvent(&e) == (other && !focus));
+        CHECK(e.type == type);
+    }
+    SDL_Event pointer[] = {
+        {.motion = {.type = SDL_EVENT_MOUSE_MOTION, .windowID = id}},
+        {.button = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .windowID = id}},
+        {.button = {.type = SDL_EVENT_MOUSE_BUTTON_UP, .windowID = id, .which = SDL_TOUCH_MOUSEID}},
+        {.wheel = {.type = SDL_EVENT_MOUSE_WHEEL, .windowID = id}},
+        {.tfinger = {.type = SDL_EVENT_FINGER_DOWN, .windowID = id}},
+        {.tfinger = {.type = SDL_EVENT_FINGER_MOTION, .windowID = id}},
+        {.tfinger = {.type = SDL_EVENT_FINGER_UP, .windowID = id}},
+        {.tfinger = {.type = SDL_EVENT_FINGER_CANCELED, .windowID = id}},
+    };
+    for (int i = 0; i < (int)SDL_arraysize(pointer); i++) {
+        CHECK(secondWindowEvent(&pointer[i]) == other);
+    }
+    SDL_Event pass[] = {
+        {.key = {.type = SDL_EVENT_KEY_DOWN, .windowID = id}},
+        {.key = {.type = SDL_EVENT_KEY_UP, .windowID = id}},
+        {.text = {.type = SDL_EVENT_TEXT_INPUT, .windowID = id}},
+        {.gbutton = {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .which = id}},
+        {.gbutton = {.type = SDL_EVENT_GAMEPAD_BUTTON_UP, .which = id}},
+        {.gaxis = {.type = SDL_EVENT_GAMEPAD_AXIS_MOTION, .which = id}},
+        {.gdevice = {.type = SDL_EVENT_GAMEPAD_ADDED, .which = id}},
+        {.gdevice = {.type = SDL_EVENT_GAMEPAD_REMOVED, .which = id}},
+        {.type = SDL_EVENT_QUIT},
+    };
+    for (int i = 0; i < (int)SDL_arraysize(pass); i++) {
+        Uint32 type = pass[i].type;
+        CHECK(!secondWindowEvent(&pass[i]) && pass[i].type == type);
+    }
+    return 0;
+}
+
+static SDL_Color pixels[224][320];
+
+/* Check every output pixel, including all four edges of the black bars. */
+static int readback(SDL_Renderer* r, int w, int h, int scale) {
+    int width, height;
+    secondWindowSize(&width, &height);
+    CHECK(width == w && height == h);
+    SDL_Surface* raw = SDL_RenderReadPixels(r, NULL);
+    CHECK(raw && raw->w == w && raw->h == h);
+    SDL_Surface* s = SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(raw);
+    CHECK(s);
+    int left = (w - 320 * scale) / 2, top = (h - 224 * scale) / 2;
+    for (int y = 0; y < h; y++) {
+        const Uint8* row = (const Uint8*)s->pixels + y * s->pitch;
+        for (int x = 0; x < w; x++) {
+            SDL_Color want = {0, 0, 0, 255};
+            if (scale > 0 && x >= left && x < left + 320 * scale && y >= top && y < top + 224 * scale) {
+                want = pixels[(y - top) / scale][(x - left) / scale];
+            }
+            if (SDL_memcmp(row + x * 4, &want, 4)) {
+                fprintf(stderr, "secondwindowtest: wrong pixel at %d,%d of %dx%d\n", x, y, w, h);
+                SDL_DestroySurface(s);
+                return 1;
+            }
+        }
+    }
+    SDL_DestroySurface(s);
+    return 0;
+}
+
+static int drawing(SDL_Window* window) {
+    SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+    CHECK((flags & SDL_WINDOW_RESIZABLE) && (flags & SDL_WINDOW_NOT_FOCUSABLE));
+    SDL_Renderer* r = SDL_GetRenderer(window);
+    int sync;
+    CHECK(r && SDL_GetRenderVSync(r, &sync) && sync == 0);
+    for (int y = 0; y < 224; y++) {
+        for (int x = 0; x < 320; x++) pixels[y][x] = (SDL_Color){x, y, x ^ y, 255};
+    }
+    secondWindowShow(pixels, 320, 224);
+    CHECK(readback(r, 640, 448, 2) == 0);
+
+    SDL_Event e = {.window = {.type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, .windowID = SDL_GetWindowID(window)}};
+    CHECK(SDL_SetWindowSize(window, 555, 381));
+    CHECK(secondWindowEvent(&e));
+    CHECK(readback(r, 555, 381, 1) == 0);
+    CHECK(SDL_SetWindowSize(window, 801, 503));
+    CHECK(secondWindowEvent(&e));
+    CHECK(readback(r, 801, 503, 2) == 0);
+
+    /* Clear the target so a missed redraw cannot pass on the last frame. */
+    CHECK(SDL_RenderClear(r));
+    e.type = SDL_EVENT_WINDOW_RESTORED;
+    CHECK(secondWindowEvent(&e));
+    CHECK(readback(r, 801, 503, 2) == 0);
+    CHECK(SDL_HideWindow(window));
+    CHECK(SDL_RenderClear(r));
+    pixels[0][0] = (SDL_Color){253, 127, 3, 255};
+    secondWindowShow(pixels, 320, 224);
+    e.type = SDL_EVENT_WINDOW_EXPOSED;
+    CHECK(secondWindowEvent(&e));
+    CHECK(readback(r, 801, 503, 0) == 0); /* hidden, still clear */
+    CHECK(SDL_ShowWindow(window));
+    CHECK(secondWindowEvent(&e));
+    CHECK(readback(r, 801, 503, 2) == 0);
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    CHECK(argc == 2);
+    CHECK(testSetEnv("SDL_VIDEO_DRIVER", "dummy") == 0);
+    CHECK(testSetEnv("SDL_RENDER_DRIVER", "software") == 0);
+    CHECK(testSetEnv("XG_SETTINGS", argv[1]) == 0);
+    CHECK(testSetEnv("XG_HEADLESS", "0") == 0);
+    CHECK(testSetEnv("XG_SECOND_SCREEN", "") == 0);
+    CHECK(SDL_Init(SDL_INIT_VIDEO));
+    game = SDL_CreateWindow("game", 320, 224, 0);
+    CHECK(game);
+    SDL_WindowID id = SDL_GetWindowID(game);
+    SDL_Event close = {.window = {.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED, .windowID = id}};
+    secondScreenVBlank();
+    CHECK(windows(1, NULL) == 0);
+    CHECK(events(id, 0) == 0);
+    CHECK(!secondWindowEvent(&close) && close.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED);
+
+    settingsSet("second_screen", "window");
+    secondScreenVBlank();
+    SDL_Window* other;
+    CHECK(secondScreenOpen() && windows(2, &other) == 0);
+    CHECK(events(id, 0) == 0);
+    CHECK(events(SDL_GetWindowID(other), 1) == 0);
+    CHECK(drawing(other) == 0);
+    CHECK(!secondWindowEvent(&close) && close.type == SDL_EVENT_QUIT);
+    CHECK(secondScreenOpen() && !SDL_strcmp(settingsGet("second_screen"), "window"));
+
+    close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+    close.window.windowID = SDL_GetWindowID(other);
+    CHECK(secondWindowEvent(&close));
+    CHECK(!secondScreenOpen() && !SDL_strcmp(settingsGet("second_screen"), "off"));
+    char* saved = SDL_LoadFile(argv[1], NULL);
+    CHECK(saved && SDL_strstr(saved, "# second_screen:") && SDL_strstr(saved, "second_screen=off"));
+    SDL_free(saved);
+    secondScreenVBlank();
+    CHECK(windows(1, NULL) == 0);
+    settingsSet("second_screen", "window");
+    secondScreenVBlank();
+    CHECK(secondScreenOpen() && windows(2, &other) == 0);
+    CHECK(secondWindowOpen() && windows(2, &other) == 0); /* open twice, one second window */
+    secondWindowClose();
+    CHECK(windows(1, NULL) == 0);
+    CHECK(!SDL_strcmp(settingsGet("second_screen"), "window")); /* shutdown keeps the choice */
+
+    /* A renderer failure cleans up the new window. Even a working driver
+     * later in this run must not cause another attempt. */
+    CHECK(SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "missing-renderer", SDL_HINT_OVERRIDE));
+    CHECK(!secondWindowOpen() && !secondScreenOpen() && windows(1, NULL) == 0);
+    CHECK(SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE));
+    CHECK(!secondWindowOpen() && windows(1, NULL) == 0);
+    CHECK(!SDL_strcmp(settingsGet("second_screen"), "window"));
+    SDL_DestroyWindow(game);
+    SDL_Quit();
+    printf("secondwindowtest: %d checks passed\n", checks);
+    return 0;
+}

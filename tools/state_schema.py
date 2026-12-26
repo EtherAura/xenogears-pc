@@ -518,6 +518,16 @@ def dwarfdump() -> str:
     raise SystemExit("state_schema: no llvm-dwarfdump (install LLVM or the Android NDK)")
 
 
+# A variable's place that is not the address of the whole of it: Clang stores a static that only ever holds two values
+# as which of the two, in one byte (DW_OP_deref_size), and takes an array or a struct apart (DW_OP_piece). Address 0:
+# what the link left out. A local pointer whose value is a fixed address ends in DW_OP_stack_value right after the
+# address (no dereference or piece) and is not stored in memory at all.
+TORN_PLACE = re.compile(
+    r"(?:DW_OP_addr 0x0*[1-9a-f][0-9a-f]*|DW_OP_addrx 0x[0-9a-f]+)"
+    r"(?:, DW_OP_plus_uconst 0x[0-9a-f]+)?, (?:DW_OP_deref|DW_OP_(?:bit_)?piece)"
+)
+
+
 def parse_value(v: str):
     """An attribute's value: a string, a reference (offset), a number, an address location, a flag."""
     if v.startswith('"'):
@@ -1798,26 +1808,42 @@ def main() -> int:
             off = d["attrs"].get("DW_AT_type")
         return False
 
+    def game_c(f):
+        """Whether a source is the game's C: src/ or engine/src/, and the port's own of it, port/src/game/."""
+        return "/port/src/game/" in f or ("/src/" in f and "/port/" not in f and not f.startswith("/usr/"))
+
     # ---- variables with a fixed address ------------------------------------------------------
     variables = []
+    torn = set()  # what a state must carry, but is not whole at one address (below)
     for off, d in dies.items():
         if d["tag"] != "DW_TAG_variable":
             continue
         loc = d["attrs"].get("DW_AT_location")
-        if not (isinstance(loc, tuple) and loc[0] == "addr"):
+        fixed = isinstance(loc, tuple) and loc[0] == "addr"
+        if not fixed and not (isinstance(loc, str) and TORN_PLACE.search(loc)):
             continue
         a = resolved(d)
         name = a.get("DW_AT_name")
         if not name:
             continue
-        addr = loc[1]
-        mod, kind = module_of(addr)
         f = str(a.get("DW_AT_decl_file", ""))
         rel = f.split("/port/src/", 1)[1] if "/port/src/" in f else None
+        if not fixed:
+            if game_c(f) or (rel, name) in inv:
+                torn.add(name)
+            continue
+        addr = loc[1]
+        mod, kind = module_of(addr)
         variables.append({"name": name, "addr": addr, "type": a.get("DW_AT_type"), "size": types.size(a.get("DW_AT_type")),
                           "module": mod, "section": kind, "file": f, "platform": rel,
                           "external": a.get("DW_AT_external") is True,
                           "retail": retail_of(mod, name) if mod else None, "const": is_const(a.get("DW_AT_type"))})
+
+    if torn and portable_why is None:
+        portable_why = (f"{len(torn)} variables of a state are not whole at one address "
+                        f"({', '.join(sorted(torn)[:5])}{', ...' if len(torn) > 5 else ''}): Clang keeps them so with "
+                        "-fkeep-persistent-storage-variables (port/CMakeLists.txt)")
+        print(f"state_schema: warning: this build's slots stay in it: {portable_why}", file=sys.stderr)
 
     # The generated sources define the asm-defined data as byte arrays (gen/: u8 gameState[0x2358]); the
     # headers declare their real types. A declaration's type of the same size is the one to encode by.

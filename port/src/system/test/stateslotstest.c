@@ -70,6 +70,8 @@ int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int
     return LOADS_RAW;
 }
 const char* stateUsableRefusal(void) { return missingDisc; }
+int stateUsableOtherVersionOnly(void) { return 0; } /* (stateusabletest.c has it) */
+const char* stateUnreadable(const char* why) { abort(); } /* (for such a state alone) */
 static const char* dropSavePath;
 static int dropSaveCalls;
 static int droppedSlot;

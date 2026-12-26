@@ -1,9 +1,9 @@
 /*
  * Save states (savestate.h): a state's contents, capture and restore, the
- * requests and their serving at the park. The files written in the
- * background and the slots are stateslots.c's, the last safe point's state
- * kept in memory stateanchor.c's, the headless harness stateharness.c's
- * (savestate_internal.h between them).
+ * requests and their serving at the park. Whether a state loads here is
+ * stateusable.c's, the files written in the background and the slots
+ * stateslots.c's, the last safe point's state kept in memory stateanchor.c's,
+ * the headless harness stateharness.c's (savestate_internal.h between them).
  *
  * A state's body is a series of chunks, each a tag (a byte of length, the
  * text), a u32 size and the bytes:
@@ -44,7 +44,6 @@
 #include "../card/card.h"
 #include "../cd/cd.h"
 #include "../cd/cd_internal.h"
-#include "../cd/verify.h"
 #include "../gpu/gpu.h"
 #include "../gpu/gpu_internal.h"
 #include "cputime.h"
@@ -1001,19 +1000,6 @@ static void loadedHooks(uint64_t dumpFrames) {
     dumpStateLoaded();
 }
 
-/* Whether the image for `disc` can be put in (the one in the drive, or the
- * other configured one). */
-static int discAvailable(int disc) {
-    if (cdBootDiscNumber() == disc) {
-        return 1;
-    }
-    const char* other = cdSwapPath(1);
-    CdImageInfo info;
-    char why[300];
-    return other != NULL && other[0] != '\0' && cdVerifyImage(other, &info, why, sizeof why) && info.disc == disc &&
-           strcmp(info.region, REGION) == 0;
-}
-
 static int putDiscIn(int disc) {
     if (cdBootDiscNumber() == disc) {
         return 1;
@@ -1025,8 +1011,7 @@ static int putDiscIn(int disc) {
     return 1;
 }
 
-/* A body checked chunk by chunk against what this build reads; 0 with why. */
-static int verified(const StateHeader* h, const uint8_t* body, char* why, size_t size) {
+int stateVerified(const StateHeader* h, const uint8_t* body, char* why, size_t size) {
     XgState s;
     memset(&s, 0, sizeof s);
     s.mode = MODE_VERIFY;
@@ -1040,64 +1025,6 @@ static int verified(const StateHeader* h, const uint8_t* body, char* why, size_t
         return 0;
     }
     return 1;
-}
-
-static const char* refusal; /* stateUsableRefusal */
-
-const char* stateUsableRefusal(void) {
-    return refusal != NULL ? refusal : N_("This version cannot convert it");
-}
-
-int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int trusted, char* why, size_t size) {
-    refusal = NULL;
-    if (h->engine != (uint32_t)engineThis()) {
-        snprintf(why, size, "saved by the %s engine: load it there (F1 > System > Engine)",
-                 engineTitle((int)h->engine));
-        refusal = N_("Saved by the other engine");
-        return LOADS_NOT;
-    }
-    if (strcmp(h->region, REGION) != 0) {
-        snprintf(why, size, "a %s state: this is the %s build", h->region, REGION);
-        refusal = strcmp(h->region, "JP") == 0 ? N_("Saved by the Japanese version") : N_("Saved by the US version");
-        return LOADS_NOT;
-    }
-    if (!discAvailable((int)h->disc)) {
-        snprintf(why, size, "it is on Disc %u: choose that disc's image in F1 > System", h->disc);
-        refusal = N_("It needs the other disc");
-        return LOADS_NOT;
-    }
-    /* Made on another disc image (a mod's, or the release's while a mod plays): its modules' data and its files
-     * are another game's (user: refused, naming it). States from before the record load as before. */
-    if (h->discId != 0) {
-        uint64_t here = stateDiscIdentity(cdBootDiscNumber() == (int)h->disc ? NULL : cdSwapPath(1));
-        if (here != 0 && here != h->discId) {
-            snprintf(why, size, "it was made on another disc image (%s): start the game from that one to load it",
-                     h->discName[0] ? h->discName : "unnamed");
-            refusal = N_("Made on another disc image");
-            return LOADS_NOT;
-        }
-    }
-    if (memcmp(h->buildId, stateBuildId(), 16) != 0) {
-        return statePortableCanLoad(h, path, why, size) ? LOADS_CONVERTED : LOADS_NOT;
-    }
-    if (!trusted) {
-        /* This build's, but not written by this installation (another machine's, an older state, a
-         * copy from elsewhere): converted from its safe point like another build's, or refused. */
-        if (!(h->flags & STATE_FLAG_PORTABLE)) {
-            snprintf(why, size, "it was not saved by this installation, and it cannot be converted: it was saved "
-                     "during a movie, a prompt or a card access");
-            return LOADS_NOT;
-        }
-        return statePortableCanLoad(h, path, why, size) ? LOADS_CONVERTED : LOADS_NOT;
-    }
-    if (body != NULL) {
-        char fit[300];
-        if (!verified(h, body, fit, sizeof fit)) {
-            snprintf(why, size, "it does not fit this build: %s", fit);
-            return LOADS_NOT;
-        }
-    }
-    return LOADS_RAW;
 }
 
 /* ---- the chunk lists of rewind.c (stateimage.h) -------------------------------------- */
@@ -1695,9 +1622,14 @@ static void loadRefused(const char* reason) {
     }
 }
 
-/* A file that could not be read (stateFileImageRead, stateFileImageBody): its reason. */
-static const char* unreadable(const char* why) {
-    return strcmp(why, "out of memory") == 0 ? N_("Out of memory") : N_("The file is damaged");
+/* A slot's state loaded (serveLoad), how as stateUsable said: its notice. One of this version's own converts too
+ * (another computer's, or an earlier run's where the addresses move): no other version made it. */
+static void loadedNotice(const StateHeader* h, int how) {
+    if (how == LOADS_CONVERTED && !stateThisVersions(h)) {
+        presentNoticeWhy(N_("Converted from another version"), N_("Loaded slot %d"), req.slot);
+    } else {
+        presentNotice(N_("Loaded slot %d"), req.slot);
+    }
 }
 
 static void serveLoad(void) {
@@ -1729,7 +1661,7 @@ static void serveLoad(void) {
             presentNotice(N_("No load to undo"));
         } else {
             stateLog("Cannot load %s: %s", what, why);
-            loadRefused(unreadable(why));
+            loadRefused(stateUnreadable(why));
         }
         return;
     }
@@ -1751,7 +1683,7 @@ static void serveLoad(void) {
     }
     if (!exact && !stateFileImageBody(&file, 0, &h, &body, why, sizeof why)) {
         stateLog("Cannot load %s: %s", what, why);
-        loadRefused(unreadable(why));
+        loadRefused(stateUnreadable(why));
         stateFileImageFree(&file);
         return;
     }
@@ -1803,7 +1735,7 @@ static void serveLoad(void) {
         conv.body = NULL;
         memcpy(h.buildId, stateBuildId(), 16);
         h.bodySize = conv.size;
-        if (!verified(&h, body, why, sizeof why)) {
+        if (!stateVerified(&h, body, why, sizeof why)) {
             stateLog("Cannot load %s: saved by %s; converted, it does not fit this build: %s", what, writer, why);
             loadRefused(N_("This version cannot convert it"));
             stateConvertResultFree(&conv);
@@ -1844,13 +1776,13 @@ static void serveLoad(void) {
     if (req.slot > 0 && how == LOADS_CONVERTED && dropped > 0) {
         stateLog("Loaded slot %d (%s), converted from %s%s: %lld values not carried (the log lists them)", req.slot,
              h.label, writer, from, (long long)dropped);
-        presentNoticeWhy(N_("Converted from another version"), N_("Loaded slot %d"), req.slot);
+        loadedNotice(&h, how);
     } else if (req.slot > 0 && how == LOADS_CONVERTED) {
         stateLog("Loaded slot %d (%s), converted from %s%s", req.slot, h.label, writer, from);
-        presentNoticeWhy(N_("Converted from another version"), N_("Loaded slot %d"), req.slot);
+        loadedNotice(&h, how);
     } else if (req.slot > 0) {
         stateLog("Loaded slot %d (%s)", req.slot, h.label);
-        presentNotice(N_("Loaded slot %d"), req.slot);
+        loadedNotice(&h, how);
     } else if (req.slot == STATE_UNDO) {
         stateLog("Back to the game before the last load (Shift+F8 again: forward)");
         presentNotice(N_("Load undone"));

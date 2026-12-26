@@ -29,6 +29,13 @@ int uiVBlank(void);                     /* after the vblank's pump: runs the men
                                          * for, until it closes; 1 if it ran */
 int uiIsOpen(void);
 
+/* ui/titlecard.cpp: game thread, like the overlay that draws it. Show copies
+ * the title, holding it for milliseconds between fades. One more may wait
+ * (newest wins). Shown includes waiting, Drop clears both. */
+void titleCardShow(const char* text, int milliseconds);
+void titleCardDrop(void);
+int titleCardShown(void);
+
 /* ui/menu.cpp: online status on the last game picture, with native window art
  * (system/netplay.c). wait: show a confirmation before returning. NULL clears
  * a status. */

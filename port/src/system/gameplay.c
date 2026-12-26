@@ -7,6 +7,7 @@
 #include "battle/battle.h"
 #include "main/sprite.h"
 #include "pc_gameplay.h"
+#include "env.h"
 #include "gameplay.h"
 #include "savestate.h"
 #include "settings.h"
@@ -17,6 +18,12 @@
 
 static int clampRate(long percent) {
     return percent < 0 ? 0 : percent > 400 ? 400 : (int)percent;
+}
+
+int pcGameplayMenuComfort(void) {
+    static int menuComfort = -1;
+    if (menuComfort < 0) menuComfort = envInt("XG_MENU_COMFORT", 0) != 0;
+    return menuComfort;
 }
 
 int pcGameplayOriginalBugFixes(void) {

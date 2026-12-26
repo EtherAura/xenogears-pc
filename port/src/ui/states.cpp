@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "imgui.h"
 #include "wrapped.h"
@@ -43,8 +45,11 @@ struct Slot {
 struct {
     Slot slot[SLOT_ROWS]; // [0] undo, [1..10] the slots, [STATE_REPLACED] the state the last save replaced
     int replacedSlot = 0; // the slot that one was in (0: none kept)
+    int others = 0;       // how many only another version loads (savestate.h otherVersionOnly)
     int serial = -1;      // stateSerial when read (-1: to be read, statesOpened)
     int lastFrame = -10;  // ImGui's frame count when last drawn (the page shown again reads the slots again)
+    int listed = 1;       // the next slot statesPreview is to read (past the last: all are read)
+    int listedSerial = -1; // stateSerial then
     StateDeletePrompt ask = StateDeletePrompt::None;
     int askSlot = 0;      // the slot StateDeletePrompt::Slot asks about (0: none), whatever F9 selects meanwhile
     bool actions = false; // the chosen slot's box (Load, Save, Delete) is to open
@@ -87,17 +92,20 @@ void setPicture(Slot& s) {
 }
 
 void readSlots() {
+    S.others = 0;
     for (int i = 0; i < SLOT_ROWS; i++) {
         Slot& s = S.slot[i];
         stateInfoFree(&s.info);
         s.known = stateSlotInfo(i, &s.info) != 0;
         if (s.known) {
             setPicture(s);
+            S.others += s.info.otherVersionOnly != 0;
         }
         stateInfoFree(&s.info); // the picture is in the texture now
     }
     S.replacedSlot = stateReplacedSlot();
-    S.serial = stateSerial();
+    S.serial = S.listedSerial = stateSerial();
+    S.listed = STATE_SLOTS + 1;
 }
 
 bool filled(int i) {
@@ -273,6 +281,7 @@ void statesOpened() {
     S.actions = false;
     S.message[0] = '\0';
     S.serial = -1; // the slots are read again: ImGui's frame count may not have moved since the menu closed
+    S.listed = 1;
     // ImGui keeps a popup open while the menu is closed; not drawn over the commands, it would block them.
     const auto& popups = GImGui->OpenPopupStack;
     for (int i = 0; i < popups.Size; i++) {
@@ -282,6 +291,38 @@ void statesOpened() {
             break;
         }
     }
+}
+
+bool statesPreview(std::vector<PreviewLine>& lines) {
+    if (!stateAvailable(nullptr)) {
+        lines.clear();
+        return true;
+    }
+    if (S.listedSerial != stateSerial()) S.listed = 1; // a state was written since
+    S.listedSerial = stateSerial();
+    // A file each: as many a frame as go into 2 ms, so the list never waits for the disk.
+    const Uint64 start = SDL_GetTicksNS();
+    while (S.listed <= STATE_SLOTS) {
+        Slot& s = S.slot[S.listed];
+        s.known = stateSlotInfo(S.listed++, &s.info) != 0;
+        stateInfoFree(&s.info); // (its picture: the page reads it again when it opens)
+        if (SDL_GetTicksNS() - start > 2000000) break;
+    }
+    if (S.listed <= STATE_SLOTS) return false;
+    const bool none = newestSlot() == 0;
+    std::vector<int> newest;
+    for (int i = 1; i <= STATE_SLOTS; i++) {
+        if (none || filled(i)) newest.push_back(i);
+    }
+    std::stable_sort(newest.begin(), newest.end(),
+                     [](int a, int b) { return S.slot[a].info.savedAt > S.slot[b].info.savedAt; });
+    lines.clear();
+    for (int i : newest) {
+        char slot[32];
+        snprintf(slot, sizeof slot, tr("Slot %d"), i);
+        lines.push_back({slot, none ? tr("Empty") : S.slot[i].info.label});
+    }
+    return true;
 }
 
 void statesSection() {
@@ -296,7 +337,7 @@ void statesSection() {
         return;
     }
     int frame = ImGui::GetFrameCount();
-    if (frame != S.lastFrame + 1 || S.serial != stateSerial()) {
+    if (!opt::previewing() && (frame != S.lastFrame + 1 || S.serial != stateSerial())) {
         readSlots(); // opened again, or a state was written meanwhile
     }
     if (enteredSection() && !opt::indexing() && !opt::filtering()) {
@@ -305,7 +346,7 @@ void statesSection() {
         S.focus = 2;
         S.cursor = 0;
     }
-    S.lastFrame = frame;
+    if (!opt::previewing()) S.lastFrame = frame;
     StateSlotActions slotActions(stateSelectedSlot());
     int newest = newestSlot();
     char label[96], date[32];
@@ -361,17 +402,16 @@ void statesSection() {
                                     "else (another computer, another version, a download), is converted and resumes "
                                     "from the last point it can, a little earlier (in a movie or a long scene: from "
                                     "before it), or is refused if it cannot be converted: a state is as trusted as a "
-                                    "program. Saves marked \"This run only\" load only until the game is closed. Keep "
-                                    "long-term progress on memory cards."
+                                    "program. A slot that cannot be loaded says why. Keep long-term progress on "
+                                    "memory cards."
                                   : "A save state is the whole game at a moment: loading it goes back there exactly. "
                                     "Loading never changes the memory cards: saves made since stay on them, and the "
                                     "game reads the cards again. A slot saves at once, anywhere. A state this "
                                     "installation saved loads exactly as it was. One from anywhere else (another "
                                     "computer, another version, a download) is converted and resumes from the last "
                                     "point it can, a little earlier (in a movie or a long scene: from before it), or "
-                                    "is refused if it cannot be converted: a state is as trusted as a program. Older "
-                                    "saves marked \"This version only\" load in the build that saved them. Keep "
-                                    "long-term progress on memory cards.")
+                                    "is refused if it cannot be converted: a state is as trusted as a program. A slot "
+                                    "that cannot be loaded says why. Keep long-term progress on memory cards.")
                          : (moves ? "A save state is the whole game at a moment: loading it goes back there exactly. "
                                     "Loading never changes the memory cards: saves made since stay on them, and the "
                                     "game reads the cards again. States load only until the game is closed: after "
@@ -450,22 +490,19 @@ void statesSection() {
         }
     }
     opt::specRow("state_buttons");
-#ifdef __ANDROID__
-    // An update leaves the earlier version's states: kept (that version loads them), marked,
-    // and deleted here on request (system/android.c says so once after the update).
-    int others = 0;
-    for (int i = 0; i < SLOT_ROWS; i++) {
-        others += filled(i) && S.slot[i].info.otherBuild && !S.slot[i].info.usable;
-    }
-    if (others > 0 && opt::row("Other versions' states")) {
-        if (others == 1) snprintf(label, sizeof label, "%s", tr("Delete the state another version made"));
-        else snprintf(label, sizeof label, tr("Delete the %d states other versions made"), others);
+#if defined(__ANDROID__) || defined(XG_UI_SEARCH_TEST) // (the page's test has the row everywhere)
+    // An update keeps the earlier versions' states, and this version converts them. The few that only the
+    // version that made them loads are deleted here on request (system/android.c says so once after the update).
+    if (S.others > 0 && opt::row("Other versions' states")) {
+        if (S.others == 1) snprintf(label, sizeof label, "%s", tr("Delete 1 that loads only there"));
+        else snprintf(label, sizeof label, tr("Delete %d that load only there"), S.others);
         if (ImGui::Button(label)) {
             sfx::play(sfx::CHOOSE);
             S.ask = StateDeletePrompt::OtherVersions;
         }
-        hint("States made before an update of the app cannot be loaded by this version: a state holds the "
-             "program's own memory, which an update moves. Memory card saves carry over.");
+        hint("These load only in the version that made them: they were saved during a movie, a prompt or a memory card "
+             "access, or before states carried over to later versions. States of the other engine, or of a disc that "
+             "is not there, are kept.");
     }
 #endif
 
@@ -543,12 +580,9 @@ void statesSection() {
         if (ImGui::Button(tr("Yes"))) {
             sfx::play(sfx::CHOOSE);
             if (S.ask == StateDeletePrompt::OtherVersions) {
-                int gone = 0;
-                for (int i = 0; i < SLOT_ROWS; i++) {
-                    const XgStateInfo& in = S.slot[i].info;
-                    if (filled(i) && in.otherBuild && !in.usable) gone += stateDeleteSlot(i);
-                }
-                snprintf(S.message, sizeof S.message, tr("%d states deleted."), gone);
+                const int gone = stateDeleteOtherVersions();
+                if (gone == 1) snprintf(S.message, sizeof S.message, "%s", tr("One state deleted."));
+                else snprintf(S.message, sizeof S.message, tr("%d states deleted."), gone);
                 readSlots();
                 S.ask = StateDeletePrompt::None;
             } else {

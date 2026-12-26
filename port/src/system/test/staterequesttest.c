@@ -1,4 +1,4 @@
-/* Portable slot requests, safe-point parking, and schema and replay refusal. */
+/* Portable slot requests, safe-point parking, schema and replay refusal, and a load's notice. */
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -171,6 +171,23 @@ void presentNotice(const char* fmt, ...) {
 }
 void presentNoticeWhy(const char* why, const char* fmt, ...) {
     presentNoticeText(fmt, why);
+}
+
+/* What a slot's load says (stateThisVersions has its own test, stateusabletest.c). */
+static int ownVersion;
+int stateThisVersions(const StateHeader* h) {
+    (void)h;
+    return ownVersion;
+}
+static void checkLoadedNotice(int how, int own, const char* why) {
+    const StateHeader h = {0};
+    notices = 0;
+    ownVersion = own;
+    loadedNotice(&h, how);
+    CHECK(notices == 1);
+    CHECK(strcmp(notice, "Loaded slot %d") == 0);
+    CHECK(strcmp(reason, why) == 0);
+    notices = 0;
 }
 
 static void checkBusyCardDefersSave(int card, int saveSlot) {
@@ -1236,6 +1253,9 @@ int main(void) {
     const int saveSlot = 2, loadSlot = 3;
     checkLateRead(MODE_LIST, GVK_LATE_LIST, 0);
     checkLateRead(MODE_SAVE, GVK_LATE_BODY, 1);
+    checkLoadedNotice(LOADS_RAW, 1, "");
+    checkLoadedNotice(LOADS_CONVERTED, 1, ""); /* (converted, but no other version's) */
+    checkLoadedNotice(LOADS_CONVERTED, 0, "Converted from another version");
     CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN") == 0);
     CHECK(stateSlotsPortable());
     CHECK(!stateBusy());

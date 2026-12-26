@@ -249,8 +249,6 @@ void checkHeldDpadDown() {
 
 void checkLegendAndHelp() {
     Fixture f(100);
-    ImGuiIO& io = ImGui::GetIO();
-    io.AddKeyEvent(ImGuiKey_H, true);
     ImGui::NewFrame();
     ImGui::Begin("settings");
     const char* const actions[] = {"choose", "back", "move", "section", "reset", "page up/down"};
@@ -312,12 +310,8 @@ void checkLegendAndHelp() {
     menu::appendSettingsGroupHelp(groups, false, "L2/R2", "previous/next group");
     menu::appendSettingsGroupHelp(groups, true, "L2/R2", "previous/next group");
     check(groups == "x\nL2/R2: previous/next group", "group help line");
-    menu::openOptionHelp(false);
-    check(ImGui::BeginPopupModal(menu::optionHelpPopup), "H did not open Option help");
-    ImGui::TextUnformatted(help.c_str());
     check(help == "A described, unchanged setting.\nPageUp/PageDown: page up/down",
-          "Option help must retain the description and show the paging hint");
-    ImGui::EndPopup();
+          "the help box must retain the description and show the paging hint");
     ImGui::End();
     ImGui::EndFrame();
 }

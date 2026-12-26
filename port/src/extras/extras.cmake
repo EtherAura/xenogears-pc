@@ -21,7 +21,7 @@ set(XG_EXTRAS_DIR "${CMAKE_CURRENT_LIST_DIR}")
 # the extras or without them (xg-89ft.52).
 set(XG_EXTRAS_READERS)
 foreach(reader disc files sandbox vgpu tables tables_battle tables_sound sprites_enemy bestiary_data
-        gallery_refs gallery_scan gallery_battle versus_list gauntlet_bosses)
+        gallery_refs field_marks gallery_scan gallery_battle versus_list gauntlet_bosses)
     list(APPEND XG_EXTRAS_READERS "${XG_EXTRAS_DIR}/${reader}.c")
 endforeach()
 target_sources(platform PRIVATE ${XG_EXTRAS_READERS})
@@ -185,6 +185,9 @@ xg_port_test(extras_replaytotest src/extras/test/replaytotest.cpp CXX INCLUDES "
 # The battle preview's shown scene: a PNG name of its own for each picture, and
 # a refused load leaves the scene described (battle_shown.h; xg-297eh).
 xg_port_test(extras_battleshowntest src/extras/test/battleshowntest.cpp CXX INCLUDES "${XG_EXTRAS_DIR}")
+
+# The battle preview's grouped moves, enemy list and first load on made-up labels.
+xg_port_test(extras_battlelisttest src/extras/test/battlelisttest.cpp CXX INCLUDES "${XG_EXTRAS_DIR}")
 
 # The model viewer's Play button: a program that ended with Loop off starts
 # over (play_press.h; xg-n5kez).

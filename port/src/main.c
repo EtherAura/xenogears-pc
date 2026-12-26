@@ -551,9 +551,6 @@ int main(int argc, char** argv) {
         }
         return mainEnd(1);
     }
-#ifdef __ANDROID__
-    androidUpdateCheck(window); /* an update's note on the save states it cannot load */
-#endif
 
     /* The starting image (cd/setup.h): valid, or the setup screen (from an
      * image found elsewhere, or with none: then before the disc opens). */
@@ -626,6 +623,9 @@ int main(int argc, char** argv) {
     portModulesInit();
     kromInit(selected); /* the BIOS image's kanji font (system/krom.c, XG_BIOS) */
 #ifdef __ANDROID__
+    /* An update's note on the save states that only another version loads: here, as a state of a disc that is not
+     * open yet would count as one of a missing disc. */
+    androidUpdateCheck(window);
     /* The activity holds the BIOS choice (the loader's XG_BIOS); without one, its notice. */
     androidBiosAsk(window);
 #endif

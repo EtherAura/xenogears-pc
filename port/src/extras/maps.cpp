@@ -76,6 +76,7 @@ extern "C" {
 #include "cd/cd.h"
 #include "disc.h"
 #include "field_assets.h"
+#include "field_marks.h"
 #include "mapfield.h"
 #include "maprast.h"
 #include "mapworld.h"
@@ -1499,6 +1500,16 @@ void sweepStep() {
         const XgFieldInfo* in = xgFieldInfo(S->field);
         fprintf(stderr, "extras: maps: sweep %d ok: %s; %d triggers, %d tris, %d exits, gears %d\n", id, in->note,
                 in->triggers, in->tris[0] + in->tris[1] + in->tris[2] + in->tris[3], in->exits, in->mechas);
+        XgFieldScript script;
+        char* line = nullptr;
+        if (xgFieldScriptRead(S->disc, id, &script)) {
+            XgFieldMark marks[XG_FIELD_MARK_MAX];
+            int count = xgFieldMarks(&script, in->startProgress, marks, XG_FIELD_MARK_MAX);
+            xgFieldScriptFree(&script);
+            if (count >= 0) line = xgFieldCompareMarks(marks, count, in);
+        }
+        fprintf(stderr, "extras: maps: sweep %d %s\n", id, line ? line : "marks: unavailable");
+        free(line);
         drawScene();
     } else {
         fprintf(stderr, "extras: maps: sweep %d failed: %s\n", id, S->why.c_str());

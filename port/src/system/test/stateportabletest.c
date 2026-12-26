@@ -217,19 +217,40 @@ static int checkOwnConvert(const char* path, int truncateWriter, char* why, size
 static const uint8_t schema[] = "{\"regions\":[]}";
 static const uint8_t body[64] = {0};
 
-static int checkConvertRefusal(const StateHeader* h, const char* path, char* why, size_t size) {
-    StateSchema* reader = stateSchemaParse((const char*)schema, sizeof schema - 1, why, size);
+/* The reader schema in use as if this image had checked it, from readerIn to readerOut. */
+static StateSchema* reader;
+static StateSchema* savedSchema;
+static SDL_InitState savedInit;
+
+static int readerIn(char* why, size_t size) {
+    reader = stateSchemaParse((const char*)schema, sizeof schema - 1, why, size);
     if (reader == NULL) return 0;
-    SDL_InitState savedInit = own.init;
-    StateSchema* savedSchema = own.schema;
+    savedInit = own.init;
+    savedSchema = own.schema;
     own.schema = reader;
     SDL_SetInitialized(&own.init, true);
+    return 1;
+}
 
-    uint8_t now[sizeof body] = {0};
-    int ok = checkEmptyRefusal(h, body, path, now, sizeof now, why, size);
+static void readerOut(void) {
     own.init = savedInit;
     own.schema = savedSchema;
     stateSchemaFree(reader);
+}
+
+/* The slot list's answer with that reader; -1 without one. */
+static int canLoad(const StateHeader* h, const char* path, char* why, size_t size) {
+    if (!readerIn(why, size)) return -1;
+    int loads = statePortableCanLoad(h, path, why, size);
+    readerOut();
+    return loads;
+}
+
+static int checkConvertRefusal(const StateHeader* h, const char* path, char* why, size_t size) {
+    if (!readerIn(why, size)) return 0;
+    uint8_t now[sizeof body] = {0};
+    int ok = checkEmptyRefusal(h, body, path, now, sizeof now, why, size);
+    readerOut();
     return ok;
 }
 
@@ -579,7 +600,7 @@ int main(void) {
             char expected[64];
             snprintf(expected, sizeof expected, "schemas/%016llx.xgschema", (unsigned long long)foreign);
             why[0] = '\0';
-            if (statePortableCanLoad(&read, portable, why, sizeof why)) {
+            if (canLoad(&read, portable, why, sizeof why)) {
                 snprintf(why, sizeof why, "statePortableCanLoad took a state whose schema is not filed");
                 ok = 0;
             } else if (strstr(why, expected) == NULL || strstr(why, "missing from the save folder") == NULL) {
@@ -591,7 +612,7 @@ int main(void) {
             why[0] = '\0';
             if (!SDL_CreateDirectory(foreignPath)) {
                 ok = 0;
-            } else if (statePortableCanLoad(&read, portable, why, sizeof why)) {
+            } else if (canLoad(&read, portable, why, sizeof why)) {
                 snprintf(why, sizeof why, "statePortableCanLoad took a directory as the writer's schema");
                 ok = 0;
             } else if (strstr(why, "the schema of that version is missing from the save folder") == NULL) {
@@ -640,38 +661,38 @@ int main(void) {
         }
     }
     if (ok) {
-        stage = "take a state whose schema is filed in the save folder";
+        stage = "refuse a state when this build's own schema is another image's";
+        StateHeader read;
         why[0] = '\0';
-        ok = stateSchemaFileWrite(foreignPath, other, sizeof other - 1, why, sizeof why) &&
-             stateFileReadHeader(portable, &filedHeader, NULL);
-        if (ok) {
-            why[0] = '\0';
-            if (statePortableCanLoad(&filedHeader, portable, why, sizeof why) != 1) {
-                if (why[0] == '\0') {
-                    snprintf(why, sizeof why, "statePortableCanLoad refused a state whose schema is filed");
-                }
-                ok = 0;
-            }
+        ok = stateFileReadHeader(portable, &read, NULL);
+        if (ok && statePortableCanLoad(&read, portable, why, sizeof why) != 0) { /* (own.json names no image) */
+            snprintf(why, sizeof why, "statePortableCanLoad took a state this build cannot convert");
+            ok = 0;
+        } else if (ok) {
+            ok = strstr(why, "this build's state schema cannot be used") != NULL;
         }
     }
     if (ok) {
-        stage = "refuse to convert a schema filed under the wrong hash";
+        stage = "refuse a state whose schema's file holds another schema";
         const uint64_t otherHash = stateHash(other, sizeof other - 1, 0);
         why[0] = '\0';
-        if (otherHash == foreign) {
+        ok = stateSchemaFileWrite(foreignPath, other, sizeof other - 1, why, sizeof why) &&
+             stateFileReadHeader(portable, &filedHeader, NULL) && filedHashIs(foreignPath, otherHash, why, sizeof why);
+        if (ok && otherHash == foreign) {
             snprintf(why, sizeof why, "the filed schema matches the trailer hash");
             ok = 0;
-        } else {
-            ok = filedHashIs(foreignPath, otherHash, why, sizeof why);
+        }
+        if (ok) {
+            ok = canLoad(&filedHeader, portable, why, sizeof why) == 0 && strstr(why, "is damaged") != NULL;
         }
         if (ok) {
             ok = checkConvertRefusal(&filedHeader, portable, why, sizeof why) && strstr(why, "is damaged") != NULL;
         }
     }
     if (ok) {
-        stage = "refuse to convert a correctly hashed but untrusted writer schema";
+        stage = "take a state whose schema this installation filed";
         StatePortable trailer = {.schemaHash = stateHash(other, sizeof other - 1, 0)};
-        char untrustedPath[1100] = "";
+        char writerPath[1100] = "";
         why[0] = '\0';
         if (trailer.schemaHash == own.hash) {
             snprintf(why, sizeof why, "the fixture's hash names this build's schema");
@@ -684,25 +705,27 @@ int main(void) {
             }
         }
         if (ok) {
-            ok = stateSchemaFilePath(trailer.schemaHash, untrustedPath, sizeof untrustedPath) &&
-                 stateSchemaFileWrite(untrustedPath, other, sizeof other - 1, why, sizeof why) &&
-                 filedHashIs(untrustedPath, trailer.schemaHash, why, sizeof why);
-        }
-        if (ok) {
-            snprintf(mac, sizeof mac, "%s.mac", untrustedPath);
-            ok = SDL_RemovePath(mac) && !SDL_GetPathInfo(mac, NULL) &&
+            ok = stateSchemaFilePath(trailer.schemaHash, writerPath, sizeof writerPath) &&
+                 stateSchemaFileWrite(writerPath, other, sizeof other - 1, why, sizeof why) &&
+                 filedHashIs(writerPath, trailer.schemaHash, why, sizeof why) &&
                  stateFileWritePortable(portable, &h, NULL, body, &trailer, why, sizeof why) &&
                  stateFileReadHeader(portable, &filedHeader, NULL) &&
-                 statePortableCanLoad(&filedHeader, portable, why, sizeof why) == 1;
+                 canLoad(&filedHeader, portable, why, sizeof why) == 1;
+        }
+        snprintf(mac, sizeof mac, "%s.mac", writerPath);
+        if (ok) {
+            stage = "refuse the same schema without its .mac";
+            ok = SDL_RemovePath(mac) && canLoad(&filedHeader, portable, why, sizeof why) == 0 &&
+                 strstr(why, "is not trusted") != NULL && strstr(why, "is damaged") == NULL;
         }
         if (ok) {
-            ok = checkConvertRefusal(&filedHeader, portable, why, sizeof why) &&
-                 strstr(why, "not one this installation trusts") != NULL && strstr(why, "is damaged") == NULL;
+            char listed[sizeof why];
+            snprintf(listed, sizeof listed, "%s", why);
+            ok = checkConvertRefusal(&filedHeader, portable, why, sizeof why) && strcmp(why, listed) == 0;
         }
-        if (untrustedPath[0]) {
-            snprintf(mac, sizeof mac, "%s.mac", untrustedPath);
+        if (writerPath[0]) {
             SDL_RemovePath(mac);
-            SDL_RemovePath(untrustedPath);
+            SDL_RemovePath(writerPath);
         }
     }
 
@@ -862,13 +885,12 @@ int main(void) {
              "filed schema trusted; released hash with another digest and unknown hash refused; "
              "schema with a removed .mac rewritten and trusted; altered or missing own schema refused, "
              "nothing filed; unversioned writer named another build; CanLoad refused a state without the "
-             "portable flag, a portable header with no readable trailer and a state whose schema path was missing "
-             "or a directory, and took it once that schema was filed; conversion refused the filed schema's wrong "
-             "hash and left an empty result; CanLoad reported this build has no state "
-             "schema for a readable trailer with the reader schema disabled; readSchema read raw and packed JSON "
+             "portable flag, a portable header with no readable trailer and a state whose schema path was missing, "
+             "a directory or another schema's; CanLoad reported this build has no state schema, or one it cannot "
+             "use, for a readable trailer; readSchema read raw and packed JSON "
              "NUL-terminated and refused a truncated stream, a size of 2^31 and a missing file)");
-        puts("CanLoad found the correctly hashed writer schema without its .mac. Conversion refused it as untrusted "
-             "and left an empty result.");
+        puts("CanLoad took the writer's schema with its .mac and refused it without, as untrusted. Conversion "
+             "refused both bad schemas as CanLoad did and left an empty result.");
         puts("Safe point 0 refused, no file. Trailer has point 7 and the trusted filed schema's hash.");
         puts("Converted with own schema, no filed copy. Safe point 7, zero stack pointer, no frames.");
         puts("Truncated writer chunk reported as a damaged body without blaming the reader. Result empty.");

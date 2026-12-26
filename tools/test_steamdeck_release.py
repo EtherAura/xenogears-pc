@@ -90,7 +90,8 @@ class SteamDeckReleaseTests(unittest.TestCase):
                      "share/doc/xenogears-pc/LICENSE-dav1d.txt": b"dav1d's, as the game's sources have it\n",
                      "share/xenogears-pc/xenogears.xgschema": b"XGSCHEMA original",
                      "share/xenogears-pc/xenogears-enhanced.xgschema": b"XGSCHEMA enhanced",
-                     "share/xenogears-pc/release.txt": linux_release.release_text(VERSION)}
+                     "share/xenogears-pc/release.txt": linux_release.release_text(VERSION),
+                     "recomplauncher.json": b"{}\n"}
             libs = {deck.SDL: self.sdl.read_bytes(), deck.DAV1D: self.dav1d.read_bytes(),
                     "LICENSE-SDL3.txt": b"SDL's licence\n", "LICENSE-dav1d.txt": b"dav1d's own licence\n"}
             for name, data in changed.items():

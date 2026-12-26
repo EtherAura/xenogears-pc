@@ -1,5 +1,5 @@
-/* The battle preview's shown scene (battle_shown.h): a PNG name of its own for
- * each picture, and a refused load that leaves the scene before it described. */
+/* The battle preview's shown scene (battle_shown.h): PNG and GIF names,
+ * and a refused load that leaves the scene before it described. */
 #include "battle_shown.h"
 
 #include <cstdio>
@@ -56,6 +56,13 @@ int main() {
                     names[i].c_str());
         }
     }
+
+    auto animation = [](int frame, int scale) {
+        return extras::battlePictureName(A, 0, 3, true, 2, 110, 1, frame, scale);
+    };
+    EXPECT(animation(0, 1) == "actor0_form0_arena3_enemy12-1_slot0-3_move2-110-1_full_320x224.gif");
+    EXPECT(animation(57, 1) == animation(0, 1));
+    EXPECT(animation(57, 2) == "actor0_form0_arena3_enemy12-1_slot0-3_move2-110-1_full_640x448.gif");
 
     BattleSetup shown = {};
     for (int i = 0; i < (int)(sizeof(loads) / sizeof(loads[0])); i++) {

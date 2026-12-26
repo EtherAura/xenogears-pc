@@ -14,7 +14,8 @@ sweep logs of the 600 vblanks after the load equal the writer's own continuation
     tools/state_compat.py --new BUILD [--new BUILD ...] [--corpora DIR]     a development build (the gate)
     tools/state_compat.py --release TAG [--corpora DIR]                     a release whose corpus is filed
     tools/state_compat.py --new BUILD --history latest                     replay the newest release both ways
-    tools/state_compat.py ... [--new-corpus DIR] [--sample N] [--forward-only | --backward-only] [--jobs N]
+    tools/state_compat.py ... [--new-corpus DIR] [--sample N] [--full K] [--max-older M] [--backward-recent B]
+                              [--forward-only | --backward-only] [--jobs N]
     tools/state_compat.py --aslr --new BUILD ...                              the new build at random addresses
 
 BUILD as state_corpus.py takes it (a build folder, an install, an unpacked release): one configuration
@@ -191,11 +192,14 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         discs: Path | None = None, work: Path | None = None, sample: int = 0, only: list[str] | None = None,
         directions: tuple = ("forward", "backward"), tolerate: int = 0, logs: tuple = SUPPORTED_LOGS,
         keep: bool = False, quiet: bool = False, out=sys.stdout, full: int = -1,
-        reader_for: Callable[[str, dict, Path], cs.Build] | None = None, *, history: str = "all") -> Result:
+        reader_for: Callable[[str, dict, Path], cs.Build] | None = None, *, history: str = "all",
+        max_older: int = 0, backward_recent: int = -1) -> Result:
     """The gate. new_builds: configuration -> state_corpus.Build of the new side; new_corpus: its corpus (made
     in work when None and the backward direction is asked). sample: cases per release, configuration and
     direction (0: all); with full >= 0 only the releases between the first canonical one and the full most
-    recent are sampled, those get every case. history: development-only release selection."""
+    recent are sampled, those get every case. max_older: at most M evenly spaced releases between the anchors
+    (0: every earlier release). backward_recent: backward loads only into the B newest releases (-1: every
+    checked release, 0: none). history: development-only release selection."""
     t0 = time.monotonic()
     result = Result(corpora_root)
     scoped = history != "all"
@@ -211,9 +215,12 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                 print(text, file=out, flush=True)
 
     try:
+        if max_older < 0 or backward_recent < -1:
+            raise cs.CorpusError("max_older must be 0 or more and backward_recent -1 or more")
         everything = cs.corpora(corpora_root)
         if scoped:
-            if history not in ("latest", "representative") or new_release or set(directions) != {"forward", "backward"}:
+            if (history not in ("latest", "representative") or new_release or set(directions) != {"forward", "backward"}
+                    or max_older > 0 or backward_recent >= 0):
                 raise cs.CorpusError("scoped history requires development builds and both replay directions")
             first = cs.release_order(cs.FIRST_CANONICAL_RELEASE)
             canonical = [(d, m) for d, m in everything if cs.TAG.fullmatch(m["release"])
@@ -239,20 +246,48 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
     except cs.CorpusError as error:
         result.errors.append(str(error))
         return result
-    result.earlier = [m["release"] for _, m in earlier]
     if not earlier:
         result.vacuous = (f"no canonical release in {corpora_root} yet" if not everything else
                           f"no canonical release before {new_release} in {corpora_root}")
         result.seconds = time.monotonic() - t0
         return result
 
-    configs_earlier = {c for _, m in earlier for c in m["configs"]}
+    total_earlier = len(earlier)
+    if scoped:
+        full_idx = {i for i, (_, m) in enumerate(earlier)
+                    if full >= 0 and (m["release"] == cs.FIRST_CANONICAL_RELEASE or i >= total_earlier - full)}
+    elif full >= 0:
+        full_idx = {0} | set(range(max(0, total_earlier - full), total_earlier))
+    else:
+        full_idx = set()
+    want_backward = "backward" in directions and backward_recent != 0
+    if max_older > 0:
+        recent_backward = (set(range(max(0, total_earlier - backward_recent), total_earlier))
+                           if want_backward and backward_recent > 0 else set())
+        anchor_idx = (full_idx if full >= 0 else {0}) | recent_backward
+        middle_idx = [i for i in range(total_earlier) if i not in anchor_idx]
+        chosen_middle = set(spread(middle_idx, max_older))
+        keep_idx = anchor_idx | chosen_middle
+        omitted_middle = len(middle_idx) - len(chosen_middle)
+    else:
+        keep_idx = set(range(total_earlier))
+        omitted_middle = 0
+    checked = [(i, d, m) for i, (d, m) in enumerate(earlier) if i in keep_idx]
+    if want_backward and backward_recent > 0:
+        backward_idx = set(range(max(0, total_earlier - backward_recent), total_earlier)) & keep_idx
+    elif want_backward:
+        backward_idx = set(keep_idx)
+    else:
+        backward_idx = set()
+    result.earlier = [m["release"] for _, _, m in checked]
+
+    configs_earlier = {c for _, _, m in checked for c in m["configs"]}
     for c in sorted(configs_earlier - set(new_builds)):
         result.uncovered.append(f"{c}: no new build of it (forward and backward not run)")
     new_m = None
     made_here = False
     wanted = {c: b for c, b in new_builds.items() if c in configs_earlier}
-    if "backward" in directions:
+    if want_backward:
         ids = sorted({c.id for c in cs.all_cases() if c.id in only or any(o.endswith("/" + c.id) for o in only)})
         if scoped and (not wanted or (only and not ids)):
             result.errors.append("scoped history requires a shared build configuration and at least one known case")
@@ -292,11 +327,10 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
 
     tasks = []  # (direction, what, reader Build, corpus dir, record, work dir)
     between = []  # the releases sampled
-    for i, (d, m) in enumerate(earlier):
+    for i, d, m in checked:
         rel = m["release"]
         start = len(tasks)
-        baseline = rel == cs.FIRST_CANONICAL_RELEASE if scoped else i == 0
-        n = 0 if full >= 0 and (baseline or i >= len(earlier) - full) else sample
+        n = 0 if i in full_idx else sample
         if n > 0:
             between.append(rel)
         if "forward" in directions:
@@ -307,7 +341,7 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                 for r in sampled_cases(recs, n):
                     tasks.append(("forward", f"{rel} {r['id']} -> new", new_builds[config], d, r,
                                   work / "forward" / rel / r["id"]))
-        if "backward" in directions and new_m is not None:
+        if i in backward_idx and new_m is not None:
             for config, info in m["configs"].items():
                 if config not in new_m["configs"] or (scoped and config not in wanted):
                     continue
@@ -342,10 +376,18 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                 detail = f" for {', '.join(missing)}" if missing else " for the requested cases"
                 result.errors.append(f"{rel}: scoped history requires at least one case in each replay direction{detail}")
 
+    parts = []
     if between:
-        result.sampled = (f"{sample} case{'s' if sample != 1 else ''} per configuration and direction of "
-                          f"{between[0]}{f' to {between[-1]}' if len(between) > 1 else ''}, every case of the "
-                          f"other {len(earlier) - len(between)}")
+        parts.append(f"{sample} case{'s' if sample != 1 else ''} per configuration and direction of "
+                     f"{between[0]}{f' to {between[-1]}' if len(between) > 1 else ''}, every case of the "
+                     f"other {len(checked) - len(between)}")
+    if omitted_middle > 0:
+        parts.append(f"{len(checked)} of {total_earlier} earlier releases")
+    if "backward" in directions and 0 <= backward_recent < len(checked):
+        parts.append("no backward loads" if backward_recent == 0 else
+                     "backward for the newest" if backward_recent == 1 else
+                     f"backward for the {backward_recent} newest")
+    result.sampled = "; ".join(parts)
 
     def one(task):
         direction, what, reader, corpus, rec, wdir = task
@@ -363,7 +405,7 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
 
     with concurrent.futures.ThreadPoolExecutor(max(1, jobs)) as pool:
         result.loads = list(pool.map(one, tasks))
-    for d, m in earlier:
+    for _, d, m in checked:
         result.left_out += [f"{x['id']} ({m['release']}: {x['why'].split(': ', 1)[-1]})" for x in m.get("failed", [])]
     if scoped:
         result.errors.extend(result.left_out)
@@ -411,6 +453,12 @@ def main() -> int:
     ap.add_argument("--full", type=int, default=-1, metavar="K",
                     help="with --sample: the first canonical release and the K most recent get every case, only "
                          "those between are sampled")
+    ap.add_argument("--max-older", type=int, default=0, metavar="M",
+                    help="at most M evenly spaced releases between the first canonical release and the --full most "
+                         "recent (0: every earlier release)")
+    ap.add_argument("--backward-recent", type=int, default=-1, metavar="B",
+                    help="run backward loads only into the B newest earlier releases (-1: every checked release, "
+                         "0: forward only)")
     ap.add_argument("--case", action="append", default=[], help="only this case (field, us-original/field)")
     ap.add_argument("--forward-only", action="store_true")
     ap.add_argument("--backward-only", action="store_true")
@@ -425,7 +473,16 @@ def main() -> int:
     args = ap.parse_args()
     if args.forward_only and args.backward_only:
         ap.error("--forward-only and --backward-only exclude each other")
-    if args.history != "all" and (args.release or args.forward_only or args.backward_only):
+    if args.max_older < 0:
+        ap.error("--max-older takes 0 or more")
+    if args.backward_recent < -1:
+        ap.error("--backward-recent takes -1 or more")
+    if args.forward_only and args.backward_recent >= 0:
+        ap.error("--forward-only and --backward-recent exclude each other")
+    if args.backward_only and args.backward_recent == 0:
+        ap.error("--backward-only and --backward-recent 0 exclude each other")
+    if args.history != "all" and (args.release or args.forward_only or args.backward_only
+                                  or args.max_older > 0 or args.backward_recent >= 0):
         ap.error("--history latest/representative requires --new and both replay directions")
     directions = ("forward",) if args.forward_only else ("backward",) if args.backward_only else ("forward", "backward")
     cache = cs.ReleaseCache(args.cache, assets_from=args.assets_from, offline=args.offline)
@@ -465,7 +522,7 @@ def main() -> int:
         return 1
     result = run(args.corpora, new_corpus, new_builds, args.release, cache, args.jobs, args.discs, args.work,
                  args.sample, args.case, directions, args.tolerate, args.logs, args.keep, full=args.full,
-                 history=args.history)
+                 history=args.history, max_older=args.max_older, backward_recent=args.backward_recent)
     if args.require_history and args.history == "all":
         result.errors.extend(result.left_out)
     if randomised is not None and not result.vacuous:

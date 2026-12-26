@@ -322,6 +322,24 @@ bool moviesFrom(const ImagePair& pair) {
 
 } // namespace
 
+// What the Subtitles row below shows, for the section list: no translation is opened but the one the movies come from.
+std::string subtitlesInUse() {
+    const int captions = regionalSubtitlesEnabled();
+    if (captions == REGIONAL_PACK_SUBTITLES && gameTextPackHasMovies()) return tr("Text pack");
+    if ((captions == 1 || captions == 2) && regionalCaptionsAvailable())
+        return tr(captions == 1 ? N_("US dialogue") : N_("Japanese translation"));
+    if (captions == 0 && (movieVideoProbe(movieVideoSource(1)) == 1 || movieVideoProbe(movieVideoSource(2)) == 1)) {
+        std::string from = moviesFrom(currentPair()) ? currentPair().name : "";
+        for (int slot = 0; setting(imageKey(slot, "name").c_str())[0] != '\0'; ++slot) {
+            ImagePair pair{setting(imageKey(slot, "name").c_str()),
+                           {setting(imageKey(slot, "disc1").c_str()), setting(imageKey(slot, "disc2").c_str())}};
+            if (moviesFrom(pair)) from = pair.name;
+        }
+        if (!from.empty()) return from + tr(" (in the picture)");
+    }
+    return tr("Off");
+}
+
 void subtitleTrackRow() {
     if (!opt::settingRow("cutscene_subtitles", "movie_video movie_image1 movie_image2")) return;
     const bool captionText = regionalCaptionsAvailable() != 0;
@@ -335,7 +353,7 @@ void subtitleTrackRow() {
     }
     if (packText) items.push_back({tr("Text pack"), REGIONAL_PACK_SUBTITLES, -1});
     bool checking = false;
-    for (size_t i = 0; i < images.size() && !opt::indexing(); ++i) {
+    for (size_t i = 0; i < images.size() && (!opt::indexing() || opt::reading()); ++i) {
         if (!images[i].mask) continue;
         int movies = pairMovies(images[i]);
         if (movies < 0) checking = true;
@@ -440,9 +458,9 @@ bool gameTextUseTranslation(const char* name, const char* disc1, const char* dis
 void gameTextRows() {
     // Each category's setting (text_<gameTextCategoryKey>), in GT_* order: the options table has them.
     static const char* const sourceKeys[GT_CATEGORIES] = {"text_dialogue", "text_battle", "text_menus", "text_names"};
-    if (!packsRead) readPacks();
+    if (!packsRead && !opt::previewing()) readPacks();
     languageSelector();
-    opt::group(N_("Individual text settings"), opt::COLLAPSED);
+    opt::group(N_("Individual text settings"), opt::COLLAPSED | opt::NO_MAIN);
     // The other release's language, in this menu's.
     const char* other = !strcmp(gameTextOtherRegion(), "JP") ? tr("Japanese") : tr("English");
     for (int c = 0; c < GT_CATEGORIES; c++) {
@@ -497,13 +515,11 @@ void gameTextRows() {
             }
         }
         overrideNote(sourceKeys[c]);
-        if (c == GT_CATEGORIES - 1) { // (the four rows' common description: the last one's)
-            hint("The game's own text from the other release's disc or a text pack, per kind: field and world map "
-                 "dialogue, battle names, the menu's words, item and ability names. A text that does not fit (a few "
-                 "fields' scripts differ between the releases) keeps the disc's. Applies to texts shown from now on.");
-            hint("The other release's discs: text_other_disc1 and 2 in settings.ini, the Japanese discs of Audio (US "
-                 "build), or images beside the game's.");
-        }
+        hint("The game's own text from the other release's disc or a text pack, per kind: field and world map "
+             "dialogue, battle names, the menu's words, item and ability names. A text that does not fit (a few "
+             "fields' scripts differ between the releases) keeps the disc's. Applies to texts shown from now on.");
+        hint("The other release's discs: text_other_disc1 and 2 in settings.ini, the Japanese discs of Audio (US "
+             "build), or images beside the game's.");
         // The category's pictures with text (the menus' and the battles'): the options table's row.
         if (now != 0 && gameTextHasPictures(c)) {
             opt::specRow(c == GT_BATTLE ? "text_battle_pictures" : "text_menus_pictures");
@@ -512,7 +528,7 @@ void gameTextRows() {
 
     // The text images: a translation patch the player applied to their own
     // image, read for its text only (system/gametext.h).
-    opt::group(N_("Translation sources"), opt::COLLAPSED);
+    opt::group(N_("Translation sources"), opt::COLLAPSED | opt::NO_MAIN | opt::COUNT_FILES);
     if (opt::settingRow("text_image1", "text_image2")) {
     if (!imagePathsRead) {
         for (int d = 0; d < 2; d++) {
@@ -607,7 +623,7 @@ void gameTextRows() {
 // name_entry.cpp). Every spelling is read off the discs: a choice shows only with the discs it is read from.
 void nameRows() {
     const int disc = gameTextNamesRelease();
-    opt::nameLabelsRefresh();
+    if (!opt::previewing()) opt::nameLabelsRefresh();
     opt::group(N_("Names"));
     if (disc < 0) {
         hint("Names change in the US release's text and in a retranslated disc's: this disc keeps its own.");
@@ -621,13 +637,18 @@ void nameRows() {
             keys += gtNameKey(i);
         }
     }
-    const bool english = gtNamesOffered(GT_NAME_ORIGINAL) != 0, japanese = gtNamesOffered(GT_NAME_JAPANESE) != 0;
+    const int all = gtNamesAll();
+    // (The section list asks for another release's discs only when every name is that release's.)
+    const bool english = (!opt::previewing() || all == GT_NAME_ORIGINAL) && gtNamesOffered(GT_NAME_ORIGINAL) != 0;
+    const bool japanese = (!opt::previewing() || all == GT_NAME_JAPANESE) && gtNamesOffered(GT_NAME_JAPANESE) != 0;
+    const char* preset = all == -1 ? N_("Custom") : english && all == GT_NAME_ORIGINAL ? N_("English names")
+                         : japanese && all == GT_NAME_JAPANESE ? N_("Japanese names") : N_("Disc");
+    opt::mainValue(tr(preset), keys.c_str());
     if (opt::row(N_("Names preset"), keys.c_str())) {
         const char* presets[3] = {N_("Disc")};
         int presetChoice[3] = {GT_NAME_DISC}, count = 1;
         if (english) presets[count] = N_("English names"), presetChoice[count++] = GT_NAME_ORIGINAL;
         if (japanese) presets[count] = N_("Japanese names"), presetChoice[count++] = GT_NAME_JAPANESE;
-        const int all = gtNamesAll();
         int now = all == -1 ? -1 : 0; // each its own: Custom; one not offered here: the disc's
         for (int k = 1; k < count; k++) {
             if (presetChoice[k] == all) now = k;
@@ -651,6 +672,7 @@ void nameRows() {
         if (opt::plain()) textLines(tr(headings[g])); // a line between the rows (hint() would be help text)
         for (int i = 0; i < gtNamesCount(); i++) {
             if (gtNameGroup(i) != g) continue;
+            if (opt::previewing() && gtNameChoice(i) == GT_NAME_DISC) continue; // (only a changed one counts there)
             const char* discSpelling = gtNameSpelling(i, GT_NAME_DISC);
             if (!discSpelling[0]) continue; // not to be read off this disc: no row
             char key[48];
@@ -686,6 +708,8 @@ void nameRows() {
                 if (choiceOf[chosen] == GT_NAME_CUSTOM) nameEntryOpen(i);
                 else gtNameSetChoice(i, choiceOf[chosen]);
             }
+            hint("How the game's text spells this name.");
+            hint("Custom: a spelling of your own, written on the game's name entry screen.");
             overrideNote(key);
             if (now != GT_NAME_CUSTOM) continue;
             // The spelling written: its row, its button the name entry again.
@@ -700,6 +724,7 @@ void nameRows() {
                 textLines(tr("The game's font has no letter for part of this spelling: the disc's spelling stays."));
                 ImGui::PopStyleColor();
             }
+            hint("Custom: a spelling of your own, written on the game's name entry screen.");
             overrideNote(key);
         }
     }

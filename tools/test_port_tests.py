@@ -980,7 +980,10 @@ class PickedTests(unittest.TestCase):
         planned = P.Picked(self.build, None)
         planned.plan()
         self.assertEqual(planned.runs["menutest" if "menutest" in planned.runs else next(iter(planned.runs))][1], [])
-        for name, script in (("portrait-tools", "tools/test_portrait_tools.py"), ("battle-speed", "tools/test_battle_speed.py")):
+        scripts = {"battle-speed": "tools/test_battle_speed.py"}
+        if (P.ROOT / "tools" / "ui_cel_pack.py").exists():  # (plan()'s own test for the art tools: the public repository has none)
+            scripts["portrait-tools"] = "tools/test_portrait_tools.py"
+        for name, script in scripts.items():
             self.assertIn(script, planned.runs[name][1], name)
         self.assertEqual({n for n, (program, scripts) in planned.runs.items() if not program and not scripts}, set())
 

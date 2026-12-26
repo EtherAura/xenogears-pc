@@ -4,7 +4,8 @@
  * watchdog ends a quit.
  *
  * quitInit is never called: no signal handler, no watchdog thread
- * (hostThreadCreate is cores.h's inline, reached only from quitInit), no sleep.
+ * (hostThreadCreate is cores.h's inline, reached only from quitInit). Only
+ * the dummy windows case waits for quitPoll's pump interval.
  * The shutdown's hooks are weak in quit.c; the strong ones here record each
  * call. The exiting path comes last: quitPoll ends the process with exit(0),
  * and the atexit handler checks what it recorded then, ending in _exit(1) on
@@ -22,6 +23,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "system/system.h"
+#include "test/env.h"
 
 static int checks, failures;
 #include "test/check.h"
@@ -37,7 +39,7 @@ static void note(const char* what) {
     strncat(record, what, sizeof record - strlen(record) - 1);
 }
 
-#define HOOKS "state rewind parcopy workers update settings"
+#define HOOKS "state rewind parcopy workers update settings second"
 
 /* The watchdog's cases */
 #define GRACE_MS 3000 /* quit.c's QUIT_GRACE_MS */
@@ -49,6 +51,7 @@ enum { STATE, REWIND, PARCOPY, WORKERS, UPDATE, SETTINGS, GPU, RUMBLE, START, HA
 
 typedef enum {
     CLOSE,      /* the window closed: quitNow, nothing requested */
+    PUMP_CLOSE, /* vblanks held back: quitPoll finds the main window's close */
     ASK,        /* a request, and the safe point it is acted on at; something to start after */
     NO_POINT,   /* a request, and no safe point */
     MAIN,       /* main returns: quitShutdown, nothing requested */
@@ -64,6 +67,7 @@ typedef struct {
 } Case;
 
 static const Case cases[] = {
+    {"main window closed behind another close", PUMP_CLOSE, {0}, NULL, "queued " HOOKS " gpu rumble"},
     {"window close, the first step stuck", CLOSE, {[STATE] = 60000}, "save state write", "state"},
     {"window close, the update check stuck", CLOSE, {[STATE] = 1950, [UPDATE] = 60000}, "update check shutdown",
      "state rewind parcopy workers update"},
@@ -134,6 +138,17 @@ static void work(int what) {
 }
 
 /* quit.c's weak hooks, made strong */
+static SDL_Window* game;
+static SDL_Window* second;
+SDL_Window* presentWindow(void) { return game; }
+void secondWindowClose(void) {
+    note("second");
+    if (second) {
+        if (!SDL_WasInit(SDL_INIT_VIDEO)) note("SDL already gone");
+        SDL_DestroyWindow(second);
+        second = NULL;
+    }
+}
 void stateWriteQuit(void) { note("state"); work(STATE); }
 void rewindShutdown(void) { note("rewind"); work(REWIND); }
 void parCopyShutdown(void) { note("parcopy"); work(PARCOPY); }
@@ -201,6 +216,31 @@ static void atExit(void) {
     fflush(stdout);
 }
 
+/* No QUIT is posted for the main window when two windows are open. A close
+ * of just the second must wait in the queue for the ordinary event pump. */
+static int pumpClose(void) {
+    CHECK(testSetEnv("SDL_VIDEO_DRIVER", "dummy") == 0);
+    CHECK(SDL_Init(SDL_INIT_VIDEO));
+    game = SDL_CreateWindow("game", 320, 224, 0);
+    second = SDL_CreateWindow("second", 640, 448, SDL_WINDOW_NOT_FOCUSABLE);
+    CHECK(game && second);
+    Uint32 close = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+    SDL_Event e = {.window = {.type = close, .windowID = SDL_GetWindowID(second)}};
+    CHECK(SDL_PushEvent(&e));
+    SDL_Delay(60);
+    quitPoll(1);
+    CHECK(SDL_PeepEvents(&e, 1, SDL_PEEKEVENT, close, close) == 1);
+    CHECK(e.window.windowID == SDL_GetWindowID(second));
+    e.window.windowID = SDL_GetWindowID(game);
+    CHECK(SDL_PushEvent(&e));
+    CHECK(!SDL_HasEvent(SDL_EVENT_QUIT));
+    note("queued");
+    SDL_Delay(60);
+    quitPoll(1);
+    fprintf(stderr, "quittest: quitPoll missed the main window close\n");
+    return 1;
+}
+
 /* One case, in its own process: every way through ends in verdict(). */
 static int runCase(const char* number) {
     int n = atoi(number);
@@ -212,6 +252,8 @@ static int runCase(const char* number) {
     case CLOSE:
         quitNow();
         break;
+    case PUMP_CLOSE:
+        return pumpClose();
     case ASK:
         quitRequestStart("x");
         pass(250);
@@ -271,7 +313,7 @@ int main(int argc, char** argv) {
     quitPoll(0);
     CHECK(record[0] == '\0');
 
-    /* 3: main's returns: the six hooks in order, the pads stopped, no GPU, nothing started */
+    /* 3: main's returns: the hooks in order, the pads stopped, no GPU, nothing started */
     quitShutdown(0);
     CHECK(strcmp(record, HOOKS " rumble") == 0);
     CHECK(strstr(record, "gpu") == NULL);

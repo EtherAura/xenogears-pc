@@ -99,8 +99,8 @@
  * minigame keeps what gameState does not hold (pcMinigameStateHash).
  *
  * A match's end (xg-htn.35.142): when the versus battle is over (whoever
- * won), a minigame's result is up, or a PLAYER1 VS PLAYER2 bout's victory
- * screen is up, both players
+ * won), a minigame's result is up, or a Battling match's winner's screen is
+ * up (whoever won: a player's Gear or the COM's), both players
  * choose Rematch or Leave (port/src/game/main/arena.c), each on their own
  * pad. The choice is pad input like any other: both games read the same two
  * pads' bytes at every vblank, so both decide at the same frame of the same

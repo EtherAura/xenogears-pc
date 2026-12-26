@@ -916,7 +916,7 @@ void battlingMainTask(void) {
     doPointerRelocation(p);
     battlingDialogTexts = PC_RELOC_ENTRY(p, 1);
     battlingGearDefs = PC_RELOC_ENTRY(p, 2);
-    buildBattlingGearList(battlingEntryParams == 1);
+    buildBattlingGearList(battlingEntryParams == 1 || battlingEntryParams > 2); /* > 2: a Battle arena rematch */
     p = (u32*)mallocAndDecompress(battlingStartupLoads[4].m4_loadPtr, 1);
     freeHeap(battlingStartupLoads[4].m4_loadPtr);
     doPointerRelocation(p);
@@ -959,6 +959,9 @@ top:
             battlingEventFight = 1;
             battlingRubberBandMode = 0;
         }
+        if (battlingEntryParams == 4) { /* a Battle arena rematch, RUBBER BAND on as it was */
+            battlingRubberBandMode = 1;
+        }
         battlingEntryParams = 0;
         battlingSettings.m0_comLevel = battlingEntryComLevel;
         battlingSettings.m7_winsNeeded = battlingEntryWinsNeeded;
@@ -995,7 +998,9 @@ top:
             battlingSettings.m6_p2Com = battlingEntryMatchType != 3;
             setBattlingSceneMode(1);
             battlingGameMode = battlingEntryMatchType == 3 ? 2 : battlingEntryMatchType == 4 ? 1 : 3;
+            battlingEntryParams = 1; /* it goes on as from the menu: the later rounds' light, GIVE UP */
             loadBattlingPortraitPair(battlingStoryGear1, battlingStoryGear2);
+            pcArenaBattlingRematchGears(); /* their places in the menu's list, not their numbers */
             break;
         }
         loadBattlingGearFile(0, battlingStoryGear1);
@@ -1180,7 +1185,7 @@ restart:
                     } else {
                         goto again;
                     }
-                    if (v != 0) {
+                    if (!pcArenaBattlingWinnerScreen(v)) { /* a Battle arena match asks Rematch / Leave there, whoever won */
                         goto end_battle;
                     }
                     setBattlingSceneMode(6);

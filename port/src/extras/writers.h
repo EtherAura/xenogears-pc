@@ -5,6 +5,7 @@
  * The extras' file writers (writers.c), all our own code over SDL3 and libc:
  *   PNG    SDL3's PNG encoder (SDL_SavePNG_IO, SDL 3.4) when the SDL has it,
  *          else our own minimal one (stored deflate blocks)
+ *   GIF    looping GIF89a animation, with a palette per picture
  *   WAV    PCM, 16-bit
  *   glTF   a GLB writer for the model viewer: meshes (positions, texture
  *          coordinates, vertex colours, indices), PNG textures with nearest
@@ -26,6 +27,16 @@ const char* xgWriterError(void);
 int xgPngWrite(const char* path, const uint32_t* rgba, int w, int h);
 /* The same into memory (malloc'd; *size bytes); NULL on failure. */
 uint8_t* xgPngEncode(const uint32_t* rgba, int w, int h, size_t* size);
+
+/* Opaque pictures in the same layout as PNG (alpha ignored). Delay in
+ * hundredths, 1..65535 including repeats of the same picture. Close or
+ * cancel consumes the writer, even after a failed add. Only a successful
+ * close replaces the destination. */
+typedef struct XgGif XgGif;
+XgGif* xgGifCreate(const char* path, int width, int height);
+int xgGifAdd(XgGif* gif, const uint32_t* rgba, int hundredths);
+int xgGifClose(XgGif* gif);
+void xgGifCancel(XgGif* gif);
 
 /* 16-bit PCM, interleaved channels. */
 int xgWavWrite(const char* path, const int16_t* samples, int frames, int channels, int rate);

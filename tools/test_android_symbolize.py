@@ -4,9 +4,10 @@
     python tools/test_android_symbolize.py
 
 The fixture is a tiny shared library the host C compiler links with a fixed build ID and debug
-information, never shipped. The keep failure tests use a stand-in for llvm-objcopy. Tests that
+information, never shipped. The name command and keep failure tests use stand-ins for LLVM. Tests that
 need real LLVM tools (the NDK's, or on PATH) say so when they are skipped.
 """
+import errno
 import io
 import os
 import shutil
@@ -213,6 +214,73 @@ Backtrace:
             llvm_tool.assert_not_called()
             run.assert_not_called()
         self.assertEqual(named, report + notice)
+
+
+class NameCommand(unittest.TestCase):
+    frame = "#00 pc 00000100  /lib/libpaint.so (BuildId: ab12)\n"
+    obj = Path("symbols/libpaint.so.debug")
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="xg-name-"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.tool = self.dir / "llvm-symbolizer"
+
+    def symbolizer(self, code):
+        self.tool.write_text(f"#!/usr/bin/env python3\nimport sys\n{code}\n")
+        self.tool.chmod(0o755)
+
+    def command(self, report="-"):
+        with (patch.object(sym, "index", return_value={"ab12": self.obj}),
+              patch.object(sym, "llvm_tool", return_value=str(self.tool)),
+              patch.object(sys, "stdin", io.StringIO(self.frame)),
+              patch.object(sys, "stdout", io.StringIO()) as out,
+              patch.object(sys, "stderr", io.StringIO()) as err):
+            status = sym.main(["name", str(report)])
+        return status, out.getvalue(), err.getvalue()
+
+    def assert_error(self, reason, report="-"):
+        status, out, err = self.command(report)
+        self.assertEqual(status, 1)
+        self.assertEqual(out, "")
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(err, f"android_symbolize.py: {reason}\n")
+
+    def test_missing_report(self):
+        report = self.dir / "missing.txt"
+        self.assert_error(f"{report}: {os.strerror(errno.ENOENT)}", report)
+
+    def test_report_is_a_directory(self):
+        self.assert_error(f"{self.dir}: {os.strerror(errno.EISDIR)}", self.dir)
+
+    def test_report_permission_denied(self):
+        cause = os.strerror(errno.EACCES)
+        with patch.object(Path, "read_text", side_effect=PermissionError(errno.EACCES, cause, "private.txt")):
+            self.assert_error(f"private.txt: {cause}", "private.txt")
+
+    def test_symbolizer_failure(self):
+        self.symbolizer("print('partial output')\nsys.exit('error:\\ninvalid object file')")
+        self.assert_error(f"llvm-symbolizer failed on {self.obj}: error: invalid object file")
+
+    def test_symbolizer_failure_without_stderr(self):
+        self.symbolizer("sys.exit(7)")
+        self.assert_error(f"llvm-symbolizer failed on {self.obj}: exit status 7")
+
+    def test_symbolizer_timeout(self):
+        self.symbolizer("import time\ntime.sleep(10)")
+        with patch.object(sym, "TIMEOUT", 0.2):
+            self.assert_error(f"llvm-symbolizer timed out after 0.2 seconds on {self.obj}")
+
+    def test_symbolizer_cannot_start(self):
+        self.assert_error(f"cannot run llvm-symbolizer on {self.obj}: {os.strerror(errno.ENOENT)}")
+
+    def test_name_stdin(self):
+        self.symbolizer("print('draw_map\\nsrc/map.c:28:3\\n')")
+        self.assertEqual(self.command(), (0, self.frame + "      draw_map  src/map.c:28\n", ""))
+
+    def test_unexpected_error_propagates(self):
+        with (patch.object(sym, "symbolize", side_effect=RuntimeError("unexpected")),
+              self.assertRaisesRegex(RuntimeError, "unexpected")):
+            self.command()
 
 
 @unittest.skipIf(CC is None, "no host C compiler (cc, gcc or clang)")

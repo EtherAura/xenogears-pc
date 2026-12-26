@@ -24,7 +24,7 @@
 //   mode <all|progress>    what is shown
 //   find <text>            the list's filter ("" none)
 //   select <name>          the first entry of that name (or #n: the n-th enemy row)
-//   attack <n>             open attack n of the selection in the Battle scene
+//   attack <n>             open attack n of the selection in the Attack viewer
 //   catchup <progress>     catch up to that story progress
 //   info                   counts, the selection, on stderr
 //   dump <file>            every entry, its records, places and attacks (validation)
@@ -470,7 +470,7 @@ void details() {
                        w.etherDefence != b.etherDefence || w.agility != b.agility || w.exp != b.exp || w.gold != b.gold;
 }
 
-// The first of the type's turns (battle_moves.h; the Battle scene lists
+// The first of the type's turns (battle_moves.h; the Attack viewer lists
 // the same) that plays this attack or ability. -1: none does.
 int turnOf(const XgBeast& b, const XgBeastAttack& a) {
     XgDisc* d = S->discs[b.disc - 1];
@@ -511,7 +511,7 @@ void followBattle(const Entry& e, const XgBeastAttack* a) {
         t.commands.push_back({"move", move});
         t.commands.push_back({"toggle", ""}); // playing
     }
-    if (!follow(t)) error("The Battle scene could not be opened");
+    if (!follow(t)) error("The Attack viewer could not be opened");
 }
 
 bool playable(const XgBeastAttack& a) { return (a.kind == 1 && a.animation >= 0) || (a.kind == 13 && a.value >= 0); }
@@ -778,7 +778,7 @@ void attacksList(const Entry& e) {
         ImGui::PopID();
     }
     if (S->attacks.empty()) hint("Its scripts use no fixed attack (they choose from variables, or it does not act).");
-    else hint("Choose an attack or ability to play the enemy's turn that uses it in the Battle scene.");
+    else hint("Choose an attack or ability to play the enemy's turn that uses it in the Attack viewer.");
     ImGui::Dummy(ImVec2(0, 2 * u));
     ImGui::SeparatorText(tr("In the game's words"));
     hint("The game has no description of its enemies.");
@@ -1034,7 +1034,7 @@ void infoPane(ImVec2 min, ImVec2 max) {
         if (e.name.empty())
             hint(regionOf(b.disc) == 'J' ? "Its name is not a text of the JP font (a code that is no letter)."
                                          : "Its name has no spelling in the game font's narrow letters.");
-        if (ImGui::Button(tr("Battle scene"))) followBattle(e, nullptr);
+        if (ImGui::Button(tr("Attack viewer"))) followBattle(e, nullptr);
         if (b.visual > 0) {
             ImGui::SameLine();
             if (ImGui::Button(tr("Sprite viewer"))) {

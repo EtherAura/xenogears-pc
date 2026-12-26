@@ -172,6 +172,17 @@ if(XG_STATE_SCHEMA)
             # cmake/game-modules.cmake keeps every type the game C defines there). Without GCC
             # the schema says its states cannot convert, and the slots load in this build alone.
             set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+            # Clang stores a static that only ever holds two values as which of the two, in one byte, and takes an
+            # array or a struct apart where it can. Such a variable is not whole at one address, and a state comes
+            # without it. This keeps every variable as it is declared (Clang 17 and later).
+            include(CheckCCompilerFlag)
+            check_c_compiler_flag(-fkeep-persistent-storage-variables XG_HAS_WHOLE_VARIABLES)
+            if(XG_HAS_WHOLE_VARIABLES)
+                add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fkeep-persistent-storage-variables>")
+            elseif(XG_DIST)
+                message(FATAL_ERROR "XG_STATE_SCHEMA: this Clang has no -fkeep-persistent-storage-variables. A clang "
+                    "build to hand out needs it for its state schema: Clang 17 or later.")
+            endif()
             find_program(XG_SCHEMA_GCC NAMES gcc NO_CMAKE_FIND_ROOT_PATH
                 DOC "the host's GCC, with which tools/state_schema.py reads a clang build's declarations")
             if(NOT XG_SCHEMA_GCC)
@@ -630,7 +641,8 @@ xg_port_test(minigametest src/system/test/minigametest.c PORT src/system/minigam
 # A two-player minigame match keeps each controller on its pad (system/arena.c pcArenaPad2Playing).
 xg_port_test(arena_pad2test src/system/test/arena_pad2test.c GC PORT src/system/arena.c src/system/minigame.c
     LIBS SDL3::SDL3)
-# An online session's minigame (system/arena.c pcArenaSessionMinigame): seen only while the session is on.
+# An online session's minigame (system/arena.c pcArenaSessionMinigame): seen only while the session is on. And the
+# session's Battling rematch: its entry bytes come through the soft reset.
 xg_port_test(arena_sessiontest src/system/test/arena_sessiontest.c GC PORT src/system/arena.c src/system/minigame.c
     LIBS SDL3::SDL3)
 # Which runs ask for the player's priority (cores.h; the decision alone: no thread is touched).
@@ -1203,7 +1215,7 @@ xg_port_test(gameplay_menuitemrecipienttest_jp src/system/test/menuitemrecipient
 xg_gameplay_code(gameplay_menuitempicker_code "${XG_GAME_ROOT}/src/menu/m_801D9F98.c"
     "${XG_GAME_ROOT}/src/menu/m_801E3088.c" "${XG_GAME_ROOT}/src/menu/m_801C65F4.c"
     "${XG_GAME_ROOT}/src/menu/m_801E0F78.c" "${XG_GAME_ROOT}/src/menu/m_801DBE54.c"
-    "${XG_GAME_ROOT}/src/menu/m_801E2BE4.c")
+    "${XG_GAME_ROOT}/src/menu/m_801E2BE4.c" src/game/menu/comfort.c)
 xg_port_test(gameplay_menuitempickertest src/system/test/menuitempickertest.c
     $<TARGET_OBJECTS:gameplay_menuitempicker_code> $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
     PORT src/system/pwmenu.c
@@ -2317,9 +2329,9 @@ if(ANDROID)
 endif()
 # Use the production menu and platform, with a headless entry point. The
 # fixture includes options.cpp to inspect the index without a public test API.
-xg_port_test(ui_searchtest src/ui/test/searchtest.cpp src/ui/menu.cpp src/ui/sections.cpp
+xg_port_test(ui_searchtest src/ui/test/searchtest.cpp src/ui/menu.cpp src/ui/sections.cpp src/ui/states.cpp
     "$<FILTER:$<TARGET_OBJECTS:platform>,EXCLUDE,/src/main\\.c\\.(o|obj)$>"
-    "$<FILTER:$<TARGET_OBJECTS:ui>,EXCLUDE,/(menu|options|sections)\\.cpp\\.(o|obj)$>"
+    "$<FILTER:$<TARGET_OBJECTS:ui>,EXCLUDE,/(menu|options|sections|states)\\.cpp\\.(o|obj)$>"
     ${XG_MODULE_OBJECTS} $<TARGET_OBJECTS:game_generated>
     CXX INCLUDES "${XG_IMGUI_DIR}" "${CMAKE_BINARY_DIR}/gen")
 target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_TEST $<TARGET_PROPERTY:ui,COMPILE_DEFINITIONS>)

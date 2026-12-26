@@ -207,13 +207,24 @@ def llvm_tool(name: str) -> str:
 
 # ---- name ----------------------------------------------------------------------------------------
 
+class SymbolizerError(RuntimeError):
+    """llvm-symbolizer could not process an object."""
+
+
 def symbolize(tool: str, obj: Path, addresses: list[int]) -> list[list[tuple[str, str]]]:
     """For each address, its (function, file:line) frames, the innermost (inlined) first."""
-    proc = subprocess.run([tool, f"--obj={obj}", "--inlines", "--demangle"],
-                          input="".join(f"0x{a:x}\n" for a in addresses), capture_output=True, text=True,
-                          timeout=TIMEOUT)
+    name = Path(tool).name
+    try:
+        proc = subprocess.run([tool, f"--obj={obj}", "--inlines", "--demangle"],
+                              input="".join(f"0x{a:x}\n" for a in addresses), capture_output=True, text=True,
+                              timeout=TIMEOUT)
+    except subprocess.TimeoutExpired as e:
+        raise SymbolizerError(f"{name} timed out after {e.timeout} seconds on {obj}") from e
+    except OSError as e:
+        raise SymbolizerError(f"cannot run {name} on {obj}: {e.strerror or e}") from e
     if proc.returncode != 0:
-        raise RuntimeError(f"{tool} failed on {obj}: {proc.stderr.strip()[-300:]}")
+        reason = " ".join(proc.stderr.strip().splitlines())[-300:] or f"exit status {proc.returncode}"
+        raise SymbolizerError(f"{name} failed on {obj}: {reason}")
     blocks = [b for b in proc.stdout.split("\n\n") if b.strip()]
     out = []
     for block in blocks[:len(addresses)]:
@@ -380,9 +391,19 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "name":
-        text = sys.stdin.read() if args.report == "-" else Path(args.report).read_text(encoding="utf-8", errors="replace")
+        try:
+            text = (sys.stdin.read() if args.report == "-" else
+                    Path(args.report).read_text(encoding="utf-8", errors="replace"))
+        except OSError as e:
+            print(f"android_symbolize.py: {args.report}: {e.strerror or e}", file=sys.stderr)
+            return 1
         env = [p for p in os.environ.get("XG_ANDROID_SYMBOLS", "").split(os.pathsep) if p]
-        sys.stdout.write(name_report(text, [*args.symbols, *env, LOCAL_BUILD]))
+        try:
+            named = name_report(text, [*args.symbols, *env, LOCAL_BUILD])
+        except SymbolizerError as e:
+            print(f"android_symbolize.py: {e}", file=sys.stderr)
+            return 1
+        sys.stdout.write(named)
         return 0
     if args.command == "keep":
         return keep(args.apk, args.libs, args.into)

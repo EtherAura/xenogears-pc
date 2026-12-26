@@ -159,7 +159,9 @@ only administrators may write, so the setup proposes `C:\Games\Xenogears PC`.
 If the folder can't be written, the game says so at every start and uses the
 usual save folder. Saves don't move by themselves: copy the save folder's
 contents into `userdata`. The `XG_DATA_DIR` environment variable names a save
-folder for one run.
+folder for one run. RecompLauncher uses it to keep the save folder in
+`recompdata` inside the game's folder
+([Desktop release packages](building.md#desktop-release-packages)).
 
 **If the game crashes.** On Windows, Linux and FreeBSD the save folder has the
 game's logs for a bug report: `last-crash.log` is the run that crashed, with

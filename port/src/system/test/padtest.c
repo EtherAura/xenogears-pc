@@ -2062,25 +2062,32 @@ int main(int argc, char** argv) {
     }
 #if VERSION_JP
     CHECK(!padJapaneseControls() && !strcmp(padConfirmButton(), "cross"));
+    CHECK(pcPadMenuSquare() == 7);
 #else
     CHECK(padJapaneseControls() && !strcmp(padConfirmButton(), "circle"));
+    CHECK(pcPadMenuSquare() == 6);
 #endif
     padSetRegionalControls(0, 0);
     padSetRegionalControls(1, 0);
     CHECK(pcPadRegionalButtons(0x10) == 0x10 && pcPadRegionalButtons(0x20) == 0x20);
     CHECK(pcPadPromptSlot(1) == 1);
 #if !VERSION_JP
+    CHECK(pcPadMenuSquare() == 7);
     /* A disc that comes with the Japanese buttons (PW's JPN controls): them by default, the player's own with
      * disc_controls 0; its font's pictures swapped either way. */
     testPwJpControls = 1;
     CHECK(padDiscJapaneseControls() && padDiscControlsFollowed() && padJapaneseControls());
+    CHECK(pcPadMenuSquare() == 6);
     CHECK(pcPadRegionalButtons(0x20) == 0x40 && pcPadPromptSlot(0) == 1 && pcPadDiscButtonPictures());
     padSetDiscControlsFollowed(0);
     CHECK(!padJapaneseControls() && pcPadRegionalButtons(0x20) == 0x20 && pcPadPromptSlot(0) == 0);
+    CHECK(pcPadMenuSquare() == 7);
     CHECK(pcPadDiscButtonPictures() && !strcmp(padConfirmButton(), "cross"));
     padSetDiscControlsFollowed(1);
     testPwJpControls = 0;
     CHECK(!padJapaneseControls() && !pcPadDiscButtonPictures());
+#else
+    CHECK(pcPadMenuSquare() == 6);
 #endif
     CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
     if (strncmp(argv[2], "script", 6) == 0) {

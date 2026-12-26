@@ -427,6 +427,207 @@ class FakePhone(d.Phone):
         return result
 
 
+class ScenePhone(FakePhone):
+    """Run the real scene loop, with a fault confined to one pad's run."""
+    adb_path = "adb"
+    serial = "test"
+    PID = 2233
+
+    def __init__(self, fault, target, crash):
+        super().__init__()
+        self.fault, self.target, self.crash = fault, target, crash
+        self.run = None
+        self.now = self.exit_at = 0
+        self.logs = {}
+        self.starts = []
+        self.pulls = []
+        self.decodes = []
+        self.leftovers = []
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def logcat(self, args, stdout, stderr):
+        if self.run == self.target and self.fault == "logcat":
+            raise OSError("logcat failed")
+        if self.logs:
+            previous = self.logs[next(reversed(self.logs))]
+            previous.terminate.assert_called_once_with()
+            previous.wait.assert_called_once_with(timeout=10)
+        self.logs[self.run] = mock.Mock(stdout=stdout)
+        return self.logs[self.run]
+
+    def write_log(self):
+        log = self.logs[self.run].stdout
+        print(threadtime(self.PID, "xenogears", "entering kernelMain"), file=log)
+        if self.crash and self.run == self.target:
+            print(threadtime(self.PID, "libc", "Fatal signal", "F"), file=log)
+            print(threadtime(self.PID, "VALIDATION", "Validation Error: bad draw"), file=log)
+        else:
+            print(threadtime(self.PID, "xenogears", "cpu: 1199 vblanks, mean/worst ms per vblank"), file=log)
+            print(late_line(self.PID), file=log)
+        log.flush()
+
+    def decode(self, video):
+        self.decodes.append(self.run)
+        if self.run == self.target and self.fault == "decode":
+            raise subprocess.CalledProcessError(1, "ffmpeg")
+        return [NORMAL] * 120
+
+    def adb(self, *args, check=True, **kwargs):
+        result = super().adb(*args, check=check, **kwargs)
+        if args[0] == "push" and Path(args[1]).name == "pad.txt":
+            folder = Path(args[1]).parent
+            self.run = folder.name
+            self.leftovers.extend(p for p in (folder / "screen.mp4", folder / "result.json") if p.exists())
+            self.remote = b"old recording"
+        fault = self.fault if self.run == self.target else None
+        if args[0] == "pull":
+            self.pulls.append(self.run)
+            if fault == "pull":
+                result.returncode = 1
+            elif self.remote:
+                Path(args[2]).write_bytes(self.remote)
+        elif args[0] == "shell":
+            command = args[1]
+            if " cp /data/local/tmp/xg-check-pad.txt " in command and fault == "copy":
+                result.returncode = 1
+            elif command == "dumpsys power":
+                if fault == "lock":
+                    raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+                result.stdout = "mWakefulness=Awake"
+            elif command.startswith("am force-stop "):
+                if fault == "stop":
+                    result.returncode = 1
+                self.exit_at = self.now
+            elif command.startswith("am start "):
+                if self.now < self.exit_at:
+                    raise AssertionError("previous app still running")
+                self.starts.append(self.run)
+                self.exit_at = self.now + 20
+                if fault == "start":
+                    result.returncode = 1
+                else:
+                    self.write_log()
+            elif command.startswith("pidof ") and self.now < self.exit_at:
+                if fault == "pid":
+                    raise OSError("pidof failed")
+                result.stdout = str(self.PID)
+            elif command == "rm -f /data/local/tmp/xg-check.mp4":
+                if fault == "remove":
+                    result.returncode = 1
+                else:
+                    self.remote = None
+            elif command.startswith("screenrecord "):
+                if fault == "timeout":
+                    raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+                if fault == "record":
+                    # Even after a successful rm, a failed recorder can leave a pullable file.
+                    self.remote = b"stale but decodable"
+                    result.returncode = 1
+                elif fault != "missing":
+                    self.remote = b"new recording"
+        if check:
+            result.check_returncode()
+        return result
+
+
+class SceneSequence(unittest.TestCase):
+    def sequence(self, fault=None, *, crash=False, validated=False, reuse=False):
+        tmp = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(tmp.cleanup)
+        out = Path(tmp.name)
+        stub = out / "stub"
+        stub.touch()
+        facts = {"package": "io.example", "debuggable": True, "engines": ["original"]}
+        target = "f13-4x-validated" if validated else "f13-2x"
+        if reuse:
+            (out / target).mkdir()
+            (out / target / "screen.mp4").write_bytes(b"previous recording")
+            (out / target / "result.json").write_text('{"failed": []}')
+        phone = ScenePhone(fault, target, crash)
+        argv = ["--serial", phone.serial, "--apk", str(stub), "--disc", str(stub), "--out", str(out),
+                "--scene", "f13", "--upscale", "1,2,4"]
+        argv.extend(["--layer", str(stub)] if validated else ["--no-validation"])
+        with (mock.patch.object(d, "ROOT", out),
+              mock.patch.object(d, "apk_facts", return_value=facts),
+              mock.patch.object(d, "Phone", return_value=phone),
+              mock.patch.object(d.subprocess, "Popen", phone.logcat),
+              mock.patch.object(d, "time") as clock,
+              mock.patch.object(d, "recording_frames", phone.decode),
+              mock.patch("sys.stdout", new_callable=io.StringIO)):
+            clock.time.side_effect = lambda: phone.now
+            clock.sleep.side_effect = phone.sleep
+            status = d.main(argv)
+
+        rows = json.loads((out / "report.json").read_text())
+        names = ["f13-1x", "f13-2x", "f13-4x"]
+        if validated:
+            names.append(target)
+        self.assertEqual([r["run"] for r in rows], names)
+        early = fault in ("copy", "lock", "stop", "logcat")
+        launched = [name for name in names if name != target or not early]
+        self.assertEqual(phone.starts, launched)
+        self.assertEqual(list(phone.logs), launched)
+        for row in rows:
+            name = row["run"]
+            if name in launched:
+                phone.logs[name].terminate.assert_called_once_with()
+                phone.logs[name].wait.assert_called_once_with(timeout=10)
+            written = json.loads((out / name / "result.json").read_text())
+            self.assertEqual(dict(written, device=row["device"]), row)
+            self.assertEqual(row.keys(), rows[0].keys())
+            if name != target or not fault:
+                self.assertEqual(row["failed"], [])
+                self.assertEqual(row["frames"]["frames"], 120)
+        self.assertEqual(phone.stop.call_count, len(names) + 1 - (fault in ("copy", "lock")))
+        self.assertEqual(phone.uninstalled, ["io.example"])
+        self.assertEqual(status, 1 if fault else 0)
+        self.assertEqual(phone.leftovers, [])
+        if early or fault in ("start", "pid", "remove", "timeout", "record"):
+            self.assertNotIn(target, phone.pulls)
+        if fault and fault != "decode":
+            self.assertNotIn(target, phone.decodes)
+        return rows[names.index(target)]
+
+    def test_clean_sequence(self):
+        self.sequence()
+
+    def test_failed_middle_command(self):
+        for fault, reason in (("copy", "could not copy the pad script"),
+                              ("lock", "timed out trying to check the lock"),
+                              ("stop", "could not stop the app"),
+                              ("logcat", "could not start logcat"),
+                              ("start", "could not start the app"),
+                              ("pid", "could not read the app's PID"),
+                              ("timeout", "timed out trying to record the screen"),
+                              ("record", "could not record the screen"),
+                              ("remove", "could not remove the previous recording"),
+                              ("pull", "could not pull the recording"),
+                              ("decode", "could not decode the recording")):
+            with self.subTest(fault=fault):
+                row = self.sequence(fault)
+                self.assertEqual(row["failed"], [reason])
+                self.assertIsNone(row["frames"])
+
+    def test_crash_and_validation_error_survive_failed_pull(self):
+        row = self.sequence("pull", crash=True)
+        self.assertIn("could not pull the recording", row["failed"])
+        self.assertTrue(any(why.startswith("crashed:") for why in row["failed"]))
+        self.assertTrue(any("validation error" in why for why in row["failed"]))
+        self.assertEqual(len(row["failed"]), 3)
+
+    def test_reused_output_cannot_supply_a_missing_recording(self):
+        self.assertEqual(self.sequence("missing", reuse=True)["failed"], [NO_RECORDING])
+
+    def test_failed_validated_command(self):
+        for fault, step in (("start", "start the app"), ("record", "record the screen")):
+            with self.subTest(fault=fault):
+                row = self.sequence(fault, validated=True)
+                self.assertTrue(row["validated"])
+                self.assertEqual(row["failed"], [f"could not {step}"])
+
+
 class Main(unittest.TestCase):
     keys = [*d.GPU_SETTINGS, *d.LAYER_PROPS]
 

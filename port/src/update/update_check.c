@@ -233,8 +233,13 @@ UpdateOutcome updateCheckFrom(UpdateFetch fetch, const char* base, const char* f
 
 /* ---- the rules -------------------------------------------------------------------------------- */
 
+int updateByLauncher(void) {
+    return envFlagOf(SDL_getenv("RECOMPLAUNCHER"));
+}
+
 const char* updateBlocked(void) {
     if (releaseKind() == RELEASE_DEV) return "a development build, which never checks";
+    if (updateByLauncher()) return "started by a launcher, which updates this copy";
     if (envFlagOf(SDL_getenv("XG_HEADLESS"))) return "a headless run";
     if (netplayActive != NULL && netplayActive()) return "an online session";
     return NULL;

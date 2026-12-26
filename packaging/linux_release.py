@@ -60,6 +60,8 @@ read when they install it, and "release=<version>" follows
 (release_version.py release_lines). A stage release file, if present, must
 name the tag's version using either a single version= field or the canonical
 version= and release= pair for a day release. The tarball replaces that file.
+It also holds recomplauncher.json at its top, for the releases the executable
+plays (launcher_setup.py beside this file); a stage never holds one.
 
 The executable must be an x86-64 ELF executable (not a shared library or an
 object) with its owner's execute bit set; each licence, the desktop entry and
@@ -161,7 +163,7 @@ changes a stage file and puts it back between the reads is not noticed.
 This is the packaging step only. It does not compile the port, fetch its
 dependencies, sign anything, make the .deb or the Windows assets, write the
 SBOM or upload. Nothing here installs or starts the game.
-Standard library and release_version.py only.
+Standard library, release_version.py and launcher_setup.py only.
 """
 from __future__ import annotations
 
@@ -289,11 +291,10 @@ def executable_holds(build: Path) -> Holds:
     return FOUR_PART if found is not None and cmake_bool(found.group(1).strip()) else ONE_RELEASE
 
 
-def load_release_version():
-    """packaging/release_version.py, the release version's one definition (loaded by path: python -I adds no
-    folder; and no bytecode is written beside it, into the checkout)."""
-    spec = importlib.util.spec_from_file_location("release_version", Path(__file__).resolve().parent
-                                                  / "release_version.py")
+def load_beside(name: str):
+    """The module of that name beside this file (loaded by path: python -I adds no folder; and no bytecode is
+    written beside it, into the checkout)."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     dont_write, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:
@@ -303,7 +304,8 @@ def load_release_version():
     return module
 
 
-release_version = load_release_version()
+release_version = load_beside("release_version")  # the release version's one definition
+launcher_setup = load_beside("launcher_setup")
 
 
 def version_of(tag: str) -> str:
@@ -369,16 +371,22 @@ def check_release_file(data: bytes, rel: str) -> None:
                            f"{text[:80]!r}")
 
 
-def tarball_files(files: list[dict], version: str) -> list[dict]:
-    """The files the tarball holds: the stage's, its release.txt (of the same version) replaced by the tarball's."""
+def own_file(rel: str, data: bytes) -> dict:
+    """A file of the tarball's own, as read_stage gives the stage's."""
+    return {"rel": rel, "data": data, "sha256": hashlib.sha256(data).hexdigest(), "mode": FILE_MODE}
+
+
+def tarball_files(files: list[dict], version: str, releases: tuple[str, ...]) -> list[dict]:
+    """The files the tarball holds: the stage's, its release.txt (of the same version) replaced by the tarball's, and
+    the launcher's setup file for an executable of those releases."""
     staged = next((f for f in files if f["rel"] == RELEASE), None)
     names = (f"version={version}\n", "\n".join(release_version.release_lines(version)) + "\n")
     if staged is not None and staged["data"].decode().partition("kind=")[0] not in names:
         raise ReleaseError(f"stage: {RELEASE} names another version than the tag's {version}: "
                            f"{staged['data'][:80]!r}; nothing written")
-    data = release_text(version)
-    own = {"rel": RELEASE, "data": data, "sha256": hashlib.sha256(data).hexdigest(), "mode": FILE_MODE}
-    return sorted([f for f in files if f["rel"] != RELEASE] + [own], key=lambda f: f["rel"])
+    own = [own_file(RELEASE, release_text(version)),
+           own_file(launcher_setup.NAME, launcher_setup.setup_file(releases))]
+    return sorted([f for f in files if f["rel"] != RELEASE] + own, key=lambda f: f["rel"])
 
 
 def check_game_data(data: bytes, rel: str) -> None:
@@ -767,9 +775,9 @@ def package(tag: str, stage: Path, out_dir: Path, ver: str, build: Path) -> dict
     names = release_names(tag)
     holds = executable_holds(build)
     files = read_stage(stage, holds)
-    packed = tarball_files(files, names["version"])
     if ver not in VERSIONS:
         raise ReleaseError(f"--ver {ver!r} is not one of {', '.join(VERSIONS)}; nothing written")
+    packed = tarball_files(files, names["version"], holds.releases(ver))
     build = audit_build(build, ver, holds)
     stage_real, out_real = stage.resolve(), out_dir.resolve()
     if out_real.is_relative_to(stage_real):

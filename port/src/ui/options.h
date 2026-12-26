@@ -17,12 +17,11 @@
 //
 // A row names the settings it shows (settings.ini keys, separated by
 // spaces): those the menu knows (the table in options.cpp: the getter and
-// setter of each, and its default) make the row's label gold when one
-// differs from its default, with a Reset beside it (the mouse) and the
-// description saying how to reset it from the keys or a gamepad (menu.cpp:
-// the PS1 Square button or Delete on the row the cursor is on). Badges under
-// the label: RESTART (applies at the next launch), ENHANCED (the Enhanced
-// engine only).
+// setter of each, and its default) make the row's value purple when one
+// differs from its default, the description saying how to reset it (menu.cpp:
+// the PS1 Start button or Delete on the row the cursor is on). A line more
+// in the description: RESTART (applies at the next launch), ENHANCED (the
+// Enhanced engine only, said in the Original).
 //
 // The table is an option's one definition: its label, its badges, its values
 // and their names, its default and its description. A plain setting's row is
@@ -59,17 +58,25 @@
 #ifndef PORT_UI_OPTIONS_H
 #define PORT_UI_OPTIONS_H
 
+#include <string>
+
 namespace menu {
+struct SectionPreview; // menu.h
+struct HelpRow;
+struct HelpPage;
 namespace opt {
 
 extern const char* const sceneScaleNames[13];
 extern const char* const sceneMsaaNames[3];
 extern const char* const anisotropyNames[4];
 extern const int anisotropyLevels[4];
+extern const char* const aspectShapes[7]; // aspect's values, their names and what each is
+extern const char* const aspectNames[7];
+extern const char* const aspectHints[7];
 
 enum RowFlags {
-    RESTART = 1,  // applies when the game starts again (badge "After restart")
-    ENHANCED = 2, // the Enhanced engine only (badge "Enhanced only")
+    RESTART = 1,  // applies when the game starts again (its description says so)
+    ENHANCED = 2, // the Enhanced engine only (its description says so in the Original)
     SIMPLE = 4,   // shown in Simple settings too (a row of no setting, or a submenu; a setting's row
                   // takes it from the table's Spec::simple)
 };
@@ -77,6 +84,8 @@ enum GroupFlags {
     COLLAPSED = 1, // closed until chosen (an "Advanced" group)
     STACKED = 2,   // one column: each label a line above its controls
     SIMPLE_GROUP = 4, // Simple settings show its plain() blocks too (Button bindings' table)
+    NO_MAIN = 8,      // no setting of it speaks for the others on the section list (mainRow below)
+    COUNT_FILES = 16, // the files and folders chosen in it count as changed there (the packs' folders)
 };
 
 // A section's page (id: an ImGui id; section: menu.h's Section).
@@ -149,11 +158,36 @@ bool plain();
 void fullWidth();
 // hint() lines (menu.cpp): while indexing, the words of the row they describe.
 void noteHint(const char* text);
-// The page is being indexed for the Search page (invisibly): no popups, no
-// side effects beyond drawing.
+// The page is being indexed for the Search page, or read for the section
+// list or for the full page of the help (invisibly): no popups, no side
+// effects beyond drawing.
 bool indexing();
 // The Search page shows this page's rows (filtered).
 bool filtering();
+
+// The section list shows what is in the section under its cursor (menu.h SectionPreview): a line
+// for each category its page lists, with the value of its main setting, in purple when a setting of
+// the category differs from its default. The page's own code says it, in a pass like the index's:
+// every row returns false, so nothing is drawn, read from the disk or asked.
+// The main setting is the category's first shown row with a tracked setting. A page says otherwise
+// right after its group():
+//     opt::group(N_("Rewards"), opt::NO_MAIN);                  // "Defaults", or "2 changed"
+//     opt::mainRow("mouse_game");                               // another row's
+//     if (opt::previewing()) opt::mainValue(words, "aspect");   // words the page makes itself
+void previewPage(void (*drawPage)(int section), int section, SectionPreview& out);
+// The page is run for that (indexing() is true then too).
+bool previewing();
+void mainRow(const char* key);
+// keys: the settings the words show (none: words of no setting, which "2 changed" replaces).
+void mainValue(const std::string& words, const char* keys = nullptr);
+
+// The full page of the help (menu.h HelpPage) for a row of a page, or for a category: what it says is
+// gathered as the page's own code says it, in a pass like the index's, of that row (or the category's rows)
+// alone. `reset`: first put back to its default, as finishPage does. The page's lines stay as they are when
+// the row is gone.
+void readHelp(void (*drawPage)(int section), const HelpRow& row, bool reset, HelpPage& page);
+// The page is run for that (indexing() is true then too).
+bool reading();
 
 // The page's rows this frame, for menu.cpp: the row the cursor is on (by its
 // screen y) reset to its defaults when `reset` (its key or button pressed).
@@ -191,6 +225,10 @@ void reset(const char* key);
 void presetRows(bool compact = false, const char* startingImage = nullptr);
 // Reset all known changed settings back to their defaults (with confirmation).
 void resetAllRow();
+// For the section list: how many settings "Reset all" would reset, and the name (N_()) of the preset
+// the settings are as (nullptr: none).
+int resetAllCount();
+const char* activePreset();
 
 // What the presets' buttons do, for XG_UI_SCRIPT (menu.cpp "preset"): a preset by its English
 // name ("My setup": the saved one) applied as its confirmation's Apply does (false: none so

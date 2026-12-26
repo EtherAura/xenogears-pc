@@ -2,8 +2,8 @@
 #define PORT_SYSTEM_SAVESTATE_H
 
 /*
- * Save states (savestate.c with stateslots.c, stateanchor.c and
- * stateharness.c: savestate_internal.h; statefile.c, statecodec.c,
+ * Save states (savestate.c with stateusable.c, stateslots.c, stateanchor.c
+ * and stateharness.c: savestate_internal.h; statefile.c, statecodec.c,
  * gamestack.c).
  *
  * A state is the virtual PS1 as the game code sees it, taken with the game
@@ -208,6 +208,7 @@ typedef struct {
     int exists;        /* a file is there */
     int usable;        /* this build can load it */
     char why[160];     /* !usable: why not */
+    const char* refusal; /* ... and in a few words, marked N_() (the slot keys' notice) */
     int64_t savedAt;   /* Unix seconds */
     int disc;
     uint32_t vblank;
@@ -218,6 +219,13 @@ typedef struct {
     int otherBuild;        /* saved by another build (an update, a rebuild), or by this build elsewhere (another
                             * machine, an older state: without this installation's MAC, statefile.h): loads here
                             * only by converting */
+    int otherVersionOnly;  /* another version of the port made it and only that one loads it: saved during a movie,
+                            * a prompt or a card access, or before states carried over (no safe point in it to
+                            * convert from). It is !usable for that alone: never a state of the other engine or
+                            * region, of a disc that is not there, of another disc image, a damaged file, or one
+                            * whose version's schema is missing or not trusted. Not the undo state (STATE_UNDO),
+                            * which no update carries over and the next load replaces. The note after an update
+                            * (stateUpdateNote) and the menu's "Other versions' states" go by it. */
     char appVersion[16];   /* the app's version that saved it, "" if unknown */
     int portable;          /* saved at a safe point: other builds convert it (else this build only) */
     int exact;             /* saved between safe points by this build: it loads that very moment */
@@ -225,10 +233,18 @@ typedef struct {
 } XgStateInfo;
 int stateSlotInfo(int slot, XgStateInfo* out); /* 1 if a file is there */
 void stateInfoFree(XgStateInfo* info);
+/* After an update from version `before` to `now`: how many of the slots' states (and the kept one) only another
+ * version loads (otherVersionOnly), with what to tell the player of them in `out` ("" when there are none:
+ * every other state loads as before). translate: the interface's language (ui/l10n.h l10nText), or NULL for
+ * English. The discs must be open, or every state would be one of a missing disc. */
+int stateUpdateNote(const char* before, const char* now, char* out, size_t size,
+                    const char* (*translate)(const char* english));
 /* savedAt as the player's clock shows it ("YYYY-MM-DD HH:MM"), or "-" when it is no date (a damaged or
  * hand-made file: a slot is listed without a check of its header's values). */
 void stateDateText(int64_t savedAt, char* out, size_t size);
 int stateDeleteSlot(int slot);
+/* Every state that only another version loads (otherVersionOnly) deleted: how many were. */
+int stateDeleteOtherVersions(void);
 /* The slot the kept state (STATE_REPLACED) was in; 0 when none is kept. */
 int stateReplacedSlot(void);
 /* Undo the last save over a slot (Shift+F7): the kept state and the slot's change places, so the

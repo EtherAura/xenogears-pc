@@ -6,8 +6,10 @@
 #include "viewer.h"
 #include "replace.h"
 #include "view.h"
+#include "battle_list.h"
 #include "battle_preview.h"
 #include "battle_shown.h"
+#include "gif_timing.h"
 #include "battlefx_assets.h"
 #include "entity_names.h"
 #include "bookmark_source.h"
@@ -19,6 +21,8 @@
 #include "bestiary_data.h"
 #include <algorithm>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -44,15 +48,21 @@ struct Enemy {
     int set, entity;
     std::string label;
 };
-// What the battle offers (group 0: the menus' and the scripts' moves), a
-// pose or Gear program (1), or any other animation the actor can play (2).
-enum { M_ATTACK, M_DEATHBLOW, M_INFINITY, M_ETHER, M_SPECIAL, M_TURN, M_POSE, M_RAW, M_COUNT };
 struct Move {
     int kind, id;
     std::string label;
     int program = 0;
     int category = M_RAW;
     bool gearTarget = false; // a Gear's deathblow or Infinity: the battle offers it against Gears only
+};
+struct GifSave {
+    XgBattlePreview *original = nullptr;
+    int originalFrame = 0;
+    XgGif *writer = nullptr;
+    std::string path;
+    std::vector<uint32_t> pixels;
+    XgGifTiming timing{};
+    int scale = 1, pictures = 0;
 };
 struct State {
     XgDisc *disc = nullptr;
@@ -61,25 +71,24 @@ struct State {
     std::vector<int> arenas;
     std::vector<Enemy> enemies;
     std::vector<Move> moves;
+    std::optional<std::vector<int>> enemyRows;
+    std::optional<std::vector<BattleMoveRow>> moveRows;
     std::vector<BattleAbility> abilities;
     std::vector<XgBattleTurn> turns; // the enemy's (kind 6 plays turns[id])
     int turnsFound = 0, turnsEvent = 0;
-    int character = 0, arena = 0, enemySet = 0, enemy = 0, gear = 0; // the lists' choice, for the next load
-    BattleSetup shown{};                                             // the scene in preview (battle_shown.h)
-    int slot = 0, target = 3, selected = -1, frame = 0, group = 0;
+    BattleSetup choice{}, shown{}; // the lists' choice and the scene in preview
+    bool firstTried = false, sceneAsked = false;
+    int slot = 0, target = 3, selected = -1, frame = 0, group = BattleMoves;
     bool playing = false, full = false, allAbilities = false, enemyActs = false, audio = true;
     bool focused = false; // the focused view (viewer.h): the battle alone across the area
+    int pictureSize = 0;
+    GifSave gif;
     double clock = 0;
-    char filter[96]{};
+    char filter[96]{}, enemyFilter[96]{};
 };
 State *S;
 std::vector<uint8_t> read(int dir, int file) {
     return readDiscFile(S->disc, dir, file, 8 << 20);
-}
-void pause() {
-    S->playing = false;
-    S->clock = 0;
-    xgBattlePreviewAudio(S->preview, 0);
 }
 void refresh() {
     if (!S->preview)
@@ -87,6 +96,24 @@ void refresh() {
     S->view->show(xgBattlePreviewGpu(S->preview));
     int y = xgBattlePreviewScreenY(S->preview);
     S->view->setScene(0, y, 320, y + 224);
+}
+// The replay owns the current preview while saving. Keep the paused one
+// so even a very late frame can be restored without replaying the move.
+void stopGif() {
+    auto &gif = S->gif;
+    if (!gif.original) return;
+    xgGifCancel(gif.writer); // null after close
+    xgBattlePreviewDestroy(S->preview);
+    S->preview = gif.original;
+    S->frame = gif.originalFrame;
+    gif = {};
+    refresh();
+}
+void pause() {
+    stopGif();
+    S->playing = false;
+    S->clock = 0;
+    xgBattlePreviewAudio(S->preview, 0);
 }
 std::string printed(const char *fmt, ...) {
     char text[160];
@@ -201,11 +228,16 @@ void enemyMoves(const int info[8]) {
         S->moves.push_back({6, i, label, 0, M_TURN, info[1] != 0});
     }
 }
-void catalog() {
+void clearCatalog() {
+    S->moveRows.reset();
     S->moves.clear();
     S->turns.clear();
     S->turnsFound = S->turnsEvent = 0;
     S->selected = -1;
+}
+void catalog() {
+    stopGif();
+    clearCatalog();
     int info[8];
     if (!xgBattlePreviewInfo(S->preview, S->slot, info))
         return;
@@ -266,14 +298,25 @@ void catalog() {
     }
     S->moves.insert(S->moves.end(), poses.begin(), poses.end());
 }
-bool build() {
+void chooseEnemy(const Enemy &enemy) {
+    S->choice.enemySet = enemy.set;
+    S->choice.enemy = enemy.entity;
+    S->choice.enemyLabel = enemy.label;
+}
+enum class Load { Requested, FirstDraw };
+bool build(Load load = Load::Requested) {
+    // Count a request even when the creation fails before there is a preview.
+    if (load == Load::FirstDraw)
+        S->firstTried = true;
+    else
+        S->sceneAsked = true;
     pause();
     XgBattlePreview *preview = nullptr;
-    const BattleSetup chosen{S->character, S->arena, S->enemySet, S->gear, S->enemy};
-    if (!battleLoad(chosen, S->shown, [&](const BattleSetup &s) {
+    if (!battleLoad(S->choice, S->shown, [&](const BattleSetup &s) {
             preview = xgBattlePreviewCreate(S->disc, s.character, s.arena, s.enemySet, s.gear, s.enemy);
             return preview != nullptr;
         })) {
+        battleLoadFailed(S->preview != nullptr, S->shown, S->choice);
         error("This arena or actor combination could not load");
         return false;
     }
@@ -321,6 +364,7 @@ bool start(int kind, int id, int program) {
     return xgBattlePreviewTurn(S->preview, S->slot, S->target, actions[0], t.count, S->full);
 }
 bool play(int index) {
+    stopGif();
     if (index < 0 || index >= int(S->moves.size()))
         return false;
     Move move = S->moves[index];
@@ -356,16 +400,18 @@ void step(int ticks) {
             error("Move exceeded the preview limits");
         }
     }
-    if (S->frame == LIMIT)
+    if (S->frame == LIMIT && S->playing) // a paused export finishes on its last picture
         pause();
 }
-void seek(int frame) {
+bool seek(int frame) {
     int index = S->selected;
     pause();
-    if (play(index))
-        step(frame);
+    if (!play(index)) return false;
+    step(frame);
+    return !xgBattlePreviewFailed(S->preview);
 }
 void toggle() {
+    stopGif();
     if (!S->preview && !build())
         return;
     if (S->playing)
@@ -377,13 +423,14 @@ void toggle() {
     }
 }
 bool background(int delta) {
-    auto i = std::find(S->arenas.begin(), S->arenas.end(), S->arena);
+    stopGif();
+    auto i = std::find(S->arenas.begin(), S->arenas.end(), S->choice.arena);
     if (i == S->arenas.end() || S->arenas.empty())
         return false;
     int index = int(i - S->arenas.begin());
     int selected = S->selected, frame = S->frame;
     bool playing = S->playing;
-    S->arena = S->arenas[xgWrapStep(index, delta, int(S->arenas.size()))];
+    S->choice.arena = S->arenas[xgWrapStep(index, delta, int(S->arenas.size()))];
     if (selected >= 0) {
         if (!play(selected))
             return false;
@@ -395,6 +442,7 @@ bool background(int delta) {
     return true;
 }
 bool image(const char *path) {
+    stopGif();
     const char *why = nullptr;
     XgDisc *d = xgDiscOpen(path, &why);
     if (!d) {
@@ -405,12 +453,14 @@ bool image(const char *path) {
     xgBattlePreviewDestroy(S->preview);
     S->preview = nullptr;
     S->shown = {};
+    S->firstTried = S->sceneAsked = false;
     xgDiscClose(S->disc);
     S->disc = d;
+    S->enemyRows.reset();
+    S->enemyFilter[0] = 0;
     S->enemies.clear();
     S->arenas.clear();
-    S->moves.clear();
-    S->selected = -1;
+    clearCatalog();
     S->abilities = battleAbilities(d);
     for (int arena = 0; arena < battleArenas; arena++) {
         auto bytes = read(0x0F, 6 + 2 * arena);
@@ -431,29 +481,34 @@ bool image(const char *path) {
             S->enemies.push_back({set, entity, entityLabel(name, label) + (kind < 0 ? tr(" (Gear)") : "")});
         }
     }
-    if (!S->arenas.empty())
-        S->arena = S->arenas.front();
-    if (!S->enemies.empty()) {
-        S->enemySet = S->enemies.front().set;
-        S->enemy = S->enemies.front().entity;
-    }
+    S->choice.arena = S->arenas.empty() ? 0 : S->arenas.front();
+    chooseEnemy(S->enemies.empty() ? Enemy{} : S->enemies.front());
     return true;
 }
-void exportPng() {
-    if (!S->preview)
-        return;
-    std::vector<uint32_t> pixels(320 * 224);
+void rasterPicture(std::vector<uint32_t> &pixels, int scale) {
+    pixels.resize(320 * 224 * scale * scale);
     xgVgpuRaster(xgBattlePreviewGpu(S->preview), 0, xgBattlePreviewScreenY(S->preview), 320, 224, 1,
                  0xFF000000, pixels.data());
+    if (scale == 2) {
+        // Expand backwards in place so every source pixel becomes an exact 2 x 2 block.
+        for (int y = 223; y >= 0; y--) {
+            for (int x = 319; x >= 0; x--) {
+                uint32_t colour = pixels[y * 320 + x];
+                int at = 2 * (y * 640 + x);
+                pixels[at] = pixels[at + 1] = pixels[at + 640] = pixels[at + 641] = colour;
+            }
+        }
+    }
+}
+std::string picturePath(int gifScale) {
     const Move *move = S->selected >= 0 ? &S->moves[S->selected] : nullptr;
     std::string file = xgDiscRegion(S->disc) + std::to_string(xgDiscNumber(S->disc)) + "/battle/" +
                        battlePictureName(S->shown, S->slot, S->target, S->full, move ? move->kind : -1,
-                                         move ? move->id : 0, move ? move->program : 0, S->frame);
-    auto path = exportPath(file.c_str());
-    if (!xgPngWrite(path.c_str(), pixels.data(), 320, 224)) {
-        error("%s", xgWriterError());
-        return;
-    }
+                                         move ? move->id : 0, move ? move->program : 0, S->frame, gifScale);
+    return exportPath(file.c_str());
+}
+bool recordPicture(const std::string &path) {
+    const Move *move = S->selected >= 0 ? &S->moves[S->selected] : nullptr;
     std::vector<ExportSource> sources{exportSource(S->disc, 0x0F, 6 + 2 * S->shown.arena, "arena"),
                                       exportSource(S->disc, 0x0D, 3 + 2 * S->shown.enemySet, "enemy bank")};
     int info[8];
@@ -468,12 +523,83 @@ void exportPng() {
             }
         }
     }
-    recordExport(path, "battle", sources,
-                 {{"actor", std::to_string(S->shown.character)},
-                  {"move", std::to_string(S->selected)},
-                  {"frame", std::to_string(S->frame)},
-                  {"presentation", S->full ? "battle" : "actor"}});
-    status("Saved battle preview: %s", path.c_str());
+    ExportSelection selection{{"actor", std::to_string(S->shown.character)}, {"move", std::to_string(S->selected)}};
+    if (S->gif.original) {
+        selection.emplace_back("scale", std::to_string(S->gif.scale));
+        selection.emplace_back("hundredths", std::to_string(S->gif.timing.elapsed));
+    } else {
+        selection.emplace_back("frame", std::to_string(S->frame));
+    }
+    selection.emplace_back("presentation", S->full ? "battle" : "actor");
+    return recordExport(path, "battle", std::move(sources), std::move(selection));
+}
+void exportPng() {
+    stopGif();
+    if (!S->preview) return;
+    std::vector<uint32_t> pixels;
+    rasterPicture(pixels, 1);
+    auto path = picturePath(0);
+    if (!xgPngWrite(path.c_str(), pixels.data(), 320, 224))
+        error("%s", xgWriterError());
+    else if (recordPicture(path))
+        status("Saved a frame from the Attack viewer: %s", path.c_str());
+}
+bool canSaveGif() {
+    return S->preview && S->selected >= 0 && S->selected < int(S->moves.size()) &&
+           !xgBattlePreviewFailed(S->preview);
+}
+bool startGif() {
+    pause();
+    if (!canSaveGif()) return false;
+    // seek calls play and build. Detach the paused preview before build
+    // destroys its predecessor and arm the save only after their pauses.
+    XgBattlePreview *original = std::exchange(S->preview, nullptr);
+    int frame = S->frame, selected = S->selected;
+    bool started = seek(0);
+    auto &gif = S->gif;
+    gif.original = original;
+    gif.originalFrame = frame;
+    if (!started) {
+        stopGif();
+        catalog();
+        if (selected < int(S->moves.size())) S->selected = selected;
+        return false;
+    }
+    gif.scale = S->pictureSize + 1;
+    gif.path = picturePath(gif.scale);
+    gif.timing = xgGifTiming(xgSpriteTickRate(2));
+    gif.writer = xgGifCreate(gif.path.c_str(), 320 * gif.scale, 224 * gif.scale);
+    if (!gif.writer) {
+        error("%s", xgWriterError());
+        stopGif();
+        return false;
+    }
+    return true;
+}
+bool savePictures() {
+    auto &gif = S->gif;
+    for (int i = 0; i < 2; i++) {
+        int delay = xgGifDelay(&gif.timing, xgBattlePreviewActive(S->preview), S->frame >= LIMIT);
+        rasterPicture(gif.pixels, gif.scale);
+        if (!xgGifAdd(gif.writer, gif.pixels.data(), delay)) {
+            error("%s", xgWriterError());
+            stopGif();
+            return false;
+        }
+        gif.pictures++;
+        if (gif.timing.done) {
+            bool ok = xgGifClose(std::exchange(gif.writer, nullptr));
+            if (!ok)
+                error("%s", xgWriterError());
+            else if (recordPicture(gif.path))
+                status("Exported %s", gif.path.c_str());
+            stopGif();
+            return ok;
+        }
+        step(gif.timing.ticks);
+        if (!gif.writer) return false; // a failed preview called pause()
+    }
+    return true;
 }
 void opened() {
     S = new State;
@@ -498,6 +624,109 @@ void battleOptions();
 void setFocused(bool on);
 void focusedView(const Area& a);
 
+// A confirmation can retry the same actor or form after a failed load.
+template <size_t N> bool actorChoice(const char *id, int &current, const char *const (&names)[N]) {
+    bool chosen = false;
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo(id, names[current])) {
+        for (int i = 0; i < int(N); i++) {
+            if (ImGui::Selectable(names[i], current == i)) {
+                current = i;
+                chosen = true;
+            }
+            if (current == i)
+                ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    return chosen;
+}
+
+// Navigation in an open combo only moves focus. Report the choice after EndCombo.
+bool sceneChoices(int order) {
+    auto &choice = S->choice;
+    bool chosen = actorChoice("##actor", choice.character, characters);
+    const char *forms[] = {tr("Character"), tr("Gear"), tr("Omnigear")};
+    if (chosen && choice.character == 7)
+        choice.gear = 0;
+    ImGui::BeginDisabled(choice.character == 7);
+    if (actorChoice("##form", choice.gear, forms))
+        chosen = true;
+    ImGui::EndDisabled();
+
+    char label[96]{};
+    if (!S->arenas.empty())
+        snprintf(label, sizeof(label), tr("Arena %02d"), choice.arena);
+    ImGui::BeginDisabled(S->arenas.empty());
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo("##arena", label)) {
+        for (int i : S->arenas) {
+            snprintf(label, sizeof(label), tr("Arena %02d"), i);
+            if (ImGui::Selectable(label, choice.arena == i)) {
+                choice.arena = i;
+                chosen = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+
+    ImGui::BeginDisabled(S->enemies.empty());
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo("##enemy", choice.enemyLabel.c_str())) {
+        if (ImGui::IsWindowAppearing()) {
+            S->enemyFilter[0] = 0;
+            S->enemyRows.reset();
+        }
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::InputTextWithHint("##enemyfilter", tr("Find an enemy"), S->enemyFilter, sizeof(S->enemyFilter)))
+            S->enemyRows.reset();
+        ImGui::SetItemDefaultFocus();
+        if (!S->enemyRows)
+            S->enemyRows = battleEnemyRows(S->enemies, S->enemyFilter, order);
+        for (int i : *S->enemyRows) {
+            const auto &e = S->enemies[i];
+            ImGui::PushID(i);
+            if (ImGui::Selectable(e.label.c_str(), choice.enemySet == e.set && choice.enemy == e.entity)) {
+                chooseEnemy(e);
+                chosen = true;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    return chosen;
+}
+
+int moveList(int order) {
+    const char *groups[] = {tr("Moves"), tr("Poses"), tr("All animations")};
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::Combo("##group", &S->group, groups, IM_ARRAYSIZE(groups)))
+        S->moveRows.reset();
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::InputTextWithHint("##filter", tr("Find a move"), S->filter, sizeof(S->filter)))
+        S->moveRows.reset();
+    if (!S->moveRows)
+        S->moveRows = battleMoveRows(S->moves, S->group, S->filter, order);
+
+    const char *headings[] = {N_("Attacks"), N_("Deathblows"), N_("Infinity"), N_("Ethers"),
+                              N_("Specials"), N_("Enemy turns"), N_("Poses"), N_("Other animations")};
+    static_assert(IM_ARRAYSIZE(headings) == M_COUNT);
+    int chosen = -1;
+    for (const auto &row : *S->moveRows) {
+        if (row.index < 0) {
+            ImGui::TextUnformatted(tr(headings[row.category]));
+            continue;
+        }
+        ImGui::PushID(row.index);
+        if (listItem(S->moves[row.index].label.c_str(), S->selected == row.index))
+            chosen = row.index;
+        ImGui::PopID();
+    }
+    return chosen;
+}
+
 void draw(const Area &a) {
     if (viewerShortcuts()) {
         int delta =
@@ -507,7 +736,12 @@ void draw(const Area &a) {
             sound(1);
         }
     }
-    if (S->playing) {
+    // Scripts, bookmarks and the bestiary can choose a scene between opened() and draw().
+    if (S->disc && battleFirstLoad(S->preview != nullptr, S->firstTried, S->sceneAsked))
+        build(Load::FirstDraw);
+    if (S->gif.writer) {
+        savePictures();
+    } else if (S->playing) {
         S->clock += std::min(.1f, ImGui::GetIO().DeltaTime) * xgSpriteTickRate(2);
         int ticks = int(S->clock);
         S->clock -= ticks;
@@ -521,47 +755,18 @@ void draw(const Area &a) {
     bool focus = false;
     float split = std::min(165 * a.unit, a.size().x * .32f);
     if (beginPane("battlelist", a.min, ImVec2(a.min.x + split, a.max.y), "Scene + moves")) {
+        static int order = BattleByName; // both lists, kept when the viewer closes
+        const char *orders[] = {tr("As in the game"), tr("By name")};
+        ImGui::TextUnformatted(tr("Order"));
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##actor", characters[S->character])) {
-            for (int i = 0; i < 11; i++)
-                if (ImGui::Selectable(characters[i], S->character == i)) {
-                    S->character = i;
-                    pause();
-                }
-            ImGui::EndCombo();
+        if (ImGui::Combo("##order", &order, orders, IM_ARRAYSIZE(orders))) {
+            S->enemyRows.reset();
+            S->moveRows.reset();
         }
-        const char *forms[] = {tr("Character"), tr("Gear"), tr("Omnigear")};
-        if (S->character == 7)
-            S->gear = 0;
-        ImGui::BeginDisabled(S->character == 7);
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##form", &S->gear, forms, 3))
-            pause();
+        ImGui::BeginDisabled(!S->disc);
+        if (sceneChoices(order))
+            build();
         ImGui::EndDisabled();
-        char label[96];
-        snprintf(label, sizeof(label), tr("Arena %02d"), S->arena);
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##arena", label)) {
-            for (int i : S->arenas) {
-                snprintf(label, sizeof(label), tr("Arena %02d"), i);
-                if (ImGui::Selectable(label, S->arena == i)) {
-                    S->arena = i;
-                    pause();
-                }
-            }
-            ImGui::EndCombo();
-        }
-        snprintf(label, sizeof(label), tr("Enemy %03d / %d"), S->enemySet, S->enemy);
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##enemy", label)) {
-            for (const auto &e : S->enemies)
-                if (ImGui::Selectable(e.label.c_str(), S->enemySet == e.set && S->enemy == e.entity)) {
-                    S->enemySet = e.set;
-                    S->enemy = e.entity;
-                    pause();
-                }
-            ImGui::EndCombo();
-        }
         if (skin::checkbox(tr("Enemy acts"), &S->enemyActs)) {
             S->slot = S->enemyActs ? 3 : 0;
             S->target = S->enemyActs ? 0 : 3;
@@ -570,33 +775,21 @@ void draw(const Area &a) {
             xgBattlePreviewPresentation(S->preview, S->slot, S->full);
             refresh();
         }
-        if (ImGui::Button(tr("Load scene"), ImVec2(-1, 0)))
-            build();
         ImGui::Separator();
-        const char *groups[] = {tr("Moves"), tr("Poses"), tr("All animations")};
-        ImGui::SetNextItemWidth(-1);
-        ImGui::Combo("##group", &S->group, groups, 3);
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##filter", tr("Find a move"), S->filter, sizeof(S->filter));
-        for (int i = 0; i < int(S->moves.size()); i++) {
-            const auto &move = S->moves[i];
-            if ((S->group == 0 && move.category >= M_POSE) || (S->group == 1 && move.category != M_POSE))
-                continue;
-            if (*S->filter && move.label.find(S->filter) == std::string::npos)
-                continue;
-            ImGui::PushID(i);
-            if (listItem(move.label.c_str(), S->selected == i) && play(i)) {
-                toggle();
-                focus = true; // the move across the area once this frame is drawn
-            }
-            ImGui::PopID();
+        int chosen = moveList(order); // play() rebuilds the catalog, so finish the list first
+        if (chosen >= 0 && play(chosen)) {
+            toggle();
+            focus = true; // the move across the area once this frame is drawn
         }
-        if (!S->preview)
-            wrappedText(tr("Choose an arena and actors, then load the scene."));
     }
     endPane();
-    if (beginPane("battleview", ImVec2(a.min.x + split + 8 * a.unit, a.min.y), a.max, "Battle preview",
+    if (beginPane("battleview", ImVec2(a.min.x + split + 8 * a.unit, a.min.y), a.max, "Attack viewer",
                   false)) {
+        if (S->gif.writer) {
+            if (ImGui::Button(tr("Cancel"))) stopGif();
+            ImGui::SameLine();
+            ImGui::Text(tr("Saving: %d pictures"), S->gif.pictures);
+        }
         if (S->selected >= 0 && S->selected < int(S->moves.size()))
             wrappedText("%s", S->moves[S->selected].label.c_str());
         if (skin::checkbox(tr("Full battle"), &S->full)) {
@@ -659,6 +852,16 @@ void battleOptions() {
             openPicker("battledisc", "Open a disc image", "", ".cue;.bin;.chd;.pbp", false);
         if (ImGui::Button(tr("Export PNG")))
             exportPng();
+        ImGui::BeginDisabled(S->gif.writer != nullptr);
+        const char *sizes[] = {"320 x 224", "640 x 448"};
+        ImGui::SetNextItemWidth(96 * unit());
+        ImGui::Combo(tr("Picture size"), &S->pictureSize, sizes, IM_ARRAYSIZE(sizes));
+        ImGui::BeginDisabled(!canSaveGif());
+        if (ImGui::Button(tr("Save animation")) && startGif())
+            ImGui::CloseCurrentPopup();
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+        wrappedText(tr("Saves the move as a moving picture (GIF), without sound, up to 20 seconds."));
         wrappedText(tr("L2/R2: previous/next arena. Square: play/pause. Triangle: one frame. R3: fit."));
         ImGui::EndPopup();
     }
@@ -688,6 +891,10 @@ void focusedView(const Area& a) {
     }
     endPane();
     if (beginFocusBar(f)) setFocused(false);
+    if (S->gif.writer) {
+        focusText(tr("Saving: %d pictures"), S->gif.pictures);
+        if (focusButton("Cancel")) stopGif();
+    }
     if (focusCheckbox("Full battle", &S->full)) {
         if (S->selected >= 0)
             seek(0);
@@ -719,11 +926,13 @@ bool back() {
 bool focused() { return S->focused; }
 bool imageVerb(const Args &a) { return image(a.text); }
 bool setupVerb(const Args &a) {
-    S->character = a.i(0);
-    S->arena = a.i(1);
-    S->enemySet = a.i(2);
-    S->gear = a.i(3);
-    S->enemy = a.i(4);
+    S->choice.character = a.i(0);
+    S->choice.arena = a.i(1);
+    S->choice.gear = a.i(3);
+    int set = a.i(2), entity = a.i(4);
+    auto found = std::find_if(S->enemies.begin(), S->enemies.end(),
+                              [&](const Enemy &e) { return e.set == set && e.entity == entity; });
+    chooseEnemy(found != S->enemies.end() ? *found : Enemy{set, entity, printed(tr("Enemy %03d / %d"), set, entity)});
     return build();
 }
 bool moveVerb(const Args &a) {
@@ -818,6 +1027,12 @@ bool exportVerb(const Args &) {
     exportPng();
     return true;
 }
+bool exportGifVerb(const Args &) {
+    if (!startGif()) return false;
+    while (S->gif.writer)
+        if (!savePictures()) return false;
+    return true;
+}
 const Verb verbs[] = {
     {verb::image, imageVerb},
     {verb::focus, focusVerb<setFocused, focused>},
@@ -835,10 +1050,12 @@ const Verb verbs[] = {
     {verb::toggle, toggleVerb},
     {verb::fit, fitVerb},
     {verbSpec("export", anyText), exportVerb}, // the picture as PNG
+    {verbSpec("exportgif", noArgs), exportGifVerb},
 };
 bool bookmark(Bookmark &b) {
+    stopGif();
     if (!S->preview || !bookmarkSource(b, S->disc, "battle",
-                                       S->selected >= 0 ? S->moves[S->selected].label : "Battle scene"))
+                                       S->selected >= 0 ? S->moves[S->selected].label : tr("Attack viewer")))
         return false;
     char value[128];
     b.target.commands.push_back({"setup", battleSetupValue(S->shown)});
@@ -858,7 +1075,7 @@ bool bookmark(Bookmark &b) {
 View *picture() {
     return S->preview ? S->view.get() : nullptr;
 }
-const Viewer viewer = {"battle", "Battle preview", "Native battle arena, actors and moves",
+const Viewer viewer = {"battle", "Attack viewer", "Watch any move of any character, Gear or enemy, frame by frame.",
                        44,       opened,           closed,
                        draw,     back,             verbs,
                        pause,    nullptr,          bookmark,

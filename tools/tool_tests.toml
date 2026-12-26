@@ -328,6 +328,11 @@ run = "tool-tests"
 ci = true
 
 [[test]]
+file = "test_launcher_setup.py"
+run = "tool-tests"
+ci = true
+
+[[test]]
 file = "test_busywait.py"
 run = "tool-tests"
 

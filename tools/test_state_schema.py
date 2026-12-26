@@ -370,6 +370,68 @@ int {fn}(void) {{ return {name}.m0_n; }}
             check(False, f"DWARF 5: unresolved index accepted ({why})")
 
 
+def whole_checks(base: Path, check) -> None:
+    """Clang stores a static that only ever holds two values as which of the two, and takes a struct apart: such a
+    build's states would come without them, so it says that they convert to no other build. With the build's own
+    switch (port/CMakeLists.txt) each variable is whole at its address."""
+    d = base / "whole"
+    (d / "src").mkdir(parents=True)
+    (d / "CMakeCache.txt").write_text("XG_VERSION:STRING=US\n")
+    src = d / "src/flags.c"
+    src.write_text("""
+__attribute__((section("xgdata_testmod"))) static int waiting;
+__attribute__((section("xgdata_testmod"))) static int pace = 3;
+__attribute__((section("xgdata_testmod"))) static struct { int m0_a, m4_b[4]; } carry;
+__attribute__((section("xgdata_testmod"), used)) int plain = 7;
+__attribute__((noinline)) int ask(int v) { __asm__ volatile("" : "+r"(v)); return v; }
+__attribute__((noinline)) void set(int v) {
+    int* local_ptr = &plain;
+    if (v) waiting = 5;
+    if (v > 3) pace = 9;
+    carry.m0_a = v;
+    carry.m4_b[2] = v * 2;
+    ask(*local_ptr);
+}
+int main(int c, char** v) { (void)v; set(ask(c)); return ask(waiting) + pace + carry.m0_a + carry.m4_b[2] + plain; }
+""")
+    # GCC emits DW_OP_addr ..., DW_OP_stack_value for local_ptr: a constant address, never a torn static.
+    subprocess.run(["gcc", "-g", "-O2", "-c", str(src), "-o", "flags.o"], cwd=d, check=True)
+    subprocess.run(["gcc", "-o", "xenogears", "flags.o"], cwd=d, check=True)
+    out = subprocess.run([sys.executable, str(ROOT / "tools/state_schema.py"), str(d), "--source", str(d)],
+                         capture_output=True, text=True)
+    check(out.returncode == 0, f"whole variables (gcc): the tool runs ({out.stderr[-400:]})")
+    schema = json.load(gzip.open(d / "state_schema.json.gz", "rt"))
+    check(schema.get("portable") is True,
+          f"whole variables (gcc): a local pointer to a static does not mark the schema non-portable ({schema.get('portable_why', '')})")
+    switch = "-fkeep-persistent-storage-variables"
+    if subprocess.run(["clang", switch, "-c", str(src), "-o", str(d / "probe.o")], capture_output=True).returncode:
+        print(f"state-schema tests: the whole variables' checks skipped (this clang has no {switch})")
+        return
+    for flags in ([], [switch]):
+        args = ["clang", "-g", "-O2", *flags, "-c", str(src), "-o", "flags.o"]
+        subprocess.run(args, cwd=d, check=True)
+        (d / "compile_commands.json").write_text(json.dumps([
+            {"directory": str(d), "arguments": args, "file": str(src), "output": "CMakeFiles/game_testmod.dir/flags.c.o"}]))
+        subprocess.run(["clang", "-o", "xenogears", "flags.o"], cwd=d, check=True)
+        out = subprocess.run([sys.executable, str(ROOT / "tools/state_schema.py"), str(d), "--source", str(d)],
+                             capture_output=True, text=True)
+        check(out.returncode == 0, f"whole variables: the tool runs ({out.stderr[-400:]})")
+        schema = json.load(gzip.open(d / "state_schema.json.gz", "rt"))
+        why, have = schema.get("portable_why", ""), {v["name"]: v for v in schema["variables"]}
+        if not flags:
+            check(schema.get("portable") is False and "3 variables" in why and "carry, pace, waiting" in why and switch in why
+                  and why in out.stderr, f"whole variables: a build that takes three apart names them ({why})")
+            check("plain" in have and not {"waiting", "pace", "carry"} & set(have), f"whole variables: ({sorted(have)})")
+            continue
+        nm = subprocess.check_output(["nm", "-S", "--defined-only", str(d / "xenogears")], text=True)
+        places = {n: (int(a, 16), int(s, 16)) for a, s, n in re.findall(r"^([0-9a-f]+) ([0-9a-f]+) \S (\S+)$", nm, re.M)}
+        check(schema.get("portable") is True, f"whole variables: with the switch its states convert ({why})")
+        for name, size in (("waiting", 4), ("pace", 4), ("carry", 20), ("plain", 4)):
+            v = have.get(name, {})
+            check(v.get("module") == "testmod" and (v.get("addr"), v.get("size")) == places.get(name) == (v.get("addr"), size),
+                  f"whole variables: {name} at nm's address and size {places.get(name)} ({v})")
+
+
 # The state rules' macros (include/pc_state.h; docs/CANONICAL_STATES.md 17.2), as the scan reads them: a file of a
 # host part (port/src/system/hw.c: its part "hw" from savestate.c's list) and one of game data.
 RULES_HW = r"""
@@ -1196,6 +1258,7 @@ def main() -> int:
         if shutil.which("clang") and shutil.which("gcc"):
             clang_checks(d, check)
             addrx_checks(d, check)
+            whole_checks(d, check)
         else:
             print("state-schema tests: the clang path skipped (no clang or gcc)")
         if shutil.which("x86_64-w64-mingw32-gcc"):  # the Windows executable (MinGW, long section names with -g)

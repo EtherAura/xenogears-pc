@@ -47,6 +47,7 @@ static char context[160];
 #define B_CROSS 0x0040
 
 static SDL_Window* window;
+SDL_Window* presentWindow(void) { return window; }
 static const float W = 2400, H = 1080;
 
 static SDL_Point windowPixels(void) {
@@ -479,6 +480,19 @@ int main(void) {
     EXPECT(touchVBlank() == B_CROSS);
     finger(SDL_EVENT_FINGER_UP, 1, cross->x, cross->y);
     EXPECT(touchVBlank() == 0);
+
+    /* A finger with no window number uses the game layout even when a
+     * narrower window was opened more recently. */
+    SDL_Window* second = SDL_CreateWindow("second", 448, 640, SDL_WINDOW_HIDDEN);
+    CHECK(second != NULL);
+    SDL_Event down = {.tfinger = {.type = SDL_EVENT_FINGER_DOWN, .fingerID = 1,
+                                  .x = cross->x / W, .y = cross->y / H}};
+    CHECK(touchEvent(&down));
+    EXPECT(touchVBlank() == B_CROSS);
+    down.type = SDL_EVENT_FINGER_UP;
+    CHECK(touchEvent(&down));
+    EXPECT(touchVBlank() == 0);
+    SDL_DestroyWindow(second);
 
     /* On either side of the midpoint, both faces are in reach but only the nearer one wins. */
     n = touchControls(cs, 32, W, H);

@@ -1,11 +1,12 @@
 /*
- * The extras' file writers (writers.h): PNG, WAV and glTF (GLB). Our own
+ * The extras' file writers (writers.h): PNG, GIF, WAV and glTF (GLB). Our own
  * code; the PNG encoder is SDL3's where the SDL has one.
  */
 
 #include "writers.h"
 
 #include <SDL3/SDL.h>
+#include <errno.h>
 #include <float.h>
 #include <limits.h>
 #include <math.h>
@@ -226,6 +227,315 @@ int xgWavWrite(const char* path, const int16_t* samples, int frames, int channel
         return fail("cannot write %s", path);
     }
     return 1;
+}
+
+/* ---- GIF89a --------------------------------------------------------------------------------- */
+
+typedef struct {
+    uint32_t rgb;
+    int offset; /* position in the changed rectangle */
+} GifPixel;
+
+struct XgGif {
+    FILE* file;
+    char *path, *part;
+    int width, height;
+    uint32_t* previous; /* compare the original colours, even after quantisation */
+    GifPixel* pixels;
+    /* Hold one indexed picture until we know its full delay. */
+    int x, y, w, h, delay, colours;
+    uint8_t palette[256][3], *indices;
+    uint32_t dictionary[8192];
+};
+
+typedef struct {
+    GifPixel* pixels;
+    int count, channel, range;
+} GifBox;
+
+static int component(uint32_t rgb, int channel) {
+    return (rgb >> (8 * channel)) & 255;
+}
+
+/* Median cut. Split the widest box on its widest channel. In ties the
+ * earlier box wins, then R before G before B. Never separate equal colours:
+ * when at most 255 are present each gets a box of its own. */
+static GifBox gifBox(GifPixel* pixels, int count) {
+    int low[3] = {255, 255, 255}, high[3] = {0};
+    for (int i = 0; i < count; i++) {
+        for (int c = 0; c < 3; c++) {
+            int v = component(pixels[i].rgb, c);
+            if (v < low[c]) low[c] = v;
+            if (v > high[c]) high[c] = v;
+        }
+    }
+    GifBox b = {pixels, count, 0, 0};
+    for (int c = 0; c < 3; c++) {
+        if (high[c] - low[c] > b.range) {
+            b.channel = c;
+            b.range = high[c] - low[c];
+        }
+    }
+    return b;
+}
+
+static GifBox gifSplit(GifBox* b) {
+    int frequencies[256] = {0};
+    GifPixel* p = b->pixels;
+    int n = b->count, c = b->channel;
+    for (int i = 0; i < n; i++) frequencies[component(p[i].rgb, c)]++;
+    /* Choose the first boundary nearest half the population. A positive
+     * range guarantees a split with both halves nonempty. */
+    int difference = n, cut = 0;
+    for (int v = 0, left = 0; v < 255; v++) {
+        left += frequencies[v];
+        int d = abs(left - (n - left));
+        if (d < difference) {
+            difference = d;
+            cut = v;
+        }
+    }
+    int mid = 0;
+    for (int i = 0; i < n; i++) {
+        if (component(p[i].rgb, c) <= cut) {
+            GifPixel tmp = p[mid];
+            p[mid++] = p[i];
+            p[i] = tmp;
+        }
+    }
+    *b = gifBox(p, mid);
+    return gifBox(p + mid, n - mid);
+}
+
+static void gifPalette(XgGif* g, int changed) {
+    GifBox boxes[255];
+    boxes[0] = gifBox(g->pixels, changed);
+    int count = 1;
+    while (count < 255) {
+        int widest = 0;
+        for (int i = 1; i < count; i++) {
+            if (boxes[i].range > boxes[widest].range) widest = i;
+        }
+        if (!boxes[widest].range) break;
+        boxes[count++] = gifSplit(&boxes[widest]);
+    }
+    /* Index zero means keep the previous picture. Zero the padding too. */
+    memset(g->palette, 0, sizeof(g->palette));
+    for (int i = 0; i < count; i++) {
+        GifBox b = boxes[i];
+        uint64_t sum[3] = {0};
+        for (int j = 0; j < b.count; j++) {
+            GifPixel p = b.pixels[j];
+            g->indices[p.offset] = (uint8_t)(i + 1);
+            for (int c = 0; c < 3; c++) sum[c] += component(p.rgb, c);
+        }
+        for (int c = 0; c < 3; c++) g->palette[i + 1][c] = (uint8_t)((sum[c] + b.count / 2) / b.count);
+    }
+    g->colours = count;
+}
+
+/* GIF89a Appendix F. Codes run low bit first, across sub-block boundaries. */
+typedef struct {
+    FILE* file;
+    uint32_t bits;
+    int used, size;
+    uint8_t block[255];
+} GifStream;
+
+static int gifBlock(GifStream* s) {
+    size_t n = s->size;
+    s->size = 0;
+    return fputc((int)n, s->file) != EOF && fwrite(s->block, 1, n, s->file) == n;
+}
+
+static int gifCode(GifStream* s, int code, int width) {
+    s->bits |= (uint32_t)code << s->used;
+    s->used += width;
+    while (s->used >= 8) {
+        s->block[s->size++] = (uint8_t)s->bits;
+        s->bits >>= 8;
+        s->used -= 8;
+        if (s->size == 255 && !gifBlock(s)) return 0;
+    }
+    return 1;
+}
+
+static int gifLzw(XgGif* g, int minimum) {
+    GifStream stream = {.file = g->file};
+    int clear = 1 << minimum, next = clear + 2, width = minimum + 1;
+    if (fputc(minimum, g->file) == EOF || !gifCode(&stream, clear, width)) return 0;
+    memset(g->dictionary, 0, sizeof(g->dictionary));
+    int prefix = g->indices[0], length = g->w * g->h;
+    for (int i = 1; i <= length; i++) {
+        /* One slot holds the 12-bit prefix, 8-bit suffix and 12-bit code.
+         * The final pass emits the last prefix without adding an entry. */
+        int suffix = i < length ? g->indices[i] : 0;
+        uint32_t key = ((uint32_t)prefix << 8) | suffix;
+        int slot = (prefix * 257 + suffix * 31) & 8191;
+        while (g->dictionary[slot] && g->dictionary[slot] >> 12 != key) slot = (slot + 1) & 8191;
+        if (i < length && g->dictionary[slot]) {
+            prefix = g->dictionary[slot] & 4095;
+            continue;
+        }
+        if (!gifCode(&stream, prefix, width)) return 0;
+        /* The decoder adds a string only after seeing the next prefix.
+         * Grow here, including for an end code exactly at a boundary. */
+        if (next == 1 << width && width < 12) width++;
+        if (i == length) break;
+        if (next < 4096) {
+            g->dictionary[slot] = (key << 12) | next++;
+        } else {
+            if (!gifCode(&stream, clear, width)) return 0;
+            memset(g->dictionary, 0, sizeof(g->dictionary));
+            next = clear + 2;
+            width = minimum + 1;
+        }
+        prefix = suffix;
+    }
+    if (!gifCode(&stream, clear + 1, width)) return 0;
+    if (stream.used) stream.block[stream.size++] = (uint8_t)stream.bits;
+    return (!stream.size || gifBlock(&stream)) && fputc(0, g->file) != EOF;
+}
+
+static int gifPicture(XgGif* g) {
+    /* Graphic control extension (leave in place, transparent index 0)
+     * followed by the image descriptor and local colour table. */
+    uint8_t h[18] = {0x21, 0xf9, 4, 5, 0, 0, 0, 0, 0x2c};
+    le16(h + 4, g->delay);
+    le16(h + 9, g->x);
+    le16(h + 11, g->y);
+    le16(h + 13, g->w);
+    le16(h + 15, g->h);
+    int bits = 1;
+    while ((1 << bits) <= g->colours) bits++;
+    h[17] = (uint8_t)(0x80 | (bits - 1));
+    size_t bytes = 3u << bits;
+    return fwrite(h, 1, sizeof(h), g->file) == sizeof(h) && fwrite(g->palette, 1, bytes, g->file) == bytes &&
+           gifLzw(g, bits < 2 ? 2 : bits) && !ferror(g->file);
+}
+
+static void gifDiscard(XgGif* g) {
+    if (g->file) {
+        fclose(g->file);
+        g->file = NULL;
+        remove(g->part);
+    }
+}
+
+void xgGifCancel(XgGif* g) {
+    if (!g) return;
+    gifDiscard(g);
+    free(g->path);
+    free(g->part);
+    free(g->previous);
+    free(g->pixels);
+    free(g->indices);
+    free(g);
+}
+
+XgGif* xgGifCreate(const char* path, int width, int height) {
+    if (!path || !*path || width <= 0 || height <= 0 || width > 65535 || height > 65535 ||
+        (size_t)width * height > INT_MAX || (size_t)width * height > SIZE_MAX / sizeof(GifPixel)) {
+        fail("invalid GIF path or dimensions");
+        return NULL;
+    }
+    size_t n = (size_t)width * height, len = strlen(path);
+    XgGif* g = calloc(1, sizeof(*g));
+    if (!g || !(g->path = malloc(len + 1)) || !(g->part = malloc(len + 6)) ||
+        !(g->previous = malloc(n * sizeof(*g->previous))) || !(g->pixels = malloc(n * sizeof(*g->pixels))) ||
+        !(g->indices = malloc(n))) {
+        fail("out of memory");
+        xgGifCancel(g);
+        return NULL;
+    }
+    memcpy(g->path, path, len + 1);
+    snprintf(g->part, len + 6, "%s.part", path);
+    g->width = width;
+    g->height = height;
+    /* No global colour table. Application extension: repeat indefinitely. */
+    uint8_t header[] = "GIF89a\0\0\0\0\x70\0\0\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0";
+    le16(header + 6, width);
+    le16(header + 8, height);
+    g->file = fopen(g->part, "wb");
+    if (!g->file || fwrite(header, 1, sizeof(header) - 1, g->file) != sizeof(header) - 1 || ferror(g->file)) {
+        fail("cannot write GIF: %s (%s)", strerror(errno), path);
+        xgGifCancel(g);
+        return NULL;
+    }
+    return g;
+}
+
+int xgGifAdd(XgGif* g, const uint32_t* rgba, int hundredths) {
+    if (!g || !g->file) return fail("GIF is not open");
+    if (!rgba || hundredths <= 0 || hundredths > 65535) {
+        gifDiscard(g);
+        return fail("invalid GIF picture or delay");
+    }
+    int left = g->width, top = g->height, right = -1, bottom = -1;
+    for (int y = 0, i = 0; y < g->height; y++) {
+        for (int x = 0; x < g->width; x++, i++) {
+            if (g->delay && g->previous[i] == (rgba[i] & 0xffffff)) continue;
+            if (x < left) left = x;
+            if (x > right) right = x;
+            if (y < top) top = y;
+            bottom = y;
+        }
+    }
+    if (right < 0) {
+        if (g->delay + hundredths > 65535) {
+            gifDiscard(g);
+            return fail("GIF delay too long");
+        }
+        g->delay += hundredths;
+        return 1;
+    }
+    if (g->delay && !gifPicture(g)) {
+        fail("cannot write GIF: %s (%s)", strerror(errno), g->path);
+        gifDiscard(g);
+        return 0;
+    }
+    int changed = 0, at = 0;
+    for (int y = top; y <= bottom; y++) {
+        for (int x = left; x <= right; x++, at++) {
+            int i = y * g->width + x;
+            uint32_t rgb = rgba[i] & 0xffffff;
+            if (g->delay && g->previous[i] == rgb) {
+                g->indices[at] = 0;
+            } else {
+                g->previous[i] = rgb;
+                g->pixels[changed++] = (GifPixel){rgb, at};
+            }
+        }
+    }
+    gifPalette(g, changed);
+    g->x = left;
+    g->y = top;
+    g->w = right - left + 1;
+    g->h = bottom - top + 1;
+    g->delay = hundredths;
+    return 1;
+}
+
+int xgGifClose(XgGif* g) {
+    if (!g || !g->file || !g->delay) {
+        xgGifCancel(g);
+        return fail("no GIF picture to save");
+    }
+    int ok = gifPicture(g) && fputc(0x3b, g->file) != EOF && !ferror(g->file);
+    int reason = errno;
+    if (fclose(g->file) != 0 && ok) { /* the last buffered write can fail */
+        reason = errno;
+        ok = 0;
+    }
+    g->file = NULL;
+    if (!ok) {
+        fail("cannot write GIF: %s (%s)", strerror(reason), g->path);
+    } else if (!SDL_RenamePath(g->part, g->path)) { /* replaces on Windows too */
+        ok = fail("cannot replace GIF: %s", SDL_GetError());
+    }
+    if (!ok) remove(g->part);
+    xgGifCancel(g);
+    return ok;
 }
 
 /* ---- glTF ----------------------------------------------------------------------------------- */

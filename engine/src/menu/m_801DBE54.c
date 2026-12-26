@@ -8,6 +8,9 @@
 #include "main/memory.h"
 #include "main/game_state.h"
 #include "main/dialog.h"
+#include "pc_comfort.h"
+#include "pc_gameplay.h"
+#include "pc_pad.h"
 
 extern u8 partyCardsAllocated; /* party info cards allocated (m1E08) */
 extern u16 menuUsableEtherMask[]; /* per character: usable-ether mask (setupEtherListPage) */
@@ -70,6 +73,18 @@ u8 openItemMenu(void) {
             processLoadSaveMenuSub2(0, 0);
         }
         updateMenuPointerGlyph(swap, page, 1, 1);
+        if (pcGameplayMenuComfort() && gMenuContext->m325_menuButton == pcPadMenuSquare()) {
+            if (pcComfortSortItems()) {
+                swap = 0xFF;
+                computeItemListScrollBar();
+                if (page > itemListMaxPage) page = itemListMaxPage;
+                prevPage = prevCursor = 0xFF;
+                playMenuSoundEffect(2);
+            } else {
+                playMenuSoundEffect(4);
+            }
+            continue;
+        }
         switch (gMenuContext->m325_menuButton) {
         case 4:
             if (swap == 0xFF) {

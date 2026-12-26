@@ -2,9 +2,12 @@
  * game's side sees the match with the session's terms, pad 2 has its player, the boot shows no logo and
  * holds no picture, and each boot writes the minigame's start with no kept game. Outside a session none of
  * it holds. Then a local Battling match's mode (pcArenaBattlingModeAsked): given once for each start, and
- * gone when the match is left before Battling asked for it. */
+ * gone when the match is left before Battling asked for it. Last a session's Battling rematch: its entry
+ * bytes come through the session's soft reset, which puts main's data back (system/reset.c), and nothing
+ * else's do. */
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "common.h"
 #include "psyq.h"
@@ -24,6 +27,7 @@ static int online;
 
 int pcArenaStartState(void); /* system/arena.c: options.c's portStartState asks it */
 int pcArenaBattleIntroHidden(void); /* ... and the presenter (gpu/vk_present.c) this */
+void pcArenaSoftReset(void); /* ... and reset.c's portSoftReset this, after it reset main */
 
 /* What a match's start writes besides the game state: Battling's entry bytes, the start's music, and the columns of
  * VRAM its field's first picture reads (gpu/test/widestarttest.c checks those). */
@@ -37,12 +41,14 @@ int pcArenaSession(void) { return PC_ARENA_IDLE; }
 int pcVersusSession(void) { return PC_VERSUS_IDLE; }
 int pcGauntletMenuIntroActive(void) { return 0; }
 int portStartVersus(int* table, int* config) { (void)table; (void)config; return 0; }
-int portGameMode(void) { return 1; }
+static int gameMode = 1;
+int portGameMode(void) { return gameMode; }
 uint32_t hwVSyncCount(void) { return 0; }
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
 int settingsInt(const char* key, int def) { (void)key; return def; }
 int settingsBool(const char* key, int def) { (void)key; return def; }
 int stateRestartAvailable(const char** why) { (void)why; return 1; }
+int stateKept(void) { return 0; }
 void softReboot(void) {}
 void stateRequestRestart(int keep, void (*entry)(void)) { (void)keep; (void)entry; }
 void stateRequestReturn(void) {}
@@ -51,6 +57,33 @@ void stateRequestReturn(void) {}
 int cdBootDiscNumber(void) { return 1; }
 int cdSwapOtherNumber(void) { return 2; }
 const char* cdSwapPath(int which) { (void)which; return NULL; }
+int cdSwapForReset(void) { return 0; }
+void cdBootTablesReload(void) {}
+
+/* Battling's entry bytes, all six: as main's data starts with them, and as battling/arena.c asks for a rematch. */
+static const u8 entryStart[6] = {1, 0, 0, 0, 0, 0};
+static const u8 entryRematch[6] = {3, 4, 7, 48, 2, 1};
+
+static void entrySet(const u8 v[6]) {
+    battlingEntryParams = v[0];
+    battlingEntryMatchType = v[1];
+    battlingEntryGear1 = v[2];
+    battlingEntryGear2 = v[3];
+    battlingEntryWinsNeeded = v[4];
+    battlingEntryComLevel = v[5];
+}
+
+static int entryIs(const u8 v[6]) {
+    const u8 now[6] = {battlingEntryParams, battlingEntryMatchType,  battlingEntryGear1,
+                       battlingEntryGear2,  battlingEntryWinsNeeded, battlingEntryComLevel};
+    return memcmp(now, v, sizeof now) == 0;
+}
+
+/* A session's soft reset (system/reset.c): main's data is as it started, then the arena's part. */
+static void sessionReset(void) {
+    entrySet(entryStart);
+    pcArenaSoftReset();
+}
 
 int main(void) {
     int terms = -1;
@@ -100,6 +133,40 @@ int main(void) {
     CHECK(pcArenaStartState() == 1);
     pcArenaMatchQuit();
     CHECK(pcArenaBattlingModeAsked(&level) == 0);
+
+    /* a session's Battling match, both players choose Rematch: the same two Gears start again, each time */
+    online = 1;
+    gameMode = 4;
+    for (int i = 0; i < 3; i++) {
+        entrySet(entryRematch);
+        pcArenaMatchRematch();
+        sessionReset();
+        CHECK(entryIs(entryRematch));
+    }
+    /* a reset from the players' buttons starts at Battling's main menu, as the session did */
+    sessionReset();
+    CHECK(entryIs(entryStart));
+    /* a versus battle's rematch has none of them */
+    gameMode = 2;
+    entrySet(entryRematch);
+    pcArenaMatchRematch();
+    sessionReset();
+    CHECK(entryIs(entryStart));
+    /* the session ends between the choice and the reset: the next session starts at the main menu too */
+    gameMode = 4;
+    entrySet(entryRematch);
+    pcArenaMatchRematch();
+    online = 0;
+    sessionReset();
+    CHECK(entryIs(entryStart));
+    online = 1;
+    sessionReset();
+    CHECK(entryIs(entryStart));
+    /* the session ends after a rematch's reset, before Battling ran: a non-session reset clears the rematch bytes */
+    entrySet(entryRematch);
+    online = 0;
+    pcArenaSoftReset();
+    CHECK(entryIs(entryStart));
 
     return failures != 0;
 }

@@ -447,43 +447,68 @@ void stateSlotsRecover(void) {
 
 /* ---- the slots ------------------------------------------------------------------------- */
 
-/* Whether a state file carries this installation's MAC, for the slot list (stateFileTrusted reads
- * the whole file): kept per file while its size and time stay. A load checks the bytes it loads
- * itself (serveLoad); this only says what the list shows. */
-static struct {
+/* What the slot list found in a state file by reading it whole: kept per file while its size and time
+ * stay, and only when it was good, as a read that failed may pass the next time. A load checks the bytes
+ * it loads itself (serveLoad); this only says what the list shows. */
+typedef struct {
     char path[1100];
     int64_t size;
     SDL_Time modified;
-    int trusted;
-} trustSeen[STATE_SLOTS + 2];
+    int trusted, whole; /* trustedFile, wholeFile */
+} FileSeen;
 
-static int trustedFile(const char* path) {
+static FileSeen fileSeen[STATE_SLOTS + 2];
+
+/* The file's entry, nothing found yet when it is new or has changed; NULL when there is no file. */
+static FileSeen* seenFile(const char* path) {
     SDL_PathInfo info;
     if (!SDL_GetPathInfo(path, &info)) {
-        return 0;
+        return NULL;
     }
     int at = -1;
-    for (int i = 0; i < (int)(sizeof trustSeen / sizeof trustSeen[0]); i++) {
-        if (strcmp(trustSeen[i].path, path) == 0) {
-            if (trustSeen[i].size == (int64_t)info.size && trustSeen[i].modified == info.modify_time) {
-                return trustSeen[i].trusted;
+    for (int i = 0; i < (int)(sizeof fileSeen / sizeof fileSeen[0]); i++) {
+        if (strcmp(fileSeen[i].path, path) == 0) {
+            if (fileSeen[i].size == (int64_t)info.size && fileSeen[i].modified == info.modify_time) {
+                return &fileSeen[i];
             }
             at = i;
             break;
         }
-        if (at < 0 && trustSeen[i].path[0] == '\0') {
+        if (at < 0 && fileSeen[i].path[0] == '\0') {
             at = i;
         }
     }
-    int trusted = stateFileTrusted(path);
-    if (at < 0) {
-        at = 0;
+    FileSeen* s = &fileSeen[at < 0 ? 0 : at];
+    snprintf(s->path, sizeof s->path, "%s", path);
+    s->size = (int64_t)info.size;
+    s->modified = info.modify_time;
+    s->trusted = s->whole = 0;
+    return s;
+}
+
+/* Whether a state file carries this installation's MAC. */
+static int trustedFile(const char* path) {
+    FileSeen* s = seenFile(path);
+    if (s != NULL && !s->trusted) {
+        s->trusted = stateFileTrusted(path);
     }
-    snprintf(trustSeen[at].path, sizeof trustSeen[at].path, "%s", path);
-    trustSeen[at].size = (int64_t)info.size;
-    trustSeen[at].modified = info.modify_time;
-    trustSeen[at].trusted = trusted;
-    return trusted;
+    return s != NULL && s->trusted;
+}
+
+/* Whether its body is there and undamaged; 0 with why. */
+static int wholeFile(const char* path, char* why, size_t size) {
+    FileSeen* s = seenFile(path);
+    if (s != NULL && s->whole) {
+        return 1;
+    }
+    StateHeader h;
+    uint8_t* body = NULL;
+    int whole = stateFileReadStored(path, &h, &body, why, size);
+    free(body);
+    if (s != NULL) {
+        s->whole = whole;
+    }
+    return whole;
 }
 
 /* Show the location and game clock of the moment this build loads. The slot list also
@@ -518,30 +543,24 @@ void stateDateText(int64_t savedAt, char* out, size_t size) {
     }
 }
 
-/* The selected slot (the slot keys, pad.c): its place and when it was saved, or why it cannot load,
- * for its notice; the log has the whole. */
+/* The selected slot (the slot keys, pad.c): its place and when it was saved, or why it cannot load, as the
+ * slot list has them, for its notice; the log has the whole. */
 static void describe(int slot) {
-    char path[1100];
-    StateHeader h;
-    stateSlotsRecover();
-    if (!stateSlotPath(slot, path, sizeof path) || !stateFileReadHeader(path, &h, NULL)) {
+    XgStateInfo s;
+    if (!stateSlotInfo(slot, &s)) {
         fprintf(stderr, "state: slot %d: empty\n", slot);
         presentNotice(N_("Slot %d: Empty"), slot);
         return;
     }
+    stateInfoFree(&s); /* (its picture is the list's) */
     char when[32];
-    stateDateText(h.savedAt, when, sizeof when);
-    int other = memcmp(h.buildId, stateBuildId(), 16) != 0;
-    int trusted = !other && trustedFile(path);
-    char why[300] = "";
-    int how = stateUsable(&h, NULL, path, trusted, why, sizeof why);
-    selectSlotMoment(path, &h, trusted, NULL);
-    fprintf(stderr, "state: slot %d: %s, Disc %u, %s%s%s\n", slot, when, h.disc, h.label,
-            how == LOADS_NOT ? ": cannot load: " : how == LOADS_CONVERTED ? ": it converts" : "", why);
-    if (how == LOADS_NOT) {
-        presentNoticeWhy(stateUsableRefusal(), NC_("save state", "Slot %d: %s"), slot, h.label); /* (a card's is another) */
+    stateDateText(s.savedAt, when, sizeof when);
+    fprintf(stderr, "state: slot %d: %s, Disc %d, %s%s%s\n", slot, when, s.disc, s.label,
+            !s.usable ? ": cannot load: " : s.otherBuild ? ": it converts" : "", s.why);
+    if (s.usable) {
+        presentNotice(N_("Slot %d: %s\n%s"), slot, s.label, when);
     } else {
-        presentNotice(N_("Slot %d: %s\n%s"), slot, h.label, when);
+        presentNoticeWhy(s.refusal, NC_("save state", "Slot %d: %s"), slot, s.label); /* (a card's is another) */
     }
 }
 
@@ -575,6 +594,14 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
     int same = memcmp(h.buildId, stateBuildId(), 16) == 0;
     int trusted = same && trustedFile(path);
     out->usable = stateUsable(&h, NULL, path, trusted, out->why, sizeof out->why) != LOADS_NOT;
+    if (!out->usable) {
+        out->refusal = stateUsableRefusal();
+        out->otherVersionOnly = slot != STATE_UNDO && stateUsableOtherVersionOnly();
+        if (out->otherVersionOnly && !wholeFile(path, out->why, sizeof out->why)) {
+            out->otherVersionOnly = 0; /* (its version cannot load it either: the file is why) */
+            out->refusal = stateUnreadable(out->why);
+        }
+    }
     /* A state of this build that this installation did not write converts as another build's does
      * (its list entry says so as for another build's) */
     out->otherBuild = !trusted;
@@ -594,6 +621,48 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
 void stateInfoFree(XgStateInfo* info) {
     free(info->thumb);
     info->thumb = NULL;
+}
+
+/* The states that only another version loads (XgStateInfo.otherVersionOnly): how many there are, or with
+ * `remove` how many were deleted. */
+static int otherVersionStates(int remove) {
+    int count = 0;
+    for (int slot = 0; slot <= STATE_REPLACED; slot++) {
+        XgStateInfo info;
+        int only = stateSlotInfo(slot, &info) && info.otherVersionOnly;
+        stateInfoFree(&info);
+        count += only && (!remove || stateDeleteSlot(slot));
+    }
+    return count;
+}
+
+int stateDeleteOtherVersions(void) {
+    finishJob(1); /* (a save over one of them: the new state is no other version's) */
+    return otherVersionStates(1);
+}
+
+int stateUpdateNote(const char* before, const char* now, char* out, size_t size,
+                    const char* (*translate)(const char* english)) {
+#define T(s) (translate != NULL ? translate(s) : (s))
+    int only = otherVersionStates(0);
+    out[0] = '\0';
+    if (only == 1) {
+        snprintf(out, size,
+                 T(N_("The app's version changed (%s to %s).\n\nOne save state loads only in the version that made "
+                      "it: it was saved during a movie, a prompt or a memory card access, or before save states "
+                      "carried over to later versions. It is kept; F1 > Save states can delete it.\n\nMemory card "
+                      "saves are not affected.")),
+                 before, now);
+    } else if (only > 1) {
+        snprintf(out, size,
+                 T(N_("The app's version changed (%s to %s).\n\n%d save states load only in the versions that made "
+                      "them: they were saved during a movie, a prompt or a memory card access, or before save states "
+                      "carried over to later versions. They are kept; F1 > Save states can delete them.\n\nMemory card "
+                      "saves are not affected.")),
+                 before, now, only);
+    }
+    return only;
+#undef T
 }
 
 int stateDeleteSlot(int slot) {

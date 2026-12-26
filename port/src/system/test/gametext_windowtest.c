@@ -164,6 +164,35 @@ static int setName(const char* name) {
 
 /* ---- the checks --------------------------------------------------------------------------- */
 
+static int compareNames(void) {
+    GtEncode enc = {.to = &fonts.running};
+    enc.toUni = gtFontUnicode(THIS_REGION, &enc.toUniCount);
+    u8 ab[16], az[16], upper[16], prefix[16];
+    CHECK(gtPackEncode("ab", &enc, ab, sizeof ab) > 0);
+    CHECK(gtPackEncode("AZ", &enc, az, sizeof az) > 0);
+    CHECK(gtPackEncode("AB", &enc, upper, sizeof upper) > 0);
+    CHECK(gtPackEncode("a", &enc, prefix, sizeof prefix) > 0);
+    CHECK(pcGameTextCompare(ab, az) < 0);
+    CHECK(pcGameTextCompare(az, ab) > 0);
+    CHECK(pcGameTextCompare(prefix, upper) < 0);
+    CHECK(pcGameTextCompare(upper, prefix) > 0);
+    CHECK(pcGameTextCompare(ab, ab) == 0);
+
+    /* Folded ties, a control code, and a bank glyph with a zero operand. */
+    int raw = memcmp(ab, upper, 1);
+    CHECK(raw != 0);
+    CHECK((pcGameTextCompare(ab, upper) < 0) == (raw < 0));
+    CHECK((pcGameTextCompare(upper, ab) < 0) == (raw > 0));
+    static const u8 control[] = {2, 0};
+    static const u8 bankA[] = {0xFF, 0xC0, 0, 0x11, 0}, bankB[] = {0xFF, 0xC0, 0, 0x12, 0};
+    static const u8 box[] = {0xFF, 0xFF, 0};
+    CHECK(pcGameTextCompare(control, ab) < 0);
+    CHECK(pcGameTextCompare(ab, control) > 0);
+    CHECK(pcGameTextCompare(bankA, bankB) < 0);
+    CHECK(pcGameTextCompare(box, az) > 0);
+    return 0;
+}
+
 /* Where the game has the text (the arena's entry the window measured). */
 static const u8* textAt(int index) {
     char key[64];
@@ -343,6 +372,7 @@ static void escapesWrapped(void) {
 
 static int allCases(void) {
     CHECK(makeFont() == 0);
+    CHECK(compareNames() == 0);
     runningFontCases();
     CHECK(makeField() == 0);
     gameTextInit();

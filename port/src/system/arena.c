@@ -1121,9 +1121,30 @@ int pcArenaMatchOn(void) {
     return M.phase == MATCH_ON ? 1 : 0;
 }
 
+/* An online Battling rematch's entry bytes. The game sets them before its soft reset (battling/arena.c), and a
+ * session's reset puts main's data back as the session found it (reset.c), these bytes too: kept here over that one
+ * reset, the same on both machines. */
+static u8 sessionEntry[6];
+static int sessionEntryKept;
+
+static void sessionEntryBytes(int keep) {
+    u8* const bytes[6] = {&battlingEntryParams, &battlingEntryMatchType,  &battlingEntryGear1,
+                          &battlingEntryGear2,  &battlingEntryWinsNeeded, &battlingEntryComLevel};
+    for (int i = 0; i < 6; i++) {
+        if (keep) {
+            sessionEntry[i] = *bytes[i];
+        } else {
+            *bytes[i] = sessionEntry[i];
+        }
+    }
+}
+
 void pcArenaMatchRematch(void) {
     pcArenaLog("rematch at vblank %u", hwVSyncCount());
-    if (!matchOnline() && M.phase == MATCH_ON) {
+    if (matchOnline()) {
+        sessionEntryKept = portGameMode() == 4;
+        if (sessionEntryKept) sessionEntryBytes(1);
+    } else if (M.phase == MATCH_ON) {
         M.rematch = M.kind == ARENA_MATCH_BATTLING; /* Battling's entry bytes are the game's (battling/arena.c) */
     }
 }
@@ -1162,8 +1183,15 @@ void pcArenaSoftReset(void) {
     }
     if (matchOnline()) {
         versusEnvRead = 0; /* XG_VERSUS asked again */
+        if (sessionEntryKept) sessionEntryBytes(0); /* a Battling rematch: the same two Gears */
         if (netplaySoftReset != NULL) netplaySoftReset();
+    } else if (M.phase != MATCH_ASKED && M.phase != MATCH_ON && battlingEntryParams > 2) {
+        /* A dropped online rematch before Battling ran: clear its entry bytes so the main menu starts cleanly. */
+        battlingEntryParams = 1;
+        battlingEntryMatchType = battlingEntryGear1 = battlingEntryGear2 = 0;
+        battlingEntryWinsNeeded = battlingEntryComLevel = 0;
     }
+    sessionEntryKept = 0;
 }
 
 int pcArenaBootMode(void) {
@@ -1310,7 +1338,8 @@ int pcArenaStartState(void) {
         }
         pcArenaLog("match start: Battling%s (entry %d: match type %d, Gears %d and %d, wins %d; mode %d, COM level %d)",
                    M.rematch ? ", a rematch" : "", battlingEntryParams, battlingEntryMatchType, battlingEntryGear1,
-                   battlingEntryGear2, battlingEntryWinsNeeded, M.rematch ? 0 : M.table, M.config);
+                   battlingEntryGear2, battlingEntryWinsNeeded, M.rematch ? 0 : M.table,
+                   M.rematch ? battlingEntryComLevel : M.config);
         M.rematch = 0;
     } else if (M.kind == ARENA_MATCH_MINIGAME) {
         clearMovieColumns();

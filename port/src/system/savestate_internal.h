@@ -7,6 +7,7 @@
  *   savestate.c     a state's contents (its chunks, the parts, the game's stack
  *                   and its guard, device pixels read late), capture and
  *                   restore, the requests and their serving at the park
+ *   stateusable.c   whether a state loads here, and why not
  *   stateslots.c    the files written in the background, and the slots
  *   stateanchor.c   the anchor: the last safe point's state, kept in memory
  *   stateharness.c  the headless harness (savestate.h "Harness")
@@ -61,6 +62,17 @@ int stateLateReady(void);
  * with the test hooks (env.h XG_TEST_HOOKS). */
 uint8_t* stateCaptureBeside(size_t* size, uint32_t flags);
 
+/* A body checked chunk by chunk against what this build reads; 0 with why. */
+int stateVerified(const StateHeader* h, const uint8_t* body, char* why, size_t size);
+
+/* A save (load 0) or load of a file for the harness, written or loaded before the game goes on;
+ * safe: at the first safe point. 0 when refused (with a note). */
+int stateRequestFile(int load, const char* path, int safe);
+/* A pending save to the slot dropped (the slot was deleted). */
+void stateRequestDropSave(int slot);
+
+/* ---- stateusable.c ---- */
+
 /* Whether a state loads here (stateUsable): as it is, by conversion, or not at all. */
 enum { LOADS_NOT, LOADS_RAW, LOADS_CONVERTED };
 /* Checks a state against this build and the discs: LOADS_RAW when it loads as it is (with a body:
@@ -72,12 +84,17 @@ enum { LOADS_NOT, LOADS_RAW, LOADS_CONVERTED };
 int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int trusted, char* why, size_t size);
 /* The last LOADS_NOT's reason in a few words, marked N_() (a notice's second line). */
 const char* stateUsableRefusal(void);
-
-/* A save (load 0) or load of a file for the harness, written or loaded before the game goes on;
- * safe: at the first safe point. 0 when refused (with a note). */
-int stateRequestFile(int load, const char* path, int safe);
-/* A pending save to the slot dropped (the slot was deleted). */
-void stateRequestDropSave(int slot);
+/* The same for a state's file that could not be read (why: statefile.h's). */
+const char* stateUnreadable(const char* why);
+/* Whether this version of the port made a state: this build, another of the same version, or this one at another
+ * load address (each has its own build id, statefile.h). One from before versions were recorded is another's. */
+int stateThisVersions(const StateHeader* h);
+/* Whether the last LOADS_NOT was for this alone: another version of the port made the state, and it has no trailer
+ * (STATE_FLAG_PORTABLE) to convert it by, so only that version ever loads it. Its body is not looked at. 0 when
+ * anything else refused it (the other engine or region, a disc that is not there, another disc image, a damaged
+ * trailer), and when this version made it, or its version's schema is missing from the save folder, damaged or
+ * not trusted: put back, that one converts it. */
+int stateUsableOtherVersionOnly(void);
 
 /* ---- stateslots.c ---- */
 

@@ -2,8 +2,8 @@
 #define PORT_EXTRAS_BATTLE_SHOWN_H
 
 /*
- * The scene the battle preview shows (battle.cpp), apart from what its lists
- * have chosen for the next load: what a bookmark and a PNG's name describe.
+ * The scene the Attack viewer shows (battle.cpp), apart from what its lists
+ * have chosen for the next load: what a bookmark and an export's name describe.
  */
 
 #include <string>
@@ -12,7 +12,15 @@ namespace extras {
 
 struct BattleSetup {
     int character, arena, enemySet, gear, enemy;
+    std::string enemyLabel{}; // keep the exact list or script label, even when filtered out
 };
+
+// After a failed load, Restart and the move list must use the scene still on
+// screen. With no scene yet, leave the choice in place for a retry.
+inline void battleLoadFailed(bool loaded, const BattleSetup& shown, BattleSetup& choice) {
+    if (loaded)
+        choice = shown;
+}
 
 /* The arguments of a bookmark's "setup" command (bookmark_words.h). */
 inline std::string battleSetupValue(const BattleSetup& s) {
@@ -30,10 +38,10 @@ template <class Create> bool battleLoad(const BattleSetup& chosen, BattleSetup& 
     return true;
 }
 
-/* A PNG's file name: all that tells one picture of the viewer from another.
+/* A PNG names its frame. A GIF names its size and covers the whole move.
  * kind: -1 for the actors as they stand, without a move (id and program unused). */
 inline std::string battlePictureName(const BattleSetup& s, int slot, int target, bool full, int kind, int id,
-                                     int program, int frame) {
+                                     int program, int frame, int gifScale = 0) {
     std::string name = "actor" + std::to_string(s.character) + "_form" + std::to_string(s.gear) + "_arena" +
                        std::to_string(s.arena) + "_enemy" + std::to_string(s.enemySet) + "-" +
                        std::to_string(s.enemy) + "_slot" + std::to_string(slot) + "-" + std::to_string(target);
@@ -42,10 +50,11 @@ inline std::string battlePictureName(const BattleSetup& s, int slot, int target,
     } else {
         name += "_move" + std::to_string(kind) + "-" + std::to_string(id) + "-" + std::to_string(program);
     }
-    name += "_frame" + std::to_string(frame);
+    if (!gifScale) name += "_frame" + std::to_string(frame);
     if (full) {
         name += "_full";
     }
+    if (gifScale) return name + (gifScale == 2 ? "_640x448.gif" : "_320x224.gif");
     return name + ".png";
 }
 

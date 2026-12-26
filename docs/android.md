@@ -104,7 +104,9 @@ puts the camera back and one that enters and leaves the first-person view.
 
 The pad stays over the settings menu too, and works there as a controller
 does: the D-pad moves, the game's confirm and cancel buttons choose and go
-back, L1 and R1 change the section, and the menu button or Start closes it.
+back, and L1 and R1 change the section. On an option Select shows its whole
+description and Start puts it back to its default. The menu button closes the
+menu, and so does Start on the list of sections.
 A touch anywhere else taps or drags the menu.
 
 System > Engine chooses the Original engine, the game as the PlayStation ran

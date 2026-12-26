@@ -127,6 +127,7 @@ extern int pcPerfectWorks(int feature) __attribute__((weak));
 extern int perfectWorksJapaneseControlsData(void) __attribute__((weak));
 /* arena.c (weak, as above): pad 2 has a player of its own now */
 extern int pcArenaPad2Playing(void) __attribute__((weak));
+extern int secondWindowEvent(SDL_Event* e) __attribute__((weak)); /* GPU layer, absent from the pad test */
 
 #define BTN_L2 0x0001
 #define BTN_R2 0x0002
@@ -1218,6 +1219,7 @@ void padPumpEvents(void) {
 
     netplayIdle(); /* a netplay session: kept alive through the menu and pauses (netplay.c) */
     while (padPollEvent(&e)) {
+        if (secondWindowEvent && secondWindowEvent(&e)) continue;
         if (padLog != NULL && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP)) {
             fprintf(padLog, "key %u %s %s%s\n", hwVSyncCount(), SDL_GetScancodeName(e.key.scancode),
                     e.key.down ? "down" : "up", e.key.repeat ? " repeat" : "");
@@ -1434,6 +1436,7 @@ int padJapaneseControls(void) {
 
 const char* padConfirmButton(void) { return padJapaneseControls() ? "circle" : "cross"; }
 const char* padCancelButton(void) { return padJapaneseControls() ? "cross" : "circle"; }
+int pcPadMenuSquare(void) { return padJapaneseControls() ? 6 : 7; }
 
 unsigned pcPadRegionalButtons(unsigned buttons) {
     /* Retail US swaps both pairs: Circle/Cross and Triangle/Square. */

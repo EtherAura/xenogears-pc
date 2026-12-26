@@ -181,8 +181,8 @@ msgstr " (Gear)"
 
 #: port/src/extras/battle.cpp
 #, c-format
-msgid "Saved battle preview: %s"
-msgstr "Kampfvorschau gespeichert: %s"
+msgid "Saved a frame from the Attack viewer: %s"
+msgstr "Frame aus dem Angriffsbetrachter gespeichert: %s"
 
 #: port/src/extras/battle.cpp
 msgid "Scene + moves"
@@ -211,12 +211,24 @@ msgid "Enemy %03d / %d"
 msgstr "Gegner %03d / %d"
 
 #: port/src/extras/battle.cpp
+msgid "Find an enemy"
+msgstr "Gegner suchen"
+
+#: port/src/extras/battle.cpp
 msgid "Enemy acts"
 msgstr "Gegner agiert"
 
 #: port/src/extras/battle.cpp
-msgid "Load scene"
-msgstr "Szene laden"
+msgid "Order"
+msgstr "Reihenfolge"
+
+#: port/src/extras/battle.cpp
+msgid "As in the game"
+msgstr "Wie im Spiel"
+
+#: port/src/extras/battle.cpp
+msgid "By name"
+msgstr "Nach Namen"
 
 #: port/src/extras/battle.cpp
 msgid "Moves"
@@ -235,12 +247,37 @@ msgid "Find a move"
 msgstr "Aktion suchen"
 
 #: port/src/extras/battle.cpp
-msgid "Choose an arena and actors, then load the scene."
-msgstr "Wähle eine Arena und Akteure, dann lade die Szene."
+msgid "Deathblows"
+msgstr "Deathblows"
 
 #: port/src/extras/battle.cpp
-msgid "Battle preview"
-msgstr "Kampfvorschau"
+msgid "Infinity"
+msgstr "Infinity"
+
+#: port/src/extras/battle.cpp
+msgid "Ethers"
+msgstr "Ether"
+
+#: port/src/extras/battle.cpp
+msgid "Specials"
+msgstr "Spezialangriffe"
+
+#: port/src/extras/battle.cpp
+msgid "Enemy turns"
+msgstr "Gegnerzüge"
+
+#: port/src/extras/battle.cpp
+msgid "Other animations"
+msgstr "Andere Animationen"
+
+#: port/src/extras/battle.cpp port/src/extras/bestiary.cpp port/src/extras/visuals.cpp
+msgid "Attack viewer"
+msgstr "Angriffsbetrachter"
+
+#: port/src/extras/battle.cpp
+#, c-format
+msgid "Saving: %d pictures"
+msgstr "Speichern: %d Bilder"
 
 #: port/src/extras/battle.cpp
 msgid "Full battle"
@@ -305,6 +342,18 @@ msgid "Export PNG"
 msgstr "PNG exportieren"
 
 #: port/src/extras/battle.cpp
+msgid "Picture size"
+msgstr "Bildgröße"
+
+#: port/src/extras/battle.cpp
+msgid "Save animation"
+msgstr "Animation speichern"
+
+#: port/src/extras/battle.cpp
+msgid "Saves the move as a moving picture (GIF), without sound, up to 20 seconds."
+msgstr "Speichert die Aktion als animiertes GIF ohne Ton. Die Animation dauert höchstens 20 Sekunden."
+
+#: port/src/extras/battle.cpp
 msgid ""
 "L2/R2: previous/next arena. Square: play/pause. Triangle: one frame. R3: "
 "fit."
@@ -317,8 +366,9 @@ msgid "Options"
 msgstr "Optionen"
 
 #: port/src/extras/battle.cpp
-msgid "Native battle arena, actors and moves"
-msgstr "Kampfarena, Akteure und Aktionen, nativ dargestellt"
+msgid "Watch any move of any character, Gear or enemy, frame by frame."
+msgstr ""
+"Sieh dir die Aktionen aller Charaktere, Gears und Gegner Frame für Frame an."
 
 #: port/src/extras/battlefx.cpp
 msgid "Ability sprites"
@@ -397,11 +447,11 @@ msgstr "%d Effekt-Tasks / %d native Befehle"
 
 #: port/src/extras/battlefx.cpp
 msgid ""
-"Effect assets isolate the effect on a preview stage. Use Battle scene for "
-"the arena, actor, camera and audio."
+"Effect assets isolate the effect on a preview stage. Use the Attack viewer "
+"for the arena, actor, camera and audio."
 msgstr ""
 "Effekt-Assets zeigen den Effekt für sich allein auf einer Vorschaubühne. "
-"Nutze die Kampfszene für Arena, Akteur, Kamera und Audio."
+"Nutze den Angriffsbetrachter für Arena, Akteur, Kamera und Audio."
 
 #: port/src/extras/battlefx.cpp
 msgid "Orbit"
@@ -516,8 +566,8 @@ msgid "No turn of its scripts plays this ability with fixed values"
 msgstr "Kein Zug seiner Skripte spielt diese Fähigkeit mit festen Werten ab"
 
 #: port/src/extras/bestiary.cpp
-msgid "The Battle scene could not be opened"
-msgstr "Die Kampfszene konnte nicht geöffnet werden"
+msgid "The Attack viewer could not be opened"
+msgstr "Der Angriffsbetrachter konnte nicht geöffnet werden"
 
 #: port/src/extras/bestiary.cpp port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/jukebox.cpp port/src/extras/sprites.cpp port/src/extras/tablesview.cpp
 msgid "Previous"
@@ -772,10 +822,10 @@ msgstr ""
 #: port/src/extras/bestiary.cpp
 msgid ""
 "Choose an attack or ability to play the enemy's turn that uses it in the "
-"Battle scene."
+"Attack viewer."
 msgstr ""
-"Wähle einen Angriff oder eine Fähigkeit, um den Zug des Gegners, der sie "
-"nutzt, in der Kampfszene abzuspielen."
+"Wähle einen Angriff oder eine Fähigkeit, um den zugehörigen Zug des Gegners "
+"im Angriffsbetrachter abzuspielen."
 
 #: port/src/extras/bestiary.cpp
 msgid "In the game's words"
@@ -1038,10 +1088,6 @@ msgid "Its name has no spelling in the game font's narrow letters."
 msgstr ""
 "Sein Name lässt sich mit den schmalen Buchstaben der Spielschrift nicht "
 "schreiben."
-
-#: port/src/extras/bestiary.cpp port/src/extras/visuals.cpp
-msgid "Battle scene"
-msgstr "Kampfszene"
 
 #: port/src/extras/bestiary.cpp port/src/extras/sprites.cpp
 msgid "Sprite viewer"
@@ -3729,8 +3775,8 @@ msgid "Visual library"
 msgstr "Grafikbibliothek"
 
 #: port/src/extras/shell.cpp
-msgid "Sprites, models, animations and battle previews"
-msgstr "Sprites, Modelle, Animationen und Kampfvorschauen"
+msgid "Sprites, models, animations and the Attack viewer"
+msgstr "Sprites, Modelle, Animationen und Angriffsbetrachter"
 
 #: port/src/extras/shell.cpp
 msgid "Music and sound effects"
@@ -4183,6 +4229,16 @@ msgstr "Der Exportordner"
 msgid "Default"
 msgstr "Standard"
 
+#: port/src/ui/options.cpp
+msgctxt "value"
+msgid "Now"
+msgstr "Aktuell"
+
+#: port/src/ui/options.cpp
+#, c-format
+msgid "Choices: %s"
+msgstr "Auswahl: %s"
+
 #: port/src/extras/shell.cpp port/src/ui/sections.cpp
 msgid "Reset"
 msgstr "Zurücksetzen"
@@ -4271,10 +4327,10 @@ msgstr ""
 
 #: port/src/extras/shell.cpp
 msgid ""
-"Right stick: camera. L2/R2: zoom (arena in Battle scene). R3: fit the "
+"Right stick: camera. L2/R2: zoom (arena in the Attack viewer). R3: fit the "
 "picture."
 msgstr ""
-"Rechter Stick: Kamera. L2/R2: Zoom (in der Kampfszene: Arena). R3: Bild "
+"Rechter Stick: Kamera. L2/R2: Zoom (im Angriffsbetrachter: Arena). R3: Bild "
 "einpassen."
 
 #: port/src/extras/shell.cpp
@@ -4968,8 +5024,8 @@ msgid "Pictures, movies and story scenes."
 msgstr "Bilder, Videos und Story-Szenen."
 
 #: port/src/extras/visuals.cpp
-msgid "Sprites, models, battle previews, maps and gallery"
-msgstr "Sprites, Modelle, Kampfvorschauen, Karten und Galerie"
+msgid "Sprites, models, the Attack viewer, maps and gallery"
+msgstr "Sprites, Modelle, Angriffsbetrachter, Karten und Galerie"
 
 #: port/src/ui/arena.cpp
 #, c-format
@@ -6678,6 +6734,10 @@ msgstr ""
 "Japanisches Audio)."
 
 #: port/src/ui/gametext.cpp
+msgid "How the game's text spells this name."
+msgstr "So schreibt der Text des Spiels diesen Namen."
+
+#: port/src/ui/gametext.cpp
 msgid ""
 "Custom: a spelling of your own, written on the game's name entry screen."
 msgstr ""
@@ -7325,6 +7385,98 @@ msgid "Language"
 msgstr "Sprache"
 
 #: port/src/ui/menu.cpp
+msgid ""
+"The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art "
+"and movies."
+msgstr ""
+"Bildformat, Schärfe, Shader, TV-Farben, HDR, Videos und neu gezeichnete "
+"Grafik."
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Depth of field, light, shadows, fog and colour for the scene. Enhanced "
+"engine only."
+msgstr ""
+"Licht, Schatten, Nebel, Farbe und Tiefenschärfe. Nur in der verbesserten "
+"Engine."
+
+#: port/src/ui/menu.cpp
+msgid "Volume, headphone sound and the Japanese voices."
+msgstr "Lautstärke, Kopfhörerklang und japanische Stimmen."
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Controller, button and key bindings, vibration, mouse, and a touch pad on "
+"touchscreens."
+msgstr ""
+"Controller, Tastenbelegung, Vibration, Maus und Touchscreen-Steuerung."
+
+#: port/src/ui/menu.cpp
+msgid "Free camera, first-person view and the camera stick."
+msgstr "Freie Kamera, Ego-Blick und Kamera-Stick."
+
+#: port/src/ui/menu.cpp
+msgid "The keys and buttons that work in this menu and in the game."
+msgstr "Die Tasten für dieses Menü und das Spiel."
+
+#: port/src/ui/menu.cpp
+msgid "Speed, 60 Hz and motion smoothing, and fixes to the original game."
+msgstr "Tempo, 60 Hz, Bewegungsglättung und Korrekturen am Original."
+
+#: port/src/ui/menu.cpp
+msgid "Difficulty, encounters, EXP and gold, and cheats."
+msgstr "Schwierigkeit, Zufallskämpfe, EXP, Gold und Cheats."
+
+#: port/src/ui/menu.cpp
+msgid "Menu and game language, translations, text speed and subtitles."
+msgstr ""
+"Menü- und Spielsprache, Untertitel, Übersetzungen und Textgeschwindigkeit."
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Folders of replacement art: textures, HUD, portraits, sprites, letters and "
+"movies."
+msgstr ""
+"Ordner mit Ersatzgrafik: Texturen, HUD, Porträts, Sprites, Schrift und "
+"Videos."
+
+#: port/src/ui/menu.cpp
+msgid ""
+"The game's own saves: two cards, their backups, and saves to import or "
+"export."
+msgstr ""
+"Die Spielstände des Spiels: zwei Karten, Sicherungen, Import und Export."
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Save or load the game anywhere: ten slots with pictures, and an undo."
+msgstr ""
+"Überall speichern oder laden: zehn Slots mit Bild und Rückgängig-Funktion."
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Engine, updates, this menu's size, discs and BIOS, version information."
+msgstr "Engine, Updates, Menügröße, Discs, BIOS und Versionsinfos."
+
+#: port/src/ui/menu.cpp
+msgid "Engine, this menu's size, discs and BIOS, version information."
+msgstr "Engine, Menügröße, Discs, BIOS und Versionsinfos."
+
+#: port/src/ui/menu.cpp
+msgid "Galleries, music, battle modes, minigames and tools."
+msgstr "Galerien, Musik, Kampfmodi, Minispiele und Werkzeuge."
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Find a setting by its name or what it does, or list the ones you changed."
+msgstr ""
+"Einstellungen nach Name oder Wirkung finden oder die geänderten auflisten."
+
+#: port/src/ui/menu.cpp
+msgid "Ready-made setups that change many settings at once."
+msgstr "Fertige Setups, die viele Einstellungen auf einmal ändern."
+
+#: port/src/ui/menu.cpp
 msgid "Discs"
 msgstr "Discs"
 
@@ -7354,8 +7506,25 @@ msgid "Reset"
 msgstr "Neu starten"
 
 #: port/src/ui/menu.cpp
-msgid "Choose a section to open it."
-msgstr "Wähle einen Bereich, um ihn zu öffnen."
+msgid "Galleries, music, battle modes, minigames and tools. Opens at once."
+msgstr ""
+"Galerien, Musik, Kampfmodi, Minispiele und Werkzeuge. Öffnet sich sofort."
+
+#: port/src/ui/menu.cpp
+msgid "Back to the startup menu."
+msgstr "Zurück zum Startmenü."
+
+#: port/src/ui/menu.cpp
+msgid "Back to the game."
+msgstr "Zurück zum Spiel."
+
+#: port/src/ui/menu.cpp
+msgid "Start the game again from the beginning. Asks first."
+msgstr "Startet das Spiel von vorn. Fragt vorher nach."
+
+#: port/src/ui/menu.cpp
+msgid "Leave the game. Asks first."
+msgstr "Beendet das Spiel. Fragt vorher nach."
 
 #: port/src/ui/menu.cpp
 msgid "< Quit"
@@ -7407,6 +7576,10 @@ msgstr "zurück"
 #: port/src/ui/menu.cpp
 msgid "move"
 msgstr "bewegen"
+
+#: port/src/ui/menu.cpp
+msgid "scroll"
+msgstr "scrollen"
 
 #: port/src/ui/menu.cpp
 msgid "section"
@@ -7680,6 +7853,14 @@ msgstr "Erweitert"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Field compass"
 msgstr "Feldkompass"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Where a wide picture shows the compass of a field: at the screen's edge, or "
+"where a narrower frame's edge would be. Off: no compass."
+msgstr ""
+"Wo ein breites Bild den Kompass eines Feldes zeigt: am Bildschirmrand oder "
+"dort, wo der Rand eines schmaleren Rahmens wäre. Aus: kein Kompass."
 
 msgid "Screen edge"
 msgstr "Bildschirmrand"
@@ -8028,6 +8209,15 @@ msgstr "Menügröße"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Menu font size"
 msgstr "Menü-Schriftgröße"
+
+#: port/src/ui/options.cpp
+msgid "Preview pane"
+msgstr "Vorschaufenster"
+
+#: port/src/ui/options.cpp
+msgid "Shows what is in a section beside the list, before you open it."
+msgstr ""
+"Zeigt neben der Liste, was ein Bereich enthält, bevor du ihn öffnest."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Dark mode"
@@ -8465,6 +8655,11 @@ msgid "Settings most players never need: choose to show them."
 msgstr ""
 "Einstellungen, die die meisten Spieler nie brauchen: Wähle aus, um sie "
 "anzuzeigen."
+
+#: port/src/ui/menu.cpp port/src/ui/options.cpp
+#, c-format
+msgid "%d changed"
+msgstr "%d geändert"
 
 #: port/src/ui/options.cpp
 #, c-format
@@ -10990,16 +11185,20 @@ msgid "back to the section list"
 msgstr "zurück zur Bereichsliste"
 
 #: port/src/ui/sections.cpp
+msgid "the whole description of what the cursor is on"
+msgstr "die ganze Beschreibung zu dem, worauf der Cursor steht"
+
+#: port/src/ui/sections.cpp
+msgid "from the section list, leave this menu"
+msgstr "in der Bereichsliste: dieses Menü verlassen"
+
+#: port/src/ui/sections.cpp
 msgid "the previous and next section"
 msgstr "der vorherige und nächste Bereich"
 
 #: port/src/ui/sections.cpp
-msgid "Square / Delete"
-msgstr "Quadrat / Entf"
-
-#: port/src/ui/sections.cpp
-msgid "reset the setting the cursor is on (gold: changed)"
-msgstr "die Einstellung unter dem Cursor zurücksetzen (gold: geändert)"
+msgid "reset the setting the cursor is on (purple: changed)"
+msgstr "die Einstellung unter dem Cursor zurücksetzen (violett: geändert)"
 
 #: port/src/ui/sections.cpp
 msgid "search the settings"
@@ -12785,6 +12984,11 @@ msgstr ""
 msgid "Defaults"
 msgstr "Standardwerte"
 
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgctxt "value"
+msgid "Defaults"
+msgstr "Standard"
+
 #: port/src/ui/shaders.cpp
 msgid ""
 "This build has no shader compiler (Khronos glslang): presets cannot be used."
@@ -12984,8 +13188,8 @@ msgid ""
 "else (another computer, another version, a download) is converted and "
 "resumes from the last point it can, a little earlier (in a movie or a long "
 "scene: from before it), or is refused if it cannot be converted: a state is "
-"as trusted as a program. Older saves marked \"This version only\" load in "
-"the build that saved them. Keep long-term progress on memory cards."
+"as trusted as a program. A slot that cannot be loaded says why. Keep "
+"long-term progress on memory cards."
 msgstr ""
 "Ein Savestate ist das ganze Spiel in einem Augenblick: Ihn zu laden führt "
 "exakt dorthin zurück. Das Laden ändert nie die Memory Cards: Seither "
@@ -12996,9 +13200,9 @@ msgstr ""
 "wird umgewandelt und setzt am letzten möglichen Punkt fort, etwas früher "
 "(in einem Video oder einer langen Szene: vor deren Beginn), oder wird "
 "abgelehnt, wenn er sich nicht umwandeln lässt: Einen Savestate zu laden "
-"heißt, ihm wie einem Programm zu vertrauen. Ältere Savestates mit der "
-"Markierung „Nur diese Version“ laden in dem Build, der sie gespeichert hat. "
-"Bewahre langfristigen Fortschritt auf Memory Cards auf."
+"heißt, ihm wie einem Programm zu vertrauen. Ein Slot, der sich nicht laden "
+"lässt, nennt den Grund. Bewahre langfristigen Fortschritt auf Memory Cards "
+"auf."
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -13009,9 +13213,8 @@ msgid ""
 "before that, or anywhere else (another computer, another version, a "
 "download), is converted and resumes from the last point it can, a little "
 "earlier (in a movie or a long scene: from before it), or is refused if it "
-"cannot be converted: a state is as trusted as a program. Saves marked "
-"\"This run only\" load only until the game is closed. Keep long-term "
-"progress on memory cards."
+"cannot be converted: a state is as trusted as a program. A slot that cannot "
+"be loaded says why. Keep long-term progress on memory cards."
 msgstr ""
 "Ein Savestate ist das ganze Spiel in einem Augenblick: Ihn zu laden führt "
 "exakt dorthin zurück. Das Laden ändert nie die Memory Cards: Seither "
@@ -13022,9 +13225,9 @@ msgstr ""
 "Version, aus einem Download) wird umgewandelt und setzt am letzten "
 "möglichen Punkt fort, etwas früher (in einem Video oder einer langen Szene: "
 "vor deren Beginn), oder wird abgelehnt, wenn er sich nicht umwandeln lässt: "
-"Einen Savestate zu laden heißt, ihm wie einem Programm zu vertrauen. "
-"Savestates mit der Markierung „Nur diese Sitzung“ laden nur, bis das Spiel "
-"beendet wird. Bewahre langfristigen Fortschritt auf Memory Cards auf."
+"Einen Savestate zu laden heißt, ihm wie einem Programm zu vertrauen. Ein "
+"Slot, der sich nicht laden lässt, nennt den Grund. Bewahre langfristigen "
+"Fortschritt auf Memory Cards auf."
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -13138,23 +13341,25 @@ msgid "Other versions' states"
 msgstr "Andere Versionen"
 
 #: port/src/ui/states.cpp
-msgid "Delete the state another version made"
-msgstr "Savestate einer anderen Version löschen"
+msgid "Delete 1 that loads only there"
+msgstr "1 nur dort ladbaren löschen"
 
 #: port/src/ui/states.cpp
 #, c-format
-msgid "Delete the %d states other versions made"
-msgstr "%d Savestates anderer Versionen löschen"
+msgid "Delete %d that load only there"
+msgstr "%d nur dort ladbare löschen"
 
 #: port/src/ui/states.cpp
 msgid ""
-"States made before an update of the app cannot be loaded by this version: a "
-"state holds the program's own memory, which an update moves. Memory card "
-"saves carry over."
+"These load only in the version that made them: they were saved during a "
+"movie, a prompt or a memory card access, or before states carried over to "
+"later versions. States of the other engine, or of a disc that is not there, "
+"are kept."
 msgstr ""
-"Savestates, die vor einem Update der App erstellt wurden, kann diese "
-"Version nicht laden: Ein Savestate enthält den programmeigenen Speicher, "
-"den ein Update verschiebt. Memory-Card-Spielstände bleiben erhalten."
+"Diese lassen sich nur in der Version laden, die sie erstellt hat: Sie "
+"wurden während eines Videos, einer Abfrage oder eines Memory-Card-Zugriffs "
+"gespeichert oder bevor spätere Versionen Savestates übernehmen konnten. Die "
+"der anderen Engine oder einer fehlenden Disc bleiben erhalten."
 
 #: port/src/ui/states.cpp
 msgid "Load"
@@ -13166,16 +13371,20 @@ msgstr "Speichern"
 
 #: port/src/ui/states.cpp
 msgid ""
-"Delete every state other versions of the app made? This version cannot load "
-"them."
+"Delete every state that only another version can load? Your other states "
+"are kept."
 msgstr ""
-"Alle Savestates löschen, die andere Versionen der App erstellt haben? Diese "
-"Version kann sie nicht laden."
+"Alle Savestates löschen, die nur eine andere Version laden kann? Deine "
+"übrigen Savestates bleiben erhalten."
 
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Delete the state in slot %d?"
 msgstr "Savestate in Slot %d löschen?"
+
+#: port/src/ui/states.cpp
+msgid "One state deleted."
+msgstr "Ein Savestate gelöscht."
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -13416,6 +13625,10 @@ msgstr ""
 #: port/src/ui/updates.cpp
 msgid "This is a development build: it never checks."
 msgstr "Dies ist ein Entwicklungs-Build: Er prüft nie."
+
+#: port/src/ui/updates.cpp
+msgid "The launcher that started the game updates this copy."
+msgstr "Der Launcher, der das Spiel gestartet hat, aktualisiert diese Kopie."
 
 #: port/src/ui/updates.cpp
 msgid "Not in this run (headless, or an online session)."
@@ -14236,6 +14449,15 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
+"Your unpatched US or Japanese discs, or both: the US release can then play "
+"the Japanese voices. A translation's discs can go here as well."
+msgstr ""
+"Deine ungepatchten Discs der US-Fassung, der japanischen Fassung oder "
+"beider Fassungen. Mit beiden kannst du die US-Fassung mit japanischen "
+"Stimmen spielen. Die Discs einer Übersetzung können ebenfalls hierher."
+
+#: port/src/ui/sections.cpp
+msgid ""
 "Your unpatched US discs. For Japanese voices, put your unpatched Japanese "
 "discs here too. A translation's discs can go here as well."
 msgstr ""
@@ -14433,6 +14655,14 @@ msgstr "vorige/nächste Gruppe"
 
 msgid "Settings mode"
 msgstr "Einstellungsmodus"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Simple shows the settings most players need, Advanced every one. A setting "
+"not shown keeps its value."
+msgstr ""
+"„Einfach“ zeigt die Einstellungen, die die meisten Spieler brauchen, "
+"„Fortgeschritten“ alle. Eine nicht angezeigte Einstellung behält ihren Wert."
 
 msgid "Simple"
 msgstr "Einfach"
@@ -14891,6 +15121,48 @@ msgid ""
 msgstr ""
 "Slot %d: %s\n"
 "%s"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid ""
+"The app's version changed (%s to %s).\n"
+"\n"
+"One save state loads only in the version that made it: it was saved during "
+"a movie, a prompt or a memory card access, or before save states carried "
+"over to later versions. It is kept; F1 > Save states can delete it.\n"
+"\n"
+"Memory card saves are not affected."
+msgstr ""
+"Die Version der App hat sich geändert (von %s auf %s).\n"
+"\n"
+"Ein Savestate lässt sich nur in der Version laden, die ihn erstellt hat: Er "
+"wurde während eines Videos, einer Abfrage oder eines Memory-Card-Zugriffs "
+"gespeichert oder bevor spätere Versionen Savestates übernehmen konnten. Er "
+"bleibt erhalten; unter F1 > Savestates kannst du ihn löschen.\n"
+"\n"
+"Memory-Card-Spielstände sind nicht betroffen."
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid ""
+"The app's version changed (%s to %s).\n"
+"\n"
+"%d save states load only in the versions that made them: they were saved "
+"during a movie, a prompt or a memory card access, or before save states "
+"carried over to later versions. They are kept; F1 > Save states can delete "
+"them.\n"
+"\n"
+"Memory card saves are not affected."
+msgstr ""
+"Die Version der App hat sich geändert (von %s auf %s).\n"
+"\n"
+"%d Savestates lassen sich nur in den Versionen laden, die sie erstellt "
+"haben: Sie wurden während eines Videos, einer Abfrage oder eines "
+"Memory-Card-Zugriffs gespeichert oder bevor spätere Versionen Savestates "
+"übernehmen konnten. Sie bleiben erhalten; unter F1 > Savestates kannst du "
+"sie löschen.\n"
+"\n"
+"Memory-Card-Spielstände sind nicht betroffen."
 
 #: port/src/system/stateslots.c
 msgid "No save to undo"

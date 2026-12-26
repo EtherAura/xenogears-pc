@@ -30,6 +30,8 @@ app and never touches its data; the check refuses the release package name. On t
 
 Any run fails if it crashes (the crash buffer), exits before its timing summary or reports Vulkan
 validation errors or synchronisation hazards. Performance warnings are only counted.
+A failed command, including recording or decoding, fails that run and the remaining runs continue.
+Validation runs may still pass without a recording if no command failed.
 Validation fails if the phone cannot set validate_sync and read it back as true, or if the
 tested process reports that the Vulkan validation layer is not installed.
 The check also fails if it cannot read or restore any of these values, stop the app or
@@ -191,14 +193,15 @@ def read_log(lines: list[str], pid: int) -> dict:
 
 
 def verdict(log: dict, frames: dict | None, late_max: float, validated: bool = False, *,
-            started: bool = True) -> list[str]:
+            started: bool = True, interrupted: bool = False) -> list[str]:
     """Why a run failed (empty: it passed). All runs must finish with a timing summary and no
     crash or validation errors. Runs without validation also need a timely start marker, decoded
-    frames and a late-vblank count to pass the picture and timing checks."""
+    frames and a late-vblank count to pass the picture and timing checks. If a command interrupted
+    the run, keep errors seen in the log without blaming the game for missing evidence."""
     why = []
     if log["fatal"]:
         why.append(f"crashed: {log['fatal'][0][-160:]}")
-    elif log["summary"] is None:
+    elif not interrupted and log["summary"] is None:
         why.append("ended without its timing summary (killed, hung or crashed)")
     if log["validation_errors"]:
         why.append(f"{len(log['validation_errors'])} validation error(s): {log['validation_errors'][0][:200]}")
@@ -207,9 +210,11 @@ def verdict(log: dict, frames: dict | None, late_max: float, validated: bool = F
             why.append("the Vulkan validation layer is not installed")
         return why
     if not started:
-        why.append(f"no 'entering kernelMain' marker from the tested process within {START_TIMEOUT} s")
+        if not interrupted:
+            why.append(f"no 'entering kernelMain' marker from the tested process within {START_TIMEOUT} s")
     elif frames is None:
-        why.append("no recording (screen.mp4 is missing or empty)")
+        if not interrupted:
+            why.append("no recording (screen.mp4 is missing or empty)")
     elif frames["frames"] == 0:
         why.append("the recording decoded to zero frames")
     else:
@@ -222,7 +227,7 @@ def verdict(log: dict, frames: dict | None, late_max: float, validated: bool = F
         if len(frames["flicker"]) > 2:
             why.append(f"{len(frames['flicker'])} of {frames['frames']} recorded frames flicker to black")
     if log["late_frame"] is None:
-        if log["summary"] is not None and not log["fatal"]:
+        if not interrupted and log["summary"] is not None and not log["fatal"]:
             why.append("missing late-vblank count")
     elif log["summary"] and log["late_frame"] * 1000 / log["summary"] > late_max:
         why.append(f"{log['late_frame']} of {log['summary']} vblanks over a frame late")
@@ -253,8 +258,8 @@ class Phone:
         return self.shell(f"getprop {shlex.quote(name)}")
 
     def locked(self) -> bool:
-        return "isKeyguardShowing=true" in self.shell("dumpsys window") or \
-            "mWakefulness=Awake" not in self.shell("dumpsys power")
+        return "isKeyguardShowing=true" in self.shell("dumpsys window", check=True) or \
+            "mWakefulness=Awake" not in self.shell("dumpsys power", check=True)
 
     def wait_unlocked(self, seconds: int) -> bool:
         if not self.locked():
@@ -349,6 +354,19 @@ def apk_facts(apk: Path) -> dict:
 
 # ---- one run ----------------------------------------------------------------------------------
 
+class SceneFailure(Exception):
+    """A failed step that ends this run, leaving the remaining runs to be tried."""
+
+
+def scene_step(step, action, *args, **kwargs):
+    try:
+        return action(*args, **kwargs)
+    except subprocess.TimeoutExpired as exc:
+        raise SceneFailure(f"timed out trying to {step}") from exc
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise SceneFailure(f"could not {step}") from exc
+
+
 def run_scene(phone: Phone, package: str, scene: str, upscale: int, out: Path, validation: bool,
               wait_unlock: int, late_max: float, engine: str = "original") -> dict:
     import engine_diff as ed  # the scenes and their pads (statecheck's), as tools/bench.py has them
@@ -358,66 +376,96 @@ def run_scene(phone: Phone, package: str, scene: str, upscale: int, out: Path, v
         ("-validated" if validation else "")
     run = out / name
     run.mkdir(parents=True, exist_ok=True)
-    ed.write_pad(run, spec)
+    result_file = run / "result.json"
+    log_file = run / "logcat.txt"
+    video = run / "screen.mp4"
+    remote = "/data/local/tmp/xg-check.mp4"
     files = f"/data/data/{package}/files"
-    phone.adb("push", str(run / "pad.txt"), "/data/local/tmp/xg-check-pad.txt")
-    phone.shell(f"run-as {package} cp /data/local/tmp/xg-check-pad.txt {files}/pad.txt", check=True)
     vblanks = int(spec["m"])
     env = {"XG_BIOS": "none", **spec["env"], "XG_ENGINE": engine, "XG_UPSCALE": str(upscale),
            "XG_CPU_TIMING": "summary",
            "XG_QUIT_AT": str(vblanks), "XG_PAD_SCRIPT": f"{files}/pad.txt"}
     if validation:
         env["XG_VK_VALIDATION"] = "1"
-    if not phone.wait_unlocked(wait_unlock):
-        return {"run": name, "failed": ["the phone stayed locked"]}
-    phone.stop(package)
-    log_file = run / "logcat.txt"
-    video = run / "screen.mp4"
-    pid, still = 0, False
-    with open(log_file, "w", encoding="utf-8", errors="replace") as fh:
-        logcat = subprocess.Popen([phone.adb_path, "-s", phone.serial, "logcat", "-T", "1", "-v", "threadtime"],
-                                  stdout=fh, stderr=subprocess.STDOUT)
+
+    pid, started, still = 0, False, False
+    logcat = frames = None
+    failed = []
+
+    def app_pid():
+        return scene_step("read the app's PID", phone.pid, package)
+
+    def finish(step, action, *args, **kwargs):
+        # Cleanup and analysis must still run if an earlier step failed.
         try:
-            phone.shell(f"am start -W -n {package}/{ACTIVITY} --es discs-dir {files}/discs "
-                        f"--es env {env_argument(env)}", check=True)
-            time.sleep(2)
-            pid = phone.pid(package)
-            # From the game's own start (pipelines compiled, the disc read): its kernelMain line,
-            # then into the scene, well before its last vblank.
-            started = wait_for_kernel_main(log_file, pid)
-            delay = min(30.0, vblanks / 60 * 0.45)
-            if started:
-                time.sleep(delay)
-                phone.shell(f"screenrecord --time-limit {RECORD_SECONDS} --size 1200x540 /data/local/tmp/xg-check.mp4",
-                            timeout=RECORD_SECONDS + 30)
-                phone.adb("pull", "/data/local/tmp/xg-check.mp4", str(video))
-                phone.shell("rm -f /data/local/tmp/xg-check.mp4")
-            end = time.time() + max(30.0, vblanks / 60 * 1.5)
-            if not started:
-                # Keep the same time for a late summary or crash to reach logcat even without a recording.
-                end += delay + RECORD_SECONDS
-            while time.time() < end and pid and phone.pid(package) == pid:
+            return scene_step(step, action, *args, **kwargs)
+        except SceneFailure as exc:
+            failed.append(str(exc))
+
+    try:
+        scene_step("remove the previous result.json", result_file.unlink, missing_ok=True)
+        scene_step("remove the previous screen.mp4", video.unlink, missing_ok=True)
+        scene_step("write the pad script", ed.write_pad, run, spec)
+        scene_step("copy the pad script", phone.adb, "push", str(run / "pad.txt"), "/data/local/tmp/xg-check-pad.txt")
+        scene_step("copy the pad script", phone.shell,
+                   f"run-as {package} cp /data/local/tmp/xg-check-pad.txt {files}/pad.txt", check=True)
+        if not scene_step("check the lock", phone.wait_unlocked, wait_unlock):
+            raise SceneFailure("the phone stayed locked")
+        scene_step("stop the app", phone.stop, package)
+        with log_file.open("w", encoding="utf-8", errors="replace") as fh:
+            logcat = scene_step("start logcat", subprocess.Popen,
+                                [phone.adb_path, "-s", phone.serial, "logcat", "-T", "1", "-v", "threadtime"],
+                                stdout=fh, stderr=subprocess.STDOUT)
+            try:
+                scene_step("start the app", phone.shell,
+                           f"am start -W -n {package}/{ACTIVITY} --es discs-dir {files}/discs "
+                           f"--es env {env_argument(env)}", check=True)
                 time.sleep(2)
-            still = bool(pid) and phone.pid(package) == pid
-            time.sleep(1.5)
-        finally:
-            logcat.terminate()
-            logcat.wait(timeout=10)
-    lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                pid = app_pid()
+                # From the game's own start (pipelines compiled, the disc read): its kernelMain line,
+                # then into the scene, well before its last vblank.
+                started = wait_for_kernel_main(log_file, pid)
+                delay = min(30.0, vblanks / 60 * 0.45)
+                if started:
+                    time.sleep(delay)
+                    scene_step("remove the previous recording", phone.shell, f"rm -f {remote}", check=True)
+                    scene_step("record the screen", phone.shell,
+                               f"screenrecord --time-limit {RECORD_SECONDS} --size 1200x540 {remote}",
+                               check=True, timeout=RECORD_SECONDS + 30)
+                    scene_step("pull the recording", phone.adb, "pull", remote, str(video))
+                    scene_step("remove the recording", phone.shell, f"rm -f {remote}", check=True)
+                end = time.time() + max(30.0, vblanks / 60 * 1.5)
+                if not started:
+                    # Keep the same time for a late summary or crash to reach logcat even without a recording.
+                    end += delay + RECORD_SECONDS
+                while time.time() < end and pid and app_pid() == pid:
+                    time.sleep(2)
+                still = bool(pid) and app_pid() == pid
+                time.sleep(1.5)
+            finally:
+                finish("stop logcat", logcat.terminate)
+                finish("wait for logcat", logcat.wait, timeout=10)
+    except SceneFailure as exc:
+        failed.insert(0, str(exc))
+
+    # Read only this run's log, even when recording or pulling failed partway through.
+    lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines() if logcat is not None else []
     log = read_log(lines, pid)
-    frames = None
-    if started and video.exists() and video.stat().st_size:
-        frames = broken_frames(recording_frames(video))
-    failed = verdict(log, frames, late_max, validated=validation, started=started)
+    if not failed and started and video.exists() and video.stat().st_size:
+        decoded = finish("decode the recording", recording_frames, video)
+        if decoded is not None:
+            frames = broken_frames(decoded)
+    failed.extend(verdict(log, frames, late_max, validated=validation, started=started, interrupted=bool(failed)))
     if still:
         failed.insert(0, f"still running {int(max(30.0, vblanks / 60 * 1.5))} s after its last vblank")
-        phone.stop(package)
-    result = {"run": name, "scene": scene, "upscale": upscale, "engine": engine, "validated": validation, "pid": pid, "vblanks": log["summary"],
-              "late_frame": log["late_frame"], "validation_errors": log["validation_errors"],
+        finish("stop the app", phone.stop, package)
+    result = {"run": name, "scene": scene, "upscale": upscale, "engine": engine, "validated": validation,
+              "pid": pid, "vblanks": log["summary"], "late_frame": log["late_frame"],
+              "validation_errors": log["validation_errors"],
               "validation_warnings": log["validation_warnings"],
               "frames": frames and {k: (len(v) if isinstance(v, list) else v) for k, v in frames.items()},
               "failed": failed}
-    (run / "result.json").write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    finish("write the result", result_file.write_text, json.dumps(result, indent=1) + "\n", encoding="utf-8")
     return result
 
 

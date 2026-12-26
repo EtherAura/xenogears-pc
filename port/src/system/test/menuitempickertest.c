@@ -7,6 +7,8 @@
 #include "main/memory.h"
 #include "menu/menu.h"
 #include "pc_gameplay.h"
+#include "pc_gametext.h"
+#include "pc_pad.h"
 #include "pc_perfectworks.h"
 #include "pc_retail_heap.h"
 #include "pc_state.h"
@@ -121,6 +123,7 @@ static u8 swapGlyphAtDraw[sizeof(swapScript)];
 /* useItemOnParty's recipient path: its window (index 2) and party cards. */
 static int recipientWindowHits, partyCardHits;
 static const u8 quantityScript[] = { RIGHT, RIGHT, CANCEL };
+static int menuComfort, menuSquare, soundCount, lastSound, thumbUpdates;
 static s32 descriptionId;
 static struct {
     size_t frame;
@@ -292,12 +295,20 @@ static struct NameLabelCalls {
 } nameLabelCalls;
 
 u8* getUsableItemName(s32 id) {
+    static u8 names[256][2];
+    if (menuComfort) {
+        names[id][0] = 255 - id; /* Synthetic names in reverse item order. */
+        return names[id];
+    }
     if (inputs == quantityScript) {
         taggedItemName[0] = id;
         return taggedItemName;
     }
     return emptyText;
 }
+s32 pcGameTextCompare(const u8* a, const u8* b) { return a[0] - b[0]; }
+int pcGameplayMenuComfort(void) { return menuComfort; }
+int pcPadMenuSquare(void) { return menuSquare; }
 u8* getDeathblowName(s32 bank, s32 idx) { return emptyText; }
 u8* getWeaponName(s32 id) { weaponName[0] = id; return weaponName; }
 u8* getAccessoryName(s32 id) { accessoryName[0] = id; return accessoryName; }
@@ -420,9 +431,19 @@ void __wrap_processLoadSaveMenuSub7Sub0(u8 index) {
 }
 void processLoadSaveMenuSub1(void) {}
 void processLoadSaveMenuSub2(u8 show, u8 hideGold) {}
-void setupScrollBarThumb(s32 x, s32 y, s32 height) {}
+void setupScrollBarThumb(s32 x, s32 y, s32 height) { thumbUpdates++; }
 void disableDraw428(void) {}
-void playSoundEffect(s32 id) {}
+void playSoundEffect(s32 id) {
+    soundCount++;
+    lastSound = id;
+}
+
+static void observeItemPage(void) {
+    static SeqFile sequence; /* Zero sequence id leaves the sound number intact. */
+    menu.m2E4_musicSequence = &sequence;
+    menu.m32A_soundEnabled = 1;
+    soundCount = lastSound = thumbUpdates = 0;
+}
 
 /* Status presentation. The native loop, party cycling and stat refresh run as linked. */
 void initStatusMenu(void) {}
@@ -1668,6 +1689,87 @@ static int runItemListSwapCancel(void) {
     return 0;
 }
 
+static int runItemSort(u8 square) {
+    enum { SLOTS = sizeof(gameState.m2026_inventory0Ids) };
+    const u8 first[] = { square == 6 ? 7 : 6, CONFIRM, square, CANCEL };
+    const u8 later[] = { DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, R2, square, CANCEL };
+    const u8 byName[] = { R2, square, CANCEL };
+    const u8 press[] = { square, CANCEL };
+    const u8 picker[] = { DOWN, square, CANCEL, IDLE };
+    const u8 ids[SLOTS] = {22, 20, 21}, counts[SLOTS] = {7, 2, 4};
+    const u8 empty[SLOTS] = {0};
+    GameState before;
+    menuSquare = square;
+    menuComfort = 1;
+
+    /* The other layout's number does nothing. One Cancel exits only if Square put the item down. */
+    setupItemListSwap("Square with an item picked up", first, sizeof first, ids, counts);
+    observeItemPage();
+    CHECK(openItemMenu() == 1 && nextInput == inputCount);
+    CHECK(soundCount == 1 && lastSound == 2);
+    CHECK(thumbUpdates == 2 && selectionCount == 2);
+    CHECK(listSelections[0].id == 22 && listSelections[1].id == 20);
+    CHECK(listSelections[1].frame == 4 && listSelections[1].cursor == 0 && listSelections[1].page == 0);
+    CHECK(!memcmp(gameState.m2026_inventory0Ids, (u8[SLOTS]){20, 21, 22}, SLOTS));
+    CHECK(!memcmp(gameState.m1F90_inventory0Counts, (u8[SLOTS]){2, 4, 7}, SLOTS));
+    CHECK(recipientWindowHits == 0 && partyCardHits == 0);
+
+    /* A gap before the last item puts it at page 8, cursor 14. Packing leaves just page 1. */
+    u8 sparseIds[SLOTS] = {0}, sparseCounts[SLOTS] = {0};
+    u8 kindIds[SLOTS] = {0}, kindCounts[SLOTS] = {0};
+    for (int i = 0; i < LIST_ITEMS; i++) {
+        int slot = i == 0 ? 30 : LIST_ITEMS - 1 - i;
+        sparseIds[slot] = kindIds[i] = FIRST_LIST_ID + i;
+        sparseCounts[slot] = kindCounts[i] = i + 1;
+    }
+    setupItemListSwap("Square on the last page", later, sizeof later, sparseIds, sparseCounts);
+    observeItemPage();
+    CHECK(openItemMenu() == 1 && nextInput == inputCount);
+    CHECK(soundCount == 1 && lastSound == 2);
+    CHECK(thumbUpdates == 3 && itemListMaxPage == 1 && itemListScrollStep == 0x1068);
+    CHECK(selectionCount == sizeof later);
+    CHECK(listSelections[8].page == 8 && listSelections[8].cursor == 14 && listSelections[8].id == 20);
+    CHECK(listSelections[9].page == 1 && listSelections[9].cursor == 14 && listSelections[9].id == 36);
+    CHECK(!memcmp(gameState.m2026_inventory0Ids, kindIds, SLOTS));
+    CHECK(!memcmp(gameState.m1F90_inventory0Counts, kindCounts, SLOTS));
+
+    setupItemListSwap("Square on an ordered page", byName, sizeof byName, kindIds, kindCounts);
+    observeItemPage();
+    CHECK(openItemMenu() == 1 && nextInput == inputCount);
+    CHECK(soundCount == 1 && lastSound == 2);
+    CHECK(thumbUpdates == 3 && selectionCount == 3);
+    CHECK(listSelections[1].page == 1 && listSelections[1].id == 22);
+    CHECK(listSelections[2].page == 1 && listSelections[2].cursor == 0 && listSelections[2].id == 34);
+    for (int i = 0; i < LIST_ITEMS; i++) {
+        CHECK(gameState.m2026_inventory0Ids[i] == kindIds[LIST_ITEMS - 1 - i]);
+        CHECK(gameState.m1F90_inventory0Counts[i] == kindCounts[LIST_ITEMS - 1 - i]);
+    }
+
+    setupItemListSwap("Square with no items", press, sizeof press, empty, empty);
+    observeItemPage();
+    memcpy(&before, &gameState, sizeof before);
+    CHECK(openItemMenu() == 1 && nextInput == inputCount);
+    CHECK(soundCount == 1 && lastSound == 4);
+    CHECK(thumbUpdates == 1 && selectionCount == 1 && itemListMaxPage == 0);
+    CHECK(!memcmp(&gameState, &before, sizeof before));
+
+    setupPicker("Square in the recipient picker", picker, sizeof picker, WOUNDED_HP);
+    observeItemPage();
+    memcpy(&before, &gameState, sizeof before);
+    CHECK(useItemOnParty(0, INVENTORY_SLOT) == 0 && nextInput == inputCount);
+    CHECK(soundCount == 0 && thumbUpdates == 0);
+    CHECK(!memcmp(&gameState, &before, sizeof before));
+
+    menuComfort = 0;
+    setupItemListSwap("Square with sorting off", press, sizeof press, ids, counts);
+    observeItemPage();
+    memcpy(&before, &gameState, sizeof before);
+    CHECK(openItemMenu() == 1 && nextInput == inputCount);
+    CHECK(soundCount == 0 && thumbUpdates == 1 && selectionCount == 1);
+    CHECK(!memcmp(&gameState, &before, sizeof before));
+    return 0;
+}
+
 static int runItemQuantities(const char* name, const u8 ids[QUANTITY_CELLS],
                              const u8 quantities[QUANTITY_CELLS], const u8 enabled[QUANTITY_CELLS]) {
     static MenuUsableItem quantityItems[FIRST_LIST_ID + LIST_ITEMS];
@@ -1873,6 +1975,7 @@ int main(void) {
         runSkillsSwitch() || runSkillsLoop() || runSkillsThreshold() || runSkillsPercent() || runSkillsProgress() ||
         runSkillsSparseGlyphs() || runGoldDigits() || runItemList() || runItemListBackward() ||
         runItemListPageJumps() || runItemListSwap() || runItemListSwapCancel() ||
+        runItemSort(6) || runItemSort(7) ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },
                           (const u8[]){ 7, 42, 0 }, (const u8[]){ 1, 1, 0 }) ||
         runItemQuantities("Item quantities across a hole", (const u8[]){ 29, 0, 20 },

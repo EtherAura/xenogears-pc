@@ -3093,6 +3093,55 @@ class GateTest(TestCase):
             self.assertEqual((len(seen), every.sampled, every.summary()["sampled"]), (8 + 12, "", ""))
             self.assertIn("12 forward and 0 backward loads, all pass", every.line())
 
+    def test_max_older_and_backward_recent_bound_history(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            rels = [f"v2026.12.{i}" for i in range(8)]
+            for rel in rels:
+                write_corpus(root / "corpora", rel, {"us-original": ("aa" * 16, ["field", "f2", "f4"])})
+            new = write_corpus(root, "new", {"us-original": ("bb" * 16, ["field", "f2", "f4"])})
+            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), None)}
+            seen = []
+
+            def fake(reader, corpus, rec, work, *a, same_install=False, **k):
+                seen.append(("backward" if same_install else "forward",
+                             work.parent.parent.name, rec["id"]))
+                return cs.Loaded(True, [], [], "converted")
+
+            with patch.object(cs, "check_load", side_effect=fake), \
+                    patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, *a: Path(e["path"])), \
+                    patch.object(cs, "image_id", return_value="aa" * 16):
+                r = state_compat.run(root / "corpora", new, builds, work=root / "w", quiet=True,
+                                     sample=1, full=2, max_older=2, backward_recent=1)
+                fwd_only = state_compat.run(root / "corpora", None, builds, work=root / "w2", quiet=True,
+                                            sample=1, full=2, max_older=2, backward_recent=0)
+            self.assertTrue(r.passed, r.line())
+            # Baseline (0), 2 evenly spaced middle releases (1, 5), and 2 newest (6, 7): 5 of 8 releases.
+            self.assertEqual(r.earlier, ["v2026.12.0", "v2026.12.1", "v2026.12.5", "v2026.12.6", "v2026.12.7"])
+            first_run = seen[:14]
+            fwd = [rel for d, rel, _ in first_run if d == "forward"]
+            bwd = [rel for d, rel, _ in first_run if d == "backward"]
+            self.assertEqual({rel: fwd.count(rel) for rel in sorted(set(fwd))},
+                             {"v2026.12.0": 3, "v2026.12.1": 1, "v2026.12.5": 1, "v2026.12.6": 3, "v2026.12.7": 3})
+            self.assertEqual({rel: bwd.count(rel) for rel in sorted(set(bwd))}, {"v2026.12.7": 3})
+            self.assertIn("5 of 8 earlier releases", r.sampled)
+            self.assertIn("backward for the newest", r.sampled)
+            # backward_recent=0 runs forward loads only and needs no new corpus.
+            self.assertTrue(fwd_only.passed, fwd_only.line())
+            self.assertFalse((root / "w2/new-corpus").exists())
+            self.assertIn("no backward loads", fwd_only.sampled)
+            self.assertEqual(len(fwd_only.loads), 11)
+
+    def test_bounds_cli_validation(self):
+        for bad in (("--max-older", "-1"), ("--backward-recent", "-2"),
+                    ("--forward-only", "--backward-recent", "1"),
+                    ("--backward-only", "--backward-recent", "0"),
+                    ("--history", "latest", "--max-older", "2"),
+                    ("--history", "representative", "--backward-recent", "1")):
+            with self.subTest(bad=bad), patch.object(sys, "argv", ["state_compat.py", "--new", "/x", *bad]), \
+                    self.assertRaises(SystemExit):
+                state_compat.main()
+
     def test_full_sampling_dispatches_exact_cases_by_release(self):
         with TemporaryDirectory() as t:
             root = Path(t)
@@ -4268,16 +4317,25 @@ class KeptExecutablesTest(TestCase):
             self.assertFalse(cs.read_manifest(rejected[0])["canonical"])
 
     def test_the_gate_samples_the_earlier_releases_only_when_asked(self):
-        for more, sample, full in (((), 0, 3), (("--sample", "8"), 8, 3), (("--sample", "8", "--full", "5"), 8, 5)):
+        for more, sample, full, max_older, bwd in (
+            ((), 0, 3, 0, -1),
+            (("--sample", "8"), 8, 3, 0, -1),
+            (("--sample", "8", "--full", "5"), 8, 5, 0, -1),
+            (("--sample", "4", "--full", "2", "--max-older", "4", "--backward-recent", "1"), 4, 2, 4, 1),
+        ):
             with self.subTest(more=more), TemporaryDirectory() as t:
                 root = Path(t)
                 self.tarball(root / "assets" / self.TAG, "us")
                 code, said = self.release(root, "--build", str(self.tarball(root / "local", "jp")), *more, gate_passes=True)
                 self.assertEqual(code, 0, said)
                 asked = self.gate.call_args.kwargs
-                self.assertEqual((asked["sample"], asked["full"]), (sample, full))
+                self.assertEqual((asked["sample"], asked["full"], asked["max_older"], asked["backward_recent"]),
+                                 (sample, full, max_older, bwd))
                 self.assertEqual(len(self.made[0]), 4)  # the release's own corpus: every configuration
-        for gate, wrong in ((True, ("--sample", "-1")), (True, ("--sample", "8", "--full", "0")), (None, ("--sample", "8"))):
+        for gate, wrong in ((True, ("--sample", "-1")), (True, ("--sample", "8", "--full", "0")),
+                            (True, ("--max-older", "-1")), (True, ("--backward-recent", "-2")),
+                            (None, ("--sample", "8")), (None, ("--max-older", "4")),
+                            (None, ("--backward-recent", "1"))):
             with self.subTest(wrong=wrong), TemporaryDirectory() as t, self.assertRaises(SystemExit):
                 self.release(Path(t), *wrong, gate_passes=gate)
 

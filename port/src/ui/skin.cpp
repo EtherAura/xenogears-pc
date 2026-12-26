@@ -72,6 +72,8 @@ struct State {
     ImVector<Hidden> hidden;
     float unit = 1.0f; // ImGui units per game pixel (the menu works in window pixels)
     float rowAvail = 0.0f; // full right-column width for the current settings row (0 outside a row)
+    bool rowChanged = false; // the current settings row differs from its default (setRowChanged)
+    RowWords* words = nullptr; // the row is read, not drawn (readRow)
     int fontScale = FONT_SCALE_DEFAULT; // menu_font_scale applied in setUnit
     Sprite sprites[0x200];
     Sprite buttons[4]; // SPRITE_CROSS...
@@ -520,6 +522,7 @@ const char* inputGlyph(int input) { return buttonGlyph(padInputGlyph(input)); }
 void beginFrame() {
     st.hidden.clear();
     st.rowAvail = 0.0f;
+    st.rowChanged = false;
     // Every texel of the menu to a whole block of pixels: no filtering.
     if (ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest != nullptr) {
         ImGui::GetBackgroundDrawList()->AddCallback(ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest, nullptr);
@@ -851,6 +854,31 @@ void popOptionText() {
     ImGui::PopFont();
 }
 
+void setRowChanged(bool changed) {
+    st.rowChanged = changed;
+}
+
+// The row's value goes in purple: it differs from its default and is not greyed.
+static bool changedValue() {
+    return st.rowChanged && (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) == 0;
+}
+
+void readRow(RowWords* words) {
+    st.words = words;
+}
+
+// What the row's first control shows, for readRow (false: another has said it).
+static bool rowValue(const char* text, const char* end) {
+    if (!st.words->value.empty()) return false;
+    st.words->value.assign(text, end);
+    st.words->changed = st.rowChanged;
+    return true;
+}
+
+void pushFieldText(const char* id) {
+    pushOptionText(changedValue() && GImGui->ActiveId != ImGui::GetCurrentWindow()->GetID(id));
+}
+
 // A Selectable that shows the whole name. ImGui cuts a label at "##", so the label shows nothing here
 // and the name is drawn where Selectable draws its label's text, the item as large as that makes it.
 static bool wholeName(const char* label, const char* name, bool selected) {
@@ -868,6 +896,11 @@ static bool wholeName(const char* label, const char* name, bool selected) {
 
 // name: shown whole in place of the label's text (null: the label's).
 static bool drawComboItem(const char* label, const char* name, bool selected) {
+    if (st.words != nullptr) {
+        if (name != nullptr) st.words->choices.push_back(name);
+        else st.words->choices.emplace_back(label, ImGui::FindRenderedTextEnd(label));
+        return false;
+    }
     ImGuiContext& g = *GImGui;
     ImGuiWindow* win = g.CurrentWindow;
     ImGuiID id = win->GetID(label);
@@ -943,9 +976,18 @@ static int sliderDirection(const char* label, bool stepGrabbed = false) {
 }
 
 bool sliderInt(const char* label, int* value, int min, int max, const char* format, ImGuiSliderFlags flags, int step) {
+    if (st.words != nullptr) {
+        char text[64];
+        ImFormatString(text, IM_COUNTOF(text), format, *value);
+        if (rowValue(text, text + strlen(text))) st.words->format = format;
+        return false;
+    }
     int before = *value;
     if (int dir = sliderDirection(label)) *value = std::clamp(*value + dir * step, min, max);
-    return ImGui::SliderInt(label, value, min, max, format, flags) || *value != before;
+    pushOptionText(changedValue() && !ImGui::TempInputIsActive(ImGui::GetCurrentWindow()->GetID(label)));
+    bool edited = ImGui::SliderInt(label, value, min, max, format, flags);
+    popOptionText();
+    return edited || *value != before;
 }
 
 bool sliderFloat(const char* label, float* value, float min, float max, const char* format, float step) {
@@ -1234,6 +1276,7 @@ static void wholeRows(ImGuiWindow* list, float pitch) {
 }
 
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags flags, float width) {
+    if (st.words != nullptr) return rowValue(preview, ImGui::FindRenderedTextEnd(preview)); // (open: its choices follow)
     float w = IM_TRUNC(width > 0.0f ? width : valueWidth());
     ImGui::SetNextItemWidth(w);
     ImGuiWindow* win = ImGui::GetCurrentWindow();
@@ -1275,9 +1318,10 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags flags, floa
             float tw = ImGui::CalcTextSize(preview, end).x;
             // At the right; a value longer than the box shows from its start.
             float x = b.x - tw < a.x ? a.x : b.x - tw;
-            ImFont* font = hot && st.optionFont ? st.optionFont : ImGui::GetFont();
-            ImU32 col = hot ? (st.optionFont ? IM_COL32_WHITE : IM_COL32(255, 48, 255, 255))
-                            : ImGui::GetColorU32(ImGuiCol_Text);
+            bool purple = hot || changedValue();
+            ImFont* font = purple && st.optionFont ? st.optionFont : ImGui::GetFont();
+            ImU32 col = purple ? (st.optionFont ? IM_COL32_WHITE : IM_COL32(255, 48, 255, 255))
+                               : ImGui::GetColorU32(ImGuiCol_Text);
             dl->PushClipRect(ImVec2(a.x, pos.y), b, true);
             dl->AddText(font, ImGui::GetFontSize(), ImVec2(x, a.y), col, preview, end);
             dl->PopClipRect();
@@ -1301,6 +1345,7 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags flags, floa
 }
 
 void endCombo() {
+    if (st.words != nullptr) return;
     ImGui::PopStyleColor(3);
     ImGui::PopClipRect();
     ImGui::EndCombo();

@@ -43,12 +43,18 @@ int cdReadExeTables(CdDisc* d, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[
 #define FNV4(h, b) FNV2(FNV2(h, b), b)
 #define FNV8(h, b) FNV4(FNV4(h, b), b)
 
-enum { FIXES_BYTE = 1, CONTROLS_BYTE = 2, REBALANCE_BYTE = 3 };
+enum { FIXES_BYTE = 1, CONTROLS_BYTE = 2, REBALANCE_BYTE = 3, OTHER_BYTE = 4 };
+/* For the longest list, the remaining parts all match the same spare block in main. */
+#define OTHER(part) {part, "main", -1, -1, 8, (uint32_t)FNV8(BASIS, OTHER_BYTE)}
 const PwMarker pwMarkers[] = {
     {PWP_BATTLE_FIXES, "battle", -1, -1, 0, (uint32_t)FNV8(BASIS, FIXES_BYTE)},
     {PWP_JP_CONTROLS, "main", -1, -1, 0, (uint32_t)FNV8(BASIS, CONTROLS_BYTE)},
     {PWP_BATTLE_REBALANCE, "battle", -1, -1, 8, (uint32_t)FNV8(BASIS, REBALANCE_BYTE)},
+    OTHER(PWP_NO_BATTLE_FLASHES), OTHER(PWP_ARENA_BASIC), OTHER(PWP_ARENA_NAMES), OTHER(PWP_FAST_TEXT),
+    OTHER(PWP_FMV_SUBTITLES), OTHER(PWP_HALF_ENCOUNTERS), OTHER(PWP_STORY_MODE), OTHER(PWP_DRIVES),
+    OTHER(PWP_GEAR_PARTS), OTHER(PWP_GEAR_SHOP_ETHER_AMP), OTHER(PWP_NAME_TRAILING_S), OTHER(PWP_BATTLE_DIALOGUE),
 };
+#undef OTHER
 const int pwMarkerCount = SDL_arraysize(pwMarkers);
 
 /* gamedata.c's generated tables. Each unmodified module has 16 zero bytes of code and 8 of data. */
@@ -95,6 +101,7 @@ enum {
     CONTROLS = 1 << PWP_JP_CONTROLS,
     REBALANCE = 1 << PWP_BATTLE_REBALANCE,
     SHARED = FIXES | CONTROLS,
+    ALL_PARTS = (1 << PWP_PARTS) - 1,
     DATA = 1 << PWP_PARTS,
 };
 
@@ -112,6 +119,7 @@ static int loadDisc(CdImageInfo info, unsigned parts) {
     if (parts & FIXES) memset(battle, FIXES_BYTE, 8);
     if (parts & CONTROLS) memset(image[MAIN_LBA] + 24, CONTROLS_BYTE, 8);
     if (parts & REBALANCE) memset(battle + 8, REBALANCE_BYTE, 8);
+    if (parts == ALL_PARTS) memset(image[MAIN_LBA] + 24 + 8, OTHER_BYTE, 8);
     if (parts & DATA) battle[16] = 1;
 
     verified = info;
@@ -215,6 +223,9 @@ int main(int argc, char** argv) {
     CHECK(strstr(text, "Italian translation is modified") && strstr(text, "data") && strstr(text, "own code"));
     CHECK(strstr(text, "battle fixes") && strstr(text, "Japanese controls") && strstr(text, "control settings"));
     CHECK(strstr(text, "does not run") && strstr(text, "the main program and battles"));
+    EXPECT(!strcmp(text, "Italian translation is modified. The port uses the disc's data and provides battle fixes "
+                         "and Japanese controls in its own code. It does not run the disc's modified code for the "
+                         "main program and battles. Your control settings still apply."));
     checkMenu(0, "battle fixes, Japanese controls", 1);
 
     perfectWorksSetSetting(0);
@@ -251,9 +262,37 @@ int main(int argc, char** argv) {
     CHECK(loadDisc(translation, SHARED | REBALANCE));
     CHECK(strstr(text, "Italian translation is modified") && !strstr(text, "Perfect Works"));
     CHECK(pcPerfectWorks(PW_DEFENCE_STATUS));
+    EXPECT(!strcmp(text, "Italian translation is modified. The port uses the disc's data and provides battle fixes, "
+                         "battle rules and Japanese controls in its own code. It does not run the disc's modified "
+                         "code for the main program and battles. Your control settings still apply."));
     checkMenu(0, "battle fixes, battle rules, Japanese controls", 1);
     CHECK(loadDisc(translation, REBALANCE));
+    CHECK(pcPerfectWorks(PW_DEFENCE_STATUS));
+    EXPECT(!strcmp(text, "Italian translation is modified. The port uses the disc's data and provides battle rules "
+                         "in its own code. It does not run the disc's modified code for battles."));
     checkMenu(0, "battle rules", 1);
+
+    char longest[sizeof portDataReport()->mod];
+    memset(longest, 'X', sizeof longest - 1);
+    longest[sizeof longest - 1] = '\0';
+    CHECK(loadDisc((CdImageInfo){.mod = longest}, ALL_PARTS));
+    CHECK(!strncmp(text, longest, strlen(longest)));
+    EXPECT(!strcmp(text + strlen(longest),
+                   " is modified. The port uses the disc's data and provides battle fixes, battle rules, no battle "
+                   "flashes, Basic arena, arena names, fast text, Japanese controls, movie subtitles, half encounters, "
+                   "story mode, Drives, Gear parts, Gear shop Ether amp, names' final s and battle dialogue in its "
+                   "own code. It does not run the disc's modified code for the main program and battles. "
+                   "Your control settings still apply."));
+
+    perfectWorksSetSetting(0);
+    CHECK(loadDisc(translation, SHARED | REBALANCE));
+    EXPECT(!strcmp(text, "Italian translation is modified. The port plays its data (text, places, enemies, items) "
+                         "as the mod made it. The mod's changes to the program code of the main program and battles "
+                         "do not apply: the port runs its own code."));
+    CHECK(loadDisc(translation, REBALANCE));
+    EXPECT(!strcmp(text, "Italian translation is modified. The port plays its data (text, places, enemies, items) "
+                         "as the mod made it. The mod's changes to the program code of battles do not apply: "
+                         "the port runs its own code."));
 
     const char* presets[] = {"Perfect Works Build 0.11.4", "Perfect Works Build 0.12.1"};
     for (size_t i = 0; i < SDL_arraysize(presets); i++) {

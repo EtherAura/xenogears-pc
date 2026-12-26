@@ -580,6 +580,7 @@ void recommendedRow(bool available) {
         }
     }
     int inUse = selected != nullptr ? -1 : recommendedInUse();
+    skin::setRowChanged(inUse >= 0); // (the row of no setting shows Shader's)
     ImGui::BeginDisabled(!available && saved.entries.empty());
     std::string deleteName;
     const char* preview = inUse >= 0 ? recommendedLabel(inUse) : tr(NC_("shader preset", "None chosen"));
@@ -587,12 +588,15 @@ void recommendedRow(bool available) {
     const ImGuiStyle& style = ImGui::GetStyle();
     ImGuiWindow* rowWindow = ImGui::GetCurrentWindow();
     float width = skin::valueWidth();
-    bool open = skin::beginCombo("##shader_recommended", selected != nullptr ? "" : preview);
+    if (selected != nullptr) preview = opt::reading() ? selected->name : ""; // (drawn below: a name may have "##")
+    bool open = skin::beginCombo("##shader_recommended", preview);
     if (selected != nullptr && !rowWindow->SkipItems) {
         ImVec2 min(pos.x + style.FramePadding.x, pos.y + style.FramePadding.y);
         ImVec2 max(pos.x + width - ImGui::GetFrameHeight() - style.FramePadding.x,
                    pos.y + ImGui::GetFrameHeight());
+        skin::pushOptionText(true);
         ImGui::RenderTextClippedEx(rowWindow->DrawList, min, max, selected->name, nullptr, nullptr, ImVec2(1, 0));
+        skin::popOptionText();
     }
     if (open) {
         for (int r = 0; r < RECOMMENDED; r++) {
@@ -600,7 +604,9 @@ void recommendedRow(bool available) {
             if (r % VARIANTS == 0) ImGui::SeparatorText(recommendedShader(r).name); // each shader's variants under it
             ImGui::PushID(r);
             ImGui::BeginDisabled(!available || at < 0);
-            if (skin::comboItem(tr(variantNames[r % VARIANTS]), r == inUse) && available && at >= 0) {
+            // (the full page of the help names them in a row: with their shader)
+            const char* variant = opt::reading() ? recommendedLabel(r) : tr(variantNames[r % VARIANTS]);
+            if (skin::comboItem(variant, r == inUse) && available && at >= 0) {
                 choose(at, false);
                 useRecommended(r);
                 selected = nullptr;
@@ -662,7 +668,7 @@ void recommendedRow(bool available) {
 void folderRows(bool available) {
     describe();
     readKeys();
-    if (!opt::indexing()) {
+    if (!opt::indexing() || opt::reading()) {
         // shown again (the submenu opened again, the menu reopened): the folder read again
         int frame = ImGui::GetFrameCount();
         readFolder(frame - lib.lastFrame > 1);
@@ -698,6 +704,7 @@ void folderRows(bool available) {
         }
         overrideNote(DIR_KEY);
     }
+    if (opt::previewing()) return; // (the rows below are of no setting: the folder's presets are not gone through)
     recommendedRow(available);
     if (lib.presets.empty()) {
         return;
@@ -728,6 +735,7 @@ void folderRows(bool available) {
         ImGui::BeginDisabled(!available);
         int first = lib.groupStart[g], end = lib.groupStart[g + 1];
         const char* preview = cur >= first && cur < end ? lib.presets[cur].name.c_str() : tr(NC_("shader preset", "None chosen"));
+        skin::setRowChanged(cur >= first && cur < end);
         if (skin::beginCombo("##shader_preset", preview, ImGuiComboFlags_HeightLarge)) {
             for (int i = first; i < end; i++) {
                 ImGui::PushID(i);
@@ -786,7 +794,9 @@ const char* pathRow(int which, const char* offLabel) {
                     ImGui::CalcTextSize(offLabel).x + ImGui::GetStyle().FramePadding.x * 6 +
                     ImGui::GetStyle().ItemSpacing.x * 3;
     ImGui::SetNextItemWidth(-buttons);
+    skin::pushFieldText("##path");
     bool use = ImGui::InputText("##path", f->path, sizeof(f->path), ImGuiInputTextFlags_EnterReturnsTrue);
+    skin::popOptionText();
     ImGui::SameLine();
     SDL_LockMutex(pickLock);
     bool open = f->dialogOpen;
@@ -970,6 +980,26 @@ extern "C" int shaderPresetHotkey(int scancode, int mod) {
     }
     step(dir, -1, true);
     return 1;
+}
+
+// The shader over the picture by its name: a saved preset's, a recommended one's or its file's; Off without one.
+std::string shaderInUseName() {
+    shaderChainEdit(0);
+    const std::string path = shaderChainPath(), folder = shaderFolder();
+    if (path.empty()) return tr("Off");
+    std::string saved;
+    SettingsShaderPreset entry{};
+    int status;
+    for (unsigned i = 0; saved.empty() && (status = settingsShaderPresetGet(i, &entry)) != 0; i++) {
+        if (status != 1) continue;
+        if (savedShaderInUse(folder, entry)) saved = entry.name;
+        settingsShaderPresetFree(&entry);
+    }
+    if (!saved.empty()) return saved;
+    const int inUse = recommendedInUse();
+    if (inUse >= 0) return recommendedLabel(inUse);
+    const std::string file = path.substr(path.find_last_of("/\\") + 1);
+    return file.substr(0, file.rfind('.'));
 }
 
 // The Display section's Shaders rows: the folder, Recommended, the presets, Shader and its parameters.

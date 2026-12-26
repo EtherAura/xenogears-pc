@@ -70,6 +70,26 @@ extern const char* const sectionNames[SECTION_COUNT];
 void sectionsOpened(bool keepPlace = false);
 void drawSection(int section);   // inside the content pane
 bool simpleSettings();
+// What is in a section, for the box beside the section list (menu.cpp drawPreview): how many of its
+// rows differ from their defaults, and a line for each of its categories (options.h previewPage), its
+// filled save slots, its memory cards or the preset in use.
+struct PreviewLine {
+    std::string name, value{}; // value "": none (a list, a text)
+    bool changed = false;    // the value in purple
+    int count = 0;           // the value is "2 changed": the number alone where that does not fit
+    bool indent = false;     // under the line before it (what one of a drop-down's values does: HelpPage)
+};
+struct SectionPreview {
+    int changed = 0;
+    std::vector<PreviewLine> lines;
+};
+const SectionPreview& sectionPreview(int section);
+// The full page of the help (menu.cpp readingFrame): "Quality > Resolution", and what there is to say of it.
+struct HelpPage {
+    std::string page, name; // name "": the page alone
+    std::vector<PreviewLine> lines;
+    bool changed = false;   // the option differs from its default: it can be put back from here
+};
 enum class ArenaPart { Battling, Versus, Minigames };
 void arenaSection(ArenaPart part, void (*resumeGame)());
 void arenaFallback(void (*resumeGame)());
@@ -113,6 +133,13 @@ void touchpadDraw(ImDrawList* d, float w, float h);
 bool pwSubsShown(const int* picture);
 void pwSubsDraw(ImDrawList* d, const int* picture);
 void markBlock();                // an option's block starts here (at the cursor): scrolling shows it whole
+// The row a block is of (options.cpp), as the full page of the help finds it again (options.h readHelp): where
+// it is, its label and its keys. A category's entry in its page's list has its group alone.
+struct HelpRow {
+    int section = SECTION_COUNT; // (of no row: a text, a slot, a button)
+    std::string submenu, group, label, keys;
+};
+void markRow(const HelpRow& row); // the block just begun is this row's
 void markPagingRow();            // a selectable row inside a shared settings layout block
 void markGroupBlock();           // markBlock() at a group's heading: L2/R2 and Ctrl+Up/Down jump to it
 SDL_Window* window();
@@ -123,6 +150,9 @@ bool enteredSection();
 // menu_reopen: the menu opens where it was left earlier in this run (else on the commands' arc).
 bool menuReopen();
 void setMenuReopen(bool on);
+// menu_preview: what is in a section shows beside the section list (menu.cpp drawPreview).
+bool menuPreview();
+void setMenuPreview(bool on);
 bool padHeld(const char* button); // a PS1 button ("select", "square", "confirm"...) held: its keys, gamepads, touch pad
 // The dialogue backlog (backlog.cpp; system/backlog.h): the menu opened as
 // it (uiRequestBacklog), and each of its frames: true to close.
@@ -142,24 +172,27 @@ class OptionHelp {
 public:
     void begin();
     std::string finish();
-    void reset() { selected = 0; maxScroll = 0; }
+    const HelpRow& row() const { return at; } // the row under the cursor
+    void reset() { selected = 0; maxScroll = 0; at = {}; }
     bool draw(const std::string& text, ImVec2 min, ImVec2 max, float unit, float rightStick);
     float overflow() const { return maxScroll; }
 
 private:
     friend void markBlock();
+    friend void markRow(const HelpRow&);
     friend void hint(const char*, ...);
-    struct Block { float y; std::string text; };
+    struct Block { float y; std::string text; HelpRow row; };
     std::vector<Block> rows;
     ImGuiWindow* window = nullptr;
     size_t selected = 0;
+    HelpRow at;
     std::string previousText;
     float scroll = 0, maxScroll = 0;
     int autoWait = 0;
     bool manual = false;
 };
 // What resets the row the cursor is on, for the way of playing in use (the
-// PS1 Square button's glyph or key, and Delete): the descriptions say it.
+// PS1 Start button's glyph or key, and Delete): the descriptions say it.
 const char* resetKeysText();
 // A folder to type or pick (Browse: the menu's own browser, which offers the
 // system's dialog too) and a `use` button (N_() text, or nullptr): true when
@@ -171,6 +204,7 @@ void makeWhole(char* buf, size_t size);
 // shaders.cpp: the Display section's shader preset rows (options.h rows).
 void shaderPresetRows();
 void movieShaderRows();
+std::string shaderInUseName(); // Off without one
 // The picture alone, the menu stepped aside (shaders.cpp's "See the picture"): no
 // panel and no dim; each frame shaderLookFrame() draws its bar instead, until it
 // returns false. lookAvailable: a game picture is behind the menu (not the setup screen).
@@ -206,6 +240,7 @@ bool gameTextUseTranslation(const char* name, const char* disc1, const char* dis
 // pack's, or a saved translation's movies whose subtitles are in the picture:
 // cd/movievideo.h) and the Japanese translation track's caption language.
 void subtitleTrackRow();
+std::string subtitlesInUse(); // the row's words
 void captionLanguageRow(bool wizard = false); // wizard: the setup wizard's (no setting keys)
 // updates.cpp (a build with the updater, XG_UPDATER): System's Updates group, and
 // the question before the game (ui.h uiAskUpdates): its opening, and each of its
@@ -220,6 +255,9 @@ bool drawDiscQuestion();
 // states.cpp: the Saves section's save states group (system/savestate.h).
 void statesSection();
 void statesOpened(); // the menu opened: no box, question or line of an earlier visit, the slots read again
+// The filled slots for the section list, the newest first, each with its place, or every slot while none is
+// filled: false while some are still to be read (some a frame, their files; `lines` stay as they were).
+bool statesPreview(std::vector<PreviewLine>& lines);
 // A modal popup on the game's message box (game mode) or in the middle:
 // call right before its BeginPopupModal, then modalStyleEnd() after its
 // EndPopup (or after the Begin when it is not open); and skin::frameWindow(true)

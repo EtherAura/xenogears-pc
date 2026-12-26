@@ -25,6 +25,8 @@
  * Its own settings (System section; settings.ini, XG_<KEY> overrides):
  *   menu_scale       the whole panel's size in percent (50 to 200)
  *   menu_font_scale  the font size in percent (75 to 150)
+ *   menu_preview  1 (default): what is in a section shows beside the list;
+ *               0: the list alone
  *   menu_dark   1: its windows a darker half-clear grey; 0 (default): the
  *               game's own grey
  * These apply at once.
@@ -39,13 +41,18 @@
  * The commands' arc lists the sections, then Back, Reset and Quit. Back
  * returns to the game; Reset is its soft reset (Start+Select+L1+R1: back to
  * the boot screen); Quit leaves the game. Reset and Quit each ask once first
- * (progress since the last save is lost).
+ * (progress since the last save is lost). Beside the arc a box shows what is in
+ * the section under the cursor (unless menu_preview is 0): its categories, each
+ * with the value of its main setting (options.h previewPage), its save slots or
+ * its memory cards.
  *
  * In it the PS1 buttons work as in the game, through their keys and gamepad
  * inputs (Controls; key_<button>, pad_<button>): the D-pad moves, the game's
  * confirm button chooses (US Cross, JP Circle), its cancel button goes back
- * (US Circle, JP Cross), L1 and R1 change the section, Start leaves; Enter,
- * Esc and the arrow keys too. The arrows alone go everywhere: Up and Down
+ * (US Circle, JP Cross), L1 and R1 change the section; Enter, Esc and the
+ * arrow keys too. Select (or H) shows all there is to say of what the cursor is
+ * on as a full page; Start leaves from the list of sections, and on an option
+ * puts it back to its default. The arrows alone go everywhere: Up and Down
  * move between options (and sections in the list), Right goes from the list
  * into its section, Left on an option with nothing left of it goes back to
  * the list; Left and Right inside a row move between its choices, and a
@@ -53,11 +60,10 @@
  * chosen). The help line shows the buttons and their keys as bound now.
  *
  * The sections' rows are in groups, the rarely needed ones in a collapsed
- * Advanced group (options.h). A setting that differs from its default has a
- * gold label and a Reset beside it; Square (its key, or Delete) on the row
- * the cursor is on resets it too. Search (the last section; Ctrl+F from any)
- * filters every section's rows by the words typed, or shows only the changed
- * ones; System > Presets applies a set of values after listing them.
+ * Advanced group (options.h). A setting that differs from its default shows
+ * its value in purple (Start or Delete resets it). Search (Ctrl+F from any
+ * section) filters every section's rows by the words typed, or shows only the
+ * changed ones; System > Presets applies a set of values after listing them.
  *
  * While it is open the game is paused: the vblank that opened it does not
  * return until it closes, so no game code runs and the virtual clock stands
@@ -78,7 +84,7 @@
  *   hold <key> <frames>     press a key and let it go that many frames later
  *   text <text>             type text (into the field being edited)
  *   pad <button>            press and release a gamepad button as ImGui sees
- *                           it: up down left right a b x y l1 r1 start
+ *                           it: up down left right a b x y l1 r1 start select
  *   section <name>          show a section: display audio controls gameplay
  *                           packs saves system extras search (the old
  *                           names: cards and states open Saves, about System)

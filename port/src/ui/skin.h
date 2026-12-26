@@ -10,6 +10,9 @@
 #ifndef PORT_UI_SKIN_H
 #define PORT_UI_SKIN_H
 
+#include <string>
+#include <vector>
+
 #include "imgui.h"
 
 struct ImGuiWindow; // imgui_internal.h
@@ -170,6 +173,20 @@ void pointer(ImDrawList* dl, ImVec2 at);
 // A setting's value: every drop-down (and slider) the same width, as wide as fits up to that.
 void setRowAvail(float avail);
 float valueWidth();
+// The settings row differs from its default (options.cpp, each row): the value of its drop-down or its
+// slider in the cursor's purple, unless it is greyed.
+void setRowChanged(bool changed);
+// The same for a text field of the row: call before it, and popOptionText after. Not while it is typed in.
+void pushFieldText(const char* id);
+// The full page of the help reads a row (options.cpp readHelp): until readRow(nullptr), its first drop-down or
+// slider says here what it shows and, a drop-down, what can be chosen, instead of being drawn.
+struct RowWords {
+    std::string value;                // "": the row has neither
+    bool changed = false;             // in purple (setRowChanged)
+    std::string format;               // a slider's
+    std::vector<std::string> choices; // a drop-down's
+};
+void readRow(RowWords* words);
 // ImGui::BeginCombo as an attached single-line dropdown (default width valueWidth()),
 // its chosen value drawn right-aligned beside the arrow, and its list flush beneath it.
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags flags = 0, float width = 0.0f);

@@ -488,7 +488,7 @@ void fxOptions() {
         if (S->sprite) {
             xgSpriteGetState(S->sprite, &sprite);
             ImGui::Text(tr("%d effect tasks / %d native commands"), sprite.effects, sprite.nativeCommands);
-            wrappedText(tr("Effect assets isolate the effect on a preview stage. Use Battle scene for the arena, actor, camera and audio."));
+            wrappedText(tr("Effect assets isolate the effect on a preview stage. Use the Attack viewer for the arena, actor, camera and audio."));
         }
         if (S->scene) {
             int yaw = S->camera.yaw;

@@ -161,6 +161,7 @@ XG_LLVM_BIN                       tool      path   android_symbolize.py: the fol
 XG_LOAD_ADDRESS                   developer int    the Android loader: a fixed address for the game library (hexadecimal, 0x optional); unset or 0: the system's choice
 XG_LTO_CACHE                      tool      text   yield.sh: a test build's folder for what its links have optimised (relative: in the build)
 XG_MALIOC                         tool      path   check_mali_shaders.py: Arm's Mali Offline Compiler (malioc), before work/tools' copy
+XG_MENU_COMFORT                   developer int    1 enables Square on the Item page to sort by kind or name (default 0)
 XG_MENU_WIDE_LOG                  developer flag   the menu's parts on screen logged (wide-screen work)
 XG_MINIGAME_END                   developer text   <vblank>:<result>: in a minigame match, its script is told the game is over at the first frame of play at or after that vblank (1 player 1 wins, 2 the opponent, 3 a draw), for tests of a match's end (system/minigame.c)
 XG_MOUSE_LOG                      developer flag   the mouse's events and decisions on stderr
@@ -236,8 +237,10 @@ XG_SRCDATA                        tool      text   pc_srcdata.py: off takes neit
 XG_STALL_MS                       developer text   the stall guard's time in ms (system/stall.c stallSetup)
 XG_STARTUP_DONE                   handoff   flag   the startup menu was shown: a handed-over process starts straight in
 XG_STATE_ANCHOR                   developer flag   0: no anchor; a slot save waits for a safe point (on by default)
+XG_STATE_COMPAT_BACKWARD_RECENT   tool      int    gates.sh: the state-compat gate's newest releases loaded backward (-1: all checked, 0: none)
 XG_STATE_COMPAT_CASES             tool      text   gates.sh: the only cases the state-compat gate runs (us-original/disc2), apart by blanks
 XG_STATE_COMPAT_FULL              tool      int    gates.sh: the state-compat gate's most recent releases run in full
+XG_STATE_COMPAT_MAX_OLDER         tool      int    gates.sh: the state-compat gate's cap on evenly spaced older releases (0: all)
 XG_STATE_COMPAT_SAMPLE            tool      int    gates.sh: the state-compat gate's sample per configuration
 XG_STATE_COMPAT_WORK              tool      path   gates.sh: the state-compat gate's scratch
 XG_STATE_COPY_HELPERS             developer int    helper threads for a capture's copy of the game's memory (0: the game thread alone, as before; 3 by default)
@@ -278,6 +281,8 @@ XG_TEXTURE_LOG                    developer level  texture and sprite pose diagn
 XG_TEXT_EXPORT                    developer text   this, other or image: write that text pack now (headless runs, tests)
 XG_TEXT_LOG                       developer flag   the game text's lookups logged
 XG_TILT_RADIUS                    developer number the tilt-shift's radius
+XG_TITLE_CARD_LOOK                developer int    title style: 1 film (default), 2 message window, 3 lower left
+XG_TITLE_CARD_TEST                developer text   repeat this title over the game
 XG_TOOL_TESTS_OUT                 tool      path   tool_tests.py: its output folder
 XG_TOUCH_CUTOUT                   developer text   the touch controls' cutouts as fractions of the window (x,y,w,h;...)
 XG_TOUCH_SCRIPT                   developer path   scripted touches: lines <vblank> down|move|up <finger> <x> <y>

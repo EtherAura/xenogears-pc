@@ -86,6 +86,7 @@ driverfiltertest            plain
 envparsetest                plain
 extras_battleeffecttest     plain extras
 extras_battlefxtest         plain extras
+extras_battlelisttest       plain extras
 extras_battlemovestest      plain extras
 extras_battleshowntest      plain extras
 extras_bestiary_datatest    plain extras

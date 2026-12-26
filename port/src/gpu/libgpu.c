@@ -223,6 +223,8 @@ static void logVBlank(void) {
 void androidPerfVBlank(void) __attribute__((weak));
 void androidBiosVBlank(void) __attribute__((weak));
 void androidDiscVBlank(void) __attribute__((weak));
+#else
+void secondScreenVBlank(void) __attribute__((weak)); /* system/secondscreen.c, absent from GPU tests */
 #endif
 
 static void vblank(void) {
@@ -255,6 +257,9 @@ static void vblank(void) {
     CPU_TIME_BEGIN(CPU_PRESENT);
     gvkPresent(&g.display, g.vblanks);
     CPU_TIME_END(CPU_PRESENT);
+#ifndef __ANDROID__
+    if (secondScreenVBlank && !envFlag("XG_HEADLESS")) secondScreenVBlank();
+#endif
     if (g.otags + g.prims > 0) {
         g.lastDrawVBlank = g.vblanks;
     }

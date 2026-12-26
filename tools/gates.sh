@@ -153,14 +153,16 @@
 #               $XG_STATE_COMPAT_WORK) loads in each earlier release's executables (its
 #               Linux tarball, cached in /mnt/Games/scratch/xg-release-cache): no refusal,
 #               no crash, the invariant and sweep logs of 600 vblanks the writer's. Passes
-#               vacuously, saying so, while no release is canonical; about 1.5 min plus
-#               1-1.5 min per earlier release run in full: the first canonical release and the
-#               $XG_STATE_COMPAT_FULL (3) most recent, the ones between sampled
-#               ($XG_STATE_COMPAT_SAMPLE, 8 cases per configuration and direction, about 15 s
-#               each; 0 for every case, as the nightly run has it, since a release samples them
-#               too); $XG_STATE_COMPAT_CASES names the only cases to run (us-original/disc2, apart
-#               by blanks: a second look at those that failed); skipped without release corpora,
-#               and as the state gates' builds say
+#               vacuously, saying so, while no release is canonical; forward-heavy and bounded
+#               as releases grow: the first canonical release and the $XG_STATE_COMPAT_FULL (2)
+#               most recent get every case forward, up to $XG_STATE_COMPAT_MAX_OLDER (6; 0 for
+#               every release) evenly spaced older releases between them get
+#               $XG_STATE_COMPAT_SAMPLE (6; 0 for every case) cases per configuration, and
+#               backward loads run into the $XG_STATE_COMPAT_BACKWARD_RECENT (2; -1 for every
+#               checked release, 0 for forward only) newest releases; $XG_STATE_COMPAT_CASES
+#               names the only cases to run (us-original/disc2, apart by blanks: a second look
+#               at those that failed); skipped without release corpora, and as the state gates'
+#               builds say
 #   state-untyped pointers no annotation types (tools/state_untyped.py, xg-ety3): each corpus
 #               case (tools/state_corpus.py's) saved twice by each of the state gates' builds,
 #               each run at an address of its own (--aslr: the shift is the difference of the
@@ -906,16 +908,20 @@ if [ "$TESTS" = 1 ] && want state-compat; then
         skip state-compat "no build with a state schema in $PIE_BUILD, $PIE_BUILD_ENHANCED, $PIE_BUILD_JP or $PIE_BUILD_JP_ENHANCED"
     else
         compat_history=(--require-history)
+        compat_bounds=()
         if [ "$STATE_HISTORY" != all ]; then
             compat_history=(--history "$STATE_HISTORY")
+        else
+            compat_bounds=(--max-older "${XG_STATE_COMPAT_MAX_OLDER:-6}"
+                           --backward-recent "${XG_STATE_COMPAT_BACKWARD_RECENT:-2}")
         fi
         compat_cases=()
         for c in ${XG_STATE_COMPAT_CASES:-}; do
             compat_cases+=(--case "$c")
         done
         gate state-compat "$PY" tools/state_compat.py --aslr --corpora "$corpora" "${compat_history[@]}" \
-            "${compat_new[@]}" "${compat_cases[@]}" --work "$compat_work" --sample "${XG_STATE_COMPAT_SAMPLE:-8}" \
-            --full "${XG_STATE_COMPAT_FULL:-3}" \
+            "${compat_new[@]}" "${compat_cases[@]}" --work "$compat_work" --sample "${XG_STATE_COMPAT_SAMPLE:-6}" \
+            --full "${XG_STATE_COMPAT_FULL:-2}" "${compat_bounds[@]}" \
             --report "$OUT/state-compat.json"
     fi
 fi

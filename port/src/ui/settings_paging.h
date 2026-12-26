@@ -67,13 +67,6 @@ inline void appendSettingsPagingHelp(std::string& text, bool paging, const char*
     appendSettingsGroupHelp(text, paging, settingsPageKeyLabel, action);
 }
 
-inline constexpr char optionHelpPopup[] = "Option help";
-
-inline void openOptionHelp(bool requested) {
-    if (requested || ImGui::IsKeyPressed(ImGuiKey_H, false))
-        ImGui::OpenPopup(optionHelpPopup);
-}
-
 class SettingsPaging {
 public:
     // Before NewFrame: reserve just these keys, before ImGui's built-in page

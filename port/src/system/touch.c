@@ -39,8 +39,9 @@
  *
  * Over the settings menu (port/src/ui/menu.cpp) the pad is drawn too and
  * works as a controller does there (touchButtonHeld: the D-pad moves, the
- * confirm and cancel buttons choose and go back, Start and the menu button
- * leave). A finger that lands on one of its controls is the pad's, with the
+ * confirm and cancel buttons choose and go back, Select shows the whole
+ * description of an option and Start resets it, the menu button leaves). A
+ * finger that lands on one of its controls is the pad's, with the
  * mouse SDL makes of it (that mouse's press comes before the finger's own
  * event, so it is told by where it lands); every other touch is the menu's
  * mouse, its taps and drags.
@@ -65,6 +66,7 @@ extern void padFirstPerson(void) __attribute__((weak));
  * of *w x *h; their count, or -1 while the activity has not reported its window's yet. */
 extern int androidCutouts(float* rects, int max, float* w, float* h) __attribute__((weak));
 extern unsigned hwVSyncCount(void) __attribute__((weak));
+extern SDL_Window* presentWindow(void) __attribute__((weak)); /* GPU layer, absent from standalone tests */
 
 #define B_L2 0x0001
 #define B_R2 0x0002
@@ -512,6 +514,7 @@ int touchControls(TouchControl* out, int max, float w, float h) {
 
 static void windowSize(SDL_WindowID id) {
     SDL_Window* win = id ? SDL_GetWindowFromID(id) : NULL;
+    if (!win && presentWindow) win = presentWindow();
     if (win == NULL) {
         int count = 0;
         SDL_Window** all = SDL_GetWindows(&count);

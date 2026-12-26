@@ -81,6 +81,7 @@ extern "C" {
 #include "disc.h"
 #include "files.h"
 #include "gpu/gpu.h"
+#include "gpu/secondwindow.h"
 #include "preview.h"
 #include "audiotap.h"
 #include "sandbox.h"
@@ -107,7 +108,7 @@ struct Planned {
 };
 const Planned planned[] = {
     {"browser", N_("Asset browser"), N_("Both discs' files: kinds, hex, LZSS, offset bundles, TIM pictures; export"), 10},
-    {"visuals", N_("Visual library"), N_("Sprites, models, animations and battle previews"), 20},
+    {"visuals", N_("Visual library"), N_("Sprites, models, animations and the Attack viewer"), 20},
     {"jukebox", N_("Jukebox"), N_("Music and sound effects"), 70},
     {"tables", N_("Game tables"), N_("The game's data tables: items, enemies, shops"), 80},
 };
@@ -855,6 +856,7 @@ namespace {
 void pump() {
     SDL_Event e;
     while (padPollEvent(&e)) { // (opened from the menu, this runs on the game's stack: pad.h)
+        if (secondWindowEvent(&e)) continue;
         if (padDeviceEvent(&e)) continue;
         switch (e.type) {
         case SDL_EVENT_LOCALE_CHANGED:
@@ -1480,7 +1482,7 @@ void drawShell() {
         wrappedText(tr("Up/Down or L1/R1: character. Left/Right: animation. Square or Space: play/pause. Triangle: one frame. Start: Options."));
         wrappedText(tr("Gallery, Map viewer, effects: L1/R1 change the tabs above the list."));
         wrappedText(tr("Select or F12: Stock / Enhanced, the assets as on the disc or with the installed replacement packs (in the viewers that offer it)."));
-        wrappedText(tr("Right stick: camera. L2/R2: zoom (arena in Battle scene). R3: fit the picture."));
+        wrappedText(tr("Right stick: camera. L2/R2: zoom (arena in the Attack viewer). R3: fit the picture."));
         wrappedText(tr("Mouse: choose a row, drag to move the picture, wheel to zoom. Drag the red track to scroll a list."));
         if (ImGui::Button(tr("Close"))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -1511,7 +1513,7 @@ void frame() {
     if (st.scripted) {
         // A scripted run (XG_EXTRAS_SCRIPT) steps every clock by one vblank a frame, as the sprite viewer's
         // now() does: a headless run that takes longer than a vblank a frame (a 4K capture) would otherwise
-        // play the battle scenes' and models' animations as many times too fast.
+        // play animations in the Attack viewer and Model viewer as many times too fast.
         io.DeltaTime = (float)hwVSyncPeriod();
     }
     feedButtons(st.frames == 0 || !st.open);

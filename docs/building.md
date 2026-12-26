@@ -140,6 +140,16 @@ portable copy, extract the `.zip` and launch `xenogears.exe` from the
 extracted folder. Both downloads include the SDL runtime and need a Vulkan
 driver as above.
 
+[RecompLauncher](https://github.com/elripalda/RecompLauncher) can install,
+start and update the port on Windows and Linux. The `.zip`, the Linux tarball
+and the Steam Deck's archive (releases newer than v2026.12.24.0) hold its setup
+file, `recomplauncher.json`: it asks for your images of both discs, keeps the
+[save folder](gameplay.md#where-your-files-are) in `recompdata` inside the
+game's folder, and can back up your saves. The first start still opens the
+setup screen, for the optional BIOS and the languages. The game leaves updates
+to the launcher. Saves from before don't move by themselves: quit the game and
+copy the contents of your earlier save folder into `recompdata`.
+
 On FreeBSD 15 amd64, the release's package supports US and Japanese discs.
 Install it with `pkg install ./xenogears-pc-VERSION-freebsd15-amd64.pkg`,
 substituting the downloaded version. Its launcher, `xenogears-pc`, starts the

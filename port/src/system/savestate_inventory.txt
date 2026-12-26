@@ -225,6 +225,7 @@ gpu/libgpu.c vramDumpRequested host capture, traces, logging
 gpu/moviepack.c * host replacement movies (ended on load)
 gpu/pngfast.c * host PNG writer
 gpu/present.c * host presentation settings
+gpu/secondwindow.c * host the second window, renderer and last picture
 gpu/prim.c timCursor state
 gpu/shaderchain.c * host shader presets
 gpu/texture.c * host decoded texture cache (reset on load)
@@ -403,6 +404,8 @@ system/arena.c perspective host this machine's player in an online session (netp
 system/arena.c perspectiveEnv host environment (XG_VERSUS_VIEW)
 system/arena.c picture derived pcArenaUploadMenuShatter's scratch, filled and uploaded within the call
 system/arena_roster.c roster host the custom teams match's loadout and the enemy banks, pictures and items loaded for it (pcArenaRosterStart, an online session's): in effect only while that match runs (pcArenaRosterActive), when states are off (savestate.c stateAvailable)
+system/arena.c sessionEntry host an online Battling rematch's entry bytes, held over the session's soft reset only (states are off in a session)
+system/arena.c sessionEntryKept host whether sessionEntry holds them
 system/arena.c versusConfig state
 system/arena.c versusEnvRead host environment and settings
 system/arena.c versusMirror state
@@ -457,6 +460,7 @@ system/gameplay.c worldmap60Checked host the worldmap60 setting, read once (xg-h
 system/gameplay.c worldmap60On host the worldmap60 setting, read once (xg-hbc.19.1)
 system/gameplay.c battle60Checked host the battle60 setting, read once (xg-hbc.19.2; read in Enhanced builds only, an Original build drops it)
 system/gameplay.c battle60On host the battle60 setting, read once (xg-hbc.19.2; read in Enhanced builds only, an Original build drops it)
+system/gameplay.c menuComfort host the XG_MENU_COMFORT switch, read once
 system/gameplay.c autoSince state
 
 system/gameid.c gameId state the running game's identity (its records follow it)
@@ -614,6 +618,7 @@ system/safeaudit.c au host XG_SAFE_AUDIT counters and backtraces for the running
 system/savestate.c * host save states
 system/selectchord.c hold host a live Select kept from the game for a chord of the port's (the player's hands, as pad.c's edges)
 system/settings.c * host settings
+system/secondscreen.c * host the second screen's setting and picture
 system/slowdown.c * host the slowdown replay (states refused while it runs)
 system/speedup.c * host the Speedup setting's cached value (settings)
 system/spu.c binauralEnabled host headphone preference from settings
@@ -646,6 +651,7 @@ system/stateharness.c * host save states: the headless harness's requests (XG_ST
 system/statepad.c * host save states' gamepad chords: the setting and the player's hands (never in a state)
 system/stateportable.c * host portable slots: this build's state schema, read once and kept (never in a state)
 system/stateslots.c * host save states: the writer thread and the slots' files (on disk, never in a state)
+system/stateusable.c * host save states: why the last one asked about does not load (never in a state)
 system/release.c * host which release this copy is and how it was installed (its release.txt, read once at start)
 update/update_check.c * host the update check (XG_UPDATER): its setting's state, the check thread and what it found
 update/update_fetch.c * host the update check's fetcher (libcurl loaded at run time)

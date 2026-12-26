@@ -31,7 +31,7 @@ const Section sections[] = {
     {"fields", N_("Field models"), 1, "fields"},
     {"world", N_("World map models"), 1, "world"},
     {"battling", N_("Battling models"), 1, "battling"},
-    {"battle", N_("Battle scene"), 2, ""},
+    {"battle", N_("Attack viewer"), 2, ""},
     {"abilities", N_("Ability effects"), 3, "abilities"},
     {"common", N_("Common effects"), 3, "common"},
     {"trails", N_("Gear trails"), 3, "gears"},
@@ -277,7 +277,7 @@ View* picture() { return !S->index && engine()->picture ? engine()->picture() : 
 bool thumbnail(std::vector<uint32_t>& rgba) { return !S->index && engine()->thumbnail && engine()->thumbnail(rgba); }
 const Viewer viewer = {"visuals",
                        "Visual library",
-                       "Sprites, models, battle previews, maps and gallery",
+                       "Sprites, models, the Attack viewer, maps and gallery",
                        20,
                        opened,
                        closed,

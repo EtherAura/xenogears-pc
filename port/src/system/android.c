@@ -27,6 +27,7 @@
 #include "savestate.h"
 #include "settings.h"
 #include "statefile.h"
+#include "ui/l10n.h"
 #include "env.h"
 
 /* The game calls bzero, which glibc has and bionic dropped (as the Windows
@@ -213,39 +214,25 @@ int androidRemovePack(const char* library, const char* name) {
 
 /* ---- an update and the save states ----------------------------------------------------- */
 
-/* A state holds the program's own memory (statefile.c: the build id), so an update of the app
- * leaves the earlier version's states unloadable. They are kept (that version still loads them,
- * should the player go back), marked in the menu ("Version X's"), deletable there, and said
- * once, at the first start of the new version. */
+/* An update keeps the earlier versions' states: this one converts them (stateportable.h), all but those with no
+ * safe point in them (savestate.h otherVersionOnly). Those are kept too (the version that made one still loads
+ * it, should the player go back), deletable in the menu, and said once, at the first start of the new version. */
 void androidUpdateCheck(SDL_Window* window) {
     const char* now = stateAppVersion();
     if (now[0] == '\0') return;
     /* not "app_version": settings take XG_<KEY> from the environment, and XG_APP_VERSION is the version now */
     const char* saved = settingsGet("last_app_version");
-    char before[64];
+    char before[64], text[2000];
     snprintf(before, sizeof before, "%s", saved != NULL ? saved : "");
     if (strcmp(before, now) == 0) return;
     settingsDescribe("last_app_version",
                      "last_app_version: the Android app's version at its last start (its update note)");
     settingsSet("last_app_version", now);
     settingsSave();
-    int others = 0;
-    for (int slot = 0; slot <= STATE_SLOTS; slot++) {
-        XgStateInfo info;
-        if (stateSlotInfo(slot, &info) && info.otherBuild) others++;
-        stateInfoFree(&info);
-    }
-    fprintf(stderr, "android: version %s (before: %s); %d states of other versions\n", now,
-            before[0] ? before : "none", others);
-    if (before[0] == '\0' || others == 0) return; /* a first start, or nothing it cannot load */
-    char text[700];
-    snprintf(text, sizeof text,
-             "The app's version changed (%s to %s).\n\n%d save state%s made by the earlier version cannot be loaded "
-             "by this one: a state holds the program's own memory, which a new version moves. %s kept (the earlier "
-             "version can still load %s); F1 > Saves > Save states can delete %s.\n\nMemory card saves are not "
-             "affected.",
-             before, now, others, others == 1 ? "" : "s", others == 1 ? "It is" : "They are",
-             others == 1 ? "it" : "them", others == 1 ? "it" : "them");
+    int only = stateUpdateNote(before, now, text, sizeof text, l10nText);
+    fprintf(stderr, "android: version %s (before: %s); %d save states that only another version loads\n", now,
+            before[0] ? before : "none", only);
+    if (before[0] == '\0' || only == 0) return; /* a first start, or every state loads as before */
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Xenogears", text, window);
 }
 

@@ -4,9 +4,10 @@
     python packaging/windows_release.py names  --tag v<version>
     python packaging/windows_release.py render --tag <tag> --stage <installed dir> --out <dir>/xenogears-pc.nsi
     python packaging/windows_release.py setup  --tag <tag> --script <dir>/xenogears-pc.nsi [--makensis <exe>]
-    python packaging/windows_release.py zip    --tag <tag> --stage <installed dir> --out-dir <dir>
+    python packaging/windows_release.py zip    --tag <tag> --stage <installed dir> --out-dir <dir> [--ver <us|jp>]
     python packaging/windows_release.py sha256 --tag <tag> <asset> [<asset> ...]
-    python packaging/windows_release.py package --tag <tag> --stage <installed dir> --out-dir <dir> [--makensis <exe>]
+    python packaging/windows_release.py package --tag <tag> --stage <installed dir> --out-dir <dir> [--ver <us|jp>] \
+        [--makensis <exe>]
 
 The version is the release tag without its v, spelled as the tag spells it:
 vYYYY.MM.N, then vYYYY.MM.DD.R (release_version.py beside this file has the
@@ -26,6 +27,10 @@ read when they install it, and "release=<version>" follows
 (release_version.py release_lines); setup.exe, which those updaters only
 start, writes the version itself.
 
+The .zip also holds recomplauncher.json (launcher_setup.py beside this file)
+for the releases its executable plays: --ver's (default us), or both when the
+stage holds the Japanese release's state schemas beside the US one's.
+
 The stage is a folder `cmake --install` filled (the executable, the runtime
 DLLs, the licences, a README, the state schemas). It must hold xenogears.exe,
 SDL3.dll and COPYING.txt. xenogears.exe is the game's one executable and holds
@@ -39,7 +44,7 @@ xenogears-enhanced-jp.xgschema. These two must be present together, both in
 packed form, or both absent. The stage is refused if it holds
 xenogears-enhanced.exe (earlier releases had an
 executable for each engine; a release holds no second one), release.txt (each
-asset's own), a symbolic link, an empty folder, a name
+asset's own), recomplauncher.json (the .zip's own), a symbolic link, an empty folder, a name
 Windows or NSIS cannot take as it is, two names that differ only in case, or
 anything that looks like the game's data or a player's files (disc images, PS-X
 EXE headers, CD sectors, memory cards, settings.ini). Nothing of the game is
@@ -140,11 +145,10 @@ class ReleaseError(Exception):
     pass
 
 
-def load_release_version():
-    """packaging/release_version.py, the release version's one definition (loaded by path: python -I adds no
-    folder; and no bytecode is written beside it, into the checkout)."""
-    spec = importlib.util.spec_from_file_location("release_version", Path(__file__).resolve().parent
-                                                  / "release_version.py")
+def load_beside(name: str):
+    """The module of that name beside this file (loaded by path: python -I adds no folder; and no bytecode is
+    written beside it, into the checkout)."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     dont_write, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:
@@ -154,7 +158,8 @@ def load_release_version():
     return module
 
 
-release_version = load_release_version()
+release_version = load_beside("release_version")  # the release version's one definition
+launcher_setup = load_beside("launcher_setup")
 
 
 def release_names(tag: str) -> dict[str, str]:
@@ -224,6 +229,8 @@ def read_stage(stage: Path) -> list[dict]:
         raise ReleaseError("stage: uninstall.exe is the setup's own uninstaller's name")
     if RELEASE_FILE in seen:
         raise ReleaseError(f"stage: {RELEASE_FILE} is each asset's own (the .zip's and setup.exe's), never the stage's")
+    if launcher_setup.NAME in seen:
+        raise ReleaseError(f"stage: {launcher_setup.NAME} is the .zip's own, never the stage's")
     former = [f["rel"].as_posix() for f in files if f["rel"].name.casefold() == FORMER_EXECUTABLE]
     if former:
         raise ReleaseError(f"stage: {', '.join(former)} is the second executable of earlier releases, which had one for "
@@ -326,7 +333,13 @@ def render(tag: str, stage: Path, out: Path, template: Path = TEMPLATE) -> Path:
     return out
 
 
-def zip_stage(tag: str, stage: Path, out_dir: Path) -> Path:
+def zip_own_files(version: str, staged: set[str], ver: str) -> list[tuple[str, bytes]]:
+    """What the .zip holds after the stage's files (staged: their names), in its order."""
+    releases = ("us", "jp") if staged.issuperset(JP_SCHEMAS) else (ver,)
+    return [(RELEASE_FILE, release_text(version, "zip")), (launcher_setup.NAME, launcher_setup.setup_file(releases))]
+
+
+def zip_stage(tag: str, stage: Path, out_dir: Path, ver: str = "us") -> Path:
     names = release_names(tag)
     files = read_stage(stage)
     if out_dir.resolve().is_relative_to(stage.resolve()):
@@ -351,10 +364,11 @@ def zip_stage(tag: str, stage: Path, out_dir: Path) -> Path:
                 if hashlib.sha256(data).hexdigest() != f["sha256"]:
                     raise ReleaseError(f"--stage {stage}: {f['rel']} changed while it was packaged")
                 z.writestr(info, data, compresslevel=9)
-            info = zipfile.ZipInfo((top / RELEASE_FILE).as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
-            info.create_system, info.external_attr = 3, 0o100644 << 16
-            info.compress_type = zipfile.ZIP_DEFLATED
-            z.writestr(info, release_text(names["version"], "zip"), compresslevel=9)
+            for name, data in zip_own_files(names["version"], {f["rel"].as_posix() for f in files}, ver):
+                info = zipfile.ZipInfo((top / name).as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
+                info.create_system, info.external_attr = 3, 0o100644 << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                z.writestr(info, data, compresslevel=9)
         unchanged(stage, files)
         os.replace(tmp, target)
     finally:
@@ -506,7 +520,7 @@ def undo(written: list[Path], made: list[Path], out_dir: Path, work: Path | None
     return "; ".join(notes) or f"no asset written in {out_dir}"
 
 
-def package(tag: str, stage: Path, out_dir: Path, makensis: str | None = None) -> dict[str, str]:
+def package(tag: str, stage: Path, out_dir: Path, makensis: str | None = None, ver: str = "us") -> dict[str, str]:
     """render, setup, zip and sha256 of one stage; the five assets copied into out_dir as new files."""
     names = release_names(tag)
     files = read_stage(stage)
@@ -531,7 +545,7 @@ def package(tag: str, stage: Path, out_dir: Path, makensis: str | None = None) -
         work = Path(tempfile.mkdtemp(dir=out_dir, prefix=".package-"))
         script = render(tag, stage, work / "xenogears-pc.nsi")
         setup, record, version = build_setup(tag, script, exe)
-        archive = zip_stage(tag, stage, work)
+        archive = zip_stage(tag, stage, work, ver)
         unchanged(stage, files)
         sums = write_sha256(tag, [setup, archive])
         built = [setup, record, archive, *sums]
@@ -577,6 +591,7 @@ def main() -> int:
     p.add_argument("--tag", required=True)
     p.add_argument("--stage", type=Path, required=True)
     p.add_argument("--out-dir", type=Path, required=True)
+    p.add_argument("--ver", choices=("us", "jp"), default="us", help="the release the stage's executable plays")
     p = sub.add_parser("sha256", help="a .sha256 beside each asset")
     p.add_argument("--tag", required=True)
     p.add_argument("assets", type=Path, nargs="+")
@@ -586,6 +601,7 @@ def main() -> int:
     p.add_argument("--tag", required=True)
     p.add_argument("--stage", type=Path, required=True, help="the folder cmake --install filled, final")
     p.add_argument("--out-dir", type=Path, required=True, help="where the assets go (made if missing)")
+    p.add_argument("--ver", choices=("us", "jp"), default="us", help="the release the stage's executable plays")
     p.add_argument("--makensis", help="the makensis to run (default: the one on PATH)")
     args = ap.parse_args()
     try:
@@ -598,9 +614,9 @@ def main() -> int:
             setup, record, version = build_setup(args.tag, args.script, args.makensis)
             print(f"setup={setup}\nbuild_info={record}\nmakensis_version={version}")
         elif args.command == "zip":
-            print(zip_stage(args.tag, args.stage, args.out_dir))
+            print(zip_stage(args.tag, args.stage, args.out_dir, args.ver))
         elif args.command == "package":
-            for key, value in package(args.tag, args.stage, args.out_dir, args.makensis).items():
+            for key, value in package(args.tag, args.stage, args.out_dir, args.makensis, args.ver).items():
                 print(f"{key}={value}")
             print(f"scope={PACKAGE_SCOPE}")
         else:

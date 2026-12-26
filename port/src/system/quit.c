@@ -71,6 +71,8 @@ void stateWriteQuit(void) __attribute__((weak)); /* stateslots.c: a save's file 
 void workersShutdown(void) __attribute__((weak)); /* workers.c: the helper threads, before SDL_Quit */
 void updateShutdown(void) __attribute__((weak));  /* update/update_check.c (XG_UPDATER): its check's thread */
 extern int settingsSave(void) __attribute__((weak)); /* settings.c, absent from standalone tests */
+extern SDL_Window* presentWindow(void) __attribute__((weak));
+extern void secondWindowClose(void) __attribute__((weak));
 
 const char* gpuShutdownStage(void) __attribute__((weak)); /* libgpu.c, absent from standalone tests */
 void crashLogSay(const char* text) __attribute__((weak)); /* crashlog.h; none on Android */
@@ -288,6 +290,8 @@ static void shutdownAll(int gpu, int ending) {
      * reason: a forced exit runs no exit handler. The one in settings.c stays as a second try. */
     step = "settings save";
     if (settingsSave) settingsSave();
+    step = "second window";
+    if (secondWindowClose) secondWindowClose();
     if (gpu) {
         step = gpuStep;
         gpuShutdown();
@@ -344,6 +348,19 @@ void quitRequestStart(const char* exe) {
     quitRequest();
 }
 
+/* SDL_FilterEvents walks the current queue synchronously. Keep every event,
+ * including a second window's close ahead of the main window's. */
+typedef struct {
+    SDL_WindowID id;
+    int found;
+} CloseCheck;
+
+static bool SDLCALL checkClose(void* data, SDL_Event* e) {
+    CloseCheck* check = data;
+    if (e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e->window.windowID == check->id) check->found = 1;
+    return true;
+}
+
 void quitPoll(int pump) {
     if (requested != 0) {
         quitNow();
@@ -362,5 +379,14 @@ void quitPoll(int pump) {
     gameStackForJava(SDL_PumpEvents);
     if (SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT, SDL_EVENT_QUIT, SDL_EVENT_QUIT) > 0) {
         quitNow();
+    }
+    /* With another window open SDL sends only CLOSE_REQUESTED. */
+    if (presentWindow && SDL_HasEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED)) {
+        SDL_Window* main = presentWindow();
+        if (main) {
+            CloseCheck check = {SDL_GetWindowID(main), 0};
+            SDL_FilterEvents(checkClose, &check);
+            if (check.found) quitNow();
+        }
     }
 }

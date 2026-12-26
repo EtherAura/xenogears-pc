@@ -311,7 +311,12 @@ int pcArenaPromptState(int* pick, int* ready, int* players);
 int pcArenaPromptWord(unsigned char* out, int size, const char* s);
 int pcArenaPromptLines(unsigned char* out, int size);
 int pcArenaPromptChars(void);
-/*   battling (port/src/game/battling/arena.c): updateBattlingVictoryScreen */
+/*   battling (port/src/game/battling/arena.c): battlingMainTask, once a Gear
+ *   has the wins needed (com: it is the COM's): 1 the winner's screen comes
+ *   next, 0 none, the fight is over at once, as the game has it after the
+ *   COM's win. A match has that screen whoever won, for its prompt (xg-l7i33) */
+int pcArenaBattlingWinnerScreen(int com);
+/*   battling: updateBattlingVictoryScreen */
 int pcArenaBattlingVictory(void); /* 1: the prompt holds the screen (its confirm ends nothing) */
 /*   battling: pad 2 has a player in Battling (PLAYER1 VS PLAYER2, or a
  *   PRACTICE with USER on Gear 2); the platform asks only while Battling runs
@@ -321,6 +326,10 @@ int pcBattlingPad2Playing(void);
 /*   battling: battlingMainTask at its main menu's entry: a match asked for one
  *   of BONUS BATTLING's modes opens that mode's Gear select (xg-9rjj.1) */
 void pcArenaBattlingOpenMode(void);
+/*   battling: battlingMainTask, a rematch's start: its two Gears are the ones
+ *   chosen in the Gear select's list (loadBattlingPortraitPair takes a Gear's
+ *   number for its place there, which holds for a story fight's full list) */
+void pcArenaBattlingRematchGears(void);
 /*   platform: buildBattlingGearList (bl_8007E528.c): every Gear in the Gear
  *   select, in a Battle arena session with the setting on */
 int pcArenaAllGears(void);
