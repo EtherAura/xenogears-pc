@@ -3943,6 +3943,18 @@ static void polygon(void) {
         if (gp.primMark == SCENE_Z_WET && !(complete && liesAsWater(precise, n))) gp.primMark = 0;
     }
     polygonWrap(v, n);
+    /* One copy per spark, before the quad splits. Exclude the arena's own
+     * additive textures, character fades and the native replay of a wide draw. */
+    if (gp.sceneOn && !gp.replayed && quad && textured && semi && (semiMode & 1) && !(mode & DRAW_FADE) &&
+        gp.pkt && gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE && sceneIsBattle()) {
+        SceneVertex at[4];
+        int ox = gp.offX + gp.wideShift, oy = gp.offY + gp.wideShiftY;
+        SceneArea clip = {gp.clipX0 - ox, gp.clipY0 - oy, gp.clipX1 + 1 - ox, gp.clipY1 + 1 - oy};
+        for (int k = 0; k < 4; k++)
+            at[k] = (SceneVertex){v[k].x - ox, v[k].y - oy, v[k].depth > 0 ? v[k].depth : gp.sceneZ};
+        if (SCENE_Z_IS_DEPTH(gp.sceneZ) && sceneTriangleIn(clip, at, at + 1, at + 2))
+            sceneBattleSpark(at, (int)semiMode, raw ? 128 : v[0].r, raw ? 128 : v[0].g, raw ? 128 : v[0].b);
+    }
     if (quad && textured && !gp.texWindow && gp.pkt && gp.pkt->classified &&
         gvkHiScale() && (textureUseGlyphs(gp.pkt->texClass) || textureCelScale(gp.pkt->texClass))) {
         uint32_t lo,hi; polygonUvBounds(v,n,gp.pkt->texClass,&lo,&hi);

@@ -4461,9 +4461,9 @@ constexpr PresetValue enhancedValues[] = {
     {"lighting_firelight", 1, nullptr},
     {"lighting_characters", 1, nullptr},
     {"glow", 2, nullptr},
-    {"lamp_halos", 0, nullptr},
+    {"lamp_halos", 1, nullptr},
     {"shadows", 2, nullptr},
-    {"lamp_shadows", 0, nullptr},
+    {"lamp_shadows", 2, nullptr},
     {"fog", 2, nullptr},
     {"color_grade", 2, nullptr},
     {"color_grade_area", 1, nullptr},
@@ -4471,15 +4471,15 @@ constexpr PresetValue enhancedValues[] = {
     {"particle_size", 0, nullptr},
     {"sun_glare", 2, nullptr},
     {"particles_footsteps", 1, nullptr},
-    {"particles_place", 0, nullptr},
+    {"particles_place", 1, nullptr},
     {"vignette", 2, nullptr},
     {"contrast_keep", 3, nullptr},
     {"bokeh", 2, nullptr},
     {"metal_sheen", 0, nullptr},
-    {"water_glints", 1, nullptr},
-    {"light_shafts", 2, nullptr},
+    {"water_glints", 2, nullptr},
+    {"light_shafts", 1, nullptr},
     {"cloud_shadows", 2, nullptr},
-    {"leaf_shadows", 0, nullptr},
+    {"leaf_shadows", 1, nullptr},
     {"present_filter", 0, nullptr},
     // a CRT set's colours, as Faithful's: Display > TV colour's Consumer TV (9300 K, a CRT's phosphors,
     // the knobs in the middle)
@@ -4806,19 +4806,18 @@ constexpr int valueIn(const PresetValue (&list)[N], const char* key) {
     }
     return -1;
 }
-// Whether Enhanced sets an effect off and no variant sets it: it is the player's to turn on (its row in the menu).
-constexpr bool enhancedLeavesOff(const char* key) {
-    return valueIn(enhancedValues, key) == 0 && !sets(enhancedHard, key) && !sets(enhancedUndub, key);
+// Normal, Hard and both Undub presets share the same scene lighting and atmosphere.
+constexpr bool enhancedSets(const char* key, int value) {
+    return valueIn(enhancedValues, key) == value && !sets(enhancedHard, key) && !sets(enhancedUndub, key);
 }
-static_assert(enhancedLeavesOff("metal_sheen"), "the Enhanced presets leave metal sheen off");
-static_assert(enhancedLeavesOff("leaf_shadows"), "the Enhanced presets leave leaf shadows off");
-// From Medium up the water glints bring the light water throws, which is the player's to turn on.
-static_assert(valueIn(enhancedValues, "water_glints") < 2 && !sets(enhancedHard, "water_glints") &&
-                  !sets(enhancedUndub, "water_glints"),
-              "the Enhanced presets leave the light near water off");
-static_assert(enhancedLeavesOff("lamp_halos"), "the Enhanced presets leave lamp halos off");
-static_assert(enhancedLeavesOff("lamp_shadows"), "the Enhanced presets leave lamp shadows off");
-static_assert(enhancedLeavesOff("particles_place"), "the Enhanced presets leave particles by place off");
+static_assert(enhancedSets("metal_sheen", 0), "the Enhanced presets leave metal sheen off");
+static_assert(enhancedSets("lamp_halos", 1) && enhancedSets("lamp_shadows", 2),
+              "the Enhanced presets use Subtle lamp halos and Medium lamp shadows");
+static_assert(enhancedSets("leaf_shadows", 1) && enhancedSets("light_shafts", 1),
+              "the Enhanced presets use Subtle leaf shadows and light shafts");
+static_assert(enhancedSets("water_glints", 2), "Medium water glints include moving light near water");
+static_assert(enhancedSets("particles", 1) && enhancedSets("particles_place", 1),
+              "the Enhanced presets use Subtle particles matched to the location");
 // A new built-in preset's list joins the first check.
 static_assert(faithfulCovers(enhancedValues) && faithfulCovers(crispValues) && faithfulCovers(enhanced60Values) &&
                   faithfulCovers(phonePerformanceValues) && faithfulCovers(performanceValues) &&

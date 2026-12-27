@@ -10,6 +10,7 @@
 #include "pc_scene.h"
 #include "gte_pc.h"
 #include "gpu/field_places.h"
+#include "gpu/gear_contact.h"
 #include "gpu/vk_internal.h"
 #include "gpu/interpolation.h"
 #include "system/env.h"
@@ -38,6 +39,53 @@ static void viewParams(SceneParams* p, int room, int focus, int shift) {
 }
 
 static const float contrast[RANGE_MEASURES] = {0.1f, 0.9f, 0.3f, 0.7f, 0.35f, 0.5f};
+
+/* A Gear's print stays in the room when the eye moves. Neither loading
+ * the same room again nor switching dust off and on brings it back. */
+static int gearContact(void) {
+    int particles = sceneParticles(), steps = sceneFootstepDust();
+    SceneParams p;
+    sceneSetParticles(1);
+    sceneSetFootstepDust(1);
+    pcSceneLoaded();
+    testVblank = 100;
+    viewParams(&p, 7, 120, 0);
+    CHECK(!sceneGearSand());
+    pcSceneLoaded();
+    CHECK(!sceneGearSand());
+    viewParams(&p, 184, 120, 0);
+    CHECK(sceneGearSand());
+    for (int i = 0; i < 3; i++) {
+        int root[3] = {0, 30, 100};
+        GearSole soles[2] = {{.gap = 10, .seen = 1}};
+        sceneGearFeet(0, 1, root, 30, 100, soles);
+        viewParams(&p, 184, 120, 0);
+        testVblank++;
+        for (int k = 0; k < 4; k++)
+            gearSolePoint(soles, k & 1 ? 12 : -8, 0, k & 2 ? 90 : 110, 100);
+        sceneGearFeet(0, 1, root, 30, 100, soles);
+        viewParams(&p, 184, 120, 0);
+        CHECK(p.light.dustCount == 1 && p.light.dust[0][0] == 2 && p.light.dust[0][6] == 18);
+        testVblank++;
+        viewParams(&p, 184, 120, 6);
+        CHECK(p.light.dustCount == 1 && p.light.dust[0][0] == 8 && p.light.dust[0][3] > 0);
+        if (!i) pcSceneLoaded();
+        else if (i == 1) sceneSetFootstepDust(0);
+        else sceneSetParticles(0);
+        CHECK(!sceneGearSand());
+        sceneSetParticles(1);
+        sceneSetFootstepDust(1);
+        viewParams(&p, 184, 120, 0);
+        CHECK(!p.light.dustCount);
+    }
+    pcSceneLoaded();
+    sceneSetParticles(particles);
+    sceneSetFootstepDust(steps);
+    testVblank = 0;
+    pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);
+    sceneWalkBegin();
+    return 0;
+}
 
 /* Completed readbacks still in their frame contexts, before device startup.
  * Two centre reads straddle the end of the queue. Their order matters. */
@@ -312,6 +360,7 @@ static int render(int n, int offset, int paired, int particles, int dust, int le
                   .flickerTime = 1.0f, .flickerSpeed = 1.8f, .flickerIrregular = 0.6f,
                   .roomRot = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}
     };
+    if (dust == 2) scene.light.dust[32][6] = 11; /* a Gear among the character puffs */
     if (!particles && !dust) {
         /* Cast shadows also run alone, without the surface passes. */
         scene.light.top = scene.light.shade = 0;
@@ -378,7 +427,10 @@ static int compare(int n, int color, int offset) {
     hiresSetColor(color);
     hiresSetUpscale(n);
     CHECK(gvkHiConfigure(n, color) == n);
+    CHECK(render(n, offset, 0, 1, 2, 0, -1, 0, 0, 0, &reference) == 0);
+    CHECK(compareLight(n, offset, 1, 2, 0, -1, 0, 0, 0, &reference, &paired) == 0);
     CHECK(render(n, offset, 0, 1, 1, 0, -1, 0, 0, 0, &reference) == 0);
+    CHECK(memcmp(reference.narrow, paired.narrow, SIDE * SIDE * n * n * sizeof(uint32_t)));
     CHECK(compareLight(n, offset, 1, 1, 0, -1, 0, 0, 0, &reference, &paired) == 0);
     CHECK(paired.narrow[(SIDE - 2) * n * SIDE * n + (SIDE - 6) * n] & 0x1000000u);
     if (color == HIRES_COLOR_TRUE) {
@@ -1179,6 +1231,7 @@ int main(void) {
     CHECK(flatLayers() == 0);
     CHECK(moveUp() == 0);
     CHECK(heldPictures() == 0);
+    CHECK(gearContact() == 0);
     CHECK(worldClouds() == 0);
     /* The 12x VRAM images need a device with enough memory and extent. */
     if (envTestFlag("XG_TEST_SCENE_12X")) CHECK(compare(12, HIRES_COLOR_TRUE, MARGIN) == 0);

@@ -10135,6 +10135,17 @@ void checkPresetUndo() {
                        (from + name + ": Subpixel geometry, not set, goes on following the Resolution").c_str());
             expect(opt::undoCount() == changes, (from + name + " can be undone, all of it").c_str());
             const Values made = values();
+            // The menu remembers the Enhanced look even when the running engine is still Original.
+            if (name.rfind("Enhanced (", 0) == 0) {
+                expect(made.at("lamp_halos") == "1" && made.at("lamp_shadows") == "2" && made.at("leaf_shadows") == "1" &&
+                           made.at("light_shafts") == "1" && made.at("water_glints") == "2" &&
+                           made.at("particles") == "1" && made.at("particles_place") == "1",
+                       (from + name + " sets the lighting and location particles").c_str());
+                const int on = engineThis() == ENGINE_ENHANCED;
+                expect(sceneLampHalos() == on && sceneLampShadows() == 2 * on && sceneLeafShadows() == on &&
+                           sceneLightShafts() == on && sceneWaterGlints() == 2 * on && sceneParticles() == on,
+                       (from + name + " draws the effects only in the Enhanced engine").c_str());
+            }
             const int back = opt::undoLast();
             const Values now = values(), stored = opt::storedKeys();
             expect(back == changes && now == before, (from + name + ": every setting has its value again" + differ(before, now)).c_str());

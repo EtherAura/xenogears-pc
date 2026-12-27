@@ -143,6 +143,11 @@ StateSchema* stateSchemaLoad(const char* path, char* err, size_t errSize);
  * stateImageBias, a state's header): rebased by it, the schema describes that process's memory, as
  * statecanon.py Schema(build, bias) does. */
 StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char* err, size_t errSize);
+/* For conversion and sharing only. An old Windows writer's large .rdata mapping can be split
+ * if published verifies the complete JSON against the release registry. */
+typedef int (*StateSchemaPublished)(const char* json, size_t n);
+StateSchema* stateSchemaParseWriterAt(const char* json, size_t n, uint64_t bias, StateSchemaPublished published,
+                                      char* err, size_t errSize);
 StateSchema* stateSchemaLoadAt(const char* path, uint64_t bias, char* err, size_t errSize);
 void stateSchemaFree(StateSchema* s);
 

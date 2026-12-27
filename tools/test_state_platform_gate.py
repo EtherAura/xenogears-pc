@@ -72,6 +72,50 @@ def make_synthetic_corpus(root: Path, release: str, target: str, cases: list[str
     return corpus
 
 
+class DraftLinuxTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.tag = 'v2026.12.26.0'
+        self.canonical = make_synthetic_corpus(self.root, self.tag, 'linux-x86_64', ['field'])
+        self.pending = self.canonical.rename(self.root / f'.{self.tag}.pending')
+        self.manifest = cs.read_manifest(self.pending)
+        name = 'xenogears-pc-2026.12.26.0-linux-x86_64.tar.gz'
+        digest = cs.sha256(self.pending / cs.KEPT / name)
+        self.manifest.update(gate={'passed': True}, source={'tarball': name, 'sha256': digest})
+        cs.write_json(self.pending / 'manifest.json', self.manifest)
+        self.draft = {name: 'sha256:' + digest}
+
+    def read(self, draft):
+        return sp.current_linux_corpus(self.root, self.tag, draft, self.root / 'draft.json')
+
+    def test_pending_only_for_verified_draft(self):
+        self.assertEqual(self.read(self.draft), (self.pending, self.manifest))
+        self.assertEqual(cs.corpora(self.root), [])
+        with self.assertRaises(cs.CorpusError):
+            self.read(None)
+        with self.assertRaisesRegex(cs.CorpusError, 'SHA-256'):
+            self.read({next(iter(self.draft)): 'sha256:' + '0' * 64})
+        self.pending.rename(self.canonical)
+        self.assertEqual(self.read(None)[0], self.canonical)
+        self.assertEqual(self.read(self.draft)[0], self.canonical)
+
+    def test_pending_does_not_override_canonical(self):
+        self.canonical.mkdir()
+        with self.assertRaisesRegex(cs.CorpusError, 'ambiguous'):
+            self.read(self.draft)
+
+    def test_pending_must_be_same_release_and_have_passed(self):
+        for bad in (dict(release='v2026.12.24.0'), dict(canonical=False),
+                    dict(gate={'passed': False}), dict(gate={'passed': 'true'}), dict(gate={}),
+                    dict(source={**self.manifest['source'], 'tarball': 'other.tar.gz'})):
+            with self.subTest(bad=bad):
+                cs.write_json(self.pending / 'manifest.json', {**self.manifest, **bad})
+                with self.assertRaises(cs.CorpusError):
+                    self.read(self.draft)
+
+
 class SamplePlanTest(unittest.TestCase):
     HISTORY = {
         "linux-x86_64": ["v2026.11.29", "v2026.12.03.0", "v2026.12.10.0", "v2026.12.21.0", "v2026.12.24.0"],

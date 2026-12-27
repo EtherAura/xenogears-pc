@@ -31,6 +31,7 @@
 #include <string.h>
 
 #include "gpu_internal.h"
+#include "scene_fixtures.h"
 #include "interpolation.h"
 #include "pc_wide.h"
 #include "moviepack.h"
@@ -250,8 +251,11 @@ static inline int sceneLightExtent(int layer, int pixels) {
 /* ... the surfaces' (SURFACE_SLOT: metal sheen, water glints), the light kept
  * (KEEP_SLOT), the sky's origin (REACH_SLOT), the light water throws
  * (WATER_SLOT, two), the place's particles (PLACE_SLOT), and the lamps'
- * (LAMP_SLOT: 2 + 2 * SCENE_FIGURES vec4s). */
-#define LIGHT_BLOCK_BYTES ((8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 9 + 2 + 2 * SCENE_FIGURES) * 16)
+ * (LAMP_SLOT: 2 + 2 * SCENE_FIGURES vec4s), the battle flash and the room's
+ * fixtures (position and radius, then colour and power for each). */
+#define BATTLE_LIGHT_SLOT (8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 9 + 2 + 2 * SCENE_FIGURES)
+#define FIXTURE_SLOT (BATTLE_LIGHT_SLOT + 2)
+#define LIGHT_BLOCK_BYTES ((FIXTURE_SLOT + 2 * SCENE_FIXTURES) * 16)
 /* With ambient particles (xg-rgcf.5.10), after it: the room's frame and the
  * particles' settings (5 vec4s), a record of 3 vec4s per particle (light.comp
  * pass 20 writes them), and a 2048-bit mask per 16x16 PS1-pixel tile of the

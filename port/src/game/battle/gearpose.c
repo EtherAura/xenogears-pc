@@ -26,6 +26,7 @@
 #include "pc_gameplay.h"
 #include "pc_host.h"
 #include "pc_game.h"
+#include "../../gpu/gear_contact.h"
 
 /* The halfway pose's own work is the PC's: the game's GTE registers and
  * scratchpad as the game left them, and no time on the stepped clock (the
@@ -492,8 +493,49 @@ static int captureSkeleton(ReplayPose* recipe, const sLoadedMechas* m, s32 pose,
     return skel->count;
 }
 
+/* Where the drawn pose touches the field's shadow plane. Transforming
+ * vertices here uses neither the game's GTE nor its scratchpad. Keep each
+ * mesh on the side of its joint, even where a toe crosses the centre. */
+static float gearAxis(const MATRIX* matrix, int axis, float x, float y, float z) {
+    const s16* row = matrix->m[axis];
+    return matrix->t[axis] + (row[0] * x + row[1] * y + row[2] * z) / 4096.0f;
+}
+
+static void gearFootprints(const sLoadedMechas* m, s32 pose, sLoadedMechas* const* mechas, unsigned count) {
+    sMechaBone* bones = m->m4_bones;
+    const sMechaInitVar4* model = m->m0_model;
+    if (!bones || bones->mA_numBones > GEAR_BONES || !model || !model->m0_blocks ||
+        (m->m4A_flags & 1) || m->m5C_attachMecha != 0xFF || m->m1C_scale <= 0 || m->m24_dimensions[0] <= 0) return;
+    unsigned slot;
+    for (slot = 0; slot < count && mechas[slot] != m; slot++) {}
+    if (slot == count) return;
+    const MATRIX* root = pcGearPoseRoot(pose, &bones->mC_localMatrix);
+    float height = m->m24_dimensions[0] * (m->m1C_scale / 4096.0f);
+    GearSole soles[2] = {{0}};
+    int i, j;
+    for (i = 1; i < bones->mA_numBones; i++) {
+        sMechaBone* bone = bones + i;
+        unsigned id = bone->m8_geometryId;
+        if (!bone->m7_isEnabled || bone->m52_billboardMode || id == 0xFFFF || id >= model->m4_count) continue;
+        const sModelBlock* mesh = model->m0_blocks[id];
+        if (!mesh || !mesh->m8_vertices) continue;
+        const MATRIX* part = pcGearPoseFinal(pose, i, &bone->m2C_boneFinalMatrix);
+        GearSole* sole = &soles[part->t[0] > 0];
+        for (j = 0; j < mesh->m2_numVertices; j++) {
+            const SVECTOR* v = mesh->m8_vertices + j;
+            float x = gearAxis(part, 0, v->vx, v->vy, v->vz);
+            float y = gearAxis(part, 1, v->vx, v->vy, v->vz);
+            float z = gearAxis(part, 2, v->vx, v->vy, v->vz);
+            float gap = m->m60_groundY - gearAxis(root, 1, x, y, z);
+            gearSolePoint(sole, gearAxis(root, 0, x, y, z), gap, gearAxis(root, 2, x, y, z), height);
+        }
+    }
+    sceneGearFeet(slot, m->m21_sourceEntryId, root->t, m->m60_groundY, height, soles);
+}
+
 unsigned pcGearPoseDraw(const sLoadedMechas* m, const MATRIX* view, s32 pose, int field,
                        sLoadedMechas* const* mechas, unsigned count) {
+    if (field && sceneGearSand()) gearFootprints(m, pose, mechas, count);
     if (!pcInterpolationGearFrame(field)) return 0;
     ReplayPose recipe;
     int axis;

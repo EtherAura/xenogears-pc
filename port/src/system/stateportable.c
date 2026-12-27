@@ -345,6 +345,12 @@ static const char* schemaTrusted(uint64_t hash, const uint8_t* json, size_t n, i
     return NULL;
 }
 
+/* Only a registry match qualifies for the old Windows layout, even when the save is signed
+ * or the installation has filed the schema. Called only for an oversized legacy mapping. */
+static int publishedWriter(const char* json, size_t n) {
+    return schemaTrusted(stateHash(json, n, 0), (const uint8_t*)json, n, 0) != NULL;
+}
+
 /* A writer's schema in the save folder: there, whole, and one of those above. */
 typedef enum { FILED_OK, FILED_MISSING, FILED_DAMAGED, FILED_UNTRUSTED } Filed;
 
@@ -813,7 +819,7 @@ int statePortableConvertEx(const StateHeader* h, const uint8_t* body, const Stat
     }
     if (trust == NULL) {
         /* (why says it) */
-    } else if ((theirs = stateSchemaParseAt((const char*)json, n, h->imageBias, err, sizeof err)) == NULL) {
+    } else if ((theirs = stateSchemaParseWriterAt((const char*)json, n, h->imageBias, publishedWriter, err, sizeof err)) == NULL) {
         snprintf(why, whySize, "saved by %s: its schema cannot be read: %s", writer, err);
     } else if (strcmp(stateSchemaVersion(theirs), SCHEMA_VERSION) != 0) {
         snprintf(why, whySize, "saved by %s: its schema is the %s version's", writer, stateSchemaVersion(theirs));
@@ -947,7 +953,8 @@ int statePortableExport(const StateFileImage* src, const char* destPath, char* w
         }
     }
     stateDigest(schemaJson, schemaLen, trailer.schemaDigest);
-    StateSchema* writerSchema = stateSchemaParseAt((const char*)schemaJson, schemaLen, src->header.imageBias, err, sizeof err);
+    StateSchema* writerSchema = stateSchemaParseWriterAt((const char*)schemaJson, schemaLen, src->header.imageBias,
+                                                         publishedWriter, err, sizeof err);
     if (writerSchema == NULL) {
         free(schemaJson);
         statePortableFree(&trailer);

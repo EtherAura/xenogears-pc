@@ -1169,6 +1169,28 @@ def print_plan(args) -> int:
     return 0
 
 
+def current_linux_corpus(root: Path, tag: str, draft: dict | None, draft_path: Path | None) -> tuple[Path, dict]:
+    """Only the current draft can use the Linux gate's pending corpus. History stays canonical."""
+    current_dir = root / tag
+    pending = root / f".{tag}.pending"
+    if draft is not None and os.path.lexists(pending):
+        if os.path.lexists(current_dir) or pending.is_symlink():
+            raise cs.CorpusError(f"{tag}: ambiguous staged Linux corpus")
+        current_dir = pending
+    current = cs.read_manifest(current_dir)
+    if current["release"] != tag:
+        raise cs.CorpusError(f"{tag}: Linux corpus names another release")
+    gate = current.get("gate")
+    if not current["canonical"] or not isinstance(gate, dict) or gate.get("passed") is not True:
+        raise cs.CorpusError(f"{tag}: its Linux release gate must pass first")
+    if draft is not None:
+        source = current["source"]
+        if source["tarball"] != f"xenogears-pc-{tag[1:]}-linux-x86_64.tar.gz":
+            raise cs.CorpusError(f"{tag}: unexpected Linux tarball")
+        check_draft_asset(draft, source["tarball"], source["sha256"], draft_path)
+    return current_dir, current
+
+
 def gate_sampled(args) -> int:
     config = read_runners(args.runners.expanduser())
     draft = None
@@ -1183,11 +1205,7 @@ def gate_sampled(args) -> int:
                 raise cs.CorpusError(f"{args.draft_assets}: digests.{name}: expected a string")
     linux = args.linux_corpora.resolve()
     archive = args.archive.resolve()
-    current = cs.read_manifest(linux / args.tag)
-    if not current["canonical"] or not (current.get("gate") or {}).get("passed"):
-        raise cs.CorpusError(f"{args.tag}: its Linux release gate must pass first")
-    if draft is not None:
-        check_draft_asset(draft, current["source"]["tarball"], current["source"]["sha256"], args.draft_assets)
+    current_dir, current = current_linux_corpus(linux, args.tag, draft, args.draft_assets)
     published = cs.ReleaseCache().published_tags() if args.assets_from is None else {
         p.name for p in args.assets_from.iterdir() if p.is_dir()}
     cs.require_release_history(linux, before=args.tag, published=published)
@@ -1216,12 +1234,12 @@ def gate_sampled(args) -> int:
         cache = cs.ReleaseCache()
         linux_readers = {}
         for key, info in current["configs"].items():
-            exe = cache.executable(args.tag, info["executable"], linux / args.tag)
+            exe = cache.executable(args.tag, info["executable"], current_dir)
             if cs.image_id(exe) != info.get("image_id", info["build"]):
                 raise cs.CorpusError(f"{args.tag}: wrong Linux executable for {key}")
             linux_readers[key] = cs.record_build(info, exe)
 
-        corpora_by_key: dict[tuple[str, str], Path] = {("linux-x86_64", args.tag): linux / args.tag}
+        corpora_by_key: dict[tuple[str, str], Path] = {("linux-x86_64", args.tag): current_dir}
         readers_by_key: dict[tuple[str, str], dict[str, cs.Build]] = {("linux-x86_64", args.tag): linux_readers}
         for old_rel in plan.history_releases.get("linux-x86_64", []):
             old_dir, old_m = linux_by_rel[old_rel]
@@ -1238,7 +1256,7 @@ def gate_sampled(args) -> int:
         for target in TARGETS:
             platforms[target].builds(args.tag, dest / asset_name(args.tag, target), digests[target])
         runtimes: dict[str, tuple[Platform | None, Path, dict[str, cs.Build]]] = {
-            "linux-x86_64": (None, linux / args.tag, linux_readers)
+            "linux-x86_64": (None, current_dir, linux_readers)
         }
         capture_failures = []
         card_results: dict[str, int] = {}
@@ -1341,11 +1359,7 @@ def gate(args) -> int:
             if not isinstance(value, str):
                 raise cs.CorpusError(f"{args.draft_assets}: digests.{name}: expected a string")
     linux = args.linux_corpora.resolve()
-    current = cs.read_manifest(linux / args.tag)
-    if not current["canonical"] or not (current.get("gate") or {}).get("passed"):
-        raise cs.CorpusError(f"{args.tag}: its Linux release gate must pass first")
-    if draft is not None:
-        check_draft_asset(draft, current["source"]["tarball"], current["source"]["sha256"], args.draft_assets)
+    current_dir, current = current_linux_corpus(linux, args.tag, draft, args.draft_assets)
     published = cs.ReleaseCache().published_tags() if args.assets_from is None else {
         p.name for p in args.assets_from.iterdir() if p.is_dir()}
     cs.require_release_history(linux, before=args.tag, published=published)
@@ -1369,13 +1383,13 @@ def gate(args) -> int:
         cache = cs.ReleaseCache()
         readers = {}
         for key, info in current["configs"].items():
-            exe = cache.executable(args.tag, info["executable"], linux / args.tag)
+            exe = cache.executable(args.tag, info["executable"], current_dir)
             # A position-independent release (every Linux one, xg-89ft.12) wrote its corpus at a random address:
             # its build id holds that load bias, and the corpus records the executable's image id beside it.
             if cs.image_id(exe) != info.get("image_id", info["build"]):
                 raise cs.CorpusError(f"{args.tag}: wrong Linux executable for {key}")
             readers[key] = cs.record_build(info, exe)
-        runtimes = {"linux-x86_64": (None, linux / args.tag, readers)}
+        runtimes = {"linux-x86_64": (None, current_dir, readers)}
         with wine_session(config["windows-x64"]):
             capture_failures = []
             for target in TARGETS:

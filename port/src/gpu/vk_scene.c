@@ -881,8 +881,9 @@ static int sceneLightSet(FrameCtx* f, int t, int pair) {
     want[1] = vk.scene.depthView[t];
     for (int i = 0; i < SCENE_LIGHT_IMAGES; i++) want[2 + i] = vk.scene.lightView[i];
     if (pair) {
-        /* The paired composite binds the narrow copy in place of tempA and tempB. */
-        want[5] = vk.hiVramView;
+        /* The narrow colour takes quarterB, free after the shafts. tempA
+         * carries the placed lights through the composite in both views. */
+        want[11] = vk.hiVramView;
         want[6] = vk.scene.depthView[SCENE_NARROW];
     }
     for (int i = 0; i < 2 + SCENE_LIGHT_IMAGES; i++) if (want[i] == VK_NULL_HANDLE) return 0;
@@ -1120,7 +1121,7 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p, int lampHaloMade,
     for (int k = 0; k < puffs; k++) {
         float* q = du + 4 + 8 * k;
         q[0] = p->dust[k][0]; q[1] = p->dust[k][1]; q[2] = p->dust[k][2]; q[3] = p->dust[k][3];
-        q[4] = p->dust[k][4]; q[5] = p->dust[k][5]; q[6] = q[7] = 0;
+        q[4] = p->dust[k][4]; q[5] = p->dust[k][5]; q[6] = p->dust[k][6]; q[7] = 0;
     }
     /* The picture's range (light.comp RANGE_SLOT): the line that keeps it (a dark gain of 0: none); its ends and
      * middles are pass 26's to write. */
@@ -1159,6 +1160,18 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p, int lampHaloMade,
         rg[40] = p->lampHeight;
     }
     if (lampHaloMade || lampShadowMade) rg[39] = p->lampFlicker;
+    memcpy(b + 4 * BATTLE_LIGHT_SLOT, p->battleLight, sizeof p->battleLight);
+    if (lampShadowMade && p->lampShadow > 0 && p->fixtureGain > 0) {
+        const RoomFixtures* lights = roomFixtures(p->fixtureRoom);
+        /* LAMP_SLOT + 1: x height, yz gains on sprites and scenery. Positive
+         * count for fixed lights, zero until pass 45 finds any elsewhere. */
+        rg[41] = p->figureLight ? fminf(1, (lights ? lights->sprites : 0.86f) * p->fixtureGain) : 0;
+        rg[42] = fminf(1, (lights ? lights->scenery : 0.80f) * p->fixtureGain);
+        if (lights) {
+            rg[43] = (float)lights->count;
+            fixturesInView(b + 4 * FIXTURE_SLOT, lights, p->fixtureScale, p->roomRot, p->roomTrans);
+        }
+    }
     for (int k = 0; k < count; k++) {
         b[8 + 4 * k] = p->figure[k][0]; b[9 + 4 * k] = p->figure[k][1]; b[10 + 4 * k] = p->figure[k][2]; b[11 + 4 * k] = 0;
     }
@@ -1365,10 +1378,13 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
             int qw = (w + 3) / 4, qh = (h + 3) / 4;
             int cw = (qw + 3) / 4, ch = (qh + 3) / 4;
             int figs = p->figures < 0 ? 0 : p->figures > SCENE_FIGURES ? SCENE_FIGURES : p->figures;
+            /* One more group picks lights for the whole room, even when a
+             * shot has no registered ground points. Placed lights take priority. */
+            int picks = figs + (p->fixtureGain > 0 && p->lampHeight > 0 && !roomFixtures(p->fixtureRoom));
             for (int s = 0; s < 7; s++) {
                 if (s == 3 && !lampHalos) continue;
                 if (s >= 4 && !lampShadows) continue;
-                if (s == 5 && figs <= 0) continue;
+                if (s == 5 && !picks) continue;
                 if (s == 6 && (p->lampPool <= 0 || p->debug == 1)) continue;
                 if (perPass) { gtStop(cmd, q); q = gtStart(cmd, GT_LP_LAMP0 + s); }
                 c.pass = LIGHT_LAMPS + s;
@@ -1378,7 +1394,7 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
                 }
                 vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
                 if (s == 4) vkCmdDispatch(cmd, (uint32_t)(cw + 7) / 8, (uint32_t)(ch + 7) / 8, 1);
-                else if (s == 5) vkCmdDispatch(cmd, (uint32_t)figs, 1, 1);
+                else if (s == 5) vkCmdDispatch(cmd, (uint32_t)picks, 1, 1);
                 else vkCmdDispatch(cmd, (uint32_t)(qw + 7) / 8, (uint32_t)(qh + 7) / 8, 1);
                 lightingPassBarrier(cmd);
             }

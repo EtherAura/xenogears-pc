@@ -585,12 +585,17 @@ typedef struct {
      * its pool's strength (0: none), how deep lamps flicker, and a character's
      * height (view units). */
     float lampHalo, lampShadow, lampPool, lampFlicker, lampHeight;
+    /* A field's fixtures stay in room coordinates until the final camera
+     * (including the camera between game frames) is known. */
+    int fixtureRoom;
+    float fixtureScale, fixtureGain;
     /* The colour grade adapting to the area (xg-rgcf.5.22): how much (0: none). */
     float gradeArea;
     /* Footstep dust (xg-rgcf.5.23): the live puffs, each its centre at the
-     * ground (view space), its age (0 born .. 1 gone), how strong, a seed. */
+     * ground (view space), its age (0 born .. 1 gone), how strong, a seed,
+     * and the Gear's sole radius in view units (zero for characters). */
     int dustCount;
-    float dust[SCENE_DUST][6];
+    float dust[SCENE_DUST][7];
     float dustSize, dustCover; /* a puff's radius when born (view units), how much it covers at most */
     float glare; /* sun glare's strength (0: none, 1 Medium; xg-rgcf.5.24) */
     /* Ambient particles (xg-rgcf.5.10): their level (0: none) and size scale,
@@ -616,6 +621,8 @@ typedef struct {
      * drawn about the player). */
     int placeKind, placeMeasure;
     float placeOrigin[2];
+    /* Battle impact for this scene only. View position and radius, RGB and power. */
+    float battleLight[2][4];
 } LightParams;
 #define SCENE_CLOUD_PERIOD 512.0
 /* What is done to a scene when it ends: the lighting, then the blur. */
@@ -648,6 +655,8 @@ void hiresPrecisionTable(void);
 const float* sceneUp(void);
 /* Whether the scene being drawn is a battle (PC_SCENE_BATTLE). */
 int sceneIsBattle(void);
+/* A visible additive battle sprite in coordinates before the drawing offset. */
+void sceneBattleSpark(const SceneVertex v[4], int blend, int r, int g, int b);
 /* gp0.c: the depth of the packets that follow (SCENE_Z_*), while `on`. */
 void gp0SceneDepth(int on, float z);
 /* What the scene's polygons spanned since its walk started. all: the nearest

@@ -124,6 +124,7 @@
 #include "pc_photo.h"
 #include "pc_scene.h"
 #include "pc_wide.h"
+#include "scene_battle.h"
 #include "scene_dust.h"
 #include "scene_env.h"
 #include "scene_room.h"
@@ -271,6 +272,7 @@ static const float lampPoolGain[] = {0, 0.23f, 0.35f, 0.5f};
  * how strong per level of Particles, a puff's radius when born (characters'
  * heights) and how much it covers at most. */
 static const float dustAmount[] = {0, 0.5f, 0.8f, 1.2f};
+static SceneDust dust, heldDust;
 /* Sun glare (xg-rgcf.5.24): its strength per level (Medium the prototype that was chosen). */
 static const float glareAmount[] = {0, 0.5f, 1.0f, 1.6f};
 #define DUST_SIZE 0.2f
@@ -350,6 +352,7 @@ static struct {
     /* The place pcScenePlace gave for the scene pcSceneDepth registers next
      * (PC_SCENE_*), and the place of the scene being drawn. */
     int placeGiven, place;
+    BattleImpacts hits;
     /* The view pcSceneView gave for the scene pcSceneDepth registers next. */
     int viewGiven, viewArmed;
     float up[3], screenZ, centerX, centerY;
@@ -704,6 +707,7 @@ int sceneFootstepDust(void) {
 void sceneSetFootstepDust(int on) {
     load();
     sc.dustPart = on != 0;
+    if (!sc.dustPart) memset(&dust.gear, 0, sizeof(dust.gear));
     settingsSet("particles_footsteps", sc.dustPart ? "on" : "off");
     settingsSave();
 }
@@ -737,7 +741,10 @@ int sceneParticles(void) {
     return engineThis() == ENGINE_ENHANCED ? sc.particles : 0;
 }
 
-void sceneSetParticles(int level) { setLevel("particles", &sc.particles, level); }
+void sceneSetParticles(int level) {
+    setLevel("particles", &sc.particles, level);
+    if (!sc.particles) memset(&dust.gear, 0, sizeof(dust.gear));
+}
 
 int sceneVignette(void) {
     load();
@@ -922,12 +929,25 @@ const float* sceneUp(void) { return sc.viewArmed ? sc.up : NULL; }
 
 int sceneIsBattle(void) { return sc.place == PC_SCENE_BATTLE; }
 
+void sceneBattleSpark(const SceneVertex v[4], int blend, int r, int g, int b) {
+    battleSpark(&sc.hits, v, blend, r, g, b);
+}
+
 static void normalize3(float v[3]) {
     float length = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
     if (length > 0) for (int i = 0; i < 3; i++) v[i] /= length;
 }
 
-static SceneDust dust, heldDust; /* footstep dust */
+/* Field Gears submit before pcSceneView. Wait for the first registered
+ * scene after a load, so the old room's ground cannot seed the new one. */
+int sceneGearSand(void) {
+    return sc.sunSet && !sc.roomLoaded && sc.place == PC_SCENE_FIELD && sceneParticles() &&
+           sceneFootstepDust() && fieldPlaceKind(sc.sunRoomId) == PLACE_SAND;
+}
+
+void sceneGearFeet(unsigned slot, unsigned model, const int root[3], int ground, float height, const GearSole soles[2]) {
+    gearDustStep(&dust.gear, hwVSyncCount(), slot, model, root, ground, height, soles);
+}
 
 void sceneHold(int put) {
     if (!put) {
@@ -1041,6 +1061,9 @@ void sceneParams(SceneParams* p) {
     l->bounce = sc.bouncePart ? lightBounce[lighting] * gain * sc.lightingTimes : 0;
     l->figureLight = lighting && sc.characterPart && l->top > 0;
     l->glow = glowGain[glow] * gain * sc.glowTimes;
+    if (sceneIsBattle() && l->top > 0 && l->glow > 0 && !settingsBool("disable_battle_flashes", 0))
+        battleLight(l->battleLight, &sc.hits, sc.centerX, sc.centerY, sc.screenZ,
+                    fminf(l->top / lightTop[2], l->glow / glowGain[2]));
     l->shadow = shadowDark[shadows] * gain;
     l->fogMost = fogMost[fog] * gain;
     l->fogDensity = fogDensity[fog];
@@ -1105,6 +1128,13 @@ void sceneParams(SceneParams* p) {
         /* In fields a character's height comes from the view's scale; in battles
          * pass 45 measures the sprites themselves (0 tells lampPool to use those). */
         l->lampHeight = sc.place == PC_SCENE_FIELD ? DUST_HEIGHT * sc.viewScale : 0.0f;
+        /* Both placed and detected room lights follow Lighting and Lamp
+         * shadows. Keep special views outside the 730 field archives out. */
+        if (sc.place == PC_SCENE_FIELD && (unsigned)sc.sunRoomId < 730 && l->lampShadow > 0 && l->top > 0) {
+            l->fixtureRoom = sc.sunRoomId;
+            l->fixtureScale = sc.viewScale / 3.0f;
+            l->fixtureGain = fminf(l->top / lightTop[2], l->lampShadow / lampDark[2]);
+        }
     }
     if (clouds || leaves) {
         /* A cloud's or a leaf's size from the focus as the room starts
@@ -1158,6 +1188,21 @@ void sceneParams(SceneParams* p) {
         q[3] = (float)age / (float)DUST_LIFE;
         q[4] = dust.puff[i].strength * dustAmount[dustLevel];
         q[5] = dust.puff[i].seed;
+        q[6] = 0;
+    }
+    if (sceneGearSand()) {
+        for (int i = 0; i < DUST_PLANTS && l->dustCount < SCENE_DUST; i++) {
+            uint32_t age = hwVSyncCount() - dust.gear.plant[i].born;
+            if (dust.gear.plant[i].radius <= 0 || age >= DUST_LIFE) continue;
+            const float* r = dust.gear.plant[i].room;
+            float* q = l->dust[l->dustCount++];
+            for (int c = 0; c < 3; c++)
+                q[c] = (sc.matrix[c][0] * r[0] + sc.matrix[c][1] * r[1] + sc.matrix[c][2] * r[2]) / 4096.0f + sc.trans[c];
+            q[3] = (float)age / (float)DUST_LIFE;
+            q[4] = dustAmount[dustLevel];
+            q[5] = dust.gear.plant[i].seed;
+            q[6] = dust.gear.plant[i].radius * sc.viewScale;
+        }
     }
     if (particles) {
         /* The box they wrap in: from the focus when the room starts, then
@@ -1316,7 +1361,10 @@ void pcSceneView(const short rotation[3][3], const int translation[3], int scree
     }
 }
 
-void pcSceneLoaded(void) { sc.roomLoaded = 1; }
+void pcSceneLoaded(void) {
+    sc.roomLoaded = 1;
+    memset(&dust.gear, 0, sizeof(dust.gear));
+}
 
 void pcSceneDepth(const void* mainOt, int mainCount, const void* groundOt, int groundCount, int zPerSlot,
                   const void* uiTag, int focusZ, int pictureSlot) {
@@ -1393,6 +1441,7 @@ static SceneArea paintingPicture(void);
 
 static void walkStart(void) {
     walkPending = 0;
+    sc.hits = (BattleImpacts){0};
     if (sc.focusZ <= 0) {
         /* The look-at point is behind the view, or the game gave none. */
         sc.status = "no focus point in this view";

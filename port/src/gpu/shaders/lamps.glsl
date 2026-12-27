@@ -17,6 +17,7 @@
 //   45  lampPick    one 8x8 group per character ground point: measure sprite
 //                   height, pick the winning lamp cluster and smooth-walk blend,
 //                   apply fire flicker/sway, write into LAMP_SLOT + 2 + 2k
+//                   plus one group for detected room lights without a placed set
 //   46  lampPool    quarter grid: light from nearby lamp cells on dark-painted
 //                   ground into quarterGlow
 //   47  lampShadow  PS1 grid: each character's point-light shadow (3x3 distance-
@@ -367,11 +368,106 @@ shared vec3 pickExcl;
 shared float pickH;
 shared int pickHave;
 
+// Both the room and the shadows break ties by the lower cell index.
+void pickBest(uint i, float score, int cell) {
+    pickScore[i] = score;
+    pickCell[i] = cell;
+    barrier();
+    for (uint s = 32u; s > 0u; s >>= 1) {
+        if (i < s) {
+            float sa = pickScore[i], sb = pickScore[i + s];
+            int ca = pickCell[i], cb = pickCell[i + s];
+            if (sb > sa || (sb == sa && sb > 0.0 && cb < ca)) {
+                pickScore[i] = sb;
+                pickCell[i] = cb;
+            }
+        }
+        barrier();
+    }
+}
+
+// Pass 45's extra group in fields without placed lights. Find separated
+// peaks, then take the position and colour of the whole luminous patch
+// around each peak. No CPU readback, history or dependency on character
+// ground points. The same drawing scale sets the reach as for lamp pools.
+shared vec3 roomPeak[MAX_FIXTURES];
+
+void roomPick(int b) {
+    uint i = gl_LocalInvocationIndex;
+    float h = block[b + LAMP_SLOT + 1].x;
+    float merge2 = h * h;
+    ivec2 size = quarters();
+    ivec2 cells = (size + 3) / 4;
+    int count = cells.x * cells.y;
+    int used = 0;
+    for (int k = 0; k < MAX_FIXTURES; ++k) {
+        float best = 0.0;
+        int cell = count;
+        for (int j = int(i); j < count; j += 64) {
+            ivec2 t = ivec2(2 * (j % cells.x), j / cells.x);
+            vec4 a = imageLoad(quarterE, t);
+            if (a.w <= 0.0 || t.x + 1 >= size.x) continue;
+            float score = a.w * backdropFade(a.z);
+            for (int l = 0; l < k; ++l) {
+                vec3 d = a.xyz - roomPeak[l];
+                if (dot(d, d) < merge2) score = 0.0;
+            }
+            if (score > best) { best = score; cell = j; }
+        }
+        pickBest(i, best, cell);
+        if (pickScore[0] <= 0.0) break;
+        if (i == 0u) {
+            ivec2 c = ivec2(pickCell[0] % cells.x, pickCell[0] / cells.x);
+            vec3 peak = imageLoad(quarterE, ivec2(2 * c.x, c.y)).xyz;
+            roomPeak[k] = peak;
+            vec4 centre = vec4(0.0);
+            vec3 energy = vec3(0.0);
+            float fire = 0.0;
+            for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
+                ivec2 n = c + ivec2(x, y);
+                if (any(lessThan(n, ivec2(0))) || any(greaterThanEqual(n, cells))) continue;
+                ivec2 t = ivec2(2 * n.x, n.y);
+                vec4 a = imageLoad(quarterE, t);
+                if (a.w <= 0.0 || t.x + 1 >= size.x) continue;
+                vec3 d = a.xyz - peak;
+                float weight = (1.0 - smoothstep(0.25, 1.0, dot(d, d) / merge2)) * backdropFade(a.z);
+                vec4 e = imageLoad(quarterE, t + ivec2(1, 0));
+                centre += vec4(a.xyz, 1.0) * (a.w * weight);
+                energy += e.rgb * weight;
+                if (e.w < 0.0) fire += a.w * weight;
+            }
+            vec3 p = centre.xyz / max(centre.w, 1.0e-8);
+            vec2 pixel = pc.lens.xy + pc.view.w * p.xy / max(p.z, 1.0);
+            vec2 edge = min(pixel, vec2(pc.work) - pixel);
+            float power = max(energy.r, max(energy.g, energy.b));
+            // A lone bright texel is too little evidence. Fade away gently
+            // near the edge of the picture and bound the reach of large fires.
+            float strength = smoothstep(0.055, 0.85, power) * smoothstep(0.0, 16.0, min(edge.x, edge.y));
+            if (strength > 0.0) {
+                vec3 tint = energy / power;
+                float flicker = block[b + LAMP_SLOT].w;
+                if (fire > centre.w * 0.5 && flicker > 0.0) strength *= lampFlickerAt(p, flicker);
+                float extent = smoothstep(0.0, 5.0, power);
+                int slot = b + FIXTURE_SLOT + 2 * used++;
+                block[slot] = vec4(p, h * mix(2.15, 3.5, extent));
+                block[slot + 1] = vec4(tint, strength * mix(1.30, 1.85, extent));
+            }
+        }
+        barrier();
+    }
+    // Negative counts select local spill only. Zero leaves the frame alone.
+    if (i == 0u) block[b + LAMP_SLOT + 1].w = -float(used);
+}
+
 void lampPick() {
     uint i = gl_LocalInvocationIndex;
     int figIdx = int(gl_WorkGroupID.x);
     int b = int(pc.lens.w);
-    if (b < 0 || figIdx >= min(int(block[b + 1].x), MAX_FIGURES)) return;
+    if (b < 0) return;
+    if (figIdx == int(block[b + 1].x)) {
+        roomPick(b);
+        return;
+    }
     vec3 F = block[b + 2 + figIdx].xyz;
     int slot = b + LAMP_SLOT + 2 + 2 * figIdx;
     if (F.z <= 1.0) {
@@ -483,20 +579,7 @@ void lampPick() {
                 bestIdx = idx;
             }
         }
-        pickScore[i] = bestScore;
-        pickCell[i] = bestIdx;
-        barrier();
-        for (uint s = 32u; s > 0u; s >>= 1) {
-            if (i < s) {
-                float sa = pickScore[i], sb = pickScore[i + s];
-                int ca = pickCell[i], cb = pickCell[i + s];
-                if (sb > sa || (sb == sa && sb > 0.0 && cb < ca)) {
-                    pickScore[i] = sb;
-                    pickCell[i] = cb;
-                }
-            }
-            barrier();
-        }
+        pickBest(i, bestScore, bestIdx);
         if (i == 0u) {
             float winScore = pickScore[0];
             int winIdx = pickCell[0];
@@ -685,6 +768,38 @@ void lampPool(ivec2 q) {
     imageStore(quarterGlow, q, vec4(outPool, z));
 }
 
+// Fixed lights use the room's view-space coordinates, even in a shot with
+// no registered feet. Evaluate once per grid pixel. The glow and bounce
+// passes have finished with tempA. Its alpha marks scenery (-1) or the
+// total light reaching a sprite before accounting for its facing (>= 0).
+vec4 fixtureTerms(ivec2 t, int b, vec4 g, vec4 settings) {
+    bool figure = g.a < 0.0;
+    if (g.a == 0.0 || (figure ? settings.y : settings.z) <= 0.0) return vec4(0.0);
+    vec3 normal = g.xyz;
+    if (figure) {
+        float x = clamp(imageLoad(terms, t).a, -0.96, 0.96);
+        normal = normalize(vec3(x, -0.08, -0.63 * sqrt(1.0 - x * x)));
+    }
+    vec3 p = place(middleAt(t), abs(g.a));
+    vec3 sum = vec3(0.0);
+    float incident = 0.0;
+    bool detected = settings.w < 0.0;
+    for (int i = 0; i < min(int(abs(settings.w)), MAX_FIXTURES); ++i) {
+        vec4 source = block[b + FIXTURE_SLOT + 2 * i];
+        vec3 d = source.xyz - p;
+        float dist = length(d);
+        if (dist >= source.w) continue;
+        vec4 colour = block[b + FIXTURE_SLOT + 2 * i + 1];
+        float amount = colour.w * (1.0 - smoothstep(0.06, 1.0, dist / source.w));
+        float facing = dot(normal, d / max(dist, 1.0));
+        float diffuse = figure ? smoothstep(-0.32, 0.82, facing) : 0.22 + 0.78 * min(abs(facing), 1.0);
+        if (detected && !figure) diffuse = 0.18 + 0.82 * max(facing, 0.0);
+        sum += colour.rgb * (amount * diffuse);
+        incident += amount;
+    }
+    return vec4(sum, figure ? incident : -1.0);
+}
+
 // Pass 47, on the PS1 grid: gather each character's point-light shadow from its
 // chosen lamp with a 3x3 tap whose spacing grows with distance from the foot
 // (shadowImg.g, preserving .r and .b), and write the ground pool cut by it into
@@ -694,6 +809,8 @@ void lampShadow(ivec2 t) {
     vec4 g = imageLoad(geo, t);
     float code = g.a;
     vec4 was = imageLoad(shadowImg, t);
+    if (b >= 0 && block[b + LAMP_SLOT + 1].w != 0.0)
+        imageStore(tempA, t, fixtureTerms(t, b, g, block[b + LAMP_SLOT + 1]));
     if (b < 0 || code <= 0.0) {
         imageStore(shadowImg, t, vec4(was.r, 0.0, was.b, 0.0));
         imageStore(tempC, t, vec4(0.0, 0.0, 0.0, code));

@@ -787,6 +787,55 @@ static void sizeChecks(void) {
     free(text);
 }
 
+/* The Windows .rdata record from the Dec 10 release, followed by another mapping. */
+static const char oldWindows[] = "{\"exe\":\"xenogears.exe\",\"ro\":[[5393649664,5430771296,24842240],"
+                                 "[5430775808,5430776064,62000000]]}";
+
+/* Stand in for a successful registry lookup to test the independent layout checks. */
+static int publishedFixture(const char* json, size_t n) {
+    (void)json;
+    (void)n;
+    return 1;
+}
+
+static void oldWindowsChecks(void) {
+    char err[256] = "";
+    StateSchema* s = stateSchemaParse(oldWindows, sizeof oldWindows - 1, err, sizeof err);
+    check(!s && strstr(err, "read-only range"), "the local schema still has the 32 MiB limit");
+    stateSchemaFree(s);
+    uint64_t bias = 0x200000, start = UINT64_C(5393649664) + bias, end = UINT64_C(5430771296) + bias;
+    uint64_t cut = start + (1u << 25), file = 24842240, off;
+    s = stateSchemaParseWriterAt(oldWindows, sizeof oldWindows - 1, bias, publishedFixture, err, sizeof err);
+    check(s && stateSchemaReadOnlyCount(s) == 3 && stateSchemaConstantCount(s) == 3,
+          "split a published legacy writer's .rdata into two bounded mappings");
+    if (s) {
+        check(stateSchemaReadOnly(s, cut - 1, &off) && off == file + (cut - 1 - start) &&
+              stateSchemaReadOnly(s, cut, &off) && off == file + (cut - start) && stateSchemaConstant(s, cut),
+              "rebasing and splitting preserve the file offset and constant lookup at the boundary");
+        check(stateSchemaReadOnly(s, end - 1, &off) && off == file + (end - 1 - start) &&
+              !stateSchemaReadOnly(s, end, NULL) && stateSchemaReadOnly(s, UINT64_C(5430775808) + bias, &off) &&
+              off == 62000000, "preserve the exclusive end, gap and subsequent mapping");
+    }
+    stateSchemaFree(s);
+    s = stateSchemaParseWriterAt(oldWindows, sizeof oldWindows - 1, UINT64_C(0) - (cut - bias),
+                                 publishedFixture, err, sizeof err);
+    check(!s && strstr(err, "read-only range"), "refuse a published mapping that wraps when rebased");
+    stateSchemaFree(s);
+    static const char* const refused[] = {
+        "{\"exe\":\"xenogears\",\"ro\":[[0,37121632,0]]}",
+        "{\"exe\":\"xenogears.exe\",\"constants\":[],\"ro\":[[0,37121632,0]]}",
+        "{\"exe\":\"xenogears.exe\",\"ro\":[[0,67108865,0]]}",
+        "{\"exe\":\"xenogears.exe\",\"ro\":[[0,37121632,-1]]}",
+        "{\"exe\":\"xenogears.exe\",\"ro\":[[0,37121632,0],[40000000,80000000,40000000]]}",
+    };
+    for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+        err[0] = '\0';
+        s = stateSchemaParseWriterAt(refused[i], strlen(refused[i]), 0, publishedFixture, err, sizeof err);
+        check(!s && strstr(err, "read-only range"), refused[i]);
+        stateSchemaFree(s);
+    }
+}
+
 /* A variable or a range of addresses over 32 MiB long, wrapping around, or ending before it starts, is refused. */
 static void spanChecks(void) {
     static const struct {
@@ -1130,6 +1179,7 @@ int main(int argc, char** argv) {
     sizeChecks();
     typeRangeChecks();
     spanChecks();
+    oldWindowsChecks();
     missingWordChecks();
     hardeningChecks();
     readOnlyRecordChecks();

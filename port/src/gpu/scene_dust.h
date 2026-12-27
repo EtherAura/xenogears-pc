@@ -21,6 +21,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "gear_contact.h"
 #include "gpu_internal.h" /* SCENE_FIGURES, SCENE_DUST */
 
 #define DUST_HEIGHT 84.0f
@@ -31,6 +32,62 @@
 #define DUST_MATCH 0.6f  /* the farthest a foot moves from one scene to the next */
 #define DUST_RUN 0.1f    /* a run's speed (Fei in the fields: running 0.11, walking 0.03) */
 #define DUST_PAUSE 30u   /* vblanks without a scene after which the feet start again */
+
+/* The field's ten Gear slots. Keep the contacts separate from character
+ * dust so neither the character step sequence nor its RNG changes. */
+enum { DUST_GEARS = 10, DUST_PLANTS = 12 };
+typedef struct {
+    unsigned model;
+    uint32_t seen;
+    float x, z, height;
+    int lifted[2];
+} GearStride;
+
+typedef struct {
+    GearStride stride[DUST_GEARS];
+    struct {
+        float room[3], radius, seed;
+        uint32_t born;
+    } plant[DUST_PLANTS];
+    int next;
+} GearDust;
+
+/* A lifted sole must return to within 2.5% of the Gear's height of the
+ * shadow plane. The gap between that and the lift threshold absorbs the
+ * uneven stance of a planted foot. Never infer a strike across a cut. */
+static inline void gearDustStep(GearDust* dust, uint32_t now, unsigned slot, unsigned model,
+                                const int root[3], int ground, float height, const GearSole soles[2]) {
+    if (slot >= DUST_GEARS || height <= 0) return;
+    GearStride* s = &dust->stride[slot];
+    float dx = root[0] - s->x, dz = root[2] - s->z;
+    if (s->height != height || s->model != model || now - s->seen > DUST_PAUSE ||
+        dx * dx + dz * dz > 0.25f * height * height)
+        s->lifted[0] = s->lifted[1] = 0;
+    s->seen = now;
+    s->model = model;
+    s->height = height;
+    s->x = (float)root[0];
+    s->z = (float)root[2];
+    for (int side = 0; side < 2; side++) {
+        const GearSole* f = soles + side;
+        if (!f->seen || f->gap > height * 0.35f) {
+            s->lifted[side] = 0;
+            continue;
+        }
+        if (f->gap > height * 0.065f) s->lifted[side] = 1;
+        if (!s->lifted[side] || f->gap > height * 0.025f) continue;
+        s->lifted[side] = 0;
+        if (f->points < 3 || f->gap < -height * 0.08f) continue;
+        int i = dust->next;
+        dust->next = (i + 1) % DUST_PLANTS;
+        dust->plant[i].room[0] = (f->left + f->right) * 0.5f;
+        dust->plant[i].room[1] = (float)ground;
+        dust->plant[i].room[2] = (f->back + f->front) * 0.5f;
+        dust->plant[i].radius = 0.18f * height;
+        dust->plant[i].born = now;
+        dust->plant[i].seed = (float)((now + 37u * slot + 73u * (unsigned)side) & 255u);
+    }
+}
 
 typedef struct {
     int room, count; /* the feet of the last scene, and the room they were in */
@@ -43,6 +100,7 @@ typedef struct {
     } puff[SCENE_DUST];
     int next;
     float fastest; /* the fastest foot of the last scene (the log) */
+    GearDust gear;
 } SceneDust;
 
 static inline float dustRandom(SceneDust* dust) {
@@ -53,6 +111,7 @@ static inline float dustRandom(SceneDust* dust) {
 /* A scene at vblank `now`: its room, the feet in it (room units) and where
  * the room's origin lies on the map (x and z). A new room starts with no puff. */
 static inline void dustStep(SceneDust* dust, uint32_t now, int room, const float (*feet)[3], int count, const float origin[2]) {
+    if (dust->room != room || now - dust->vblank > DUST_PAUSE) memset(&dust->gear, 0, sizeof(dust->gear));
     if (dust->room != room) {
         memset(dust->puff, 0, sizeof(dust->puff));
         dust->count = 0;

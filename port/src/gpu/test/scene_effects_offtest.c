@@ -13,6 +13,8 @@
 #include "gte_pc.h"
 #include "pc_scene.h"
 #include "gpu/field_places.h"
+#include "gpu/outdoor_fields.h"
+#include "gpu/scene_fixtures.h"
 #include "gpu/vk_internal.h"
 #include "system/engine.h"
 #include "test/env.h"
@@ -60,6 +62,7 @@ static float leafTint[3]; /* what the game's own tint takes off the picture afte
  * 1 orange fire on a dark wall (no painted spill), 2 orange fire over sloping ground with a mid-depth post. */
 static int haloScene;
 static float haloFlicker, haloFlickerTime;
+static int fixtureRoom, omitFigureLight, strike;
 
 /* The ways a scene is composited, each with pipelines of its own (vk_scene.c). */
 static const struct {
@@ -389,6 +392,26 @@ static int render(int effect, int form, int marks, float strength, Picture* resu
             scene.light.lampShadow = strength;
             scene.light.lampPool = strength > 0 ? 0.35f : 0;
             scene.light.lampHeight = 18.0f * z / (float)SCREEN;
+            scene.light.figureLight = !omitFigureLight;
+            scene.light.fixtureRoom = fixtureRoom;
+            scene.light.fixtureScale = 0.1f;
+            /* Zero means no fixtures in this comparison. Real field 0 can detect lamps. */
+            scene.light.fixtureGain = fixtureRoom ? 1 : 0;
+            scene.light.roomRot[0][0] = scene.light.roomRot[1][1] = scene.light.roomRot[2][2] = 1;
+            /* Put the fire just to the left and in front of the sprite. */
+            scene.light.roomTrans[0] = -34;
+            scene.light.roomTrans[1] = 32;
+            scene.light.roomTrans[2] = z + 16;
+            if (strike) {
+                scene.light.battleLight[0][0] = -5;
+                scene.light.battleLight[0][1] = 21;
+                scene.light.battleLight[0][2] = z - 10;
+                scene.light.battleLight[0][3] = 65;
+                scene.light.battleLight[1][0] = 1;
+                scene.light.battleLight[1][1] = 0.32f;
+                scene.light.battleLight[1][2] = 0.057f;
+                scene.light.battleLight[1][3] = 13;
+            }
         }
     }
     /* Without the paired pipelines each picture has a composite of its own. */
@@ -553,6 +576,47 @@ static int halosChecked(int form, const Picture* before, const Picture* now) {
 }
 
 static int lampShadowsChecked(int form, const Picture* before, const Picture* now) {
+    static Picture lit, plain;
+    float level = effects[LAMP_SHADOWS].normal;
+    /* The campfire changes just the sprite, the shop lights the room too.
+     * Lamp shadows off leaves no local colour, even with a known room. */
+    fixtureRoom = 25;
+    CHECK(render(LAMP_SHADOWS, form, 1, 0, &lit) == 0);
+    CHECK(same(LAMP_SHADOWS, form, "placed lights off", before, &lit));
+    CHECK(render(LAMP_SHADOWS, form, 1, level, &lit) == 0);
+    for (int wide = 0; wide <= forms[form].wide; ++wide) {
+        CHECK(changed(now, &lit, wide, 35, 41) > 0);
+        CHECK(changed(now, &lit, wide, 0, 35) == 0 && changed(now, &lit, wide, 41, WIDE) == 0);
+    }
+    omitFigureLight = 1;
+    CHECK(render(LAMP_SHADOWS, form, 1, level, &lit) == 0);
+    fixtureRoom = 0;
+    CHECK(render(LAMP_SHADOWS, form, 1, level, &plain) == 0);
+    CHECK(same(LAMP_SHADOWS, form, "character lighting off", &plain, &lit));
+    omitFigureLight = 0;
+    fixtureRoom = 44;
+    CHECK(render(LAMP_SHADOWS, form, 1, level, &lit) == 0);
+    for (int wide = 0; wide <= forms[form].wide; ++wide) CHECK(changed(now, &lit, wide, 0, 35) > 0);
+    /* The same lamp in a room without a placed source must light both
+     * copies, including when the paired composite reuses a scratch image. */
+    fixtureRoom = 315;
+    CHECK(render(LAMP_SHADOWS, form, 1, level, &lit) == 0);
+    for (int wide = 0; wide <= forms[form].wide; ++wide) {
+        CHECK(changed(now, &lit, wide, 20, 35) > 0);
+        CHECK(changed(now, &lit, wide, 35, 41) > 0);
+    }
+    fixtureRoom = 0;
+    /* A one-frame strike lights the floor and figure, then leaves no trace
+     * in the next scene's block. It needs no lamp or shadow pipeline. */
+    strike = 1;
+    CHECK(render(LAMP_SHADOWS, form, 1, 0, &lit) == 0);
+    for (int wide = 0; wide <= forms[form].wide; ++wide) {
+        CHECK(changed(before, &lit, wide, 35, 41) > 0);
+        CHECK(changed(before, &lit, wide, 22, 34) > 0);
+    }
+    strike = 0;
+    CHECK(render(LAMP_SHADOWS, form, 1, 0, &plain) == 0);
+    CHECK(same(LAMP_SHADOWS, form, "strike ended", before, &plain));
     if (form != 2) return 0;
     static Picture a;
     /* Missing shadow pipeline disables lamp shadows cleanly (equals before). */
@@ -613,6 +677,83 @@ static int offIsBefore(int effect) {
     printf("%s: Off is as before in %d ways of drawing; Medium changes up to %d words of the narrow picture, %d of the wide\n",
            effects[effect].name, compared, most[0], most[1]);
     return 0;
+}
+
+static void fixtureView(SceneParams* scene, int place, int room) {
+    static const short view[3][3] = {{12288, 0, 0}, {0, 12288, 0}, {0, 0, 12288}};
+    static const int here[3];
+    pcSceneLoaded();
+    pcScenePlace(place);
+    pcSceneView(view, here, SCREEN, W / 2, HORIZON, room);
+    pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);
+    sceneParams(scene);
+}
+
+/* All fields indoors or at night can light the room. Those without fixed
+ * sources need a lamp in view before any light actually falls. */
+static int fixtureRouting(void) {
+    enum { FIELDS = 730 };
+    int daylight = 0, placed = 0, detected = 0;
+    SceneParams scene = {0};
+    sceneSetLightCharacters(1);
+    sceneSetLighting(2);
+    sceneSetLampShadows(2);
+    for (int field = 0; field < FIELDS; ++field) {
+        fixtureView(&scene, PC_SCENE_FIELD, field);
+        CHECK(scene.light.on && scene.light.top > 0);
+        if (fieldOutdoors(field)) {
+            CHECK(scene.light.fixtureGain == 0 && !roomFixtures(field));
+            ++daylight;
+        } else {
+            CHECK(!fieldForest(field) && !fieldOpenSky(field) && !fieldPainted(field) && !fieldNoSea(field));
+            CHECK(scene.light.lampHeight > 0 && scene.light.fixtureGain > 0 && scene.light.fixtureRoom == field);
+            if (roomFixtures(scene.light.fixtureRoom)) {
+                CHECK(scene.light.fixtureScale == 1); /* the usual field view, scaled by three */
+                ++placed;
+            } else ++detected;
+        }
+    }
+    CHECK(daylight == 85 && placed == 9 && detected == 636);
+    static const int invalid[] = {-1, FIELDS, PC_SCENE_FIELD_ROOMS - 1, PC_SCENE_FIELD_ROOMS};
+    for (size_t i = 0; i < SDL_arraysize(invalid); ++i) {
+        fixtureView(&scene, PC_SCENE_FIELD, invalid[i]);
+        CHECK(scene.light.top > 0 && scene.light.fixtureGain == 0);
+    }
+    /* Use an otherwise eligible room number to test the place gate independently. */
+    static const int other[] = {PC_SCENE_BATTLE, PC_SCENE_BATTLING, PC_SCENE_WORLDMAP};
+    for (size_t i = 0; i < SDL_arraysize(other); ++i) {
+        fixtureView(&scene, other[i], 25);
+        CHECK(scene.light.top > 0 && scene.light.fixtureGain == 0);
+    }
+    /* A seated actor can have no registered foot and still take the fire's light. */
+    fixtureView(&scene, PC_SCENE_FIELD, 25);
+    CHECK(scene.light.fixtureRoom == 25 && scene.light.fixtureGain == 1 && scene.light.fixtureScale == 1);
+    CHECK(scene.light.figureLight && scene.light.figures == 0 && scene.light.battleLight[0][3] == 0);
+    sceneSetLightCharacters(0);
+    sceneParams(&scene);
+    CHECK(!scene.light.figureLight);
+    sceneSetLightCharacters(1);
+    sceneSetLighting(0);
+    sceneParams(&scene);
+    CHECK(scene.light.fixtureGain == 0);
+    fixtureView(&scene, PC_SCENE_FIELD, 0);
+    CHECK(scene.light.fixtureGain == 0);
+    sceneSetLighting(2);
+    sceneSetLampShadows(0);
+    sceneParams(&scene);
+    CHECK(scene.light.fixtureGain == 0);
+    fixtureView(&scene, PC_SCENE_FIELD, 25);
+    CHECK(scene.light.fixtureGain == 0);
+    return 0;
+}
+
+static int fixtureSettings(void) {
+    int characters = sceneLightCharacters(), lighting = sceneLighting(), shadows = sceneLampShadows();
+    int failed = fixtureRouting();
+    sceneSetLightCharacters(characters);
+    sceneSetLighting(lighting);
+    sceneSetLampShadows(shadows);
+    return failed;
 }
 
 /* Exercise the setting through the field view too. In Blackmoon Forest the
@@ -733,6 +874,7 @@ int main(void) {
     }
     failed += shadowIsNoWater();
     failed += standingIsNoWater();
+    failed += fixtureSettings();
     failed += leafLevels();
     dropReference();
     gpuShutdown();

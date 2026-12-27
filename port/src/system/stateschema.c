@@ -343,6 +343,7 @@ static int32_t typeRef(const StateSchema* s, const JsonDoc* d, JsonRef obj, cons
  * times a count fits int64_t and a bit position fits int32_t. */
 #define ST_MAX_EXTENT ((int64_t)32 << 20)
 #define ST_MAX_FIELDS (1 << 12)
+#define ST_MAX_RO (1 << 12)
 
 /* A type's or field's number read as intOr reads it, or refused (*bad set, err naming the type and the field,
  * if any) when it is below 0 or above hi: checked on the int64_t value (a real past int64's range clamped to it),
@@ -434,7 +435,7 @@ static int listsFit(const JsonDoc* d, JsonRef root, char* err, size_t errSize) {
     } lists[] = {
         {"types", 1 << 17},       {"type_names", 1 << 17},  {"variables", 1 << 16},
         {"functions", 1 << 17},   {"symbols", 1 << 18},     {"sections", 1 << 10},
-        {"regions", 1 << 6},      {"ro", 1 << 12},          {"constants", 1 << 12},
+        {"regions", 1 << 6},      {"ro", ST_MAX_RO},        {"constants", 1 << 12},
         {"parts", 1 << 10},       {"heap_types", 1 << 14},  {"counted", 1 << 12},
         {"unions", 1 << 12},      {"symbol_sigs", 1 << 17}, {"state_functions", 1 << 17},
     };
@@ -1194,6 +1195,11 @@ static int spansFit(const StateSchema* s, char* err, size_t errSize) {
 }
 
 StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char* err, size_t errSize) {
+    return stateSchemaParseWriterAt(json, n, bias, NULL, err, errSize);
+}
+
+StateSchema* stateSchemaParseWriterAt(const char* json, size_t n, uint64_t bias, StateSchemaPublished published,
+                                      char* err, size_t errSize) {
     JsonDoc* d = jsonParse(json, n, err, errSize);
     if (!d) {
         return NULL;
@@ -1247,7 +1253,8 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
     if (ok) {
         JsonRef ro = jsonGet(d, root, "ro");
         s->roCount = jsonCount(d, ro);
-        s->ro = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)s->roCount * sizeof *s->ro + 1);
+        int legacy = published && !s->constants && !strcmp(s->exe, "xenogears.exe") && s->roCount < ST_MAX_RO;
+        s->ro = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)(s->roCount + legacy) * sizeof *s->ro + 1);
         ok = s->ro != NULL;
         int32_t i = 0;
         for (JsonRef r = jsonFirst(d, ro); ok && r != JSON_NONE; r = jsonNext(d, r), i++) {
@@ -1264,6 +1271,22 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
             s->ro[i][0] = rebaseAddr(s, (uint64_t)jsonInt(d, lo));
             s->ro[i][1] = rebaseAddr(s, (uint64_t)jsonInt(d, hi));
             s->ro[i][2] = (uint64_t)jsonInt(d, offset);
+            /* Some Windows releases before the constants list mapped the whole .rdata section
+             * in one record (up to 37 MiB). The writer needs address membership and file offsets,
+             * not one contiguous object. Split just that record, then check both spans as usual. */
+            uint64_t start = s->ro[i][0], end = s->ro[i][1], file = s->ro[i][2];
+            if (legacy && end > start && end - start > ST_MAX_EXTENT) {
+                legacy = 0; /* At most one extra record and one registry lookup. */
+                if (end - start > 2 * ST_MAX_EXTENT || file > UINT64_MAX - (end - start) || !published(json, n)) {
+                    continue; /* spansFit refuses the original range. */
+                }
+                s->ro[i][1] = start + ST_MAX_EXTENT;
+                i++;
+                s->ro[i][0] = start + ST_MAX_EXTENT;
+                s->ro[i][1] = end;
+                s->ro[i][2] = file + ST_MAX_EXTENT;
+                s->roCount++;
+            }
         }
         if (ok && !spansFit(s, err, errSize)) {
             ok = 0;

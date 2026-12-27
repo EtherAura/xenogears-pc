@@ -13,7 +13,9 @@
  *   8. A DEPTH_LIT marker or battle enemy-target cursor (0x31 POLY_G3) gets no halo,
  *      no pool and casts no shadow.
  *   9. A medium-bright floor (sRGB ~0.62, linear ~0.38 < SHADOW_KEEP_FROM) takes a
- *      full-strength lamp shadow, not halved by sRGB shadow-keep. */
+ *      full-strength lamp shadow, not halved by sRGB shadow-keep.
+ *  10. Detected room lights reach scenery and unregistered sprites, respect the
+ *      character toggle and leave no light in a subsequent unlit scene. */
 #include <string.h>
 
 #include "common.h"
@@ -78,10 +80,13 @@ typedef struct {
                * 5: orange DEPTH_LIT marker (lit Gear/cursor),
                * 6: battle 0x31 POLY_G3 enemy-target cursor drawn via DrawPrim,
                * 7: left lamp+spill with a separate floor tile under the shadow (tileRgb),
-               * 8: same 0x31 triangle in PC_SCENE_FIELD (control: seen as flame) */
+               * 8: same 0x31 triangle in PC_SCENE_FIELD (control: seen as flame),
+               * 9: ground and character only */
     int charX;
     uint32_t groundRgb, tileRgb;
     float sunShadow, lampHalo, lampShadow, lampPool, lampFlicker, flickerTime;
+    float top, fixtureGain;
+    int figureLight, noFeet;
 } Case;
 
 static void drawBattleCursor(int x0, int y0, int x1, int y1, float z, int place) {
@@ -162,7 +167,9 @@ static int renderCase(const Case* c, Picture* out) {
     scene.light = (LightParams){
         .on = 1, .up = {0, -1, 0}, .screenZ = SCREEN, .centerX = W / 2, .centerY = HORIZON,
         .focus = 100, .shadow = c->sunShadow, .sun = {0.7071068f, -0.7071068f, 0}, /* sun from right -> sun shadow left */
-        .figures = 1, .figure = {{((float)c->charX + (c->mode == 4 && c->charX == 48 ? 0.5f : 0.0f) - (float)(W / 2)) * fz / (float)SCREEN, (float)FLOOR, fz}},
+        .figures = !c->noFeet, .figure = {{((float)c->charX + (c->mode == 4 && c->charX == 48 ? 0.5f : 0.0f) - (float)(W / 2)) * fz / (float)SCREEN, (float)FLOOR, fz}},
+        .top = c->top, .figureLight = c->figureLight,
+        .fixtureRoom = 315, .fixtureScale = 1, .fixtureGain = c->fixtureGain,
         .lampHalo = c->lampHalo, .lampShadow = c->lampShadow, .lampPool = c->lampPool,
         .lampHeight = 22.0f * fz / (float)SCREEN,
         .lampFlicker = c->lampFlicker, .flickerTime = c->flickerTime,
@@ -338,6 +345,41 @@ int main(void) {
     CHECK(darkRatio > 0.15);
     CHECK(midRatio > darkRatio * 0.90);
     CHECK(brightRatio < 0.02);
+
+    /* 10. A room without placed lights. Keep the original pool and shadows
+     * identical in each pair. Sample the floor beside the fire and the
+     * lamp-facing edge of a sprite, with and without a registered foot. */
+    Case room = {.mode = 2, .charX = 38, .groundRgb = 0x302820, .lampShadow = 0.6f,
+                 .lampPool = 0.35f, .top = 0.225f, .figureLight = 1};
+    for (int i = 0; i < 3; ++i) {
+        room.noFeet = i != 0;
+        room.figureLight = i != 2;
+        room.fixtureGain = 0;
+        CHECK(renderCase(&room, &base) == 0);
+        room.fixtureGain = 1;
+        CHECK(renderCase(&room, &lit) == 0);
+        CHECK(meanLinChannel(&lit, 0, 25, 40, 32, 47) > meanLinChannel(&base, 0, 25, 40, 32, 47));
+        if (room.figureLight) {
+            CHECK(meanLinChannel(&lit, 0, 34, 25, 36, 41) > meanLinChannel(&base, 0, 34, 25, 36, 41));
+        } else {
+            for (int y = 22 * N; y < 44 * N; ++y) {
+                int start = (y * W + room.charX - 4) * N;
+                CHECK(memcmp(lit.pixels + start, base.pixels + start, 8 * N * sizeof(uint32_t)) == 0);
+            }
+        }
+    }
+    /* The first render after the fire has no lamp. Neither a flat yellow
+     * bar nor a GTE-lit orange marker should become a room light either. */
+    room.figureLight = 1;
+    const int unlit[] = {9, 1, 5};
+    for (int i = 0; i < 3; ++i) {
+        room.mode = unlit[i];
+        room.fixtureGain = 1;
+        CHECK(renderCase(&room, &lit) == 0);
+        room.fixtureGain = 0;
+        CHECK(renderCase(&room, &base) == 0);
+        CHECK(memcmp(base.pixels, lit.pixels, sizeof(base.pixels)) == 0);
+    }
 
     gpuShutdown();
     SDL_Quit();

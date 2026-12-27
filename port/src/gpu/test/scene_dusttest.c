@@ -13,6 +13,54 @@ static int checks;
 
 static const float still[2] = {0, 0};
 
+/* A separate toe, a heel and the shin. The shin is above the slice used
+ * for the footprint and the toe is just clear as the heel comes down. */
+static GearSole boot(float x, float gap) {
+    GearSole foot = {0};
+    gearSolePoint(&foot, x - 40, gap + 12, -60, 500);
+    gearSolePoint(&foot, x + 40, gap, 120, 500);
+    gearSolePoint(&foot, x, gap, 100, 500);
+    gearSolePoint(&foot, x, gap + 160, 280, 500);
+    return foot;
+}
+
+static int gearSteps(void) {
+    for (int every = 1; every <= 4; every++) {
+        SceneDust d = {0};
+        for (int t = 0; t <= 48; t += every) {
+            int root[3] = {0, 31, t * 8};
+            GearSole feet[2] = {boot(-56, t >= 8 && t < 16 ? 55 : 7),
+                                boot(56, t >= 16 && t < 24 ? 42 : 3)};
+            if (t == 32) feet[0] = boot(-56, 25); /* rock onto the toe */
+            gearDustStep(&d.gear, 1000u + (unsigned)t, 2, 1, root, 31, 500, feet);
+            CHECK(d.gear.next == (t >= 16) + (t >= 24));
+        }
+        CHECK(d.gear.plant[0].room[0] == -56 && d.gear.plant[1].room[0] == 56);
+        CHECK(d.gear.plant[0].room[1] == 31 && d.gear.plant[0].room[2] == 30);
+        CHECK(d.gear.plant[0].born - 1016u < (unsigned)every && d.gear.plant[1].born == 1024);
+        CHECK(d.gear.plant[0].radius == 90 && d.next == 0 && d.rng == 0);
+        d.vblank = 1048;
+        dustStep(&d, 1050, 1, NULL, 0, still);
+        CHECK(!d.gear.next && !d.gear.plant[0].radius);
+    }
+    /* No plant across a replaced model, missing pose, teleport or pause. */
+    int root[3] = {0};
+    GearDust g = {0};
+    GearSole up[2] = {boot(0, 50)}, down[2] = {boot(0, 0)};
+    gearDustStep(&g, 10, 0, 1, root, 0, 500, up);
+    gearDustStep(&g, 12, 0, 2, root, 0, 500, down);
+    gearDustStep(&g, 14, 0, 2, root, 0, 500, up);
+    gearDustStep(&g, 16, 0, 2, root, 0, 500, (GearSole[2]){{0}});
+    gearDustStep(&g, 18, 0, 2, root, 0, 500, down);
+    gearDustStep(&g, 20, 0, 2, root, 0, 500, up);
+    root[0] = 500;
+    gearDustStep(&g, 22, 0, 2, root, 0, 500, down);
+    gearDustStep(&g, 24, 0, 2, root, 0, 500, up);
+    gearDustStep(&g, 25 + DUST_PAUSE, 0, 2, root, 0, 500, down);
+    CHECK(g.next == 0);
+    return 0;
+}
+
 /* A foot going `speed` room units a vblank up the room (z), a scene every
  * `every` vblanks for `vblanks`; as on the world map with `map`: the foot
  * stays and the origin moves. Returns how many puffs it dropped. */
@@ -28,6 +76,7 @@ static int walk(SceneDust* dust, float speed, int every, int vblanks, int map) {
 }
 
 int main(void) {
+    CHECK(gearSteps() == 0);
     const float run = 9.3f, stroll = 2.4f, step = DUST_STEP * DUST_HEIGHT; /* Fei in the fields, measured */
 
     /* A run: a puff each step at full strength, beside the line, left and right in turn. */

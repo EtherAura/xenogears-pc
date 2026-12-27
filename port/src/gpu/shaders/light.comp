@@ -116,8 +116,9 @@ layout(set = 0, binding = 2, rgba16f) uniform image2D base;    // rgb: mean ligh
 layout(set = 0, binding = 3, rgba16f) uniform image2D glow;    // the glow's source, then the glow
 layout(set = 0, binding = 4, rgba16f) uniform image2D geo;     // xyz: normal (view space), a: depth code
 #ifdef PAIR_COMPOSITE
-// The paired composite uses bindings 5 and 6 for the other target.
-layout(set = 0, binding = 5, r32ui) uniform uimage2D otherColor;
+// The paired composite still needs tempA (the placed lights). The last
+// shaft pass has finished with quarterB, so use its slot for the other copy.
+layout(set = 0, binding = 11, r32ui) uniform uimage2D otherColor;
 layout(set = 0, binding = 6, r32ui) uniform readonly uimage2D otherDepth;
 #endif
 layout(set = 0, binding = 5, rgba16f) uniform image2D tempA;
@@ -327,7 +328,8 @@ const float AREA_MOST = 0.25;
 // Footstep dust (xg-rgcf.5.23): the puffs' place in the block (x: how many,
 // y: a puff's radius when born, in characters' heights, z: how much it covers
 // at most; then two vec4s each: xyz the ground point in view space, w its age
-// 0..1; x how strong, y a seed; scene.c dustStep), at most DUST_MAX.
+// 0..1; x how strong, y a seed, z a Gear's sole radius or zero; scene.c
+// dustStep), at most DUST_MAX.
 const int DUST_SLOT = 8 + MAX_FIGURES;
 const int DUST_MAX = 48;
 
@@ -420,9 +422,12 @@ const int PLACE_SLOT = WATER_SLOT + 2;
 const int PLACE_SNOW = 1, PLACE_FIREFLIES = 2, PLACE_SAND = 3, PLACE_SPRAY = 4;
 const float PLACE_SNOW_OUT = 0.15, PLACE_SNOW_MID = 0.25, PLACE_SNOW_IN = 0.35;
 // Lamps (xg-rgcf.5.37, .38): x halo gain, y lamp shadow darkness, z pool
-// strength, w flicker depth; +1 x a character's height (view units); then
+// strength, w flicker depth; +1 x a character's height (view units), yz
+// room light on sprites and scenery, w count (negative for detected lights); then
 // 2 * MAX_FIGURES vec4s for the lamps picked per character.
 const int LAMP_SLOT = KEEP_SLOT + 5;
+const int BATTLE_LIGHT_SLOT = LAMP_SLOT + 2 + 2 * MAX_FIGURES;
+const int FIXTURE_SLOT = BATTLE_LIGHT_SLOT + 2, MAX_FIXTURES = 4;
 const float RANGE_TAIL = 0.02;
 const vec3 FOG_NEUTRAL = vec3(0.66, 0.70, 0.76);
 // The vignette starts darkening this far from the middle (of the way to the corners).
@@ -782,7 +787,13 @@ void figureLight(ivec2 t) {
         if (v.b > 0.0) { shade = v.g * exp(-float(k) / (0.8 * tall)); break; }
         if (v.b == 0.0) break; // nothing drawn below: no ground to take it from
     }
-    imageStore(terms, t, vec4(sunTerm, shade, code, 0.0));
+    // Pass 47 can reuse this row's slope for the local light. Pass 17
+    // replaces it with the cast shadow before the composite reads it.
+    float slope = 0.0;
+#ifndef NO_LAMPS
+    if (block[b + LAMP_SLOT + 1].y > 0.0) slope = float(left - right) / float(left + right + 1);
+#endif
+    imageStore(terms, t, vec4(sunTerm, shade, code, slope));
 }
 
 // The sources of 4x4 PS1 pixels as one: their light summed, at the depth
@@ -1659,6 +1670,11 @@ void dustShare() {
         if (p.z > 1.0) {
             float r = dustRadius(p, b);
             vec2 middle = dustFoot(p) - vec2(0.0, r * (0.3 + 0.8 * p.w)), reach = vec2(r, 0.6 * r) * 1.01 + 0.01;
+            float sole = block[b + DUST_SLOT + 2 + 2 * int(i)].z;
+            if (sole > 0.0) {
+                middle = dustFoot(p);
+                reach = vec2(3.8, 2.4) * (sole * pc.view.w / p.z) + 0.01;
+            }
             ivec2 g0 = ivec2(gl_WorkGroupID.xy) * 8, g1 = g0 + 7;
 #ifdef PAIR_COMPOSITE
             g0.x = pairColumn(g0.x);
@@ -1675,6 +1691,56 @@ void dustShare() {
     barrier();
 }
 
+// A Gear plant on sand: a shallow scuff in the ground plane, then a low
+// rolling cloud and coarser grains with a short ballistic hop. Lengths in
+// sole radii, t in seconds. Only a little of the near edge blows over the
+// boot itself. Nearer objects, sprites and the game's flat pictures win.
+vec3 gearSand(vec3 shown, vec2 at, float code, vec4 p, vec4 q) {
+    if (code <= 0.0 || code < p.z - 2.0 * q.z) return shown;
+    float r = q.z * pc.view.w / p.z, t = p.w;
+    vec2 d = (at - dustFoot(p)) / r;
+    float tilt = clamp(abs(dot(p.xyz, pc.view.xyz)) / p.z, 0.12, 0.9);
+    float spread = 1.0 - exp(-3.5 * t);
+    vec2 size = vec2(1.0 + 1.2 * spread, tilt * 0.65 + 0.1 + 0.33 * spread);
+    vec2 u = (d - vec2(0.55 * t, -0.47 * spread)) / size;
+    float ring = length(u);
+    if (ring >= 1.45 && dot(d, d) > 1.6) return shown;
+    uint seed = uint(q.y);
+    vec3 rel = (place(at, code) - p.xyz) / q.z;
+    float height = dot(rel, pc.view.xyz);
+    float floorShare = 1.0 - smoothstep(0.06, 0.24, abs(height));
+    float contact = length(rel) + 0.13 * (cloudNoise(d * 7.0, seed) - 0.5);
+    float scuff = 0.32 * (1.0 - smoothstep(0.4, 1.13, contact)) - 0.08 * (1.0 - smoothstep(0.0, 0.17, abs(contact - 1.1)));
+    shown *= 1.0 - q.x * floorShare * scuff * (1.0 - smoothstep(0.15, 1.0, t));
+
+    // The noise travels with the spreading dust. Keep a brighter, ragged
+    // lip on the sunlit side and a short shadow where the cloud meets sand.
+    vec2 wind = u * vec2(7.0, 2.8) + vec2(-t, 0.7 * t);
+    float plume = 0.67 * cloudNoise(wind, seed) + 0.33 * cloudNoise(wind * 2.7, seed + 1u);
+    float lip = 0.64 + 0.26 * plume;
+    float density = (1.0 - smoothstep(0.1, 0.55, abs(ring - lip))) * smoothstep(0.16, 0.77, plume);
+    float fade = q.x * smoothstep(0.0, 0.075, t) * (1.0 - smoothstep(0.08, 1.0, t));
+    float boot = 0.24 * (1.0 - smoothstep(0.08, 0.45, height));
+    float visible = smoothstep(-2.0, -0.6, rel.z) * mix(boot, 1.0, max(floorShare, smoothstep(0.4, 1.6, rel.z)));
+    vec3 sand = vec3(1.0, 0.89, 0.71) * (0.88 + 0.23 * plume - 0.12 * u.y);
+    shown *= 1.0 - fade * floorShare * 0.21 * (1.0 - smoothstep(0.0, 0.42, abs(d.y))) * (1.0 - smoothstep(0.8, 1.5, ring));
+    shown = mix(shown, sand, clamp(1.6 * fade * visible * density, 0.0, 0.85));
+
+    // Carry a jittered lattice outwards and up, then let gravity win.
+    // Fade subpixel grit out instead of flickering in distant shots.
+    float grit = fade * visible * (1.0 - smoothstep(0.2, 0.46, t)) * smoothstep(24.0, 65.0, r * float(pc.n));
+    if (grit > 0.0) {
+        vec2 g = (d + vec2(0.0, t * (3.4 - 8.0 * t))) * 13.0 / (1.0 + 2.9 * t);
+        ivec2 cell = ivec2(floor(g));
+        float h = cloudHash(cell, seed + 2u);
+        vec2 center = 0.2 + 0.6 * vec2(cloudHash(cell, seed + 3u), cloudHash(cell, seed + 4u));
+        float grain = 1.0 - smoothstep(0.03, 0.1 + 0.12 * h, length(fract(g) - center));
+        vec3 colour = h < 0.45 ? vec3(1.0, 0.94, 0.79) : vec3(0.39, 0.25, 0.17);
+        shown = mix(shown, colour, grit * grain * (1.0 - smoothstep(1.0, 1.4, ring)) * 0.75);
+    }
+    return shown;
+}
+
 // The puffs over a pixel of the frame (at, PS1 pixels of the layers; code its
 // depth): each a soft flat ellipse rising and growing from where the foot
 // was, in the colour of the ground there (lighter), hidden behind nearer
@@ -1685,6 +1751,10 @@ vec3 dustOver(vec3 shown, vec2 at, float code, int b) {
         int i = half_ * 32 + findLSB(near);
         near &= near - 1u;
         vec4 p = block[b + DUST_SLOT + 1 + 2 * i], q = block[b + DUST_SLOT + 2 + 2 * i];
+        if (q.z > 0.0) {
+            shown = gearSand(shown, at, code, p, q);
+            continue;
+        }
         float size = block[b + DUST_SLOT].y, cover = block[b + DUST_SLOT].z;
         float r = dustRadius(p, b); // PS1 pixels
         vec2 foot = dustFoot(p);
@@ -2071,8 +2141,71 @@ vec3 waterLit(vec3 c, vec2 at, uint raw, float code, float shadow, int b) {
 }
 #endif
 
+// A strike lights the nearby arena in view space. Sprites have no surface
+// normals, so give them a broad response. The small bloom around the source
+// stays behind closer objects. The HUD and damage figures are drawn later.
+vec3 battleLit(vec3 c, vec2 at, float code, int b) {
+    vec4 source = block[b + BATTLE_LIGHT_SLOT];
+    vec4 colour = block[b + BATTLE_LIGHT_SLOT + 1];
+    vec3 delta = source.xyz - place(at, abs(code));
+    float d = length(delta);
+    float q = d / source.w;
+    float facing = 0.8;
+    if (code > 0.0) {
+        vec3 n = imageLoad(geo, inside(ivec2(at))).xyz;
+        float diffuse = clamp(0.15 + 0.85 * dot(n, delta) / max(d, 1.0), 0.0, 1.0);
+        facing = (0.28 + 0.72 * diffuse) * (0.9 + 0.1 * smoothstep(0.45, 0.88, dot(n, pc.view.xyz)));
+    }
+    float direct = facing * (1.0 - smoothstep(0.47, 1.0, q)) / (1.0 + 23.0 * q * q);
+    vec2 centre = pc.lens.xy + pc.view.w * source.xy / source.z;
+    vec2 from = at - centre;
+    float r2 = dot(from, from);
+    float air = (0.024 * exp(-r2 / 88.0) + 0.003 * exp(-r2 / 770.0)) * smoothstep(-300.0, 20.0, -delta.z);
+    // A packet's RGB modulates its texture. Take the colour of the drawn
+    // sparks from their glow, falling back to modulation in a dim burst.
+    vec2 uv = clamp(centre, vec2(0.5), vec2(pc.work) - 0.5) / vec2(textureSize(glowLayer, 0));
+    vec3 spark = textureLod(glowLayer, uv, 0.0).rgb + 0.003 * colour.rgb;
+    spark /= max(max(spark.r, spark.g), spark.b);
+    vec3 tint = mix(vec3(0.18, 0.58, 1.0), vec3(1.0, 0.32, 0.057), smoothstep(-0.12, 0.18, spark.r - spark.b));
+    tint = mix(tint, spark, smoothstep(0.1, 0.4, spark.g - max(spark.r, spark.b)));
+    vec3 light = tint * colour.a * (direct * (0.006 + 0.12 * sqrt(c) + 0.29 * c) + air);
+    return c + max(1.0 - c, 0.0) * (1.0 - exp(-light));
+}
+
 vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float painted, int b,
             out vec3 shafts, out vec3 glare, out float vignette);
+
+#ifndef NO_LAMPS
+// The placed sources share the lamp pass. Keep the sprite's dark ink and
+// tint the highlights with its own colour. An already bright light painted
+// on a surface stays bright even between the pools.
+vec3 fixtureLight(vec3 c, vec2 at, bool figure, float gain, bool detected) {
+    vec4 lit = imageLoad(tempA, inside(ivec2(at)));
+    // The grid centre can lie across an outline from this hi-res sample.
+    if (figure != (lit.a >= 0.0)) return c;
+    float peak = max(c.r, max(c.g, c.b));
+    vec3 tint = c / max(0.09, peak);
+    vec3 headroom = 1.0 - clamp(c, 0.0, 1.0);
+    // A detected lamp may leave the frame at any time. Keep the existing
+    // room exposure and confine its contribution to the local pool.
+    if (detected) {
+        vec3 diffuse = figure ? (0.40 + 0.60 * tint) * (0.16 + c)
+                              : (0.34 + 0.66 * tint) * (0.064 + 1.06 * c);
+        vec3 spill = lit.rgb * diffuse * gain * smoothstep(0.003, 0.072, peak);
+        return c + headroom * (1.0 - exp(-spill));
+    }
+    vec3 value;
+    if (figure) {
+        vec3 key = 1.15 * lit.rgb * (0.40 + 0.60 * tint);
+        value = c * mix(vec3(1.0), vec3(0.40, 0.50, 0.68), min(lit.a, 1.0));
+        value += key * (0.18 + 1.05 * c) * headroom;
+    } else {
+        value = c * mix(vec3(0.48, 0.58, 0.76), vec3(1.0), smoothstep(0.48, 0.96, peak));
+        value += lit.rgb * (0.34 + 0.66 * tint) * (0.072 + 1.24 * c) * headroom;
+    }
+    return mix(c, value, gain * smoothstep(0.003, 0.072, peak));
+}
+#endif
 
 uint compositeWord(vec2 at, uint word, uint raw) {
     float code = depthCode(raw);
@@ -2253,6 +2386,15 @@ uint compositeWord(vec2 at, uint word, uint raw) {
 #ifndef NO_WATER_LIGHT
     // The light water throws, over what the shadows and the clouds leave.
     if (water) c = waterLit(c, at, raw, code, shadow, b);
+#endif
+    if (b >= 0 && block[b + BATTLE_LIGHT_SLOT].w > 0.0 && (surface || figure))
+        c = battleLit(c, at, code, b);
+#ifndef NO_LAMPS
+    if (USE_LAMPS && b >= 0 && (figure || surface)) {
+        vec4 settings = block[b + LAMP_SLOT + 1];
+        float gain = figure ? settings.y : settings.z;
+        if (gain > 0.0 && settings.w != 0.0) c = fixtureLight(c, at, figure, gain, settings.w < 0.0);
+    }
 #endif
     // Share the finish code. Only a pixel close to the sky's colour evaluates it a second time.
     vec3 shafts, glare, shown;
@@ -2492,7 +2634,7 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
 // their order, those nearer than what is drawn there. Nothing over a pixel
 // where nothing or a kept picture is drawn.
 const int PARTICLES_MAX = 2048, PARTICLE_EMBERS = 1536; // embers from this index on
-const int PART_SLOT = LAMP_SLOT + 2 + 2 * MAX_FIGURES; // after LAMP_SLOT (vk_internal.h LIGHT_BLOCK_BYTES)
+const int PART_SLOT = FIXTURE_SLOT + 2 * MAX_FIXTURES; // vk_internal.h LIGHT_BLOCK_BYTES
 const int PART_REC = PART_SLOT + 5, PART_MASK = PART_REC + 3 * PARTICLES_MAX;
 const int PARTICLE_TILES = 64 * 16;
 const int MASK_WORDS = PARTICLES_MAX / 32;

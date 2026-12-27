@@ -599,6 +599,14 @@ int main(void) {
         ok = schemaTrusted(stateHash(other, sizeof other - 1, 0), other, sizeof other - 1, 1) != NULL;
     }
     if (ok) {
+        stage = "a local filing cannot qualify as a published Windows schema";
+        static const char large[] = "{\"exe\":\"xenogears.exe\",\"ro\":[[5393649664,5430771296,24842240]]}";
+        StateSchema* writer = stateSchemaParseWriterAt(large, sizeof large - 1, 0, publishedWriter, why, sizeof why);
+        ok = !writer && strstr(why, "read-only range") &&
+             schemaTrusted(stateHash(large, sizeof large - 1, 0), (const uint8_t*)large, sizeof large - 1, 1);
+        stateSchemaFree(writer);
+    }
+    if (ok) {
         stage = "refuse a published release's name on other bytes";
         /* The fixture's digest must differ from the entry's, so only the digest term can refuse it. */
         uint8_t d[STATE_MAC_SIZE];

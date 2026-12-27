@@ -2345,7 +2345,7 @@ assert sys.stdin.read() == ""
                 argv = [sp.__file__, self.CURRENT, "--full", "--work", str(root / "work"), "--archive", str(root / "archive"),
                         "--linux-corpora", str(root / "linux"), "--assets-from", str(root / "assets"),
                         "--runners", str(runners), "--discs", str(root / "discs")]
-                current = {"canonical": True, "gate": {"passed": True}, "configs": {}}
+                current = {"release": self.CURRENT, "canonical": True, "gate": {"passed": True}, "configs": {}}
                 targets = [batch.runtimes[target] for target in sp.TARGETS]
                 with (patch.object(sys, "argv", argv), patch.object(cs, "read_manifest", return_value=current),
                       patch.object(cs, "require_release_history"), patch.object(cs, "corpora", return_value=[]),
