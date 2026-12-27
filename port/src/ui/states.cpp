@@ -18,6 +18,7 @@
 #include "l10n.h"
 #include "menu.h"
 #include "options.h"
+#include "place_names.h"
 #include "sfx.h"
 #include "skin.h"
 #include "state_slot_actions.h"
@@ -155,14 +156,12 @@ void statesOpenDesktopDialog(int slot, const char* suggested) {
 }
 #endif
 
-std::string statesFormatPlace(const char* safePlace) {
-    if (safePlace == nullptr || safePlace[0] == '\0') return tr("Unknown");
-    if (strncmp(safePlace, "Field ", 6) == 0) {
-        char buf[64];
-        snprintf(buf, sizeof buf, tr("Field %s"), safePlace + 6);
-        return buf;
-    }
-    return tr(safePlace);
+// Where a state was made (place_names.h). The label of a state that is not trusted is free text from its file and
+// never shown: safePlace's words stand in for it.
+std::string statesPlace(const XgStateInfo& info) {
+    const bool trusted = info.ownMac != 0 || info.deviceAccepted != 0;
+    return placeOfState(info.mode, info.room,
+                        trusted && info.label[0] != '\0' ? info.label : placeSafeLabel(info.safePlace).c_str());
 }
 
 void statesUploadPromptThumb(const StatePrompt& prompt) {
@@ -394,14 +393,11 @@ std::string details(int i, bool newest) {
     if (!filled(i)) {
         return out + ": " + tr("Empty");
     }
-    const bool trusted = s.info.ownMac != 0 || s.info.deviceAccepted != 0;
     char date[32];
     stateDateText(s.info.savedAt, date, sizeof date);
     out += std::string(": ") + date;
     if (newest) out += std::string(" (") + tr("Newest") + ")";
-    std::string placeStr = (trusted && s.info.label[0] != '\0') ? std::string(s.info.label)
-                                                                : statesFormatPlace(s.info.safePlace);
-    snprintf(line, sizeof line, tr("Disc %d  %s"), s.info.disc, placeStr.c_str());
+    snprintf(line, sizeof line, tr("Disc %d  %s"), s.info.disc, statesPlace(s.info).c_str());
     out += std::string("\n") + line;
     uint32_t t = s.info.playTime;
     if (t < 36000000u) {
@@ -750,7 +746,7 @@ bool drawStatePrompt() {
         ImGui::Dummy(ImVec2(tw, th));
         ImGui::SameLine(0, 8 * u);
         ImGui::BeginGroup();
-        std::string placeStr = statesFormatPlace(prompt.safePlace);
+        std::string placeStr = placeOfState(prompt.mode, prompt.room, placeSafeLabel(prompt.safePlace).c_str());
         char timeBuf[32];
         if (prompt.playTime < 36000000u) {
             snprintf(timeBuf, sizeof timeBuf, "%u:%02u:%02u", prompt.playTime / 3600u, (prompt.playTime / 60u) % 60u,
@@ -893,11 +889,7 @@ bool statesPreview(std::vector<PreviewLine>& lines) {
         if (none) {
             lines.push_back({slot, tr("Empty")});
         } else {
-            const Slot& s = S.slot[i];
-            const bool trusted = s.info.ownMac != 0 || s.info.deviceAccepted != 0;
-            std::string shown = (trusted && s.info.label[0] != '\0') ? std::string(s.info.label)
-                                                                     : statesFormatPlace(s.info.safePlace);
-            lines.push_back({slot, shown});
+            lines.push_back({slot, statesPlace(S.slot[i].info)});
         }
     }
     return true;
@@ -1078,13 +1070,9 @@ void statesSection() {
         }
         if (canUndo) {
             stateDateText(undo.info.savedAt, date, sizeof date);
-            const bool undoTrusted = undo.info.ownMac != 0 || undo.info.deviceAccepted != 0;
-            std::string undoPlace = (undoTrusted && undo.info.label[0] != '\0')
-                                        ? std::string(undo.info.label)
-                                        : statesFormatPlace(undo.info.safePlace);
             hint(pad ? N_("Back to the game as it was when a state was last loaded (%s, %s).")
                      : N_("Back to the game as it was when a state was last loaded (%s, %s). Shift+F8."),
-                 date, undoPlace.c_str());
+                 date, statesPlace(undo.info).c_str());
         } else if (pad) {
             hint("Loading a state keeps the game as it was just before; this goes back to it.");
         } else {
@@ -1110,15 +1098,11 @@ void statesSection() {
         }
         if (canUndo) {
             stateDateText(kept.info.savedAt, date, sizeof date);
-            const bool keptTrusted = kept.info.ownMac != 0 || kept.info.deviceAccepted != 0;
-            std::string keptPlace = (keptTrusted && kept.info.label[0] != '\0')
-                                        ? std::string(kept.info.label)
-                                        : statesFormatPlace(kept.info.safePlace);
             hint(pad ? N_("Puts back the state that the last save over slot %d replaced (%s, %s). The same again "
                           "brings the newer state back.")
                      : N_("Puts back the state that the last save over slot %d replaced (%s, %s). The same again "
                           "brings the newer state back. Shift+F7."),
-                 S.replacedSlot, date, keptPlace.c_str());
+                 S.replacedSlot, date, statesPlace(kept.info).c_str());
         } else if (pad) {
             hint("A save over a slot keeps the state it replaces, until the next such save. This puts that "
                  "state back in its slot.");

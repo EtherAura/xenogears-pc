@@ -1239,31 +1239,66 @@ static void restore(const StateHeader* h, const uint8_t* body, int converted) {
 static uint8_t* bootPacked;
 static size_t bootPackedSize, bootRawSize;
 static StateHeader bootHeader;
+static SDL_Thread* bootPackThread;
+static uint8_t* bootRawPending;
+static size_t bootRawPendingSize;
+
+static int SDLCALL bootPackRun(void* unused) {
+    (void)unused;
+    uint8_t* raw = bootRawPending;
+    size_t size = bootRawPendingSize;
+    bootRawPending = NULL;
+    bootRawPendingSize = 0;
+    uint8_t* out = malloc(statePackBound(size));
+    if (out != NULL) {
+        size_t packedSize = statePack(raw, size, out);
+        uint8_t* fit = realloc(out, packedSize ? packedSize : 1);
+        bootPacked = fit ? fit : out;
+        bootPackedSize = packedSize;
+        bootRawSize = size;
+        bootHeader.bodySize = size;
+    }
+    free(raw);
+    return 0;
+}
+
+static void bootPackFinish(void) {
+    if (bootPackThread != NULL) {
+        SDL_WaitThread(bootPackThread, NULL);
+        bootPackThread = NULL;
+    }
+}
 
 void stateRememberBoot(void) {
     if (stateAnchorEnabled()) gvkPrepareAnchorReadback();
+    bootPackFinish();
     size_t size;
     uint8_t* raw = stateCapture(&size, 0);
     if (raw == NULL) {
         return; /* (no boot image: online play says it is not available) */
     }
-    bootPacked = malloc(statePackBound(size));
-    if (bootPacked != NULL) {
-        bootPackedSize = statePack(raw, size, bootPacked);
-        uint8_t* packed = realloc(bootPacked, bootPackedSize);
-        if (packed) bootPacked = packed;
-        bootRawSize = size;
-        bootHeader.disc = cdBootDiscNumber();
-        bootHeader.bodySize = size;
+    bootHeader.disc = cdBootDiscNumber();
+    bootRawPending = raw;
+    bootRawPendingSize = size;
+    bootPackThread = hostThreadCreate(bootPackRun, "boot state pack", NULL);
+    if (bootPackThread == NULL) {
+        bootPackRun(NULL);
+    } else {
+        static int registered;
+        if (!registered) {
+            registered = 1;
+            atexit(bootPackFinish);
+        }
     }
-    free(raw);
 }
 
 int stateBootAvailable(void) {
+    bootPackFinish();
     return bootPacked != NULL && bootPackedSize != 0;
 }
 
 void stateRestoreBoot(void) {
+    bootPackFinish();
     uint8_t* raw = malloc(bootRawSize);
     if (!raw || !stateUnpack(bootPacked, bootPackedSize, raw, bootRawSize)) abort();
     restore(&bootHeader, raw, 0);
@@ -2088,6 +2123,7 @@ static void serveLoad(void) {
         }
         stateFormatSafePlace(file.header.mode, file.header.place, promptState.info.safePlace,
                              sizeof promptState.info.safePlace);
+        stateMadeIn(file.header.mode, file.header.place, &promptState.info.mode, &promptState.info.room);
         promptState.info.playTime = file.header.playTime;
         uint8_t* thumb = NULL;
         if (stateFileImageThumb(&file, &thumb)) {

@@ -9139,6 +9139,29 @@ msgid ""
 "load it with Select+L1."
 msgstr "「ステートセーブのボタン」をオンにすると、Select+R1 で選んだスロットにセーブ、Select+L1 でロードできます。"
 
+#: port/src/ui/options.cpp
+msgid "Compare effects"
+msgstr "エフェクトを比較"
+
+#: port/src/ui/sections.cpp
+msgid "hold to hide scene effects"
+msgstr "押している間はシーンのエフェクトをオフ"
+
+#: port/src/ui/options.cpp
+msgid "Battle focus"
+msgstr "戦闘中のピント"
+
+#: port/src/ui/options.cpp
+msgid "With Depth of field on, keep the acting fighter and their targets in focus. Between turns the focus follows the camera."
+msgstr "ピントの奥行きがオンの時、行動中のキャラクターとその対象にピントを合わせます。行動の合間はカメラに合わせます。"
+
+#: port/src/ui/options.cpp
+msgid "Reflections"
+msgstr "映り込み"
+
+#: port/src/ui/options.cpp
+msgid "Reflect nearby scenery and characters on selected water and polished floors. Water ripples and floors give a softer reflection. Try the tavern in Lahan."
+msgstr "一部の水面やつやのある床に、近くの景色やキャラクターが映ります。水面では揺れ、床ではぼんやりと映ります。ラハンの村の酒場で試してみてください。"
 
 #~ msgid "Sleep"
 #~ msgstr "スリープ"
@@ -9517,6 +9540,210 @@ msgstr "なし"
 #, c-format
 msgid "Now: %s (the default)."
 msgstr "現在: %s(標準)。"
+
+#: port/src/ui/place_names.cpp
+msgid "Lahan Village"
+msgstr "ラハン村"
+
+#: port/src/ui/place_names.cpp
+msgid "Citan's House"
+msgstr "シタン家"
+
+#: port/src/ui/place_names.cpp
+msgid "Elly's memories"
+msgstr "エリィの記憶"
+
+#: port/src/ui/place_names.cpp
+msgid "Dazil"
+msgstr "ダジル"
+
+#: port/src/ui/place_names.cpp
+msgid "Aveh Desert"
+msgstr "アヴェの砂漠"
+
+#: port/src/ui/place_names.cpp
+msgid "Aveh transport"
+msgstr "アヴェの輸送艦"
+
+#: port/src/ui/place_names.cpp
+msgid "Stalactite Cavern"
+msgstr "つらら石のどうくつ"
+
+#: port/src/ui/place_names.cpp
+msgid "Bart's Lair"
+msgstr "バルトのアジト"
+
+#: port/src/ui/place_names.cpp
+msgid "Bledavik"
+msgstr "ブレイダブリク"
+
+#: port/src/ui/place_names.cpp
+msgid "Bledavik sewers"
+msgstr "ブレイダブリクの地下水路"
+
+#: port/src/ui/place_names.cpp
+msgid "Ramsus' memories"
+msgstr "ラムサスの記憶"
+
+#: port/src/ui/place_names.cpp
+msgid "Gebler headquarters"
+msgstr "ゲブラー本部"
+
+#: port/src/ui/place_names.cpp
+msgid "Aveh mountains"
+msgstr "アヴェの山"
+
+#: port/src/ui/place_names.cpp
+msgid "Gebler flagship"
+msgstr "ゲブラーの旗艦"
+
+#: port/src/ui/place_names.cpp
+msgid "Yggdrasil"
+msgstr "ユグドラシル"
+
+#: port/src/ui/place_names.cpp
+msgid "Nortune"
+msgstr "ノアトゥン"
+
+#: port/src/ui/place_names.cpp
+msgid "Nortune palace"
+msgstr "キスレブのおしろ"
+
+#: port/src/ui/place_names.cpp
+msgid "Fei's memories"
+msgstr "フェイの記憶"
+
+#: port/src/ui/place_names.cpp
+msgid "Goliath Factory"
+msgstr "ゴリアテ工場"
+
+#: port/src/ui/place_names.cpp
+msgid "Goliath"
+msgstr "ゴリアテ"
+
+#: port/src/ui/place_names.cpp
+msgid "Shevat battleship"
+msgstr "シェバトの戦艦"
+
+#: port/src/ui/place_names.cpp
+msgid "Open sea"
+msgstr "海の上"
+
+#: port/src/ui/place_names.cpp
+msgid "Thames"
+msgstr "タムズ"
+
+#: port/src/ui/place_names.cpp
+msgid "Gebler destroyer"
+msgstr "ゲブラーの駆逐艦"
+
+#: port/src/ui/place_names.cpp
+msgid "Orphanage"
+msgstr "こじいん"
+
+#: port/src/ui/place_names.cpp
+msgid "Ethos excavation"
+msgstr "「教会」のはっくつ現場"
+
+#: port/src/ui/place_names.cpp
+msgid "Zeboim ruins"
+msgstr "ゼボイム遺跡"
+
+#: port/src/ui/place_names.cpp
+msgid "Babel Tower"
+msgstr "バベルタワー"
+
+#: port/src/ui/place_names.cpp
+msgid "Shevat palace"
+msgstr "シェバトのおしろ"
+
+#: port/src/ui/place_names.cpp
+msgid "Nisan mausoleum"
+msgstr "ニサンのおはか"
+
+#: port/src/ui/place_names.cpp
+msgid "Fort Jasper"
+msgstr "ジャスパーのとりで"
+
+#: port/src/ui/place_names.cpp
+msgid "Gate Generator 1"
+msgstr "第1ジェネレーター"
+
+#: port/src/ui/place_names.cpp
+msgid "Sargasso Point"
+msgstr "サルガッソポイント"
+
+#: port/src/ui/place_names.cpp
+msgid "Gate Generator 3"
+msgstr "第3ジェネレーター"
+
+#: port/src/ui/place_names.cpp
+msgid "Krelian's laboratory"
+msgstr "カレルレンのラボ"
+
+#: port/src/ui/place_names.cpp
+msgid "Soylent System"
+msgstr "ソイレントシステム"
+
+#: port/src/ui/place_names.cpp
+msgid "Etrenank"
+msgstr "エテメンアンキ"
+
+#: port/src/ui/place_names.cpp
+msgid "Solaris third class"
+msgstr "ソラリス第3級市民街"
+
+#: port/src/ui/place_names.cpp
+msgid "Taura's House"
+msgstr "トーラの家"
+
+#: port/src/ui/place_names.cpp
+msgid "Mahanon"
+msgstr "マハノン"
+
+#: port/src/ui/place_names.cpp
+msgid "Ignas Soylent System"
+msgstr "イグニスのソイレントシステム"
+
+#: port/src/ui/place_names.cpp
+msgid "Anima Relic 2"
+msgstr "アニマのうつわ 2"
+
+#: port/src/ui/place_names.cpp
+msgid "Golgoda"
+msgstr "ゴルゴダ"
+
+#: port/src/ui/place_names.cpp
+msgid "Lacan's memories"
+msgstr "ラカンの記憶"
+
+#: port/src/ui/place_names.cpp
+msgid "Point of Sephirot"
+msgstr "セフィロートの道"
+
+#: port/src/ui/place_names.cpp
+msgid "Snowfield Hideout"
+msgstr "雪原のアジト"
+
+#: port/src/ui/place_names.cpp
+msgid "Merkava"
+msgstr "メルカバ"
+
+#: port/src/ui/place_names.cpp
+msgid "Ending"
+msgstr "エンディング"
+
+#: port/src/ui/place_names.cpp
+msgid "In a battle"
+msgstr "バトル中"
+
+#: port/src/ui/place_names.cpp
+msgid "In the menu"
+msgstr "メニュー画面"
+
+#: port/src/ui/place_names.cpp
+msgid "During a movie"
+msgstr "ムービー中"
 
 #: port/src/ui/sections.cpp
 msgid "Now: none, the game's own."
@@ -13565,6 +13792,12 @@ msgid ""
 "Like his status screen, the item shop shows Billy's attack as 60%% of his combined handgun and "
 "shotgun power. Battle damage is unchanged."
 msgstr "アイテムショップでは、ステータス画面と同じく、ビリーのハンドガンとショットガンの威力の合計の 60%% を攻撃力として表示します。戦闘中のダメージは変わりません。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"With fixes on, loading a save in the Nisan shop late in the story offers the same stock as walking in. "
+"Off keeps the original's earlier stock until you leave the shop."
+msgstr "オンでは、ストーリーの後半にニサンのショップでセーブをロードしても、歩いて入ったときと同じ品ぞろえになります。オフでは原作どおり、ショップを出るまで以前の品ぞろえのままです。"
 
 msgid "page up/down"
 msgstr "前ページ/次ページ"

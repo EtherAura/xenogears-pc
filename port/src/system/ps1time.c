@@ -397,16 +397,23 @@ static int workSince(uint32_t* spOut, uint32_t* primsOut, WorkLog* log) {
     *primsOut = pcPrimLinkCount;
     pcPrimLinkCount = 0;
     int any = *primsOut != 0 || sp > 2;
-    for (int i = 0; i < 64; i++) {
-        if (gteCommandCount[i] != 0) {
-            if (logFile != NULL) {
-                logCounts.gte[i] += gteCommandCount[i];
-            }
-            any = 1;
-            gteCommandCount[i] = 0;
+    if (logFile == NULL) {
+        uint32_t nz = 0;
+        for (int i = 0; i < 64; i++) {
+            nz |= gteCommandCount[i];
         }
-    }
-    if (logFile != NULL) {
+        if (nz != 0) {
+            any = 1;
+            memset(gteCommandCount, 0, sizeof(gteCommandCount));
+        }
+    } else {
+        for (int i = 0; i < 64; i++) {
+            if (gteCommandCount[i] != 0) {
+                logCounts.gte[i] += gteCommandCount[i];
+                any = 1;
+                gteCommandCount[i] = 0;
+            }
+        }
         logCounts.sp += sp;
         logCounts.prims += *primsOut;
         /* One or two safe points alone are idle at VSync, but a time read

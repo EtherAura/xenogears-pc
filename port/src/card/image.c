@@ -23,6 +23,28 @@
 Card cards[2];
 int cardQuiet; /* the command line: no slot messages */
 
+/* Cached FNV-1a hash of clean disk-backed card images so frequent rewind
+ * captures do not re-hash 256 KB every 33 ms. Kept out of struct Card. */
+static struct {
+    int valid;
+    uint64_t hash;
+    char path[1024];
+} hashCache[2];
+
+void cardHashInvalidate(int slot) {
+    if (slot == 0 || slot == 1) {
+        hashCache[slot].valid = 0;
+    }
+}
+
+static void invalidateByBuffer(const uint8_t* data) {
+    if (data == cards[0].data) {
+        hashCache[0].valid = 0;
+    } else if (data == cards[1].data) {
+        hashCache[1].valid = 0;
+    }
+}
+
 /* XOR of the frame's first CARD_FRAME - 1 bytes: what its last byte holds. */
 static uint8_t frameChecksum(const uint8_t* frame) {
     uint8_t x = 0;
@@ -49,6 +71,7 @@ int cardIsFormatted(const uint8_t* data) {
  * sector entries, zeroed replacement and unused frames, and frame 63 (the
  * write test frame) a copy of the header. */
 void cardFormatImage(uint8_t* data) {
+    invalidateByBuffer(data);
     memset(data, 0, CARD_SIZE);
     data[0] = 'M';
     data[1] = 'C';
@@ -68,6 +91,7 @@ void cardFormatImage(uint8_t* data) {
 }
 
 int cardLoadFile(const char* path, uint8_t* data, size_t size) {
+    invalidateByBuffer(data);
     FILE* f = fopen(path, "rb");
     if (f == NULL) {
         return 0;
@@ -283,6 +307,7 @@ static int flushSlot(int slot, int keepUnfinished) {
         return 0;
     }
     c->dirty = 0;
+    hashCache[slot].valid = 0;
     return 1;
 }
 
@@ -367,6 +392,7 @@ int cardRestoreBackup(int slot, const char* name, char* err, size_t errSize) {
     memcpy(c->data, restored, CARD_SIZE);
     c->flagNew = 1;
     c->dirty = 0;
+    hashCache[slot].valid = 0;
     snprintf(err, errSize, "Restored slot %d; its previous contents are in the backup history", slot + 1);
     return 1;
 }
@@ -562,6 +588,7 @@ void cardImagesInit(void) {
                               "card1.mcd/card2.mcd in this folder)");
     for (int slot = 0; slot < 2; slot++) {
         char msg[1200];
+        hashCache[slot].valid = 0;
         int ok = loadConfiguredSlot(slot, slot == 1 ? &cards[0] : NULL, &cards[slot], msg, sizeof(msg));
         if (!ok) {
             fprintf(stderr, "card: %s; slot left empty\n", msg);
@@ -595,9 +622,11 @@ void cardImagesReload(void) {
         if (!loadConfiguredSlot(slot, other, &next, msg, sizeof(msg))) {
             fprintf(stderr, "card: %s; slot left empty\n", msg);
             memset(&cards[slot], 0, sizeof(cards[slot]));
+            hashCache[slot].valid = 0;
             continue;
         }
         cards[slot] = next;
+        hashCache[slot].valid = 0;
         fprintf(stderr, "card: %s\n", msg);
     }
 }
@@ -631,6 +660,7 @@ int cardSetSlot(int slot, const char* path, char* err, size_t errSize) {
         return 0;
     }
     cards[slot] = next;
+    hashCache[slot].valid = 0;
     settingsSet(slotKey(slot), path);
     settingsSave();
     fprintf(stderr, "card: %s (inserted from the settings menu)\n", err);
@@ -641,18 +671,40 @@ int cardChangedByMenu(int slot) {
     Card* c = &cards[slot];
     c->dirty = 1;
     c->flagNew = 1;
+    hashCache[slot].valid = 0;
     return flushSlot(slot, 1);
 }
 
 /* ---- save states (system/savestate.h) ---- */
 
-static uint64_t imageHash(const Card* c) {
+static uint64_t imageHashRaw(const Card* c) {
+    if (!c->present) {
+        return 0;
+    }
     uint64_t h = 0xcbf29ce484222325ull;
     const uint64_t* w = (const uint64_t*)c->data;
     for (size_t i = 0; i < CARD_SIZE / 8; i++) {
         h = (h ^ w[i]) * 0x100000001b3ull;
     }
-    return c->present ? h : 0;
+    return h;
+}
+
+static uint64_t imageHashCached(int slot) {
+    const Card* c = &cards[slot];
+    if (!c->present) {
+        return 0;
+    }
+    if (!c->dirty && c->path[0] != '\0') {
+        if (hashCache[slot].valid && strcmp(hashCache[slot].path, c->path) == 0) {
+            return hashCache[slot].hash;
+        }
+        uint64_t h = imageHashRaw(c);
+        hashCache[slot].hash = h;
+        snprintf(hashCache[slot].path, sizeof(hashCache[slot].path), "%s", c->path);
+        hashCache[slot].valid = 1;
+        return h;
+    }
+    return imageHashRaw(c);
 }
 
 /* A card's FLAG "new card" bit as the state's game saw it, and what was on
@@ -661,8 +713,12 @@ static uint64_t imageHash(const Card* c) {
  * comes back as a new card, so the game reads its directory again, as after
  * a swap. The images themselves are never rolled back. */
 void cardImageStateIo(XgState* s) {
-    uint64_t hash[2] = {imageHash(&cards[0]), imageHash(&cards[1])};
+    uint64_t hash[2] = {0, 0};
     int flagNew[2] = {cards[0].flagNew, cards[1].flagNew};
+    if (!xgStateLoading(s)) {
+        hash[0] = imageHashCached(0);
+        hash[1] = imageHashCached(1);
+    }
     XG_STATE_VAR(s, hash);
     XG_STATE_VAR(s, flagNew);
     if (!xgStateLoading(s)) {
@@ -671,8 +727,9 @@ void cardImageStateIo(XgState* s) {
     cardImagesInit();
     for (int slot = 0; slot < 2; slot++) {
         cardFlush(slot);
+        hashCache[slot].valid = 0;
         if (cards[slot].present) {
-            cards[slot].flagNew = imageHash(&cards[slot]) == hash[slot] ? flagNew[slot] : 1;
+            cards[slot].flagNew = imageHashRaw(&cards[slot]) == hash[slot] ? flagNew[slot] : 1;
         }
     }
 }

@@ -93,8 +93,18 @@ void spuVoiceKeyOn(int i);       /* a key on written (KON) */
 void spuVoiceKeyOff(int i);      /* a key off written (KOFF) */
 int32_t spuVoiceSample(int i);   /* the voice's output this sample */
 void spuVoiceAdvance(int i);     /* the voice's state, one sample on */
+int32_t spuVoicesStep(int32_t dry[2], int32_t wet[2], int splitCenter);
 void spuEnvelopeClock(SpuVoice* v, const SpuVoiceRegs* r); /* one ADSR clock */
 void spuSweepClock(SpuSweep* s, uint16_t reg);
+void spuSweepClockSlow(SpuSweep* s, uint16_t reg);
+
+static inline void spuSweepClockInline(SpuSweep* s, uint16_t reg) {
+    if (!(reg & 0x8000)) {
+        s->level = (int16_t)(reg << 1); /* direct: volume / 2, 15-bit signed */
+        return;
+    }
+    spuSweepClockSlow(s, reg);
+}
 
 /* reverb.c */
 void spuReverbReset(void);

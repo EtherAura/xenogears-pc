@@ -26,6 +26,7 @@
 #include "release.h"
 #include "statecodec.h"
 #include "stateportable.h"
+#include "uihooks.h" /* the settings menu: uiPlaceOfState */
 #ifdef __ANDROID__
 #include "android.h"
 #endif
@@ -572,6 +573,8 @@ static int selectSlotMoment(int hasExact, const StateHeader* moment, StateHeader
     }
     h->vblank = moment->vblank;
     h->playTime = moment->playTime;
+    h->mode = moment->mode;
+    h->place = moment->place;
     memcpy(h->label, moment->label, sizeof h->label);
     return 1;
 }
@@ -599,6 +602,22 @@ void stateFormatSafePlace(int32_t mode, int32_t place, char* out, size_t size) {
         snprintf(out, size, "%s", safeModes[mode]);
     } else {
         snprintf(out, size, "%s", N_("Unknown"));
+    }
+}
+
+/* The header's place in the field is the game's field id: the room in its low 12 bits with flags above them
+ * (0xC000 more for a room walked through in a Gear), and 0x400 and more in the low 14 bits is the world map, on
+ * the way there (card/savecheck.c reads a memory card's so). */
+void stateMadeIn(int32_t headerMode, int32_t headerPlace, int* mode, int* room) {
+    *mode = headerMode;
+    *room = -1;
+    if (headerMode != 1 || headerPlace < 0 || headerPlace > 0xFFFF) {
+        return;
+    }
+    if ((headerPlace & 0x3FFF) >= 0x400) {
+        *mode = 3;
+    } else {
+        *room = headerPlace & 0xFFF;
     }
 }
 
@@ -636,13 +655,15 @@ static void describe(int slot) {
     stateInfoFree(&s); /* (its picture is the list's) */
     char when[32];
     stateDateText(s.savedAt, when, sizeof when);
-    const char* shown = (s.ownMac || s.deviceAccepted) ? s.label : s.safePlace;
-    fprintf(stderr, "state: slot %d: %s, Disc %d, %s%s%s\n", slot, when, s.disc, shown,
+    const int trusted = s.ownMac || s.deviceAccepted;
+    fprintf(stderr, "state: slot %d: %s, Disc %d, %s%s%s\n", slot, when, s.disc, trusted ? s.label : s.safePlace,
             !s.usable ? ": cannot load: " : s.otherBuild ? ": it converts" : "", s.why);
+    char place[128];
+    uiPlaceOfState(s.mode, s.room, trusted ? s.label : NULL, s.safePlace, place, sizeof place);
     if (s.usable) {
-        presentNotice(N_("Slot %d: %s\n%s"), slot, shown, when);
+        presentNotice(N_("Slot %d: %s\n%s"), slot, place, when);
     } else {
-        presentNoticeWhy(s.refusal, NC_("save state", "Slot %d: %s"), slot, shown); /* (a card's is another) */
+        presentNoticeWhy(s.refusal, NC_("save state", "Slot %d: %s"), slot, place); /* (a card's is another) */
     }
 }
 
@@ -669,6 +690,7 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
     char path[1100], imgWhy[128];
     StateHeader h;
     memset(out, 0, sizeof(*out));
+    out->room = -1;
     if (!slotFile(slot, path, sizeof path)) {
         return 0;
     }
@@ -795,6 +817,7 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
     out->otherBuild = !trusted;
     out->portable = (h.flags & STATE_FLAG_PORTABLE) != 0;
     out->exact = selectSlotMoment(hasExact, exactH, &h, trusted, &out->earlier);
+    stateMadeIn(h.mode, h.place, &out->mode, &out->room);
     if (haveImg) {
         stateFileImageFree(&img);
     }

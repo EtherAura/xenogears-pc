@@ -26,6 +26,7 @@
 #include <math.h>
 
 #include "gpu_internal.h"
+#include "scene_reflections.h"
 #include "texture.h"
 #include "portrait_pack.h"
 #include "interpolation.h"
@@ -131,6 +132,7 @@ static struct {
     /* The marks the scene's primitives carry (SCENE_Z_LIT, SCENE_Z_WET): which
      * are wanted this scene, and the one of the primitive being drawn (0: none). */
     int sceneLitMarks, sceneCursorMarks, sceneWetMarks;
+    const Reflector* reflector;
     float primMark;
     int anisotropy, anisotropyScale;
     float sceneZ;
@@ -1052,6 +1054,7 @@ void gp0SceneDepth(int on, float z) {
         gp.sceneLitMarks = sceneMetalSheen() != 0 || lamps;
         gp.sceneCursorMarks = lamps && sceneIsBattle();
         gp.sceneWetMarks = sceneWaterGlints() != 0;
+        gp.reflector = fieldReflector(sceneReflectionField());
         gp.primMark = 0;
         gp.scratchOn = gp.stagedCount = 0;
         gp.sceneDepths = (SceneDepths){0};
@@ -1406,7 +1409,7 @@ static int hiStrip(const SealFace* face, const float at[8], HiVertex out[6]) {
             }
         }
     }
-    static const unsigned char order[6] = {0, 1, 2, 1, 3, 2};
+    static const int order[6] = {0, 1, 2, 1, 3, 2};
     for (int k = 0; k < 6; k++) {
         int i = order[k];
         out[k] = face->flat;
@@ -1423,13 +1426,38 @@ static int hiStrip(const SealFace* face, const float at[8], HiVertex out[6]) {
  * (sceneVertexZ), all powers of two: that factor, or 0 where the depths are
  * their own. The products are exact in a double. */
 static double sealDepthScale(const HiVertex src[3]) {
-    int exponent;
     double scale = (double)src[0].z / src[0].w;
-    if (frexp(scale, &exponent) != 0.5) return 0;
+    uint64_t bits;
+    memcpy(&bits, &scale, sizeof(bits));
+    /* Normal positive power of two: sign 0, mantissa 0, exponent in 1..2046. */
+    if ((bits & 0x800FFFFFFFFFFFFFull) != 0 || bits == 0 || bits >= 0x7FF0000000000000ull) return 0;
     for (int k = 0; k < 3; k++) {
         if (src[k].w * scale != src[k].z) return 0;
     }
     return scale;
+}
+
+/* Exact Euclidean length matching hypot(dx, dy) without a libm call when
+ * dx and dy each have at most 26 significant bits and dx^2 + dy^2 has zero
+ * rounding error (verified by Fast2Sum) in safe exponent range. */
+static inline double fastHypot(double dx, double dy) {
+    uint64_t bx, by;
+    memcpy(&bx, &dx, sizeof(bx));
+    memcpy(&by, &dy, sizeof(by));
+    if (((bx | by) & 0x7FFFFFFull) == 0) {
+        double ax = fabs(dx), ay = fabs(dy);
+        if (ax < 0x1p100 && ay < 0x1p100 &&
+            (ax == 0.0 || ax >= 0x1p-100) && (ay == 0.0 || ay >= 0x1p-100)) {
+            double a = ax * ax, b = ay * ay;
+            double hi = a >= b ? a : b;
+            double lo = a >= b ? b : a;
+            double s = hi + lo;
+            if (lo - (s - hi) == 0.0) {
+                return sqrt(s);
+            }
+        }
+    }
+    return hypot(dx, dy);
 }
 
 /* hiSeal's production modes. The same operations as its reference below,
@@ -1437,8 +1465,9 @@ static double sealDepthScale(const HiVertex src[3]) {
 static int hiSealBatched(const HiVertex src[3], HiVertex out[21], unsigned perimeter, int depth) {
     SealFace face;
     memcpy(out, src, 3 * sizeof(*out));
-    face.src = src;
     int n = 3;
+    if (!perimeter) return n;
+    face.src = src;
     face.dx1 = src[1].x - src[0].x; face.dy1 = src[1].y - src[0].y;
     face.dx2 = src[2].x - src[0].x; face.dy2 = src[2].y - src[0].y;
     double area = face.area = face.dx1 * face.dy2 - face.dx2 * face.dy1;
@@ -1452,7 +1481,7 @@ static int hiSealBatched(const HiVertex src[3], HiVertex out[21], unsigned perim
     for (int i = 0; i < 3; i++) {
         int j = (i + 1) % 3;
         dx[i] = src[j].x - src[i].x; dy[i] = src[j].y - src[i].y;
-        lengths[i] = hypot(dx[i], dy[i]);
+        lengths[i] = fastHypot(dx[i], dy[i]);
         if (lengths[i] > longest) longest = lengths[i];
         face.inRange &= (fabsf(src[i].x) < 0x1p40f) & (fabsf(src[i].y) < 0x1p40f);
     }
@@ -1847,6 +1876,117 @@ static int buildSpansMode(const PVertex* a, const PVertex* b, const PVertex* c, 
      * and remainder. Avoid three signed divisions per scanline without
      * changing the measured inclusive-left/exclusive-right coverage. The
      * original per-row divisions remain available to the CPU regression. */
+    if (incremental == 3) {
+        int64_t lX[2], lErr[2], lStepX[2], lStepErr[2], lDiv[2];
+        int64_t rX[2], rErr[2], rStepX[2], rStepErr[2], rDiv[2];
+        int nL = 0, nR = 0;
+        for (int i = 0; i < 3; i++) {
+            if (!ey[i]) continue;
+            int64_t div = ey[i] < 0 ? -ey[i] : ey[i];
+            int64_t num = ex[i] * (y0 - sy[i]) + ey[i] * sx[i];
+            int64_t step = ex[i];
+            if (ey[i] < 0) {
+                num = -num;
+                step = -step;
+                int64_t x = ceilDiv(num, div);
+                int64_t sxv = ceilDiv(step, div);
+                lX[nL] = x;
+                lErr[nL] = x * div - num;
+                lStepX[nL] = sxv;
+                lStepErr[nL] = sxv * div - step;
+                lDiv[nL] = div;
+                nL++;
+            } else {
+                int64_t x = ceilDiv(num, div);
+                int64_t sxv = ceilDiv(step, div);
+                rX[nR] = x - 1;
+                rErr[nR] = x * div - num;
+                rStepX[nR] = sxv;
+                rStepErr[nR] = sxv * div - step;
+                rDiv[nR] = div;
+                nR++;
+            }
+        }
+        uint32_t g0 = (uint32_t)spanBuf[2], g1 = (uint32_t)spanBuf[3], g2 = (uint32_t)spanBuf[4],
+                 g3 = (uint32_t)spanBuf[5], g4 = (uint32_t)spanBuf[6];
+        int first = -1, last = -1;
+        box->x0 = VRAM_W * 4;
+        box->x1 = -VRAM_W * 4;
+        for (int y = y0; y <= y1; y++) {
+            int64_t lo = clip.x0, hi = clip.x1;
+            for (int i = 0; i < nL; i++) {
+                if (lX[i] > lo) lo = lX[i];
+                lX[i] += lStepX[i];
+                lErr[i] += lStepErr[i];
+                if (lErr[i] >= lDiv[i]) { --lX[i]; lErr[i] -= lDiv[i]; }
+            }
+            for (int i = 0; i < nR; i++) {
+                if (rX[i] < hi) hi = rX[i];
+                rX[i] += rStepX[i];
+                rErr[i] += rStepErr[i];
+                if (rErr[i] >= rDiv[i]) { --rX[i]; rErr[i] -= rDiv[i]; }
+            }
+            if (lo > hi) {
+                if (first < 0) continue;
+                int32_t* row = spanBuf + SPAN_HEADER + (y - first) * SPAN_ROW;
+                row[0] = 1;
+                row[1] = 0;
+                if (interpolate) {
+                    origin[0] += stepY[0];
+                    origin[1] += stepY[1];
+                    origin[2] += stepY[2];
+                    origin[3] += stepY[3];
+                    origin[4] += stepY[4];
+                }
+                continue;
+            }
+            if (first < 0) {
+                first = y;
+                if (interpolate && y > y0) {
+                    uint32_t dy = (uint32_t)(y - y0);
+                    origin[0] += stepY[0] * dy;
+                    origin[1] += stepY[1] * dy;
+                    origin[2] += stepY[2] * dy;
+                    origin[3] += stepY[3] * dy;
+                    origin[4] += stepY[4] * dy;
+                }
+            }
+            int32_t* row = spanBuf + SPAN_HEADER + (y - first) * SPAN_ROW;
+            row[0] = (int32_t)lo;
+            row[1] = (int32_t)hi;
+            if (interpolate) {
+                uint32_t ulo = (uint32_t)lo;
+                row[2] = (int32_t)(origin[0] + g0 * ulo);
+                row[3] = (int32_t)(origin[1] + g1 * ulo);
+                row[4] = (int32_t)(origin[2] + g2 * ulo);
+                row[5] = (int32_t)(origin[3] + g3 * ulo);
+                row[6] = (int32_t)(origin[4] + g4 * ulo);
+                origin[0] += stepY[0];
+                origin[1] += stepY[1];
+                origin[2] += stepY[2];
+                origin[3] += stepY[3];
+                origin[4] += stepY[4];
+            } else {
+                row[2] = (int32_t)origin[0];
+                row[3] = (int32_t)origin[1];
+                row[4] = (int32_t)origin[2];
+                row[5] = (int32_t)origin[3];
+                row[6] = (int32_t)origin[4];
+            }
+            row[7] = 0;
+            last = y;
+            if ((int)lo < box->x0) box->x0 = (int)lo;
+            if ((int)hi > box->x1) box->x1 = (int)hi;
+        }
+        if (first < 0) {
+            return 0;
+        }
+        box->y0 = first;
+        box->y1 = last;
+        spanBuf[0] = first;
+        spanBuf[1] = last - first + 1;
+        return SPAN_HEADER + SPAN_ROW * spanBuf[1];
+    }
     int64_t edgeX[3], error[3], stepX[3], stepError[3], divisor[3];
     if (incremental) for (int i = 0; i < 3; i++) {
         if (!ey[i]) continue;
@@ -1864,15 +2004,6 @@ static int buildSpansMode(const PVertex* a, const PVertex* b, const PVertex* c, 
     box->x0 = VRAM_W * 4;
     box->x1 = -VRAM_W * 4;
     for (int y = y0; y <= y1; y++) {
-        uint32_t rowOrigin[5];
-        if (incremental == 3) {
-            /* The row equations are modulo 2^32. Advance even across
-             * empty rows so the next covered row uses the same plane. */
-            for (int k = 0; k < 5; k++) {
-                rowOrigin[k] = origin[k];
-                origin[k] += stepY[k];
-            }
-        }
         int64_t lo = clip.x0, hi = clip.x1;
         for (int i = 0; i < 3; i++) {
             if (ey[i] == 0) {
@@ -1911,9 +2042,7 @@ static int buildSpansMode(const PVertex* a, const PVertex* b, const PVertex* c, 
         row[0] = (int32_t)lo;
         row[1] = (int32_t)hi;
         for (int k = 0; k < 5; k++) {
-            row[2 + k] = incremental == 3 ?
-                (int32_t)(rowOrigin[k] + (uint32_t)spanBuf[2 + k] * (uint32_t)lo) :
-                (int32_t)((at[k] + gx[k] * lo + gy[k] * y) * 16);
+            row[2 + k] = (int32_t)((at[k] + gx[k] * lo + gy[k] * y) * 16);
         }
         row[7] = 0;
         last = y;
@@ -2416,19 +2545,69 @@ static int cacheRow(const SelfDraw* s, const int32_t* row, int clutClean, int32_
     const uint16_t* palette = vramShadow[(clut >> 6) & 511];
     unsigned cx = (clut & 63) * 16;
     int stale = 0;
+    /* Plain 4-bit page with an unchanged CLUT: reuse the resident cache line
+     * across consecutive pixels and only compare vramShadow on possibly-stale
+     * lines. */
+    if (depth == 0 && !mx && !my && clutClean) {
+        int32_t lastTag = -1;
+        const uint16_t* line = NULL;
+        int lineStale = 0;
+        for (int x = row[0]; x <= row[1]; ++x, ua += du, va += dv) {
+            unsigned ax = (tx + ((ua >> 18) & 63)) & (VRAM_W - 1);
+            unsigned ay = ty | ((va >> 16) & 255);
+            int32_t tag = (int32_t)((ay << 8) | (ax >> 2));
+            if (tag != lastTag) {
+                lastTag = tag;
+                int slot = (int)(((ay & 63) << 2) | ((ax >> 2) & 3));
+                if (gp.tex[slot].tag != tag) {
+                    memcpy(gp.tex[slot].data, &vramShadow[ay][ax & ~3u], sizeof(gp.tex[slot].data));
+                    gp.tex[slot].tag = tag;
+                    cacheReloaded(slot);
+                }
+                line = gp.tex[slot].data;
+                lineStale = cacheMaybeStale[slot];
+            }
+            unsigned sh = ((ua >> 16) & 3) * 4;
+            uint16_t word = line[ax & 3];
+            uint16_t texel = gp.clut[(word >> sh) & 15];
+            *out++ = texel;
+            if (lineStale) {
+                uint16_t current = vramShadow[ay][ax];
+                if (word != current) stale |= texel != gp.clut[(current >> sh) & 15];
+            }
+        }
+        return stale;
+    }
     /* Most battle spans use a plain 8-bit page. Fetch the same words in
      * order (even for a reversed or wrapping U). With an unchanged CLUT,
      * only a stale index can lead to a different colour. */
     if (depth == 1 && !mx && !my && clutClean) {
+        int32_t lastTag = -1;
+        const uint16_t* line = NULL;
+        int lineStale = 0;
         for (int x = row[0]; x <= row[1]; ++x, ua += du, va += dv) {
             unsigned ax = (tx + ((ua >> 17) & 127)) & (VRAM_W - 1);
             unsigned ay = ty | ((va >> 16) & 255);
+            int32_t tag = (int32_t)((ay << 8) | (ax >> 2));
+            if (tag != lastTag) {
+                lastTag = tag;
+                int slot = (int)(((ay & 31) << 3) | ((ax >> 2) & 7));
+                if (gp.tex[slot].tag != tag) {
+                    memcpy(gp.tex[slot].data, &vramShadow[ay][ax & ~3u], sizeof(gp.tex[slot].data));
+                    gp.tex[slot].tag = tag;
+                    cacheReloaded(slot);
+                }
+                line = gp.tex[slot].data;
+                lineStale = cacheMaybeStale[slot];
+            }
             unsigned sh = (ua >> 13) & 8;
-            uint16_t word = cacheWord(1, ax, ay);
+            uint16_t word = line[ax & 3];
             uint16_t texel = gp.clut[(word >> sh) & 255];
             *out++ = texel;
-            uint16_t current = vramShadow[ay][ax];
-            if (word != current) stale |= texel != gp.clut[(current >> sh) & 255];
+            if (lineStale) {
+                uint16_t current = vramShadow[ay][ax];
+                if (word != current) stale |= texel != gp.clut[(current >> sh) & 255];
+            }
         }
         return stale;
     }
@@ -2436,11 +2615,26 @@ static int cacheRow(const SelfDraw* s, const int32_t* row, int clutClean, int32_
      * row. No palette or per-pixel V step, but U can wrap or run backwards. */
     if (depth >= 2 && !dv) {
         unsigned ay = ty + (((va >> 16) & 255 & ~my) | oy);
+        int32_t lastTag = -1;
+        const uint16_t* line = NULL;
+        int lineStale = 0;
         for (int x = row[0]; x <= row[1]; ++x, ua += du) {
             unsigned ax = (tx + (((ua >> 16) & 255 & ~mx) | ox)) & (VRAM_W - 1);
-            uint16_t word = cacheWord(depth, ax, ay);
+            int32_t tag = (int32_t)((ay << 8) | (ax >> 2));
+            if (tag != lastTag) {
+                lastTag = tag;
+                int slot = (int)(((ay & 31) << 3) | ((ax >> 2) & 7));
+                if (gp.tex[slot].tag != tag) {
+                    memcpy(gp.tex[slot].data, &vramShadow[ay][ax & ~3u], sizeof(gp.tex[slot].data));
+                    gp.tex[slot].tag = tag;
+                    cacheReloaded(slot);
+                }
+                line = gp.tex[slot].data;
+                lineStale = cacheMaybeStale[slot];
+            }
+            uint16_t word = line[ax & 3];
             *out++ = word;
-            stale |= word != vramShadow[ay][ax];
+            if (lineStale) stale |= word != vramShadow[ay][ax];
         }
         return stale;
     }
@@ -2628,6 +2822,49 @@ static void cacheTouch(const int32_t* rec) {
     unsigned ox = ((window >> 10) & 31) * 8 & mx, oy = ((window >> 15) & 31) * 8 & my;
     unsigned tx = (tpage & 15) * 64, ty = ((tpage >> 4) & 1) * 256, depth = (tpage >> 7) & 3;
     unsigned shift = depth == 0 ? 2 : depth == 1 ? 1 : 0;
+    int32_t lastTag = -1;
+    if (!mx && !my) {
+        unsigned uShift = 16 + shift;
+        unsigned uMask = 255u >> shift;
+        if (depth == 0) {
+            for (int r = 0; r < rec[0]; r++) {
+                const int32_t* row = rec + 5 + r * 4;
+                uint32_t ua = (uint32_t)row[2], va = (uint32_t)row[3];
+                for (int x = row[0]; x <= row[1]; x++, ua += du, va += dv) {
+                    unsigned ax = (tx + ((ua >> uShift) & uMask)) & (VRAM_W - 1);
+                    unsigned ay = ty | ((va >> 16) & 255);
+                    int32_t tag = (int32_t)((ay << 8) | (ax >> 2));
+                    if (tag == lastTag) continue;
+                    lastTag = tag;
+                    int slot = (int)(((ay & 63) << 2) | ((ax >> 2) & 3));
+                    if (gp.tex[slot].tag != tag) {
+                        memcpy(gp.tex[slot].data, &vramShadow[ay][ax & ~3u], sizeof(gp.tex[slot].data));
+                        gp.tex[slot].tag = tag;
+                        cacheReloaded(slot);
+                    }
+                }
+            }
+        } else {
+            for (int r = 0; r < rec[0]; r++) {
+                const int32_t* row = rec + 5 + r * 4;
+                uint32_t ua = (uint32_t)row[2], va = (uint32_t)row[3];
+                for (int x = row[0]; x <= row[1]; x++, ua += du, va += dv) {
+                    unsigned ax = (tx + ((ua >> uShift) & uMask)) & (VRAM_W - 1);
+                    unsigned ay = ty | ((va >> 16) & 255);
+                    int32_t tag = (int32_t)((ay << 8) | (ax >> 2));
+                    if (tag == lastTag) continue;
+                    lastTag = tag;
+                    int slot = (int)(((ay & 31) << 3) | ((ax >> 2) & 7));
+                    if (gp.tex[slot].tag != tag) {
+                        memcpy(gp.tex[slot].data, &vramShadow[ay][ax & ~3u], sizeof(gp.tex[slot].data));
+                        gp.tex[slot].tag = tag;
+                        cacheReloaded(slot);
+                    }
+                }
+            }
+        }
+        return;
+    }
     for (int r = 0; r < rec[0]; r++) {
         const int32_t* row = rec + 5 + r * 4;
         uint32_t ua = (uint32_t)row[2], va = (uint32_t)row[3];
@@ -2635,6 +2872,9 @@ static void cacheTouch(const int32_t* rec) {
             unsigned u = ((unsigned)((int32_t)ua >> 16) & 255 & ~mx) | ox;
             unsigned v = ((unsigned)((int32_t)va >> 16) & 255 & ~my) | oy;
             unsigned ax = (tx + (u >> shift)) & (VRAM_W - 1), ay = (ty + v) & (VRAM_H - 1);
+            int32_t tag = (int32_t)((ay << 8) | (ax >> 2));
+            if (tag == lastTag) continue;
+            lastTag = tag;
             cacheWord(depth, ax, ay);
         }
     }
@@ -3940,7 +4180,21 @@ static void polygon(void) {
                 v[k].preciseY = preciseSnap(precise[k].y) + (float)(gp.offY + gp.wideShiftY);
             }
         }
-        if (gp.primMark == SCENE_Z_WET && !(complete && liesAsWater(precise, n))) gp.primMark = 0;
+        /* Check the original texture page, palette and whole UV footprint, independent of filtering or a pack.
+         * A dry face on the page (a wall beside a wooden floor) must also fail the level-surface test. */
+        const Reflector* r = gp.reflector;
+        int mirror = gp.sceneOn && r && textured && complete && !gp.texWindow && !(mode & DRAW_FADE) &&
+                     r->page == tpage && r->clut == clut && r->semi == semi;
+        for (int k = 0; mirror && k < n; k++)
+            mirror = v[k].u >= r->u0 && v[k].u <= r->u1 && v[k].v >= r->v0 && v[k].v <= r->v1;
+        if (mirror || gp.primMark == SCENE_Z_WET) {
+            if (!complete || !liesAsWater(precise, n)) {
+                if (gp.primMark == SCENE_Z_WET) gp.primMark = 0;
+            } else if (mirror) {
+                mode |= DRAW_REFLECT;
+                if (semi) gp.primMark = SCENE_Z_WET;
+            }
+        }
     }
     polygonWrap(v, n);
     /* One copy per spark, before the quad splits. Exclude the arena's own

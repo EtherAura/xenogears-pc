@@ -1278,17 +1278,30 @@ static int load(VkCommandBuffer cmd) {
 
 /* ---- the device side (shaderchain_vk.h) ---- */
 
-/* present_movie_shader's text: the mode, and the preset's path for chain 1. */
+/* The menu may be editing a different chain from the one drawing (scError). */
+static int pathFits(Chain* chain, const char* path) {
+    size_t length = path != NULL ? strlen(path) : 0;
+    if (length < sizeof(chain->path)) {
+        return 1;
+    }
+    snprintf(chain->error, sizeof(chain->error), "preset path too long (limit %zu bytes, got %zu)",
+             sizeof(chain->path) - 1, length);
+    fprintf(stderr, "shader: %s\n", chain->error);
+    return 0;
+}
+
+/* present_movie_shader's text after pathFits: the mode, and the preset's path for chain 1. */
 static void readMovieSetting(const char* v) {
-    chains[1].path[0] = '\0';
     if (v == NULL || v[0] == '\0' || SDL_strcasecmp(v, "same") == 0) {
         movieMode = 0;
     } else if (SDL_strcasecmp(v, "none") == 0) {
         movieMode = 1;
     } else {
         movieMode = 2;
-        snprintf(chains[1].path, sizeof(chains[1].path), "%s", v);
+        memmove(chains[1].path, v, strlen(v) + 1);
+        return;
     }
+    chains[1].path[0] = '\0';
 }
 
 void shaderChainVulkanReady(const ShaderChainDevice* dev) {
@@ -1342,8 +1355,12 @@ void shaderChainVulkanReady(const ShaderChainDevice* dev) {
             scError("no device memory for shader presets: none is drawn");
         }
         const char* path = settingsGet(sc.key);
+        if (!pathFits(cur, path)) {
+            if (i == 1) movieMode = 2; /* show the error on the movies' own chain */
+            continue;
+        }
         if (i == 0) {
-            snprintf(sc.path, sizeof(sc.path), "%s", path != NULL ? path : "");
+            if (path != NULL) memcpy(sc.path, path, strlen(path) + 1);
         } else {
             readMovieSetting(path);
         }
@@ -1863,23 +1880,25 @@ static void keepParams(const char* from, const char* to) {
 
 int shaderChainSetPath(const char* path) {
     const char* p = path != NULL ? path : "";
+    if (!pathFits(edit, p)) {
+        return 0;
+    }
     if (edit == &chains[1]) {
         readMovieSetting(p);
         settingsSet(sc.key ? sc.key : "present_movie_shader", movieMode == 0 ? "same" : movieMode == 1 ? "none" : sc.path);
     } else {
-        if (!sc.ready) {
-            /* before the device: the preset in use is the setting's */
-            const char* set = settingsGet("present_shader");
-            snprintf(sc.path, sizeof(sc.path), "%s", set != NULL ? set : "");
+        /* Before the device, or after refusing a setting at startup, use its whole name. */
+        const char* from = sc.ready && sc.path[0] != '\0' ? sc.path : settingsGet("present_shader");
+        if (from == NULL) from = "";
+        if (strcmp(from, p) != 0) {
+            keepParams(from, p);
         }
-        if (strcmp(sc.path, p) != 0) {
-            keepParams(sc.path, p);
-        }
-        snprintf(sc.path, sizeof(sc.path), "%s", p);
+        memmove(sc.path, p, strlen(p) + 1);
         settingsSet("present_shader", sc.path);
     }
     sc.native = nativeEntry(settingsGet(NATIVE_KEY), sc.path) != NULL; /* (none in use: 0) */
     if (!sc.ready) {
+        sc.error[0] = '\0';
         return 0;
     }
     Chain* saved = cur;

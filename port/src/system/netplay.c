@@ -61,7 +61,8 @@
  * menu packs it from the save chosen in its browser (XG_NETPLAY_PARTY), or
  * --save packs it here from this machine's cards (card 1 or 2, the save's
  * number, the members' character ids in order; the save's own party
- * without them) before the session puts the cards away. Each side checks
+ * without them) before the session puts the cards away, or makes it without
+ * a save (hero.LEVEL.ID[.ID[.ID]]: card/heroes.h). Each side checks
  * its own and the other's with the same rules (xgPartyCheck: every value
  * the battle indexes with in the game's ranges; edited saves are accepted
  * within them, so the other's party is theirs and not verified), sends its
@@ -920,7 +921,8 @@ static int ownParty(int* cardsRead) {
     } else if (!N.hasParty) {
         cardImagesInit(); /* the player's cards as the settings have them, before the session's pins */
         *cardsRead = 1;
-        if (!pcArenaPackSave(N.save, N.haveCodes ? N.codes : NULL, &N.party)) {
+        /* (ready-made heroes' tables from the session's image, as its codes: the game may not have opened its disc) */
+        if (!pcArenaPackSave(N.save, N.haveCodes ? N.codes : NULL, sessionImage, &N.party)) {
             say("--save %s: no party from that save", N.save);
             status("over ownparty %d 255", XG_PARTY_BAD_SAVE);
             return 0;

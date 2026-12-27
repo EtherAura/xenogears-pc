@@ -807,11 +807,59 @@ static void walk(const OTag* p, const void* uiTag) {
         fputc('O', traceFile);
     }
     /* A scene registered for this walk (scene.c, pcSceneDepth): its tags give
-     * the packets their depth, and the tag after it ends it. */
-    if (sceneWalkOn) sceneWalkBegin();
+     * the packets their depth, and the tag after it ends it. Consecutive empty
+     * ordering-table slots only overwrite sceneZ, so record the latest slot
+     * and flush it before the next non-empty packet. */
+    const void* swEnv = NULL;
+    const void* swUi = NULL;
+    const void* swTable[2] = {NULL, NULL};
+    size_t swBytes[2] = {0, 0};
+    int swFast = 0;
+    const OTag* pendingSceneTag = NULL;
+    if (sceneWalkOn) {
+        sceneWalkBegin();
+        swFast = sceneWalkFast(&swEnv, &swUi, swTable, swBytes);
+    }
     while (p != NULL) {
         OTag tag = *p;
         int len = (int)(tag >> 56);
+        if (len == 0 && lastStrip < 0 && p != uiTag) {
+            if (sceneWalkOn) {
+                if (swFast) {
+                    if (swEnv != NULL) {
+                        if (p != swEnv) {
+                            sceneWalkTag(p);
+                            swFast = sceneWalkFast(&swEnv, &swUi, swTable, swBytes);
+                        }
+                    } else if (p == swUi) {
+                        pendingSceneTag = NULL;
+                        sceneWalkTag(p);
+                        swFast = 0;
+                    } else {
+                        uintptr_t off0 = (uintptr_t)p - (uintptr_t)swTable[0];
+                        if (off0 < swBytes[0] && (off0 & (sizeof(OTag) - 1)) == 0) {
+                            pendingSceneTag = p;
+                        } else if (swBytes[1] != 0) {
+                            uintptr_t off1 = (uintptr_t)p - (uintptr_t)swTable[1];
+                            if (off1 < swBytes[1] && (off1 & (sizeof(OTag) - 1)) == 0) {
+                                pendingSceneTag = p;
+                            }
+                        }
+                    }
+                } else {
+                    sceneWalkTag(p);
+                }
+            }
+            if (isEnd(tag)) {
+                break;
+            }
+            p = (const OTag*)OT_NEXT(tag);
+            if (++guard > 4000000) {
+                gpuLog("gpu: ordering table does not end (loop?)");
+                break;
+            }
+            continue;
+        }
         /* Consecutive bottom-to-top moves cannot change the VRAM rows
          * below the previous strip, or texture from its wide slot. */
         int strip = len == 5 && p != uiTag ? gp0StripRow((const uint32_t*)(p + 1)) : -1;
@@ -822,7 +870,25 @@ static void walk(const OTag* p, const void* uiTag) {
         if (strip >= 0 && lastStrip < 0) wideStripPadding(1);
         lastStrip = strip;
         if (markScene && p == uiTag) gp0SceneRaster(0);
-        if (sceneWalkOn) sceneWalkTag(p);
+        if (sceneWalkOn) {
+            if (swFast && swEnv != NULL) {
+                sceneWalkTag(p);
+                if (p != swEnv) {
+                    swFast = sceneWalkFast(&swEnv, &swUi, swTable, swBytes);
+                }
+            } else {
+                if (pendingSceneTag != NULL) {
+                    if (!swFast || p != swUi) {
+                        sceneWalkTag(pendingSceneTag);
+                    }
+                    pendingSceneTag = NULL;
+                }
+                sceneWalkTag(p);
+                if (!sceneWalkOn) {
+                    swFast = 0;
+                }
+            }
+        }
         if (len != 0) {
             const WidePacket* wp = widePacket(p);
             if (traceFile != NULL && nativePacket(wp)) {

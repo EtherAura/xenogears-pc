@@ -50,7 +50,7 @@ struct XgSandbox {
     XgVgpu* gpu;
 };
 
-static unsigned char** pristine; /* each module's data as loaded */
+static const unsigned char** pristine; /* each module's data as loaded (shared with portModulesInit when available) */
 static GteState gteAtStart;
 static XgSandbox* current;
 
@@ -64,10 +64,16 @@ void xgSandboxInit(void) {
     for (int i = 0; pristine != NULL && i < portModuleCount; i++) {
         PortModule* m = &portModules[i];
         if (m->dataStart != NULL && m->dataEnd > m->dataStart) {
-            size_t size = (size_t)(m->dataEnd - m->dataStart);
-            pristine[i] = malloc(size);
-            if (pristine[i] != NULL) {
-                memcpy(pristine[i], m->dataStart, size);
+            const unsigned char* shared = portModulePristine(i);
+            if (shared != NULL) {
+                pristine[i] = shared;
+            } else {
+                size_t size = (size_t)(m->dataEnd - m->dataStart);
+                unsigned char* copy = malloc(size);
+                if (copy != NULL) {
+                    memcpy(copy, m->dataStart, size);
+                }
+                pristine[i] = copy;
             }
         }
     }

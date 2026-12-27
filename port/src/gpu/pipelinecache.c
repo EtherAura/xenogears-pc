@@ -34,7 +34,9 @@ static uint32_t checksum(const uint8_t* p, size_t n) {
     return h;
 }
 
-/* The bytes open with Vulkan's version-one header naming `dev`. */
+uint32_t pipelineCacheChecksum(const void* data, size_t size) {
+    return checksum((const uint8_t*)data, size);
+}
 static int payloadIsDevice(const PipelineCacheDevice* dev, const uint8_t* p, size_t n) {
     if (n < VK_HEADER_ONE_SIZE) return 0;
     uint32_t headerSize = get32(p);
@@ -64,12 +66,15 @@ size_t pipelineCacheWrite(const PipelineCacheDevice* dev, const void* payload, s
     put32(o + 28, (uint32_t)payloadSize);
     memcpy(o + 32, dev->uuid, PIPELINE_CACHE_UUID_SIZE);
     put32(o + 48, checksum((const uint8_t*)payload, payloadSize));
-    memcpy(o + PIPELINE_CACHE_HEADER_SIZE, payload, payloadSize);
+    if (o + PIPELINE_CACHE_HEADER_SIZE != (const uint8_t*)payload) {
+        memcpy(o + PIPELINE_CACHE_HEADER_SIZE, payload, payloadSize);
+    }
     return total;
 }
 
-PipelineCacheResult pipelineCacheRead(const PipelineCacheDevice* dev, const void* file, size_t fileSize,
-                                      const void** payload, size_t* payloadSize) {
+PipelineCacheResult pipelineCacheReadChecked(const PipelineCacheDevice* dev, const void* file, size_t fileSize,
+                                             int haveChecksum, size_t checkedLength, uint32_t preChecksum,
+                                             const void** payload, size_t* payloadSize) {
     if (payload) *payload = NULL;
     if (payloadSize) *payloadSize = 0;
     if (!file || fileSize == 0) return PIPELINE_CACHE_EMPTY;
@@ -99,12 +104,18 @@ PipelineCacheResult pipelineCacheRead(const PipelineCacheDevice* dev, const void
     if (memcmp(f + 32, dev->uuid, PIPELINE_CACHE_UUID_SIZE) != 0) return PIPELINE_CACHE_UUID;
 
     const uint8_t* bytes = f + PIPELINE_CACHE_HEADER_SIZE;
-    if (checksum(bytes, length) != get32(f + 48)) return PIPELINE_CACHE_CHECKSUM;
+    uint32_t sum = (haveChecksum && checkedLength == length) ? preChecksum : checksum(bytes, length);
+    if (sum != get32(f + 48)) return PIPELINE_CACHE_CHECKSUM;
     if (!payloadIsDevice(dev, bytes, length)) return PIPELINE_CACHE_PAYLOAD;
 
     if (payload) *payload = bytes;
     if (payloadSize) *payloadSize = length;
     return PIPELINE_CACHE_OK;
+}
+
+PipelineCacheResult pipelineCacheRead(const PipelineCacheDevice* dev, const void* file, size_t fileSize,
+                                      const void** payload, size_t* payloadSize) {
+    return pipelineCacheReadChecked(dev, file, fileSize, 0, 0, 0, payload, payloadSize);
 }
 
 const char* pipelineCacheResultName(PipelineCacheResult r) {

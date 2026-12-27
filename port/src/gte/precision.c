@@ -8,11 +8,13 @@
 #define SLOTS 65536
 #define PROBES 32
 #define MAX_AGE 2 /* packets can be constructed across a vblank */
+/* Split hot probe tags (addr/epoch) from the 48-byte GtePrecise payload so
+ * misses stay in L2 cache without touching cold vertex records. */
 static struct {
-    const void* addr;
-    unsigned epoch;
-    GtePrecise vertex;
-} entries[SLOTS];
+    const void* addr[SLOTS];
+    unsigned epoch[SLOTS];
+    GtePrecise vertex[SLOTS];
+} entries;
 static unsigned epoch = 1;
 static int enabled;
 static unsigned pendingDraws;
@@ -31,7 +33,7 @@ static unsigned hash(const void* addr) {
 void gtePrecisionEnable(int on) {
     on = on != 0;
     if (enabled != on) {
-        memset(entries, 0, sizeof(entries));
+        memset(entries.addr, 0, sizeof(entries.addr));
         epoch = 1;
         enabled = on;
     }
@@ -43,7 +45,7 @@ void gtePrecisionNewFrame(void) {
      * to that draw, regardless of elapsed display refreshes. */
     if (pendingDraws) return;
     if (++epoch == 0) {
-        memset(entries, 0, sizeof(entries));
+        memset(entries.addr, 0, sizeof(entries.addr));
         epoch = 1;
     }
 }
@@ -63,20 +65,21 @@ void gtePrecisionRecord(void* addr, const GtePrecise* vertex) {
     int freeSlot = -1;
     for (unsigned i = 0; i < PROBES; i++) {
         unsigned slot = (first + i * PROBE_STEP) & (SLOTS - 1);
-        if (entries[slot].addr == addr) {
+        const void* a = entries.addr[slot];
+        if (a == addr) {
             freeSlot = (int)slot;
             break;
         }
-        if (!entries[slot].addr) {
+        if (!a) {
             if (freeSlot < 0) freeSlot = (int)slot;
             break;
         }
-        if (freeSlot < 0 && epoch - entries[slot].epoch > MAX_AGE) freeSlot = (int)slot;
+        if (freeSlot < 0 && epoch - entries.epoch[slot] > MAX_AGE) freeSlot = (int)slot;
     }
     if (freeSlot >= 0) {
-        entries[freeSlot].addr = addr;
-        entries[freeSlot].epoch = epoch;
-        entries[freeSlot].vertex = *vertex;
+        entries.addr[freeSlot] = addr;
+        entries.epoch[freeSlot] = epoch;
+        entries.vertex[freeSlot] = *vertex;
     }
 }
 
@@ -85,16 +88,19 @@ int gtePrecisionLookup(const void* addr, u32 word, GtePrecise* out) {
     unsigned first = hash(addr);
     for (unsigned i = 0; i < PROBES; i++) {
         unsigned slot = (first + i * PROBE_STEP) & (SLOTS - 1);
+        const void* a = entries.addr[slot];
         /* An empty slot ends the probe: gtePrecisionRecord puts an address in
          * the first empty or stale slot of its sequence and never empties one
          * (only the whole table is cleared), so an address recorded past an
          * empty slot cannot exist. */
-        if (!entries[slot].addr) return 0;
-        if (entries[slot].addr == addr) {
-            const GtePrecise* p = &entries[slot].vertex;
-            if (epoch - entries[slot].epoch <= MAX_AGE && p->valid && p->word == word) {
-                *out = *p;
-                return 1;
+        if (!a) return 0;
+        if (a == addr) {
+            if (epoch - entries.epoch[slot] <= MAX_AGE) {
+                const GtePrecise* p = &entries.vertex[slot];
+                if (p->valid && p->word == word) {
+                    *out = *p;
+                    return 1;
+                }
             }
             return 0;
         }
@@ -139,8 +145,17 @@ int gteLitLookup(const void* addr) {
 void gteLitNewScene(void) { litEpoch++; }
 
 void gtePrecisionForget(const void* addr) {
-    GtePrecise invalid = {0};
-    gtePrecisionRecord((void*)addr, &invalid);
+    if (!enabled) return;
+    unsigned first = hash(addr);
+    for (unsigned i = 0; i < PROBES; i++) {
+        unsigned slot = (first + i * PROBE_STEP) & (SLOTS - 1);
+        const void* a = entries.addr[slot];
+        if (!a) return;
+        if (a == addr) {
+            entries.vertex[slot].valid = 0;
+            return;
+        }
+    }
 }
 
 void gteCopyPrecision(void* dst, const void* src) {
@@ -149,8 +164,11 @@ void gteCopyPrecision(void* dst, const void* src) {
     GtePrecise p = {0};
     memcpy(&a, src, 4);
     memcpy(&b, dst, 4);
-    if (a == b) gtePrecisionLookup(src, a, &p);
-    gtePrecisionRecord(dst, &p);
+    if (a == b && gtePrecisionLookup(src, a, &p)) {
+        gtePrecisionRecord(dst, &p);
+    } else {
+        gtePrecisionForget(dst);
+    }
 }
 
 void gteCopySxy(void* dst, const void* src) {
@@ -159,8 +177,11 @@ void gteCopySxy(void* dst, const void* src) {
     memcpy(dst, &word, sizeof word);
     if (enabled) {
         GtePrecise p = {0};
-        gtePrecisionLookup(src, word, &p);
-        gtePrecisionRecord(dst, &p);
+        if (gtePrecisionLookup(src, word, &p)) {
+            gtePrecisionRecord(dst, &p);
+        } else {
+            gtePrecisionForget(dst);
+        }
     }
 }
 
@@ -182,7 +203,7 @@ int gtePrecisionViewOffsetGet(double offset[3]) {
 /* Save states (system/savestate.h): discard projections and preserve lit
  * colour marks from the loading run for the first scene after load. */
 void precisionStateLoaded(void) {
-    memset(entries, 0, sizeof(entries));
+    memset(entries.addr, 0, sizeof(entries.addr));
     epoch = 1;
     pendingDraws = 0;
     viewOffsetOn = 0;

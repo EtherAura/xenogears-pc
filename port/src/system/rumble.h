@@ -41,8 +41,9 @@ int rumblePadHasMotors(struct SDL_Gamepad* pad);
 void rumbleAdd(float large, float small, int attack, int hold, int decay, const char* what);
 /* spu.c: voices starting a note on the game's SPU, on the game thread. */
 void rumbleGameKeyOn(unsigned int voices);
+void rumbleGameResetSounds(void); /* forget tracked field sounds when leaving enhanced mode */
 /* rumble_game.c, each vblank in enhanced mode: the game's continuous sources
- * (camera shakes) as levels, and its edge events (deathblows) as rumbleAdd. */
+ * (camera shakes and thunder) as levels, and events via rumbleAdd. */
 void rumbleGamePoll(float* large, float* small);
 /* (and the game's PLATFORM_PC hooks, rumble_game.c: pcRumbleBattleDamage,
  * pcRumbleOffered) */

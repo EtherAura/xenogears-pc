@@ -607,6 +607,7 @@ int main(int argc, char** argv) {
         SDL_setenv_unsafe("XG_STARTUP_DONE", "1", 1); /* do not reopen the startup menu on this same launch */
         startChosenEngine(); /* the setup screen chose the other engine */
     }
+    cdWarmDefer(1); /* start file-cache warming once Vulkan and module init finish */
     int opened;
 #ifndef __ANDROID__
     if (fromPlaylist) {
@@ -739,6 +740,7 @@ int main(int argc, char** argv) {
     coresPlayerPriority(); /* a player's run asks for nice -5 where the system allows it (system/cores.h) */
     coresPinGameThread(); /* on a hybrid CPU, the game thread on the fast cores (system/cores.h) */
     hwGameStart(); /* the boot is out of the clock: no vblank backlog at the start */
+    cdWarmDefer(0);
     gameStackRun(kernelMain); /* on a stack of its own (system/gamestack.h: save states) */
     fprintf(stderr, "xenogears: kernelMain returned\n");
     return mainEnd(0);

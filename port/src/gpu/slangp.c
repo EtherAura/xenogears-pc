@@ -103,21 +103,21 @@ static int absolutePath(const char* p) {
     return p[0] == '/' || p[0] == '\\' || (isalpha((unsigned char)p[0]) && p[1] == ':');
 }
 
-/* dir + rel (rel alone when absolute), cut at cap. */
-static void joinPath(const char* dir, const char* rel, char* out, size_t cap) {
+/* dir + rel (rel alone when absolute). A prefix can name a different file. */
+static int joinPath(SlangPreset* p, const char* dir, const char* rel, char* out, size_t cap) {
     int relative = !absolutePath(rel);
-    size_t n = 0;
-    if (relative) {
-        size_t d = strlen(dir);
-        n = d < cap - 1 ? d : cap - 1;
-        memcpy(out, dir, n);
-    }
+    size_t n = relative ? strlen(dir) : 0;
     size_t r = strlen(rel);
-    r = r < cap - 1 - n ? r : cap - 1 - n;
+    if (n >= cap || r >= cap - n) {
+        fail(p, "path too long (limit %zu bytes): %s%s", cap - 1, relative ? dir : "", rel);
+        return 0;
+    }
+    memcpy(out, dir, n);
     for (size_t i = 0; i < r; i++) {
         out[n + i] = relative && rel[i] == '\\' ? '/' : rel[i];
     }
     out[n + r] = '\0';
+    return 1;
 }
 
 static char* trim(char* s) {
@@ -226,8 +226,8 @@ static int readPreset(SlangPreset* p, Keys* k, const char* path, int depth) {
             /* the path: the text inside its quotes, or the whole line */
             char* rel = trim(s + 10);
             char ref[1024];
-            joinPath(dir, rel[0] == '"' ? presetValue(rel) : rel, ref, sizeof(ref));
-            ok = readPreset(p, k, ref, depth + 1);
+            ok = joinPath(p, dir, rel[0] == '"' ? presetValue(rel) : rel, ref, sizeof(ref)) &&
+                 readPreset(p, k, ref, depth + 1);
         } else {
             char* eq = strchr(s, '=');
             if (s[0] != '#' && s[0] != '\0' && eq != NULL) {
@@ -325,16 +325,18 @@ static int expand(SlangPreset* p, const char* path, Buf* out, int depth) {
         inside = endsInComment(s, n, inside);
         if (include) {
             char name[1024];
-            const char* q1 = memchr(t, '"', (size_t)(s + n - t));
-            const char* q2 = q1 != NULL ? memchr(q1 + 1, '"', (size_t)(s + n - q1 - 1)) : NULL;
+            char* q1 = memchr(t, '"', (size_t)(s + n - t));
+            char* q2 = q1 != NULL ? memchr(q1 + 1, '"', (size_t)(s + n - q1 - 1)) : NULL;
             if (q2 == NULL) {
                 fail(p, "%s: #include without a quoted file name", path);
                 ok = 0;
                 break;
             }
-            char rel[1024];
-            snprintf(rel, sizeof(rel), "%.*s", (int)(q2 - q1 - 1), q1 + 1);
-            joinPath(dir, rel, name, sizeof(name));
+            *q2 = '\0'; /* pass the whole quoted name to the length check */
+            if (!joinPath(p, dir, q1 + 1, name, sizeof(name))) {
+                ok = 0;
+                break;
+            }
             /* compile errors name the file and line (loadShader turns on
              * GL_GOOGLE_cpp_style_line_directive) */
             char mark[1200];
@@ -579,11 +581,15 @@ int slangLoad(SlangPreset* p, const char* path) {
         fail(p, "no preset");
         return 0;
     }
+    if (strlen(path) >= sizeof(p->pass[0].path)) {
+        fail(p, "path too long (limit %zu bytes): %s", sizeof(p->pass[0].path) - 1, path);
+        return 0;
+    }
     if (endsWith(path, ".slang")) {
         /* One shader: one pass at the window's size. */
         p->passes = 1;
         passDefaults(&p->pass[0]);
-        snprintf(p->pass[0].path, sizeof(p->pass[0].path), "%s", path);
+        memcpy(p->pass[0].path, path, strlen(path) + 1);
         if (!loadShader(p, &p->pass[0])) {
             slangFree(p);
             return 0;
@@ -618,7 +624,9 @@ int slangLoad(SlangPreset* p, const char* path) {
             fail(p, "%s: no %s", path, key);
             break;
         }
-        joinPath(sh->dir, sh->value, pass->path, sizeof(pass->path));
+        if (!joinPath(p, sh->dir, sh->value, pass->path, sizeof(pass->path))) {
+            break;
+        }
         const char* v;
         if ((v = keyValue(&k, "alias%d", i)) != NULL) {
             snprintf(pass->alias, sizeof(pass->alias), "%.*s", (int)sizeof(pass->alias) - 1, v);
@@ -676,7 +684,9 @@ int slangLoad(SlangPreset* p, const char* path) {
                 fail(p, "%s: texture %s has no file", path, name);
                 break;
             }
-            joinPath(file->dir, file->value, t->path, sizeof(t->path));
+            if (!joinPath(p, file->dir, file->value, t->path, sizeof(t->path))) {
+                break;
+            }
             char key[160];
             snprintf(key, sizeof(key), "%s_linear", name);
             const Key* e = findKey(&k, key);

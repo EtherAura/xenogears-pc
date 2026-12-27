@@ -12,6 +12,8 @@
 static uint32_t vblank;
 uint32_t hwVSyncCount(void) { return vblank; }
 void rumbleGamePoll(float* large, float* small) { *large = *small = 0; } /* the game's sources: none here */
+static int soundResets;
+void rumbleGameResetSounds(void) { soundResets++; }
 
 static int checks;
 #define CHECK_DETAIL SDL_GetError()
@@ -222,8 +224,10 @@ int main(void) {
     rumbleAdd(0.7f, 0.7f, 0, 30, 0, "test stale");
     run(pads, act, 0, 1);
     CHECK(calls == before + 1 && near(lastLarge, 0.7) && near(lastSmall, 0.7)); /* the effect was live */
+    int resets = soundResets;
     rumbleSetMode(RUMBLE_GAME);
     rumbleSetMode(RUMBLE_ENHANCED);
+    CHECK(soundResets == resets + 1);
     CHECK(calls == before + 1); /* the mode changes themselves send nothing */
     run(pads, act, 0, 1);
     CHECK(calls == before + 2 && lastLarge == 0 && lastSmall == 0); /* the stop is this vblank's */

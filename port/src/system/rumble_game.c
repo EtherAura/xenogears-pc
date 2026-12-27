@@ -26,8 +26,9 @@
  *                  an offset of 12 (battle) or an amplitude of 28 (field);
  *                  measured in the opening (New Game to Fei's room): field
  *                  amplitudes 8 to 32, the gear fight's offsets up to 8
- *   sound effects  heartbeats, heavy steps and impacts, blasts, doors and
- *                  the transition into battle, on their notes (below)
+ *   sound effects  heartbeats, heavy steps and impacts, blasts, doors,
+ *                  machinery, lifts, Gear launches, gunfire and the battle
+ *                  transition, on their notes, plus thunder in two movies
  * Misses, heals and MP changes do not vibrate. The arena's own vibration
  * (the game's motor) is in both modes (rumble.c).
  *
@@ -39,6 +40,7 @@
 
 #include "common.h"
 #include "battle/battle.h"
+#include "cd/regional.h"
 #include "field/field.h"
 #include "main/battle.h"
 #include "main/sound.h"
@@ -51,6 +53,7 @@
 
 extern BattleShake* battleCameraShakeTask;
 extern FieldBss_800AF880 fieldSceneState;
+extern s32 fieldMapNumber;
 extern SoundInstance* pSoundEffectsInstances;
 extern SoundVoice* spuVoiceOwners[24];
 extern s32 spuUpdateCounter;
@@ -62,6 +65,86 @@ static float clamp01(float x) {
     return x < 0 ? 0 : x > 1 ? 1 : x;
 }
 
+/* Lifts and thrusters hold their notes indefinitely. Watch
+ * only channels that actually keyed on in this field, until the script
+ * stops or replaces them. Keep no game pointers across a load. */
+enum { LIFT = 0x78, THRUST_A = 0x8A, THRUST_B = 0x8B, LAUNCH = 0x13A };
+
+static struct {
+    int field;
+    int sound[8]; /* one per SFX channel pair */
+    float lift;
+    int thrusting;
+} motors;
+
+void rumbleGameResetSounds(void) {
+    __builtin_memset(&motors, 0, sizeof(motors));
+}
+
+static int ownsVoice(const SoundTrack* t) {
+    unsigned v = t->m27_voice;
+    return v < 24 && (t->m0_flags & 1) && spuVoiceOwners[v] == &t->m30_voice;
+}
+
+/* The bank's volume bytes (80, 56 and 48) set the initial level at full
+ * script volume. Use a fade's destination for a rising motor, as the
+ * first tick of a fade from silence can be almost inaudible. */
+static float motorGain(const SoundTrack* t, int volume) {
+    int vol = t->m76_volume;
+    if (vol <= 0) return 0;
+    if ((t->m4_flags & 0x20) && t->m8E_volumeTarget > vol) vol = t->m8E_volumeTarget;
+    return clamp01((float)vol / (254 * volume));
+}
+
+static void pollMotors(int mode) {
+    const SoundInstance* sfx = pSoundEffectsInstances;
+    if (!sfx || mode != PC_WIDE_FIELD || motors.field != fieldMapNumber) {
+        rumbleGameResetSounds();
+        return;
+    }
+
+    float lift = 0, thrust = 0, launch = 0;
+    int stopped = 0;
+    for (int ch = 0; ch < 8 && 2 * ch + 1 < sfx->m14_trackCount; ch++) {
+        int id = motors.sound[ch];
+        if (!id) continue;
+        const SoundTrack* t = &sfx->m94_tracks[2 * ch + 1];
+        /* Field 167 stops the lift outright. Field 365 cuts to 0xFA.
+         * A separate brake sound (0x89) supplies its own jolt. */
+        int current = t->m8.m8_id;
+        if (id != current || !ownsVoice(t)) {
+            if (id == LIFT && (current == 0xFA || (current == LIFT && !(t->m0_flags & 1)))) stopped = 1;
+            motors.sound[ch] = 0;
+            continue;
+        }
+        if (id == LIFT) {
+            float gain = motorGain(t, 80);
+            if (gain > lift) lift = gain;
+            if (!gain) stopped = 1;
+        } else if (id == THRUST_A || id == THRUST_B) {
+            /* Seibzehn (443) fades both loops up from near silence,
+             * down to zero and back up without another key-on. */
+            float gain = motorGain(t, 56);
+            if (gain > thrust) thrust = gain;
+        } else {
+            /* The launch accent can coincide with the thrusters (182). */
+            float gain = motorGain(t, 48);
+            if (gain > launch) launch = gain;
+            motors.sound[ch] = 0;
+        }
+    }
+    if (lift > 0 && !motors.lift) rumbleAdd(0.19f * lift, 0.03f * lift, 2, 2, 6, "lift start");
+    if (!lift && motors.lift && stopped) rumbleAdd(0.23f * motors.lift, 0.05f * motors.lift, 0, 2, 6, "lift stop");
+    /* In 443 the first note idles at 15/127 before the script asks for
+     * thrust. Wait for the rise, then rearm only at silence. */
+    if (!motors.thrusting && thrust >= 0.25f && thrust > launch) launch = thrust;
+    if (launch > 0) rumbleAdd(0.56f * launch, 0.12f * launch, 10, 3, 17, "Gear thrust");
+    /* Keep the stop perceptible even when the motor faded to silence. */
+    if (!lift || lift > motors.lift) motors.lift = lift;
+    if (!thrust) motors.thrusting = 0;
+    else if (launch > 0) motors.thrusting = 1;
+}
+
 /* SEDS IDs include the bank in the high half. Field sounds (04/A8,
  * bank 0) can play on any channel. Follow one voice of each pair so the
  * layers of a sound don't each produce a pulse.
@@ -69,9 +152,16 @@ static float clamp01(float x) {
  * At the SFX rate (0x6600 per audioTick) the first note takes 1..3
  * driver ticks, then sendAdsrToSpu writes its key-on on the next tick.
  * For a one-shot, ignore the later notes that make up its tail. */
-static void soundEffect(const SoundTrack* t, int layer) {
+static void soundEffect(const SoundTrack* t, int track) {
     int first = (u32)spuUpdateCounter - (u32)t->mC_time <= 4;
     int id = t->m8.m8_id;
+    int layer = track & 1;
+    if (layer && first && track < 16 && (id == LIFT || id == THRUST_A || id == THRUST_B || id == LAUNCH)) {
+        if (motors.field != fieldMapNumber) rumbleGameResetSounds();
+        motors.field = fieldMapNumber;
+        motors.sound[track / 2] = id;
+        return;
+    }
     if (t->m76_volume <= 0) return;
 
     /* Field 161 plays 0x24 at shorter and shorter intervals. Its short
@@ -100,10 +190,22 @@ static void soundEffect(const SoundTrack* t, int layer) {
     case 8: /* OP_OPEN_DOOR and OP_CLOSE_DOOR */
         rumbleAdd(0.10f * gain, 0.23f * gain, 0, 1, 3, "door");
         break;
+    case 0x26: /* Also used for comic emphasis in field 314. */
+    case 0x52: /* Billy's shots in fields 297 and 332 */
+        if (id == 0x26 && (fieldMapNumber & 0xFFF) == 314) break;
+        rumbleAdd(0.23f * gain, 0.46f * gain, 0, 1, 5, "gunshot");
+        break;
+    case 0x88: /* drive and brake, e.g. the inclined lift in 357 */
+    case 0x89:
+        rumbleAdd(0.33f * gain, 0.15f * gain, 0, 2, 6, "machinery");
+        break;
     case 0x8C:
     case 0x8D:
     case 0x8E:
         rumbleAdd(0.44f * gain, 0.16f * gain, 0, 2, 7, "heavy step");
+        break;
+    case 0x113: /* flagship's cannon, fields 182 and 287 */
+        rumbleAdd(0.64f * gain, 0.48f * gain, 0, 2, 9, "cannon");
         break;
     case 0x114:
     case 0x115:
@@ -125,8 +227,8 @@ void rumbleGameKeyOn(unsigned int voices) {
     for (int i = 0; i < sfx->m14_trackCount; i++) {
         const SoundTrack* t = &sfx->m94_tracks[i];
         unsigned int v = t->m27_voice;
-        if (v < 24 && (voices & (1u << v)) && (t->m0_flags & 1) && spuVoiceOwners[v] == &t->m30_voice) {
-            soundEffect(t, i & 1);
+        if (ownsVoice(t) && (voices & (1u << v))) {
+            soundEffect(t, i);
         }
     }
 }
@@ -178,9 +280,28 @@ static int absMax3(int a, int b, int c) {
     return a > b ? (a > c ? a : c) : (b > c ? b : c);
 }
 
+/* The two lightning strikes in field 56 are in the XA soundtrack. Follow
+ * the movie's own 15 Hz frame clock in both regions, so a skip cuts the
+ * roll short and a held frame can't fire another attack. */
+static void thunder(float* large, float* small) {
+    int movie[5];
+    if (!regionalMovieIdentity(movie) || movie[1] != 1) return;
+    int clip = movie[2], frame = movie[4];
+    if (clip != 1 && clip != 2) return;
+    int start = clip == 1 ? 9 : 138;
+    if (frame < start || frame >= start + 30) return;
+    int age = frame - start;
+    float crack = clamp01(1.0f - age / 6.0f);
+    float roll = clamp01(age / 15.0f) * clamp01((30 - age) / 15.0f);
+    float low = 0.45f * crack + 0.29f * roll;
+    if (low > *large) *large = low;
+    if (0.18f * crack > *small) *small = 0.18f * crack;
+}
+
 void rumbleGamePoll(float* large, float* small) {
     static int shown = -1;
     int mode = pcWideGetMode(), amp = 0;
+    pollMotors(mode);
     float shake = 0;
     if (mode == PC_WIDE_BATTLE && battleVar2 != NULL) {
         int deathblow = battleVar2->m2E4_deathblowCompleted != 0;
@@ -204,6 +325,7 @@ void rumbleGamePoll(float* large, float* small) {
     }
     *large = 0.85f * shake;
     *small = 0.35f * shake;
+    thunder(large, small);
     if (amp != shown) {
         rumbleLog("rumble: %s camera shake %d (%.0f%%)", mode == PC_WIDE_BATTLE ? "battle" : "field", amp, shake * 100);
         shown = amp;
@@ -216,5 +338,6 @@ void rumbleGameStateLoaded(void) {
     if (photoActive()) return; /* the same battle, with the motors already stopped */
     __builtin_memset(knockedOut, 0, sizeof(knockedOut));
     deathblowWas = 0;
+    rumbleGameResetSounds();
     rumbleStopAll();
 }

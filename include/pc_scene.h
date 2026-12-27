@@ -76,6 +76,13 @@ void pcSceneOrigin(int x, int z);
  * without it has none. */
 void pcSceneSpeaker(int focusZ);
 
+/* The acting fighter and targets as a slot mask (zero between turns), and
+ * every visible fighter's depth in the drawn view (zero if absent). Both
+ * sides of a focus transition use this frame's camera. Once per battle
+ * frame before pcSceneDepth, when the display needs it. */
+int pcSceneBattleFocusWanted(void);
+void pcSceneBattleFocus(unsigned subjects, const int depth[11]);
+
 /* Whether the script holds the scene (a scripted shot: the player has no
  * control of the field). There the depth of field keeps the character
  * sprites sharp while nobody speaks (pcSceneSpeaker): its focus is where the

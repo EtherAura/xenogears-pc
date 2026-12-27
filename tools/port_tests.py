@@ -1033,7 +1033,8 @@ class Runner:
                  expect=r"pad: port 1 is xboxone \(c0de:0002\), played last")
         d = self.scratch("pad_keyboard", "pad_profiletest-keyboard")
         self.run("pad_profiletest-keyboard", b / "pad_profiletest", d, "keyboard", target="pad_profiletest")
-        for case in ("single", "pair", "transfer"):
+        for case in ("single", "pair", "transfer", "keypad-comma-single", "keypad-comma-pair",
+                     "keypad-comma-lowercase"):
             modes = ("keyboard-persist-write", "keyboard-persist-read")
             d = self.scratch(f"pad_keyboard_persist_{case}", *(f"pad_profiletest-{mode}-{case}" for mode in modes))
             for mode in modes:

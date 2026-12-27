@@ -818,6 +818,46 @@ static void pcBattleSceneSave(void) {
     hwClockHold(0);
 }
 
+/* battleTickMain stops the time bars for exactly one turn. Outside it the
+ * turn byte may be zero (also a valid party slot) or a one-based index.
+ * In an animation use the mask the game selected for this step, including
+ * area attacks and healing. Never use a party cursor for an enemy. */
+extern u8 currentBattleMode, makeBattleTimeProgress;
+static unsigned pcBattleSubjects(void) {
+    unsigned actor, targets = 0;
+    if (makeBattleTimeProgress) return 0;
+    actor = battleVar2->m2D3_currentEntityTurn;
+    if (actor >= 11) return 0;
+    if (jumpAnimationControlStruct != NULL && battleVar2->m2DA_indexInBattleVar48 != 0) {
+        targets = currentJumpAnimationBitMask;
+    } else if (actor < 3) {
+        int menu = battleVar2->m2DD_currentActiveBattleMenu;
+        unsigned target = menu == 5 || menu == 25 ? battleVar2->m2E8_currentTarget
+                                                   : battleVar2->m0_entityMenus[actor].m3C_currentTarget;
+        if (target < 11) targets = 1u << target;
+    }
+    if (!targets || (targets & ~0x7ffu)) return 0;
+    return (1u << actor) | targets;
+}
+
+static void pcBattleFocus(const MATRIX* m) {
+    int i, depth[11] = {0};
+    if (currentBattleMode != 1 || !battleVar2 || !pcSceneBattleFocusWanted()) return;
+    for (i = 0; i < 11; i++) {
+        const SpriteActorCore* a;
+        int x, y, z;
+        if (!isBattleSlotFilled.m0_isBattleSlotFilled[i] || battleBssBlock.m4_visualEntities[i].m3_hidden) continue;
+        a = battleBssBlock.m8C8C_spriteActorCores[i];
+        if (!a) continue;
+        /* The sprite core gives the feet even for Gears. Aim halfway up. */
+        x = a->m0_position.vx >> 16;
+        y = (a->m0_position.vy >> 16) - a->m36_height / 2;
+        z = a->m0_position.vz >> 16;
+        depth[i] = ((m->m[2][0] * x + m->m[2][1] * y + m->m[2][2] * z) >> 12) + m->t[2];
+    }
+    pcSceneBattleFocus(pcBattleSubjects(), depth);
+}
+
 static void pcBattleSceneDepth(void) {
     MATRIX* m = &pcBattleDrawnMatrix;
     OTag* ot = battleBssBlock.m8C50_currentRenderStruct->m70_ot;
@@ -828,6 +868,7 @@ static void pcBattleSceneDepth(void) {
     h = ReadGeomScreen();
     hwClockHold(0);
     pcSceneView(m->m, m->t, h, pcBattleDrawnCx, pcBattleDrawnCy, 0x10000);
+    pcBattleFocus(m);
     pcScenePlace(PC_SCENE_BATTLE);
     pcSceneDepth(ot, 0x1000, 0, 0, 4 << gDepthDivider, &ot[2], focus, -1);
 }

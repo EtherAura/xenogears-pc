@@ -9595,6 +9595,29 @@ msgstr ""
 "Включите «Кнопки состояний», чтобы сохранять в выбранный слот сочетанием "
 "Select+R1 и загружать его сочетанием Select+L1."
 
+#: port/src/ui/options.cpp
+msgid "Compare effects"
+msgstr "Сравнить эффекты"
+
+#: port/src/ui/sections.cpp
+msgid "hold to hide scene effects"
+msgstr "удерживайте, чтобы скрыть эффекты сцены"
+
+#: port/src/ui/options.cpp
+msgid "Battle focus"
+msgstr "Фокус в бою"
+
+#: port/src/ui/options.cpp
+msgid "With Depth of field on, keep the acting fighter and their targets in focus. Between turns the focus follows the camera."
+msgstr "При включённой глубине резкости действующий боец и его цели остаются в фокусе. Между ходами фокус следует за камерой."
+
+#: port/src/ui/options.cpp
+msgid "Reflections"
+msgstr "Отражения"
+
+#: port/src/ui/options.cpp
+msgid "Reflect nearby scenery and characters on selected water and polished floors. Water ripples and floors give a softer reflection. Try the tavern in Lahan."
+msgstr "В некоторых местах вода и гладкий пол отражают окружение и персонажей. На воде отражение колышется, а на полу оно мягче. Попробуйте в таверне Лахана."
 
 #~ msgid "Sleep"
 #~ msgstr "Сон"
@@ -10043,6 +10066,210 @@ msgstr "Нет"
 #, c-format
 msgid "Now: %s (the default)."
 msgstr "Сейчас: %s (по умолчанию)."
+
+#: port/src/ui/place_names.cpp
+msgid "Lahan Village"
+msgstr "Деревня Lahan"
+
+#: port/src/ui/place_names.cpp
+msgid "Citan's House"
+msgstr "Дом Citan"
+
+#: port/src/ui/place_names.cpp
+msgid "Elly's memories"
+msgstr "Воспоминания Elly"
+
+#: port/src/ui/place_names.cpp
+msgid "Dazil"
+msgstr "Dazil"
+
+#: port/src/ui/place_names.cpp
+msgid "Aveh Desert"
+msgstr "Пустыня Aveh"
+
+#: port/src/ui/place_names.cpp
+msgid "Aveh transport"
+msgstr "Транспорт Aveh"
+
+#: port/src/ui/place_names.cpp
+msgid "Stalactite Cavern"
+msgstr "Сталактитовая пещера"
+
+#: port/src/ui/place_names.cpp
+msgid "Bart's Lair"
+msgstr "Логово Bart"
+
+#: port/src/ui/place_names.cpp
+msgid "Bledavik"
+msgstr "Bledavik"
+
+#: port/src/ui/place_names.cpp
+msgid "Bledavik sewers"
+msgstr "Канализация Bledavik"
+
+#: port/src/ui/place_names.cpp
+msgid "Ramsus' memories"
+msgstr "Воспоминания Ramsus"
+
+#: port/src/ui/place_names.cpp
+msgid "Gebler headquarters"
+msgstr "Штаб-квартира Gebler"
+
+#: port/src/ui/place_names.cpp
+msgid "Aveh mountains"
+msgstr "Горы Aveh"
+
+#: port/src/ui/place_names.cpp
+msgid "Gebler flagship"
+msgstr "Флагман Gebler"
+
+#: port/src/ui/place_names.cpp
+msgid "Yggdrasil"
+msgstr "Yggdrasil"
+
+#: port/src/ui/place_names.cpp
+msgid "Nortune"
+msgstr "Nortune"
+
+#: port/src/ui/place_names.cpp
+msgid "Nortune palace"
+msgstr "Дворец Nortune"
+
+#: port/src/ui/place_names.cpp
+msgid "Fei's memories"
+msgstr "Воспоминания Fei"
+
+#: port/src/ui/place_names.cpp
+msgid "Goliath Factory"
+msgstr "Завод Goliath"
+
+#: port/src/ui/place_names.cpp
+msgid "Goliath"
+msgstr "Goliath"
+
+#: port/src/ui/place_names.cpp
+msgid "Shevat battleship"
+msgstr "Линкор Shevat"
+
+#: port/src/ui/place_names.cpp
+msgid "Open sea"
+msgstr "Открытое море"
+
+#: port/src/ui/place_names.cpp
+msgid "Thames"
+msgstr "Thames"
+
+#: port/src/ui/place_names.cpp
+msgid "Gebler destroyer"
+msgstr "Эсминец Gebler"
+
+#: port/src/ui/place_names.cpp
+msgid "Orphanage"
+msgstr "Сиротский приют"
+
+#: port/src/ui/place_names.cpp
+msgid "Ethos excavation"
+msgstr "Раскопки Ethos"
+
+#: port/src/ui/place_names.cpp
+msgid "Zeboim ruins"
+msgstr "Руины Zeboim"
+
+#: port/src/ui/place_names.cpp
+msgid "Babel Tower"
+msgstr "Вавилонская башня"
+
+#: port/src/ui/place_names.cpp
+msgid "Shevat palace"
+msgstr "Дворец Shevat"
+
+#: port/src/ui/place_names.cpp
+msgid "Nisan mausoleum"
+msgstr "Мавзолей Nisan"
+
+#: port/src/ui/place_names.cpp
+msgid "Fort Jasper"
+msgstr "Fort Jasper"
+
+#: port/src/ui/place_names.cpp
+msgid "Gate Generator 1"
+msgstr "Gate Generator 1"
+
+#: port/src/ui/place_names.cpp
+msgid "Sargasso Point"
+msgstr "Sargasso Point"
+
+#: port/src/ui/place_names.cpp
+msgid "Gate Generator 3"
+msgstr "Gate Generator 3"
+
+#: port/src/ui/place_names.cpp
+msgid "Krelian's laboratory"
+msgstr "Лаборатория Krelian"
+
+#: port/src/ui/place_names.cpp
+msgid "Soylent System"
+msgstr "Soylent System"
+
+#: port/src/ui/place_names.cpp
+msgid "Etrenank"
+msgstr "Etrenank"
+
+#: port/src/ui/place_names.cpp
+msgid "Solaris third class"
+msgstr "Третий класс Solaris"
+
+#: port/src/ui/place_names.cpp
+msgid "Taura's House"
+msgstr "Дом Taura"
+
+#: port/src/ui/place_names.cpp
+msgid "Mahanon"
+msgstr "Mahanon"
+
+#: port/src/ui/place_names.cpp
+msgid "Ignas Soylent System"
+msgstr "Soylent System в Ignas"
+
+#: port/src/ui/place_names.cpp
+msgid "Anima Relic 2"
+msgstr "Anima Relic 2"
+
+#: port/src/ui/place_names.cpp
+msgid "Golgoda"
+msgstr "Golgoda"
+
+#: port/src/ui/place_names.cpp
+msgid "Lacan's memories"
+msgstr "Воспоминания Lacan"
+
+#: port/src/ui/place_names.cpp
+msgid "Point of Sephirot"
+msgstr "Point of Sephirot"
+
+#: port/src/ui/place_names.cpp
+msgid "Snowfield Hideout"
+msgstr "Убежище в снегах"
+
+#: port/src/ui/place_names.cpp
+msgid "Merkava"
+msgstr "Merkava"
+
+#: port/src/ui/place_names.cpp
+msgid "Ending"
+msgstr "Концовка"
+
+#: port/src/ui/place_names.cpp
+msgid "In a battle"
+msgstr "В бою"
+
+#: port/src/ui/place_names.cpp
+msgid "In the menu"
+msgstr "В меню"
+
+#: port/src/ui/place_names.cpp
+msgid "During a movie"
+msgstr "Во время ролика"
 
 #: port/src/ui/sections.cpp
 msgid "Now: none, the game's own."
@@ -14493,6 +14720,12 @@ msgid ""
 "Like his status screen, the item shop shows Billy's attack as 60%% of his combined handgun and "
 "shotgun power. Battle damage is unchanged."
 msgstr "Как и на экране статуса, в магазине предметов атака Billy равна 60%% суммарной мощности пистолета и дробовика. Урон в бою не меняется."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"With fixes on, loading a save in the Nisan shop late in the story offers the same stock as walking in. "
+"Off keeps the original's earlier stock until you leave the shop."
+msgstr "При включённых исправлениях после загрузки сохранения в магазине Nisan на позднем этапе сюжета ассортимент такой же, как при входе в магазин. Если выключено, остаётся более ранний ассортимент оригинала, пока вы не выйдете из магазина."
 
 msgid "page up/down"
 msgstr "на страницу вверх/вниз"

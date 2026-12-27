@@ -152,6 +152,9 @@ layout(push_constant) uniform Hi {
     int sampleY;
     int sampleStride;
     uint sampleEpoch;
+#ifdef FUSED
+    uint sampleHalf;
+#endif
 #endif
 } pc;
 #ifdef MSAA
@@ -159,8 +162,13 @@ layout(push_constant) uniform Hi {
 // until this ordered run ends so adjacent faces and translucent overlaps
 // see each sample's original colour, mask and seam coverage.
 layout(constant_id = 1) const uint sampleCount = 4u;
-layout(set = 2, binding = 0, std430) coherent buffer SampleStamps { uint sampleStamps[]; };
-layout(set = 2, binding = 1, std430) coherent buffer SceneSamples { uint sceneSamples[]; };
+#ifdef FUSED
+#define MSAA_SET 3
+#else
+#define MSAA_SET 2
+#endif
+layout(set = MSAA_SET, binding = 0, std430) coherent buffer SampleStamps { uint sampleStamps[]; };
+layout(set = MSAA_SET, binding = 1, std430) coherent buffer SceneSamples { uint sceneSamples[]; };
 #endif
 #ifdef TILE_IMAGE
 // At Auto's 1x level, texel and output grids coincide. Specializing this
@@ -171,6 +179,7 @@ layout(constant_id = 0) const int fixedScale = 0;
 #define HI_SCALE pc.n
 #endif
 
+layout(location = 2) flat in uint vMode;
 #ifdef DEPTH
 // The scene's depth image (scene.c, vk.c gvkSceneBegin): for each pixel of
 // the frame being drawn, the view depth of what replaced it last, in 1/16
@@ -185,7 +194,7 @@ layout(set = 2, binding = 0, r32ui) uniform coherent uimage2D wideSceneDepth;
 #endif
 layout(location = 14) noperspective in float vInvZ;
 #include "wet.glsl"
-const uint DEPTH_FIGURE = 0x40000000u;
+const uint DRAW_REFLECT = 0x800000u;
 // Marks (gpu_internal.h SCENE_Z_LIT, SCENE_Z_WET): a primitive the game lights itself gives its pixels DEPTH_LIT; a
 // blended one leaves the depth under it and gives it DEPTH_WET. The vertices' depth came multiplied by 2^24 or
 // 2^48, so its inverse is smaller than any real depth's (under 2^-23, under 2^-47).
@@ -193,23 +202,24 @@ const uint DEPTH_LIT = 0x20000000u;
 const float MARK_LIT_UNDER = 1.1920929e-7, MARK_WET_UNDER = 7.1054274e-15;
 bool depthWets() { return vInvZ != 0.0 && abs(vInvZ) < MARK_WET_UNDER; }
 // The depth a fragment that replaces its pixel gives it.
+uint reflectionMark() { return (vMode & DRAW_REFLECT) != 0u ? DEPTH_REFLECT : 0u; }
 uint depthWord() {
     if (vInvZ > 1.5) return DEPTH_SHARP;
     float inverse = abs(vInvZ);
-    uint mark = 0u;
+    uint mark = reflectionMark();
     if (inverse < MARK_WET_UNDER) inverse *= 281474976710656.0; // its own opaque texels: no mark
-    else if (inverse < MARK_LIT_UNDER) { inverse *= 16777216.0; mark = DEPTH_LIT; }
+    else if (inverse < MARK_LIT_UNDER) { inverse *= 16777216.0; mark |= DEPTH_LIT; }
     return uint(clamp(16.0 / inverse + 0.5, 1.0, 2.6e8)) | mark | (vInvZ < 0.0 ? DEPTH_FIGURE : 0u);
 }
 uint depthUnder(uint d, bool blended, uint semiMode) {
     if (!blended || !depthWets()) return d;
-    return wetDepth(d, semiMode, semiMode == 1u ? depthWord() : 0u);
+    uint surface = semiMode == 1u ? depthWord() : reflectionMark();
+    return wetDepth(d, semiMode, surface);
 }
 #endif
 
 layout(location = 0) in vec2 vUV;
 layout(location = 1) noperspective in vec3 vColor;
-layout(location = 2) flat in uint vMode;
 layout(location = 3) flat in uint vTex;
 layout(location = 4) flat in uint vTexWindow;
 layout(location = 5) flat in uint vClipMin;
@@ -656,7 +666,7 @@ bool hiKeeps(uint dst, uint mode) {
 
 // Full-resolution interlock and priority draws with only native texels can drop the
 // sample, capture and colour-mode branches. Keep the scale dynamic.
-#if (defined(INTERLOCK) || defined(DIRECT)) && !defined(COARSE) && !defined(MSAA)
+#if (defined(INTERLOCK) || defined(DIRECT)) && !defined(COARSE)
 layout(constant_id = 2) const bool nativeTrueColor = false;
 #else
 const bool nativeTrueColor = false;
@@ -894,11 +904,7 @@ void main() {
         if (write && (mode & DRAW_FRINGE) != 0u && (imageLoad(DST, p).r & COVERED) != 0u)
             discard;
 #endif
-#ifdef FUSED
         if (write && (mode & DRAW_TEXTURED) != 0u) {
-#else
-        if ((mode & DRAW_TEXTURED) != 0u) {
-#endif
             // The texel in hi-res texel units (texel * N + sub-texel).
             ivec2 h = ivec2(floor(uvAt * float(n)));
             ivec2 lo = ivec2(int(vUVMin << 16) >> 16, int(vUVMin) >> 16);
@@ -1125,39 +1131,218 @@ void main() {
 #endif
 #endif
 #elif defined(FUSED)
-    BEGIN_ORDERED();
-    if (write && writeNative) {
-        uint dst = imageLoad(hiVram, p).r;
-        if (hiKeeps(dst, mode)) {
-            imageStore(hiVram, p, uvec4(hiPixel(dst, p, q, mode, resolved, fill, raw, semi, semiMode,
-                                               dithered, front8, front5, maskOut, emission)));
-#ifdef DEPTH
-            ivec2 dp = p - pc.depthOrigin;
-            if (all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) {
-                if (vInvZ != 0.0 && !semi && textCover >= 1.0)
-                    imageStore(sceneDepth, dp, uvec4(depthWord()));
-                else if (semi && depthWets())
-                    imageStore(sceneDepth, dp, uvec4(depthUnder(imageLoad(sceneDepth, dp).r, true, semiMode)));
-            }
+    bool opaque = !semi && textCover >= 1.0 &&
+        (mode & (DRAW_FRINGE | DRAW_CHECK_MASK)) == 0u &&
+        (resolved || (mode & (DRAW_SURFACE | DRAW_FILL)) != 0u);
+#ifdef MSAA
+    uint allSamples = (1u << sampleCount) - 1u;
+    uint coverageMask = uint(gl_SampleMaskIn[0]) & allSamples;
+    opaque = opaque && coverageMask == allSamples;
 #endif
+    bool sameOpaque = nativeTrueColor || pc.color == 0 || raw || !dithered || resolved || (mode & DRAW_FILL) != 0u;
+    uint wideOpaqueWord = write && writeWide && opaque ?
+        hiPixel(0u, wp, wq, mode, resolved, fill, raw, false, semiMode,
+                dithered, front8, front5, maskOut, emission) : 0u;
+    uint nativeOpaqueWord = write && writeNative && opaque ?
+        (writeWide && sameOpaque ? wideOpaqueWord :
+         hiPixel(0u, p, q, mode, resolved, fill, raw, false, semiMode,
+                 dithered, front8, front5, maskOut, emission)) : 0u;
+#ifdef DEPTH
+    bool depthReplace = vInvZ != 0.0 && !semi && textCover >= 1.0;
+    bool depthWet = semi && depthWets();
+    uint ownDepth = write && (depthReplace || (depthWet && semiMode == 1u)) ? depthWord() : reflectionMark();
+#endif
+    BEGIN_ORDERED();
+#ifdef MSAA
+    ivec2 sp = wp - ivec2(pc.sampleX, pc.sampleY);
+    uint widePoint = uint(sp.y * pc.sampleStride + sp.x);
+    bool keepSamples = pc.sampleStride != 0;
+    if (write && writeNative) {
+        uint point = widePoint + pc.sampleHalf;
+        bool ownsDepth;
+        if (opaque) {
+            if (keepSamples) sampleStamps[point] = 0u;
+            imageStore(hiVram, p, uvec4(nativeOpaqueWord));
+            ownsDepth = true;
+        } else {
+            uint dst = imageLoad(hiVram, p).r;
+            bool split = keepSamples && sampleStamps[point] == pc.sampleEpoch;
+            ownsDepth = hiKeeps(dst, mode);
+            if (coverageMask == allSamples && !split) {
+                if (ownsDepth)
+                    imageStore(hiVram, p, uvec4(hiPixel(dst, p, q, mode, resolved, fill, raw, semi, semiMode,
+                                                        dithered, front8, front5, maskOut, emission)));
+            } else if (!split) {
+                uint front = ownsDepth ? hiPixel(dst, p, q, mode, resolved, fill, raw, semi, semiMode,
+                                                 dithered, front8, front5, maskOut, emission) : dst;
+                uint covered = uint(bitCount(coverageMask));
+                uint uncovered = sampleCount - covered;
+                ivec3 sum = rgb8(front) * int(covered) + rgb8(dst) * int(uncovered);
+                uint energy = (front >> HDR_SHIFT) * covered + (dst >> HDR_SHIFT) * uncovered;
+                bool first = (coverageMask & 1u) != 0u;
+                uint flags = (first ? front : dst) & (MASK | COVERED);
+                ownsDepth = first && ownsDepth;
+                if (keepSamples) {
+                    uint at = point * sampleCount;
+                    for (uint s = 0u; s < sampleCount; ++s)
+                        sceneSamples[at + s] = (coverageMask & (1u << s)) != 0u ? front : dst;
+                    sampleStamps[point] = pc.sampleEpoch;
+                }
+                uint hdr = ((energy + sampleCount / 2u) / sampleCount) << HDR_SHIFT;
+                imageStore(hiVram, p, uvec4(pack8((sum + int(sampleCount / 2u)) / int(sampleCount)) | flags | hdr));
+            } else {
+                uint at = point * sampleCount;
+                ivec3 sum = ivec3(0);
+                uint energy = 0u, flags = 0u;
+                for (uint s = 0u; s < sampleCount; ++s) {
+                    uint word = sceneSamples[at + s];
+                    bool replace = (coverageMask & (1u << s)) != 0u && hiKeeps(word, mode);
+                    if (replace)
+                        word = hiPixel(word, p, q, mode, resolved, fill, raw, semi, semiMode,
+                                       dithered, front8, front5, maskOut, emission);
+                    sceneSamples[at + s] = word;
+                    sum += rgb8(word);
+                    energy += word >> HDR_SHIFT;
+                    if (s == 0u) {
+                        flags = word & (MASK | COVERED);
+                        ownsDepth = replace;
+                    }
+                }
+                sampleStamps[point] = pc.sampleEpoch;
+                uint hdr = ((energy + sampleCount / 2u) / sampleCount) << HDR_SHIFT;
+                imageStore(hiVram, p, uvec4(pack8((sum + int(sampleCount / 2u)) / int(sampleCount)) | flags | hdr));
+            }
         }
+#ifdef DEPTH
+        ivec2 dp = p - pc.depthOrigin;
+        if (ownsDepth && depthReplace &&
+            all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) {
+            imageStore(sceneDepth, dp, uvec4(ownDepth));
+        } else if (ownsDepth && depthWet &&
+                   all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) {
+            imageStore(sceneDepth, dp, uvec4(wetDepth(imageLoad(sceneDepth, dp).r, semiMode, ownDepth)));
+        }
+#endif
     }
     if (write && writeWide) {
-        uint dst = imageLoad(hiWide, wp).r;
-        if (hiKeeps(dst, mode)) {
-            imageStore(hiWide, wp, uvec4(hiPixel(dst, wp, wq, mode, resolved, fill, raw, semi, semiMode,
-                                                dithered, front8, front5, maskOut, emission)));
+        uint point = widePoint;
+        bool ownsDepth;
+        if (opaque) {
+            if (keepSamples) sampleStamps[point] = 0u;
+            imageStore(hiWide, wp, uvec4(wideOpaqueWord));
+            ownsDepth = true;
+        } else {
+            uint dst = imageLoad(hiWide, wp).r;
+            bool split = keepSamples && sampleStamps[point] == pc.sampleEpoch;
+            ownsDepth = hiKeeps(dst, mode);
+            if (coverageMask == allSamples && !split) {
+                if (ownsDepth)
+                    imageStore(hiWide, wp, uvec4(hiPixel(dst, wp, wq, mode, resolved, fill, raw, semi, semiMode,
+                                                         dithered, front8, front5, maskOut, emission)));
+            } else if (!split) {
+                uint front = ownsDepth ? hiPixel(dst, wp, wq, mode, resolved, fill, raw, semi, semiMode,
+                                                 dithered, front8, front5, maskOut, emission) : dst;
+                uint covered = uint(bitCount(coverageMask));
+                uint uncovered = sampleCount - covered;
+                ivec3 sum = rgb8(front) * int(covered) + rgb8(dst) * int(uncovered);
+                uint energy = (front >> HDR_SHIFT) * covered + (dst >> HDR_SHIFT) * uncovered;
+                bool first = (coverageMask & 1u) != 0u;
+                uint flags = (first ? front : dst) & (MASK | COVERED);
+                ownsDepth = first && ownsDepth;
+                if (keepSamples) {
+                    uint at = point * sampleCount;
+                    for (uint s = 0u; s < sampleCount; ++s)
+                        sceneSamples[at + s] = (coverageMask & (1u << s)) != 0u ? front : dst;
+                    sampleStamps[point] = pc.sampleEpoch;
+                }
+                uint hdr = ((energy + sampleCount / 2u) / sampleCount) << HDR_SHIFT;
+                imageStore(hiWide, wp, uvec4(pack8((sum + int(sampleCount / 2u)) / int(sampleCount)) | flags | hdr));
+            } else {
+                uint at = point * sampleCount;
+                ivec3 sum = ivec3(0);
+                uint energy = 0u, flags = 0u;
+                for (uint s = 0u; s < sampleCount; ++s) {
+                    uint word = sceneSamples[at + s];
+                    bool replace = (coverageMask & (1u << s)) != 0u && hiKeeps(word, mode);
+                    if (replace)
+                        word = hiPixel(word, wp, wq, mode, resolved, fill, raw, semi, semiMode,
+                                       dithered, front8, front5, maskOut, emission);
+                    sceneSamples[at + s] = word;
+                    sum += rgb8(word);
+                    energy += word >> HDR_SHIFT;
+                    if (s == 0u) {
+                        flags = word & (MASK | COVERED);
+                        ownsDepth = replace;
+                    }
+                }
+                sampleStamps[point] = pc.sampleEpoch;
+                uint hdr = ((energy + sampleCount / 2u) / sampleCount) << HDR_SHIFT;
+                imageStore(hiWide, wp, uvec4(pack8((sum + int(sampleCount / 2u)) / int(sampleCount)) | flags | hdr));
+            }
+        }
 #ifdef DEPTH
+        ivec2 dp = wp - pc.wideDepthOrigin;
+        if (ownsDepth && depthReplace &&
+            all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.wideDepthSize))) {
+            imageStore(wideSceneDepth, dp, uvec4(ownDepth));
+        } else if (ownsDepth && depthWet &&
+                   all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.wideDepthSize))) {
+            imageStore(wideSceneDepth, dp, uvec4(wetDepth(imageLoad(wideSceneDepth, dp).r, semiMode, ownDepth)));
+        }
+#endif
+    }
+#else
+    if (write && writeNative) {
+        bool ownsDepth;
+        if (opaque) {
+            imageStore(hiVram, p, uvec4(nativeOpaqueWord));
+            ownsDepth = true;
+        } else {
+            uint dst = imageLoad(hiVram, p).r;
+            ownsDepth = hiKeeps(dst, mode);
+            if (ownsDepth) {
+                imageStore(hiVram, p, uvec4(hiPixel(dst, p, q, mode, resolved, fill, raw, semi, semiMode,
+                                                    dithered, front8, front5, maskOut, emission)));
+            }
+        }
+#ifdef DEPTH
+        if (ownsDepth) {
+            ivec2 dp = p - pc.depthOrigin;
+            if (all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) {
+                if (depthReplace)
+                    imageStore(sceneDepth, dp, uvec4(ownDepth));
+                else if (depthWet)
+                    imageStore(sceneDepth, dp, uvec4(wetDepth(imageLoad(sceneDepth, dp).r, semiMode, ownDepth)));
+            }
+        }
+#endif
+    }
+    if (write && writeWide) {
+        bool ownsDepth;
+        if (opaque) {
+            imageStore(hiWide, wp, uvec4(wideOpaqueWord));
+            ownsDepth = true;
+        } else {
+            uint dst = imageLoad(hiWide, wp).r;
+            ownsDepth = hiKeeps(dst, mode);
+            if (ownsDepth) {
+                imageStore(hiWide, wp, uvec4(hiPixel(dst, wp, wq, mode, resolved, fill, raw, semi, semiMode,
+                                                     dithered, front8, front5, maskOut, emission)));
+            }
+        }
+#ifdef DEPTH
+        if (ownsDepth) {
             ivec2 dp = wp - pc.wideDepthOrigin;
             if (all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.wideDepthSize))) {
-                if (vInvZ != 0.0 && !semi && textCover >= 1.0)
-                    imageStore(wideSceneDepth, dp, uvec4(depthWord()));
-                else if (semi && depthWets())
-                    imageStore(wideSceneDepth, dp, uvec4(depthUnder(imageLoad(wideSceneDepth, dp).r, true, semiMode)));
+                if (depthReplace)
+                    imageStore(wideSceneDepth, dp, uvec4(ownDepth));
+                else if (depthWet)
+                    imageStore(wideSceneDepth, dp, uvec4(wetDepth(imageLoad(wideSceneDepth, dp).r, semiMode, ownDepth)));
             }
-#endif
         }
+#endif
     }
+#endif
     END_ORDERED();
 #else
     // These opaque fragments replace the destination's colour and flags.
@@ -1174,6 +1359,11 @@ void main() {
     uint opaqueWord = write && opaque ?
         hiPixel(0u, p, q, mode, resolved, fill, raw, false, semiMode,
                 dithered, front8, front5, maskOut, emission) : 0u;
+#endif
+#ifdef DEPTH
+    bool depthReplace = vInvZ != 0.0 && !semi && textCover >= 1.0;
+    bool depthWet = semi && depthWets();
+    uint ownDepth = write && (depthReplace || (depthWet && semiMode == 1u)) ? depthWord() : reflectionMark();
 #endif
     BEGIN_ORDERED();
     if (write) for (int by = 0; by < extent.y; by++) for (int bx = 0; bx < extent.x; bx++) {
@@ -1263,12 +1453,12 @@ void main() {
         // A fragment that replaces the pixel owns its depth; one that
         // blends (semi) or only smooths a text edge leaves it.
         ivec2 dp = pp - pc.depthOrigin;
-        if (ownsDepth && vInvZ != 0.0 && !semi && textCover >= 1.0 &&
+        if (ownsDepth && depthReplace &&
             all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) {
-            imageStore(sceneDepth, dp, uvec4(depthWord()));
-        } else if (ownsDepth && semi && depthWets() &&
+            imageStore(sceneDepth, dp, uvec4(ownDepth));
+        } else if (ownsDepth && depthWet &&
                    all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) {
-            imageStore(sceneDepth, dp, uvec4(depthUnder(imageLoad(sceneDepth, dp).r, true, semiMode)));
+            imageStore(sceneDepth, dp, uvec4(wetDepth(imageLoad(sceneDepth, dp).r, semiMode, ownDepth)));
         }
 #endif
     }

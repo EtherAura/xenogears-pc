@@ -64,7 +64,14 @@ static int highNext;         /* its high halfword is still to come */
 
 static uint8_t iq[2][64];    /* [0] Y1-Y4, [1] Cr and Cb */
 static int16_t scaleTable[64];
+static int32_t scale13[64];  /* derived: scaleTable[i] >> 3 */
 static uint32_t tableIndex;
+
+static void rebuildScale13(void) {
+    for (int i = 0; i < 64; i++) {
+        scale13[i] = scaleTable[i] >> 3;
+    }
+}
 
 static int depth;            /* 0 = 4bpp, 1 = 8bpp, 2 = 24bpp, 3 = 15bpp */
 static int colour;
@@ -117,23 +124,60 @@ static int clamp8(int32_t v) {
  * are arithmetic, as on every compiler the port supports. */
 static void idct(int8_t* out) {
     int32_t t[64];
+    uint32_t colMask = 0;
+    int32_t acAny = 0;
 
     for (int col = 0; col < 8; col++) {
-        for (int x = 0; x < 8; x++) {
-            int32_t sum = 0;
-            for (int z = 0; z < 8; z++) {
-                sum += coef[z * 8 + col] * (scaleTable[z * 8 + x] >> 3);
+        int32_t c0 = coef[col];
+        int32_t c1 = coef[8 + col], c2 = coef[16 + col], c3 = coef[24 + col];
+        int32_t c4 = coef[32 + col], c5 = coef[40 + col], c6 = coef[48 + col], c7 = coef[56 + col];
+        int32_t tail = c1 | c2 | c3 | c4 | c5 | c6 | c7;
+        acAny |= tail | (col != 0 ? c0 : 0);
+        if ((c0 | tail) == 0) {
+            memset(&t[col * 8], 0, 8 * sizeof(int32_t));
+            continue;
+        }
+        colMask |= 1u << col;
+        int32_t* dst = &t[col * 8];
+        if (tail == 0) {
+            for (int x = 0; x < 8; x++) {
+                dst[x] = (c0 * scale13[x] + 0x4000) >> 15;
             }
-            t[col * 8 + x] = (sum + 0x4000) >> 15;
+        } else {
+            for (int x = 0; x < 8; x++) {
+                int32_t sum = c0 * scale13[x] + c1 * scale13[8 + x] + c2 * scale13[16 + x] +
+                              c3 * scale13[24 + x] + c4 * scale13[32 + x] + c5 * scale13[40 + x] +
+                              c6 * scale13[48 + x] + c7 * scale13[56 + x];
+                dst[x] = (sum + 0x4000) >> 15;
+            }
         }
     }
-    for (int y = 0; y < 8; y++) {
-        for (int x = 0; x < 8; x++) {
-            int32_t sum = 0;
-            for (int z = 0; z < 8; z++) {
-                sum += t[z * 8 + y] * (scaleTable[z * 8 + x] >> 3);
+    if (acAny == 0) {
+        for (int y = 0; y < 8; y++) {
+            int32_t ty = t[y];
+            int8_t* row = out + y * 8;
+            for (int x = 0; x < 8; x++) {
+                row[x] = (int8_t)clamp8((ty * scale13[x] + 0x4000) >> 15);
             }
-            out[y * 8 + x] = (int8_t)clamp8((sum + 0x4000) >> 15);
+        }
+        return;
+    }
+    for (int y = 0; y < 8; y++) {
+        int32_t r0 = t[y], r1 = t[8 + y], r2 = t[16 + y], r3 = t[24 + y];
+        int32_t r4 = t[32 + y], r5 = t[40 + y], r6 = t[48 + y], r7 = t[56 + y];
+        int8_t* row = out + y * 8;
+        if ((colMask & 0xF0u) == 0) {
+            for (int x = 0; x < 8; x++) {
+                int32_t sum = r0 * scale13[x] + r1 * scale13[8 + x] + r2 * scale13[16 + x] + r3 * scale13[24 + x];
+                row[x] = (int8_t)clamp8((sum + 0x4000) >> 15);
+            }
+        } else {
+            for (int x = 0; x < 8; x++) {
+                int32_t sum = r0 * scale13[x] + r1 * scale13[8 + x] + r2 * scale13[16 + x] +
+                              r3 * scale13[24 + x] + r4 * scale13[32 + x] + r5 * scale13[40 + x] +
+                              r6 * scale13[48 + x] + r7 * scale13[56 + x];
+                row[x] = (int8_t)clamp8((sum + 0x4000) >> 15);
+            }
         }
     }
 }
@@ -229,26 +273,69 @@ static int to4(int v, int sign) {
  * saturates (psx-spx: "probably also some 9bit limit"). */
 static void emitColour(uint8_t* out) {
     int sign = (command >> 26) & 1;
-    uint16_t stp = (command & 0x02000000) ? 0x8000 : 0;
 
-    for (int y = 0; y < 16; y++) {
-        for (int x = 0; x < 16; x++) {
-            int c = (y >> 1) * 8 + (x >> 1);
-            int cr = planes[0][c];
-            int cb = planes[1][c];
-            int l = planes[2 + (y >> 3) * 2 + (x >> 3)][(y & 7) * 8 + (x & 7)];
-            int r = clamp8(l + ((((359 * cr) >> 5) + 4) >> 3));
-            int g = clamp8(l + ((((-183 * cr) >> 5) + ((-88 * cb) >> 5) + 4) >> 3));
-            int b = clamp8(l + ((((454 * cb) >> 5) + 4) >> 3));
-            if (depth == 2) {
-                int add = sign ? 0 : 128;
-                *out++ = (uint8_t)(r + add);
-                *out++ = (uint8_t)(g + add);
-                *out++ = (uint8_t)(b + add);
-            } else {
-                uint16_t px = (uint16_t)(to5(r, sign) | to5(g, sign) << 5 | to5(b, sign) << 10 | stp);
-                *out++ = (uint8_t)px;
-                *out++ = (uint8_t)(px >> 8);
+    if (depth == 2) {
+        int add = sign ? 0 : 128;
+        for (int cy = 0; cy < 8; cy++) {
+            int y0 = cy * 2;
+            const int8_t* crRow = &planes[0][cy * 8];
+            const int8_t* cbRow = &planes[1][cy * 8];
+            const int8_t* yL0 = &planes[2 + (cy >> 2) * 2][(y0 & 7) * 8];
+            const int8_t* yR0 = &planes[3 + (cy >> 2) * 2][(y0 & 7) * 8];
+            uint8_t* row0 = out + y0 * 16 * 3;
+            uint8_t* row1 = row0 + 16 * 3;
+            for (int cx = 0; cx < 8; cx++) {
+                int cr = crRow[cx];
+                int cb = cbRow[cx];
+                int dr = (((359 * cr) >> 5) + 4) >> 3;
+                int dg = (((-183 * cr) >> 5) + ((-88 * cb) >> 5) + 4) >> 3;
+                int db = (((454 * cb) >> 5) + 4) >> 3;
+                const int8_t* yb = (cx < 4 ? yL0 : yR0) + ((cx & 3) << 1);
+                uint8_t* p0 = row0 + cx * 6;
+                uint8_t* p1 = row1 + cx * 6;
+                int l00 = yb[0], l01 = yb[1], l10 = yb[8], l11 = yb[9];
+                p0[0] = (uint8_t)(clamp8(l00 + dr) + add);
+                p0[1] = (uint8_t)(clamp8(l00 + dg) + add);
+                p0[2] = (uint8_t)(clamp8(l00 + db) + add);
+                p0[3] = (uint8_t)(clamp8(l01 + dr) + add);
+                p0[4] = (uint8_t)(clamp8(l01 + dg) + add);
+                p0[5] = (uint8_t)(clamp8(l01 + db) + add);
+                p1[0] = (uint8_t)(clamp8(l10 + dr) + add);
+                p1[1] = (uint8_t)(clamp8(l10 + dg) + add);
+                p1[2] = (uint8_t)(clamp8(l10 + db) + add);
+                p1[3] = (uint8_t)(clamp8(l11 + dr) + add);
+                p1[4] = (uint8_t)(clamp8(l11 + dg) + add);
+                p1[5] = (uint8_t)(clamp8(l11 + db) + add);
+            }
+        }
+    } else {
+        uint16_t stp = (command & 0x02000000) ? 0x8000 : 0;
+        for (int cy = 0; cy < 8; cy++) {
+            int y0 = cy * 2;
+            const int8_t* crRow = &planes[0][cy * 8];
+            const int8_t* cbRow = &planes[1][cy * 8];
+            const int8_t* yL0 = &planes[2 + (cy >> 2) * 2][(y0 & 7) * 8];
+            const int8_t* yR0 = &planes[3 + (cy >> 2) * 2][(y0 & 7) * 8];
+            uint8_t* row0 = out + y0 * 16 * 2;
+            uint8_t* row1 = row0 + 16 * 2;
+            for (int cx = 0; cx < 8; cx++) {
+                int cr = crRow[cx];
+                int cb = cbRow[cx];
+                int dr = (((359 * cr) >> 5) + 4) >> 3;
+                int dg = (((-183 * cr) >> 5) + ((-88 * cb) >> 5) + 4) >> 3;
+                int db = (((454 * cb) >> 5) + 4) >> 3;
+                const int8_t* yb = (cx < 4 ? yL0 : yR0) + ((cx & 3) << 1);
+                uint8_t* p0 = row0 + cx * 4;
+                uint8_t* p1 = row1 + cx * 4;
+                int ls[4] = {yb[0], yb[1], yb[8], yb[9]};
+                uint8_t* dsts[4] = {p0, p0 + 2, p1, p1 + 2};
+                for (int q = 0; q < 4; q++) {
+                    int l = ls[q];
+                    uint16_t px = (uint16_t)(to5(clamp8(l + dr), sign) | to5(clamp8(l + dg), sign) << 5 |
+                                             to5(clamp8(l + db), sign) << 10 | stp);
+                    dsts[q][0] = (uint8_t)px;
+                    dsts[q][1] = (uint8_t)(px >> 8);
+                }
             }
         }
     }
@@ -398,6 +485,7 @@ void mdecFeed(const uint32_t* words, uint32_t count) {
         while (nextWord(&w)) {
             for (int i = 0; i < 2; i++, w >>= 16) {
                 scaleTable[tableIndex] = (int16_t)w;
+                scale13[tableIndex] = scaleTable[tableIndex] >> 3;
                 tableIndex = (tableIndex + 1) & 63;
             }
         }
@@ -541,6 +629,7 @@ void mdecDecoderPartSwap(void* blob) {
     SWAP(qscale);
     SWAP(coef);
     SWAP(planes);
+    rebuildScale13();
 }
 #undef SWAP
 
@@ -587,7 +676,10 @@ void mdecStateIo(XgState* s) {
             feedLeft = 0;
         }
     }
-    if (xgStateLoading(s) && !zagzigReady) {
-        makeZagzig(); /* a block may be under way: its order table first */
+    if (xgStateLoading(s)) {
+        rebuildScale13();
+        if (!zagzigReady) {
+            makeZagzig(); /* a block may be under way: its order table first */
+        }
     }
 }

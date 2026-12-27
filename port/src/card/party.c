@@ -293,10 +293,8 @@ int xgPartyMemberInfo(const XgPartyRecord* r, int k, XgPartyMember* out) {
     return 1;
 }
 
-/* Name c's character codes (u16 each, 0 ends them) as the game decodes them
- * (decodeCharacterNames, decodeCharacterCodes). 0 if a code is past the
- * table, a glyph is none, or the bytes do not fit with their terminator. */
-static int decodeName(const uint8_t* src, const uint8_t* codes, uint8_t* out) {
+/* As the game decodes them (decodeCharacterNames, decodeCharacterCodes). */
+int xgPartyDecodeName(const uint8_t src[XG_PARTY_NAME], const uint8_t* codes, uint8_t out[XG_PARTY_NAME]) {
     int n = 0;
     memset(out, 0, XG_PARTY_NAME);
     for (int j = 0; j < XG_PARTY_NAME; j += 2) {
@@ -382,7 +380,7 @@ int xgPartyPack(XgPartyRecord* out, const uint8_t* b, const int members[XG_PARTY
             const uint8_t* savedGear = b + CARD_SAVE_DATA + offsetof(MenuSaveGame, m99C_gears) + gear * sizeof(MenuSaveGear);
             memcpy(out->m3B8_gearEquip[k], savedGear, XG_PARTY_GEAR_EQUIP);
         }
-        if (!decodeName(b + CARD_SAVE_NAMES + id * XG_PARTY_NAME, codes, out->m25C_names[k])) {
+        if (!xgPartyDecodeName(b + CARD_SAVE_NAMES + id * XG_PARTY_NAME, codes, out->m25C_names[k])) {
             return fail(why, XG_PARTY_BAD_NAME, k, "member %d (id %d): a name the code table cannot decode", k + 1, id);
         }
     }

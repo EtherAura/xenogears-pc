@@ -67,7 +67,10 @@
  * number (No.12 in its title), then the members' character ids in order (the
  * save's own party without them), player 1's first: party,2.12.0.2.4,1.2
  * is card 2's No.12 with Fei, Citan and Billy against card 1's No.02 as it
- * was saved. A mirror match or party vs party takes ,arena=<n> at the end:
+ * was saved. Or a <save> is hero.<level>.<id>[.<id>[.<id>]]: ready-made heroes
+ * (card/heroes.h), one to three characters 0..10 all at that level 1..99, who
+ * need no save: party,hero.50.0.2.4,hero.50.1.6.8. A mirror match or party
+ * vs party takes ,arena=<n> at the end:
  * stage n (the game's number, 0..74, one of the stage list's below), else
  * the setting arena_stage's: 800:mirror,0.2.4,arena=23 and
  * 800:party,2.12.0.2.4,1.2,arena=23 are fought on stage 23 (the Zeboim
@@ -153,6 +156,7 @@
 #include "main/game_state.h"
 #include "arena.h"
 #include "arena_roster.h"
+#include "card/heroes.h"
 #include "card/party.h"
 #include "card/saves.h"
 #include "cd/cd.h"
@@ -1362,10 +1366,57 @@ int pcArenaStartState(void) {
     return 1;
 }
 
+/* A number of a heroes' word at *text: one to three digits and nothing else; *text past it. -1: none. */
+static int heroNumber(const char** text) {
+    size_t digits = strspn(*text, "0123456789");
+    if (digits == 0 || digits > 3) return -1;
+    int v = atoi(*text);
+    *text += digits;
+    return v;
+}
+
+/* hero.<level>.<id>[.<id>[.<id>]], the whole word. 0: none (who may fight together is xgHeroParty's to say). */
+static int heroWord(const char* word, XgHeroAsk* ask) {
+    for (int k = 0; k < XG_PARTY_MEMBERS; k++) ask->members[k] = XG_PARTY_NONE;
+    if (strncmp(word, "hero.", 5) != 0) return 0;
+    word += 5;
+    ask->level = heroNumber(&word);
+    if (ask->level < 1 || ask->level > 99) return 0;
+    for (int k = 0; k < XG_PARTY_MEMBERS && *word == '.'; k++) {
+        word++;
+        ask->members[k] = heroNumber(&word);
+        if (ask->members[k] < 0 || ask->members[k] > 10) return 0;
+    }
+    return ask->members[0] != XG_PARTY_NONE && *word == '\0';
+}
+
+/* Ready-made heroes in a save's place: made with the disc's tables (pcArenaPackSave's disc), no card asked. */
+static int packHeroes(const char* word, const uint8_t* codes, const char* disc, XgPartyRecord* out) {
+    XgHeroAsk ask;
+    XgPartyWhy why;
+    if (!heroWord(word, &ask)) {
+        fprintf(stderr, "arena: ready-made heroes are hero.<level 1-99>.<id 0-10>[.<id>[.<id>]], not '%s'\n", word);
+        return 0;
+    }
+    if (codes == NULL) {
+        fprintf(stderr, "arena: %s: no character-code table (the disc)\n", word);
+        return 0;
+    }
+    if (xgHeroMake(out, disc != NULL ? xgHeroImageTables(disc) : xgHeroGameTables(), &ask, codes, &why) != XG_PARTY_OK) {
+        fprintf(stderr, "arena: %s: %s\n", word, why.text);
+        return 0;
+    }
+    pcArenaLog("party vs party: ready-made heroes at level %d, members %d,%d,%d", ask.level, out->m4_members[0],
+               out->m4_members[1], out->m4_members[2]);
+    return 1;
+}
+
 /* A party vs party <save> (the header: XG_ARENA_MATCH's, and netplay's
  * --save): its record packed from the cards as the save browser packs it
- * (port/src/ui/arena_saves.cpp), its names decoded with `codes`. */
-int pcArenaPackSave(const char* spec, const uint8_t* codes, XgPartyRecord* out) {
+ * (port/src/ui/arena_saves.cpp), or ready-made heroes', its names decoded
+ * with `codes`. */
+int pcArenaPackSave(const char* spec, const uint8_t* codes, const char* disc, XgPartyRecord* out) {
+    if (strncmp(spec, "hero", 4) == 0) return packHeroes(spec, codes, disc, out);
     int v[5] = {0, 0, 255, 255, 255};
     int n = sscanf(spec, "%d.%d.%d.%d.%d", &v[0], &v[1], &v[2], &v[3], &v[4]);
     static CardGameSave envSaves[2 * 15]; /* both cards' blocks */
@@ -1406,7 +1457,7 @@ int pcArenaPackSave(const char* spec, const uint8_t* codes, XgPartyRecord* out) 
 
 static int envParty(const char* spec, XgPartyRecord* out) {
     uint8_t codes[XG_PARTY_CODE_TABLE];
-    return pcArenaPackSave(spec, xgPartyGameCodes(codes) ? codes : NULL, out);
+    return pcArenaPackSave(spec, xgPartyGameCodes(codes) ? codes : NULL, NULL, out);
 }
 
 /* An enemy's stat percentages after its BANK.TYPE, *HP.ATTACK.ETHER.DEFENCE.ETHERDEFENCE.AGILITY (the Review

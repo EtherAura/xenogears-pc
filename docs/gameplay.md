@@ -121,10 +121,10 @@ the next slot and Shift+F9 to the previous one. Shift+F8 undoes the last load.
 Shift+F7 undoes the last save over a slot. The state it replaced is kept
 until the next such save. Memory cards are never changed by a state.
 
-Scroll through the pictures in F1 > Save states. Choose one to load it,
-save to it or delete it. New save takes the first empty slot, or the oldest
-when all are full. On a gamepad, with Save state buttons on there, Select+R1
-saves to the selected slot and Select+L1 loads it.
+Scroll through the pictures in F1 > Save states. Each says where it was made.
+Choose one to load it, save to it or delete it. New save takes the first empty
+slot, or the oldest when all are full. On a gamepad, with Save state buttons on
+there, Select+R1 saves to the selected slot and Select+L1 loads it.
 
 **Sharing between devices.** To move a portable slot to another device, open
 F1 > Save states, pick the slot, and choose **Share save state...** (on
@@ -320,9 +320,12 @@ Battling arena when the arena's own Vibration option is on. **Enhanced**
 also responds to hits taken and dealt, knock-outs, Gear impacts, deathblows
 and camera shakes in battles and fields. It pulses in time with heartbeats
 and adds feedback for heavy footsteps and landings, blasts, doors opening
-and closing, and the sound of entering battle. Use **Vibration strength**
-to adjust the intensity and **Test** to try a short pulse. You'll need a
-controller with motors on pad 1.
+and closing, and the sound of entering battle. Gear thrusters build to a
+low rumble, machinery jolts as it engages and lifts give a gentle pulse
+when they start and stop. Gunshots and cannon fire give a sharp kick.
+You can also feel thunder roll during the storm in the Aveh transport
+scene. Use **Vibration strength** to adjust the intensity and **Test**
+to try a short pulse. You'll need a controller with motors on pad 1.
 
 **F1 > Audio > Sound > Binaural audio** places instruments and panned sound
 effects across a frontal soundstage. Switch it on or off while playing to

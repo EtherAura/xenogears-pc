@@ -5,6 +5,7 @@
 #include "system/savestate_internal.h"
 #include "system/statecodec.h"
 #include "system/stateportable.h"
+#include "system/uihooks.h"
 
 #include <SDL3/SDL.h>
 #include <stdarg.h>
@@ -27,6 +28,24 @@ void presentNoticeWhy(const char* why, const char* fmt, ...) {
     vsnprintf(lastNotice, sizeof lastNotice, fmt, args);
     va_end(args);
     snprintf(lastNoticeWhy, sizeof lastNoticeWhy, "%s", why);
+}
+/* The settings menu (system/uihooks.h): none here. What the note asks its words for is kept, and a room or a movie
+ * gets some of its own (ui/place_names.cpp has the real ones: ui/test/place_namestest.cpp). */
+static struct {
+    int calls, mode, room, hasLabel;
+} lastPlace;
+void uiPlaceOfState(int mode, int room, const char* label, const char* safePlace, char* out, int size) {
+    lastPlace.calls++;
+    lastPlace.mode = mode;
+    lastPlace.room = room;
+    lastPlace.hasLabel = label != NULL;
+    if (mode == 1 && room == 650) {
+        snprintf(out, (size_t)size, "the place of room 650");
+    } else if (mode == 6) {
+        snprintf(out, (size_t)size, "a movie's words");
+    } else {
+        snprintf(out, (size_t)size, "%s", label != NULL ? label : safePlace);
+    }
 }
 static char lastLog[256];
 void stateLog(const char* fmt, ...) {
@@ -381,6 +400,116 @@ static void checkExactSlotNotice(int slot, const char* path, int sameBuild) {
     stateInfoFree(&info);
     usablePath = NULL;
     CHECK(SDL_RemovePath(path));
+}
+
+/* Where each state was made comes back from its header's numbers, this build's and another build's alike, and the
+ * corner note is asked for with them. A number that is no mode or no room is listed all the same, with its label. */
+static void checkSlotPlaces(int slot, const char* path) {
+    const uint8_t body[BODY_SIZE] = {1};
+    const struct {
+        int32_t headerMode, headerPlace;
+        const char* label;
+        int mode, room;
+        const char* note; /* NULL: the label */
+    } made[] = {
+        {1, 1, "Field 1", 1, 1, NULL},
+        {1, 0, "Field 0", 1, 0, NULL},
+        {1, 650, "Field 650", 1, 650, "the place of room 650"},
+        {1, 0xC000 + 650, "Field 49802", 1, 650, "the place of room 650"}, /* walked through in a Gear */
+        {1, 0x400, "Field 1024", 3, -1, NULL}, /* on the way to the world map */
+        {1, 0xC000 + 0x401, "Field 50177", 3, -1, NULL},
+        {2, -1, "Battle", 2, -1, NULL},
+        {3, -1, "World map", 3, -1, NULL},
+        {6, -1, "Movie", 6, -1, "a movie's words"},
+        /* wrong numbers */
+        {1, 800, "Field 800", 1, 800, NULL},
+        {1, -7, "Field", 1, -1, NULL},
+        {1, 0x10000 + 650, "Field 66186", 1, -1, NULL},
+        {2, 650, "Battle", 2, -1, NULL},
+        {99, 650, "Starting", 99, -1, NULL},
+        {-1, -1, "Starting", -1, -1, NULL},
+    };
+    int previous = stateSelectedSlot();
+
+    stateSelectSlot(slot);
+    usablePath = path;
+    for (size_t i = 0; i < sizeof made / sizeof made[0]; i++) {
+        for (int sameBuild = 0; sameBuild <= 1; sameBuild++) {
+            StateHeader header = {.savedAt = 86400, .mode = made[i].headerMode, .place = made[i].headerPlace};
+            snprintf(header.label, sizeof header.label, "%s", made[i].label);
+            memcpy(header.buildId, stateBuildId(), sizeof header.buildId);
+            header.buildId[0] ^= (uint8_t)!sameBuild;
+            CHECK(writeSaveWithMetadata(path, body, header));
+            CHECK(stateFileTrusted(path));
+
+            int before = failures;
+            XgStateInfo info;
+            CHECK(stateSlotInfo(slot, &info) == 1);
+            CHECK(info.exists == 1 && info.otherBuild == !sameBuild);
+            CHECK(info.mode == made[i].mode);
+            CHECK(info.room == made[i].room);
+            CHECK(strcmp(info.label, made[i].label) == 0);
+            stateInfoFree(&info);
+
+            char prefix[128];
+            snprintf(prefix, sizeof prefix, "Slot %d: %s\n", slot, made[i].note != NULL ? made[i].note : made[i].label);
+            memset(&lastPlace, 0, sizeof lastPlace);
+            stateNoteSlot();
+            CHECK(lastPlace.calls == 1 && lastPlace.hasLabel);
+            CHECK(lastPlace.mode == made[i].mode && lastPlace.room == made[i].room);
+            CHECK(strncmp(lastNotice, prefix, strlen(prefix)) == 0);
+            if (failures != before) {
+                fprintf(stderr, "stateslotstest: (mode %d, place %d, %s build)\n", (int)made[i].headerMode,
+                        (int)made[i].headerPlace, sameBuild ? "this" : "another");
+            }
+            CHECK(SDL_RemovePath(path));
+        }
+    }
+    usablePath = NULL;
+    stateSelectSlot(previous);
+}
+
+/* A state saved in a movie, its safe point in a room before it: the build that saved it loads the movie, another
+ * the room, and each list says so. The same from one room to the next, walked through in a Gear. */
+static void checkExactSlotPlace(int slot, const char* path, int sameBuild) {
+    const uint8_t body[BODY_SIZE] = {1};
+    const struct {
+        int32_t mode, place;
+        const char* label;
+        int room;
+    } moments[] = {{6, -1, "Movie", -1}, {1, 0xC000 + 650, "Field 49802", 650}};
+    StatePortable trailer = {.schemaHash = 1, .safePoint = 2};
+    StateHeader safe;
+    stateFillHeader(&safe, BODY_SIZE, body);
+    memcpy(safe.buildId, stateBuildId(), sizeof safe.buildId);
+    safe.buildId[0] ^= (uint8_t)!sameBuild;
+    safe.savedAt = 86400;
+    safe.vblank = 600;
+    safe.mode = 1;
+    safe.place = 15;
+    snprintf(safe.label, sizeof safe.label, "Field 15");
+
+    usablePath = path;
+    for (size_t i = 0; i < sizeof moments / sizeof moments[0]; i++) {
+        StateHeader moment = safe;
+        moment.vblank = 720;
+        moment.mode = moments[i].mode;
+        moment.place = moments[i].place;
+        snprintf(moment.label, sizeof moment.label, "%s", moments[i].label);
+        char why[256];
+        CHECK(stateFileWriteExact(path, &safe, NULL, body, &trailer, &moment, body, why, sizeof why));
+
+        XgStateInfo info;
+        CHECK(stateSlotInfo(slot, &info) == 1);
+        CHECK(info.exact == sameBuild);
+        CHECK(info.mode == (sameBuild ? moments[i].mode : 1));
+        CHECK(info.room == (sameBuild ? moments[i].room : 15));
+        CHECK(strcmp(info.label, sameBuild ? moments[i].label : "Field 15") == 0);
+        CHECK(strcmp(info.safePlace, "Field 15") == 0); /* (the shared file's name: the safe point is what it has) */
+        stateInfoFree(&info);
+        CHECK(SDL_RemovePath(path));
+    }
+    usablePath = NULL;
 }
 
 static void checkSlotMetadata(const char* slotA, const char* slotB, const char* keptB) {
@@ -804,12 +933,26 @@ static void checkSharingSlots(const char* dir) {
                 raw[224 + i] = (uint8_t)(pn >> (8 * i));
             }
             snprintf((char*)(raw + 240), 16, "evil-ver!");
+            raw[76] = 1; /* made in a room (H_MODE, H_PLACE, H_LABEL) */
+            raw[80] = 638 & 0xFF;
+            raw[81] = 638 >> 8;
+            snprintf((char*)(raw + 84), 48, "evil label");
             memcpy(raw + 256, packed, pn);
             CHECK(SDL_SaveFile(slot5, raw, 256 + pn));
             XgStateInfo badVer;
             CHECK(stateSlotInfo(5, &badVer) && !badVer.ownMac && badVer.appVersion[0] == '\0');
             CHECK(!badVer.fileAccepted);
+            /* Its label is never shown, in the list or in the corner note; its numbers say where it was made. */
+            CHECK(badVer.label[0] == '\0' && strcmp(badVer.safePlace, "Field 638") == 0);
+            CHECK(badVer.mode == 1 && badVer.room == 638);
             stateInfoFree(&badVer);
+            int previous = stateSelectedSlot();
+            stateSelectSlot(5);
+            memset(&lastPlace, 0, sizeof lastPlace);
+            stateNoteSlot();
+            CHECK(lastPlace.calls == 1 && !lastPlace.hasLabel && lastPlace.mode == 1 && lastPlace.room == 638);
+            CHECK(strcmp(lastNotice, NC_("save state", "Slot 5: Field 638")) == 0);
+            stateSelectSlot(previous);
             /* Approval survives a slot-list refresh, grants no device or raw
              * trust and follows the complete bytes, not the slot number. */
             uint8_t digest[STATE_MAC_SIZE];
@@ -1078,6 +1221,9 @@ int main(void) {
     checkTrustedSlotNotice(slotF);
     checkExactSlotNotice(7, slotG, 1);
     checkExactSlotNotice(8, slotH, 0);
+    checkSlotPlaces(7, slotG);
+    checkExactSlotPlace(7, slotG, 1);
+    checkExactSlotPlace(8, slotH, 0);
     checkSaveToEmptySlot(dir, slotD, newD, keptD, nextD);
     CHECK(bodyIs(keptB, oldB));
     checkUndoAfterOverwrite(slotB, keptB, oldB, nextD);

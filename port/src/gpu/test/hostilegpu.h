@@ -297,10 +297,14 @@ void gtePrecisionNewFrame(void) {}
 int sceneWalkOn;
 const void* sceneWalkEnvTag;
 void sceneWalkBegin(void) {}
+int sceneWalkFast(const void** envTag, const void** uiTag, const void* table[2], size_t bytes[2]) {
+    (void)envTag; (void)uiTag; (void)table; (void)bytes; return 0;
+}
 void sceneWalkTag(const void* tag) { (void)tag; }
 void sceneWalkEnd(void) {}
 int sceneMetalSheen(void) { return 0; }
 int sceneWaterGlints(void) { return 0; }
+int sceneReflectionField(void) { return -1; }
 const float* sceneUp(void) { return NULL; }
 int sceneLampHalos(void) { return 0; }
 int sceneLampShadows(void) { return 0; }

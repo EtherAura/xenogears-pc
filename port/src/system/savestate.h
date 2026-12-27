@@ -302,6 +302,7 @@ typedef struct {
     uint8_t devicePk[STATE_PK_SIZE];
     char appVersion[16];  /* releaseVersionValid() version, or "" */
     char safePlace[64];   /* numeric-derived place from mode & place (never raw header.label) */
+    int mode, room;       /* where it was made (stateMadeIn) */
     uint32_t playTime;    /* seconds */
     int thumbW, thumbH;
     const unsigned char* thumb; /* RGB888, owned by savestate.c while prompt is active; NULL if none */
@@ -318,6 +319,10 @@ void statePromptDecide(int accept, int alwaysAccept) XG_STATE_WEAK;
 
 /* Numeric-derived place text from header.mode and header.place (never raw untrusted header.label). */
 void stateFormatSafePlace(int32_t mode, int32_t place, char* out, size_t size);
+/* Where a state was made, from the same two numbers: the game's mode (system.h portGameMode) and the
+ * room (a field's number), -1 when it was not made in one. They are the file's own: any mode, and a room
+ * up to 0x3FF, may come out. ui/place_names.h has the words for them. */
+void stateMadeIn(int32_t headerMode, int32_t headerPlace, int* mode, int* room);
 
 /* A slot as F1 > States shows it. thumb: RGB888 thumbW x thumbH, malloc'd. */
 typedef struct {
@@ -331,6 +336,8 @@ typedef struct {
     uint32_t playTime; /* seconds, the game's own clock */
     char label[96];
     char safePlace[64]; /* numeric-derived place (shown for untrusted slots instead of raw label) */
+    int mode, room;    /* where the moment it loads was made (stateMadeIn), as label has it: numbers, so an
+                        * untrusted slot has them too */
     int thumbW, thumbH;
     unsigned char* thumb;
     int otherBuild;        /* saved by another build (an update, a rebuild), or by this build elsewhere (another

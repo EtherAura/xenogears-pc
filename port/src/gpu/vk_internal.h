@@ -222,7 +222,8 @@ PFN_vkGetInstanceProcAddr gvkCompatInstanceProcAddr(void);
 #define LIGHT_RANGE_GROUP_VEC4S 8 /* a group's bins for the one group to add up: light.comp 2 * RANGE_BINS floats */
 #define LIGHT_FILM 27 /* the matte and the grain, the scene's last step (xg-rgcf.5.41) */
 #define LIGHT_WATER 28 /* and 29: the light water throws, before the composite (xg-rgcf.5.39) */
-#define LIGHT_PASS_COUNT 30
+#define LIGHT_REFLECTIONS 30 /* local reflections of the prepared picture, before the composite */
+#define LIGHT_PASS_COUNT 31
 /* The lamps' shader module (light_lamps.comp, xg-rgcf.5.37, .38) counts its
  * passes from LIGHT_LAMPS (40), leaving room below for the main module's. */
 #define LIGHT_LAMPS 40
@@ -481,14 +482,16 @@ typedef struct {
     VkPipeline hiUnorderedPipeline;
     struct {
         VkPipeline draw[2][2][2][2]; /* sample count, depth, coarse raster, wide */
+        VkPipeline nativeDraw[2][2][2]; /* sample count, depth, wide (native true-colour) */
         VkBuffer scratch;
         VkDeviceMemory memory;
+        VkDeviceSize bytes, stampBytes;
         VkDescriptorPool pool;
         VkDescriptorSet set;
         VkDescriptorSetLayout storageLayout; /* ordered resolve scratch */
         VkPipelineLayout resolveLayout;
         VkPipeline resolve[2]; /* without/with depth */
-        unsigned failedDraw[2], failedResolve;
+        unsigned failedDraw[2], failedNative[2], failedResolve;
         uint32_t epoch;
         unsigned unavailable;
     } msaa;
@@ -538,7 +541,7 @@ typedef struct {
         VkDescriptorPool pool;
         /* The lighting (shaders/light.comp): its pipeline with the rest, its
          * working images at the first scene that is lit. */
-        VkPipeline light, lightPair, lightDustPair, lightClearPair, particlePair;
+        VkPipeline light, lightPair, lightDustPair, lightClearPair, particlePair, filmPair;
         /* The composite and the paired one with the light water throws, which no other pipeline has. */
         VkPipeline lightWater, lightWaterPair;
         /* Composite variants with USE_LAMPS = true (xg-rgcf.5.37), and with both WATER_LIGHT and USE_LAMPS:
@@ -992,8 +995,11 @@ int gvkDriversDropped(void);
 
 /* vk_pipelinecache.c: the one VkPipelineCache every pipeline is created through, and its file (the file's
  * layout and checks: pipelinecache.h). */
+int closingDevice(void);
 int gvkHiReady(void);       /* the hi-res copy has its pipelines, waiting for their build beside the start (vk.c) */
 void backgroundTick(void);  /* each vblank's present (the game thread): that build's results taken (vk.c) */
+void pipelineCachePreload(int headless); /* overlap file load & checksum with Vulkan instance/device setup */
+void pipelineCachePreloadCancel(void);   /* drop an unused preload on early setup failure */
 void pipelineCacheOpen(int headless);   /* once the device is there, before the first pipeline (none at a safe start) */
 VkPipelineCache pipelineCacheUse(void); /* for a creation call (any thread); VK_NULL_HANDLE when there is none */
 void pipelineCacheTick(void);           /* each vblank (the game thread): writes the file once new pipelines settle */
@@ -1109,6 +1115,7 @@ enum { SCENE_NARROW, SCENE_WIDE, SCENE_REPLAY, SCENE_TARGETS };
  * the device (sceneDestroy). */
 int sceneMake(void);
 int sceneMakeNow(int now);
+void sceneMakeStartup(void);
 int sceneBuildCollect(int wait);
 void sceneDestroy(void);
 int sceneDepthImage(int t, int w, int h);

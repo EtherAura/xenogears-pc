@@ -73,6 +73,7 @@ void cardImagesInit(void);
  * is left empty if it is set to that card's image. */
 void cardImagesReload(void);
 void cardFormatImage(uint8_t* data);       /* a freshly formatted card, as emulators create it */
+void cardHashInvalidate(int slot);         /* drop a slot's cached save-state hash after direct writes */
 int cardIsFormatted(const uint8_t* data);  /* "MC" in the header frame */
 void cardSetFrameChecksum(uint8_t* frame); /* byte 7Fh = XOR of 00h..7Eh */
 int cardFrameChecksumOk(const uint8_t* frame);

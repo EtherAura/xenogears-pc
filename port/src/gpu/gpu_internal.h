@@ -184,6 +184,7 @@ typedef struct {
 /* Motion smoothing's snapshots only (gp0.c recordPolygon, vk_interpolation.c interpolationWalkTexels):
  * the live draw kept this face within the texels its native walk sampled. Never reaches a shader. */
 #define DRAW_WALK_TEXELS 0x400000u
+#define DRAW_REFLECT 0x800000u /* a field surface identified by its texture (scene_reflections.h) */
 
 typedef struct {
     int x, y, w, h; /* VRAM area shown */
@@ -548,6 +549,7 @@ typedef struct {
     /* Metal sheen's strength (xg-rgcf.5.30) and water glints' strength and
      * how many (xg-rgcf.5.28), 0: none; the frame's time for them, seconds. */
     float sheen, glints, glintDensity, surfaceTime;
+    float reflections; /* strength on a marked surface: positive water, negative floor, zero off */
     /* The open sea may be where nothing is drawn below the horizon (glints
      * there): a field outdoors whose fill is a sea, or the world map. */
     int glintSea;
@@ -652,6 +654,7 @@ extern int sceneWalkOn;
  * walk only (NULL otherwise): the scene starts after that packet (scene.c). */
 extern const void* sceneWalkEnvTag;
 void sceneWalkBegin(void);
+int sceneWalkFast(const void** envTag, const void** uiTag, const void* table[2], size_t bytes[2]);
 void sceneWalkTag(const void* tag);
 void sceneWalkEnd(void);
 /* hires.c: the option wants the copy (at 1x too), and the GTE's table of
@@ -660,6 +663,8 @@ int sceneWantsCopy(void);
 void hiresPrecisionTable(void);
 /* The room's up in view space, of the scene being drawn; NULL: it came without a view. */
 const float* sceneUp(void);
+/* The field number for reflection texture matching, or -1 when disabled or outside a field. */
+int sceneReflectionField(void);
 /* Whether the scene being drawn is a battle (PC_SCENE_BATTLE). */
 int sceneIsBattle(void);
 /* A visible additive battle sprite in coordinates before the drawing offset. */

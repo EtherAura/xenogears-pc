@@ -267,13 +267,36 @@ static int stickThreshold(const GamepadBindings* profile) {
 
 /* ---- bindings ---- */
 
+/* A key's name in a key_<button> list: SDL's, but a word for the two whose SDL name holds the list's separator. */
+static const char* keyListName(SDL_Scancode key) {
+    switch (key) {
+    case SDL_SCANCODE_COMMA:
+        return "Comma";
+    case SDL_SCANCODE_KP_COMMA:
+        return "KeypadComma";
+    default:
+        return SDL_GetScancodeName(key);
+    }
+}
+
+static SDL_Scancode keyFromListName(const char* name) {
+    if (SDL_strcasecmp(name, "Comma") == 0) {
+        return SDL_SCANCODE_COMMA;
+    }
+    if (SDL_strcasecmp(name, "KeypadComma") == 0) {
+        return SDL_SCANCODE_KP_COMMA;
+    }
+    return SDL_GetScancodeFromName(name);
+}
+
 static void loadBindings(void) {
     if (bind.loaded) {
         return;
     }
     bind.loaded = 1;
     settingsDescribe("key_up", "key_<button>, pad_<button>: the keys (SDL key names, two at most, separated by a "
-                               "comma, or none; use Comma for the comma key) and the gamepad input "
+                               "comma, or none; use Comma for the comma key and KeypadComma for the keypad's) "
+                               "and the gamepad input "
                                "(an SDL gamepad button name, lefttrigger, "
                                "righttrigger or none) for each PS1 button");
     settingsDescribe("pad_stick_dpad", "pad_stick_dpad: 1 if the left stick also drives the D-pad");
@@ -296,7 +319,7 @@ static void loadBindings(void) {
                 if (SDL_strcasecmp(t, "none") == 0) {
                     continue;
                 }
-                SDL_Scancode code = SDL_strcasecmp(t, "Comma") == 0 ? SDL_SCANCODE_COMMA : SDL_GetScancodeFromName(t);
+                SDL_Scancode code = keyFromListName(t);
                 if (code == SDL_SCANCODE_UNKNOWN) {
                     fprintf(stderr, "pad: %s: unknown key '%s'\n", key, t);
                 } else if (padKeyReserved(code)) {
@@ -380,9 +403,8 @@ static void saveKeys(int button) {
     for (int k = 0; k < PAD_KEYS; k++) {
         SDL_Scancode code = bind.keys[button][k];
         if (code != SDL_SCANCODE_UNKNOWN) {
-            const char* name = code == SDL_SCANCODE_COMMA ? "Comma" : SDL_GetScancodeName(code);
             size_t n = strlen(value);
-            snprintf(value + n, sizeof(value) - n, "%s%s", n > 0 ? "," : "", name);
+            snprintf(value + n, sizeof(value) - n, "%s%s", n > 0 ? "," : "", keyListName(code));
         }
     }
     settingsSet(key, value[0] != '\0' ? value : "none");

@@ -68,6 +68,7 @@
 //          reaches (a pool's bed, a wall over it, a sprite standing in it),
 //          into `shadowImg`, which the shadows are done with; the composite
 //          lays the moving pattern on that;
+//   30     local reflections of the unlit scene on selected field surfaces;
 //   19     composite at the copy's resolution. Top light, shade and bounce
 //          are read from the grid pixels around: filtered where those lie on
 //          the pixel's own surface (their filtered depth is the pixel's),
@@ -119,7 +120,7 @@ layout(set = 0, binding = 4, rgba16f) uniform image2D geo;     // xyz: normal (v
 // The paired composite still needs tempA (the placed lights). The last
 // shaft pass has finished with quarterB, so use its slot for the other copy.
 layout(set = 0, binding = 11, r32ui) uniform uimage2D otherColor;
-layout(set = 0, binding = 6, r32ui) uniform readonly uimage2D otherDepth;
+layout(set = 0, binding = 6, r32ui) uniform uimage2D otherDepth;
 #endif
 layout(set = 0, binding = 5, rgba16f) uniform image2D tempA;
 layout(set = 0, binding = 6, rgba16f) uniform image2D tempB;
@@ -169,12 +170,13 @@ layout(push_constant) uniform Light {
 } pc;
 
 #include "scene_color.glsl"
+#include "defocus.glsl"
 #include "tilt_shift.glsl"
 #include "hdr.glsl"
 
 const uint DEPTH_SHARP = 0u;
 const uint DEPTH_FAR = 0xFFFFFFFFu;
-const uint DEPTH_FIGURE = 0x40000000u;
+const uint DEPTH_FIGURE = 0x40000000u, DEPTH_REFLECT = 0x80000000u;
 // hires.frag's marks (a primitive the game lights itself; a blended one over what is drawn), and the depth without any.
 const uint DEPTH_LIT = 0x20000000u, DEPTH_WET = 0x10000000u, DEPTH_VALUE = 0x0FFFFFFFu;
 const int DEBUG = 1, ALL = 2, CHARACTERS = 4; // CHARACTERS: the sprites take the lighting too (xg-rgcf.5.19)
@@ -508,20 +510,21 @@ bool flickering();
 void prepare(ivec2 t) {
     vec3 sum = vec3(0.0), source = vec3(0.0);
     float count = 0.0;
+    const float GLOW_MIN2 = GLOW_FROM * GLOW_FROM;
     for (int y = 0; y < pc.taps; y++) for (int x = 0; x < pc.taps; x++) {
         ivec2 l = t * pc.n + (ivec2(x, y) * 2 + 1) * pc.n / (2 * pc.taps);
         if (l.x >= pc.size.x || l.y >= pc.size.y) continue;
         vec3 c = light(imageLoad(color, pc.origin + l).r);
-        float code = depthCode(imageLoad(depth, l).r);
         sum += c;
         count += 1.0;
+        float peak = max(c.r, max(c.g, c.b));
+        if (peak <= GLOW_MIN2) continue;
+        float code = depthCode(imageLoad(depth, l).r);
         if (code > 0.0) {
-            float peak = max(c.r, max(c.g, c.b));
-            float k = clamp((peak - GLOW_FROM * GLOW_FROM) / (GLOW_TO * GLOW_TO - GLOW_FROM * GLOW_FROM), 0.0, 1.0);
+            float k = clamp((peak - GLOW_MIN2) / (GLOW_TO * GLOW_TO - GLOW_MIN2), 0.0, 1.0);
             source += c * (k * k * (3.0 - 2.0 * k) * backdropFade(code));
-        } else if (code < 0.0 && (pc.flags & CHARACTERS) != 0) {
+        } else if (code < 0.0 && (pc.flags & CHARACTERS) != 0 && peak > FIGURE_GLOW_FROM * FIGURE_GLOW_FROM) {
             // A sprite's: only what is near white (a lamp, a glowing blade; its pale cloth is no light).
-            float peak = max(c.r, max(c.g, c.b));
             float k = clamp((peak - FIGURE_GLOW_FROM * FIGURE_GLOW_FROM) / (1.0 - FIGURE_GLOW_FROM * FIGURE_GLOW_FROM), 0.0, 1.0);
             source += c * (FIGURE_GLOW * k * k * (3.0 - 2.0 * k));
         }
@@ -529,6 +532,9 @@ void prepare(ivec2 t) {
     count = max(count, 1.0);
     sum /= count;
     imageStore(base, t, vec4(sum, dot(sum, vec3(0.2126, 0.7152, 0.0722))));
+    ivec2 l = middle(t);
+    float code;
+    vec3 p = placeAt(l, code);
     // Firelight: the glow's source flickers where it is a fire-coloured light:
     // brighter than what is around it (eight samples twenty PS1 pixels out,
     // beyond a big fire's own flames), its
@@ -539,23 +545,20 @@ void prepare(ivec2 t) {
         vec3 halo = vec3(0.0);
         for (int k = 0; k < 8; k++) {
             vec2 d = vec2(cos(float(k) * 0.785398), sin(float(k) * 0.785398));
-            ivec2 l = clamp(middle(t) + ivec2(20.0 * d * float(pc.n)), ivec2(0), pc.size - 1);
-            around += dot(light(imageLoad(color, pc.origin + l).r), vec3(0.2126, 0.7152, 0.0722)) / 8.0;
-            l = clamp(middle(t) + ivec2(3.0 * d * float(pc.n)), ivec2(0), pc.size - 1);
-            halo += light(imageLoad(color, pc.origin + l).r) / 8.0;
+            ivec2 q = clamp(l + ivec2(20.0 * d * float(pc.n)), ivec2(0), pc.size - 1);
+            around += dot(light(imageLoad(color, pc.origin + q).r), vec3(0.2126, 0.7152, 0.0722)) / 8.0;
+            q = clamp(l + ivec2(3.0 * d * float(pc.n)), ivec2(0), pc.size - 1);
+            halo += light(imageLoad(color, pc.origin + q).r) / 8.0;
         }
         float fire = smoothstep(1.3, 2.0, own / max(around, 1.0e-3)) * warmth(0.3 * sum + 0.7 * halo);
-        float code = depthCode(imageLoad(depth, middle(t)).r);
-        if (code > 0.0 && fire > 0.0) source *= mix(1.0, flicker(place(middleAt(t), code)), fire);
+        if (code > 0.0 && fire > 0.0) source *= mix(1.0, flicker(p), fire);
     }
     imageStore(glow, t, vec4(max(source, 0.0) / count, 0.0));
 
     // The surface at the PS1 pixel's centre: the cross product of the steps
     // to its neighbours in the copy, each taken on the side where the depth
     // changes less (an outline then does not bend the normal).
-    ivec2 l = middle(t);
-    float code, ca, cb;
-    vec3 p = placeAt(l, code);
+    float ca, cb;
     vec3 normal = vec3(0.0, 0.0, -1.0);
     if (code > 0.0) {
         vec3 step2[2];
@@ -707,19 +710,23 @@ void topAndShade(ivec2 t) {
         ivec2 l = middle(t);
         vec3 p = place(middleAt(t), code);
         float reach = SHADE_REACH * pc.lens.z / pc.view.w;                              // view units
+        float reach2 = reach * reach;
         float pixels = clamp(reach * pc.view.w / code, 1.0, 40.0) * float(pc.n);        // the copy's pixels, here
         float noise = turn(t);
         for (int d = 0; d < SHADE_DIRS; d++) {
             float angle = (float(d) + noise) * (6.2831853 / float(SHADE_DIRS));
-            vec2 dir = vec2(cos(angle), sin(angle));
+            vec2 stepDir = vec2(cos(angle), sin(angle)) * pixels;
+            float jitter = 0.5 + 0.5 * fract(noise * 7.0 + float(d) * 0.37);
             for (int k = 0; k < SHADE_STEPS; k++) {
-                float along = (float(k) + 0.5 + 0.5 * fract(noise * 7.0 + float(d) * 0.37)) / float(SHADE_STEPS);
-                float sc;
-                vec3 v = placeAt(l + ivec2(dir * pixels * along), sc) - p;
+                float along = (float(k) + jitter) / float(SHADE_STEPS);
+                ivec2 sl = l + ivec2(stepDir * along);
+                if (sl.x < 0 || sl.y < 0 || sl.x >= pc.size.x || sl.y >= pc.size.y) continue;
+                float sc = depthCode(imageLoad(depth, sl).r);
                 if (sc <= 0.0) continue; // figures and empty pixels cast none
+                vec3 v = place((vec2(sl) + 0.5) / float(pc.n), sc) - p;
                 float d2 = dot(v, v);
                 float dist = sqrt(max(d2, 1.0e-6));
-                occlusion += max(dot(raw.xyz, v) / dist - SHADE_BIAS, 0.0) * max(1.0 - d2 / (reach * reach), 0.0);
+                occlusion += max(dot(raw.xyz, v) / dist - SHADE_BIAS, 0.0) * max(1.0 - d2 / reach2, 0.0);
             }
         }
         occlusion *= fade / float(SHADE_DIRS * SHADE_STEPS);
@@ -2802,7 +2809,7 @@ void particleRecord(int i) {
     if (any(isnan(at)) || any(isinf(at))) return;
     float size = (ember ? 1.0 : 0.9) * setting.z * unit * pc.view.w / v.z; // PS1 pixels
     float u = v.z > focus ? 1.0 - focus / v.z : v.z / focus - 1.0;
-    float coc = lens.z > 0.0 ? clamp((abs(u) - lens.x) * lens.y, 0.0, lens.z) : 0.0;
+    float coc = lens.z > 0.0 ? defocusRamp((abs(u) - lens.x) * lens.y / lens.z) * lens.z : 0.0;
     float radius = max(size, coc);
     float gain = level == 1 ? 0.7 : level == 2 ? 0.9 : 1.1;
     // In the tilt-shift's strips a mote fades as their blur would dim it,
@@ -3012,7 +3019,7 @@ void placeRecord(int i) {
     float baseRad = look.w * (kind == PLACE_SNOW ? (0.6 + 0.8 * r7) : 1.0);
     float own = baseRad * sizeScale * unit * pc.view.w / v.z;
     float u = v.z > focus ? 1.0 - focus / v.z : v.z / focus - 1.0;
-    float coc = lens.z > 0.0 ? clamp((abs(u) - lens.x) * lens.y, 0.0, lens.z) : 0.0;
+    float coc = lens.z > 0.0 ? defocusRamp((abs(u) - lens.x) * lens.y / lens.z) * lens.z : 0.0;
     float radius = max(own, coc);
     float dim = 1.0;
     if (lens.w > 0.0) {
@@ -3411,6 +3418,7 @@ vec3 filmMatte(vec3 c, float m) {
     vec3 d = (o - FILM_S_AT) / FILM_S_WIDTH;
     o = clamp(o + m * FILM_S * (o - FILM_S_AT) * exp(-d * d), 0.0, 1.0);
     // The shoulder: above the knee, a curve with the same slope there that reaches top at 1.
+    if (max(o.r, max(o.g, o.b)) <= FILM_KNEE) return o;
     float span = 1.0 - FILM_KNEE, room = 1.0 - m * FILM_TOP_GIVE - FILM_KNEE;
     vec3 x = clamp((o - FILM_KNEE) / span, 0.0, 1.0);
     vec3 rolled = FILM_KNEE + room * (1.0 - pow(1.0 - x, vec3(span / room)));
@@ -3481,58 +3489,365 @@ vec3 soften(ivec2 l, uint kind, vec3 c, float m) {
     return mix(c, sum * 0.25, 0.18 * m);
 }
 
+vec3 filmApplyGrain(vec3 shown, float grain, vec3 noise) {
+    float lum = dot(shown, vec3(0.2126, 0.7152, 0.0722));
+    float weight = smoothstep(0.0, 0.18, lum) * (1.0 - smoothstep(0.75, 1.0, lum)) * 0.8 +
+                   0.2 * (1.0 - smoothstep(0.85, 1.0, lum));
+    return clamp(shown + grain * weight * noise, 0.0, 1.0);
+}
+
+vec3 filmTrueBlacks(vec3 incoming, vec3 shown, int blacks) {
+    // Fade in matte and grain over the first four PS1 steps, measured
+    // before either can lift the shadows.
+    float peak = max(incoming.r, max(incoming.g, incoming.b));
+    shown = mix(incoming, shown, smoothstep(0.0, 0.14, peak));
+    // Lower the very bottom by half or one 5-bit step. Use the same
+    // scale on RGB, so even a coloured shadow keeps its hue. Ease the
+    // adjustment away by the time the brightest channel reaches 30%.
+    float v = max(shown.r, max(shown.g, shown.b));
+    const float first = 8.0 / 255.0;
+    float amount = blacks == 2 ? 1.0 : 0.5;
+    float drop = amount * first * (1.0 - smoothstep(first, 0.30, v));
+    return shown * (1.0 - drop / max(v, first));
+}
+
 void film(ivec2 l) {
     ivec2 p = pc.origin + l;
-    uint word = imageLoad(color, p).r;
     // Pass 27 uses the tap count for True blacks (0 off, 1 gentle, 2 deep).
     int blacks = pc.taps;
-    // Exact black stays untouched even at a bright edge, or under grain.
-    if (blacks != 0 && (word & 0x00FFFFFFu) == 0u) return;
-    vec3 incoming = filmColor(word);
-    vec3 shown = incoming;
+    bool matteOn = pc.strength.x > 0.0 || pc.strength.z > 0.0;
+    uint word = 0u;
+    uint rgb;
     float grain = pc.strength.y;
-    if (pc.strength.x > 0.0 || pc.strength.z > 0.0) {
-        uint kind = imageLoad(depth, l).r & 0xFF000000u;
+    vec3 incoming;
+    vec3 shown;
+    if (matteOn) {
+        // The snapshot in depth already holds the pixel's RGB and kind;
+        // defer reading color until the output actually changes.
+        uint snap = imageLoad(depth, l).r;
+        rgb = snap & 0xFFFFFFu;
+        // Exact black stays untouched even at a bright edge, or under grain.
+        if (blacks != 0 && rgb == 0u) return;
+        uint kind = snap & 0xFF000000u;
         float matte = kind == FILM_SPRITE ? pc.strength.z : pc.strength.x;
         if (kind == FILM_SPRITE) grain = pc.strength.w;
+        if (matte <= 0.0 && grain == 0.0 && blacks == 0) return;
+        incoming = filmColor(rgb);
+        shown = incoming;
         if (matte > 0.0) {
             vec3 soft = soften(l, kind, shown, matte);
             shown = kind == FILM_SPRITE ? characterMatte(shown, soft, matte) : filmMatte(soft, matte);
-        } else if (grain == 0.0 && blacks == 0) return;
-    } else if (grain != pc.strength.w) {
-        // Grain without matte runs in one pass, with the original depth.
-        uint raw = imageLoad(depth, l).r;
-        if (raw != DEPTH_FAR && (raw & DEPTH_FIGURE) != 0u) grain = pc.strength.w;
-        if (grain == 0.0 && blacks == 0) return;
+        }
+    } else {
+        if (grain != pc.strength.w) {
+            // Grain without matte runs in one pass, with the original depth.
+            uint raw = imageLoad(depth, l).r;
+            if (raw != DEPTH_FAR && (raw & DEPTH_FIGURE) != 0u) grain = pc.strength.w;
+            if (grain == 0.0 && blacks == 0) return;
+        }
+        word = imageLoad(color, p).r;
+        rgb = word & 0xFFFFFFu;
+        if (blacks != 0 && rgb == 0u) return;
+        incoming = filmColor(rgb);
+        shown = incoming;
     }
     if (grain > 0.0) {
-        float lum = dot(shown, vec3(0.2126, 0.7152, 0.0722));
-        float weight = smoothstep(0.0, 0.18, lum) * (1.0 - smoothstep(0.75, 1.0, lum)) * 0.8 +
-                       0.2 * (1.0 - smoothstep(0.85, 1.0, lum));
         vec2 q = ((vec2(l) + 0.5) / float(pc.n) + vec2(pc.layer)) / FILM_CELL;
-        shown = clamp(shown + grain * weight * filmNoise(q), 0.0, 1.0);
+        shown = filmApplyGrain(shown, grain, filmNoise(q));
     }
-    if (blacks != 0) {
-        // Fade in matte and grain over the first four PS1 steps, measured
-        // before either can lift the shadows.
-        float peak = max(incoming.r, max(incoming.g, incoming.b));
-        shown = mix(incoming, shown, smoothstep(0.0, 0.14, peak));
-        // Lower the very bottom by half or one 5-bit step. Use the same
-        // scale on RGB, so even a coloured shadow keeps its hue. Ease the
-        // adjustment away by the time the brightest channel reaches 30%.
-        float v = max(shown.r, max(shown.g, shown.b));
-        const float first = 8.0 / 255.0;
-        float amount = blacks == 2 ? 1.0 : 0.5;
-        float drop = amount * first * (1.0 - smoothstep(first, 0.30, v));
-        shown *= 1.0 - drop / max(v, first);
-    }
-    uint upper = word & 0xFF000000u; // the mask, the coverage and an HDR highlight's strength stay as they are
+    if (blacks != 0) shown = filmTrueBlacks(incoming, shown, blacks);
     uvec3 o = uvec3(shown * 255.0 + 0.5);
     uint packed = o.r | o.g << 8 | o.b << 16;
-    if (packed == (word & 0xFFFFFFu)) return;
+    if (packed == rgb) return;
+    if (matteOn) word = imageLoad(color, p).r;
+    uint upper = word & 0xFF000000u; // the mask, the coverage and an HDR highlight's strength stay as they are
     o = sceneColorMode(o, p, pc.n, pc.color, pc.ditherOrigin);
     imageStore(color, p, uvec4(upper | o.r | o.g << 8 | o.b << 16));
 }
+
+#ifdef PAIR_COMPOSITE
+void filmSnapshotPair(ivec2 l) {
+    filmSnapshot(l);
+    ivec2 other = l - pc.layer * pc.n;
+    if (all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, unpackPair(pc.taps)))) {
+        uint raw = imageLoad(otherDepth, other).r;
+        uint kind = raw == DEPTH_FAR ? 0x02000000u : raw == DEPTH_SHARP ? 0x03000000u :
+                    (raw & DEPTH_FIGURE) != 0u ? FILM_SPRITE : 0u;
+        uint rgb = imageLoad(otherColor, unpackPair(pc.pass) + other).r & 0xFFFFFFu;
+        imageStore(otherDepth, other, uvec4(rgb | kind));
+    }
+}
+
+vec3 softenOther(ivec2 other, ivec2 otherSize, uint kind, vec3 c, float m) {
+    const ivec2 stepXY[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+    int radius = max(1, (pc.n + 1) / 2);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 4; ++i) {
+        ivec2 at = clamp(other + stepXY[i] * radius, ivec2(0), otherSize - 1);
+        uint tap = imageLoad(otherDepth, at).r;
+        sum += (tap & 0xFF000000u) == kind ? filmColor(tap) : c;
+    }
+    return mix(c, sum * 0.25, 0.18 * m);
+}
+
+void filmPair(ivec2 l) {
+    ivec2 p = pc.origin + l;
+    ivec2 other = l - pc.layer * pc.n;
+    ivec2 otherSize = unpackPair(pc.taps);
+    bool inset = all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, otherSize));
+    ivec2 otherP = unpackPair(pc.pass) + other;
+    // Paired film passes True blacks (0..2) in bits 1..2 of flags, since taps holds otherSize.
+    int blacks = (pc.flags >> 1) & 3;
+    bool matteOn = pc.strength.x > 0.0 || pc.strength.z > 0.0;
+    vec2 q = ((vec2(l) + 0.5) / float(pc.n)) / FILM_CELL;
+    vec2 otherQ = ((vec2(other) + 0.5) / float(pc.n) + vec2(pc.layer)) / FILM_CELL;
+    bool sameQ = inset && all(equal(q, otherQ));
+    bool haveNoise = false;
+    vec3 noise = vec3(0.0);
+
+    if (matteOn) {
+        uint snap = imageLoad(depth, l).r;
+        uint rgb = snap & 0xFFFFFFu;
+        uint kind = snap & 0xFF000000u;
+        float matte = kind == FILM_SPRITE ? pc.strength.z : pc.strength.x;
+        float grain = kind == FILM_SPRITE ? pc.strength.w : pc.strength.y;
+        uint widePacked = rgb;
+        uint wideOutRgb = rgb;
+        bool wideChanged = false;
+        uint taps[4];
+        bool haveTaps = false;
+        if (!(blacks != 0 && rgb == 0u) && (matte > 0.0 || grain > 0.0 || blacks != 0)) {
+            vec3 incoming = filmColor(rgb);
+            vec3 shown = incoming;
+            if (matte > 0.0) {
+                const ivec2 stepXY[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+                int radius = max(1, (pc.n + 1) / 2);
+                vec3 sum = vec3(0.0);
+                for (int i = 0; i < 4; ++i) {
+                    ivec2 at = clamp(l + stepXY[i] * radius, ivec2(0), pc.size - 1);
+                    uint tap = imageLoad(depth, at).r;
+                    taps[i] = tap;
+                    sum += (tap & 0xFF000000u) == kind ? filmColor(tap) : shown;
+                }
+                haveTaps = true;
+                vec3 soft = mix(shown, sum * 0.25, 0.18 * matte);
+                shown = kind == FILM_SPRITE ? characterMatte(shown, soft, matte) : filmMatte(soft, matte);
+            }
+            if (grain > 0.0) {
+                noise = filmNoise(q);
+                haveNoise = true;
+                shown = filmApplyGrain(shown, grain, noise);
+            }
+            if (blacks != 0) shown = filmTrueBlacks(incoming, shown, blacks);
+            uvec3 o = uvec3(shown * 255.0 + 0.5);
+            widePacked = o.r | o.g << 8 | o.b << 16;
+            if (widePacked != rgb) {
+                wideChanged = true;
+                uint word = imageLoad(color, p).r;
+                uvec3 d = sceneColorMode(o, p, pc.n, pc.color, pc.ditherOrigin);
+                wideOutRgb = d.r | d.g << 8 | d.b << 16;
+                imageStore(color, p, uvec4((word & 0xFF000000u) | wideOutRgb));
+            }
+        }
+        if (!inset) return;
+        uint otherSnap = imageLoad(otherDepth, other).r;
+        uint otherRgb = otherSnap & 0xFFFFFFu;
+        if (blacks != 0 && otherRgb == 0u) return;
+        uint otherKind = otherSnap & 0xFF000000u;
+        float otherMatte = otherKind == FILM_SPRITE ? pc.strength.z : pc.strength.x;
+        float otherGrain = otherKind == FILM_SPRITE ? pc.strength.w : pc.strength.y;
+        if (otherMatte <= 0.0 && otherGrain == 0.0 && blacks == 0) return;
+        bool reuse = otherSnap == snap && (otherGrain == 0.0 || sameQ);
+        if (reuse && otherMatte > 0.0) {
+            int radius = max(1, (pc.n + 1) / 2);
+            // Narrow softens against its own frame edges; reuse wide only
+            // in the interior where all four neighbours match.
+            if (haveTaps && all(greaterThanEqual(other, ivec2(radius))) &&
+                all(lessThan(other, otherSize - radius))) {
+                const ivec2 stepXY[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+                for (int i = 0; i < 4; ++i) {
+                    if (imageLoad(otherDepth, other + stepXY[i] * radius).r != taps[i]) {
+                        reuse = false;
+                        break;
+                    }
+                }
+            } else {
+                reuse = false;
+            }
+        }
+        if (reuse) {
+            if (!wideChanged) return;
+            uint otherWord = imageLoad(otherColor, otherP).r;
+            uint outRgb = wideOutRgb;
+            if ((pc.flags & SAME_DITHER) == 0) {
+                uvec3 o = uvec3(widePacked & 255u, (widePacked >> 8) & 255u, (widePacked >> 16) & 255u);
+                o = sceneColorMode(o, otherP, pc.n, pc.color, pc.ditherOrigin);
+                outRgb = o.r | o.g << 8 | o.b << 16;
+            }
+            imageStore(otherColor, otherP, uvec4((otherWord & 0xFF000000u) | outRgb));
+            return;
+        }
+        vec3 incoming = filmColor(otherRgb);
+        vec3 shown = incoming;
+        if (otherMatte > 0.0) {
+            vec3 soft = softenOther(other, otherSize, otherKind, shown, otherMatte);
+            shown = otherKind == FILM_SPRITE ? characterMatte(shown, soft, otherMatte) : filmMatte(soft, otherMatte);
+        }
+        if (otherGrain > 0.0) {
+            vec3 n = sameQ && haveNoise ? noise : filmNoise(otherQ);
+            shown = filmApplyGrain(shown, otherGrain, n);
+        }
+        if (blacks != 0) shown = filmTrueBlacks(incoming, shown, blacks);
+        uvec3 o = uvec3(shown * 255.0 + 0.5);
+        uint packed = o.r | o.g << 8 | o.b << 16;
+        if (packed == otherRgb) return;
+        uint otherWord = imageLoad(otherColor, otherP).r;
+        o = sceneColorMode(o, otherP, pc.n, pc.color, pc.ditherOrigin);
+        imageStore(otherColor, otherP, uvec4((otherWord & 0xFF000000u) | o.r | o.g << 8 | o.b << 16));
+        return;
+    }
+
+    // Grain and/or True blacks without matte (original depth image, single dispatch).
+    float grain = pc.strength.y;
+    if (grain != pc.strength.w) {
+        uint raw = imageLoad(depth, l).r;
+        if (raw != DEPTH_FAR && (raw & DEPTH_FIGURE) != 0u) grain = pc.strength.w;
+    }
+    uint word = 0u, rgb = 0u, widePacked = 0u, wideOutRgb = 0u;
+    bool wideChanged = false;
+    bool wideActive = false;
+    if (grain > 0.0 || blacks != 0) {
+        word = imageLoad(color, p).r;
+        rgb = word & 0xFFFFFFu;
+        if (!(blacks != 0 && rgb == 0u)) {
+            wideActive = true;
+            vec3 incoming = filmColor(rgb);
+            vec3 shown = incoming;
+            if (grain > 0.0) {
+                noise = filmNoise(q);
+                haveNoise = true;
+                shown = filmApplyGrain(shown, grain, noise);
+            }
+            if (blacks != 0) shown = filmTrueBlacks(incoming, shown, blacks);
+            uvec3 o = uvec3(shown * 255.0 + 0.5);
+            widePacked = o.r | o.g << 8 | o.b << 16;
+            if (widePacked != rgb) {
+                wideChanged = true;
+                uvec3 d = sceneColorMode(o, p, pc.n, pc.color, pc.ditherOrigin);
+                wideOutRgb = d.r | d.g << 8 | d.b << 16;
+                imageStore(color, p, uvec4((word & 0xFF000000u) | wideOutRgb));
+            }
+        }
+    }
+    if (!inset) return;
+    float otherGrain = pc.strength.y;
+    if (otherGrain != pc.strength.w) {
+        uint raw = imageLoad(otherDepth, other).r;
+        if (raw != DEPTH_FAR && (raw & DEPTH_FIGURE) != 0u) otherGrain = pc.strength.w;
+    }
+    if (otherGrain == 0.0 && blacks == 0) return;
+    uint otherWord = imageLoad(otherColor, otherP).r;
+    uint otherRgb = otherWord & 0xFFFFFFu;
+    if (blacks != 0 && otherRgb == 0u) return;
+    if (wideActive && otherGrain == grain && otherRgb == rgb && (otherGrain == 0.0 || sameQ)) {
+        if (!wideChanged) return;
+        uint outRgb = wideOutRgb;
+        if ((pc.flags & SAME_DITHER) == 0) {
+            uvec3 o = uvec3(widePacked & 255u, (widePacked >> 8) & 255u, (widePacked >> 16) & 255u);
+            o = sceneColorMode(o, otherP, pc.n, pc.color, pc.ditherOrigin);
+            outRgb = o.r | o.g << 8 | o.b << 16;
+        }
+        imageStore(otherColor, otherP, uvec4((otherWord & 0xFF000000u) | outRgb));
+        return;
+    }
+    vec3 incoming = filmColor(otherRgb);
+    vec3 shown = incoming;
+    if (otherGrain > 0.0) {
+        vec3 n = sameQ && haveNoise ? noise : filmNoise(otherQ);
+        shown = filmApplyGrain(shown, otherGrain, n);
+    }
+    if (blacks != 0) shown = filmTrueBlacks(incoming, shown, blacks);
+    uvec3 o = uvec3(shown * 255.0 + 0.5);
+    uint packed = o.r | o.g << 8 | o.b << 16;
+    if (packed == otherRgb) return;
+    o = sceneColorMode(o, otherP, pc.n, pc.color, pc.ditherOrigin);
+    imageStore(otherColor, otherP, uvec4((otherWord & 0xFF000000u) | o.r | o.g << 8 | o.b << 16));
+}
+#endif
+
+#if !defined(PAIR_COMPOSITE) && !defined(NO_REFLECTIONS)
+// Pass 30. The water or floor is one of the field's tagged textures. A
+// nearer opaque face replaces its mark. Walk up each uninterrupted strip
+// to its own edge, so a post and the wall behind it have different axes.
+bool reflects(uint raw) {
+    return raw != DEPTH_FAR && (raw & DEPTH_REFLECT) != 0u;
+}
+
+void reflectScene(ivec2 t) {
+    uint raw = imageLoad(depth, middle(t)).r;
+    if (!reflects(raw)) return;
+    bool water = pc.strength.x > 0.0;
+    int limit = water ? 48 : 32;
+    int dy = 1;
+    float edge = depthCode(raw);
+    for (; dy < limit; ++dy) {
+        if (dy > t.y) return;
+        uint z = imageLoad(depth, middle(t - ivec2(0, dy))).r;
+        if (!reflects(z)) break;
+        edge = depthCode(z);
+    }
+    if (dy == limit) return;
+    ivec2 at = t + pc.layer;
+    ivec2 foot = at - ivec2(0, dy);
+    if (any(lessThan(foot, ivec2(0))) || any(greaterThanEqual(foot, pc.work))) return;
+    vec4 contact = imageLoad(geo, foot);
+    // A far backdrop at the horizon does not stand on the surface. Don't
+    // turn a flat rug on the boards into a second, inverted rug either.
+    if (contact.a == 0.0 || abs(contact.a) > 1.10 * edge) return;
+    if (!water && contact.a > 0.0 && abs(dot(contact.xyz, pc.view.xyz)) > 0.92) return;
+
+    float d = float(dy) - 0.5;
+    float time = pc.strength.y;
+    float wave = water ? sin(float(at.y) * 0.88 + 2.0 * time) +
+                         0.6 * sin(dot(vec2(at), vec2(0.11, 0.43)) - 1.3 * time) : 0.0;
+    // Move a tent kernel continuously between grid columns. Rounding
+    // the wave alone would jump from one PS1 pixel to the next.
+    int shift = int(round(wave));
+    ivec2 mirror = foot + ivec2(shift, 1 - dy);
+    float phase = wave - float(shift);
+    vec3 sum = vec3(0.0);
+    float count = 0.0;
+    for (int k = -2; k <= 2; ++k) {
+        ivec2 sampleAt = mirror + ivec2(water ? k : 2 * k, 0);
+        if (any(lessThan(sampleAt, ivec2(0))) || any(greaterThanEqual(sampleAt, pc.work))) continue;
+        // A reflection ends at the silhouette. The sky showing above a
+        // low railing must not be stretched onto the water underneath.
+        float z = imageLoad(geo, sampleAt).a;
+        if (z * contact.a <= 0.0 || abs(z - contact.a) > 0.20 * abs(contact.a)) continue;
+        float weight = water ? max(0.0, 2.0 - abs(float(k) - phase)) : 3.0 - float(abs(k));
+        sum += weight * imageLoad(base, sampleAt).rgb;
+        count += weight;
+    }
+    if (count == 0.0) return;
+    vec3 reflected = sqrt(max(sum / count, vec3(0.0)));
+    float fade = 1.0 - d / float(limit);
+    float amount = abs(pc.strength.x) * fade * fade * count / (water ? 4.0 : 9.0);
+    // Only read and write this invocation's own colour pixels. The mirror
+    // comes from prepare's immutable grid. Keep the fine silhouette of a
+    // foreground figure even where a pixel of the grid straddles its edge.
+    for (int y = 0; y < pc.n; ++y) for (int x = 0; x < pc.n; ++x) {
+        ivec2 l = t * pc.n + ivec2(x, y);
+        if (!reflects(imageLoad(depth, l).r)) continue;
+        ivec2 p = pc.origin + l;
+        uint word = imageLoad(color, p).r;
+        vec3 c = sqrt(light(word));
+        vec3 tint = 0.78 + 0.22 * c / max(0.08, max(c.r, max(c.g, c.b)));
+        vec3 shown = mix(c, reflected * tint, amount);
+        uvec3 o = sceneColorMode(uvec3(shown * 255.0 + 0.5), p, pc.n, pc.color, pc.ditherOrigin);
+        imageStore(color, p, uvec4((word & 0xFF000000u) | o.r | o.g << 8 | o.b << 16));
+    }
+}
+#endif
 
 void main() {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
@@ -3541,15 +3856,28 @@ void main() {
         if (t.x < pc.size.x && t.y < pc.size.y) particlesDraw(t);
         return;
     }
+    if (ONLY_PASS == 27) {
+        if (t.x < pc.size.x && t.y < pc.size.y) {
+            if ((pc.flags & 1) != 0) filmSnapshotPair(t);
+            else filmPair(t);
+        }
+        return;
+    }
     int b = int(pc.lens.w);
     if (b >= 0 && block[b + DUST_SLOT].x > 0.0) dustShare();
     t.x = pairColumn(t.x);
     if (t.x < pc.size.x && t.y < pc.size.y) composite(t);
 #else
     int pass = ONLY_PASS >= 0 ? ONLY_PASS : pc.pass;
+    if (ONLY_PASS == 30) {
+#ifndef NO_REFLECTIONS
+        if (all(lessThan(t, pc.size / pc.n))) reflectScene(t);
+#endif
+        return;
+    }
     if (pass == 27) {
         if (t.x < pc.size.x && t.y < pc.size.y) {
-            if (pc.flags != 0) filmSnapshot(t);
+            if ((pc.flags & 1) != 0) filmSnapshot(t);
             else film(t);
         }
         return;

@@ -475,6 +475,77 @@ static void relativePaths(void) {
             "backslashes in a missing #include: %s", ok ? "loaded" : preset.error);
 }
 
+static void pathTooLong(const char* path, const char* what) {
+    slangFree(&preset);
+    int ok = slangLoad(&preset, path);
+    EXPECTF(!ok && strstr(preset.error, "too long") && strstr(preset.error, "1023 bytes"),
+            "%s: %s%s", what, ok ? "loaded " : "", ok ? preset.pass[0].alias : preset.error);
+    EXPECTF(preset.passes == 0 && !preset.pass[0].vertex && !preset.pass[0].fragment,
+            "%s: %d passes left, want 0", what, preset.passes);
+}
+
+/* The first 1023 bytes alone name a different, working shader. */
+static void longPaths(void) {
+    char path[1024] = SUB, longer[1040], text[1200];
+    size_t n = strlen(path);
+    for (int i = 0; i < 4; i++) {
+        path[n++] = '/';
+        memset(path + n, 'd', 240);
+        n += 240;
+    }
+    int directory = SDL_CreateDirectory(path);
+    path[n++] = '/';
+    memset(path + n, 's', sizeof(path) - n - sizeof(".slang"));
+    memcpy(path + sizeof(path) - sizeof(".slang"), ".slang", sizeof(".slang"));
+    snprintf(longer, sizeof(longer), "%s.alt.slang", path);
+    EXPECT(strlen(path) == 1023 && strlen(longer) == 1033);
+    static const char first[] = "#version 450\n#pragma name Short\n" STAGES;
+    static const char second[] = "#version 450\n#pragma name Long\n" STAGES;
+    int made = directory && SDL_SaveFile(path, first, sizeof(first) - 1);
+    if (!made || !SDL_SaveFile(longer, second, sizeof(second) - 1)) {
+#if defined(_WIN32) || defined(__APPLE__)
+        printf("slangptest: SKIP creating long shader files: %s\n", SDL_GetError());
+#else
+        EXPECTF(0, "cannot create long shader files: %s", SDL_GetError());
+#endif
+    }
+    if (made) {
+        snprintf(text, sizeof(text), "shaders = 1\nshader0 = %s\n", path + sizeof(SUB));
+        writeText(SUB_BASE, text);
+        if (loads(SUB_BASE, "1023-byte shader0")) {
+            EXPECT(strcmp(preset.pass[0].path, path) == 0 && strcmp(preset.pass[0].alias, "Short") == 0);
+        }
+        loads(path, "1023-byte single shader");
+    }
+
+    /* The relative name fits. Joining it to the preset's directory does not. */
+    const char* rel = longer + sizeof(SUB);
+    snprintf(text, sizeof(text), "shaders = 1\nshader0 = %s\n", rel);
+    writeText(SUB_BASE, text);
+    pathTooLong(SUB_BASE, "1033-byte shader0");
+    snprintf(text, sizeof(text), "#reference \"%sp\"\n", rel);
+    writeText(SUB_BASE, text);
+    pathTooLong(SUB_BASE, "long #reference");
+    snprintf(text, sizeof(text), "shaders = 1\nshader0 = " SUB_SHADER "\ntextures = MASK\nMASK = %s\n", rel);
+    writeText(SUB_BASE, text);
+    pathTooLong(SUB_BASE, "long texture after a loaded pass");
+    snprintf(text, sizeof(text), "#version 450\n#include \"%s\"\n" STAGES, rel);
+    writeText(SUB "/" SUB_SHADER, text);
+    pathTooLong(SUB "/" SUB_SHADER, "long joined #include");
+    snprintf(text, sizeof(text), "#version 450\n#include \"%s\"\n" STAGES, longer);
+    writeText(SCRATCH, text);
+    pathTooLong(SCRATCH, "long #include name");
+    pathTooLong(longer, "1033-byte single shader");
+    snprintf(text, sizeof(text), "%sp", longer);
+    pathTooLong(text, "1034-byte preset");
+
+    if (SDL_GetPathInfo(longer, NULL)) EXPECT(SDL_RemovePath(longer));
+    while (strchr(path, '/')) {
+        if (SDL_GetPathInfo(path, NULL)) EXPECT(SDL_RemovePath(path));
+        *strrchr(path, '/') = '\0';
+    }
+}
+
 /* A #reference to a file in another directory, whose shader is there too */
 static void subdirectory(void) {
     static const char* const dirs[] = {COLLECTION, NESTED, NESTED "/pass", NESTED "/inc", NESTED "/lut"};
@@ -494,6 +565,7 @@ static void subdirectory(void) {
         EXPECTF(SDL_CreateDirectory(dirs[i]), "cannot make %s: %s", dirs[i], SDL_GetError());
     }
     relativePaths();
+    longPaths();
     for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
         EXPECTF(remove(own[i]) == 0, "cannot remove %s", own[i]);
     }

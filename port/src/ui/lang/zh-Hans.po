@@ -9086,6 +9086,29 @@ msgid ""
 "load it with Select+L1."
 msgstr "开启“即时存档按键”后，可用 Select+R1 保存到所选槽位，Select+L1 读取它。"
 
+#: port/src/ui/options.cpp
+msgid "Compare effects"
+msgstr "对比效果"
+
+#: port/src/ui/sections.cpp
+msgid "hold to hide scene effects"
+msgstr "按住以隐藏场景效果"
+
+#: port/src/ui/options.cpp
+msgid "Battle focus"
+msgstr "战斗对焦"
+
+#: port/src/ui/options.cpp
+msgid "With Depth of field on, keep the acting fighter and their targets in focus. Between turns the focus follows the camera."
+msgstr "开启景深时，行动中的角色及其目标保持清晰。回合之间焦点跟随镜头。"
+
+#: port/src/ui/options.cpp
+msgid "Reflections"
+msgstr "倒影"
+
+#: port/src/ui/options.cpp
+msgid "Reflect nearby scenery and characters on selected water and polished floors. Water ripples and floors give a softer reflection. Try the tavern in Lahan."
+msgstr "部分水面和光滑的地板会映出附近的景物和角色。水面上的倒影随波摇动，地板上的倒影更柔和。可以在拉汉村的酒馆里试试。"
 
 #~ msgid "Sleep"
 #~ msgstr "休眠"
@@ -9449,6 +9472,210 @@ msgstr "无"
 #, c-format
 msgid "Now: %s (the default)."
 msgstr "当前：%s（默认）。"
+
+#: port/src/ui/place_names.cpp
+msgid "Lahan Village"
+msgstr "Lahan 村"
+
+#: port/src/ui/place_names.cpp
+msgid "Citan's House"
+msgstr "Citan 的家"
+
+#: port/src/ui/place_names.cpp
+msgid "Elly's memories"
+msgstr "Elly 的回忆"
+
+#: port/src/ui/place_names.cpp
+msgid "Dazil"
+msgstr "Dazil"
+
+#: port/src/ui/place_names.cpp
+msgid "Aveh Desert"
+msgstr "Aveh 沙漠"
+
+#: port/src/ui/place_names.cpp
+msgid "Aveh transport"
+msgstr "Aveh 运输船"
+
+#: port/src/ui/place_names.cpp
+msgid "Stalactite Cavern"
+msgstr "Stalactite Cavern"
+
+#: port/src/ui/place_names.cpp
+msgid "Bart's Lair"
+msgstr "Bart 的据点"
+
+#: port/src/ui/place_names.cpp
+msgid "Bledavik"
+msgstr "Bledavik"
+
+#: port/src/ui/place_names.cpp
+msgid "Bledavik sewers"
+msgstr "Bledavik 下水道"
+
+#: port/src/ui/place_names.cpp
+msgid "Ramsus' memories"
+msgstr "Ramsus 的回忆"
+
+#: port/src/ui/place_names.cpp
+msgid "Gebler headquarters"
+msgstr "Gebler 总部"
+
+#: port/src/ui/place_names.cpp
+msgid "Aveh mountains"
+msgstr "Aveh 山地"
+
+#: port/src/ui/place_names.cpp
+msgid "Gebler flagship"
+msgstr "Gebler 旗舰"
+
+#: port/src/ui/place_names.cpp
+msgid "Yggdrasil"
+msgstr "Yggdrasil"
+
+#: port/src/ui/place_names.cpp
+msgid "Nortune"
+msgstr "Nortune"
+
+#: port/src/ui/place_names.cpp
+msgid "Nortune palace"
+msgstr "Nortune 城堡"
+
+#: port/src/ui/place_names.cpp
+msgid "Fei's memories"
+msgstr "Fei 的回忆"
+
+#: port/src/ui/place_names.cpp
+msgid "Goliath Factory"
+msgstr "Goliath 工厂"
+
+#: port/src/ui/place_names.cpp
+msgid "Goliath"
+msgstr "Goliath"
+
+#: port/src/ui/place_names.cpp
+msgid "Shevat battleship"
+msgstr "Shevat 战舰"
+
+#: port/src/ui/place_names.cpp
+msgid "Open sea"
+msgstr "外海"
+
+#: port/src/ui/place_names.cpp
+msgid "Thames"
+msgstr "Thames"
+
+#: port/src/ui/place_names.cpp
+msgid "Gebler destroyer"
+msgstr "Gebler 驱逐舰"
+
+#: port/src/ui/place_names.cpp
+msgid "Orphanage"
+msgstr "孩子们的家"
+
+#: port/src/ui/place_names.cpp
+msgid "Ethos excavation"
+msgstr "Ethos 发掘现场"
+
+#: port/src/ui/place_names.cpp
+msgid "Zeboim ruins"
+msgstr "Zeboim 遗迹"
+
+#: port/src/ui/place_names.cpp
+msgid "Babel Tower"
+msgstr "Babel 塔"
+
+#: port/src/ui/place_names.cpp
+msgid "Shevat palace"
+msgstr "Shevat 城堡"
+
+#: port/src/ui/place_names.cpp
+msgid "Nisan mausoleum"
+msgstr "Nisan 陵墓"
+
+#: port/src/ui/place_names.cpp
+msgid "Fort Jasper"
+msgstr "Fort Jasper"
+
+#: port/src/ui/place_names.cpp
+msgid "Gate Generator 1"
+msgstr "Gate Generator 1"
+
+#: port/src/ui/place_names.cpp
+msgid "Sargasso Point"
+msgstr "Sargasso Point"
+
+#: port/src/ui/place_names.cpp
+msgid "Gate Generator 3"
+msgstr "Gate Generator 3"
+
+#: port/src/ui/place_names.cpp
+msgid "Krelian's laboratory"
+msgstr "Krelian 的研究室"
+
+#: port/src/ui/place_names.cpp
+msgid "Soylent System"
+msgstr "Soylent System"
+
+#: port/src/ui/place_names.cpp
+msgid "Etrenank"
+msgstr "Etrenank"
+
+#: port/src/ui/place_names.cpp
+msgid "Solaris third class"
+msgstr "Solaris 三等区"
+
+#: port/src/ui/place_names.cpp
+msgid "Taura's House"
+msgstr "Taura 的家"
+
+#: port/src/ui/place_names.cpp
+msgid "Mahanon"
+msgstr "Mahanon"
+
+#: port/src/ui/place_names.cpp
+msgid "Ignas Soylent System"
+msgstr "Ignas 的 Soylent System"
+
+#: port/src/ui/place_names.cpp
+msgid "Anima Relic 2"
+msgstr "Anima Relic 2"
+
+#: port/src/ui/place_names.cpp
+msgid "Golgoda"
+msgstr "Golgoda"
+
+#: port/src/ui/place_names.cpp
+msgid "Lacan's memories"
+msgstr "Lacan 的回忆"
+
+#: port/src/ui/place_names.cpp
+msgid "Point of Sephirot"
+msgstr "Point of Sephirot"
+
+#: port/src/ui/place_names.cpp
+msgid "Snowfield Hideout"
+msgstr "雪原藏身处"
+
+#: port/src/ui/place_names.cpp
+msgid "Merkava"
+msgstr "Merkava"
+
+#: port/src/ui/place_names.cpp
+msgid "Ending"
+msgstr "结局"
+
+#: port/src/ui/place_names.cpp
+msgid "In a battle"
+msgstr "战斗中"
+
+#: port/src/ui/place_names.cpp
+msgid "In the menu"
+msgstr "菜单中"
+
+#: port/src/ui/place_names.cpp
+msgid "During a movie"
+msgstr "动画播放中"
 
 #: port/src/ui/sections.cpp
 msgid "Now: none, the game's own."
@@ -13414,6 +13641,12 @@ msgid ""
 "Like his status screen, the item shop shows Billy's attack as 60%% of his combined handgun and "
 "shotgun power. Battle damage is unchanged."
 msgstr "道具商店和状态画面一样，将 Billy 的手枪和散弹枪威力之和的 60%% 显示为攻击力。战斗伤害不变。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"With fixes on, loading a save in the Nisan shop late in the story offers the same stock as walking in. "
+"Off keeps the original's earlier stock until you leave the shop."
+msgstr "开启修正后，在剧情后期于 Nisan 的商店中读取存档时，商品与走进商店时相同。关闭后，离开商店前仍会保留原版较早的商品。"
 
 msgid "page up/down"
 msgstr "向上/向下翻页"

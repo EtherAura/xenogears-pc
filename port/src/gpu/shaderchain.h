@@ -98,8 +98,8 @@ void shaderChainEdit(int movie);
 /* The movies' chain: 0 the picture's, 1 none, 2 a preset of their own (the
  * built-in smoothing gives way to the picture's preset while one is in use). */
 int shaderChainMovieMode(void);
-/* The preset in use ("" when off) and the last load's result: "" when it
- * loaded (or none is set), else the error. */
+/* The selected preset ("" when off) and the last error ("" on success).
+ * A path over 1023 bytes sets an error and leaves the selection in place. */
 const char* shaderChainPath(void);
 const char* shaderChainError(void);
 /* Use this preset ("" or NULL: none); saved in the settings. Loading and

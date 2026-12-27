@@ -609,6 +609,8 @@ CdDisc* discOpen(const char* path) {
  * the game thread for 60-85 ms (in readSector at a room change, at a
  * cutscene's first Japanese audio), each a gap in the sound. Once per path
  * for the process; the thread opens the file itself and keeps nothing. */
+int quitRequested(void) __attribute__((weak));
+
 static int SDLCALL warmRun(void* arg) {
     char* path = arg;
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
@@ -616,16 +618,25 @@ static int SDLCALL warmRun(void* arg) {
     char* buffer = malloc(1 << 20);
     uint64_t began = SDL_GetTicksNS(), bytes = 0;
     size_t n;
-    while (fp != NULL && buffer != NULL && (n = fread(buffer, 1, 1 << 20, fp)) > 0) {
+    int aborted = 0;
+    while (fp != NULL && buffer != NULL) {
+        if (quitRequested != NULL && quitRequested()) {
+            aborted = 1;
+            break;
+        }
+        n = fread(buffer, 1, 1 << 20, fp);
+        if (n == 0) break;
         bytes += n;
     }
     if (fp != NULL) {
-        const char* name = path;
-        for (const char* c = path; *c != '\0'; c++) {
-            if (*c == '/' || *c == '\\') name = c + 1;
+        if (!aborted) {
+            const char* name = path;
+            for (const char* c = path; *c != '\0'; c++) {
+                if (*c == '/' || *c == '\\') name = c + 1;
+            }
+            fprintf(stderr, "cd: %s in the file cache (%.0f MB in %.1f s)\n", name,
+                    (double)bytes / (1 << 20), (double)(SDL_GetTicksNS() - began) * 1e-9);
         }
-        fprintf(stderr, "cd: %s in the file cache (%.0f MB in %.1f s)\n", name,
-                (double)bytes / (1 << 20), (double)(SDL_GetTicksNS() - began) * 1e-9);
         fclose(fp);
     }
     free(buffer);
@@ -633,9 +644,37 @@ static int SDLCALL warmRun(void* arg) {
     return 0;
 }
 
+static char* warmed[16];
+static int warmedCount;
+static int warmDeferred;
+static char* deferredWarm[16];
+static int deferredWarmCount;
+
+static void warmStartPath(const char* path) {
+    char* copy = strdup(path);
+    SDL_Thread* t = copy != NULL ? hostThreadCreate(warmRun, "disc cache", copy) : NULL;
+    if (t == NULL) {
+        free(copy);
+        return;
+    }
+    SDL_DetachThread(t);
+}
+
+void cdWarmDefer(int on) {
+    warmDeferred = on != 0;
+    if (!warmDeferred && deferredWarmCount > 0) {
+        for (int i = 0; i < deferredWarmCount; i++) {
+            if (deferredWarm[i] != NULL) {
+                warmStartPath(deferredWarm[i]);
+                free(deferredWarm[i]);
+                deferredWarm[i] = NULL;
+            }
+        }
+        deferredWarmCount = 0;
+    }
+}
+
 void discWarm(const CdDisc* disc) {
-    static char* warmed[16];
-    static int warmedCount;
     for (int i = 0; disc != NULL && i < disc->fileCount; i++) {
         const char* path = disc->paths[i];
         int seen = path == NULL;
@@ -645,15 +684,16 @@ void discWarm(const CdDisc* disc) {
         if (seen || warmedCount == (int)(sizeof(warmed) / sizeof(warmed[0]))) {
             continue;
         }
-        char* copy = strdup(path);
-        SDL_Thread* t = copy != NULL ? hostThreadCreate(warmRun, "disc cache", copy) : NULL;
-        if (t == NULL) {
-            free(copy);
+        warmed[warmedCount++] = strdup(path);
+        if (warmed[warmedCount - 1] == NULL) {
+            warmedCount--;
             continue;
         }
-        SDL_DetachThread(t);
-        warmed[warmedCount++] = strdup(path);
-        if (warmed[warmedCount - 1] == NULL) warmedCount--;
+        if (warmDeferred && deferredWarmCount < (int)(sizeof(deferredWarm) / sizeof(deferredWarm[0]))) {
+            deferredWarm[deferredWarmCount++] = strdup(path);
+        } else {
+            warmStartPath(path);
+        }
     }
 }
 

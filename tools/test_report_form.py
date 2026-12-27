@@ -15,6 +15,8 @@ GitHub's form schema" and "Syntax for issue forms").
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -42,7 +44,9 @@ FIELD_KEYS = {
 
 # A string or a character of C++ or Java code, or a comment.
 STRING_OR_COMMENT = re.compile(r'("(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')|//[^\n]*|/\*.*?\*/', re.S)
-WORD_LIST = re.compile(r'\{((?:\s*"\w+"\s*,?)+)\s*\}')
+# Quoted words in braces, the commas between them optional. White space belongs to the brace, word or comma before it,
+# never to the word after it: with two ways to match it, a list that does not close takes twice as long for each word.
+WORD_LIST = re.compile(r'\{\s*((?:"\w+"\s*(?:,\s*)?)+)\}')
 
 
 def code_of(path: Path) -> str:
@@ -109,6 +113,31 @@ class ReportForm(unittest.TestCase):
         self.assertEqual(len(labels), len(set(labels)), "a label twice")
         for name in ids:
             self.assertRegex(name, r"^[\w-]+$")
+
+
+class WordLists(unittest.TestCase):
+    """id_lists() by itself: it needs no form, so these run in a tree without one."""
+
+    def test_lists(self):
+        for code in ('{"a","b"}', '{"a", "b"}', '{"a" "b"}', '{"a""b"}', '{"a", "b",}', '{ "a" , "b" , }',
+                     '{\n    "a",\n    "b",\n}', '{\t"a"\r\n"b"\n\n}', '{{"a", "b"}}', '{"c", {"a", "b"}'):
+            with self.subTest(code=code):
+                self.assertEqual(id_lists(code), [["a", "b"]])
+        self.assertEqual(id_lists('{"a"}'), [["a"]])
+        self.assertEqual(id_lists('x = {"a", "b"}; y = {}; z = { "c" };'), [["a", "b"], ["c"]])
+
+    def test_not_lists(self):
+        for code in ("", "{}", "{ }", "{,}", '{,"a"}', '{"a",,"b"}', '{"a", , "b"}', '{"a",,}', '{"a", b}', '{"a", 1}',
+                     '{"a b"}', '{""}', '{"a}', '"a", "b"}', '{"a", "b"', '{"a", "b", ', '{"a", "b";}'):
+            with self.subTest(code=code):
+                self.assertEqual(id_lists(code), [])
+
+    def test_a_long_list_that_does_not_close(self):
+        # In a process of its own, which can be stopped: a search that never ends would hold up every other test.
+        search = "import sys, test_report_form; print(test_report_form.id_lists(sys.stdin.read()))"
+        done = subprocess.run([sys.executable, "-c", search], input='{"0"' + ' "0"' * 1000, capture_output=True,
+                              text=True, timeout=60, cwd=Path(__file__).resolve().parent)
+        self.assertEqual(done.stdout.strip(), "[]", done.stderr)
 
 
 if __name__ == "__main__":

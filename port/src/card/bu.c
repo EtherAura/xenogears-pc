@@ -112,6 +112,7 @@ static void complete(void* arg) {
         if (memcmp(dst, a->frame, CARD_FRAME) != 0) {
             memcpy(dst, a->frame, CARD_FRAME);
             c->dirty = 1;
+            cardHashInvalidate(slot);
         }
         c->flagNew = 0;
     }
@@ -488,6 +489,7 @@ static s32 openImpl(char* path, s32 mode) {
             for (int i = 0; i < nblocks; i++) {
                 memcpy(c->data + changed[i] * CARD_FRAME, before[i], CARD_FRAME);
             }
+            cardHashInvalidate(slot);
             return -1;
         }
     } else if (first == 0) {

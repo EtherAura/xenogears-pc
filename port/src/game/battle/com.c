@@ -768,6 +768,12 @@ static u8 press(u8 b) {
     pcArenaLog("COM: press %d (menu %d, ring %d, plan %d phase %d, list %d, cursor %d, vblank %u)", b,
                battleVar2->m2DD_currentActiveBattleMenu, battleVar1->mCB_drawCommandRing, T.plan, T.phase,
                battleVar1->mB7_openMenuType, battleVar1->mC6_isTargetSelectionCursorVisible, hwVSyncCount());
+    if (b <= B_UP) {
+        /* recorded as battleHandleInput records a pad's: the ring passes a closed place (Escape's, on the way
+         * to Defend) only on a second press of the same direction, which it tells by this */
+        previousNewBattleInputButton[0] = previousNewBattleInputButton[1];
+        previousNewBattleInputButton[1] = b;
+    }
     if (T.show) {
         /* a player's pace (the battle reads its input every vblank), with the sounds battleHandleInput plays for a pad */
         battleSoundEffect2(b <= B_UP ? 0x4C : b == B_CANCEL ? 0x4E : 0x4D);

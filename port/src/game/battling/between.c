@@ -273,19 +273,34 @@ static void laneRun(void* arg, int part, int parts) {
     Lanes* L = arg;
     uptr w0 = sb->diffWords * (uptr)part / (uptr)parts, w1 = sb->diffWords * (uptr)(part + 1) / (uptr)parts;
     uptr p0 = w0 << 6, p1 = w1 >= sb->diffWords ? sb->pages : w1 << 6;
-    uptr p, bytes = 0;
+    uptr bytes = 0;
+    int i;
 
-    for (p = p0; p < p1; p++) {
-        unsigned char* live;
-        uptr len;
-        if (L->mode == 1 && (L->skip[p >> 6] >> (p & 63) & 1)) continue;
-        len = pageAt(p, &live);
-        if (!len || __builtin_memcmp(live, L->image + (p << PAGE_SHIFT), len) == 0) continue;
-        if (L->mode == 0) {
-            L->out[p >> 6] |= (u64)1 << (p & 63);
-        } else {
-            __builtin_memcpy(live, L->image + (p << PAGE_SHIFT), len);
-            bytes += len;
+    for (i = 0; i < sb->segCount; i++) {
+        const Segment* g = &sb->seg[i];
+        uptr segStart = g->off >> PAGE_SHIFT;
+        uptr segPages = (g->len + PAGE_SIZE - 1) >> PAGE_SHIFT;
+        uptr segEnd = segStart + segPages;
+        uptr sp0 = p0 > segStart ? p0 : segStart;
+        uptr sp1 = p1 < segEnd ? p1 : segEnd;
+        uptr p;
+        for (p = sp0; p < sp1; p++) {
+            uptr segOff;
+            uptr len;
+            unsigned char* live;
+            const unsigned char* img;
+            if (L->mode == 1 && (L->skip[p >> 6] >> (p & 63) & 1)) continue;
+            segOff = (p - segStart) << PAGE_SHIFT;
+            len = g->len - segOff < PAGE_SIZE ? g->len - segOff : PAGE_SIZE;
+            live = g->live + segOff;
+            img = L->image + (p << PAGE_SHIFT);
+            if (__builtin_memcmp(live, img, len) == 0) continue;
+            if (L->mode == 0) {
+                L->out[p >> 6] |= (u64)1 << (p & 63);
+            } else {
+                __builtin_memcpy(live, img, len);
+                bytes += len;
+            }
         }
     }
     if (part < LANES_MAX) L->bytes[part] = bytes;
@@ -316,17 +331,22 @@ static void diffLive(const Memory* m, u64* out) {
 
 /* The set pages: the live memory into m's image (in), or m's image into the live memory. */
 static void pagesCopy(unsigned char* image, const u64* bits, int in) {
-    uptr p, bytes = 0;
+    uptr w, bytes = 0;
 
-    for (p = 0; p < sb->pages; p++) {
-        unsigned char* live;
-        uptr len;
-        if (!(bits[p >> 6] >> (p & 63) & 1)) continue;
-        len = pageAt(p, &live);
-        if (!len) continue;
-        if (in) __builtin_memcpy(image + (p << PAGE_SHIFT), live, len);
-        else __builtin_memcpy(live, image + (p << PAGE_SHIFT), len);
-        bytes += len;
+    for (w = 0; w < sb->diffWords; w++) {
+        u64 mask = bits[w];
+        while (mask) {
+            uptr p = (w << 6) + (uptr)__builtin_ctzll(mask);
+            unsigned char* live;
+            uptr len;
+            mask &= mask - 1;
+            if (p >= sb->pages) break;
+            len = pageAt(p, &live);
+            if (!len) continue;
+            if (in) __builtin_memcpy(image + (p << PAGE_SHIFT), live, len);
+            else __builtin_memcpy(live, image + (p << PAGE_SHIFT), len);
+            bytes += len;
+        }
     }
     cpuTimeBetweenBytes(0, bytes);
 }

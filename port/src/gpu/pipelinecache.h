@@ -75,11 +75,20 @@ size_t pipelineCacheFileSize(size_t payloadSize);
 size_t pipelineCacheWrite(const PipelineCacheDevice* dev, const void* payload, size_t payloadSize, void* out,
                           size_t outSize);
 
+/* 32-bit FNV-1a checksum over `data[0..size)`. */
+uint32_t pipelineCacheChecksum(const void* data, size_t size);
+
 /* Checks file[0..fileSize) for `dev`. On PIPELINE_CACHE_OK *payload points at
  * the bytes inside `file` and *payloadSize is their length; on a miss they are
  * NULL and 0. `file` may be NULL when fileSize is 0. */
 PipelineCacheResult pipelineCacheRead(const PipelineCacheDevice* dev, const void* file, size_t fileSize,
                                       const void** payload, size_t* payloadSize);
+
+/* As pipelineCacheRead, reusing a checksum already computed over the payload
+ * (haveChecksum != 0) when the file's payload length matches `checkedLength`. */
+PipelineCacheResult pipelineCacheReadChecked(const PipelineCacheDevice* dev, const void* file, size_t fileSize,
+                                             int haveChecksum, size_t checkedLength, uint32_t preChecksum,
+                                             const void** payload, size_t* payloadSize);
 
 /* A result's name, for the log. */
 const char* pipelineCacheResultName(PipelineCacheResult r);

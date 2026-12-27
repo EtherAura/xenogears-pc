@@ -139,6 +139,7 @@ static void onSignal(int sig) {
  * grace runs from the last progress seen. The time is the caller's, and ending the process too. */
 const char* quitStuckStep(uint64_t nowMs) {
     static const char* watched; /* the step the grace runs for; NULL before anything is watched */
+    static const char* watchedGpuStage;
     static uint64_t since;
     static unsigned lastProgress;
 
@@ -146,8 +147,10 @@ const char* quitStuckStep(uint64_t nowMs) {
     const char* current = step;
     if (!active && current != backupStep) return NULL;
     unsigned progress = current == backupStep && backupProgress ? backupProgress() : 0;
-    if (current != watched || progress != lastProgress) {
+    const char* gpuStage = current == gpuStep && gpuShutdownStage ? gpuShutdownStage() : NULL;
+    if (current != watched || progress != lastProgress || gpuStage != watchedGpuStage) {
         watched = current;
+        watchedGpuStage = gpuStage;
         lastProgress = progress;
         since = nowMs;
         return NULL;

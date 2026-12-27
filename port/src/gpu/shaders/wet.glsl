@@ -9,12 +9,15 @@
 // sea (335) keep theirs within a tenth. Every B + F unmarked lost the waterway; the depth test on every blend, or
 // on B + F/4 too, lost the ship's sea at the waterline; at WET_BED 0.10 the waterway gate 134 lost its glints.
 const float WET_BED = 0.12;
+const uint DEPTH_REFLECT = 0x80000000u, DEPTH_FIGURE = 0x40000000u;
 const uint DEPTH_SHARP = 0u, DEPTH_FAR = 0xFFFFFFFFu, DEPTH_WET = 0x10000000u;
 uint wetDepth(uint d, uint semiMode, uint surface, bool candidate) {
     float own = float(surface & 0x0FFFFFFFu), under = float(d & 0x0FFFFFFFu);
     bool wet = candidate && semiMode != 2u && d != DEPTH_FAR && d != DEPTH_SHARP &&
                (semiMode != 1u || abs(under - own) <= WET_BED * under);
-    return wet ? (d | DEPTH_WET) : d;
+    // A matched water texture also marks its bed for reflections. Sprites keep their own silhouette.
+    uint mirror = (d & DEPTH_FIGURE) == 0u ? surface & DEPTH_REFLECT : 0u;
+    return wet ? (d | DEPTH_WET | mirror) : d;
 }
 uint wetDepth(uint d, uint semiMode, uint surface) {
     return wetDepth(d, semiMode, surface, true);

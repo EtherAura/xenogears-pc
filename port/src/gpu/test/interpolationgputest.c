@@ -1658,18 +1658,164 @@ static void stillCorner(s16* xy, double x, double y, int z) {
     stillVertex(xy, x, y, z);
 }
 
-static void stillDraw(void) {
+/* All of an actor's cell but its corners. */
+static void stillCell(POLY_FT4* cells, int i, int* actor) {
+    POLY_FT4* p = &cells[i]; SetPolyFT4(p); SetShadeTex(p, 1);
+    int height = i ? 17 : 13;
+    p->tpage = GetTPage(0, 0, 704, 0); p->clut = GetClut(960, 480);
+    setUVWH(p, i * 16, 0, 15, height - 1);
+    pcTextureClass(p, PC_TEX_SPRITE);
+    pcSpritePosePart(cells, p, &p->x0, &p->x1, &p->x2, p->tpage, p->clut, i * 16, 0, 16, height);
+    pcInterpolationKeyType(actor, cells, (unsigned)i, p, PC_INTERP_SPRITE);
+}
+
+/* The field as the free camera draws it (system/freecam.c: its tilts and distances are the ends of its ranges or lie
+ * between them): fixed points of a room, projected as the GTE does and submitted by the model loops' tests
+ * (game/main/render.c). A corner beside the camera or behind it has no exact position, and its whole face is drawn on
+ * whole pixels, next to faces that are not. As in the field, each framebuffer has its own packets. */
+static const struct { const char* name; double turn, tilt, distance; } stillViews[] = {
+    {"turned 30 degrees", 30, 35, 1.4}, {"turned 135 degrees", 135, 35, 1.4}, {"low and close", 60, 8, 0.3}};
+enum { STILL_VIEWS = sizeof(stillViews) / sizeof(*stillViews), STILL_DISTANCE = 4096, STILL_GRID = 4, STILL_TILE = 1147 };
+static int stillView;               /* counted from 1; 0: the scene of stillFixed */
+static int stillFaces, stillWhole;  /* the ground's faces drawn, and those of them on whole pixels */
+
+/* The camera's matrix and the fraction its translation lost, as pcFieldLookAtPrecise makes them. */
+static MATRIX stillCamera(double turn, double tilt, double distance, double lost[3]) {
+    static const double at[3] = {37.3, 0, -21.6};
+    double a = turn * SDL_PI_D / 180, p = tilt * SDL_PI_D / 180;
+    double sa = SDL_sin(a), ca = SDL_cos(a), sp = SDL_sin(p), cp = SDL_cos(p);
+    const double row[3][3] = {{ca, 0, -sa}, {-sp * sa, cp, -sp * ca}, {cp * sa, sp, cp * ca}}; /* right, down, forward */
+    MATRIX m = {0};
+    for (int r = 0; r < 3; r++) {
+        double t = 0;
+        for (int c = 0; c < 3; c++) {
+            m.m[r][c] = (s16)SDL_lround(row[r][c] * 4096);
+            t -= m.m[r][c] * (at[c] - distance * row[2][c]) / 4096;
+        }
+        m.t[r] = (s32)SDL_lround(t); lost[r] = t - m.t[r];
+    }
+    return m;
+}
+
+/* A point as the GTE projects it (RTPS; the field's offset and distance; a rounded division for the GTE's table): the word
+ * held between -1024 and 1023, the quotient below 2, and an exact position only where neither limit was met (gte/gte.c
+ * precisionProjected). */
+enum { STILL_OFX = 160, STILL_OFY = 112, STILL_H = 512 };
+static int stillPoint(const MATRIX* m, const double lost[3], const SVECTOR* v, GtePrecise* p) {
+    s64 row[3]; s16 xy[2];
+    for (int r = 0; r < 3; r++)
+        row[r] = (s64)m->t[r] * 4096 + m->m[r][0] * v->vx + m->m[r][1] * v->vy + m->m[r][2] * v->vz;
+    int z = (int)SDL_clamp(row[2] >> 12, 0, 65535), exact = STILL_H < 2 * z;
+    s64 quotient = exact ? (STILL_H * 65536 + z / 2) / z : 0x1FFFF;
+    for (int r = 0; r < 2; r++) {
+        s64 at = (r ? STILL_OFY : STILL_OFX) + ((quotient * SDL_clamp(row[r] >> 12, -32768, 32767)) >> 16);
+        xy[r] = (s16)SDL_clamp(at, -1024, 1023); exact &= at == xy[r];
+    }
+    *p = (GtePrecise){.valid = exact, .screen = STILL_H, .center = {STILL_OFX * 65536, STILL_OFY * 65536}};
+    memcpy(&p->word, xy, sizeof(p->word));
+    if (exact) {
+        p->z = row[2] / 4096.0 + lost[2];
+        p->x = STILL_OFX + (row[0] / 4096.0 + lost[0]) * STILL_H / p->z;
+        p->y = STILL_OFY + (row[1] / 4096.0 + lost[1]) * STILL_H / p->z;
+    }
+    return z;
+}
+
+/* The corners go into the packet with what is known of them, as gteCopySxy leaves them. */
+static void stillStore(s16* const xy[4], const GtePrecise p[4]) {
+    for (int k = 0; k < 4; k++) { memcpy(xy[k], &p[k].word, sizeof(p[k].word)); gtePrecisionRecord(xy[k], &p[k]); }
+}
+
+static void stillProject(const MATRIX* m, const double lost[3], s16* const xy[4], const SVECTOR v[4]) {
+    GtePrecise p[4];
+    for (int k = 0; k < 4; k++) stillPoint(m, lost, &v[k], &p[k]);
+    stillStore(xy, p);
+}
+
+/* A face as a model loop submits it: 0 when the loop drops it. */
+static int stillFace(const MATRIX* m, const double lost[3], void* prim, s16* const xy[4], const SVECTOR v[4]) {
+    GtePrecise p[4];
+    int x[4], y[4], depth = 0, treatment = 0, inX = 0, inY = 0, wideX = 0, wideY = 0;
+    for (int k = 0; k < 4; k++) {
+        depth += stillPoint(m, lost, &v[k], &p[k]);
+        x[k] = (s16)p[k].word; y[k] = (s16)(p[k].word >> 16);
+        inX |= (unsigned)x[k] < 320; wideX |= PC_WIDE_UX(x[k], 320);
+        inY |= (unsigned)y[k] < 223; wideY |= PC_WIDE_UY(y[k], 223);
+    }
+    int facing = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
+    if (pcGeometryActive() && p[0].valid && p[1].valid && p[2].valid) {
+        double area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x);
+        if (facing <= 0 && area > 1e-6) treatment = PC_GEOMETRY_ONLY;
+        if (facing > 0 && area <= 1e-6) treatment = PC_GEOMETRY_HIDE;
+    }
+    if (facing <= 0 && treatment != PC_GEOMETRY_ONLY) return 0;
+    if (!(inX || wideX) || !(inY || wideY) || !(depth >> 4)) return 0;
+    stillStore(xy, p);
+    if (!inX || !inY) pcWideOnly(prim);
+    if (treatment) pcGeometryPrim(prim, treatment);
+    return 1;
+}
+
+static void stillField(OTag* tag) {
+    static struct { POLY_FT4 ground[STILL_GRID * STILL_GRID], cells[2]; POLY_G4 wall; POLY_F4 shadow; } buffers[2], *b;
+    static int owners[4];
+    b = &buffers[display.y != 0];
+    double lost[3];
+    MATRIX room = stillCamera(stillViews[stillView - 1].turn, stillViews[stillView - 1].tilt,
+                              stillViews[stillView - 1].distance * STILL_DISTANCE, lost);
+    unsigned drawn = 0;
+    stillFaces = stillWhole = 0;
+    for (int i = 0; i < STILL_GRID * STILL_GRID; i++) {
+        POLY_FT4* p = &b->ground[i]; SetPolyFT4(p); SetShadeTex(p, 1);
+        p->tpage = GetTPage(2, 0, 640, 0);
+        setUVWH(p, 0, 0, 63, 63);
+        s16 x = (s16)((i % STILL_GRID - STILL_GRID / 2) * STILL_TILE), z = (s16)((STILL_GRID / 2 - i / STILL_GRID) * STILL_TILE);
+        const SVECTOR v[4] = {{x, 0, z}, {x + STILL_TILE, 0, z}, {x, 0, z - STILL_TILE}, {x + STILL_TILE, 0, z - STILL_TILE}};
+        s16* const xy[4] = {&p->x0, &p->x1, &p->x2, &p->x3};
+        if (!stillFace(&room, lost, p, xy, v)) continue;
+        drawn |= 1u << i; stillFaces++;
+        for (int k = 0, exact = 1; k < 4 && exact; k++) {
+            u32 word; GtePrecise at; memcpy(&word, xy[k], sizeof(word));
+            exact = gtePrecisionLookup(xy[k], word, &at); stillWhole += !exact;
+        }
+        pcInterpolationKeyType(&owners[0], b->ground, (unsigned)i, p, PC_INTERP_MODEL);
+    }
+    POLY_G4* wall = &b->wall; SetPolyG4(wall);
+    setRGB0(wall, 200, 40, 24); setRGB1(wall, 90, 120, 40); setRGB2(wall, 40, 200, 90); setRGB3(wall, 180, 180, 30);
+    static const SVECTOR side[4] = {{1022, -700, 894}, {1178, -700, -294}, {1022, 0, 894}, {1178, 0, -294}};
+    s16* const wallXy[4] = {&wall->x0, &wall->x1, &wall->x2, &wall->x3};
+    int walled = stillFace(&room, lost, wall, wallXy, side);
+    if (walled) pcInterpolationKeyType(&owners[1], wall, 0, wall, PC_INTERP_MODEL);
+    /* No test for the shadow (RotAverage4) and the actor's cells, which face the camera at the actor's feet. */
+    POLY_F4* shadow = &b->shadow; SetPolyF4(shadow); SetSemiTrans(shadow, 1); setRGB0(shadow, 80, 80, 80);
+    static const SVECTOR feet = {120, 0, -80}, under[4] = {{24, 0, 16}, {216, 0, 16}, {24, 0, -176}, {216, 0, -176}};
+    s16* const shadowXy[4] = {&shadow->x0, &shadow->x1, &shadow->x2, &shadow->x3};
+    stillProject(&room, lost, shadowXy, under);
+    pcInterpolationKeyType(&owners[2], shadow, 0, shadow, PC_INTERP_SHADOW);
+    MATRIX facing = {.m = {{4096, 0, 0}, {0, 4096, 0}, {0, 0, 4096}}};
+    for (int r = 0; r < 3; r++) {
+        double t = room.t[r] + lost[r] + (room.m[r][0] * feet.vx + room.m[r][1] * feet.vy + room.m[r][2] * feet.vz) / 4096.0;
+        facing.t[r] = (s32)SDL_lround(t); lost[r] = t - facing.t[r];
+    }
+    for (int i = 0; i < 2; i++) { /* the upper cell's rows 8 to 12 lie over the lower one's clear rows */
+        POLY_FT4* p = &b->cells[i];
+        s16 top = i ? -136 : -200, bottom = i ? 0 : -96;
+        const SVECTOR v[4] = {{-64, top, 0}, {64, top, 0}, {-64, bottom, 0}, {64, bottom, 0}};
+        s16* const xy[4] = {&p->x0, &p->x1, &p->x2, &p->x3};
+        stillCell(b->cells, i, &owners[3]);
+        stillProject(&facing, lost, xy, v);
+    }
+    AddPrim(tag, &b->cells[0]); AddPrim(tag, &b->cells[1]); /* the last added is the first drawn */
+    AddPrim(tag, shadow);
+    if (walled) AddPrim(tag, wall);
+    for (int i = STILL_GRID * STILL_GRID - 1; i >= 0; i--) if (drawn & 1u << i) AddPrim(tag, &b->ground[i]);
+}
+
+static void stillFixed(OTag* tag) {
     static POLY_FT4 ground, cells[2];
     static POLY_G4 walls[3];
-    static POLY_F4 shadow, mover;
+    static POLY_F4 shadow;
     static int owners[4];
-    stillMover = stillMover == STILL_MOVER_FROM ? STILL_MOVER_TO : STILL_MOVER_FROM;
-    display.y = 256 - display.y;
-    stillDrawn = 0;
-    DRAWENV env; SetDefDrawEnv(&env, 0, display.y, 320, stillLines); PutDrawEnv(&env);
-    pcInterpolationFrameBegin(8, 0, display.y, 320, stillLines);
-    RECT r = {0, display.y, 320, stillLines}; ClearImage(&r, 0, 0, 0);
-
     /* The ground runs towards the camera and past the lower edge. */
     SetPolyFT4(&ground); SetShadeTex(&ground, 1);
     ground.tpage = GetTPage(2, 0, 640, 0);
@@ -1699,27 +1845,33 @@ static void stillDraw(void) {
     /* An actor's two cells, the upper one over the lower one's clear rows,
      * their join a fraction of a pixel off the native rows. */
     for (int i = 0; i < 2; i++) {
-        POLY_FT4* p = &cells[i]; SetPolyFT4(p); SetShadeTex(p, 1);
-        int height = i ? 17 : 13;
+        POLY_FT4* p = &cells[i];
         double top = i ? 153.42578125 : 148.05078125, bottom = i ? 164.84765625 : 156.78515625;
-        p->tpage = GetTPage(0, 0, 704, 0); p->clut = GetClut(960, 480);
+        stillCell(cells, i, &owners[3]);
         stillVertex(&p->x0, 230.25, top, 1000); stillVertex(&p->x1, 241.25, top, 1000);
         stillVertex(&p->x2, 230.25, bottom, 1000); stillVertex(&p->x3, 241.25, bottom, 1000);
-        setUVWH(p, i * 16, 0, 15, height - 1);
-        pcTextureClass(p, PC_TEX_SPRITE);
-        pcSpritePosePart(cells, p, &p->x0, &p->x1, &p->x2, p->tpage, p->clut, i * 16, 0, 16, height);
-        pcInterpolationKeyType(&owners[3], cells, (unsigned)i, p, PC_INTERP_SPRITE);
     }
+    AddPrim(tag, &cells[0]); AddPrim(tag, &cells[1]); /* the last added is the first drawn */
+    AddPrim(tag, &shadow);
+    for (int i = 2; i >= 0; i--) AddPrim(tag, &walls[i]);
+    AddPrim(tag, &ground);
+}
+
+static void stillDraw(void) {
+    static POLY_F4 mover;
+    stillMover = stillMover == STILL_MOVER_FROM ? STILL_MOVER_TO : STILL_MOVER_FROM;
+    display.y = 256 - display.y;
+    stillDrawn = 0;
+    DRAWENV env; SetDefDrawEnv(&env, 0, display.y, 320, stillLines); PutDrawEnv(&env);
+    pcInterpolationFrameBegin(8, 0, display.y, 320, stillLines);
+    RECT r = {0, display.y, 320, stillLines}; ClearImage(&r, 0, 0, 0);
     SetPolyF4(&mover); setRGB0(&mover, 248, 0, 0);
     setXYWH(&mover, stillMover, STILL_MOVER_Y, 8, STILL_MOVER_H);
     pcInterpolationKeyType(&owner, &mover, 0, &mover, PC_INTERP_MODEL);
 
     OTag tags[3]; ClearOTagR(tags, 3);
-    AddPrim(&tags[2], &mover); /* the last added is the first drawn */
-    AddPrim(&tags[2], &cells[0]); AddPrim(&tags[2], &cells[1]);
-    AddPrim(&tags[2], &shadow);
-    for (int i = 2; i >= 0; i--) AddPrim(&tags[2], &walls[i]);
-    AddPrim(&tags[2], &ground);
+    AddPrim(&tags[2], &mover); /* drawn over the scene */
+    if (stillView) stillField(&tags[2]); else stillFixed(&tags[2]);
     pcDrawSceneOTag(&tags[2], &tags[1]);
     pcInterpolationFrameEnd();
     wideVBlank(&display);
@@ -1819,6 +1971,62 @@ static int stillPictures(uint8_t* want, int* have, const char* config, const cha
     return 0;
 }
 
+/* The free camera's views, live: all at 4x, then the last at the largest scale from 8 down to 5 that this device holds,
+ * in a window of its size. */
+static int stillFreeCamera(SDL_Window* window) {
+    stillLive = 1;
+    for (int large = 0; large < 2; large++) {
+        int n = large ? 8 : 4, first = large ? STILL_VIEWS : 1;
+        base += 1000; stillVblank = 100; stillLines = 224; stillMover = STILL_MOVER_FROM;
+        wideReset(); pcWideSetMode(PC_WIDE_FIELD);
+        CHECK(presentSetAspectText("16:9")); presentSetExpandedVertical(1);
+        display = (GpuDisplay){0, 0, 320, 224, 0, 1, 0, 10, 8, 1, 240};
+        for (;; n--) {
+            CHECK(!resizeWindow(window, 427 * n, 240 * n));
+            wideVBlank(&display);
+            hiresSetUpscale(n); hiresSetPrecision(1); hiresSetColor(HIRES_COLOR_TRUE);
+            if (gvkHiConfigure(n, HIRES_COLOR_TRUE) == n) break;
+            CHECK(large);
+            if (n == 5) { printf("still scene, free camera: no scale from 8x to 5x fits this device\n"); return 0; }
+        }
+        hiresSetSceneScale(0); hiresSetSceneMsaaExact(1); hiresSetSceneMsaa(4);
+        CHECK(hiresSceneMsaaNow() == (hiresSceneMsaaSupported(4) ? 4 : 0));
+        interpolationSetEnabled(0);
+        uint8_t *want[STILL_VIEWS] = {0}, *filtered = malloc((size_t)pictureW * pictureH * 3); CHECK(filtered);
+        int have[STILL_VIEWS] = {0}, tinted = 0;
+        char config[STILL_VIEWS][64];
+        for (int stage = 0; stage < (shaderChainAvailable() ? 3 : 1); stage++) {
+            static const char* const stages[] = {"before a preset", "after a preset", "after a preset with feedback"};
+            if (stage == 1) {
+                shaderChainEdit(0);
+                CHECK(shaderChainSetPath(XG_ROOT "/port/src/gpu/test/slang/twopass.slangp") && shaderChainPasses() == 2);
+                CHECK(!stillPictures(filtered, &tinted, config[STILL_VIEWS - 1], "under a preset"));
+            } else if (stage == 2) {
+                CHECK(shaderChainSetPath(XG_ROOT "/port/src/gpu/test/slang/feedback.slangp") && shaderChainPasses() == 1);
+                CHECK(!stillShow());
+            }
+            if (stage) { shaderChainSetPath(""); CHECK(shaderChainPasses() == 0); }
+            for (stillView = first; stillView <= STILL_VIEWS; stillView++) {
+                int v = stillView - 1;
+                if (!stage) {
+                    want[v] = malloc((size_t)pictureW * pictureH * 3); CHECK(want[v]);
+                    snprintf(config[v], sizeof(config[v]), "%dx, free camera %s, live", n, stillViews[v].name);
+                }
+                CHECK(!stillPictures(want[v], &have[v], config[v], stages[stage]));
+                CHECK(stillFaces > stillWhole && (stillView < STILL_VIEWS || stillWhole > 0));
+                if (!stage) printf("still scene, %s: %d ground faces, %d of them on whole pixels\n", config[v], stillFaces, stillWhole);
+            }
+            stillView = STILL_VIEWS;
+        }
+        stillView = 0;
+        for (int v = 0; v < STILL_VIEWS; v++) free(want[v]);
+        free(filtered);
+        hiresSetSceneMsaa(0); hiresSetSceneMsaaExact(0);
+        CHECK(gvkHiConfigure(0, HIRES_COLOR_TRUE) == 0);
+    }
+    return 0;
+}
+
 static int stillScene(SDL_Window* window) {
     int precision = hiresPrecision(), color = hiresColor();
     uint16_t texels[64 * 64], cell[8 * 17] = {0}, palette[16] = {0, 31, 31 << 5};
@@ -1910,6 +2118,7 @@ static int stillScene(SDL_Window* window) {
         CHECK(gvkHiConfigure(0, HIRES_COLOR_TRUE) == 0);
     }
     SDL_free(savedFill); free(want); free(filtered);
+    CHECK(!stillFreeCamera(window));
     hiresSetPrecision(precision); hiresSetColor(color);
     CHECK(!stillWrong);
     return 0;

@@ -32,4 +32,8 @@ typedef struct {
 extern PortModule portModules[];
 extern const int portModuleCount;
 
+/* Read-only pristine data copy for module `index`, made by portModulesInit()
+ * (NULL if portModulesInit has not run or the module has no data section). */
+const unsigned char* portModulePristine(int index);
+
 #endif /* PORT_SYSTEM_PORTMODULES_H */

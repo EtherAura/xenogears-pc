@@ -180,6 +180,7 @@ void init() {
     settingsDescribe("perf_overlay", "perf_overlay: 1 shows the performance panel over the game (F1 menu closed); 0 (default) not");
     settingsDescribe("perf_overlay_key", "perf_overlay_key: the performance panel's hotkey (default F10; Shift+, Ctrl+, Alt+ or none)");
     settingsDescribe("perf_log_key", "perf_log_key: starts and stops a performance log beside settings.ini (default Shift+F10)");
+    settingsDescribe("effects_compare_key", "effects_compare_key: hold to hide scene effects in Enhanced (default Shift+F12, none disables)");
     settingsDescribe("replacements_ab_key", "replacements_ab_key: hides and shows every texture, sprite and glyph replacement in place (default F12)");
     s.overlay = settingsBool("perf_overlay", 0) != 0;
     cpuTimingSetListener(onFrame);

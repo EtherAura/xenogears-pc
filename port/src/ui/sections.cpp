@@ -1592,6 +1592,7 @@ void effectsSection() {
         hint("Not shown now: %s.", tr(sceneDofStatus()));
     opt::specRow("depth_of_field_focus", sceneDof() == 0);
     opt::specRow("depth_of_field_dialogue", sceneDof() == 0);
+    opt::specRow("depth_of_field_battle", sceneDof() == 0);
     opt::specRow("tilt_shift", engineThis() != ENGINE_ENHANCED);
     opt::specRow("bokeh", engineThis() != ENGINE_ENHANCED);
 
@@ -1633,6 +1634,7 @@ void effectsSection() {
     opt::specRow("film_grain_characters", engineThis() != ENGINE_ENHANCED);
     opt::specRow("metal_sheen", engineThis() != ENGINE_ENHANCED);
     opt::specRow("water_glints", engineThis() != ENGINE_ENHANCED);
+    opt::specRow("reflections", engineThis() != ENGINE_ENHANCED);
     opt::specRow("particles", engineThis() != ENGINE_ENHANCED);
     opt::specRow("particle_size", engineThis() != ENGINE_ENHANCED || sceneParticles() == 0);
     opt::specRow("particles_footsteps", sceneParticles() == 0);
@@ -2918,6 +2920,7 @@ void hotkeysSection() {
         const HotkeyLabel shaderPrev = hotkeyLabel(parseHotkey(settingsGet("present_shader_prev_key"), "Ctrl+F5"));
         const HotkeyLabel overlayKey = hotkeyLabel(parseHotkey(settingsGet("perf_overlay_key"), "F10"));
         const HotkeyLabel logKey = hotkeyLabel(parseHotkey(settingsGet("perf_log_key"), "Shift+F10"));
+        const HotkeyLabel compareKey = hotkeyLabel(parseHotkey(settingsGet("effects_compare_key"), "Shift+F12"));
         const HotkeyLabel abKey = hotkeyLabel(parseHotkey(settingsGet("replacements_ab_key"), "F12"));
         const HotkeyLabel speedKey = hotkeyLabel(parseHotkey(settingsGet("speed_key"), "Space"));
         const Hotkey battleSpeedHk = parseHotkey(settingsGet("battle_speed_key"), "Tab");
@@ -2959,8 +2962,10 @@ void hotkeysSection() {
             {fieldSpeedKeys, N_("on the field and the world map: field speed 1x, 2x, 4x (Gameplay > Field speed on)")},
             {"H, Select+Square", N_("the dialogue backlog: the text shown so far (Language & text > Dialogue backlog on)")},
         };
-        if (engineThis() == ENGINE_ENHANCED)
+        if (engineThis() == ENGINE_ENHANCED) {
+            gameKeys.push_back({compareKey.text, N_("hold to hide scene effects")});
             gameKeys.push_back({"V, L2+L3", N_("first-person look (Camera > View > First-person look on)")});
+        }
         gameKeys.push_back({camKeys, engineThis() == ENGINE_ENHANCED
             ? N_("turn, tilt, zoom and return to the game's view (Camera > View > Free camera or Battle camera)")
             : N_("turn, tilt, zoom and return to the game's view in battles (Camera > View > Battle camera)")});
@@ -2970,7 +2975,7 @@ void hotkeysSection() {
         ImGui::PushStyleColor(ImGuiCol_Text, skin::textHint);
         wrappedText(tr("Some of these keys can be changed in settings.ini: %s."),
                     "speed_key, battle_speed_key, field_speed_key, present_shader_next_key, present_shader_prev_key, "
-                    "perf_overlay_key, perf_log_key, replacements_ab_key");
+                    "perf_overlay_key, perf_log_key, replacements_ab_key, effects_compare_key");
         ImGui::PopStyleColor();
         hint("Hotkeys and button chords that work while the game runs.");
     }
@@ -3415,6 +3420,8 @@ void gameplaySection() {
              "Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
              "restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too.");
         hint("In Lahan, a character appears only after reaching the door.");
+        hint("With fixes on, loading a save in the Nisan shop late in the story offers the same stock as walking in. "
+             "Off keeps the original's earlier stock until you leave the shop.");
     }
     // Detected features, including those shared with translations.
     if (gameplayModOnDisc()) {
@@ -4752,6 +4759,7 @@ void sectionsOpened(bool keepPlace) {
     regionalMsg[0].text[0] = regionalMsg[1].text[0] = '\0';
     if (GImGui != nullptr) { // Only a live menu context can have popups to close.
         statesOpened();
+        shadersOpened();
 #ifndef __ANDROID__
         reportOpened();
 #endif

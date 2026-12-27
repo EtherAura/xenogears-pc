@@ -464,11 +464,23 @@ static void xorRun(Delta* d, int chunk, uint8_t* old, const uint8_t* now, size_t
         return; /* (rewind goes off: its image and deltas are dropped) */
     }
     uint8_t* x = d->raw + d->size;
-    for (size_t i = 0; i < len; i++) {
-        x[i] = old[off + i] ^ now[off + i];
+    uint8_t* o = old + off;
+    const uint8_t* n = now + off;
+    size_t i = 0;
+    for (; i + 8 <= len; i += 8) {
+        uint64_t wo, wn, wx;
+        memcpy(&wo, o + i, 8);
+        memcpy(&wn, n + i, 8);
+        wx = wo ^ wn;
+        memcpy(x + i, &wx, 8);
+        memcpy(o + i, &wn, 8);
+    }
+    for (; i < len; i++) {
+        uint8_t nb = n[i];
+        x[i] = o[i] ^ nb;
+        o[i] = nb;
     }
     d->size += len;
-    memcpy(old + off, now + off, len);
 }
 
 /* The image's chunk against the game's, bytes [from, n) (from page aligned):
@@ -887,22 +899,37 @@ static void assembleDelta(void) {
  * a buffer grown then, its 18 MB first touched page by page took about 9 ms of that vblank. The
  * job owns both buffers (packing.d, buf); bytes past their size are free to write. */
 static void warmDelta(Delta* d, size_t want) {
-    if (want <= d->cap) return;
+    if (want <= d->cap || SDL_GetAtomicInt(&packing.stop)) return;
     uint8_t* raw = xrealloc(d->raw, want);
     if (raw == NULL) return; /* (rewind goes off) */
     d->raw = raw;
-    memset(d->raw + d->size, 0, want - d->size);
+    /* Touch one byte per OS page to fault the backing pages in without
+     * burning memory bandwidth zeroing tens of megabytes. */
+    size_t at = d->size;
+    if (at < want) {
+        d->raw[at] = 0;
+        for (size_t off = (at + 4096u) & ~(size_t)4095u; off < want; off += 4096u) {
+            if (SDL_GetAtomicInt(&packing.stop)) {
+                d->cap = want;
+                return;
+            }
+            d->raw[off] = 0;
+        }
+    }
     d->cap = want;
 }
 
 static void packDelta(void) {
+    if (SDL_GetAtomicInt(&packing.stop)) return;
     if (packing.hasDelta) {
         for (int k = 0; k < packing.lateCount; k++) {
+            if (SDL_GetAtomicInt(&packing.stop)) return;
             diffInto(&packing.d, packing.late[k].i, &packing.late[k].r);
 #if XG_TEST_HOOKS
             if (checkOn()) truthCompare(&check.job, packing.late[k].i, CHECK_LATE);
 #endif
         }
+        if (SDL_GetAtomicInt(&packing.stop)) return;
         packing.step.rawSize = packing.d.size;
         packing.step.packed = packing.d.failed ? NULL : xrealloc(NULL, statePackBound(packing.d.size));
         packing.step.packedSize = 0;
@@ -912,9 +939,10 @@ static void packDelta(void) {
             if (fit != NULL) packing.step.packed = fit; /* (else the larger buffer stays) */
         }
     }
-    if (packing.assemble) {
+    if (packing.assemble && !SDL_GetAtomicInt(&packing.stop)) {
         packing.own.size = 0;
         for (int m = 0; m < packing.stableCount; m++) {
+            if (SDL_GetAtomicInt(&packing.stop)) return;
             Owed* o = &packing.stable[m];
             o->at = packing.own.size;
             diffInto(&packing.own, o->i, &o->r);
@@ -923,9 +951,9 @@ static void packDelta(void) {
             if (checkOn()) truthCompare(&check.pend, o->i, CHECK_STABLE);
 #endif
         }
-        assembleDelta();
+        if (!SDL_GetAtomicInt(&packing.stop)) assembleDelta();
     }
-    if (packing.thread && packing.warm) { /* not on the game thread (the synchronous fallback) */
+    if (packing.thread && packing.warm && !SDL_GetAtomicInt(&packing.stop)) { /* not on the game thread (the synchronous fallback) */
         warmDelta(&packing.d, packing.warm);
         warmDelta(&buf, packing.warm);
     }
@@ -1017,12 +1045,13 @@ static int packBusy(void) {
  * address 0 (xg-lnqf: the quit of a run whose rewind never packed). This
  * also runs a second time at exit, after SDL_Quit, with nothing left. */
 static void packShutdown(void) {
-    packFinish();
     if (packing.thread) {
         SDL_SetAtomicInt(&packing.stop, 1);
+        if (packing.active) SDL_WaitSemaphore(packing.done);
         SDL_SignalSemaphore(packing.ready);
         SDL_WaitThread(packing.thread, NULL);
     }
+    free(packing.step.packed);
     if (packing.ready) SDL_DestroySemaphore(packing.ready);
     if (packing.done) SDL_DestroySemaphore(packing.done);
     free(packing.d.raw);

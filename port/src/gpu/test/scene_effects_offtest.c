@@ -1,4 +1,4 @@
-/* Bokeh, water glints, metal sheen, leaf shadows and the light water throws at
+/* Bokeh, water glints, metal sheen, reflections and other lighting effects at
  * Off show the picture of before they existed. The reference is the shipped
  * shaders' own source built without the effects' code
  * (port/tests.d/scene_effects_offtest.cmake), for every pipeline the effect's
@@ -37,7 +37,7 @@ typedef struct {
     uint32_t wide[WIDE * H * N * N];
 } Picture;
 
-enum { BOKEH, GLINTS, SHEEN, LEAVES, WATER_LIGHT, HALOS, LAMP_SHADOWS, PARTICLE_PLACE, EFFECTS };
+enum { BOKEH, GLINTS, SHEEN, LEAVES, WATER_LIGHT, HALOS, LAMP_SHADOWS, PARTICLE_PLACE, REFLECT_WATER, REFLECT_FLOOR, EFFECTS };
 static const struct {
     const char* name;
     float normal;          /* Medium's strength (scene.c) */
@@ -51,6 +51,8 @@ static const struct {
     {"lamp halos", 0.11f, 1, {{12, 25}}}, /* the wall round the lamp */
     {"lamp shadows", 0.6f, 1, {{38, 60}}}, /* the ground behind the character away from the lamp */
     {"particles by place", 1.0f, 1, {{0, WIDE}}},
+    {"water reflections", 0.36f, 2, {{20, 30}, {50, 58}}},
+    {"floor reflections", -0.20f, 2, {{20, 30}, {50, 58}}},
 };
 
 /* What the leaves' scene has on their layer: them, clouds of their size (what
@@ -126,6 +128,7 @@ static int lightBefore(void) {
     CHECK(without(&vk.scene.particleDrawPlace, code, size, layout, 0, 21) == 0);
     CHECK(without(&vk.scene.particlePair, pair, pairSize, layout, 0, 21) == 0);
     CHECK(without(&vk.scene.particlePairPlace, pair, pairSize, layout, 0, 21) == 0);
+    CHECK(without(&vk.scene.filmPair, pair, pairSize, layout, 0, LIGHT_FILM) == 0);
     return 0;
 }
 
@@ -252,6 +255,16 @@ static void drawScene(int effect, int marks) {
         static const int lamps[][2] = {{4, 22}, {20, 14}, {25, 34}, {44, 24}, {62, 30}};
         for (size_t i = 0; i < SDL_arraysize(lamps); ++i)
             piece(lamps[i][0], lamps[i][1], lamps[i][0] + 1, lamps[i][1] + 1, 200, 200, 0xFFFFFF, 0);
+    } else if (effect == REFLECT_WATER || effect == REFLECT_FLOOR) {
+        /* Two patches: opaque and blended. On the same blue ground to
+         * their sides, no mark. A nearer post or sprite cuts each patch. */
+        uint32_t tag = marks ? DRAW_REFLECT : 0;
+        piece(0, 0, WIDE, 20, 200, 200, 0x907860, 0);
+        piece(0, 20, WIDE, H, ground(20), ground(H), 0x1E4696, 0);
+        piece(16, 20, 40, H, ground(20), ground(H), 0x1E4696, tag);
+        piece(44, 20, 70, H, ground(20) * wet, ground(H) * wet, 0x2068BA, DRAW_SEMI | tag);
+        piece(20, 9, 30, 30, ground(30), ground(30), 0xF0A040, 0);
+        piece(50, 9, 58, 34, -ground(34), -ground(34), 0xB04010, 0);
     } else if (effect == GLINTS || effect == WATER_LIGHT) {
         /* The open sea, where nothing has a depth, and a pool blended over
          * level ground in front of a wall. For the light it throws, a post
@@ -368,6 +381,7 @@ static int render(int effect, int form, int marks, float strength, Picture* resu
         lookingDown(scene.light.up);
         if (effect == GLINTS) scene.light.glints = strength;
         else if (effect == SHEEN) scene.light.sheen = strength;
+        else if (effect == REFLECT_WATER || effect == REFLECT_FLOOR) scene.light.reflections = strength;
         else if (effect == LEAVES) {
             scene.light.clouds = strength;
             scene.light.cloudSize = layer <= SMALL_CLOUDS ? 34 : 120;
@@ -430,7 +444,8 @@ static int render(int effect, int form, int marks, float strength, Picture* resu
     VkPipeline* pairs[] = {&vk.scene.lightPair, &vk.scene.lightDustPair, &vk.scene.lightClearPair,
                            &vk.scene.lightWaterPair, &vk.scene.lightLampPair, &vk.scene.lightLampDustPair,
                            &vk.scene.lightLampClearPair, &vk.scene.lightWaterLampPair,
-                           &vk.scene.particlePair, &vk.scene.particlePairPlace, &vk.scene.dofPair};
+                           &vk.scene.particlePair, &vk.scene.particlePairPlace, &vk.scene.filmPair,
+                           &vk.scene.dofPair};
     VkPipeline saved[SDL_arraysize(pairs)];
     for (size_t i = 0; i < SDL_arraysize(pairs); ++i) {
         saved[i] = *pairs[i];
@@ -665,6 +680,20 @@ static int offIsBefore(int effect) {
             for (int i = 0; i < effects[effect].parts; ++i) {
                 CHECK(changed(&before, &now, wide, effects[effect].part[i][0], effects[effect].part[i][1]) > 0);
             }
+            if (effect == REFLECT_WATER || effect == REFLECT_FLOOR) {
+                CHECK(changed(&before, &now, wide, 0, 16) == 0);
+                CHECK(changed(&before, &now, wide, 40, 44) == 0);
+                CHECK(changed(&before, &now, wide, 70, WIDE) == 0);
+                /* A post obscures the waterline in the left patch. The
+                 * right-hand figure's feet are another four rows lower. */
+                int stride = (wide ? WIDE : W) * N;
+                const uint32_t *a = wide ? before.wide : before.narrow, *b = wide ? now.wide : now.narrow;
+                for (int i = 0; i < 2; ++i) {
+                    int x = ((i ? 54 : 25) - (wide ? 0 : MARGIN)) * N, foot = (i ? 34 : 30) * N;
+                    for (int y = 0; y < foot; ++y) CHECK(a[y * stride + x] == b[y * stride + x]);
+                    CHECK(a[(foot + 3 * N) * stride + x] != b[(foot + 3 * N) * stride + x]);
+                }
+            }
             most[wide] = SDL_max(most[wide], changed(&before, &now, wide, 0, WIDE));
         }
         /* The reference has none of it, whatever strength it is given (it
@@ -872,6 +901,86 @@ static void fixtureView(SceneParams* scene, int place, int room) {
     sceneParams(scene);
 }
 
+/* A ship's blue hull is not its sea. Draw the very same blue through
+ * different palettes or crops, and check the actual GP0 packet markings. */
+static int reflectionTextures(void) {
+    static POLY_FT4 face;
+    static Picture before, now;
+    static const struct {
+        int palette, u, slant, reflects;
+    } cases[] = {{487, 64, 0, 1}, {488, 64, 0, 0}, {487, 63, 0, 0}, {487, 64, 90, 0}};
+    u16 tex[8 * 16], palette[2 * 256];
+    for (size_t i = 0; i < SDL_arraysize(tex); ++i) tex[i] = 0x0101;
+    for (size_t i = 0; i < SDL_arraysize(palette); ++i) palette[i] = 0x6204;
+    RECT image = {542, 90, 8, 16}, clut = {0, 487, 256, 2};
+    LoadImage(&image, tex);
+    LoadImage(&clut, palette);
+    DRAWENV env;
+    SetDefDrawEnv(&env, 0, 0, W, H);
+    PutDrawEnv(&env);
+    hiresSetPrecision(1);
+    packetPool.pitch = 0;
+    for (size_t i = 0; i < SDL_arraysize(cases); ++i) {
+        for (int on = 0; on <= 1; ++on) {
+            sceneSetReflections(on ? 2 : 0);
+            SceneParams scene = {0};
+            fixtureView(&scene, PC_SCENE_FIELD, 335);
+            CHECK(beginPicture(0) == 0);
+            piece(0, 0, WIDE, H, 180, 180, 0x907860, 0);
+            SetPolyFT4(&face);
+            SetShadeTex(&face, 1);
+            setUVWH(&face, cases[i].u, 90, 8, 8);
+            face.tpage = GetTPage(1, 0, 512, 0);
+            face.clut = GetClut(0, cases[i].palette);
+            s16* xy[] = {&face.x0, &face.x1, &face.x2, &face.x3};
+            for (int k = 0; k < 4; ++k) {
+                xy[k][0] = k & 1 ? 56 : 8;
+                xy[k][1] = k < 2 ? 24 : 44;
+                GtePrecise at = {.valid = 1, .x = xy[k][0], .y = xy[k][1], .z = packetDepth(xy[k][1], cases[i].slant),
+                                 .screen = SCREEN, .center = {(W / 2) << 16, HORIZON << 16}};
+                memcpy(&at.word, xy[k], sizeof(at.word));
+                gtePrecisionRecord(xy[k], &at);
+            }
+            gp0SceneDepth(1, ground(34));
+            DrawPrim(&face);
+            gp0Flush();
+            gp0SceneDepth(0, SCENE_Z_NONE);
+            /* A post standing on it. */
+            piece(30, 10, 40, 32, ground(32), ground(32), 0xF0A040, 0);
+            gvkSceneEnd(&scene);
+            CHECK(readPicture(on ? &now : &before) == 0);
+        }
+        CHECK((changed(&before, &now, 0, 30, 40) > 0) == cases[i].reflects);
+    }
+    sceneSetReflections(0);
+    return 0;
+}
+
+/* Enabled on its own, only in a field with a matched texture. */
+static int reflectionSettings(void) {
+    SceneParams scene = {0};
+    CHECK(sceneReflections() == 0 && sceneLevelSetting("reflections") == 0);
+    float water = 0, floor = 0;
+    for (int i = 1; i <= 3; ++i) {
+        sceneSetReflections(i);
+        CHECK(sceneReflections() == i && sceneLevelSetting("reflections") == i && sceneWantsCopy());
+        fixtureView(&scene, PC_SCENE_FIELD, 335);
+        CHECK(scene.light.on && scene.light.reflections > water);
+        water = scene.light.reflections;
+        fixtureView(&scene, PC_SCENE_FIELD, 9);
+        CHECK(scene.light.on && scene.light.reflections < floor);
+        floor = scene.light.reflections;
+        fixtureView(&scene, PC_SCENE_FIELD, 424);
+        CHECK(scene.light.reflections == 0);
+        fixtureView(&scene, PC_SCENE_BATTLE, 335);
+        CHECK(scene.light.reflections == 0);
+    }
+    sceneSetReflections(0);
+    fixtureView(&scene, PC_SCENE_FIELD, 335);
+    CHECK(scene.light.reflections == 0);
+    return 0;
+}
+
 /* All fields indoors or at night can light the room. Those without fixed
  * sources need a lamp in view before any light actually falls. */
 static int fixtureRouting(void) {
@@ -1062,6 +1171,8 @@ int main(void) {
     failed += standingIsNoWater();
     failed += matteRouting();
     failed += trueBlackLevels();
+    failed += reflectionSettings();
+    failed += reflectionTextures();
     failed += fixtureSettings();
     failed += leafLevels();
     dropReference();

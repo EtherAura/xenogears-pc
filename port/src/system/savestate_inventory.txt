@@ -36,6 +36,7 @@ card/bu.c search state
 card/bu.c started state
 card/bu.c timeoutSlot state
 card/bu.c turn state
+card/heroes_game.c tables host the ready-made heroes' tables, the disc's own bytes: read once from the image in use, the same on every disc of the release
 card/image.c * host the cards' images (disk-backed: never rolled back); flagNew handled by cardImageStateIo
 card/mcs.c * host the --card command
 card/savecheck_game.c disc host the save check's tables, read once per disc from the image in use (xg-89ft.8)
@@ -249,6 +250,7 @@ gpu/scene.c sc derived display settings, scene registration and the effects' his
 gpu/scene.c dust derived footstep history and puffs for the display copy
 gpu/scene.c heldSc host scene and effect history across a photo
 gpu/scene.c heldDust host footstep history and puffs across a photo
+gpu/scene.c hideEffects host the live effects comparison key, outside the scene and its photo snapshot
 gpu/scene.c sceneWalkOn derived a scene is armed or being drawn
 gpu/scene.c sceneWalkEnvTag derived draw environment of this walk
 gpu/scene.c walkEnvTag derived draw environment of this walk
@@ -375,6 +377,7 @@ mdec/mdec.c kind state
 mdec/mdec.c paramsLeft state
 mdec/mdec.c planes state
 mdec/mdec.c qscale state
+mdec/mdec.c scale13 derived pre-shifted scaleTable >> 3, rebuilt on load and world swap
 mdec/mdec.c scaleTable state
 mdec/mdec.c tableIndex state
 mdec/mdec.c word state

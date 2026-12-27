@@ -86,6 +86,11 @@ int xgPartyReadItems(const uint8_t* block, uint8_t counts[XG_PARTY_ITEMS]);
  * those). Returns XG_PARTY_OK or why not (why may be NULL). */
 int xgPartyCheck(const XgPartyRecord* r, const uint8_t* codes, XgPartyWhy* why);
 
+/* A name's character codes (u16 each, 0 ends them) into the text bytes of
+ * m25C_names, zeros after. 0 if a code is past the table, a glyph is none, or
+ * the bytes do not fit with their terminator. */
+int xgPartyDecodeName(const uint8_t src[XG_PARTY_NAME], const uint8_t* codes, uint8_t out[XG_PARTY_NAME]);
+
 /* Member k's numbers in a record, for summaries and logs: 1 if k is one of
  * its members (k < m3_count), else 0. */
 typedef struct {

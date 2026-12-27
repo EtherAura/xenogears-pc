@@ -86,6 +86,7 @@ layout(push_constant) uniform Dof {
 } pc;
 
 #include "scene_color.glsl"
+#include "defocus.glsl"
 #include "tilt_shift.glsl"
 
 const uint DEPTH_SHARP = 0u;
@@ -98,6 +99,7 @@ const int DEBUG = 1, FIGURES = 2, INVERT = 4;
 const int MAX_TAPS = 21;
 const int TILE = 8; // layer pixels per side (sceneBlurRecord)
 const int FAR_LAYER = 1, NEAR_LAYER = 2, BOKEH_DISC_LIGHT = 4, BOKEH_FIRST = 8;
+const int FAR_READ = 16, NEAR_READ = 32;
 
 // The tilt-shift's radius at a point of the layers (PS1 pixels): nothing but
 // in a strip along each edge of what the display shows, growing to its full
@@ -122,7 +124,7 @@ float amount(uint z, vec2 at) {
     if (figure && (pc.flags & FIGURES) != 0) return s;
     float d = float(z & DEPTH_VALUE);
     float u = z == DEPTH_FAR ? 1.0 : d >= pc.focus ? 1.0 - pc.focus / d : d / pc.focus - 1.0;
-    float a = clamp((abs(u) - pc.band) * pc.gain, 0.0, 1.0) * pc.radius;
+    float a = defocusRamp((abs(u) - pc.band) * pc.gain) * pc.radius;
     if (figure) a *= 1.0 - float((pc.flags >> 8) & 0x1FF) / 256.0;
     a = u < 0.0 ? -a : a;
     return s > abs(a) ? s : a;
@@ -220,9 +222,11 @@ void prefilter(ivec2 t) {
             l = (l * 2 + 1) * pc.n / (2 * pc.taps * pc.scale);
             if (l.x >= pc.size.x || l.y >= pc.size.y) continue;
         }
-        vec3 c = light(imageLoad(color, pc.origin + l).r);
+        count += 1.0;
         uint z = imageLoad(depth, l).r;
         float a = amount(z, (vec2(l) + 0.5) / float(pc.n)) * float(pc.scale);
+        if (a == 0.0) continue;
+        vec3 c = light(imageLoad(color, pc.origin + l).r);
 #ifndef NO_BOKEH
         if (pc.bokeh > 0.0 && (z == DEPTH_FAR || (z & DEPTH_FIGURE) == 0u)) {
             float peak = sqrt(max(c.r, max(c.g, c.b)));
@@ -239,7 +243,6 @@ void prefilter(ivec2 t) {
         near += vec4(c, 1.0) * wn;
         farRadius += a * wf;
         nearRadius += -a * wn;
-        count += 1.0;
     }
     count = max(count, 1.0);
     int sources = (far.a > 0.0 ? FAR_LAYER : 0) | (near.a > 0.0 ? NEAR_LAYER : 0);
@@ -313,17 +316,23 @@ void tileSpread(ivec2 t, ivec2 tiles) {
     int halfReach = (reach + 1) / 2;
     int first = tileReach(reach), diagonalY = tileReach(halfReach);
     int discs = tileReach(2 * halfReach + 1);
-    int range = max(near, discs);
+    // Composite reads a 2x2 bilinear neighbourhood (up to one tile beyond
+    // each blurred layer's active tiles).
+    int nearRead = near + 1;
+    int bokehRange = max(near, discs);
+    int range = max(max(nearRead, discs), 2);
     float radius = 0.0;
     int bits = 0;
     for (int y = -range; y <= range; y++) for (int x = -range; x <= range; x++) {
         ivec2 q = clamp(t + ivec2(x, y), ivec2(0), tiles - 1);
         vec4 tile = imageLoad(temp, q);
         int sources = int(tile.r);
-        radius = max(radius, tile.g);
         int d = max(abs(x), abs(y));
+        if (d <= bokehRange) radius = max(radius, tile.g);
         if (d <= 1) bits |= sources & FAR_LAYER;
+        if (d <= 2 && (sources & FAR_LAYER) != 0) bits |= FAR_READ;
         if (d <= near) bits |= sources & NEAR_LAYER;
+        if (d <= nearRead && (sources & NEAR_LAYER) != 0) bits |= NEAR_READ;
         if (d <= discs) bits |= sources & BOKEH_DISC_LIGHT;
         // The first pass only gathers from directly below or the upper left.
         if (((x == 0 && y >= 0 && y <= first) || (x <= 0 && x >= -first && y <= 0 && y >= -diagonalY)) &&
@@ -341,12 +350,13 @@ int tileBits(ivec2 t) { return int(imageLoad(amounts, t / TILE).b); }
 void farBlur(ivec2 t, ivec2 axis, bool second) {
     float r = max(imageLoad(amounts, t).r, 1.5);
     float sigma = r * 0.5;
+    float denom = 2.0 * sigma * sigma;
     int taps = min(int(ceil(r)), MAX_TAPS);
     vec4 sum = vec4(0.0);
     float total = 0.0;
     for (int d = -taps; d <= taps; d++) {
         ivec2 q = inside(t + axis * d);
-        float g = exp(-float(d * d) / (2.0 * sigma * sigma));
+        float g = exp(-float(d * d) / denom);
         // Only what blurs far enough itself to reach this pixel.
         float cover = clamp(imageLoad(amounts, q).r - abs(float(d)) + 1.0, 0.0, 1.0);
         vec4 s = second ? imageLoad(temp, q) : imageLoad(farLayer, q);
@@ -380,16 +390,15 @@ void nearBlur(ivec2 t, ivec2 axis, bool second) {
     }
 }
 
-uint compositeWord(ivec2 p, vec2 at, uint word, uint raw) {
+uint compositeWord(ivec2 p, vec2 at, uint word, uint raw, int bits) {
     // The layers at this pixel: its place on the PS1 grid (`at`), then on the
     // layers', kept inside the part of the images this frame made (they may be
     // larger).
-    int bits = tileBits(inside(ivec2(at * float(pc.scale))));
     float a = amount(raw, at);
     // Normalizing by the scratch image size can round the same fractional
     // offset differently after a whole-texel shift (xg-y74eh).
     vec2 texel = clamp(at * float(pc.scale), vec2(0.5), vec2(pc.work) - 0.5);
-    vec4 near = textureLod(nearBlurred, texel, 0.0);
+    vec4 near = (bits & NEAR_READ) != 0 ? textureLod(nearBlurred, texel, 0.0) : vec4(0.0);
     // Twice the spread coverage: the whole blurred colour at the outline,
     // fading outside it, and no sharp copy of the object left under its edge.
     float mixNear = near.a > 1.0e-4 ? clamp(near.a * 2.0, 0.0, 1.0) : 0.0;
@@ -411,7 +420,7 @@ uint compositeWord(ivec2 p, vec2 at, uint word, uint raw) {
         return (word & 0xFF000000u) | packed;
     }
     if (a > 0.0) {
-        vec4 far = textureLod(farBlurred, texel, 0.0);
+        vec4 far = (bits & FAR_READ) != 0 ? textureLod(farBlurred, texel, 0.0) : vec4(0.0);
         // Wholly the far layer once the radius is a layer pixel (the layer's own least blur).
         if (far.a > 1.0e-4) c = mix(c, far.rgb / far.a, clamp(a * float(pc.scale), 0.0, 1.0));
         else if (mixNear <= 0.0) return word;
@@ -434,21 +443,39 @@ void composite(ivec2 l) {
 #ifndef PAIR_COMPOSITE
     at += vec2(pc.layer);
 #endif
+    int bits = tileBits(inside(ivec2(at * float(pc.scale))));
+    bool debug = (pc.flags & DEBUG) != 0;
+#ifndef PAIR_COMPOSITE
+    if ((bits & (FAR_READ | NEAR_READ)) == 0 && !debug) return;
     uint word = imageLoad(color, p).r;
     uint raw = imageLoad(depth, l).r;
-    uint result = compositeWord(p, at, word, raw);
+    uint result = compositeWord(p, at, word, raw, bits);
     if (result != word) imageStore(color, p, uvec4(result));
-#ifdef PAIR_COMPOSITE
+#else
     // The host guarantees equal dither phases. At odd scales the inset
     // can change float rounding, so check the actual layer position too.
     ivec2 other = l - pc.layer * pc.n;
-    if (all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, pc.otherSize))) {
+    bool inset = all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, pc.otherSize));
+    vec2 otherAt = (vec2(other) + 0.5) / float(pc.n) + vec2(pc.layer);
+    bool sameAt = inset && all(equal(at, otherAt));
+    int otherBits = !inset ? 0 : sameAt ? bits : tileBits(inside(ivec2(otherAt * float(pc.scale))));
+    bool wideActive = (bits & (FAR_READ | NEAR_READ)) != 0 || debug;
+    bool otherActive = inset && ((otherBits & (FAR_READ | NEAR_READ)) != 0 || debug);
+    if (!wideActive && !otherActive) return;
+    uint word = 0u, raw = 0u, result = 0u;
+    if (wideActive) {
+        word = imageLoad(color, p).r;
+        raw = imageLoad(depth, l).r;
+        result = compositeWord(p, at, word, raw, bits);
+        if (result != word) imageStore(color, p, uvec4(result));
+    }
+    if (otherActive) {
         ivec2 otherP = pc.otherOrigin + other;
-        vec2 otherAt = (vec2(other) + 0.5) / float(pc.n) + vec2(pc.layer);
         uint under = imageLoad(otherColor, otherP).r;
         uint z = imageLoad(otherDepth, other).r;
-        bool same = ((word ^ under) & 0xFFFFFFu) == 0u && raw == z && all(equal(at, otherAt));
-        uint over = same ? (under & 0xFF000000u) | (result & 0xFFFFFFu) : compositeWord(otherP, otherAt, under, z);
+        bool same = wideActive && ((word ^ under) & 0xFFFFFFu) == 0u && raw == z && sameAt;
+        uint over = same ? (under & 0xFF000000u) | (result & 0xFFFFFFu)
+                         : compositeWord(otherP, otherAt, under, z, otherBits);
         if (over != under) imageStore(otherColor, otherP, uvec4(over));
     }
 #endif

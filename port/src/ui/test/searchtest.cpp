@@ -7643,7 +7643,8 @@ void checkPresetLists() {
     };
     std::vector<std::pair<const char*, std::optional<std::string>>> saved;
     for (const char* key : {"present_shader", "present_shader_params", "present_shader_preset_params",
-                            "present_shader_native"}) {
+                            "present_shader_native", "present_shader_dir", "present_shader_next_key",
+                            "present_shader_user_selection", "present_movie_shader"}) {
         const char* value = settingsGet(key);
         saved.emplace_back(key, value ? std::optional<std::string>(value) : std::nullopt);
     }
@@ -7731,6 +7732,86 @@ void checkPresetLists() {
         const std::string description = std::string("PS1 resolution, ") + c.name + " (list: " + list + ")";
         expect(list == c.newList, description.c_str());
     }
+
+    // Step through the window's folder list. The longer preset starts with the entire name of the first.
+    const std::string root = "build/ui-search-paths-" + uniqueScratchSuffix();
+    std::string folder = root;
+    for (int i = 0; i < 4; ++i) folder += "/" + std::string(220, 'd');
+    const std::string path = folder + "/" + std::string(1023 - folder.size() - sizeof(".slangp"), 'p') + ".slangp";
+    const std::string longer = path + ".alt.slangp";
+    expect(path.size() == 1023 && longer.size() == 1034, "folder preset paths are 1023 and 1034 bytes");
+    const auto write = [](const std::string& file, const char* text) {
+        return SDL_SaveFile(file.c_str(), text, strlen(text));
+    };
+    std::error_code error;
+    const bool files = std::filesystem::create_directories(folder, error) &&
+                       write(folder + "/p.slang", "#version 450\n#pragma parameter TINT \"Tint\" 0 0 1 0.25\n"
+                                                  "#pragma stage vertex\nvoid main() {}\n"
+                                                  "#pragma stage fragment\nvoid main() {}\n") &&
+                       write(path, "shaders = 1\nshader0 = p.slang\nTINT = 0.25\n") &&
+                       write(longer, "shaders = 1\nshader0 = p.slang\nTINT = 0.75\n");
+    if (!files) {
+#if defined(_WIN32) || defined(__APPLE__)
+        printf("SKIP creating long preset files: %s\n", error ? error.message().c_str() : SDL_GetError());
+#else
+        expect(false, "create the long preset files");
+#endif
+    }
+    const auto lengthError = [] {
+        return strstr(shaderChainError(), "too long") && strstr(shaderChainError(), "1023 bytes");
+    };
+    const auto next = [&](const std::string& target) {
+        if (files) expect(shaderPresetHotkey(SDL_SCANCODE_F5, SDL_KMOD_LSHIFT), "step to the next folder preset");
+        else shaderChainSetPath(target.c_str());
+    };
+    const int available = compilerAvailable;
+    compilerAvailable = 1;
+    settingsSet("present_shader_dir", root.c_str());
+    settingsSet("present_shader_next_key", "Shift+F5");
+    shaderChainSetPath("");
+    next(path);
+    expect(path == shaderChainPath() && setting("present_shader") == path, "the 1023-byte preset is in use");
+    shaderChainSetNative(1);
+    settingsSet("present_shader_params", "TINT=0.5");
+    settingsSet("present_shader_preset_params", "other.slangp>TINT=1");
+    next(longer);
+    expect(lengthError(), "the next folder preset reports the path limit");
+    expect(path == shaderChainPath() && setting("present_shader") == path && shaderChainNative(),
+           "the long sibling leaves the current preset and its resolution alone");
+    expect(setting("present_shader_params") == "TINT=0.5" &&
+               setting("present_shader_preset_params") == "other.slangp>TINT=1",
+           "the long sibling leaves current and saved overrides alone");
+    shaderChainSetPath("");
+    expect(!*shaderChainPath() && !*shaderChainError(), "Off clears the refusal");
+    next(path);
+    expect(path == shaderChainPath() && setting("present_shader_params") == "TINT=0.5",
+           "Off and back restores the 1023-byte preset's override");
+
+    // A path read from settings before the device must not give its parameters to its prefix.
+    shaderChainSetPath("");
+    settingsSet("present_shader", longer.c_str());
+    settingsSet("present_shader_params", "TINT=0.75");
+    expect(!shaderChainSetPath(settingsGet("present_shader")) && lengthError() && !*shaderChainPath() &&
+               setting("present_shader") == longer && setting("present_shader_params") == "TINT=0.75",
+           "an overlong preset in settings stays whole and off");
+    shaderChainSetPath(path.c_str());
+    expect(path == shaderChainPath() && !*shaderChainError() && setting("present_shader_params") == "TINT=0.5" &&
+               setting("present_shader_preset_params").find(path + ">") == std::string::npos,
+           "choosing the prefix gets its own override after an overlong setting");
+
+    shaderChainEdit(1);
+    const int mode = shaderChainMovieMode();
+    const std::string movie = mode == 2 ? shaderChainPath() : mode == 1 ? "none" : "same";
+    shaderChainSetPath("none");
+    expect(!shaderChainSetPath(longer.c_str()) && lengthError() && shaderChainMovieMode() == 1 &&
+               !*shaderChainPath() && setting("present_movie_shader") == "none",
+           "refusing an overlong movie preset preserves its mode, path and setting");
+    shaderChainSetPath(movie.c_str());
+    shaderChainEdit(0);
+    expect(!*shaderChainError(), "the movie path error stays on the movie chain");
+    compilerAvailable = available;
+    std::filesystem::remove_all(root, error);
+    expect(!error, "remove the long preset folder and files");
 
     shaderChainSetPath("a.slangp"); // The chain's own choice changes only with a path the list can hold.
     shaderChainSetNative(previousNative);
@@ -9574,12 +9655,12 @@ void checkArrangement() {
           "Performance log (A)", "Diagnostic ZIP (A)", "Audio queue (A)", "Audio target (A)", "Underruns (A)",
           "GPU ordering (A)", "VSync wait (A)", "Display lock (A)", "Lock tolerance (A)"}},
         {EFFECTS, "HD-2D preset", {"All effects"}},
-        {EFFECTS, "Depth of field", {"Depth of field", "Focus range (A)", "Dialogue focus", "Tilt-shift", "Bokeh"}},
+        {EFFECTS, "Depth of field", {"Depth of field", "Focus range (A)", "Dialogue focus", "Battle focus", "Tilt-shift", "Bokeh"}},
         {EFFECTS, "Lighting and shadows", {}},
         {EFFECTS, "Atmosphere and colour",
          {"Fog", "Colour grade", "Adapt to the area (A)", "Vignette", "Keep contrast (A)", "True blacks",
           "Matte environments", "Matte characters", "Film grain environments", "Film grain characters",
-          "Metal sheen", "Water glints", "Particles", "Particle size (A)", "Footstep dust", "Particles by place"}},
+          "Metal sheen", "Water glints", "Reflections", "Particles", "Particle size (A)", "Footstep dust", "Particles by place"}},
         // (the running release's Control scheme: checkControlScheme)
         {CONTROLS, "Controller",
          {"Control scheme", "Auto-run", "Controller profile (A)", "Button symbols", "Background input (A)",
@@ -10102,10 +10183,14 @@ void checkPresetUndo() {
            "An explicit sprite setting overrides the old matte");
     expect(sceneLevelSetting("film_grain_environments") == 2 && sceneLevelSetting("film_grain_characters") == 0,
            "Explicit Off wins over a saved whole-picture grain");
+    set("reflections", 2);
+    set("depth_of_field_battle", 1);
     set("true_blacks", 1);
     set("matte_characters", 3);
     set("film_grain_environments", SCENE_GRAIN_MATTE);
     opt::saveMySetup();
+    set("reflections", 0);
+    set("depth_of_field_battle", 0);
     set("true_blacks", 0);
     set("film_grain_environments", 0);
     set("film_grain_characters", 3);
@@ -10116,9 +10201,14 @@ void checkPresetUndo() {
            "My setup keeps the two matte levels separate");
     expect(sceneLevelSetting("film_grain_environments") == SCENE_GRAIN_MATTE && sceneLevelSetting("film_grain_characters") == 0,
            "My setup keeps Follow matte and Off separate");
+    expect(sceneLevelSetting("reflections") == 2 && opt::storedKeys().at("reflections") == "medium",
+           "My setup restores reflections independently of water glints");
+    expect(sceneDofBattle() == 1, "My setup restores Battle focus");
     expect(sceneLevelSetting("true_blacks") == 1 && opt::storedKeys().at("true_blacks") == "gentle",
            "My setup restores Gentle independently of matte and grain");
     opt::resetAllToDefaults();
+    expect(sceneLevelSetting("reflections") == 0, "Reflections default to Off");
+    expect(!sceneDofBattle(), "Battle focus defaults to Off");
     expect(sceneLevelSetting("true_blacks") == 0, "True blacks defaults to Off");
     for (const auto& key : opt::storedKeys())
         if (first.count(key.first) == 0 || opt::findSpec(key.first.c_str())) settingsUnset(key.first.c_str());
@@ -10206,6 +10296,11 @@ void checkPresetUndo() {
                            made.at("particles") == "1" && made.at("particles_place") == "1",
                        (from + name + " sets the lighting and location particles").c_str());
                 const int on = engineThis() == ENGINE_ENHANCED;
+                expect(made.at("depth_of_field_battle") == "1" && sceneDofBattle() &&
+                           made.at("reflections") == "2" && sceneReflections() == 2 * on &&
+                           opt::storedKeys().at("depth_of_field_battle") == "on" &&
+                           opt::storedKeys().at("reflections") == "medium",
+                       (from + name + " enables Battle focus and Medium reflections").c_str());
                 expect(made.at("true_blacks") == "2" && sceneTrueBlacks() == 2 * on &&
                            opt::storedKeys().at("true_blacks") == "deep",
                        (from + name + " uses Deep only when Enhanced is running").c_str());
@@ -11951,6 +12046,172 @@ void checkRecommendedHighlight(const std::string& folder) {
     expect(SDL_RemovePath(builtin.c_str()) && SDL_RemovePath(saved.c_str()), "remove Recommended choices");
 }
 
+// F1 > Display > Shaders, the cursor on Recommended.
+struct ShadersPage {
+    SDL_Window* window;
+
+    int draw() const { return menu::searchTestToggleFrame(window); }
+    void tap(SDL_Scancode scancode, SDL_Keycode key, SDL_Keymod mod = SDL_KMOD_NONE) const {
+        for (bool down : {true, false}) {
+            pushKey(window, scancode, key, down, mod);
+            draw();
+        }
+    }
+    void confirm() const {
+        tap(SDL_SCANCODE_RETURN, SDLK_RETURN);
+        draw();
+    }
+    bool shown() const { return draw() == menu::DISPLAY && menu::opt::inCategory(menu::DISPLAY); }
+    void showRow(const char* label) const {
+        using namespace menu;
+        opt::jump = {}; // as Enter on the row in Search
+        opt::jump.pending = true;
+        opt::jump.section = DISPLAY;
+        opt::jump.group = "Shaders";
+        opt::jump.label = label;
+        for (int i = 0; i < 3; ++i) draw();
+        expect(!opt::jump.scroll && shown(), (std::string("show Display > Shaders at ") + label).c_str());
+    }
+    void open() const {
+        menu::resetSearchTestMenu();
+        tap(SDL_SCANCODE_F1, SDLK_F1);
+        menu::showSetupSection(menu::DISPLAY);
+        draw();
+        showRow("Recommended");
+    }
+    void close() const {
+        tap(SDL_SCANCODE_F1, SDLK_F1);
+        expect(draw() == -1, "F1 closes the menu over Shaders");
+    }
+    void reopen() const {
+        tap(SDL_SCANCODE_F1, SDLK_F1);
+        const bool page = menu::menuReopen();
+        expect(page ? shown() : draw() == menu::STATES,
+               page ? "F1 opens the menu at Shaders again" : "F1 opens the menu on the commands again");
+    }
+    // The Delete button of the first saved entry in Recommended's list.
+    void askDelete() const {
+        confirm();
+        draw();
+        expect(!GImGui->OpenPopupStack.empty(), "confirm opens the Recommended list");
+        if (GImGui->OpenPopupStack.empty()) return;
+        const int entry = 0;
+        const ImGuiID saved = GImGui->OpenPopupStack.back().Window->GetID("saved");
+        ImGui::ActivateItemByID(ImHashStr(tr("Delete"), 0, ImHashData(&entry, sizeof entry, saved)));
+        draw();
+        draw();
+        expect(modalOpen("##delete-slang-preset"), "Delete asks about the saved entry");
+    }
+    void nameNew() const {
+        tap(SDL_SCANCODE_DOWN, SDLK_DOWN);
+        confirm();
+        expect(modalOpen("##save-slang-preset"), "Save slang preset asks for a name");
+    }
+};
+
+// What changed in the shader folder while the menu was closed is seen when it opens again, and its boxes are over.
+void checkShadersReopen() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode", "menu_reopen", "present_shader_dir", "present_shader", "present_shader_params",
+                            "present_shader_preset_params", "present_shader_native", "present_shader_user_selection",
+                            "present_shader_user_preset_0", "present_shader_user_preset_1", "present_shader_next_key"};
+    const std::string folder = "build/ui-search-shaders-" + uniqueScratchSuffix();
+    const std::string first = folder + "/first.slangp", second = folder + "/second.slangp";
+    const std::string own = "1\tOwn\t" + first + "\t\t0";
+    std::error_code error;
+    expect(std::filesystem::create_directories(folder + "/more", error) && SDL_SaveFile(first.c_str(), "", 0),
+           "create a shader folder of one preset");
+    const int available = compilerAvailable;
+    const char* path = shaderChainPath();
+    shaderChainEdit(0);
+    const int previousChain = path != shaderChainPath();
+    const std::string previousPath = shaderChainPath();
+    const auto setting = [](const char* key) {
+        const char* value = settingsGet(key);
+        return std::string(value ? value : "(unset)");
+    };
+    const auto next = [] { return shaderPresetHotkey(SDL_SCANCODE_F5, SDL_KMOD_LSHIFT) == 1; };
+    settingsSet("menu_mode", "full");
+    settingsSet("present_shader_dir", folder.c_str());
+    settingsUnset("present_shader_next_key");
+    settingsUnset("present_shader_user_preset_1");
+    compilerAvailable = 1;
+    loadedPreset = first.c_str(); // As if it had loaded, so that it can be saved.
+
+    const auto withPage = [&](int reopen, auto check) {
+        withMenuWindow([&](SDL_Window* window) {
+            settingsSetInt("menu_reopen", reopen);
+            settingsShaderPresetSelect(nullptr);
+            settingsSet("present_shader_user_preset_0", own.c_str());
+            shaderChainEdit(0);
+            shaderChainSetPath(first.c_str());
+            const ShadersPage page{window};
+            page.open();
+            check(page);
+            if (ImGui::GetTopMostPopupModal()) page.tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+            opt::jump = {};
+            opt::opened(false);
+            resetSearchTestMenu();
+        });
+    };
+
+    withPage(1, [&](const ShadersPage& page) {
+        expect(next() && setting("present_shader") == first, "Shift+F5 stays on the folder's one preset");
+        page.close();
+        expect(SDL_SaveFile(second.c_str(), "", 0), "write a second preset with the menu closed");
+        page.reopen();
+        expect(next() && setting("present_shader") == second,
+               "menu_reopen=1: Shift+F5 goes to the new preset after a reopen");
+    });
+
+    for (int reopen : {1, 0}) {
+        const std::string when = reopen ? "menu_reopen=1: " : "menu_reopen=0: ";
+        for (const char* box : {"##delete-slang-preset", "##save-slang-preset"}) {
+            withPage(reopen, [&](const ShadersPage& page) {
+                if (strcmp(box, "##delete-slang-preset") == 0) page.askDelete();
+                else page.nameNew();
+                page.close();
+                page.reopen();
+                expect(!modalOpen(box), (when + box + " is not open after a reopen").c_str());
+                pushKey(page.window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, true, SDL_KMOD_LCTRL);
+                page.tap(SDL_SCANCODE_F, SDLK_F, SDL_KMOD_LCTRL);
+                pushKey(page.window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, false);
+                expect(page.draw() == SEARCH, (when + "Ctrl+F selects Search after " + box).c_str());
+                expect(setting("present_shader_user_preset_0") == own &&
+                           setting("present_shader_user_preset_1") == "(unset)" && setting("present_shader") == first,
+                       (when + "the saved entry and the preset in use are as they were after " + box).c_str());
+            });
+        }
+    }
+
+    // The Subfolder row, set to a subfolder that does not hold the preset in use.
+    expect(SDL_SaveFile((folder + "/more/third.slangp").c_str(), "", 0), "write a preset in a subfolder");
+    withPage(1, [&](const ShadersPage& page) {
+        ComboProbe subfolder{"##shader_group"};
+        comboProbe = &subfolder;
+        page.showRow("Subfolder");
+        expect(subfolder.preview == "/", "Subfolder starts at the folder of the preset in use");
+        page.confirm();
+        page.tap(SDL_SCANCODE_DOWN, SDLK_DOWN);
+        page.confirm();
+        expect(subfolder.preview == "more" && setting("present_shader") == first, "choose the other subfolder");
+        page.close();
+        subfolder.preview.clear();
+        page.reopen();
+        expect(subfolder.preview == "more" && setting("present_shader") == first,
+               "menu_reopen=1: Subfolder keeps its choice after a reopen");
+        comboProbe = nullptr;
+    });
+
+    loadedPreset = nullptr;
+    compilerAvailable = available;
+    shaderChainEdit(0);
+    shaderChainSetPath(previousPath.c_str());
+    shaderChainEdit(previousChain);
+    std::filesystem::remove_all(folder, error);
+    expect(!error && !std::filesystem::exists(folder), "remove the shader folder");
+}
+
 #ifdef XG_UI_SEARCH_JUKEBOX
 void checkJukeboxPreview() {
     const KeepSettings keep{"volume"};
@@ -13178,7 +13439,7 @@ void checkMouseOffPrompt() {
 // and only the Enhanced engine shows the first-person shortcut.
 void checkHotkeysPage() {
     using namespace menu;
-    const KeepSettings keep{"menu_mode", "perf_overlay_key", "speed_key", "present_shader_next_key"};
+    const KeepSettings keep{"menu_mode", "perf_overlay_key", "speed_key", "present_shader_next_key", "effects_compare_key"};
     settingsSet("menu_mode", "advanced");
     auto drawCategoryText = [](const char* category) {
         opt::openCategory(HOTKEYS, category);
@@ -13212,6 +13473,7 @@ void checkHotkeysPage() {
     settingsUnset("perf_overlay_key");
     settingsUnset("speed_key");
     settingsUnset("present_shader_next_key");
+    settingsUnset("effects_compare_key");
     const std::string gameText = drawCategoryText("In the game");
     expect(has(gameText, "Space") && has(gameText, "toggle Battle speed and Field speed together") &&
                !has(gameText, "(perf_overlay_key)") && !has(gameText, "(present_shader_next_key") &&
@@ -13228,13 +13490,52 @@ void checkHotkeysPage() {
                has(gameText, "Battle camera") && has(gameText, "Free camera") == enhanced,
            "Hotkeys > In the game lists the battle camera keys for both engines and V for Enhanced");
 
+    expect(has(gameText, "Shift+F12") == enhanced && has(gameText, "hold to hide scene effects") == enhanced,
+           "Only Enhanced offers the live effects comparison");
+    auto key = [](SDL_Scancode code, bool down, SDL_Keymod mods, bool repeat = false) {
+        SDL_Event e{};
+        e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        e.key.scancode = code;
+        e.key.mod = mods;
+        e.key.down = down;
+        e.key.repeat = repeat;
+        return uiEvent(&e);
+    };
+    const unsigned revision = settingsRevision();
+    const int blacks = sceneTrueBlacks();
+    key(SDL_SCANCODE_F12, true, SDL_KMOD_NONE);
+    expect(!sceneEffectsHidden(), "F12 alone stays with the art packs");
+    key(SDL_SCANCODE_F12, false, SDL_KMOD_NONE);
+    key(SDL_SCANCODE_F12, true, SDL_KMOD_SHIFT);
+    expect(sceneEffectsHidden() == enhanced && sceneTrueBlacks() == blacks, "Shift+F12 preserves effects settings");
+    key(SDL_SCANCODE_LSHIFT, false, SDL_KMOD_NONE);
+    expect(!sceneEffectsHidden(), "Releasing Shift first restores the scene");
+    key(SDL_SCANCODE_F12, true, SDL_KMOD_NONE, true);
+    expect(!sceneEffectsHidden(), "A repeated F12 cannot restart the comparison");
+    key(SDL_SCANCODE_F12, false, SDL_KMOD_NONE);
+    key(SDL_SCANCODE_F12, true, SDL_KMOD_SHIFT);
+    SDL_Event lost{};
+    lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    uiEvent(&lost);
+    expect(!sceneEffectsHidden() && revision == settingsRevision(), "Focus loss ends comparison without settings writes");
+    key(SDL_SCANCODE_F12, false, SDL_KMOD_NONE);
+    settingsSet("effects_compare_key", "none");
+    key(SDL_SCANCODE_F12, true, SDL_KMOD_SHIFT);
+    expect(!sceneEffectsHidden(), "Comparison can be disabled");
+    key(SDL_SCANCODE_F12, false, SDL_KMOD_NONE);
+    settingsSet("effects_compare_key", "Ctrl+F12");
+    key(SDL_SCANCODE_F12, true, SDL_KMOD_CTRL);
+    expect(sceneEffectsHidden() == enhanced, "A custom key starts a comparison");
+    key(SDL_SCANCODE_F12, false, SDL_KMOD_CTRL);
+    expect(!sceneEffectsHidden(), "Releasing F12 first restores the scene");
+
     // Reconfigured settings.ini hotkeys show their live labels.
     settingsSet("perf_overlay_key", "F9");
     settingsSet("speed_key", "G");
     settingsSet("present_shader_next_key", "Ctrl+N");
     const std::string customText = drawCategoryText("In the game");
     expect(has(customText, "| Ctrl+N, Ctrl+F5 |") && has(customText, "| G | toggle Battle speed") &&
-               has(customText, "| F9 | performance overlay"),
+               has(customText, "| F9 | performance overlay") && has(customText, "Ctrl+F12") == enhanced,
            ("Hotkeys > In the game prints live reconfigured settings.ini hotkeys (" + customText + ")").c_str());
 
     opt::clearSubmenu(HOTKEYS);
@@ -14308,6 +14609,7 @@ int main(int argc, char** argv) {
         checkStateDelete();
         checkOtherVersionsStates();
         checkStatesReopen();
+        checkShadersReopen();
         checkPreviewPlace();
         checkPreviewKeys();
         checkPreviewValues();

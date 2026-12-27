@@ -127,6 +127,7 @@
 #include "scene_battle.h"
 #include "scene_dust.h"
 #include "scene_env.h"
+#include "scene_reflections.h"
 #include "scene_room.h"
 #include "scene_tint.h"
 #include "system/engine.h"
@@ -292,6 +293,16 @@ static const float glareAmount[] = {0, 0.5f, 1.0f, 1.6f};
 /* The blur reaches its radius 0.25 of relative depth beyond the focus range. */
 #define DOF_GAIN 4.0f
 
+/* A camera cut carries both ends of the move. Recompute both sets of
+ * fighters in the current view as the focus eases over 0.2 seconds. */
+#define BATTLE_EASE 12u
+typedef struct {
+    unsigned from, to;
+    uint32_t start;
+    float blend;
+    int given, depth[11];
+} BattleFocus;
+
 static struct {
     int loaded;
     int level, focus;
@@ -302,6 +313,8 @@ static struct {
     float scriptedBlend;
     uint32_t scriptedVblank;
     int dialogue; /* dialogue focus on (depth_of_field_dialogue) */
+    int battle;   /* battle focus on (depth_of_field_battle) */
+    BattleFocus action;
     /* The speaker's depth given for the next scene, the scene's, the last
      * one seen (for the ease back), how far the focus is eased toward it
      * (0..1) and the vblank that was measured at. */
@@ -322,7 +335,7 @@ static struct {
     int matte, matteCharacters;
     int grain, grainCharacters;              /* 0 off .. 3 strong, or SCENE_GRAIN_MATTE */
     int bokeh;                               /* bokeh's level, 0 off */
-    int sheen, glints;                       /* metal sheen's and water glints' levels, 0 off */
+    int sheen, glints, reflections;          /* surface effects, 0 off */
     /* Keep contrast: the line at full strength (range), the room and place it
      * belongs to, the vblank of its last scene, and its generation (measures
      * of an older one are dropped). */
@@ -458,6 +471,9 @@ static void load(void) {
                                                 "the depth of field focuses on the speaker and softens the room a little more");
     s = settingsGet("depth_of_field_dialogue");
     sc.dialogue = !(s != NULL && (strcmp(s, "off") == 0 || strcmp(s, "0") == 0));
+    settingsDescribe("depth_of_field_battle", "depth_of_field_battle: off (default) or on: keep the acting fighter "
+                                              "and targets in focus during a battle turn");
+    sc.battle = settingsBool("depth_of_field_battle", 0);
     long debug = envLevel("XG_DOF_DEBUG");
     sc.debug = debug == 1 || debug == 2 ? (int)debug : 0;
     sc.log = envFlag("XG_DOF_LOG");
@@ -554,6 +570,9 @@ static void load(void) {
                                      "moving light on the walls beside it, on a pool's bed and on characters who stand "
                                      "in it (the Enhanced engine)");
     sc.glints = levelOf("water_glints");
+    settingsDescribe("reflections", "reflections: off (default), subtle, medium or strong: nearby objects reflected "
+                                    "on selected water surfaces and polished floors (the Enhanced engine)");
+    sc.reflections = levelOf("reflections");
     settingsDescribe("tilt_shift", "tilt_shift: off (default), subtle, medium or strong: the picture blurred toward "
                                    "its edges, in fields and on the world map (the Enhanced engine)");
     sc.tiltShift = levelOf("tilt_shift");
@@ -613,7 +632,7 @@ static const struct {
     {"vignette", &sc.vignette},    {"contrast_keep", &sc.keep},   {"true_blacks", &sc.trueBlacks},
     {"matte_environments", &sc.matte}, {"matte_characters", &sc.matteCharacters},
     {"film_grain_environments", &sc.grain}, {"film_grain_characters", &sc.grainCharacters},
-    {"bokeh", &sc.bokeh},          {"metal_sheen", &sc.sheen},
+    {"bokeh", &sc.bokeh},          {"metal_sheen", &sc.sheen},    {"reflections", &sc.reflections},
     {"water_glints", &sc.glints},  {"light_shafts", &sc.shafts},  {"cloud_shadows", &sc.clouds},
     {"leaf_shadows", &sc.leaves},  {"lamp_halos", &sc.lampHalos}, {"lamp_shadows", &sc.lampShadows},
 };
@@ -660,6 +679,19 @@ void sceneSetDofDialogue(int on) {
     load();
     sc.dialogue = on != 0;
     settingsSet("depth_of_field_dialogue", sc.dialogue ? "on" : "off");
+    settingsSave();
+}
+
+int sceneDofBattle(void) {
+    load();
+    return sc.battle;
+}
+
+void sceneSetDofBattle(int on) {
+    load();
+    sc.battle = on != 0;
+    if (!on) sc.action = (BattleFocus){0};
+    settingsSet("depth_of_field_battle", sc.battle ? "on" : "off");
     settingsSave();
 }
 
@@ -860,6 +892,17 @@ int sceneWaterGlints(void) {
 
 void sceneSetWaterGlints(int level) { setLevel("water_glints", &sc.glints, level); }
 
+int sceneReflections(void) {
+    load();
+    return engineThis() == ENGINE_ENHANCED ? sc.reflections : 0;
+}
+
+void sceneSetReflections(int level) { setLevel("reflections", &sc.reflections, level); }
+
+int sceneReflectionField(void) {
+    return sc.viewArmed && sc.place == PC_SCENE_FIELD && sceneReflections() ? sc.sunRoomId : -1;
+}
+
 /* One frame's measure moves the line (called in frame order, rangeStep). */
 static void rangeApply(const float m[RANGE_MEASURES], const float used[4]) {
     float shown[3];
@@ -977,15 +1020,22 @@ void sceneSetParticleSize(int size) {
 const char* sceneLightingStatus(void) {
     if (!sceneLighting() && !sceneGlow() && !sceneShadows() && !sceneFog() && !sceneGrade() && !sceneParticles() &&
         !sceneVignette() && !sceneMetalSheen() && !sceneWaterGlints() && !sceneLeafShadows() && !sceneLampHalos() &&
-        !sceneLampShadows())
+        !sceneLampShadows() && !sceneReflections())
         return NULL;
     return sc.status != NULL ? sc.status : sc.lightStatus;
 }
 
+/* A held key belongs to the player, outside the scene snapshot that a photo
+ * or an interpolated frame can restore. Keep sceneWantsCopy() stable so a
+ * comparison at 1x never changes the renderer or reallocates its targets. */
+static int hideEffects;
+int sceneEffectsHidden(void) { return hideEffects; }
+void sceneHideEffects(int hidden) { hideEffects = hidden != 0; }
+
 int sceneWantsCopy(void) {
     return sceneDof() != 0 || sceneLighting() != 0 || sceneGlow() != 0 || sceneShadows() != 0 || sceneFog() != 0 ||
            sceneGrade() != 0 || sceneParticles() != 0 || sceneVignette() != 0 || sceneTiltShift() != 0 ||
-           sceneMetalSheen() != 0 || sceneWaterGlints() != 0 ||
+           sceneMetalSheen() != 0 || sceneWaterGlints() != 0 || sceneReflections() != 0 ||
            sceneLightShafts() != 0 || sceneCloudShadows() != 0 || sceneLeafShadows() != 0 || sceneLampHalos() != 0 ||
            sceneLampShadows() != 0 || sceneSunGlare() != 0 || sceneMatteEnvironments() != 0 ||
            sceneMatteCharacters() != 0 || filmGrain(0) > 0 || filmGrain(1) > 0 || sceneTrueBlacks() != 0;
@@ -1032,6 +1082,48 @@ void sceneHold(int put) {
     }
 }
 
+int pcSceneBattleFocusWanted(void) {
+    return sceneDof() && sc.battle;
+}
+
+void pcSceneBattleFocus(unsigned subjects, const int depth[11]) {
+    BattleFocus* a = &sc.action;
+    uint32_t now = hwVSyncCount();
+    for (int i = 0; i < 11; i++)
+        if ((subjects & (1u << i)) && depth[i] <= 0) subjects = 0;
+    if (subjects & ~0x7ffu) subjects = 0;
+    if (subjects != a->to) {
+        a->from = a->blend < 0.5f ? a->from : a->to;
+        a->to = subjects;
+        a->start = now;
+    }
+    uint32_t elapsed = now - a->start;
+    if (elapsed >= BATTLE_EASE) a->from = a->to;
+    float t = elapsed >= BATTLE_EASE ? 1.0f : (float)elapsed / BATTLE_EASE;
+    a->blend = t * t * (3.0f - 2.0f * t);
+    memcpy(a->depth, depth, sizeof(a->depth));
+    a->given = 1;
+}
+
+typedef struct { float focus, band; } BattleLens;
+
+static BattleLens battleLens(unsigned subjects, BattleLens camera) {
+    if (!subjects) return camera;
+    float lo = INFINITY, hi = 0;
+    for (int i = 0; i < 11; i++) {
+        if (!(subjects & (1u << i))) continue;
+        float z = (float)sc.action.depth[i];
+        if (z <= 0) return camera;
+        lo = fminf(lo, z);
+        hi = fmaxf(hi, z);
+    }
+    /* Equal relative blur on each side in dof.comp when lo/f = f/hi.
+     * Halve the usual range, widening it to fit both ends plus a small
+     * margin for the depth steps of a fighter's drawing. */
+    float f = sqrtf(lo * hi);
+    return (BattleLens){f, fmaxf(camera.band * 0.5f, 1.0f - f / hi + 0.02f)};
+}
+
 void sceneParams(SceneParams* p) {
     int photo = pcPhotoDrawing();
     p->measureFocus = sc.focusCentre && !photo;
@@ -1047,6 +1139,12 @@ void sceneParams(SceneParams* p) {
         float k = sc.speakerBlend * sc.speakerBlend * (3.0f - 2.0f * sc.speakerBlend);
         d->focus += k * ((float)sc.speakerLast - d->focus);
         d->band *= 1.0f + k * (DIALOGUE_BAND - 1.0f);
+    }
+    if ((sc.action.from || sc.action.to) && pcSceneBattleFocusWanted()) {
+        BattleLens camera = {(float)sc.focusZ, d->band};
+        BattleLens a = battleLens(sc.action.from, camera), b = battleLens(sc.action.to, camera);
+        d->focus = a.focus + sc.action.blend * (b.focus - a.focus);
+        d->band = a.band + sc.action.blend * (b.band - a.band);
     }
     d->gain = sc.gainOverride >= 0 ? sc.gainOverride : DOF_GAIN;
     d->radius = sceneDof() ? (sc.radiusOverride >= 0 ? sc.radiusOverride : levelRadius[sc.level]) : 0;
@@ -1105,6 +1203,7 @@ void sceneParams(SceneParams* p) {
     /* Metal sheen: wherever the game lights a model. Water glints: fields and the world map. */
     int sheen = sceneMetalSheen();
     int glints = sc.place == PC_SCENE_FIELD || sc.place == PC_SCENE_WORLDMAP ? sceneWaterGlints() : 0;
+    const Reflector* reflector = fieldReflector(sceneReflectionField());
     /* The open sea: where nothing is drawn below the horizon, but only on the
      * world map and in a field outdoors whose fill is a sea. Below Shevat's
      * walkways the fill is the sky, as blue as a sea (xg-hya0). */
@@ -1116,7 +1215,7 @@ void sceneParams(SceneParams* p) {
     if (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId)) keepSky = fieldPainted(sc.sunRoomId) ? 2 : 1;
     if (sc.place == PC_SCENE_BATTLE) keepSky = (sc.count[0] - 2) * sc.zPerSlot;
     if (!lighting && !glow && !shadows && !fog && !grade && !particles && !vignette && !shafts && !clouds && !leaves &&
-        !halos && !lampShadows && !glare && !sheen && !glints)
+        !halos && !lampShadows && !glare && !sheen && !glints && !reflector)
         return;
     if (!sc.viewArmed || sc.screenZ <= 0) {
         sc.lightStatus = "the game gave no view for this scene";
@@ -1147,6 +1246,11 @@ void sceneParams(SceneParams* p) {
     l->vignette = vignetteAmount[vignette];
     l->sheen = sheenStrength[sheen];
     l->glints = glintStrength[glints];
+    if (reflector) {
+        static const float water[] = {0, 0.20f, 0.36f, 0.55f};
+        static const float floor[] = {0, -0.10f, -0.20f, -0.32f};
+        l->reflections = (reflector->water ? water : floor)[sc.reflections];
+    }
     l->glintSea = glintSea;
     l->keepSky = keepSky;
     l->glintDensity = glintDensity[glints];
@@ -1444,6 +1548,8 @@ void pcSceneDepth(const void* mainOt, int mainCount, const void* groundOt, int g
     sc.figureCount = 0;
     sc.place = sc.placeGiven; /* for this scene only, as the view */
     sc.placeGiven = PC_SCENE_FIELD;
+    if (!sc.action.given || sc.place != PC_SCENE_BATTLE) sc.action = (BattleFocus){0};
+    sc.action.given = 0;
     sc.speakerZ = sc.speakerGiven; /* for this scene only too */
     sc.speakerGiven = 0;
     sc.scripted = sc.scriptedGiven;
@@ -1455,7 +1561,7 @@ void pcSceneDepth(const void* mainOt, int mainCount, const void* groundOt, int g
     /* The view is for this scene only: a scene registered without one is not lit. */
     sc.viewArmed = sc.viewGiven;
     sc.viewGiven = 0;
-    if (!sceneWantsCopy() || gpuCapturing()) return;
+    if (hideEffects || !sceneWantsCopy() || gpuCapturing()) return;
     if (mainOt == NULL || mainCount <= 0 || uiTag == NULL || zPerSlot <= 0) return;
     sc.focusCentre = focusZ == PC_SCENE_FOCUS_CENTRE;
     if (sc.focusCentre) {
@@ -1743,6 +1849,9 @@ static void finish(int reached) {
                    sc.cover > 0 ? sc.cover : 1.0f, sc.painting == SCENE_PAINTED ? " (a painted view)" : sc.painting ? " (a painted view behind figures)" : "");
         if (sc.speakerBlend > 0)
             gpuLog("scene: %u speaker %d blend %.2f focus %.0f", sc.scenes, sc.speakerLast, sc.speakerBlend, p.dof.focus);
+        if (sc.action.from || sc.action.to)
+            gpuLog("scene: %u battle focus %x to %x blend %.2f focus %.0f", sc.scenes, sc.action.from, sc.action.to,
+                   sc.action.blend, p.dof.focus);
         if (sc.scripted || sc.scriptedBlend > 0)
             gpuLog("scene: %u scripted %d blend %.2f sprites sharp %d/256 (vblank %u)", sc.scenes, sc.scripted, sc.scriptedBlend,
                    p.dof.figures, hwVSyncCount());
@@ -1752,6 +1861,9 @@ static void finish(int reached) {
                    sc.scenes, p.light.top, p.light.shade, p.light.bounce, p.light.glow, p.light.fogMost, p.light.grade,
                    p.light.up[0], p.light.up[1], p.light.up[2], p.light.screenZ, p.light.figures, sc.sunRoomId);
         if (p.light.shafts > 0) gpuLog("scene: %u light shafts %.2f time %.2f", sc.scenes, p.light.shafts, p.light.shaftTime);
+        if (p.light.reflections != 0)
+            gpuLog("scene: %u reflections on %s %.2f", sc.scenes, p.light.reflections > 0 ? "water" : "floor",
+                   fabsf(p.light.reflections));
         if (p.light.waterLight > 0)
             gpuLog("scene: %u light from water %.2f cell %.0f reach %.0f character %.0f%s%s%s", sc.scenes, p.light.waterLight,
                    p.light.waterCell, p.light.waterReach, p.light.waterTall, p.light.waterDay ? " by day" : "",
@@ -1786,6 +1898,17 @@ static void finish(int reached) {
                    p.light.particles, p.light.particleSize, p.light.particleTime, p.light.particleBox, p.light.blurBand,
                    p.light.blurGain, p.light.blurRadius, p.light.placeKind, p.light.placeMeasure ? " (measure snow)" : "");
     }
+}
+
+int sceneWalkFast(const void** envTag, const void** uiTag, const void* table[2], size_t bytes[2]) {
+    if (!sceneWalkOn) return 0;
+    *envTag = walkPending ? walkEnvTag : NULL;
+    *uiTag = sc.uiTag;
+    table[0] = sc.table[0];
+    bytes[0] = sc.table[0] != NULL ? (size_t)sc.count[0] * sizeof(OTag) : 0;
+    table[1] = sc.table[1];
+    bytes[1] = sc.table[1] != NULL ? (size_t)sc.count[1] * sizeof(OTag) : 0;
+    return 1;
 }
 
 void sceneWalkTag(const void* tag) {

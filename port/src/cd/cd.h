@@ -29,6 +29,11 @@
  * the drive. Returns 1 on success. Called by main.c at startup. */
 int cdOpenDisc(const char* cuePath);
 
+/* Defer background file-cache warming during startup so disk/memory traffic
+ * does not contend with Vulkan and module init; call cdWarmDefer(0) once
+ * startup is ready to launch any deferred disc warm threads. */
+void cdWarmDefer(int on);
+
 /* Swap discs: the shell opens, the new image goes in, and the drive reports
  * it as the PS1 does (stat bit 4 until a Nop). Returns 1 on success. */
 int cdChangeDisc(const char* cuePath);

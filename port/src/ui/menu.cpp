@@ -21,6 +21,7 @@
 #include "dim.h"
 #include "l10n.h"
 #include "legend_input.h"
+#include "hotkey.h"
 #include "menu.h"
 #include "menu_sounds.h"
 #include "motion.h"
@@ -616,6 +617,7 @@ const NavButton navButtons[] = {
 };
 #define NAV_BUTTONS (int)IM_COUNTOF(navButtons)
 
+Hotkey compareKey; // the chord that started the hold, even if the binding changes
 bool keyHeld[SDL_SCANCODE_COUNT]; // keys held for game buttons, from the events (open or not)
 bool consumedKeyHeld[SDL_SCANCODE_COUNT]; // Bind or the closing menu took the keydown, including its repeats.
 static std::string netplayNotice;
@@ -3108,6 +3110,7 @@ void suspend(PauseMemory* menu) {
 }
 
 bool initializeOpen() {
+    sceneHideEffects(0); // A different input loop may receive the release.
     skin::clearTouchSlider();
     st.open = true;
     mouseCancelInput(); // The menu or Extras can take a release the game will never see.
@@ -4171,6 +4174,13 @@ extern "C" int uiEvent(const SDL_Event* e) {
         if (!e->key.repeat) keyHeld[e->key.scancode] = e->key.down;
         if (!e->key.down) consumedKeyHeld[e->key.scancode] = false;
     }
+    // Handle release before any menu or modal can take the event. Releasing
+    // Shift first must restore the effects without toggling F12's art packs.
+    if (sceneEffectsHidden() &&
+        (st.suspendWanted || e->type == SDL_EVENT_WINDOW_FOCUS_LOST || e->type == SDL_EVENT_WINDOW_MINIMIZED ||
+         (e->type == SDL_EVENT_KEY_UP && (e->key.scancode == compareKey.key ||
+                                         !hotkeyMatches(compareKey, compareKey.key, e->key.mod)))))
+        sceneHideEffects(0);
     if (netplayNoticeModal) {
         if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat) {
             SDL_Scancode key = e->key.scancode;
@@ -4187,6 +4197,14 @@ extern "C" int uiEvent(const SDL_Event* e) {
                !(e->type >= SDL_EVENT_WINDOW_FIRST && e->type <= SDL_EVENT_WINDOW_LAST);
     }
     if (!st.open) {
+        if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && engineThis() == ENGINE_ENHANCED) {
+            Hotkey key = parseHotkey(settingsGet("effects_compare_key"), "Shift+F12");
+            if (hotkeyMatches(key, e->key.scancode, e->key.mod)) {
+                compareKey = key;
+                sceneHideEffects(1);
+                return 1;
+            }
+        }
         // Keys and buttons let go while the game runs: ImGui must not find
         // them still down when the menu opens again.
         if (st.ready && (e->type == SDL_EVENT_KEY_UP || e->type == SDL_EVENT_MOUSE_BUTTON_UP)) {

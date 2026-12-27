@@ -53,11 +53,9 @@ void spuReverbReset(void) {
     spu.reverbAddr = 0;
 }
 
-/* A work area address: `offset` halfwords from the current address, wrapped
- * into SPUESA..0x3FFFF. */
-static uint32_t area(uint32_t offset) {
-    uint32_t start = ((uint32_t)spu.regs.m1A2_revWorkAddr << 2) & SPU_ADDR_MASK;
-    uint32_t a = spu.reverbAddr + (offset & SPU_ADDR_MASK);
+/* A work area address: `offset` halfwords from `cur`, wrapped into start..0x3FFFF. */
+static inline uint32_t area(uint32_t cur, uint32_t start, uint32_t offset) {
+    uint32_t a = cur + (offset & SPU_ADDR_MASK);
 
     if (a > SPU_ADDR_MASK) {
         a = a - SPU_RAM_HALFWORDS + start;
@@ -65,21 +63,25 @@ static uint32_t area(uint32_t offset) {
     return a & SPU_ADDR_MASK;
 }
 
-static int32_t rd(uint32_t offset) {
-    uint32_t a = area(offset);
-    spuCheckIrq(a);
+static inline int32_t rd(uint32_t cur, uint32_t start, int irqOn, uint32_t offset) {
+    uint32_t a = area(cur, start, offset);
+    if (irqOn) {
+        spuCheckIrqSlow(a);
+    }
     return (int16_t)spu.ram[a];
 }
 
-static void wr(uint32_t offset, int32_t value) {
-    if (spu.regs.m1AA_control & 0x80) {
-        uint32_t a = area(offset);
-        spuCheckIrq(a);
+static inline void wr(uint32_t cur, uint32_t start, int writeOn, int irqOn, uint32_t offset, int32_t value) {
+    if (writeOn) {
+        uint32_t a = area(cur, start, offset);
+        if (irqOn) {
+            spuCheckIrqSlow(a);
+        }
         spu.ram[a] = (uint16_t)spuClamp16(value);
     }
 }
 
-static int32_t mul(int32_t a, int32_t v) {
+static inline int32_t mul(int32_t a, int32_t v) {
     return (a * v) >> 15;
 }
 
@@ -87,38 +89,46 @@ static int32_t mul(int32_t a, int32_t v) {
 #define VOL(reg) ((int32_t)(int16_t)spu.regs.m1C0_reverb[reg])
 
 /* One reflection: (input + [src] * vWALL) * vIIR + [dst - 1] * (1 - vIIR). */
-static int32_t reflection(int32_t in, int src, int dst) {
-    int32_t x = spuClamp16(in + mul(rd(ADDR(src)), VOL(vWALL)));
-    int32_t old = rd(ADDR(dst) - 1);
-    return spuClamp16(mul(x, VOL(vIIR)) + (int32_t)(((int64_t)old * (0x8000 - VOL(vIIR))) >> 15));
+static inline int32_t reflection(uint32_t cur, uint32_t start, int irqOn, int32_t in, int src, int dst) {
+    int32_t iir = VOL(vIIR);
+    int32_t x = spuClamp16(in + mul(rd(cur, start, irqOn, ADDR(src)), VOL(vWALL)));
+    int32_t old = rd(cur, start, irqOn, ADDR(dst) - 1);
+    return spuClamp16(mul(x, iir) + (int32_t)(((int64_t)old * (0x8000 - iir)) >> 15));
 }
 
 /* One side's step at 22.05 kHz (c: 0 left, 1 right). */
-static int32_t step(int c, int32_t input) {
+static int32_t step(int c, int32_t input, uint32_t cur, uint32_t start, int writeOn, int irqOn) {
     int32_t in = mul(input, VOL(vLIN + c));
 
-    wr(ADDR(mLSAME + c), reflection(in, dLSAME + c, mLSAME + c));
-    wr(ADDR(mLDIFF + c), reflection(in, dLDIFF + (c ^ 1), mLDIFF + c));
+    wr(cur, start, writeOn, irqOn, ADDR(mLSAME + c), reflection(cur, start, irqOn, in, dLSAME + c, mLSAME + c));
+    wr(cur, start, writeOn, irqOn, ADDR(mLDIFF + c), reflection(cur, start, irqOn, in, dLDIFF + (c ^ 1), mLDIFF + c));
 
-    int32_t comb = mul(rd(ADDR(mLCOMB1 + c)), VOL(vCOMB1)) + mul(rd(ADDR(mLCOMB2 + c)), VOL(vCOMB2)) +
-                   mul(rd(ADDR(mLCOMB3 + c)), VOL(vCOMB3)) + mul(rd(ADDR(mLCOMB4 + c)), VOL(vCOMB4));
-    int32_t fa = rd(ADDR(mLAPF1 + c) - ADDR(dAPF1));
-    int32_t fb = rd(ADDR(mLAPF2 + c) - ADDR(dAPF2));
+    int32_t comb = mul(rd(cur, start, irqOn, ADDR(mLCOMB1 + c)), VOL(vCOMB1)) +
+                   mul(rd(cur, start, irqOn, ADDR(mLCOMB2 + c)), VOL(vCOMB2)) +
+                   mul(rd(cur, start, irqOn, ADDR(mLCOMB3 + c)), VOL(vCOMB3)) +
+                   mul(rd(cur, start, irqOn, ADDR(mLCOMB4 + c)), VOL(vCOMB4));
+    int32_t fa = rd(cur, start, irqOn, ADDR(mLAPF1 + c) - ADDR(dAPF1));
+    int32_t fb = rd(cur, start, irqOn, ADDR(mLAPF2 + c) - ADDR(dAPF2));
     int32_t apf1 = spuClamp16(comb - mul(fa, VOL(vAPF1)));
     int32_t apf2 = spuClamp16(fa + mul(apf1, VOL(vAPF1)) - mul(fb, VOL(vAPF2)));
-    wr(ADDR(mLAPF1 + c), apf1);
-    wr(ADDR(mLAPF2 + c), apf2);
+    wr(cur, start, writeOn, irqOn, ADDR(mLAPF1 + c), apf1);
+    wr(cur, start, writeOn, irqOn, ADDR(mLAPF2 + c), apf2);
     return spuClamp16(fb + mul(apf2, VOL(vAPF2)));
 }
 
-/* The FIR over a history ring ending at `now`: the even taps and the centre
- * (every other tap is zero). */
-static int32_t fir(const int16_t* h, uint32_t now) {
-    int32_t sum = spuReverbFir[19] * h[(now - 19) & (HISTORY - 1)];
-    for (int k = 0; k < 39; k += 2) {
-        sum += spuReverbFir[k] * h[(now - k) & (HISTORY - 1)];
+/* Symmetric even taps of spuReverbFir (k and 38 - k share one coefficient);
+ * the caller adds the centre tap (16384 = 1 << 14) when non-zero. */
+static inline int32_t firEven(const int16_t* h, uint32_t now) {
+    int32_t sum = 0;
+    for (int k = 0; k < 19; k += 2) {
+        sum += (int32_t)spuReverbFir[k] * ((int32_t)h[(now - k) & (HISTORY - 1)] +
+                                           (int32_t)h[(now - (38 - k)) & (HISTORY - 1)]);
     }
     return sum;
+}
+
+static inline int32_t fir(const int16_t* h, uint32_t now) {
+    return ((int32_t)h[(now - 19) & (HISTORY - 1)] << 14) + firEven(h, now);
 }
 
 void spuReverbClock(const int32_t in[2], int32_t out[2]) {
@@ -129,23 +139,29 @@ void spuReverbClock(const int32_t in[2], int32_t out[2]) {
     spu.reverbIn[1][now] = (int16_t)in[1];
     if (t & 1) {
         spu.reverbOut[0][now] = spu.reverbOut[1][now] = 0;
+        /* Every even tap falls on an odd slot of reverbOut (always zero):
+         * only the centre tap (16384 >> 14 == 1) contributes. */
+        uint32_t mid = (t - 19) & (HISTORY - 1);
+        out[0] = spu.reverbOut[0][mid];
+        out[1] = spu.reverbOut[1][mid];
     } else {
         /* A step on even cycles: both sides' input from this sample, left
          * then right (the order shows only if one reads what the other
          * writes in the same step). */
-        int32_t down[2];
-        for (int c = 0; c < 2; c++) {
-            down[c] = spuClamp16(fir(spu.reverbIn[c], t) >> 15);
-        }
-        for (int c = 0; c < 2; c++) {
-            spu.reverbOut[c][now] = (int16_t)step(c, down[c]);
-        }
         uint32_t start = ((uint32_t)spu.regs.m1A2_revWorkAddr << 2) & SPU_ADDR_MASK;
-        spu.reverbAddr = (spu.reverbAddr + 1) & SPU_ADDR_MASK;
+        uint32_t cur = spu.reverbAddr;
+        int writeOn = (spu.regs.m1AA_control & 0x80) != 0;
+        int irqOn = (spu.regs.m1AA_control & 0x40) != 0 && !spu.irq;
+        int32_t down0 = spuClamp16(fir(spu.reverbIn[0], t) >> 15);
+        int32_t down1 = spuClamp16(fir(spu.reverbIn[1], t) >> 15);
+        spu.reverbOut[0][now] = (int16_t)step(0, down0, cur, start, writeOn, irqOn);
+        spu.reverbOut[1][now] = (int16_t)step(1, down1, cur, start, writeOn, irqOn && !spu.irq);
+        spu.reverbAddr = (cur + 1) & SPU_ADDR_MASK;
         if (spu.reverbAddr < start) {
             spu.reverbAddr = start;
         }
+        /* The centre tap (t - 19) falls on an odd slot of reverbOut (zero). */
+        out[0] = spuClamp16(firEven(spu.reverbOut[0], t) >> 14);
+        out[1] = spuClamp16(firEven(spu.reverbOut[1], t) >> 14);
     }
-    out[0] = spuClamp16(fir(spu.reverbOut[0], t) >> 14);
-    out[1] = spuClamp16(fir(spu.reverbOut[1], t) >> 14);
 }

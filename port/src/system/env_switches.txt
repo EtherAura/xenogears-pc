@@ -42,7 +42,7 @@ XG_APP_VERSION                    handoff   text   the Android app's versionName
 XG_APT_KEY_PASSPHRASE             tool      text   the APT repository's signing key's passphrase (packaging/apt_repo.py; never an argument)
 XG_ARENA                          developer text   1: the Battle arena asked for from the start (headless runs); 2,<match type>,<gear>,<gear>,<wins>: an event fight, the Gear select skipped
 XG_ARENA_LOG                      developer flag   a line on stderr per Battle arena step (system/arena.c pcArenaLog)
-XG_ARENA_MATCH                    developer text   <vblank>:<match> an arena match (system/arena.c), including <vblank>:practice,<table>,<config>[,current|new|a.b.c]
+XG_ARENA_MATCH                    developer text   <vblank>:<match> an arena match (system/arena.c), including <vblank>:practice,<table>,<config>[,current|new|a.b.c] and <vblank>:party,<save>,<save>, a <save> <card>.<number>[.<id>...] or hero.<level>.<id>[.<id>[.<id>]] (ready-made heroes, no save)
 XG_AUDIO_DUMP                     developer path   the mixed audio written to this file (raw signed 16-bit stereo)
 XG_BATCH_EXACT                    developer flag   the GPU's exact batching (on unless 0)
 XG_BATCH_LOG                      developer flag   the exact batching's summary at exit

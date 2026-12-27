@@ -5,9 +5,12 @@
  * can next start, and never again. The switch is read once per process, so each request is a child run of this
  * program: the child counts what was asked for, the parent reads the child's stderr (the refusals, and with
  * XG_ARENA_LOG the match's own lines). The game's restart, the settings and the roster's start are stand-ins: no
- * match is played, and there is no card, disc or socket. */
+ * match is played, and there is no card, disc or socket.
+ * A side's <save> is a save's word, which goes to the cards (one made-up save), or ready-made heroes,
+ * hero.<level>.<id>[.<id>[.<id>]], which never do: the maker is the real one (card/heroes.c), on made-up tables. */
 #include <SDL3/SDL.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,11 +20,13 @@
 #include "psyq.h"
 #include "main/game_state.h"
 #include "pc_arena.h"
+#include "card/heroes.h"
 #include "card/party.h"
 #include "card/saves.h"
 
 #include "../arena.h"
 #include "../arena_roster.h"
+#include "../gametext.h"
 
 static const char* caseName = "";
 static int checks, failures;
@@ -69,20 +74,82 @@ int cdBootDiscNumber(void) { return 1; }
 int cdSwapOtherNumber(void) { return 2; }
 const char* cdSwapPath(int which) { (void)which; return NULL; }
 
-/* No cards, and no disc to read the names' codes from. */
+/* The cards hold one save, card 2's No.12 with Fei, Citan and Billy; how often they were read. Its party's record has
+ * the members alone (their levels are 0, as no hero's is). */
+static int cardReads;
 int cardGameRegion(void) { return 'U'; }
-int cardGameSaves(CardGameSave* out, int max, int region) { (void)out; (void)max; (void)region; return 0; }
-const uint8_t* cardGameSaveBlock(const CardGameSave* save) { (void)save; return NULL; }
-int xgPartyGameCodes(uint8_t codes[XG_PARTY_CODE_TABLE]) { (void)codes; return 0; }
-int xgPartyReadItems(const uint8_t* block, uint8_t counts[XG_PARTY_ITEMS]) { (void)block; (void)counts; return 0; }
-int xgPartyCheck(const XgPartyRecord* r, const uint8_t* codes, XgPartyWhy* why) {
-    (void)r; (void)codes; (void)why;
-    return XG_PARTY_NO_CODES;
+int cardGameSaves(CardGameSave* out, int max, int region) {
+    (void)region;
+    cardReads++;
+    if (max < 1) return 0;
+    memset(out, 0, sizeof *out);
+    out->card = 1;
+    out->number = 12;
+    out->joined = 1 << 0 | 1 << 2 | 1 << 4;
+    out->party[0] = 0;
+    out->party[1] = 2;
+    out->party[2] = 4;
+    return 1;
 }
+const uint8_t* cardGameSaveBlock(const CardGameSave* save) {
+    static const uint8_t block[1];
+    (void)save;
+    return block;
+}
+int xgPartyReadItems(const uint8_t* block, uint8_t counts[XG_PARTY_ITEMS]) { (void)block; (void)counts; return 0; }
 int xgPartyPack(XgPartyRecord* out, const uint8_t* block, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
                 XgPartyWhy* why) {
-    (void)out; (void)block; (void)members; (void)codes; (void)why;
-    return XG_PARTY_NO_CODES;
+    (void)block; (void)codes; (void)why;
+    memset(out, 0, sizeof *out);
+    for (int k = 0; k < XG_PARTY_MEMBERS; k++) {
+        out->m4_members[k] = (uint8_t)members[k];
+        out->m3_count += members[k] != XG_PARTY_NONE;
+    }
+    return XG_PARTY_OK;
+}
+
+/* What the disc gives in a case: the names' codes and the heroes' tables (made up: all zeros), or not. */
+enum { DISC, NO_CODES, NO_TABLES };
+static int disc;
+int xgPartyGameCodes(uint8_t codes[XG_PARTY_CODE_TABLE]) {
+    memset(codes, 0, XG_PARTY_CODE_TABLE);
+    return disc != NO_CODES;
+}
+int xgPartyDecodeName(const uint8_t src[XG_PARTY_NAME], const uint8_t* codes, uint8_t out[XG_PARTY_NAME]) {
+    (void)src; (void)codes;
+    memset(out, 0, XG_PARTY_NAME);
+    return 1;
+}
+static XgHeroTables tables;
+static int gameTables;         /* how often the running game's were asked for */
+static const char* imageAsked; /* the image they were asked from, NULL none */
+const XgHeroTables* xgHeroGameTables(void) {
+    gameTables++;
+    tables.ready = disc != NO_TABLES;
+    return &tables;
+}
+const XgHeroTables* xgHeroImageTables(const char* path) {
+    imageAsked = path;
+    tables.ready = 1;
+    return &tables;
+}
+uint8_t* gtLzss(const uint8_t* src, int size, int* outSize) { /* (for xgHeroTablesInit, which nothing here calls) */
+    (void)src; (void)size;
+    *outSize = 0;
+    return NULL;
+}
+
+/* Every record passes its check where there are codes. The last two are kept: a party's start checks player 1's,
+ * then player 2's. */
+static XgPartyRecord checked[2];
+int xgPartyCheck(const XgPartyRecord* r, const uint8_t* codes, XgPartyWhy* why) {
+    if (codes == NULL) {
+        if (why != NULL) snprintf(why->text, sizeof why->text, "no codes");
+        return XG_PARTY_NO_CODES;
+    }
+    checked[0] = checked[1];
+    checked[1] = *r;
+    return XG_PARTY_OK;
 }
 
 int pcArenaLoadoutApprove(ArenaLoadoutReview* r, int player, int approve) {
@@ -198,6 +265,33 @@ static void writeLongWord(char* text) {
     add(text, "3x");
 }
 
+/* ---- the sides of a party vs party, and of mixed teams ---- */
+
+typedef struct {
+    int level; /* the heroes'; 0 a save's party */
+    int ids[XG_PARTY_MEMBERS];
+} Side;
+static const Side* sides; /* the case's two */
+
+/* The record is the side's: those members in that order, each at that level, and nobody else. */
+static int checkSide(const XgPartyRecord* r, const Side* side) {
+    int members = 0;
+    for (int k = 0; k < XG_PARTY_MEMBERS; k++) {
+        CHECK(r->m4_members[k] == side->ids[k]);
+        if (side->ids[k] == XG_PARTY_NONE) continue;
+        CHECK(r->m10_characters[k][offsetof(GameStateCharacter, m62_Level)] == side->level);
+        members++;
+    }
+    CHECK(r->m3_count == members);
+    return 0;
+}
+
+static int checkMixed(void) {
+    CHECK(review.current.loadout.mixed == 1);
+    CHECK(review.current.loadout.side[0].count == 1 && review.current.loadout.side[1].count == 2);
+    return checkSide(&review.current.record, &sides[0]) || checkSide(&review.current.secondRecord, &sides[1]);
+}
+
 /* ---- the cases ---- */
 
 typedef struct {
@@ -211,6 +305,12 @@ typedef struct {
     int (*roster)(void);      /* checks the review pcArenaRosterStart is given; NULL: it is not called */
     const char* refused;      /* the one line on stderr; NULL none */
     int waits;                /* no match can start when the vblank comes, nor for AFTER more */
+    /* where a side is a <save> or heroes */
+    Side sides[2];            /* a party's (ARENA_MATCH_PARTY, checkMixed) */
+    const char* made[2];      /* what the log says of the heroes made, NULL none */
+    int cards;                /* how often the cards are read */
+    int disc;                 /* what the disc gives */
+    const char* noSide;       /* the one line on stderr when a side's word is refused, but for `made`; NULL none */
 } Case;
 
 #define STR_(x) #x
@@ -224,6 +324,13 @@ typedef struct {
 #define NEW "0,2,255 (a new game's)"
 #define BAD_WORD(word) .refused = "arena: XG_ARENA_MATCH: the party '" word "' is not current, new or one to three"
 #define BAD_MATCH .refused = "arena: XG_ARENA_MATCH: no such match: "
+#define PARTY(one, two, n)                                                                                             \
+    .kind = ARENA_MATCH_PARTY, .stage = n,                                                                             \
+    .asked = ": party vs party table " STR(VERSUS_MIRROR_TABLE) " config " STR(VERSUS_MIRROR_CONFIG)                   \
+             ", player 1 " one ", player 2 " two " (their records)"
+#define MADE(level, ids) "arena: party vs party: ready-made heroes at level " level ", members " ids "\n"
+#define BAD_HERO(word)                                                                                                 \
+    .noSide = "arena: ready-made heroes are hero.<level 1-99>.<id 0-10>[.<id>[.<id>]], not '" word "'\n"
 
 static const Case cases[] = {
     /* the whole request */
@@ -293,6 +400,65 @@ static const Case cases[] = {
     {"a wait", "versus,3,4,new", VERSUS(NEW), .waits = 1},
     {"a wait, mirror", "mirror,6.1,arena=30", MIRROR("6,1,255 (from a save)", 30), .waits = 1},
     {"a wait, refused", "versus,3,4,curent", BAD_WORD("curent"), .waits = 1},
+    /* ready-made heroes: that level and those ids for each side, and no card read */
+    {"heroes, three ids", "party,hero.50.0.2.4,hero.50.1.6.8", PARTY("0,2,4", "1,6,8", 1),
+     .sides = {{50, {0, 2, 4}}, {50, {1, 6, 8}}}, .made = {MADE("50", "0,2,4"), MADE("50", "1,6,8")}},
+    {"heroes, two ids", "party,hero.1.10.3,hero.99.9.7", PARTY("10,3,255", "9,7,255", 1),
+     .sides = {{1, {10, 3, 255}}, {99, {9, 7, 255}}}, .made = {MADE("1", "10,3,255"), MADE("99", "9,7,255")}},
+    {"heroes, one id, a stage", "party,hero.7.5,hero.60.0,arena=23", PARTY("5,255,255", "0,255,255", 23),
+     .sides = {{7, {5, 255, 255}}, {60, {0, 255, 255}}}, .made = {MADE("7", "5,255,255"), MADE("60", "0,255,255")}},
+    {"heroes, a wait", "party,hero.50.0,hero.50.1", PARTY("0,255,255", "1,255,255", 1), .waits = 1,
+     .sides = {{50, {0, 255, 255}}, {50, {1, 255, 255}}},
+     .made = {MADE("50", "0,255,255"), MADE("50", "1,255,255")}},
+    {"heroes, mixed", "roster,mixed,hero.50.0.2.4+1.0,hero.99.10.9.8+1.1+1.1", .roster = checkMixed,
+     .sides = {{50, {0, 2, 4}}, {99, {10, 9, 8}}}, .made = {MADE("50", "0,2,4"), MADE("99", "10,9,8")}},
+    /* a save's word still goes to the cards */
+    {"saves", "party,2.12.4.0,2.12", PARTY("4,0,255", "0,2,4", 1), .cards = 2,
+     .sides = {{0, {4, 0, 255}}, {0, {0, 2, 4}}}},
+    {"heroes against a save", "party,hero.50.1.6.8,2.12.0.2.4", PARTY("1,6,8", "0,2,4", 1), .cards = 1,
+     .sides = {{50, {1, 6, 8}}, {0, {0, 2, 4}}}, .made = {MADE("50", "1,6,8")}},
+    {"no such save", "party,1.2,hero.50.0", .cards = 1,
+     .noSide = "arena: no save No.02 of this game on card 1\n"},
+    {"no save's word", "party,curent,hero.50.0",
+     .noSide = "arena: a save is <card>.<number>[.<id>...], not 'curent'\n"},
+    /* heroes that are none */
+    {"level 0", "party,hero.0.0,hero.50.1", BAD_HERO("hero.0.0")},
+    {"level 100", "party,hero.100.0,hero.50.1", BAD_HERO("hero.100.0")},
+    {"heroes, no such character", "party,hero.50.11,hero.50.1", BAD_HERO("hero.50.11")},
+    {"heroes, nobody's id", "party,hero.50.0.255,hero.50.1", BAD_HERO("hero.50.0.255")},
+    {"heroes, a fourth id", "party,hero.50.0.2.4.5,hero.50.1", BAD_HERO("hero.50.0.2.4.5")},
+    {"heroes, a dot at the end", "party,hero.50.0.,hero.50.1", BAD_HERO("hero.50.0.")},
+    {"heroes, a dot after three", "party,hero.50.0.2.4.,hero.50.1", BAD_HERO("hero.50.0.2.4.")},
+    {"heroes, no id", "party,hero.50,hero.50.1", BAD_HERO("hero.50")},
+    {"heroes, a dot and no id", "party,hero.50.,hero.50.1", BAD_HERO("hero.50.")},
+    {"heroes, no level", "party,hero,hero.50.1", BAD_HERO("hero")},
+    {"heroes, a level missing", "party,hero..0,hero.50.1", BAD_HERO("hero..0")},
+    {"heroes, an id missing", "party,hero.50.0..4,hero.50.1", BAD_HERO("hero.50.0..4")},
+    {"heroes, a sign", "party,hero.50.-1,hero.50.1", BAD_HERO("hero.50.-1")},
+    {"heroes, a level's sign", "party,hero.+50.0,hero.50.1", BAD_HERO("hero.+50.0")},
+    {"heroes, a level past an int", "party,hero.4294967346.0,hero.50.1", BAD_HERO("hero.4294967346.0")},
+    {"heroes, an id past an int", "party,hero.50.4294967296,hero.50.1", BAD_HERO("hero.50.4294967296")},
+    {"heroes and more", "party,hero.50.0x,hero.50.1", BAD_HERO("hero.50.0x")},
+    {"heroes, another word", "party,heroes.50.0,hero.50.1", BAD_HERO("heroes.50.0")},
+    {"heroes, a third side", "party,hero.50.0,hero.50.1,hero.50.2", BAD_HERO("hero.50.1,hero.50.2"),
+     .made = {MADE("50", "0,255,255")}},
+    {"heroes, player 2's refused", "party,hero.50.0,hero.0.1", BAD_HERO("hero.0.1"),
+     .made = {MADE("50", "0,255,255")}},
+    {"heroes, mixed, refused", "roster,mixed,hero.100.0+1.0,hero.50.1+1.1", BAD_HERO("hero.100.0")},
+    /* a party that cannot be: the maker's own rule */
+    {"both Citans", "party,hero.50.2.9,hero.50.1",
+     .noSide = "arena: hero.50.2.9: members 2, 9, 255: both forms of Citan\n"},
+    {"both Emeraldas", "party,hero.50.6.0.10,hero.50.1",
+     .noSide = "arena: hero.50.6.0.10: members 6, 0, 10: both forms of Emeralda\n"},
+    {"heroes, one twice", "party,hero.50.4.4,hero.50.1",
+     .noSide = "arena: hero.50.4.4: members 4, 4, 255: somebody twice\n"},
+    {"both Citans, mixed", "roster,mixed,hero.50.0+1.0,hero.50.9.2+1.1", .made = {MADE("50", "0,255,255")},
+     .noSide = "arena: hero.50.9.2: members 9, 2, 255: both forms of Citan\n"},
+    /* a disc that cannot be read */
+    {"heroes, no codes", "party,hero.50.0,hero.50.1", .disc = NO_CODES,
+     .noSide = "arena: hero.50.0: no character-code table (the disc)\n"},
+    {"heroes, no tables", "party,hero.50.0,hero.50.1", .disc = NO_TABLES,
+     .noSide = "arena: hero.50.0: no new game's tables to make a hero from\n"},
 };
 #define CASES ((int)SDL_arraysize(cases))
 
@@ -313,6 +479,8 @@ static int child(const Case* c) {
     gameState.m1D34_currentParty[0] = 5;
     gameState.m1D34_currentParty[1] = 3;
     gameState.m1D34_currentParty[2] = 255;
+    disc = c->disc;
+    sides = c->sides;
 
     canStart = !c->waits;
     for (vblank = 1; vblank < madeAt(c); vblank++) {
@@ -335,7 +503,22 @@ static int child(const Case* c) {
         CHECK(pcArenaMatchKind() == 0);
         CHECK(starts == (c->kind != 0) && rosters == (c->roster != NULL));
     }
+    if (c->kind == ARENA_MATCH_PARTY) CHECK(checkSide(&checked[0], &sides[0]) == 0 && checkSide(&checked[1], &sides[1]) == 0);
+    CHECK(cardReads == c->cards);
+    CHECK(imageAsked == NULL); /* the running game's tables */
     return 0;
+}
+
+/* An online session's --save (netplay.c): the heroes' tables come from the image it names, not from the game's, which
+ * may not have its disc yet. */
+static void checkImage(void) {
+    static const uint8_t codes[XG_PARTY_CODE_TABLE];
+    static const char image[] = "session.cue";
+    const Side side = {50, {0, 2, 4}};
+    XgPartyRecord r;
+    caseName = "a session's heroes";
+    EXPECT(pcArenaPackSave("hero.50.0.2.4", codes, image, &r) == 1 && checkSide(&r, &side) == 0);
+    EXPECT(imageAsked == image && gameTables == 0 && cardReads == 0);
 }
 
 /* ---- the parent ---- */
@@ -376,6 +559,16 @@ static void runCase(const char* self, int index) {
     EXPECT(count(text, "arena: XG_ARENA_MATCH") == (c->refused != NULL));
     if (c->refused != NULL) EXPECT(count(text, c->refused) == 1);
 
+    /* the heroes made, and a side refused: its line, and nothing else but theirs */
+    int made = 0;
+    for (int side = 0; side < 2; side++) {
+        if (c->made[side] == NULL) continue;
+        made++;
+        EXPECT(count(text, c->made[side]) == 1);
+    }
+    EXPECT(count(text, "ready-made heroes at level ") == made);
+    if (c->noSide != NULL) EXPECT(count(text, c->noSide) == 1 && count(text, "\n") == made + 1);
+
     /* the match the real code asked for, and when */
     char at[64];
     snprintf(at, sizeof at, "arena: match asked at vblank %u in mode 1", madeAt(c));
@@ -397,6 +590,7 @@ int main(int argc, char** argv) {
     }
     CHECK(argc == 1);
     for (int i = 0; i < CASES; i++) runCase(argv[0], i);
+    checkImage();
     printf("arena_matchenvtest: %d requests, %d checks, %d failed\n", CASES, checks, failures);
     return failures != 0;
 }

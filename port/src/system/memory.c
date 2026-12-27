@@ -63,6 +63,13 @@ void portModulesInit(void) {
     }
 }
 
+const unsigned char* portModulePristine(int index) {
+    if (pristineData == NULL || index < 0 || index >= portModuleCount) {
+        return NULL;
+    }
+    return pristineData[index];
+}
+
 /* Host memory for the 60 Hz Battling's sandbox copies (between.c; game-side
  * code has no libc). */
 void* portSandboxAlloc(size_t n) {

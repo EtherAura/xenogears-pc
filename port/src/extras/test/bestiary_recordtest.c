@@ -13,6 +13,7 @@
 #include "system/gameid.h"
 #include "system/photo.h"
 #include "system/settings.h"
+#include "system/stateimage.h"
 
 static int failures;
 #define CHECK(expr) do { \
@@ -30,8 +31,10 @@ static int settingsWrites;
 static int disc = 1;
 static int japanese;
 static int drawing, restoring;
+static int kept; /* the player's game waits in memory: a match runs */
 int pcPhotoDrawing(void) { return drawing; }
 int photoActive(void) { return drawing || restoring; }
+int stateKept(void) { return kept; }
 GameState gameState;
 
 const char* settingsPath(void) { return settingsFile; }
@@ -202,6 +205,248 @@ static void checkFreshGames(const char* first, const char* next) {
     CHECK(xgBestiaryState('J', 2, 7, 8) == 0);
 }
 
+enum { BEATEN = XG_BESTIARY_SEEN | XG_BESTIARY_DEFEATED };
+
+/* A match, a minigame or a gauntlet, or its rematch: the player's game is kept, then the kernel starts a new one. */
+static void startMatch(void) {
+    kept = 1;
+    pcBestiaryGameChanged(0, 1, 0);
+}
+
+/* The way back: nothing is kept any more when the player's game reports its id. */
+static void endMatch(unsigned id, int fresh) {
+    kept = 0;
+    pcBestiaryGameChanged(id, fresh, 0);
+}
+
+/* A game never saved, with three enemies in its record. */
+static void startFreshGame(void) {
+    xgBestiaryViewGame();
+    pcBestiaryGameChanged(0, 1, 0);
+    pcBestiaryNote(1, 2, 1);
+    pcBestiaryNote(3, 4, 0);
+    CHECK(xgBestiaryCatchUp('U', 1, 5, 6) == 1);
+}
+
+static void checkFreshGameRecord(void) {
+    CHECK(xgBestiaryCount() == 3);
+    CHECK(xgBestiaryState('U', 1, 1, 2) == BEATEN);
+    CHECK(xgBestiaryState('U', 1, 3, 4) == XG_BESTIARY_SEEN);
+    CHECK(xgBestiaryState('U', 1, 5, 6) == XG_BESTIARY_CAUGHT_UP);
+}
+
+static void checkFreshGameMatches(const char* unused) {
+    startFreshGame();
+    for (int match = 0; match < 3; match++) {
+        startMatch();
+        pcBestiaryNote(10 + match, 7, 1);
+        pcBestiaryNote(3, 4, 1);
+        CHECK(pcBestiaryKnown(10 + match, 7));
+        CHECK(match == 0 || !pcBestiaryKnown(9 + match, 7)); /* a rematch starts empty */
+    }
+    endMatch(0, 1);
+    CHECK(xgBestiaryGameFresh() && xgBestiaryGameId() == 0);
+    checkFreshGameRecord();
+    for (int match = 0; match < 3; match++) CHECK(xgBestiaryState('U', 1, 10 + match, 7) == 0);
+
+    /* Two more, each with its own return; the record goes on in between. */
+    startMatch();
+    pcBestiaryNote(10, 7, 1);
+    endMatch(0, 1);
+    checkFreshGameRecord();
+    pcBestiaryNote(8, 9, 0);
+    startMatch();
+    pcBestiaryNote(11, 7, 1);
+    endMatch(0, 1);
+    CHECK(xgBestiaryCount() == 4);
+    CHECK(xgBestiaryState('U', 1, 1, 2) == BEATEN);
+    CHECK(xgBestiaryState('U', 1, 8, 9) == XG_BESTIARY_SEEN);
+
+    /* A photo in a match puts the match's game back: neither record changes. */
+    startMatch();
+    pcBestiaryNote(10, 7, 1);
+    restoring = 1;
+    pcBestiaryGameChanged(0, 1, 0);
+    restoring = 0;
+    CHECK(pcBestiaryKnown(10, 7));
+    /* No file for a match, should its game ever be given an id. */
+    if (SDL_GetPathInfo(unused, NULL)) CHECK(SDL_RemovePath(unused));
+    pcBestiaryGameChanged(0xcafe, 1, 1);
+    pcBestiaryNote(12, 7, 1);
+    CHECK(!SDL_GetPathInfo(unused, NULL));
+    endMatch(0, 1);
+    CHECK(xgBestiaryCount() == 4);
+
+    /* The record that came back is the one the first save writes. */
+    pcBestiaryGameChanged(0xcafe, 1, 1);
+    CHECK(fileEquals(unused, "# Xenogears bestiary (the extras): enemy types met in battle (1), defeated (2), caught up from a save (4)\n"
+                             "# game 0000cafe\n"
+                             "# region disc set type flags\n"
+                             "U 1 1 2 3\n"
+                             "U 1 3 4 1\n"
+                             "U 1 5 6 4\n"
+                             "U 1 8 9 1\n"));
+}
+
+/* A game with a file, its own or the shared one: a rewrite would remove the marker. */
+static void checkSavedGameMatches(unsigned id, const char* path) {
+    static const char fixture[] =
+        "# Detect a write\n"
+        "U 1 1 2 3\n"
+        "U 1 3 4 1\n"
+        "U 1 5 6 4\n";
+    CHECK(SDL_SaveFile(path, fixture, sizeof fixture - 1));
+    pcBestiaryGameChanged(0, 1, 0);
+    for (int loaded = 0; loaded < 2; loaded++) { /* first with the file not read before the match */
+        pcBestiaryGameChanged(id, 0, 0);
+        if (loaded) checkFreshGameRecord();
+        for (int match = 0; match < 2; match++) {
+            startMatch();
+            pcBestiaryNote(10 + match, 7, 1);
+            pcBestiaryNote(3, 4, 1);
+            CHECK(fileEquals(path, fixture));
+        }
+        endMatch(id, 0);
+        CHECK(fileEquals(path, fixture));
+        CHECK(!xgBestiaryGameFresh() && xgBestiaryGameId() == id);
+        checkFreshGameRecord();
+    }
+
+    /* The page in a match: catching up and forgetting are the player's record's. */
+    startMatch();
+    pcBestiaryNote(10, 7, 1);
+    CHECK(!xgBestiaryGameFresh() && xgBestiaryGameId() == id);
+    checkFreshGameRecord();
+    xgBestiaryView(id);
+    CHECK(xgBestiaryViewingGame());
+    checkFreshGameRecord();
+    CHECK(xgBestiaryCatchUp('U', 1, 8, 9) == 1);
+    xgBestiarySave();
+    CHECK(!fileEquals(path, fixture));
+    endMatch(id, 0);
+    CHECK(xgBestiaryViewingGame() && xgBestiaryCount() == 4);
+    pcBestiaryGameChanged(0, 1, 0);
+    pcBestiaryGameChanged(id, 0, 0);
+    CHECK(xgBestiaryCount() == 4); /* from the file */
+    CHECK(xgBestiaryState('U', 1, 8, 9) == XG_BESTIARY_CAUGHT_UP);
+    CHECK(xgBestiaryState('U', 1, 10, 7) == 0);
+    startMatch();
+    xgBestiaryReset();
+    CHECK(!SDL_GetPathInfo(path, NULL));
+    endMatch(id, 0);
+    CHECK(xgBestiaryCount() == 0);
+}
+
+static void checkMatchView(const char* first) {
+    static const char save[] = "U 1 20 21 1\n";
+    CHECK(SDL_SaveFile(first, save, sizeof save - 1));
+    startFreshGame();
+    startMatch();
+    pcBestiaryNote(10, 7, 1);
+    CHECK(xgBestiaryGameFresh() && xgBestiaryGameId() == 0 && xgBestiaryViewingGame());
+    checkFreshGameRecord();
+    CHECK(xgBestiaryState('U', 1, 10, 7) == 0);
+
+    /* A save chosen in the match, and still chosen after a rematch and the return. */
+    xgBestiaryView(0xbeef);
+    CHECK(!xgBestiaryViewingGame() && xgBestiaryCount() == 1);
+    CHECK(xgBestiaryState('U', 1, 20, 21) == XG_BESTIARY_SEEN);
+    startMatch();
+    CHECK(!xgBestiaryViewingGame() && xgBestiaryCount() == 1);
+    xgBestiaryViewGame();
+    CHECK(xgBestiaryViewingGame());
+    checkFreshGameRecord();
+    xgBestiaryView(0xbeef);
+    endMatch(0, 1);
+    CHECK(!xgBestiaryViewingGame() && xgBestiaryCount() == 1);
+    CHECK(xgBestiaryState('U', 1, 20, 21) == XG_BESTIARY_SEEN);
+    xgBestiaryViewGame();
+    checkFreshGameRecord();
+}
+
+static void checkMatchKnown(void) {
+    startFreshGame();
+    startMatch();
+    CHECK(pcBestiaryKnown(1, 2));
+    CHECK(!pcBestiaryKnown(3, 4)); /* met only */
+    CHECK(!pcBestiaryKnown(10, 7));
+    pcBestiaryNote(1, 2, 0); /* met again in the match: still known */
+    CHECK(pcBestiaryKnown(1, 2));
+    pcBestiaryNote(3, 4, 1);
+    pcBestiaryNote(10, 7, 1);
+    CHECK(pcBestiaryKnown(3, 4) && pcBestiaryKnown(10, 7));
+    endMatch(0, 1);
+    CHECK(pcBestiaryKnown(1, 2));
+    CHECK(!pcBestiaryKnown(3, 4) && !pcBestiaryKnown(10, 7));
+}
+
+/* Another game than the one set aside comes back: its own record is read. */
+static void checkOtherReturn(const char* first) {
+    static const char save[] = "U 1 20 21 1\n";
+    CHECK(SDL_SaveFile(first, save, sizeof save - 1));
+    startFreshGame();
+    startMatch();
+    pcBestiaryNote(10, 7, 1);
+    checkFreshGameRecord();
+    endMatch(0xbeef, 0);
+    CHECK(!xgBestiaryGameFresh() && xgBestiaryGameId() == 0xbeef && xgBestiaryViewingGame());
+    CHECK(xgBestiaryCount() == 1);
+    CHECK(xgBestiaryState('U', 1, 20, 21) == XG_BESTIARY_SEEN);
+    CHECK(!pcBestiaryKnown(1, 2) && !pcBestiaryKnown(10, 7));
+    startMatch();
+    endMatch(0, 1);
+    CHECK(xgBestiaryGameFresh() && xgBestiaryGameId() == 0);
+    CHECK(xgBestiaryCount() == 0);
+    CHECK(fileEquals(first, save));
+}
+
+static void checkMatchCarry(const char* first) {
+    static const char save[] = "U 1 20 21 3\n";
+    CHECK(SDL_SaveFile(first, save, sizeof save - 1));
+    xgBestiaryViewGame();
+    pcBestiaryGameChanged(0, 1, 0);
+    xgBestiaryCarry(0xbeef);
+    int writes = settingsWrites;
+    startMatch(); /* the player's record is not read yet */
+    pcBestiaryNote(10, 7, 1);
+    startMatch();
+    endMatch(0, 1);
+    CHECK(xgBestiaryCarryPending() == 0xbeef && settingsWrites == writes);
+    CHECK(xgBestiaryCount() == 1);
+    CHECK(xgBestiaryState('U', 1, 20, 21) == BEATEN);
+
+    /* With the player's record emptied, the enemy would be known from the match's alone. */
+    for (int match = 0; match < 2; match++) {
+        startMatch();
+        CHECK(pcBestiaryKnown(20, 21) == (match == 0));
+        xgBestiaryReset();
+        CHECK(!pcBestiaryKnown(20, 21));
+    }
+
+    /* A choice made in a match seeds the player's record again. */
+    xgBestiaryCarry(0xbeef);
+    CHECK(xgBestiaryCount() == 1);
+    endMatch(0, 1);
+    CHECK(xgBestiaryCarryPending() == 0xbeef);
+    CHECK(xgBestiaryCount() == 1);
+    pcBestiaryGameChanged(0xcafe, 1, 1);
+    CHECK(xgBestiaryCarryPending() == XG_BESTIARY_CARRY_NONE);
+    CHECK(xgBestiaryCount() == 1);
+}
+
+static void checkMatches(const char* shared, const char* first, const char* next) {
+    japanese = 0;
+    disc = 1;
+    checkFreshGameMatches(next);
+    checkSavedGameMatches(0xbeef, first);
+    checkSavedGameMatches(0, shared);
+    checkMatchView(first);
+    checkMatchKnown();
+    checkOtherReturn(first);
+    checkMatchCarry(first);
+    pcBestiaryGameChanged(0, 1, 0);
+}
+
 /* Without a settings file a record is in memory only. */
 static void checkNoSettings(void) {
     settingsFile[0] = '\0';
@@ -369,6 +614,7 @@ int main(void) {
     snprintf(next, sizeof next, "%s/bestiary-0000cafe.txt", dir);
     checkSharedRecord(shared, staging);
     checkFreshGames(first, next);
+    checkMatches(shared, first, next);
     checkNoSettings();
 #if !defined(_WIN32) && !defined(__APPLE__)
     checkLongFolder(dir);

@@ -19,6 +19,7 @@
 #include "system/gameid.h"
 #include "system/photo.h"
 #include "system/settings.h"
+#include "system/stateimage.h"
 
 int getCurrentDiscNumber(void); /* src/main/filesystem.c: the loaded directory table's disc (1, 2) */
 
@@ -37,9 +38,11 @@ typedef struct {
     char* path; /* the record's own (setPath); NULL: nothing on disk */
 } Record;
 
-static Record game = {0, NULL, 0, 0, 0, 1, NULL};
+static Record game = {0, NULL, 0, 0, 0, 1, NULL}; /* the battles report into it */
+static Record aside; /* the player's, while a match runs with the player's game kept (stateKept) */
 static Record view;
-static Record* active = &game;
+static Record* player = &game; /* the player's game's record: &aside during a match */
+static Record* active = &game; /* the one shown: player's or &view */
 
 /* The first n bytes of a with b after them, in memory of exactly that size; NULL when there is none. */
 static char* join(const char* a, size_t n, const char* b) {
@@ -163,6 +166,25 @@ static void save(Record* r) {
     free(temp);
 }
 
+/* A match's record: empty, without a file, and loaded, so that load() never seeds it from the carry-over. */
+static const Record matchStart = {.loaded = 1, .fresh = 1};
+
+/* The match's record dropped with its memory. */
+static void emptyMatch(void) {
+    free(game.keys);
+    free(game.path);
+    game = matchStart;
+}
+
+/* The player's record moved, with its memory, to a place that owns none. */
+static void movePlayer(Record* to) {
+    Record* from = player;
+    *to = *from;
+    *from = matchStart;
+    if (active == from) active = to;
+    player = to;
+}
+
 /* ---- the viewed record ------------------------------------------------- */
 
 int xgBestiaryState(int region, int disc, int set, int type) {
@@ -195,9 +217,9 @@ void xgBestiaryReset(void) {
 /* ---- which record ------------------------------------------------------ */
 
 void xgBestiaryView(unsigned id) {
-    load(&game);
-    if (!game.fresh && id == game.id) {
-        active = &game;
+    load(player);
+    if (!player->fresh && id == player->id) {
+        active = player;
         return;
     }
     if (active == &view && view.id == id) return;
@@ -207,15 +229,28 @@ void xgBestiaryView(unsigned id) {
     active = &view;
 }
 
-void xgBestiaryViewGame(void) { active = &game; }
-int xgBestiaryViewingGame(void) { return active == &game; }
-unsigned xgBestiaryGameId(void) { return game.id; }
-int xgBestiaryGameFresh(void) { return game.fresh; }
+void xgBestiaryViewGame(void) { active = player; }
+int xgBestiaryViewingGame(void) { return active == player; }
+unsigned xgBestiaryGameId(void) { return player->id; }
+int xgBestiaryGameFresh(void) { return player->fresh; }
 
 /* gameid.c: the running game changed, or was just given its id. */
 void pcBestiaryGameChanged(unsigned id, int fresh, int assigned) {
     /* Putting back a photo also reports the id. Keep a fresh game's unsaved record. */
     if (photoActive()) return;
+    if (stateKept()) {
+        /* A match or its rematch starts: a record of its own, which never gets a file. */
+        if (assigned) return;
+        if (player == &game) movePlayer(&aside);
+        else emptyMatch();
+        return;
+    }
+    if (player == &aside) {
+        /* Back from the match. Another game than the one set aside goes on below as any change. */
+        emptyMatch();
+        movePlayer(&game);
+        if (game.id == id && game.fresh == fresh) return;
+    }
     if (assigned) {
         /* The record kept so far (in memory for a fresh game; the shared
          * file's keys for a game saved before ids) goes on under the id. */
@@ -249,7 +284,7 @@ void xgBestiaryCarry(unsigned id) {
         settingsSet("bestiary_carry", text);
     }
     settingsSave();
-    if (game.fresh && game.id == 0) game.loaded = 0; /* the fresh game's seed changed */
+    if (player->fresh && player->id == 0) player->loaded = 0; /* the fresh game's seed changed */
 }
 
 /* ---- the battle's reports ---------------------------------------------- */
@@ -266,12 +301,17 @@ void pcBestiaryNote(int set, int type, int defeated) {
     save(&game);
 }
 
+static int defeatedIn(Record* r, int disc, int set, int type) {
+    load(r);
+    const Key* k = find(r, cdDiscIsJapanese() ? 'J' : 'U', disc, set, type, 0);
+    return k != NULL && (k->flags & XG_BESTIARY_DEFEATED) != 0;
+}
+
 int pcBestiaryKnown(int set, int type) {
     int disc = getCurrentDiscNumber();
     if (disc < 1 || disc > 2) return 0;
-    load(&game);
-    const Key* k = find(&game, cdDiscIsJapanese() ? 'J' : 'U', disc, set, type, 0);
-    return k != NULL && (k->flags & XG_BESTIARY_DEFEATED) != 0;
+    /* In a match also what the player knew before it. */
+    return defeatedIn(&game, disc, set, type) || (player != &game && defeatedIn(player, disc, set, type));
 }
 
 /* ---- the game and its saves -------------------------------------------- */

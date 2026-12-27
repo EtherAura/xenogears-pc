@@ -1,5 +1,6 @@
 /* Record battle and sound effects at the mixer, without a controller. */
 #include "battle/battle.h"
+#include "cd/regional.h"
 #include "field/field.h"
 #include "main/sound.h"
 #include "pc_pad.h"
@@ -20,19 +21,27 @@ BattleBss_800C3EB0 battleBssBlock;
 BattleBss_800CCCE8 battleEntities;
 BattleShake* battleCameraShakeTask;
 FieldBss_800AF880 fieldSceneState;
+s32 fieldMapNumber;
 SoundInstance* pSoundEffectsInstances;
 SoundVoice* spuVoiceOwners[24];
 s32 spuUpdateCounter;
 
 static int active, drawing;
 static int mode = RUMBLE_ENHANCED;
+static int scene = PC_WIDE_BATTLE;
+static int movie[5];
 static int hits, knockouts, deathblows, stops;
 static int sounds;
 static const char* lastSound = "";
-static float lastLarge;
+static float lastLarge, lastSmall;
+static int lastAttack, lastDecay;
 int photoActive(void) { return active; }
 int pcPhotoDrawing(void) { return drawing; }
-int pcWideGetMode(void) { return PC_WIDE_BATTLE; }
+int pcWideGetMode(void) { return scene; }
+int regionalMovieIdentity(int out[5]) {
+    memcpy(out, movie, sizeof(movie));
+    return movie[1] != 0;
+}
 int rumbleMode(void) { return mode; }
 int rumbleOffered(int port) { return 0; }
 void rumbleLog(const char* fmt, ...) {}
@@ -46,12 +55,152 @@ void rumbleAdd(float large, float small, int attack, int hold, int decay, const 
         sounds++;
         lastSound = what;
         lastLarge = large;
+        lastSmall = small;
+        lastAttack = attack;
+        lastDecay = decay;
+    }
+}
+
+static void fieldSounds(SoundTrack* t) {
+    float large, small;
+    int before = sounds;
+    fieldMapNumber = 167;
+    const unsigned pair = 3u << 22;
+    spuUpdateCounter = 104;
+    t[0].m8.m8_id = t[1].m8.m8_id = 0x78;
+    t[1].m76_volume = 0x4F60;
+    rumbleGameKeyOn(pair);
+    for (int i = 0; i < 600; i++) rumbleGamePoll(&large, &small);
+    EXPECT(sounds == ++before && !strcmp(lastSound, "lift start") && lastLarge < 0.25f);
+    t[1].m0_flags = 0;
+    rumbleGamePoll(&large, &small);
+    rumbleGamePoll(&large, &small);
+    EXPECT(sounds == ++before && !strcmp(lastSound, "lift stop"));
+    t[1].m0_flags = 1;
+
+    /* Replacement at a landing, a separate brake, and an interrupted ride. */
+    const int next[] = {0xFA, 0x89, 8};
+    for (int i = 0; i < 3; i++) {
+        t[1].m8.m8_id = 0x78;
+        rumbleGameKeyOn(pair);
+        rumbleGamePoll(&large, &small);
+        EXPECT(sounds == ++before && !strcmp(lastSound, "lift start"));
+        t[1].m8.m8_id = next[i];
+        if (next[i] == 0x89) rumbleGameKeyOn(pair);
+        rumbleGamePoll(&large, &small);
+        if (next[i] == 0xFA) EXPECT(sounds == ++before && !strcmp(lastSound, "lift stop"));
+        if (next[i] == 0x89) EXPECT(sounds == ++before && !strcmp(lastSound, "machinery"));
+        EXPECT(sounds == before);
+    }
+    t[1].m8.m8_id = 0x78;
+    rumbleGameKeyOn(pair);
+    rumbleGamePoll(&large, &small);
+    EXPECT(sounds == ++before);
+    t[1].m76_volume = 1;
+    rumbleGamePoll(&large, &small);
+    t[1].m76_volume = 0;
+    rumbleGamePoll(&large, &small);
+    EXPECT(sounds == ++before && !strcmp(lastSound, "lift stop") && lastLarge > 0.2f);
+    t[1].m76_volume = 0x4F60;
+    rumbleGamePoll(&large, &small);
+    EXPECT(sounds == ++before && !strcmp(lastSound, "lift start"));
+    rumbleGameStateLoaded();
+    t[1].m0_flags = 0;
+    rumbleGamePoll(&large, &small);
+    EXPECT(sounds == before);
+
+    /* Field 443 fades two simultaneous thrusters out and in again. */
+    fieldMapNumber = 443;
+    SoundTrack* other = &pSoundEffectsInstances->m94_tracks[13];
+    other->m27_voice = 21;
+    spuVoiceOwners[21] = &other->m30_voice;
+    other->mC_time = 100;
+    other->m0_flags = t[1].m0_flags = 1;
+    other->m8.m8_id = 0x8B;
+    t[1].m8.m8_id = 0x8A;
+    other->m76_volume = t[1].m76_volume = 1680;
+    rumbleGameKeyOn(pair | (1u << 21));
+    rumbleGamePoll(&large, &small);
+    EXPECT(sounds == before); /* still idling under the camera shake */
+    other->m4_flags = t[1].m4_flags = 0x20;
+    other->m8E_volumeTarget = t[1].m8E_volumeTarget = 90 << 8;
+    for (int i = 0; i < 120; i++) rumbleGamePoll(&large, &small);
+    EXPECT(sounds == ++before && !strcmp(lastSound, "Gear thrust"));
+    EXPECT(lastLarge > 0.5f && lastSmall < 0.2f && lastAttack > 0 && lastDecay > lastAttack);
+    other->m76_volume = t[1].m76_volume = 0;
+    rumbleGamePoll(&large, &small);
+    EXPECT(sounds == before);
+    other->m76_volume = t[1].m76_volume = 100;
+    rumbleGamePoll(&large, &small);
+    EXPECT(sounds == ++before && !strcmp(lastSound, "Gear thrust"));
+
+    /* A launch accent and a thruster arriving one audio tick apart. */
+    fieldMapNumber = 182;
+    t[1].m8.m8_id = 0x13A;
+    t[1].m76_volume = 0x3000;
+    rumbleGameKeyOn(pair);
+    rumbleGameKeyOn(1u << 21);
+    for (int i = 0; i < 120; i++) rumbleGamePoll(&large, &small);
+    EXPECT(sounds == ++before && !strcmp(lastSound, "Gear thrust"));
+    spuVoiceOwners[21] = NULL;
+    rumbleGamePoll(&large, &small);
+    EXPECT(sounds == before);
+
+    fieldMapNumber = 314;
+    t[1].m8.m8_id = 0x26;
+    rumbleGameKeyOn(pair);
+    EXPECT(sounds == before);
+    fieldMapNumber = 332;
+    rumbleGameKeyOn(pair);
+    EXPECT(sounds == ++before && !strcmp(lastSound, "gunshot") && lastSmall > lastLarge && !lastAttack);
+    float gun = lastLarge;
+    t[1].m8.m8_id = 0x113;
+    rumbleGameKeyOn(pair);
+    EXPECT(sounds == ++before && !strcmp(lastSound, "cannon") && lastLarge > gun && !lastAttack);
+}
+
+static void thunder(void) {
+    float large, small;
+    int before = sounds;
+    for (int clip = 1; clip <= 2; clip++) {
+        int start = clip == 1 ? 9 : 138;
+        movie[0] = clip - 1;
+        movie[1] = 1;
+        movie[2] = clip;
+        movie[4] = start - 1;
+        rumbleGamePoll(&large, &small);
+        EXPECT(!large && !small);
+        movie[4] = start;
+        rumbleGamePoll(&large, &small);
+        float peak = large;
+        EXPECT(peak > 0.4f && small > 0);
+        rumbleGamePoll(&large, &small);
+        EXPECT(large == peak && sounds == before);
+        movie[4] += 6;
+        rumbleGamePoll(&large, &small);
+        float dip = large;
+        EXPECT(dip > 0 && dip < peak && !small);
+        movie[4] = start + 15;
+        rumbleGamePoll(&large, &small);
+        EXPECT(large > dip && large < peak && !small);
+        movie[4] = start + 30;
+        rumbleGamePoll(&large, &small);
+        EXPECT(!large && !small);
+        movie[4] = start;
+        movie[1] = 2;
+        rumbleGamePoll(&large, &small);
+        EXPECT(!large && !small);
+        movie[1] = 1;
+        movie[2] = 3;
+        rumbleGamePoll(&large, &small);
+        EXPECT(!large && !small);
     }
 }
 
 /* Two tracks per effect, starting at voice 8. A key-on for both layers
  * must give just one pulse. The times here are driver ticks, not vblanks. */
 static void soundEffects(void) {
+    scene = PC_WIDE_FIELD;
     const unsigned pair = 3u << 22;
     pSoundEffectsInstances = calloc(1, sizeof(SoundInstance) + 15 * sizeof(SoundTrack));
     if (!pSoundEffectsInstances) abort();
@@ -120,13 +269,14 @@ static void soundEffects(void) {
     rumbleGameKeyOn(pair);
     t->m0_flags = 1;
     spuUpdateCounter = 103;
-    const int quiet[] = {1, 2, 3, 4, 0x37, 0x10024, 0x10025, 0x1008C, 0x08000000, 0x0800000B};
+    const int quiet[] = {1, 2, 3, 4, 0x37, 0x77, 0x13B, 0x10024, 0x10025, 0x1008C, 0x10088, 0x10113, 0x60026,
+                         0x08000000, 0x0800000B};
     for (size_t i = 0; i < sizeof quiet / sizeof quiet[0]; i++) {
         t[0].m8.m8_id = t[1].m8.m8_id = quiet[i];
         rumbleGameKeyOn(pair);
     }
     EXPECT(sounds == 6);
-    const int cues[] = {8, 0x8C, 0x8D, 0x8E, 0x114, 0x115, 0x116, 0x08000001, 0x0800000A};
+    const int cues[] = {8, 0x26, 0x52, 0x88, 0x89, 0x8C, 0x8D, 0x8E, 0x113, 0x114, 0x115, 0x116, 0x08000001, 0x0800000A};
     for (size_t i = 0; i < sizeof cues / sizeof cues[0]; i++) {
         t[0].m8.m8_id = t[1].m8.m8_id = cues[i];
         int before = sounds;
@@ -137,6 +287,7 @@ static void soundEffects(void) {
         rumbleGameKeyOn(pair);
         EXPECT(sounds == before + 1);
     }
+    fieldSounds(t);
     free(pSoundEffectsInstances);
     pSoundEffectsInstances = NULL;
     spuVoiceOwners[22] = spuVoiceOwners[23] = NULL;
@@ -179,6 +330,7 @@ int main(void) {
     EXPECT(deathblows == 2);
     EXPECT(sounds == 0);
     soundEffects();
+    thunder();
     printf("Game rumble: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

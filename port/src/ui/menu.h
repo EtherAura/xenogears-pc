@@ -255,6 +255,7 @@ bool folderPicker(const char* id, char* buf, size_t size, int tag, const char* u
 void makeWhole(char* buf, size_t size);
 // shaders.cpp: the Display section's shader preset rows (options.h rows).
 void shaderPresetRows();
+void shadersOpened(); // the menu opened: the shader folder is read again when its rows next show
 void movieShaderRows();
 std::string shaderInUseName(); // Off without one
 // The picture alone, the menu stepped aside (shaders.cpp's "See the picture"): no

@@ -38,6 +38,66 @@ static void viewParams(SceneParams* p, int room, int focus, int shift) {
     sceneParams(p);
 }
 
+static void battleView(SceneParams* p, uint32_t vb, unsigned subjects, const int depth[11], int camera) {
+    testVblank = vb;
+    pcSceneBattleFocus(subjects, depth);
+    pcScenePlace(PC_SCENE_BATTLE);
+    viewParams(p, 0x10000, camera, 0);
+}
+
+/* The sharp range follows the acting pair through a camera cut. The
+ * lighting, idle views and scenes without a turn still use the camera. */
+static int battleFocus(void) {
+    int dof = sceneDof(), range = sceneDofFocus(), battle = sceneDofBattle(), lighting = sceneLighting();
+    SceneParams p;
+    int depth[11] = {100, 144, 120, 200};
+    sceneSetLighting(1);
+    sceneSetDof(2);
+    sceneSetDofFocus(0);
+    sceneSetDofBattle(1);
+    CHECK(pcSceneBattleFocusWanted());
+    battleView(&p, 100, 7, depth, 150);
+    CHECK(p.dof.focus == 150 && p.dof.band == 0.18f);
+    depth[0] = 200;
+    depth[1] = 288;
+    depth[2] = 240;
+    battleView(&p, 106, 7, depth, 300);
+    CHECK(p.dof.focus == 270 && p.light.focus == 300);
+    battleView(&p, 112, 7, depth, 300);
+    CHECK(p.dof.focus == 240 && p.light.focus == 300);
+    CHECK(p.dof.band >= 1.0f - 200.0f / p.dof.focus && p.dof.band >= 1.0f - p.dof.focus / 288.0f);
+    battleView(&p, 114, 9, depth, 300);
+    battleView(&p, 120, 9, depth, 300);
+    CHECK(p.dof.focus == 220);
+    battleView(&p, 126, 9, depth, 300);
+    CHECK(p.dof.focus == 200 && p.dof.band == 0.09f);
+    battleView(&p, 128, 0, depth, 300);
+    battleView(&p, 134, 0, depth, 300);
+    CHECK(p.dof.focus == 250);
+    battleView(&p, 140, 0, depth, 300);
+    CHECK(p.dof.focus == 300 && p.dof.band == 0.18f);
+    battleView(&p, 142, 17, depth, 300); /* missing target */
+    battleView(&p, 154, 17, depth, 300);
+    CHECK(p.dof.focus == 300 && p.dof.band == 0.18f);
+    battleView(&p, 156, 9, depth, 300);
+    battleView(&p, 168, 9, depth, 300);
+    viewParams(&p, 5, 180, 0);
+    CHECK(p.dof.focus == 180 && p.dof.band == 0.18f);
+    sceneSetDof(0);
+    CHECK(!pcSceneBattleFocusWanted());
+    sceneSetDofBattle(0);
+    sceneSetDof(2);
+    CHECK(!pcSceneBattleFocusWanted());
+    sceneSetLighting(lighting);
+    sceneSetDofBattle(battle);
+    sceneSetDofFocus(range);
+    sceneSetDof(dof);
+    testVblank = 0;
+    pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);
+    sceneWalkBegin();
+    return 0;
+}
+
 static const float contrast[RANGE_MEASURES] = {0.1f, 0.9f, 0.3f, 0.7f, 0.35f, 0.5f};
 
 /* A Gear's print stays in the room when the eye moves. Neither loading
@@ -337,10 +397,11 @@ static int render(int n, int offset, int paired, int particles, int dust, int le
     /* Cover the last column of the wide target, outside the inset. */
     square(WIDTH - 2, 0, 0, 7, 1, 0);
     VkPipeline blur = vk.scene.dofPair, particle = vk.scene.particlePair, particlePlace = vk.scene.particlePairPlace;
+    VkPipeline filmPair = vk.scene.filmPair;
     VkPipeline light = vk.scene.lightPair, dusty = vk.scene.lightDustPair, wet = vk.scene.lightWaterPair;
     VkPipeline lampPair = vk.scene.lightLampPair, lampDust = vk.scene.lightLampDustPair, wetLamp = vk.scene.lightWaterLampPair;
     if (!paired) {
-        vk.scene.dofPair = vk.scene.particlePair = vk.scene.particlePairPlace = VK_NULL_HANDLE;
+        vk.scene.dofPair = vk.scene.particlePair = vk.scene.particlePairPlace = vk.scene.filmPair = VK_NULL_HANDLE;
         vk.scene.lightPair = vk.scene.lightDustPair = vk.scene.lightWaterPair = VK_NULL_HANDLE;
         vk.scene.lightLampPair = vk.scene.lightLampDustPair = vk.scene.lightWaterLampPair = VK_NULL_HANDLE;
     }
@@ -381,6 +442,7 @@ static int render(int n, int offset, int paired, int particles, int dust, int le
     vk.scene.dofPair = blur;
     vk.scene.particlePair = particle;
     vk.scene.particlePairPlace = particlePlace;
+    vk.scene.filmPair = filmPair;
     vk.scene.lightPair = light;
     vk.scene.lightDustPair = dusty;
     vk.scene.lightWaterPair = wet;
@@ -473,7 +535,9 @@ static int compare(int n, int color, int offset) {
         CHECK(render(n, offset, 0, 0, 0, 0, 1, 0, 0, 0, &reference) == 0);
         CHECK(compareLight(n, offset, 0, 0, 0, 1, 0, 0, 0, &reference, &paired) == 0);
         CHECK(render(n, offset, 0, 0, 0, 0, 0, 0, 0, 0, &reference) == 0);
-        static const int lit[][2] = {{13, 22}, {6, 16}, {17, 22}};
+        /* Pool, wall, sprite. Probe the wall's lit half (x 9..11):
+         * the other half only caught the old lens's spread at 3x. */
+        static const int lit[][2] = {{13, 22}, {9, 16}, {17, 22}};
         for (int i = 0; i < 3; i++) {
             int differ = 0;
             for (int y = lit[i][1] * n; y < (lit[i][1] + 5) * n; y++)
@@ -512,6 +576,53 @@ static int highlight(int shift, int near, float radius, float bokeh, uint32_t* p
     gvkSceneEnd(&p);
     int start = (LENS_SIDE * LENS_N - CROP) / 2;
     CHECK(gvkHiRead(0, pixels, start, start, CROP, CROP));
+    return 0;
+}
+
+/* The same line of point lights in front of and behind the focus. Each
+ * panel moves 1/8 farther in relative depth, from the sharp band through
+ * four equal steps of the ramp, then beyond the maximum. A focus of 840
+ * gives integer depths on both sides, including the reciprocal far side. */
+static int depthRamp(void) {
+    enum { N = LENS_N, SIDE_N = LENS_SIDE * N, FOCUS = 840 };
+    static uint32_t pixels[SIDE_N * SIDE_N];
+    /* In the shader's debug view the difference of red and blue is the
+     * signed radius, scaled by 0.55 * 255. The four steps reach 7/64,
+     * 3/8, 45/64 and 1 of the full radius. */
+    static const int radius[] = {0, 0, 15, 53, 99, 140, 140};
+    VRect rect = {0, 0, LENS_SIDE - 1, LENS_SIDE - 1};
+    hiresSetColor(HIRES_COLOR_TRUE);
+    hiresSetUpscale(N);
+    CHECK(gvkHiConfigure(N, HIRES_COLOR_TRUE) == N);
+    for (int near = 0; near <= 1; ++near) for (int debug = 0; debug <= 1; ++debug) {
+        CHECK(gvkSceneBegin(rect, NULL, 0, 0));
+        lensSquare(0, LENS_SIDE, FOCUS, 0);
+        for (int i = 0; i < (int)SDL_arraysize(radius); ++i) {
+            int z = near ? FOCUS * (8 - i) / 8 : FOCUS * 8 / (8 - i);
+            lensSquare(i * 8, 8, z, 0);
+            lensSquare(i * 8 + 4, 1, z, 255);
+        }
+        SceneParams p = {.dof = {.focus = FOCUS, .band = 0.125f, .gain = 2, .radius = 2, .debug = debug}};
+        gvkSceneEnd(&p);
+        CHECK(gvkHiRead(0, pixels, 0, 0, SIDE_N, SIDE_N));
+        int previous = 255;
+        for (int i = 0; i < (int)SDL_arraysize(radius); ++i) {
+            int at = ((i * 8 + 4) * N + N / 2) * (SIDE_N + 1);
+            if (debug) {
+                uint32_t dark = pixels[at - 2 * N];
+                int signedRadius = (int)(dark & 255) - (int)((dark >> 16) & 255);
+                CHECK(abs(signedRadius - (near ? -radius[i] : radius[i])) <= 1);
+            } else {
+                /* The first softening is visible at a texel's edge
+                 * even while the centre is still full white. */
+                int value = pixels[at - N / 2] & 255;
+                if (i <= 1) CHECK(value == 255 && !(pixels[at + N] & 255));
+                else if (i <= 5) CHECK(value < previous);
+                else CHECK(value == previous && (pixels[at + N] & 255));
+                previous = value;
+            }
+        }
+    }
     return 0;
 }
 
@@ -1164,6 +1275,125 @@ static int worldClouds(void) {
     return 0;
 }
 
+/* Compare paired vs unpaired film (matte + grain + character matte + grain-only)
+ * and fused vs separate scene MSAA (with diagonal sub-pixel edges). */
+static int filmAndMsaaPair(void) {
+    static Picture ref, got;
+    CHECK(vk.scene.filmPair != VK_NULL_HANDLE);
+    const int scales[] = {4, 3, 2};
+    const int colors[] = {HIRES_COLOR_TRUE, HIRES_COLOR_DITHER_1X, HIRES_COLOR_DITHER_HI};
+    const int offsets[] = {MARGIN, MARGIN - 1, MARGIN - 2};
+    for (int ci = 0; ci < 3; ++ci) {
+        int n = scales[ci], color = colors[ci], offset = offsets[ci];
+        hiresSetColor(color);
+        hiresSetUpscale(n);
+        CHECK(gvkHiConfigure(n, color) == n);
+        for (int mode = 0; mode < 3; ++mode) {
+            for (int paired = 0; paired <= 1; ++paired) {
+                VRect narrow = {0, 0, SIDE - 1, SIDE - 1}, wide = {0, 0, WIDTH - 1, SIDE - 1};
+                uint16_t zero[WIDTH * SIDE] = {0};
+                gvkUpload(narrow, zero, WIDTH);
+                gvkUploadWide(wide, zero, WIDTH);
+                gvkHiLoad(narrow, zero, WIDTH, HI_LOAD_REPLICATE, 0, NULL, 0);
+                CHECK(gvkSceneBegin(narrow, &wide, offset, 0));
+                for (int i = 0; i < GRID * GRID; ++i) {
+                    int x = (i % GRID) * 2, y = (i / GRID) * 2;
+                    if (paired) gvkHiPacketBegin();
+                    square(x, y, offset, i, 0, i - (GRID * GRID - 4));
+                    square(x, y, offset, i, 1, 0);
+                    if (paired) gvkHiPacketEnd();
+                }
+                VkPipeline saved = vk.scene.filmPair;
+                if (!paired) vk.scene.filmPair = VK_NULL_HANDLE;
+                SceneParams scene = {
+                    .light = {
+                        .matte = mode == 0 ? 1.0f : 0.0f,
+                        .matteCharacters = mode == 0 ? 1.5f : 0.0f,
+                        .grain = mode < 2 ? 0.025f : 0.0f,
+                        .grainCharacters = mode == 0 ? 0.015f : 0.0f,
+                        .trueBlacks = mode == 2 ? (ci == 0 ? 2 : ci) : ci,
+                    }
+                };
+                gvkSceneEnd(&scene);
+                vk.scene.filmPair = saved;
+                Picture* dst = paired ? &got : &ref;
+                CHECK(gvkHiRead(0, dst->narrow, 0, 0, SIDE * n, SIDE * n));
+                CHECK(gvkHiRead(1, dst->wide, 0, 0, WIDTH * n, SIDE * n));
+            }
+            CHECK(!memcmp(ref.narrow, got.narrow, SIDE * SIDE * n * n * sizeof(uint32_t)));
+            CHECK(!memcmp(ref.wide, got.wide, WIDTH * SIDE * n * n * sizeof(uint32_t)));
+        }
+    }
+    /* Fused + MSAA: diagonal triangles with DRAW_SCENE_RASTER and overlap. */
+    if (hiresSceneMsaaSupported(4)) {
+        hiresSetColor(HIRES_COLOR_TRUE);
+        hiresSetUpscale(4);
+        CHECK(gvkHiConfigure(4, HIRES_COLOR_TRUE) == 4);
+        hiresSetSceneMsaaExact(1);
+        for (int s = 0; s < 2; ++s) {
+            int samples = s ? 4 : 2;
+            if (!hiresSceneMsaaSupported(samples)) continue;
+            hiresSetSceneMsaa(samples);
+            for (int paired = 0; paired <= 1; ++paired) {
+                VRect narrow = {0, 0, SIDE - 1, SIDE - 1}, wide = {0, 0, WIDTH - 1, SIDE - 1};
+                uint16_t zero[WIDTH * SIDE] = {0};
+                gvkUpload(narrow, zero, WIDTH);
+                gvkUploadWide(wide, zero, WIDTH);
+                gvkHiLoad(narrow, zero, WIDTH, HI_LOAD_REPLICATE, 0, NULL, 0);
+                CHECK(gvkSceneBegin(narrow, &wide, MARGIN, 0));
+                for (int i = 0; i < GRID * GRID; ++i) {
+                    float x = (float)((i % GRID) * 2), y = (float)((i / GRID) * 2);
+                    HiVertex vn[6], vw[6];
+                    static const float tri[6][2] = {{0.15f, 0.1f}, {2.05f, 0.3f}, {0.25f, 2.0f},
+                                                    {2.05f, 0.3f}, {1.9f, 2.1f}, {0.25f, 2.0f}};
+                    for (int k = 0; k < 6; ++k) {
+                        uint32_t mode = DRAW_SURFACE | DRAW_PRECISE | DRAW_SCENE_RASTER |
+                                        ((i % 7 == 0) ? DRAW_SEMI : 0u);
+                        vn[k] = (HiVertex){
+                            .x = x + tri[k][0], .y = y + tri[k][1],
+                            .r = (float)((i * 37 + k * 13) & 255),
+                            .g = (float)((i * 71 + k * 29) & 255),
+                            .b = (float)((i * 53 + k * 19) & 255),
+                            .mode = mode, .clipMax = (SIDE - 1) | ((SIDE - 1) << 16),
+                            .rasterShift = (uint32_t)MARGIN, .w = 1.0f,
+                            .z = (i % 5 == 0) ? -90.0f : 120.0f + (float)(i & 15)
+                        };
+                        vw[k] = vn[k];
+                        vw[k].x += (float)MARGIN;
+                        vw[k].clipMax = (WIDTH - 1) | ((SIDE - 1) << 16);
+                        vw[k].rasterShift = 0;
+                    }
+                    if (paired) gvkHiPacketBegin();
+                    gvkHiDraw(vn, 6);
+                    gvkHiDrawWide(vw, 6);
+                    if (paired) gvkHiPacketEnd();
+                }
+                SceneParams scene = {
+                    .dof = {.focus = 120, .gain = 2, .radius = 2},
+                    .light = {.on = 1, .up = {0, -1, 0}, .screenZ = 40, .centerX = SIDE / 2, .centerY = SIDE / 2,
+                              .sun = {0.6f, -0.8f, 0}, .shadow = 0.4f, .top = 0.3f, .shade = 0.5f,
+                              .matte = 1.0f, .matteCharacters = 1.5f, .grain = 0.02f, .grainCharacters = 0.01f,
+                              .focus = 120, .roomRot = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}
+                };
+                VkPipeline savedFilm = vk.scene.filmPair, savedDof = vk.scene.dofPair, savedLight = vk.scene.lightPair;
+                VkPipeline savedClear = vk.scene.lightClearPair;
+                if (!paired) vk.scene.filmPair = vk.scene.dofPair = vk.scene.lightPair = vk.scene.lightClearPair = VK_NULL_HANDLE;
+                gvkSceneEnd(&scene);
+                vk.scene.filmPair = savedFilm; vk.scene.dofPair = savedDof;
+                vk.scene.lightPair = savedLight; vk.scene.lightClearPair = savedClear;
+                Picture* dst = paired ? &got : &ref;
+                CHECK(gvkHiRead(0, dst->narrow, 0, 0, SIDE * 4, SIDE * 4));
+                CHECK(gvkHiRead(1, dst->wide, 0, 0, WIDTH * 4, SIDE * 4));
+            }
+            CHECK(!memcmp(ref.narrow, got.narrow, SIDE * SIDE * 16 * sizeof(uint32_t)));
+            CHECK(!memcmp(ref.wide, got.wide, WIDTH * SIDE * 16 * sizeof(uint32_t)));
+        }
+        hiresSetSceneMsaa(0);
+        hiresSetSceneMsaaExact(0);
+    }
+    return 0;
+}
+
 int main(void) {
     testSetEnv("XG_SETTINGS", "none");
     testSetEnv("XG_GPU_TIMING", "1");
@@ -1183,6 +1413,7 @@ int main(void) {
     testSetEnv("XG_SCALE", "fit");
     testSetEnv("XG_PRESENT_FILTER", "nearest");
     CHECK(photoMeasures() == 0);
+    CHECK(battleFocus() == 0);
     puts("Scene photo focus and contrast readbacks passed");
     CHECK(gpuInit(NULL));
     gvkWideTouch(639);
@@ -1227,12 +1458,14 @@ int main(void) {
     CHECK(compare(3, HIRES_COLOR_DITHER_1X, MARGIN) == 0);
     CHECK(compare(3, HIRES_COLOR_DITHER_HI, MARGIN - 1) == 0); /* phases differ */
     CHECK(blurTiles() == 0);
+    CHECK(depthRamp() == 0);
     CHECK(ditherRamp() == 0);
     CHECK(flatLayers() == 0);
     CHECK(moveUp() == 0);
     CHECK(heldPictures() == 0);
     CHECK(gearContact() == 0);
     CHECK(worldClouds() == 0);
+    CHECK(filmAndMsaaPair() == 0);
     /* The 12x VRAM images need a device with enough memory and extent. */
     if (envTestFlag("XG_TEST_SCENE_12X")) CHECK(compare(12, HIRES_COLOR_TRUE, MARGIN) == 0);
     CHECK(coverBetween(directory) == 0);

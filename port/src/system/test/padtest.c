@@ -188,6 +188,7 @@ int mouseBattleCheck(int target) {
 }
 FieldBss_800AF880 fieldSceneState;
 void rumbleGamePoll(float* large, float* small) { *large = *small = 0; } /* rumble.c's enhanced sources */
+void rumbleGameResetSounds(void) {}
 /* netplay.c: no session here */
 int netplayActive(void) { return 0; }
 void netplayPace(void) {}
@@ -273,31 +274,55 @@ static bool savedBackgroundInput(const char* path, const char* expected) {
     return matches;
 }
 
-static int keyboardPersist(bool write, bool pair) {
+/* A comma key bound to Cross, alone or after V: the main one, or the keypad's. */
+static int keyboardPersist(bool write, bool pair, bool keypad) {
+    const SDL_Scancode comma = keypad ? SDL_SCANCODE_KP_COMMA : SDL_SCANCODE_COMMA;
+    const SDL_Scancode otherComma = keypad ? SDL_SCANCODE_COMMA : SDL_SCANCODE_KP_COMMA;
+    const char* saved = keypad ? (pair ? "V,KeypadComma" : "KeypadComma") : (pair ? "V,Comma" : "Comma");
     if (write) {
         settingsSet("key_select", "Backspace, Left Shift");
         padSetKey(5, 0, SDL_SCANCODE_UNKNOWN);
-        padSetKey(4, 0, pair ? SDL_SCANCODE_V : SDL_SCANCODE_COMMA);
-        if (pair) padSetKey(4, 1, SDL_SCANCODE_COMMA);
-        CHECK(setting("key_cross", pair ? "V,Comma" : "Comma"));
+        padSetKey(4, 0, pair ? SDL_SCANCODE_V : comma);
+        if (pair) padSetKey(4, 1, comma);
+        CHECK(setting("key_cross", saved));
         CHECK(setting("key_circle", "none"));
     } else {
-        CHECK(padKey(4, 0) == (pair ? SDL_SCANCODE_V : SDL_SCANCODE_COMMA));
-        CHECK(padKey(4, 1) == (pair ? SDL_SCANCODE_COMMA : SDL_SCANCODE_UNKNOWN));
-        CHECK(setting("key_cross", pair ? "V,Comma" : "Comma"));
+        CHECK(padKey(4, 0) == (pair ? SDL_SCANCODE_V : comma));
+        CHECK(padKey(4, 1) == (pair ? comma : SDL_SCANCODE_UNKNOWN));
+        CHECK(setting("key_cross", saved));
         CHECK(padKey(13, 0) == SDL_SCANCODE_BACKSPACE);
         CHECK(padKey(13, 1) == SDL_SCANCODE_LSHIFT);
         CHECK(padKey(5, 0) == SDL_SCANCODE_UNKNOWN);
         CHECK(padKey(5, 1) == SDL_SCANCODE_UNKNOWN);
 
         bool keys[SDL_SCANCODE_COUNT] = {0};
-        keys[SDL_SCANCODE_COMMA] = true;
+        keys[comma] = true;
         CHECK(padKeyboardButtons(keys) == 0x0040);
-        keys[SDL_SCANCODE_COMMA] = false;
+        keys[comma] = false;
+        keys[otherComma] = true;
+        CHECK(padKeyboardButtons(keys) == 0);
+        keys[otherComma] = false;
         keys[SDL_SCANCODE_V] = true;
         CHECK(padKeyboardButtons(keys) == (pair ? 0x0040 : 0));
     }
     printf("pad keyboard persistence: %d checks passed\n", checks);
+    return 0;
+}
+
+/* The keypad comma typed into settings.ini by hand, in lower case. */
+static int keyboardTypedKeypadComma(bool write) {
+    if (write) {
+        settingsSet("key_cross", "V, keypadcomma");
+        settingsSave();
+    } else {
+        CHECK(padKey(4, 0) == SDL_SCANCODE_V);
+        CHECK(padKey(4, 1) == SDL_SCANCODE_KP_COMMA);
+        bool keys[SDL_SCANCODE_COUNT] = {0};
+        keys[SDL_SCANCODE_KP_COMMA] = true;
+        CHECK(padKeyboardButtons(keys) == 0x0040);
+    }
+    CHECK(setting("key_cross", "V, keypadcomma"));
+    printf("pad keyboard typed keypad comma: %d checks passed\n", checks);
     return 0;
 }
 
@@ -1342,9 +1367,13 @@ int main(int argc, char** argv) {
         const bool write = strcmp(argv[2], "keyboard-persist-write") == 0;
         if (!write && strcmp(argv[2], "keyboard-persist-read") != 0) return 2;
         if (strcmp(argv[3], "transfer") == 0) return keyboardTransfer(write, path);
-        const bool pair = strcmp(argv[3], "pair") == 0;
-        if (!pair && strcmp(argv[3], "single") != 0) return 2;
-        return keyboardPersist(write, pair);
+        if (strcmp(argv[3], "keypad-comma-lowercase") == 0) return keyboardTypedKeypadComma(write);
+        const char* keypadPrefix = "keypad-comma-";
+        const bool keypad = strncmp(argv[3], keypadPrefix, strlen(keypadPrefix)) == 0;
+        const char* list = argv[3] + (keypad ? strlen(keypadPrefix) : 0);
+        const bool pair = strcmp(list, "pair") == 0;
+        if (!pair && strcmp(list, "single") != 0) return 2;
+        return keyboardPersist(write, pair, keypad);
     }
     if (strcmp(argv[2], "touch-restore") == 0) return touchRestore();
     if (strcmp(argv[2], "touch-sampling") == 0) return touchSampling(argv[1]);

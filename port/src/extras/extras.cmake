@@ -26,6 +26,15 @@ foreach(reader disc files sandbox vgpu tables tables_battle tables_sound sprites
 endforeach()
 target_sources(platform PRIVATE ${XG_EXTRAS_READERS})
 
+# The rooms' areas join the settings menu's library in every build too: they
+# name where a save state was made (ui/place_names.cpp). Standard library only.
+set(XG_EXTRAS_PLACES "${XG_EXTRAS_DIR}/field_locations.cpp")
+target_sources(ui PRIVATE "${XG_EXTRAS_PLACES}")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(XG_EXTRAS_CXX_OPTIONS "-Wall;-Wextra;-Wno-unused-parameter")
+    set_source_files_properties("${XG_EXTRAS_PLACES}" PROPERTIES COMPILE_OPTIONS "${XG_EXTRAS_CXX_OPTIONS}")
+endif()
+
 # -DXG_EXTRAS=OFF leaves the rest out: main.c (which also adds their GPU
 # overlay), the menu and the Battle arena reach them through weak symbols, so
 # the port builds and runs without them.
@@ -37,10 +46,11 @@ endif()
 file(GLOB XG_EXTRAS_C CONFIGURE_DEPENDS "${XG_EXTRAS_DIR}/*.c")
 list(REMOVE_ITEM XG_EXTRAS_C ${XG_EXTRAS_READERS})
 file(GLOB XG_EXTRAS_CXX CONFIGURE_DEPENDS "${XG_EXTRAS_DIR}/*.cpp")
+list(REMOVE_ITEM XG_EXTRAS_CXX "${XG_EXTRAS_PLACES}")
 target_sources(platform PRIVATE ${XG_EXTRAS_C})
 target_sources(ui PRIVATE ${XG_EXTRAS_CXX})
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set_source_files_properties(${XG_EXTRAS_CXX} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wno-unused-parameter")
+    set_source_files_properties(${XG_EXTRAS_CXX} PROPERTIES COMPILE_OPTIONS "${XG_EXTRAS_CXX_OPTIONS}")
 endif()
 
 set(XG_EXTRAS_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/extras_shaders")

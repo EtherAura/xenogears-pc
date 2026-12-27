@@ -69,6 +69,8 @@ static void hiWideArea(int columns, int rows);
 #define hiresWideFragSpv xgSpv_hires_wide_frag
 #include "hires_shared_interlock.frag.spv.h"
 #include "hires_shared_depth_interlock.frag.spv.h"
+#include "hires_shared_msaa.frag.spv.h"
+#include "hires_shared_depth_msaa.frag.spv.h"
 #include "hires_depth_interlock.frag.spv.h"
 #include "hires_wide_depth_interlock.frag.spv.h"
 #include "hires_wide_interlock.frag.spv.h"
@@ -246,7 +248,7 @@ VK_DEVICE_FUNCS(VK_DEFINE)
 GvkState vk;
 size_t frameVertexBytes = VERTEX_BYTES;
 
-static int closingDevice(void) {
+int closingDevice(void) {
     return __atomic_load_n(&vk.closing, __ATOMIC_ACQUIRE);
 }
 
@@ -1795,10 +1797,8 @@ static int createDevice(int headless) {
     if (props.vendorID == 0x1002 && vk.safeLevel == 0 && deviceIdentity(vk.physical).driverID == VK_DRIVER_ID_MESA_RADV) {
         const char* driver = SDL_GetCurrentVideoDriver();
         vk.radvWayland = driver && !SDL_strcmp(driver, "wayland");
-        /* RX 550 and RX 580. Specializing the blur passes helped only
-         * the smaller chip. Both benefit from native priority draws. */
+        /* RX 550 and RX 580 benefit from native priority draws. */
         vk.env.polaris = props.deviceID == 0x699f || props.deviceID == 0x67df;
-        vk.env.dofSpecialize = props.deviceID == 0x699f;
     }
 #elif defined(_WIN32)
     /* Wine exposes the host driver. On the UHD 770 even small first-use
@@ -1820,7 +1820,10 @@ static int createDevice(int headless) {
      * the full barriers on both sides of the scene and for other devices. */
     int intel = props.vendorID == 0x8086;
     vk.env.lightComputeBarrier = envFlagOr("XG_EXPERIMENT_LIGHT_BARRIERS", intel);
-    vk.env.lightSpecialize = envFlagOr("XG_EXPERIMENT_LIGHT_SPECIALIZE", intel ? -1 : 0);
+    /* Specialize every blur and lighting pass by default: avoids compiling
+     * the full uber-shader and eliminates dead registers and shared memory. */
+    vk.env.dofSpecialize = 1;
+    vk.env.lightSpecialize = envFlagOr("XG_EXPERIMENT_LIGHT_SPECIALIZE", -1);
     int powerVrCpuTilesOff = 0;
 #ifdef __ANDROID__
     powerVrCpuTilesOff = !vk.interlock && props.vendorID == 0x1010 && props.deviceID == 0x71061212;
@@ -2164,6 +2167,7 @@ VkPipeline createPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs,
 static int hiPipelineDepth;
 enum { HI_PIPELINE_SHARED = 7 };
 #define HI_SHARED_MIN_PAIRS 256u
+#define HI_SHARED_SCENE_MIN_PAIRS 32u
 #define HI_SHARED_WIDE UINT32_C(0x40000000)
 #define HI_SHARED_BOTH UINT32_C(0x80000000)
 
@@ -2172,18 +2176,25 @@ typedef struct {
     int32_t viewport[2], wideArea[2], ditherOrigin[2], rasterScale, wideSplit;
     int32_t nativeDepthOrigin[2], nativeDepthSize[2];
     int32_t wideDepthOrigin[2], wideDepthSize[2], nativeArea[2];
+    int32_t sampleX, sampleY, sampleStride;
+    uint32_t sampleEpoch, sampleHalf;
 } HiSharedConstants;
 _Static_assert(offsetof(HiSharedConstants, wideSplit) == 36 && offsetof(HiDrawConstants, wideSplit) == 36 &&
                offsetof(HiDrawConstants, depthX) == 40, "hires.frag push constants: wideSplit, depthOrigin");
 _Static_assert(offsetof(HiSharedConstants, nativeDepthOrigin) == 40 &&
                offsetof(HiSharedConstants, wideDepthOrigin) == 56 &&
                offsetof(HiSharedConstants, nativeArea) == 72 &&
-               sizeof(HiSharedConstants) == 80, "hires.frag shared push constants");
+               offsetof(HiSharedConstants, sampleX) == 80 &&
+               offsetof(HiSharedConstants, sampleHalf) == 96 &&
+               sizeof(HiSharedConstants) == 100, "hires.frag shared push constants");
 
 static struct {
     VkPipelineLayout layout;
     VkPipeline pipeline[2];
     VkPipeline nativeShared[2], nativeDraw[2][2]; /* depth, then wide */
+    VkPipeline msaa[2][2], nativeMsaa[2][2]; /* rate (0: 2x, 1: 4x), depth */
+    unsigned failedMsaa[2]; /* bit 0..1 general depth 0..1, bit 2..3 native depth 0..1 */
+    int wantShared, wantMsaa, wantDepths;
     uint64_t nextPacket, packet;
     int wideRetained;
 } hiShared;
@@ -2222,6 +2233,12 @@ static VkPipeline makeHiPipeline(const uint32_t* vs, size_t vsSize, const uint32
     uint32_t sampleCount = (uint32_t)samples;
     VkSpecializationMapEntry sampleEntry = {1, 0, sizeof(sampleCount)};
     VkSpecializationInfo sampleSpec = {1, &sampleEntry, sizeof(sampleCount), &sampleCount};
+    struct { uint32_t samples; VkBool32 native; } msaaNativeData = {sampleCount, VK_TRUE};
+    VkSpecializationMapEntry msaaNativeEntries[2] = {
+        {1, 0, sizeof(msaaNativeData.samples)},
+        {2, sizeof(msaaNativeData.samples), sizeof(msaaNativeData.native)},
+    };
+    VkSpecializationInfo msaaNativeSpec = {2, msaaNativeEntries, sizeof(msaaNativeData), &msaaNativeData};
     if (priority) stages[0].pSpecializationInfo = &enableSpec;
     // At 2x the general shader's larger edge filters can never contribute.
     // On limited tile devices both the unit and 2x pipelines are required.
@@ -2229,8 +2246,12 @@ static VkPipeline makeHiPipeline(const uint32_t* vs, size_t vsSize, const uint32
     VkSpecializationInfo scaleSpec = {1, &entry, sizeof(fixedScale), &fixedScale};
     if (variant == HI_UNIT_SCALE || (attached && vk.tileMaxScale == 2))
         stages[1].pSpecializationInfo = &scaleSpec;
-    if (variant == HI_NATIVE_TRUE) stages[1].pSpecializationInfo = &nativeSpec;
-    if (samples > VK_SAMPLE_COUNT_1_BIT) stages[1].pSpecializationInfo = &sampleSpec;
+    if (samples > VK_SAMPLE_COUNT_1_BIT && variant == HI_NATIVE_TRUE)
+        stages[1].pSpecializationInfo = &msaaNativeSpec;
+    else if (samples > VK_SAMPLE_COUNT_1_BIT)
+        stages[1].pSpecializationInfo = &sampleSpec;
+    else if (variant == HI_NATIVE_TRUE)
+        stages[1].pSpecializationInfo = &nativeSpec;
     VkVertexInputBindingDescription binding = {0, sizeof(HiVertex), VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription attrs[16] = {
         {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(HiVertex, x)},
@@ -2324,47 +2345,33 @@ static VkPipeline createHiPipeline(const uint32_t* vs, size_t vsSize, const uint
 }
 
 
-static void hiSharedPipelines(void) {
-    if (vk.limits.maxPerStageDescriptorStorageImages < 9 || vk.limits.maxDescriptorSetStorageImages < 9) return;
-    VkDescriptorSetLayout sets[] = {vk.setLayout, vk.movieSetLayout, vk.movieSetLayout};
-    VkPushConstantRange push = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                                0, sizeof(HiSharedConstants)};
-    VkPipelineLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 3, .pSetLayouts = sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
-    if (vkCreatePipelineLayout(vk.device, &layout, NULL, &hiShared.layout) != VK_SUCCESS) {
-        hiShared.layout = VK_NULL_HANDLE;
-        return;
-    }
-    hiShared.pipeline[0] = makeHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
-        xgSpv_hires_shared_interlock_frag, sizeof(xgSpv_hires_shared_interlock_frag),
-        HI_PIPELINE_SHARED, 0, HI_GENERAL, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
-    hiShared.pipeline[1] = makeHiPipeline(hiresDepthVertSpv, sizeof(hiresDepthVertSpv),
-        xgSpv_hires_shared_depth_interlock_frag, sizeof(xgSpv_hires_shared_depth_interlock_frag),
-        HI_PIPELINE_SHARED, 1, HI_GENERAL, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
-    if (!hiShared.pipeline[0] && !hiShared.pipeline[1]) {
-        vkDestroyPipelineLayout(vk.device, hiShared.layout, NULL);
-        hiShared.layout = VK_NULL_HANDLE;
-    }
+static SDL_Thread* hiSharedThread;
+
+static VkPipeline hiSharedCompileMsaa(int samples, int depth, int native) {
+    const uint32_t* vs = depth ? hiresDepthVertSpv : hiresVertSpv;
+    size_t vsSize = depth ? sizeof(hiresDepthVertSpv) : sizeof(hiresVertSpv);
+    const uint32_t* fs = depth ? xgSpv_hires_shared_depth_msaa_frag : xgSpv_hires_shared_msaa_frag;
+    size_t fsSize = depth ? sizeof(xgSpv_hires_shared_depth_msaa_frag) : sizeof(xgSpv_hires_shared_msaa_frag);
+    return makeHiPipeline(vs, vsSize, fs, fsSize, HI_PIPELINE_SHARED, depth,
+                          native ? HI_NATIVE_TRUE : HI_GENERAL, (VkSampleCountFlagBits)samples, VK_FALSE);
 }
 
-static void hiSharedInit(void) {
-    if (!vk.interlock || vk.hiUnavailable) return;
-    VkPhysicalDeviceProperties props;
-    vkGetPhysicalDeviceProperties(vk.physical, &props);
-    /* The native texture specialization also works for separate draws.
-     * NVIDIA benefits even when the two viewports cannot share a pass.
-     * An explicit switch still selects or disables both optimizations. */
-    int nvidia = props.vendorID == 0x10de;
-    if (!envFlagOr("XG_VK_HI_SHARED", nvidia || props.vendorID == 0x8086)) return;
-    if (!nvidia || envFlag("XG_VK_HI_SHARED")) {
-        hiSharedPipelines();
-        if (!hiShared.layout) return;
+static int SDLCALL hiSharedBuildRun(void* unused) {
+    (void)unused;
+    if (hiShared.wantShared) {
+        if (!closingDevice())
+            hiShared.pipeline[0] = makeHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
+                xgSpv_hires_shared_interlock_frag, sizeof(xgSpv_hires_shared_interlock_frag),
+                HI_PIPELINE_SHARED, 0, HI_GENERAL, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+        if (!closingDevice())
+            hiShared.pipeline[1] = makeHiPipeline(hiresDepthVertSpv, sizeof(hiresDepthVertSpv),
+                xgSpv_hires_shared_depth_interlock_frag, sizeof(xgSpv_hires_shared_depth_interlock_frag),
+                HI_PIPELINE_SHARED, 1, HI_GENERAL, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+        if (!hiShared.pipeline[0] && !hiShared.pipeline[1]) return 0;
     }
-
-    /* Optional specializations. A missing variant always falls back to the
-     * same general pipeline, including when the two views can share a draw. */
 #define NATIVE_PIPELINE(v, f, kind, depth) \
-    makeHiPipeline(v, sizeof(v), f, sizeof(f), kind, depth, HI_NATIVE_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE)
+    (closingDevice() ? VK_NULL_HANDLE : \
+     makeHiPipeline(v, sizeof(v), f, sizeof(f), kind, depth, HI_NATIVE_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE))
     if (hiShared.pipeline[0])
         hiShared.nativeShared[0] = NATIVE_PIPELINE(hiresVertSpv, xgSpv_hires_shared_interlock_frag, HI_PIPELINE_SHARED, 0);
     if (hiShared.pipeline[1])
@@ -2374,6 +2381,70 @@ static void hiSharedInit(void) {
     hiShared.nativeDraw[1][0] = NATIVE_PIPELINE(hiresDepthVertSpv, xgSpv_hires_depth_interlock_frag, 3, 1);
     hiShared.nativeDraw[1][1] = NATIVE_PIPELINE(hiresWideDepthVertSpv, xgSpv_hires_wide_depth_interlock_frag, 4, 1);
 #undef NATIVE_PIPELINE
+    if (hiShared.wantShared && hiShared.wantMsaa && !closingDevice()) {
+        int rate = hiShared.wantMsaa == 4;
+        for (int depth = 0; depth < hiShared.wantDepths && !closingDevice(); ++depth) {
+            if (!hiShared.pipeline[depth]) continue;
+            hiShared.msaa[rate][depth] = hiSharedCompileMsaa(hiShared.wantMsaa, depth, 0);
+            if (!closingDevice() && hiShared.msaa[rate][depth])
+                hiShared.nativeMsaa[rate][depth] = hiSharedCompileMsaa(hiShared.wantMsaa, depth, 1);
+        }
+    }
+    return 0;
+}
+
+static void hiSharedReady(void) {
+    if (!hiSharedThread) return;
+    SDL_WaitThread(hiSharedThread, NULL);
+    hiSharedThread = NULL;
+    if (hiShared.wantShared && !hiShared.pipeline[0] && !hiShared.pipeline[1] && hiShared.layout) {
+        vkDestroyPipelineLayout(vk.device, hiShared.layout, NULL);
+        hiShared.layout = VK_NULL_HANDLE;
+    }
+    hiShared.wantShared = hiShared.wantMsaa = hiShared.wantDepths = 0;
+}
+
+static void hiSharedInit(void) {
+    hiSharedThread = NULL;
+    hiShared.wantShared = hiShared.wantMsaa = hiShared.wantDepths = 0;
+    if (!vk.interlock || vk.hiUnavailable) return;
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(vk.physical, &props);
+    /* The native texture specialization also works for separate draws.
+     * NVIDIA benefits even when the two viewports cannot share a pass.
+     * An explicit switch still selects or disables both optimizations. */
+    int nvidia = props.vendorID == 0x10de;
+    if (!envFlagOr("XG_VK_HI_SHARED", nvidia || props.vendorID == 0x8086)) return;
+    if (!nvidia || envFlag("XG_VK_HI_SHARED")) {
+        if (vk.limits.maxPerStageDescriptorStorageImages < 9 || vk.limits.maxDescriptorSetStorageImages < 9 ||
+            vk.limits.maxBoundDescriptorSets < 4) return;
+        VkDescriptorSetLayout sets[] = {vk.setLayout, vk.movieSetLayout, vk.movieSetLayout, vk.orderedLayout};
+        VkPushConstantRange push = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                    0, sizeof(HiSharedConstants)};
+        VkPipelineLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .setLayoutCount = 4, .pSetLayouts = sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
+        if (vkCreatePipelineLayout(vk.device, &layout, NULL, &hiShared.layout) != VK_SUCCESS) {
+            hiShared.layout = VK_NULL_HANDLE;
+            return;
+        }
+        hiShared.wantShared = 1;
+        int samples = hiresSceneMsaa();
+        if ((samples == 2 || samples == 4) &&
+            (vk.limits.framebufferNoAttachmentsSampleCounts & (unsigned)samples) != 0 &&
+            hiresStartupScale() != 1) {
+            hiShared.wantMsaa = samples;
+            hiShared.wantDepths = sceneWantsCopy() ? 2 : 1;
+        }
+    }
+    hiSharedThread = hostThreadCreate(hiSharedBuildRun, "hi shared", NULL);
+    if (!hiSharedThread) {
+        hiSharedBuildRun(NULL);
+        if (hiShared.wantShared && !hiShared.pipeline[0] && !hiShared.pipeline[1] && hiShared.layout) {
+            vkDestroyPipelineLayout(vk.device, hiShared.layout, NULL);
+            hiShared.layout = VK_NULL_HANDLE;
+        }
+        hiShared.wantShared = hiShared.wantMsaa = hiShared.wantDepths = 0;
+    }
 }
 
 /* ---- command recording ------------------------------------------------------------ */
@@ -3084,6 +3155,7 @@ static void finishBatch(int nativeOnly) {
     vk.rendering=0;vk.needBarrier=1;
     resFlush(f);
     if (vk.wideCount && !keepWideNative) drawWideBatch(f);
+    if (hiSharedThread && (vk.hiCount || vk.hiWideCount)) hiSharedReady();
     if (hiShared.layout && !keepWide && drawHiSharedBatch(f)) return;
     if (vk.hiCount) drawHiBatch(f,0);
     if (vk.hiWideCount && !keepWide) drawHiBatch(f,1);
@@ -3819,7 +3891,7 @@ static void backgroundStart(int headless) {
         bg.lock = NULL;
         bg.changed = NULL;
     }
-    createHiPipelines(0);
+    createHiPipelines(SDL_GetNumLogicalCPUCores() >= 4 && !vk.failTest);
 }
 
 static void backgroundJoin(void) {
@@ -5949,7 +6021,7 @@ static void prepareSceneLayers(VkDeviceSize bytes, int limit, int w, int h) {
  * the first display for a normal 320x224 field too. Only a matching whole
  * capture renews this guess. The retired-canvas path has its own storage. */
 static void prepareStartupField(VkDeviceSize bytes, int limit) {
-    if (!vk.prepareScene || vk.recycleWide || vk.scene.state < 0 || vk.scene.depth[SCENE_NARROW] ||
+    if (!vk.prepareScene || vk.recycleWide || (vk.scene.state < 0 && !gvkScenePreparing()) || vk.scene.depth[SCENE_NARROW] ||
         vk.scene.depth[SCENE_WIDE] || vk.hiScratch || !sceneWantsCopy()) return;
     int n = vk.hiN, wide = ahead.images[0].w / n;
     /* The common upward scroll no longer needs the move scratch. */
@@ -6709,7 +6781,7 @@ void gvkPrepareWideCapture(int columns, int rows, int pictureW, int pictureH) {
         /* A whole picture predicts the two depth targets and the minimum
          * scratch for overlapping moves. Ignore strips and partial tiles. */
         int wide = columns - WIDE_SLOT_X;
-        if (pictureW && pictureH >= 192 && wide > pictureW && vk.scene.state > 0 &&
+        if (pictureW && pictureH >= 192 && wide > pictureW && (vk.scene.state > 0 || gvkScenePreparing()) &&
             !vk.scene.depth[SCENE_NARROW] && !vk.scene.depth[SCENE_WIDE] && !vk.hiScratch) {
             if (ahead.frames && ahead.fieldWidth) {
                 if (pictureW == FIELD_WIDTH && pictureH == FIELD_HEIGHT && wide == ahead.fieldWidth) {
@@ -7731,30 +7803,84 @@ static VkRect2D hiBatchScissor(const HiVertex* vertices, uint32_t count, int n, 
     return (VkRect2D){{x0*n, y0*n}, {(uint32_t)(x1-x0+1)*n, (uint32_t)(y1-y0+1)*n}};
 }
 
+/* Inline min/max for finite screen coordinates without libm PLT calls. */
+static inline float fastMinf(float a, float b) { return a < b ? a : b; }
+static inline float fastMaxf(float a, float b) { return a > b ? a : b; }
+
 /* MSAA submits the run again for each scratch band. Limit the band to the
  * geometry as well as the draw clip, especially for small runs mixed into
  * a full-screen scene. Round outward on the native grid so every coarse
  * raster cell still maps to the same fine pixels. */
 VkRect2D hiMsaaScissor(const HiVertex* vertices, uint32_t count, int raster, int w, int h) {
-    VkRect2D clip = hiBatchScissor(vertices, count, raster, w, h);
-    if (!clip.extent.width || !clip.extent.height) return clip;
+    int maxW = w / raster, maxH = h / raster;
+    int cx0 = maxW, cy0 = maxH, cx1 = -1, cy1 = -1;
+    int fullClip = 0, finite = 1;
+    uint32_t previousMin = UINT32_MAX, previousMax = UINT32_MAX, previousShift = UINT32_MAX;
+    int sx = 0, sy = 0;
     float left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
     for (uint32_t i = 0; i < count; ++i) {
         const HiVertex* v = vertices + i;
-        if (!isfinite(v->x) || !isfinite(v->y) || !isfinite(v->w) || v->w <= 0) return clip;
-        left = fminf(left, v->x + rasterShiftX(v));
-        top = fminf(top, v->y + rasterShiftY(v));
-        right = fmaxf(right, v->x + rasterShiftX(v));
-        bottom = fmaxf(bottom, v->y + rasterShiftY(v));
+        if (v->rasterShift != previousShift) {
+            sx = rasterShiftX(v);
+            sy = rasterShiftY(v);
+        }
+        if (!fullClip) {
+            if (v->mode & (DRAW_FILL | DRAW_RESOLVED)) {
+                fullClip = 1;
+            } else if (v->clipMin != previousMin || v->clipMax != previousMax || v->rasterShift != previousShift) {
+                previousMin = v->clipMin;
+                previousMax = v->clipMax;
+                previousShift = v->rasterShift;
+                int l = (int)(v->clipMin & 65535u) + sx, t = (int)(v->clipMin >> 16) + sy;
+                int r = (int)(v->clipMax & 65535u) + sx, b = (int)(v->clipMax >> 16) + sy;
+                if (l <= r && t <= b) {
+                    if (l < cx0) cx0 = l;
+                    if (t < cy0) cy0 = t;
+                    if (r > cx1) cx1 = r;
+                    if (b > cy1) cy1 = b;
+                }
+            }
+        } else {
+            previousShift = v->rasterShift;
+        }
+        if (finite) {
+            float vx = v->x, vy = v->y, vw = v->w;
+            if (!isfinite(vx) || !isfinite(vy) || !isfinite(vw) || vw <= 0.0f) {
+                finite = 0;
+            } else {
+                float x = vx + (float)sx, y = vy + (float)sy;
+                if (x < left) left = x;
+                if (y < top) top = y;
+                if (x > right) right = x;
+                if (y > bottom) bottom = y;
+            }
+        }
     }
+    VkRect2D clip;
+    if (fullClip) {
+        clip = (VkRect2D){{0, 0}, {(uint32_t)w, (uint32_t)h}};
+    } else {
+        if (cx1 < cx0 || cy1 < cy0 || cx0 >= maxW || cy0 >= maxH) return (VkRect2D){{0, 0}, {0, 0}};
+        if (cx1 >= maxW) cx1 = maxW - 1;
+        if (cy1 >= maxH) cy1 = maxH - 1;
+        clip = (VkRect2D){{cx0 * raster, cy0 * raster},
+                          {(uint32_t)(cx1 - cx0 + 1) * (uint32_t)raster, (uint32_t)(cy1 - cy0 + 1) * (uint32_t)raster}};
+    }
+    if (!clip.extent.width || !clip.extent.height || !finite) return clip;
     /* The vertex shader adds half a raster pixel. Leave one native pixel
      * at either edge for that offset and the rasterizer's rounding. */
-    int x0 = (int)fmax(clip.offset.x, fmin(w, (floor(left) - 1) * raster));
-    int y0 = (int)fmax(clip.offset.y, fmin(h, (floor(top) - 1) * raster));
-    int x1 = (int)fmin(clip.offset.x + (int)clip.extent.width, fmax(0, (ceil(right) + 1) * raster));
-    int y1 = (int)fmin(clip.offset.y + (int)clip.extent.height, fmax(0, (ceil(bottom) + 1) * raster));
+    double dl = (floor((double)left) - 1.0) * (double)raster;
+    double dt = (floor((double)top) - 1.0) * (double)raster;
+    double dr = (ceil((double)right) + 1.0) * (double)raster;
+    double db = (ceil((double)bottom) + 1.0) * (double)raster;
+    int x0 = dl < (double)clip.offset.x ? clip.offset.x : (dl > (double)w ? w : (int)dl);
+    int y0 = dt < (double)clip.offset.y ? clip.offset.y : (dt > (double)h ? h : (int)dt);
+    int clipR = clip.offset.x + (int)clip.extent.width;
+    int clipB = clip.offset.y + (int)clip.extent.height;
+    int x1 = dr > (double)clipR ? clipR : (dr < 0.0 ? 0 : (int)dr);
+    int y1 = db > (double)clipB ? clipB : (db < 0.0 ? 0 : (int)db);
     if (x1 <= x0 || y1 <= y0) return (VkRect2D){0};
-    return (VkRect2D){{x0, y0}, {(uint32_t)(x1-x0), (uint32_t)(y1-y0)}};
+    return (VkRect2D){{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
 }
 
 /* A single triangle has only one invocation per destination sample. Two
@@ -7763,10 +7889,10 @@ VkRect2D hiMsaaScissor(const HiVertex* vertices, uint32_t count, int raster, int
  * through the same vertex transform and Vulkan's top-left coverage rule.
  * Every other batch keeps ordered fragment interlock. */
 int hiTrianglesDisjoint(const HiVertex* a,const HiVertex* b) {
-    float ax0=fminf(a[0].x,fminf(a[1].x,a[2].x)),ax1=fmaxf(a[0].x,fmaxf(a[1].x,a[2].x));
-    float ay0=fminf(a[0].y,fminf(a[1].y,a[2].y)),ay1=fmaxf(a[0].y,fmaxf(a[1].y,a[2].y));
-    float bx0=fminf(b[0].x,fminf(b[1].x,b[2].x)),bx1=fmaxf(b[0].x,fmaxf(b[1].x,b[2].x));
-    float by0=fminf(b[0].y,fminf(b[1].y,b[2].y)),by1=fmaxf(b[0].y,fmaxf(b[1].y,b[2].y));
+    float ax0=fastMinf(a[0].x,fastMinf(a[1].x,a[2].x)),ax1=fastMaxf(a[0].x,fastMaxf(a[1].x,a[2].x));
+    float ay0=fastMinf(a[0].y,fastMinf(a[1].y,a[2].y)),ay1=fastMaxf(a[0].y,fastMaxf(a[1].y,a[2].y));
+    float bx0=fastMinf(b[0].x,fastMinf(b[1].x,b[2].x)),bx1=fastMaxf(b[0].x,fastMaxf(b[1].x,b[2].x));
+    float by0=fastMinf(b[0].y,fastMinf(b[1].y,b[2].y)),by1=fastMaxf(b[0].y,fastMaxf(b[1].y,b[2].y));
     int unit=1;for(int i=0;i<3;i++)if(a[i].w!=1 || b[i].w!=1)unit=0;
     /* Identical axis-aligned boundaries at W=1 receive identical vertex
      * transforms and complementary top-left raster coverage. For other
@@ -7991,8 +8117,9 @@ static void tileHiDepthPass(FrameCtx* f, int wide, const HiVertex* v, VkDeviceSi
              sizeof(*c));
 }
 
-/* One bounded device-local buffer shared by the copies. Wide scissors can
- * be split into disjoint bands so the buffer does not grow with upscale. */
+/* One bounded device-local buffer shared by the copies. Size it for single-band
+ * coverage when device memory comfortably allows (80 MiB holds fused 4x 16:9;
+ * 180 MiB holds 4K 9x 16:9 in one band), falling back to 32 MiB on tighter heaps. */
 #define HI_MSAA_BYTES (32u << 20)
 #define HI_MSAA_STAMP_BYTES (8u << 20)
 
@@ -8036,12 +8163,49 @@ static VkPipeline hiMsaaCompileResolve(int depth) {
 static int hiMsaaScratch(void) {
     if (vk.msaa.set) return 1;
     int ordered = vk.orderedEnabled;
-    if ((ordered && !hiMsaaOrderedLayout()) ||
-        !deviceBuffer(&vk.msaa.scratch, &vk.msaa.memory, HI_MSAA_BYTES,
-                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT)) {
+    if (ordered && !hiMsaaOrderedLayout()) {
         vk.msaa.unavailable = 2 | 4;
         return 0;
     }
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(vk.physical, &props);
+    VkDeviceSize localHeap = 0;
+    for (uint32_t i = 0; i < vk.memProps.memoryHeapCount; i++) {
+        if ((vk.memProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) &&
+            vk.memProps.memoryHeaps[i].size > localHeap)
+            localHeap = vk.memProps.memoryHeaps[i].size;
+    }
+    static const struct { VkDeviceSize total, stamps; } tiers[] = {
+        {180u << 20, 36u << 20},
+        {80u << 20, 16u << 20},
+        {40u << 20, 8u << 20},
+        {HI_MSAA_BYTES, HI_MSAA_STAMP_BYTES},
+    };
+    int start = 3;
+    if (!ordered && props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && localHeap >= (4ull << 30)) start = 0;
+    else if (localHeap >= (2ull << 30)) start = 1;
+    VkDeviceSize chosen = 0, chosenStamps = 0;
+    for (int i = start; i < 4; i++) {
+        VkDeviceSize total = tiers[i].total, stamps = tiers[i].stamps;
+        VkDeviceSize range = ordered ? total : total - stamps;
+        if (range > vk.limits.maxStorageBufferRange) continue;
+        if (i < 3) {
+            int pct = deviceHeapPercent(total);
+            if (pct >= 75) continue;
+        }
+        if (deviceBuffer(&vk.msaa.scratch, &vk.msaa.memory, total,
+                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT)) {
+            chosen = total;
+            chosenStamps = stamps;
+            break;
+        }
+    }
+    if (!chosen) {
+        vk.msaa.unavailable = 2 | 4;
+        return 0;
+    }
+    vk.msaa.bytes = chosen;
+    vk.msaa.stampBytes = chosenStamps;
     VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ordered ? 1 : 3};
     VkDescriptorPoolCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets = 1;
@@ -8053,18 +8217,18 @@ static int hiMsaaScratch(void) {
         ai.descriptorSetCount = 1;
         ai.pSetLayouts = ordered ? &vk.msaa.storageLayout : &vk.orderedLayout;
         if (vkAllocateDescriptorSets(vk.device, &ai, &vk.msaa.set) == VK_SUCCESS) {
-            VkDescriptorBufferInfo bi[2] = {{vk.msaa.scratch, 0, HI_MSAA_STAMP_BYTES},
-                {vk.msaa.scratch, HI_MSAA_STAMP_BYTES, HI_MSAA_BYTES - HI_MSAA_STAMP_BYTES}};
+            VkDescriptorBufferInfo bi[2] = {{vk.msaa.scratch, 0, chosenStamps},
+                {vk.msaa.scratch, chosenStamps, chosen - chosenStamps}};
             VkWriteDescriptorSet writes[2] = {{0}};
             uint32_t count = ordered ? 1 : 2;
-            if (ordered) bi[0].range = HI_MSAA_BYTES;
+            if (ordered) bi[0].range = chosen;
             for (uint32_t i = 0; i < count; i++) {
                 writes[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                     .dstSet = vk.msaa.set, .dstBinding = i, .descriptorCount = 1,
                     .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[i]};
             }
             vkUpdateDescriptorSets(vk.device, count, writes, 0, NULL);
-            gpuLog("scene MSAA: 32 MiB sample buffer");
+            gpuLog("scene MSAA: %u MiB sample buffer", (unsigned)(chosen >> 20));
             return 1;
         }
     }
@@ -8075,11 +8239,12 @@ static int hiMsaaScratch(void) {
     vk.msaa.set = VK_NULL_HANDLE;
     vk.msaa.scratch = VK_NULL_HANDLE;
     vk.msaa.memory = VK_NULL_HANDLE;
+    vk.msaa.bytes = vk.msaa.stampBytes = 0;
     vk.msaa.unavailable = 2 | 4;
     return 0;
 }
 
-static VkPipeline hiMsaaCompileDraw(int samples, int ordered, int depth, int coarse, int wide) {
+static VkPipeline hiMsaaCompileDraw(int samples, int ordered, int depth, int coarse, int wide, int native) {
     typedef struct { const uint32_t* code; size_t bytes; } Stage;
 #define MSAA_STAGE(name) {name##Spv, sizeof(name##Spv)}
     static const Stage vertex[2][2][2] = {
@@ -8109,7 +8274,8 @@ static VkPipeline hiMsaaCompileDraw(int samples, int ordered, int depth, int coa
 #undef MSAA_STAGE
     Stage vs = (ordered ? orderedVertex : vertex)[depth][coarse][wide];
     Stage fs = (ordered ? orderedFragment : fragment)[depth][coarse][wide];
-    return makeHiPipeline(vs.code, vs.bytes, fs.code, fs.bytes, 3, depth, HI_GENERAL,
+    HiVariant variant = (!ordered && !coarse && native) ? HI_NATIVE_TRUE : HI_GENERAL;
+    return makeHiPipeline(vs.code, vs.bytes, fs.code, fs.bytes, 3, depth, variant,
                           (VkSampleCountFlagBits)samples, VK_FALSE);
 }
 
@@ -8118,8 +8284,8 @@ static VkPipeline hiMsaaCompileDraw(int samples, int ordered, int depth, int coa
 static struct {
     SDL_Thread* thread;
     int samples, ordered;
-    unsigned drawMask, resolveMask;
-    VkPipeline draw[2][2][2], resolve[2];
+    unsigned drawMask, nativeMask, resolveMask;
+    VkPipeline draw[2][2][2], nativeDraw[2][2], resolve[2];
     uint64_t elapsed;
 } msaaBuild;
 
@@ -8127,19 +8293,66 @@ static unsigned hiMsaaDrawBit(int depth, int coarse, int wide) {
     return 1u << (4 * depth + 2 * coarse + wide);
 }
 
+static unsigned hiMsaaNativeBit(int depth, int wide) {
+    return 1u << (2 * depth + wide);
+}
+
+typedef struct {
+    int depth, coarse, wide, native;
+} MsaaDrawTask;
+
+typedef struct {
+    MsaaDrawTask tasks[12];
+    int count;
+    SDL_AtomicInt next;
+} MsaaDrawPool;
+
+static int SDLCALL hiMsaaDrawWorker(void* arg) {
+    MsaaDrawPool* pool = arg;
+    for (;;) {
+        if (closingDevice()) break;
+        int idx = SDL_AddAtomicInt(&pool->next, 1);
+        if (idx >= pool->count) break;
+        MsaaDrawTask t = pool->tasks[idx];
+        VkPipeline p = hiMsaaCompileDraw(msaaBuild.samples, msaaBuild.ordered, t.depth, t.coarse, t.wide, t.native);
+        if (t.native) msaaBuild.nativeDraw[t.depth][t.wide] = p;
+        else msaaBuild.draw[t.depth][t.coarse][t.wide] = p;
+    }
+    return 0;
+}
+
 static int SDLCALL hiMsaaBuildRun(void* unused) {
     (void)unused;
     uint64_t start = SDL_GetTicksNS();
-    for (int depth = 0; depth < 2; ++depth) {
+    MsaaDrawPool pool = {0};
+    for (int depth = 0; depth < 2 && !closingDevice(); ++depth) {
         if (msaaBuild.resolveMask & (1u << depth)) {
             msaaBuild.resolve[depth] = hiMsaaCompileResolve(depth);
             if (!msaaBuild.resolve[depth]) continue;
         }
         for (int coarse = 0; coarse < 2; ++coarse) for (int wide = 0; wide < 2; ++wide) {
             if (msaaBuild.drawMask & hiMsaaDrawBit(depth, coarse, wide))
-                msaaBuild.draw[depth][coarse][wide] = hiMsaaCompileDraw(msaaBuild.samples, msaaBuild.ordered, depth, coarse, wide);
+                pool.tasks[pool.count++] = (MsaaDrawTask){depth, coarse, wide, 0};
+        }
+        for (int wide = 0; wide < 2; ++wide) {
+            if (msaaBuild.nativeMask & hiMsaaNativeBit(depth, wide))
+                pool.tasks[pool.count++] = (MsaaDrawTask){depth, 0, wide, 1};
         }
     }
+    int workers = 0;
+    SDL_Thread* threads[3] = {NULL, NULL, NULL};
+    if (!closingDevice() && pool.count > 1 && SDL_GetNumLogicalCPUCores() >= 4 && !vk.failTest) {
+        int want = pool.count - 1;
+        if (want > 3) want = 3;
+        for (int i = 0; i < want; ++i) {
+            threads[i] = hostThreadCreate(hiMsaaDrawWorker, "scene MSAA worker", &pool);
+            if (threads[i]) workers++;
+        }
+    }
+    hiMsaaDrawWorker(&pool);
+    for (int i = 0; i < 3; ++i)
+        if (threads[i]) SDL_WaitThread(threads[i], NULL);
+    (void)workers;
     msaaBuild.elapsed = SDL_GetTicksNS() - start;
     return 0;
 }
@@ -8161,6 +8374,13 @@ static void hiMsaaBuildFinish(void) {
             VkPipeline pipeline = msaaBuild.draw[depth][coarse][wide];
             vk.msaa.draw[rate][depth][coarse][wide] = pipeline;
             if (!pipeline) vk.msaa.failedDraw[rate] |= bit;
+        }
+        for (int wide = 0; wide < 2; ++wide) {
+            unsigned bit = hiMsaaNativeBit(depth, wide);
+            if (!(msaaBuild.nativeMask & bit)) continue;
+            VkPipeline pipeline = msaaBuild.nativeDraw[depth][wide];
+            vk.msaa.nativeDraw[rate][depth][wide] = pipeline;
+            if (!pipeline) vk.msaa.failedNative[rate] |= bit;
         }
     }
     gpuLog("scene MSAA: %dx startup pipeline preparation %.1f ms (%.1f ms waiting)",
@@ -8205,8 +8425,15 @@ static void hiMsaaPrepare(int ordered, int wait) {
                     msaaBuild.drawMask |= bit;
             }
         }
+        if (!ordered && fullPossible) {
+            for (int wide = 0; wide < 2; ++wide) {
+                unsigned bit = hiMsaaNativeBit(depth, wide);
+                if (!vk.msaa.nativeDraw[rate][depth][wide] && !(vk.msaa.failedNative[rate] & bit))
+                    msaaBuild.nativeMask |= bit;
+            }
+        }
     }
-    if (!msaaBuild.drawMask && !msaaBuild.resolveMask) return;
+    if (!msaaBuild.drawMask && !msaaBuild.nativeMask && !msaaBuild.resolveMask) return;
     msaaBuild.samples = samples;
     msaaBuild.ordered = ordered;
     if (!wait) msaaBuild.thread = hostThreadCreate(hiMsaaBuildRun, "scene MSAA", NULL);
@@ -8231,7 +8458,7 @@ VkPipeline hiMsaaPipeline(int samples, int depth, int coarse, int wide) {
         if (vk.orderedEnabled && !vk.msaa.resolve[depth] && !(vk.msaa.failedResolve & (1u << depth)))
             vk.msaa.resolve[depth] = hiMsaaCompileResolve(depth);
         if (!vk.orderedEnabled || vk.msaa.resolve[depth])
-            *pipeline = hiMsaaCompileDraw(samples, vk.orderedEnabled, depth, coarse, wide);
+            *pipeline = hiMsaaCompileDraw(samples, vk.orderedEnabled, depth, coarse, wide, 0);
     }
     if (!scratch || !*pipeline || (vk.orderedEnabled && !vk.msaa.resolve[depth])) {
         vk.msaa.unavailable |= (unsigned)samples;
@@ -8239,6 +8466,34 @@ VkPipeline hiMsaaPipeline(int samples, int depth, int coarse, int wide) {
         return VK_NULL_HANDLE;
     }
     return *pipeline;
+}
+
+static VkPipeline hiMsaaNativePipeline(int samples, int depth, int wide) {
+    if (vk.orderedEnabled || !gvkMsaaSupported(samples)) return VK_NULL_HANDLE;
+    if (msaaBuild.thread) hiMsaaBuildFinish();
+    int rate = samples == 4;
+    unsigned bit = hiMsaaNativeBit(depth, wide);
+    VkPipeline* pipeline = &vk.msaa.nativeDraw[rate][depth][wide];
+    if (!hiMsaaScratch()) return VK_NULL_HANDLE;
+    if (!*pipeline && !(vk.msaa.failedNative[rate] & bit)) {
+        *pipeline = hiMsaaCompileDraw(samples, 0, depth, 0, wide, 1);
+        if (!*pipeline) vk.msaa.failedNative[rate] |= bit;
+    }
+    return *pipeline;
+}
+
+static VkPipeline hiSharedMsaaPipeline(int samples, int depth, int native) {
+    if (vk.orderedEnabled || !hiShared.layout || !gvkMsaaSupported(samples)) return VK_NULL_HANDLE;
+    if (hiSharedThread) hiSharedReady();
+    if (!hiMsaaScratch()) return VK_NULL_HANDLE;
+    int rate = samples == 4;
+    unsigned bit = (unsigned)((native ? 2 : 0) + depth);
+    VkPipeline* slot = native ? &hiShared.nativeMsaa[rate][depth] : &hiShared.msaa[rate][depth];
+    if (!*slot && !(hiShared.failedMsaa[rate] & (1u << bit))) {
+        *slot = hiSharedCompileMsaa(samples, depth, native);
+        if (!*slot) hiShared.failedMsaa[rate] |= 1u << bit;
+    }
+    return *slot;
 }
 
 static void hiDrawState(VkCommandBuffer cmd, VkPipeline pipeline, VkDescriptorSet target, VkDescriptorSet depth,
@@ -8252,16 +8507,16 @@ static void hiDrawState(VkCommandBuffer cmd, VkPipeline pipeline, VkDescriptorSe
 
 static uint32_t hiMsaaEpoch(VkCommandBuffer cmd) {
     if (vk.msaa.epoch == 0) {
-        vkCmdFillBuffer(cmd, vk.msaa.scratch, 0, HI_MSAA_STAMP_BYTES, 0);
+        vkCmdFillBuffer(cmd, vk.msaa.scratch, 0, vk.msaa.stampBytes, 0);
         rasterBarrier(cmd);
     }
     return ++vk.msaa.epoch;
 }
 
 static unsigned hiMsaaPoints(int samples) {
-    unsigned bytes = (HI_MSAA_BYTES - HI_MSAA_STAMP_BYTES) / (unsigned)samples;
-    if (bytes > HI_MSAA_STAMP_BYTES) bytes = HI_MSAA_STAMP_BYTES;
-    return bytes / sizeof(uint32_t);
+    VkDeviceSize bytes = (vk.msaa.bytes - vk.msaa.stampBytes) / (unsigned)samples;
+    if (bytes > vk.msaa.stampBytes) bytes = vk.msaa.stampBytes;
+    return (unsigned)(bytes / sizeof(uint32_t));
 }
 
 void hiOrderedMsaaDraw(FrameCtx* f, const HiVertex* v, VkDeviceSize offset, uint32_t count,
@@ -8277,7 +8532,7 @@ void hiOrderedMsaaDraw(FrameCtx* f, const HiVertex* v, VkDeviceSize offset, uint
     OrderedMsaaBand band = {.collect = pipeline, .viewportW = draw->targetW, .viewportH = draw->targetH,
         .constants = {.depth = {draw->depthX, draw->depthY, draw->depthW, draw->depthH},
             .x = clip.offset.x, .stride = clip.extent.width, .samples = (uint32_t)samples,
-            .sampleBase = HI_MSAA_STAMP_BYTES / sizeof(uint32_t)}};
+            .sampleBase = (uint32_t)(vk.msaa.stampBytes / sizeof(uint32_t))}};
     for (int y = clip.offset.y; y < bottom; y += rows) {
         int end = bottom - y < rows ? bottom : y + rows;
         band.clip = (OrderedBox){clip.offset.x, y, clip.offset.x + (int)clip.extent.width, end};
@@ -8966,14 +9221,85 @@ static void hiSharedCopy(HiVertex** to, const HiVertex* from, uint32_t count, ui
     *to += count;
 }
 
+/* Shared-pass MSAA scissor in framebuffer coordinates: twin triangles carry
+ * their enclosing wide clip in wideTex/wideEdge (unshifted). */
+static VkRect2D hiSharedMsaaScissor(const HiVertex* vertices, uint32_t count, int n, int w, int h) {
+    int maxW = w / n, maxH = h / n;
+    int cx0 = maxW, cy0 = maxH, cx1 = -1, cy1 = -1;
+    int fullClip = 0, finite = 1;
+    float left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+    for (uint32_t i = 0; i < count; ++i) {
+        const HiVertex* v = vertices + i;
+        int sx = rasterShiftX(v), sy = rasterShiftY(v);
+        if (!fullClip) {
+            if (v->mode & (DRAW_FILL | DRAW_RESOLVED)) {
+                fullClip = 1;
+            } else {
+                uint32_t cmin = (v->mode & HI_SHARED_BOTH) ? v->wideTex : v->clipMin;
+                uint32_t cmax = (v->mode & HI_SHARED_BOTH) ? v->wideEdge : v->clipMax;
+                int csx = (v->mode & HI_SHARED_BOTH) ? 0 : sx;
+                int csy = (v->mode & HI_SHARED_BOTH) ? 0 : sy;
+                int l = (int)(cmin & 65535u) + csx, t = (int)(cmin >> 16) + csy;
+                int r = (int)(cmax & 65535u) + csx, b = (int)(cmax >> 16) + csy;
+                if (l <= r && t <= b) {
+                    if (l < cx0) cx0 = l;
+                    if (t < cy0) cy0 = t;
+                    if (r > cx1) cx1 = r;
+                    if (b > cy1) cy1 = b;
+                }
+            }
+        }
+        if (finite) {
+            float vx = v->x, vy = v->y, vw = v->w;
+            if (!isfinite(vx) || !isfinite(vy) || !isfinite(vw) || vw <= 0.0f) {
+                finite = 0;
+            } else {
+                float x = vx + (float)sx, y = vy + (float)sy;
+                if (x < left) left = x;
+                if (y < top) top = y;
+                if (x > right) right = x;
+                if (y > bottom) bottom = y;
+            }
+        }
+    }
+    VkRect2D clip;
+    if (fullClip) {
+        clip = (VkRect2D){{0, 0}, {(uint32_t)w, (uint32_t)h}};
+    } else if (cx0 > cx1 || cy0 > cy1) {
+        return (VkRect2D){{0, 0}, {0, 0}};
+    } else {
+        if (cx0 < 0) cx0 = 0;
+        if (cy0 < 0) cy0 = 0;
+        if (cx1 >= maxW) cx1 = maxW - 1;
+        if (cy1 >= maxH) cy1 = maxH - 1;
+        if (cx0 > cx1 || cy0 > cy1) return (VkRect2D){{0, 0}, {0, 0}};
+        clip = (VkRect2D){{cx0 * n, cy0 * n}, {(uint32_t)(cx1 - cx0 + 1) * (uint32_t)n, (uint32_t)(cy1 - cy0 + 1) * (uint32_t)n}};
+    }
+    if (!finite || left > right || top > bottom) return clip;
+    int gx0 = (int)floorf(left - 1.0f), gy0 = (int)floorf(top - 1.0f);
+    int gx1 = (int)ceilf(right + 1.0f), gy1 = (int)ceilf(bottom + 1.0f);
+    int x0 = clip.offset.x, y0 = clip.offset.y;
+    int x1 = x0 + (int)clip.extent.width, y1 = y0 + (int)clip.extent.height;
+    if (gx0 * n > x0) x0 = gx0 * n;
+    if (gy0 * n > y0) y0 = gy0 * n;
+    if (gx1 * n < x1) x1 = gx1 * n;
+    if (gy1 * n < y1) y1 = gy1 * n;
+    if (x0 >= x1 || y0 >= y1) return (VkRect2D){{0, 0}, {0, 0}};
+    return (VkRect2D){{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
+}
+
 static int drawHiSharedBatch(FrameCtx* f) {
     static struct { uint32_t narrow, wide; } pairs[HI_MAX / 3];
     int n = vk.hiN, depth = vk.scene.active;
     uint32_t nc = vk.hiCount, wc = vk.hiWideCount;
-    if (n < 2 || nc < 3 * HI_SHARED_MIN_PAIRS || wc < 3 * HI_SHARED_MIN_PAIRS || nc % 3 || wc % 3 ||
-        vk.orderedEnabled || vk.hiWideTailDraw || hiShared.wideRetained || !hiShared.pipeline[depth] ||
-        (depth && vk.scene.targets != 2) || !vk.hiWide || hiresSceneScaleNow() != n || hiresSceneMsaaNow() ||
+    uint32_t minPairs = depth ? HI_SHARED_SCENE_MIN_PAIRS : HI_SHARED_MIN_PAIRS;
+    if (n < 2 || nc < 3 * minPairs || wc < 3 * minPairs || nc % 3 || wc % 3 ||
+        vk.orderedEnabled || vk.hiWideTailDraw || hiShared.wideRetained ||
+        (depth && vk.scene.targets != 2) || !vk.hiWide || hiresSceneScaleNow() != n ||
         (!(n & 1) && n >= 4 && hiresCoarseLarge())) return 0;
+    if (hiSharedThread) hiSharedReady();
+    if (!hiShared.pipeline[depth]) return 0;
+    int samples = hiresSceneMsaaNow();
 
     int ww = vk.hiWideW * n, wh = hiWideRasterHeight(n, vk.hiWideH);
     int nw = VRAM_W * n > ww ? VRAM_W * n : ww, nh = (VRAM_H + 256) * n;
@@ -9003,7 +9329,7 @@ static int drawHiSharedBatch(FrameCtx* f) {
     }
     /* Each pair removes one rasterized triangle. Keep the normal passes
      * when this would save less than a quarter of their total triangles. */
-    if (paired < HI_SHARED_MIN_PAIRS || paired * 12 < nc + wc) return 0;
+    if (paired < minPairs || paired * 12 < nc + wc) return 0;
 
     VkRect2D narrowClip = hiBatchScissor(hiBuf, nc, n, nw, nh);
     VkRect2D wideClip = hiBatchScissor(hiWideBuf, wc, n, ww, vk.hiWideH * n);
@@ -9021,7 +9347,8 @@ static int drawHiSharedBatch(FrameCtx* f) {
     if (clip.offset.x < 0 || clip.offset.y < 0) return 0;
 
     VkDeviceSize offset = f->vertexUsed;
-    HiVertex* dst = (HiVertex*)(f->vertices.map + offset);
+    HiVertex* merged = (HiVertex*)(f->vertices.map + offset);
+    HiVertex* dst = merged;
     uint32_t ni = 0, wi = 0;
     for (uint32_t i = 0; i < paired; ++i) {
         uint32_t a = pairs[i].narrow, b = pairs[i].wide;
@@ -9039,6 +9366,56 @@ static int drawHiSharedBatch(FrameCtx* f) {
     }
     hiSharedCopy(&dst, hiBuf + ni, nc - ni, 0);
     hiSharedCopy(&dst, hiWideBuf + wi, wc - wi, HI_SHARED_WIDE);
+    uint32_t count = nc + wc - paired * 3;
+
+    /* With MSAA active, verify that splitting runs on scene/shift boundaries
+     * preserves the exact per-target MSAA run boundaries of separate passes. */
+    int anyMsaa = 0;
+    VkPipeline msaaPipeline = VK_NULL_HANDLE, msaaNativePipeline = VK_NULL_HANDLE;
+    uint32_t sampleHalf = 0;
+    if (samples) {
+        int narrowEndedMsaa = 0, wideEndedMsaa = 0;
+        uint32_t narrowLastShift = 0;
+        for (uint32_t first = 0; first < count;) {
+            int msaa = hiSceneTriangle(merged + first);
+            int hasNarrow = 0, hasWide = 0;
+            uint32_t runShift = 0;
+            uint32_t end = first;
+            while (end < count && hiSceneTriangle(merged + end) == msaa) {
+                const HiVertex* v = merged + end;
+                int vn = (v->mode & HI_SHARED_WIDE) == 0;
+                int vwFlag = (v->mode & (HI_SHARED_WIDE | HI_SHARED_BOTH)) != 0;
+                if (msaa && vn) {
+                    if (hasNarrow && v->rasterShift != runShift) break;
+                    hasNarrow = 1;
+                    runShift = v->rasterShift;
+                } else if (!msaa && vn) {
+                    hasNarrow = 1;
+                }
+                if (vwFlag) hasWide = 1;
+                end += 3;
+            }
+            if (msaa) {
+                anyMsaa = 1;
+                if ((hasNarrow && narrowEndedMsaa && runShift == narrowLastShift) ||
+                    (hasWide && wideEndedMsaa))
+                    return 0;
+                if (hasNarrow) { narrowEndedMsaa = 1; narrowLastShift = runShift; }
+                if (hasWide) wideEndedMsaa = 1;
+            } else {
+                if (hasNarrow) narrowEndedMsaa = 0;
+                if (hasWide) wideEndedMsaa = 0;
+            }
+            first = end;
+        }
+        if (anyMsaa) {
+            msaaPipeline = hiSharedMsaaPipeline(samples, depth, 0);
+            if (!msaaPipeline) return 0;
+            if (native) msaaNativePipeline = hiSharedMsaaPipeline(samples, depth, 1);
+            sampleHalf = hiMsaaPoints(samples) / 2;
+            if (sampleHalf < (uint32_t)nw) return 0;
+        }
+    }
 
     HiSharedConstants c = {.scale = n, .color = vk.hiColor, .viewport = {vw, vh}, .wideArea = {ww, vk.hiWideH * n},
                            .wideSplit = vk.hiWideH * n, .rasterScale = n, .nativeArea = {nw, nh}};
@@ -9053,23 +9430,98 @@ static int drawHiSharedBatch(FrameCtx* f) {
     }
     VkCommandBuffer cmd = f->cmd;
     rasterBarrier(cmd);
-    int query = gtStart(cmd, GT_HIRES);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, native ? hiShared.nativeShared[depth] : hiShared.pipeline[depth]);
     vkCmdBindVertexBuffers(cmd, 0, 1, &f->vertices.buffer, &offset);
-    VkDescriptorSet sets[] = {f->set, f->sceneDepthSet[SCENE_NARROW], f->sceneDepthSet[SCENE_WIDE]};
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hiShared.layout, 0, depth ? 3 : 1, sets, 0, NULL);
+    VkDescriptorSet sets[] = {f->set, f->sceneDepthSet[SCENE_NARROW], f->sceneDepthSet[SCENE_WIDE], vk.msaa.set};
     VkViewport viewport = {0, 0, (float)vw, (float)vh, 0, 1};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
-    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .layerCount = 1, .renderArea = {{0, 0}, {nw, wh}}};
-    vkCmdBeginRendering(cmd, &ri);
-    vkCmdSetScissor(cmd, 0, 1, &clip);
-    vkCmdPushConstants(cmd, hiShared.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(c), &c);
-    uint32_t count = nc + wc - paired * 3;
-    if (vk.env.hiresStats && query >= 0)
-        hiPassStats(f, query, dst - count, count, (HiPassStats){.pairs = paired, .interlock = 1, .native = native});
-    vkCmdDraw(cmd, count, 1, 0, 0);
-    vkCmdEndRendering(cmd);
-    gtStop(cmd, query);
+
+    if (!anyMsaa) {
+        int query = gtStart(cmd, GT_HIRES);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, native ? hiShared.nativeShared[depth] : hiShared.pipeline[depth]);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hiShared.layout, 0, depth ? 3 : 1, sets, 0, NULL);
+        VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .layerCount = 1, .renderArea = {{0, 0}, {nw, wh}}};
+        vkCmdBeginRendering(cmd, &ri);
+        vkCmdSetScissor(cmd, 0, 1, &clip);
+        vkCmdPushConstants(cmd, hiShared.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(c), &c);
+        if (vk.env.hiresStats && query >= 0)
+            hiPassStats(f, query, merged, count, (HiPassStats){.pairs = paired, .interlock = 1, .native = native});
+        vkCmdDraw(cmd, count, 1, 0, 0);
+        vkCmdEndRendering(cmd);
+        gtStop(cmd, query);
+    } else {
+        for (uint32_t first = 0; first < count;) {
+            int msaa = hiSceneTriangle(merged + first);
+            int hasNarrow = 0;
+            uint32_t runShift = 0, runPairs = 0;
+            uint32_t end = first;
+            while (end < count && hiSceneTriangle(merged + end) == msaa) {
+                const HiVertex* v = merged + end;
+                if (msaa && (v->mode & HI_SHARED_WIDE) == 0) {
+                    if (hasNarrow && v->rasterShift != runShift) break;
+                    hasNarrow = 1;
+                    runShift = v->rasterShift;
+                }
+                if (v->mode & HI_SHARED_BOTH) runPairs++;
+                end += 3;
+            }
+            uint32_t run = end - first;
+            if (first > 0) rasterBarrier(cmd);
+            int query = gtStart(cmd, GT_HIRES);
+            if (msaa) {
+                int runNative = native && msaaNativePipeline != VK_NULL_HANDLE;
+                VkRect2D runClip = hiSharedMsaaScissor(merged + first, run, n, nw, wh);
+                if (vk.env.hiresStats && query >= 0)
+                    hiPassStats(f, query, merged + first, run,
+                                (HiPassStats){.pairs = runPairs, .interlock = 1, .native = runNative});
+                if (runClip.extent.width && runClip.extent.height) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, runNative ? msaaNativePipeline : msaaPipeline);
+                    if (depth) {
+                        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hiShared.layout, 0, 4, sets, 0, NULL);
+                    } else {
+                        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hiShared.layout, 0, 1, sets, 0, NULL);
+                        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hiShared.layout, 3, 1, &sets[3], 0, NULL);
+                    }
+                    int single = run == 3;
+                    c.sampleX = runClip.offset.x;
+                    c.sampleStride = single ? 0 : (int)runClip.extent.width;
+                    c.sampleHalf = sampleHalf;
+                    int maxRows = single ? (int)runClip.extent.height : (int)(sampleHalf / (uint32_t)c.sampleStride);
+                    int bottom = runClip.offset.y + (int)runClip.extent.height;
+                    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .layerCount = 1};
+                    while (runClip.offset.y < bottom) {
+                        int rows = bottom - runClip.offset.y;
+                        if (rows > maxRows) rows = maxRows;
+                        runClip.extent.height = (uint32_t)rows;
+                        c.sampleEpoch = single ? 0 : hiMsaaEpoch(cmd);
+                        c.sampleY = runClip.offset.y;
+                        ri.renderArea = runClip;
+                        vkCmdBeginRendering(cmd, &ri);
+                        vkCmdSetScissor(cmd, 0, 1, &runClip);
+                        vkCmdPushConstants(cmd, hiShared.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                           0, sizeof(c), &c);
+                        vkCmdDraw(cmd, run, 1, first, 0);
+                        vkCmdEndRendering(cmd);
+                        runClip.offset.y += rows;
+                        if (runClip.offset.y < bottom) rasterBarrier(cmd);
+                    }
+                }
+            } else {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, native ? hiShared.nativeShared[depth] : hiShared.pipeline[depth]);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hiShared.layout, 0, depth ? 3 : 1, sets, 0, NULL);
+                VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .layerCount = 1, .renderArea = {{0, 0}, {nw, wh}}};
+                vkCmdBeginRendering(cmd, &ri);
+                vkCmdSetScissor(cmd, 0, 1, &clip);
+                vkCmdPushConstants(cmd, hiShared.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(c), &c);
+                if (vk.env.hiresStats && query >= 0)
+                    hiPassStats(f, query, merged + first, run,
+                                (HiPassStats){.pairs = runPairs, .interlock = 1, .native = native});
+                vkCmdDraw(cmd, run, 1, first, 0);
+                vkCmdEndRendering(cmd);
+            }
+            gtStop(cmd, query);
+            first = end;
+        }
+    }
     f->vertexUsed += (size_t)count * sizeof(HiVertex);
     f->vertexUsed = (f->vertexUsed + sizeof(GpuVertex) - 1) / sizeof(GpuVertex) * sizeof(GpuVertex);
     vk.hiCount = vk.hiWideCount = vk.hiWideScanned = vk.hiWideDependent = 0;
@@ -9274,6 +9726,7 @@ static void drawHiBatch(FrameCtx* f, int wide) {
         f->vertexUsed=(f->vertexUsed+sizeof(GpuVertex)-1)/sizeof(GpuVertex)*sizeof(GpuVertex);
         gtStop(f->cmd,q);return;
     }
+    if (hiSharedThread) hiSharedReady();
     int raster = hiresSceneScaleNow();
     int samples = hiresSceneMsaaNow();
     int anyCoarse = 0;
@@ -9315,15 +9768,22 @@ static void drawHiBatch(FrameCtx* f, int wide) {
         uint32_t run = end - first;
         if (first > 0) rasterBarrier(f->cmd); /* the earlier run's pixels, in order */
         int q = gtStart(f->cmd, wide ? GT_HIWIDE : GT_HIRES);
-        VkPipeline aaPipeline = msaa ? hiMsaaPipeline(samples, sceneDepth, coarse, wide) : VK_NULL_HANDLE;
+        int native = !coarse && vk.hiColor == HIRES_COLOR_TRUE && hiNativeSamples(src + first, run);
+        VkPipeline aaPipeline = VK_NULL_HANDLE;
+        if (msaa) {
+            if (native) aaPipeline = hiMsaaNativePipeline(samples, sceneDepth, wide);
+            if (!aaPipeline) {
+                native = 0;
+                aaPipeline = hiMsaaPipeline(samples, sceneDepth, coarse, wide);
+            }
+        }
         /* The native true-colour shader already orders overlapping pixels.
          * Only the general path needs the pairwise overlap test. */
         VkPipeline pipeline = hiShared.nativeDraw[sceneDepth][wide];
-        int native = pipeline && !coarse && !msaa && vk.hiColor == HIRES_COLOR_TRUE &&
-                     hiNativeSamples(src + first, run);
+        if (!msaa) native = native && pipeline != VK_NULL_HANDLE;
         int disjoint = 0;
-        if (!native) {
-            disjoint = !aaPipeline && hiBatchDisjoint(src + first, run);
+        if (!aaPipeline && !native) {
+            disjoint = hiBatchDisjoint(src + first, run);
             if (sceneDepth) pipeline = vk.scene.draw[wide][coarse][disjoint];
             else if (coarse) pipeline = wide ? (disjoint ? vk.hiWideCoarseUnorderedPipeline : vk.hiWideCoarsePipeline)
                                              : (disjoint ? vk.hiCoarseUnorderedPipeline : vk.hiCoarsePipeline);
@@ -9998,14 +10458,18 @@ static int SDLCALL makeHiCoarse(void* arg) {
     const uint32_t* wideCoarse = unoptimised ? hiresWideCoarseFragO0Spv : hiresWideCoarseFragSpv;
     size_t wideCoarseSize = unoptimised ? sizeof(hiresWideCoarseFragO0Spv) : sizeof(hiresWideCoarseFragSpv);
     Making before = makingBegin(VK_FAIL_HIRES, 1);
-    vk.hiCoarsePipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv),
-                                           vk.interlock ? hiresCoarseInterlockFragSpv : coarse,
-                                           vk.interlock ? sizeof(hiresCoarseInterlockFragSpv) : coarseSize, 1);
-    vk.hiCoarseUnorderedPipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv), coarse, coarseSize, 1);
-    vk.hiWideCoarsePipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv),
-                                               vk.interlock ? hiresWideCoarseInterlockFragSpv : wideCoarse,
-                                               vk.interlock ? sizeof(hiresWideCoarseInterlockFragSpv) : wideCoarseSize, 2);
-    vk.hiWideCoarseUnorderedPipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv), wideCoarse, wideCoarseSize, 2);
+    if (!closingDevice())
+        vk.hiCoarsePipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv),
+                                               vk.interlock ? hiresCoarseInterlockFragSpv : coarse,
+                                               vk.interlock ? sizeof(hiresCoarseInterlockFragSpv) : coarseSize, 1);
+    if (!closingDevice())
+        vk.hiCoarseUnorderedPipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv), coarse, coarseSize, 1);
+    if (!closingDevice())
+        vk.hiWideCoarsePipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv),
+                                                   vk.interlock ? hiresWideCoarseInterlockFragSpv : wideCoarse,
+                                                   vk.interlock ? sizeof(hiresWideCoarseInterlockFragSpv) : wideCoarseSize, 2);
+    if (!closingDevice())
+        vk.hiWideCoarseUnorderedPipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv), wideCoarse, wideCoarseSize, 2);
     job->result = makingRefused();
     makingEnd(before);
     return 0;
@@ -10016,7 +10480,7 @@ static int SDLCALL makeHiCoarse(void* arg) {
 static VkResult makeHiPipelines(int unoptimised, int parallel) {
     HiCoarseJob coarse = {unoptimised, VK_SUCCESS};
     uint64_t start = SDL_GetTicksNS();
-    SDL_Thread* worker = parallel ? SDL_CreateThread(makeHiCoarse, "xg-hi-coarse", &coarse) : NULL;
+    SDL_Thread* worker = parallel ? hostThreadCreate(makeHiCoarse, "xg-hi-coarse", &coarse) : NULL;
     const uint32_t* plain = unoptimised ? hiresFragO0Spv : hiresFragSpv;
     size_t plainSize = unoptimised ? sizeof(hiresFragO0Spv) : sizeof(hiresFragSpv);
     const uint32_t* wide = unoptimised ? hiresWideFragO0Spv : hiresWideFragSpv;
@@ -10275,11 +10739,14 @@ int gvkInit(void* sdlWindow) {
         vk.rotateForced = turn != LONG_MIN ? (int)(turn / 90) & 3 : -1;
         vk.rotate = vk.rotateForced > 0 ? vk.rotateForced : 0;
     }
+    pipelineCachePreload(headless);
     if (!loadLoader()) {
+        pipelineCachePreloadCancel();
         return 0;
     }
     if (!createInstance(!headless)) {
         if (headless || !createInstance(0)) {
+            pipelineCachePreloadCancel();
             return 0;
         }
         headless = 1;
@@ -10299,6 +10766,7 @@ int gvkInit(void* sdlWindow) {
 #endif
     }
     if (!createDevice(headless)) {
+        pipelineCachePreloadCancel();
         safeStartEnd(); /* (no device: no crash either) */
         return 0;
     }
@@ -10343,6 +10811,10 @@ int gvkInit(void* sdlWindow) {
     backgroundStart(headless); /* the copy's pipelines, beside the start or now */
     hiSharedInit();
     createFrames(share);
+    /* Compile the scene's pipelines asynchronously when effects are enabled
+     * so they overlap with command storage, module setup and boot logos; the
+     * first 3D scene waits if compilation has not yet finished. */
+    if (sceneWantsCopy()) sceneMakeStartup();
     prepareFirstCanvas();
     prepareCommandStorage();
     /* Fixed large copies only. Overlap the cold allocation with scene
@@ -10350,10 +10822,6 @@ int gvkInit(void* sdlWindow) {
     int scale = hiresUpscale();
     if (vk.earlyStash && !vk.safeLevel && scale >= 10 && scale <= hiMaxDimension() / VRAM_W)
         imageJobStart(&stashAhead, "hires stash", HI_STASH_W * scale, HI_STASH_SLOTS * HI_STASH_H * scale);
-    /* The depth of field's pipelines now when the option is on, rather than
-     * at the first field frame (seconds of shader compiling on some drivers);
-     * turned on later, on a thread of their own (sceneBuild). Off: nothing. */
-    if (sceneWantsCopy()) sceneMakeNow(1);
 
     /* VRAM starts out zero, like the CPU copy. */
     VkCommandBuffer cmd = recording();
@@ -10394,6 +10862,11 @@ void gvkShutdown(void) {
     __atomic_store_n(&vk.closing, 1, __ATOMIC_RELEASE);
     gpuShutdownMark("pipeline worker join");
     backgroundJoin(); /* a build beside the start finished before anything it made goes */
+    hiSharedReady();
+    gpuShutdownMark("msaa pipeline join");
+    if (msaaBuild.thread) hiMsaaBuildFinish();
+    gpuShutdownMark("scene pipeline join");
+    sceneBuildCollect(1); /* stop/join startup scene compile before teardown */
     bg.orderedPending = 0;
     preparingShow(0);
     if (bg.changed != NULL) SDL_DestroyCondition(bg.changed);
@@ -10555,10 +11028,13 @@ void gvkShutdown(void) {
     sceneDestroy();
     vk.scene.state = 0;
     for (int rate = 0; rate < 2; rate++)
-        for (int depth = 0; depth < 2; depth++)
+        for (int depth = 0; depth < 2; depth++) {
             for (int coarse = 0; coarse < 2; coarse++)
                 for (int wide = 0; wide < 2; wide++)
                     vkDestroyPipeline(vk.device, vk.msaa.draw[rate][depth][coarse][wide], NULL);
+            for (int wide = 0; wide < 2; wide++)
+                vkDestroyPipeline(vk.device, vk.msaa.nativeDraw[rate][depth][wide], NULL);
+        }
     vkDestroyDescriptorPool(vk.device, vk.msaa.pool, NULL);
     for (int depth = 0; depth < 2; ++depth) vkDestroyPipeline(vk.device, vk.msaa.resolve[depth], NULL);
     vkDestroyPipelineLayout(vk.device, vk.msaa.resolveLayout, NULL);
@@ -10570,6 +11046,10 @@ void gvkShutdown(void) {
         vkDestroyPipeline(vk.device, hiShared.pipeline[depth], NULL);
         vkDestroyPipeline(vk.device, hiShared.nativeShared[depth], NULL);
         for (int wide = 0; wide < 2; ++wide) vkDestroyPipeline(vk.device, hiShared.nativeDraw[depth][wide], NULL);
+        for (int rate = 0; rate < 2; ++rate) {
+            vkDestroyPipeline(vk.device, hiShared.msaa[rate][depth], NULL);
+            vkDestroyPipeline(vk.device, hiShared.nativeMsaa[rate][depth], NULL);
+        }
     }
     vkDestroyPipelineLayout(vk.device, hiShared.layout, NULL);
     memset(&hiShared, 0, sizeof(hiShared));

@@ -41,6 +41,7 @@ u8* deathblowAbilityIdsByLoadout[10];
 u8 gearDeathblowAbilityIds[16];
 u16 party1C_InitialValues[16];
 u8 battlePartyCharacterIds[3];
+u8 previousNewBattleInputButton[2];
 u8 currentBattleMode;
 u8 currentBattleConfig[0x20];
 u8* battleAttackNameStrings;

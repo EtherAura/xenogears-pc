@@ -15,7 +15,11 @@
  *
  * The battle code reports into the running game's record
  * (include/pc_bestiary.h); the bestiary shows a chosen record (the game's,
- * or a save's by its id, or the shared one), xgBestiaryView.
+ * or a save's by its id, or the shared one), xgBestiaryView. While a match, a
+ * minigame or a gauntlet runs with the player's game kept in memory
+ * (system/stateimage.h stateKept), the running game here is still the
+ * player's: the match's reports go into a record of its own, dropped when the
+ * player's game comes back.
  *
  * A key is the disc's region ('U' or 'J'), its number (1, 2), the enemy set
  * and the type id.

@@ -18,9 +18,10 @@ The four **Enhanced** presets use Auto resolution and 4x smooth edges
 (MSAA). On GPUs without hardware pixel ordering, the game smooths edges
 using geometry to save GPU time. Depth of field and tilt shift are Strong,
 with a Narrow focus range. Lamp halos, leaf shadows, light shafts and Keep
-contrast are Medium. Particles stay Subtle. All four presets set
-**True blacks** to **Deep** and leave your matte and film grain settings
-unchanged. They use the original artwork and movies.
+contrast are Medium. Particles stay Subtle. All four presets turn on
+**Battle focus**, set **Reflections** to **Medium** and **True blacks** to
+**Deep**, and leave your matte and film grain settings unchanged. They use
+the original artwork and movies.
 
 If you haven’t set **Auto GPU limit**, applying one of these presets sets
 a 12 ms target on a dedicated GPU. Integrated graphics keep their 8 ms
@@ -118,12 +119,21 @@ red has faded and green halved, as photographs of CRTs often show them (Shevat's
 barrier turns blue). The Faithful and Enhanced presets turn it on.
 F1 > Display > TV colour.
 
+## Compare effects
+
+In Enhanced, hold **Shift+F12** during play to see the scene without HD-2D
+effects. Release either key to restore your look. Resolution, art packs and
+the interface stay the same. **F12** on its own still compares art packs.
+Change `effects_compare_key` in settings.ini to choose another shortcut or
+set it to `none` to disable it.
+
 ## Depth of field
 
 In fields, battles and on the world map, scenery and characters behind
 and in front of the party soften, while dialogue, portraits and the HUD
-stay sharp. It is the first piece of an HD-2D-style look, and it changes
-only how the picture is shown: the game still works with its own. The
+stay sharp. The blur starts gently at both edges of the sharp range and
+grows with distance from it. Focus range controls how much stays sharp.
+The effect changes only the displayed picture. The
 Enhanced engine only (F1 > System > Engine and updates > Engine; on the
 Original engine each Effects category also starts with an Engine row and
 **Switch to Enhanced...**, and F1 > Effects > HD-2D preset > All effects sets
@@ -140,6 +150,12 @@ back out over half a second. F1 > Effects > Depth of field > Dialogue focus
 In a scripted shot, where the game holds the camera and nobody is
 speaking, the characters stay sharp and only the scenery softens: the
 focus is then where the script aims the camera, not on them.
+
+Enable **Battle focus** in F1 > Effects > Depth of field to keep the fighter
+taking a turn and their targets sharp. The focus moves over a fifth of a
+second. Between turns or when the target is unknown, it follows the camera.
+This is easiest to see in Gear battles. It starts off and needs Depth of
+field turned on.
 
 ## Tilt-shift
 
@@ -341,6 +357,17 @@ uses the ordered compute fallback, only the sea sparkles and throws light.
 The Enhanced engine only (F1 > System > Engine and updates > Engine). F1 >
 Effects > Atmosphere and colour > Water glints (Off, Subtle, Medium, Strong).
 
+## Reflections
+
+In the Enhanced engine, open **F1 > Effects > Atmosphere and colour >
+Reflections** and choose Off, Subtle, Medium or Strong. It starts off.
+Try Strong in the Lahan tavern and walk past the furniture. The boards
+pick up a soft reflection that fades with distance. In the Aveh waterway
+and by the Ethos ship, the reflected picture ripples with the water.
+
+Only selected surfaces reflect. They can show nearby objects and characters
+visible on screen. Water glints and Reflections work independently.
+
 ## Light shafts
 
 In rooms, woods and towns, light spills in shafts from what is much brighter
@@ -420,6 +447,7 @@ Shift+F2 saves the newest ones in a ZIP.
 | Depth of field | Off |
 | Focus range | Normal |
 | Dialogue focus | On |
+| Battle focus | Off |
 | Tilt-shift | Off |
 | Lighting | Off |
 | Firelight | On |
@@ -445,6 +473,7 @@ Shift+F2 saves the newest ones in a ZIP.
 | Bokeh | Off |
 | Metal sheen | Off |
 | Water glints | Off |
+| Reflections | Off |
 | Light shafts | Off |
 | Sun glare | Off |
 | Cloud shadows | Off |

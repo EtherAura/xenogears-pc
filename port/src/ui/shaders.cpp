@@ -102,6 +102,7 @@ struct Library {
     std::vector<Preset> presets;     // by subfolder, then name
     bool partial = false;            // the folder was too big to read to its end (MAX_VISITS, MAX_PRESETS)
     int lastFrame = -2;              // the last menu frame the rows showed (a gap: read again)
+    bool menuOpened = false;         // the menu opened since (shadersOpened): read again without a gap too
     std::string pathSeen;            // present_shader when index was found
     int index = -1;                  // its place in presets (-1: not among them)
     bool indexValid = false;
@@ -225,8 +226,9 @@ bool nameLess(const std::string& a, const std::string& b) {
     return c != 0 ? c < 0 : a < b;
 }
 
-// The folder's presets read again (again: even when it is the folder read last).
-void readFolder(bool again) {
+// The folder's presets read again (again: even when it is the folder read last). stay: the Subfolder row
+// keeps its choice, if that subfolder is still there, until another preset is in use.
+void readFolder(bool again, bool stay = false) {
     std::string folder = shaderFolder();
     if (lib.read && !again && folder == lib.folder) return;
     std::vector<Found> found;
@@ -241,6 +243,8 @@ void readFolder(bool again) {
     });
     bool sameFolder = lib.read && folder == lib.folder;
     std::string browsed = sameFolder && lib.browseGroup < (int)lib.groups.size() ? lib.groups[lib.browseGroup] : "";
+    std::string followed = lib.browseFor >= 0 ? lib.presets[lib.browseFor].path : "";
+    stay = stay && sameFolder && lib.browseFor != -2;
     lib.folder = folder;
     lib.read = true;
     lib.groups.clear();
@@ -258,7 +262,12 @@ void readFolder(bool again) {
     lib.browseFor = -2;
     lib.browseGroup = 0;
     for (size_t g = 0; sameFolder && g < lib.groups.size(); g++) {
-        if (lib.groups[g] == browsed) lib.browseGroup = (int)g;
+        if (lib.groups[g] != browsed) continue;
+        lib.browseGroup = (int)g;
+        if (stay) lib.browseFor = -1;
+    }
+    for (size_t i = 0; lib.browseFor == -1 && i < lib.presets.size(); i++) {
+        if (lib.presets[i].path == followed) lib.browseFor = (int)i; // its place may have moved
     }
 }
 
@@ -661,9 +670,12 @@ void folderRows(bool available) {
     describe();
     readKeys();
     if (!opt::indexing() || opt::reading()) {
-        // shown again (the submenu opened again, the menu reopened): the folder read again
+        // shown again (the submenu opened again, the menu reopened): the folder read again. A menu reopened on
+        // this page leaves no gap, as no frame runs while it is closed: its Subfolder row stays as it was left.
         int frame = ImGui::GetFrameCount();
-        readFolder(frame - lib.lastFrame > 1);
+        bool gap = frame - lib.lastFrame > 1;
+        readFolder(gap || lib.menuOpened, !gap);
+        lib.menuOpened = false;
         lib.lastFrame = frame;
     }
     static char dirText[1024];
@@ -985,6 +997,10 @@ std::string shaderInUseName() {
     if (inUse >= 0) return recommendedLabel(inUse);
     const std::string file = path.substr(path.find_last_of("/\\") + 1);
     return file.substr(0, file.rfind('.'));
+}
+
+void shadersOpened() {
+    lib.menuOpened = true;
 }
 
 // The Display section's Shaders rows: the folder, Recommended, the presets, Shader and its parameters.

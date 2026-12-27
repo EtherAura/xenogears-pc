@@ -2,7 +2,8 @@
  * item it picks, the Combo, else attack or defend, each with the first button the COM presses for it. The
  * battle is synthetic: entity 0 on foot with ally 1 on side 0 and an opponent 3 on side 1, a versus battle
  * whose side 0 is the COM's, its level per case, its turns not shown. The battle's helpers the planner calls
- * are this test's own (a target bit per entity, an ability bit per place), and rand() is scripted. */
+ * are this test's own (a target bit per entity, an ability bit per place), and rand() is scripted. Then the
+ * plans in a Gear, and the whole way out of a plan given up on the Combo's or the Special's place. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,7 +29,8 @@ int pcArenaRosterSide(int entity) { return entity < 3 ? 0 : 1; }
 int pcVersusSession(void) { return PC_VERSUS_IN; }
 int pcComSide(int side) { return side == 0; }
 int pcComLevel(void) { return comLevel; }
-int pcComShow(void) { return 0; }
+static int comShow; /* the COM's turns are shown, at a player's pace */
+int pcComShow(void) { return comShow; }
 int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
 sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) { (void)entity; (void)gear; return NULL; }
 static int canExitGear; /* a versus battle with Allow dismounting (the Special's place is the dismount's) */
@@ -89,6 +91,7 @@ u8* deathblowAbilityIdsByLoadout[10];
 u8 gearDeathblowAbilityIds[16];
 u16 party1C_InitialValues[16];
 u8 battlePartyCharacterIds[3];
+u8 previousNewBattleInputButton[2]; /* the last two directions pressed, the later one second */
 
 /* The test's own conventions: entity i is target bit i; ability place i is bit 15 - i of a learned mask. */
 u16 characterIdToTargetBitmask(u8 i) { return (u16)(1u << i); }
@@ -137,7 +140,9 @@ static void reset(int level) {
     memset(battlePartyCharacterIds, 0, sizeof battlePartyCharacterIds);
     memset(&D_800D2C0A, 0, sizeof D_800D2C0A);
     memset(gearDeathblowAbilityIds, 0, sizeof gearDeathblowAbilityIds);
+    memset(previousNewBattleInputButton, 0xFF, sizeof previousNewBattleInputButton); /* as the turn's start does */
     canExitGear = 0;
+    comShow = 0;
     memset(logLines, 0, sizeof logLines);
     logCount = 0;
     randCount = randAt = 0;
@@ -504,12 +509,145 @@ static int gearInfinity(void) {
     }
     return 0;
 }
+
+/* ---- a plan given up on the Combo's or the Special's place (xg-0mkb8): the way to Defend is past Escape ---- */
+
+#define B_CANCEL 5
+#define C_ESCAPE 8
+#define M_DEFEND 3
+#define M_COMBO 7
+#define M_ESCAPE 9
+#define M_GEAR_CHARGE 0x12
+#define M_GEAR_ESCAPE 0x17
+#define M_GEAR_SPECIAL 0x18
+#define ASKS 400 /* more than a list is waited for (300) and the longest pause between presses */
+
+static int confirmedAt; /* the place the last Cross was pressed on */
+
+/* The ring's answer to a button on these six places, by the game's rules (src/battle/b_80080AE4.c): Left goes to
+ * Escape when it is open; when it is closed, the first Left only buzzes and the second goes past it, if the
+ * last direction recorded is Left. The other directions are not the way and move nothing here. */
+static void ringPress(int b) {
+    u8* menu = &battleVar2->m2DD_currentActiveBattleMenu;
+    int shut = battleVar2->m0_entityMenus[0].m1C_isCommandEnabled[C_ESCAPE] != 0;
+    int gear = *menu >= 0x10;
+    int guard = gear ? M_GEAR_CHARGE : M_DEFEND;
+    int escape = gear ? M_GEAR_ESCAPE : M_ESCAPE;
+    int from = *menu;
+
+    if (b == B_CROSS) {
+        confirmedAt = from;
+        if (from == guard || from == escape) {
+            battleVar2->m2DE_actionDone = 1;
+        } else {
+            battleVar1->mCB_drawCommandRing = 0; /* its list is being loaded */
+        }
+    } else if (b == B_CANCEL) {
+        battleVar1->mCB_drawCommandRing = 1; /* the ring again, where it was */
+    } else if (b == B_LEFT) {
+        if (from == escape) {
+            *menu = (u8)guard;
+        } else if (!shut) {
+            *menu = (u8)escape;
+        } else if (from != guard) {
+            if (battleVar2->m2F6_doublePressPending != 0 && previousNewBattleInputButton[1] == B_LEFT) {
+                *menu = (u8)guard;
+            } else {
+                battleVar2->m2F6_doublePressPending = 1;
+            }
+        }
+        if (*menu != from) {
+            battleVar2->m2F6_doublePressPending = 0; /* the command loop's, for a new place */
+        }
+    }
+}
+
+/* The COM's next button, which the ring takes; -1 when it presses none in ASKS frames. */
+static int nextPress(void) {
+    int i;
+    for (i = 0; i < ASKS; i++) {
+        u8 b = pcComBattleButton(B_NONE);
+        if (b != B_NONE) {
+            ringPress(b);
+            return b;
+        }
+    }
+    return -1;
+}
+
+/* A turn that begins on the Combo's place with a Combo to plan (in a Gear: the Special's, with a repair). */
+static void beginOnPlace(int inGear, int shut, int show) {
+    reset(LEVEL_NORMAL);
+    if (inGear) {
+        gear(30, 100, 50, 100);
+        repairSpecial();
+    } else {
+        comboReady();
+        randScript[0] = 0; /* even: Normal takes the Combo */
+        randCount = 1;
+    }
+    comShow = show;
+    confirmedAt = -1;
+    battleVar2->m0_entityMenus[0].m1C_isCommandEnabled[C_ESCAPE] = (u16)shut;
+    battleVar2->m2DD_currentActiveBattleMenu = inGear ? M_GEAR_SPECIAL : M_COMBO;
+    pcComTurnBegin(0);
+}
+
+/* The command is confirmed and its list never opens: Cancel, Left, Left, Cross on Defend (a Gear: Charge), and
+ * nothing else; Escape is on the way when it is open, and is not confirmed. */
+static int givenUp(int inGear, int shut, int show) {
+    int from = inGear ? M_GEAR_SPECIAL : M_COMBO;
+
+    beginOnPlace(inGear, shut, show);
+    CHECK(nextPress() == B_CROSS && confirmedAt == from);
+    CHECK(logHas(inGear ? "COM: entity 0 plans a Special" : "COM: entity 0 plans a Combo"));
+    CHECK(nextPress() == B_CANCEL);
+    CHECK(logHas(inGear ? "the list did not open" : "the Combo list did not open"));
+    CHECK(nextPress() == B_LEFT);
+    CHECK(battleVar2->m2DD_currentActiveBattleMenu == (shut ? from : inGear ? M_GEAR_ESCAPE : M_ESCAPE));
+    CHECK(nextPress() == B_LEFT);
+    CHECK(battleVar2->m2DD_currentActiveBattleMenu == (inGear ? M_GEAR_CHARGE : M_DEFEND));
+    CHECK(nextPress() == B_CROSS);
+    CHECK(confirmedAt == (inGear ? M_GEAR_CHARGE : M_DEFEND));
+    CHECK(nextPress() == -1);
+    return 0;
+}
+
+/* The two bytes the ring reads are written as a pad's press writes them: by a direction, and by nothing else. */
+static int recordedAs(int before, int last) {
+    return previousNewBattleInputButton[0] == before && previousNewBattleInputButton[1] == last;
+}
+
+static int recorded(int show) {
+    beginOnPlace(0, 1, show);
+    CHECK(nextPress() == B_CROSS);
+    CHECK(recordedAs(0xFF, 0xFF));
+    CHECK(nextPress() == B_CANCEL);
+    CHECK(recordedAs(0xFF, 0xFF));
+    CHECK(nextPress() == B_LEFT);
+    CHECK(recordedAs(0xFF, B_LEFT));
+    CHECK(nextPress() == B_LEFT);
+    CHECK(recordedAs(B_LEFT, B_LEFT));
+    CHECK(nextPress() == B_CROSS);
+    CHECK(recordedAs(B_LEFT, B_LEFT));
+    return 0;
+}
+
+static int giveUps(void) {
+    int show;
+    for (show = 0; show < 2; show++) {
+        if (givenUp(0, 1, show) || givenUp(0, 0, show) || givenUp(1, 1, show) || givenUp(1, 0, show) || recorded(show)) {
+            return 1;
+        }
+    }
+    return 0;
+}
 #endif
 
 int main(void) {
 #ifndef _WIN32
     if (revive() || heal() || selfOnly() || combo() || defend() || gearRepair() || gearBooster() || gearCharge() ||
-        gearDeathblow() || gearInfinity()) {
+        gearDeathblow() || gearInfinity() || giveUps()) {
         return 1;
     }
 #endif

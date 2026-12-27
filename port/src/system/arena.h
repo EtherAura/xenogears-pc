@@ -60,6 +60,8 @@
  * XG_ARENA_MATCH=<vblank>:party,<card>.<number>[.<id>...],<card>.<number>[.<id>...]:
  * party vs party from those saves (system/arena.c's header); a mirror match
  * or party vs party ends with ,arena=<n> for stage n (one of the list's).
+ * hero.<level>.<id>[.<id>[.<id>]] in a save's place: ready-made heroes of that
+ * level (card/heroes.h), without a save.
  * XG_VERSUS_VIEW=1|2: this window shows that player's side in a mirror match
  * (as an online session's player does), not the side whose turn it is.
  */
@@ -181,9 +183,11 @@ int pcArenaPractice(void);
  * start now, or a record fails xgPartyCheck). */
 int pcArenaMatchStartParty(const XgPartyRecord* player1, const XgPartyRecord* player2, const char** why);
 /* A save's party as XG_ARENA_MATCH gives it (<card>.<number>[.<id>...]),
- * packed from the cards with the code table `codes`: 1 when packed and
- * checked (the reason on stderr where not). */
-int pcArenaPackSave(const char* spec, const unsigned char* codes, XgPartyRecord* out);
+ * packed from the cards with the code table `codes`, or ready-made heroes
+ * (hero.<level>.<id>[.<id>[.<id>]]), which no card is read for: 1 when packed
+ * and checked (the reason on stderr where not). disc: the image the heroes'
+ * tables are read from, NULL for the running game's. */
+int pcArenaPackSave(const char* spec, const unsigned char* codes, const char* disc, XgPartyRecord* out);
 /* Online party vs party (netplay.c): the session's two records, player 1's
  * (the host's) and player 2's, checked; each of the session's boots starts
  * the match with them (system/arena.c's header). NULL, NULL: none. */

@@ -100,6 +100,10 @@ void presentNoticeWhy(const char* why, const char* fmt, ...) {
     va_end(args);
     snprintf(noticeWhy, sizeof noticeWhy, "%s", why);
 }
+/* the settings menu (system/uihooks.h): none here, a state's place as its header has it */
+void uiPlaceOfState(int mode, int room, const char* label, const char* safePlace, char* out, int size) {
+    snprintf(out, (size_t)size, "%s", label != NULL ? label : safePlace);
+}
 void stateLog(const char* fmt, ...) { abort(); }
 int stateLogOn(void) { abort(); }
 int stateAddressesMove(void) { abort(); }

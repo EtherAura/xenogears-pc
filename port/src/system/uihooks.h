@@ -11,7 +11,8 @@
  * Plain calls: every program that links the platform layer links the menu
  * (port/CMakeLists.txt). A unit test that links a caller without the menu
  * defines what that caller reaches (system/test: padtest.c, touchtest.c,
- * backlogtest.c; gpu/test/testclock.c; cd/test/regionaltest.c).
+ * backlogtest.c, stateslotstest.c, stateusabletest.c; gpu/test/testclock.c;
+ * cd/test/regionaltest.c).
  */
 
 #ifdef __cplusplus
@@ -61,6 +62,13 @@ int diagnosticsOverlayText(char* out, int size);
  * interface's language, the captions' default (cd/regional.c). */
 int l10nLanguage(void);               /* the chosen one: 0 English, then the catalogs */
 const char* l10nLanguageCode(int i);  /* "en", "ja", ... */
+
+/* ui/place_names.cpp: where a save state was made ("Lahan Village", "In a
+ * battle") in the interface's language into out (size bytes), the words F1 >
+ * Save states has for it (system/stateslots.c, the slot keys' corner note).
+ * mode, room, label, safePlace: savestate.h XgStateInfo's. label: NULL for a
+ * state that is not trusted, whose own text is never shown. */
+void uiPlaceOfState(int mode, int room, const char* label, const char* safePlace, char* out, int size);
 
 #ifdef __cplusplus
 }

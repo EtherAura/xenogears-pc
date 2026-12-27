@@ -244,62 +244,19 @@ static void capture(uint32_t buffer, int32_t value) {
     spu.ram[a] = (uint16_t)spuClamp16(value);
 }
 
-static int bit(const uint16_t r[2], int i) {
-    return (r[i >> 4] >> (i & 15)) & 1;
-}
-
-/* One voice into the dry mix and the reverb input. */
-static inline int32_t voice(int i, int32_t dry[2], int32_t wet[2], int splitCenter) {
-    int32_t x = spuVoiceSample(i);
-    int32_t l = (x * spu.voices[i].volume[0].level) >> 15;
-    int32_t r = (x * spu.voices[i].volume[1].level) >> 15;
-
-    spuVoiceAdvance(i);
-    dry[0] += l;
-    dry[1] += r;
-    if (bit(spu.regs.m198_reverbOn, i)) {
-        wet[0] += l;
-        wet[1] += r;
-    }
-    /* Extract the shared amplitude per voice, before unrelated notes can
-     * cancel one another. Phase-inverted channels stay on their own sides. */
-    if (!splitCenter || (l ^ r) < 0) return 0;
-    return l < 0 ? (l > r ? l : r) : (l < r ? l : r);
-}
-
-/*
- * One 44.1 kHz sample: the voices in order (a voice's pitch modulation uses
- * the output of the voice before it in the same sample, psx-spx "Pitch
- * Counter"), the capture buffers, the reverb, the mix. psx-spx "SPU Internal
- * State Machine" gives the order of the SPU RAM accesses within a sample
- * period; within one sample here everything reads this sample's voice
- * outputs, so that order has no visible effect, and the reverb input is the
- * sum of this sample's voices. The capture buffers hold voices 1 and 3
- * counted from 0, as "SPU Memory layout" numbers them (measured on Beetle PSX
- * as a black box, workload E1: the second and fourth voices).
- *
- * Then the mix (psx-spx "SPU Reverb Formula", "ATTR", volumes): each voice's
- * output times its left/right volume to the dry mix, and to the reverb input
- * when its EON bit is set; the CD input (always captured) times the CD
- * volume, into the mix with ATTR bit 0 and into the reverb input with bit 2;
- * the reverb output times the reverb output volume; then the main volume.
- * ATTR bit 14 clear mutes the voices, not the CD input. `game` 0: no CD
- * input and no capture buffers (an SPU of the extras, port/src/extras).
- */
 static void mix(int16_t* out, int game, SpuHeadphones* phones, int enabled) {
     uint16_t cnt = spu.regs.m1AA_control;
-    int32_t dry[2] = {0, 0};
-    int32_t wet[2] = {0, 0};
+    int32_t dry[2];
+    int32_t wet[2];
     int32_t cd[2] = {0, 0};
     int32_t rev[2];
 
     noiseClock();
     if (phones) {
-        int32_t center = 0;
-        for (int i = 0; i < 24; i++) center += voice(i, dry, wet, 1);
+        int32_t center = spuVoicesStep(dry, wet, 1);
         spuBinauralMix(phones, enabled, dry, center);
     } else {
-        for (int i = 0; i < 24; i++) voice(i, dry, wet, 0);
+        spuVoicesStep(dry, wet, 0);
     }
     if (game) {
         spuCdNext(cd);
@@ -326,7 +283,7 @@ static void mix(int16_t* out, int game, SpuHeadphones* phones, int enabled) {
     for (int lr = 0; lr < 2; lr++) {
         int32_t v = dry[lr] + ((rev[lr] * (int16_t)(lr ? spu.regs.m186_revVolR : spu.regs.m184_revVolL)) >> 15);
         v = (spuClamp16(v) * spu.mainVolume[lr].level) >> 15;
-        spuSweepClock(&spu.mainVolume[lr], lr ? spu.regs.m182_mainVolR : spu.regs.m180_mainVolL);
+        spuSweepClockInline(&spu.mainVolume[lr], lr ? spu.regs.m182_mainVolR : spu.regs.m180_mainVolL);
         if (out != NULL) {
             out[lr] = (int16_t)spuClamp16(v);
         }

@@ -509,6 +509,10 @@ std::vector<Spec>& table() {
         .describe({N_("In fields, while someone speaks the focus moves to them and the room around them softens a little "
                       "more, easing in and back out over half a second. On by default, with Depth of field.")})
         .badges(ENHANCED);
+    add("depth_of_field_battle", N_("Battle focus"), [](int) { return sceneDofBattle(); },
+        [](int, int v) { sceneSetDofBattle(v); }, 0, offOn, 2).inSimple()
+        .describe({N_("With Depth of field on, keep the acting fighter and their targets in focus. Between turns the focus follows the camera.")})
+        .badges(ENHANCED);
     add("tilt_shift", N_("Tilt-shift"), [](int) { return sceneLevelSetting("tilt_shift"); },
         [](int, int v) { sceneSetTiltShift(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("In fields and on the world map, the picture blurs toward its edges, faintly at first and most at "
@@ -663,6 +667,10 @@ std::vector<Spec>& table() {
                       "gather on the waves and twinkle. At Medium and Strong the water also throws a moving light on the "
                       "walls beside it, on the bed of a pool and on whoever stands in it. Dialogue, portraits and the HUD "
                       "are not touched. Off by default.")})
+        .badges(ENHANCED);
+    add("reflections", N_("Reflections"), [](int) { return sceneLevelSetting("reflections"); },
+        [](int, int v) { sceneSetReflections(v); }, 0, dofLevels, 4).inSimple()
+        .describe({N_("Reflect nearby scenery and characters on selected water and polished floors. Water ripples and floors give a softer reflection. Try the tavern in Lahan.")})
         .badges(ENHANCED);
     add("light_shafts", N_("Light shafts"), [](int) { return sceneLevelSetting("light_shafts"); },
         [](int, int v) { sceneSetLightShafts(v); }, 0, dofLevels, 4).inSimple()
@@ -1656,6 +1664,7 @@ std::vector<Spec>& table() {
         .alsoKeys("perf_overlay_key");
     known("perf_overlay_key", N_("Performance overlay"));
     known("perf_log_key", N_("Performance log"));
+    known("effects_compare_key", N_("Compare effects"));
     known("replacements_ab_key", N_("Compare replacements"));
     // My setup's store (Presets).
     known("preset_mine", N_("My setup"));
@@ -4384,6 +4393,7 @@ constexpr PresetValue faithfulValues[] = {
     {"bokeh", 0, nullptr},
     {"metal_sheen", 0, nullptr},
     {"water_glints", 0, nullptr},
+    {"reflections", 0, nullptr},
     {"matte_environments", 0, nullptr},
     {"matte_characters", 0, nullptr},
     {"film_grain_environments", SCENE_GRAIN_MATTE, nullptr},
@@ -4451,7 +4461,7 @@ constexpr const char* faithfulAtDefault[] = {
     "scale", "widefill", "hdr_paper_white", "vsync_wait", "display_lock", "display_lock_tolerance",
     "upscale_color", "upscale_large", "perspective_textures", "geometry_slivers", "geometry_seam_guard",
     "scene_msaa_exact",
-    "depth_of_field_focus", "depth_of_field_dialogue", "lighting_firelight", "lighting_characters",
+    "depth_of_field_focus", "depth_of_field_dialogue", "depth_of_field_battle", "lighting_firelight", "lighting_characters",
     "color_grade_area", "particle_size", "particles_footsteps", "particles_place", "text_smooth",
     "menu_scale", "menu_font_scale", "menu_dark", "menu_desc_autoscroll", "sprite_preload",
     "volume", "audio_latency", "audio_latency_max", "cutscene_caption_language", "cutscene_invented_language",
@@ -4483,6 +4493,7 @@ constexpr PresetValue enhancedValues[] = {
     {"depth_of_field", 3, nullptr},
     {"depth_of_field_focus", 0, nullptr},
     {"depth_of_field_dialogue", 1, nullptr},
+    {"depth_of_field_battle", 1, nullptr},
     {"tilt_shift", 3, nullptr},
     {"lighting", 2, nullptr},
     {"lighting_firelight", 1, nullptr},
@@ -4505,6 +4516,7 @@ constexpr PresetValue enhancedValues[] = {
     {"bokeh", 2, nullptr},
     {"metal_sheen", 0, nullptr},
     {"water_glints", 2, nullptr},
+    {"reflections", 2, nullptr},
     {"light_shafts", 2, nullptr},
     {"cloud_shadows", 2, nullptr},
     {"leaf_shadows", 2, nullptr},
@@ -4669,6 +4681,7 @@ constexpr PresetValue crispValues[] = {
     {"bokeh", 0, nullptr},
     {"metal_sheen", 0, nullptr},
     {"water_glints", 0, nullptr},
+    {"reflections", 0, nullptr},
     {"matte_environments", 0, nullptr},
     {"matte_characters", 0, nullptr},
     {"film_grain_environments", SCENE_GRAIN_MATTE, nullptr},
@@ -4729,6 +4742,7 @@ constexpr PresetValue phonePerformanceValues[] = {
     {"bokeh", 0, nullptr},
     {"metal_sheen", 0, nullptr},
     {"water_glints", 0, nullptr},
+    {"reflections", 0, nullptr},
     {"matte_environments", 0, nullptr},
     {"matte_characters", 0, nullptr},
     {"film_grain_environments", SCENE_GRAIN_MATTE, nullptr},
@@ -4762,6 +4776,7 @@ constexpr PresetValue performanceValues[] = {
     {"bokeh", 0, nullptr},
     {"metal_sheen", 0, nullptr},
     {"water_glints", 0, nullptr},
+    {"reflections", 0, nullptr},
     {"matte_environments", 0, nullptr},
     {"matte_characters", 0, nullptr},
     {"film_grain_environments", SCENE_GRAIN_MATTE, nullptr},
@@ -4846,6 +4861,8 @@ constexpr bool enhancedSets(const char* key, int value) {
     return valueIn(enhancedValues, key) == value && !sets(enhancedHard, key) && !sets(enhancedUndub, key);
 }
 static_assert(enhancedSets("true_blacks", 2), "the Enhanced presets use Deep for True blacks");
+static_assert(enhancedSets("depth_of_field_battle", 1) && enhancedSets("reflections", 2),
+              "the Enhanced presets enable Battle focus and Medium reflections");
 static_assert(enhancedSets("metal_sheen", 0), "the Enhanced presets leave metal sheen off");
 static_assert(enhancedSets("depth_of_field", 3) && enhancedSets("depth_of_field_focus", 0) &&
                   enhancedSets("tilt_shift", 3) && enhancedSets("contrast_keep", 2),

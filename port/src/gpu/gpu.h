@@ -458,6 +458,9 @@ int hiresCpuEffects(void);
 void hiresSetCpuEffects(int on);
 int hiresSeamGuard(void);
 void hiresSetSeamGuard(int on);
+/* A live comparison only. The selected effects and the render targets stay in place. */
+int sceneEffectsHidden(void);
+void sceneHideEffects(int hidden);
 /* scene.c: depth of field in fields (the Enhanced engine; settings
  * depth_of_field=off|subtle|medium|strong, depth_of_field_focus=
  * narrow|normal|wide). sceneDofStatus: why it is not showing, or NULL. */
@@ -467,6 +470,8 @@ int sceneDofFocus(void);         /* 0 narrow, 1 normal (default), 2 wide */
 void sceneSetDofFocus(int range);
 int sceneDofDialogue(void);      /* depth_of_field_dialogue: 1 on (default), 0 off: focus on whoever speaks */
 void sceneSetDofDialogue(int on);
+int sceneDofBattle(void);        /* depth_of_field_battle: keep the acting fighter and targets sharp (default off) */
+void sceneSetDofBattle(int on);
 const char* sceneDofStatus(void);
 /* Scene lighting in fields (the Enhanced engine; settings lighting and glow,
  * each off|subtle|medium|strong). sceneLightingStatus: why neither is
@@ -514,6 +519,8 @@ int sceneMetalSheen(void);       /* metal_sheen: 0 off (default) .. 3 strong: a 
 void sceneSetMetalSheen(int level);
 int sceneWaterGlints(void);      /* water_glints: 0 off (default) .. 3 strong: the sea and pools sparkle */
 void sceneSetWaterGlints(int level);
+int sceneReflections(void);      /* reflections: 0 off (default) .. 3 strong: water and polished floors */
+void sceneSetReflections(int level);
 int sceneTiltShift(void);        /* tilt_shift: 0 off (default) .. 3 strong (fields and the world map) */
 void sceneSetTiltShift(int level);
 int sceneLightShafts(void);      /* light_shafts: 0 off (default) .. 3 strong (fields and the world map) */

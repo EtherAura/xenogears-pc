@@ -25,40 +25,43 @@
  * `invert` negates the step (decreasing, or a sweep's negative phase);
  * `noStep` is the rate whose all-ones bits never step (0x7F, or 0x7C for the
  * decay and release rates, which have no step bits). */
-static void rateStep(int rate, int invert, int decrease, int exponential, int32_t level, int noStep,
-                     int32_t* step, uint32_t* increment) {
+static inline uint32_t rateInc(int rate, int expIncHigh, int noStep) {
     int shift = rate >> 2;
-    int32_t s = 7 - (rate & 3);
-    uint32_t inc = 0x8000;
-
-    if (invert) {
-        s = ~s; /* +7..+4 -> -8..-5 */
-    }
-    if (shift < 11) {
-        s *= 1 << (11 - shift);
-    } else {
-        inc = shift - 11 >= 16 ? 0 : inc >> (shift - 11);
-    }
-    if (exponential) {
-        if (decrease) {
-            s = (s * level) >> 15;
-        } else if (level > 0x6000) {
-            /* "Exponential" increase: a slower linear rate near the top. */
-            if (shift < 10) {
-                s >>= 2;
-            } else if (shift >= 11) {
-                inc >>= 2;
-            } else {
-                s >>= 1;
-                inc >>= 1;
-            }
+    uint32_t inc = shift < 11 ? 0x8000u : (shift < 27 ? 0x8000u >> (shift - 11) : 0u);
+    if (expIncHigh) {
+        if (shift >= 11) {
+            inc >>= 2;
+        } else if (shift == 10) {
+            inc >>= 1;
         }
     }
     if (inc == 0 && rate != noStep) {
         inc = 1;
     }
-    *step = s;
-    *increment = inc;
+    return inc;
+}
+
+static inline int32_t rateDelta(int rate, int invert, int decrease, int exponential, int32_t level) {
+    int shift = rate >> 2;
+    int32_t s = 7 - (rate & 3);
+    if (invert) {
+        s = ~s; /* +7..+4 -> -8..-5 */
+    }
+    if (shift < 11) {
+        s *= 1 << (11 - shift);
+    }
+    if (exponential) {
+        if (decrease) {
+            s = (s * level) >> 15;
+        } else if (level > 0x6000) {
+            if (shift < 10) {
+                s >>= 2;
+            } else if (shift == 10) {
+                s >>= 1;
+            }
+        }
+    }
+    return s;
 }
 
 void spuEnvelopeClock(SpuVoice* v, const SpuVoiceRegs* r) {
@@ -68,8 +71,6 @@ void spuEnvelopeClock(SpuVoice* v, const SpuVoiceRegs* r) {
     int decrease;
     int exponential;
     int noStep = 0x7F;
-    int32_t step;
-    uint32_t inc;
 
     if (v->phase == ENV_ATTACK && v->level >= 0x7FFF) {
         v->phase = ENV_DECAY;
@@ -98,13 +99,13 @@ void spuEnvelopeClock(SpuVoice* v, const SpuVoiceRegs* r) {
         noStep = 0x7C;
         break;
     }
-    rateStep(rate, decrease, decrease, exponential, v->level, noStep, &step, &inc);
+    uint32_t inc = rateInc(rate, exponential && !decrease && v->level > 0x6000, noStep);
     v->divider += inc;
     if (!(v->divider & 0x8000)) {
         return;
     }
     v->divider = 0;
-    v->level += step;
+    v->level += rateDelta(rate, decrease, decrease, exponential, v->level);
     if (v->level > 0x7FFF) {
         v->level = 0x7FFF;
     } else if (v->level < 0) {
@@ -115,27 +116,20 @@ void spuEnvelopeClock(SpuVoice* v, const SpuVoiceRegs* r) {
     }
 }
 
-/* A volume register's level for this sample, then one sweep clock. */
-void spuSweepClock(SpuSweep* s, uint16_t reg) {
-    int32_t step;
-    uint32_t inc;
-
-    if (!(reg & 0x8000)) {
-        s->level = (int16_t)(reg << 1); /* direct: volume / 2, 15-bit signed */
-        return;
-    }
+void spuSweepClockSlow(SpuSweep* s, uint16_t reg) {
     int exponential = (reg >> 14) & 1;
     int decrease = (reg >> 13) & 1;
     int negative = (reg >> 12) & 1;
+    int rate = reg & 0x7F;
 
-    /* A negative phase inverts the step (psx-spx). */
-    rateStep(reg & 0x7F, decrease ^ negative, decrease, exponential, s->level, 0x7F, &step, &inc);
+    uint32_t inc = rateInc(rate, exponential && !decrease && s->level > 0x6000, 0x7F);
     s->divider += inc;
     if (!(s->divider & 0x8000)) {
         return;
     }
     s->divider = 0;
-    s->level += step;
+    /* A negative phase inverts the step (psx-spx). */
+    s->level += rateDelta(rate, decrease ^ negative, decrease, exponential, s->level);
     if (!decrease) {
         s->level = spuClamp16(s->level);
     } else if (negative) {
@@ -143,6 +137,11 @@ void spuSweepClock(SpuSweep* s, uint16_t reg) {
     } else if (s->level < 0) {
         s->level = 0;
     }
+}
+
+/* A volume register's level for this sample, then one sweep clock. */
+void spuSweepClock(SpuSweep* s, uint16_t reg) {
+    spuSweepClockInline(s, reg);
 }
 
 /* The envelope to release (psx-spx "KOFF"). */
@@ -169,29 +168,81 @@ static const int8_t filterNeg[16] = {0, 0, -52, -55, -60};
  * PCSX-Redux and Beetle PSX, workloads E1/E1R); psx-spx's single rounded
  * shift with SPU_MEASURED_ARITHMETIC 0 (spu.h). */
 static void decode(SpuVoice* v, int n) {
+    int d = v->decoded;
+    if (d > n) {
+        return;
+    }
     int shift = v->header & 0xF;
     int filter = v->header >> 4;
     int32_t f0 = filterPos[filter];
     int32_t f1 = filterNeg[filter];
+    uint32_t addr = v->addr + 1;
+    int32_t h0 = v->history[0];
+    int32_t h1 = v->history[1];
+    int16_t* win = v->window + 3;
 
     if (shift > 12) {
         shift = 9;
     }
-    while (v->decoded <= n) {
-        uint16_t word = spu.ram[(v->addr + 1 + (v->decoded >> 2)) & SPU_ADDR_MASK];
-        int nibble = (word >> ((v->decoded & 3) * 4)) & 0xF;
-        int32_t s = (int16_t)(nibble << 12) >> shift;
+    uint16_t word = spu.ram[(addr + (uint32_t)(d >> 2)) & SPU_ADDR_MASK];
+    if (f0 == 0 && f1 == 0) {
+        for (;;) {
+            int nibble = (word >> ((d & 3) * 4)) & 0xF;
+            int16_t s = (int16_t)((int16_t)(nibble << 12) >> shift);
+            h1 = h0;
+            h0 = s;
+            win[d] = s;
+            if (++d > n) {
+                break;
+            }
+            if ((d & 3) == 0) {
+                word = spu.ram[(addr + (uint32_t)(d >> 2)) & SPU_ADDR_MASK];
+            }
+        }
+    } else if (f1 == 0) {
+        for (;;) {
+            int nibble = (word >> ((d & 3) * 4)) & 0xF;
+            int32_t s = (int16_t)(nibble << 12) >> shift;
 #if SPU_MEASURED_ARITHMETIC
-        s += ((v->history[0] * f0) >> 6) + ((v->history[1] * f1) >> 6);
+            s += (h0 * f0) >> 6;
 #else
-        s += (v->history[0] * f0 + v->history[1] * f1 + 32) >> 6;
+            s += (h0 * f0 + 32) >> 6;
 #endif
-        s = spuClamp16(s);
-        v->history[1] = v->history[0];
-        v->history[0] = (int16_t)s;
-        v->window[3 + v->decoded] = (int16_t)s;
-        v->decoded++;
+            s = spuClamp16(s);
+            h1 = h0;
+            h0 = s;
+            win[d] = (int16_t)s;
+            if (++d > n) {
+                break;
+            }
+            if ((d & 3) == 0) {
+                word = spu.ram[(addr + (uint32_t)(d >> 2)) & SPU_ADDR_MASK];
+            }
+        }
+    } else {
+        for (;;) {
+            int nibble = (word >> ((d & 3) * 4)) & 0xF;
+            int32_t s = (int16_t)(nibble << 12) >> shift;
+#if SPU_MEASURED_ARITHMETIC
+            s += ((h0 * f0) >> 6) + ((h1 * f1) >> 6);
+#else
+            s += (h0 * f0 + h1 * f1 + 32) >> 6;
+#endif
+            s = spuClamp16(s);
+            h1 = h0;
+            h0 = s;
+            win[d] = (int16_t)s;
+            if (++d > n) {
+                break;
+            }
+            if ((d & 3) == 0) {
+                word = spu.ram[(addr + (uint32_t)(d >> 2)) & SPU_ADDR_MASK];
+            }
+        }
     }
+    v->history[0] = (int16_t)h0;
+    v->history[1] = (int16_t)h1;
+    v->decoded = (uint8_t)d;
 }
 
 /* Start playing the block at v->addr: its header, and a loop start flag
@@ -219,7 +270,9 @@ static void leaveBlock(int i) {
     SpuVoice* v = &spu.voices[i];
     uint16_t flags = spu.ram[v->addr & SPU_ADDR_MASK] >> 8;
 
-    decode(v, SPU_BLOCK_SAMPLES - 1);
+    if (v->decoded < SPU_BLOCK_SAMPLES) {
+        decode(v, SPU_BLOCK_SAMPLES - 1);
+    }
     for (int k = 0; k < 3; k++) {
         v->window[k] = v->window[SPU_BLOCK_SAMPLES + k];
     }
@@ -259,14 +312,20 @@ static int32_t interpolate(const SpuVoice* v) {
 int32_t spuVoiceSample(int i) {
     SpuVoice* v = &spu.voices[i];
     int n = (int)(v->counter >> 12);
-    int32_t x;
 
     /* This sample's reads: the block's header word and the data word of
      * the newest sample (psx-spx "SPU Internal State Machine", "Voice
      * Interrupt"). */
     spuCheckIrq(v->addr);
     spuCheckIrq((v->addr + 1 + (n >> 2)) & SPU_ADDR_MASK);
-    decode(v, n);
+    if (v->decoded <= n) {
+        decode(v, n);
+    }
+    if (v->level == 0) {
+        v->out = 0;
+        return 0;
+    }
+    int32_t x;
     if ((spu.regs.m194_noise[i >> 4] >> (i & 15)) & 1) {
         x = (int16_t)spu.noise;
     } else {
@@ -278,7 +337,7 @@ int32_t spuVoiceSample(int i) {
 
 static void start(int i);
 
-void spuVoiceAdvance(int i) {
+static inline void advanceVoice(int i, uint32_t fmMask, int spuOn) {
     SpuVoice* v = &spu.voices[i];
     const SpuVoiceRegs* r = &spu.regs.m0_voice[i];
     uint32_t step;
@@ -291,7 +350,7 @@ void spuVoiceAdvance(int i) {
     /* psx-spx "Pitch Counter": pitch modulation by the previous voice's
      * output, then the step clipped: to 3FFFh by default, as both instruments
      * measure; to psx-spx's 4000h with SPU_MEASURED_ARITHMETIC 0 (spu.h). */
-    if (i > 0 && ((spu.regs.m190_fm[i >> 4] >> (i & 15)) & 1)) {
+    if (i > 0 && (fmMask & (1u << i))) {
         int32_t factor = spu.voices[i - 1].out + 0x8000;
         step = (uint32_t)(((int32_t)(int16_t)step * factor) >> 15) & 0xFFFF;
     }
@@ -305,8 +364,8 @@ void spuVoiceAdvance(int i) {
     }
 
     spuEnvelopeClock(v, r);
-    spuSweepClock(&v->volume[0], r->m0_volL);
-    spuSweepClock(&v->volume[1], r->m2_volR);
+    spuSweepClockInline(&v->volume[0], r->m0_volL);
+    spuSweepClockInline(&v->volume[1], r->m2_volR);
     /* A key off from the driver path (core.c DRIVER_KEY_OFF_DELAY): the
      * voice plays on with its envelope through that many samples after the
      * first one after the latch, then releases, as the port did before this
@@ -318,10 +377,69 @@ void spuVoiceAdvance(int i) {
      * with ENVX 0. Measured with Beetle PSX as a black box (workload E7: a
      * voice is silent and its ENVX 0 after the SPU is switched off and on
      * again); PCSX-Redux leaves the voices alone. */
-    if (!(spu.regs.m1AA_control & 0x8000)) {
+    if (!spuOn) {
         release(v);
         v->level = 0;
     }
+}
+
+void spuVoiceAdvance(int i) {
+    uint32_t fmMask = (uint32_t)spu.regs.m190_fm[0] | ((uint32_t)spu.regs.m190_fm[1] << 16);
+    advanceVoice(i, fmMask, (spu.regs.m1AA_control & 0x8000) != 0);
+}
+
+int32_t spuVoicesStep(int32_t dry[2], int32_t wet[2], int splitCenter) {
+    uint32_t fmMask = (uint32_t)spu.regs.m190_fm[0] | ((uint32_t)spu.regs.m190_fm[1] << 16);
+    uint32_t noiseMask = (uint32_t)spu.regs.m194_noise[0] | ((uint32_t)spu.regs.m194_noise[1] << 16);
+    uint32_t revMask = (uint32_t)spu.regs.m198_reverbOn[0] | ((uint32_t)spu.regs.m198_reverbOn[1] << 16);
+    uint16_t cnt = spu.regs.m1AA_control;
+    int irqOn = (cnt & 0x40) != 0;
+    int spuOn = (cnt & 0x8000) != 0;
+    int32_t dry0 = 0, dry1 = 0, wet0 = 0, wet1 = 0, center = 0;
+
+    for (int i = 0; i < 24; i++) {
+        SpuVoice* v = &spu.voices[i];
+        int n = (int)(v->counter >> 12);
+        uint32_t bit = 1u << i;
+
+        if (irqOn && !spu.irq) {
+            spuCheckIrqSlow(v->addr);
+            if (!spu.irq) {
+                spuCheckIrqSlow((v->addr + 1 + (n >> 2)) & SPU_ADDR_MASK);
+            }
+        }
+        if (v->decoded <= n) {
+            decode(v, n);
+        }
+        int32_t x;
+        if (v->level == 0) {
+            x = 0;
+            v->out = 0;
+        } else {
+            int32_t s = (noiseMask & bit) ? (int16_t)spu.noise : interpolate(v);
+            x = (s * v->level) >> 15;
+            v->out = x;
+        }
+        if (x != 0) {
+            int32_t l = (x * v->volume[0].level) >> 15;
+            int32_t r = (x * v->volume[1].level) >> 15;
+            dry0 += l;
+            dry1 += r;
+            if (revMask & bit) {
+                wet0 += l;
+                wet1 += r;
+            }
+            if (splitCenter && (l ^ r) >= 0) {
+                center += l < 0 ? (l > r ? l : r) : (l < r ? l : r);
+            }
+        }
+        advanceVoice(i, fmMask, spuOn);
+    }
+    dry[0] = dry0;
+    dry[1] = dry1;
+    wet[0] = wet0;
+    wet[1] = wet1;
+    return center;
 }
 
 /* psx-spx "KON", "SSA", "ENDX": the start address becomes the current

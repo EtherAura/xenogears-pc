@@ -78,6 +78,57 @@ static struct {
     SDL_AtomicInt running;
 } pc;
 
+/* Startup preload: read and checksum the cache file while Vulkan loads the
+ * driver, creates the instance and opens the device. */
+static struct {
+    SDL_Thread* thread;
+    char path[1024];
+    void* file;
+    size_t size;
+    size_t checkedLength;
+    uint32_t checksum;
+    int haveChecksum;
+} pcPreload;
+
+static int SDLCALL preloadRun(void* unused) {
+    (void)unused;
+    size_t size = 0;
+    void* file = SDL_LoadFile(pcPreload.path, &size);
+    pcPreload.file = file;
+    pcPreload.size = size;
+    if (file != NULL && size > PIPELINE_CACHE_HEADER_SIZE) {
+        size_t payloadSize = size - PIPELINE_CACHE_HEADER_SIZE;
+        if (payloadSize <= PIPELINE_CACHE_RENEW) {
+            pcPreload.checksum = pipelineCacheChecksum((const uint8_t*)file + PIPELINE_CACHE_HEADER_SIZE, payloadSize);
+            pcPreload.checkedLength = payloadSize;
+            pcPreload.haveChecksum = 1;
+        }
+    }
+    return 0;
+}
+
+void pipelineCachePreloadCancel(void) {
+    if (pcPreload.thread != NULL) {
+        SDL_WaitThread(pcPreload.thread, NULL);
+        pcPreload.thread = NULL;
+    }
+    if (pcPreload.file != NULL) {
+        SDL_free(pcPreload.file);
+        pcPreload.file = NULL;
+    }
+    memset(&pcPreload, 0, sizeof pcPreload);
+}
+
+void pipelineCachePreload(int headless) {
+    pipelineCachePreloadCancel();
+    const char* named = envText("XG_VK_PIPELINE_CACHE");
+    if (named != NULL && envWord(named, "none")) return;
+    pipelineCachePath(headless, pcPreload.path, sizeof pcPreload.path);
+    if (pcPreload.path[0] == '\0') return;
+    pcPreload.thread = hostThreadCreate(preloadRun, "pipeline preload", NULL);
+    if (pcPreload.thread == NULL) pcPreload.path[0] = '\0';
+}
+
 void pipelineCachePath(int headless, char* out, size_t size) {
     out[0] = '\0';
     const char* named = envText("XG_VK_PIPELINE_CACHE");
@@ -101,8 +152,12 @@ void pipelineCachePath(int headless, char* out, size_t size) {
 void pipelineCacheOpen(int headless) {
     memset(&pc, 0, sizeof pc);
     const char* named = envText("XG_VK_PIPELINE_CACHE");
-    if (named != NULL && envWord(named, "none")) return;
+    if (named != NULL && envWord(named, "none")) {
+        pipelineCachePreloadCancel();
+        return;
+    }
     if (vk.safeNoCache) {
+        pipelineCachePreloadCancel();
         /* A safe start (vk_safestart.c): the driver is handed nothing it wrote before, and keeps nothing. */
         char path[sizeof pc.path];
         pipelineCachePath(headless, path, sizeof path);
@@ -121,11 +176,29 @@ void pipelineCacheOpen(int headless) {
     pc.device.driverVersion = props.driverVersion;
     memcpy(pc.device.uuid, props.pipelineCacheUUID, sizeof pc.device.uuid);
     pipelineCachePath(headless, pc.path, sizeof pc.path);
-    size_t size = 0, dataSize = 0;
-    void* file = pc.path[0] != '\0' ? SDL_LoadFile(pc.path, &size) : NULL;
+    size_t size = 0, dataSize = 0, checkedLength = 0;
+    uint32_t preChecksum = 0;
+    int haveChecksum = 0;
+    void* file = NULL;
+    if (pcPreload.thread != NULL) {
+        SDL_WaitThread(pcPreload.thread, NULL);
+        pcPreload.thread = NULL;
+        if (pc.path[0] != '\0' && strcmp(pc.path, pcPreload.path) == 0) {
+            file = pcPreload.file;
+            size = pcPreload.size;
+            haveChecksum = pcPreload.haveChecksum;
+            checkedLength = pcPreload.checkedLength;
+            preChecksum = pcPreload.checksum;
+            pcPreload.file = NULL;
+        }
+        pipelineCachePreloadCancel();
+    } else if (pc.path[0] != '\0') {
+        file = SDL_LoadFile(pc.path, &size);
+    }
     const void* data = NULL;
     if (file != NULL) {
-        PipelineCacheResult found = pipelineCacheRead(&pc.device, file, size, &data, &dataSize);
+        PipelineCacheResult found =
+            pipelineCacheReadChecked(&pc.device, file, size, haveChecksum, checkedLength, preChecksum, &data, &dataSize);
         const char* why = pipelineCacheResultName(found);
         if (found == PIPELINE_CACHE_OK && dataSize > PIPELINE_CACHE_RENEW) {
             data = NULL;
@@ -168,31 +241,39 @@ VkPipelineCache pipelineCacheUse(void) {
  * data of the file's size is the file's pipelines again; its bytes need not be (Mesa's differ from run to run,
  * and writing whenever they did rewrote 9 MB at the end of every run on an Intel GPU). */
 static void fileWrite(void) {
-    uint8_t* data = NULL;
-    size_t size = 0;
+    uint8_t* file = NULL;
+    size_t size = 0, fileSize = 0;
     VkResult r = VK_INCOMPLETE;
     for (int tries = 0; tries < 4 && r == VK_INCOMPLETE; tries++) { /* (it may grow between the two calls) */
-        if (vkGetPipelineCacheData(vk.device, pc.cache, &size, NULL) != VK_SUCCESS || size == 0 || size > PIPELINE_CACHE_MOST) {
-            free(data);
+        if (vkGetPipelineCacheData(vk.device, pc.cache, &size, NULL) != VK_SUCCESS || size == 0 ||
+            size == pc.fileSize || size > PIPELINE_CACHE_MOST) {
+            free(file);
             return;
         }
-        uint8_t* room = realloc(data, size);
+        fileSize = pipelineCacheFileSize(size);
+        if (fileSize == 0) {
+            free(file);
+            return;
+        }
+        uint8_t* room = realloc(file, fileSize);
         if (room == NULL) {
-            free(data);
+            free(file);
             return;
         }
-        data = room;
-        r = vkGetPipelineCacheData(vk.device, pc.cache, &size, data);
+        file = room;
+        r = vkGetPipelineCacheData(vk.device, pc.cache, &size, file + PIPELINE_CACHE_HEADER_SIZE);
     }
-    size_t fileSize = r == VK_SUCCESS && size != pc.fileSize ? pipelineCacheFileSize(size) : 0;
-    uint8_t* file = fileSize != 0 ? malloc(fileSize) : NULL;
-    /* (0: the driver's data does not open with Vulkan's header for this device: not kept) */
-    if (file == NULL || pipelineCacheWrite(&pc.device, data, size, file, fileSize) != fileSize) {
+    if (r != VK_SUCCESS || size == 0 || size == pc.fileSize) {
         free(file);
-        free(data);
         return;
     }
-    free(data);
+    fileSize = pipelineCacheFileSize(size);
+    /* (0: the driver's data does not open with Vulkan's header for this device: not kept) */
+    if (fileSize == 0 ||
+        pipelineCacheWrite(&pc.device, file + PIPELINE_CACHE_HEADER_SIZE, size, file, fileSize) != fileSize) {
+        free(file);
+        return;
+    }
     char beside[sizeof pc.path + 8];
     snprintf(beside, sizeof beside, "%s.new", pc.path);
     if (SDL_SaveFile(beside, file, fileSize) && SDL_RenamePath(beside, pc.path)) {

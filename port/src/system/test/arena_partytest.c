@@ -14,6 +14,7 @@
 #include "main/game_state.h"
 #include "pc_arena.h"
 #include "pc_wide.h"
+#include "card/heroes.h"
 #include "card/party.h"
 #include "card/saves.h"
 #include "cd/cd.h"
@@ -115,6 +116,12 @@ int xgPartyReadItems(const uint8_t* block, uint8_t counts[XG_PARTY_ITEMS]) { (vo
 int xgPartyPack(XgPartyRecord* out, const uint8_t* block, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
                 XgPartyWhy* why) {
     (void)out; (void)block; (void)members; (void)codes; (void)why;
+    return XG_PARTY_NO_CODES;
+}
+const XgHeroTables* xgHeroGameTables(void) { return NULL; }
+const XgHeroTables* xgHeroImageTables(const char* path) { (void)path; return NULL; }
+int xgHeroMake(XgPartyRecord* out, const XgHeroTables* t, const XgHeroAsk* ask, const uint8_t* codes, XgPartyWhy* why) {
+    (void)out; (void)t; (void)ask; (void)codes; (void)why;
     return XG_PARTY_NO_CODES;
 }
 int pcArenaLoadoutApprove(ArenaLoadoutReview* r, int player, int approve) {
