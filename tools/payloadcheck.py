@@ -104,6 +104,19 @@ MIN_INFORMATIVE_BYTES = 4
 BATTLING_LABEL = b"PLAYER1 VS PLAYER2"
 BATTLING_SOURCE = ("port", "port/src/ui/l10n.cpp")
 
+# FreeBSD strips the symbols from .rodata. The first 16 hex digits and the
+# first few literal lengths tie with unrelated port objects on every window.
+# Use the full QR alphabet or zstd LL_base to break just those ties. The
+# winning object still pays for the entire run under its normal allowance.
+# (usual winner, table owner, complete table, offset and length of the run)
+FREEBSD_TABLES = (
+    ("port/src/system/openurl.c", "port/third_party/qrcodegen/qrcodegen.c",
+     b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:\0", 0, 16),
+    ("port/src/gpu/present.c", "port/third_party/libchdr/deps/zstd-1.6.0/zstddeclib.c",
+     struct.pack("<36I", *range(17), 18, 20, 22, 24, 28, 32, 40, 48, 64,
+                 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536), 4, 53),
+)
+
 
 def build_version(build: Path) -> str | None:
     cache = build / "CMakeCache.txt"
@@ -450,7 +463,10 @@ def audit() -> int:
     # The build's objects: their symbols (to name what the executable's symbol at a run is), the
     # retail windows each holds (for bytes outside any symbol: merged strings, constants) and the
     # entries of their mergeable constant sections (for a pool that link-time optimisation merged).
+    freebsd = data.startswith(b"\x7fELF\x02\x01\x01\x09") and not mapped_elf and n == 16
+
     def evidence(folder: Path, objs):
+        tables: set[str] = set()
         defined: dict[tuple[str, int], list[tuple[str, str]]] = {}
         holder: dict[bytes, list[tuple[str, str]]] = {}
         pooled: dict[tuple[int, bytes], list[tuple[str, str]]] = {}
@@ -473,6 +489,10 @@ def audit() -> int:
                         linked[module] = None
                 keep = linked[module]
             blob = o.read_bytes()
+            if freebsd and cat == "port":
+                for _, owner, table, _, _ in FREEBSD_TABLES:
+                    if src == owner and table in blob:
+                        tables.add(owner)
             for i in hits(blob, wanted, n):
                 w = blob[i:i + n]
                 if keep is None or w in keep:
@@ -484,7 +504,7 @@ def audit() -> int:
                         holders = pooled.setdefault((size, pool[k:k + size]), [])
                         if (cat, src) not in holders:
                             holders.append((cat, src))
-        return defined, holder, pooled
+        return defined, holder, pooled, tables
 
     objs = sdl3_objects(build) if a.sdl3 else objects(build)
     if a.sdl3 and not objs:
@@ -501,8 +521,8 @@ def audit() -> int:
     # With both releases (four) four parts, each named with its release; the shared-data object, linked once
     # outside every part, is a scope of its own (shared_scope) whose runs are allowed.
     both = not a.sdl3 and cache_value(build, "XG_ENGINE") == "both"
-    NONE: tuple[dict, dict, dict] = ({}, {}, {})
-    scopes: list[tuple[str, list[tuple[int, int]] | None, tuple[dict, dict, dict]]] = []
+    NONE: tuple[dict, dict, dict, set[str]] = ({}, {}, {}, set())
+    scopes: list[tuple[str, list[tuple[int, int]] | None, tuple[dict, dict, dict, set[str]]]] = []
     part_texts: dict[str, tuple[str, Path]] = {}
     shared_scope: int | None = None
     if both:
@@ -604,7 +624,7 @@ def audit() -> int:
         if a.sdl3:
             yield start, end, ("other", "no object holds these bytes", "-")
             return
-        defined, holder, pooled = scopes[which][2] if which >= 0 else NONE
+        defined, holder, pooled, tables = scopes[which][2] if which >= 0 else NONE
         if sec is None:
             # Outside every section with contents: the symbol and string tables, which objdump -h
             # leaves out (identifiers of our own source, the SDK's function names).
@@ -630,6 +650,19 @@ def audit() -> int:
             for h in hs:
                 votes[h] = votes.get(h, 0) + 1
         key = lambda cs: (-votes[cs], rank[cs[0]], cs[1])
+        if tables and votes and sym is None and sec[3] == ".rodata":
+            winner = min(votes, key=key)
+            for fallback, owner, table, offset, length in FREEBSD_TABLES:
+                if winner != ("port", fallback) or owner not in tables or end - start != length:
+                    continue
+                if votes.get(("port", owner)) != len(held) or votes[winner] != len(held):
+                    continue
+                lo = start - offset
+                hi = lo + len(table)
+                if (sec[0] <= lo and hi <= sec[0] + sec[1] and scope_at(lo, hi, sec) == (which, hi)
+                        and data[lo:hi] == table):
+                    yield start, end, ("port", owner, "-")
+                    return
         best: list[tuple[str, str] | None] = [None] * (end - start)
         for i, hs in enumerate(held):
             if hs:

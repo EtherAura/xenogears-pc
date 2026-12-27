@@ -9,10 +9,9 @@
 // requested. Unlock notices, indicators, and the achievements list use neutral
 // player-facing text and our own menu skin (no external logos).
 
-#ifndef _WIN32
-#ifndef _POSIX_C_SOURCE
+// FreeBSD libc++ needs isascii, hidden by a strict POSIX feature set.
+#if !defined(_WIN32) && !defined(__FreeBSD__) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
-#endif
 #endif
 
 #include <SDL3/SDL.h>

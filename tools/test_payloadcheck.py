@@ -289,6 +289,42 @@ class AuditTests(unittest.TestCase):
             code = P.main()
         return code, log.getvalue()
 
+    def test_freebsd_stripped_constant_ties(self):
+        # Only the short prefix is in the synthetic game image. The stripped
+        # executable and the object's complete table have to agree independently.
+        header = b'\x7fELF\x02\x01\x01\x09' + bytes(56)
+        exe = self.build / 'freebsd'
+        plain, library = self.build / 'plain.o', self.build / 'library.o'
+        for fallback, owner, table, pos, size in P.FREEBSD_TABLES:
+            match = table[pos:pos + size]
+            plain.write_bytes(match)
+            self.allow.write_text(f'{owner} {size} # only this table, once\n')
+            changed = table[:-1] + b'!'
+            objects = [('port', fallback, plain, 'platform'), ('port', owner, library, 'platform')]
+            cases = (
+                ('complete', table, table, header, '.rodata', 0),
+                ('object lacks context', table, changed, header, '.rodata', 1),
+                ('image lacks context', changed, table, header, '.rodata', 1),
+                ('non-FreeBSD', table, table, header[:7] + bytes(57), '.rodata', 1),
+                ('writable data', table, table, header, '.data', 1),
+                ('over budget', table + bytes(16) + table, table, header, '.rodata', 1),
+            )
+            for name, contents, obj, prefix, section, expected in cases:
+                with self.subTest(source=owner, case=name):
+                    exe.write_bytes(prefix + contents)
+                    library.write_bytes(obj)
+                    secs = [(len(prefix), len(contents), 4096, section, True)]
+                    with patch.object(P, 'symbols', return_value=[]), patch.object(P, 'objects', return_value=objects), \
+                         patch.object(P, 'sections', return_value=secs):
+                        code, log = self.run_audit(exe, '-v', retail=match)
+                    self.assertEqual(code, expected, log)
+                    if not expected:
+                        self.assertIn(f'{size} bytes     1 runs  {owner}', log)
+                    elif name == 'over budget':
+                        self.assertIn(f'over budget: {owner}', log)
+                    else:
+                        self.assertIn(fallback, log)
+
     def test_min_below_four_refused_before_loading(self):
         for minimum in (-1, 0, 1, 2, 3):
             with self.subTest(minimum=minimum):

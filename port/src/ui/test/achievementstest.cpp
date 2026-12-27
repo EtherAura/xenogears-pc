@@ -25,7 +25,10 @@ typedef SOCKET Socket;
 #define closeSocket closesocket
 #define testPid() ((unsigned long)_getpid())
 #else
+// Match the feature set used by achievements.cpp for FreeBSD libc++.
+#if !defined(__FreeBSD__) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
