@@ -310,12 +310,9 @@ enum class ToastKind { Unlocked, GameCompleted, Notice };
 
 struct ToastItem {
     ToastKind kind = ToastKind::Unlocked;
-    uint32_t id = 0;
     uint32_t points = 0;
     std::string title;
     std::string subtitle;
-    std::string badgeKey;
-    std::string badgeUrl;
     uint64_t durationMs = kUnlockToastMs;
     uint64_t startedMs = 0;
     uint64_t endMs = 0;
@@ -325,19 +322,14 @@ struct ToastItem {
 
 struct ProgressIndicator {
     bool active = false;
-    uint32_t id = 0;
     std::string title;
     std::string progress;
     float percent = 0.0f;
-    std::string badgeKey;
-    std::string badgeUrl;
 };
 
 struct ChallengeIndicator {
     uint32_t id = 0;
     std::string title;
-    std::string badgeKey;
-    std::string badgeUrl;
 };
 
 struct OverlayState {
@@ -372,6 +364,13 @@ void removeChallenge(uint32_t id) {
         OV.challenges.end());
 }
 
+std::string indicatorTitle(const char* title) {
+    std::string text = title != nullptr && title[0] ? title : tr("In progress");
+    std::replace(text.begin(), text.end(), '\n', ' ');
+    std::replace(text.begin(), text.end(), '\r', ' ');
+    return text;
+}
+
 void onAchievementEvent(const AchievementsEvent* ev, void*) {
     if (ev == nullptr) return;
     switch (ev->type) {
@@ -389,16 +388,8 @@ void onAchievementEvent(const AchievementsEvent* ev, void*) {
     case ACHIEVEMENTS_EVENT_UNLOCKED: {
         ToastItem t;
         t.kind = ToastKind::Unlocked;
-        t.id = ev->id;
         t.points = ev->points;
         t.title = (ev->title != nullptr && ev->title[0] != '\0') ? ev->title : tr("Achievement unlocked");
-        if (ev->badgeName != nullptr && ev->badgeName[0] != '\0') {
-            t.badgeKey = ev->badgeName;
-            if (ev->badgeUrl != nullptr) t.badgeUrl = ev->badgeUrl;
-            if (achievementsBadgeKeyValid(t.badgeKey.c_str()) && !t.badgeUrl.empty()) {
-                (void)achievementsBadgeFetch(t.badgeKey.c_str(), t.badgeUrl.c_str(), nullptr, nullptr);
-            }
-        }
         t.durationMs = kUnlockToastMs;
         if (OV.queue.size() < kMaxToastQueue) OV.queue.push_back(std::move(t));
         removeChallenge(ev->id);
@@ -427,16 +418,9 @@ void onAchievementEvent(const AchievementsEvent* ev, void*) {
     case ACHIEVEMENTS_EVENT_PROGRESS_SHOW:
     case ACHIEVEMENTS_EVENT_PROGRESS_UPDATE: {
         OV.progress.active = true;
-        OV.progress.id = ev->id;
-        OV.progress.title = ev->title != nullptr ? ev->title : "";
+        OV.progress.title = indicatorTitle(ev->title);
         OV.progress.progress = ev->progress != nullptr ? ev->progress : "";
         OV.progress.percent = std::clamp(ev->progressPercent, 0.0f, 100.0f);
-        OV.progress.badgeKey = ev->badgeName != nullptr ? ev->badgeName : "";
-        OV.progress.badgeUrl = ev->badgeUrl != nullptr ? ev->badgeUrl : "";
-        if (!OV.progress.badgeKey.empty() && !OV.progress.badgeUrl.empty() &&
-            achievementsBadgeKeyValid(OV.progress.badgeKey.c_str())) {
-            (void)achievementsBadgeFetch(OV.progress.badgeKey.c_str(), OV.progress.badgeUrl.c_str(), nullptr, nullptr);
-        }
         updateKeepAlive();
         break;
     }
@@ -447,12 +431,7 @@ void onAchievementEvent(const AchievementsEvent* ev, void*) {
     case ACHIEVEMENTS_EVENT_CHALLENGE_SHOW: {
         ChallengeIndicator item;
         item.id = ev->id;
-        item.title = ev->title != nullptr ? ev->title : "";
-        item.badgeKey = ev->badgeName != nullptr ? ev->badgeName : "";
-        item.badgeUrl = ev->badgeUrl != nullptr ? ev->badgeUrl : "";
-        if (!item.badgeKey.empty() && !item.badgeUrl.empty() && achievementsBadgeKeyValid(item.badgeKey.c_str())) {
-            (void)achievementsBadgeFetch(item.badgeKey.c_str(), item.badgeUrl.c_str(), nullptr, nullptr);
-        }
+        item.title = indicatorTitle(ev->title);
         bool updated = false;
         for (ChallengeIndicator& c : OV.challenges) {
             if (c.id == item.id) {
@@ -577,8 +556,6 @@ void drawToastOverlay(ImDrawList* dl, ImFont* font, float u, float picL, float p
     const float padX = 10.0f * u;
     const float padY = 8.0f * u;
     const bool notice = OV.current.kind == ToastKind::Notice;
-    const float badgeSz = notice ? 0.0f : 32.0f * u;
-    const float gap = notice ? 0.0f : 8.0f * u;
     const float glow = 8.0f * u;
 
     const char* headerText;
@@ -600,7 +577,7 @@ void drawToastOverlay(ImDrawList* dl, ImFont* font, float u, float picL, float p
     }
 
     const float maxBoxW = std::max(120.0f * u, std::min(252.0f * u, (picR - picL) - (glow + 8.0f * u) * 2.0f));
-    const float maxTextW = std::max(60.0f * u, maxBoxW - padX * 2.0f - badgeSz - gap);
+    const float maxTextW = std::max(60.0f * u, maxBoxW - padX * 2.0f);
 
     ImVec2 hdrDim = font->CalcTextSizeA(headerSize, FLT_MAX, maxTextW, headerText);
     ImVec2 titleDim = font->CalcTextSizeA(titleSize, FLT_MAX, maxTextW, titleText);
@@ -614,9 +591,9 @@ void drawToastOverlay(ImDrawList* dl, ImFont* font, float u, float picL, float p
     float textW = std::min(maxTextW, std::max({hdrDim.x, titleDim.x, subDim.x}));
     float textH = hdrDim.y + titleDim.y + subDim.y + 6.0f * u;
 
-    float boxW = ceilf((padX * 2.0f + badgeSz + gap + textW) / u) * u;
+    float boxW = ceilf((padX * 2.0f + textW) / u) * u;
     boxW = std::min(boxW, ceilf(maxBoxW / u) * u);
-    float boxH = ceilf((padY * 2.0f + std::max(badgeSz, textH)) / u) * u;
+    float boxH = ceilf((padY * 2.0f + textH) / u) * u;
 
     // Anchor at top-right of visible picture (clear of top-left presentNotice & performance panel).
     float x = floorf((picR - glow - 6.0f * u - boxW) / u) * u;
@@ -655,14 +632,7 @@ void drawToastOverlay(ImDrawList* dl, ImFont* font, float u, float picL, float p
     int firstVtx = dl->VtxBuffer.Size;
     skin::box(dl, a, b);
     if (showContents) {
-        ImVec2 badgeMin(x + padX, y + floorf((boxH - badgeSz) * 0.5f / u) * u);
-        ImVec2 badgeMax(badgeMin.x + badgeSz, badgeMin.y + badgeSz);
-        if (!notice) {
-            ImTextureData* tex = badgeTextureFor(OV.current.badgeKey, OV.current.badgeUrl, true);
-            drawBadgeThumb(dl, badgeMin, badgeMax, u, tex, true);
-        }
-
-        float tx = floorf((badgeMax.x + gap) / u) * u;
+        float tx = floorf((x + padX) / u) * u;
         float ty = floorf((y + padY) / u) * u;
         float wrapW = std::max(32.0f * u, boxMax.x - padX - tx);
         dl->AddText(font, headerSize, ImVec2(tx, ty), ImGui::GetColorU32(skin::textWarning), headerText, nullptr,
@@ -679,67 +649,67 @@ void drawToastOverlay(ImDrawList* dl, ImFont* font, float u, float picL, float p
 
 void drawBottomIndicators(ImDrawList* dl, ImFont* font, float u, float picL, float picT, float picR, float picB,
                           const TouchControl* controls, int count) {
+    // Only the achievements list needs badge art. Keep the names visible here
+    // so the player can still tell which challenge or counter is active.
     const float glow = 8.0f * u;
-    float rightEdge = floorf((picR - glow - 6.0f * u) / u) * u;
+    const float padX = 7.0f * u, padY = 5.0f * u, gap = 6.0f * u;
+    const float size = 14.0f * std::max(1.0f, floorf(u * 3.0f / 4.0f));
+    const float rightEdge = floorf((picR - glow - 6.0f * u) / u) * u;
     float bottomEdge = floorf((picB - glow - 6.0f * u) / u) * u;
+    const float maxW = std::min(180.0f * u, rightEdge - picL - glow - 2.0f * padX);
+    if (maxW < size) return;
 
-    if (OV.progress.active) {
-        const float badgeSz = 22.0f * u;
-        const float padX = 7.0f * u, padY = 5.0f * u, gap = 6.0f * u;
-        const float fontSize = 14.0f * std::max(1.0f, floorf(u * 3.0f / 4.0f));
-        const float barH = 6.0f * u;
-        const char* prog = OV.progress.progress.empty() ? "0%" : OV.progress.progress.c_str();
-        ImVec2 pDim = font->CalcTextSizeA(fontSize, FLT_MAX, 120.0f * u, prog);
-        float textColW = std::max(48.0f * u, pDim.x);
-        float boxW = ceilf((padX * 2.0f + badgeSz + gap + textColW) / u) * u;
-        float boxH = ceilf((padY * 2.0f + std::max(badgeSz, pDim.y + barH + 3.0f * u)) / u) * u;
-
-        float x = std::max(picL + glow, floorf((rightEdge - boxW) / u) * u);
-        float y = floorf((bottomEdge - boxH) / u) * u;
+    auto width = [&](const char* text) { return font->CalcTextSizeA(size, FLT_MAX, 0, text).x; };
+    auto label = [&](ImVec2 at, const char* text, float space) {
+        if (width(text) <= space) {
+            dl->AddText(font, size, at, IM_COL32_WHITE, text);
+        } else if (space >= width("...")) {
+            const char* end = nullptr;
+            ImVec2 used = font->CalcTextSizeA(size, space - width("..."), 0, text, nullptr, &end);
+            dl->AddText(font, size, at, IM_COL32_WHITE, text, end);
+            dl->AddText(font, size, ImVec2(at.x + used.x, at.y), IM_COL32_WHITE, "...");
+        }
+    };
+    auto panel = [&](float contentW, float contentH, ImVec2& at) {
+        float boxW = ceilf((padX * 2.0f + contentW) / u) * u;
+        float boxH = ceilf((padY * 2.0f + contentH) / u) * u;
+        float x = rightEdge - boxW;
+        float y = bottomEdge - boxH;
         for (int pass = 0; pass < 8; pass++) {
             float ct = 0, cb = 0;
             if (!overlapsTouch(x - glow, y - glow, x + boxW + glow, y + boxH + glow, controls, count, ct, cb)) break;
             y = floorf((ct - glow - 4.0f * u - boxH) / u) * u;
         }
-        if (y >= picT + glow) {
-            skin::box(dl, ImVec2(x, y), ImVec2(x + boxW, y + boxH));
-            ImVec2 bMin(x + padX, y + floorf((boxH - badgeSz) * 0.5f / u) * u);
-            ImVec2 bMax(bMin.x + badgeSz, bMin.y + badgeSz);
-            ImTextureData* tex = badgeTextureFor(OV.progress.badgeKey, OV.progress.badgeUrl, true);
-            drawBadgeThumb(dl, bMin, bMax, u, tex, false);
+        if (y < picT + glow) return false;
+        skin::box(dl, ImVec2(x, y), ImVec2(x + boxW, y + boxH));
+        at = ImVec2(x + padX, y + padY);
+        bottomEdge = y - glow * 2.0f - 4.0f * u;
+        return true;
+    };
 
-            float tx = floorf((bMax.x + gap) / u) * u;
-            float ty = floorf((y + padY) / u) * u;
-            dl->AddText(font, fontSize, ImVec2(tx, ty), IM_COL32_WHITE, prog);
-            float barY = floorf((ty + pDim.y + 2.0f * u) / u) * u;
-            float frac = std::clamp(OV.progress.percent / 100.0f, 0.0f, 1.0f);
-            drawGameProgressBar(dl, tx, barY, textColW, barH, u, frac);
-            bottomEdge = y - glow * 2.0f - 4.0f * u;
+    ImVec2 at;
+    if (OV.progress.active) {
+        const float barH = 6.0f * u;
+        const char* prog = OV.progress.progress.empty() ? "0%" : OV.progress.progress.c_str();
+        const char* title = OV.progress.title.c_str();
+        const float numberW = std::min(maxW, width(prog));
+        const float textW = std::min(maxW, std::max(48.0f * u, numberW + gap + width(title)));
+        if (panel(textW, size + barH + 3.0f * u, at)) {
+            label(at, title, textW - numberW - gap);
+            label(ImVec2(at.x + textW - numberW, at.y), prog, numberW);
+            drawGameProgressBar(dl, at.x, at.y + size + 2.0f * u, textW, barH, u, OV.progress.percent / 100.0f);
         }
     }
 
     if (!OV.challenges.empty()) {
-        const float badgeSz = 22.0f * u;
-        const float pad = 5.0f * u;
-        const float gap = 4.0f * u;
-        const int n = (int)OV.challenges.size();
-        float boxW = ceilf((pad * 2.0f + n * badgeSz + (n - 1) * gap) / u) * u;
-        float boxH = ceilf((pad * 2.0f + badgeSz) / u) * u;
-        float x = std::max(picL + glow, floorf((rightEdge - boxW) / u) * u);
-        float y = floorf((bottomEdge - boxH) / u) * u;
-        for (int pass = 0; pass < 8; pass++) {
-            float ct = 0, cb = 0;
-            if (!overlapsTouch(x - glow, y - glow, x + boxW + glow, y + boxH + glow, controls, count, ct, cb)) break;
-            y = floorf((ct - glow - 4.0f * u - boxH) / u) * u;
-        }
-        if (y >= picT + glow) {
-            skin::box(dl, ImVec2(x, y), ImVec2(x + boxW, y + boxH));
-            for (int i = 0; i < n; i++) {
-                const ChallengeIndicator& ch = OV.challenges[i];
-                ImVec2 bMin(x + pad + i * (badgeSz + gap), y + pad);
-                ImVec2 bMax(bMin.x + badgeSz, bMin.y + badgeSz);
-                ImTextureData* tex = badgeTextureFor(ch.badgeKey, ch.badgeUrl, true);
-                drawBadgeThumb(dl, bMin, bMax, u, tex, true);
+        const float lineH = size + 2.0f * u;
+        float textW = 0.0f;
+        for (const auto& ch : OV.challenges) textW = std::max(textW, width(ch.title.c_str()));
+        textW = std::min(textW, maxW);
+        if (panel(textW, lineH * OV.challenges.size() - 2.0f * u, at)) {
+            for (const auto& ch : OV.challenges) {
+                label(at, ch.title.c_str(), textW);
+                at.y += lineH;
             }
         }
     }

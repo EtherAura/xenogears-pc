@@ -232,7 +232,8 @@ static int loadGameData(SDL_Window* window, const char* image, int extras) {
                  "%s\n\nThe game's own data is read from your %s disc image at every start. Choose that image "
                  "(xenogears --setup).",
                  why, portDataRegionName());
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Xenogears", message, window);
+        /* The startup dialogs use plain text. SDL adds an icon for each severity flag. */
+        SDL_ShowSimpleMessageBox(0, "Xenogears", message, window);
     }
     return 0;
 }
@@ -254,7 +255,7 @@ static void explainGpuFailure(SDL_Window* window) {
     fprintf(stderr, "xenogears: %s\n", text);
     if (!envFlagOf(SDL_getenv("XG_HEADLESS"))) {
         gpuFailureMessage(text, sizeof text, l10nText);
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Xenogears", text, window);
+        SDL_ShowSimpleMessageBox(0, "Xenogears", text, window);
     }
 }
 
@@ -282,7 +283,7 @@ static void noticeModifiedDisc(SDL_Window* window) {
     snprintf(key, sizeof key, "%08x", (unsigned)h);
     const char* seen = settingsGet("modified_disc_seen");
     if (!envFlagOf(SDL_getenv("XG_HEADLESS")) && (seen == NULL || SDL_strcmp(seen, key) != 0)) {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Xenogears", text, window);
+        SDL_ShowSimpleMessageBox(0, "Xenogears", text, window);
         settingsSet("modified_disc_seen", key);
     }
 }
@@ -319,7 +320,7 @@ static void noticeUserFolder(SDL_Window* window) {
                  "are in %s. Move the game to a folder you can write to (not Program Files), or delete portable.txt.",
                  why, used != NULL ? used : "no folder");
         SDL_free(used);
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Xenogears", text, window);
+        SDL_ShowSimpleMessageBox(0, "Xenogears", text, window);
     }
 }
 

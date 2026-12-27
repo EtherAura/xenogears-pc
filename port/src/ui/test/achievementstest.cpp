@@ -635,6 +635,7 @@ static bool waitAsync(WaitDone& w) {
 struct OverlayInk {
     int vertices = 0;
     int maxAlpha = 0;
+    float textLeft = 1e9f;
     float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f;
 };
 
@@ -649,7 +650,10 @@ static OverlayInk drawOverlayFrame(int w, int h, const int pic[4], bool menuOpen
     ImGui::Render();
 
     OverlayInk ink;
+    // The skin stub draws solid rectangles. Text uses the glyphs in the font atlas.
+    const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
     for (const ImDrawVert& v : dl->VtxBuffer) {
+        if (v.uv.x != white.x || v.uv.y != white.y) ink.textLeft = std::min(ink.textLeft, v.pos.x);
         ink.left = std::min(ink.left, v.pos.x);
         ink.top = std::min(ink.top, v.pos.y);
         ink.right = std::max(ink.right, v.pos.x);
@@ -734,6 +738,12 @@ static void testSetupAndStartup(const char* host) {
     EXPECT(!menu::achievementsSignInOpenForTest());
     EXPECT(hasDrawn("Signed in as UiTester") && postedNotices.empty() && pending());
 
+    // Even after sign-in, an unreadable disc must not consume the first popup.
+    achievementsStartup();
+    st = waitForAccount();
+    EXPECT(st.signedIn && !st.gameLoaded && st.lastError == ACHIEVEMENTS_ERR_NO_GAME);
+    EXPECT(pending() && postedNotices.empty() && !menu::achievementsOverlayActive());
+
     // Start Game uses the disc chosen after sign-in. Loading it twice cannot repeat the count.
     achievementsSetDiscHashForTest(FAKE_SOLO_HASH);
     achievementsStartup();
@@ -759,10 +769,25 @@ static void testSetupAndStartup(const char* host) {
     EXPECT(!achievementsActive() && pending());
     achievementsSetDiscHashForTest(FAKE_UI_HASH);
     for (int boot = 0; boot < 2; ++boot) {
+        memset(fakeRam, 0, sizeof fakeRam);
         if (!localClient()) return;
         achievementsStartup();
         EXPECT(waitForAccount().gameLoaded && postedNotices.empty());
-        memset(fakeRam, 0, sizeof fakeRam);
+        // The server lists a warning even when its memory condition never fires.
+        // Deliver it on the first successful load and persist that decision.
+        EXPECT(menu::achievementsToastQueueCountForTest() == (boot == 0 ? 1 : 0));
+        EXPECT(!pending());
+        char* saved = static_cast<char*>(SDL_LoadFile(settingsPath(), nullptr));
+        EXPECT(saved && strstr(saved, "achievements=casual") && !strstr(saved, "achievements_popup_pending="));
+        SDL_free(saved);
+        if (boot == 0) {
+            const int pic[4] = {80, 40, 800, 520};
+            sfxChimes = 0;
+            EXPECT(drawOverlayFrame(960, 600, pic, true, nullptr, 0).vertices == 0);
+            EXPECT(drawOverlayFrame(960, 600, pic, false, nullptr, 0).vertices > 0);
+            EXPECT(sfxChimes == 0);
+        }
+        // A later trigger cannot queue a second notice or an award.
         achievementsVBlank(0);
         fakeRam[0x1010] = 1;
         achievementsVBlank(1);
@@ -866,6 +891,13 @@ static void testOverlaysListAndBadges(const char* dir) {
     EXPECT(indInk.vertices > 0);
     EXPECT(indInk.left >= pic[0] && indInk.right <= pic[0] + pic[2]);
     EXPECT(indInk.top >= pic[1] && indInk.bottom <= pic[1] + pic[3]);
+    // Both indicators use achievement names, with no badge column or icon-only box.
+    // Measured from the outer glow (8 units), allow padding and a 2-unit glyph bearing.
+    EXPECT(indInk.textLeft - indInk.left <= (8 + 7 + 2) * skin::unitFor(960, 600));
+    const int narrowPic[4] = {80, 40, 96, 220};
+    OverlayInk narrowInk = drawOverlayFrame(480, 300, narrowPic, false, nullptr, 0);
+    EXPECT(narrowInk.textLeft < narrowInk.right && narrowInk.right <= narrowPic[0] + narrowPic[2]);
+    EXPECT(narrowInk.left >= narrowPic[0] && narrowInk.top >= narrowPic[1]);
 
     /* Clear challenge & verify CHALLENGE_HIDE; reset progress to verify PROGRESS_HIDE too! */
     fakeRam[0x100C] = 0;
@@ -916,6 +948,12 @@ static void testOverlaysListAndBadges(const char* dir) {
     EXPECT(fullInk.left >= pic[0] && fullInk.right <= pic[0] + pic[2]);
     EXPECT(fullInk.top >= topRightCtrl.y + topRightCtrl.h * 0.5f);
     EXPECT(fullInk.bottom <= pic[1] + pic[3]);
+    EXPECT(fullInk.textLeft - fullInk.left <= (8 + 10 + 2) * skin::unitFor(960, 600));
+    // Badge artwork is fetched lazily by the list, never by gameplay notifications.
+    SDL_LockMutex(SRV.lock);
+    EXPECT(SRV.validHits == 0 && SRV.corruptHits == 0);
+    SDL_UnlockMutex(SRV.lock);
+    EXPECT(menu::achievementsBadgeTextureCountForTest() == 0);
 
     /* Pause while menu is open (+1000 ms), resume 10 seconds later: still has 4000 ms left! */
     testClockMs = 21000;
@@ -1080,6 +1118,9 @@ static void testOverlaysListAndBadges(const char* dir) {
     (void)drawOverlayFrame(960, 600, pic, false, nullptr, 0); /* toast 2 ends -> gap */
     testClockMs = 60600;
     EXPECT(drawOverlayFrame(960, 600, pic, false, nullptr, 0).vertices > 0); /* toast 3 (GAME_COMPLETED) starts */
+    testClockMs = 61100;
+    OverlayInk complete = drawOverlayFrame(960, 600, pic, false, nullptr, 0);
+    EXPECT(complete.textLeft - complete.left <= (8 + 10 + 2) * skin::unitFor(960, 600));
     testClockMs = 66700;
     (void)drawOverlayFrame(960, 600, pic, false, nullptr, 0); /* toast 3 ends */
     EXPECT(menu::achievementsToastQueueCountForTest() == 0);

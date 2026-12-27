@@ -1057,15 +1057,32 @@ static void popupShown(void) {
     if (settingsSave != NULL) settingsSave();
 }
 
-/* Give a service warning the one popup in place of the count. Leave its timing
- * to the actual trigger. Both are always available under View achievements. */
-static int hasServiceNotice(void) {
+static void showServiceNotice(uint32_t id, const char* title, const char* description) {
+    AchievementsEvent notice = {.type = ACHIEVEMENTS_EVENT_NOTICE, .id = id,
+                                .title = title, .description = description};
+    A.eventFn(&notice, A.eventUser);
+    popupShown();
+}
+
+/* A warning can be listed without ever triggering during play. Give it the
+ * one opt-in popup on successful load, keeping service text out of the log. */
+static void showOptInPopup(void) {
+    if (!popupPending()) return;
     AchievementsEntry* entries = NULL;
-    int count = achievementsList(&entries);
-    int i = 0;
-    while (i < count && entries[i].bucket != ACHIEVEMENTS_BUCKET_NOTICE) ++i;
+    int count = A.eventFn != NULL ? achievementsList(&entries) : 0;
+    for (int i = 0; i < count; ++i) {
+        const AchievementsEntry* entry = &entries[i];
+        if (entry->bucket != ACHIEVEMENTS_BUCKET_NOTICE || (!entry->title[0] && !entry->description[0])) continue;
+        showServiceNotice(entry->id, entry->title, entry->description);
+        achievementsFreeList(entries);
+        return;
+    }
     achievementsFreeList(entries);
-    return i < count;
+    AchievementsSummary sum;
+    if (presentNotice != NULL && achievementsSummary(&sum)) {
+        presentNotice(N_("%d of %d achievements (casual)"), (int)sum.unlocked, (int)sum.coreTotal);
+        popupShown();
+    }
 }
 
 static void onManagedLoad(AchievementsResult result, int rawCode, const char* message, void* user) {
@@ -1075,13 +1092,7 @@ static void onManagedLoad(AchievementsResult result, int rawCode, const char* me
     if (result == ACHIEVEMENTS_OK) {
         A.statusKind = ACHIEVEMENTS_STATUS_READY;
         A.lastError = ACHIEVEMENTS_OK;
-        if (presentNotice != NULL && popupPending() && !hasServiceNotice()) {
-            AchievementsSummary sum;
-            if (achievementsSummary(&sum)) {
-                presentNotice(N_("%d of %d achievements (casual)"), (int)sum.unlocked, (int)sum.coreTotal);
-                popupShown();
-            }
-        }
+        showOptInPopup();
     } else {
         A.statusKind = ACHIEVEMENTS_STATUS_ERROR;
         A.lastError = result;
@@ -1699,12 +1710,7 @@ static void RC_CCONV onClientEvent(const rc_client_event_t* event, rc_client_t* 
      * reserved IDs from the score and never submits them as achievements. */
     if (event->achievement != NULL && event->achievement->id >= ACHIEVEMENT_WARNING_ID_MIN) {
         if (event->type == RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED && A.eventFn != NULL && popupPending()) {
-            AchievementsEvent notice = {.type = ACHIEVEMENTS_EVENT_NOTICE,
-                                        .id = event->achievement->id,
-                                        .title = event->achievement->title,
-                                        .description = event->achievement->description};
-            A.eventFn(&notice, A.eventUser);
-            popupShown();
+            showServiceNotice(event->achievement->id, event->achievement->title, event->achievement->description);
         }
         return;
     }

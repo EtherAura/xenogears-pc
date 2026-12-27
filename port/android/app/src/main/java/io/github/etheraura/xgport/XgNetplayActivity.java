@@ -10,8 +10,6 @@ import android.os.Process;
 import android.util.Log;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.animation.AlphaAnimation;
-import android.view.animation.Animation;
 
 import java.io.File;
 import java.io.FileWriter;
@@ -50,11 +48,6 @@ public final class XgNetplayActivity extends XgActivity {
         WindowInsetsController bars = waiting.getWindow().getInsetsController();
         bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         bars.hide(WindowInsets.Type.systemBars());
-        AlphaAnimation pulse = new AlphaAnimation(1f, 0.35f);
-        pulse.setDuration(700);
-        pulse.setRepeatMode(Animation.REVERSE);
-        pulse.setRepeatCount(Animation.INFINITE);
-        waiting.findViewById(R.id.connection_light).startAnimation(pulse);
     }
 
     @Override

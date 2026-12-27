@@ -16,37 +16,21 @@
         android:paddingHorizontal="24dp"
         android:paddingVertical="16dp">
 
-        <LinearLayout
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <View
-                android:id="@+id/preparing_light"
-                android:layout_width="8dp"
-                android:layout_height="8dp"
-                android:layout_marginEnd="10dp"
-                android:background="@drawable/menu_status_light"
-                android:importantForAccessibility="no" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:shadowColor="#302073"
-                android:shadowDx="1"
-                android:shadowDy="2"
-                android:shadowRadius="1"
-                android:text="@string/preparing_graphics"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp" />
-        </LinearLayout>
+            android:fontFamily="monospace"
+            android:shadowColor="#302073"
+            android:shadowDx="1"
+            android:shadowDy="2"
+            android:shadowRadius="1"
+            android:text="@string/preparing_graphics"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="18dp"
             android:layout_marginTop="6dp"
             android:fontFamily="monospace"
             android:shadowColor="#302073"

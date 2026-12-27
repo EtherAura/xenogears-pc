@@ -104,13 +104,16 @@ import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.DisplayCutout;
 import android.view.Display;
+import android.view.Gravity;
 import android.view.WindowManager;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.widget.Toast;
+import android.view.accessibility.AccessibilityManager;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -1012,8 +1015,43 @@ public class XgActivity extends SDLActivity {
         return colon >= 0 && colon + 1 < id.length() ? id.substring(colon + 1) : id;
     }
 
+    // A system toast can add the app icon. Keep these messages in the game's own window
+    // so that they take neither keyboard focus nor touches from the game.
+    private TextView feedback;
+    private final Runnable hideFeedback = () -> feedback.setVisibility(View.GONE);
+
     private void toast(String text) {
-        runOnUiThread(() -> Toast.makeText(this, text, Toast.LENGTH_LONG).show());
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (feedback == null) {
+                feedback = MenuLook.text(this, "", 16);
+                feedback.setBackgroundResource(R.drawable.menu_message_frame);
+                int x = MenuLook.dp(this, 24), y = MenuLook.dp(this, 16);
+                feedback.setPadding(x, y, x, y);
+                feedback.setMaxWidth(MenuLook.dp(this, 560));
+                feedback.setFocusable(false);
+                feedback.setClickable(false);
+                feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                layout.setMargins(x, y, x, x);
+                addContentView(feedback, layout);
+            }
+            feedback.removeCallbacks(hideFeedback);
+            feedback.setVisibility(View.VISIBLE);
+            feedback.setText(text);
+            AccessibilityManager manager = getSystemService(AccessibilityManager.class);
+            int timeout = manager != null
+                ? manager.getRecommendedTimeoutMillis(3500, AccessibilityManager.FLAG_CONTENT_TEXT) : 3500;
+            feedback.postDelayed(hideFeedback, timeout);
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (feedback != null) feedback.removeCallbacks(hideFeedback);
+        super.onDestroy();
     }
 
     // The game has quit (port/src/system/quit.c): the activity finishes and its task leaves
@@ -1038,7 +1076,6 @@ public class XgActivity extends SDLActivity {
             preparing = getLayoutInflater().inflate(R.layout.preparing_graphics, null);
             addContentView(preparing, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                                                                  ViewGroup.LayoutParams.MATCH_PARENT));
-            MenuLook.pulse(preparing.findViewById(R.id.preparing_light));
             Log.i(TAG, "graphics: the Preparing screen shown");
         });
     }
@@ -1046,7 +1083,6 @@ public class XgActivity extends SDLActivity {
     public void hidePreparing() {
         runOnUiThread(() -> {
             if (preparing == null) return;
-            preparing.clearAnimation();
             if (preparing.getParent() instanceof ViewGroup) ((ViewGroup) preparing.getParent()).removeView(preparing);
             preparing = null;
             Log.i(TAG, "graphics: the Preparing screen gone");

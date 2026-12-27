@@ -62,7 +62,8 @@ SDL_Window* presentCreateWindow(const char* title) {
 bool SDLCALL __wrap_SDL_Vulkan_LoadLibrary(const char* path) { (void)path; return !noVulkan; }
 bool SDLCALL __wrap_SDL_ShowSimpleMessageBox(SDL_MessageBoxFlags flags, const char* title, const char* message,
                                              SDL_Window* window) {
-    (void)flags; (void)title; (void)window;
+    if (flags & (SDL_MESSAGEBOX_ERROR | SDL_MESSAGEBOX_WARNING | SDL_MESSAGEBOX_INFORMATION)) abort();
+    (void)title; (void)window;
     printf("message box: %s\n", message);
     return true;
 }
