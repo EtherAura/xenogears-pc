@@ -1,7 +1,11 @@
 /* A Battling match's end (game/battling/arena.c): whose win brings the winner's screen, in every game mode, with and
- * without a Battle arena match; the screens that ask Rematch / Leave; what Rematch hands to Battling's next start, and
- * where that start finds its two Gears in the Gear select's list; and that the question's words stand clear of the
- * result's. The question itself is main/arena.c's (arenaprompttest), a stand-in here. */
+ * without a Battle arena match; the screens that ask Rematch / Leave, and their sounds; what Rematch hands to Battling's
+ * next start, and in what order, and where that start finds its two Gears in the Gear select's list; that the question's
+ * words stand clear of the result's; and that drawing them leaves the game's own text as it was, with polygons of their
+ * own for each display buffer. Also a match's start in the mode the menu asked for, and the modes where pad 2 has a
+ * player. The question itself is main/arena.c's (arenaprompttest), a stand-in here; the match's music is
+ * battlingsongtest's. */
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -41,16 +45,47 @@ OTag* battlingCurrentOt;
 
 static int asking, asked, solo;  /* the question is up; how often it was asked; one player decides alone */
 static int decision;             /* the players' next answer, PC_PROMPT_* */
+static int stepSound = PC_PROMPT_SOUND_NONE; /* and that step's sound */
+static int state = 1;            /* the question's: 1 they choose, 2 and 3 it is decided */
 static int players = 1;
+static int picks[2], readies[2];
+static int askedMode, askedLevel; /* the mode the menu asked for, and its COM level */
 static int rematches, leaves, resets;
+static u8 told[6];               /* the six entry bytes, as they were when the platform was told of a rematch */
+static char calls[80];           /* what was asked of the game and the platform, in order */
+#define CALLED(...) snprintf(calls + strlen(calls), sizeof calls - strlen(calls), __VA_ARGS__)
 static int lowest;               /* the lowest line of the question's words */
+
+enum { ROOM = 101 };             /* a frame's glyphs at most (drawBattlingChar), and the question's own polygons */
+static POLY_FT4* gamePolys;      /* the game's polygons, as the question's drawing found them, */
+static int gameRoom;             /* and how many of them the case has */
+static void *added[ROOM], *addedTo[ROOM]; /* the polygons drawn, and their ordering tables */
+static int addedCount;
 
 int pcArenaMatchOn(void) { return match; }
 void pcArenaLog(const char* fmt, ...) { (void)fmt; }
-void pcArenaMatchRematch(void) { rematches++; }
-void pcArenaMatchLeave(void) { leaves++; }
-void softReboot(void) { resets++; }
-void playBattlingSfx(s32 id) { (void)id; }
+void pcArenaMatchRematch(void) { /* an online session's platform keeps the entry bytes here */
+    const u8 now[6] = {battlingEntryParams, battlingEntryMatchType,  battlingEntryGear1,
+                       battlingEntryGear2,  battlingEntryWinsNeeded, battlingEntryComLevel};
+
+    memcpy(told, now, sizeof told);
+    rematches++;
+    CALLED("rematch;");
+}
+void pcArenaMatchLeave(void) {
+    leaves++;
+    CALLED("leave;");
+}
+void softReboot(void) {
+    resets++;
+    CALLED("reboot;");
+}
+void playBattlingSfx(s32 id) { CALLED("sound %#x;", id); }
+void startBattlingGearSelect(s32 m) { CALLED("Gear select %d;", m); }
+int pcArenaBattlingModeAsked(int* level) {
+    *level = askedLevel;
+    return askedMode;
+}
 
 int pcArenaPromptActive(void) { return asking; }
 void pcArenaPromptBegin(int alone) {
@@ -59,14 +94,15 @@ void pcArenaPromptBegin(int alone) {
     solo = alone;
 }
 int pcArenaPromptStep(int* sound) {
-    *sound = PC_PROMPT_SOUND_NONE;
+    *sound = stepSound;
     return decision;
 }
 int pcArenaPromptState(int* pick, int* ready, int* count) {
-    memset(pick, 0, 2 * sizeof *pick);
-    memset(ready, 0, 2 * sizeof *ready);
+    memcpy(pick, picks, sizeof picks);
+    memcpy(ready, readies, sizeof readies);
     *count = players;
-    return 1;
+    gamePolys = battlingGlyphPolys[battlingBufferIndex & 1];
+    return state;
 }
 
 void setBattlingTextPos(s32 x, s32 y) {
@@ -74,15 +110,34 @@ void setBattlingTextPos(s32 x, s32 y) {
     battlingTextY = (s16)y;
 }
 void setBattlingTextScale(s32 scale) { battlingTextScale = scale; }
-void setBattlingTextBlinkYellow(s32 on) { (void)on; }
+void setBattlingTextBlinkYellow(s32 on) { /* a yellow of the blink, or white */
+    battlingTextR = on ? 0x80 : 0xFF;
+    battlingTextG = 0xFF;
+    battlingTextB = on ? 0 : 0xFF;
+}
 s32 getBattlingTextWidth(u8* str) { return (s32)strlen((char*)str) * 20; }
 void printBattlingText(u8* str) { /* the font's glyphs are 18 lines high, its lines 20 apart */
-    battlingGlyphCount += (s32)strlen((char*)str);
+    POLY_FT4* polys = battlingGlyphPolys[battlingBufferIndex & 1];
+    int room = polys == gamePolys ? gameRoom : ROOM;
+
+    for (; *str != 0; str++) {
+        if (battlingGlyphCount < 0 || battlingGlyphCount >= room) {
+            EXPECTF(0, "no room for glyph %d", battlingGlyphCount);
+            break;
+        }
+        polys[battlingGlyphCount++].u0 = *str; /* the character itself, to be read back */
+    }
     if (battlingTextY + 18 > lowest) lowest = battlingTextY + 18;
     battlingTextY += 20;
 }
 void pcWideBattlingGlyphs(s32 first, s32 count, s32 side) { (void)first; (void)count; (void)side; }
-void AddPrim(void* ot, void* p) { (void)ot; (void)p; }
+void AddPrim(void* ot, void* p) {
+    if (addedCount < ROOM) {
+        added[addedCount] = p;
+        addedTo[addedCount] = ot;
+    }
+    addedCount++;
+}
 
 /* ---- the checks ---- */
 
@@ -113,11 +168,14 @@ static void winner(void) {
     }
 }
 
-/* Rematch: the same match, whoever won it, and again after it (its entry 4 with RUBBER BAND on, else 3); Leave: the
- * platform's, no new start. */
+/* Rematch: the same match, whoever won it, and again after it (its entry 4 with RUBBER BAND on, else 3), all six entry
+ * bytes written before the platform is told, and that before the soft reset; Leave: the platform's, no new start, and
+ * no entry byte written. */
 static void answers(void) {
     static const u8 matchTypes[MODES] = {[P1_VS_COM] = 4, [P1_VS_P2] = 3, [COM_VS_COM] = 5};
-    int k;
+    static u8* const afterKind[5] = {&battlingEntryMatchType, &battlingEntryGear1, &battlingEntryGear2,
+                                     &battlingEntryWinsNeeded, &battlingEntryComLevel};
+    int k, i;
 
     for (mode = P1_VS_COM; mode <= COM_VS_COM; mode++) {
         for (match = 1; match < 3; match++) {
@@ -139,15 +197,23 @@ static void answers(void) {
                 asking = rematches = leaves = resets = 0;
                 decision = PC_PROMPT_WAIT;
                 EXPECT(pcArenaBattlingVictory() == 1 && !rematches && !leaves && !resets && battlingEntryParams == 1);
+                for (i = 0; i < 5; i++) *afterKind[i] = 101 + i; /* values no answer writes */
+                memset(told, 0xEE, sizeof told);                 /* nor this one */
+                calls[0] = 0;
                 decision = k < 3 ? PC_PROMPT_REMATCH : PC_PROMPT_LEAVE;
                 EXPECT(pcArenaBattlingVictory() == 1);
+                EXPECTF(!strcmp(calls, k < 3 ? "rematch;reboot;" : "leave;"), "calls: %s", calls);
                 if (k < 3) {
+                    const u8 entry[6] = {k > 0 ? 4 : 3, matchTypes[mode], 7, 48, 2, 1};
+
+                    for (i = 0; i < 6; i++) EXPECTF(told[i] == entry[i], "entry byte %d told as %d", i, told[i]);
                     EXPECT(rematches == 1 && resets == 1 && leaves == 0);
                     EXPECT(battlingEntryParams == (k > 0 ? 4 : 3) && battlingEntryMatchType == matchTypes[mode]);
                     EXPECT(battlingEntryGear1 == 7 && battlingEntryGear2 == 48);
                     EXPECT(battlingEntryWinsNeeded == 2 && battlingEntryComLevel == 1);
                 } else {
                     EXPECT(leaves == 1 && rematches == 0 && resets == 0 && battlingEntryParams == 1);
+                    for (i = 0; i < 5; i++) EXPECTF(*afterKind[i] == 101 + i, "entry byte %d is %d", i + 1, *afterKind[i]);
                 }
             }
         }
@@ -294,12 +360,146 @@ static void hostile(void) {
     battlingBufferIndex = 0;
 }
 
+/* Each of the question's sounds is Battling's own for it; a step without one is silent. */
+static void sounds(void) {
+    static const char* const played[] = {
+        [PC_PROMPT_SOUND_NONE] = "",
+        [PC_PROMPT_SOUND_MOVE] = "sound 0x1e;",
+        [PC_PROMPT_SOUND_CONFIRM] = "sound 0x21;",
+        [PC_PROMPT_SOUND_CANCEL] = "sound 0x24;",
+    };
+
+    mode = battlingGameMode = P1_VS_P2;
+    match = 1;
+    com = 0;
+    decision = PC_PROMPT_WAIT;
+    for (stepSound = PC_PROMPT_SOUND_NONE; stepSound <= PC_PROMPT_SOUND_CANCEL; stepSound++) {
+        calls[0] = 0;
+        EXPECT(pcArenaBattlingVictory() == 1);
+        EXPECTF(!strcmp(calls, played[stepSound]), "step sound %d, calls: %s", stepSound, calls);
+    }
+    stepSound = PC_PROMPT_SOUND_NONE;
+}
+
+/* The question's drawing at its most, both players ready: polygons of its own in this frame's ordering table, with the
+ * game's polygons and text state as they were, in both display buffers, and none of one buffer's polygons in the
+ * other's frame. Once it is decided, nothing is drawn. */
+static void drawing(void) {
+    static const char glyphs[] = "READYPLAYER1REMATCHLEAVEREADYPLAYER2REMATCHLEAVE";
+    static POLY_FT4 game[2][ROOM], before[2][ROOM];
+    OTag tables[2];
+    void* first[48]; /* the polygons added for buffer 0 */
+    int buf, i, k, astray, games, shared;
+
+    mode = battlingGameMode = P1_VS_P2;
+    match = 1;
+    com = 0;
+    decision = PC_PROMPT_WAIT;
+    players = 2;
+    picks[1] = readies[0] = readies[1] = 1;
+    gameRoom = ROOM;
+    memset(game, 0x5A, sizeof game);
+    memcpy(before, game, sizeof game);
+    battlingCurrentOt = &tables[1];
+    for (state = 1; state <= 2; state++) {
+        for (buf = 0; buf < 2; buf++) {
+            char text[ROOM + 1] = "";
+
+            battlingBufferIndex = buf;
+            battlingGlyphPolys[0] = game[0];
+            battlingGlyphPolys[1] = game[1];
+            battlingGlyphCount = 40; /* none of these is what the drawing leaves behind */
+            battlingTextScale = 0x123;
+            battlingTextX = 0x155;
+            battlingTextY = 0x99;
+            battlingTextR = 0x11;
+            battlingTextG = 0x22;
+            battlingTextB = 0x33;
+            addedCount = astray = games = 0;
+            EXPECT(pcArenaBattlingVictory() == 1);
+            for (i = 0; i < addedCount && i < ROOM; i++) {
+                astray += addedTo[i] != &tables[1];
+                games += (uintptr_t)added[i] - (uintptr_t)game < sizeof game;
+                text[i] = ((POLY_FT4*)added[i])->u0;
+            }
+            EXPECTF(addedCount == (state == 1 ? 48 : 0), "state %d, buffer %d: %d glyphs", state, buf, addedCount);
+            EXPECTF(!strcmp(text, state == 1 ? glyphs : ""), "state %d, buffer %d: %s", state, buf, text);
+            EXPECTF(!astray && !games, "%d in another table, %d of the game's", astray, games);
+            if (state == 1 && buf == 0) memcpy(first, added, sizeof first);
+            if (state == 1 && buf == 1) {
+                for (i = shared = 0; i < 48; i++) {
+                    for (k = 0; k < 48; k++) shared += added[i] == first[k];
+                }
+                EXPECTF(!shared, "%d of buffer 0's polygons in buffer 1's frame", shared);
+            }
+            EXPECT(!memcmp(game, before, sizeof game));
+            EXPECT(battlingGlyphPolys[0] == game[0] && battlingGlyphPolys[1] == game[1]);
+            EXPECT(battlingGlyphCount == 40 && battlingTextScale == 0x123);
+            EXPECT(battlingTextX == 0x155 && battlingTextY == 0x99);
+            EXPECT(battlingTextR == 0x11 && battlingTextG == 0x22 && battlingTextB == 0x33);
+        }
+    }
+    state = players = 1;
+    picks[1] = readies[0] = readies[1] = gameRoom = 0;
+    battlingBufferIndex = 0;
+}
+
+/* A match's start in one of BONUS BATTLING's three modes: its Gear select, once, with the menus behind it on that mode.
+ * No mode asked for (0), or another's number: Battling's main menu, nothing changed. */
+static void openMode(void) {
+    static const char* const started[] = {"", "Gear select 1;", "Gear select 2;", "Gear select 3;", ""};
+    BattlingMenu menus[8];
+    BattlingSettings settings;
+    int i;
+
+    match = 1;
+    com = 0;
+    askedLevel = 2;
+    for (mode = MENU; mode <= PRACTICE; mode++) {
+        askedMode = mode;
+        battlingGameMode = MENU;
+        battlingSettings.m0_comLevel = 9;
+        for (i = 0; i < 8; i++) battlingMenus[i].m12_selected = 20 + i;
+        memcpy(menus, battlingMenus, sizeof menus);
+        memcpy(&settings, &battlingSettings, sizeof settings);
+        if (mode >= P1_VS_COM && mode <= COM_VS_COM) {
+            settings.m0_comLevel = 2;
+            menus[3].m12_selected = 0;        /* the main menu: BONUS BATTLING */
+            menus[4].m12_selected = mode - 1; /* BONUS BATTLING: the mode */
+        }
+        calls[0] = 0;
+        pcArenaBattlingOpenMode();
+        EXPECTF(!strcmp(calls, started[mode]), "calls: %s", calls);
+        EXPECT(!memcmp(&settings, &battlingSettings, sizeof settings));
+        EXPECT(!memcmp(menus, battlingMenus, sizeof menus));
+    }
+}
+
+/* Pad 2 has a player in PLAYER1 VS PLAYER2, and in a PRACTICE whose Gear 2 is not the COM's. */
+static void pad2(void) {
+    static const u8 plays[MODES][2] = {[P1_VS_P2] = {1, 1}, [PRACTICE] = {1, 0}}; /* by m6_p2Com */
+    int p2Com;
+
+    match = com = 0;
+    for (mode = 0; mode < MODES; mode++) {
+        for (p2Com = 0; p2Com < 2; p2Com++) {
+            battlingGameMode = mode;
+            battlingSettings.m6_p2Com = p2Com;
+            EXPECTF(pcBattlingPad2Playing() == plays[mode][p2Com], "m6_p2Com %d", p2Com);
+        }
+    }
+}
+
 int main(void) {
     winner();
     answers();
     gears();
     words();
     hostile();
+    sounds();
+    drawing();
+    openMode();
+    pad2();
     if (failures) {
         fprintf(stderr, "battlingendtest: %d of %d checks failed\n", failures, checks);
         return 1;

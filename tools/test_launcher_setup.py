@@ -97,8 +97,10 @@ class LauncherSetupTests(unittest.TestCase):
                                      "{data}/states", "{data}/bestiary*.txt", "{data}/settings.ini.bookmarks"])
         self.assertTrue(all(path.startswith("{data}/") and ".." not in path for path in saves), saves)
         held = "".join(source(f"port/src/{name}") for name in ("card/image.c", "system/settings.c", "system/statefile.c",
-                                                               "extras/bestiary_record.c", "extras/shell.cpp"))
-        for written in ("card%d.mcd", '"settings.ini"', '"states/', '"bestiary-%08x.txt"', '".bookmarks"'):
+                                                               "extras/bestiary_record.c", "system/gameid.c",
+                                                               "extras/shell.cpp"))
+        for written in ("card%d.mcd", '"settings.ini"', '"states/', 'gameRecordPath("bestiary", id)', '"%s-%08x.txt"',
+                        '".bookmarks"'):
             self.assertIn(written, held)
         self.assertNotIn("state.key", " ".join(saves), "the key is this copy's alone")
 

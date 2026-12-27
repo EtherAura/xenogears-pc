@@ -17,6 +17,7 @@ void pcBestiaryGameChanged(unsigned id, int fresh, int assigned) {
     (void)id, (void)fresh, (void)assigned;
     changes++;
 }
+const char* settingsPath(void) { return NULL; } /* no record's file here */
 
 int main(void) {
     static u8 saveData[0x2000];

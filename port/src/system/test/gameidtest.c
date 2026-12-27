@@ -9,7 +9,9 @@
 #include "common.h"
 #include "pc_gameid.h"
 #include "system/gameid.h"
+#include "system/readlines.h"
 #include "system/savestate.h"
+#include "system/settings.h"
 
 /* A state of gameid.c's part: each chunk's tag, place and size kept
  * (savestate.c's format aside). Strong over savestate.h's weak declarations. */
@@ -47,8 +49,66 @@ void pcBestiaryGameChanged(unsigned id, int fresh, int isAssigned) {
     lastFresh = fresh;
 }
 
+/* The list of the lines read hears of the same changes, and which kind each is. */
+static int lineChanges[3];
+static int lastEvent;
+static unsigned linesId;
+static int linesFresh;
+void readLinesGame(unsigned id, int fresh, int event) {
+    lineChanges[event]++;
+    lastEvent = event;
+    linesId = id;
+    linesFresh = fresh;
+}
+
+static const char* settingsFile;
+const char* settingsPath(void) { return settingsFile; }
+
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+static int recordIs(const char* settings, const char* name, unsigned id, const char* want) {
+    settingsFile = settings;
+    char* path = gameRecordPath(name, id);
+    int same = path != NULL && want != NULL ? strcmp(path, want) == 0 : path == NULL && want == NULL;
+    free(path);
+    return same;
+}
+
+/* A record's file is beside settings.ini, under the game's id. */
+static void testRecordPath(void) {
+    CHECK(recordIs("/a.b/c/settings.ini", "bestiary", 0xBEEF, "/a.b/c/bestiary-0000beef.txt"));
+    CHECK(recordIs("/a.b/c/settings.ini", "lines", 0xFFFFFFFFu, "/a.b/c/lines-ffffffff.txt"));
+    CHECK(recordIs("/a.b/c/settings.ini", "bestiary", 0, "/a.b/c/bestiary.txt"));
+    CHECK(recordIs("settings.ini", "lines", 0, "lines.txt"));
+    CHECK(recordIs("settings.ini", "lines", 1, "lines-00000001.txt"));
+    CHECK(recordIs("", "lines", 1, NULL));
+    CHECK(recordIs(NULL, "lines", 0, NULL));
+}
+
+/* Each kind of change by its name: a new game, a load (a save's or a state's), the first save's number. */
+static void testLinesHook(void) {
+    static u8 data[0x1F00];
+    static XgState st;
+    memset(data, 0, sizeof(data));
+    memset(lineChanges, 0, sizeof(lineChanges));
+    pcGameIdNewGame();
+    CHECK(lineChanges[READLINES_NEW_GAME] == 1 && linesId == 0 && linesFresh == 1);
+    pcGameIdSaveTail(data);
+    CHECK(lineChanges[READLINES_NUMBERED] == 1 && linesId == portGameId() && linesId != 0 && linesFresh == 1);
+    pcGameIdSaveTail(data);
+    CHECK(lineChanges[READLINES_NUMBERED] == 1 && lineChanges[READLINES_LOADED] == 0);
+    pcGameIdLoadTail(data);
+    CHECK(lineChanges[READLINES_LOADED] == 1 && linesId == portGameId() && linesFresh == 0);
+    memset(&st, 0, sizeof st);
+    gameIdStateIo(&st);
+    CHECK(lineChanges[READLINES_LOADED] == 1);
+    st.at = 0;
+    st.loading = 1;
+    gameIdStateIo(&st);
+    CHECK(lineChanges[READLINES_LOADED] == 2 && lastEvent == READLINES_LOADED);
+    CHECK(lineChanges[READLINES_NEW_GAME] == 1 && lineChanges[READLINES_NUMBERED] == 1);
+}
 
 /* Whether every byte of a save's data outside [from, to) is v. */
 static int restIs(const u8* data, int from, int to, u8 v) {
@@ -253,6 +313,8 @@ int main(void) {
     CHECK(portGameCleared() == 0);
 
     testCleared();
+    testLinesHook();
+    testRecordPath();
 
     printf(failures ? "gameidtest: %d failure(s)\n" : "gameidtest: ok\n", failures);
     return failures != 0;

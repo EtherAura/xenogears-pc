@@ -923,7 +923,7 @@ static int ownParty(int* cardsRead) {
         *cardsRead = 1;
         /* (ready-made heroes' tables from the session's image, as its codes: the game may not have opened its disc) */
         if (!pcArenaPackSave(N.save, N.haveCodes ? N.codes : NULL, sessionImage, &N.party)) {
-            say("--save %s: no party from that save", N.save);
+            say("--save %s: no party can be made from it", N.save); /* a save's word or heroes': arena.c said why */
             status("over ownparty %d 255", XG_PARTY_BAD_SAVE);
             return 0;
         }

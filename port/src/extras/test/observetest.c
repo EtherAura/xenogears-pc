@@ -13,7 +13,60 @@ XgSandbox* xgSandboxCurrent(void) { return inside ? (XgSandbox*)1 : NULL; }
 uint32_t hwVSyncCount(void) { return 1234; }
 uint16_t fontPalettes[32] = {0, 0x7fff, 0x42};
 #include "test/check.h"
+/* The list of the lines read, and what keeps a window off it. */
+static int signs, scene, online, match = -1, noted;
+static const unsigned char* hashed;
+static int hashedSize, hashedLead;
+static uint8_t* heapEnd;
+static uint8_t font[14];
+static int fontLoaded;
+uint8_t* rawFieldDialogBundle;
+uint8_t* pcHeapBlockEnd(const void* p) { return p == rawFieldDialogBundle ? heapEnd : NULL; }
+uint8_t* getFontData(void) { return fontLoaded ? font : NULL; }
+int portSceneReplayActive(void) { return scene; }
+int netplayActive(void) { return online; }
+int pcMinigameMatch(int* terms) { (void)terms; return match; }
+int readLinesOn(void) { return signs; }
+uint64_t readLinesHash(const unsigned char* text, int size, int lead) { hashed=text; hashedSize=size; hashedLead=lead; return 77; }
+void readLinesNote(uint64_t line) { if (line==77) noted++; }
+/* Whether opening a window with that line notes it. */
+static int notes(int dialog) {
+    static int window;
+    int before=noted;
+    pcObserveWindow(&window,1,2,dialog);
+    return noted-before;
+}
+static int linesRead(void) {
+    /* 3 texts (the number is the last one's), their offsets (the last two go back), their windows' sizes, the texts */
+    static uint8_t table[] = {2,0,0,0, 18,0, 16,0, 20,0, 20,3,20,3,20,3, 0x20,0, 0x21,0, 0x22,0};
+    const int size = sizeof(table);
+    font[4]=0xFE;
+    CHECK(!notes(0)); signs=1; CHECK(!notes(0)); /* no room, no font */
+    rawFieldDialogBundle=table; heapEnd=table+size; CHECK(!notes(0));
+    fontLoaded=1;
+    CHECK(notes(0)==1 && hashed==table+18 && hashedSize==size-18 && hashedLead==0xFE);
+    font[4]=0xF8; font[5]=1;
+    CHECK(notes(1)==1 && hashed==table+16 && hashedSize==size-16 && hashedLead==0x1F8);
+    CHECK(notes(2)==1 && hashed==table+20 && hashedSize==2);
+    CHECK(!notes(3) && !notes(-1) && !notes(0x7FFFFFFF) && !notes(-0x7FFFFFFF-1)); /* not in the table */
+    signs=0; CHECK(!notes(0)); signs=1;
+    inside=1; CHECK(!notes(0)); inside=0;
+    drawing=1; CHECK(!notes(0)); drawing=0;
+    scene=1; CHECK(!notes(0)); scene=0;
+    online=1; CHECK(!notes(0)); online=0;
+    match=0; CHECK(!notes(0)); match=4; CHECK(!notes(0)); match=-1;
+    CHECK(notes(0)==1);
+    /* a table that is no table: offsets into its header or past its end, a number past its size, no block */
+    table[4]=9; CHECK(!notes(0)); table[4]=(uint8_t)size; CHECK(!notes(0)); table[4]=0xFF; table[5]=0xFF; CHECK(!notes(0));
+    table[4]=18; table[5]=0; CHECK(notes(0)==1);
+    table[3]=0x80; CHECK(!notes(0)); table[3]=0; table[0]=9; CHECK(!notes(0)); table[0]=2;
+    table[0]=table[1]=0xFF; CHECK(!notes(0)); table[0]=2; table[1]=0; CHECK(notes(0)==1); /* FFFF: a room without texts */
+    heapEnd=table+5; CHECK(!notes(0)); heapEnd=NULL; CHECK(!notes(0));
+    signs=0;
+    return 0;
+}
 int main(void) {
+    if (linesRead()) return 1;
     XgTrace t;
     XgHistory h;
     uint16_t pixels[13*16];

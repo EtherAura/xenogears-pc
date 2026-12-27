@@ -13,6 +13,10 @@ int portGameFresh(void);
  * clear record in the free tail) and in save states; a new game is not. */
 int portGameCleared(void);
 void pcGameIdSetCleared(int cleared);
+/* The file of a game's own record: <name>-<id>.txt beside settings.ini, or
+ * <name>.txt for id 0 (the saves without one share it). The caller frees it.
+ * NULL without a settings file or memory: nothing on disk. */
+char* gameRecordPath(const char* name, unsigned id);
 /* A record keeper's hook (weak, the extras' bestiary): the game changed
  * (a new game, a loaded save, a save state), or the running game was just
  * given its id (assigned 1): its records move under that id. Weak for the

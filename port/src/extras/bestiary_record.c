@@ -54,20 +54,8 @@ static char* join(const char* a, size_t n, const char* b) {
     return out;
 }
 
-/* bestiary-<id>.txt, or bestiary.txt for id 0, beside settings.ini. The
- * caller frees it. NULL without a settings file or memory: nothing on disk. */
-static char* pathOf(unsigned id) {
-    const char* settings = settingsPath();
-    if (settings == NULL || settings[0] == '\0') return NULL;
-    const char* slash = strrchr(settings, '/');
-#ifdef _WIN32
-    const char* back = strrchr(settings, '\\');
-    if (back != NULL && (slash == NULL || back > slash)) slash = back;
-#endif
-    char name[32] = "bestiary.txt";
-    if (id != 0) snprintf(name, sizeof(name), "bestiary-%08x.txt", id);
-    return join(settings, slash != NULL ? (size_t)(slash - settings + 1) : 0, name);
-}
+/* bestiary-<id>.txt, or bestiary.txt for id 0 (system/gameid.h). */
+static char* pathOf(unsigned id) { return gameRecordPath("bestiary", id); }
 
 /* r takes over path and frees the one it had. */
 static void setPath(Record* r, char* path) {

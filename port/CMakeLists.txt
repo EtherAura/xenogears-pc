@@ -644,8 +644,9 @@ xg_port_test(rumbletest src/system/test/rumbletest.c PORT src/system/rumble.c sr
 # quitNow made during the shutdown; its hooks recorded, no thread (quitInit is never called).
 xg_port_test(quittest src/system/test/quittest.c PORT src/system/quit.c LIBS SDL3::SDL3)
 # The soft reset (system/reset.c) clears main's BSS offline and restores data and BSS online.
-# Check hook order and event reuse across resets with libapi.c included and hw calls stubbed.
-xg_port_test(resettest src/system/test/resettest.c PORT src/system/reset.c)
+# Check hook order and event reuse across resets with libapi.c included and hw calls stubbed, and that a draw
+# left open does not keep the exact vertex positions (gte/precision.c) from ageing.
+xg_port_test(resettest src/system/test/resettest.c PORT src/system/reset.c src/gte/precision.c)
 # The free camera's test switches (system/freecam.c whole, xg-xil4q): wrap() always returns, non-finite and
 # out-of-range XG_FREECAM/XG_WORLDCAM fields refused or held to the ranges, bad XG_FREECAM_SWEEP refused.
 xg_port_test(freecamtest src/system/test/freecamtest.c PORT src/system/settings.c LIBS SDL3::SDL3 m)

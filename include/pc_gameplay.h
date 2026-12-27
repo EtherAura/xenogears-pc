@@ -58,6 +58,13 @@ void pcGameplayBattleStart(int config, int chained);
  * one when it is a song that can be heard, else id. No random draws. */
 int pcGameplayBattleMusic(void);
 int pcFieldBattleMusic(int id);
+/* The world map's (the same file). Leaving for a battle: 1 when its song goes
+ * on, with a stopped copy of it in savedMusicInstance; 0 when the battle's own
+ * is to play (a gauntlet's always does). Coming back: 1 when the world map's
+ * song is still the one loaded; it reads only the game's memory, so it is
+ * right after a loaded state, whatever the switch says now. */
+int pcWorldBattleMusicKeep(void);
+int pcWorldMusicKept(void);
 /* What a score is, by its own name (port/src/game/main/songkind.c). */
 enum {
     PC_SCORE_NONE,   /* no score, or one without a name */

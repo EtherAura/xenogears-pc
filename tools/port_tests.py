@@ -1184,6 +1184,14 @@ class Runner:
             self.run("mdectest-retail", b / "mdectest", *discs, target="mdectest", expect=r"with retail frames")
         else:
             self.skip("mdectest-retail", "needs all four US and JP disc images in bin/")
+        # Ready-made heroes from the game's own files (card/heroes_game.c): both discs of the build's release
+        # give the same ones; the other release's disc, where it is here, gives none.
+        own, other = ("Japan", "USA") if build_version(b) == "JP" else ("USA", "Japan")
+        pair, foreign = [disc(own, n) for n in (1, 2)], disc(other, 1)
+        if all(x.exists() for x in pair) or self.listing:
+            self.run("heroesdisctest", b / "heroesdisctest", *pair, *([foreign] if foreign.exists() else []))
+        else:
+            self.skip("heroesdisctest", f"needs both {own} disc images in bin/")
         # The gallery's movie captions (xg-5r34, port/src/extras/test/gallery_subtitles.py): scripted
         # runs of the extras on both releases' discs; each caption, its movie and frame against the images.
         if not build_extras(b):

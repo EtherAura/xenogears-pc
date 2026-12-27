@@ -59,53 +59,75 @@ void gtePrecisionEndDraw(void) {
     if (pendingDraws) pendingDraws--;
 }
 
-void gtePrecisionRecord(void* addr, const GtePrecise* vertex) {
-    if (!enabled) return;
+/* The slot to record an address in: its own, even past a stale one; else the
+ * first stale or empty one of its sequence. -1 when none can be taken. */
+static int recordSlot(const void* addr) {
     unsigned first = hash(addr);
-    int freeSlot = -1;
+    int stale = -1;
     for (unsigned i = 0; i < PROBES; i++) {
         unsigned slot = (first + i * PROBE_STEP) & (SLOTS - 1);
         const void* a = entries.addr[slot];
-        if (a == addr) {
-            freeSlot = (int)slot;
-            break;
-        }
-        if (!a) {
-            if (freeSlot < 0) freeSlot = (int)slot;
-            break;
-        }
-        if (freeSlot < 0 && epoch - entries.epoch[slot] > MAX_AGE) freeSlot = (int)slot;
+        if (a == addr) return (int)slot;
+        if (!a) return stale < 0 ? (int)slot : stale;
+        if (stale < 0 && epoch - entries.epoch[slot] > MAX_AGE) stale = (int)slot;
     }
-    if (freeSlot >= 0) {
-        entries.addr[freeSlot] = addr;
-        entries.epoch[freeSlot] = epoch;
-        entries.vertex[freeSlot] = *vertex;
+    return stale;
+}
+
+static void record(const void* addr, const GtePrecise* vertex) {
+    int slot = recordSlot(addr);
+    if (slot < 0) return;
+    entries.addr[slot] = addr;
+    entries.epoch[slot] = epoch;
+    entries.vertex[slot] = *vertex;
+}
+
+/* The slot that holds an address, -1 when none does. */
+static int ownSlot(const void* addr) {
+    unsigned first = hash(addr);
+    for (unsigned i = 0; i < PROBES; i++) {
+        unsigned slot = (first + i * PROBE_STEP) & (SLOTS - 1);
+        const void* a = entries.addr[slot];
+        /* An empty slot ends the probe: recordSlot gives an address the first
+         * empty or stale slot of its sequence and no slot is ever emptied
+         * (only the whole table is cleared), so an address recorded past an
+         * empty slot cannot exist. */
+        if (!a) return -1;
+        if (a == addr) return (int)slot;
     }
+    return -1;
+}
+
+/* An address's vertex in the table, NULL when it has none for this word. */
+static const GtePrecise* findVertex(const void* addr, u32 word) {
+    int slot = ownSlot(addr);
+    if (slot < 0 || epoch - entries.epoch[slot] > MAX_AGE) return NULL;
+    const GtePrecise* p = &entries.vertex[slot];
+    return p->valid && p->word == word ? p : NULL;
+}
+
+/* The address keeps its slot and its age, and one without a slot takes none. */
+static void forget(const void* addr) {
+    int slot = ownSlot(addr);
+    if (slot >= 0) entries.vertex[slot].valid = 0;
+}
+
+/* A found vertex is copied within the table: its slot is not stale, so only
+ * its own address (dst == src) can be recorded over it. */
+static void copyVertex(const void* dst, const GtePrecise* found) {
+    if (found) record(dst, found);
+    else forget(dst);
+}
+
+void gtePrecisionRecord(void* addr, const GtePrecise* vertex) {
+    if (enabled) record(addr, vertex);
 }
 
 int gtePrecisionLookup(const void* addr, u32 word, GtePrecise* out) {
-    if (!enabled) return 0;
-    unsigned first = hash(addr);
-    for (unsigned i = 0; i < PROBES; i++) {
-        unsigned slot = (first + i * PROBE_STEP) & (SLOTS - 1);
-        const void* a = entries.addr[slot];
-        /* An empty slot ends the probe: gtePrecisionRecord puts an address in
-         * the first empty or stale slot of its sequence and never empties one
-         * (only the whole table is cleared), so an address recorded past an
-         * empty slot cannot exist. */
-        if (!a) return 0;
-        if (a == addr) {
-            if (epoch - entries.epoch[slot] <= MAX_AGE) {
-                const GtePrecise* p = &entries.vertex[slot];
-                if (p->valid && p->word == word) {
-                    *out = *p;
-                    return 1;
-                }
-            }
-            return 0;
-        }
-    }
-    return 0;
+    const GtePrecise* p = enabled ? findVertex(addr, word) : NULL;
+    if (!p) return 0;
+    *out = *p;
+    return 1;
 }
 
 /* Lit colours (metal sheen, xg-rgcf.5.30): the addresses the game stored a
@@ -145,44 +167,22 @@ int gteLitLookup(const void* addr) {
 void gteLitNewScene(void) { litEpoch++; }
 
 void gtePrecisionForget(const void* addr) {
-    if (!enabled) return;
-    unsigned first = hash(addr);
-    for (unsigned i = 0; i < PROBES; i++) {
-        unsigned slot = (first + i * PROBE_STEP) & (SLOTS - 1);
-        const void* a = entries.addr[slot];
-        if (!a) return;
-        if (a == addr) {
-            entries.vertex[slot].valid = 0;
-            return;
-        }
-    }
+    if (enabled) forget(addr);
 }
 
 void gteCopyPrecision(void* dst, const void* src) {
     if (!enabled) return;
     u32 a, b;
-    GtePrecise p = {0};
     memcpy(&a, src, 4);
     memcpy(&b, dst, 4);
-    if (a == b && gtePrecisionLookup(src, a, &p)) {
-        gtePrecisionRecord(dst, &p);
-    } else {
-        gtePrecisionForget(dst);
-    }
+    copyVertex(dst, a == b ? findVertex(src, a) : NULL);
 }
 
 void gteCopySxy(void* dst, const void* src) {
     u32 word;
     memcpy(&word, src, sizeof word);
     memcpy(dst, &word, sizeof word);
-    if (enabled) {
-        GtePrecise p = {0};
-        if (gtePrecisionLookup(src, word, &p)) {
-            gtePrecisionRecord(dst, &p);
-        } else {
-            gtePrecisionForget(dst);
-        }
-    }
+    if (enabled) copyVertex(dst, findVertex(src, word));
 }
 
 /* The field's drawn view's fraction (xg-ugy.9; include/gte_pc.h): the camera's translation

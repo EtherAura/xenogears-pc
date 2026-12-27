@@ -271,6 +271,7 @@ XG_STUB_PREFIX                    tool      path   check_dav1d_mingw.py: its stu
 XG_SWEEP_LOG                      developer path   the game-side sweep collectors' lines written to this file
 XG_SWEEP_PICTURE                  developer flag   with XG_SWEEP_LOG: the picture lines too
 XG_SWEEP_STOP                     developer int    quit after the n-th sweep frame line
+XG_TALK_SIGNS                     developer flag   groundwork for speech signs: the lines on screen in rooms are kept for each of the player's games, in lines-<id>.txt beside settings.ini (system/readlines.h)
 XG_TEST_BUILD                     tool      path   gates.sh: the tests' US build
 XG_TEST_BUILD_JP                  tool      path   gates.sh: the tests' JP build
 XG_TEST_FROM_HOST                 tool      text   test_xgrun.py: a variable of the caller's that a headless run keeps

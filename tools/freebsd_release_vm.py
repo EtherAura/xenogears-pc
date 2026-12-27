@@ -19,10 +19,11 @@ part way (the cutter's timeout) is kept in the guest and goes on at the next run
 
 SIGTERM, SIGHUP or SIGINT stops the current step, cleans up as a failure would (a guest this run started is shut
 down, --out holds the pair or nothing of this run's) and exits 128 plus the signal's number; more of them do not cut
-the cleanup short. The guest is asked to shut down at once (only a virsh start or a look into the fetched package ends
-first) and stopped hard after 120 s (60 looks, 2 s apart); each virsh call has a limit of 120 s of its own, and
-normally answers at once. SIGKILL cannot be handled and leaves the guest on, so a caller sends SIGTERM first and
-gives the cleanup 180 s before it.
+the cleanup short. The guest is asked to shut down at once and stopped hard when it is not seen to be off 120 s later.
+Even with every virsh call hanging this takes 170 s at most (20 s for the request, the 120 s, 30 s for the hard stop);
+the log says so when the guest may still be on. SIGKILL cannot be handled and leaves the guest on, so a caller sends
+SIGTERM first and gives the cleanup 180 s before it. Only a virsh start under way ends before the cleanup begins: it
+normally returns at once, but one that hangs adds up to its own limit of 120 s, which takes 300 s to cover.
 """
 from __future__ import annotations
 
@@ -104,7 +105,7 @@ class Stop:
         if self.signum and not self.closing:
             raise Stopped
 
-    def run(self, command: list[str], timeout: int, data=None, whole: bool = False,
+    def run(self, command: list[str], timeout: float, data=None, whole: bool = False,
             **kw) -> subprocess.CompletedProcess:
         """subprocess.run, ended by a signal: the command is killed and Stopped raised. A WHOLE one runs to its end,
         and the next check raises."""
@@ -159,11 +160,13 @@ class Guest:
         self.log = log
         self.booted = False
 
-    def virsh(self, *args: str, check: bool = True, whole: bool = False) -> subprocess.CompletedProcess:
-        # In a session of its own: a signal to the driver's process group must not end a power command.
-        proc = STOP.run(["virsh", "-c", self.config["uri"], *args], timeout=120, whole=whole, text=True,
-                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        if check and proc.returncode:
+    def virsh(self, *args: str, whole: bool = False, timeout: float = 120) -> subprocess.CompletedProcess:
+        # In a session of its own: a signal to the driver's process group must not end a power command. Untranslated:
+        # the states are compared as words.
+        proc = STOP.run(["virsh", "-c", self.config["uri"], *args], timeout=timeout, whole=whole, text=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                        env={**os.environ, "LC_ALL": "C"})
+        if proc.returncode:
             raise BuildError(f"virsh {' '.join(args)}: {proc.stderr.strip()[-300:]}")
         return proc
 
@@ -206,18 +209,38 @@ class Guest:
         if self.ssh("uname -r").stdout.decode().split(".", 1)[0] != "15":
             raise BuildError("the guest is not FreeBSD 15")
 
+    def attempt(self, action: str, limit: float) -> tuple[str, str]:
+        """A virsh call of the cleanup, which goes on whatever comes of it: what it printed, and why it failed."""
+        try:
+            return self.virsh(action, self.config["domain"], timeout=limit).stdout.strip(), ""
+        except (BuildError, OSError, subprocess.SubprocessError) as error:
+            return "", str(error)
+
     def down(self) -> None:
+        """Shut down a guest this run started, within 170 s whatever virsh does (the docstring above). Only the state
+        "shut off" counts as off. Nothing is logged before the hard stop: a log that fails must not prevent it."""
         STOP.closing = True
         if not self.booted:
             return
-        self.virsh("shutdown", self.config["domain"], check=False)
-        for _ in range(60):
-            if self.virsh("domstate", self.config["domain"], check=False).stdout.strip() != "running":
+        end = time.monotonic() + 170
+        _, refused = self.attempt("shutdown", 20)  # the guest may have got a request that failed: it has its time too
+        wait = min(time.monotonic() + 120, end - 30)
+        found = "the guest's state could not be read"
+        while (left := wait - time.monotonic()) > 0:
+            state, error = self.attempt("domstate", min(10, left))
+            if state == "shut off":
                 self.log("shut the guest down again")
                 return
+            if state:
+                found = "the guest did not shut down in 120 s" + (f" ({refused})" if refused else "")
+            else:
+                found = f"the guest's state could not be read ({error or 'virsh domstate said nothing'})"
             time.sleep(2)
-        self.virsh("destroy", self.config["domain"], check=False)
-        self.log("the guest did not shut down in 120 s: stopped it")
+        _, error = self.attempt("destroy", max(end - time.monotonic(), 20))  # 20: should this process have been held up
+        if error:
+            self.log(f"{found}, and the hard stop failed ({error}): the guest may still be on")
+        else:
+            self.log(f"{found}: stopped it")
 
 
 def source_archive(tag: str, given: Path | None, scratch: Path) -> Path:
@@ -273,10 +296,12 @@ def overlay_tar(folder: Path) -> tuple[bytes, list[str]]:
 
 def check_package(pkg: Path, version: str) -> None:
     """The package as it came back: its manifest's name and version, and only the expected paths."""
-    listed = subprocess.run(["bsdtar", "-tf", str(pkg)], capture_output=True, text=True, timeout=120)
+    listed = STOP.run(["bsdtar", "-tf", str(pkg)], timeout=120, text=True, stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE)
     if listed.returncode:
         raise BuildError(f"{pkg.name}: not a package ({listed.stderr.strip()[-200:]})")
-    meta = subprocess.run(["bsdtar", "-xOf", str(pkg), "+MANIFEST"], capture_output=True, timeout=120)
+    meta = STOP.run(["bsdtar", "-xOf", str(pkg), "+MANIFEST"], timeout=120, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE)
     if meta.returncode:
         tail = meta.stderr.decode(errors="replace").strip()[-200:]
         raise BuildError(f"{pkg.name}: could not extract +MANIFEST (exit {meta.returncode}): {tail}")

@@ -1390,6 +1390,21 @@ static int heroWord(const char* word, XgHeroAsk* ask) {
     return ask->members[0] != XG_PARTY_NONE && *word == '\0';
 }
 
+/* Ready-made heroes in the log, "Fei, Citan (0,2)": the port's own names of the ids 0-10 (a record's are the game's
+ * character codes). Empty places are left out. */
+static void logHeroes(const XgPartyRecord* r, int level) {
+    static const char* const heroNames[] = {"Fei",      "Elly",    "Citan", "Bart",          "Billy",           "Rico",
+                                            "Emeralda", "Chu-Chu", "Maria", "Citan (sword)", "Emeralda (adult)"};
+    char names[64] = "", ids[16] = "";
+    for (int k = 0; k < r->m3_count; k++) {
+        int id = r->m4_members[k];
+        size_t n = strlen(names), i = strlen(ids);
+        snprintf(names + n, sizeof names - n, "%s%s", k > 0 ? ", " : "", heroNames[id]);
+        snprintf(ids + i, sizeof ids - i, "%s%d", k > 0 ? "," : "", id);
+    }
+    pcArenaLog("party vs party: ready-made heroes at level %d: %s (%s)", level, names, ids);
+}
+
 /* Ready-made heroes in a save's place: made with the disc's tables (pcArenaPackSave's disc), no card asked. */
 static int packHeroes(const char* word, const uint8_t* codes, const char* disc, XgPartyRecord* out) {
     XgHeroAsk ask;
@@ -1406,8 +1421,7 @@ static int packHeroes(const char* word, const uint8_t* codes, const char* disc, 
         fprintf(stderr, "arena: %s: %s\n", word, why.text);
         return 0;
     }
-    pcArenaLog("party vs party: ready-made heroes at level %d, members %d,%d,%d", ask.level, out->m4_members[0],
-               out->m4_members[1], out->m4_members[2]);
+    logHeroes(out, ask.level);
     return 1;
 }
 

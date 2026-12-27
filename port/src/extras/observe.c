@@ -3,11 +3,16 @@
  * two-byte JP glyphs. It never decodes ahead or calls the text printer. */
 #define PC_OBSERVE_DEFINE /* this file defines them: not weak here (include/pc_observe.h) */
 #include "observe.h"
+#include "pc_minigame.h"
 #include "pc_photo.h"
 #include "sandbox.h"
 #include "system/hw.h"
 #include "system/env.h"
+#include "system/netplay.h"
+#include "system/readlines.h"
+#include "system/start.h"
 #include "main/dialog.h"
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -59,10 +64,32 @@ static Window* find(const void* window) {
     for (int i = 0; i < 4; i++) if (windows[i].window == window) return &windows[i];
     return NULL;
 }
+extern u8* rawFieldDialogBundle;      /* src/field: the room's texts */
+u8* pcHeapBlockEnd(const void* p);    /* src/main/heap.c */
+/* The line goes on the list of those read (system/readlines.h): the room's own
+ * text, whichever the player chose to see (getDialogParamPointer). A gallery
+ * scene, an online session and a minigame match (its prompt opens as line 0)
+ * are not the player's game. */
+static void noteLine(int dialog) {
+    if (!readLinesOn() || portSceneReplayActive() || netplayActive() || pcMinigameMatch(NULL) >= 0) return;
+    const uint8_t* table = rawFieldDialogBundle;
+    const uint8_t* font = getFontData();
+    const uint8_t* end = table ? pcHeapBlockEnd(table) : NULL;
+    ptrdiff_t size = end ? end - table : 0;
+    if (!font || size < 6 || size > INT32_MAX || dialog < 0) return;
+    /* The table's number is its last entry's (getDialogParam0 finds the window
+     * sizes after that one's offset): there is one more entry than it says. */
+    uint32_t last = table[0] | table[1] << 8 | table[2] << 16 | (uint32_t)table[3] << 24;
+    if (last > (uint32_t)(size - 6) / 2 || (uint32_t)dialog > last) return;
+    int at = table[4 + 2 * dialog] | table[5 + 2 * dialog] << 8;
+    if ((uint32_t)at < 6 + 2 * last || at >= size) return;
+    readLinesNote(readLinesHash(table + at, (int)size - at, font[4] | font[5] << 8));
+}
 void pcObserveWindow(const void* window, int field, int actor, int dialog) {
     if (pcPhotoDrawing()) return;
     configure();
     if (xgSandboxCurrent()) return;
+    noteLine(dialog);
     Window* w = find(window);
     if (!w) { for (int i = 0; i < 4; i++) if (!windows[i].window) { w = &windows[i]; break; } }
     if (w) *w = (Window){window, field, actor, dialog, -1, -1, -1, 0};

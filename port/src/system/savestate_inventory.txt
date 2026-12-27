@@ -490,6 +490,7 @@ system/gameid.c gameId state the running game's identity (its records follow it)
 system/gameid.c gameFresh state
 system/gameid.c gameCleared state the running game was cleared (its saves carry the clear record)
 system/gameid.c serial host a nonce for new ids (newId's)
+system/readlines.c * host the lines read in each of the player's games: files of their own, and no state takes a line back
 system/gameplay.c autoWaiting state
 system/gameplay.c battleClass state
 system/gameplay.c dialogueNext state

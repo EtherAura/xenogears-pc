@@ -9,7 +9,8 @@
  * main's reset, etcSoftReset lets ResetCallback start afresh (callbacks,
  * the vblank count) and apiSoftReset frees the previous game's events.
  * pcWideSetMode restores the kernel screen before portStartPrepare,
- * pcArenaSoftReset and transitionSpeedReset.
+ * pcArenaSoftReset, transitionSpeedReset and precisionStateLoaded (the exact
+ * vertex positions, with the draw the reset may have left open).
  * The hardware (VRAM, SPU RAM, the drive, the clock) carries on, as it does
  * on the PS1.
  */
@@ -28,6 +29,7 @@ void pcArenaSoftReset(void) __attribute__((weak)); /* arena.c: a Battle arena ma
 void retailMemForget(void) __attribute__((weak)); /* retailmem.c: the reads by PS1 address */
 void achievementsReset(void) __attribute__((weak)); /* achievements.c: reset runtime counts on soft reset */
 void transitionSpeedReset(void) __attribute__((weak)); /* fieldspeed.c: Speedup transitions' marks */
+void precisionStateLoaded(void) __attribute__((weak)); /* gte/precision.c: the exact vertex positions, emptied */
 
 void portSoftReset(void) {
     regionalMovieEnd();
@@ -50,6 +52,9 @@ void portSoftReset(void) {
     }
     if (transitionSpeedReset != NULL) {
         transitionSpeedReset(); /* a reset inside a marked transition never reaches the game's end of it */
+    }
+    if (precisionStateLoaded != NULL) {
+        precisionStateLoaded(); /* a reset inside the field's draw never reaches the end that closes it */
     }
     if (retailMemForget != NULL) {
         retailMemForget();

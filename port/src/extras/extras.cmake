@@ -250,4 +250,4 @@ xg_port_test(extras_battleeffecttest src/extras/test/battleeffecttest.c INCLUDES
 xg_port_test(extras_bestiary_datatest src/extras/test/bestiary_datatest.c INCLUDES "${XG_EXTRAS_DIR}")
 
 xg_port_test(extras_bestiary_recordtest src/extras/test/bestiary_recordtest.c PORT src/extras/bestiary_record.c
-    INCLUDES "${XG_EXTRAS_DIR}" LIBS SDL3::SDL3)
+    src/system/gameid.c INCLUDES "${XG_EXTRAS_DIR}" LIBS SDL3::SDL3)

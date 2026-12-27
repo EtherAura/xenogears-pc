@@ -66,8 +66,8 @@ esac
 exec {PREFIX}/{LIBEXEC}/"$region"/xenogears "$@"
 """
 COMMENT = "Native Xenogears PC port for owner-provided discs"
-DESCRIPTION = ("US and Japanese builds, each with the Original and Enhanced engines. It needs a Vulkan 1.3 "
-               "driver and the player's own disc images; none is included.")
+DESCRIPTION = ("US and Japanese builds, each with the Original and Enhanced engines. It needs a driver with "
+               "Vulkan 1.1 or later and the player's own disc images; none is included.")
 SCHEMA_NAMES = tuple(PurePosixPath(s).name for s in linux_release.SCHEMAS)
 
 

@@ -2,13 +2,17 @@
 
 #include <SDL3/SDL.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #include "common.h"
 #include "gameid.h"
 #include "pc_gameid.h"
+#include "readlines.h"
 #include "savestate.h"
+#include "settings.h"
 
 #define TAIL_OFFSET PC_GAMEID_TAIL_DATA /* in the save's data (block +PC_GAMEID_TAIL_BLOCK) */
 #define MAGIC PC_GAMEID_MAGIC
@@ -27,8 +31,30 @@ static unsigned gameId;    /* 0: not saved yet, or a save without one */
 static int gameFresh = 1;  /* the kernel's new game, nothing loaded */
 static int gameCleared;    /* the game was cleared: its saves carry the clear record */
 
-static void changed(int assigned) {
-    if (pcBestiaryGameChanged != NULL) pcBestiaryGameChanged(gameId, gameFresh, assigned);
+/* The lines read (readlines.h): weak here only, for the tests that link this file without them. */
+extern void readLinesGame(unsigned id, int fresh, int event) __attribute__((weak));
+
+static void changed(int event) {
+    if (pcBestiaryGameChanged != NULL) pcBestiaryGameChanged(gameId, gameFresh, event == READLINES_NUMBERED);
+    if (readLinesGame != NULL) readLinesGame(gameId, gameFresh, event);
+}
+
+char* gameRecordPath(const char* name, unsigned id) {
+    const char* settings = settingsPath();
+    if (settings == NULL || settings[0] == '\0') return NULL;
+    const char* slash = strrchr(settings, '/');
+#ifdef _WIN32
+    const char* back = strrchr(settings, '\\');
+    if (back != NULL && (slash == NULL || back > slash)) slash = back;
+#endif
+    size_t folder = slash != NULL ? (size_t)(slash - settings + 1) : 0;
+    size_t size = strlen(name) + sizeof("-00000000.txt");
+    char* path = malloc(folder + size);
+    if (path == NULL) return NULL;
+    memcpy(path, settings, folder);
+    if (id != 0) snprintf(path + folder, size, "%s-%08x.txt", name, id);
+    else snprintf(path + folder, size, "%s.txt", name);
+    return path;
 }
 
 static unsigned newId(void) {
@@ -53,7 +79,7 @@ void pcGameIdNewGame(void) {
     gameId = 0;
     gameFresh = 1;
     gameCleared = 0;
-    changed(0);
+    changed(READLINES_NEW_GAME);
 }
 
 /* Cleared only by a record of the version known here; anything else is not. */
@@ -84,14 +110,14 @@ void pcGameIdLoadTail(const u8* data) {
                  : 0;
     gameFresh = 0;
     gameCleared = readCleared(t + PC_GAMEID_CLEAR_AT);
-    changed(0);
+    changed(READLINES_LOADED);
 }
 
 void pcGameIdSaveTail(u8* data) {
     u8* t = data + TAIL_OFFSET;
     if (gameId == 0) {
         gameId = newId();
-        changed(1);
+        changed(READLINES_NUMBERED);
         gameFresh = 0;
     }
     memcpy(t, MAGIC, PC_GAMEID_MAGIC_BYTES);
@@ -107,5 +133,5 @@ void gameIdStateIo(XgState* s) {
     XG_STATE_VAR(s, gameId);
     XG_STATE_VAR(s, gameFresh);
     XG_STATE_VAR(s, gameCleared);
-    if (xgStateLoading(s)) changed(0);
+    if (xgStateLoading(s)) changed(READLINES_LOADED);
 }

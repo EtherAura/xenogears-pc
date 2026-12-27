@@ -425,6 +425,9 @@ void worldmapEntryPoint(void) {
         for (i = 0; i < 3; i++) {
             gameState.m183C_isOnGearBackup[i] = gameState.m22B1_isOnGear[i];
         }
+        if (pcWorldBattleMusicKeep()) {
+            break; /* the world map's song goes on through the fight (port/src/game/main/battlemusic.c) */
+        }
         stopAllMusicInstances();
         buf = worldmapSound3;
         memcpy(battleMusic, buf, getFileSizeAligned(currentBattleMusicId));
@@ -1558,6 +1561,7 @@ void worldmapMode0_update(void) {
     s32 file;
     s32 size;
     void* buf;
+    s32 pcMusicKept = 0; /* back from a fight the world map's song went on through */
 
     initWorldmapGraphics();
     rect.w = 0x140;
@@ -1588,6 +1592,11 @@ void worldmapMode0_update(void) {
     worldmapDotInit();
     if (isWorldmapModeFlagSet == 0) {
         resetBattleAudioState();
+    } else if ((pcMusicKept = pcWorldMusicKept()) != 0) {
+        if (savedMusicInstance != NULL) { /* the song's stopped copy: not needed */
+            freeSoundInstance(savedMusicInstance);
+            savedMusicInstance = NULL;
+        }
     } else {
         stopAllMusicInstances();
         freeSoundInstance(pMusic);
@@ -1647,6 +1656,9 @@ void worldmapMode0_update(void) {
         }
         pMusic = createMusicInstance(battleMusic);
         startMusicInstance(pMusic, 0x7F, 0);
+    } else if (pcMusicKept) { /* the song's score is in place, and it plays */
+        freeHeap(worldmapWds);
+        loadSequence(fieldSeq);
     } else {
         freeHeap(worldmapWds);
         loadSequence(fieldSeq);

@@ -9,11 +9,14 @@
  * may swap back to disc 1 after the start's swap), transitionSpeedReset.
  *
  * The other hooks record their calls. LIBAPI runs against stub hw calls
- * through eight boots and a reset with a pending interrupt. */
+ * through eight boots and a reset with a pending interrupt. The table of exact
+ * vertex positions is the real one (gte/precision.c): a reset inside a draw
+ * empties it and lets it age again. */
 #include "../libapi.c"
 
 #include <stdio.h>
 #include <string.h>
+#include "gte_pc.h"
 #include "pc_wide.h"
 
 static int checks;
@@ -147,6 +150,81 @@ static void testPendingReset(void) {
     EXPECT(runs == 0);
 }
 
+#define VERTICES (65536 + 1) /* one more than the table of exact positions has slots */
+static u32 packets[VERTICES];
+
+static void storeVertex(u32* at) {
+    GtePrecise v = {.word = *at, .valid = 1};
+    gtePrecisionRecord(at, &v);
+}
+
+static int hasVertex(const u32* at) {
+    GtePrecise v;
+    return gtePrecisionLookup(at, *at, &v);
+}
+
+static void newFrames(int n) {
+    while (n-- > 0) gtePrecisionNewFrame();
+}
+
+/* Store vertices within one frame until one finds no slot: its index */
+static int fillTable(void) {
+    for (int i = 0; i < VERTICES; i++) {
+        storeVertex(&packets[i]);
+        if (!hasVertex(&packets[i])) return i;
+    }
+    return -1;
+}
+
+/* The field opens a draw, waits for its vblank inside it and closes it at the
+ * end. A reset taken at that wait never comes back to close it, and no
+ * position ages while a draw is open. */
+static void testOpenDrawReset(int netplay) {
+    const char* kind = netplay ? "online" : "offline";
+    u32 *before = &packets[0], *after = &packets[1];
+    for (u32 i = 0; i < VERTICES; i++) packets[i] = i + 1;
+
+    /* Off stays off */
+    gtePrecisionEnable(0);
+    runReset(netplay);
+    EXPECTF(!gtePrecisionEnabled(), "%s", kind);
+
+    gtePrecisionEnable(1);
+    storeVertex(before);
+    gtePrecisionBeginDraw();
+    newFrames(60);
+    EXPECTF(hasVertex(before), "%s: an open draw keeps its vertices", kind);
+    runReset(netplay);
+    EXPECTF(gtePrecisionEnabled(), "%s", kind);
+    EXPECTF(!hasVertex(before), "%s: the previous game's vertex", kind);
+
+    storeVertex(after);
+    newFrames(2);
+    EXPECTF(hasVertex(after), "%s: two frames after the reset", kind);
+    newFrames(1);
+    EXPECTF(!hasVertex(after), "%s: three frames after the reset", kind);
+
+    /* What the open draw did: a full table takes no new vertex, however late */
+    gtePrecisionBeginDraw();
+    int lost = fillTable();
+    EXPECTF(lost >= 0, "%s: the table never filled", kind);
+    if (lost < 0) return;
+    newFrames(60);
+    storeVertex(&packets[lost]);
+    EXPECTF(!hasVertex(&packets[lost]), "%s: vertex %d in a full table", kind, lost);
+    runReset(netplay);
+    storeVertex(&packets[lost]);
+    EXPECTF(hasVertex(&packets[lost]), "%s: vertex %d after the reset", kind, lost);
+
+    /* Full again with no draw open: three frames later its slots are free */
+    lost = fillTable();
+    EXPECTF(lost >= 0, "%s: the table never filled again", kind);
+    if (lost < 0) return;
+    newFrames(3);
+    storeVertex(&packets[lost]);
+    EXPECTF(hasVertex(&packets[lost]), "%s: vertex %d, the table's vertices gone stale", kind, lost);
+}
+
 int main(void) {
     int orderFailures = 0;
 
@@ -178,6 +256,8 @@ int main(void) {
 
     testCardResets();
     testPendingReset();
+    testOpenDrawReset(0);
+    testOpenDrawReset(1);
 
     if (failures != 0 || orderFailures != 0) {
         fprintf(stderr, "resettest: %d of %d checks failed\n", failures + orderFailures, checks);

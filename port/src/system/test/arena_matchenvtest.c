@@ -328,7 +328,7 @@ typedef struct {
     .kind = ARENA_MATCH_PARTY, .stage = n,                                                                             \
     .asked = ": party vs party table " STR(VERSUS_MIRROR_TABLE) " config " STR(VERSUS_MIRROR_CONFIG)                   \
              ", player 1 " one ", player 2 " two " (their records)"
-#define MADE(level, ids) "arena: party vs party: ready-made heroes at level " level ", members " ids "\n"
+#define MADE(level, names, ids) "arena: party vs party: ready-made heroes at level " level ": " names " (" ids ")\n"
 #define BAD_HERO(word)                                                                                                 \
     .noSide = "arena: ready-made heroes are hero.<level 1-99>.<id 0-10>[.<id>[.<id>]], not '" word "'\n"
 
@@ -402,21 +402,24 @@ static const Case cases[] = {
     {"a wait, refused", "versus,3,4,curent", BAD_WORD("curent"), .waits = 1},
     /* ready-made heroes: that level and those ids for each side, and no card read */
     {"heroes, three ids", "party,hero.50.0.2.4,hero.50.1.6.8", PARTY("0,2,4", "1,6,8", 1),
-     .sides = {{50, {0, 2, 4}}, {50, {1, 6, 8}}}, .made = {MADE("50", "0,2,4"), MADE("50", "1,6,8")}},
+     .sides = {{50, {0, 2, 4}}, {50, {1, 6, 8}}},
+     .made = {MADE("50", "Fei, Citan, Billy", "0,2,4"), MADE("50", "Elly, Emeralda, Maria", "1,6,8")}},
     {"heroes, two ids", "party,hero.1.10.3,hero.99.9.7", PARTY("10,3,255", "9,7,255", 1),
-     .sides = {{1, {10, 3, 255}}, {99, {9, 7, 255}}}, .made = {MADE("1", "10,3,255"), MADE("99", "9,7,255")}},
+     .sides = {{1, {10, 3, 255}}, {99, {9, 7, 255}}},
+     .made = {MADE("1", "Emeralda (adult), Bart", "10,3"), MADE("99", "Citan (sword), Chu-Chu", "9,7")}},
     {"heroes, one id, a stage", "party,hero.7.5,hero.60.0,arena=23", PARTY("5,255,255", "0,255,255", 23),
-     .sides = {{7, {5, 255, 255}}, {60, {0, 255, 255}}}, .made = {MADE("7", "5,255,255"), MADE("60", "0,255,255")}},
+     .sides = {{7, {5, 255, 255}}, {60, {0, 255, 255}}}, .made = {MADE("7", "Rico", "5"), MADE("60", "Fei", "0")}},
     {"heroes, a wait", "party,hero.50.0,hero.50.1", PARTY("0,255,255", "1,255,255", 1), .waits = 1,
-     .sides = {{50, {0, 255, 255}}, {50, {1, 255, 255}}},
-     .made = {MADE("50", "0,255,255"), MADE("50", "1,255,255")}},
+     .sides = {{50, {0, 255, 255}}, {50, {1, 255, 255}}}, .made = {MADE("50", "Fei", "0"), MADE("50", "Elly", "1")}},
     {"heroes, mixed", "roster,mixed,hero.50.0.2.4+1.0,hero.99.10.9.8+1.1+1.1", .roster = checkMixed,
-     .sides = {{50, {0, 2, 4}}, {99, {10, 9, 8}}}, .made = {MADE("50", "0,2,4"), MADE("99", "10,9,8")}},
+     .sides = {{50, {0, 2, 4}}, {99, {10, 9, 8}}},
+     .made = {MADE("50", "Fei, Citan, Billy", "0,2,4"),
+              MADE("99", "Emeralda (adult), Citan (sword), Maria", "10,9,8")}},
     /* a save's word still goes to the cards */
     {"saves", "party,2.12.4.0,2.12", PARTY("4,0,255", "0,2,4", 1), .cards = 2,
      .sides = {{0, {4, 0, 255}}, {0, {0, 2, 4}}}},
     {"heroes against a save", "party,hero.50.1.6.8,2.12.0.2.4", PARTY("1,6,8", "0,2,4", 1), .cards = 1,
-     .sides = {{50, {1, 6, 8}}, {0, {0, 2, 4}}}, .made = {MADE("50", "1,6,8")}},
+     .sides = {{50, {1, 6, 8}}, {0, {0, 2, 4}}}, .made = {MADE("50", "Elly, Emeralda, Maria", "1,6,8")}},
     {"no such save", "party,1.2,hero.50.0", .cards = 1,
      .noSide = "arena: no save No.02 of this game on card 1\n"},
     {"no save's word", "party,curent,hero.50.0",
@@ -441,9 +444,9 @@ static const Case cases[] = {
     {"heroes and more", "party,hero.50.0x,hero.50.1", BAD_HERO("hero.50.0x")},
     {"heroes, another word", "party,heroes.50.0,hero.50.1", BAD_HERO("heroes.50.0")},
     {"heroes, a third side", "party,hero.50.0,hero.50.1,hero.50.2", BAD_HERO("hero.50.1,hero.50.2"),
-     .made = {MADE("50", "0,255,255")}},
+     .made = {MADE("50", "Fei", "0")}},
     {"heroes, player 2's refused", "party,hero.50.0,hero.0.1", BAD_HERO("hero.0.1"),
-     .made = {MADE("50", "0,255,255")}},
+     .made = {MADE("50", "Fei", "0")}},
     {"heroes, mixed, refused", "roster,mixed,hero.100.0+1.0,hero.50.1+1.1", BAD_HERO("hero.100.0")},
     /* a party that cannot be: the maker's own rule */
     {"both Citans", "party,hero.50.2.9,hero.50.1",
@@ -452,7 +455,7 @@ static const Case cases[] = {
      .noSide = "arena: hero.50.6.0.10: members 6, 0, 10: both forms of Emeralda\n"},
     {"heroes, one twice", "party,hero.50.4.4,hero.50.1",
      .noSide = "arena: hero.50.4.4: members 4, 4, 255: somebody twice\n"},
-    {"both Citans, mixed", "roster,mixed,hero.50.0+1.0,hero.50.9.2+1.1", .made = {MADE("50", "0,255,255")},
+    {"both Citans, mixed", "roster,mixed,hero.50.0+1.0,hero.50.9.2+1.1", .made = {MADE("50", "Fei", "0")},
      .noSide = "arena: hero.50.9.2: members 9, 2, 255: both forms of Citan\n"},
     /* a disc that cannot be read */
     {"heroes, no codes", "party,hero.50.0,hero.50.1", .disc = NO_CODES,
