@@ -225,6 +225,12 @@ foreach(name IN LISTS XG_GPU_SHADER_NAMES)
 endforeach()
 file(GENERATE OUTPUT "${XG_GPU_SHADER_OUT}/xg_spv_list.h" CONTENT "${xg_spv_list}\n")
 
+# The wrapper header can stay identical when shader words change. Depend
+# on both outputs, even when a compiler cache rewrites the include paths.
+set_property(SOURCE src/gpu/vk.c src/gpu/vk_present.c src/gpu/vk_scene.c
+    src/shared/spv_shared.c src/gpu/test/spirvcompattest.c
+    APPEND PROPERTY OBJECT_DEPENDS ${XG_GPU_SHADER_INCS})
+
 # Every shader said in SPIR-V 1.3 for a Vulkan 1.1 or 1.2 device (spirv_compat.c, xg-mrj.3.5), and checked by
 # spirv-val for Vulkan 1.1 where spirv-val is installed. No device needed.
 xg_port_test(spirvcompattest src/gpu/test/spirvcompattest.c PORT src/gpu/spirv_compat.c

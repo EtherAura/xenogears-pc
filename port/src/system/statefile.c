@@ -736,6 +736,7 @@ void stateFileSyncFolder(const char* path) {
 #define KEY_DEVICE_SEED "xenogears-pc device key 1"
 #define SIGN_STATE_DOMAIN "xenogears-pc shared state 1" /* 28 bytes incl. NUL */
 #define MAC_DEVICES "xenogears-pc trusted devices 1"
+#define MAC_ACCEPTED_STATE "xenogears-pc accepted unsigned state 1"
 #define MAC_PENDING "xenogears-pc pending load 1"
 
 static struct {
@@ -3041,6 +3042,58 @@ int stateDevicesHas(const uint8_t pk[STATE_PK_SIZE]) {
     }
     if (mu != NULL) SDL_UnlockMutex(mu);
     return found;
+}
+
+/* A signed export can come back to the installation that made it without
+ * its private XGMAC. Recognize our signer for conversion only. */
+int stateSignerAccepted(const uint8_t pk[STATE_PK_SIZE]) {
+    uint8_t own[STATE_PK_SIZE];
+    return (stateDevicePublicKey(own) && crypto_verify32(own, pk) == 0) || stateDevicesHas(pk);
+}
+
+/* One receipt per explicitly accepted unsigned file, outside the slots and
+ * their backups. The whole-file digest identifies the bytes across renames
+ * and slots. It never grants raw loading, schema trust or sharing rights. */
+static int acceptanceTag(const uint8_t digest[STATE_MAC_SIZE], uint8_t tag[STATE_MAC_SIZE], char* path, size_t size,
+                         int create) {
+    char dir[1100], hex[65];
+    if (!privateFilePath("accepted-states", dir, sizeof dir)) return 0;
+    hexEncode32(digest, hex);
+    if (!pathWhole(snprintf(path, size, "%s/%s", dir, hex), size)) return 0;
+    if (stateKey() == NULL || !mac.persistent || !mac.signAllowed) return 0;
+    if (create && !SDL_CreateDirectory(dir)) return 0;
+    const uint8_t* parts[] = {digest};
+    size_t sizes[] = {STATE_MAC_SIZE};
+    macOf(mac.key, MAC_ACCEPTED_STATE, parts, sizes, 1, tag);
+    return 1;
+}
+
+int stateAcceptedFile(const uint8_t digest[STATE_MAC_SIZE]) {
+    char path[1100];
+    uint8_t tag[STATE_MAC_SIZE], saved[STATE_MAC_SIZE];
+    if (!acceptanceTag(digest, tag, path, sizeof path, 0)) return 0;
+    int err = 0;
+    FILE* f = openRegularRead(path, &err);
+    if (f == NULL) return 0;
+    int ok = fread(saved, 1, sizeof saved, f) == sizeof saved && fgetc(f) == EOF && !ferror(f);
+    fclose(f);
+    return ok && crypto_verify32(saved, tag) == 0;
+}
+
+int stateRememberFile(const uint8_t digest[STATE_MAC_SIZE]) {
+    char path[1100], tmp[1100 + sizeof ".tmp"];
+    uint8_t tag[STATE_MAC_SIZE];
+    if (!acceptanceTag(digest, tag, path, sizeof path, 1)) return 0;
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE* f = openTempWrite(tmp);
+    if (f == NULL) return 0;
+    int ok = fwrite(tag, 1, sizeof tag, f) == sizeof tag;
+    if (!flushClose(f) || !ok || !SDL_RenamePath(tmp, path)) {
+        SDL_RemovePath(tmp);
+        return 0;
+    }
+    stateFileSyncFolder(path);
+    return 1;
 }
 
 int stateDevicesAdd(const uint8_t pk[STATE_PK_SIZE], uint32_t kind, const char* version) {

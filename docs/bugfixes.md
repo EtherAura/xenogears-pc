@@ -32,6 +32,8 @@ bug of the US release only.
 
 ## Field
 
+- **Lahan.** A character entering a house appears at the doorway. The original
+  showed the character waiting in the black space outside the wall.
 - **Fei's running sprite.** His right arm stays connected in the run animation
   viewed from behind.
 - **A jump pressed as a random battle comes.** For a moment before a random

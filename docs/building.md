@@ -12,8 +12,9 @@ be the release the build was made for.
   and CMake 3.25 or newer.
 - A C and C++ compiler, SDL 3, the Vulkan headers and `glslc`.
 - LLVM's `llvm-dwarfdump`, which writes each build's state schema: with it,
-  a save state slot loads in other versions of the port too
-  (`-DXG_STATE_SCHEMA=OFF` builds without it).
+  a save state slot loads in other versions of the port too, and optional
+  [Achievements](achievements.md) are available (`-DXG_STATE_SCHEMA=OFF`
+  builds without both).
 - A GPU and driver with Vulkan 1.1 or later.
 - Optional: Khronos glslang (shader presets) and dav1d (AV1 movie packs).
 - Your discs as Redump `.cue`/`.bin` images: US (SLUS-00664) or Japanese
@@ -148,8 +149,11 @@ and the Steam Deck's archive (releases newer than v2026.12.24.0) hold its setup
 file, `recomplauncher.json`: it asks for your images of both discs, keeps the
 [save folder](gameplay.md#where-your-files-are) in `recompdata` inside the
 game's folder, and can back up your saves. The first start still opens the
-setup screen, for the optional BIOS and the languages. The game leaves updates
-to the launcher. Saves from before don't move by themselves: quit the game and
+setup screen, for the optional BIOS and the languages. Play opens the game
+directly. To choose a preset or engine before playing, set **Pre-game menu**
+to **Always show** in RecompLauncher. **Use the game's setting** follows your
+in-game choice. Neither option edits your settings file. The game leaves
+updates to the launcher. Saves from before don't move by themselves: quit the game and
 copy the contents of your earlier save folder into `recompdata`.
 
 On FreeBSD 15 amd64, the release's package supports US and Japanese discs.

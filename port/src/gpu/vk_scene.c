@@ -942,7 +942,7 @@ int gvkSceneBegin(VRect narrow, const VRect* wide, int insetX, int insetY) {
      * own pixel grid (tileHiDepthPass), copied into the depth images at the
      * end (scenePlanesFlush): the depth images' frames cannot be a pass's
      * attachment beside the copy's. */
-    vk.scene.planes = vk.orderedEnabled && hiresSceneScaleNow() >= n && !hiresSceneMsaaNow() &&
+    vk.scene.planes = vk.orderedEnabled && tileScaleAllowed(n, 1) && hiresSceneScaleNow() >= n && !hiresSceneMsaaNow() &&
                       vk.tileHiDepthDraw && vk.tileHiWideDepthDraw &&
                       scenePlane(SCENE_NARROW, VRAM_W * n, VRAM_H * n) &&
                       (vk.scene.targets < 2 || scenePlane(SCENE_WIDE, vk.hiWideW * n, vk.hiWideH * n));

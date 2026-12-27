@@ -9,6 +9,7 @@
 - [Translations and mods](translations.md)
 - [Packs](packs.md)
 - [Extras](extras.md)
+- [Achievements](achievements.md)
 
 **[日本語](Home-ja.md)**
 
@@ -21,3 +22,4 @@
 - [翻訳と MOD](translations-ja.md)
 - [パック](packs-ja.md)
 - [おまけ](extras-ja.md)
+- [アチーブメント](achievements-ja.md)

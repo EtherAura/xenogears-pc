@@ -10,11 +10,12 @@
 // on B + F/4 too, lost the ship's sea at the waterline; at WET_BED 0.10 the waterway gate 134 lost its glints.
 const float WET_BED = 0.12;
 const uint DEPTH_SHARP = 0u, DEPTH_FAR = 0xFFFFFFFFu, DEPTH_WET = 0x10000000u;
+uint wetDepth(uint d, uint semiMode, uint surface, bool candidate) {
+    float own = float(surface & 0x0FFFFFFFu), under = float(d & 0x0FFFFFFFu);
+    bool wet = candidate && semiMode != 2u && d != DEPTH_FAR && d != DEPTH_SHARP &&
+               (semiMode != 1u || abs(under - own) <= WET_BED * under);
+    return wet ? (d | DEPTH_WET) : d;
+}
 uint wetDepth(uint d, uint semiMode, uint surface) {
-    if (d == DEPTH_FAR || d == DEPTH_SHARP || semiMode == 2u) return d;
-    if (semiMode == 1u) {
-        float own = float(surface & 0x0FFFFFFFu), under = float(d & 0x0FFFFFFFu);
-        if (abs(under - own) > WET_BED * under) return d;
-    }
-    return d | DEPTH_WET;
+    return wetDepth(d, semiMode, surface, true);
 }

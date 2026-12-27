@@ -2597,6 +2597,19 @@ void gvkPresent(const GpuDisplay* d, uint32_t vblank) {
                 }
             }
         }
+        /* Check alongside the quiet-row history. A window on another
+         * desktop can keep playing. Each resource can become idle at
+         * a different time, so try each once per sustained occlusion. */
+        if (!vk.window || !(SDL_GetWindowFlags(vk.window) &
+            (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED))) {
+            vk.hiddenDeadline = 0;
+            vk.hiddenPackTrimmed = vk.hiddenRowsTrimmed = 0;
+        } else if (!vk.hiddenDeadline) {
+            vk.hiddenDeadline = SDL_GetTicksNS() + 5 * SDL_NS_PER_SECOND;
+        } else if (SDL_GetTicksNS() >= vk.hiddenDeadline && !d->rgb24 &&
+                   !gpuCapturing() && !dumpPresentWanted(vblank)) {
+            gvkTrimHidden();
+        }
     }
     uint64_t measured = SDL_GetTicksNS();
     if (!hostPresent.measuredAt) { hostPresent.measuredAt = measured; hostPresent.measuredShown = vk.framesShown; }

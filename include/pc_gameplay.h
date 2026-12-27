@@ -68,6 +68,12 @@ unsigned int pcGameplayDeathblowPractice(unsigned int character, unsigned int co
 void pcGameplayDialogueText(const void* window, const unsigned char* text, int twoByteLead);
 int pcGameplayDialogueSteps(const void* window, int confirmHeld);
 int pcGameplayDialogueAuto(int context, int waiting, unsigned int now);
+/* The field's chest item window. Leave the inventory check and award to
+ * the script, including its separate warning when the item won't fit. */
+int pcGameplayChestMessages(void);
+int pcFieldIsChestMessage(void);
+/* DialogWindow.m40C_flags, set afresh on each open. Hide just the wait icon. */
+#define PC_DIALOG_CHEST 0x100
 /* The targeted enemy's HP and statuses (port/src/game/battle/enemyinfo.c):
  * the setting, only enemies met before, and Select's tap (1 on its release
  * without a chord; chord: set when another button joined it). */

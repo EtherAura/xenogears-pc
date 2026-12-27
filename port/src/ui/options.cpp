@@ -1521,6 +1521,11 @@ std::vector<Spec>& table() {
         [](int, int v) { pcGameplaySetTextAutoAdvance(v); }, 0, autoNames, 6, autoValues).inSimple()
         .describe({N_("A finished page continues by itself after this long, in fields and battle. Choices always wait "
                       "for you.")});
+    add("chest_messages", N_("Chest item messages"), [](int) { return pcGameplayChestMessages(); },
+        [](int, int v) { pcGameplaySetChestMessages(v); }, 1).inSimple()
+        .foundBy("treasure, chest notifications, loot, pickup")
+        .describe({N_("Show what you found in the game's dialogue window. Turn this off to collect items from chests "
+                      "without pressing confirm. You'll still see a warning if your inventory is full.")});
     // Saves
     add("state_buttons", N_("Save state buttons"), [](int) { return stateButtonsOn() != 0 ? 1 : 0; },
         [](int, int v) { stateButtonsSet(v); }, 0)
@@ -4410,6 +4415,7 @@ constexpr PresetValue faithfulValues[] = {
     {"text_speed", 1, nullptr},
     {"text_hold_fast", 0, nullptr},
     {"text_auto_advance", 0, nullptr},
+    {"chest_messages", 1, nullptr},
 };
 // The port's own settings, with nothing of the game as shipped in them (the window, the menu,
 // the host's sound and timing, input, the rewind buffer, the disc swap), and parts of what
@@ -4584,6 +4590,7 @@ constexpr PresetValue enhancedValues[] = {
     {"text_speed", 1, nullptr},
     {"text_hold_fast", 0, nullptr},
     {"text_auto_advance", 0, nullptr},
+    {"chest_messages", 1, nullptr},
     {"rewind", 0, nullptr},  // off: capturing costs frame time
     {"rewind_seconds", 120, nullptr},
     {"rewind_interval", 2, nullptr},
@@ -4645,6 +4652,56 @@ constexpr PresetValue enhanced60Values[] = {
     {"field60slow", 1, nullptr},
     {"worldmap60", 1, nullptr},
     {"battle60", 1, nullptr},
+};
+// Keep the Enhanced cameras and framing on phones, but avoid the display copy even
+// when switching from a preset with subpixel geometry or scene effects.
+constexpr PresetValue phonePerformanceValues[] = {
+    {"engine", ENGINE_ENHANCED, nullptr},
+    {"aspect", 0, "16:9"},
+    {"expanded_vertical", 1, nullptr},
+    {"scale", 0, nullptr},
+    {"widefill", 1, nullptr},
+    {"upscale", 1, nullptr},
+    {"geometry_precision", 0, nullptr},
+    {"geometry_slivers", 0, nullptr},
+    {"scene_msaa", 0, nullptr},
+    {"texture_anisotropy", 0, nullptr},
+    {"upscale_cpu_effects", 0, nullptr},
+    {"present_filter", 0, nullptr},
+    {"present_movie_filter", 0, nullptr},
+    {"present_shader", 0, ""},
+    {"present_movie_shader", 0, "same"},
+    {"interpolation", 0, nullptr},
+    {"interpolation_hz", 60, nullptr},
+    {"vsync_wait", 1, nullptr},
+    {"display_lock", 1, nullptr},
+    {"display_lock_tolerance", 20, nullptr},
+    {"field60", 1, nullptr},
+    {"worldmap60", 1, nullptr},
+    {"battle60", 1, nullptr},
+    {"free_camera", 1, nullptr},
+    {"battle_camera", 1, nullptr},
+    {"depth_of_field", 0, nullptr},
+    {"tilt_shift", 0, nullptr},
+    {"lighting", 0, nullptr},
+    {"glow", 0, nullptr},
+    {"lamp_halos", 0, nullptr},
+    {"shadows", 0, nullptr},
+    {"lamp_shadows", 0, nullptr},
+    {"cloud_shadows", 0, nullptr},
+    {"leaf_shadows", 0, nullptr},
+    {"light_shafts", 0, nullptr},
+    {"sun_glare", 0, nullptr},
+    {"fog", 0, nullptr},
+    {"color_grade", 0, nullptr},
+    {"vignette", 0, nullptr},
+    {"contrast_keep", 0, nullptr},
+    {"bokeh", 0, nullptr},
+    {"metal_sheen", 0, nullptr},
+    {"water_glints", 0, nullptr},
+    {"matte", 0, nullptr},
+    {"film_grain", 0, nullptr},
+    {"particles", 0, nullptr},
 };
 constexpr PresetValue performanceValues[] = {
     {"upscale", 2, nullptr},
@@ -4764,13 +4821,15 @@ static_assert(enhancedLeavesOff("lamp_shadows"), "the Enhanced presets leave lam
 static_assert(enhancedLeavesOff("particles_place"), "the Enhanced presets leave particles by place off");
 // A new built-in preset's list joins the first check.
 static_assert(faithfulCovers(enhancedValues) && faithfulCovers(crispValues) && faithfulCovers(enhanced60Values) &&
-                  faithfulCovers(performanceValues) && faithfulCovers(streamingValues),
+                  faithfulCovers(phonePerformanceValues) && faithfulCovers(performanceValues) &&
+                  faithfulCovers(streamingValues),
               "a built-in preset sets a setting Faithful does not: give Faithful its value as the game shipped "
               "(faithfulValues), or the table's default for a setting of the port's own (faithfulAtDefault)");
 static_assert(changesOnly(enhancedHard, enhancedValues) && changesOnly(enhancedUndub, enhancedValues),
               "Hard Mode and Undub change only settings Enhanced sets");
 static_assert(faithfulOnce() && once(enhancedValues) && once(enhancedHard) && once(enhancedUndub) &&
-                  once(crispValues) && once(enhanced60Values) && once(performanceValues) && once(streamingValues),
+                  once(crispValues) && once(enhanced60Values) && once(phonePerformanceValues) && once(performanceValues) &&
+                  once(streamingValues),
               "a built-in preset names a setting twice");
 
 // ---- the presets as the menu has them
@@ -4852,6 +4911,9 @@ const std::vector<Preset>& presets() {
                  N_("The Enhanced engine with every 60 Hz mode on: fields (with their 20 and 15 fps rooms), the "
                     "world map and battles."),
                  listOf(enhanced60Values)});
+    p.push_back({N_("Phone performance"),
+                 N_("Enhanced at 1x with widescreen, 60 Hz and free cameras. No HD art packs, HD-2D effects or shaders."),
+                 listOf(phonePerformanceValues)});
     p.push_back({N_("Performance"),
                  N_("For integrated GPUs and handhelds: 2x resolution, Smooth edges (MSAA) off, the large surfaces "
                     "at half of it, no high-resolution pause blur (a CPU effect), no shader, HD-2D effects off, "

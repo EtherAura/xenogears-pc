@@ -8,6 +8,7 @@
 #include "test/check.h"
 
 void addDialogWindowsToOT(OTag* ot, s32 odd);
+void dialogWindowSetupForRendering(OTag* ot, s32 odd, s32 index);
 void OP_WAIT_DIALOG(void);
 
 DialogWindow gDialogWindows[4];
@@ -77,7 +78,10 @@ int pcMinigameSecondConfirm(void) { return 0; } /* nor has a second player's con
 
 /* Draw packets have no renderer in this test. */
 void pcPrimLinked(void) {}
-void pcTextureClass(void* prim, int kind) {}
+static int waitIcons;
+void pcTextureClass(void* prim, int kind) {
+    if (prim == &gDialogWindows[0].m3C4_waitIcon.m1C_sprt[0]) waitIcons++;
+}
 void pcFieldPicAdd(int slot, int value) {}
 s32 pcFieldDialogDx(s32 window) { return 0; }
 uptr pcFieldOtHead(OTag* ot) { return getaddr(ot); }
@@ -391,6 +395,20 @@ int main(void) {
     }
     if (checkConfirmWithDown(1) != 0 || checkConfirmWithDown(0) != 0) {
         return 1;
+    }
+
+    /* A chest hides the wait icon. A normal message in the same slot still draws it. */
+    for (int chest = 1; chest >= 0; chest--) {
+        ot = 0;
+        waitIcons = 0;
+        *window = (DialogWindow){
+            .m40C_flags = 1 | (chest ? PC_DIALOG_CHEST : 0),
+            .m37C_cursor.m0_state = -1,
+            .mAC_frame = { .m4_width = 160, .m6_height = 42 },
+        };
+        dialogWindowSetupForRendering(&ot, 0, 0);
+        CHECK(window->mAC_frame.m30_backgroundTile[0].w == 160);
+        CHECK(waitIcons == !chest);
     }
 
     printf("field choice confirm: %d checks passed\n", checks);

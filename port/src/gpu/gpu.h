@@ -214,6 +214,9 @@ unsigned long long vramKeepBytes(void);
  * last vblank's picture shown again with the menu over it. shot: also write
  * it as <shot>.png (XG_DUMP_PRESENT's directory). */
 void gpuPresentMenu(const char* shot);
+/* Once per long pause, then before restarting the clock. Only a shown
+ * menu has already invalidated smooth motion's captured pictures. */
+void gpuPauseMemory(int paused, int menu);
 #ifdef PSYQ_H /* DISPENV is an anonymous typedef in the game's header */
 void gpuPresentDrawn(DISPENV* shows, const char* shot);
 #endif

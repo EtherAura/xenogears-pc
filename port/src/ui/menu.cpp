@@ -3061,12 +3061,30 @@ void scriptedResume() {
     }
 }
 
+// One wait across the menu and any time it spends suspended. A quick
+// settings change or desktop switch should not move anything off the card.
+struct PauseMemory {
+    uint64_t deadline = SDL_GetTicksNS() + 5 * SDL_NS_PER_SECOND;
+    bool shown = false;
+
+    void tick() {
+        if (deadline && SDL_GetTicksNS() >= deadline) {
+            gpuPauseMemory(1, shown);
+            deadline = 0;
+        }
+    }
+    void resume() {
+        if (!deadline) gpuPauseMemory(0, shown);
+    }
+};
+
 // In the vblank (uiVBlank) or the menu's loop: until it is back.
-void suspend(bool menuOpen) {
+void suspend(PauseMemory* menu) {
     uint64_t from = SDL_GetTicksNS();
     unsigned vblank = hwVSyncCount();
     fprintf(stderr, "ui: paused at vblank %u: %s\n", vblank, st.suspendWhy ? st.suspendWhy : "background");
-    if (!menuOpen) {
+    PauseMemory background;
+    if (!menu) {
         hwPause(1);
         spuOutputPause(1);
     }
@@ -3074,10 +3092,12 @@ void suspend(bool menuOpen) {
     while (st.suspendWanted) {
         padPumpEvents(); // the window's events, quitting too
         scriptedResume();
+        if (st.suspendWanted) (menu ? *menu : background).tick();
         hwPausedFrame(); // (the stall watchdog: waiting here is no stall)
         padWaitEvent(50); // (SDL's wait pumps too, and this can be the game's stack: pad.h)
     }
-    if (!menuOpen) {
+    if (!menu) {
+        background.resume();
         spuOutputPause(0);
         hwPause(0);
     }
@@ -3210,6 +3230,7 @@ void run() {
         fprintf(stderr, "ui: %s open (vblank %u, window %dx%d, %dx%d pixels); the game is paused\n", openedAs(),
                 hwVSyncCount(), lw, lh, pw, ph);
     }
+    PauseMemory memory;
     const bool resume = initializeOpen();
     if (turns) st.motionFrame = 0; // a second press can arrive before the first redraw
     sfx::opened();
@@ -3258,7 +3279,7 @@ void run() {
             motionStart = SDL_GetTicksNS();
         }
         if (st.suspendWanted) {
-            suspend(true); // nothing drawn meanwhile; the menu as it was after
+            suspend(&memory); // nothing drawn meanwhile; the menu as it was after
             next = SDL_GetTicksNS();
         }
         if (turns) st.motionFrame = menuMotion::frameAt(SDL_GetTicksNS() - motionStart, periodNs, st.leaving);
@@ -3284,6 +3305,8 @@ void run() {
             continue;
         }
         gpuPresentMenu(st.shot);
+        memory.shown = true;
+        if (!st.closing && !st.leaving) memory.tick();
         st.shot = NULL;
         st.rendered = false;
         hwPausedFrame();
@@ -3314,6 +3337,7 @@ void run() {
         presentNoticeInTurn(0, N_("The file cannot be written"), N_("Settings not saved"));
     }
     if (extrasJukeboxEnd) extrasJukeboxEnd();
+    memory.resume();
     spuOutputPause(0);
     hwPause(0);
     fprintf(stderr, "ui: %s closed; the game goes on\n", openedAs());
@@ -4304,7 +4328,7 @@ extern "C" int uiVBlank(void) {
         runScript(true, hwVSyncCount());
     }
     if (st.suspendWanted) {
-        suspend(false);
+        suspend(nullptr);
     }
     static const bool suspendLog = getenv("XG_UI_SUSPEND_LOG") != nullptr;
     if (suspendLog) {

@@ -3411,6 +3411,7 @@ void gameplaySection() {
         hint("Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
              "Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
              "restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too.");
+        hint("In Lahan, a character appears only after reaching the door.");
     }
     // Detected features, including those shared with translations.
     if (gameplayModOnDisc()) {
@@ -3567,6 +3568,7 @@ void languageSection() {
     opt::specRow("text_speed");
     opt::specRow("text_hold_fast");
     opt::specRow("text_auto_advance");
+    opt::specRow("chest_messages");
     opt::specRow("dialogue_backlog");
 
     gameTextRows();         // gametext.cpp: Individual text settings and Translation sources

@@ -8,7 +8,7 @@
 
 - bash、curl、tar、git、make、gcc、cpp、Python 3、Ninja、CMake 3.25 以降が入った Linux x86-64。
 - C と C++ のコンパイラー、SDL 3、Vulkan のヘッダー、`glslc`。
-- LLVM の `llvm-dwarfdump`。ビルドごとのステートスキーマを書き出すのに使い、これがあるとスロットのセーブステートを移植版の別のバージョンでも読み込めます（`-DXG_STATE_SCHEMA=OFF` を付けると、これなしでビルドできます）。
+- LLVM の `llvm-dwarfdump`。ビルドごとのステートスキーマを書き出すのに使い、これがあるとスロットのセーブステートを移植版の別のバージョンでも読み込め、任意の [アチーブメント](achievements-ja.md) も利用できます（`-DXG_STATE_SCHEMA=OFF` を付けると、どちらもなしでビルドできます）。
 - Vulkan 1.1 以降に対応した GPU とドライバー。
 - 任意: Khronos glslang（シェーダープリセット用）と dav1d（AV1 のムービーパック用）。
 - Redump 形式の `.cue`/`.bin` イメージにしたお手持ちのディスク: 北米版（SLUS-00664）または日本版（SLPS-01160）。
@@ -83,7 +83,7 @@ SteamOS 3.8 以降の Steam Deck では、`steamdeck-x86_64.tar.gz` をダウン
 
 Windows x64 では、ダウンロードした `setup.exe` を実行して移植版をインストールします。ポータブル版として使うには、`.zip` を展開し、展開したフォルダーの `xenogears.exe` を起動します。どちらのダウンロードにも SDL のランタイムが入っていて、上に書いた Vulkan ドライバーが必要です。
 
-[RecompLauncher](https://github.com/elripalda/RecompLauncher) は、Windows と Linux でこの移植版のインストール、起動、アップデートができます。`.zip`、Linux の tarball、Steam Deck 用のアーカイブ（v2026.12.24.0 より新しいリリース）には、その設定ファイル `recomplauncher.json` が入っています。ランチャーは 2 枚のディスクのイメージを尋ね、[セーブフォルダー](gameplay-ja.md#where-your-files-are) をゲームのフォルダーの中の `recompdata` に置き、セーブをバックアップできます。最初の起動では、任意の BIOS と言語を選ぶための設定画面がこれまでどおり開きます。アップデートはランチャーに任せ、ゲーム自身は行いません。以前のセーブは自動では移りません。ゲームを終了して、それまでのセーブフォルダーの中身を `recompdata` にコピーしてください。
+[RecompLauncher](https://github.com/elripalda/RecompLauncher) は、Windows と Linux でこの移植版のインストール、起動、アップデートができます。`.zip`、Linux の tarball、Steam Deck 用のアーカイブ（v2026.12.24.0 より新しいリリース）には、その設定ファイル `recomplauncher.json` が入っています。ランチャーは 2 枚のディスクのイメージを尋ね、[セーブフォルダー](gameplay-ja.md#where-your-files-are) をゲームのフォルダーの中の `recompdata` に置き、セーブをバックアップできます。最初の起動では、任意の BIOS と言語を選ぶための設定画面がこれまでどおり開きます。Play を押すとゲームが直接起動します。プレイ前にプリセットやエンジンを選ぶには、RecompLauncher の **Pre-game menu** を **Always show** にします。**Use the game's setting** ではゲーム内の設定に従います。どちらを選んでも設定ファイルは書き換わりません。アップデートはランチャーに任せ、ゲーム自身は行いません。以前のセーブは自動では移りません。ゲームを終了して、それまでのセーブフォルダーの中身を `recompdata` にコピーしてください。
 
 FreeBSD 15 amd64 では、リリースのパッケージが北米版と日本版のディスクに対応しています。`pkg install ./xenogears-pc-VERSION-freebsd15-amd64.pkg` でインストールします。VERSION は、ダウンロードしたファイルのバージョンに置き換えてください。パッケージの起動コマンド `xenogears-pc` は北米版のビルドを起動し、デスクトップエントリーも北米版のビルドを起動します。日本版のディスクでは `xenogears-pc --jp` を実行します。`--jp` オプションはこの FreeBSD の起動コマンドだけのもので、最初に指定する必要があります。`xenogears-pc --jp --setup` は日本版のビルドのセットアップ画面を開きますが、ほかの引数のあとに置いた `--jp` は、そのまま北米版のビルドに渡されます。パッケージには北米版と日本版の実行ファイルが 1 つずつ入っていて、どちらも両方のエンジンを含みます。オリジナルエンジンか強化エンジンかは、初回起動時のセットアップ画面か **F1 → システム → エンジンとアップデート → エンジン** で選びます。上に書いた Vulkan ドライバーが必要です。
 

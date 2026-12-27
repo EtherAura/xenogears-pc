@@ -494,6 +494,7 @@ typedef struct {
     int trusted, whole; /* trustedFile, wholeFile: whole 0 unknown, 1 intact, -1 damaged */
     int trustEpoch;     /* devices cache epoch */
     int deviceAccepted;
+    uint8_t rawDigest[STATE_MAC_SIZE];
     char wholeWhy[160];
 } FileSeen;
 
@@ -692,6 +693,7 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
             seen->signKind = img.signKind;
             memcpy(seen->signPk, img.signPk, STATE_PK_SIZE);
             seen->signSchemaLen = img.signSchemaLen;
+            memcpy(seen->rawDigest, img.rawDigest, STATE_MAC_SIZE);
             seen->scanned = 1;
         }
         if (stateFileImageThumb(&img, &out->thumb)) {
@@ -731,7 +733,7 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
         if (seen != NULL && seen->trustEpoch == epoch) {
             deviceAccepted = seen->deviceAccepted;
         } else {
-            deviceAccepted = stateDevicesHas(signPk);
+            deviceAccepted = stateSignerAccepted(signPk);
             if (seen != NULL) {
                 seen->trustEpoch = epoch;
                 seen->deviceAccepted = deviceAccepted;
@@ -748,6 +750,9 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
         memcpy(out->devicePk, signPk, STATE_PK_SIZE);
     }
     out->deviceAccepted = deviceAccepted;
+    if (!ownMac && !signMalformed && signStatus == STATE_SIGN_NONE) {
+        out->fileAccepted = stateAcceptedFile(haveImg ? img.rawDigest : seen->rawDigest);
+    }
     stateFormatSafePlace(h.mode, h.place, out->safePlace, sizeof out->safePlace);
 
     if (signMalformed || signStatus == STATE_SIGN_INVALID) {

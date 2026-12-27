@@ -8,6 +8,9 @@ body:
   - type: markdown
     attributes:
       value: |
+        The quickest way is in the game: F1 > System > Report a problem fills in most of this and
+        saves a ZIP to add below. (On Android it copies a report instead: paste it into Output.)
+
         Please do not attach anything from the game: no disc images, no extracted files, no save
         states. A screenshot of what looks wrong is fine.
   - type: textarea
@@ -22,8 +25,8 @@ body:
     attributes:
       label: Files
       description: >-
-        The ZIP the game saved, a log or a screenshot. A file is public as soon as you add it, before the
-        form is sent.
+        The ZIP the game saved (in the save folder's reports folder), a log or a screenshot. A file is
+        public as soon as you add it, before the form is sent.
     validations:
       required: false
       accept: ".zip,.log,.txt,.png,.jpg,.jpeg,.webp"
@@ -71,14 +74,15 @@ body:
     attributes:
       label: Output
       description: >-
-        Or add the log as a file above. On Windows, Linux and FreeBSD: the text of last-crash.log after a
-        crash, or of last-run.log for anything else. Both are in the save folder: F1 > System > Advanced >
-        Save folder, or %APPDATA%\xenogears on Windows and ~/.local/share/xenogears on Linux and FreeBSD. On
-        Android: the crash report the app shows at the start after a crash, or, at any time, touch and hold
-        the app's icon and choose Report a problem; then Copy and paste it here. The log files are in
+        If you added the game's ZIP above, leave this as it is. Otherwise add the log as a file above, or
+        paste it here: on Windows, Linux and FreeBSD the text of last-crash.log after a crash, or of
+        last-run.log for anything else. Both are in the save folder: F1 > System > Advanced > Save folder,
+        or %APPDATA%\xenogears on Windows and ~/.local/share/xenogears on Linux and FreeBSD. On Android: the
+        crash report the app shows at the start after a crash, or, at any time, touch and hold the app's
+        icon and choose Report a problem; then Copy and paste it here. The log files are in
         Android/data/io.github.etheraura.xgport/files/logs, and with a computer `adb logcat -d -s xenogears`
         prints the newest lines. Read through any log before you post it: it can name your disc images and
-        packs, and on Windows, Linux and FreeBSD also the folders they are in. After an online match, the
-        lines adb prints, and a log from an older release, can also hold the other player's network address.
-        If it does not build: the end of the build log.
+        packs, and on Windows, Linux and FreeBSD also the folders they are in (the game's ZIP leaves the
+        folders out). After an online match, the lines adb prints, and a log from an older release, can also
+        hold the other player's network address. If it does not build: the end of the build log.
       render: text

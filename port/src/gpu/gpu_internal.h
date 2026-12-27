@@ -394,6 +394,8 @@ void gvkHiPacketBegin(void);
 void gvkHiPacketEnd(void);
 void gvkHiDraw(const HiVertex* v, int n);
 void gvkHiDrawWide(const HiVertex* v, int n);
+/* Can the draw's clip rectangles reach the capture rows below the frame buffers? */
+int gvkHiMayWriteCaptures(const HiVertex* v, int n);
 struct TextureSample;
 struct TexturePackMip;
 int gvkHiFeedbackSource(VRect source);

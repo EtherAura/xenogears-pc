@@ -627,6 +627,16 @@ void pcGameplaySetTextAutoAdvance(int seconds) {
     settingsSave();
 }
 
+int pcGameplayChestMessages(void) {
+    return settingsBool("chest_messages", 1);
+}
+
+void pcGameplaySetChestMessages(int enabled) {
+    settingsDescribe("chest_messages", "Show the game's item window when opening a chest (default on)");
+    settingsSetInt("chest_messages", enabled != 0);
+    settingsSave();
+}
+
 /* A string paces itself when it has escape 0x0F with 0x01 (characters per
  * step), 0x02 or 0x0D (close by itself after a delay) or 0x0E (delay between
  * characters) -- the game's timed and slow text, which keeps its original

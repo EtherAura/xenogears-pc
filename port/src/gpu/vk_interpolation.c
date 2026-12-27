@@ -10,6 +10,23 @@
 #include "vk_internal.h"
 #include "system/env.h"
 
+/* After a full drain, when the menu has reset the timeline or the device
+ * is shutting down. Refresh the descriptors before using the device again. */
+void interpolationReleaseImages(void) {
+    for (int i = 0; i <= INTERP_FRAMES; i++)
+        destroyImage(&vk.interpolationImage[i], &vk.interpolationMemory[i], &vk.interpolationView[i]);
+    memset(vk.interpolationSystem, 0, sizeof(vk.interpolationSystem));
+    for (int i = 0; i < INTERP_FRAMES * INTERP_FREEZES; i++) {
+        destroyImage(&vk.interpolationFrozen[i], &vk.interpolationFrozenMemory[i], &vk.interpolationFrozenView[i]);
+        vk.interpolationFrozenW[i] = vk.interpolationFrozenH[i] = vk.interpolationFrozenN[i] = 0;
+    }
+    destroyImage(&vk.interpolationCache, &vk.interpolationCacheMemory, &vk.interpolationCacheView);
+    destroyImage(&vk.interpolationSource, &vk.interpolationSourceMemory, &vk.interpolationSourceView);
+    vk.interpolationW = vk.interpolationH = vk.interpolationN = 0;
+    vk.interpolationCanvasW = vk.interpolationCanvasH = 0;
+    vk.interpolationSourceW = vk.interpolationSourceH = 0;
+}
+
 void interpolationSets(void) {
     for (int k = 0; k < FRAMES; k++) {
         FrameCtx* f = &vk.frames[k];

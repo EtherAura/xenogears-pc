@@ -97,10 +97,16 @@ and [ADB](https://developer.android.com/tools/adb#move).
 The touch pad shows from your first touch and goes away while you use a
 controller or a keyboard. Controls > Touch pad sets its size and opacity (the
 pad shows over the menu while you change them) and its layout: Buttons, or
-Buttons and sticks, which adds a left stick that moves as the D-pad does and,
-with the Enhanced engine's Free camera or First-person look turned on
-(Camera > View), a right stick for the camera, a button that
-puts the camera back and one that enters and leaves the first-person view.
+Buttons and sticks, which adds a left stick that moves as the D-pad does.
+
+In **Camera → View**, set **Battle camera** to **Right stick**. With the
+Buttons and sticks layout, either engine shows a right stick during battles.
+Use it to turn and tilt the camera. Hold **L2** and move it up or down to
+zoom. Tap the button over the stick to reset the view, even while holding
+the stick. On a controller, press **R3**. The free camera on the world
+map also uses the right stick. The Enhanced engine
+supports the free camera in fields and adds an eye button when you enable
+**First-person look**. Tap the eye to enter or leave that view.
 
 The pad stays over the settings menu too, and works there as a controller
 does: the D-pad moves, the game's confirm and cancel buttons choose and go
@@ -113,6 +119,18 @@ System > Engine and updates > Engine chooses the Original engine, the game as th
 it (the default), or the Enhanced one, the port's own. On Android the app
 starts again to switch.
 
+With the original US discs you can enable casual-mode [Achievements](achievements.md)
+in **Game setup** or **System > Achievements**. This option is off by default.
+Sign-in uses non-suggestion username and hidden password keyboard modes; the
+sign-in key stays in the app's private internal storage and is left out of
+Memory cards > Backup and crash reports.
+
+If the game slows down on your phone, try **Phone performance** during setup
+or under **F1 > Presets > Phone performance**. It runs the Enhanced engine at
+1× resolution and keeps widescreen, 60 Hz and free cameras. It turns off HD
+art packs, HD-2D effects and shaders. You can switch back to the unchanged
+**Enhanced** preset at any time.
+
 ## Packs
 
 Packs live in the app's own folder (`Android/data/io.github.etheraura.xgport/files`).
@@ -123,8 +141,11 @@ over USB from a computer. See [Packs](packs.md) for what they are.
 
 The next time you start it, the app shows a crash report before the game: your
 device, what went wrong and the end of the game's log. Nothing is sent by
-itself: **Copy** or **Share** the report and attach it to your
-[issue](https://github.com/EtherAura/xenogears-pc/issues).
+itself. **Report form** copies the report and opens the bug report form in your
+browser with your version and device filled in: paste the report into
+**Output** and send it. Or **Copy** or **Share** the report and attach it to
+your [issue](https://github.com/EtherAura/xenogears-pc/issues) yourself.
+System > Report a problem in the menu opens the same screen from the game.
 
 If no report appears, or the game closes at every start, touch and hold the
 app's icon and choose **Report a problem**: it shows how the app last closed

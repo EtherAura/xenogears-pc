@@ -9603,7 +9603,7 @@ void checkArrangement() {
         {LANGUAGE, "Language", {"Interface language", "Game text language"}},
         {LANGUAGE, "Subtitles", {}},
         {LANGUAGE, "Text speed and backlog",
-         {"Text speed", "Text speed while holding confirm", "Auto-advance text", "Dialogue backlog"}},
+         {"Text speed", "Text speed while holding confirm", "Auto-advance text", "Chest item messages", "Dialogue backlog"}},
         {LANGUAGE, "Individual text settings",
          {"Dialogue (A)", "Battle text (A)", "Battle pictures with text (A)", "Game menus (A)",
           "Menu pictures with text (A)", "Names, items (A)"}},
@@ -10434,6 +10434,24 @@ void checkSetupVoices() {
     expect(voices() == "112auto000" && active(normal), "Setup: Enhanced with Undub's voices chosen is the active preset");
     opt::setupPreset = -1;
     expect(active(undub), "Setup: with nothing applied in this run, Undub is, whose voices these are");
+
+    // Phone performance changes the rendering path, leaving the player's voices and difficulty intact.
+    fresh();
+    choose(1, 1, 2);
+    apply(hardUndub);
+    const int phone = find("Phone performance");
+    expect(hiresHasCopy() && !active(phone), "Setup: Enhanced has a display copy before Phone performance");
+    apply(phone);
+    expect(active(phone) && opt::activePreset() && !strcmp(opt::activePreset(), "Phone performance"),
+           "Phone performance matches in setup and F1");
+    expect(hiresUpscale() == 1 && !hiresHasCopy() && !hiresPrecision() && !hiresSlivers() &&
+               !hiresSceneMsaa() && !hiresAnisotropy(),
+           "Phone performance: 1x without a display copy, subpixel geometry, MSAA or anisotropic filtering");
+    expect(voices() == "112auto000" && opt::Change::now(*opt::findSpec("difficulty")).value == 1,
+           "Phone performance keeps Japanese voices, subtitles and Hard Mode");
+    apply(normal);
+    expect(active(normal) && hiresUpscale() == HIRES_UPSCALE_FIT && hiresPrecision() && hiresHasCopy(),
+           "Setup: Enhanced restores Fit and the display copy after Phone performance");
 
     // My setup is the player's own: its voices come back as they were saved.
     fresh();

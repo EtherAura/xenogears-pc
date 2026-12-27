@@ -14,7 +14,7 @@
 
 本プロジェクト独自の[マッチング逆コンパイル](https://github.com/EtherAura/xenogears)（ビルドすると製品版と 1 バイト単位で一致する逆コンパイル）をもとに作っています。Android、FreeBSD、Linux、Windows でネイティブに動き、画面、ゲームプレイ、演出の追加機能を好みで使えます。**-Project Exodus-** の一部です。
 
-[**ウェブサイト**](https://exodus.agartha.digital/) · [**YouTube**](https://www.youtube.com/@XG-ProjectExodus) · [**FAQ**](docs/faq-ja.md) · [**ビルドとセットアップ**](docs/building-ja.md) · [**Android**](docs/android-ja.md) · [**画面**](docs/display-ja.md) · [**パック**](docs/packs-ja.md) · [**ゲームプレイ**](docs/gameplay-ja.md) · [**おまけ**](docs/extras-ja.md)
+[**ウェブサイト**](https://exodus.agartha.digital/) · [**YouTube**](https://www.youtube.com/@XG-ProjectExodus) · [**FAQ**](docs/faq-ja.md) · [**ビルドとセットアップ**](docs/building-ja.md) · [**Android**](docs/android-ja.md) · [**画面**](docs/display-ja.md) · [**パック**](docs/packs-ja.md) · [**ゲームプレイ**](docs/gameplay-ja.md) · [**おまけ**](docs/extras-ja.md) · [**アチーブメント**](docs/achievements-ja.md)
 
 ## ゼノギアスを最初から最後まで
 
@@ -45,7 +45,8 @@
 - **Linux x86-64 と Windows x64。** [ダウンロード](https://github.com/EtherAura/xenogears-pc/releases/latest)を公開しています。
 - **Steam Deck（SteamOS 3.8 以降）。** v2026.12.24.0 より新しいリリースには、必要なライブラリを同梱した専用のダウンロード `steamdeck-x86_64` があります。[準備のしかた](docs/building-ja.md#desktop-release-packages)。ソフトウェア Vulkan を使う VM 上の SteamOS 3.8.14 では、インストールと起動を確認しました。Steam Deck の実機では未確認です。
 - **アップデート。** 初回に尋ねられたときに許可した場合に限り、リリースは新しいリリースを確認し、アプリが自分のファイルを管理している形態では自分でインストールします。`.deb` には APT リポジトリがあります。[アップデート](docs/building-ja.md#updates)を参照してください。
-- **不具合の報告に使うログ。** Windows では `%APPDATA%\xenogears`、Linux と FreeBSD では `~/.local/share/xenogears`、Android では `Android/data/io.github.etheraura.xgport/files/logs` にあります。どのファイルを送るかは、[Windows、Linux、FreeBSD](docs/gameplay-ja.md#where-your-files-are) と [Android](docs/android-ja.md#if-the-app-closes-unexpectedly) の説明を参照してください。
+- **アチーブメント。** 北米版のオリジナルディスクで RetroAchievements のカジュアルモードを使える任意機能です（初期設定はオフ）。**ゲーム設定（Game setup）** または **F1 → システム → アチーブメント（Achievements）** で有効にできます。プライバシー、送信される情報、サインアウトの方法は [アチーブメント](docs/achievements-ja.md) を参照してください。
+- **不具合の報告。** **F1 → システム（System） → 問題を報告（Report a problem）** で ZIP を保存し、必要な情報を記入済みの報告フォームを開けます。ログそのものは、Windows では `%APPDATA%\xenogears`、Linux と FreeBSD では `~/.local/share/xenogears`、Android では `Android/data/io.github.etheraura.xgport/files/logs` にあります。どのファイルを送るかは、[Windows、Linux、FreeBSD](docs/gameplay-ja.md#where-your-files-are) と [Android](docs/android-ja.md#if-the-app-closes-unexpectedly) の説明を参照してください。
 
 [開発への参加](CONTRIBUTING.ja.md) · [セキュリティ](SECURITY.ja.md) · [行動規範](CODE_OF_CONDUCT.ja.md) · [ディスカッション](https://github.com/EtherAura/xenogears-pc/discussions)
 

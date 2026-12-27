@@ -3827,8 +3827,9 @@ def checks(rec: Records, others: dict[str, list[str]], calls: list[Call], check)
           and camera.get("names") == ["camera\x04The game's", "Right stick"],
           "battle camera: Simple dropdown defaults to the game's view", str(camera))
     check(camera_presets == {"Faithful": "0", "Enhanced (Normal Mode)": "1", "Enhanced (Hard Mode)": "1",
-                             "Enhanced (Normal Mode, Undub)": "1", "Enhanced (Hard Mode, Undub)": "1"},
-          "battle camera: Faithful keeps the game's view and all four Enhanced presets select Right stick",
+                             "Enhanced (Normal Mode, Undub)": "1", "Enhanced (Hard Mode, Undub)": "1",
+                             "Phone performance": "1"},
+          "battle camera: Faithful keeps the game's view, the four Enhanced presets and Phone select Right stick",
           str(camera_presets))
 
     bad = []
@@ -4980,6 +4981,7 @@ PRESET_TEXTS = {
     "Crisp Widescreen": "Widescreen, high resolution and 60 Hz, without the light and depth effects.",
     "Enhanced 60 Hz": "The Enhanced engine with every 60 Hz mode on: fields (with their 20 and 15 fps rooms), the world "
                       "map and battles.",
+    "Phone performance": "Enhanced at 1x with widescreen, 60 Hz and free cameras. No HD art packs, HD-2D effects or shaders.",
     # Performance now also turns Smooth edges (MSAA) off.
     "Performance": "For handhelds and integrated graphics: 2x resolution, Smooth edges (MSAA) and light and depth "
                    "effects off.",
@@ -5013,7 +5015,7 @@ def wizard_preset_checks(exe: Path, work: Path, ver: str, check) -> None:
                   for key, lines in questions.items()}
         wrong = {key: lines for key, lines in engine.items()
                  if lines != (["Engine: Original -> Enhanced" + " (at the next launch)" * (key[0] == "running")]
-                              if key[1].startswith(("Enhanced", "Crisp")) else [])}
+                              if key[1].startswith(("Enhanced", "Crisp", "Phone performance")) else [])}
         check(len(questions) == 4 * len(PRESET_TEXTS) and not wrong,
               f"Presets ({mode}, Japanese discs {discs}): only a running game's question says that the engine waits for "
               "the next launch", repr(wrong))

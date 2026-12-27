@@ -296,6 +296,7 @@ void dialogWindowSetupForRendering(OTag* ot, s32 odd, s32 index) {
         pcFieldPicAdd(PC_FIELD_PIC_DIALOGS, width);
         pcFieldPicAdd(PC_FIELD_PIC_DIALOGS, height);
         if (gDialogWindows[index].m3C4_waitIcon.m0_state == 0 && gDialogWindows[index].m410_priority == 0 &&
+            !(gDialogWindows[index].m40C_flags & PC_DIALOG_CHEST) &&
             gDialogWindows[index].m408_openAnimationCounter == 0 && !(gDialogWindows[index].m40C_flags & 0x40) &&
             gDialogWindows[index].m37C_cursor.m0_state != 0) {
             if (gDialogWindows[index].m40A_waitIconDelay == 0) {

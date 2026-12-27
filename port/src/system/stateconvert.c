@@ -4781,6 +4781,11 @@ int stateConvert(const StateConvertSide* writer, const StateConvertSide* reader,
     }
     if (!c->failed) {
         StateConvertResult held;
+#ifdef XG_TRACE_STATE_GUARD
+        /* Only stateconverttest observes the decoder's bytes. Always run the guard. */
+        extern void stateTestBeforeGuard(const uint8_t* p, size_t size);
+        stateTestBeforeGuard(body.p, (size_t)body.n);
+#endif
         if (!stateConvertGuard(body.p, (size_t)body.n, reader->schema, stackless, &held, err, errSize)) c->failed = 1;
         for (int32_t i = 0; i < held.decodeWarningCount && !c->failed; i++) {
             warnTimes(c, &c->dec, held.decodeWarnings[i].text, held.decodeWarnings[i].count);

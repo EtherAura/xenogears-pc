@@ -8059,6 +8059,14 @@ msgstr "按住確認鍵時的文字速度"
 msgid "Auto-advance text"
 msgstr "自動推進文字"
 
+#: port/src/ui/options.cpp
+msgid "Chest item messages"
+msgstr "寶箱物品提示"
+
+#: port/src/ui/options.cpp
+msgid "Show what you found in the game's dialogue window. Turn this off to collect items from chests without pressing confirm. You'll still see a warning if your inventory is full."
+msgstr "在遊戲對話框中顯示從寶箱取得的物品。關閉後，無需按確認鍵即可領取物品。物品欄已滿時仍會提示。"
+
 #: port/src/ui/options.cpp port/src/ui/states.cpp
 msgid "Save state buttons"
 msgstr "即時存檔按鈕"
@@ -8251,6 +8259,14 @@ msgid ""
 "The Enhanced engine with every 60 Hz mode on: fields (with their 20 and 15 "
 "fps rooms), the world map and battles."
 msgstr "強化引擎並開啟所有 60 Hz 模式：場景（包含 20 與 15 fps 的房間）、世界地圖與戰鬥。"
+
+#: port/src/ui/options.cpp
+msgid "Phone performance"
+msgstr "手機效能模式"
+
+#: port/src/ui/options.cpp
+msgid "Enhanced at 1x with widescreen, 60 Hz and free cameras. No HD art packs, HD-2D effects or shaders."
+msgstr "增強引擎，1 倍解析度。開啟寬螢幕、60 Hz 和自由視角，關閉高畫質美術資源包、HD-2D 特效和著色器。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Performance"
@@ -11805,8 +11821,8 @@ msgid "From another device (reported as %s, unknown version)"
 msgstr "來自其他裝置（記錄為 %s，版本未知）"
 
 #: port/src/ui/states.cpp
-msgid "From another device (unsigned)"
-msgstr "來自其他裝置（未簽章）"
+msgid "Remembered on this device"
+msgstr "本裝置已記住"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -13122,10 +13138,8 @@ msgid ""
 msgstr "此即時存檔來自其他裝置（記錄為 %s，版本未知）。"
 
 #: port/src/ui/states.cpp
-msgid ""
-"This save state is from another device and is not signed (made by an older "
-"version or changed by hand)."
-msgstr "此即時存檔來自其他裝置且未簽章（由舊版本建立或經手動修改）。"
+msgid "This could be an older save from this device. Its origin cannot be verified. You can remember this save until it changes."
+msgstr "這可能是本裝置上的舊存檔。無法驗證其來源。你可以讓遊戲記住此存檔，直到檔案有變更。"
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -13164,6 +13178,10 @@ msgstr "不要載入"
 #: port/src/ui/states.cpp
 msgid "Load once"
 msgstr "僅載入一次"
+
+#: port/src/ui/states.cpp
+msgid "Load and remember"
+msgstr "讀取並記住"
 
 #: port/src/ui/states.cpp
 msgid "Always accept this device"
@@ -13349,6 +13367,10 @@ msgid ""
 "A US disc starts the US release: the setup opens again for it, with its "
 "languages."
 msgstr "選擇美版光碟會啟動美版：設定會為它重新開啟，並提供美版的語言選項。"
+
+#: port/src/ui/sections.cpp
+msgid "In Lahan, a character appears only after reaching the door."
+msgstr "在 Lahan，一名角色走到門口時才會出現在畫面中。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -14017,10 +14039,9 @@ msgid ""
 "from that device instead."
 msgstr "此即時存檔是在其他裝置上儲存的，尚未用於分享。請從該裝置分享。"
 
-#: port/src/system/stateportable.c port/src/ui/states.cpp
-msgid ""
-"This save state was made on another device and cannot be shared from here."
-msgstr "此即時存檔來自其他裝置，無法從此處分享。"
+#: port/src/ui/states.cpp
+msgid "Unsigned save states cannot be shared."
+msgstr "無法分享未簽名的存檔。"
 
 #: port/src/system/stateportable.c port/src/ui/states.cpp
 msgid "This save state was made by an older version and cannot be shared."

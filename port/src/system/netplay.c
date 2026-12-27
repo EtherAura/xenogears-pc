@@ -419,6 +419,8 @@ static void logicPin(const NpTerms* t) {
         {"free_camera", "0"},
         /* The battle camera also takes L2 away from battle menus. */
         {"battle_camera", "0"},
+        /* A skipped chest window also skips waiting for the player's confirm. */
+        {"chest_messages", "1"},
     };
     for (int i = 0; i < logicCount; i++) {
         char text[16];

@@ -77,7 +77,9 @@
  *   garden, the way a walk in from field 302 (also entrance 0) faces anyway.
  */
 #include "common.h"
+#include "field/field.h"
 #include "main/sound.h"
+#include "pc_game.h"
 #include "pc_gameplay.h"
 
 extern s32 currentlyPlayingMusic;
@@ -85,6 +87,18 @@ extern s32 fieldMapNumber;
 s32 getVariable(s32 varIndex);
 void setMusicInstancePitch(SoundInstance* inst, s32 val, s32 dur);
 void setMusicInstanceTempo(SoundInstance* inst, s32 tempo, s32 dur);
+
+/* Lahan, the visit to Dan's house. Actor 11's routine 4 makes the
+ * sprite visible at (268, 0), waits 20 ticks, then walks to (117, 4).
+ * Until it reaches the door (actor 17 at x = 210), it floats in the black
+ * beyond the wall. Match just the wait and walk in both regional scripts.
+ * Leave the visibility bit alone: it also controls script updates. */
+s32 pcFieldDoorwayHidden(s32 actor, const sFieldScriptEntity* entity) {
+    if (actor != 11 || (fieldMapNumber & 0xFFF) != 13) return 0;
+    if (entity->mCC_scriptPC != 0x305 && entity->mCC_scriptPC != 0x308 && entity->mCC_scriptPC != 0x311) return 0;
+    return entity->m20_position.vx > (210 << 16) && entity->m20_position.vx <= (268 << 16) &&
+           entity->m20_position.vz >= 0 && entity->m20_position.vz <= (4 << 16) && pcGameplayOriginalBugFixes();
+}
 
 /* OP_PLAY_MUSIC 0D, OPX_A2, OP_WAIT 0A, OP_START_FADE_TO_BLACK 3C, OP_WAIT 46,
  * OP_RESTORE_HP, OP_RESTORE_MP, OP_WAIT 1E, OP_START_FADE_IN 3C, OP_WAIT 46,

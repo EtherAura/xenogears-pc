@@ -52,12 +52,15 @@ static int netplayHoldTerms(void) {
             CHECK(receivedPage == page);
         }
         settingsSetInt("battle_camera", 1);
+        settingsSetInt("chest_messages", 0);
         npTestApplySettings(&received);
+        CHECK(settingsPinned("chest_messages") && pcGameplayChestMessages());
         CHECK(settingsPinned("battle_camera") && settingsInt("battle_camera", 1) == 0);
         settingsSetInt("battle_camera", 1);
         CHECK(settingsInt("battle_camera", 1) == 0);
         int applied = pcGameplayTextHold();
         settingsUnpinAll();
+        CHECK(!settingsPinned("chest_messages") && !pcGameplayChestMessages());
         CHECK(!settingsPinned("battle_camera") && settingsInt("battle_camera", 0) == 1);
         CHECK(applied == selected);
         CHECK(pcGameplayTextHold() == 4);
@@ -77,6 +80,9 @@ int main(int argc, char** argv) {
         CHECK(SDL_SaveFile(path, seeded, sizeof seeded - 1));
         CHECK(pcGameplayTextSpeed() == 8);
         CHECK(pcGameplayTextAutoAdvance() == 3);
+        CHECK(pcGameplayChestMessages());
+        pcGameplaySetChestMessages(0);
+        CHECK(!pcGameplayChestMessages());
         CHECK(settingsInt("dialogue_test_overflow", 7) == 7);
         pcGameplaySetTextSpeed(0);
         /* The setter stores the hold rate itself, clamped to 0..8. */
@@ -113,6 +119,9 @@ int main(int argc, char** argv) {
         settingsSet("window_width", "1280");
         CHECK(settingsSave() == 1);
     } else if (!strcmp(argv[2], "read")) {
+        CHECK(!pcGameplayChestMessages());
+        pcGameplaySetChestMessages(1);
+        CHECK(pcGameplayChestMessages());
         CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() == 1 && pcGameplayTextAutoAdvance() == 4);
         CHECK(settingsGet("text_speed") && !strcmp(settingsGet("text_speed"), "instant"));
         CHECK(settingsInt("window_width", 0) == 1280);

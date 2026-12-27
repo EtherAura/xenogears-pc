@@ -59,6 +59,8 @@ foreach(shader view.vert view.frag)
 endforeach()
 add_custom_target(extras_shaders DEPENDS ${XG_EXTRAS_SHADER_INCS})
 add_dependencies(ui extras_shaders)
+set_property(SOURCE src/extras/view.cpp src/gpu/test/spirvcompattest.c
+    APPEND PROPERTY OBJECT_DEPENDS ${XG_EXTRAS_SHADER_INCS})
 target_include_directories(ui PRIVATE "${XG_EXTRAS_SHADER_OUT}")
 # ... and said in SPIR-V 1.3 too, with the renderer's (spirvcompattest, src/gpu/gpu.cmake; xg-mrj.3.5).
 if(TARGET spirvcompattest)

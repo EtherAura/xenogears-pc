@@ -274,7 +274,8 @@ def rules_checks(d: Path, check) -> None:
     # the C converter (port/src/system/stateconvert.c), built here: it must write the same bytes and count the same
     exe = d / "stateconverttest"
     sysdir = ROOT / "port/src/system"
-    built = subprocess.run(["cc", "-std=gnu17", "-O1", "-w", "-o", str(exe), str(sysdir / "test/stateconverttest.c"),
+    built = subprocess.run(["cc", "-std=gnu17", "-O1", "-w", "-DXG_TRACE_STATE_GUARD",
+                            "-o", str(exe), str(sysdir / "test/stateconverttest.c"),
                             *(str(sysdir / f) for f in ("stateconvert.c", "stateschema.c", "json.c", "statecodec.c"))],
                            capture_output=True, text=True)
     check(built.returncode == 0, f"rules: the C converter builds ({built.stderr[-600:]})")
@@ -753,6 +754,25 @@ def hardening_checks(a, check) -> None:
           f"selected union zeroes tail bytes past active view ({ubuf.hex()})")
 
 
+def guard_checks(d: Path, states, a, check) -> None:
+    """The reference decodes a function's address, but the guard ends a drawing list there.
+    A second, unknown link already ends during decode. Both contribute to the same warning."""
+    pair = d / "links"
+    pair.mkdir()
+    _, original = cn.sc.read_state(states[0])
+    body = bytearray(original)
+    start = next(off for tag, off, _ in cn.sc.chunks(body) if tag == "mem.testmod.data")
+    holders = start + a.by_id["testmod:pc:pcHolders"]["addr"] - a.sections["testmod.data"][0]
+    body[holders + 32:holders + 39] = body[holders + 16:holders + 23]  # first holder's tick
+    struct.pack_into("<Q", body, holders + 40 + 32, 0x05000000DEAD0000)
+    cn.write_state(states[0], body, pair / "a.xgs")
+    shutil.copyfile(states[1], pair / "t.xgs")
+    result = subprocess.run([sys.executable, str(ROOT / "tools/test_stateconvert_c.py"), "--a", str(d / "a"),
+                             "--b", str(d / "b"), "--converter", str(d), str(pair)], capture_output=True, text=True)
+    check(result.returncode == 0 and "guard {'link to nothing known (the list ends there)': 1}" in result.stdout,
+          f"decoded and guarded links compared separately: {result.stdout} {result.stderr}")
+
+
 def main() -> int:
     if not shutil.which("cc"):
         print("statecanon tests: skipped (no C compiler)")
@@ -830,6 +850,7 @@ def main() -> int:
         check(body == orig and not dec.warn, f"a round trip in one build changes nothing ({dict(dec.warn)}, {len(body)} {len(orig)} {diff} {[(body[i], orig[i]) for i in diff]})")
         write_state_checks(d, check)
         rules_checks(d, check)
+        guard_checks(d, states, a, check)
         chunk_checks(d, a, check)
         hardening_checks(a, check)
     print(f"statecanon tests: {checks} checks passed")

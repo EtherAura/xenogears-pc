@@ -26,6 +26,9 @@ and a .chd is unpacked first.
 
 state.key is not in "saves" on purpose: it lets this copy load its own save states as they are, and is meant for
 nobody else (port/src/system/statefile.c). Without it a restored save state is converted as it loads.
+
+Pass the menu choice as an argument. Writing settings.ini before the first run can make the game think the
+player has already been through setup. No argument leaves the player's in-game choice in effect.
 """
 from __future__ import annotations
 
@@ -56,8 +59,15 @@ def setup_file(releases: tuple[str, ...]) -> bytes:
         "inputs": [disc(1, releases), disc(2, releases)],
         "start": {
             "program": ["xenogears.exe", "bin/xenogears"],
+            "opens": "game",
             "env": {"XG_DATA_DIR": "{data}", "XG_DISC": "{input:disc1}", "XG_DISC2": "{input:disc2}"},
         },
+        "settings": [{
+            "id": "startup_menu", "label": "Pre-game menu", "in": "args",
+            "help": "Open the game's menu before playing to choose a preset, engine or other settings.",
+            "choices": [{"label": "Use the game's setting", "args": []},
+                        {"label": "Always show", "args": ["--menu"]}],
+        }],
         "folders": {"logs": [{"path": "{data}"}]},
         "exit_codes": {"3": "Xenogears could not start with this graphics card or its driver. It needs a Vulkan "
                             "driver: updating the graphics driver often helps."},

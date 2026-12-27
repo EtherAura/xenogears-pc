@@ -8439,6 +8439,14 @@ msgstr "Темп текста при удержании"
 msgid "Auto-advance text"
 msgstr "Автопролистывание"
 
+#: port/src/ui/options.cpp
+msgid "Chest item messages"
+msgstr "Сообщения о сундуках"
+
+#: port/src/ui/options.cpp
+msgid "Show what you found in the game's dialogue window. Turn this off to collect items from chests without pressing confirm. You'll still see a warning if your inventory is full."
+msgstr "Показывает находку в диалоговом окне игры. Отключите эту настройку, чтобы забирать предметы из сундуков без нажатия кнопки подтверждения. Если инвентарь полон, предупреждение всё равно появится."
+
 #: port/src/ui/options.cpp port/src/ui/states.cpp
 msgid "Save state buttons"
 msgstr "Кнопки состояний"
@@ -8651,6 +8659,14 @@ msgid ""
 msgstr ""
 "Движок «Улучшенный» со всеми включёнными режимами 60 Гц: локации (включая "
 "комнаты с 20 и 15 к/с), карта мира и бои."
+
+#: port/src/ui/options.cpp
+msgid "Phone performance"
+msgstr "Для телефона"
+
+#: port/src/ui/options.cpp
+msgid "Enhanced at 1x with widescreen, 60 Hz and free cameras. No HD art packs, HD-2D effects or shaders."
+msgstr "Улучшенный режим в масштабе 1x с широким экраном, 60 Гц и свободными камерами. Без пакетов HD-графики, эффектов HD-2D и шейдеров."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Performance"
@@ -12675,8 +12691,8 @@ msgid "From another device (reported as %s, unknown version)"
 msgstr "С другого устройства (указано как %s, неизвестная версия)"
 
 #: port/src/ui/states.cpp
-msgid "From another device (unsigned)"
-msgstr "С другого устройства (без подписи)"
+msgid "Remembered on this device"
+msgstr "Запомнено на этом устройстве"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -14148,10 +14164,8 @@ msgid ""
 msgstr "Это сохранённое состояние с другого устройства (указано как %s, неизвестная версия)."
 
 #: port/src/ui/states.cpp
-msgid ""
-"This save state is from another device and is not signed (made by an older "
-"version or changed by hand)."
-msgstr "Это сохранённое состояние с другого устройства и не подписано (создано в старой версии или изменено вручную)."
+msgid "This could be an older save from this device. Its origin cannot be verified. You can remember this save until it changes."
+msgstr "Это может быть старое сохранение с этого устройства. Проверить его происхождение нельзя. Можно запомнить это сохранение до следующего изменения файла."
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -14190,6 +14204,10 @@ msgstr "Не загружать"
 #: port/src/ui/states.cpp
 msgid "Load once"
 msgstr "Загрузить один раз"
+
+#: port/src/ui/states.cpp
+msgid "Load and remember"
+msgstr "Загрузить и запомнить"
 
 #: port/src/ui/states.cpp
 msgid "Always accept this device"
@@ -14408,6 +14426,10 @@ msgid ""
 msgstr ""
 "Диск US-версии запускает US-версию: настройка откроется заново для неё, с "
 "её языками."
+
+#: port/src/ui/sections.cpp
+msgid "In Lahan, a character appears only after reaching the door."
+msgstr "В Lahan персонаж появляется на экране, только когда подходит к двери."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -15089,10 +15111,9 @@ msgid ""
 "from that device instead."
 msgstr "Это состояние сохранено на другом устройстве без экспорта для передачи. Поделитесь им с того устройства."
 
-#: port/src/system/stateportable.c port/src/ui/states.cpp
-msgid ""
-"This save state was made on another device and cannot be shared from here."
-msgstr "Это сохранённое состояние создано на другом устройстве и не может быть передано отсюда."
+#: port/src/ui/states.cpp
+msgid "Unsigned save states cannot be shared."
+msgstr "Сохранениями без подписи нельзя делиться."
 
 #: port/src/system/stateportable.c port/src/ui/states.cpp
 msgid "This save state was made by an older version and cannot be shared."

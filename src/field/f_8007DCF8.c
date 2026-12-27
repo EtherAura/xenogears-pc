@@ -198,6 +198,9 @@ void dialogWindowSetupForRendering(OTag* ot, s32 odd, s32 index) {
             x += gDialogWindows[index].m41C_openOffset[0] >> 16;
         }
         if (gDialogWindows[index].m3C4_waitIcon.m0_state == 0 && gDialogWindows[index].m410_priority == 0 &&
+#ifdef PLATFORM_PC
+            !(gDialogWindows[index].m40C_flags & PC_DIALOG_CHEST) &&
+#endif
             gDialogWindows[index].m408_openAnimationCounter == 0 && !(gDialogWindows[index].m40C_flags & 0x40) &&
             gDialogWindows[index].m37C_cursor.m0_state != 0) {
             if (gDialogWindows[index].m40A_waitIconDelay == 0) {

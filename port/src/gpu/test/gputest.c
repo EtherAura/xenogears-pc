@@ -1649,7 +1649,22 @@ static void testWideRows(void) {
     checks++; if (!gvkHiRead(1,hidden,30*N,2042*N,12,12) || gvkHiWideHeight()!=WIDE_H) failures++;
     int detailed=0;for(int i=0;i<144;i++)if(hidden[i]&(1u<<25))detailed=1;
     checks++; if (!detailed) { failures++; puts("FAIL hidden row draw lost enhanced coverage"); }
-    gvkHiTrimWide(VRAM_H);
+    /* Ten quiet windows do not override a touch in the current window. */
+    vk.hiWideKept = 1;
+    vk.hiWideQuietH = VRAM_H;
+    vk.hiWideRecentH = WIDE_H;
+    gvkTrimHidden();
+    checks++; if (gvkHiWideHeight()!=WIDE_H) { failures++; puts("FAIL active rows cached while hidden"); }
+    vk.hiWideRecentH = 0;
+    int split = vk.hiWideTail != VK_NULL_HANDLE;
+    gpuPauseMemory(1,0);
+    gpuPauseMemory(0,0);
+    if (split) {
+        /* The idle path leaves two-image canvases alone. Still exercise
+         * their explicit pressure trim and exact recovery below. */
+        checks++; if (gvkHiWideHeight()!=WIDE_H) { failures++; puts("FAIL pause trimmed a split canvas"); }
+        gvkHiTrimWide(VRAM_H);
+    }
     checks++; if (gvkHiWideHeight()!=VRAM_H) { failures++; puts("FAIL inactive rows not cached"); }
     /* Column growth while rows are cold must retain the hidden enhancement. */
     gvkWideTouch(191);

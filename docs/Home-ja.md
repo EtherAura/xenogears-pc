@@ -21,6 +21,7 @@ Android、FreeBSD、Linux、Windows でネイティブに動くゼノギアス�
 | [翻訳と MOD](translations-ja.md) | 翻訳されたゲームテキストの選び方、各ディスクで動作したファンパッチ、Perfect Works Build でパッチを当てたディスクの遊び方 |
 | [パック](packs-ja.md) | テクスチャ、スプライト、テキスト、顔グラフィックの差し替え: 選び方、入れ方、作り方 |
 | [おまけ](extras-ja.md) | ジュークボックス、モンスター一覧、ギャラリー、モデルビューアーとマップビューアー |
+| [アチーブメント](achievements-ja.md) | 任意のカジュアルモード RetroAchievements 対応、プライバシー、サインインキーの扱い |
 
 ![PlayStation の 6 倍の解像度、16:9 で見るラハン村](img/display.png)
 
@@ -32,4 +33,4 @@ Android、FreeBSD、Linux、Windows でネイティブに動くゼノギアス�
 
 ## ライセンス
 
-ライセンスは GPL-3.0 以降です（[LICENSE](../LICENSE)）。`port/third_party/` 内のライブラリは、それぞれのライセンスに従います。ゼノギアスの著作権はスクウェア・エニックスにあります。本プロジェクトは同社と関係がなく、ゲームデータも同梱していません。
+ライセンスは GPL-3.0 以降です（[LICENSE](../LICENSE)）。`port/third_party/` 内のライブラリ（Dear ImGui、libchdr、MIT ライセンスの rcheevos など）は、それぞれのライセンスに従います。ゼノギアスの著作権はスクウェア・エニックスにあります。本プロジェクトは同社および RetroAchievements と関係がなく、ゲームデータも同梱していません。

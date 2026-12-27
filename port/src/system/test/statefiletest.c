@@ -1600,6 +1600,7 @@ static void sharingChecks(const char* base, const StateHeader* h, const uint8_t*
                                    sizeof why));
         CHECK(stateFileImageRead(sharedPath, &img, why, sizeof why));
         CHECK(img.signStatus == STATE_SIGN_VALID && !img.signMalformed && !img.hasMac && !img.hasExact && !img.trusted);
+        CHECK(stateSignerAccepted(img.signPk) && !stateDevicesHas(img.signPk));
         CHECK(img.header.imageBias == UINT64_C(0x555512340000) && img.header.dumpFrames == 0);
         CHECK(img.signSchemaLen == packedSchemaLen && stateFileIsCleanShared(&img) == 1);
         uint8_t* embeddedJson = NULL;
@@ -1620,6 +1621,7 @@ static void sharingChecks(const char* base, const StateHeader* h, const uint8_t*
     CHECK(!stateDevicesAdd(badPks[0], STATE_DEVICE_ANDROID_PHONE, "2026.12.26.0"));
     CHECK(stateDevicesAdd(rfcPk1, STATE_DEVICE_ANDROID_PHONE, "2026.12.26.0"));
     CHECK(stateDevicesHas(rfcPk1) == 1 && stateDevicesHas(rfcPk2) == 0);
+    CHECK(stateSignerAccepted(rfcPk1) && !stateSignerAccepted(rfcPk2));
     CHECK(stateDevicesAdd(rfcPk1, STATE_DEVICE_ANDROID_TABLET, "2026.12.26.1")); /* dedup update */
     CHECK(stateDevicesLoad(devs, 8, &count, &corrupt) == 1 && count == 1 && corrupt == 0 &&
           devs[0].kind == STATE_DEVICE_ANDROID_TABLET && strcmp(devs[0].version, "2026.12.26.1") == 0);

@@ -8497,6 +8497,14 @@ msgstr "Velocidade do texto ao segurar"
 msgid "Auto-advance text"
 msgstr "Avanço automático"
 
+#: port/src/ui/options.cpp
+msgid "Chest item messages"
+msgstr "Mensagens dos baús"
+
+#: port/src/ui/options.cpp
+msgid "Show what you found in the game's dialogue window. Turn this off to collect items from chests without pressing confirm. You'll still see a warning if your inventory is full."
+msgstr "Mostra o que você encontrou na janela de diálogo do jogo. Desative esta opção para pegar os itens dos baús sem apertar o botão de confirmação. Se o inventário estiver cheio, você ainda verá um aviso."
+
 #: port/src/ui/options.cpp port/src/ui/states.cpp
 msgid "Save state buttons"
 msgstr "Botões de estado salvo"
@@ -8710,6 +8718,14 @@ msgid ""
 msgstr ""
 "O motor Aprimorado com todos os modos de 60 Hz ativados: campos (com suas "
 "salas de 20 e 15 fps), mapa-múndi e batalhas."
+
+#: port/src/ui/options.cpp
+msgid "Phone performance"
+msgstr "Desempenho no celular"
+
+#: port/src/ui/options.cpp
+msgid "Enhanced at 1x with widescreen, 60 Hz and free cameras. No HD art packs, HD-2D effects or shaders."
+msgstr "Modo aprimorado a 1x com tela ampla, 60 Hz e câmeras livres. Sem pacotes gráficos HD, efeitos HD-2D ou shaders."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Performance"
@@ -12754,8 +12770,8 @@ msgid "From another device (reported as %s, unknown version)"
 msgstr "De outro dispositivo (informado como %s, versão desconhecida)"
 
 #: port/src/ui/states.cpp
-msgid "From another device (unsigned)"
-msgstr "De outro dispositivo (sem assinatura)"
+msgid "Remembered on this device"
+msgstr "Memorizado neste dispositivo"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -14226,10 +14242,8 @@ msgid ""
 msgstr "Este estado salvo é de outro dispositivo (informado como %s, versão desconhecida)."
 
 #: port/src/ui/states.cpp
-msgid ""
-"This save state is from another device and is not signed (made by an older "
-"version or changed by hand)."
-msgstr "Este estado salvo é de outro dispositivo e não está assinado (criado por uma versão anterior ou alterado à mão)."
+msgid "This could be an older save from this device. Its origin cannot be verified. You can remember this save until it changes."
+msgstr "Pode ser um estado antigo salvo neste dispositivo. Não é possível verificar a origem. Você pode memorizá-lo até que ele seja alterado."
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -14268,6 +14282,10 @@ msgstr "Não carregar"
 #: port/src/ui/states.cpp
 msgid "Load once"
 msgstr "Carregar uma vez"
+
+#: port/src/ui/states.cpp
+msgid "Load and remember"
+msgstr "Carregar e memorizar"
 
 #: port/src/ui/states.cpp
 msgid "Always accept this device"
@@ -14491,6 +14509,10 @@ msgid ""
 msgstr ""
 "Um disco americano inicia a versão americana: a configuração abre de novo "
 "para ela, com os idiomas dela."
+
+#: port/src/ui/sections.cpp
+msgid "In Lahan, a character appears only after reaching the door."
+msgstr "Em Lahan, um personagem só aparece quando chega à porta."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -15176,10 +15198,9 @@ msgid ""
 "from that device instead."
 msgstr "Este estado salvo foi salvo em outro dispositivo sem ser compartilhado. Compartilhe-o a partir daquele dispositivo."
 
-#: port/src/system/stateportable.c port/src/ui/states.cpp
-msgid ""
-"This save state was made on another device and cannot be shared from here."
-msgstr "Este estado salvo foi feito em outro dispositivo e não pode ser compartilhado daqui."
+#: port/src/ui/states.cpp
+msgid "Unsigned save states cannot be shared."
+msgstr "Não é possível compartilhar estados sem assinatura."
 
 #: port/src/system/stateportable.c port/src/ui/states.cpp
 msgid "This save state was made by an older version and cannot be shared."

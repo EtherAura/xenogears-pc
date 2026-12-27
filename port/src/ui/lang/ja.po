@@ -8097,6 +8097,14 @@ msgstr "決定ボタン長押し時の文字速度"
 msgid "Auto-advance text"
 msgstr "文字の自動送り"
 
+#: port/src/ui/options.cpp
+msgid "Chest item messages"
+msgstr "宝箱の入手メッセージ"
+
+#: port/src/ui/options.cpp
+msgid "Show what you found in the game's dialogue window. Turn this off to collect items from chests without pressing confirm. You'll still see a warning if your inventory is full."
+msgstr "宝箱から手に入れた物をゲームの会話ウィンドウに表示します。オフにすると、決定ボタンを押さずに受け取れます。持ち物がいっぱいのときは警告が出ます。"
+
 #: port/src/ui/options.cpp port/src/ui/states.cpp
 msgid "Save state buttons"
 msgstr "ステートセーブのボタン"
@@ -8292,6 +8300,14 @@ msgid ""
 "The Enhanced engine with every 60 Hz mode on: fields (with their 20 and 15 "
 "fps rooms), the world map and battles."
 msgstr "強化エンジンで 60 Hz のモードをすべてオン: フィールド(20 fps と 15 fps の部屋も)、ワールドマップ、バトル。"
+
+#: port/src/ui/options.cpp
+msgid "Phone performance"
+msgstr "スマホ用（速度優先）"
+
+#: port/src/ui/options.cpp
+msgid "Enhanced at 1x with widescreen, 60 Hz and free cameras. No HD art packs, HD-2D effects or shaders."
+msgstr "強化エンジンを1倍の解像度で使用。ワイド画面、60 Hz、自由カメラはオン、HDグラフィックパック、HD-2D効果、シェーダーはオフ。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Performance"
@@ -11900,8 +11916,8 @@ msgid "From another device (reported as %s, unknown version)"
 msgstr "別の機器から（%s、バージョン不明として記録）"
 
 #: port/src/ui/states.cpp
-msgid "From another device (unsigned)"
-msgstr "別の機器から（署名なし）"
+msgid "Remembered on this device"
+msgstr "この機器で確認済み"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -13247,10 +13263,8 @@ msgid ""
 msgstr "このステートセーブは別の機器（%s、バージョン不明として記録）からのものです。"
 
 #: port/src/ui/states.cpp
-msgid ""
-"This save state is from another device and is not signed (made by an older "
-"version or changed by hand)."
-msgstr "このステートセーブは別の機器からのもので、署名がありません（古いバージョンで作られたか、手作業で変更されています）。"
+msgid "This could be an older save from this device. Its origin cannot be verified. You can remember this save until it changes."
+msgstr "この機器で作った古いステートセーブかもしれません。作成元は確認できません。内容が変わるまで、このステートセーブの読み込みを許可できます。"
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -13289,6 +13303,10 @@ msgstr "ロードしない"
 #: port/src/ui/states.cpp
 msgid "Load once"
 msgstr "1 回だけロード"
+
+#: port/src/ui/states.cpp
+msgid "Load and remember"
+msgstr "読み込んで記憶"
 
 #: port/src/ui/states.cpp
 msgid "Always accept this device"
@@ -13483,6 +13501,10 @@ msgid ""
 "A US disc starts the US release: the setup opens again for it, with its "
 "languages."
 msgstr "US 版ディスクを選ぶと US 版が起動し、その言語の設定画面がもう一度開きます。"
+
+#: port/src/ui/sections.cpp
+msgid "In Lahan, a character appears only after reaching the door."
+msgstr "ラハン村で、キャラクターがドアの前に来てから画面に表示されるようになります。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -14159,10 +14181,9 @@ msgid ""
 "from that device instead."
 msgstr "このステートセーブは共有用に書き出されず別の機器で保存されました。その機器から共有してください。"
 
-#: port/src/system/stateportable.c port/src/ui/states.cpp
-msgid ""
-"This save state was made on another device and cannot be shared from here."
-msgstr "このステートセーブは別の機器で作られたため、ここからは共有できません。"
+#: port/src/ui/states.cpp
+msgid "Unsigned save states cannot be shared."
+msgstr "署名のないステートセーブは共有できません。"
 
 #: port/src/system/stateportable.c port/src/ui/states.cpp
 msgid "This save state was made by an older version and cannot be shared."

@@ -86,7 +86,6 @@ layout(location = 15) noperspective in vec3 vCorner; // hires.vert
 const uint DRAW_SCENE_RASTER = 0x80000u;
 #endif
 
-#include "prompt.glsl"
 #include "hdr.glsl"
 #ifdef ORDERED_LIST
 #define ORDERED_COLLECT
@@ -166,8 +165,8 @@ layout(set = 2, binding = 1, std430) coherent buffer SceneSamples { uint sceneSa
 #ifdef TILE_IMAGE
 // At Auto's 1x level, texel and output grids coincide. Specializing this
 // uniform eliminates integer divisions for both axes of every sample.
-layout(constant_id = 0) const bool unitScale = false;
-#define HI_SCALE (unitScale ? 1 : pc.n)
+layout(constant_id = 0) const int fixedScale = 0;
+#define HI_SCALE (fixedScale != 0 ? fixedScale : pc.n)
 #else
 #define HI_SCALE pc.n
 #endif
@@ -220,6 +219,8 @@ layout(location = 8) flat in uint vUVMax;
 layout(location = 11) flat in uvec4 vSample;
 layout(location = 13) flat in ivec2 vRasterShift;
 layout(set = 0, binding = 1, std430) readonly buffer Samples { uint pixels[]; };
+#define PROMPT_IN_SAMPLES
+#include "prompt.glsl"
 // Texture pack images kept on the GPU (vk.c resPlace): vSample.w bit 16.
 layout(set = 0, binding = 8, std430) readonly buffer Kept { uint kept[]; };
 layout(location = 9) flat in uint vWideTex;
@@ -1084,7 +1085,14 @@ void main() {
                    (semi || textCover < 1.0 || keepCoverage ? colorAttachmentReadEXT(tilePixel).r : 0u);
         outPixel = hiPixel(dst, p, q, mode, resolved, fill, raw, semi, semiMode, dithered, front8, front5, maskOut, emission);
 #ifdef DEPTH
-        outDepth = vInvZ != 0.0 && !semi && textCover >= 1.0 ? depthWord() : depthUnder(colorAttachmentReadEXT(tileDepth).r, semi, semiMode);
+        // Finish the fragment's depth before reading the tile. Branching
+        // back into depthWord after the read makes the PowerVR DXT compiler
+        // reject the pipeline. Use the shared wet-surface test on the result.
+        uint own = vInvZ != 0.0 ? depthWord() : 0u;
+        bool replaceZ = vInvZ != 0.0 && !semi && textCover >= 1.0;
+        bool candidate = semi && depthWets();
+        uint d = colorAttachmentReadEXT(tileDepth).r;
+        outDepth = replaceZ ? own : wetDepth(d, semiMode, own, candidate);
 #endif
     } else {
         discard;

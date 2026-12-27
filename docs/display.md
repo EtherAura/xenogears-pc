@@ -374,6 +374,7 @@ the world map and battles at 60 fps instead.
 ![The performance overlay](img/display-perf.png)
 
 Frame, CPU, GPU and audio timings. F10; Shift+F10 writes them to a log.
+Shift+F2 saves the newest ones in a ZIP.
 
 ## Defaults and keys
 

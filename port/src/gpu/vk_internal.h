@@ -715,6 +715,9 @@ typedef struct {
     VkBuffer resBuf, resDummy;
     VkDeviceMemory resMem, resDummyMem;
     uint32_t resCapWords, resTopWords, resLimitWords;
+    uint32_t resReturnWords; /* original capacity while the cache is in system memory */
+    uint64_t hiddenDeadline; /* zero while visible */
+    int hiddenPackTrimmed, hiddenRowsTrimmed;
     /* Compute pipeline for resident pack mipmap tails (shaders/pack_mip.comp). */
     int packMipState; /* 0 not tried, 1 ready, -1 unavailable */
     VkDescriptorSetLayout packMipSetLayout;
@@ -787,6 +790,12 @@ typedef struct {
      * (tileHiPass). The wide target and the 32-bit images can then be colour
      * attachments. */
     int tileImage;
+    /* Tile reads require core dynamic rendering even when the other passes
+     * use render passes. The device can limit the scale of tile draws. */
+    PFN_vkCreateGraphicsPipelines tileCreate;
+    PFN_vkCmdBeginRendering tileBegin;
+    PFN_vkCmdEndRendering tileEnd;
+    int tileMaxScale;
     VkPipeline tileDraw, tileWideDraw, tileHiDraw, tileHiWideDraw;
     VkPipeline tileUnit[2][2]; /* 1x tile shaders, indexed by depth and wide target */
     VkPipeline tileHiDepthDraw, tileHiWideDepthDraw; /* a registered scene's (orderedDepthMake) */
@@ -826,6 +835,14 @@ typedef struct {
     unsigned failTest;
 } GvkState;
 extern GvkState vk; /* vk.c */
+
+static inline int tileScaleAllowed(int scale, int depth) {
+    if (!vk.tileMaxScale) return 1;
+    /* A 2x specialization cannot stand in for a rejected 1x shader. */
+    if (scale == 1 && vk.tileMaxScale == 2)
+        return vk.tileUnit[depth][0] && vk.tileUnit[depth][1];
+    return scale <= vk.tileMaxScale;
+}
 
 /* XG_VK_FAIL (a test switch, comma-separated words): the setup steps that act as though the driver refused
  * them, so that each fallback runs (vk.c failTestParse). */
@@ -1093,6 +1110,7 @@ int sceneDepthImage(int t, int w, int h);
 int makeSceneLayer(int w, int h, int allowSystem, int releasePresent, VkImage* image, VkDeviceMemory* memory, VkImageView* view);
 int sceneWorkImages(int w, int h, int releasePresent);
 int sceneLightImages(int w, int h);
+void gvkTrimHidden(void);
 int gvkCompactPackCache(void); /* after draining, when a render target allocation failed */
 void sceneSets(FrameCtx* f, int t);
 void sceneLightSets(FrameCtx* f, int t);
@@ -1128,6 +1146,7 @@ void sceneCoverRecord(VkCommandBuffer cmd, FrameCtx* ctx, int t, VkImage color, 
 int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc, int sample);
 /* The frame contexts' sets for the replay, written again after its images change. */
 void interpolationSets(void);
+void interpolationReleaseImages(void);
 
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #pragma GCC visibility pop

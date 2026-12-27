@@ -311,7 +311,8 @@ typedef struct {
 int statePromptPending(StatePrompt* out) XG_STATE_WEAK;
 /* Resolves the active prompt. accept == 0 cancels ("Do not load" / "Cancel" / "Back").
  * For signed trust prompts, alwaysAccept == 1 persists the device to MAC'd devices and caches any
- * embedded schema on load; alwaysAccept == 0 loads once without persisting. For OTHER_ENGINE,
+ * embedded schema on load. For unsigned prompts it remembers only the approved file digest.
+ * alwaysAccept == 0 loads once without persisting. For OTHER_ENGINE,
  * accept == 1 writes MAC'd pending-load.bin and calls engineRestart(targetEngine). */
 void statePromptDecide(int accept, int alwaysAccept) XG_STATE_WEAK;
 
@@ -351,6 +352,7 @@ typedef struct {
     uint32_t deviceKind;   /* StateDeviceKind */
     uint8_t devicePk[STATE_PK_SIZE];
     int deviceAccepted;    /* valid XGSIGN from a device in MAC-verified devices */
+    int fileAccepted;      /* remembered unsigned file; never used to authorize loads */
     int otherEngine;       /* saved by the other engine (Original vs Enhanced) */
     int canSwitchEngine;   /* otherEngine && portable && other engine executable available */
     int canShare;          /* own portable slot OR clean foreign shared file safe to forward */

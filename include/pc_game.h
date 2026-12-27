@@ -16,6 +16,7 @@
 struct SpriteActorCore;
 struct sLoadedMechas;
 struct sFieldEntitySub0;
+struct sFieldScriptEntity;
 struct BattlingScene;
 struct BattlingThread;
 
@@ -138,6 +139,8 @@ void pcWideBattlingGroundCells(OTag* ot, s32 camX, s32 camZ, const u8* wideStart
 void portBattlingSweepFrame(void);
 
 /* ---- field (port/src/game/field) ---- */
+/* A scripted entrance from outside the room (scriptfix.c), drawing only. */
+s32 pcFieldDoorwayHidden(s32 actor, const struct sFieldScriptEntity* entity);
 /* The wide picture (wide.c): models, mirrored models, NPCs' margin, the
  * scene, its exit, a movie's block, the clear kept, the cover past the room,
  * the menu, the dialogue windows and their ordering table's shift. */

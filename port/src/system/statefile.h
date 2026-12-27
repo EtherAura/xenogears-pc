@@ -309,6 +309,12 @@ int stateDevicesHas(const uint8_t pk[STATE_PK_SIZE]);
 int stateDevicesAdd(const uint8_t pk[STATE_PK_SIZE], uint32_t kind, const char* version);
 int stateDevicesRemove(const uint8_t pk[STATE_PK_SIZE]);
 
+/* For verified signatures only. Includes this installation's own signer. */
+int stateSignerAccepted(const uint8_t pk[STATE_PK_SIZE]);
+/* Explicit approval to convert these exact unsigned bytes on this installation. */
+int stateAcceptedFile(const uint8_t digest[STATE_MAC_SIZE]);
+int stateRememberFile(const uint8_t digest[STATE_MAC_SIZE]);
+
 /* Single-use, 60 s expiring, MAC-authenticated engine-restart handoff (<settings-dir>/pending-load.bin). */
 int statePendingWrite(uint32_t targetEngine, uint32_t slot, const char* path,
                       const uint8_t fileDigest[STATE_MAC_SIZE], char* why, size_t whySize);

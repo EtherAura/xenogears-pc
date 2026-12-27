@@ -12,6 +12,8 @@
 #include "battle/battle.h"
 #include "battle_loader/battle_loader.h"
 #include "battle/pc_gear_cost.h"
+#include "field/field.h"
+#include "pc_game.h"
 #include "pc_gameplay.h"
 #include "pc_perfectworks.h"
 #include "pc_pwrules.h"
@@ -1834,6 +1836,40 @@ static int innRun(int field, s32 music, u8* code, int size, const u8* expected) 
 }
 #define INN_RUN(...) do { if (innRun(__VA_ARGS__)) return 1; } while (0)
 
+static int testLahanDoorway(void) {
+    sFieldScriptEntity visitor = {0};
+    const u16 entrance[] = {0x305, 0x308, 0x311};
+    const s32 previous = fieldMapNumber;
+    fieldMapNumber = 13;
+    visitor.mCC_scriptPC = entrance[0];
+    visitor.m20_position.vx = 268 << 16;
+    CHECK(testSetEnv("XG_ORIGINAL_BUG_FIXES", "off") == 0);
+    CHECK(!pcFieldDoorwayHidden(11, &visitor));
+    CHECK(testSetEnv("XG_ORIGINAL_BUG_FIXES", "on") == 0);
+    for (size_t i = 0; i < sizeof(entrance) / sizeof(entrance[0]); ++i) {
+        visitor.mCC_scriptPC = entrance[i];
+        CHECK(pcFieldDoorwayHidden(11, &visitor));
+    }
+    CHECK(!pcFieldDoorwayHidden(12, &visitor));
+    fieldMapNumber = 14;
+    CHECK(!pcFieldDoorwayHidden(11, &visitor));
+    fieldMapNumber = 13;
+    visitor.mCC_scriptPC = 0x318; /* dialogue */
+    CHECK(!pcFieldDoorwayHidden(11, &visitor));
+    visitor.mCC_scriptPC = 0x311;
+    visitor.m20_position.vx = 220 << 16;
+    visitor.m20_position.vz = 5 << 16;
+    CHECK(!pcFieldDoorwayHidden(11, &visitor));
+    visitor.m20_position.vz = 1 << 16;
+    CHECK(pcFieldDoorwayHidden(11, &visitor));
+    visitor.m20_position.vx = 210 << 16;
+    CHECK(!pcFieldDoorwayHidden(11, &visitor));
+    visitor.m20_position.vx = 117 << 16;
+    CHECK(!pcFieldDoorwayHidden(11, &visitor));
+    fieldMapNumber = previous;
+    return 0;
+}
+
 /* Field 87: the inn's last OP_WAIT 0A becomes OP_PLAY_MUSIC of the music that
  * played as the field loaded, only with the routine's bytes found whole. */
 static int testNisanInn(void) {
@@ -2789,6 +2825,7 @@ int main(int argc, char** argv) {
 #endif
         CHECK(testPartyCardLabels() == 0);
         CHECK(testFieldSfx() == 0);
+        CHECK(testLahanDoorway() == 0);
         CHECK(testNisanInn() == 0);
         CHECK(testNisanShop() == 0);
         CHECK(testWardRest() == 0);

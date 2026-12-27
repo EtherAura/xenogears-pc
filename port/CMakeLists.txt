@@ -737,8 +737,8 @@ xg_port_test(stateschematest src/system/test/stateschematest.c
     PORT src/system/stateschema.c src/system/json.c src/system/statecodec.c)
 # statecanon.py convert in C (system/stateconvert.c): two small layouts of one program; with a state pair,
 # the conversion tools/test_stateconvert_c.py compares with statecanon's.
-xg_port_test(stateconverttest src/system/test/stateconverttest.c
-    PORT src/system/stateconvert.c src/system/stateschema.c src/system/json.c src/system/statecodec.c)
+xg_port_test(stateconverttest src/system/test/stateconverttest.c src/system/stateconvert.c
+    DEFINES XG_TRACE_STATE_GUARD PORT src/system/stateschema.c src/system/json.c src/system/statecodec.c)
 xg_port_test(rewindpacktest src/system/test/rewindpacktest.c PORT src/system/statecodec.c LIBS SDL3::SDL3 m)
 # The state file's header (the engine id, region, disc, app version), thumbnail and body round trip.
 xg_port_test(statefiletest src/system/test/statefiletest.c PORT src/system/statefile.c src/system/statecodec.c
@@ -1922,6 +1922,12 @@ add_custom_target(ui_buildinfo
     BYPRODUCTS "${CMAKE_BINARY_DIR}/gen/ui_buildinfo.h"
     VERBATIM)
 add_dependencies(ui ui_buildinfo)
+# A compile cache can spell an included file relative to the physical build
+# directory, even when Ninja knows it through a symlink. Target dependencies
+# order generation before compilation but don't invalidate a clean object.
+# Give each consumer a file dependency using the generator's own output path.
+set_property(SOURCE src/ui/diagnostics.cpp src/ui/sections.cpp src/ui/reportfiles.cpp
+    APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/gen/ui_buildinfo.h")
 
 # The extras (port/src/extras/extras.cmake): their C joins the platform layer
 # (their asset readers in every build, XG_EXTRAS=OFF too), their C++ the
@@ -1941,6 +1947,8 @@ add_custom_command(OUTPUT "${XG_JUKEBOX_FONT_HEADER}"
     VERBATIM)
 add_custom_target(ui_jukebox_font DEPENDS "${XG_JUKEBOX_FONT_HEADER}")
 add_dependencies(ui ui_jukebox_font)
+set_property(SOURCE src/ui/assets.cpp src/ui/test/assetstest.cpp
+    APPEND PROPERTY OBJECT_DEPENDS "${XG_JUKEBOX_FONT_HEADER}")
 # The interface's built-in languages (port/src/ui/l10n.h): the PO catalogs in
 # port/src/ui/lang as C++ data (standard library Python only).
 file(GLOB XG_L10N_CATALOGS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/lang/*.po")
@@ -1950,6 +1958,8 @@ add_custom_command(OUTPUT "${XG_L10N_HEADER}"
     DEPENDS ${XG_L10N_CATALOGS} "${XG_ROOT}/tools/l10n.py"
     VERBATIM)
 add_custom_target(ui_l10n DEPENDS "${XG_L10N_HEADER}")
+set_property(SOURCE src/ui/l10n.cpp src/shared/l10n_shared.cpp
+    APPEND PROPERTY OBJECT_DEPENDS "${XG_L10N_HEADER}")
 # XG_SHARED_DATA (with XG_BOTH_RELEASES): what every part would otherwise hold its own copy of, the compiled
 # shaders (tools/spv_header.py) and the interface's catalogs (tools/l10n.py embed), kept once. The parts'
 # platform and menu only declare them; xg_shared_data defines them, linked into the executable once, outside
@@ -1973,6 +1983,7 @@ add_custom_target(netplay_compat
     BYPRODUCTS "${CMAKE_BINARY_DIR}/gen/netplay_compat.h"
     VERBATIM)
 add_dependencies(platform netplay_compat)
+set_property(SOURCE src/system/netplay.c APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/gen/netplay_compat.h")
 set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/system/netplay.c" APPEND PROPERTY INCLUDE_DIRECTORIES
     "${CMAKE_BINARY_DIR}/gen")
 # The game's text from another source (system/gametext.h): fonts, codes, packs; a US disc's round trip.

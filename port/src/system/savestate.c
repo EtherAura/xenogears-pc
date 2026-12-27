@@ -1296,6 +1296,7 @@ static struct {
     int active;
     uint8_t fileDigest[STATE_MAC_SIZE];
     int cacheSchema; /* 1 when "Always accept this device" was chosen */
+    int rememberFile; /* unsigned only, after rechecking the bytes */
 } approvedLoad;
 
 /* Pending interactive modal prompt raised by serveLoad() and drawn by uiVBlank(). */
@@ -1388,6 +1389,7 @@ void statePromptDecide(int accept, int alwaysAccept) {
         approvedLoad.active = 1;
         memcpy(approvedLoad.fileDigest, rawDigest, STATE_MAC_SIZE);
         approvedLoad.cacheSchema = cacheSchema;
+        approvedLoad.rememberFile = kind == STATE_PROMPT_UNSIGNED && alwaysAccept;
     }
 }
 
@@ -1739,6 +1741,7 @@ void stateRequestApprovedLoad(const StatePendingLoad* pending) {
     approvedLoad.active = 1;
     memcpy(approvedLoad.fileDigest, pending->fileDigest, STATE_MAC_SIZE);
     approvedLoad.cacheSchema = 0;
+    approvedLoad.rememberFile = 0;
 }
 
 /* The harness's (stateharness.c): written or loaded before the game goes on. */
@@ -2047,15 +2050,26 @@ static void serveLoad(void) {
         }
         accepted = 1;
         cacheSchema = wantCache;
+        if (approvedLoad.rememberFile && file.signStatus == STATE_SIGN_NONE) {
+            if (stateRememberFile(file.rawDigest)) {
+                stateSlotsInvalidateTrust();
+            } else {
+                stateLog("Could not remember this unsigned save state; loading once");
+            }
+        }
     }
-    if (!accepted && file.signStatus == STATE_SIGN_VALID && stateDevicesHas(file.signPk)) {
+    if (!accepted && file.signStatus == STATE_SIGN_VALID && stateSignerAccepted(file.signPk)) {
         accepted = 1;
         cacheSchema = 1;
     }
+    if (!accepted && file.signStatus == STATE_SIGN_NONE && stateAcceptedFile(file.rawDigest)) {
+        accepted = 1;
+    }
     if (!accepted) {
         if (headless) {
-            stateLog("Cannot load %s: untrusted save state from another device refused in headless mode", what);
-            loadRefused(N_("From another device"));
+            stateLog("Cannot load %s: untrusted %s refused in headless mode", what,
+                     file.signStatus == STATE_SIGN_NONE ? "unsigned save state" : "save state from another device");
+            loadRefused(file.signStatus == STATE_SIGN_NONE ? N_("Unsigned save state") : N_("From another device"));
             stateFileImageFree(&file);
             return;
         }

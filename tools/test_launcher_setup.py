@@ -72,12 +72,29 @@ class LauncherSetupTests(unittest.TestCase):
                              rf'settingsGet\("{key}"\)')
         self.assertEqual(start["program"], ["xenogears.exe", "bin/xenogears"])
 
+    def test_play_opens_the_game_and_the_menu_is_optional(self):
+        main = source("port/src/main.c")
+        self.assertIn('SDL_strcmp(argv[1], "--menu")', main)
+        self.assertIn('settingsBool("menu_on_startup", 0)', main)
+        for releases in EVERY:
+            with self.subTest(releases=releases):
+                manifest = setup(*releases)
+                self.assertEqual(manifest["start"]["opens"], "game")
+                self.assertFalse(manifest["start"].get("args"))
+                self.assertNotIn("config", manifest, "writing settings.ini can skip first-run setup")
+                menu = next(row for row in manifest["settings"] if row["id"] == "startup_menu")
+                self.assertEqual(menu["in"], "args")
+                self.assertEqual([choice["args"] for choice in menu["choices"]], [[], ["--menu"]])
+
     def test_the_exit_status_it_explains_is_the_games(self):
         self.assertEqual(list(setup("us")["exit_codes"]), re.findall(r"^#define MAIN_EXPLAINED (\d+)$",
                                                                      source("port/src/main.c"), re.M))
 
     def test_the_saves_are_the_games_files(self):
         saves = setup("us")["saves"]
+        # Backups are matched by position. Preserve the existing slots when adding new ones.
+        self.assertEqual(saves[:6], ["{data}/card1.mcd", "{data}/card2.mcd", "{data}/settings.ini",
+                                     "{data}/states", "{data}/bestiary*.txt", "{data}/settings.ini.bookmarks"])
         self.assertTrue(all(path.startswith("{data}/") and ".." not in path for path in saves), saves)
         held = "".join(source(f"port/src/{name}") for name in ("card/image.c", "system/settings.c", "system/statefile.c",
                                                                "extras/bestiary_record.c", "extras/shell.cpp"))

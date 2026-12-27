@@ -808,7 +808,29 @@ static void checkSharingSlots(const char* dir) {
             CHECK(SDL_SaveFile(slot5, raw, 256 + pn));
             XgStateInfo badVer;
             CHECK(stateSlotInfo(5, &badVer) && !badVer.ownMac && badVer.appVersion[0] == '\0');
+            CHECK(!badVer.fileAccepted);
             stateInfoFree(&badVer);
+            /* Approval survives a slot-list refresh, grants no device or raw
+             * trust and follows the complete bytes, not the slot number. */
+            uint8_t digest[STATE_MAC_SIZE];
+            stateDigest(raw, 256 + pn, digest);
+            CHECK(!stateAcceptedFile(digest));
+            CHECK(stateRememberFile(digest));
+            stateSlotsInvalidateTrust();
+            CHECK(stateSlotInfo(5, &badVer) && badVer.fileAccepted && !badVer.ownMac &&
+                  !badVer.deviceAccepted && !badVer.canShare);
+            stateInfoFree(&badVer);
+            raw[84] ^= 1;
+            uint8_t changed[STATE_MAC_SIZE];
+            stateDigest(raw, 256 + pn, changed);
+            CHECK(!stateAcceptedFile(changed) && stateAcceptedFile(digest));
+            char receipts[256], receipt[340], hex[65];
+            for (size_t i = 0; i < sizeof digest; i++) snprintf(hex + i * 2, 3, "%02x", digest[i]);
+            snprintf(receipts, sizeof receipts, "%s/accepted-states", dir);
+            snprintf(receipt, sizeof receipt, "%s/%s", receipts, hex);
+            CHECK(SDL_SaveFile(receipt, changed, sizeof changed) && !stateAcceptedFile(digest));
+            CHECK(SDL_RemovePath(receipt));
+            CHECK(SDL_RemovePath(receipts));
             CHECK(SDL_RemovePath(slot5));
         }
     }

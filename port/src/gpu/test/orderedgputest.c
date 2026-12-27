@@ -8,16 +8,36 @@
 #include <math.h>
 #include "gpu/vk_internal.h"
 #include "gpu/ordered.h"
+#include "gpu/shaders/prompt.glsl"
 #include "test/env.h"
 static int checks,compact,background;
 #include "test/check.h"
 #define SIDE 40
 #define ORIGIN 16
 
+/* Exercise the same packed words the tile shaders use, including every
+ * pair of keyboard characters and every fallback controller glyph. */
+static int promptTable(void) {
+    static uint32_t words[PROMPT_WORDS];
+    promptBuildTable(words);
+    for (uint32_t id = 0; id < 65536; ++id) {
+        for (uint32_t y = 0; y < 12; ++y) {
+            for (uint32_t x = 0; x < 12; ++x) {
+                uint32_t i = promptTileIndex(id, x, y);
+                CHECK(i / 2u < PROMPT_WORDS);
+                CHECK(((words[i / 2u] >> (16u * (i & 1u))) & 65535u) == promptTexel(id, x, y));
+            }
+        }
+    }
+    return 0;
+}
+
 /* Pixel equality alone misses an invalid viewport when the driver clips
  * the draw anyway. Observe both commands even without validation layers. */
 static PFN_vkCmdSetViewport setViewport;
 static PFN_vkCmdBeginRendering beginRendering;
+static PFN_vkCmdBeginRendering beginTile;
+static int highTiles;
 static float tallestViewport;
 static uint32_t tallestArea;
 static VKAPI_ATTR void VKAPI_CALL checkViewport(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkViewport* vp) {
@@ -29,6 +49,14 @@ static VKAPI_ATTR void VKAPI_CALL checkArea(VkCommandBuffer cmd, const VkRenderi
     uint32_t bottom = (uint32_t)info->renderArea.offset.y + info->renderArea.extent.height;
     if (bottom > tallestArea) tallestArea = bottom;
     beginRendering(cmd, info);
+}
+
+/* A mixed device must take the fast path for supported copies, and must
+ * never send a larger one to the driver's dynamic rendering commands. */
+static VKAPI_ATTR void VKAPI_CALL checkTile(VkCommandBuffer cmd, const VkRenderingInfo* info) {
+    VkImageView view = info->pColorAttachments[0].imageView;
+    if (view == vk.hiVramView || view == vk.hiWideView) ++highTiles;
+    beginTile(cmd, info);
 }
 
 static const int corner[6][2]={{0,0},{1,0},{0,1},{1,0},{1,1},{0,1}};
@@ -571,6 +599,7 @@ int main(int argc,char** argv) {
         if (!strcmp(argv[i],"--compact")) compact=1;
         if (!strcmp(argv[i],"--background")) background=1;
     }
+    CHECK(promptTable() == 0);
     CHECK(planner()==0);
     testSetEnv("XG_SETTINGS","none");testSetEnv("XG_VK_NO_INTERLOCK","1");
     if (background) CHECK(testSetEnv("XG_VK_BACKGROUND_BUILD","1")==0);
@@ -587,13 +616,22 @@ int main(int argc,char** argv) {
     beginRendering = vkCmdBeginRendering;
     vkCmdSetViewport = checkViewport;
     vkCmdBeginRendering = checkArea;
+    if (vk.tileMaxScale) {
+        CHECK(automatic == GPU_ORDERING_TILE_AND_COMPUTE || automatic == GPU_ORDERING_COMPUTE);
+        beginTile = vk.tileBegin;
+        vk.tileBegin = checkTile;
+    }
     /* The backend grows the wide canvas to the touched area. A 40x40
      * comparison does not require a full WIDE_H*n image, even at 12x. */
     for(int wide=0;wide<2;wide++)for(int si=0;si<(compact?3:4);si++)for(int color=0;color<4;color++) {
         int n=scales[si];
         size_t size=(size_t)SIDE*SIDE*n*n*4;
         uint32_t* ha=malloc(size),*hb=malloc(size);CHECK(ha&&hb);
-        CHECK(run(0,wide,n,color,0,0,a,ha)==0);CHECK(run(1,wide,n,color,0,0,b,hb)==0);
+        CHECK(run(0,wide,n,color,0,0,a,ha)==0);
+        highTiles = 0;
+        CHECK(run(1,wide,n,color,0,0,b,hb)==0);
+        if (vk.tileMaxScale && n > 1 && (wide ? vk.tileHiWideDraw : vk.tileHiDraw))
+            CHECK((highTiles > 0) == (n <= vk.tileMaxScale));
         CHECK(memcmp(a,b,sizeof(a))==0);
         if(n>1) {
             if(memcmp(ha,hb,size))for(size_t i=0;i<size/4;i++)if(ha[i]!=hb[i]) {fprintf(stderr,"ordered mismatch wide%d n%d colour%d at %zu: %08x/%08x\n",wide,n,color,i,ha[i],hb[i]);break;}
@@ -603,6 +641,7 @@ int main(int argc,char** argv) {
     }
     vkCmdSetViewport = setViewport;
     vkCmdBeginRendering = beginRendering;
+    if (vk.tileMaxScale) vk.tileBegin = beginTile;
     CHECK(tallestViewport > 0 && tallestViewport <= vk.limits.maxViewportDimensions[1]);
     CHECK(tallestArea > 0 && tallestArea <= vk.limits.maxFramebufferHeight);
     /* Compare bounded coarse lists against a triangle at a time at a 3:4

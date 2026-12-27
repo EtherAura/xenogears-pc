@@ -219,6 +219,50 @@ P_INLINE P_UINT promptTexel(P_UINT id, P_UINT x, P_UINT y) {
              : (id >> 8u) == 3u ? promptGemTexel(id, x, y) : promptButtonTexel(id, x, y);
     return c != 0u ? c | 0x8000u : 0u;
 }
+
+/* For tile renderers, keep the glyph logic out of the per-fragment draw
+ * shader. A key with two characters is two independent halves, so 128
+ * patterns cover every pair. A single character has its own placement.
+ * IDs 60..255 all use the same fallback mark. */
+#define PROMPT_WORDS ((2u * 61u + 2u * 128u) * 72u)
+P_INLINE P_UINT promptTileIndex(P_UINT id, P_UINT x, P_UINT y) {
+    P_UINT slot;
+    if ((id & 0x8000u) != 0u) {
+        P_UINT first = id & 127u, second = (id >> 7u) & 127u;
+        slot = second == 0u ? 122u + first : 250u + (x < 6u ? first : second);
+    } else {
+        P_UINT mark = id & 255u;
+        slot = ((id >> 8u) == 3u ? 61u : 0u) + (mark < 60u ? mark : 60u);
+    }
+    return (slot * 12u + y) * 12u + x;
+}
+
+#if defined(__STDC_VERSION__) || defined(__cplusplus)
+P_INLINE void promptBuildTable(P_UINT* words) {
+    for (P_UINT slot = 0; slot < PROMPT_WORDS / 72u; ++slot) {
+        P_UINT id = slot < 61u ? slot : slot < 122u ? 0x300u | (slot - 61u)
+                  : slot < 250u ? 0x8000u | (slot - 122u) : 0x8000u | ((slot - 250u) * 129u);
+        for (P_UINT y = 0; y < 12u; ++y) {
+            for (P_UINT x = 0; x < 12u; x += 2u)
+                *words++ = P_PAIR(promptTexel(id, x, y), promptTexel(id, x + 1u, y));
+        }
+    }
+}
+#elif defined(TILE_IMAGE)
+uint promptTileTexel(uint id, uint x, uint y) {
+    if (x >= 12u || y >= 12u) return 0u;
+    uint pixel = promptTileIndex(id, x, y);
+    uint word = pixel >> 1u;
+#ifdef PROMPT_IN_SAMPLES
+    uint packed = pixels[pixels.length() - PROMPT_WORDS + word];
+#else
+    uint packed = uint(spans[spans.length() - PROMPT_WORDS / 4u + (word >> 2u)][word & 3u]);
+#endif
+    return (packed >> ((pixel & 1u) * 16u)) & 65535u;
+}
+#define promptTexel promptTileTexel
+#endif
+
 #undef P_UINT
 #undef P_INLINE
 #undef P_TABLE

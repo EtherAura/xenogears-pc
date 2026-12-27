@@ -304,6 +304,7 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
     s32 wideWidth;
     s32 pcPackWindow;
     s32 pcTallWindow;
+    s32 pcChest;
 #endif
 
     fieldExectuteMaxCycles += 0x20;
@@ -321,6 +322,14 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
         goto found;
     }
     fieldExectuteMaxCycles += 8;
+#ifdef PLATFORM_PC
+    pcChest = mode == 0 && actorId == currentFieldActorId && pcFieldIsChestMessage();
+    if (pcChest && !pcGameplayChestMessages()) {
+        /* OP_WAIT_DIALOG runs normally and finds no window to wait for. */
+        pCurrentFieldScriptActor->mCC_scriptPC += 4;
+        return 0;
+    }
+#endif
     dialogIndex = readU16FromScript(1);
     if (findFreeDialogWindow() != 0) {
         windowIndex = getWindowWithLowestPriority();
@@ -546,6 +555,7 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
 #endif
     createDialogWindow(boxX, boxY, dialogIndex, windowIndex, width, height, currentFieldActorId, actorId, mode, flags, flagFromScript);
 #ifdef PLATFORM_PC
+    if (pcChest) gDialogWindows[windowIndex].m40C_flags |= PC_DIALOG_CHEST;
     if (pcGameTextWrapOn) {
         pcGameTextFieldWindow(&gDialogWindows[windowIndex].m18_text,
                              width - (gDialogWindows[windowIndex].m494_hasPortrait ? 0x11 : 0));

@@ -913,7 +913,7 @@ int statePortableExport(const StateFileImage* src, const char* destPath, char* w
             return 0;
         }
         snprintf(why, whySize, "%s",
-                 N_("This save state was made on another device and cannot be shared from here."));
+                 N_("Unsigned save states cannot be shared."));
         return 0;
     }
     if (!(src->header.flags & STATE_FLAG_PORTABLE)) {

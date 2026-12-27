@@ -9,7 +9,8 @@ Private vulnerability reporting is enabled on this repository: the report stays
 between you and the maintainer until an advisory is published.
 
 Please do not open a regular issue for a suspected vulnerability. Issues are
-public the moment they are filed.
+public the moment they are filed. Do not use the game's **Report a problem**
+for one either: that form is public.
 
 Say what you found, how to reproduce it and what it lets someone do. A fix is
 welcome and not required.
@@ -33,6 +34,11 @@ matters is what it does with files that did not come from you:
   A packet that crashes the port in a way that corrupts memory, or makes it do
   more than refuse or end the session, is a vulnerability. The other player
   sees your IP address, as you see theirs.
+- **Achievements.** When turned on (F1 > System > Achievements), the port talks
+  to RetroAchievements over HTTPS and stores a sign-in key in
+  `achievements.key`. Exposing your password or sign-in key through logs,
+  backups or HTTP redirects, or a malformed server response or badge image that
+  corrupts memory or writes outside the save folder, is a vulnerability.
 - **The build tools.** `tools/setup.sh` downloads the PlayStation toolchain
   into `tools/toolchain` and the Python packages into `.venv`, without root,
   each download pinned by checksum. A download that is not checked against its

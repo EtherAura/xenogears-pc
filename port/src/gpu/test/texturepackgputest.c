@@ -170,6 +170,24 @@ int main(int argc,char** argv) {
     CHECK(pixel(80,80)==0x1ff0000); CHECK(pixel(88,80)==0xff00);
     CHECK(pixel(120,80)==0x100ff00); CHECK(pixel(128,80)==0);
     uint32_t exact=0; RECT one={20,20,1,1}; StoreImage(&one,&exact); CHECK((exact&65535)==31);
+    /* Keep offsets and content while paused, including an already queued
+     * draw and a menu draw while the cache is away. Unified heaps keep it
+     * local. Repeating both calls must never evict a live texture. */
+    uint32_t originalCapacity = vk.resCapWords, top = vk.resTopWords;
+    uint64_t beforePause = vk.resUploads;
+    quad(&p,30,26,tp,clut,4); DrawPrim(&p);
+    gpuPauseMemory(1,0);
+    CHECK(vk.resTopWords == top && vk.resCapWords <= originalCapacity);
+    CHECK(pixel(120,104)==0x100ff00);
+    quad(&p,30,32,tp,clut,4); DrawPrim(&p);
+    gpuPauseMemory(1,0);
+    CHECK(pixel(120,128)==0x100ff00);
+    gpuPauseMemory(0,0);
+    gpuPauseMemory(0,0);
+    CHECK(vk.resCapWords == originalCapacity && !vk.resReturnWords);
+    quad(&p,30,38,tp,clut,4); DrawPrim(&p);
+    CHECK(pixel(120,152)==0x100ff00);
+    CHECK(vk.resTopWords == top && vk.resUploads == beforePause);
     /* A live CLUT swap at a different VRAM address uses the same index PNG. */
     pal.x=944; palette[2]=0x801f; LoadImage(&pal,palette); int swap=GetClut(944,480);
     quad(&p,40,20,tp,swap,4); DrawPrim(&p); CHECK(pixel(160,80)==0x10000ff);

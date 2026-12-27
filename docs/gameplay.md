@@ -141,6 +141,12 @@ were; states from another device or version are checked and converted to resume
 from the last safe point before they were saved (one saved during a movie, a
 prompt or a memory card access cannot be converted and is refused).
 
+For an **unsigned save state**, the game cannot verify who made it. If you
+trust the file, choose **Load once** or **Load and remember**. The latter
+remembers only that exact file on this installation. If the file changes,
+the game asks again. You cannot share an unsigned save state through the
+game, even after you have approved it.
+
 Before you choose to load a shared save state, the port checks the file,
 signature and layout carefully. Once you choose to load it, however, the
 original 1998 game engine resumes directly on that file's memory and scripts; a
@@ -159,7 +165,8 @@ to play on. F1 > Save states > Rewind (Off by default).
 
 Everything the game writes goes in one save folder: `settings.ini`, the
 memory cards and their backups, save states, the shader cache, language files,
-update downloads and logs.
+update downloads, optional achievements files (`achievements.key`, kept out of
+saves backups and logs; see [Achievements](achievements.md)) and logs.
 
 | System | Save folder |
 |---|---|
@@ -190,14 +197,22 @@ folder for one run. RecompLauncher uses it to keep the save folder in
 `recompdata` inside the game's folder
 ([Desktop release packages](building.md#desktop-release-packages)).
 
-**If the game crashes.** On Windows, Linux and FreeBSD the save folder has the
-game's logs for a bug report: `last-crash.log` is the run that crashed, with
-where it did at the end, `last-run.log` the newest run and `previous-run.log`
-the one before it. Nothing is sent by itself: attach `last-crash.log` to your
+**If the game crashes.** At its next start it asks whether to make a report: a
+ZIP with the game's log, saved in the save folder's `reports` folder, and the
+bug report form opened in your browser with the facts filled in.
+**F1 > System > Report a problem** does the same at any time, for any problem.
+Nothing is sent by itself: opening the form passes the filled-in facts to
+GitHub, and a file is public as soon as you add it there.
+
+On Windows, Linux and FreeBSD the logs themselves are in the save folder:
+`last-crash.log` is the run that crashed, with where it did at the end,
+`last-run.log` the newest run and `previous-run.log` the one before it. If the
+game does not get as far as the question, attach `last-crash.log` to your
 [issue](https://github.com/EtherAura/xenogears-pc/issues), or `last-run.log`
 for any other problem. These logs show your home folder as `~` and leave out
-network addresses; read through them before you post. On Android the app shows
-its own [crash report](android.md#if-the-app-closes-unexpectedly) and keeps its
+network addresses. The ZIP's logs also leave out the folders of your discs and
+packs; look through them before you post. On Android the app shows its own
+[crash report](android.md#if-the-app-closes-unexpectedly) instead and keeps its
 logs in `Android/data/io.github.etheraura.xgport/files/logs/`; those leave out
 network addresses too.
 
@@ -272,11 +287,24 @@ and the view follows the ship as it turns. With that option off, stand still to 
 Press the shortcut again to return to the previous view. Both options start off.
 Dialogue, scripted shots and fixed-view rooms use the game camera.
 
-**Free camera**, in the same group (on the world map with either engine, in
-fields with the Enhanced engine): turn and tilt the camera around the party
-with the right stick, and hold L2 and move the stick up or down to zoom
-(keys: J/L turn, I/K tilt, U/O zoom). R3 or Home returns to the game's view.
-Scenes and rooms with a fixed camera keep the game's.
+**Free camera** on the same page lets you look around the party on the
+world map with either engine and in fields with the Enhanced engine.
+Scenes and rooms with a fixed camera keep the game's view.
+
+Under **F1 → Camera → View**, set **Battle camera** to **Right stick** for
+battles on foot and in Gears with either engine. You can turn all the way
+around where the arena allows it. Elsewhere the camera slows to a stop
+before it would reveal an unfinished edge. Attacks and other scripted
+shots keep their original camera moves, then your view returns.
+
+Applying an **Enhanced** preset (Normal or Hard, including both Undub
+versions) selects **Right stick**. The default and the **Faithful** preset
+use **The game's**. Online play always uses the game's camera.
+
+Both cameras start and stop gently. Turn and tilt with the right stick.
+Hold **L2** and move it up or down to zoom. On a keyboard, use **J/L** to
+turn, **I/K** to tilt and **U/O** to zoom. **R3** or **Home** resets the
+view even if you're holding the stick. Let it centre before moving again.
 
 **Vibration** (**F1 → Controls → Vibration**): Off; The game's, as on a
 DualShock (Xenogears itself vibrates only in the Battling arena, with the
@@ -311,3 +339,4 @@ F1 > Audio > Japanese audio.
 | Deathblow learning | Practice per attack, 0% to 1000% |
 | Uninterrupted combos | A Combo's deathblows back to back: no charge-up pose before each after the first, and the jump back into the ready stance only where a deathblow needs it (to start on the enemy's far side, or well away from where the last one ended) |
 | Disable battle flashes | Removes the white flash when a battle starts and the screen shatters, and the full-screen flashes when performing attacks; fades to and from black stay as they are |
+| Achievements | Off by default. Casual-mode [Achievements](achievements.md) on your RetroAchievements account with the original US discs (**F1 → System → Achievements**); pauses automatically during extra modes and online play |

@@ -1538,6 +1538,9 @@ void renderFieldCharacterSprites(OTag* ot, s32 oddOrEven) {
                 if (disableCharacterShadowsRendering != 0 || (flags & 0x20) || flag < 0) {
                     continue;
                 }
+#ifdef PLATFORM_PC
+                if (pcFieldDoorwayHidden(i, se)) continue;
+#endif
                 scale.vx = se->mF4_scale3d[0] * 3 >> 2;
                 scale.vy = se->mF4_scale3d[1] * 3 >> 2;
                 scale.vz = se->mF4_scale3d[2] * 3 >> 2;
@@ -1669,6 +1672,9 @@ void renderCharShadows(OTag* ot, s32 oddOrEven) {
             e = &fieldSceneState.m290_actorArray[i];
             if ((*(u32*)&e->m58_flags & 0x60) == 0x40) {
                 se = e->m4C_scriptEntity;
+#ifdef PLATFORM_PC
+                if (pcFieldDoorwayHidden(i, se)) continue;
+#endif
                 if (!(se->m4_flags & 0x102200)) {
                 if (!(se->m4_flags & 0x800) && !(se->m0_fieldScriptFlags & 0x10000) &&
                     !(se->m14_currentTriangleFlag & 0x200002)) {

@@ -7,7 +7,8 @@
  *                          the body stored unpacked); the strings come from each schema's "exe".
  *                          --moment: T is B's state at another moment (stateConvertTemplate first, as a
  *                          slot's load does).
- *                          tools/test_stateconvert_c.py compares it with statecanon's own. */
+ *                          --trace-guard FILE: for tools/test_stateconvert_c.py, the decoded body
+ *                          followed by the same bytes after guarding the copy independently. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2052,20 +2053,55 @@ static void printWarnings(const char* side, const StateConvertWarning* w, int32_
     for (int32_t i = 0; i < n; i++) printf("%s %lld %s\n", side, (long long)w[i].count, w[i].text);
 }
 
+static Bytes* traceBody;
+
+void stateTestBeforeGuard(const uint8_t* p, size_t size) {
+    if (!traceBody) return;
+    traceBody->p = malloc(size);
+    if (traceBody->p) {
+        memcpy(traceBody->p, p, size);
+        traceBody->n = size;
+    }
+}
+
+/* The guard edits in place. Both halves of the trace have exactly the same size. */
+static int traceGuard(const char* path, Bytes* body, const StateSchema* schema, int stackless) {
+    FILE* f = fopen(path, "wb");
+    if (!f || !body->n || fwrite(body->p, 1, body->n, f) != body->n) {
+        if (f) fclose(f);
+        return 0;
+    }
+    char err[400];
+    StateConvertResult guard;
+    int ok = stateConvertGuard(body->p, body->n, schema, stackless, &guard, err, sizeof err);
+    if (ok) {
+        printWarnings("guard", guard.decodeWarnings, guard.decodeWarningCount);
+        ok = fwrite(body->p, 1, body->n, f) == body->n;
+    } else {
+        fprintf(stderr, "stateconverttest: guard: %s\n", err);
+    }
+    stateConvertResultFree(&guard);
+    return fclose(f) == 0 && ok;
+}
+
 static int convertUsage(void) {
     fprintf(stderr, "usage: stateconverttest convert A.xgs SCHEMA_A T.xgs SCHEMA_B OUT.xgs [--stackless] "
-                    "[--moment]\n");
+                    "[--moment] [--trace-guard FILE]\n");
     return 2;
 }
 
 static int convertFiles(int argc, char** argv) {
     if (argc < 7) return convertUsage();
     int stackless = 0, moment = 0;
+    const char* trace = NULL;
+    Bytes decoded = {0};
     for (int i = 7; i < argc; i++) {
         if (strcmp(argv[i], "--stackless") == 0) {
             stackless = 1;
         } else if (strcmp(argv[i], "--moment") == 0) {
             moment = 1;
+        } else if (strcmp(argv[i], "--trace-guard") == 0 && i + 1 < argc && !trace) {
+            trace = argv[++i];
         } else {
             fprintf(stderr, "stateconverttest: unknown option %s\n", argv[i]);
             return convertUsage();
@@ -2104,7 +2140,11 @@ static int convertFiles(int argc, char** argv) {
     StateConvertSide wa = {bodyA, ba, sa, stateRoStrings(ea.strings)};
     StateConvertSide wb = {bodyT, bt, sb, stateRoStrings(eb.strings)};
     StateConvertResult r;
-    if (!stateConvert(&wa, &wb, stackless, &r, err, sizeof err)) {
+    traceBody = trace ? &decoded : NULL;
+    int converted = stateConvert(&wa, &wb, stackless, &r, err, sizeof err);
+    traceBody = NULL;
+    if (!converted) {
+        free(decoded.p);
         fprintf(stderr, "stateconverttest: %s\n", err);
         return 1;
     }
@@ -2141,6 +2181,11 @@ static int convertFiles(int argc, char** argv) {
     printWarnings("encode", r.encodeWarnings, r.encodeWarningCount);
     printWarnings("decode", r.decodeWarnings, r.decodeWarningCount);
     printWarnings("rule", r.ruleNotes, r.ruleNoteCount);
+    if (trace && !traceGuard(trace, &decoded, sb, stackless)) {
+        fprintf(stderr, "stateconverttest: cannot trace the guard to %s\n", trace);
+        return 1;
+    }
+    free(decoded.p);
     stateConvertResultFree(&r);
     exeStringsFree(&ea);
     exeStringsFree(&eb);

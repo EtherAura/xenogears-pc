@@ -72,6 +72,7 @@ int pcGameplayTextHold(void);
 void pcGameplaySetTextHold(int enabled);
 int pcGameplayTextAutoAdvance(void);
 void pcGameplaySetTextAutoAdvance(int seconds);
+void pcGameplaySetChestMessages(int enabled);
 int pcGameplayTimedText(const unsigned char* text, int twoByteLead);
 
 int pcGameplayOriginalBugFixes(void);

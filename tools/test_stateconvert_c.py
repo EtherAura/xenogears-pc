@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The state converter in C (port/src/system/stateconvert.c) against the reference (tools/statecanon.py): for each
-pair of states, the writer's a.xgs and the reader's template t.xgs, both convert, and the written files must be the
-same byte for byte, with the same warnings.
+pair of states, the writer's a.xgs and the reader's template t.xgs, compare the decoded bodies before the game's
+address guard. Guard a copy independently and check the final file byte for byte, including the warning counts.
 
     test_stateconvert_c.py [PAIR_DIR ...] [--a BUILD] [--b BUILD] [--converter BUILD] [--reverse] [--mutate]
                            [--cross] [--bias] [--rules] [--all]
@@ -29,6 +29,7 @@ converts stackless (statecanon convert) and with its stack (statecanon decode wi
 Skips (exit 0) when a build, a schema or the pairs are missing. On a difference it names the first differing chunk
 and offset, and the variable and field, or the heap block and part, there."""
 import argparse, copy, gzip, json, os, re, struct, subprocess, sys, tempfile, time
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,7 +48,7 @@ def pair_files(d: Path):
     return None
 
 
-def reference(a_state: Path, sa: cn.Schema, t_state: Path, sb: cn.Schema, stackless: bool, out: Path, cache: dict):
+def reference(a_state: Path, sa: cn.Schema, t_state: Path, sb: cn.Schema, stackless: bool, cache: dict):
     """statecanon's conversion, as convert (stackless) or encode then decode does it; the doc kept per state."""
     key = (str(a_state), id(sa))
     if key not in cache:
@@ -56,20 +57,21 @@ def reference(a_state: Path, sa: cn.Schema, t_state: Path, sb: cn.Schema, stackl
         cache[key] = (json.loads(json.dumps(doc)), dict(enc.warn))
     doc, ew = cache[key]
     body, dec = cn.decode(doc, sb, t_state, stackless=stackless, writer=sa)
-    cn.write_state(t_state, body, out)
     return body, ew, dict(dec.warn), dec, doc
 
 
-def c_convert(exe: Path, a_state: Path, ja: Path, t_state: Path, jb: Path, stackless: bool, out: Path):
+def c_convert(exe: Path, a_state: Path, ja: Path, t_state: Path, jb: Path, stackless: bool, out: Path, trace: Path):
     cmd = [str(exe), "convert", str(a_state), str(ja), str(t_state), str(jb), str(out)] + (["--stackless"] if stackless else [])
+    trace.unlink(missing_ok=True)
+    cmd.extend(["--trace-guard", str(trace)])
     t0 = time.time()
     r = subprocess.run(cmd, capture_output=True, text=True)
     took = time.time() - t0
-    ew, dw, rw = {}, {}, {}
+    ew, dw, rw, guard = {}, {}, {}, {}
     for line in r.stdout.splitlines()[1:]:
         side, n, text = line.split(" ", 2)
-        {"encode": ew, "decode": dw, "rule": rw}[side][text] = int(n)
-    return r, ew, dw, rw, took
+        {"encode": ew, "decode": dw, "rule": rw, "guard": guard}[side][text] = int(n)
+    return r, ew, dw, rw, guard, took
 
 
 def where(tag: str, i: int, sb: cn.Schema, dec, doc) -> str:
@@ -106,10 +108,14 @@ def where(tag: str, i: int, sb: cn.Schema, dec, doc) -> str:
 
 def first_difference(ref: Path, got: Path, sb: cn.Schema, dec, doc) -> str:
     x, y = ref.read_bytes(), got.read_bytes()
-    if x[:sc.HEADER_SIZE] != y[:sc.HEADER_SIZE]:
-        return "the header differs" + (" (the body differs too)" if x[sc.HEADER_SIZE:] != y[sc.HEADER_SIZE:] else "")
-    _, a = sc.read_state(ref)
-    _, b = sc.read_state(got)
+    # The header includes a body hash. Prefer the differing field to a secondary hash mismatch.
+    a, b = body_of(ref), body_of(got)
+    if a == b:
+        return "the header differs" if x[:sc.HEADER_SIZE] != y[:sc.HEADER_SIZE] else "the thumbnail or blocks differ"
+    return body_difference(a, b, sb, dec, doc)
+
+
+def body_difference(a: bytes, b: bytes, sb: cn.Schema, dec, doc) -> str:
     ca, cb = sc.chunks(a), sc.chunks(b)
     for (ta, oa, na), (tb, ob, nb) in zip(ca, cb):
         if ta != tb or na != nb:
@@ -122,7 +128,7 @@ def first_difference(ref: Path, got: Path, sb: cn.Schema, dec, doc) -> str:
                     f"C {v[i:i + 8].hex()}; {n} bytes differ in the chunk")
     if len(ca) != len(cb):
         return f"{len(ca)} chunks, C wrote {len(cb)}"
-    return "the files differ (the thumbnail or the blocks)"
+    return "the bodies differ"
 
 
 def mutate(raw: dict) -> dict:
@@ -411,53 +417,68 @@ def main() -> int:
     for name, a_state, wa, t_state, wb, *plain in cases:
         for stackless in (True, False):
             label = f"{name}, {'stackless' if stackless else 'with the stack'}"
-            ref, got = tmp / "ref.xgs", tmp / "c.xgs"
-            for p in (ref, got):
-                p.unlink(missing_ok=True)
+            ref, got, trace = tmp / "ref.xgs", tmp / "c.xgs", tmp / "guard.bin"
+            got.unlink(missing_ok=True)
             try:
-                body, ew, dw, dec, doc = reference(a_state, schema(wa, a_state), t_state, schema(wb, t_state), stackless,
-                                                   ref, cache)
+                body, ew, dw, dec, doc = reference(a_state, schema(wa, a_state), t_state, schema(wb, t_state), stackless, cache)
                 why = None
             except (Exception, SystemExit) as e:  # noqa: BLE001 (the reference's own failure is a result too)
                 why = f"{type(e).__name__}: {e}"
-            r, cew, cdw, crw, took = c_convert(exe, a_state, wa / "state_schema.json", t_state, wb / "state_schema.json",
-                                               stackless, got)
+            r, cew, cdw, crw, guard, took = c_convert(exe, a_state, wa / "state_schema.json", t_state,
+                                                     wb / "state_schema.json", stackless, got, trace)
             compared += 1
             if why is not None:
-                if r.returncode:
+                if r.returncode == 1:
                     print(f"  {label}: both refuse (reference {why[:120]}; C {r.stderr.strip()[:160]})")
                 else:
                     bad += 1
-                    print(f"  {label}: the reference fails ({why[:200]}), C converted")
+                    print(f"  {label}: the reference fails ({why[:200]}), C status {r.returncode}")
                 continue
             if r.returncode:
                 bad += 1
                 print(f"  {label}: C failed: {r.stderr.strip()[:300]}")
                 continue
-            same = ref.read_bytes() == got.read_bytes()
             total += len(body)
-            line = f"  {label}: {len(body)} bytes {'identical' if same else 'DIFFER'}; C {took:.2f} s"
-            if plain:  # the same conversion without the biases or the renames (C, fast): the same body
-                unbiased = tmp / "plain.xgs"
-                ps, pw, pt, pr = plain[0]
-                rp, *_ = c_convert(exe, ps, pw / "state_schema.json", pt, pr / "state_schema.json", stackless, unbiased)
-                if rp.returncode or body_of(unbiased) != body:
-                    bad += 1
-                    line += "; NOT the plain conversion's body" + (f" (it failed: {rp.stderr.strip()[:200]})"
-                                                                     if rp.returncode else "")
-                else:
-                    line += "; the plain conversion's body"
+            problems = []
+            try:
+                with trace.open("rb") as f:
+                    decoded, guarded = f.read(len(body)), f.read()
+                if len(guarded) != len(body):
+                    raise ValueError(f"guard trace has {len(decoded) + len(guarded)} bytes, expected {2 * len(body)}")
+                # A difference the guard would erase must still fail the decoder check.
+                if decoded != body:
+                    problems.append("before guard: " + body_difference(body, decoded, schema(wb, t_state), dec, doc))
+                cn.write_state(t_state, guarded, ref)
+                if got.read_bytes() != ref.read_bytes():
+                    problems.append("after guard: " + first_difference(ref, got, schema(wb, t_state), dec, doc))
+                if plain:  # biased or renamed: both stages must agree with the plain conversion
+                    unbiased = tmp / "plain.xgs"
+                    ps, pw, pt, pr = plain[0]
+                    rp, *_ = c_convert(exe, ps, pw / "state_schema.json", pt, pr / "state_schema.json", stackless,
+                                       unbiased, trace)
+                    if rp.returncode:
+                        problems.append(f"plain conversion failed: {rp.stderr.strip()[:200]}")
+                    else:
+                        with trace.open("rb") as f:
+                            if f.read(len(body)) != body or body_of(unbiased) != guarded:
+                                problems.append("differs from the plain conversion")
+            except (OSError, ValueError, struct.error) as exc:
+                problems.append(str(exc))
+            expected = Counter(dw)
+            expected.update(guard)
             rw = dict(dec.applied)
-            if (ew, dw, rw) != (cew, cdw, crw):
-                line += (f"; warnings differ: reference encode {ew} decode {dw} rules {rw}, C encode {cew} decode {cdw} "
-                         f"rules {crw}")
-                bad += 1
-            elif dw or rw or any(not k.startswith("union ") for k in ew):
-                line += f"; warnings alike: encode {ew}, decode {dw}" + (f", rules {rw}" if rw else "")
+            if (ew, expected, rw) != (cew, cdw, crw):
+                problems.append(f"warnings differ: reference encode {ew} decode {dw} guard {guard} rules {rw}, "
+                                f"C encode {cew} decode {cdw} rules {crw}")
+            bad += bool(problems)
+            line = f"  {label}: {len(body)} bytes {'DIFFER' if problems else 'identical'}; C {took:.2f} s"
+            if guard:
+                line += f"; guard {guard}"
+            if dw or rw or any(not k.startswith("union ") for k in ew):
+                line += f"; encode {ew}, decode {dw}, rules {rw}"
             print(line, flush=True)
-            if not same:
-                bad += 1
-                print(f"    {first_difference(ref, got, schema(wb, t_state), dec, doc)}")
+            for problem in problems:
+                print(f"    {problem}")
     for p in tmp.rglob("*"):
         if p.is_file():
             p.unlink()

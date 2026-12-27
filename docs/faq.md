@@ -36,6 +36,14 @@ Press `F1` in the game. On a controller, press the Guide button or click both st
 
 To set many things at once, open **F1 → Presets**; **Undo** puts the last preset or reset back. To find one setting, open **F1 → Search** (or press `Ctrl+F`): it searches names and descriptions, and lists common wishes before you type. **Only changed** lists every setting you have changed, and pressing `Start` on a controller (or `Delete` on a keyboard) resets a setting to its default. **F1 → System → This menu → Settings mode** switches between **Simple** (the settings most players change) and **Advanced** (all of them).
 
+## Windows or my virus scanner warns about the setup. Is it safe?
+
+Yes, if it came from our [releases page](https://github.com/EtherAura/xenogears-pc/releases/latest). The Windows downloads are not signed with a paid certificate, so your browser may ask you to confirm the download, and Windows may say “Windows protected your PC”: choose **More info**, then **Run anyway**. If Windows 11’s Smart App Control blocks the file, there is no **Run anyway**: that protection can only be turned off as a whole, not for one program.
+
+To check that a file is ours, compare its SHA-256. In PowerShell, `Get-FileHash ~\Downloads\xenogears-pc*.exe` prints it in capital letters. The releases page shows how it begins, in the file’s own row. If the two differ, delete the file and download it again from there.
+
+Now and then a virus scanner mistakes the setup for something harmful. The `.zip` holds the same program without a setup: extract it and start `xenogears.exe`. If your scanner still complains, tell us in a bug report which scanner it is and what it says. [Bug report form](https://github.com/EtherAura/xenogears-pc/issues/new/choose)
+
 ## Will it run on my device?
 
 Downloads cover Windows x64, Linux x86-64, FreeBSD 15 amd64 and Android 11 or later (Android 13 or later up to v2026.12.07.2). Your graphics driver needs Vulkan 1.3; downloads newer than v2026.12.07.1 also run on Vulkan 1.1 and 1.2 drivers with shader demotion, as on many Adreno phones, and downloads newer than v2026.12.07.2 on those without it, as on older Adreno phones. On Android, choose `arm64-v8a` for most phones, tablets and handhelds, or `x86_64` for an x86 emulator or Chromebook. Check your handheld’s Android version and Vulkan driver. [Android setup](android.md)
@@ -80,6 +88,10 @@ The port’s code was written with AI assistance (Claude). The decompilation is 
 
 The story is single-player. **F1 → Extras → Battle modes** has local and online Gear Battling and versus battles. The second player can control enemies or bring a party from their own save, depending on the mode. For online play, one player hosts and the other joins. [Battle arena](extras.md#battle-arena)
 
+## Does the port support achievements?
+
+Yes, optionally, through your own [RetroAchievements](https://retroachievements.org) account in casual mode. It is off by default. You can enable it in **Game setup** or **F1 → System → Achievements**. The game contacts RetroAchievements only after you enable it and sign in. It requires the original US discs (you can keep a translation chosen under **Language**); Japanese discs and most patched discs have no set there yet, and hardcore mode and leaderboards are not available to ports. See [Achievements](achievements.md) for what is sent, how the sign-in key is kept out of backups and reports, and where to report issues.
+
 ## Where do I report a bug or help?
 
-Use the bug report form and include your port version, platform, GPU, disc region, engine and the steps to reproduce the issue. Mention any settings you changed. After a crash, attach `last-crash.log` from the save folder, or `last-run.log` for any other problem; on Android the app shows its crash report at the next start. A screenshot is welcome. GitHub Discussions is the place for setup questions, feedback and pack projects. [The logs](gameplay.md#where-your-files-are) · [Bug report form](https://github.com/EtherAura/xenogears-pc/issues/new/choose) · [Discussions](https://github.com/EtherAura/xenogears-pc/discussions)
+The quickest way is from the game: **F1 → System → Report a problem** saves a ZIP and opens the bug report form in your browser, with your port version, system, GPU, disc region and engine already filled in. Write what happened and the steps to reproduce it, add the ZIP and send it. GitHub needs a free account. After a crash the game asks at its next start whether to make a report. If the game does not start at all, attach `last-crash.log` and `last-run.log` from the save folder to the form. On Android, touch and hold the app's icon and choose **Report a problem**. A screenshot is welcome; please attach nothing from the game itself. GitHub Discussions is the place for setup questions, feedback and pack projects. [The logs](gameplay.md#where-your-files-are) · [Bug report form](https://github.com/EtherAura/xenogears-pc/issues/new/choose) · [Discussions](https://github.com/EtherAura/xenogears-pc/discussions)

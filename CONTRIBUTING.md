@@ -7,13 +7,17 @@ port has not been run on, and corrections to the pages are all welcome.
 
 ## Reporting a bug
 
-Use the **Bug report** form. Say which game release and which engine, what you
-run on (system, GPU and driver), and what you changed from the default
+The quickest way is in the game: **F1 > System > Report a problem** saves a ZIP
+and opens the **Bug report** form with the release, engine and system filled in.
+
+If you fill in the form by hand, say which game release and which engine, what
+you run on (system, GPU and driver), and what you changed from the default
 settings. With the defaults the port should play like the PlayStation version,
 so "it differs from the original" is a bug by definition.
 
 Please attach nothing from the game: no disc images, no extracted files, no
-save states. A screenshot of what looks wrong is fine.
+save states. The ZIP the game makes holds none of it. A screenshot of what
+looks wrong is fine.
 
 ## Before you change code
 

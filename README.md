@@ -16,7 +16,7 @@ Built on this project's own [matching decompilation](https://github.com/EtherAur
 Native Android, FreeBSD, Linux and Windows, with optional display, gameplay and presentation extras.
 Part of **-Project Exodus-**.
 
-[**Website**](https://exodus.agartha.digital/) · [**YouTube**](https://www.youtube.com/@XG-ProjectExodus) · [**FAQ**](docs/faq.md) · [**Build and set up**](docs/building.md) · [**Android**](docs/android.md) · [**Display**](docs/display.md) · [**Packs**](docs/packs.md) · [**Gameplay**](docs/gameplay.md) · [**Extras**](docs/extras.md)
+[**Website**](https://exodus.agartha.digital/) · [**YouTube**](https://www.youtube.com/@XG-ProjectExodus) · [**FAQ**](docs/faq.md) · [**Build and set up**](docs/building.md) · [**Android**](docs/android.md) · [**Display**](docs/display.md) · [**Packs**](docs/packs.md) · [**Gameplay**](docs/gameplay.md) · [**Extras**](docs/extras.md) · [**Achievements**](docs/achievements.md)
 
 ## Start your full Xenogears playthrough
 
@@ -50,7 +50,8 @@ GitHub CI covers checks that need no game data; full builds and retail checks ru
 - **Linux x86-64 and Windows x64.** [Public downloads](https://github.com/EtherAura/xenogears-pc/releases/latest) are available.
 - **Steam Deck, SteamOS 3.8 or later.** Releases newer than v2026.12.24.0 have a download of its own, `steamdeck-x86_64`, with the libraries it needs. [How to set it up](docs/building.md#desktop-release-packages). It installs and starts on SteamOS 3.8.14 in a VM with software Vulkan; it has not been tested on a Deck itself.
 - **Updates.** Releases can check for new ones, only if you allow it when first asked, and install them where the app owns its files; the `.deb` has an APT repository. See [Updates](docs/building.md#updates).
-- **Logs for a bug report.** They are in `%APPDATA%\xenogears` on Windows, `~/.local/share/xenogears` on Linux and FreeBSD, and `Android/data/io.github.etheraura.xgport/files/logs` on Android. Which file to send: [Windows, Linux and FreeBSD](docs/gameplay.md#where-your-files-are), [Android](docs/android.md#if-the-app-closes-unexpectedly).
+- **Achievements.** Optional casual-mode RetroAchievements support for the original US discs, off by default. Enable it in **Game setup** or **F1 > System > Achievements**. See [Achievements](docs/achievements.md) for privacy, what is sent, and how to sign out.
+- **Reporting a bug.** **F1 > System > Report a problem** saves a ZIP and opens the form with the facts filled in. The logs themselves are in `%APPDATA%\xenogears` on Windows, `~/.local/share/xenogears` on Linux and FreeBSD, and `Android/data/io.github.etheraura.xgport/files/logs` on Android. Which file to send: [Windows, Linux and FreeBSD](docs/gameplay.md#where-your-files-are), [Android](docs/android.md#if-the-app-closes-unexpectedly).
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Discussions](https://github.com/EtherAura/xenogears-pc/discussions)
 

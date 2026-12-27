@@ -106,6 +106,41 @@ static int run(void) {
     interpolationSetEnabled(0); CHECK(shot(150)); CHECK(red(50) && !red(49));
     return 0;
 }
+/* A hidden game can resume between two endpoints. F1 has already discarded
+ * that history, so it can also drop the images, including frozen versions. */
+static int pauseReplay(void) {
+    base += 1000;
+    interpolationSetEnabled(1);
+    DRAWENV env; SetDefDrawEnv(&env, 0, display.y, 320, 224); PutDrawEnv(&env);
+    const int last = INTERP_FRAMES * INTERP_FREEZES - 1;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass) {
+            gpuPresentMenu(NULL);
+            gpuPauseMemory(1, 1);
+            for (int i = 0; i <= INTERP_FRAMES; i++)
+                CHECK(!vk.interpolationImage[i] && !vk.interpolationMemory[i] && !vk.interpolationView[i]);
+            CHECK(!vk.interpolationSource && !vk.interpolationCache && !vk.interpolationN);
+            CHECK(!vk.interpolationFrozen[last] && !vk.interpolationFrozenN[last]);
+            gpuPauseMemory(0, 1);
+        }
+        /* Recreate at the same dimensions, exercising both size caches. */
+        unsigned t = 100 + pass * 10;
+        draw(40); draw(40); CHECK(shot(t));
+        draw(50); CHECK(shot(t + 2)); CHECK(red(40) && !red(39) && !red(60));
+        CHECK(gvkInterpolationFreeze(INTERP_FRAMES - 1, INTERP_FREEZES - 1, (VRect){0, 0, 15, 15}, 0));
+        CHECK(vk.interpolationFrozen[last] && vk.interpolationSource && vk.interpolationCache);
+        CHECK(vk.interpolationImage[0] && vk.interpolationImage[INTERP_FRAMES]);
+        if (!pass) {
+            gpuPauseMemory(1, 0);
+            CHECK(vk.interpolationFrozen[last] && vk.interpolationImage[INTERP_FRAMES]);
+            gpuPauseMemory(0, 0);
+        }
+        CHECK(shot(t + 3)); CHECK(red(45) && !red(44) && !red(65));
+    }
+    interpolationSetEnabled(0);
+    return 0;
+}
+
 /* Ground that moves up as the player walks down (xg-afx5): a red strip above
  * the view, the green ground, and a red strip below it, a face each. The
  * picture between has the strip that comes in where it already shows; it was
@@ -1897,6 +1932,7 @@ int main(int argc, char** argv) {
         CHECK(gvkHiConfigure(2, HIRES_COLOR_DITHER_1X) == 2);
         display.y = 0; failed = run();
     }
+    if (!failed) failed = pauseReplay();
     if (!failed) { flip = 1; failed = run(); }
     if (!failed) { flip = 0; display.y = 0; failed = enteringGround(); flip = 1; }
     if (!failed) failed = resources();

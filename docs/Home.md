@@ -27,6 +27,7 @@ like the PlayStation version.
 | [Translations and mods](translations.md) | How to select translated game text, which fan patches worked on each disc, and how a disc patched with Perfect Works Build plays |
 | [Packs](packs.md) | Replacement textures, sprites, text and portraits: choosing, installing and making them |
 | [Extras](extras.md) | Jukebox, bestiary, gallery, model and map viewers |
+| [Achievements](achievements.md) | Optional casual-mode RetroAchievements support, privacy and sign-in key handling |
 
 ![Lahan in 16:9 at six times the PlayStation resolution](img/display.png)
 
@@ -39,5 +40,7 @@ like the PlayStation version.
 ## Licence
 
 GPL-3.0 or later, in [LICENSE](../LICENSE). The libraries in `port/third_party/`
-keep their own licences. Xenogears is © Square Enix. This project isn't
-affiliated with them, and no game data is included.
+(including Dear ImGui, libchdr and rcheevos under MIT and their respective
+licences) keep their own licences. Xenogears is © Square Enix. This project
+isn't affiliated with them or with RetroAchievements, and no game data is
+included.

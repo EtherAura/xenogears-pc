@@ -430,7 +430,7 @@ std::string details(int i, bool newest) {
             }
             out += std::string("\n") + line;
         } else if (s.info.signStatus == STATE_SIGN_NONE) {
-            out += std::string("\n") + tr("From another device (unsigned)");
+            out += std::string("\n") + (s.info.fileAccepted ? tr("Remembered on this device") : tr("Unsigned save state"));
         }
     } else if (s.info.otherBuild && s.info.appVersion[0] != '\0') {
         snprintf(line, sizeof line, tr("Version %s's"), s.info.appVersion);
@@ -777,8 +777,8 @@ bool drawStatePrompt() {
             }
         } else {
             snprintf(body, sizeof body, "%s",
-                     tr("This save state is from another device and is not signed (made by an older version or "
-                        "changed by hand)."));
+                     tr("This could be an older save from this device. Its origin cannot be verified. "
+                        "You can remember this save until it changes."));
         }
         textLines(body);
         ImGui::PushStyleColor(ImGuiCol_Text, skin::textWarning);
@@ -824,17 +824,15 @@ bool drawStatePrompt() {
             decide(1, 0);
             done = true;
         }
-        if (isSigned) {
 #ifdef __ANDROID__
-            ImGui::Dummy(ImVec2(0, 8 * u));
+        ImGui::Dummy(ImVec2(0, 8 * u));
 #else
-            ImGui::SameLine();
+        ImGui::SameLine();
 #endif
-            if (!done && ImGui::Button(tr("Always accept this device"), btnSize)) {
-                sfx::play(sfx::CHOOSE);
-                decide(1, 1);
-                done = true;
-            }
+        if (!done && ImGui::Button(isSigned ? tr("Always accept this device") : tr("Load and remember"), btnSize)) {
+            sfx::play(sfx::CHOOSE);
+            decide(1, 1);
+            done = true;
         }
         ImGui::EndDisabled();
     }
@@ -1282,7 +1280,7 @@ void statesSection() {
                 textLines("This save state was saved on another device without sharing it. Share it from that device "
                           "instead.");
             } else if (!cur.info.ownMac) {
-                textLines("This save state was made on another device and cannot be shared from here.");
+                textLines("Unsigned save states cannot be shared.");
             } else {
                 textLines("This save state was made by an older version and cannot be shared.");
             }

@@ -222,6 +222,22 @@ static int interfaceTileJoin(void) {
 }
 
 int main(void) {
+    /* Projected triangles in Lahan extend into the capture rows,
+     * but the frame's scissor stops every write before the first one. */
+    HiVertex fieldFace[3] = {{0}};
+    for (int i = 0; i < 3; i++) {
+        fieldFace[i].clipMax = ((VRAM_H - 1u) << 16) | 447u;
+        fieldFace[i].y = i == 2 ? 1003.0f : 470.0f;
+    }
+    CHECK(!gvkHiMayWriteCaptures(fieldFace, 3));
+    fieldFace[2].clipMax += 1u << 16;
+    CHECK(gvkHiMayWriteCaptures(fieldFace, 3));
+    fieldFace[2].clipMax = fieldFace[0].clipMax;
+    fieldFace[0].mode = DRAW_FILL;
+    CHECK(gvkHiMayWriteCaptures(fieldFace, 3));
+    fieldFace[0].mode = DRAW_RESOLVED;
+    CHECK(gvkHiMayWriteCaptures(fieldFace, 3));
+
     testSetEnv("XG_SETTINGS", "none");
     CHECK(SDL_Init(SDL_INIT_VIDEO));
     CHECK(gpuInit(NULL));
