@@ -34,7 +34,7 @@ const Sound kSounds[] = {MOVE, CHOOSE, BACK, BUZZ, OPEN, CLOSE};
 #define SOUND_COUNT (int)(sizeof(kSounds) / sizeof(kSounds[0]))
 
 struct State {
-    bool tried;
+    int cached;
     unsigned plays;
     Sound last = MOVE;
     SDL_AudioStream* stream;
@@ -53,8 +53,7 @@ int slot(Sound s) {
 // The field's sound effect bank (directory 4, file 0xA8, as the field loads
 // it into fieldSeq for its menu) and the resident sample bank it plays from
 // (directory 1, file 2: bank 0, at 0x1010 in SPU RAM).
-void prepare() {
-    st.tried = true;
+int prepare() {
     int sedsSize = 0, wdsSize = 0;
     uint8_t* seds = assets::readDiscFile(4, 0xA8, &sedsSize);
     uint8_t* wds = assets::readDiscFile(1, 2, &wdsSize);
@@ -62,7 +61,7 @@ void prepare() {
     for (int i = 0; seds != nullptr && wds != nullptr && i < SOUND_COUNT; i++) {
         int s = kSounds[i];
         Pcm& p = st.sounds[i];
-        p.frames = (int16_t*)malloc(MAX_FRAMES * 4);
+        if (p.frames == nullptr) p.frames = (int16_t*)malloc(MAX_FRAMES * 4);
         p.count = p.frames != nullptr ? menuSfxRender(seds, sedsSize, wds, wdsSize, s, p.frames, MAX_FRAMES) : 0;
         made += p.count > 0;
         const char* dir = envText("XG_UI_SOUND_DUMP"); // the rendered sounds, raw s16 stereo 44.1 kHz
@@ -78,7 +77,17 @@ void prepare() {
     }
     free(seds);
     free(wds);
-    if (made > 0) {
+    return made;
+}
+
+} // namespace
+
+void opened() {
+    // A setup screen without a disc can try the banks again. Once any
+    // sounds are cached, retry only the device, once per menu opening.
+    const bool loading = st.cached == 0;
+    if (loading) st.cached = prepare();
+    if (st.cached > 0 && st.stream == nullptr) {
         SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, RATE};
         if (SDL_WasInit(SDL_INIT_AUDIO) || SDL_InitSubSystem(SDL_INIT_AUDIO)) {
             st.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
@@ -87,17 +96,9 @@ void prepare() {
             SDL_ResumeAudioStreamDevice(st.stream);
         }
     }
-    fprintf(stderr, "ui: the menu's sounds: %d of %d from the disc%s\n", made, SOUND_COUNT,
-            made > 0 && st.stream == nullptr ? ", but no audio device" : "");
-}
-
-} // namespace
-
-void opened() {
-    bool none = true;
-    for (const Pcm& p : st.sounds) none &= p.count == 0;
-    if (!st.tried || (none && st.stream == nullptr)) {
-        prepare(); // (again: the first opening had no disc in the drive, the setup screen)
+    if (loading) {
+        fprintf(stderr, "ui: the menu's sounds: %d of %d from the disc%s\n", st.cached, SOUND_COUNT,
+                st.cached > 0 && st.stream == nullptr ? ", but no audio device" : "");
     }
     if (st.stream != nullptr) {
         // The game's volume setting, as its own output takes it (spu/output.c).

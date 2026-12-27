@@ -819,7 +819,8 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
             }
             changed |= arenaEnemyStats(team, i, name);
         }
-        if (mixed && !mixedEnemiesOnly[side]) { // its items are its saved party's own (pcArenaRosterCheckMixed)
+        // Online both sides bring saved parties, regardless of the local enemies-only checkboxes.
+        if (mixed && (online || !mixedEnemiesOnly[side])) {
             if (memchr(team.items, 0, sizeof team.items) != team.items ||
                 memcmp(team.items, team.items + 1, sizeof team.items - 1) != 0) {
                 memset(team.items, 0, sizeof team.items); // left from the Custom teams page, or the box unticked

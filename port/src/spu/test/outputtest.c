@@ -5,6 +5,16 @@
 static int devicePaused, resumes;
 static float playbackRatio;
 static SDL_Semaphore* underrunReady;
+static Uint64 fakeTicks;
+static int openAttempts;
+static SDL_AudioStream* testOpen(SDL_AudioDeviceID id, const SDL_AudioSpec* spec,
+                                 SDL_AudioStreamCallback callback, void* user) {
+    if (++openAttempts == 1) {
+        SDL_SetError("playback device temporarily unavailable");
+        return NULL;
+    }
+    return SDL_OpenAudioDeviceStream(id, spec, callback, user);
+}
 /* One logical device whose hardware can change under the live stream. */
 static int blockFrames;
 static SDL_AudioSpec deviceSpec;
@@ -46,6 +56,8 @@ static bool testRatio(SDL_AudioStream* s, float ratio) {
     playbackRatio = ratio;
     return true;
 }
+#define SDL_GetTicks() fakeTicks
+#define SDL_OpenAudioDeviceStream testOpen
 #define SDL_GetAudioStreamDevice testStreamDevice
 #define SDL_GetAudioDeviceFormat testDeviceFormat
 #define SDL_PauseAudioStreamDevice testPause
@@ -53,6 +65,8 @@ static bool testRatio(SDL_AudioStream* s, float ratio) {
 #define SDL_SetAudioStreamFrequencyRatio testRatio
 #define SDL_SetAudioStreamGetCallback testSetGetCallback
 #include "../output.c"
+#undef SDL_GetTicks
+#undef SDL_OpenAudioDeviceStream
 #undef SDL_GetAudioStreamDevice
 #undef SDL_GetAudioDeviceFormat
 #undef SDL_PauseAudioStreamDevice
@@ -156,21 +170,42 @@ static void SDLCALL observeDeviceGet(void* user, SDL_AudioStream* s, int additio
 static int dummyStreamHandoff(void) {
     CHECK(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
     CHECK(SDL_setenv_unsafe("XG_AUDIO_DUMP", "", 1) == 0);
+    CHECK(SDL_InitSubSystem(SDL_INIT_AUDIO));
     underrunReady = SDL_CreateSemaphore(0);
     CHECK(underrunReady);
     outputOwner = SDL_GetCurrentThreadID();
     awaitingUnderrun = MENU_PHASE;
 
-    /* The menu's first SPU pushes open and prefill the device. */
+    /* Audio is initialized but the first open fails. Tiny pushes, a pause
+     * and a state load must all respect the one-second retry interval. */
     int16_t pcm[OUTPUT_FRAMES * 2] = {100, -100};
+    SpuOutputLevels levels;
+    fakeTicks = 5000;
     spuOutputPush(pcm, OUTPUT_FRAMES);
+    spuOutputLevels(&levels);
+    CHECK(openAttempts == 1 && !levels.open);
+    spuOutputPause(1);
+    spuOutputPause(0);
+    spuOutputStateLoaded(0);
+    for (int ms = 0; ms < 1000; ++ms) {
+        spuOutputPush(pcm, 1);
+        ++fakeTicks;
+    }
+    CHECK(openAttempts == 1 && !stream);
+
+    /* Only fresh audio fills the recovered device, up to the full reserve
+     * before the dummy device can take its first block. */
+    spuOutputPush(pcm, OUTPUT_FRAMES);
+    spuOutputLevels(&levels);
+    CHECK(openAttempts == 2 && levels.open && levels.prefilling && levels.queued == OUTPUT_FRAMES);
     CHECK(stream && deviceGet == onDeviceGet && deviceGetUser == NULL);
     CHECK(!strcmp(SDL_GetCurrentAudioDriver(), "dummy"));
     SDL_AudioStream* menuStream = stream;
     for (int frames = OUTPUT_FRAMES; frames < targetFrames; frames += OUTPUT_FRAMES) {
+        CHECK(SDL_AudioStreamDevicePaused(stream) && SDL_GetAudioStreamQueued(stream) == frames * 4);
         spuOutputPush(pcm, OUTPUT_FRAMES);
     }
-    CHECK(!SDL_GetAtomicInt(&prefilling));
+    CHECK(!SDL_GetAtomicInt(&prefilling) && !SDL_AudioStreamDevicePaused(stream));
     CHECK(SDL_WaitSemaphoreTimeout(underrunReady, 3000));
     CHECK(SDL_GetAtomicInt(&observedPhase) == MENU_PHASE);
     CHECK(!SDL_GetAtomicInt(&callbackFailed));
@@ -184,6 +219,7 @@ static int dummyStreamHandoff(void) {
     int debt = SDL_GetAtomicInt(&owed);
     int queued = SDL_GetAudioStreamQueued(menuStream);
     uint64_t submitted = pushed;
+    fakeTicks += 30000;
     spuOutputPush(pcm, OUTPUT_FRAMES);
     int remainingDebt = SDL_GetAtomicInt(&owed);
     int queuedAfterPush = SDL_GetAudioStreamQueued(menuStream);
@@ -191,7 +227,7 @@ static int dummyStreamHandoff(void) {
     CHECK(SDL_UnlockAudioStream(menuStream));
     CHECK(remainingDebt == debt - OUTPUT_FRAMES);
     CHECK(queued >= 0 && queuedAfterPush == queued);
-    CHECK(stream == menuStream && !pendingFrames && pushed == submitted);
+    CHECK(openAttempts == 2 && stream == menuStream && !pendingFrames && pushed == submitted);
     CHECK(SDL_WaitSemaphoreTimeout(underrunReady, 3000));
     CHECK(SDL_GetAtomicInt(&observedPhase) == GAMEPLAY_PHASE);
     CHECK(!SDL_GetAtomicInt(&callbackFailed));
@@ -212,7 +248,6 @@ int main(void) {
     SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, SPU_RATE};
     stream = SDL_CreateAudioStream(&spec, &spec);
     CHECK(stream);
-    opened = 1;
     targetFrames = 512;
     deviceFrames = 256;
     dump = tmpfile();
@@ -467,7 +502,6 @@ int main(void) {
     blockFrames = 0;
     SDL_DestroyAudioStream(stream);
     stream = NULL;
-    opened = 0;
     deviceFrames = 0;
     CHECK(dummyStreamHandoff() == 0);
     printf("spu_outputtest: %d checks, 0 failures\n", checks);

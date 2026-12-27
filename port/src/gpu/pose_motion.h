@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MOTION_MAX = 144, MOTION_STEP = 4, MOTION_PAD = 2, MOTION_SCALE = 8,
+enum { MOTION_MAX = 144, MOTION_STEP = 4, MOTION_PAD = 2, MOTION_SCALE = 8, MOTION_RADIUS = 4,
        MOTION_GRID = (MOTION_MAX + 2 * MOTION_PAD) / MOTION_STEP + 1 };
 typedef struct { float x, y; } PoseVector;
 
@@ -21,26 +21,62 @@ static int motionCel(const SpritePose* p) {
            p->a[2] == p->a[0] && fabsf(p->b[2] - p->b[0]) == p->h;
 }
 
+/* Native rows above the feet, with x in half texels about the centre. */
+static int motionInk(const SpritePose* p, int x, int y) {
+    x += p->w;
+    y += p->h;
+    const int s = MOTION_SCALE;
+    return (unsigned)x < 2u * p->w && (unsigned)y < (unsigned)p->h
+        ? p->indices[(y*s + s/2)*p->w*s + x*s/2] : 0;
+}
+
+/* A wing or a distant walker can move off the exact sample. motionBlock
+ * compares opposite offsets on a half-texel grid, so it can follow a
+ * displacement of MOTION_RADIUS whole texels. Check that reach both ways
+ * so a small prop can't match a person. */
+static int motionNearby(const SpritePose* a, const SpritePose* b, int w, int ink) {
+    int nearInk = 0, same = 0;
+    for (int y = -a->h; y < 0; ++y) for (int x = 1-w; x < w; x += 2) {
+        int l = motionInk(a, x, y);
+        if (!l) continue;
+        int found = 0, match = 0;
+        for (int j = -MOTION_RADIUS; j <= MOTION_RADIUS && !match; ++j)
+            for (int i = -MOTION_RADIUS; i <= MOTION_RADIUS; ++i) {
+                int r = motionInk(b, x+2*i, y+j);
+                found |= r != 0;
+                if (r == l) { match = 1; break; }
+            }
+        nearInk += found;
+        same += match;
+    }
+    return 3*nearInk >= 2*ink && 4*same >= ink;
+}
+
 /* For a pair without an authored link, reject cuts and very different
  * silhouettes. Count native texel centres, aligned at the feet like the
  * motion search. A brief hit flash can change the palette, not the ink. */
 static int motionRelated(const SpritePose* a, const SpritePose* b) {
     int inkA = 0, inkB = 0, overlap = 0;
-    unsigned coloursA = 0, coloursB = 0;
+    int coloursA[16] = {0}, coloursB[16] = {0};
     int w = a->w > b->w ? a->w : b->w, h = a->h > b->h ? a->h : b->h;
-    const int s = MOTION_SCALE;
-    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
-        int ax = 2*x + 1 - w + a->w, ay = y - h + a->h;
-        int bx = 2*x + 1 - w + b->w, by = y - h + b->h;
-        int l = (unsigned)ax < 2u*a->w && ay >= 0 ? a->indices[(ay*s+s/2)*a->w*s + ax*s/2] : 0;
-        int r = (unsigned)bx < 2u*b->w && by >= 0 ? b->indices[(by*s+s/2)*b->w*s + bx*s/2] : 0;
-        if (l) { ++inkA; coloursA |= 1u << l; }
-        if (r) { ++inkB; coloursB |= 1u << r; }
+    for (int y = -h; y < 0; ++y) for (int x = 1-w; x < w; x += 2) {
+        int l = motionInk(a, x, y), r = motionInk(b, x, y);
+        if ((l | r) >= 16) return 0;
+        if (l) { ++inkA; ++coloursA[l]; }
+        if (r) { ++inkB; ++coloursB[r]; }
         overlap += l && r;
     }
     /* Sixty percent of the mean ink area still covers the wide, crouched
      * and standing drawings of a large enemy's breathing cycle. */
-    return (coloursA & coloursB) && 10 * overlap >= 3 * (inkA + inkB);
+    int common = 0;
+    for (int i = 1; i < 16; ++i)
+        common += coloursA[i] < coloursB[i] ? coloursA[i] : coloursB[i];
+    if (!overlap || !common) return 0;
+    if (10 * overlap >= 3 * (inkA + inkB)) return 1;
+    /* With less exact overlap require similar amounts of ink, at least
+     * half the mean area in shared materials, and local support. */
+    return inkA <= 2*inkB && inkB <= 2*inkA && 4*common >= inkA + inkB &&
+           motionNearby(a, b, w, inkA) && motionNearby(b, a, w, inkB);
 }
 
 /* Allow only a little seam filling in an otherwise repeated drawing.
@@ -62,7 +98,7 @@ static int motionRepeated(const SpritePose* t, const SpritePose* b) {
 /* A half-texel sample grid. Each candidate displacement compares the
  * neighbourhood half a step behind in A to half a step ahead in B. Keep
  * enough transparent border for both the search and the neighbourhood. */
-enum { MOTION_RADIUS = 4, MOTION_BORDER = 3 * MOTION_RADIUS,
+enum { MOTION_BORDER = 3 * MOTION_RADIUS,
        MOTION_PITCH = 2 * (MOTION_MAX + 2 * MOTION_PAD + MOTION_BORDER) + 1 };
 typedef struct { uint8_t cell[MOTION_PITCH * MOTION_PITCH]; } MotionSamples;
 static void motionSamples(MotionSamples* s, const SpritePose* p, int w, int h) {

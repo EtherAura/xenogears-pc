@@ -32,8 +32,10 @@
 
 extern "C" {
 #include "card/card.h"
+#include "card/saves.h"
 #include "cd/cd_internal.h"
 #include "cd/movievideo.h"
+#include "main/game_state.h"
 #include "system/arena.h"
 #include "system/arena_rules.h"
 #include "system/engine.h"
@@ -4160,6 +4162,18 @@ void checkTypedSliders() {
 }
 
 #ifdef XG_UI_SEARCH_SHADER_PROBE
+// Drive the two Mixed teams pages with a small catalogue and already chosen saves.
+// The editor still adds enemies, reads the item blocks and encodes each draft.
+struct MixedTeams {
+    int role = -1; // local, or the online side (host 0, guest 1)
+    int enemy = 0;
+    int combo = -1, index = 0;
+    std::set<int> parties, pickers;
+    uint8_t saves[2][CARD_BLOCK]{};
+    std::string code;
+};
+MixedTeams* mixedTeams;
+
 struct MinigameLaunch {
     bool disc1;
     int calls, kind, game, terms;
@@ -10492,6 +10506,46 @@ extern "C" int __wrap_engineRestart(int engine) {
 extern "C" int __real_netplayActive();
 extern "C" int __wrap_netplayActive() { return engines.online || __real_netplayActive(); }
 
+extern "C" decltype(xgBeastsRead) __real_xgBeastsRead;
+extern "C" int __wrap_xgBeastsRead(XgDisc* disc, XgBeast** out, int count) {
+    if (!mixedTeams) return __real_xgBeastsRead(disc, out, count);
+    *out = static_cast<XgBeast*>(calloc(2, sizeof(XgBeast)));
+    if (!*out) return -1;
+    for (int i : {0, 1}) {
+        XgBeast& enemy = (*out)[i];
+        enemy.hp = 100;
+        enemy.visual = 1;
+        enemy.set = 17;
+        enemy.type = i;
+        snprintf(enemy.name, sizeof enemy.name, "Test enemy %d", i);
+    }
+    return 2;
+}
+extern "C" bool __real__ZN4menu15arenaSavesPanelEiP13XgPartyRecordb(int, XgPartyRecord*, bool);
+extern "C" bool __wrap__ZN4menu15arenaSavesPanelEiP13XgPartyRecordb(int player, XgPartyRecord* party, bool com) {
+    if (!mixedTeams) return __real__ZN4menu15arenaSavesPanelEiP13XgPartyRecordb(player, party, com);
+    mixedTeams->parties.insert(player); // 0 online, 1 and 2 local
+    *party = {};
+    party->m3_count = 1;
+    party->m4_members[0] = player ? player : 3 + mixedTeams->role;
+    party->m4_members[1] = party->m4_members[2] = XG_PARTY_NONE;
+    party->m298_itemIds[0] = 1;
+    party->m2C8_itemCounts[0] = 3;
+    return true;
+}
+extern "C" const uint8_t* __real__ZN4menu19arenaItemSavePickerEi(int);
+extern "C" const uint8_t* __wrap__ZN4menu19arenaItemSavePickerEi(int side) {
+    if (!mixedTeams) return __real__ZN4menu19arenaItemSavePickerEi(side);
+    mixedTeams->pickers.insert(side);
+    return mixedTeams->saves[side];
+}
+extern "C" decltype(pcArenaLoadoutEncode) __real_pcArenaLoadoutEncode;
+extern "C" int __wrap_pcArenaLoadoutEncode(const ArenaLoadout* loadout, const int party[3], char* code) {
+    int size = __real_pcArenaLoadoutEncode(loadout, party, code);
+    if (mixedTeams && size) mixedTeams->code = code;
+    return size;
+}
+
 extern "C" decltype(pcArenaMatchAvailable) __real_pcArenaMatchAvailable;
 extern "C" int __wrap_pcArenaMatchAvailable(const char** why) {
     if (!minigameLaunch) return __real_pcArenaMatchAvailable(why);
@@ -10572,12 +10626,17 @@ extern "C" int __wrap_regionalCaptionsAvailable() {
 }
 
 // Wrap the C++ skin entry points by their Linux linker symbols. Only the
-// scripted Movie shader and Subtitles combos bypass the real widgets. The combo probe
+// scripted Mixed teams, Movie shader and Subtitles combos bypass the real widgets. The combo probe
 // records labels and positions so it can click the real widgets. The
 // Recommended probe records its row's preview.
 extern "C" bool __real__ZN4skin10beginComboEPKcS1_if(const char*, const char*, ImGuiComboFlags, float);
 extern "C" bool __wrap__ZN4skin10beginComboEPKcS1_if(const char* id, const char* preview,
                                                    ImGuiComboFlags flags, float width) {
+    if (mixedTeams && (!strcmp(id, "##enemy") || !strcmp(id, "##netplay-role"))) {
+        mixedTeams->combo = !strcmp(id, "##enemy") ? mixedTeams->enemy : mixedTeams->role;
+        mixedTeams->index = 0;
+        return true;
+    }
     if (comboProbe && strcmp(id, comboProbe->id) == 0) {
         const bool open = __real__ZN4skin10beginComboEPKcS1_if(id, preview, flags, width);
         comboProbe->preview = preview;
@@ -10614,6 +10673,7 @@ extern "C" bool __wrap__ZN4skin10beginComboEPKcS1_if(const char* id, const char*
 
 extern "C" bool __real__ZN4skin9comboItemEPKcb(const char*, bool);
 extern "C" bool __wrap__ZN4skin9comboItemEPKcb(const char* label, bool selected) {
+    if (mixedTeams && mixedTeams->combo >= 0) return mixedTeams->index++ == mixedTeams->combo;
     if (observingComboItems) {
         const bool pressed = __real__ZN4skin9comboItemEPKcb(label, selected);
         comboProbe->items.emplace_back(label, GImGui->LastItemData.Rect.GetCenter());
@@ -10657,7 +10717,8 @@ extern "C" bool __wrap__ZN4skin13comboItemNameEPKcib(const char* name, int index
 extern "C" void __real__ZN4skin8endComboEv();
 extern "C" void __wrap__ZN4skin8endComboEv() {
     observingComboItems = false;
-    if (appearanceOpen) appearanceOpen = false;
+    if (mixedTeams && mixedTeams->combo >= 0) mixedTeams->combo = -1;
+    else if (appearanceOpen) appearanceOpen = false;
     else if (subtitleCombo && subtitleCombo->open) subtitleCombo->open = false;
     else if (movieCombo && movieCombo->open) movieCombo->open = false;
     else __real__ZN4skin8endComboEv();
@@ -11853,6 +11914,115 @@ void checkJukeboxPreview() {
            "ending the menu during a preview releases the player without restarting A");
 }
 #endif
+
+void checkMixedTeams(const std::string& scratch) {
+    using namespace menu;
+    const std::string disc = scratch + "/mixed.bin";
+    const std::string previous = cdSwapPath(0) ? cdSwapPath(0) : "";
+    expect(writeMovieImage(disc, 0), "Mixed teams has a synthetic disc for the enemy catalogue");
+    cdSwapInit(disc.c_str());
+    withMenuWindow([](SDL_Window*) {
+        const auto page = opt::pg;
+        MixedTeams teams;
+        mixedTeams = &teams;
+        for (int side : {0, 1}) {
+            uint8_t* save = teams.saves[side];
+            save[CARD_SAVE_AT(offsetof(GameState, m2026_inventory0Ids))] = 5 + side;
+            save[CARD_SAVE_AT(offsetof(GameState, m1F90_inventory0Counts))] = 7 + side;
+            save[CARD_BLOCK - 1] = (5 + side) + (7 + side); // checksum of the two nonzero bytes
+        }
+        std::string text;
+        auto draw = [&](ImGuiID press = 0) {
+            teams.parties.clear();
+            teams.pickers.clear();
+            teams.code.clear();
+            opt::openCategory(EXTRAS, teams.role < 0 ? "local-mixed" : "online-mixed");
+            if (press) ImGui::ActivateItemByID(press);
+            return drawSliderPage([&] {
+                ImGui::LogToBuffer(0); // Include clipped rows, even a header with no picker under it.
+                arenaSection(ArenaPart::Versus, [] {});
+                text = GImGui->LogBuffer.c_str();
+                ImGui::LogFinish();
+            });
+        };
+        auto shows = [&](const char* label) { return text.find(tr(label)) != std::string::npos; };
+        auto noInventoryControls = [&] {
+            return teams.pickers.empty() && !shows("Use items from a save") && !shows("Use this save's items") &&
+                   !shows("Clear items");
+        };
+        ImGuiWindow* pane = draw();
+        const ImGuiID arena = ImHashStr("arena", 0, pane->GetID(static_cast<int>(ArenaPart::Versus)));
+        auto button = [&](int side, const char* label) {
+            return ImHashStr(tr(label), 0, ImHashData(&side, sizeof side, arena));
+        };
+        auto toggle = [&](int side) {
+            draw(ImHashStr(side ? "##p2-enemies-only" : "##p1-enemies-only", 0, ImHashStr("##rows0", 0, arena)));
+        };
+        auto reviewLocal = [&](int enemiesOnly) {
+            draw(ImHashStr(tr("Review enemy stats"), 0, arena));
+            ArenaLoadout loadout{};
+            int party[3];
+            uint8_t items[2][ARENA_ROSTER_ITEMS]{};
+            if (enemiesOnly >= 0) items[enemiesOnly][4 + enemiesOnly] = 7 + enemiesOnly;
+            const bool ok = pcArenaLoadoutDecode(teams.code.c_str(), &loadout, party) && loadout.mixed &&
+                            loadout.side[0].count == 1 && loadout.side[1].count == 1 &&
+                            !memcmp(loadout.side[0].items, items[0], sizeof items[0]) &&
+                            !memcmp(loadout.side[1].items, items[1], sizeof items[1]);
+            draw(ImHashStr(tr("Back to teams"), 0, arena));
+            return ok;
+        };
+        for (int side : {0, 1}) {
+            pane->StateStorage.SetInt(button(side, "Use items from a save"), 1);
+            teams.enemy = side;
+            draw(button(side, "Add"));
+        }
+        expect(teams.parties == std::set<int>{1, 2} && noInventoryControls(),
+               "Mixed teams with two saved parties has no separate inventory");
+
+        for (int local : {0, 1}) {
+            const std::string label = "Mixed teams, Player " + std::to_string(local + 1) + " enemies only";
+            auto chosen = [&] {
+                return teams.parties == std::set<int>{2 - local} && teams.pickers == std::set<int>{local} &&
+                       shows("Use items from a save") && shows("Use this save's items") && shows("Clear items");
+            };
+            toggle(local);
+            draw(button(local, "Use this save's items"));
+            draw();
+            expect(chosen(), (label + " takes items from a separate save").c_str());
+            for (int role : {0, 1}) {
+                teams.role = teams.enemy = role;
+                const std::string online = label + (role ? ", online guest" : ", online host");
+                if (local == 0) draw(button(role, "Add")); // Each online draft keeps its enemy on the next visit.
+                draw(button(role, "Use this save's items")); // A hidden button cannot add a second inventory.
+                expect(teams.parties == std::set<int>{0} && noInventoryControls() && !shows("Player 1: enemies only") &&
+                           !shows("Player 2: enemies only"),
+                       (online + " shows just the online party picker").c_str());
+                ArenaLoadout loadout{};
+                int party[3];
+                const bool decoded = pcArenaLoadoutDecode(teams.code.c_str(), &loadout, party) && loadout.mixed;
+                expect(decoded && party[0] == 3 + role && loadout.side[role].count == 1 &&
+                           loadout.side[role].enemy[0].type == role && !loadout.side[!role].count,
+                       (online + " encodes its own saved party and enemy").c_str());
+                const uint8_t empty[ARENA_ROSTER_ITEMS]{};
+                expect(decoded && !memcmp(loadout.side[0].items, empty, sizeof empty) &&
+                           !memcmp(loadout.side[1].items, empty, sizeof empty),
+                       (online + " encodes no extra inventory").c_str());
+            }
+            teams.role = -1;
+            draw();
+            expect(chosen(), (label + " keeps the same party and inventory controls on return").c_str());
+            expect(reviewLocal(local), (label + " keeps the imported items on that side alone in local review").c_str());
+        }
+        toggle(1);
+        expect(teams.parties == std::set<int>{1, 2} && noInventoryControls() && reviewLocal(-1),
+               "Mixed teams drops the separate inventory when both saved parties return");
+        mixedTeams = nullptr;
+        opt::opened(false);
+        opt::pg = page;
+    });
+    cdSwapInit(previous.c_str());
+    expect(SDL_RemovePath(disc.c_str()), "remove the Mixed teams fixture disc");
+}
 
 void checkBattleMusic() {
     withMenuGamepad("Battle music fixture", [](SDL_Window* window, SDL_Joystick* joystick) {
@@ -13923,6 +14093,7 @@ int main(int argc, char** argv) {
 #ifdef XG_UI_SEARCH_SHADER_PROBE
     const bool movieOnly = argc == 2 && strcmp(argv[1], "--movie-shader") == 0;
     if (!movieOnly) checkMinigameStart();
+    if (!movieOnly) checkMixedTeams(scratch);
     if (!movieOnly) checkBattleMusic();
 #ifdef XG_UI_SEARCH_JUKEBOX
     if (!movieOnly) checkJukeboxPreview();

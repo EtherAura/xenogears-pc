@@ -84,7 +84,6 @@ extern double hwClockRate(void) __attribute__((weak));
 #define FADE_IN_FRAMES 441 /* 10 ms */
 #define OUTPUT_FRAMES 128 /* batch busy-wait safe points: less than 3 ms */
 
-static int opened;
 static SDL_AudioStream* stream;
 static FILE* dump;
 static uint64_t dumped; /* frames written to the dump */
@@ -198,11 +197,9 @@ static bool refreshDevice(bool opening) {
     return true;
 }
 
-static void openOutput(void) {
+static void initOutput(void) {
     const char* path = envText("XG_AUDIO_DUMP");
-    SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, SPU_RATE};
 
-    opened = 1;
     logStats = envLevel("XG_SPU_LOG") > 0;
     spuOutputApplySettings();
     if (path != NULL) {
@@ -211,18 +208,36 @@ static void openOutput(void) {
             fprintf(stderr, "spu: cannot write XG_AUDIO_DUMP %s\n", path);
         }
     }
+}
+
+/* A default device may appear after SDL audio starts. Retry at most once
+ * a second, even if the game pushes one sample at a time. */
+static void openOutput(void) {
+    static bool initialized;
+    static uint64_t retryAt;
+    if (!initialized) {
+        initOutput(); /* Never reopen or truncate the dump on a device retry. */
+        initialized = true;
+    } else if (!retryAt || SDL_GetTicks() < retryAt) {
+        return;
+    }
+
+    SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, SPU_RATE};
     hostLibraryThreadsAnywhere(1); /* SDL's sound threads on every core (system/cores.h) */
     if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         hostLibraryThreadsAnywhere(0);
+        retryAt = 0;
         fprintf(stderr, "spu: no audio: %s\n", SDL_GetError());
         return;
     }
     stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     hostLibraryThreadsAnywhere(0);
     if (stream == NULL) {
-        fprintf(stderr, "spu: no audio device: %s\n", SDL_GetError());
+        if (!retryAt) fprintf(stderr, "spu: no audio device: %s\n", SDL_GetError());
+        retryAt = SDL_GetTicks() + 1000;
         return;
     }
+    retryAt = 0;
     SDL_SetAudioStreamGetCallback(stream, onDeviceGet, NULL);
     refreshDevice(true);
     prefillOutput();
@@ -452,7 +467,7 @@ void spuOutputClockGap(void) {
 }
 
 void spuOutputPush(const int16_t* frames, uint32_t count) {
-    if (!opened) openOutput();
+    if (stream == NULL) openOutput();
     if (dump != NULL) {
         /* Native PCM remains independent of host batching and playback. */
         fwrite(frames, sizeof(int16_t) * 2, count, dump);
@@ -514,7 +529,7 @@ uint64_t spuOutputDumpFrames(void) {
  * that never did have the same dump from there on (a later timeline is cut
  * off; after a restart the gap before it reads as silence). */
 void spuOutputStateLoaded(uint64_t dumpFrames) {
-    if (!opened) {
+    if (stream == NULL) {
         openOutput();
     }
     if (stream != NULL) {

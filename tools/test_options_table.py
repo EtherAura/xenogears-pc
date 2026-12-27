@@ -3826,9 +3826,10 @@ def checks(rec: Records, others: dict[str, list[str]], calls: list[Call], check)
     check(camera.get("simple") and camera.get("default") == "0" and camera.get("values") == ["0", "1"]
           and camera.get("names") == ["camera\x04The game's", "Right stick"],
           "battle camera: Simple dropdown defaults to the game's view", str(camera))
-    check(camera_presets == {"Faithful": "0", "Enhanced (Normal Mode)": "0", "Enhanced (Hard Mode)": "0",
-                             "Enhanced (Normal Mode, Undub)": "0", "Enhanced (Hard Mode, Undub)": "0"},
-          "battle camera: Faithful and Enhanced presets keep the game's view", str(camera_presets))
+    check(camera_presets == {"Faithful": "0", "Enhanced (Normal Mode)": "1", "Enhanced (Hard Mode)": "1",
+                             "Enhanced (Normal Mode, Undub)": "1", "Enhanced (Hard Mode, Undub)": "1"},
+          "battle camera: Faithful keeps the game's view and all four Enhanced presets select Right stick",
+          str(camera_presets))
 
     bad = []
     for key, s in rec.specs.items():
@@ -4969,8 +4970,8 @@ def wizard_later_checks(exe: Path, work: Path, ver: str, check) -> None:
 # the list is open, as the help box does not scroll then: three lines of its narrowest size, 960x720.
 PRESET_TEXTS = {
     "Faithful": "The PlayStation's picture, with a CRT television's colours.",
-    "Enhanced (Normal Mode)": "Widescreen, high resolution, 60 Hz, light and depth effects, free camera. The original "
-                              "difficulty.",
+    "Enhanced (Normal Mode)": "Widescreen, high resolution, 60 Hz, light and depth effects, free and battle cameras. "
+                              "Original difficulty.",
     "Enhanced (Hard Mode)": "The Enhanced look with harder battles: fewer of them, and three times the EXP and gold.",
     "Enhanced (Normal Mode, Undub)": "Enhanced (Normal Mode) with Japanese battle voices, Japanese cutscene audio and "
                                      "Japanese-translation subtitles.",

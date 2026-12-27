@@ -3502,6 +3502,17 @@ void gp0Hold(int put) {
     else memcpy(heldPoseActors, poseActors, sizeof poseActors);
 }
 
+/* A long stride or a bouncing walk can move the feet further than a
+ * breathing cycle. Allow up to four texels per tick, bounded by the size
+ * of the figure and a hard limit so a teleport still cuts immediately. */
+static double poseTravelLimit(const SpritePose* pose, unsigned ticks) {
+    int span = pose->w > pose->h ? pose->w : pose->h;
+    double limit = span * (2.0 / 3.0);
+    if (limit > 20) limit = 20;
+    if (limit > 4 * ticks) limit = 4 * ticks;
+    return limit > 8 ? limit : 8;
+}
+
 static const SpritePose* spritePoseTimed(PoseGroup* g, uint64_t key, const SpritePose* pose, int scene) {
     unsigned now = widePoseTime(), slot = POSE_ACTORS, oldest = 0;
     for (unsigned i = 0; i < POSE_ACTORS; i++) {
@@ -3553,7 +3564,8 @@ static const SpritePose* spritePoseTimed(PoseGroup* g, uint64_t key, const Sprit
     if (step) {
         double dx = (a->start.x - here.x) / here.sx, dy = (a->start.y - here.y) / here.sy;
         float weight;
-        const SpritePose* q = fabs(dx) <= 8 && fabs(dy) <= 8 ?
+        double limit = poseTravelLimit(pose, a->hold);
+        const SpritePose* q = fabs(dx) <= limit && fabs(dy) <= limit ?
             texturePoseStep(a->prev, key, tk, age + 1, a->hold, &weight) : NULL;
         if (q) {
             g->poseDx = (float)(dx * weight * (pose->a[1] < pose->a[0] ? -1 : 1));

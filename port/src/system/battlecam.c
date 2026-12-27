@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdint.h>
 
+#include "battle_loader/battle_loader.h"
 #include "battlecam_limits.h"
 #include "camera_motion.h"
 #include "hw.h"
@@ -101,6 +102,18 @@ static double turnView(double angle, double delta, BattleCameraLimits limits) {
     return gap < 0.03 * DEG ? edge : edge - copysign(gap, delta);
 }
 
+/* Only the four Jackals lined up in the far forest slot. The formation
+ * is wider than the command view tolerates when turned to either side.
+ * Match the initial placement, so defeating one does not move the stops. */
+static int farJackals(const sBattleConfig* battle) {
+    if (battle->m0_battleId != 1) return 0;
+    for (int i = 0; i < 4; i++) {
+        if (battle->m4_entityIds[4 + i] != 0 || battle->m18_monsterPositions[i] != 1) return 0;
+        if ((battle->m4_entityIds[8 + i] & 0x7F) != 0x7F) return 0;
+    }
+    return 1;
+}
+
 void pcBattleCameraStep(int mode, int arena) {
     if (hwWorldCurrent()) return;
     if (photoActive()) {
@@ -146,6 +159,10 @@ void pcBattleCameraStep(int mode, int arena) {
             }
         }
         BattleCameraLimits limits = battleCameraLimits(arena);
+        if (arena == 1 && farJackals(&currentBattleConfig)) {
+            limits.left = 24;
+            limits.right = 20;
+        }
         camera.limits = limits;
         camera.turn = turnView(camera.turn, turn * 2.2 * dt, limits);
         if (tilt) {

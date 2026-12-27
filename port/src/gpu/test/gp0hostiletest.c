@@ -105,6 +105,25 @@ static void scenePoses(void) {
             }
         }
     }
+    /* A world-map bounce can move more than eight texels. Short holds,
+     * very small actors and abrupt jumps still take the original cut. */
+    static int jumpers[4];
+    for (int j = 0; j < 4; ++j) {
+        int ticks = j == 1 ? 2 : 4, shift = j == 3 ? 28 : 12;
+        SpritePose end = {.revision = 2, .w = 8, .h = j == 2 ? 12 : 32};
+        for (int i = 0; i < 2*ticks; ++i) {
+            OTag packet = 0;
+            int y = i < ticks ? 0 : shift;
+            pcSpritePosePart(&jumpers[j], &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
+            pcSpritePoseSpace(&packet, 0, y, 4, y, 0, y+4);
+            PoseGroup* g = widePoseGroup(1);
+            const SpritePose* shown = spritePoseTimed(g, y ? 2 : 1, y ? &end : &a, poseMotionScene());
+            int moving = j == 0 && y && i+1 < 2*ticks;
+            EXPECT(shown == (moving ? &frames[i-ticks] : y ? &end : &a));
+            EXPECT(g->poseDy == (moving ? 3*(i-7) : 0));
+            widePacketsDone();
+        }
+    }
     /* A six-tick step followed by a three-tick step. After the first
      * loop the renderer knows the short step ends at tick three. */
     static int walker;

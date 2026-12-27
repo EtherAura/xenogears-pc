@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "battle_loader/battle_loader.h"
 #include "pc_camera.h"
 #include "pc_wide.h"
 #include "system/hw.h"
@@ -21,6 +22,7 @@ static int checks;
 SVECTOR battleCameraEye = {6000, -3000, 0}, battleCameraAt;
 static struct HwWorld { int dummy; } world;
 static uint32_t now;
+sBattleConfig currentBattleConfig;
 static int arena = 7; /* open desert */
 static int held, extras, screen = PC_WIDE_BATTLE, recenter;
 static float turn, tilt, zoom;
@@ -155,6 +157,42 @@ static int orbit(void) {
     }
     settle();
     CHECK(NEAR(heading(), remainder(170 * DEG + 2.2 * 0.4, 2 * PI)));
+    return 0;
+}
+
+static int forest(void) {
+    arena = 1;
+    currentBattleConfig = (sBattleConfig){.m0_battleId = 1, .m2_arenaId = 1};
+    for (int i = 0; i < 4; i++) {
+        currentBattleConfig.m18_monsterPositions[i] = 1;
+        currentBattleConfig.m4_entityIds[8 + i] = 0xFF;
+    }
+    start();
+    frames(120, 1, 1, 0, 0);
+    CHECK(NEAR(heading(), 20 * DEG));
+    frames(150, 1, -1, 0, 0);
+    CHECK(NEAR(heading(), -24 * DEG));
+    recenter = 1;
+    frames(100, 1, 0, 0, 0);
+    SVECTOR eye;
+    CHECK(!view(&eye));
+    /* Other rows of Jackals, other monsters, a larger group and another
+     * enemy bank must all retain the forest's ordinary stops. */
+    sBattleConfig row = currentBattleConfig;
+    for (int i = 0; i < 4; i++) {
+        currentBattleConfig = row;
+        if (i == 0) currentBattleConfig.m18_monsterPositions[2] = 0;
+        if (i == 1) currentBattleConfig.m4_entityIds[5] = 1;
+        if (i == 2) currentBattleConfig.m4_entityIds[9] = 0;
+        if (i == 3) currentBattleConfig.m0_battleId = 2;
+        start();
+        frames(150, 1, 1, 0, 0);
+        CHECK(NEAR(heading(), 78 * DEG));
+        frames(180, 1, -1, 0, 0);
+        CHECK(NEAR(heading(), -60 * DEG));
+    }
+    currentBattleConfig = (sBattleConfig){0};
+    arena = 7;
     return 0;
 }
 
@@ -368,7 +406,7 @@ int main(int argc, char** argv) {
     screen = PC_WIDE_FIELD;
     CHECK(!pcBattleCameraShown());
     screen = PC_WIDE_BATTLE;
-    CHECK(!gearSound() && !orbit() && !edges() && !scripts() && !pitchAndZoom() && !motion());
+    CHECK(!gearSound() && !orbit() && !forest() && !edges() && !scripts() && !pitchAndZoom() && !motion());
     frames(60, 1, 1, 0, 0);
     CHECK(view(&eye));
     settingsPin("battle_camera", "0");

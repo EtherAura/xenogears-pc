@@ -1936,24 +1936,26 @@ const SpritePose* texturePoseGet(uint64_t key) {
     return &s->pose;
 }
 
-/* Some actors (notably world-map followers) have only cell redraws.
- * Assemble the cells once in the key's reference frame, retaining native
- * indices for any missing part. Borrow each image for one copy only.
- * No scene projection, baked CLUT, or change to the endpoint renderer. */
+/* A walk can lose every redrawn cell for several steps. Keep tracking the
+ * actor through those poses using its own native indices. Assemble in the
+ * key's reference frame, borrowing each cell for one copy only. The result
+ * is for motion only: actual endpoints still draw their original quads. */
 const SpritePose* texturePoseFromCells(const PoseGroup* g) {
     PoseSlot* s=poseFind(g->key);
     if (!s || s->state!=2 || s->noCells || g->n<1 || g->n>POSE_PARTS || g->ref<0 || g->ref>=g->n) return NULL;
     const PosePart* ref=&g->part[g->ref];
     int sx=ref->sx[1]-ref->sx[0], sy=ref->sy[2]-ref->sy[0];
-    if (!sx || !sy) return NULL;
+    if (!sx || !sy || ref->cell.w<1 || ref->cell.w>256 || ref->cell.h<1 || ref->cell.h>256) return NULL;
     int x[POSE_PARTS], y[POSE_PARTS], dx[POSE_PARTS], dy[POSE_PARTS];
-    int left=0, top=0, right=0, bottom=0, redrawn=0;
+    int left=0, top=0, right=0, bottom=0;
     uint64_t keys[POSE_PARTS];
     for (int i=0; i<g->n; ++i) {
         const PosePart* part=&g->part[i];
         TextureRequest r=part->cell;
-        if (!part->space || part->sx[2]!=part->sx[0] || part->sy[1]!=part->sy[0] ||
-            r.w<1 || r.h<1 || r.w>256 || r.h>256 || r.clut!=ref->cell.clut || (r.tpage&0x180)) return NULL;
+        if (!part->space || part->sx[2]!=part->sx[0] || part->sy[1]!=part->sy[0]) return NULL;
+        /* Some frames retain an empty slot for an absent limb. */
+        if (!r.w && !r.h && part->sx[1]==part->sx[0] && part->sy[2]==part->sy[0]) continue;
+        if (r.w<1 || r.h<1 || r.w>256 || r.h>256 || r.clut!=ref->cell.clut || (r.tpage&0x180)) return NULL;
         int ox=(part->sx[0]-ref->sx[0])*ref->cell.w, oy=(part->sy[0]-ref->sy[0])*ref->cell.h;
         int ux=(part->sx[1]-part->sx[0])*ref->cell.w, vy=(part->sy[2]-part->sy[0])*ref->cell.h;
         if (ox%sx || oy%sy || abs(ux)!=abs(sx)*r.w || abs(vy)!=abs(sy)*r.h) return NULL;
@@ -1963,11 +1965,10 @@ const SpritePose* texturePoseFromCells(const PoseGroup* g) {
         right=SDL_max(right,x[i]+SDL_max(0,dx[i])); bottom=SDL_max(bottom,y[i]+SDL_max(0,dy[i]));
         uint64_t key=textureTexelKey(r);
         keys[i]=key && cellKnown(key) ? key : 0;
-        redrawn+=keys[i]!=0;
     }
     if (s->pose.indices) { s->used=poseNow(); return &s->pose; }
     int w=right-left, h=bottom-top;
-    if (!redrawn || w>MOTION_MAX || h>MOTION_MAX) { s->noCells=1; return NULL; }
+    if (w>MOTION_MAX || h>MOTION_MAX) { s->noCells=1; return NULL; }
     size_t area=(size_t)w*h*MOTION_SCALE*MOTION_SCALE;
     if (area>1024*1024 || poseBytes+posePendingBytes+area>poseLimit) return NULL;
     uint8_t* pixels=calloc(area,1);
@@ -1976,6 +1977,7 @@ const SpritePose* texturePoseFromCells(const PoseGroup* g) {
      * last submitted part first so the frontmost parts stay in front. */
     for (int i=g->n-1; i>=0; --i) {
         TextureRequest r=g->part[i].cell;
+        if (!r.w) continue;
         const uint8_t* data;
         int scale;
         if (keys[i]) {

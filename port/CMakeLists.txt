@@ -1822,7 +1822,7 @@ xg_port_test(ui_nameentry_session_test src/ui/test/nameentry_session_test.cpp sr
 xg_port_test(ui_nameentry_grid_test src/ui/test/nameentry_grid_test.cpp CXX)
 xg_port_test(ui_nameentry_hit_test src/ui/test/nameentry_hit_test.cpp CXX)
 xg_port_test(ui_hotkeytest src/ui/test/hotkeytest.cpp CXX LIBS SDL3::SDL3)
-xg_port_test(ui_sfxtest src/ui/test/sfxtest.cpp src/ui/sfx.cpp CXX LIBS SDL3::SDL3)
+xg_port_test(ui_sfxtest src/ui/test/sfxtest.cpp CXX LIBS SDL3::SDL3)
 xg_port_test(ui_menu_soundstest src/ui/test/menu_soundstest.cpp CXX)
 xg_port_test(ui_skintest src/ui/test/skintest.cpp src/ui/skin.cpp ${XG_IMGUI_TEST_SOURCES}
     "${XG_IMGUI_DIR}/backends/imgui_impl_sdl3.cpp" CXX
@@ -2404,6 +2404,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         -Wl,--wrap=regionalCaptionsAvailable
         -Wl,--wrap=engineThis -Wl,--wrap=engineExecutable -Wl,--wrap=engineRestart -Wl,--wrap=netplayActive
         -Wl,--wrap=pcArenaMatchAvailable -Wl,--wrap=pcArenaMinigameReady -Wl,--wrap=pcArenaMatchStart
+        -Wl,--wrap=xgBeastsRead -Wl,--wrap=pcArenaLoadoutEncode
+        -Wl,--wrap=_ZN4menu15arenaSavesPanelEiP13XgPartyRecordb -Wl,--wrap=_ZN4menu19arenaItemSavePickerEi
         -Wl,--wrap=extrasJukeboxSongCount -Wl,--wrap=extrasJukeboxSongTitle -Wl,--wrap=extrasJukeboxPreview
         -Wl,--wrap=_ZN4skin10beginComboEPKcS1_if -Wl,--wrap=_ZN4skin9comboItemEPKcb
         -Wl,--wrap=_ZN4skin13comboItemNameEPKcib

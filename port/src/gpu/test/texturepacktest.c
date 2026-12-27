@@ -718,6 +718,30 @@ int main(int argc, char** argv) {
         body.key=17;
         body.part[0].sx[1]=0;
         CHECK(!texturePoseGet(17) && !texturePoseFromCells(&body));
+        /* Three poses without any replacement cells. Half of a thin
+         * figure steps two texels right. A colour change over the same
+         * area must not pass on the strength of one shared texel. */
+        for (int y=0; y<10; ++y) {
+            vramShadow[100+y][340]=0x0020;
+            vramShadow[100+y][341]=y<5?0x0020:0x2000;
+            vramShadow[100+y][342]=y==0?0x0020:y<5?0x0030:0x3000;
+        }
+        vramMarkUploaded((VRect){340,100,342,109},0);
+        PoseGroup native={.n=2,.part={{.cell={5,0,0,80,100,4,10,0,0},.sx={0,4,0},.sy={0,0,10},.space=1},
+                                     {.space=1}},.key=20};
+        for (int i=0; i<3; ++i) {
+            native.key=20+i;
+            native.part[0].cell.u=80+4*i;
+            CHECK(!texturePoseGet(native.key));
+            const SpritePose* p=texturePoseFromCells(&native);
+            CHECK(p && p->w==4 && p->h==10 && p->indices[8]==2 && p->indices[7]==0);
+            CHECK(!texturePoseGet(native.key) && texturePoseFromCells(&native)==p);
+        }
+        CHECK(!texturePoseGet(23) && !texturePoseGet(24));
+        CHECK(texturePoseStep(20,21,23,1,4,&weight) && weight==0.75f);
+        CHECK(!texturePoseStep(20,22,24,1,4,&weight));
+        native.part[1].sx[1]=1; /* empty UV with a nonempty edge */
+        CHECK(!texturePoseFromCells(&native));
         texturePackPoseCache(&bytes,&peak,&limit);
         CHECK(bytes>original && peak>=bytes && bytes<=limit);
         settingsSet("sprite_preload","1"); settingsSet("sprite_packs","none"); texturePackReload();

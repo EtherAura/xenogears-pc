@@ -1202,7 +1202,8 @@ std::vector<Spec>& table() {
         .foundBy("zoom in, zoom out, rotate, orbit")
         .describe({N_("Turn and tilt the camera in battles with the right stick. Hold L2 and move the stick up or down "
                       "to zoom (keyboard: J/L turn, I/K tilt, U/O zoom). R3 or Home resets the view even with the stick "
-                      "held. Attacks keep their original camera moves, then your view returns.")});
+                      "held. Attacks keep their original camera moves, then your view returns. The Enhanced presets "
+                      "select Right stick.")});
     add("free_camera_wall_transparency", N_("Wall transparency"), [](int) { return pcFreeCameraWallTransparency(); },
         [](int, int v) { pcFreeCameraSetWallTransparency(v); }, 0)
         .describe({N_("Fade walls and scenery that hide the character while using the free camera.")})
@@ -4533,7 +4534,7 @@ constexpr PresetValue enhancedValues[] = {
     {"mouse_target", 0, nullptr},
     {"mouse_camera", 0, nullptr},
     {"free_camera", 1, nullptr},
-    {"battle_camera", 0, nullptr},
+    {"battle_camera", 1, nullptr},
     {"free_camera_wall_transparency", 0, nullptr},
     {"first_person_look", 1, nullptr},
     {"first_person_navigation", 1, nullptr},
@@ -4820,16 +4821,17 @@ const std::vector<Preset>& presets() {
     p.push_back({N_("Enhanced (Normal Mode)"),
                  N_("The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded vertical framing, "
                     "resolution matched to the display, a CRT television's colours, original artwork, 60 Hz modes, "
-                    "full HD-2D scene effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
-                    "vanilla 100% encounter rate and rewards."),
+                    "full HD-2D scene effects, free camera, battle camera, first-person look, Speedup, bug fixes, "
+                    "enemy info and battle retry, with vanilla 100% encounter rate and rewards."),
                  enhanced(false, false), false,
-                 N_("Widescreen, high resolution, 60 Hz, light and depth effects, free camera. The original "
-                    "difficulty.")});
+                 N_("Widescreen, high resolution, 60 Hz, light and depth effects, free and battle cameras. "
+                    "Original difficulty.")});
     p.push_back({N_("Enhanced (Hard Mode)"),
                  N_("The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded vertical framing, "
                     "resolution matched to the display, a CRT television's colours, original artwork, 60 Hz modes, "
-                    "full HD-2D scene effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
-                    "Hard difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."),
+                    "full HD-2D scene effects, free camera, battle camera, first-person look, Speedup, bug fixes, "
+                    "enemy info and battle retry, with Hard difficulty, 26% encounter rate and 300% EXP, gold and "
+                    "deathblow learning."),
                  enhanced(true, false), false,
                  N_("The Enhanced look with harder battles: fewer of them, and three times the EXP and gold.")});
     p.push_back({N_("Enhanced (Normal Mode, Undub)"),
