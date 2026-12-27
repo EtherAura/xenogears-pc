@@ -18,7 +18,9 @@ typedef struct {
     int release;       /* the release's own disc, unpatched: its file and directory tables (verify.c releaseIndex) */
 } CdImageInfo;
 /* Read-only identity and file-table checks on an independently opened image.
- * Empty second paths are allowed. Neither function changes the drive/settings. */
+ * Empty second paths are allowed. Neither function changes the drive/settings.
+ * `why` is in English; the reasons for one image are marked for the catalogs
+ * (N_), to be translated where they are shown (setup.h cdSetupSkipLine). */
 int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size);
 /* The same as a text source (system/gametext.h). Every known translation's own discs start
  * the game too, so both accept the same images. */

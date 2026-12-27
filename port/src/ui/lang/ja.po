@@ -490,6 +490,10 @@ msgstr "%s は使いません: ゼノギアスではありません（ゼノギ�
 msgid "%s was left out: it cannot be read. Check that the file is there and can be opened."
 msgstr "%s は使いません: 読み取れません。ファイルがあり、開けることを確かめてください。"
 
+#: port/src/cd/setup.c
+msgid "The image is incomplete or malformed."
+msgstr "イメージが不完全か、正しい形式ではありません。"
+
 #: port/src/extras/battlefx.cpp
 msgid "Disc unavailable"
 msgstr "ディスクが使えません"
@@ -13989,6 +13993,53 @@ msgstr "ディスク %d を入れました"
 #: port/src/cd/swap.c port/src/ui/sections.cpp
 msgid "The other disc is in"
 msgstr "もう一方のディスクを入れました"
+
+#: port/src/cd/verify.c
+msgid ""
+"No Xenogears disc identity at sector 23. Choose a complete raw disc image."
+msgstr "セクタ 23 にゼノギアスのディスクIDがありません。ディスク全体のRAWイメージを選んでください。"
+
+#: port/src/cd/verify.c
+msgid ""
+"Cannot read SYSTEM.CNF from the ISO directory. The image is incomplete or "
+"malformed."
+msgstr "ISOのディレクトリから SYSTEM.CNF を読めません。イメージが不完全か、正しい形式ではありません。"
+
+#: port/src/cd/verify.c
+msgid ""
+"The boot executable does not match a supported US/JP Xenogears disc "
+"identity."
+msgstr "起動用の実行ファイルが、対応しているゼノギアスのディスク(US/JP)のものと一致しません。"
+
+#: port/src/cd/verify.c
+msgid "Cannot read the complete Xenogears file table."
+msgstr "ゼノギアスのファイルテーブルを最後まで読めません。"
+
+#: port/src/cd/verify.c
+msgid "Cannot read the Xenogears directory table."
+msgstr "ゼノギアスのディレクトリテーブルを読めません。"
+
+#: port/src/cd/verify.c
+msgid ""
+"A file-table entry extends beyond the image. Check that all .cue BINARY "
+"files are complete."
+msgstr "ファイルテーブルのエントリーがイメージの終わりを越えています。.cue の BINARY ファイルがすべて完全か確かめてください。"
+
+#: port/src/cd/verify.c
+msgid "Invalid Xenogears file/directory table or disc-number mismatch."
+msgstr "ゼノギアスのファイルテーブルかディレクトリテーブルが無効か、ディスク番号が一致しません。"
+
+#: port/src/cd/verify.c
+msgid "A directory points outside the Xenogears file table."
+msgstr "ゼノギアスのファイルテーブルの範囲外を指すディレクトリがあります。"
+
+#: port/src/cd/verify.c
+msgid "This is a US disc; this game build requires JP images."
+msgstr "これは US のディスクです。このビルドのゲームには JP のイメージが必要です。"
+
+#: port/src/cd/verify.c
+msgid "This is a JP disc; this game build requires US images."
+msgstr "これは JP のディスクです。このビルドのゲームには US のイメージが必要です。"
 
 #: port/src/gpu/hires.c port/src/gpu/hires.c
 #, c-format

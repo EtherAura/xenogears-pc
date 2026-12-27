@@ -1,0 +1,18 @@
+# newpixie-crt-standard, vertical filter: a beam of 0.50 lines (standard deviation)
+# An approximation, made from the Xenogears port's shader settings by tools/mister_filters.py
+14,100,14,0
+11,100,17,0
+8,98,22,0
+6,95,27,0
+4,90,33,0
+3,84,40,0
+2,77,47,1
+2,69,54,1
+1,62,62,1
+1,54,69,2
+1,47,77,2
+0,40,84,3
+0,33,90,4
+0,27,95,6
+0,22,98,8
+0,17,100,11

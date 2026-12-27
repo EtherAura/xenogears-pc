@@ -1,0 +1,18 @@
+# crt-lottes-sharp, horizontal filter: a spot of 0.35 pixels (standard deviation)
+# An approximation, made from the Xenogears port's shader settings by tools/mister_filters.py
+2,124,2,0
+1,124,3,0
+1,122,5,0
+0,119,9,0
+0,114,14,0
+0,106,22,0
+0,95,33,0
+0,80,48,0
+0,64,64,0
+0,48,80,0
+0,33,95,0
+0,22,106,0
+0,14,114,0
+0,9,119,0
+0,5,122,1
+0,3,124,1

@@ -83,8 +83,10 @@ uint ordApply(uint dst,uvec4 op,bool native) {
 void main() {
     ivec2 q=ivec2(gl_GlobalInvocationID.xy);
     if(any(greaterThanEqual(q,ordered.grid)))return;
-    uint next=head[uint(q.y*ordered.grid.x+q.x)];
+    uint headIdx = uint(q.y*ordered.grid.x+q.x);
+    uint next=head[headIdx];
     if(next==0xffffffffu)return;
+    head[headIdx]=0xffffffffu;
     ivec2 p=q+ordered.origin;uint dst;
     uint kind=ordered.targetKind;
     if(kind==0u)dst=imageLoad(vram,p).r;

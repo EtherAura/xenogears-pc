@@ -490,6 +490,10 @@ msgstr "已略過 %s：它不是 Xenogears（沒有 Xenogears 光碟識別）。
 msgid "%s was left out: it cannot be read. Check that the file is there and can be opened."
 msgstr "已略過 %s：無法讀取。請確認檔案存在並且可以開啟。"
 
+#: port/src/cd/setup.c
+msgid "The image is incomplete or malformed."
+msgstr "映像檔不完整或格式有誤。"
+
 #: port/src/extras/battlefx.cpp
 msgid "Disc unavailable"
 msgstr "光碟無法使用"
@@ -13842,6 +13846,53 @@ msgstr "已放入光碟 %d"
 #: port/src/cd/swap.c port/src/ui/sections.cpp
 msgid "The other disc is in"
 msgstr "已放入另一張光碟"
+
+#: port/src/cd/verify.c
+msgid ""
+"No Xenogears disc identity at sector 23. Choose a complete raw disc image."
+msgstr "磁區 23 中沒有 Xenogears 光碟識別。請選擇完整的原始光碟映像檔。"
+
+#: port/src/cd/verify.c
+msgid ""
+"Cannot read SYSTEM.CNF from the ISO directory. The image is incomplete or "
+"malformed."
+msgstr "無法從 ISO 目錄中讀取 SYSTEM.CNF。映像檔不完整或格式有誤。"
+
+#: port/src/cd/verify.c
+msgid ""
+"The boot executable does not match a supported US/JP Xenogears disc "
+"identity."
+msgstr "啟動用的執行檔與支援的 US/JP Xenogears 光碟識別不符。"
+
+#: port/src/cd/verify.c
+msgid "Cannot read the complete Xenogears file table."
+msgstr "無法完整讀取 Xenogears 的檔案表。"
+
+#: port/src/cd/verify.c
+msgid "Cannot read the Xenogears directory table."
+msgstr "無法讀取 Xenogears 的目錄表。"
+
+#: port/src/cd/verify.c
+msgid ""
+"A file-table entry extends beyond the image. Check that all .cue BINARY "
+"files are complete."
+msgstr "檔案表中有項目超出映像檔的範圍。請確認 .cue 的所有 BINARY 檔案都完整。"
+
+#: port/src/cd/verify.c
+msgid "Invalid Xenogears file/directory table or disc-number mismatch."
+msgstr "Xenogears 的檔案表或目錄表無效，或光碟編號不符。"
+
+#: port/src/cd/verify.c
+msgid "A directory points outside the Xenogears file table."
+msgstr "有目錄指向 Xenogears 檔案表之外。"
+
+#: port/src/cd/verify.c
+msgid "This is a US disc; this game build requires JP images."
+msgstr "這是 US 光碟；此遊戲組建需要 JP 映像檔。"
+
+#: port/src/cd/verify.c
+msgid "This is a JP disc; this game build requires US images."
+msgstr "這是 JP 光碟；此遊戲組建需要 US 映像檔。"
 
 #: port/src/gpu/hires.c port/src/gpu/hires.c
 #, c-format

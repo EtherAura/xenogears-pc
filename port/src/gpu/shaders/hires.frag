@@ -62,11 +62,22 @@ layout(pixel_interlock_ordered) in;
 #endif
 
 #ifdef TILE_IMAGE
+#ifdef TILE_ROAA
+layout(input_attachment_index = 0, set = 2, binding = 0) uniform usubpassInput tilePixel;
+#define TILE_READ(a) subpassLoad(a).r
+#ifdef DEPTH
+layout(input_attachment_index = 1, set = 2, binding = 1) uniform usubpassInput tileDepth;
+#endif
+#else
 #extension GL_EXT_shader_tile_image : require
 layout(location = 0) tileImageEXT uattachmentEXT tilePixel;
-layout(location = 0) out uint outPixel;
+#define TILE_READ(a) colorAttachmentReadEXT(a).r
 #ifdef DEPTH
 layout(location = 1) tileImageEXT uattachmentEXT tileDepth;
+#endif
+#endif
+layout(location = 0) out uint outPixel;
+#ifdef DEPTH
 layout(location = 1) out uint outDepth;
 #endif
 #endif
@@ -187,7 +198,9 @@ layout(location = 2) flat in uint vMode;
 // kept in focus; DEPTH_FAR nothing drawn yet.
 // Built with DEPTH only while a registered scene is drawn: without it this
 // shader is the one it always was.
+#ifndef TILE_IMAGE
 layout(set = 1, binding = 0, r32ui) uniform coherent uimage2D sceneDepth;
+#endif
 
 #ifdef FUSED
 layout(set = 2, binding = 0, r32ui) uniform coherent uimage2D wideSceneDepth;
@@ -671,6 +684,7 @@ layout(constant_id = 2) const bool nativeTrueColor = false;
 #else
 const bool nativeTrueColor = false;
 #endif
+layout(constant_id = 3) const bool nativeSamplesOnly = false;
 
 // The copy's new word at pixel pp (inside the 1x pixel q) over dst: colour
 // in the push constant's mode, the mask bit and the display coverage.
@@ -720,7 +734,7 @@ bool ownsClip(ivec2 q, uint low, uint high) {
 #endif
 
 void main() {
-    uint sampleFlags = nativeTrueColor ? 0u : vSample.w;
+    uint sampleFlags = (nativeTrueColor || nativeSamplesOnly) ? 0u : vSample.w;
     bool evolving = (sampleFlags & 0x100000u) != 0u;
     bool cachedCapture = (sampleFlags & 0x400000u) != 0u;
     bool replayed = (evolving || cachedCapture) && (sampleFlags & 0x200000u) == 0u && imageLoad(replayCache,ivec2(0,256)).r != 0u;
@@ -844,7 +858,7 @@ void main() {
     bool checkDestination = (mode & (DRAW_FRINGE | DRAW_CHECK_MASK)) != 0u;
     uint checkedPixel = 0u;
     if (checkDestination) {
-        checkedPixel = colorAttachmentReadEXT(tilePixel).r;
+        checkedPixel = TILE_READ(tilePixel);
         if (!hiKeeps(checkedPixel, mode)) discard;
     }
 #endif
@@ -1088,7 +1102,7 @@ void main() {
         // underneath it. A later fringe must still skip that pixel.
         bool keepCoverage = !resolved && (mode & (DRAW_SURFACE | DRAW_FILL)) == 0u;
         uint dst = checkDestination ? checkedPixel :
-                   (semi || textCover < 1.0 || keepCoverage ? colorAttachmentReadEXT(tilePixel).r : 0u);
+                   (semi || textCover < 1.0 || keepCoverage ? TILE_READ(tilePixel) : 0u);
         outPixel = hiPixel(dst, p, q, mode, resolved, fill, raw, semi, semiMode, dithered, front8, front5, maskOut, emission);
 #ifdef DEPTH
         // Finish the fragment's depth before reading the tile. Branching
@@ -1097,7 +1111,7 @@ void main() {
         uint own = vInvZ != 0.0 ? depthWord() : 0u;
         bool replaceZ = vInvZ != 0.0 && !semi && textCover >= 1.0;
         bool candidate = semi && depthWets();
-        uint d = colorAttachmentReadEXT(tileDepth).r;
+        uint d = TILE_READ(tileDepth);
         outDepth = replaceZ ? own : wetDepth(d, semiMode, own, candidate);
 #endif
     } else {

@@ -114,6 +114,10 @@ void sceneDestroy(void) {
         if (vk.scene.draw[w][c][u]) vkDestroyPipeline(vk.device, vk.scene.draw[w][c][u], NULL);
         vk.scene.draw[w][c][u] = VK_NULL_HANDLE;
     }
+    for (int w = 0; w < 2; w++) {
+        if (vk.scene.drawNative[w]) vkDestroyPipeline(vk.device, vk.scene.drawNative[w], NULL);
+        vk.scene.drawNative[w] = VK_NULL_HANDLE;
+    }
     if (vk.scene.dof) vkDestroyPipeline(vk.device, vk.scene.dof, NULL);
     if (vk.scene.dofComposite) vkDestroyPipeline(vk.device, vk.scene.dofComposite, NULL);
     if (vk.scene.dofPair) vkDestroyPipeline(vk.device, vk.scene.dofPair, NULL);
@@ -215,7 +219,7 @@ typedef struct {
     VkPipeline lightWaterLamp, lightWaterLampPair;
     VkPipeline lightFogPlace, lightFogPartialPlace, particlePlace, particleDrawPlace, particlePairPlace;
     VkPipeline cover, coverNative;
-    VkPipeline lightOnly[LIGHT_PASS_COUNT], lamp[LAMP_PASS_COUNT], dofOnly[DOF_PASS_COUNT], draw[2][2][2];
+    VkPipeline lightOnly[LIGHT_PASS_COUNT], lamp[LAMP_PASS_COUNT], dofOnly[DOF_PASS_COUNT], draw[2][2][2], drawNative[2];
     VkResult refused; /* the first pipeline the driver refused (VK_SUCCESS: none) */
 } ScenePipelines;
 static struct {
@@ -468,6 +472,15 @@ static void sceneCompile(ScenePipelines* p) {
     SCENE_PIPELINE(1, 1, 0, hiresWideCoarseDepthVertSpv, hiresWideCoarseDepthInterlockFragSpv, hiresWideCoarseDepthFragSpv);
     SCENE_PIPELINE(1, 1, 1, hiresWideCoarseDepthVertSpv, hiresWideCoarseDepthInterlockFragSpv, hiresWideCoarseDepthFragSpv);
 #undef SCENE_PIPELINE
+    if (!vk.interlock && !closingDevice()) {
+        Making optBefore = makingBegin(VK_FAIL_SCENE, 1);
+        p->drawNative[0] = createHiPipelineNative(hiresDepthVertSpv, sizeof(hiresDepthVertSpv), hiresDepthFragSpv,
+                                                  sizeof(hiresDepthFragSpv), 3, 1);
+        if (!closingDevice())
+            p->drawNative[1] = createHiPipelineNative(hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
+                                                      hiresWideDepthFragSpv, sizeof(hiresWideDepthFragSpv), 4, 1);
+        makingEnd(optBefore);
+    }
     if (tDof) SDL_WaitThread(tDof, NULL);
     if (tLightA) SDL_WaitThread(tLightA, NULL);
     if (tLightB) SDL_WaitThread(tLightB, NULL);
@@ -534,6 +547,7 @@ static int sceneFinish(const ScenePipelines* p) {
     memcpy(vk.scene.lightOnly, p->lightOnly, sizeof(vk.scene.lightOnly));
     memcpy(vk.scene.lamp, p->lamp, sizeof(vk.scene.lamp));
     memcpy(vk.scene.draw, p->draw, sizeof(vk.scene.draw));
+    memcpy(vk.scene.drawNative, p->drawNative, sizeof(vk.scene.drawNative));
     int dofOk = vk.scene.dof != VK_NULL_HANDLE;
     if (!dofOk && vk.scene.dofComposite != VK_NULL_HANDLE) {
         dofOk = 1;
@@ -1118,7 +1132,13 @@ int gvkSceneBegin(VRect narrow, const VRect* wide, int insetX, int insetY) {
     rasterBarrier(cmd);
     VkClearColorValue nothing = {.uint32 = {0xFFFFFFFFu, 0, 0, 0}}; /* dof.comp DEPTH_FAR */
     for (int t = 0; t < vk.scene.targets; t++) {
-        vkCmdClearColorImage(cmd, vk.scene.depth[t], VK_IMAGE_LAYOUT_GENERAL, &nothing, 1, &colorRange);
+        int planeCovers = vk.scene.planes && t < 2 &&
+            (vk.scene.rect[t].x1 - vk.scene.rect[t].x0 + 1) * n >= vk.scene.depthW[t] &&
+            (vk.scene.rect[t].y1 - vk.scene.rect[t].y0 + 1) * n >= vk.scene.depthH[t] &&
+            (vk.scene.rect[t].x1 + 1) * n <= vk.scene.planeW[t] &&
+            (vk.scene.rect[t].y1 + 1) * n <= vk.scene.planeH[t];
+        if (!planeCovers)
+            vkCmdClearColorImage(cmd, vk.scene.depth[t], VK_IMAGE_LAYOUT_GENERAL, &nothing, 1, &colorRange);
         if (vk.scene.planes && t < 2) clearScenePlane(cmd, t, n, nothing);
     }
     vk.needBarrier = 1;
@@ -1779,15 +1799,14 @@ void sceneParticlesRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x
         vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
     }
     vkCmdDispatch(cmd, (uint32_t)(w * n + 7) / 8, (uint32_t)(h * n + 7) / 8, 1);
-    rasterBarrier(cmd);
     if (!paired && second >= 0 && sw > 0 && sh > 0) {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[second], 0, NULL);
         c.originX = sx * n; c.originY = sy * n; c.sizeW = sw * n; c.sizeH = sh * n;
         c.layerX = layerX; c.layerY = layerY;
         vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
         vkCmdDispatch(cmd, (uint32_t)(sw * n + 7) / 8, (uint32_t)(sh * n + 7) / 8, 1);
-        rasterBarrier(cmd);
     }
+    rasterBarrier(cmd);
     gtStop(cmd, q);
     vk.needBarrier = 1;
 }

@@ -1,0 +1,18 @@
+# crt-geom-soft, horizontal filter: a spot of 0.50 pixels (standard deviation)
+# An approximation, made from the Xenogears port's shader settings by tools/mister_filters.py
+14,100,14,0
+11,100,17,0
+8,98,22,0
+6,95,27,0
+4,91,33,0
+3,85,40,0
+2,78,47,1
+2,70,55,1
+1,63,63,1
+1,55,70,2
+1,47,78,2
+0,40,85,3
+0,33,91,4
+0,27,95,6
+0,22,98,8
+0,17,100,11

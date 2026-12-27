@@ -1022,8 +1022,9 @@ static void scenePolygon(const PVertex* v, int count, uint32_t mode, uint32_t te
     SceneArea drawn = {(float)gp.clipX0, (float)gp.clipY0, (float)gp.clipX1 + 1.0f, (float)gp.clipY1 + 1.0f};
     /* A sprite, or what wideFigurePrim was told of: a Gear is a model and no sprite. */
     int figure = gp.pkt != NULL && (gp.pkt->figure || (gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE));
-    sceneSpanAdd(&gp.sceneSpan, sceneAreaWithin(gp.scenePicture, drawn), at, count,
-                 figure ? SCENE_FIGURE : projected ? SCENE_SCENERY : SCENE_SKY);
+    /* Not one the port alone blends (pcFadePrim): the game draws that opaque. */
+    int blended = (mode & (DRAW_SEMI | DRAW_FADE)) == DRAW_SEMI;
+    sceneSpanAdd(&gp.sceneSpan, sceneAreaWithin(gp.scenePicture, drawn), at, count, sceneKind(figure, projected, blended));
 }
 
 static void hiSpriteCellUv(HiVertex* o, const PVertex* p) {

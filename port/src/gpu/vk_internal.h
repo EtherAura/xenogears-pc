@@ -142,6 +142,12 @@
     X(vkDestroySemaphore)               \
     X(vkQueueSubmit)                    \
     X(vkCmdPipelineBarrier2)            \
+    X(vkCreateRenderPass)               \
+    X(vkDestroyRenderPass)              \
+    X(vkCreateFramebuffer)              \
+    X(vkDestroyFramebuffer)             \
+    X(vkCmdBeginRenderPass)             \
+    X(vkCmdEndRenderPass)               \
     X(vkCmdBeginRendering)              \
     X(vkCmdEndRendering)                \
     X(vkCmdBindPipeline)                \
@@ -480,6 +486,7 @@ typedef struct {
     VkPipelineLayout hiLayout;
     VkPipeline hiDrawPipeline;
     VkPipeline hiUnorderedPipeline;
+    VkPipeline hiDrawNative, hiWideNative; /* nativeSamplesOnly=true */
     struct {
         VkPipeline draw[2][2][2][2]; /* sample count, depth, coarse raster, wide */
         VkPipeline nativeDraw[2][2][2]; /* sample count, depth, wide (native true-colour) */
@@ -525,6 +532,7 @@ typedef struct {
         uint64_t workRetryNs;
         /* [wide][coarse][unordered] */
         VkPipeline draw[2][2][2];
+        VkPipeline drawNative[2]; /* wide: nativeSamplesOnly=true */
         int insetX, insetY;        /* the copy of VRAM's frame inside the wide one, 1x */
         /* The colour image's first PS1 pixel in the game's frame, for the
          * 15-bit modes' dither (scene_color.glsl): smooth motion's canvas
@@ -743,6 +751,7 @@ typedef struct {
     VkBuffer orderedNodes, orderedHeads, orderedDepths;
     VkDeviceMemory orderedNodesMemory, orderedHeadsMemory, orderedDepthsMemory;
     VkPipeline orderedDraw, orderedWide, orderedHi, orderedHiWide, orderedResolve;
+    VkPipeline orderedHiNative[2][2]; /* depth, wide: nativeSamplesOnly=true */
     VkPipeline orderedCoarse[2][2]; /* depth, wide */
     /* A registered scene's batches (orderedDepthMake, at the first scene in
      * this mode): the lists with each operation's depth, the resolve that
@@ -762,6 +771,7 @@ typedef struct {
          * faces with a depth through the second of each (hires.frag DIRECT DEPTH,
          * direct.comp DEPTH), where those were made */
         VkPipeline draw[2][2], copy[2];
+        VkPipeline drawNative[2][2]; /* wide, depth: nativeSamplesOnly=true */
         VkPipeline nativeDraw[2], nativeCopy;
         uint64_t nativePasses;
         VkPipeline priorityDraw[2][2][2]; /* smooth, wide, scene depth */
@@ -798,6 +808,24 @@ typedef struct {
      * (tileHiPass). The wide target and the 32-bit images can then be colour
      * attachments. */
     int tileImage;
+    /* VK_EXT_rasterization_order_attachment_access: tile-based GPUs without
+     * interlock or shader_tile_image (e.g. Adreno 840). Uses a 1-subpass
+     * render pass with rasterization-ordered color + input attachments. */
+    int tileRoaa;
+    struct {
+        VkRenderPass pass16, pass32, pass32Depth;
+        VkDescriptorSetLayout inputLayout;
+        VkPipelineLayout pipelineLayout, hiLayout;
+        VkDescriptorPool pool;
+        struct {
+            VkRenderPass pass;
+            VkImageView v0, v1;
+            uint32_t w, h;
+            VkFramebuffer fb;
+            VkDescriptorSet set;
+            int used;
+        } cache[64];
+    } roaa;
     /* Tile reads require core dynamic rendering even when the other passes
      * use render passes. The device can limit the scale of tile draws. */
     PFN_vkCreateGraphicsPipelines tileCreate;
@@ -806,6 +834,7 @@ typedef struct {
     int tileMaxScale;
     VkPipeline tileDraw, tileWideDraw, tileHiDraw, tileHiWideDraw;
     VkPipeline tileUnit[2][2]; /* 1x tile shaders, indexed by depth and wide target */
+    VkPipeline tileHiNative[2][2], tileUnitNative[2][2]; /* depth, wide: nativeSamplesOnly=true */
     VkPipeline tileHiDepthDraw, tileHiWideDepthDraw; /* a registered scene's (orderedDepthMake) */
     uint64_t tilePasses;
     float tileBox[4]; /* the batch's vertices so far: x0, y0, x1, y1 (tileNote) */
@@ -843,6 +872,10 @@ typedef struct {
     unsigned failTest;
 } GvkState;
 extern GvkState vk; /* vk.c */
+
+static inline int tileAny(void) {
+    return vk.tileImage || vk.tileRoaa;
+}
 
 static inline int tileScaleAllowed(int scale, int depth) {
     if (!vk.tileMaxScale) return 1;
@@ -977,6 +1010,8 @@ VkPipeline createPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs,
 VkShaderModule shaderModule(const uint32_t* code, size_t size);
 VkPipeline createHiPipelineDepth(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int vertices,
                                  int depth);
+VkPipeline createHiPipelineNative(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int vertices,
+                                  int depth);
 void writeMovieSet(FrameCtx* f);
 /* Barriers. */
 void fullBarrier(VkCommandBuffer cmd);

@@ -351,8 +351,8 @@ const char* backKeysText() {
 // (CP -1, WP 0): TV colour (Display > TV colour) gives a set's colours before
 // the preset. Royale's simulated CRT gamma is 2.0 against the display's 2.2:
 // at its own 2.5 the extra contrast deepened warm colours and shadows to red. Found in the shader
-// folder by file name; only the parameters are the port's. tools/shader_presets.py
-// makes the slang preset files for other programs from this table: run it after a change.
+// folder by file name; only the parameters are the port's. tools/shader_presets.py makes the slang preset files for
+// other programs from this table, and tools/mister_filters.py the MiSTer FPGA filters: run both after a change.
 struct RecommendedShader {
     const char* file;        // the preset's file name
     const char* name;        // as listed (its author's name for it)

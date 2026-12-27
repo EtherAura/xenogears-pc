@@ -87,6 +87,26 @@
 #include "pc_host.h"
 #include "pc_game.h"
 #include "enemyinfo.h"
+#if __INCLUDE_LEVEL__ == 0
+#include "turnclock.h"
+
+/* Who acts next (XG_TURN_ORDER, off by default): the battle's clock to
+ * port/src/game/main/turnorder.c, which logs the order as a turn begins. */
+static void turnOrderPicture(void) {
+    PcTurnClock clock;
+
+    if (!pcGameplayTurnOrder() || battleVar2 == NULL) {
+        return;
+    }
+    pcTurnClockRead(&clock);
+    pcTurnOrderLog(&clock);
+}
+#else
+/* test/battlestatictest.c includes this whole file, with stand-ins of its own
+ * for what it calls: it has none for the turn order. Weak references are no
+ * way round that, the module link (tools/pc_link.py) passes them over. */
+#define turnOrderPicture() ((void)0)
+#endif
 
 extern u8 currentBattleConfig[0x20]; /* [0]: the enemy set */
 s32 pcPadHeldRemapped(void);   /* src/main/pad.c */
@@ -909,6 +929,9 @@ void pcBattleEnemyInfo(void) {
     s32 j;
 
     versus = pcVersusSession() == PC_VERSUS_IN;
+    if (!versus) {
+        turnOrderPicture(); /* whatever the window's option says */
+    }
     if (!(versus ? pcVersusOpponentHpSetting() : pcGameplayEnemyInfo()) || battleVar0 == NULL || battleVar1 == NULL ||
         battleFont == NULL || battleAttackNameStrings == NULL || currentBattleSpecificStrings == NULL) {
         return;

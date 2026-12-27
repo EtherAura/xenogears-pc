@@ -112,6 +112,10 @@ load them. A slang preset you saved yourself can go there too: with it chosen in
 Recommended, Export slang preset writes it as a `.slangp` file into
 `slang-presets` in the save folder (F1 > Memory cards > Save folder).
 
+For MiSTer FPGA, which takes filters of its own instead, there are
+[video filters and shadow masks](../shader-presets/mister) that come near the
+same looks.
+
 ## TV colour
 
 A CRT television did not show the PlayStation's colours as a modern display

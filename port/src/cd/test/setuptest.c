@@ -27,11 +27,42 @@ static int checks, failures;
 /* The interface's translations (ui/l10n.cpp) are not linked here: the search's
  * line for an image it left out (cd/verify.h cdExplainRefusedImage) in English,
  * but for the not-Xenogears reason: a stand-in translation, so the setup
- * screen's line (cdSetupSkipLine) is seen to take the interface's text. */
+ * screen's line (cdSetupSkipLine) is seen to take the interface's text. While
+ * `translating` is set, the checks' own reasons (`reasons`) have one too: the
+ * English after REASON_TRANSLATED, whose '%' is text, not a conversion. */
 #define FOREIGN_TRANSLATED "%s [translated: not Xenogears]"
+#define REASON_TRANSLATED "[50%s] "
+static int translating;
+
+/* What a damaged Xenogears image, or the other release's disc, is refused with (cd/verify.c, cd/setup.c), as the
+ * player reads it in English. */
+enum {
+    NO_IDENTITY, NO_CNF, OTHER_BOOT, NO_FILE_TABLE, NO_DIRECTORIES, PAST_THE_END, BAD_TABLES, BAD_DIRECTORY, CUT_SHORT,
+    US_DISC, JP_DISC, REASONS
+};
+static const char* const reasons[REASONS] = {
+    "No Xenogears disc identity at sector 23. Choose a complete raw disc image.",
+    "Cannot read SYSTEM.CNF from the ISO directory. The image is incomplete or malformed.",
+    "The boot executable does not match a supported US/JP Xenogears disc identity.",
+    "Cannot read the complete Xenogears file table.",
+    "Cannot read the Xenogears directory table.",
+    "A file-table entry extends beyond the image. Check that all .cue BINARY files are complete.",
+    "Invalid Xenogears file/directory table or disc-number mismatch.",
+    "A directory points outside the Xenogears file table.",
+    "The image is incomplete or malformed.",
+    "This is a US disc; this game build requires JP images.",
+    "This is a JP disc; this game build requires US images.",
+};
+
 const char* l10nText(const char* english);
 const char* l10nText(const char* english) {
+    static char translated[REASONS][256];
     if (strstr(english, "it is not Xenogears")) return FOREIGN_TRANSLATED;
+    for (int i = 0; translating && i < REASONS; i++) {
+        if (strcmp(english, reasons[i]) != 0) continue;
+        snprintf(translated[i], sizeof translated[i], "%s%s", REASON_TRANSLATED, reasons[i]);
+        return translated[i];
+    }
     return english;
 }
 
@@ -648,7 +679,9 @@ static int leftOutCopyChecks(const char* root) {
         }
         const CdSetupSkip* skip = NULL;
         int more = -1;
+        translating = 1; /* (what the search keeps is English in every language) */
         EXPECT(cdSetupFindImages(dir, found, 2) == 0);
+        translating = 0;
         int skips = cdSetupSkipped(&skip, &more), wanted = 0;
         for (int i = 0; i < COPIES; i++) {
             int times = 0, listed = copies[i].kind != NOT_LISTED;
@@ -663,6 +696,11 @@ static int leftOutCopyChecks(const char* root) {
                 cdSetupSkipLine(skip[k].path, skip[k].kind, skip[k].why, line, sizeof line);
                 snprintf(want, sizeof want, "%s: %s", copies[i].name, copies[i].why);
                 EXPECTF(!strcmp(line, want), "%d folders down: \"%s\"", levels, line);
+                translating = 1; /* the same entry, shown after the language changed */
+                cdSetupSkipLine(skip[k].path, skip[k].kind, skip[k].why, line, sizeof line);
+                translating = 0;
+                snprintf(want, sizeof want, "%s: %s%s", copies[i].name, REASON_TRANSLATED, copies[i].why);
+                EXPECTF(!strcmp(line, want), "%d folders down, translated: \"%s\"", levels, line);
             }
             EXPECTF(times == listed, "%d folders down, %s: listed %d times", levels, copies[i].name, times);
             CHECK(SDL_RemovePath(path));
@@ -676,6 +714,67 @@ static int leftOutCopyChecks(const char* root) {
     CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
     return 0;
 #undef CUT
+}
+
+/* `reasons` in the interface's language: in the setup screen's line for each, and, from an image refused with it
+ * (root/reasons/as-stored.bin, each case written over the last), in the text for images given as descriptors. What the
+ * check itself says stays English. A reason with no translation is shown as it is. */
+static int reasonChecks(const char* root) {
+    char dir[1024], path[1100], line[1024], want[1024], why[1024];
+    CdSetupSkip kept;
+    CdImageInfo info[2];
+    for (int i = 0; i < REASONS; i++) {
+        EXPECTF(strlen(reasons[i]) < sizeof kept.why, "cut in the list, so not found: \"%s\"", reasons[i]);
+        for (translating = 0; translating < 2; translating++) {
+            cdSetupSkipLine("/games/xg/Disc 1.img", CD_REFUSED_OTHER, reasons[i], line, sizeof line);
+            snprintf(want, sizeof want, "Disc 1.img: %s%s", translating ? REASON_TRANSLATED : "", reasons[i]);
+            EXPECTF(!strcmp(line, want), "translating %d: \"%s\"", translating, line);
+        }
+    }
+    static const char* const unknown[] = {"the .pbp holds no PlayStation disc", "100%s of %d%n, 5%", "%", ""};
+    translating = 1;
+    for (size_t i = 0; i < SDL_arraysize(unknown); i++) {
+        cdSetupSkipLine("/games/xg/bad.pbp", CD_REFUSED_OTHER, unknown[i], line, sizeof line);
+        snprintf(want, sizeof want, "bad.pbp: %s", unknown[i]);
+        EXPECTF(!strcmp(line, want), "\"%s\"", line);
+    }
+    cdSetupSkipLine("/games/xg/bad.pbp", CD_REFUSED_OTHER, NULL, line, sizeof line);
+    EXPECT(!strcmp(line, "bad.pbp: "));
+
+    snprintf(dir, sizeof dir, "%s/reasons", root); CHECK(SDL_CreateDirectory(dir));
+    snprintf(path, sizeof path, "%s/as-stored.bin", dir);
+    for (int i = 0; i < REASONS; i++) {
+        const char* region = i == US_DISC || i == NO_IDENTITY ? "JP" : "US";
+        size_t size = sizeof image;
+        fixture(1, i == JP_DISC);
+        switch (i) {
+        case NO_CNF: memset(sector(43), 0, 2048); break;
+        case OTHER_BOOT: memcpy(sector(43) + 14, "SLES", 4); break;
+        case NO_FILE_TABLE: image[30 * 2352 + 18] = 0x20; break; /* (a form 2 sector holds no file data) */
+        case NO_DIRECTORIES: image[40 * 2352 + 18] = 0x20; break;
+        case PAST_THE_END: put32(sector(24) + 3, 100 * 2048); break;
+        case BAD_TABLES: sector(40)[120] = 2; break;
+        case BAD_DIRECTORY: sector(40)[2] = 9, sector(40)[3] = 0; break;
+        case CUT_SHORT: size -= 100; break;
+        }
+        /* An image without the identity is another game's (CD_REFUSED_FOREIGN), but for a container's. */
+        CHECK(i == NO_IDENTITY ? pbpOfTwo(path) : save(path, size));
+        translating = 1;
+        int ok = cdVerifyPair(path, NULL, region, info, why, sizeof why);
+        /* (one cut within a sector has the disc reader's message, which names the path: setup.c has the words) */
+        EXPECTF(!ok && (i == CUT_SHORT || !strcmp(why, reasons[i])), "\"%s\", not \"%s\"", why, reasons[i]);
+#ifdef __linux__
+        for (translating = 0; translating < 2; translating++) {
+            CHECK(leftOutOf(path, "xg/Disc 1.bin", region, line, sizeof line) == 1);
+            snprintf(want, sizeof want, "Disc 1.bin: %s%s", translating ? REASON_TRANSLATED : "", reasons[i]);
+            EXPECTF(!strcmp(line, want), "translating %d, given: \"%s\"", translating, line);
+        }
+#endif
+    }
+    translating = 0;
+    CHECK(SDL_RemovePath(path) && SDL_RemovePath(dir));
+    CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
+    return 0;
 }
 
 /* The drive's functions swap.c would want (not used here). */
@@ -868,6 +967,7 @@ int main(int argc, char** argv) {
         if (strstr(skip[i].path, "cookedcue/cooked.cue")) besideCue++;
     }
     CHECK(skips == 0 && more == 0 && besideIso == 0 && besideCue == 0);
+    if (reasonChecks(root) != 0) return 1;
     if (leftOutCopyChecks(root) != 0) return 1;
 
     /* A .chd or .pbp its reader refused is listed as other, with the reader's reason, in a folder without sheets

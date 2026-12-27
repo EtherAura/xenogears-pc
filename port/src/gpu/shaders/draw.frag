@@ -21,8 +21,14 @@
 // batch writes (gp0.c batchAddWide).
 
 #ifdef TILE_IMAGE
+#ifdef TILE_ROAA
+layout(input_attachment_index = 0, set = 2, binding = 0) uniform usubpassInput tilePixel;
+#define TILE_READ(a) subpassLoad(a).r
+#else
 #extension GL_EXT_shader_tile_image : require
 layout(location = 0) tileImageEXT uattachmentEXT tilePixel;
+#define TILE_READ(a) colorAttachmentReadEXT(a).r
+#endif
 layout(location = 0) out uint outPixel;
 #endif
 
@@ -255,7 +261,7 @@ void main() {
     // A fragment that writes nothing must leave the attachment alone, and
     // tile memory is read only by the fragments that are kept.
     if (write) {
-        uint dst = colorAttachmentReadEXT(tilePixel).r;
+        uint dst = TILE_READ(tilePixel);
         if ((mode & DRAW_CHECK_MASK) != 0u && (dst & 0x8000u) != 0u) {
             discard;
         } else {

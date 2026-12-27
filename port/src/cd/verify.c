@@ -1,5 +1,6 @@
 #include "verify.h"
 #include "cd_internal.h"
+#include "../system/l10n.h" /* N_: the reasons, translated where they are shown (setup.c) */
 #include "../../third_party/rcheevos/src/rhash/md5.h"
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
@@ -339,11 +340,11 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
     (void)textSource; /* every known translation's discs start the game too: the same checks for both */
     found.sectors = discSectorCount(d);
     if (!user(d, 23, id) || memcmp(id, "DS0", 3) || (id[3] != '1' && id[3] != '2') || memcmp(id + 4, "_XENOGEARS", 10))
-        problem = "No Xenogears disc identity at sector 23. Choose a complete raw disc image.";
+        problem = N_("No Xenogears disc identity at sector 23. Choose a complete raw disc image.");
     else {
         found.disc = id[3] - '0';
         if (!boot(d, found.boot))
-            problem = "Cannot read SYSTEM.CNF from the ISO directory. The image is incomplete or malformed.";
+            problem = N_("Cannot read SYSTEM.CNF from the ISO directory. The image is incomplete or malformed.");
         else {
             const char* expectedUS = found.disc == 1 ? "SLUS_006.64" : "SLUS_006.69";
             const char* expectedJP = found.disc == 1 ? "SLPS_011.60" : "SLPS_011.61";
@@ -355,15 +356,15 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
                 strcpy(found.region, "US");
                 megera = 1;
             } else
-                problem = "The boot executable does not match a supported US/JP Xenogears disc identity.";
+                problem = N_("The boot executable does not match a supported US/JP Xenogears disc identity.");
             strcpy(found.exe, found.boot);
         }
     }
     for (int i = 0; !problem && i < 16; i++)
         if (!user(d, 24 + i, table + 2048 * i))
-            problem = "Cannot read the complete Xenogears file table.";
+            problem = N_("Cannot read the complete Xenogears file table.");
     if (!problem && !user(d, 40, dirs))
-        problem = "Cannot read the Xenogears directory table.";
+        problem = N_("Cannot read the Xenogears directory table.");
     if (!problem && megera) {
         if (megeraIndex(d, &found, table, dirs)) {
             found.megeraRussian = 1;
@@ -371,7 +372,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
             found.language = "ru";
         }
         else
-            problem = "The boot executable does not match a supported US/JP Xenogears disc identity.";
+            problem = N_("The boot executable does not match a supported US/JP Xenogears disc identity.");
     }
     if (!problem) {
         /* A known mod's edition is named, and its code in retail-empty slots masked, for a text source and a
@@ -439,18 +440,19 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
             int32_t bytes = (int32_t)u32(e + 3);
             if (bytes > 0 && (sector >= (unsigned)found.sectors ||
                               ((uint32_t)bytes + 2047u) / 2048u > (unsigned)found.sectors - sector)) {
-                problem = "A file-table entry extends beyond the image. Check that all .cue BINARY files are complete.";
+                problem =
+                    N_("A file-table entry extends beyond the image. Check that all .cue BINARY files are complete.");
                 break;
             }
         }
         found.entries = count;
         if (!problem &&
             (count == 0 || count == CD_FILE_TABLE_BYTES / 7 || u16(dirs) == 0xFFFF || u16(dirs + 120) != (unsigned)found.disc))
-            problem = "Invalid Xenogears file/directory table or disc-number mismatch.";
+            problem = N_("Invalid Xenogears file/directory table or disc-number mismatch.");
         for (int i = 0; !problem && i < 60; i++) {
             unsigned entry = u16(dirs + 2 * i);
             if (entry != 0xFFFF && (entry == 0 || entry > (unsigned)count))
-                problem = "A directory points outside the Xenogears file table.";
+                problem = N_("A directory points outside the Xenogears file table.");
         }
     }
     if (problem)
@@ -502,11 +504,11 @@ int cdVerifyPair(const char* first, const char* other, const char* region, CdIma
     memset(info, 0, 2 * sizeof(*info));
     if (!cdVerifyImage(first, &info[0], why, size))
         return 0;
-    if (region && strcmp(region, info[0].region)) {
-        if (size)
-            snprintf(why, size, "This is a %s disc; this game build requires %s images.", info[0].region, region);
-        return 0;
-    }
+    /* (whole sentences, not one with the releases put in: a translation is found by the whole text) */
+    if (region && strcmp(region, info[0].region))
+        return error(why, size, !strcmp(info[0].region, "US")
+                                    ? N_("This is a US disc; this game build requires JP images.")
+                                    : N_("This is a JP disc; this game build requires US images."));
     if (!other || !*other)
         return 1;
     if (!cdVerifyImage(other, &info[1], why, size))

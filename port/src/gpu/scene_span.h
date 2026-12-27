@@ -23,10 +23,22 @@ typedef struct {
 } SceneVertex;
 
 /* What a polygon is part of: the room; what stands or moves in it (a sprite,
- * a Gear, a shadow, a particle); or a sky drawn on the screen, scenery whose
+ * a Gear, a shadow, a particle); a sky drawn on the screen, scenery whose
  * vertices the GTE never projected: its depth is its slot's in the ordering
- * table and says where it is drawn, not where it is. */
-enum { SCENE_SCENERY, SCENE_FIGURE, SCENE_SKY };
+ * table and says where it is drawn, not where it is; or an overlay, a flash or
+ * a fade blended over the picture on the screen. */
+enum { SCENE_SCENERY, SCENE_FIGURE, SCENE_SKY, SCENE_OVERLAY };
+
+/* A polygon's kind. projected: it has a depth from the GTE (a room's
+ * untextured face has none left once it reaches from side to side of the 4:3
+ * picture: gp0.c widePolygonSides); blended: the game draws it
+ * semi-transparent. What is seen through is no sky: the sky, or the painting,
+ * is what lies behind it. */
+static inline int sceneKind(int figure, int projected, int blended) {
+    if (figure) return SCENE_FIGURE;
+    if (projected) return SCENE_SCENERY;
+    return blended ? SCENE_OVERLAY : SCENE_SKY;
+}
 
 typedef struct {
     float nearest, farthest; /* figures too; 0: nothing in the picture yet */
@@ -78,8 +90,10 @@ static inline int sceneTriangleIn(SceneArea r, const SceneVertex* a, const Scene
  * The quad counts whole when either half is in the picture: a painting may be
  * one quad whose second half is all outside, and its corner is still the
  * painting's. A figure's polygon counts for the depths over everything alone:
- * neither the scenery's nor a corner. */
+ * neither the scenery's nor a corner. An overlay counts for nothing: a flash
+ * over a painted view changes nothing about it. */
 static inline void sceneSpanAdd(SceneSpan* s, SceneArea picture, const SceneVertex* v, int count, int kind) {
+    if (kind == SCENE_OVERLAY) return;
     if (picture.x1 <= picture.x0 || picture.y1 <= picture.y0) return;
     if (!sceneTriangleIn(picture, &v[0], &v[1], &v[2]) &&
         (count != 4 || !sceneTriangleIn(picture, &v[1], &v[2], &v[3]))) return;

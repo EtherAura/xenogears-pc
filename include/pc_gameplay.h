@@ -65,6 +65,11 @@ int pcFieldBattleMusic(int id);
  * right after a loaded state, whatever the switch says now. */
 int pcWorldBattleMusicKeep(void);
 int pcWorldMusicKept(void);
+/* Who acts next in battle (XG_TURN_ORDER, include/pc_turnorder.h): 1 on, 0 off
+ * and always online. pcGameplayTurnBegan, asked once a picture with the slot
+ * of the one who acts (-1 between turns), is 1 in a turn's first picture. */
+int pcGameplayTurnOrder(void);
+int pcGameplayTurnBegan(int acting);
 /* What a score is, by its own name (port/src/game/main/songkind.c). */
 enum {
     PC_SCORE_NONE,   /* no score, or one without a name */

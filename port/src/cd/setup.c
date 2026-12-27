@@ -194,7 +194,7 @@ void cdSetupSkipLine(const char* path, int kind, const char* why, char* out, siz
         if (*p == '/' || *p == '\\') name = p + 1;
     const char* text = cdRefusedImageText(kind);
     if (text != NULL) snprintf(out, size, text, name);
-    else snprintf(out, size, "%s: %s", name, why ? why : "");
+    else snprintf(out, size, "%s: %s", name, why ? l10nText(why) : ""); /* (a reason no catalog has: as it is) */
 }
 
 /* ---- the images given as descriptors (setup.h cdSetupLeftOut) ---- */
@@ -219,7 +219,7 @@ static const char* reasonWithoutPath(const char* path, const char* why) {
     if (strncmp(why, "cd: ", 4) != 0) return why;
     size_t n = strlen(path), told = strlen(why + 4);
     if (strncmp(why + 4, path, told < n ? told : n) != 0) return why;
-    return told > n && !strncmp(why + 4 + n, ": ", 2) ? why + 4 + n + 2 : "The image is incomplete or malformed.";
+    return told > n && !strncmp(why + 4 + n, ": ", 2) ? why + 4 + n + 2 : N_("The image is incomplete or malformed.");
 }
 
 /* Whether the image at `path` (each disc of a .pbp) is of no use to a game of `region`: *kind and `why` say why, as
@@ -320,7 +320,8 @@ static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count
                 if (verify == cdVerifyImage && (container || (!cues && !hasExtension(l.names[i], "bin")))) {
                     int kind = container ? CD_REFUSED_OTHER : cdRefusedImageKind(path);
                     const char* reason = container ? why : reasonWithoutPath(path, why);
-                    if (kind == CD_REFUSED_OTHER) fprintf(stderr, "disc setup: %s was left out: %s\n", path, reason);
+                    if (kind == CD_REFUSED_OTHER)
+                        fprintf(stderr, "disc setup: %s was left out: %s\n", path, l10nText(reason));
                     else explainKind(path, kind);
                     noteSkipped(path, kind, kind == CD_REFUSED_OTHER ? reason : NULL);
                 }

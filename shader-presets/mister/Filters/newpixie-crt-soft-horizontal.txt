@@ -1,0 +1,18 @@
+# newpixie-crt-soft, horizontal filter: a spot of 0.70 pixels (standard deviation)
+# An approximation, made from the Xenogears port's shader settings by tools/mister_filters.py
+27,74,27,0
+23,73,30,2
+20,72,34,2
+17,71,37,3
+15,69,41,3
+13,66,45,4
+11,63,49,5
+9,60,53,6
+7,57,57,7
+6,53,60,9
+5,49,63,11
+4,45,66,13
+3,41,69,15
+3,37,71,17
+2,34,72,20
+2,30,73,23

@@ -484,6 +484,8 @@ system/gameplay.c worldmap60On host the worldmap60 setting, read once (xg-hbc.19
 system/gameplay.c battle60Checked host the battle60 setting, read once (xg-hbc.19.2; read in Enhanced builds only, an Original build drops it)
 system/gameplay.c battle60On host the battle60 setting, read once (xg-hbc.19.2; read in Enhanced builds only, an Original build drops it)
 system/gameplay.c menuComfort host the XG_MENU_COMFORT switch, read once
+system/gameplay.c turnOrder host the XG_TURN_ORDER switch, read once
+system/gameplay.c turnActing host who acted in the last picture, for the XG_TURN_ORDER log alone
 system/gameplay.c autoSince state
 
 system/gameid.c gameId state the running game's identity (its records follow it)

@@ -58,8 +58,10 @@ enum { CD_SETUP_SKIP_MAX = 8 };
 const char* cdRefusedImageText(int kind);
 /* A left-out image as the player is told of it, in `out` (always
  * NUL-terminated, cut to `size`): the file's name alone (after the last '/' or
- * '\\') in cdRefusedImageText(kind), or "NAME: why" for CD_REFUSED_OTHER.
- * Called with a CdSetupSkip's path, kind and why, or a shorter copy of them. */
+ * '\\') in cdRefusedImageText(kind), or "NAME: why" for CD_REFUSED_OTHER, `why`
+ * in the interface's language where a catalog has it (the whole English text is
+ * looked up), else as it is. Called with a CdSetupSkip's path, kind and why, or
+ * a shorter copy of the path. */
 void cdSetupSkipLine(const char* path, int kind, const char* why, char* out, size_t size);
 /* The images an app was given as open descriptors, `list` their numbers ("41,43":
  * the Android loader's XG_ANDROID_IMAGES), that a game of `region` (NULL: any)
@@ -83,7 +85,7 @@ typedef struct CdPlaylist {
 /* The images the most recent cdSetupFindImages left out with a reason, for
  * the setup screen: an .iso/.img in a folder without cue sheets, with its kind
  * (cdRefusedImageKind; for CD_REFUSED_OTHER, a damaged Xenogears image, the
- * verifier's reason in `why`, which does not name the path), and a .chd/.pbp
+ * verifier's reason in `why`, in English and without the path), and a .chd/.pbp
  * its reader refused (kind CD_REFUSED_OTHER, its reader's reason in `why`);
  * never a .bin (a BIOS is one). Each path once, at
  * most CD_SETUP_SKIP_MAX; `more` gets how many more were left out. Cleared by

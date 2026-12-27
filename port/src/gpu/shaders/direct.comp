@@ -97,9 +97,12 @@ void copyFootprint(ivec2 at, uint sampleWord) {
     for (int y = begin.y; y < end.y; y++) for (int x = begin.x; x < end.x; x++) {
         ivec2 p = ivec2(x, y);
         uint word = sampleWord;
-        if (pc.strips != 0u) {
+        if (pc.strips == 1u) {
             uint under = pc.wide != 0u ? imageLoad(hiWide, p).r : imageLoad(hiVram, p).r;
             if ((under & COVERED) != 0u) continue;
+        } else if (pc.strips == 2u) {
+            uint under = pc.wide != 0u ? imageLoad(hiWide, p).r : imageLoad(hiVram, p).r;
+            word = (word & ~COVERED) | (under & COVERED);
         }
         if ((word & 0x4000000u) != 0u) {
             ivec2 dp = p + pc.ditherOrigin * pc.n;
@@ -149,9 +152,12 @@ void main() {
 #endif
     if (word == NONE) return;
 #ifndef NATIVE
-    if (pc.strips != 0u) {
+    if (pc.strips == 1u) {
         uint under = pc.wide != 0u ? imageLoad(hiWide, p).r : imageLoad(hiVram, p).r;
         if ((under & COVERED) != 0u) return;
+    } else if (pc.strips == 2u) {
+        uint under = pc.wide != 0u ? imageLoad(hiWide, p).r : imageLoad(hiVram, p).r;
+        word = (word & ~COVERED) | (under & COVERED);
     }
 #endif
 #ifdef SMOOTH

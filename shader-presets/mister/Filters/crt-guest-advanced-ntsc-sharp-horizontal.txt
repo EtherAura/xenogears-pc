@@ -1,0 +1,18 @@
+# crt-guest-advanced-ntsc-sharp, horizontal filter: a spot of 0.32 pixels (standard deviation)
+# An approximation, made from the Xenogears port's shader settings by tools/mister_filters.py
+1,126,1,0
+0,126,2,0
+0,125,3,0
+0,122,6,0
+0,118,10,0
+0,111,17,0
+0,99,29,0
+0,83,45,0
+0,64,64,0
+0,45,83,0
+0,29,99,0
+0,17,111,0
+0,10,118,0
+0,6,122,0
+0,3,125,0
+0,2,126,0

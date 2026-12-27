@@ -298,6 +298,10 @@ file = "test_shader_presets.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_mister_filters.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_fork_drift.py"
 run = "tool-tests"
 private = true

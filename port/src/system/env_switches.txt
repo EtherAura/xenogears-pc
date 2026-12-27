@@ -296,6 +296,7 @@ XG_TOOL_TESTS_OUT                 tool      path   tool_tests.py: its output fol
 XG_TOUCH_CUTOUT                   developer text   the touch controls' cutouts as fractions of the window (x,y,w,h;...)
 XG_TOUCH_SCRIPT                   developer path   scripted touches: lines <vblank> down|move|up <finger> <x> <y>
 XG_TRANSITION_FEEDBACK_ONLY       test      flag   transitiontest: only the feedback tests
+XG_TURN_ORDER                     developer int    1: who acts next in battle, a line at the start of every turn (with XG_ARENA_LOG=1; include/pc_turnorder.h); anything else: off
 XG_UI_DEBUG                       developer flag   ImGui's own log of navigation, focus and input on stdout
 XG_UI_SCRIPT                      developer path   the menu driven from a script (headless runs)
 XG_UI_SOUND_DUMP                  developer path   the menu's sounds as rendered, written to this folder (raw s16 stereo 44.1 kHz)
@@ -350,6 +351,7 @@ XG_VK_SPLIT_CAPTURE               developer flag   grow the last two widescreen 
 XG_VK_STATS                       developer flag   a line per vblank with batches, passes, submissions and readbacks, and the totals
 XG_VK_TILE_IMAGE                  developer flag   the tile image extension even where it is not accelerated
 XG_VK_TILE_NATIVE_ONLY            developer flag   the tile image only on native targets
+XG_VK_TILE_ROAA                   developer text   rasterization-order attachment access tile passes: 0 off, 1 prefer over tile image (default on where supported without interlock or tile image)
 XG_VK_VALIDATION                  developer flag   the Vulkan validation layers
 XG_VSYNC_BETWEEN                  developer flag   the game's work between vblanks drawn (on unless 0)
 XG_WAIT_FOR_PID                   handoff   int    the process that started this one: wait for it to end first

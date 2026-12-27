@@ -332,6 +332,96 @@ static int focus(void) {
     return 0;
 }
 
+/* A quad over the whole picture that the GTE never projected, as gp0.c tells it:
+ * semi-transparent (a flash, a fade) or not. */
+static void screenQuad(SceneSpan* s, float z, int blended) {
+    addQuad(s, PICTURE, 0, 256, 432, 480, z, sceneKind(0, 0, blended));
+}
+
+/* Dazil's dig, not quite square to the camera. */
+static void dazil(SceneSpan* s) {
+    SceneVertex v[4];
+    quad(v, -40, 230, 470, 500, 9526);
+    v[2].z = v[3].z = 10165;
+    sceneSpanAdd(s, PICTURE, v, 4, SCENE_SCENERY);
+}
+
+/* A flash or a fade over the picture. */
+static int overlays(void) {
+    enum { AT = 4609 };
+    static const float slot[4] = {8, 5000, 9800, 29176}; /* nearer than the paintings, among them and farther */
+
+    /* Over a painting, drawn after it or before: nothing of the view changes,
+     * and the focus is the painting's, near as the flash's slot may be. */
+    SceneSpan alone = {0};
+    dazil(&alone);
+    CHECK(scenePainted(&alone, NARROW, AT, SCENE_NOT_PAINTED) == SCENE_PAINTED);
+    for (int k = 0; k < 8; k++) {
+        float z = slot[k / 2];
+        SceneSpan s = {0};
+        if (k & 1) screenQuad(&s, z, 1);
+        dazil(&s);
+        if (!(k & 1)) screenQuad(&s, z, 1);
+        int painting = scenePainted(&s, NARROW, AT, SCENE_PAINTED);
+        CHECK(painting == SCENE_PAINTED && scenePainted(&s, NARROW, AT, SCENE_NOT_PAINTED) == SCENE_PAINTED);
+        CHECK(memcmp(s.corner, alone.corner, sizeof(s.corner)) == 0 && scenery(&s, 9526, 10165));
+        CHECK(sceneFocus(&s, painting, z < 9526 ? z : 9526, AT) == 9526);
+        CHECK(memcmp(&s, &alone, sizeof(s)) == 0);
+    }
+
+    /* Over one with figures in front of it. */
+    alone = (SceneSpan){0};
+    desert(&alone, DESERT);
+    desertFigures(&alone);
+    for (int k = 0; k < 8; k++) {
+        float z = slot[k / 2];
+        SceneSpan s = {0};
+        if (k & 1) screenQuad(&s, z, 1);
+        desert(&s, DESERT);
+        desertFigures(&s);
+        if (!(k & 1)) screenQuad(&s, z, 1);
+        int painting = scenePainted(&s, NARROW, LOOK_AT, SCENE_PAINTED_BEHIND);
+        CHECK(painting == SCENE_PAINTED_BEHIND);
+        CHECK(memcmp(s.corner, alone.corner, sizeof(s.corner)) == 0 && scenery(&s, DESERT, DESERT));
+        CHECK(sceneFocus(&s, painting, z < 891 ? z : 891, LOOK_AT) == LOOK_AT);
+        CHECK(memcmp(&s, &alone, sizeof(s)) == 0);
+    }
+
+    /* An opaque one is a sky and ends the view, with a flash over it (or
+     * behind it) or without; so does a sky with nothing before it. */
+    for (int k = 0; k < 12; k++) {
+        int painted = k / 6, flash = k % 3;
+        SceneSpan s = {0};
+        if (flash == 1) screenQuad(&s, 29176, 1);
+        screenQuad(&s, 29176, 0);
+        if (painted) dazil(&s);
+        if (k / 3 % 2) desertFigures(&s);
+        if (flash == 2) screenQuad(&s, 8, 1);
+        CHECK(s.sky && s.sceneryFarthest == 29176);
+        for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++)
+            CHECK(scenePainted(&s, NARROW, AT, before) == SCENE_NOT_PAINTED);
+    }
+
+    /* A flash alone, or over figures alone: no scenery, and no painted view. */
+    for (int k = 0; k < 8; k++) {
+        SceneSpan s = {0};
+        if (k & 1) desertFigures(&s);
+        screenQuad(&s, slot[k / 2], 1);
+        CHECK(!s.sky && !s.corners && scenery(&s, 0, 0) && s.nearest == (k & 1 ? 891 : 0));
+        for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++)
+            CHECK(scenePainted(&s, NARROW, AT, before) == SCENE_NOT_PAINTED);
+    }
+
+    /* A semi-transparent polygon with a depth of its own is what it was: part
+     * of the room, as a painting's fires, or a figure. */
+    for (int blended = 0; blended < 2; blended++) {
+        CHECK(sceneKind(0, 1, blended) == SCENE_SCENERY);
+        CHECK(sceneKind(1, 1, blended) == SCENE_FIGURE && sceneKind(1, 0, blended) == SCENE_FIGURE);
+    }
+    CHECK(sceneKind(0, 0, 0) == SCENE_SKY && sceneKind(0, 0, 1) == SCENE_OVERLAY);
+    return 0;
+}
+
 int main(void) {
     CHECK(screen(16, 9) == 0);
     CHECK(screen(21, 9) == 0);
@@ -339,6 +429,7 @@ int main(void) {
     CHECK(figures() == 0);
     CHECK(decision() == 0);
     CHECK(focus() == 0);
+    CHECK(overlays() == 0);
 
     /* A frame no wider than the picture asked for, or no size asked for: all of it. */
     SceneArea frame = {0, 0, 432, ROWS}, p = scenePicture(frame, 216);

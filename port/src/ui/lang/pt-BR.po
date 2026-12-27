@@ -503,6 +503,10 @@ msgstr "%s foi deixado de fora: não é Xenogears (não tem a identidade de disc
 msgid "%s was left out: it cannot be read. Check that the file is there and can be opened."
 msgstr "%s foi deixado de fora: não pode ser lido. Verifique se o arquivo existe e pode ser aberto."
 
+#: port/src/cd/setup.c
+msgid "The image is incomplete or malformed."
+msgstr "A imagem está incompleta ou malformada."
+
 #: port/src/extras/battlefx.cpp
 msgid "Disc unavailable"
 msgstr "Disco indisponível"
@@ -15014,6 +15018,63 @@ msgstr "Disco %d inserido"
 #: port/src/cd/swap.c port/src/ui/sections.cpp
 msgid "The other disc is in"
 msgstr "Outro disco inserido"
+
+#: port/src/cd/verify.c
+msgid ""
+"No Xenogears disc identity at sector 23. Choose a complete raw disc image."
+msgstr ""
+"Não há identidade de disco de Xenogears no setor 23. Escolha uma imagem de "
+"disco bruta e completa."
+
+#: port/src/cd/verify.c
+msgid ""
+"Cannot read SYSTEM.CNF from the ISO directory. The image is incomplete or "
+"malformed."
+msgstr ""
+"Não é possível ler SYSTEM.CNF no diretório ISO. A imagem está incompleta ou "
+"malformada."
+
+#: port/src/cd/verify.c
+msgid ""
+"The boot executable does not match a supported US/JP Xenogears disc "
+"identity."
+msgstr ""
+"O executável de inicialização não corresponde a nenhuma identidade de disco "
+"de Xenogears US/JP compatível."
+
+#: port/src/cd/verify.c
+msgid "Cannot read the complete Xenogears file table."
+msgstr "Não é possível ler por completo a tabela de arquivos de Xenogears."
+
+#: port/src/cd/verify.c
+msgid "Cannot read the Xenogears directory table."
+msgstr "Não é possível ler a tabela de diretórios de Xenogears."
+
+#: port/src/cd/verify.c
+msgid ""
+"A file-table entry extends beyond the image. Check that all .cue BINARY "
+"files are complete."
+msgstr ""
+"Uma entrada da tabela de arquivos ultrapassa o fim da imagem. Verifique se "
+"todos os arquivos BINARY do .cue estão completos."
+
+#: port/src/cd/verify.c
+msgid "Invalid Xenogears file/directory table or disc-number mismatch."
+msgstr ""
+"A tabela de arquivos ou de diretórios de Xenogears é inválida, ou o número "
+"do disco não corresponde."
+
+#: port/src/cd/verify.c
+msgid "A directory points outside the Xenogears file table."
+msgstr "Um diretório aponta para fora da tabela de arquivos de Xenogears."
+
+#: port/src/cd/verify.c
+msgid "This is a US disc; this game build requires JP images."
+msgstr "Este é um disco US; esta build do jogo requer imagens JP."
+
+#: port/src/cd/verify.c
+msgid "This is a JP disc; this game build requires US images."
+msgstr "Este é um disco JP; esta build do jogo requer imagens US."
 
 #: port/src/gpu/hires.c port/src/gpu/hires.c
 #, c-format

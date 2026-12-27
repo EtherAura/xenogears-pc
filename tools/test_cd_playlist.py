@@ -8,6 +8,8 @@ import struct
 import subprocess
 import tempfile
 
+import l10n
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CD = ROOT / "port/src/cd"
@@ -510,6 +512,16 @@ def run_image_diagnostic_cases(work, exe):
             assert "left out" not in result.stderr and "使いません" not in result.stderr, result
 
 
+def catalog_text(language, english):
+    """The text the interface shows for an English one: the built-in catalog's, which must have it."""
+    if language == "en":
+        return english
+    entries = l10n.read_po(CD.parent / f"ui/lang/{language}.po")
+    text = next((e.msgstr for e in entries if e.key == english and l10n.usable(e) is None), None)
+    assert text and text != english, (language, "no translation", english)
+    return text
+
+
 def run_discovery_refusal_cases(work, exe):
     """The folder search's .iso/.img it leaves out: their names and why, in the player's language."""
     folder = work / "searched images"
@@ -553,9 +565,12 @@ def run_discovery_refusal_cases(work, exe):
             assert len(rows) == 1, (path, language, result)
             found[path] = rows[0]
         assert len(lines) == 3, result
-        # The verifier's own reason, in English whatever the language; never that it is another game's.
+        # The verifier's own reason, in the player's language; never that it is another game's.
         start, _, reason = found[damaged].partition(" was left out: ")
         assert start == f"disc setup: {damaged}" and reason.strip(), (language, found[damaged])
+        wanted = catalog_text(language, "Cannot read SYSTEM.CNF from the ISO directory. "
+                                        "The image is incomplete or malformed.")
+        assert reason == wanted, (language, wanted, found[damaged])
         assert "not Xenogears" not in found[damaged] and "ゼノギアスではありません" not in found[damaged], found[damaged]
         return found[cooked], found[foreign]
 

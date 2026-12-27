@@ -1,0 +1,18 @@
+# crt-easymode-sharp, horizontal filter: a spot of 0.15 pixels (standard deviation)
+# An approximation, made from the Xenogears port's shader settings by tools/mister_filters.py
+0,128,0,0
+0,128,0,0
+0,128,0,0
+0,128,0,0
+0,128,0,0
+0,128,0,0
+0,128,0,0
+0,121,7,0
+0,64,64,0
+0,7,121,0
+0,0,128,0
+0,0,128,0
+0,0,128,0
+0,0,128,0
+0,0,128,0
+0,0,128,0

@@ -1,0 +1,18 @@
+# crt-guest-advanced-ntsc-standard, vertical filter: a beam of 0.32 lines (standard deviation)
+# An approximation, made from the Xenogears port's shader settings by tools/mister_filters.py
+1,126,1,0
+1,124,2,0
+0,122,3,0
+0,115,6,0
+0,108,9,0
+0,96,16,0
+0,83,25,0
+0,68,37,0
+0,52,52,0
+0,37,68,0
+0,25,83,0
+0,16,96,0
+0,9,108,0
+0,6,115,0
+0,3,122,0
+0,2,124,1

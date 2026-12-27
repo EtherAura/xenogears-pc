@@ -205,6 +205,14 @@ xg_gpu_shader(hires.frag hires_wide_tile.frag -DTILE_IMAGE -DWIDE)
 # ... and a registered scene's, with its depth plane as a second attachment (vk.c tileHiDepthPass).
 xg_gpu_shader(hires.frag hires_tile_depth.frag -DTILE_IMAGE -DDEPTH)
 xg_gpu_shader(hires.frag hires_wide_tile_depth.frag -DTILE_IMAGE -DWIDE -DDEPTH)
+# VK_EXT_rasterization_order_attachment_access (tile-based GPUs without
+# shader_tile_image, e.g. Adreno 840): rasterization-ordered subpassLoad.
+xg_gpu_shader(draw.frag draw_roaa.frag -DTILE_IMAGE -DTILE_ROAA)
+xg_gpu_shader(draw.frag draw_wide_roaa.frag -DTILE_IMAGE -DTILE_ROAA -DWIDE)
+xg_gpu_shader(hires.frag hires_roaa.frag -DTILE_IMAGE -DTILE_ROAA)
+xg_gpu_shader(hires.frag hires_wide_roaa.frag -DTILE_IMAGE -DTILE_ROAA -DWIDE)
+xg_gpu_shader(hires.frag hires_roaa_depth.frag -DTILE_IMAGE -DTILE_ROAA -DDEPTH)
+xg_gpu_shader(hires.frag hires_wide_roaa_depth.frag -DTILE_IMAGE -DTILE_ROAA -DWIDE -DDEPTH)
 xg_gpu_shader(draw.vert draw_ordered.vert -DORDERED_LIST)
 xg_gpu_shader(draw.vert draw_wide_ordered.vert -DORDERED_LIST -DWIDE)
 xg_gpu_shader(hires.vert hires_ordered.vert -DORDERED_LIST)

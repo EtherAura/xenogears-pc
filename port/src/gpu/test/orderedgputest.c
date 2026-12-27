@@ -37,6 +37,7 @@ static int promptTable(void) {
 static PFN_vkCmdSetViewport setViewport;
 static PFN_vkCmdBeginRendering beginRendering;
 static PFN_vkCmdBeginRendering beginTile;
+static PFN_vkCmdBeginRenderPass beginRenderPass;
 static int highTiles;
 static float tallestViewport;
 static uint32_t tallestArea;
@@ -49,6 +50,12 @@ static VKAPI_ATTR void VKAPI_CALL checkArea(VkCommandBuffer cmd, const VkRenderi
     uint32_t bottom = (uint32_t)info->renderArea.offset.y + info->renderArea.extent.height;
     if (bottom > tallestArea) tallestArea = bottom;
     beginRendering(cmd, info);
+}
+static VKAPI_ATTR void VKAPI_CALL checkRenderPassArea(VkCommandBuffer cmd, const VkRenderPassBeginInfo* info,
+                                                      VkSubpassContents contents) {
+    uint32_t bottom = (uint32_t)info->renderArea.offset.y + info->renderArea.extent.height;
+    if (bottom > tallestArea) tallestArea = bottom;
+    beginRenderPass(cmd, info, contents);
 }
 
 /* A mixed device must take the fast path for supported copies, and must
@@ -546,7 +553,7 @@ static int pressure(void) {
         CHECK(run(1,wide,N,0,0,0,other,check)==0);
         CHECK(!memcmp(native[wide],other,sizeof(other)));CHECK(!memcmp(copy[wide],check,size));
     }
-    if (!vk.tileImage && !vk.safeLevel) {
+    if (!tileAny() && !vk.safeLevel) {
         CHECK(vk.retained && vk.peakPasses > 0);
         for (int i=0; i<FRAMES; i++) {
             CHECK(vk.frames[i].cmd && vk.frames[i].cmd != vk.retained);
@@ -614,8 +621,10 @@ int main(int argc,char** argv) {
     const int scales[]={1,2,4,12};
     setViewport = vkCmdSetViewport;
     beginRendering = vkCmdBeginRendering;
+    beginRenderPass = vkCmdBeginRenderPass;
     vkCmdSetViewport = checkViewport;
     vkCmdBeginRendering = checkArea;
+    vkCmdBeginRenderPass = checkRenderPassArea;
     if (vk.tileMaxScale) {
         CHECK(automatic == GPU_ORDERING_TILE_AND_COMPUTE || automatic == GPU_ORDERING_COMPUTE);
         beginTile = vk.tileBegin;
@@ -641,6 +650,7 @@ int main(int argc,char** argv) {
     }
     vkCmdSetViewport = setViewport;
     vkCmdBeginRendering = beginRendering;
+    vkCmdBeginRenderPass = beginRenderPass;
     if (vk.tileMaxScale) vk.tileBegin = beginTile;
     CHECK(tallestViewport > 0 && tallestViewport <= vk.limits.maxViewportDimensions[1]);
     CHECK(tallestArea > 0 && tallestArea <= vk.limits.maxFramebufferHeight);

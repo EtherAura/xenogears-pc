@@ -202,6 +202,13 @@ int pcGameplayBattleMusic(void) {
     return envInt("XG_BATTLE_MUSIC", 0) == 1 && !(netplayActive != NULL && netplayActive());
 }
 
+/* Who acts next in battle (port/src/game/main/turnorder.c). Off online, as above. */
+int pcGameplayTurnOrder(void) {
+    static int turnOrder = -1;
+    if (turnOrder < 0) turnOrder = envInt("XG_TURN_ORDER", 0) == 1;
+    return turnOrder && !(netplayActive != NULL && netplayActive());
+}
+
 /* A retried battle (port/src/game/main/retry.c) starts like a chained one
  * but keeps the class of the battle it repeats. */
 static int retryKeepsClass;
@@ -237,6 +244,18 @@ void pcGameplayBattleStart(int config, int chained) {
     battleClass = !chained && pendingRandomConfig >= 0 && config == pendingRandomConfig ? GAMEPLAY_BATTLE_RANDOM
                                                                                          : GAMEPLAY_BATTLE_SCRIPTED;
     pendingRandomConfig = -1;
+}
+
+/* By the clock, not by the slot: an enemy's answer at the end of a player's
+ * turn puts its own slot there for a while. Kept here, not in the game's
+ * statics: those go into save states. */
+int pcGameplayTurnBegan(int acting) {
+    static int turnActing = -1; /* as the last picture had it */
+    int began;
+    if (hwInWorld != NULL && hwInWorld()) return 0; /* a preview: the paused battle's turn goes on after it */
+    began = acting >= 0 && turnActing < 0;
+    turnActing = acting;
+    return began;
 }
 
 int pcGameplayBattleClass(void) {

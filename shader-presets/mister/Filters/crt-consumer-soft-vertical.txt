@@ -1,0 +1,18 @@
+# crt-consumer-soft, vertical filter: a beam of 0.30 lines (standard deviation)
+# An approximation, made from the Xenogears port's shader settings by tools/mister_filters.py
+0,128,0,0
+0,126,1,0
+0,123,2,0
+0,118,4,0
+0,111,7,0
+0,100,13,0
+0,88,22,0
+0,71,36,0
+0,53,53,0
+0,36,71,0
+0,22,88,0
+0,13,100,0
+0,7,111,0
+0,4,118,0
+0,2,123,0
+0,1,126,0
