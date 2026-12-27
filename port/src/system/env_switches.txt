@@ -47,6 +47,7 @@ XG_AUDIO_DUMP                     developer path   the mixed audio written to th
 XG_BATCH_EXACT                    developer flag   the GPU's exact batching (on unless 0)
 XG_BATCH_LOG                      developer flag   the exact batching's summary at exit
 XG_BATTLE_HUDLOG                  developer flag   with XG_SWEEP_LOG: an H line per battle frame (the HUD's parts)
+XG_BATTLE_MUSIC                   developer int    1: a random battle in a room keeps the area's song, where it has one; anything else: the game's battle song
 XG_BATTLE_POKE                    developer text   <vblank>[,<who>]: a battle poke at the first battle frame at or after that vblank (sweeps)
 XG_BATTLE_SPEED_LOG               developer path   battle speed's decisions written to this file
 XG_BATTLE_UI_SOURCE               tool      path   test_battle_ui_metadata.py: the battle UI source to read

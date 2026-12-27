@@ -196,6 +196,12 @@ void pcGameplayRandomBattle(int config) {
     pendingRandomConfig = config;
 }
 
+/* A random battle's music (port/src/game/main/battlemusic.c). Off online, as
+ * auto-run is: the two sides do not agree on it. */
+int pcGameplayBattleMusic(void) {
+    return envInt("XG_BATTLE_MUSIC", 0) == 1 && !(netplayActive != NULL && netplayActive());
+}
+
 /* A retried battle (port/src/game/main/retry.c) starts like a chained one
  * but keeps the class of the battle it repeats. */
 static int retryKeepsClass;

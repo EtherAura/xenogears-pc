@@ -5,6 +5,7 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "field/field.h"
+#include "main/sound.h"
 #include "pc_gameplay.h"
 #include "system/gameplay.h"
 #include "system/settings.h"
@@ -23,6 +24,8 @@ u8 fieldTransitionCompleted, requestedBattleConfig, battleInitVar1;
 u8 encounterProbabilityWeight[16];
 s16 worldmapEncounterCountdowns[16];
 s32 worldmapEncounterTimer, worldmapEncounterPeriod, worldmapEncounterTimerCount, worldmapEncounterTriggered;
+s32 currentlyLoadedMusic = -1;
+SoundInstance* pMusic;
 static int draws, battles, battleWays, refills, checks;
 
 int rand(void) { draws++; return 32767; }
@@ -204,6 +207,46 @@ static int worldmapRollCases(void) {
     worldmapEncounterScenarioThresholds[1] = savedThreshold;
     return 0;
 }
+
+/* The roll's music in a room where every encounter asks for 0x1D and song 5 plays (XG_BATTLE_MUSIC). */
+static int fieldRollMusicCases(void) {
+    static union {
+        SeqFile file;
+        char bytes[0x40];
+    } score;
+    static SoundInstance playing;
+    const struct {
+        const char* mode;
+        int music;
+    } cases[] = {{"0", 0x1D}, {"1", 5}, {"0", 0x1D}};
+
+    memcpy(score.bytes, "smds", 4);
+    score.file.m8_size = sizeof(score);
+    score.file.u1C.s.m1E = 0x30;
+    memcpy(score.bytes + 0x30, "town", 5);
+    playing.m8_seq = &score.file;
+    playing.m10_flags = 0x8000;
+    playing.m70_volume.mA_target = 0x7F00;
+    pMusic = &playing;
+    currentlyLoadedMusic = 5;
+    rate(100);
+    for (unsigned c = 0; c < sizeof(cases)/sizeof(*cases); c++) {
+        testSetEnv("XG_BATTLE_MUSIC", cases[c].mode);
+        field();
+        op9DVar1.m11C_encounterTriggerTimes[0] = 1;
+        for (int i = 0; i < 16; i++) op9DVar1.mEC_encounterMusicIds[i] = 0x1D;
+        requestedBattleConfig = 7;
+        checkForRandomEncounter();
+        CHECK(op9DVar1.m10C_battleMusicId == cases[c].music);
+        /* The same battle, to its one random number. */
+        CHECK(draws == 1 && refills == 0 && battles == 1 && battleWays == 1);
+        CHECK(requestedBattleConfig == 0 && bBattleSequenceInitialized == 1);
+        CHECK(currentlyLoadedMusic == 5 && op9DVar1.mEC_encounterMusicIds[0] == 0x1D);
+    }
+    pMusic = NULL;
+    currentlyLoadedMusic = -1;
+    return 0;
+}
 #endif
 
 int main(int argc, char** argv) {
@@ -372,6 +415,8 @@ int main(int argc, char** argv) {
         CHECK(draws == 1 && refills == 0 && battles == 1 && battleWays == 1);
         CHECK(requestedBattleConfig == 9 && op9DVar1.m10C_battleMusicId == 91);
         CHECK(playMusicAuthorized == 0 && bBattleSequenceInitialized == 1);
+
+        CHECK(fieldRollMusicCases() == 0);
 #endif
     }
     printf("gameplay %s: %d checks passed\n", argv[2], checks);

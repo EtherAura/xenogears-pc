@@ -250,7 +250,8 @@ xg_port_test(jpegtest src/gpu/test/jpegtest.c PORT src/gpu/jpeg.c DEFINES XG_ROO
 # The WebM reader (webm.c: a pack's movie videos) on files the test writes: its index, reads, refusals; files cut short.
 xg_port_test(webmtest src/gpu/test/webmtest.c PORT src/gpu/webm.c LIBS SDL3::SDL3)
 # The shader presets' reader (slangp.c) on files the test writes: parameters, #reference, refusals, line numbers.
-xg_port_test(slangptest src/gpu/test/slangptest.c PORT src/gpu/slangp.c LIBS SDL3::SDL3)
+# And on the recommended looks' files (tools/shader_presets.py), which it finds from XG_ROOT.
+xg_port_test(slangptest src/gpu/test/slangptest.c PORT src/gpu/slangp.c DEFINES XG_ROOT="${XG_ROOT}" LIBS SDL3::SDL3)
 # The movie pack's readers (moviepack.c) without a GPU or a video: how far ahead they read, the pictures held, by size.
 xg_port_test(moviepackreadertest src/gpu/test/moviepackreadertest.c PORT src/gpu/moviepack.c src/gpu/pngfast.c
     src/system/settings.c LIBS SDL3::SDL3)

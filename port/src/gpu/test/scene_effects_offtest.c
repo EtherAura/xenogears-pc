@@ -46,7 +46,7 @@ static const struct {
     {"bokeh", 4.0f, 1, {{0, WIDE}}},
     {"water glints", 1.0f, 2, {{0, 40}, {46, 76}}}, /* the sea, then the pool */
     {"metal sheen", 0.42f, 1, {{0, WIDE}}},
-    {"leaf shadows", 0.42f, 2, {{0, 40}, {50, 62}}}, /* the ground, then the character */
+    {"leaf shadows", 0.21f, 2, {{0, 40}, {50, 62}}}, /* the ground, then the character */
     {"the light water throws", 1.0f, 3, {{46, 52}, {52, 58}, {66, 70}}}, /* a pool's bed, a post and a figure standing in it */
     {"lamp halos", 0.11f, 1, {{12, 25}}}, /* the wall round the lamp */
     {"lamp shadows", 0.6f, 1, {{38, 60}}}, /* the ground behind the character away from the lamp */
@@ -1056,7 +1056,7 @@ static int fixtureSettings(void) {
 static int leafLevels(void) {
     static const short view[3][3] = {{4096, 0, 0}, {0, 4096, 0}, {0, 0, 4096}};
     static const int here[3];
-    static const float strength[] = {0, 0.21f, 0.42f, 0.62f};
+    static const float strength[] = {0, 0.105f, 0.21f, 0.42f};
     pcSceneLoaded();
     pcSceneView(view, here, SCREEN, W / 2, HORIZON, 22);
     pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);

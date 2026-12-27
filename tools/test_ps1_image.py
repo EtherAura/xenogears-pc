@@ -440,6 +440,29 @@ class ImageTests(unittest.TestCase):
                     P.rebuild("us", self.image, module, self.out, False, ENTRIES)
                 self.assertEqual(sorted(self.dir.iterdir()), before)
 
+    def test_a_cue_that_cannot_be_named_leaves_what_was_there(self):
+        module, cue = {"raw": self.module("raw", edited(RAW, 1))}, self.out.with_suffix(".cue")
+        rename = os.replace
+
+        def fail_for_the_cue(source, target):
+            if Path(target) == cue:
+                raise OSError("no name for the .cue")
+            rename(source, target)
+
+        for there in ((), (self.out,), (cue,), (self.out, cue)):
+            with self.subTest(there=[path.name for path in there]):
+                for path in there:
+                    path.write_text(f"my {path.name}")
+                before = {path.name: path.read_bytes() for path in self.dir.iterdir()}
+                with mock.patch("os.replace", side_effect=fail_for_the_cue), self.assertRaisesRegex(OSError, "no name"):
+                    P.rebuild("us", self.image, module, self.out, True, ENTRIES)
+                self.assertEqual({path.name: path.read_bytes() for path in self.dir.iterdir()}, before)
+                P.rebuild("us", self.image, module, self.out, True, ENTRIES)
+                self.check_changes({(1, 1)})
+                self.assertEqual({path.name for path in self.dir.iterdir()}, {*before, "new.bin", "new.cue"})
+                self.out.unlink()
+                cue.unlink()
+
     def run_main(self, *argv) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

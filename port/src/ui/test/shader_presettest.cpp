@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <map>
 
 static int checks;
 #define CHECK_DETAIL SDL_GetError()
@@ -10,6 +11,7 @@ static int checks;
 using menu::SavedShaderResult;
 using menu::SaveShaderResult;
 using menu::DeleteShaderResult;
+using menu::ExportShaderResult;
 using menu::chooseSavedShader;
 using menu::deleteSavedShader;
 using menu::modifyPictureShader;
@@ -597,6 +599,285 @@ static int checkDelete(const char* executable, const std::string& ini, const std
     return 0;
 }
 
+// ---- Export slang preset: a saved entry as a file for another program ------------------------
+
+static SlangPreset exported, original; // (too big for the stack)
+
+static bool writeText(const std::string& path, const std::string& text) {
+    return SDL_SaveFile(path.c_str(), text.data(), text.size());
+}
+
+static std::string readText(const std::string& path) {
+    size_t size = 0;
+    char* data = (char*)SDL_LoadFile(path.c_str(), &size);
+    const std::string text = data != nullptr ? std::string(data, size) : "(unreadable)";
+    SDL_free(data);
+    return text;
+}
+
+// Everything under the folder: a file's text, "(folder)" for a folder.
+static std::map<std::string, std::string> contentsOf(const std::string& folder) {
+    std::map<std::string, std::string> contents;
+    int count = 0;
+    char** names = SDL_GlobDirectory(folder.c_str(), nullptr, 0, &count);
+    for (int i = 0; names != nullptr && i < count; i++) {
+        const std::string path = folder + "/" + names[i];
+        SDL_PathInfo info;
+        const bool file = SDL_GetPathInfo(path.c_str(), &info) && info.type == SDL_PATHTYPE_FILE;
+        contents[names[i]] = file ? readText(path) : "(folder)";
+    }
+    SDL_free(names);
+    return contents;
+}
+
+static ExportShaderResult exportAs(const std::string& folder, std::string name, std::string file, std::string params,
+                                   std::string& written) {
+    const SettingsShaderPreset entry{name.data(), file.data(), params.data(), 1};
+    return menu::exportSavedShader(folder, entry, written);
+}
+
+// A small collection: a preset in a subfolder, one at the top, and a shader by itself.
+static bool makeCollection(const std::string& folder) {
+    const std::string shader = "#version 450\n"
+                               "#pragma parameter MASK \"Mask\" 0.25 0.0 1.0 0.05\n"
+                               "#pragma parameter GAMMA \"Gamma\" 1.5 1.0 3.0 0.05\n"
+                               "#pragma parameter EDGE \"Edge\" 0.5 0.0 1.0 0.05\n"
+                               "#pragma parameter BLUR \"Blur\" 3.0 0.0 8.0 1.0\n"
+                               "#pragma stage vertex\nvoid main() {}\n"
+                               "#pragma stage fragment\nvoid main() {}\n";
+    return SDL_CreateDirectory((folder + "/crt/deep").c_str()) && writeText(folder + "/crt/deep/tube.slang", shader) &&
+           writeText(folder + "/crt/tube.slangp", "shaders = 1\nshader0 = deep/tube.slang\nfilter_linear0 = true\n"
+                                                  "scale_type0 = viewport\nscale0 = 0.5\nGAMMA = 2.0\nEDGE = 0.125\n") &&
+           writeText(folder + "/Top = é.slangp", "shaders = 1\nshader0 = crt/deep/tube.slang\nEDGE = 0.75\n") &&
+           writeText(folder + "/bare.slang", shader);
+}
+
+// The entry's file has the text, and from a folder of its own in another copy of the collection it loads as the
+// original does there with the entry's parameters. The values are left in `exported`.
+static int checkExported(const std::string& shaders, const std::string& other, const std::string& name,
+                         const std::string& file, const std::string& overrides, const std::string& text) {
+    std::string written;
+    CHECK(exportAs(shaders, name, shaders + "/" + file, overrides, written) == ExportShaderResult::Exported);
+    CHECK(written == menu::shaderExportFolder() + name + ".slangp");
+    CHECK(readText(written) == text);
+
+    const std::string mine = other + "/mine", copy = mine + "/copy.slangp";
+    CHECK(SDL_CreateDirectory(mine.c_str()) && SDL_CopyFile(written.c_str(), copy.c_str()));
+    CHECK(slangLoad(&exported, copy.c_str()));
+    CHECK(slangLoad(&original, (other + "/" + file).c_str()));
+    menu::eachParam(overrides.c_str(), [](const std::string& param, const std::string&, float value) {
+        for (int i = 0; i < original.params; i++) {
+            if (param == original.param[i].name) original.param[i].value = value;
+        }
+    });
+    const SlangPass &got = exported.pass[0], &want = original.pass[0];
+    CHECK(exported.passes == 1 && original.passes == 1 && exported.textures == 0);
+    CHECK(std::filesystem::equivalent(got.path, want.path));
+    CHECK((got.filter > 0) == (want.filter > 0)); // (as the picture's chain reads it: unset is not smoothed)
+    CHECK(std::string(got.alias) == want.alias && std::string(got.format) == want.format);
+    CHECK(got.wrap == want.wrap && got.mipmap == want.mipmap && got.floatFb == want.floatFb);
+    CHECK(got.srgbFb == want.srgbFb && got.frameCountMod == want.frameCountMod && got.scaleSet == want.scaleSet);
+    for (int k = 0; k < 2; k++) CHECK(got.scaleType[k] == want.scaleType[k] && got.scale[k] == want.scale[k]);
+    CHECK(exported.params == 4 && original.params == 4);
+    for (int i = 0; i < exported.params; i++) {
+        CHECK(std::string(exported.param[i].name) == original.param[i].name);
+        CHECK(exported.param[i].value == original.param[i].value);
+    }
+    slangFree(&exported);
+    slangFree(&original);
+    return 0;
+}
+
+static bool exportedValues(float mask, float gamma, float edge, float blur) {
+    const SlangParam* p = exported.param;
+    return p[0].value == mask && p[1].value == gamma && p[2].value == edge && p[3].value == blur;
+}
+
+// Each refusal has its own result, names no file and leaves the save folder as it was.
+static int checkExportRefusals(const std::string& shaders, const std::string& other, const std::string& saves) {
+    const std::string tube = shaders + "/crt/tube.slangp";
+    const struct {
+        const char* what;
+        std::string folder, file, params;
+        ExportShaderResult want;
+    } refusals[] = {
+        {"not there", shaders, shaders + "/crt/gone.slangp", "", ExportShaderResult::Missing},
+        {"a folder", shaders, shaders + "/crt", "", ExportShaderResult::Missing},
+        {"outside", shaders, other + "/crt/tube.slangp", "", ExportShaderResult::Missing},
+        {"outside through ..", shaders, shaders + "/../" + other + "/bare.slang", "", ExportShaderResult::Missing},
+        {"no shader folder", "", tube, "", ExportShaderResult::Missing},
+        {"a quote in a value", shaders, tube, "MASK=0.5;GAMMA=2\"", ExportShaderResult::NotHeld},
+        {"a quote in a name", shaders, tube, "MA\"SK=0.5", ExportShaderResult::NotHeld},
+        {"a line break", shaders, tube, "MASK=0.5\nGAMMA=2", ExportShaderResult::NotHeld},
+        {"a carriage return", shaders, tube, "MASK=0.5\r", ExportShaderResult::NotHeld},
+        {"a name that starts a comment", shaders, tube, "MASK=0.5;#GAMMA=2", ExportShaderResult::NotHeld},
+        {"another type of file", shaders, shaders + "/tube.txt", "", ExportShaderResult::NotHeld},
+#ifndef _WIN32 // (no such names there)
+        {"a quote in the path", shaders, shaders + "/a\"b.slangp", "", ExportShaderResult::NotHeld},
+        {"a line break in the path", shaders, shaders + "/a\nb.slangp", "", ExportShaderResult::NotHeld},
+        {"a \\ in a name", shaders, shaders + "/a\\b.slang", "", ExportShaderResult::NotHeld},
+#endif
+        {"the save folder in the shader folder", ".", tube, "", ExportShaderResult::NoFolder},
+        {"the save folder as the shader folder", saves, saves + "/own.slangp", "", ExportShaderResult::NoFolder},
+    };
+    const auto before = contentsOf(saves);
+    int wrong = 0;
+    for (const auto& r : refusals) {
+        std::string written = "not cleared";
+        const ExportShaderResult got = exportAs(r.folder, "Look", r.file, r.params, written);
+        if (got == r.want && written.empty() && contentsOf(saves) == before) continue;
+        std::fprintf(stderr, "refusal, %s: result %d, wanted %d, file \"%s\"\n", r.what, (int)got, (int)r.want,
+                     written.c_str());
+        wrong++;
+    }
+    CHECK(wrong == 0);
+    return 0;
+}
+
+// Every name gives a file of its own in the export folder, the same one each time.
+static int checkExportNames(const std::string& shaders, const std::string& saves) {
+    std::string longName, longStem;
+    for (int i = 0; i < 60; i++) longName += "夜";
+    for (int i = 0; i < 40; i++) longStem += "夜";
+    const std::string letters(119, 'a');
+    const struct {
+        std::string name, stem;
+        bool marked;
+    } names[] = {
+        {"Living room ### 50%", "Living room ### 50%", false},
+        {"夜のテレビ", "夜のテレビ", false},
+        {"Look", "Look", false},
+        {"look", "look", true},
+        {" Look. ", "Look", true},
+        {"été", "été", false},
+        {"ÉTÉ", "ÉTÉ", true},
+        {"a_b", "a_b", false},
+        {"a/b", "a_b", true},
+        {"a\\b", "a_b", true},
+        {"a:b", "a_b", true},
+        {"a_b-0123abcd", "a_b-0123abcd", true}, // (as a marked one looks)
+        {"<\"|?*>", "______", true},
+        {"../x", "_x", true},
+        {"../../x", "_.._x", true},
+        {"/x", "_x", true},
+        {"C:\\x", "C__x", true},
+        {"....", "preset", true},
+        {" . ", "preset", true},
+        {"preset", "preset", false},
+        {"CON", "_CON", true},
+        {"nul.txt", "_nul.txt", true},
+        {"Lpt1 .x", "_Lpt1 .x", true},
+        {"COM¹", "_COM¹", true},
+        {"COM10", "COM10", false},
+        {"Contrast", "Contrast", false},
+        {"a\x01" "b\x7F", "a_b_", true},
+        {"a\xFF" "b", "a\xEF\xBF\xBD" "b", true}, // (not UTF-8)
+        {longName, longStem, true},
+        {letters + "夜", letters, true},
+    };
+    const std::string exports = menu::shaderExportFolder();
+    constexpr int NAMES = (int)SDL_arraysize(names);
+    std::string files[NAMES];
+    int wrong = 0;
+    for (int round = 0; round < 2; round++) {
+        const auto valueOf = [&](int i) { return std::to_string(100 * round + i); };
+        for (int i = 0; i < NAMES; i++) {
+            std::string path;
+            const bool done = exportAs(shaders, names[i].name, shaders + "/crt/tube.slangp", "BLUR=" + valueOf(i), path) ==
+                              ExportShaderResult::Exported;
+            // The stem, for a marked one "-" and eight hexadecimal digits, and the type.
+            std::string file = path.compare(0, exports.size(), exports) == 0 ? path.substr(exports.size()) : "";
+            const std::string start = names[i].stem + (names[i].marked ? "-" : ""), type = ".slangp";
+            const size_t mark = names[i].marked ? 8 : 0;
+            const bool named = file.size() == start.size() + mark + type.size() &&
+                               file.compare(0, start.size(), start) == 0 &&
+                               file.compare(start.size() + mark, std::string::npos, type) == 0 &&
+                               file.substr(start.size(), mark).find_first_not_of("0123456789abcdef") == std::string::npos;
+            if (!done || !named || (round > 0 && file != files[i])) {
+                std::fprintf(stderr, "name \"%s\", round %d: \"%s\"\n", names[i].name.c_str(), round, path.c_str());
+                wrong++;
+            }
+            files[i] = file;
+        }
+        for (int i = 0; i < NAMES; i++) {
+            const std::string want = "#reference \"../crt/tube.slangp\"\nBLUR = \"" + valueOf(i) + "\"\n";
+            if (readText(exports + files[i]) != want) {
+                std::fprintf(stderr, "name \"%s\", round %d: another's text in its file\n", names[i].name.c_str(), round);
+                wrong++;
+            }
+            for (int k = 0; k < i; k++) wrong += SDL_strcasecmp(files[i].c_str(), files[k].c_str()) == 0;
+        }
+        CHECK(wrong == 0);
+        CHECK(contentsOf(exports).size() == (size_t)NAMES);     // no temporary file, no second one
+        CHECK(contentsOf(saves).size() == (size_t)NAMES + 2);   // and in the save folder only their folder and own.slangp
+    }
+    return 0;
+}
+
+// A write that fails leaves an earlier export as it was, and nothing where there was none.
+static int checkExportWriteFailed(const std::string& shaders, const std::string& saves) {
+    const std::string tube = shaders + "/crt/tube.slangp", exports = menu::shaderExportFolder();
+    const std::string blocked[] = {exports + "Look.slangp.tmp", exports + "First.slangp.tmp", exports + "Taken.slangp"};
+    const char* const names[] = {"Look", "First", "Taken"};
+    for (int i = 0; i < 3; i++) {
+        CHECK(SDL_CreateDirectory((blocked[i] + "/in the way").c_str()));
+        const auto before = contentsOf(saves);
+        std::string written = "not cleared";
+        CHECK(exportAs(shaders, names[i], tube, "MASK=1", written) == ExportShaderResult::WriteFailed);
+        CHECK(written.empty() && contentsOf(saves) == before);
+        CHECK(SDL_RemovePath((blocked[i] + "/in the way").c_str()) && SDL_RemovePath(blocked[i].c_str()));
+    }
+    return 0;
+}
+
+static int checkExport(const std::string& shaders, const std::string& other, const std::string& saves) {
+    const std::string exports = menu::shaderExportFolder(), folder = saves + "/slang-presets";
+    CHECK(menu::pathInFolder(saves, (exports + "x").c_str()) == "slang-presets/x");
+    CHECK(makeCollection(shaders) && makeCollection(other) && writeText(shaders + "/tube.txt", "fixture"));
+    CHECK(writeText(saves + "/own.slangp", "fixture"));
+#ifndef _WIN32
+    for (const char* name : {"/a\"b.slangp", "/a\nb.slangp", "/a\\b.slang"}) CHECK(writeText(shaders + name, "fixture"));
+#endif
+    const auto shadersBefore = contentsOf(shaders);
+    const unsigned revision = settingsRevision();
+    calls.clear();
+
+    // Before the export folder is there, and with a file in its place.
+    CHECK(checkExportRefusals(shaders, other, saves) == 0);
+    CHECK(!SDL_GetPathInfo(folder.c_str(), nullptr));
+    std::string written;
+    CHECK(writeText(folder, "fixture"));
+    CHECK(exportAs(shaders, "Look", shaders + "/bare.slang", "", written) == ExportShaderResult::WriteFailed);
+    CHECK(written.empty() && readText(folder) == "fixture" && SDL_RemovePath(folder.c_str()));
+
+    // Items the port itself passes over (no number, no name) stay out.
+    CHECK(checkExported(shaders, other, "Look", "crt/tube.slangp", "MASK=0.123456791;GAMMA=2.25;EDGE;BLUR=x;EDGE=nan;=1",
+                        "#reference \"../crt/tube.slangp\"\nMASK = \"0.123456791\"\nGAMMA = \"2.25\"\n") == 0);
+    CHECK(exportedValues(0.123456791f, 2.25f, 0.125f, 3));
+    CHECK(checkExported(shaders, other, "At the top", "Top = é.slangp", "BLUR=0;MASK=1e-07",
+                        "#reference \"../Top = é.slangp\"\nBLUR = \"0\"\nMASK = \"1e-07\"\n") == 0);
+    CHECK(exportedValues(1e-07f, 1.5f, 0.75f, 0));
+    CHECK(checkExported(shaders, other, "As it came", "crt/./tube.slangp", "", "#reference \"../crt/tube.slangp\"\n") == 0);
+    CHECK(exportedValues(0.25f, 2, 0.125f, 3));
+    const std::string pass = "\"\nfilter_linear0 = \"false\"\n";
+    CHECK(checkExported(shaders, other, "Bare", "bare.slang", "GAMMA=2.5",
+                        "shaders = \"1\"\nshader0 = \"../bare.slang" + pass + "GAMMA = \"2.5\"\n") == 0);
+    CHECK(exportedValues(0.25f, 2.5f, 0.5f, 3));
+    CHECK(checkExported(shaders, other, "Deep", "crt/deep/tube.slang", "EDGE=1;MASK=0",
+                        "shaders = \"1\"\nshader0 = \"../crt/deep/tube.slang" + pass + "EDGE = \"1\"\nMASK = \"0\"\n") == 0);
+    CHECK(exportedValues(0, 1.5f, 1, 3));
+
+    CHECK(checkExportRefusals(shaders, other, saves) == 0);
+    CHECK(checkExportWriteFailed(shaders, saves) == 0);
+    std::filesystem::remove_all(folder);
+    CHECK(checkExportNames(shaders, saves) == 0);
+
+    // Neither the shader folder nor the picture and its settings took part.
+    CHECK(contentsOf(shaders) == shadersBefore);
+    CHECK(calls.empty() && settingsRevision() == revision);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc == 5 && std::string(argv[1]) == "--reopen-selection") {
         return checkReopenedSelection(argv[2], argv[3], argv[4]);
@@ -630,6 +911,14 @@ int main(int argc, char** argv) {
     if (result == 0) result = checkModify(ini, file);
     if (result == 0) result = checkDelete(argv[0], ini, folder, file, missing);
     if (result == 0) result = checkRestart(argv[0], ini, folder, file);
+    const std::string shaders = folder + "-shaders", other = folder + "-other", saves = folder + "-saves";
+    CHECK(SDL_setenv_unsafe("XG_DATA_DIR", saves.c_str(), 1) == 0); // (userFolder's, asked for from here on)
+    if (result == 0) result = checkExport(shaders, other, saves);
+    for (const std::string& scratch : {shaders, other, saves}) {
+        std::error_code error;
+        std::filesystem::remove_all(scratch, error);
+        CHECK(!error);
+    }
     CHECK(SDL_RemovePath(ini.c_str()));
     CHECK(SDL_RemovePath(shader.c_str()));
     CHECK(SDL_RemovePath(folder.c_str()));

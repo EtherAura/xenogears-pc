@@ -13835,6 +13835,21 @@ msgstr "保存したこのslangプリセットを削除しますか？シェー�
 msgid "Could not delete the saved slang preset."
 msgstr "保存したslangプリセットを削除できませんでした。"
 
+msgid "Export slang preset"
+msgstr "slangプリセットを書き出す"
+
+msgid "A slang preset file cannot hold this preset's path or settings."
+msgstr "slangプリセットのファイルには、このプリセットのパスか設定を書き込めません。"
+
+msgid "There is no folder for the file: the save folder cannot be used or is inside the shader folder."
+msgstr "ファイルを置くフォルダがありません。セーブフォルダが使えないか、シェーダーフォルダーの中にあります。"
+
+msgid "Could not write the slang preset file."
+msgstr "slangプリセットのファイルを書き込めませんでした。"
+
+msgid "Export slang preset writes the chosen preset, as it was saved, to a .slangp file in the save folder, for another program that loads slang presets. Put the file in a folder of its own at the top of the shader collection, beside crt. The PS1's resolution is not in the file: set it in the other program."
+msgstr "「slangプリセットを書き出す」は、選んだプリセットを保存したときの内容のまま、セーブフォルダに .slangp ファイルとして書き出します。slangプリセットを読み込めるほかのプログラムで使えます。シェーダーのコレクションのいちばん上、crt の隣に専用のフォルダを作って入れてください。PS1 の解像度はファイルに入らないので、そのプログラムで設定してください。"
+
 msgid "PlayStation"
 msgstr "PlayStation"
 

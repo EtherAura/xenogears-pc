@@ -16,6 +16,13 @@ The guest is the libvirt domain xenogears-freebsd-builder (qemu:///system; its d
 was off is started and shut down again afterwards. One build at a time: while another holds the builder this
 exits 75, which the cutter reads as "try again on a later run". Exit 1: no package, and why. A build stopped
 part way (the cutter's timeout) is kept in the guest and goes on at the next run of the same source.
+
+SIGTERM, SIGHUP or SIGINT stops the current step, cleans up as a failure would (a guest this run started is shut
+down, --out holds the pair or nothing of this run's) and exits 128 plus the signal's number; more of them do not cut
+the cleanup short. The guest is asked to shut down at once (only a virsh start or a look into the fetched package ends
+first) and stopped hard after 120 s (60 looks, 2 s apart); each virsh call has a limit of 120 s of its own, and
+normally answers at once. SIGKILL cannot be handled and leaves the guest on, so a caller sends SIGTERM first and
+gives the cleanup 180 s before it.
 """
 from __future__ import annotations
 
@@ -27,6 +34,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -60,6 +68,67 @@ class BuildError(Exception):
     pass
 
 
+class Stopped(Exception):
+    """A signal asked this run to end (Stop.check)."""
+
+
+class Stop:
+    """SIGTERM, SIGHUP and SIGINT while main works. The handler never raises: it notes the first signal and ends the
+    command under way. Stopped comes from check alone, at places where a started guest, a linked name and a temporary
+    folder are already known to the code that undoes them. Once closing is set (Guest.down) a signal is only noted."""
+
+    def __init__(self):
+        self.signum = 0
+        self.closing = False
+        self.child: subprocess.Popen | None = None  # the command a signal ends
+        self.before: dict[int, object] = {}  # the handlers __enter__ replaced
+
+    def __enter__(self) -> "Stop":
+        self.__init__()  # nothing left of an earlier main's
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            # One ignored from the start stays ignored (nohup, a shell's background job), but never SIGTERM.
+            if signum == signal.SIGTERM or signal.getsignal(signum) != signal.SIG_IGN:
+                self.before[signum] = signal.signal(signum, self.came)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        for signum, handler in self.before.items():
+            signal.signal(signum, handler)
+
+    def came(self, signum: int, frame) -> None:
+        self.signum = self.signum or signum
+        if self.child is not None and not self.closing:
+            self.child.kill()
+
+    def check(self) -> None:
+        if self.signum and not self.closing:
+            raise Stopped
+
+    def run(self, command: list[str], timeout: int, data=None, whole: bool = False,
+            **kw) -> subprocess.CompletedProcess:
+        """subprocess.run, ended by a signal: the command is killed and Stopped raised. A WHOLE one runs to its end,
+        and the next check raises."""
+        self.check()
+        with subprocess.Popen(command, stdin=None if data is None else subprocess.PIPE, **kw) as child:
+            try:
+                if not whole:
+                    self.child = child
+                    if self.signum and not self.closing:  # it came while the command was being started
+                        child.kill()
+                out, err = child.communicate(data, timeout=timeout)
+            except BaseException:
+                child.kill()
+                raise
+            finally:
+                self.child = None
+        if not whole:
+            self.check()
+        return subprocess.CompletedProcess(command, child.returncode, out, err)
+
+
+STOP = Stop()
+
+
 def names(tag: str) -> dict[str, str]:
     if not tag.startswith("v") or not tag[1:].replace(".", "").isdigit():
         raise BuildError(f"{tag}: not a release tag")
@@ -90,17 +159,19 @@ class Guest:
         self.log = log
         self.booted = False
 
-    def virsh(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-        proc = subprocess.run(["virsh", "-c", self.config["uri"], *args], capture_output=True, text=True, timeout=120)
+    def virsh(self, *args: str, check: bool = True, whole: bool = False) -> subprocess.CompletedProcess:
+        # In a session of its own: a signal to the driver's process group must not end a power command.
+        proc = STOP.run(["virsh", "-c", self.config["uri"], *args], timeout=120, whole=whole, text=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         if check and proc.returncode:
             raise BuildError(f"virsh {' '.join(args)}: {proc.stderr.strip()[-300:]}")
         return proc
 
     def ssh(self, command: str, data: bytes | None = None, check: bool = True, timeout: int = 300,
             stdout=None) -> subprocess.CompletedProcess:
-        proc = subprocess.run([*self.config["ssh"], command], input=data, timeout=timeout,
-                              stdout=stdout if stdout is not None else subprocess.PIPE,
-                              stderr=subprocess.STDOUT if stdout is not None else subprocess.PIPE)
+        proc = STOP.run([*self.config["ssh"], command], timeout=timeout, data=data,
+                        stdout=stdout if stdout is not None else subprocess.PIPE,
+                        stderr=subprocess.STDOUT if stdout is not None else subprocess.PIPE)
         if check and proc.returncode:
             said = (proc.stderr or b"").decode(errors="replace").strip()[-600:] if stdout is None else ""
             raise BuildError(f"guest: {command[:120]}: exit {proc.returncode} {said}")
@@ -117,18 +188,26 @@ class Guest:
             domain = self.config["domain"]
             state = self.virsh("domstate", domain).stdout.strip()
             if state != "running":
-                self.virsh("start", domain)
+                # Not cut short by a signal: the guest could come on with nobody to shut it down.
+                try:
+                    self.virsh("start", domain, whole=True)
+                except subprocess.TimeoutExpired:
+                    self.booted = True  # it may still have taken effect
+                    raise
                 self.booted = True
                 self.log(f"started the guest {domain} (it was {state})")
             deadline = time.monotonic() + self.config["boot_timeout"]
             while not self.reachable():
                 if time.monotonic() > deadline:
                     raise BuildError(f"the guest {domain} gave no SSH in {self.config['boot_timeout']} s")
-                time.sleep(5)
+                for _ in range(5):
+                    STOP.check()
+                    time.sleep(1)
         if self.ssh("uname -r").stdout.decode().split(".", 1)[0] != "15":
             raise BuildError("the guest is not FreeBSD 15")
 
     def down(self) -> None:
+        STOP.closing = True
         if not self.booted:
             return
         self.virsh("shutdown", self.config["domain"], check=False)
@@ -148,9 +227,9 @@ def source_archive(tag: str, given: Path | None, scratch: Path) -> Path:
             raise BuildError(f"--source {given}: the release's source archive is named {n['source']}")
         check_sidecar(given)
         return given
-    proc = subprocess.run(["gh", "release", "download", tag, "--repo", REPO, "--dir", str(scratch),
-                           "--pattern", n["source"], "--pattern", n["source"] + ".sha256"],
-                          capture_output=True, text=True, timeout=600)
+    proc = STOP.run(["gh", "release", "download", tag, "--repo", REPO, "--dir", str(scratch),
+                     "--pattern", n["source"], "--pattern", n["source"] + ".sha256"],
+                    timeout=600, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if proc.returncode:
         raise BuildError(f"{tag}: could not download {n['source']}: {proc.stderr.strip()[-300:]}")
     path = scratch / n["source"]
@@ -247,7 +326,9 @@ def build(args, config: dict, log) -> None:
                 log(f"resuming the build kept in the guest's {work}")
                 guest.ssh(f"rm -rf {q(str(built))} && mkdir -p {q(str(built))}")
             else:
-                guest.ssh(f"rm -rf {q(str(work))} && mkdir -p {q(str(tree))} {q(str(built))}")
+                # The stamp first: a folder half removed when a signal stops this must not be resumed.
+                guest.ssh(f"rm -rf {q(str(work / 'stamp'))} {q(str(work))} && "
+                          f"mkdir -p {q(str(tree))} {q(str(built))}")
                 guest.ssh(f"cat > {q(str(work / n['source']))}", data=source.read_bytes(), timeout=900)
                 if guest.ssh(f"sha256 -q {q(str(work / n['source']))}").stdout.decode().strip() != digest:
                     raise BuildError("the source archive changed on its way into the guest")
@@ -282,9 +363,10 @@ def build(args, config: dict, log) -> None:
                 check_sidecar(pending / n["pkg"])
                 check_package(pending / n["pkg"], n["version"])
                 for target in final:
+                    STOP.check()
                     os.link(pending / target.name, target)
                     linked.append(target)
-            except OSError:
+            except (OSError, Stopped):
                 for target in linked:
                     try:
                         target.unlink(missing_ok=True)
@@ -293,7 +375,8 @@ def build(args, config: dict, log) -> None:
                 raise
             finally:
                 shutil.rmtree(pending, ignore_errors=True)
-            # This build's folder, and any other release's a stopped run left behind.
+            # This build's folder, and any other release's a stopped run left behind. The stamps first, as above.
+            guest.ssh(f"rm -f {q(config['work'])}/v*/stamp", check=False)
             guest.ssh(f"rm -rf {q(config['work'])}/v*", check=False, timeout=900)
         finally:
             guest.down()
@@ -313,7 +396,13 @@ def main() -> int:
     args.log.parent.mkdir(parents=True, exist_ok=True)
 
     def log(line: str) -> None:
-        print(f"freebsd-release: {line}", flush=True)
+        try:
+            print(f"freebsd-release: {line}", flush=True)
+        except OSError:
+            if not STOP.signum:
+                raise
+            # The terminal or the caller went with the signal: what is printed goes nowhere from here on.
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         with args.log.open("a") as f:
             f.write(f"freebsd-release: {line}\n")
 
@@ -336,17 +425,24 @@ def main() -> int:
         config.update(overrides)
 
     LOCK.parent.mkdir(parents=True, exist_ok=True)
-    with LOCK.open("w") as lock:
+    status = 0
+    with LOCK.open("w") as lock, STOP:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print("freebsd-release: another build holds the FreeBSD builder; try again later", flush=True)
-            return BUSY
-        try:
-            build(args, config, log)
-        except (BuildError, OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
-            return fail(str(error))
-    return 0
+            status = BUSY
+        else:
+            try:
+                build(args, config, log)
+            except Stopped:
+                pass  # said below, as is a signal that came during the cleanup
+            except (BuildError, OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+                status = fail(str(error))
+    if STOP.signum:
+        log(f"stopped by {signal.Signals(STOP.signum).name}")
+        return 128 + STOP.signum
+    return status
 
 
 if __name__ == "__main__":

@@ -1,0 +1,5 @@
+#reference "../crt/crt-hyllian.slangp"
+h_curvature = "0"
+GLOW_ENABLE = "0"
+SHARPNESS_HACK = "2"
+SCANLINES_SHAPE = "1"

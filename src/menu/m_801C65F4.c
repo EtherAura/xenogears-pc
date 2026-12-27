@@ -238,6 +238,12 @@ void computeMenuBorders(void) {
                   &gMenuContext->m46C_menuBorders[3][5]);
 }
 
+#ifdef XG_PS1_MODS /* tools/ps1_build.py: the picture behind the menus is dimmed a quarter as much */
+#define MENU_DIMMING 0x20
+#else
+#define MENU_DIMMING 0x80
+#endif
+
 /* Noah initPrimitives_348_cursor */
 void initPrimitives_348_cursor(void) {
     RECT rect;
@@ -268,9 +274,9 @@ void initPrimitives_348_cursor(void) {
         (gMenuContext->m348_cursor->m98_poly + i)->y2 = 0xE0;
         (gMenuContext->m348_cursor->m98_poly + i)->x3 = 0x140;
         (gMenuContext->m348_cursor->m98_poly + i)->y3 = 0xE0;
-        (gMenuContext->m348_cursor->m98_poly + i)->r0 = 0x80;
-        (gMenuContext->m348_cursor->m98_poly + i)->g0 = 0x80;
-        (gMenuContext->m348_cursor->m98_poly + i)->b0 = 0x80;
+        (gMenuContext->m348_cursor->m98_poly + i)->r0 = MENU_DIMMING;
+        (gMenuContext->m348_cursor->m98_poly + i)->g0 = MENU_DIMMING;
+        (gMenuContext->m348_cursor->m98_poly + i)->b0 = MENU_DIMMING;
         SetSemiTrans(&gMenuContext->m348_cursor->m98_poly[i], 1);
         SetDrawMode(&gMenuContext->m348_cursor->m128_drawMode[i], 0, 0, GetTPage(0, 0, 0x140, 0x80), &rect);
         SetDrawMode(&gMenuContext->m348_cursor->m140_backgroundDrawMode[i], 0, 0, GetTPage(0, 2, 0x180, 0), &rect);

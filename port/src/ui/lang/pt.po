@@ -14903,6 +14903,21 @@ msgstr "Eliminar esta predefinição slang guardada? A pasta de shaders permanec
 msgid "Could not delete the saved slang preset."
 msgstr "Não foi possível eliminar a predefinição slang guardada."
 
+msgid "Export slang preset"
+msgstr "Exportar predefinição slang"
+
+msgid "A slang preset file cannot hold this preset's path or settings."
+msgstr "Um ficheiro de predefinição slang não pode conter o caminho ou as definições desta predefinição."
+
+msgid "There is no folder for the file: the save folder cannot be used or is inside the shader folder."
+msgstr "Não há pasta para o ficheiro: a pasta de gravação não pode ser usada ou está dentro da pasta de shaders."
+
+msgid "Could not write the slang preset file."
+msgstr "Não foi possível escrever o ficheiro da predefinição slang."
+
+msgid "Export slang preset writes the chosen preset, as it was saved, to a .slangp file in the save folder, for another program that loads slang presets. Put the file in a folder of its own at the top of the shader collection, beside crt. The PS1's resolution is not in the file: set it in the other program."
+msgstr "Exportar predefinição slang escreve a predefinição escolhida, tal como foi guardada, num ficheiro .slangp na pasta de gravação, para outro programa que carregue predefinições slang. Coloque o ficheiro numa pasta própria na raiz da coleção de shaders, ao lado de crt. A resolução da PS1 não está no ficheiro: defina-a no outro programa."
+
 msgid "PlayStation"
 msgstr "PlayStation"
 

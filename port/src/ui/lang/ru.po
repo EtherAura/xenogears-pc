@@ -14763,6 +14763,21 @@ msgstr "Удалить этот сохранённый пресет slang? Па�
 msgid "Could not delete the saved slang preset."
 msgstr "Не удалось удалить сохранённый пресет slang."
 
+msgid "Export slang preset"
+msgstr "Экспортировать пресет slang"
+
+msgid "A slang preset file cannot hold this preset's path or settings."
+msgstr "Файл пресета slang не может содержать путь или настройки этого пресета."
+
+msgid "There is no folder for the file: the save folder cannot be used or is inside the shader folder."
+msgstr "Нет папки для файла: папку сохранений нельзя использовать, или она находится внутри папки шейдеров."
+
+msgid "Could not write the slang preset file."
+msgstr "Не удалось записать файл пресета slang."
+
+msgid "Export slang preset writes the chosen preset, as it was saved, to a .slangp file in the save folder, for another program that loads slang presets. Put the file in a folder of its own at the top of the shader collection, beside crt. The PS1's resolution is not in the file: set it in the other program."
+msgstr "«Экспортировать пресет slang» записывает выбранный пресет в том виде, в каком он сохранён, в файл .slangp в папке сохранений — для другой программы, которая загружает пресеты slang. Поместите файл в отдельную папку в корне коллекции шейдеров, рядом с crt. Разрешения PS1 в файле нет: задайте его в другой программе."
+
 msgid "PlayStation"
 msgstr "PlayStation"
 

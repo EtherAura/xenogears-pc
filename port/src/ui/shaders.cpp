@@ -35,6 +35,7 @@
 #include "shader_preset_action.h"
 #include "sfx.h"
 #include "skin.h"
+#include "wrapped.h"
 
 extern "C" {
 #include "gpu/gpu.h"
@@ -112,9 +113,18 @@ struct Library {
 Library lib;
 bool savedFileMissing;
 
+// What Export slang preset did last, said while the saved entry stays chosen and as it was.
+struct ExportNote {
+    std::string entry; // the entry's fields ("": nothing to say)
+    std::string file;
+    ExportShaderResult result;
+};
+ExportNote exportNote;
+
 void clearSavedSelection() {
     settingsShaderPresetSelect(nullptr);
     savedFileMissing = false;
+    exportNote.entry.clear();
 }
 
 struct Keys {
@@ -341,7 +351,8 @@ const char* backKeysText() {
 // (CP -1, WP 0): TV colour (Display > TV colour) gives a set's colours before
 // the preset. Royale's simulated CRT gamma is 2.0 against the display's 2.2:
 // at its own 2.5 the extra contrast deepened warm colours and shadows to red. Found in the shader
-// folder by file name; only the parameters are the port's.
+// folder by file name; only the parameters are the port's. tools/shader_presets.py
+// makes the slang preset files for other programs from this table: run it after a change.
 struct RecommendedShader {
     const char* file;        // the preset's file name
     const char* name;        // as listed (its author's name for it)
@@ -457,15 +468,45 @@ const char* recommendedLabel(int r) {
     return text;
 }
 
-void savedShaderControls(bool canSave, const SettingsShaderPreset* selected) {
+// The line of exportNote, until another entry is chosen or this one changes.
+void exportNoteLine(const std::string& entry) {
+    if (exportNote.entry != entry) exportNote.entry.clear();
+    if (exportNote.entry.empty()) return;
+    if (exportNote.result == ExportShaderResult::Exported) {
+        wrappedText(tr("Exported %s"), exportNote.file.c_str());
+        return;
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
+    textLines(exportNote.result == ExportShaderResult::Missing
+                  ? N_("The saved slang preset's file is missing from the shader folder.")
+              : exportNote.result == ExportShaderResult::NotHeld
+                  ? N_("A slang preset file cannot hold this preset's path or settings.")
+              : exportNote.result == ExportShaderResult::NoFolder
+                  ? N_("There is no folder for the file: the save folder cannot be used or is inside the shader folder.")
+                  : N_("Could not write the slang preset file."));
+    ImGui::PopStyleColor();
+}
+
+void savedShaderControls(bool canSave, const std::string& folder, const SettingsShaderPreset* selected) {
     if (opt::indexing()) return;
     static std::vector<char> name;
     static std::string originalName;
     static bool rejected, writeFailed;
     const char* popup = "##save-slang-preset";
     const int clicked = selected != nullptr
-                            ? opt::actionRow({{tr("Save slang preset"), !canSave}, {tr("Modify slang preset"), !canSave}})
+                            ? opt::actionRow({{tr("Save slang preset"), !canSave},
+                                              {tr("Modify slang preset"), !canSave},
+                                              {tr("Export slang preset")}})
                             : opt::actionRow({{tr("Save slang preset"), !canSave}});
+    std::string entry; // the chosen one's fields, as settings.ini parts them
+    if (selected != nullptr) {
+        entry = std::string(selected->name) + '\t' + selected->file + '\t' + selected->params + '\t' +
+                std::to_string(selected->native);
+    }
+    if (clicked == 2) {
+        exportNote.result = exportSavedShader(folder, *selected, exportNote.file);
+        exportNote.entry = entry;
+    }
     bool save = clicked == 0;
     bool modify = clicked == 1;
     if (save || modify) {
@@ -480,6 +521,7 @@ void savedShaderControls(bool canSave, const SettingsShaderPreset* selected) {
         textLines(N_("Could not write the slang preset to the settings file."));
         ImGui::PopStyleColor();
     }
+    exportNoteLine(entry);
     nextModal();
     bool open = ImGui::BeginPopupModal(popup, nullptr,
                                       ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
@@ -502,6 +544,7 @@ void savedShaderControls(bool canSave, const SettingsShaderPreset* selected) {
         SaveShaderResult result = modifying ? modifyPictureShader(*selected, name.data())
                                             : savePictureShader(name.data());
         rejected = result == SaveShaderResult::Rejected;
+        if (modifying && result == SaveShaderResult::Saved) exportNote.entry.clear();
         if (result == SaveShaderResult::Saved || result == SaveShaderResult::WriteFailed) {
             writeFailed = result == SaveShaderResult::WriteFailed;
             ImGui::CloseCurrentPopup();
@@ -540,7 +583,10 @@ void savedShaderDeleteDialog(const std::string& requested) {
         bool deletingSelection = settingsShaderPresetSelected(name.c_str());
         result = deleteSavedShader(name.c_str());
         if (result == DeleteShaderResult::Deleted) {
-            if (deletingSelection) savedFileMissing = false;
+            if (deletingSelection) {
+                savedFileMissing = false;
+                exportNote.entry.clear();
+            }
             ImGui::CloseCurrentPopup();
         }
     }
@@ -650,7 +696,7 @@ void recommendedRow(bool available) {
     if (inUse >= 0 && !recommendedAsSet(inUse)) {
         if (opt::actionRow({{tr("Use its settings"), !available}}) == 0) useRecommended(inUse); // (its own line, as the preset row's buttons)
     }
-    savedShaderControls(available && pictureShaderInUse(), selected);
+    savedShaderControls(available && pictureShaderInUse(), folder, selected);
     savedShaderDeleteDialog(deleteName);
     if (savedFileMissing) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
@@ -660,6 +706,11 @@ void recommendedRow(bool available) {
     if (inUse >= 0) hint("%s", tr(recommendedShader(inUse).about));
     if (inUse >= 0 && !recommendedAsSet(inUse)) {
         hint("Its parameters or picture differ from the recommended ones: Use its settings puts them back.");
+    }
+    if (selected != nullptr) {
+        hint("Export slang preset writes the chosen preset, as it was saved, to a .slangp file in the save folder, "
+             "for another program that loads slang presets. Put the file in a folder of its own at the top of the "
+             "shader collection, beside crt. The PS1's resolution is not in the file: set it in the other program.");
     }
     hint("CRT presets from crisp to blurred, each sharp, standard or soft, with Xenogears' settings: flat, no tube "
          "border, the PS1's resolution. With TV colour on (Display > TV colour) they show a set's colours too.");

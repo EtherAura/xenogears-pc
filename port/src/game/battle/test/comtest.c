@@ -2,8 +2,11 @@
  * item it picks, the Combo, else attack or defend, each with the first button the COM presses for it. The
  * battle is synthetic: entity 0 on foot with ally 1 on side 0 and an opponent 3 on side 1, a versus battle
  * whose side 0 is the COM's, its level per case, its turns not shown. The battle's helpers the planner calls
- * are this test's own (a target bit per entity, an ability bit per place), and rand() is scripted. Then the
- * plans in a Gear, and the whole way out of a plan given up on the Combo's or the Special's place. */
+ * are this test's own (a target bit per entity, an ability bit per place, the cursor's moves from a table), and
+ * rand() is scripted. Then the plans in a Gear, the whole way out of a plan given up on the Combo's or the
+ * Special's place, and the presses that follow a plan: the item list's rows and columns, its target, its waits
+ * and refusals, an attack's opponent with the cursor's way there, and an attack's hits on foot: the Deathblow or
+ * the plain hits its AP pay for, a press that is lost and one that is never taken. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -93,11 +96,13 @@ u16 party1C_InitialValues[16];
 u8 battlePartyCharacterIds[3];
 u8 previousNewBattleInputButton[2]; /* the last two directions pressed, the later one second */
 
+static u8 slotMoves[11][4]; /* where the cursor goes from a slot by a direction (B_RIGHT..B_UP); reset(): it stays */
+
 /* The test's own conventions: entity i is target bit i; ability place i is bit 15 - i of a learned mask. */
 u16 characterIdToTargetBitmask(u8 i) { return (u16)(1u << i); }
 u16 bitmaskCharacterCheck(u16 mask, u8 i) { return (u16)(mask & (1u << i)); }
 u16 bitmaskCharacterCheckReverse(u16 a, u8 b) { return (u16)(a & (0x8000u >> b)); }
-u8 selectNewSlotByDirection(u8 inputSlot, u8 direction) { (void)direction; return inputSlot; }
+u8 selectNewSlotByDirection(u8 inputSlot, u8 direction) { return slotMoves[inputSlot][direction]; }
 s32 isGearComboAttackAvailable(s32 cmd, u8 entity) { (void)cmd; (void)entity; return 1; } /* every Gear attack is open */
 
 #define B_RIGHT 0
@@ -129,6 +134,7 @@ static void member(int e, int hp, int maxHp) {
 
 /* Everything back to a quiet battle at the start of entity 0's command loop, at this level. */
 static void reset(int level) {
+    int i;
     memset(&gameState, 0, sizeof gameState);
     memset(&battleEntities, 0, sizeof battleEntities);
     memset(&isBattleSlotFilled, 0, sizeof isBattleSlotFilled);
@@ -141,6 +147,13 @@ static void reset(int level) {
     memset(&D_800D2C0A, 0, sizeof D_800D2C0A);
     memset(gearDeathblowAbilityIds, 0, sizeof gearDeathblowAbilityIds);
     memset(previousNewBattleInputButton, 0xFF, sizeof previousNewBattleInputButton); /* as the turn's start does */
+    memset(targetsPerPriority, 0xFF, sizeof targetsPerPriority); /* no opponent listed */
+    battleMenuScrollRequest = 0;
+    abilityTargetBitmask = 0;
+    abilitySelectedTarget = 0;
+    for (i = 0; i < 11; i++) {
+        memset(slotMoves[i], i, sizeof slotMoves[i]);
+    }
     canExitGear = 0;
     comShow = 0;
     memset(logLines, 0, sizeof logLines);
@@ -642,12 +655,320 @@ static int giveUps(void) {
     }
     return 0;
 }
+
+/* ---- the presses that follow a plan (xg-ahiy3): the item list, its target, an attack's opponent ---- */
+
+#define M_ITEM 2
+#define M_TARGET 5
+#define OPEN_ITEM 2
+#define ITEM_GROUP 0x0001 /* target flags: more than one target */
+
+/* The COM's next button, which the case itself answers; -1 when it presses none in this many frames. */
+static int pressWithin(int asks) {
+    while (asks-- > 0) {
+        u8 b = pcComBattleButton(B_NONE);
+        if (b != B_NONE) {
+            return b;
+        }
+    }
+    return -1;
+}
+
+/* Member 1 is low and the one item, in this slot, heals it: the ring's Item is confirmed, its list not up yet. */
+static int itemConfirmed(int slot, u16 targetFlags) {
+    reset(LEVEL_NORMAL);
+    member(1, 300, 1000);
+    stock(slot, 1, targetFlags, ITEM_HEAL, 20);
+    pcComTurnBegin(0);
+    CHECK(pressWithin(ASKS) == B_DOWN);
+    battleVar2->m2DD_currentActiveBattleMenu = M_ITEM;
+    CHECK(pressWithin(ASKS) == B_CROSS);
+    battleVar1->mCB_drawCommandRing = 0;
+    return 0;
+}
+
+/* The item in slot 0 is taken from the list. The case says what the list and the target cursor do then: `open` is
+ * the list still up, `cursor` the target's shown, on member 0, with both members to choose from. */
+static int itemTaken(u16 targetFlags, int open, int cursor) {
+    if (itemConfirmed(0, targetFlags)) {
+        return 1;
+    }
+    battleVar1->mB7_openMenuType = OPEN_ITEM;
+    CHECK(pressWithin(ASKS) == B_CROSS);
+    battleVar1->mB7_openMenuType = open ? OPEN_ITEM : 0;
+    battleVar1->mC6_isTargetSelectionCursorVisible = (u8)cursor;
+    abilityTargetBitmask = 3;
+    abilitySelectedTarget = 0;
+    return 0;
+}
+
+/* (a) Two columns: down by rows, right for an odd slot, Cross. */
+static int listRows(void) {
+    static const int way[3][5] = {{5, B_DOWN, B_DOWN, B_RIGHT, B_CROSS}, {4, B_DOWN, B_DOWN, B_CROSS}, {0, B_CROSS}};
+    int i;
+    int k;
+    for (i = 0; i < 3; i++) {
+        if (itemConfirmed(way[i][0], 0)) {
+            return 1;
+        }
+        battleVar1->mB7_openMenuType = OPEN_ITEM;
+        for (k = 1; k < 5; k++) {
+            CHECK(pressWithin(ASKS) == way[i][k]);
+            if (way[i][k] == B_CROSS) {
+                break;
+            }
+        }
+    }
+    return 0;
+}
+
+/* (b) Nothing is pressed while the list scrolls, nor before it opens; one that never opens is given up. */
+static int listWaits(void) {
+    if (itemConfirmed(4, 0)) {
+        return 1;
+    }
+    battleVar1->mB7_openMenuType = OPEN_ITEM;
+    CHECK(pressWithin(ASKS) == B_DOWN);
+    battleMenuScrollRequest = 1;
+    CHECK(pressWithin(ASKS) == -1);
+    battleMenuScrollRequest = 0;
+    CHECK(pressWithin(1) == B_DOWN);
+
+    if (itemConfirmed(0, 0)) {
+        return 1;
+    }
+    CHECK(pressWithin(300) == -1);
+    CHECK(!logHas("the list did not open"));
+    CHECK(pressWithin(ASKS) == B_CANCEL);
+    CHECK(logHas("the list did not open"));
+    return 0;
+}
+
+/* (c) The item's target: the cursor's move to ally 1, then Cross, and nothing more; a group has none to go to. */
+static int listTarget(void) {
+    if (itemTaken(0, 0, 1)) {
+        return 1;
+    }
+    slotMoves[0][B_LEFT] = 1;
+    CHECK(pressWithin(ASKS) == B_LEFT);
+    abilitySelectedTarget = 1;
+    CHECK(pressWithin(ASKS) == B_CROSS);
+    battleVar1->mC6_isTargetSelectionCursorVisible = 0;
+    CHECK(pressWithin(ASKS) == -1);
+
+    if (itemTaken(ITEM_GROUP, 0, 1)) {
+        return 1;
+    }
+    slotMoves[0][B_LEFT] = 1;
+    CHECK(pressWithin(ASKS) == B_CROSS);
+    return 0;
+}
+
+/* (d) Given up: no move leads to the ally; the list stays up; the target cursor never shows. */
+static int listRefused(void) {
+    int open;
+    if (itemTaken(0, 0, 1)) {
+        return 1;
+    }
+    CHECK(pressWithin(ASKS) == B_CANCEL);
+    CHECK(logHas("the cursor does not reach the target"));
+
+    for (open = 0; open < 2; open++) {
+        if (itemTaken(0, open, open)) { /* one of the two signs each time */
+            return 1;
+        }
+        slotMoves[0][B_LEFT] = 1;
+        CHECK(pressWithin(ASKS) == B_CANCEL);
+        CHECK(logHas("the choice was refused"));
+    }
+    return 0;
+}
+
+/* The attack's target menu, the cursor on opponent 3 (1000 HP), with 4, 5 and 6 at 500, 200 and 800 HP listed too.
+ * Cross is closed and 2 AP are left: the attack is one Square. */
+static void attackMenu(int level) {
+    int i;
+    reset(level);
+    member(4, 500, 1000);
+    member(5, 200, 1000);
+    member(6, 800, 1000);
+    for (i = 0; i < 4; i++) {
+        targetsPerPriority[i] = (u8)(3 + i);
+    }
+    battleVar2->m0_entityMenus[0].m1C_isCommandEnabled[C_CROSS] = 1;
+    battleVar2->m2D4_remainingAP = 2;
+    battleVar2->m2DD_currentActiveBattleMenu = M_TARGET;
+    battleVar2->m2E8_currentTarget = 3;
+    pcComTurnBegin(0);
+}
+
+/* (e) Whom it attacks, each in a direction of its own: Normal the one with the least HP, Easy the one rand() names. */
+static int attackTarget(void) {
+    static const int direction[3] = {B_RIGHT, B_DOWN, B_LEFT}; /* to 4, 5 and 6 */
+    int easy;
+    int i;
+    for (easy = 0; easy < 4; easy++) {
+        attackMenu(easy ? LEVEL_EASY : LEVEL_NORMAL);
+        for (i = 0; i < 3; i++) {
+            slotMoves[3][direction[i]] = (u8)(4 + i);
+        }
+        randScript[0] = 99; /* Easy: no Ether in place of the attack, */
+        randScript[1] = easy; /* then its place in the list, 3 first */
+        randCount = 2;
+        CHECK(pressWithin(ASKS) == (easy ? direction[easy - 1] : B_DOWN));
+        CHECK(logHas("COM: entity 0 plans an attack"));
+    }
+    return 0;
+}
+
+/* (f) The shortest way from 3 to 4 is by 5, not by 6 and 7; an opponent no move leads to: the one under the cursor. */
+static int attackWay(void) {
+    attackMenu(LEVEL_NORMAL);
+    member(4, 100, 1000);
+    slotMoves[3][B_RIGHT] = 5;
+    slotMoves[3][B_LEFT] = 6;
+    slotMoves[5][B_DOWN] = 4;
+    slotMoves[6][B_DOWN] = 7;
+    slotMoves[7][B_DOWN] = 4;
+    CHECK(pressWithin(ASKS) == B_RIGHT);
+    battleVar2->m2E8_currentTarget = 5;
+    CHECK(pressWithin(ASKS) == B_DOWN);
+    battleVar2->m2E8_currentTarget = 4;
+    CHECK(pressWithin(ASKS) == B_SQUARE);
+
+    attackMenu(LEVEL_NORMAL);
+    CHECK(pressWithin(ASKS) == B_SQUARE);
+    return 0;
+}
+
+/* ---- an attack's hits on foot (xg-ov3fs): a Deathblow's string and its finisher, else hits to the AP's end ---- */
+
+#define M_ATTACK 1
+#define IN_TRIANGLE 2 /* a sequence's inputs; 0xFF ends it */
+#define IN_SQUARE 3
+
+/* Three Deathblows made up for this test, by their places among the 13 sequences; a place is its ability bit too.
+ * With the finisher A is Triangle, Triangle (5 AP), B Triangle, Square (6 AP) and C Square, Triangle (6 AP). */
+enum { AT_B = 1, AT_A = 4, AT_C = 9 };
+#define BIT_A (0x8000 >> AT_A)
+#define BIT_B (0x8000 >> AT_B)
+#define BIT_C (0x8000 >> AT_C)
+
+/* The attack's opponent is confirmed and this many AP are left: the hits are next. */
+static void hitsReady(int level, int learned, int ap) {
+    static u8 inputs[13][7];
+    static u8 abilityBits[13];
+    int k;
+    memset(inputs, 0xFF, sizeof inputs);
+    for (k = 0; k < 13; k++) {
+        deathblowInputSequences[k] = inputs[k];
+        abilityBits[k] = (u8)k;
+    }
+    inputs[AT_A][0] = inputs[AT_A][1] = inputs[AT_B][0] = inputs[AT_C][1] = IN_TRIANGLE;
+    inputs[AT_B][1] = inputs[AT_C][0] = IN_SQUARE;
+    deathblowAbilityIdsByLoadout[0] = abilityBits;
+    reset(level);
+    gameState.m16C0_abilities[0].m0_unlockedAbilitiesBitField[0] = (u16)learned;
+    battleVar2->m2DD_currentActiveBattleMenu = M_TARGET;
+    battleVar2->m2E9_targetConfirmed = 1;
+    battleVar2->m2D4_remainingAP = (u8)ap;
+    randScript[0] = 99; /* no Ether in place of the attack */
+    randCount = 1;
+    pcComTurnBegin(0);
+}
+
+/* The COM's next button: a hit the battle takes spends its AP, one that is lost does not. */
+static int hit(int taken) {
+    int b = pressWithin(ASKS);
+    if (taken) {
+        battleVar2->m2D4_remainingAP -= b == B_TRIANGLE ? 1 : b == B_SQUARE ? 2 : b == B_CROSS ? 3 : 0;
+    }
+    return b;
+}
+
+/* (g) Which hits, each one taken: until the AP are spent, or to the Cancel that keeps the rest. */
+static int attackHits(void) {
+    static const struct {
+        int level, learned, ap;
+        int closed;    /* the attack button that is closed, -1 none */
+        int loadout;
+        int random[3]; /* rand()'s values after the plan's */
+        int way[4];
+        int kept;
+    } cases[] = {
+        /* the dearest learned Deathblow the AP pay for */
+        {LEVEL_NORMAL, BIT_A | BIT_B, 7, -1, 0, {0}, {B_TRIANGLE, B_SQUARE, B_CROSS, B_CANCEL}, 1},
+        {LEVEL_NORMAL, BIT_A | BIT_B, 5, -1, 0, {0}, {B_TRIANGLE, B_TRIANGLE, B_CROSS}, 0},
+        /* none: not learned; Triangle closed, which both strings have; Cross closed, the finisher */
+        {LEVEL_NORMAL, 0, 7, -1, 0, {0}, {B_CROSS, B_CROSS, B_TRIANGLE}, 0},
+        {LEVEL_NORMAL, BIT_A | BIT_B, 7, C_TRIANGLE, 0, {0}, {B_CROSS, B_CROSS, B_CANCEL}, 1},
+        {LEVEL_NORMAL, BIT_A | BIT_B, 7, C_CROSS, 0, {0}, {B_SQUARE, B_SQUARE, B_SQUARE, B_TRIANGLE}, 0},
+        /* two of equal cost: the later one when rand() is odd */
+        {LEVEL_NORMAL, BIT_B | BIT_C, 6, -1, 0, {0}, {B_TRIANGLE, B_SQUARE, B_CROSS}, 0},
+        {LEVEL_NORMAL, BIT_B | BIT_C, 6, -1, 0, {1}, {B_SQUARE, B_TRIANGLE, B_CROSS}, 0},
+        /* Easy: 99 is no Deathblow, then 1 + value % 3 AP for each hit */
+        {LEVEL_EASY, BIT_A | BIT_B, 3, -1, 0, {99, 0, 1}, {B_TRIANGLE, B_SQUARE}, 0},
+        /* a loadout past the tables reads the first one */
+        {LEVEL_NORMAL, BIT_A | BIT_C, 6, -1, 12, {0}, {B_SQUARE, B_TRIANGLE, B_CROSS}, 0},
+    };
+    int i;
+    int k;
+    for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        hitsReady(cases[i].level, cases[i].learned, cases[i].ap);
+        battleEntities.m0_entities[0].m0_base.m56_battleCommandLoadout = (u8)cases[i].loadout;
+        if (cases[i].closed >= 0) {
+            battleVar2->m0_entityMenus[0].m1C_isCommandEnabled[cases[i].closed] = 1;
+        }
+        memcpy(&randScript[1], cases[i].random, sizeof cases[i].random);
+        randCount = 4;
+        for (k = 0; k < 4 && battleVar2->m2D4_remainingAP > 0; k++) {
+            CHECK(hit(1) == cases[i].way[k]);
+            if (cases[i].way[k] == B_CANCEL) {
+                break;
+            }
+        }
+        CHECK(battleVar2->m2D4_remainingAP == cases[i].kept);
+    }
+    return 0;
+}
+
+/* (h) A press that is lost: the same button until its AP are seen spent, then the next one. */
+static int attackLost(void) {
+    hitsReady(LEVEL_NORMAL, BIT_B, 7);
+    CHECK(hit(0) == B_TRIANGLE);
+    CHECK(hit(0) == B_TRIANGLE);
+    CHECK(hit(1) == B_TRIANGLE);
+    CHECK(hit(0) == B_SQUARE);
+    CHECK(hit(1) == B_SQUARE);
+    CHECK(hit(1) == B_CROSS);
+    return 0;
+}
+
+/* (i) Never taken: the first press and 120 more, then the attack is given up, and from the ring it defends. */
+static int attackNeverTaken(void) {
+    int presses;
+    int b = B_NONE;
+    hitsReady(LEVEL_NORMAL, BIT_B, 7);
+    for (presses = 0; presses < 200 && (b = hit(0)) == B_TRIANGLE; presses++) {
+        logCount = 0; /* a line for each press would fill the log */
+    }
+    CHECK(presses == 121);
+    CHECK(b == B_CANCEL);
+    CHECK(logHas("COM: entity 0: attack button 6 was not taken"));
+    battleVar1->mCB_drawCommandRing = 1;
+    battleVar2->m2DD_currentActiveBattleMenu = M_ATTACK;
+    CHECK(pressWithin(ASKS) == B_LEFT);
+    battleVar2->m2DD_currentActiveBattleMenu = M_DEFEND;
+    CHECK(pressWithin(ASKS) == B_CROSS);
+    return 0;
+}
 #endif
 
 int main(void) {
 #ifndef _WIN32
     if (revive() || heal() || selfOnly() || combo() || defend() || gearRepair() || gearBooster() || gearCharge() ||
-        gearDeathblow() || gearInfinity() || giveUps()) {
+        gearDeathblow() || gearInfinity() || giveUps() || listRows() || listWaits() || listTarget() || listRefused() ||
+        attackTarget() || attackWay() || attackHits() || attackLost() || attackNeverTaken()) {
         return 1;
     }
 #endif

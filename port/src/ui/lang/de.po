@@ -14923,6 +14923,21 @@ msgstr "Dieses gespeicherte Slang-Preset löschen? Der Shader-Ordner bleibt unve
 msgid "Could not delete the saved slang preset."
 msgstr "Das gespeicherte Slang-Preset konnte nicht gelöscht werden."
 
+msgid "Export slang preset"
+msgstr "Slang-Preset exportieren"
+
+msgid "A slang preset file cannot hold this preset's path or settings."
+msgstr "Eine Slang-Preset-Datei kann den Pfad oder die Einstellungen dieses Presets nicht aufnehmen."
+
+msgid "There is no folder for the file: the save folder cannot be used or is inside the shader folder."
+msgstr "Es gibt keinen Ordner für die Datei: Der Speicherordner ist nicht nutzbar oder liegt im Shader-Ordner."
+
+msgid "Could not write the slang preset file."
+msgstr "Die Slang-Preset-Datei konnte nicht geschrieben werden."
+
+msgid "Export slang preset writes the chosen preset, as it was saved, to a .slangp file in the save folder, for another program that loads slang presets. Put the file in a folder of its own at the top of the shader collection, beside crt. The PS1's resolution is not in the file: set it in the other program."
+msgstr "Slang-Preset exportieren schreibt das gewählte Preset so, wie es gespeichert wurde, als .slangp-Datei in den Speicherordner, für ein anderes Programm, das Slang-Presets lädt. Lege die Datei in einen eigenen Ordner ganz oben in der Shader-Sammlung, neben crt. Die PS1-Auflösung steht nicht in der Datei: Stelle sie im anderen Programm ein."
+
 msgid "PlayStation"
 msgstr "PlayStation"
 

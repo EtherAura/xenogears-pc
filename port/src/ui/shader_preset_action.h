@@ -31,34 +31,39 @@ inline bool samePath(const char* a, const char* b) {
     }
 }
 
-// How many of the parameters in `list` (name=value;...) the picture's preset has
-// otherwise (each as the preset clamps it); apply: set them.
-inline int paramsDiffer(const char* list, bool apply) {
-    int differ = 0;
+// take(name, value, number) for each parameter in `list` (name=value;...) whose value is a number.
+template <typename Take>
+void eachParam(const char* list, Take take) {
     const char* next;
     for (const char* s = list; *s != '\0'; s = next) {
         const char* end = strchr(s, ';');
         if (end == nullptr) end = s + strlen(s);
         next = *end != '\0' ? end + 1 : end;
         const char* eq = (const char*)memchr(s, '=', (size_t)(end - s));
-        if (eq != nullptr) {
-            std::string name(s, (size_t)(eq - s));
-            std::string value(eq + 1, end);
-            char* tail;
-            float v = strtof(value.c_str(), &tail);
-            if (tail == value.c_str() || !std::isfinite(v)) continue;
-            for (int i = 0; i < shaderChainParamCount(); i++) {
-                const SlangParam* p = shaderChainParam(i);
-                if (p == NULL || name != p->name) continue;
-                float want = v < p->min ? p->min : v > p->max ? p->max : v;
-                if (p->value != want) {
-                    differ++;
-                    if (apply) shaderChainSetParam(i, want);
-                }
-                break;
-            }
-        }
+        if (eq == nullptr) continue;
+        const std::string name(s, (size_t)(eq - s)), value(eq + 1, end);
+        char* tail;
+        const float v = strtof(value.c_str(), &tail);
+        if (tail != value.c_str() && std::isfinite(v)) take(name, value, v);
     }
+}
+
+// How many of the parameters in `list` (name=value;...) the picture's preset has
+// otherwise (each as the preset clamps it); apply: set them.
+inline int paramsDiffer(const char* list, bool apply) {
+    int differ = 0;
+    eachParam(list, [&](const std::string& name, const std::string&, float v) {
+        for (int i = 0; i < shaderChainParamCount(); i++) {
+            const SlangParam* p = shaderChainParam(i);
+            if (p == NULL || name != p->name) continue;
+            float want = v < p->min ? p->min : v > p->max ? p->max : v;
+            if (p->value != want) {
+                differ++;
+                if (apply) shaderChainSetParam(i, want);
+            }
+            break;
+        }
+    });
     return differ;
 }
 
@@ -156,8 +161,9 @@ inline SaveShaderResult modifyPictureShader(const SettingsShaderPreset& original
     return SaveShaderResult::WriteFailed;
 }
 
-inline bool savedShaderExists(const std::string& folder, const char* file) {
-    if (folder.empty()) return false;
+// The file's path from the folder it is in, with '/' on every system; "" when it is not in it.
+inline std::string pathInFolder(const std::string& folder, const char* file) {
+    if (folder.empty()) return "";
     namespace fs = std::filesystem;
     std::error_code error;
     auto absolutePath = [&](const char* utf8) {
@@ -170,15 +176,20 @@ inline bool savedShaderExists(const std::string& folder, const char* file) {
         return std::string(path.begin(), path.end());
     };
     std::string root = absolutePath(folder.c_str());
-    if (error || root.empty()) return false;
+    if (error || root.empty()) return "";
     if (root.back() != '/') root += '/';
     std::string path = absolutePath(file);
-    if (error || path.size() <= root.size()) return false;
+    if (error || path.size() <= root.size()) return "";
 #ifdef _WIN32
-    if (!samePath(root.c_str(), path.substr(0, root.size()).c_str())) return false;
+    if (!samePath(root.c_str(), path.substr(0, root.size()).c_str())) return "";
 #else
-    if (path.compare(0, root.size(), root) != 0) return false;
+    if (path.compare(0, root.size(), root) != 0) return "";
 #endif
+    return path.substr(root.size());
+}
+
+inline bool savedShaderExists(const std::string& folder, const char* file) {
+    if (pathInFolder(folder, file).empty()) return false;
     SDL_PathInfo info;
     return SDL_GetPathInfo(file, &info) && info.type == SDL_PATHTYPE_FILE;
 }
@@ -199,6 +210,134 @@ inline SavedShaderResult chooseSavedShader(const std::string& folder, const Sett
     shaderChainSetNative(preset.native);
     settingsShaderPresetSelect(preset.name);
     return SavedShaderResult::Loaded;
+}
+
+// ---- a saved preset as a .slangp file for another program -----------------------------------
+// The file is for a folder of its own at the top of the shader collection, as the port's own are
+// (tools/shader_presets.py): its paths start with ../
+
+// Missing: the original is not in the shader folder. NotHeld: the format has no way to write its path or a
+// parameter. NoFolder: no save folder, or one inside the shader folder, where the port writes nothing.
+enum class ExportShaderResult { Missing, NotHeld, NoFolder, WriteFailed, Exported };
+
+// Where the files go, with the separator at its end ("": no save folder).
+inline std::string shaderExportFolder() {
+    char* saves = userFolder();
+    std::string folder = saves != nullptr ? saves : "";
+    SDL_free(saves);
+    if (!folder.empty()) folder += std::string("slang-presets") + folder.back();
+    return folder;
+}
+
+// The file's text, from the original's path in the shader folder and the entry's parameters; "": NotHeld.
+inline std::string exportedShaderText(const std::string& original, const char* params) {
+    // Text in quotes ends at the next quote or line, and a path's '\' separates names as '/' does.
+    if (original.find_first_of("\"\\\r\n") != std::string::npos || strpbrk(params, "\"\r\n") != nullptr) return "";
+    const auto endsIn = [&](const char* type) {
+        const size_t n = strlen(type);
+        return original.size() >= n && SDL_strcasecmp(original.c_str() + original.size() - n, type) == 0;
+    };
+    std::string text;
+    if (endsIn(".slangp")) {
+        text = "#reference \"../" + original + "\"\n";
+    } else if (endsIn(".slang")) {
+        // As the port runs a shader by itself: one pass, all of its settings unset. The port does not smooth the
+        // picture for such a pass; another program may, so the file says it.
+        text = "shaders = \"1\"\nshader0 = \"../" + original + "\"\nfilter_linear0 = \"false\"\n";
+    } else {
+        return "";
+    }
+    bool held = true;
+    eachParam(params, [&](const std::string& name, const std::string& value, float) {
+        if (name.empty()) return;
+        held = held && name[0] != '#'; // (its line would be a comment)
+        text += name + " = \"" + value + "\"\n";
+    });
+    return held ? text : "";
+}
+
+// A name the player typed as a file name without its type, for Windows, Linux and Android alike: characters
+// one of them refuses are '_', and no dot or space is at either end.
+inline std::string safeFileName(const std::string& name) {
+    constexpr size_t LONGEST = 120; // bytes: room for exportedShaderFile's mark and types on every system
+    std::string safe;
+    const char* next = name.c_str();
+    while (const Uint32 c = SDL_StepUTF8(&next, nullptr)) { // (U+FFFD for a byte that is not UTF-8)
+        if (safe.empty() && (c == ' ' || c == '.')) continue;
+        char text[4];
+        size_t size = (size_t)(SDL_UCS4ToUTF8(c, text) - text);
+        if (c < 0x20 || (c >= 0x7F && c < 0xA0) || (c < 0x7F && strchr("<>:\"/\\|?*", (int)c) != nullptr)) {
+            text[0] = '_';
+            size = 1;
+        }
+        if (safe.size() + size > LONGEST) break;
+        safe.append(text, size);
+    }
+    while (!safe.empty() && (safe.back() == ' ' || safe.back() == '.')) safe.pop_back();
+    if (safe.empty()) return "preset";
+
+    // Windows takes these for devices, whatever follows a dot.
+    std::string base = safe.substr(0, safe.find('.'));
+    while (!base.empty() && base.back() == ' ') base.pop_back();
+    bool device = false;
+    for (const char* reserved : {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}) {
+        device |= SDL_strcasecmp(base.c_str(), reserved) == 0;
+    }
+    for (const char* port : {"COM", "LPT"}) {
+        for (const char* digit : {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\xC2\xB9", "\xC2\xB2", "\xC2\xB3"}) {
+            device |= SDL_strcasecmp(base.c_str(), (std::string(port) + digit).c_str()) == 0;
+        }
+    }
+    return device ? "_" + safe : safe;
+}
+
+// The entry's file in the export folder: its name where that is a safe file name as it stands. Any other gets a
+// mark made from the whole name, so that two entries never share a file and each finds its own again.
+inline std::string exportedShaderFile(const std::string& exports, const std::string& name) {
+    const std::string safe = safeFileName(name);
+    char mark[16];
+    SDL_snprintf(mark, sizeof mark, "-%08x", (unsigned)SDL_crc32(0, name.data(), name.size()));
+    const size_t n = strlen(mark);
+    const bool likeMarked = safe.size() > n && safe[safe.size() - n] == '-' &&
+                            safe.find_first_not_of("0123456789abcdefABCDEF", safe.size() - n + 1) == std::string::npos;
+    const std::string marked = safe + mark + ".slangp", plain = safe + ".slangp";
+    if (safe != name || likeMarked) return marked;
+
+    // Names that differ in case only are one file on Windows and Android: the later one gets the mark.
+    struct Search {
+        const char* name;
+        bool taken;
+    } search{plain.c_str(), false};
+    SDL_EnumerateDirectory(
+        exports.c_str(),
+        [](void* user, const char*, const char* file) {
+            Search* s = (Search*)user;
+            s->taken = SDL_strcasecmp(file, s->name) == 0 && strcmp(file, s->name) != 0;
+            return s->taken ? SDL_ENUM_SUCCESS : SDL_ENUM_CONTINUE;
+        },
+        &search);
+    return search.taken ? marked : plain;
+}
+
+// Write the entry as it was saved, over its own earlier file; file: where it is ("" unless Exported).
+inline ExportShaderResult exportSavedShader(const std::string& folder, const SettingsShaderPreset& preset,
+                                            std::string& file) {
+    file.clear();
+    if (!savedShaderExists(folder, preset.file)) return ExportShaderResult::Missing;
+    const std::string text = exportedShaderText(pathInFolder(folder, preset.file), preset.params);
+    if (text.empty()) return ExportShaderResult::NotHeld;
+    const std::string exports = shaderExportFolder();
+    if (exports.empty()) return ExportShaderResult::NoFolder;
+    const std::string path = exports + exportedShaderFile(exports, preset.name), temp = path + ".tmp";
+    if (!pathInFolder(folder, path.c_str()).empty()) return ExportShaderResult::NoFolder;
+    // Replaced in one step: a write that fails leaves the earlier file.
+    if (!SDL_CreateDirectory(exports.c_str()) || !SDL_SaveFile(temp.c_str(), text.data(), text.size()) ||
+        !SDL_RenamePath(temp.c_str(), path.c_str())) {
+        SDL_RemovePath(temp.c_str());
+        return ExportShaderResult::WriteFailed;
+    }
+    file = path;
+    return ExportShaderResult::Exported;
 }
 
 } // namespace menu

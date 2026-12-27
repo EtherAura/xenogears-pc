@@ -257,7 +257,7 @@ static const float cloudDark[] = {0, 0.24f, 0.38f, 0.52f};
  * level (Medium is the former Subtle, Strong the former Medium, and Subtle
  * half as dark as Medium), a patch's width (PS1 pixels, at the
  * focus distance when the room starts) and the drift, in patches a second. */
-static const float leafDark[] = {0, 0.21f, 0.42f, 0.62f};
+static const float leafDark[] = {0, 0.105f, 0.21f, 0.42f};
 #define LEAF_PICTURE 22.0f
 #define LEAF_DRIFT_ALONG (0.35 / 22.0)
 #define LEAF_DRIFT_ACROSS (0.15 / 22.0)

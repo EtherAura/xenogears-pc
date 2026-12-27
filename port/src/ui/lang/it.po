@@ -14977,6 +14977,21 @@ msgstr "Eliminare questo preset slang salvato? La cartella degli shader rimane i
 msgid "Could not delete the saved slang preset."
 msgstr "Impossibile eliminare il preset slang salvato."
 
+msgid "Export slang preset"
+msgstr "Esporta preset slang"
+
+msgid "A slang preset file cannot hold this preset's path or settings."
+msgstr "Un file di preset slang non può contenere il percorso o le impostazioni di questo preset."
+
+msgid "There is no folder for the file: the save folder cannot be used or is inside the shader folder."
+msgstr "Non c'è una cartella per il file: la cartella dei salvataggi non è utilizzabile o si trova nella cartella degli shader."
+
+msgid "Could not write the slang preset file."
+msgstr "Impossibile scrivere il file del preset slang."
+
+msgid "Export slang preset writes the chosen preset, as it was saved, to a .slangp file in the save folder, for another program that loads slang presets. Put the file in a folder of its own at the top of the shader collection, beside crt. The PS1's resolution is not in the file: set it in the other program."
+msgstr "Esporta preset slang scrive il preset scelto, così com'è stato salvato, in un file .slangp nella cartella dei salvataggi, per un altro programma che carica preset slang. Metti il file in una cartella a sé alla radice della raccolta di shader, accanto a crt. La risoluzione della PS1 non è nel file: impostala nell'altro programma."
+
 msgid "PlayStation"
 msgstr "PlayStation"
 

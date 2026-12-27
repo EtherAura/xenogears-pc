@@ -13684,6 +13684,21 @@ msgstr "删除此已保存的 slang 预设？着色器文件夹保持不变。"
 msgid "Could not delete the saved slang preset."
 msgstr "无法删除已保存的 slang 预设。"
 
+msgid "Export slang preset"
+msgstr "导出 slang 预设"
+
+msgid "A slang preset file cannot hold this preset's path or settings."
+msgstr "slang 预设文件无法保存此预设的路径或设置。"
+
+msgid "There is no folder for the file: the save folder cannot be used or is inside the shader folder."
+msgstr "没有可存放此文件的文件夹：存档文件夹无法使用，或位于着色器文件夹内。"
+
+msgid "Could not write the slang preset file."
+msgstr "无法写入 slang 预设文件。"
+
+msgid "Export slang preset writes the chosen preset, as it was saved, to a .slangp file in the save folder, for another program that loads slang presets. Put the file in a folder of its own at the top of the shader collection, beside crt. The PS1's resolution is not in the file: set it in the other program."
+msgstr "“导出 slang 预设”会将所选预设按保存时的内容写入存档文件夹中的 .slangp 文件，供其他可加载 slang 预设的程序使用。请在着色器合集的最上层、crt 旁边新建一个文件夹来存放此文件。文件不包含 PS1 的分辨率：请在那个程序中设置。"
+
 msgid "PlayStation"
 msgstr "PlayStation"
 

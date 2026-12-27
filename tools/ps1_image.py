@@ -352,8 +352,10 @@ def check_output(out: Path, force: bool, inputs: list[Path]) -> Path:
 
 
 def write_image(source: Path, sectors: dict[int, bytes], out: Path, cue: Path) -> None:
-    """The source with these sectors in place of its own. Both files get their names only once they are whole."""
+    """The source with these sectors in place of its own. Both files get their names only once they are whole, and both
+    or neither: when the second cannot have its name, the files that were there (--force) are there again."""
     new_out, new_cue = (path.with_name(f".{path.name}.{os.getpid()}.part") for path in (out, cue))
+    old_out = out.with_name(f".{out.name}.{os.getpid()}.old")
     try:
         with open(source, "rb") as old, open(new_out, "xb") as new:
             shutil.copyfileobj(old, new, 1 << 22)
@@ -361,8 +363,18 @@ def write_image(source: Path, sectors: dict[int, bytes], out: Path, cue: Path) -
                 new.seek(lba * RAW_SECTOR)
                 new.write(raw)
         new_cue.write_text(f'FILE "{out.name}" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n')
-        os.replace(new_out, out)
-        os.replace(new_cue, cue)
+        replaced = os.path.lexists(out)
+        if replaced:
+            os.replace(out, old_out)  # Set aside, not removed, until the .cue has its name too.
+        try:
+            os.replace(new_out, out)
+            os.replace(new_cue, cue)
+        except BaseException:
+            out.unlink(missing_ok=True)
+            if replaced:
+                os.replace(old_out, out)
+            raise
+        old_out.unlink(missing_ok=True)
     finally:
         new_out.unlink(missing_ok=True)
         new_cue.unlink(missing_ok=True)
@@ -372,10 +384,21 @@ def manifest(version: str) -> dict:
     return yaml.safe_load((ROOT / "config" / version / "disc.yaml").read_text())
 
 
+def identify(disc: Image, version: str) -> dict:
+    """The image's identity, once it is a disc this tool writes modules into."""
+    info = disc.identity()
+    verdict = port_identity(info, version)
+    if verdict != "pass":
+        raise ValueError(f"{disc.given} is not the {version} release's disc: {verdict.removeprefix('fail: ')}")
+    if (version, info["disc"]) not in SUPPORTED:
+        raise ValueError(f"{disc.given}: Disc {info['disc']} is not supported yet")
+    return info
+
+
 def rebuild(version: str, image: Path, files: dict[str, Path], out: Path, force: bool = False,
             entries: dict[str, dict] | None = None) -> list[str]:
-    """Write `out` and its .cue: the image with these module files in it. ValueError or OSError, and no file, when that
-    cannot be done. entries: the modules by name (config/<version>/disc.yaml's)."""
+    """Write `out` and its .cue: the image with these module files in it. ValueError or OSError, and no new file, when
+    that cannot be done. entries: the modules by name (config/<version>/disc.yaml's)."""
     if version not in {v for v, _ in SUPPORTED}:
         raise ValueError(f"the {version} release is not supported yet")
     entries = entries or {e["name"]: e for e in manifest(version)["files"]}
@@ -383,12 +406,7 @@ def rebuild(version: str, image: Path, files: dict[str, Path], out: Path, force:
         if name not in entries:
             raise ValueError(f"no module {name}: one of {', '.join(entries)}")
     with Image(image) as disc:
-        info = disc.identity()
-        verdict = port_identity(info, version)
-        if verdict != "pass":
-            raise ValueError(f"{image} is not the {version} release's disc: {verdict.removeprefix('fail: ')}")
-        if (version, info["disc"]) not in SUPPORTED:
-            raise ValueError(f"{image}: Disc {info['disc']} is not supported yet")
+        info = identify(disc, version)
         cue = check_output(out, force, [image, bin_path(image), *files.values()])
         sectors, lines = plan(disc, entries, {name: path.read_bytes() for name, path in files.items()})
         write_image(disc.path, sectors, out, cue)

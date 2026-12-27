@@ -1,0 +1,6 @@
+#reference "../crt/crt-easymode.slangp"
+SHARPNESS_V = "1.0"
+MASK_STRENGTH = "0.3"
+SCANLINE_STRENGTH = "1.0"
+BRIGHT_BOOST = "1.25"
+SHARPNESS_H = "1.0"

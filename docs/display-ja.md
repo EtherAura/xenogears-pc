@@ -64,6 +64,8 @@ F1 で設定メニューが開きます（ゲームパッドでは Guide ボタ�
 
 「おすすめ（Recommended）」には、シェーダーのフォルダにある CRT のプリセットが、いちばんくっきりしたものからいちばんぼやけたものの順に 9 種類並びます（CRT-Geom、CRT-Easymode、CRT-Hyllian、CRT-Lottes、CRT-Royale、CRT-Guest-Advanced、CRT-Consumer、CRT-Guest-Advanced NTSC、NewPixie）。それぞれにくっきり（Sharp）・標準（Standard）・やわらか（Soft）の 3 つがあり、Xenogears に合わせた設定つきです（平らな画面、ブラウン管のふちなし、PS1 の解像度の絵）。設定を変えたあとは「おすすめの設定を使う（Use its settings）」で元に戻ります。**F1 → 画面 → シェーダー → おすすめ（Recommended）**。
 
+同じ見た目は、slang プリセットを読み込める PS1・PS2 のエミュレーター用に、[slang プリセットのファイル](../shader-presets/slang)としても用意しています。自分で保存した slang プリセットも同じように使えます。「おすすめ」でそのプリセットを選び、「slangプリセットを書き出す（Export slang preset）」を使うと、セーブフォルダ（**F1 → メモリーカード（Memory cards） → セーブフォルダ（Save folder）**）の `slang-presets` に `.slangp` ファイルとして書き出します。
+
 ## テレビの色
 
 ブラウン管テレビは、PlayStation の色を今のディスプレイと同じようには映していませんでした。テレビにはそれぞれの白（日本のテレビやたいていのテレビの青みの強い設定ではおよそ 9300 K で、スタジオモニターの 6500 K より青い白）、ブラウン管の原色、色あいと色の濃さのつまみ、3 本の電子ビームそれぞれの強さがありました。「テレビの色（TV colour）」は、シェーダーより前に絵をそのすべてに通します。そのため CRT のプリセットにも、テレビの色になった絵が渡ります。「テレビの種類（Television）」でまとめて設定できます。家庭用テレビ（Consumer TV）、スタジオモニター（Studio monitor）、古びたテレビ（Worn TV。赤が弱まり、緑も半分になった古いテレビで、ブラウン管を写した写真によくある色です。シェバトのラベンダー色のバリアが青くなります）から選びます。原作どおり（Faithful）と強化版（Enhanced）のプリセットではオンになります。**F1 → 画面 → テレビの色（TV colour）**。

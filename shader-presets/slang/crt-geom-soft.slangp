@@ -1,0 +1,7 @@
+#reference "../crt/crt-geom.slangp"
+CURVATURE = "0"
+cornersize = "0.001"
+interlace_detect = "0"
+scanline_weight = "0.3"
+DOTMASK = "0.3"
+SHARPER = "1"

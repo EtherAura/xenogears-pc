@@ -1148,9 +1148,11 @@ xg_port_test(gameplay_fieldmechatargettest src/game/field/test/fieldmechatargett
     $<TARGET_OBJECTS:gameplay_fieldmechatarget_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
-# The field/world-map encounter countdowns.
+# The field/world-map encounter countdowns, and the field roll's music.
 xg_gameplay_code(gameplay_encounter_code "${XG_GAME_ROOT}/src/field/f_80078B5C.c"
-    "${XG_GAME_ROOT}/src/field/f_80086D8C.c" "${XG_GAME_ROOT}/src/worldmap/w_800736DC.c")
+    "${XG_GAME_ROOT}/src/field/f_80086D8C.c" "${XG_GAME_ROOT}/src/worldmap/w_800736DC.c"
+    "${XG_GAME_ROOT}/src/main/sequencer.c" "${CMAKE_CURRENT_SOURCE_DIR}/src/game/main/songkind.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/game/main/battlemusic.c")
 # The world map's encounter timer asks for Perfect Works' half encounters and story mode (system/perfectworks.c).
 xg_gameplay_test(gameplay_encountertest SOURCES src/system/test/gameplaytest.c
     PORT src/system/perfectworks.c src/system/pwsig.c GAME gameplay_encounter_code)
@@ -1854,7 +1856,7 @@ xg_port_test(ui_arena_saverefreshtest src/ui/test/arena_saverefreshtest.cpp src/
 xg_port_test(ui_arena_partyreasontest src/ui/test/arena_partyreasontest.cpp src/ui/arena_saves.cpp CXX GC
     INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
 xg_port_test(ui_shader_presettest src/ui/test/shader_presettest.cpp CXX
-    PORT src/system/settings.c LIBS SDL3::SDL3)
+    PORT src/system/settings.c src/gpu/slangp.c LIBS SDL3::SDL3)
 
 target_include_directories(ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_IMGUI_DIR}" "${XG_IMGUI_DIR}/backends"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/qrcodegen" "${CMAKE_BINARY_DIR}/gen" "${XG_GAME_ROOT}/include")

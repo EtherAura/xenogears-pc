@@ -106,6 +106,12 @@ variant, with settings made for Xenogears: flat, no tube border, the picture
 at the PS1's resolution. Use its settings puts them back after you change
 them. F1 > Display > Shaders > Recommended.
 
+The same looks are also there as
+[slang preset files](../shader-presets/slang) for PS1 and PS2 emulators that
+load them. A slang preset you saved yourself can go there too: with it chosen in
+Recommended, Export slang preset writes it as a `.slangp` file into
+`slang-presets` in the save folder (F1 > Memory cards > Save folder).
+
 ## TV colour
 
 A CRT television did not show the PlayStation's colours as a modern display

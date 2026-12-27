@@ -453,6 +453,7 @@ found_entry:
     if (found) {
         op9DVar1.m10C_battleMusicId = op9DVar1.mEC_encounterMusicIds[i];
         requestedBattleConfig = i;
+        PC_ONLY(op9DVar1.m10C_battleMusicId = pcFieldBattleMusic(op9DVar1.m10C_battleMusicId));
         PC_ONLY(pcGameplayRandomBattle(i)); /* a random battle, for the reward settings */
         PC_ONLY(pcTransitionBattle(1)); /* Speedup transitions: the battle's way in */
         battleInitVar1 = 0;

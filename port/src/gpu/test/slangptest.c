@@ -82,12 +82,18 @@
  * with the number before "Size" or after it. Another name gives none, nor does a
  * buffer too short for the texture's, which stays as it was.
  *
+ * The port's recommended looks as files for other programs (tools/shader_presets.py), all 27: a copy of each in a
+ * folder beside a small collection's crt/, where the preset it references is one of the test's own, loads, and every
+ * parameter has the value the table in ui/shaders.cpp gives that look, not the shader's. One the look does not name
+ * keeps the shader's.
+ *
  *   slangptest   (its files, slangptest.slang, -other.slang, .slangp, -base.slangp, -second.slangp and .inc, and the
  *                 directory slangptest-sub with presets, shaders, an include and a texture marker in subdirectories,
  *                 go in the current directory, removed again)
  */
 
 #include <SDL3/SDL.h>
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -1393,6 +1399,105 @@ static void sizeNames(void) {
     printf("slangptest: size names: %d checks failed\n", failures - before);
 }
 
+/* The recommended looks' files: where the development repository keeps them, and where the public one does */
+static const char* const lookFolders[] = {XG_ROOT "/tools/publish/repo-port/shader-presets/slang",
+                                          XG_ROOT "/shader-presets/slang"};
+/* The table they are made from: a row's strings are the file, the name, what it is, the common parameters and those
+ * of the three variants */
+#define LOOK_TABLE XG_ROOT "/port/src/ui/shaders.cpp"
+enum { SETUPS = 9, VARIANTS = 3, ROW = 4 + VARIANTS, LOOK_PARAMS = 64 };
+
+/* The strings of C++ text up to a line that starts with "};", cut out in place, adjacent ones as one: how many */
+static int stringsOf(char* s, char** out, int max) {
+    int count = 0, adjacent = 0;
+    char* w = NULL; /* the end of the last one's text */
+    while (*s != '\0' && strncmp(s, "\n};", 3) != 0) {
+        if (*s != '"') {
+            adjacent = adjacent && isspace((unsigned char)*s);
+            s++;
+            continue;
+        }
+        if (!adjacent) {
+            if (count == max) {
+                return max + 1;
+            }
+            out[count++] = w = s + 1;
+        }
+        for (s++; *s != '\0' && *s != '"'; s++) {
+            *w++ = *s;
+        }
+        s += *s == '"';
+        *w = '\0';
+        adjacent = 1;
+    }
+    return count;
+}
+
+/* The shipped file of a row's variant loads from a folder beside crt/, and its parameters have the table's values */
+static void shippedLook(const char* folder, char* const* row, int variant) {
+    static const char* const variants[VARIANTS] = {"sharp", "standard", "soft"};
+    static char names[LOOK_PARAMS][SLANG_NAME];
+    float values[LOOK_PARAMS];
+    char name[128], path[1024], copy[256], base[256], look[1024];
+    char shader[8192] = "#version 450\n#pragma parameter UNNAMED \"Unnamed\" 0.5 0.0 1.0 0.125\n";
+    int params = 0;
+    snprintf(name, sizeof(name), "%.*s-%s.slangp", (int)strcspn(row[0], "."), row[0], variants[variant]);
+    snprintf(look, sizeof(look), "%s;%s", row[3], row[4 + variant]);
+    for (char* item = strtok(look, ";"); item != NULL && params < LOOK_PARAMS; item = strtok(NULL, ";"), params++) {
+        char value[32] = "";
+        int read = sscanf(item, "%63[^=]=%31s", names[params], value);
+        EXPECTF(read == 2, "%s: '%s' in the table is not name=value", name, item);
+        values[params] = (float)atof(value);
+        add(shader, sizeof(shader), "#pragma parameter %s \"Parameter %d\" %g -1000 1000 0.125\n", names[params], params,
+            (double)values[params] + 1.0);
+    }
+    add(shader, sizeof(shader), "%s", STAGES);
+    writeText(SUB "/crt/stub.slang", shader);
+    snprintf(base, sizeof(base), SUB "/crt/%s", row[0]);
+    writeText(base, "shaders = 1\nshader0 = stub.slang\n");
+
+    snprintf(path, sizeof(path), "%s/%s", folder, name);
+    snprintf(copy, sizeof(copy), SUB "/looks/%s", name);
+    int copied = SDL_CopyFile(path, copy);
+    EXPECTF(copied, "cannot copy %s: %s", path, SDL_GetError());
+    if (copied && loads(copy, name)) {
+        EXPECTF(preset.params == params + 1, "%s: %d parameters, want %d", name, preset.params, params + 1);
+        EXPECTF(preset.param[0].value == 0.5f, "%s: UNNAMED %g, want 0.5", name, (double)preset.param[0].value);
+        for (int i = 0; i < params && i + 1 < preset.params; i++) {
+            const SlangParam* p = &preset.param[i + 1];
+            EXPECTF(strcmp(p->name, names[i]) == 0 && p->value == values[i], "%s: %s %.9g, want %s %.9g", name, p->name,
+                    (double)p->value, names[i], (double)values[i]);
+        }
+    }
+    EXPECTF(!copied || remove(copy) == 0, "cannot remove %s", copy);
+    EXPECTF(remove(base) == 0, "cannot remove %s", base);
+    EXPECTF(remove(SUB "/crt/stub.slang") == 0, "cannot remove %s", SUB "/crt/stub.slang");
+}
+
+static void shippedLooks(void) {
+    static const char* const dirs[] = {SUB, SUB "/crt", SUB "/looks"};
+    char* cells[SETUPS * ROW];
+    int before = failures, files = 0;
+    const char* folder = lookFolders[SDL_GetPathInfo(lookFolders[0], NULL) ? 0 : 1];
+    SDL_free(SDL_GlobDirectory(folder, "*.slangp", 0, &files));
+    EXPECTF(files == SETUPS * VARIANTS, "%d looks in %s, want %d", files, folder, SETUPS * VARIANTS);
+    char* source = SDL_LoadFile(LOOK_TABLE, NULL);
+    char* table = source != NULL ? strstr(source, "const RecommendedShader shaders[] = {") : NULL;
+    int count = table != NULL ? stringsOf(table, cells, SETUPS * ROW) : 0;
+    EXPECTF(count == SETUPS * ROW, "%d strings in the table of %s, want %d", count, LOOK_TABLE, SETUPS * ROW);
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        EXPECTF(SDL_CreateDirectory(dirs[i]), "cannot make %s: %s", dirs[i], SDL_GetError());
+    }
+    for (int i = 0; count == SETUPS * ROW && i < SETUPS * VARIANTS; i++) {
+        shippedLook(folder, cells + i / VARIANTS * ROW, i % VARIANTS);
+    }
+    for (size_t i = sizeof(dirs) / sizeof(dirs[0]); i-- > 0;) {
+        EXPECTF(SDL_RemovePath(dirs[i]), "cannot remove %s: %s", dirs[i], SDL_GetError());
+    }
+    SDL_free(source);
+    printf("slangptest: %d shipped looks: %d checks failed\n", files, failures - before);
+}
+
 int main(void) {
     longTexts();
     items();
@@ -1415,6 +1520,7 @@ int main(void) {
     mainSpacing();
     shortBuffers();
     sizeNames();
+    shippedLooks();
     slangFree(&preset);
     EXPECTF(remove(SCRATCH) == 0, "cannot remove %s", SCRATCH);
     printf("slangptest: %d checks, %d failed\n", checks, failures);

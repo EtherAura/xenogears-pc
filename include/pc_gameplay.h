@@ -52,6 +52,22 @@ int pcGameplayEnemyScriptValue(int slot, int kind, int field, int value, int rea
  * (chained: requested by battle event op 0x24). */
 void pcGameplayRandomBattle(int config);
 void pcGameplayBattleStart(int config, int chained);
+/* A random battle's music (XG_BATTLE_MUSIC): 0 the game's, 1 the area's song
+ * goes on; always 0 online. pcFieldBattleMusic (port/src/game/main/battlemusic.c)
+ * gives the song for a room's random battle that would play id: the loaded
+ * one when it is a song that can be heard, else id. No random draws. */
+int pcGameplayBattleMusic(void);
+int pcFieldBattleMusic(int id);
+/* What a score is, by its own name (port/src/game/main/songkind.c). */
+enum {
+    PC_SCORE_NONE,   /* no score, or one without a name */
+    PC_SCORE_SONG,
+    PC_SCORE_SOUNDS, /* only a place's sounds: wind, a cave, a factory */
+    PC_SCORE_SHORT,  /* a short piece that ends by itself */
+    PC_SCORE_SILENT  /* a film's silent stand-in */
+};
+struct SeqFile;
+int pcScoreKind(const struct SeqFile* score);
 /* Final awards, after native EXP sharing/bonuses or gold eligibility. */
 unsigned int pcGameplayExperience(unsigned int amount);
 unsigned int pcGameplayGold(unsigned int amount);

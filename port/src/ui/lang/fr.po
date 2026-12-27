@@ -15019,6 +15019,21 @@ msgstr "Supprimer ce préréglage slang enregistré ? Le dossier des shaders res
 msgid "Could not delete the saved slang preset."
 msgstr "Impossible de supprimer le préréglage slang enregistré."
 
+msgid "Export slang preset"
+msgstr "Exporter le préréglage slang"
+
+msgid "A slang preset file cannot hold this preset's path or settings."
+msgstr "Un fichier de préréglage slang ne peut pas contenir le chemin ou les paramètres de ce préréglage."
+
+msgid "There is no folder for the file: the save folder cannot be used or is inside the shader folder."
+msgstr "Aucun dossier pour le fichier : le dossier de sauvegarde est inutilisable ou se trouve dans le dossier des shaders."
+
+msgid "Could not write the slang preset file."
+msgstr "Impossible d'écrire le fichier du préréglage slang."
+
+msgid "Export slang preset writes the chosen preset, as it was saved, to a .slangp file in the save folder, for another program that loads slang presets. Put the file in a folder of its own at the top of the shader collection, beside crt. The PS1's resolution is not in the file: set it in the other program."
+msgstr "Exporter le préréglage slang écrit le préréglage choisi, tel qu'il a été enregistré, dans un fichier .slangp du dossier de sauvegarde, pour un autre programme qui charge les préréglages slang. Placez le fichier dans un dossier à part à la racine de la collection de shaders, à côté de crt. La résolution de la PS1 n'est pas dans le fichier : réglez-la dans l'autre programme."
+
 msgid "PlayStation"
 msgstr "PlayStation"
 

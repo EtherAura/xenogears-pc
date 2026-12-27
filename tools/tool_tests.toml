@@ -230,6 +230,10 @@ file = "test_ps1_image.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_ps1_build.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_share_symbols.py"
 run = "tool-tests"
 
@@ -287,6 +291,10 @@ run = "tool-tests"
 
 [[test]]
 file = "test_l10n.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_shader_presets.py"
 run = "tool-tests"
 
 [[test]]
