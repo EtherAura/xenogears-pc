@@ -137,6 +137,7 @@
 
 #define TABLES 2
 
+static const char* const blackNames[] = {"off", "gentle", "deep"};
 static const char* const levelNames[] = {"off", "subtle", "medium", "strong"};
 /* The largest radius by level and the focus range by setting. Testing
  * at 9x: "a bit too strong still" (a step softer), then "still too blurry and
@@ -188,6 +189,9 @@ static const float vignetteAmount[] = {0, 0.12f, 0.22f, 0.35f};
  * filmMatte) and the grain's amount (its spread in the shown 0..1 colour:
  * Medium is the agreed 'film' grain). */
 static const float matteAmount[] = {0, 0.5f, 1.0f, 1.5f};
+/* The sprite curve has a stronger effect on midtones. Bring Subtle and
+ * Medium closer together without changing the full Strong treatment. */
+static const float characterMatteAmount[] = {0, 0.625f, 0.875f, 1.5f};
 static const float grainAmount[] = {0, 0.014f, 0.024f, 0.036f};
 /* Keep contrast (xg-rgcf.5.32: the effects were fixed at the source, and the
  * range is restored after them). With every effect on the picture's
@@ -314,7 +318,9 @@ static struct {
     int particles, particleSize;             /* particles' level (0 off) and size (0 small .. 2 large) */
     int vignette;                            /* the vignette's level, 0 off */
     int keep;                                /* keep contrast's level, 0 off */
-    int matte, grain;                        /* the film's matte and grain levels, 0 off */
+    int trueBlacks;                         /* 0 off, 1 gentle, 2 deep */
+    int matte, matteCharacters;
+    int grain, grainCharacters;              /* 0 off .. 3 strong, or SCENE_GRAIN_MATTE */
     int bokeh;                               /* bokeh's level, 0 off */
     int sheen, glints;                       /* metal sheen's and water glints' levels, 0 off */
     /* Keep contrast: the line at full strength (range), the room and place it
@@ -420,6 +426,12 @@ static int levelOf(const char* key) {
     return 0;
 }
 
+static int grainLevel(const char* key) {
+    if (!settingsGet(key)) key = "film_grain"; /* old whole-picture setting */
+    const char* s = settingsGet(key);
+    return !s || !strcmp(s, "matte") ? SCENE_GRAIN_MATTE : levelOf(key);
+}
+
 static void load(void) {
     if (sc.loaded) return;
     sc.loaded = 1;
@@ -510,13 +522,26 @@ static void load(void) {
     settingsDescribe("contrast_keep", "contrast_keep: off (default), subtle, medium or strong: with scene effects on, "
                                       "the picture keeps the game's own range from dark to bright (the Enhanced engine)");
     sc.keep = levelOf("contrast_keep");
-    settingsDescribe("matte", "matte: off (default), subtle, medium or strong: a matte finish on the picture in fields, "
-                              "battles and on the world map, characters too: the deepest shadows lifted a little, the "
-                              "highlights rolled off (the Enhanced engine)");
-    sc.matte = levelOf("matte");
-    settingsDescribe("film_grain", "film_grain: off (default), subtle, medium or strong: a fine film grain fixed to the "
-                                   "picture in fields, battles and on the world map, characters too (the Enhanced engine)");
-    sc.grain = levelOf("film_grain");
+    settingsDescribe("true_blacks", "true_blacks: off (default), gentle or deep: darken the lowest shadow tones (Enhanced)");
+    s = settingsGet("true_blacks");
+    sc.trueBlacks = 0;
+    for (int i = 0; s != NULL && i < 3; i++) if (!strcmp(s, blackNames[i])) sc.trueBlacks = i;
+    /* Older settings and XG_MATTE apply to both until that side gets its own value.
+     * Reading this fallback must not write a temporary override into settings.ini. */
+    settingsDescribe("matte", "matte: fallback for matte_environments and matte_characters in older settings");
+    settingsDescribe("matte_environments", "matte_environments: off (default), subtle, medium or strong: a matte finish "
+                                           "on the scenery (the Enhanced engine)");
+    settingsDescribe("matte_characters", "matte_characters: off (default), subtle, medium or strong: a matte finish "
+                                         "on character sprites (the Enhanced engine)");
+    sc.matte = levelOf(settingsGet("matte_environments") ? "matte_environments" : "matte");
+    sc.matteCharacters = levelOf(settingsGet("matte_characters") ? "matte_characters" : "matte");
+    settingsDescribe("film_grain", "film_grain: fallback for film_grain_environments and film_grain_characters in older settings");
+    settingsDescribe("film_grain_environments", "film_grain_environments: matte (follow Matte environments, default), "
+                                                "off, subtle, medium or strong: a still grain on scenery (Enhanced)");
+    settingsDescribe("film_grain_characters", "film_grain_characters: matte (follow Matte characters, default), "
+                                              "off, subtle, medium or strong: a still grain on character sprites (Enhanced)");
+    sc.grain = grainLevel("film_grain_environments");
+    sc.grainCharacters = grainLevel("film_grain_characters");
     settingsDescribe("bokeh", "bokeh: off (default), subtle, medium or strong: with the depth of field or the "
                               "tilt-shift on, lamps and sparks in the blurred parts of the picture open into soft "
                               "discs (the Enhanced engine)");
@@ -585,8 +610,10 @@ static const struct {
     {"depth_of_field", &sc.level}, {"tilt_shift", &sc.tiltShift}, {"lighting", &sc.lighting},
     {"glow", &sc.glow},            {"shadows", &sc.shadows},      {"fog", &sc.fog},
     {"color_grade", &sc.grade},    {"sun_glare", &sc.glare},      {"particles", &sc.particles},
-    {"vignette", &sc.vignette},    {"contrast_keep", &sc.keep},   {"matte", &sc.matte},
-    {"film_grain", &sc.grain},     {"bokeh", &sc.bokeh},          {"metal_sheen", &sc.sheen},
+    {"vignette", &sc.vignette},    {"contrast_keep", &sc.keep},   {"true_blacks", &sc.trueBlacks},
+    {"matte_environments", &sc.matte}, {"matte_characters", &sc.matteCharacters},
+    {"film_grain_environments", &sc.grain}, {"film_grain_characters", &sc.grainCharacters},
+    {"bokeh", &sc.bokeh},          {"metal_sheen", &sc.sheen},
     {"water_glints", &sc.glints},  {"light_shafts", &sc.shafts},  {"cloud_shadows", &sc.clouds},
     {"leaf_shadows", &sc.leaves},  {"lamp_halos", &sc.lampHalos}, {"lamp_shadows", &sc.lampShadows},
 };
@@ -760,19 +787,57 @@ int sceneContrastKeep(void) {
 
 void sceneSetContrastKeep(int level) { setLevel("contrast_keep", &sc.keep, level); }
 
-int sceneMatte(void) {
+int sceneTrueBlacks(void) {
+    load();
+    return engineThis() == ENGINE_ENHANCED ? sc.trueBlacks : 0;
+}
+
+void sceneSetTrueBlacks(int level) {
+    load();
+    sc.trueBlacks = level < 0 ? 0 : level > 2 ? 2 : level;
+    settingsSet("true_blacks", blackNames[sc.trueBlacks]);
+    settingsSave();
+    hiresPrecisionTable();
+}
+
+int sceneMatteEnvironments(void) {
     load();
     return engineThis() == ENGINE_ENHANCED ? sc.matte : 0;
 }
 
-void sceneSetMatte(int level) { setLevel("matte", &sc.matte, level); }
+void sceneSetMatteEnvironments(int level) { setLevel("matte_environments", &sc.matte, level); }
 
-int sceneFilmGrain(void) {
+int sceneMatteCharacters(void) {
     load();
-    return engineThis() == ENGINE_ENHANCED ? sc.grain : 0;
+    return engineThis() == ENGINE_ENHANCED ? sc.matteCharacters : 0;
 }
 
-void sceneSetFilmGrain(int level) { setLevel("film_grain", &sc.grain, level); }
+void sceneSetMatteCharacters(int level) { setLevel("matte_characters", &sc.matteCharacters, level); }
+
+static float filmGrain(int characters) {
+    load();
+    if (engineThis() != ENGINE_ENHANCED) return 0;
+    int level = characters ? sc.grainCharacters : sc.grain;
+    if (level == SCENE_GRAIN_MATTE)
+        return 0.014f * (characters ? characterMatteAmount[sc.matteCharacters] : matteAmount[sc.matte]);
+    return grainAmount[level];
+}
+
+static void setGrain(const char* key, int* held, int level) {
+    if (level != SCENE_GRAIN_MATTE) {
+        setLevel(key, held, level);
+        return;
+    }
+    load();
+    *held = level;
+    settingsSet(key, "matte");
+    settingsSave();
+    hiresPrecisionTable();
+}
+
+void sceneSetFilmGrainEnvironments(int level) { setGrain("film_grain_environments", &sc.grain, level); }
+
+void sceneSetFilmGrainCharacters(int level) { setGrain("film_grain_characters", &sc.grainCharacters, level); }
 
 int sceneBokeh(void) {
     load();
@@ -922,7 +987,8 @@ int sceneWantsCopy(void) {
            sceneGrade() != 0 || sceneParticles() != 0 || sceneVignette() != 0 || sceneTiltShift() != 0 ||
            sceneMetalSheen() != 0 || sceneWaterGlints() != 0 ||
            sceneLightShafts() != 0 || sceneCloudShadows() != 0 || sceneLeafShadows() != 0 || sceneLampHalos() != 0 ||
-           sceneLampShadows() != 0 || sceneSunGlare() != 0 || sceneMatte() != 0 || sceneFilmGrain() != 0;
+           sceneLampShadows() != 0 || sceneSunGlare() != 0 || sceneMatteEnvironments() != 0 ||
+           sceneMatteCharacters() != 0 || filmGrain(0) > 0 || filmGrain(1) > 0 || sceneTrueBlacks() != 0;
 }
 
 const float* sceneUp(void) { return sc.viewArmed ? sc.up : NULL; }
@@ -1003,8 +1069,11 @@ void sceneParams(SceneParams* p) {
     memset(l, 0, sizeof(*l));
     /* Film (xg-rgcf.5.41): everywhere a scene is, with or without the lighting
      * (vk.c sceneFilm needs no view). */
-    l->matte = matteAmount[sceneMatte()];
-    l->grain = grainAmount[sceneFilmGrain()];
+    l->matte = matteAmount[sceneMatteEnvironments()];
+    l->matteCharacters = characterMatteAmount[sceneMatteCharacters()];
+    l->grain = filmGrain(0);
+    l->grainCharacters = filmGrain(1);
+    l->trueBlacks = sceneTrueBlacks();
     int lighting = sceneLighting(), glow = sceneGlow(), shadows = sceneShadows(), fog = sceneFog(), grade = sceneGrade();
     int vignette = sceneVignette();
     /* Particles: fields, battles and the world map (xg-rgcf.5.11), not Battling. */
@@ -1687,8 +1756,10 @@ static void finish(int reached) {
             gpuLog("scene: %u light from water %.2f cell %.0f reach %.0f character %.0f%s%s%s", sc.scenes, p.light.waterLight,
                    p.light.waterCell, p.light.waterReach, p.light.waterTall, p.light.waterDay ? " by day" : "",
                    p.light.waterSea ? " at sea" : "", p.light.waterFigures ? " on characters" : "");
-        if (p.light.matte > 0 || p.light.grain > 0)
-            gpuLog("scene: %u film matte %.2f grain %.3f", sc.scenes, p.light.matte, p.light.grain);
+        if (sceneFilmOn(&p.light))
+            gpuLog("scene: %u film matte %.2f characters %.2f grain %.3f characters %.3f true blacks %s", sc.scenes,
+                   p.light.matte, p.light.matteCharacters, p.light.grain, p.light.grainCharacters,
+                   blackNames[p.light.trueBlacks]);
         if (sceneFootstepDust() && sceneParticles())
             gpuLog("scene: %u footstep dust %d puffs, %d feet, fastest %.4f, first %.0f %.0f %.0f, scale %.2f", sc.scenes,
                    p.light.dustCount, dust.count, dust.fastest, dust.count ? dust.foot[0][0] : 0.0, dust.count ? dust.foot[0][1] : 0.0,

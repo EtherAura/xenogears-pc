@@ -340,7 +340,7 @@ void interpolationSceneEnd(const SceneParams* effects) {
     f->sceneEnd = f->vertexCount;
     f->sceneBlur = effects != NULL && (effects->dof.radius > 0 || effects->dof.debug || effects->dof.tilt > 0);
     f->sceneLight = effects != NULL && effects->light.on;
-    f->sceneFilm = effects != NULL && (effects->light.matte > 0 || effects->light.grain > 0);
+    f->sceneFilm = effects != NULL && sceneFilmOn(&effects->light);
     if (effects != NULL) f->fx = *effects;
 }
 /* scene.c, right after it: that scene is a painted view, scaled up there in

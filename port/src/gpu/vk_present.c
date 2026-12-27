@@ -2134,9 +2134,12 @@ static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, i
  * the game's pixels. 1 when it shows. */
 static int moviePicture(VkCommandBuffer cmd, FrameCtx* f, const GpuDisplay* d, uint32_t vblank, PresentConstants* pc) {
     MoviePicture m;
-    if (!pc->rgb24 || pc->src != 0 || !pc->enabled || !moviePackPicture(d->x, d->y, d->w, d->h, vblank, &m)) {
-        return 0;
-    }
+    if (!pc->rgb24 || pc->src != 0 || !pc->enabled) return 0;
+    int show = moviePackPicture(d->x, d->y, d->w, d->h, vblank, &m);
+    /* During the disc seek, use each idle frame context once. Make the
+     * allocation and first write before the movie's first display deadline.
+     * The game keeps showing its own display until the STR buffer flips. */
+    if (!show && (!moviePackOpeningPicture(&m) || (f->movieW == m.w && f->movieH == m.h))) return 0;
     if (f->movieW != m.w || f->movieH != m.h) {
         /* this context's earlier work is done (its fence): the image is free */
         destroyImage(&f->movieImage, &f->movieMemory, &f->movieView);
@@ -2177,6 +2180,7 @@ static int moviePicture(VkCommandBuffer cmd, FrameCtx* f, const GpuDisplay* d, u
                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         f->movieId = m.id;
     }
+    if (!show) return 0;
     int pw = (int)((int64_t)pc->disp[2] * m.w / m.rect[2]), ph = (int)((int64_t)pc->disp[3] * m.h / m.rect[3]);
     pc->disp[0] = (int)((int64_t)m.rect[0] * m.w / m.rect[2]);
     pc->disp[1] = (int)((int64_t)m.rect[1] * m.h / m.rect[3]);

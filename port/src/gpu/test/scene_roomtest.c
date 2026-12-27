@@ -49,7 +49,7 @@ int main(void) {
     /* Each field supplies at most as many lights as fit in the shader
      * block. A camera turn moves the source without changing its colour. */
     CHECK(!roomFixtures(BATTLE) && !roomFixtures(MAP) && !roomFixtures(17));
-    const int lit[] = {9, 25, 26, 44, 78, 79, 150, 373, 616};
+    const int lit[] = {9, 25, 26, 44, 78, 79, 95, 96, 98, 150, 151, 237, 282, 295, 369, 373, 400, 460, 614, 616, 670};
     const float view[3][3] = {{0, 0, -1}, {0, 1, 0}, {1, 0, 0}}, origin[3] = {12, 8, 100};
     for (unsigned i = 0; i < sizeof(lit) / sizeof(lit[0]); ++i) {
         const RoomFixtures* f = roomFixtures(lit[i]);
@@ -80,6 +80,18 @@ int main(void) {
     CHECK(a->x == b->x && a->y == b->y && a->z < 0 && a->z == -b->z);
     CHECK(a->radius == b->radius && a->power == b->power);
     CHECK(a->red == b->red && a->green == b->green && a->blue == b->blue);
+    /* The window and pendants stay in place across the two portrait
+     * scenes. Lacan's canvas moves closer to the floor and off centre. */
+    const RoomFixtures* portrait = roomFixtures(98);
+    const RoomFixtures* memory = roomFixtures(670);
+    CHECK(portrait && memory && portrait->count == 4 && memory->count == 4);
+    for (int i = 0; i < 3; ++i) {
+        a = &portrait->light[i];
+        b = &memory->light[i];
+        CHECK(a->x == b->x && a->y == b->y && a->z == b->z);
+        CHECK(a->radius == b->radius && a->red == b->red && a->green == b->green && a->blue == b->blue);
+    }
+    CHECK(memory->light[3].x != portrait->light[3].x && memory->light[3].y > portrait->light[3].y);
     printf("scene_roomtest: %d checks passed\n", checks);
     return 0;
 }

@@ -11,8 +11,7 @@
  *                       battle's stopBattleVibration is empty.
  *   vibration=enhanced  that, and the port's feedback (rumble_game.c): hits
  *                       taken and dealt, knock-outs, gear impacts, deathblows,
- *                       and the battle's and fields' camera shakes
- *                       (earthquakes, explosions)
+ *                       camera shakes and selected sound effects
  *   vibration=off
  *   vibration_strength=100   0..100 (%), both modes
  *
@@ -90,7 +89,8 @@ const char* rumbleModeName(int mode) {
 int rumbleMode(void) {
     settingsDescribe("vibration", "vibration: game (default): the game's own controller vibration (only the gear "
                                   "battling arena, with its Vibration option on); enhanced: also the port's for hits, "
-                                  "deathblows, gear impacts and camera shakes; off");
+                                  "deathblows, gear impacts, camera shakes and sounds including heartbeats, heavy "
+                                  "footsteps, blasts, doors and battle transitions; off");
     const char* v = settingsGet("vibration");
     if (v == NULL) {
         return RUMBLE_GAME;

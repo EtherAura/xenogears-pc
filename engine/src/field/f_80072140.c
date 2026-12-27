@@ -2698,11 +2698,37 @@ void renderCharShadows(OTag* ot, s32 oddOrEven) {
                     ScaleMatrix(&r, &scale);
                     gte_SetRotMatrix(&r);
                     gte_SetTransMatrix(&r);
-                    otz = RotAverage4(&((FieldQuad*)e->m8_2dSprite)->m0_vertices[0], &((FieldQuad*)e->m8_2dSprite)->m0_vertices[1],
-                                      &((FieldQuad*)e->m8_2dSprite)->m0_vertices[2], &((FieldQuad*)e->m8_2dSprite)->m0_vertices[3],
-                                      &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x0, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x1,
-                                      &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x2, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x3,
-                                      &p, &flag);
+                    {
+                        double baseOff[3] = {0.0, 0.0, 0.0};
+                        int hadBase = gtePrecisionViewOffsetGet(baseOff);
+                        int precShadow = gtePrecisionEnabled();
+                        if (precShadow) {
+                            double px = (double)se->m20_position.vx / 65536.0;
+                            double py = (double)m.t[1];
+                            double pz = (double)se->m20_position.vz / 65536.0;
+                            double dx = px - (double)m.t[0], dz = pz - (double)m.t[2];
+                            double shadowOff[3];
+                            s32 k;
+                            if (dx < -1.5 || dx > 1.5) px = (double)m.t[0];
+                            if (dz < -1.5 || dz > 1.5) pz = (double)m.t[2];
+                            for (k = 0; k < 3; k++) {
+                                double exact = ((double)fieldSceneState.m1E4_projectionMatrix.m[k][0] * px +
+                                                (double)fieldSceneState.m1E4_projectionMatrix.m[k][1] * py +
+                                                (double)fieldSceneState.m1E4_projectionMatrix.m[k][2] * pz) / 4096.0 +
+                                               (double)fieldSceneState.m1E4_projectionMatrix.t[k] + (hadBase ? baseOff[k] : 0.0);
+                                shadowOff[k] = exact - (double)r.t[k];
+                            }
+                            gtePrecisionViewOffset(shadowOff);
+                        }
+                        otz = RotAverage4(&((FieldQuad*)e->m8_2dSprite)->m0_vertices[0], &((FieldQuad*)e->m8_2dSprite)->m0_vertices[1],
+                                          &((FieldQuad*)e->m8_2dSprite)->m0_vertices[2], &((FieldQuad*)e->m8_2dSprite)->m0_vertices[3],
+                                          &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x0, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x1,
+                                          &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x2, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x3,
+                                          &p, &flag);
+                        if (precShadow) {
+                            gtePrecisionViewOffset(hadBase ? baseOff : NULL);
+                        }
+                    }
                     otz >>= gDepthDivider;
                     PC_ONLY(pcInterpolationKeyType(e, e->m8_2dSprite, 0x10000, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven], PC_INTERP_SHADOW));
                     addPrim(ot + otz, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven]);

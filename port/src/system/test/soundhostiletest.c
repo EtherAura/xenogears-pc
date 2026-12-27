@@ -52,6 +52,11 @@ void cpuTimeBegin(int kind) { (void)kind; }
 void cpuTimeEnd(int kind) { (void)kind; }
 static uint64_t pushed;
 void spuOutputPush(const int16_t* frames, uint32_t count) { (void)frames, pushed += count; }
+static unsigned int keyOns, lastKeys;
+void rumbleGameKeyOn(unsigned int voices) {
+    keyOns++;
+    lastKeys = voices;
+}
 void spuCdQueue(const int16_t* lr, int frames, int rate) { (void)lr, (void)frames, (void)rate; }
 void spuCdNext(int32_t out[2]) { /* the movie's sound */
     out[0] = (int16_t)(spu.clock * 977);
@@ -115,6 +120,24 @@ static void tick(void) {
     now += 1.0 / 240;
     spuSync(now);
     deliver();
+}
+
+/* The latch consumes a write just once, even with no time between safe
+ * points. A private world's keys (e.g. the jukebox) stay in that world. */
+static void rumbleKeys(void) {
+    SpuInit();
+    keyOns = 0;
+    REGS->m188_keyOn[0] = 1u << 9;
+    REGS->m188_keyOn[1] = 1u << 7;
+    spuSync(now);
+    spuSync(now);
+    EXPECT(keyOns == 1 && lastKeys == ((1u << 9) | (1u << 23)));
+    toDevice = 0;
+    REGS->m188_keyOn[1] = 1u << 7;
+    spuSync(now);
+    toDevice = 1;
+    spuSync(now);
+    EXPECT(keyOns == 1);
 }
 
 static void play(void) {
@@ -311,6 +334,7 @@ int main(void) {
     hostileFunction("irqCallback", 0, 0);
     hostilePointer("mallocTable", 0, 0);
 
+    rumbleKeys();
     sound();
     for (situation = 0; situation < SITUATIONS; situation++) {
         seed = 0;

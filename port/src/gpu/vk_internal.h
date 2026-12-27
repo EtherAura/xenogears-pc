@@ -462,6 +462,7 @@ typedef struct {
     int hiScratchW, hiScratchH; /* in hi-res pixels */
     int hiScratchSystem;
     uint64_t hiResidencyRetryNs;
+    VkDescriptorSet rescaleSet[2]; /* previous VRAM and wide images, read by the same submission */
     VkDescriptorSet effectSet; /* set 1: private source, separate from movie frames */
     VkImage hiEffect;
     VkDeviceMemory hiEffectMemory;
@@ -471,7 +472,7 @@ typedef struct {
     VkImage hiStash;
     VkDeviceMemory hiStashMemory;
     VkImageView hiStashView;
-    VkDescriptorSet hiStashSet;
+    VkDescriptorSet hiStashSet, nextStashSet; /* rotate when the previous scale is still in flight */
     VkImage dummy32; /* bound where a hi-res image is not made */
     VkDeviceMemory dummy32Memory;
     VkImageView dummy32View;

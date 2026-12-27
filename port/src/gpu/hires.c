@@ -251,8 +251,9 @@ int hiresGpuBudget(void) { load(); return hr.gpuMs; }
 
 /* Measured (docs/ENGINE_PLAN.md, xg-hbc.10): on an Intel UHD 770
  * the hi-res copy of a Gear battle costs 9.4 ms per vblank at 12x, 3.8 at 4x,
- * 1.7 at 2x; an 8 ms budget settled it at 6x with the native rate kept. A
- * discrete GPU holds 12x everywhere, so it keeps the budget off. */
+ * 1.7 at 2x; an 8 ms budget settled it at 6x with the native rate kept.
+ * Discrete GPUs start uncapped. Applying a full Enhanced preset can set a
+ * first budget on those devices (options.cpp, Preset::initialGpuLimit). */
 void hiresDeviceDefaults(void) {
     load();
     if (hr.gpuMsDefault && hr.gpuMs == 0 && gvkDeviceIntegrated() > 0) hr.gpuMs = HI_AUTO_BUDGET_INTEGRATED;
@@ -650,6 +651,7 @@ void hiresVBlank(const GpuDisplay* d, int W, int H) {
     if (timing && !active)
         gpuWarnOnce("autotime", "hires: GPU timing unavailable; Auto uses window and device limits");
     int ceiling = want > 0 ? want : 1;
+    int limitChanged = 0;
     if (active != hr.timingActive) {
         if (hr.automatic.ceiling == 0) {
             autoResolutionReset(&hr.automatic, ceiling);
@@ -675,6 +677,7 @@ void hiresVBlank(const GpuDisplay* d, int W, int H) {
             int before = hr.automatic.limit;
             autoResolutionSample(&hr.automatic, scale, hr.gpuMs, ms, frames);
             if (before != hr.automatic.limit) {
+                limitChanged = 1;
                 gpuLog("hires: Auto GPU %.3f ms/vblank, budget %d ms at %dx speed: limit %dx -> %dx",
                        hr.automatic.mean, hr.gpuMs, hr.automatic.factor, before, hr.automatic.limit);
             }
@@ -689,12 +692,16 @@ void hiresVBlank(const GpuDisplay* d, int W, int H) {
         if (want != hr.pending) {
             hr.pending = want;
             hr.pendingFor = 0;
+            /* Use the existing settling interval for the chosen scale. Do
+             * not allocate a new set for each drag of the window border. */
+            gvkHiPrepareScale(limitChanged ? want : 0);
         }
         if (++hr.pendingFor < AUTO_SETTLE) {
             gvkHiConfigure(now, hr.color);
             return;
         }
     }
+    if (hr.pending && want != hr.pending) gvkHiPrepareScale(0);
     hr.pending = 0;
     hr.pendingFor = 0;
     int got = gvkHiConfigure(want, hr.color);

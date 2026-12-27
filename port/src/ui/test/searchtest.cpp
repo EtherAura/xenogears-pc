@@ -9577,7 +9577,8 @@ void checkArrangement() {
         {EFFECTS, "Depth of field", {"Depth of field", "Focus range (A)", "Dialogue focus", "Tilt-shift", "Bokeh"}},
         {EFFECTS, "Lighting and shadows", {}},
         {EFFECTS, "Atmosphere and colour",
-         {"Fog", "Colour grade", "Adapt to the area (A)", "Vignette", "Keep contrast (A)", "Matte", "Film grain",
+         {"Fog", "Colour grade", "Adapt to the area (A)", "Vignette", "Keep contrast (A)", "True blacks",
+          "Matte environments", "Matte characters", "Film grain environments", "Film grain characters",
           "Metal sheen", "Water glints", "Particles", "Particle size (A)", "Footstep dust", "Particles by place"}},
         // (the running release's Control scheme: checkControlScheme)
         {CONTROLS, "Controller",
@@ -10080,8 +10081,45 @@ void checkPresetUndo() {
         if (s && s->set) s->set(s->arg, v);
     };
     const int count = (int)opt::presets().size();
+    for (const auto& p : opt::presets()) {
+        const std::string name = p.name;
+        expect(p.initialGpuLimit(true, nullptr) == (name.rfind("Enhanced (", 0) == 0 ? 12 : 0),
+               (name + " sets a first Auto GPU limit only for the four full Enhanced presets").c_str());
+        expect(!p.initialGpuLimit(false, nullptr) && !p.initialGpuLimit(true, "0") && !p.initialGpuLimit(true, "17"),
+               (name + " leaves integrated graphics, an explicit Off and a custom limit alone").c_str());
+    }
     const Values first = opt::storedKeys();
+    // A legacy setup restores both mattes. Saving again records independent levels.
+    settingsSet("preset_mine", "matte=2;film_grain=1");
+    opt::applyChanges(count, opt::changesOf(count));
+    expect(sceneLevelSetting("matte_environments") == 2 && sceneLevelSetting("matte_characters") == 2,
+           "My setup restores the old whole-picture matte");
+    expect(sceneLevelSetting("film_grain_environments") == 1 && sceneLevelSetting("film_grain_characters") == 1,
+           "My setup restores the old whole-picture grain");
+    settingsSet("preset_mine", "escaped;matte=1;matte_characters=0;film_grain_characters=0;film_grain=2");
+    opt::applyChanges(count, opt::changesOf(count));
+    expect(sceneLevelSetting("matte_environments") == 1 && sceneLevelSetting("matte_characters") == 0,
+           "An explicit sprite setting overrides the old matte");
+    expect(sceneLevelSetting("film_grain_environments") == 2 && sceneLevelSetting("film_grain_characters") == 0,
+           "Explicit Off wins over a saved whole-picture grain");
+    set("true_blacks", 1);
+    set("matte_characters", 3);
+    set("film_grain_environments", SCENE_GRAIN_MATTE);
+    opt::saveMySetup();
+    set("true_blacks", 0);
+    set("film_grain_environments", 0);
+    set("film_grain_characters", 3);
+    set("matte_environments", 0);
+    set("matte_characters", 0);
+    opt::applyChanges(count, opt::changesOf(count));
+    expect(sceneLevelSetting("matte_environments") == 1 && sceneLevelSetting("matte_characters") == 3,
+           "My setup keeps the two matte levels separate");
+    expect(sceneLevelSetting("film_grain_environments") == SCENE_GRAIN_MATTE && sceneLevelSetting("film_grain_characters") == 0,
+           "My setup keeps Follow matte and Off separate");
+    expect(sceneLevelSetting("true_blacks") == 1 && opt::storedKeys().at("true_blacks") == "gentle",
+           "My setup restores Gentle independently of matte and grain");
     opt::resetAllToDefaults();
+    expect(sceneLevelSetting("true_blacks") == 0, "True blacks defaults to Off");
     for (const auto& key : opt::storedKeys())
         if (first.count(key.first) == 0 || opt::findSpec(key.first.c_str())) settingsUnset(key.first.c_str());
     textureAppearanceReload();
@@ -10091,10 +10129,16 @@ void checkPresetUndo() {
     opt::undo = {};
 
     for (bool changed : {false, true}) {
-        const std::string from = changed ? "Undo with ten settings changed: " : "Undo from fresh settings: ";
+        const std::string from = changed ? "Undo with custom settings: " : "Undo from fresh settings: ";
         if (changed) {
             set("upscale", 5); // (Subpixel geometry, not set, goes along)
+            set("scene_msaa_exact", 1);
             set("lighting", 2);
+            set("true_blacks", 1);
+            set("matte_environments", 1);
+            set("matte_characters", 2);
+            set("film_grain_environments", 3);
+            set("film_grain_characters", 0);
             set("volume", 70);
             set("difficulty", 1);
             set("exp_multiplier", 200);
@@ -10137,13 +10181,40 @@ void checkPresetUndo() {
             const Values made = values();
             // The menu remembers the Enhanced look even when the running engine is still Original.
             if (name.rfind("Enhanced (", 0) == 0) {
-                expect(made.at("lamp_halos") == "1" && made.at("lamp_shadows") == "2" && made.at("leaf_shadows") == "1" &&
-                           made.at("light_shafts") == "1" && made.at("water_glints") == "2" &&
+                expect(made.at("upscale") == "0" && hiresSceneMsaa() == 4 && made.at("scene_msaa_exact") == "0",
+                       (from + name + " uses Auto and 4x MSAA with the geometry fallback").c_str());
+                expect(made.at("difficulty") == (name.find("Hard Mode") == std::string::npos ? "0" : "1") &&
+                           made.at("encounter_rate") == "25" && made.at("enemy_info") == "2",
+                       (from + name + " sets the difficulty, quarter encounters and HP once beaten").c_str());
+                expect(made.at("exp_multiplier") == "400" && made.at("gold_multiplier") == "400" &&
+                           made.at("scripted_exp_multiplier") == "100" && made.at("scripted_gold_multiplier") == "100" &&
+                           made.at("deathblow_learning") == "400",
+                       (from + name + " compensates random rewards and practice, keeping story rewards unchanged").c_str());
+                expect(made.at("rewind") == "1" && made.at("rewind_seconds") == "120" &&
+                           made.at("rewind_interval") == "2" && made.at("rewind_budget") == "1024" &&
+                           made.at("achievements") == "0",
+                       (from + name + " enables two minutes of rewind and leaves achievements off").c_str());
+                expect(made.at("texture_style_3d") == "0" && made.at("texture_style_sprite") == "0" &&
+                           made.at("portrait_set") == "original" && made.at("movie_replacements") == "0" &&
+                           made.at("present_movie_filter") == "0",
+                       (from + name + " uses original artwork and movies with the picture filter").c_str());
+                expect(made.at("depth_of_field") == "3" && made.at("depth_of_field_focus") == "0" &&
+                           made.at("tilt_shift") == "3" && made.at("contrast_keep") == "2",
+                       (from + name + " sets the depth, focus range and contrast").c_str());
+                expect(made.at("lamp_halos") == "2" && made.at("lamp_shadows") == "2" && made.at("leaf_shadows") == "2" &&
+                           made.at("light_shafts") == "2" && made.at("water_glints") == "2" &&
                            made.at("particles") == "1" && made.at("particles_place") == "1",
                        (from + name + " sets the lighting and location particles").c_str());
                 const int on = engineThis() == ENGINE_ENHANCED;
-                expect(sceneLampHalos() == on && sceneLampShadows() == 2 * on && sceneLeafShadows() == on &&
-                           sceneLightShafts() == on && sceneWaterGlints() == 2 * on && sceneParticles() == on,
+                expect(made.at("true_blacks") == "2" && sceneTrueBlacks() == 2 * on &&
+                           opt::storedKeys().at("true_blacks") == "deep",
+                       (from + name + " uses Deep only when Enhanced is running").c_str());
+                for (const char* key : {"matte_environments", "matte_characters",
+                                        "film_grain_environments", "film_grain_characters"})
+                    expect(made.at(key) == before.at(key), (from + name + " keeps the user's " + key).c_str());
+                expect(sceneDof() == 3 * on && sceneTiltShift() == 3 * on && sceneContrastKeep() == 2 * on &&
+                           sceneLampHalos() == 2 * on && sceneLampShadows() == 2 * on && sceneLeafShadows() == 2 * on &&
+                           sceneLightShafts() == 2 * on && sceneWaterGlints() == 2 * on && sceneParticles() == on,
                        (from + name + " draws the effects only in the Enhanced engine").c_str());
             }
             const int back = opt::undoLast();
@@ -10461,8 +10532,9 @@ void checkSetupVoices() {
     expect(voices() == "112auto000" && opt::Change::now(*opt::findSpec("difficulty")).value == 1,
            "Phone performance keeps Japanese voices, subtitles and Hard Mode");
     apply(normal);
-    expect(active(normal) && hiresUpscale() == HIRES_UPSCALE_FIT && hiresPrecision() && hiresHasCopy(),
-           "Setup: Enhanced restores Fit and the display copy after Phone performance");
+    expect(active(normal) && hiresUpscale() == HIRES_UPSCALE_AUTO && hiresSceneMsaa() == 4 &&
+               hiresPrecision() && hiresHasCopy(),
+           "Setup: Enhanced restores Auto, 4x MSAA and the display copy after Phone performance");
 
     // My setup is the player's own: its voices come back as they were saved.
     fresh();

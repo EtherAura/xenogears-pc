@@ -58,7 +58,7 @@
 //   16, 17 the shadows smoothed along surfaces;
 //   24     with the sprites in the light (CHARACTERS), after 9: each sprite
 //          pixel's sun and shade at its feet, into `terms`;
-//   27     film (the matte and the grain), the scene's very last step:
+//   27     film (matte, grain and True blacks), the scene's very last step:
 //          after the depth of field, the tilt-shift and the particles
 //          (vk.c sceneFilm, xg-rgcf.5.41);
 //   18     the fog's colour: one group sums the grid into the frame's block;
@@ -111,7 +111,7 @@ layout(constant_id = 3) const bool PARTICLE_PLACE = false;
 layout(constant_id = 4) const bool USE_LAMPS = false;
 
 layout(set = 0, binding = 0, r32ui) uniform uimage2D color;
-layout(set = 0, binding = 1, r32ui) uniform readonly uimage2D depth;
+layout(set = 0, binding = 1, r32ui) uniform uimage2D depth;
 layout(set = 0, binding = 2, rgba16f) uniform image2D base;    // rgb: mean light, a: its brightness
 layout(set = 0, binding = 3, rgba16f) uniform image2D glow;    // the glow's source, then the glow
 layout(set = 0, binding = 4, rgba16f) uniform image2D geo;     // xyz: normal (view space), a: depth code
@@ -179,6 +179,7 @@ const uint DEPTH_FIGURE = 0x40000000u;
 const uint DEPTH_LIT = 0x20000000u, DEPTH_WET = 0x10000000u, DEPTH_VALUE = 0x0FFFFFFFu;
 const int DEBUG = 1, ALL = 2, CHARACTERS = 4; // CHARACTERS: the sprites take the lighting too (xg-rgcf.5.19)
 const int HDR_HIGHLIGHTS = 8, SAME_DITHER = 16, WATER_FOUND = 32; // WATER_FOUND: what the water's light reaches, as colours
+const int WINDOW_SHADE = 64, GARDEN_SHADE = 128;
 
 // A depth code fits a 16-bit float: the view depth for scenery, its negative
 // for a figure, 0 where there is none (nothing drawn, or a kept picture).
@@ -393,7 +394,7 @@ const vec3 GLINT_COLOUR = vec3(1.0, 0.96, 0.85);
 // glints.
 const int KEEP_SLOT = SURFACE_SLOT + 1;
 // The world map's sky centre in view space (the player's origin, where the sky dome and horizon panels are centred,
-// whereas CLOUD_SLOT + 1 holds the map's own origin; equal outside the world map).
+// whereas CLOUD_SLOT + 1 holds the map's own origin; equal outside the world map). w: room shade strength.
 const int REACH_SLOT = KEEP_SLOT + 1;
 const vec2 TOP_MEAN_MOST = vec2(0.8, 1.3);
 // The light water throws (xg-rgcf.5.39), with the water glints from Medium up: a pattern of bright lines, moving as
@@ -2176,6 +2177,47 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
             out vec3 shafts, out vec3 glare, out float vignette);
 
 #ifndef NO_LAMPS
+// A sprite crosses the edge of a pool of light as one piece. Match the
+// foot by depth and distance across the sprite, as for cast shadows.
+// Unregistered sprites still have their own position in the room.
+vec3 shadeFoot(vec3 p, int b) {
+    vec3 anchor = p;
+    float best = 1.0e9;
+    int count = min(int(block[b + 1].x), MAX_FIGURES);
+    for (int k = 0; k < count; ++k) {
+        vec3 foot = block[b + 2 + k].xyz;
+        if (foot.z <= 1.0) continue;
+        float scale = foot.z / pc.view.w;
+        vec3 d = p - foot;
+        float h = dot(d, pc.view.xyz), w = abs(d.x), dz = abs(d.z);
+        if (h < -5.0 * scale || h > FIGURE_HEIGHT * scale || w > FIGURE_WIDTH * scale || dz > FIGURE_DEPTH * foot.z) continue;
+        float score = w / scale + dz / (0.01 * foot.z);
+        if (score < best) { best = score; anchor = foot; }
+    }
+    return anchor;
+}
+
+// Measure across the floor in the drawing camera's frame. In the garden
+// both lanterns and the door clear the shade. In Nisan only the window
+// beam does. Preserve luminous paint and detail near black.
+float roomShade(vec3 p, int b, bool figure, float peak) {
+    bool garden = (pc.flags & GARDEN_SHADE) != 0;
+    int sources = garden ? 3 : 1;
+    vec4 settings = block[b + LAMP_SLOT + 1];
+    if (settings.w < float(sources) || (figure && settings.y <= 0.0)) return 0.0;
+    if (figure) p = shadeFoot(p, b);
+    float mask = 1.0;
+    for (int i = 0; i < sources; ++i) {
+        vec4 lamp = block[b + FIXTURE_SLOT + 2 * i];
+        vec3 d = p - lamp.xyz;
+        float r = length(d - pc.view.xyz * dot(d, pc.view.xyz)) / max(lamp.w, 1.0);
+        mask = min(mask, garden ? smoothstep(0.33, 0.79, r) : smoothstep(0.21, 0.61, r));
+    }
+    float weight = figure ? 0.34 : (garden ? 0.24 : 0.20);
+    float keep = figure ? 1.0 : 1.0 - smoothstep(0.16, 0.68, peak);
+    return weight * mask * keep * smoothstep(0.003, 0.051, peak) * block[b + REACH_SLOT].w;
+}
+
 // The placed sources share the lamp pass. Keep the sprite's dark ink and
 // tint the highlights with its own colour. An already bright light painted
 // on a surface stays bright even between the pools.
@@ -2369,6 +2411,10 @@ uint compositeWord(vec2 at, uint word, uint raw) {
     // rest, a speckle instead of a shadow).
     float own = max(c.r, max(c.g, c.b));
     float sunOff = max(dark * shadow * (1.0 - smoothstep(SHADOW_KEEP_FROM, SHADOW_KEEP_TO, own)), cloudDark * cloud);
+#ifndef NO_LAMPS
+    if (USE_LAMPS && (pc.flags & (WINDOW_SHADE | GARDEN_SHADE)) != 0 && b >= 0 && (figure || surface))
+        sunOff = max(sunOff, roomShade(place(at, abs(code)), b, figure, own));
+#endif
     if (sunOff > 0.0) {
         float s = 1.0 - clamp(sunOff, 0.0, SHADOW_MOST);
         c *= s * s;
@@ -3341,9 +3387,9 @@ void rangeEnds() {
 // scene's last step (vk.c sceneFilm): after the depth of field, the tilt-shift and the particles, so the grain stays
 // sharp where the picture is soft, and after Keep contrast measured the picture (pass 26), so it does not take the
 // matte's lift back. The interface is drawn after the scene, so it takes neither; the game's fades are drawn there
-// too, so a fade still ends on black. Its two numbers come in pc.strength, the lighting's strengths, which this
-// pass does not read: x the matte (1: Medium), y the grain's amount.
-// The matte, on the shown colour (the agreed look, 'light'): the deepest shadows
+// too, so a fade still ends on black. pc.strength holds matte and grain for scenery in xy and sprites
+// in zw. Grain alone at the same level across the scene needs no depth read.
+// The scenery matte, on the shown colour (the agreed look, 'light'): the deepest shadows
 // lifted a little and a touch cool, none above FILM_LIFT_TO; a gentle S about FILM_S_AT so the middle keeps its
 // punch; the highlights rolled off from FILM_KNEE toward 1 - FILM_TOP_GIVE.
 // The grain ('film'): one pattern fixed to the frame (not animated, as agreed), on a lattice of FILM_CELL PS1 pixels of
@@ -3371,6 +3417,16 @@ vec3 filmMatte(vec3 c, float m) {
     return mix(o, rolled, greaterThan(o, vec3(FILM_KNEE)));
 }
 
+// Use the neighbours to soften bright edges, never to lift the dark ink.
+// Scale all three channels together so the paint keeps its hue and saturation.
+vec3 characterMatte(vec3 c, vec3 soft, float m) {
+    float peak = max(c.r, max(c.g, c.b));
+    float nearby = max(soft.r, max(soft.g, soft.b));
+    float edge = min(1.0, nearby / max(peak, 1.0 / 255.0));
+    float rolloff = 0.11 * m * smoothstep(0.22, 1.0, peak);
+    return c * (edge * (1.0 - rolloff));
+}
+
 uint filmHash(uvec2 i) {
     uint h = (i.x * 0x8DA6B343u) ^ (i.y * 0xD8163841u);
     h ^= h >> 16u; h *= 0x7FEB352Du;
@@ -3395,17 +3451,80 @@ vec3 filmNoise(vec2 q) {
     return (v.x * (1.0 - FILM_CHROMA) + v.yzw * FILM_CHROMA) / length(vec2(1.0 - FILM_CHROMA, FILM_CHROMA));
 }
 
+// After the last depth consumer, freeze one copy of the picture for the
+// softening taps. Keep the sprite mark, sky and kept pictures separate.
+// The real colour image still holds the coverage, HDR and mask bits.
+const uint FILM_SPRITE = 0x01000000u;
+void filmSnapshot(ivec2 l) {
+    uint raw = imageLoad(depth, l).r;
+    uint kind = raw == DEPTH_FAR ? 0x02000000u : raw == DEPTH_SHARP ? 0x03000000u :
+                (raw & DEPTH_FIGURE) != 0u ? FILM_SPRITE : 0u;
+    uint rgb = imageLoad(color, pc.origin + l).r & 0xFFFFFFu;
+    imageStore(depth, l, uvec4(rgb | kind));
+}
+
+vec3 filmColor(uint word) {
+    return vec3(word & 255u, (word >> 8) & 255u, (word >> 16) & 255u) / 255.0;
+}
+
+vec3 soften(ivec2 l, uint kind, vec3 c, float m) {
+    // About half a source pixel each way. Taps across the silhouette
+    // keep the centre colour, including where a post covers a sprite.
+    const ivec2 stepXY[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+    int radius = max(1, (pc.n + 1) / 2);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 4; ++i) {
+        ivec2 at = clamp(l + stepXY[i] * radius, ivec2(0), pc.size - 1);
+        uint tap = imageLoad(depth, at).r;
+        sum += (tap & 0xFF000000u) == kind ? filmColor(tap) : c;
+    }
+    return mix(c, sum * 0.25, 0.18 * m);
+}
+
 void film(ivec2 l) {
     ivec2 p = pc.origin + l;
     uint word = imageLoad(color, p).r;
-    vec3 shown = vec3(float(word & 255u), float((word >> 8) & 255u), float((word >> 16) & 255u)) / 255.0;
-    if (pc.strength.x > 0.0) shown = filmMatte(shown, pc.strength.x);
-    if (pc.strength.y > 0.0) {
+    // Pass 27 uses the tap count for True blacks (0 off, 1 gentle, 2 deep).
+    int blacks = pc.taps;
+    // Exact black stays untouched even at a bright edge, or under grain.
+    if (blacks != 0 && (word & 0x00FFFFFFu) == 0u) return;
+    vec3 incoming = filmColor(word);
+    vec3 shown = incoming;
+    float grain = pc.strength.y;
+    if (pc.strength.x > 0.0 || pc.strength.z > 0.0) {
+        uint kind = imageLoad(depth, l).r & 0xFF000000u;
+        float matte = kind == FILM_SPRITE ? pc.strength.z : pc.strength.x;
+        if (kind == FILM_SPRITE) grain = pc.strength.w;
+        if (matte > 0.0) {
+            vec3 soft = soften(l, kind, shown, matte);
+            shown = kind == FILM_SPRITE ? characterMatte(shown, soft, matte) : filmMatte(soft, matte);
+        } else if (grain == 0.0 && blacks == 0) return;
+    } else if (grain != pc.strength.w) {
+        // Grain without matte runs in one pass, with the original depth.
+        uint raw = imageLoad(depth, l).r;
+        if (raw != DEPTH_FAR && (raw & DEPTH_FIGURE) != 0u) grain = pc.strength.w;
+        if (grain == 0.0 && blacks == 0) return;
+    }
+    if (grain > 0.0) {
         float lum = dot(shown, vec3(0.2126, 0.7152, 0.0722));
         float weight = smoothstep(0.0, 0.18, lum) * (1.0 - smoothstep(0.75, 1.0, lum)) * 0.8 +
                        0.2 * (1.0 - smoothstep(0.85, 1.0, lum));
         vec2 q = ((vec2(l) + 0.5) / float(pc.n) + vec2(pc.layer)) / FILM_CELL;
-        shown = clamp(shown + pc.strength.y * weight * filmNoise(q), 0.0, 1.0);
+        shown = clamp(shown + grain * weight * filmNoise(q), 0.0, 1.0);
+    }
+    if (blacks != 0) {
+        // Fade in matte and grain over the first four PS1 steps, measured
+        // before either can lift the shadows.
+        float peak = max(incoming.r, max(incoming.g, incoming.b));
+        shown = mix(incoming, shown, smoothstep(0.0, 0.14, peak));
+        // Lower the very bottom by half or one 5-bit step. Use the same
+        // scale on RGB, so even a coloured shadow keeps its hue. Ease the
+        // adjustment away by the time the brightest channel reaches 30%.
+        float v = max(shown.r, max(shown.g, shown.b));
+        const float first = 8.0 / 255.0;
+        float amount = blacks == 2 ? 1.0 : 0.5;
+        float drop = amount * first * (1.0 - smoothstep(first, 0.30, v));
+        shown *= 1.0 - drop / max(v, first);
     }
     uint upper = word & 0xFF000000u; // the mask, the coverage and an HDR highlight's strength stay as they are
     uvec3 o = uvec3(shown * 255.0 + 0.5);
@@ -3429,7 +3548,10 @@ void main() {
 #else
     int pass = ONLY_PASS >= 0 ? ONLY_PASS : pc.pass;
     if (pass == 27) {
-        if (t.x < pc.size.x && t.y < pc.size.y) film(t);
+        if (t.x < pc.size.x && t.y < pc.size.y) {
+            if (pc.flags != 0) filmSnapshot(t);
+            else film(t);
+        }
         return;
     }
     if (pass == 20) {

@@ -29,6 +29,12 @@ Advanced settings, a multiplier for each enemy stat (25% to 400%).
 gold, random and story battles apart (0% to 1000%). **In battle** holds Enemy
 info, Deathblow learning, Uninterrupted combos and Disable battle flashes.
 
+The **Enhanced** presets (Normal, Hard and both Undub versions) set random
+encounters to 25% of the original rate. Each random battle gives four times
+the EXP and gold. Story and boss battles keep their original rewards.
+Each attack gives four times the usual Deathblow practice in every battle.
+Enemy HP appears only after you have defeated that type of enemy.
+
 ![Enemy info at Normal and Hard](img/gameplay-enemy-info.png)
 
 Enemy info: a lone Select press shows each enemy's name, HP and statuses.
@@ -158,8 +164,10 @@ card save (`.mcs`) instead.
 
 ![Rewind](img/clip-rewind.webp)
 
-Rewind keeps the last 30 seconds: hold R, or Select + L2, to go back; let go
-to play on. F1 > Save states > Rewind (Off by default).
+Hold R or Select + L2 to rewind. Release to play on from there.
+**F1 > Save states > Rewind** starts off and remembers up to 30 seconds
+when first enabled. The four Enhanced presets turn it on and keep up to
+two minutes, capturing every other frame with a 1 GB memory limit.
 
 ## Where your files are
 
@@ -306,11 +314,14 @@ Hold **L2** and move it up or down to zoom. On a keyboard, use **J/L** to
 turn, **I/K** to tilt and **U/O** to zoom. **R3** or **Home** resets the
 view even if you're holding the stick. Let it centre before moving again.
 
-**Vibration** (**F1 → Controls → Vibration**): Off; The game's, as on a
-DualShock (Xenogears itself vibrates only in the Battling arena, with the
-arena's Vibration option on); or Enhanced, which adds hits taken and dealt,
-knock-outs, Gear impacts, deathblows and the camera shakes of battles and
-fields. Strength sets how strong, and Test plays a short pulse. It needs a
+Under **F1 → Controls → Vibration**, choose **Off**, **The game's** or
+**Enhanced**. **The game's** reproduces the DualShock feedback in the
+Battling arena when the arena's own Vibration option is on. **Enhanced**
+also responds to hits taken and dealt, knock-outs, Gear impacts, deathblows
+and camera shakes in battles and fields. It pulses in time with heartbeats
+and adds feedback for heavy footsteps and landings, blasts, doors opening
+and closing, and the sound of entering battle. Use **Vibration strength**
+to adjust the intensity and **Test** to try a short pulse. You'll need a
 controller with motors on pad 1.
 
 **F1 > Audio > Sound > Binaural audio** places instruments and panned sound

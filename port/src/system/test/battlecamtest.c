@@ -43,8 +43,8 @@ static void frames(int n, int mode, float x, float y, float z) {
     }
 }
 
-/* The four vblanks after a release finish a gesture. */
-static void settle(void) { frames(4, 1, 0, 0, 0); }
+/* The twelve vblanks after a release finish a gesture. */
+static void settle(void) { frames(12, 1, 0, 0, 0); }
 
 static void start(void) {
     pcBattleCameraReset();
@@ -104,10 +104,10 @@ static int orbit(void) {
         CHECK(view(&eye));
         CHECK(fabs(distance(eye) - distance(battleCameraEye)) < 1);
         double angle = heading();
-        static const double ramp[] = {1, 5, 11, 15};
-        double speed = i <= 4 ? ramp[i - 1] / 16 : 1;
+        static const double ramp[] = {4, 16, 41, 83, 143, 217, 295, 369, 429, 471, 496, 508};
+        double speed = i <= 12 ? ramp[i - 1] / 512 : 1;
         CHECK(NEAR(remainder(angle - before, 2 * PI), speed * 2.2 / 60));
-        if (i == 60) CHECK(NEAR(angle, 2.2 * 58 / 60));
+        if (i == 60) CHECK(NEAR(angle, 2.2 * 54 / 60));
         before = angle;
     }
     frames(1, 1, 2 * PI * 60 / 2.2 - 171, 0, 0);
@@ -282,21 +282,21 @@ static int scripts(void) {
     start();
     now += 29;
     frames(1, 1, 1, 0, 0);
-    CHECK(NEAR(heading(), 2.2 / (60 * 16)));
+    CHECK(NEAR(heading(), 2.2 * 4 / (60 * 512)));
     now += 3;
     frames(1, 1, 1, 0, 0);
-    CHECK(NEAR(heading(), 2.2 * 3 / 60));
+    CHECK(NEAR(heading(), 2.2 * 287 / (60 * 512)));
     settle();
     CHECK(NEAR(heading(), 2.2 * 5 / 60));
     return 0;
 }
 
 static int motion(void) {
-    SVECTOR eye, samples[16];
+    SVECTOR eye, samples[20];
     for (int ticks = 1; ticks <= 2; ticks++) {
         start();
         double before = heading();
-        for (int i = ticks; i <= 32; i += ticks) {
+        for (int i = ticks; i <= 40; i += ticks) {
             float input = i <= 12 ? 1 : i <= 22 ? -0.5 : 0;
             now += ticks - 1;
             frames(1, 1, input, input, input);
@@ -307,7 +307,7 @@ static int motion(void) {
             }
             double angle = heading();
             if (i <= 12) CHECK(angle > before);
-            else if (i <= 26) CHECK(angle < before);
+            else if (i <= 34) CHECK(angle < before);
             else CHECK(angle == before);
             before = angle;
         }
@@ -352,7 +352,7 @@ static int pitchAndZoom(void) {
     frames(120, 1, 0, 1, 0);
     CHECK(view(&eye) && NEAR(pitch(eye), 75 * DEG));
     frames(1, 1, 0, -1, 0);
-    CHECK(view(&eye) && NEAR(pitch(eye), 75 * DEG - 1.1 / (60 * 16)));
+    CHECK(view(&eye) && NEAR(pitch(eye), 75 * DEG - 1.1 * 4 / (60 * 512)));
     frames(120, 1, 0, -1, 0);
     CHECK(view(&eye) && NEAR(pitch(eye), 8 * DEG));
     SVECTOR flat = {1000, 0, 0};

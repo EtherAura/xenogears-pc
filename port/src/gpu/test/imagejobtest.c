@@ -4,6 +4,7 @@
 #include "test/check.h"
 
 static int checks, failStart, failAlloc, released, joins, made, finished;
+static int expectedSystem = 1;
 static SDL_ThreadFunction run;
 static void* data;
 static SDL_Thread* launch(SDL_ThreadFunction fn, const char* name, void* arg) {
@@ -25,7 +26,7 @@ static void join(SDL_Thread* thread, int* status) {
     *status = made;
 }
 int createImage32Memory(VkImage* image, VkDeviceMemory* memory, VkImageView* view, int w, int h, int system) {
-    if (!system || w <= 0 || h <= 0) abort();
+    if (system != expectedSystem || w <= 0 || h <= 0) abort();
     if (failAlloc) return 0;
     *image = (VkImage)(uintptr_t)1;
     *memory = (VkDeviceMemory)(uintptr_t)2;
@@ -79,6 +80,24 @@ int main(void) {
     imageJobCancel(&job); /* shutdown before first use */
     imageJobCancel(&job);
     CHECK(released == 4 && joins == 5 && !job.thread);
+    /* A prepared render target must stay device-local. A later stash
+     * job in the same slot must still use the system heap. */
+    expectedSystem = 0;
+    imageJobStartMemory(&job, "resize", w, h, 0);
+    imageJobStart(&job, "busy", 1, 1);
+    finish();
+    CHECK(imageJobReady(&job, w, h) && !job.thread);
+    imageJobStart(&job, "already prepared", 1, 1);
+    CHECK(imageJobReady(&job, w, h) && !imageJobReady(&job, w / 2, h));
+    CHECK(imageJobTake(&job, w, h, &image, &memory, &view));
+    destroyImage(&image, &memory, &view);
+    imageJobStartMemory(&job, "resize", w, h, 0);
+    CHECK(imageJobReady(&job, w, h));
+    imageJobCancel(&job);
+    expectedSystem = 1;
+    imageJobStart(&job, "stash", w, h);
+    imageJobCancel(&job);
+    CHECK(released == 7 && joins == 8 && !job.thread);
     printf("System image preparation: %d checks passed\n", checks);
     return 0;
 }

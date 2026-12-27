@@ -7603,13 +7603,44 @@ msgstr "ビネット"
 msgid "Keep contrast"
 msgstr "コントラストを保つ"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Matte"
-msgstr "マット"
+#: port/src/ui/options.cpp
+msgid "True blacks"
+msgstr "黒の深さ"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Film grain"
-msgstr "フィルムグレイン"
+#: port/src/ui/options.cpp
+msgid "Gentle"
+msgstr "控えめ"
+
+#: port/src/ui/options.cpp
+msgid "Deep"
+msgstr "深め"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Darken the deepest shadows while keeping lit areas unchanged. Gentle keeps "
+"more shadow detail. Deep turns the darkest shades black."
+msgstr ""
+"光の当たる部分はそのままに、影の濃い部分をさらに暗くします。「控えめ」では影の中の細かな違いをより多く残し、「深め」では最も暗い色を真っ黒にします。"
+
+#: port/src/ui/options.cpp
+msgid "Matte environments"
+msgstr "背景のマット効果"
+
+#: port/src/ui/options.cpp
+msgid "Matte characters"
+msgstr "キャラクターのマット効果"
+
+#: port/src/ui/options.cpp
+msgid "Film grain environments"
+msgstr "背景のフィルムグレイン"
+
+#: port/src/ui/options.cpp
+msgid "Film grain characters"
+msgstr "キャラクターのフィルムグレイン"
+
+#: port/src/ui/options.cpp
+msgid "Follow matte"
+msgstr "マット効果に合わせる"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Bokeh"
@@ -8229,16 +8260,17 @@ msgstr "強化版(ノーマル)"
 
 #: port/src/ui/options.cpp
 msgid ""
-"The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded "
-"vertical framing, resolution matched to the display, a CRT television's "
-"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free "
-"camera, battle camera, first-person look, Speedup, bug fixes, enemy info "
-"and battle retry, with vanilla 100% encounter rate and rewards."
+"Normal difficulty. 16:9 widescreen with expanded vertical framing, Auto "
+"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
+"free and battle cameras, first-person look, Speedup, bug fixes, battle "
+"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
+"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
+"battles. Enemy HP appears after you beat that type."
 msgstr ""
-"難易度ノーマルの強化設定: 縦の表示範囲を拡張した 16:9 ワイド、画面に合わせた解像度、ブラウン管テレビの色、オリジナルの画像、60 Hz "
-"のモード、HD-2D "
-"のエフェクトすべて、自由カメラ、戦闘カメラ、ファーストパーソン視点、高速化、不具合修正、敵の情報、負けたらやり直し。エンカウント率と報酬は原作どおりの "
-"100% です。"
+"難易度ノーマル。縦の表示範囲を広げた 16:9 ワイド、解像度は自動、4x MSAA、ブラウン管テレビの色、オリジナルの画像、60 Hz、HD-2D "
+"のエフェクト、自由カメラと戦闘カメラ、ファーストパーソン視点、高速化、不具合修正、負けたらやり直し、巻きもどし。エンカウント率は 25% "
+"です。ランダムバトルの経験値とゴールドは 4 倍で、ストーリーバトルの報酬は変わりません。どのバトルでも必殺技の習得は 4 "
+"倍速です。一度倒した種類の敵だけ HP が表示されます。"
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Hard Mode)"
@@ -8246,17 +8278,17 @@ msgstr "強化版(ハード)"
 
 #: port/src/ui/options.cpp
 msgid ""
-"The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded "
-"vertical framing, resolution matched to the display, a CRT television's "
-"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free "
-"camera, battle camera, first-person look, Speedup, bug fixes, enemy info "
-"and battle retry, with Hard difficulty, 26% encounter rate and 300% EXP, "
-"gold and deathblow learning."
+"Hard difficulty. 16:9 widescreen with expanded vertical framing, Auto "
+"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
+"free and battle cameras, first-person look, Speedup, bug fixes, battle "
+"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
+"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
+"battles. Enemy HP appears after you beat that type."
 msgstr ""
-"難易度ハードの強化設定: 縦の表示範囲を拡張した 16:9 ワイド、画面に合わせた解像度、ブラウン管テレビの色、オリジナルの画像、60 Hz "
-"のモード、HD-2D "
-"のエフェクトすべて、自由カメラ、戦闘カメラ、ファーストパーソン視点、高速化、不具合修正、敵の情報、負けたらやり直し。難易度はハード、エンカウント率は "
-"26%、経験値、ゴールド、必殺技の習得は 300% です。"
+"難易度ハード。縦の表示範囲を広げた 16:9 ワイド、解像度は自動、4x MSAA、ブラウン管テレビの色、オリジナルの画像、60 Hz、HD-2D "
+"のエフェクト、自由カメラと戦闘カメラ、ファーストパーソン視点、高速化、不具合修正、負けたらやり直し、巻きもどし。エンカウント率は 25% "
+"です。ランダムバトルの経験値とゴールドは 4 倍で、ストーリーバトルの報酬は変わりません。どのバトルでも必殺技の習得は 4 "
+"倍速です。一度倒した種類の敵だけ HP が表示されます。"
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode, Undub)"
@@ -9389,23 +9421,34 @@ msgid ""
 msgstr ""
 "フィールド、戦闘、ワールドマップで、画面のふちを少し暗くして、目を中央へ向けます。会話、顔グラフィック、HUD は変わりません。初期設定はオフです。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"A matte finish on the picture in fields, battles and on the world map, "
-"characters included: the deepest shadows lifted a little and cooled, the "
-"highlights rolled off softly, the middle as it is. Dialogue, portraits and "
-"the HUD are not touched. Off by default."
+"Lift and cool the darkest shadows and soften highlights on the scenery. "
+"Character sprites have their own matte setting. Off by default."
 msgstr ""
-"フィールド、戦闘、ワールドマップで、キャラクターも含めた画面をマットな見た目にします。いちばん暗い部分を少し持ち上げて青みを加え、明るい部分をやわらかく丸め、中間はそのままにします。会話、顔グラフィック、HUD は変わりません。初期設定はオフです。"
+"背景のいちばん暗い部分を少し持ち上げて青みを加え、明るい部分をやわらかくします。キャラクターのスプライトのマット効果は別に設定できます。初期設定はオフです。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"A fine film grain on the picture in fields, battles and on the world map, "
-"characters included. The grain holds still: one pattern fixed to the "
-"screen, so it does not crawl or flicker. Dialogue, portraits and the HUD "
-"are not touched. Off by default."
+"Soften bright edges and highlights on character sprites while keeping their "
+"colours and dark outlines. Dialogue, portraits and the HUD stay unchanged. "
+"Off by default."
 msgstr ""
-"フィールド、戦闘、ワールドマップで、キャラクターも含めた画面に細かなフィルムの粒子を重ねます。粒子は動きません。画面に固定された一つの模様なので、流れたりちらついたりしません。会話、顔グラフィック、HUD は変わりません。初期設定はオフです。"
+"キャラクターのスプライトの色や暗い線を保ちつつ、明るい縁やハイライトをやわらげます。会話、顔グラフィック、HUD には影響しません。初期設定はオフです。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Add a still grain to the scenery. Follow matte matches the grain to Matte "
+"environments. Off removes it even with matte on."
+msgstr ""
+"背景に動かない粒子を重ねます。「マット効果に合わせる」では、粒子の強さが「背景のマット効果」と同じになります。「オフ」にすると、マット効果が有効でも粒子は表示されません。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Add a still grain to character sprites in fields and battles. Follow matte "
+"matches the grain to Matte characters. Off removes it even with matte on."
+msgstr ""
+"フィールドと戦闘で、キャラクターのスプライトに動かない粒子を重ねます。「マット効果に合わせる」では、粒子の強さが「キャラクターのマット効果」と同じになります。「オフ」にすると、マット効果が有効でも粒子は表示されません。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10248,11 +10291,12 @@ msgid ""
 "arena, with the arena's Vibration option on."
 msgstr "デュアルショックと同じ。ゼノギアス自体は、バトリング闘技場で闘技場の振動の設定がオンのときだけ振動します。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"The game's own, and the port's: hits taken and dealt, knock-outs, gear "
-"impacts, deathblows, and the camera shakes of battles and fields."
-msgstr "ゲーム本来の振動と移植版の振動: 受けた攻撃と与えた攻撃、戦闘不能、ギアの衝撃、必殺技、バトルとフィールドのカメラの揺れ。"
+"Adds vibration for hits taken and dealt, knock-outs, Gear impacts, "
+"deathblows, camera shakes and selected sounds such as heartbeats and heavy "
+"footsteps."
+msgstr "攻撃を受けた時や当てた時、戦闘不能、ギアの衝撃、必殺技、カメラの揺れに加え、心音や重い足音などの効果音に合わせても振動します。"
 
 #: port/src/ui/sections.cpp
 msgid "Test"
@@ -15622,9 +15666,9 @@ msgstr "これらのエフェクトは強化エンジンで描かれます。現
 
 #: port/src/ui/options.cpp
 msgid ""
-"The Enhanced look with harder battles: fewer of them, and three times the "
-"EXP and gold."
-msgstr "強化版の見た目に加え、バトルをより手ごわくします: エンカウントは少なめで、経験値とゴールドは 3 倍です。"
+"Hard difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) "
+"with 4x EXP and gold."
+msgstr "難易度ハード。ワイド画面、60 Hz、HD-2D。エンカウント率は 25%、ランダムバトルの経験値とゴールドは 4 倍。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -15896,9 +15940,9 @@ msgstr "ワイド画面、高解像度、60 Hz に対応し、光と奥行きの
 
 #: port/src/ui/options.cpp
 msgid ""
-"Widescreen, high resolution, 60 Hz, light and depth effects, free and "
-"battle cameras. Original difficulty."
-msgstr "ワイド画面、高解像度、60 Hz、光と奥行きのエフェクト、自由カメラと戦闘カメラ。難易度は原作どおりです。"
+"Normal difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) "
+"with 4x EXP and gold."
+msgstr "難易度ノーマル。ワイド画面、60 Hz、HD-2D。エンカウント率は 25%、ランダムバトルの経験値とゴールドは 4 倍。"
 
 #: port/src/ui/sections.cpp
 msgid ""

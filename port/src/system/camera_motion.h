@@ -3,13 +3,17 @@
 
 #include <math.h>
 
-/* Each axis eases into and out of motion over four vblanks. Integrate
- * the same 1:4:6:4:1 filter over all the vblanks in a frame: at 30 Hz
- * a frame travels as far as two at 60 Hz, even on a tap. The weights
- * sum to one, so neither the speed nor a tap's total travel changes.
- * Reverse immediately instead of finishing a turn the player cancelled. */
+/* Each axis eases into and out of motion over twelve vblanks (200 ms at
+ * 60 Hz) with a C2-smooth raised-cosine bell filter (power-of-two sum 512
+ * so 30 Hz and 60 Hz float steps agree bit-for-bit). Integrate the same
+ * filter over all the vblanks in a frame: at 30 Hz a frame travels as far
+ * as two at 60 Hz, even on a tap. The weights sum to one, so neither
+ * steady speed nor a tap's total travel changes. Reverse immediately
+ * instead of drifting the wrong way. */
+enum { CAMERA_MOTION_TAPS = 12, CAMERA_MOTION_SUM = 512 };
+
 typedef struct {
-    float turn[4], tilt[4], zoom[4];
+    float turn[CAMERA_MOTION_TAPS], tilt[CAMERA_MOTION_TAPS], zoom[CAMERA_MOTION_TAPS];
 } CameraMotion;
 
 /* A click often deflects the stick. Give the return priority over any
@@ -22,20 +26,25 @@ static inline void cameraResetInput(int* waitNeutral, int recenter, float* turn,
     }
 }
 
-static inline float cameraAxis(float prev[4], float input, int ticks) {
+static inline float cameraAxis(float prev[CAMERA_MOTION_TAPS], float input, int ticks) {
+    static const double weights[CAMERA_MOTION_TAPS + 1] = {
+        4.0, 12.0, 25.0, 42.0, 60.0, 74.0, 78.0, 74.0, 60.0, 42.0, 25.0, 12.0, 4.0
+    };
     if (!ticks) return 0;
     if (!isfinite(input)) input = 0;
-    if (input * (prev[0] + prev[1] + prev[2] + prev[3]) < 0)
-        prev[0] = prev[1] = prev[2] = prev[3] = 0;
+    double history = 0;
+    for (int j = 0; j < CAMERA_MOTION_TAPS; j++) history += prev[j];
+    if (input * history < 0) {
+        for (int j = 0; j < CAMERA_MOTION_TAPS; j++) prev[j] = 0;
+    }
     double sum = 0;
     for (int i = 0; i < ticks; i++) {
-        sum += input + 4.0 * prev[0] + 6.0 * prev[1] + 4.0 * prev[2] + prev[3];
-        prev[3] = prev[2];
-        prev[2] = prev[1];
-        prev[1] = prev[0];
+        sum += weights[0] * input;
+        for (int j = 0; j < CAMERA_MOTION_TAPS; j++) sum += weights[j + 1] * prev[j];
+        for (int j = CAMERA_MOTION_TAPS - 1; j > 0; j--) prev[j] = prev[j - 1];
         prev[0] = input;
     }
-    return (float)(sum / (16 * ticks));
+    return (float)(sum / ((double)CAMERA_MOTION_SUM * ticks));
 }
 
 static inline void cameraSmooth(CameraMotion* motion, int ticks, float* turn, float* tilt, float* zoom) {

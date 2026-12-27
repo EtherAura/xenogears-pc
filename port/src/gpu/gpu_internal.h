@@ -205,6 +205,7 @@ int gvkHasInterlock(void);
 int gvkMsaaSupported(int samples);
 /* 1: the chosen device is an integrated GPU, -1 a discrete or other one, 0 none chosen yet. */
 int gvkDeviceIntegrated(void);
+int gvkDeviceDiscrete(void);
 /* hires.c: the settings whose defaults depend on the device, applied once it is chosen. */
 void hiresDeviceDefaults(void);
 int gvkOrderedWrites(void);
@@ -373,6 +374,7 @@ int gp0SealTriangle(const HiVertex src[3], HiVertex out[21], unsigned perimeter,
 
 /* vk.c. The copy's N now (0: none). */
 int gvkHiScale(void);
+void gvkHiPrepareScale(int n); /* timed Auto change, or 0 to cancel */
 /* Make the copy N times (0: none), refilled from the 1x images (rescaling
  * existing hi-res VRAM detail tiles when changing between scales > 1), with
  * colour mode `color`; between frames. Returns the N made (0 when the device
@@ -532,10 +534,10 @@ typedef struct {
     float fogMost, fogDensity, grade;
     float fogCap;  /* the farthest past the focus the fog thickens to (relative depth; 0: no cap) */
     float vignette; /* how much darker the frame's corners are (0: no vignette, xg-rgcf.5.13) */
-    /* Film (xg-rgcf.5.41): the matte (1: Medium) and the grain's amount, laid on
-     * by light.comp's pass 27 after everything else in the scene (vk.c
-     * sceneFilm), with or without the lighting (on). 0: none. */
-    float matte, grain;
+    /* Film, pass 27: scenery and sprite matte strengths and their
+     * grain amounts. All work with or without lighting. */
+    float matte, matteCharacters, grain, grainCharacters;
+    int trueBlacks; /* 0 off, 1 gentle, 2 deep, independent of matte and grain */
     /* Keep contrast (xg-rgcf.5.32): the line the finished picture's light is
      * put through when rangeOn: light = rangeTarget + (light - rangeMiddle)
      * times rangeDark below the middle, rangeBright above it; rangeMeasure:
@@ -624,6 +626,11 @@ typedef struct {
     /* Battle impact for this scene only. View position and radius, RGB and power. */
     float battleLight[2][4];
 } LightParams;
+
+static inline int sceneFilmOn(const LightParams* p) {
+    return p->matte > 0 || p->matteCharacters > 0 || p->grain > 0 || p->grainCharacters > 0 || p->trueBlacks;
+}
+
 #define SCENE_CLOUD_PERIOD 512.0
 /* What is done to a scene when it ends: the lighting, then the blur. */
 typedef struct {

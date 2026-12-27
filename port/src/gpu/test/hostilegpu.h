@@ -305,6 +305,9 @@ const float* sceneUp(void) { return NULL; }
 int sceneLampHalos(void) { return 0; }
 int sceneLampShadows(void) { return 0; }
 int sceneIsBattle(void) { return 0; }
+void sceneBattleSpark(const SceneVertex v[4], int blend, int r, int g, int b) {
+    (void)v, (void)blend, (void)r, (void)g, (void)b;
+}
 
 int hiresScaleNow(void) { return gpuScale ? gpuScale : 1; }
 int hiresSceneScale(void) { return 0; }

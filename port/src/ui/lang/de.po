@@ -8030,13 +8030,46 @@ msgstr "Vignette"
 msgid "Keep contrast"
 msgstr "Kontrast erhalten"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Matte"
-msgstr "Matt-Finish"
+#: port/src/ui/options.cpp
+msgid "True blacks"
+msgstr "Echtes Schwarz"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Film grain"
-msgstr "Filmkorn"
+#: port/src/ui/options.cpp
+msgid "Gentle"
+msgstr "Sanft"
+
+#: port/src/ui/options.cpp
+msgid "Deep"
+msgstr "Tief"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Darken the deepest shadows while keeping lit areas unchanged. Gentle keeps "
+"more shadow detail. Deep turns the darkest shades black."
+msgstr ""
+"Dunkelt die tiefsten Schatten ab und lässt beleuchtete Bereiche "
+"unverändert. „Sanft“ erhält mehr Details im Schatten. „Tief“ macht die "
+"dunkelsten Farbtöne schwarz."
+
+#: port/src/ui/options.cpp
+msgid "Matte environments"
+msgstr "Matte Umgebung"
+
+#: port/src/ui/options.cpp
+msgid "Matte characters"
+msgstr "Matte Charaktere"
+
+#: port/src/ui/options.cpp
+msgid "Film grain environments"
+msgstr "Filmkorn für die Umgebung"
+
+#: port/src/ui/options.cpp
+msgid "Film grain characters"
+msgstr "Filmkorn für Charaktere"
+
+#: port/src/ui/options.cpp
+msgid "Follow matte"
+msgstr "Wie Matteffekt"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Bokeh"
@@ -8665,18 +8698,20 @@ msgstr "Verbessert (Normal)"
 
 #: port/src/ui/options.cpp
 msgid ""
-"The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded "
-"vertical framing, resolution matched to the display, a CRT television's "
-"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free "
-"camera, battle camera, first-person look, Speedup, bug fixes, enemy info "
-"and battle retry, with vanilla 100% encounter rate and rewards."
+"Normal difficulty. 16:9 widescreen with expanded vertical framing, Auto "
+"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
+"free and battle cameras, first-person look, Speedup, bug fixes, battle "
+"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
+"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
+"battles. Enemy HP appears after you beat that type."
 msgstr ""
-"Das verbesserte Setup auf Schwierigkeit Normal: 16:9-Breitbild mit "
-"erweitertem vertikalem Bildausschnitt, an die Anzeige angepasste Auflösung, "
-"die Farben eines Röhrenfernsehers, Originalgrafik, 60-Hz-Modi, volle "
-"HD-2D-Szeneneffekte, freie Kamera, Kampfkamera und Ego-Blick, "
-"Beschleunigung, Bugfixes, Gegnerinfo und Kampfwiederholung, mit der "
-"unveränderten Begegnungsrate von 100% und unveränderten Belohnungen."
+"Schwierigkeit Normal. 16:9-Breitbild mit mehr Bildhöhe, automatische "
+"Auflösung, 4x MSAA, Farben eines Röhrenfernsehers, Originalgrafik, 60 Hz, "
+"HD-2D-Effekte, freie Kamera, Kampfkamera, Ego-Blick, Beschleunigung, "
+"Bugfixes, Kampfwiederholung und Zurückspulen. Die Begegnungsrate beträgt "
+"25%. Zufallskämpfe bringen 4x so viel EXP und Gold. Die Belohnungen für "
+"Story-Kämpfe bleiben gleich. In allen Kämpfen lernst du Deathblows 4x so "
+"schnell. Gegner-HP siehst du nach dem ersten Sieg über diesen Gegnertyp."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Hard Mode)"
@@ -8684,20 +8719,20 @@ msgstr "Verbessert (Schwer)"
 
 #: port/src/ui/options.cpp
 msgid ""
-"The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded "
-"vertical framing, resolution matched to the display, a CRT television's "
-"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free "
-"camera, battle camera, first-person look, Speedup, bug fixes, enemy info "
-"and battle retry, with Hard difficulty, 26% encounter rate and 300% EXP, "
-"gold and deathblow learning."
+"Hard difficulty. 16:9 widescreen with expanded vertical framing, Auto "
+"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
+"free and battle cameras, first-person look, Speedup, bug fixes, battle "
+"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
+"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
+"battles. Enemy HP appears after you beat that type."
 msgstr ""
-"Das verbesserte Setup auf Schwierigkeit Schwer: 16:9-Breitbild mit "
-"erweitertem vertikalem Bildausschnitt, an die Anzeige angepasste Auflösung, "
-"die Farben eines Röhrenfernsehers, Originalgrafik, 60-Hz-Modi, volle "
-"HD-2D-Szeneneffekte, freie Kamera, Kampfkamera und Ego-Blick, "
-"Beschleunigung, Bugfixes, Gegnerinfo und Kampfwiederholung, mit "
-"Schwierigkeit Schwer, 26% Begegnungsrate und 300% EXP, Gold und "
-"Deathblow-Lerntempo."
+"Schwierigkeit Schwer. 16:9-Breitbild mit mehr Bildhöhe, automatische "
+"Auflösung, 4x MSAA, Farben eines Röhrenfernsehers, Originalgrafik, 60 Hz, "
+"HD-2D-Effekte, freie Kamera, Kampfkamera, Ego-Blick, Beschleunigung, "
+"Bugfixes, Kampfwiederholung und Zurückspulen. Die Begegnungsrate beträgt "
+"25%. Zufallskämpfe bringen 4x so viel EXP und Gold. Die Belohnungen für "
+"Story-Kämpfe bleiben gleich. In allen Kämpfen lernst du Deathblows 4x so "
+"schnell. Gegner-HP siehst du nach dem ersten Sieg über diesen Gegnertyp."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode, Undub)"
@@ -10003,29 +10038,42 @@ msgstr ""
 "was den Blick zur Mitte lenkt. Dialoge, Porträts und das HUD bleiben "
 "unberührt. Standardmäßig aus."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"A matte finish on the picture in fields, battles and on the world map, "
-"characters included: the deepest shadows lifted a little and cooled, the "
-"highlights rolled off softly, the middle as it is. Dialogue, portraits and "
-"the HUD are not touched. Off by default."
+"Lift and cool the darkest shadows and soften highlights on the scenery. "
+"Character sprites have their own matte setting. Off by default."
 msgstr ""
-"Ein mattes Finish für das Bild in Gebieten, Kämpfen und auf der Weltkarte, "
-"Charaktere eingeschlossen: die tiefsten Schatten etwas angehoben und "
-"kühler, die Lichter weich auslaufend, die Mitte bleibt, wie sie ist. "
-"Dialoge, Porträts und das HUD bleiben unberührt. Standardmäßig aus."
+"Hellt die tiefsten Schatten der Umgebung auf, färbt sie kühler und mildert "
+"die Lichter. Für Charakter-Sprites gibt es eine eigene Matt-Einstellung. "
+"Standardmäßig aus."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"A fine film grain on the picture in fields, battles and on the world map, "
-"characters included. The grain holds still: one pattern fixed to the "
-"screen, so it does not crawl or flicker. Dialogue, portraits and the HUD "
-"are not touched. Off by default."
+"Soften bright edges and highlights on character sprites while keeping their "
+"colours and dark outlines. Dialogue, portraits and the HUD stay unchanged. "
+"Off by default."
 msgstr ""
-"Ein feines Filmkorn auf dem Bild in Gebieten, Kämpfen und auf der "
-"Weltkarte, Charaktere eingeschlossen. Das Korn steht still: ein fest auf "
-"dem Bildschirm liegendes Muster, das weder wandert noch flimmert. Dialoge, "
-"Porträts und das HUD bleiben unberührt. Standardmäßig aus."
+"Mildert helle Kanten und Glanzlichter auf Charakter-Sprites. Farben und "
+"dunkle Konturen bleiben erhalten. Dialoge, Porträts und HUD bleiben "
+"unverändert. Standardmäßig aus."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Add a still grain to the scenery. Follow matte matches the grain to Matte "
+"environments. Off removes it even with matte on."
+msgstr ""
+"Legt ein festes Kornmuster über die Umgebung. Mit „Wie Matteffekt“ richtet "
+"sich die Stärke nach „Matte Umgebung“. „Aus“ entfernt das Korn auch bei "
+"aktivem Matteffekt."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Add a still grain to character sprites in fields and battles. Follow matte "
+"matches the grain to Matte characters. Off removes it even with matte on."
+msgstr ""
+"Legt in Gebieten und Kämpfen ein festes Kornmuster über die "
+"Charakter-Sprites. Mit „Wie Matteffekt“ richtet sich die Stärke nach „Matte "
+"Charaktere“. „Aus“ entfernt das Korn auch bei aktivem Matteffekt."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10947,14 +10995,15 @@ msgstr ""
 "Wie auf einem DualShock. Xenogears selbst vibriert nur in der "
 "Gear-Battling-Arena, wenn die Option Vibration der Arena an ist."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"The game's own, and the port's: hits taken and dealt, knock-outs, gear "
-"impacts, deathblows, and the camera shakes of battles and fields."
+"Adds vibration for hits taken and dealt, knock-outs, Gear impacts, "
+"deathblows, camera shakes and selected sounds such as heartbeats and heavy "
+"footsteps."
 msgstr ""
-"Die des Spiels selbst und die des Ports: erlittene und ausgeteilte Treffer, "
-"K.o.s, Gear-Einschläge, Deathblows und die Kameraerschütterungen in Kämpfen "
-"und Gebieten."
+"Zusätzliche Vibration bei erlittenen und ausgeteilten Treffern, K.o.s, "
+"Gear-Einschlägen, Deathblows, Kameraerschütterungen und bestimmten "
+"Geräuschen wie Herzschlägen und schweren Schritten."
 
 #: port/src/ui/sections.cpp
 msgid "Test"
@@ -16891,11 +16940,11 @@ msgstr ""
 
 #: port/src/ui/options.cpp
 msgid ""
-"The Enhanced look with harder battles: fewer of them, and three times the "
-"EXP and gold."
+"Hard difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) "
+"with 4x EXP and gold."
 msgstr ""
-"Die Darstellung von Verbessert mit schwereren Kämpfen: weniger Kämpfe und "
-"dreifache EXP und Gold."
+"Schwierigkeit Schwer. Breitbild, 60 Hz, HD-2D. Weniger Zufallskämpfe (25%) "
+"mit 4x EXP und Gold."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -17220,11 +17269,11 @@ msgstr "Breitbild, hohe Auflösung und 60 Hz, ohne Licht- und Tiefeneffekte."
 
 #: port/src/ui/options.cpp
 msgid ""
-"Widescreen, high resolution, 60 Hz, light and depth effects, free and "
-"battle cameras. Original difficulty."
+"Normal difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) "
+"with 4x EXP and gold."
 msgstr ""
-"Breitbild, hohe Auflösung, 60 Hz, Licht- und Tiefeneffekte, freie Kamera "
-"und Kampfkamera. Die Originalschwierigkeit."
+"Schwierigkeit Normal. Breitbild, 60 Hz, HD-2D. Weniger Zufallskämpfe (25%) "
+"mit 4x EXP und Gold."
 
 #: port/src/ui/sections.cpp
 msgid ""

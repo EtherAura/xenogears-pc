@@ -7,6 +7,7 @@
  * Built with GCC 2.7.2-cdk.
  */
 #include "common.h"
+#include "gte.h"
 #include "pc_retail_heap.h"
 #include "pc_camera.h"
 #include "pc_wide.h"
@@ -598,7 +599,75 @@ void setupSpriteActorTransform(SpriteActorCore* actor) {
     SetTransMatrix(m);
 }
 
+typedef struct {
+    double prev[3];
+    int hadPrev;
+    int active;
+} PcSpritePrecision;
+
+/* Carry the fractional part of ApplyMatrix(&currentRenderingMatrix, &pos), the
+ * 16.16 actor position, and anchor scaling into the GTE shadow projection so
+ * upscaled sprites stay locked to the ground under smooth camera rotation. */
+static void pcSpritePrecisionBegin(PcSpritePrecision* saved, const SpriteActorCore* actor, const s32 mt[3], int squishedShadow) {
+    double base[3] = {0.0, 0.0, 0.0};
+    double px, py, pz, ax = 0.0, ay = 0.0;
+    double dx, dy, dz;
+    double off[3];
+    s16 ix, iy, iz;
+    int r;
+
+    saved->active = 0;
+    saved->hadPrev = gtePrecisionViewOffsetGet(saved->prev);
+    if (!gtePrecisionEnabled()) {
+        return;
+    }
+    if (saved->hadPrev) {
+        base[0] = saved->prev[0];
+        base[1] = saved->prev[1];
+        base[2] = saved->prev[2];
+    }
+    ix = (s16)(actor->m0_position.vx >> 16);
+    iy = squishedShadow ? (s16)actor->m84_maxY : (s16)(actor->m0_position.vy >> 16);
+    iz = (s16)(actor->m0_position.vz >> 16);
+    px = (double)actor->m0_position.vx / 65536.0;
+    py = squishedShadow ? (double)iy : (double)actor->m0_position.vy / 65536.0;
+    pz = (double)actor->m0_position.vz / 65536.0;
+    dx = px - (double)ix;
+    dy = py - (double)iy;
+    dz = pz - (double)iz;
+    if (dx < -2.0 || dx > 2.0) px = (double)ix;
+    if (dy < -2.0 || dy > 2.0) py = (double)iy;
+    if (dz < -2.0 || dz > 2.0) pz = (double)iz;
+    if (!squishedShadow) {
+        u32 shift = (actor->m40_draw.raw >> 8) & 0x1F;
+        s32 ay0 = (s32)actor->m20_object->m3D_anchorY << shift;
+        s32 ax0 = (s32)actor->m20_object->m3C_anchorX << shift;
+        if (actor->mAC_x2_facing) {
+            ax0 = -ax0;
+        }
+        ax = (double)ax0 * actor->m2C_scale / 4096.0;
+        ay = (double)ay0 * actor->m2C_scale / 4096.0;
+    }
+    for (r = 0; r < 3; r++) {
+        double exact = ((double)currentRenderingMatrix.m[r][0] * px +
+                        (double)currentRenderingMatrix.m[r][1] * py +
+                        (double)currentRenderingMatrix.m[r][2] * pz) / 4096.0 +
+                       (double)currentRenderingMatrix.t[r] + base[r] +
+                       (r == 0 ? ax : r == 1 ? ay : 0.0);
+        off[r] = exact - (double)mt[r];
+    }
+    gtePrecisionViewOffset(off);
+    saved->active = 1;
+}
+
+static void pcSpritePrecisionEnd(const PcSpritePrecision* saved) {
+    if (saved->active) {
+        gtePrecisionViewOffset(saved->hadPrev ? saved->prev : NULL);
+    }
+}
+
 void renderSpriteActor(SpriteActorCore* actor, OTag* ot) {
+    PcSpritePrecision prec;
     /* From behind the fighters the other side faces the opponent. The
      * anchor and the picture change together, for this draw alone. */
     int mirror = isBattleOverlayLoaded && pcBattleCameraMirrored();
@@ -607,7 +676,9 @@ void renderSpriteActor(SpriteActorCore* actor, OTag* ot) {
         actor->m3C_x3_flipX ^= 1;
     }
     setupSpriteActorTransform(actor);
+    pcSpritePrecisionBegin(&prec, actor, actor->m20_object->mC_matrix.t, 0);
     submitSpriteActorToRendering(actor, ot);
+    pcSpritePrecisionEnd(&prec);
     if (actor->m3C_x2) {
         renderSpriteSquishedShadow(actor, ot);
     }
@@ -618,16 +689,22 @@ void renderSpriteActor(SpriteActorCore* actor, OTag* ot) {
 }
 
 void renderSpriteActorUpperPart(SpriteActorCore* actor, OTag* ot, s32 arg2) {
+    PcSpritePrecision prec;
     setupSpriteActorTransform(actor);
+    pcSpritePrecisionBegin(&prec, actor, actor->m20_object->mC_matrix.t, 0);
     submitSpriteActorUpperPart(actor, ot, arg2);
+    pcSpritePrecisionEnd(&prec);
     if (actor->m3C_x2) {
         renderSpriteSquishedShadow(actor, ot);
     }
 }
 
 void renderSpriteActorLowerPart(SpriteActorCore* actor, OTag* ot, s32 arg2) {
+    PcSpritePrecision prec;
     setupSpriteActorTransform(actor);
+    pcSpritePrecisionBegin(&prec, actor, actor->m20_object->mC_matrix.t, 0);
     submitSpriteActorLowerPart(actor, ot, arg2);
+    pcSpritePrecisionEnd(&prec);
     if (actor->m3C_x2) {
         renderSpriteSquishedShadow(actor, ot);
     }
@@ -712,7 +789,10 @@ void submitSpriteActorToRendering(SpriteActorCore* actor, OTag* ot) {
                 setlen(p, 9);
                 pcTextureClass(p, PC_TEX_SPRITE); /* a sprite with its own matrix, as the flat ones below */
                 pcSpriteInterpolationPrim(actor, p, i);
-                pcSpritePosePart(actor, p, &p->x0, &p->x1, &p->x2, sub[i].mA_tpage, sub[i].mC_clut,
+                /* Separate pose-motion timelines per 8-way camera viewing direction so
+                 * turning the camera snaps crisply between angles instead of morphing. */
+                pcSpritePosePart((const u8*)actor + ((actor->mA8_x11 & 7u) | ((actor->mAC_x2_facing & 1u) << 3)),
+                                 p, &p->x0, &p->x1, &p->x2, sub[i].mA_tpage, sub[i].mC_clut,
                                  sub[i].m4_texcoordX, sub[i].m5_texcoordY, sub[i].m6_width, sub[i].m7_height);
                 *(u32*)&p->r0 = sub[i].m10_colorAndCode;
                 p->tpage = sub[i].mA_tpage;
@@ -839,6 +919,9 @@ void renderSpriteSquishedShadow(SpriteActorCore* actor, OTag* ot) {
     m.t[2] += t.vz;
     SetRotMatrix(&m);
     SetTransMatrix(&m);
+    {
+    PcSpritePrecision prec;
+    pcSpritePrecisionBegin(&prec, actor, m.t, 1);
     count = (actor->m40_draw.raw >> 2) & 0x3F;
     subs = actor->m20_object->m30_subSprites;
     lastTile = -1;
@@ -921,6 +1004,8 @@ void renderSpriteSquishedShadow(SpriteActorCore* actor, OTag* ot) {
                 i++;
             } while (i != actor->m40_draw.bits.x2_subSpriteCount);
         }
+    }
+    pcSpritePrecisionEnd(&prec);
     }
 }
 

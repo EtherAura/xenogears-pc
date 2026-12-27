@@ -499,10 +499,15 @@ int sceneVignette(void);         /* vignette: 0 off (default) .. 3 strong */
 void sceneSetVignette(int level);
 int sceneContrastKeep(void);     /* contrast_keep: 0 off (default) .. 3 strong: the scene effects keep the game's range */
 void sceneSetContrastKeep(int level);
-int sceneMatte(void);            /* matte: 0 off (default) .. 3 strong: a matte finish on the scene, characters too */
-void sceneSetMatte(int level);
-int sceneFilmGrain(void);        /* film_grain: 0 off (default) .. 3 strong: a still film grain on the scene */
-void sceneSetFilmGrain(int level);
+int sceneTrueBlacks(void);        /* true_blacks: 0 off (default), 1 gentle, 2 deep */
+void sceneSetTrueBlacks(int level);
+int sceneMatteEnvironments(void); /* matte_environments: 0 off (default) .. 3 strong, scenery */
+void sceneSetMatteEnvironments(int level);
+int sceneMatteCharacters(void);   /* matte_characters: the same levels for character sprites */
+void sceneSetMatteCharacters(int level);
+enum { SCENE_GRAIN_MATTE = 4 }; /* 0 off .. 3 strong, 4 follow the corresponding matte (default) */
+void sceneSetFilmGrainEnvironments(int level);
+void sceneSetFilmGrainCharacters(int level);
 int sceneBokeh(void);            /* bokeh: 0 off (default) .. 3 strong: highlights in the blur open into discs */
 void sceneSetBokeh(int level);
 int sceneMetalSheen(void);       /* metal_sheen: 0 off (default) .. 3 strong: a highlight on what the game lights itself */
@@ -525,7 +530,7 @@ int sceneFirelight(void);        /* lighting_firelight: 1 on (default), 0 off: f
 void sceneSetFirelight(int on);
 const char* sceneLightingStatus(void);
 /* A level setting above as set (its settings.ini key: depth_of_field, glow, ...), whichever
- * engine runs: 0..3, or -1 for a key that is not one. The getters above give what the scene
+ * engine runs: the setting's level, or -1 for an unknown key. The getters above give what the scene
  * draws, 0 in the Original engine; the settings menu and its presets read this. */
 int sceneLevelSetting(const char* key);
 

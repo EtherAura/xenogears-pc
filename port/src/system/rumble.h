@@ -39,6 +39,8 @@ int rumblePadHasMotors(struct SDL_Gamepad* pad);
  * (low frequency) and small (high frequency) motors; an envelope of attack,
  * hold and decay vblanks. */
 void rumbleAdd(float large, float small, int attack, int hold, int decay, const char* what);
+/* spu.c: voices starting a note on the game's SPU, on the game thread. */
+void rumbleGameKeyOn(unsigned int voices);
 /* rumble_game.c, each vblank in enhanced mode: the game's continuous sources
  * (camera shakes) as levels, and its edge events (deathblows) as rumbleAdd. */
 void rumbleGamePoll(float* large, float* small);

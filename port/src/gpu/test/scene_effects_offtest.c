@@ -7,6 +7,7 @@
  * stays set at Off but its strength. Whole words are compared: the colour
  * and the top byte. The leaves lie where the clouds' shadows do, so those are
  * compared too. */
+#include <stdlib.h>
 #include <string.h>
 #include "common.h"
 #include "psyq.h"
@@ -327,15 +328,26 @@ static void lookingDown(float v[3]) {
     v[2] = s * y + c * z;
 }
 
-static int render(int effect, int form, int marks, float strength, Picture* result) {
+static int beginPicture(int withWide) {
     static const uint16_t zero[WIDE * H];
     VRect narrow = {0, 0, W - 1, H - 1}, wide = {0, 0, WIDE - 1, H - 1};
-    drawWide = forms[form].wide;
+    drawWide = withWide;
     gvkUpload(narrow, zero, WIDE);
     gvkUploadWide(wide, zero, WIDE);
     gvkHiLoad(narrow, zero, WIDE, HI_LOAD_REPLICATE, 0, NULL, 0);
     CHECK(gvkSceneBegin(narrow, drawWide ? &wide : NULL, drawWide ? MARGIN : 0, 0));
     CHECK(vk.scene.targets == 1 + drawWide);
+    return 0;
+}
+
+static int readPicture(Picture* result) {
+    CHECK(gvkHiRead(0, result->narrow, 0, 0, W * N, H * N));
+    if (drawWide) CHECK(gvkHiRead(1, result->wide, 0, 0, WIDE * N, H * N));
+    return 0;
+}
+
+static int render(int effect, int form, int marks, float strength, Picture* result) {
+    CHECK(beginPicture(forms[form].wide) == 0);
     drawScene(effect, marks);
     SceneParams scene = {0};
     if (effect == BOKEH) {
@@ -426,9 +438,7 @@ static int render(int effect, int form, int marks, float strength, Picture* resu
     }
     gvkSceneEnd(&scene);
     for (size_t i = 0; i < SDL_arraysize(pairs); ++i) *pairs[i] = saved[i];
-    CHECK(gvkHiRead(0, result->narrow, 0, 0, W * N, H * N));
-    if (drawWide) CHECK(gvkHiRead(1, result->wide, 0, 0, WIDE * N, H * N));
-    return 0;
+    return readPicture(result);
 }
 
 /* ---- the comparisons */
@@ -679,6 +689,179 @@ static int offIsBefore(int effect) {
     return 0;
 }
 
+/* The same paint everywhere. Only the final depth identifies the sprite.
+ * The post covers its middle, but fails the mask check on its right. */
+static int mattePicture(const SceneParams* scene, int batched, int stripes, Picture* result) {
+    static const struct {
+        int left, right;
+        float depth;
+        uint32_t mode;
+    } strips[] = {
+        {0, WIDE, SCENE_Z_NONE, 0}, {16, WIDE, 200, 0},
+        {24, 40, -100, 0}, {40, 56, -100, DRAW_SET_MASK}, {32, 56, 80, DRAW_CHECK_MASK},
+        {56, 64, SCENE_Z_SHARP, 0}, {64, WIDE, 100 * SCENE_Z_LIT, 0}
+    };
+    CHECK(beginPicture(1) == 0);
+    for (size_t i = 0; i < SDL_arraysize(strips); ++i) {
+        if (batched) gvkHiPacketBegin();
+        piece(strips[i].left, 0, strips[i].right, H, strips[i].depth, strips[i].depth, 0xE8AC42, strips[i].mode);
+        if (batched) gvkHiPacketEnd();
+        else gvkBarrier();
+    }
+    if (stripes == 1) {
+        piece(28, 0, 29, H, -100, -100, 0x171C27, 0);
+        piece(31, 0, 32, H, -100, -100, 0x171C27, 0);
+    } else if (stripes == 2) {
+        piece(32, 0, 33, H, 80, 80, 0x171C27, 0);
+    }
+    gvkSceneEnd(scene);
+    return readPicture(result);
+}
+
+/* The post cuts the figure into two visible strips in both pictures. */
+static int filmStrips(const Picture* mixed, const Picture* room, const Picture* figure) {
+    for (int wide = 0; wide <= 1; ++wide) {
+        CHECK(changed(room, mixed, wide, 0, 24) == 0);
+        CHECK(changed(figure, mixed, wide, 24, 32) == 0);
+        CHECK(changed(room, mixed, wide, 32, 40) == 0);
+        CHECK(changed(figure, mixed, wide, 40, 56) == 0);
+        CHECK(changed(room, mixed, wide, 56, WIDE) == 0);
+    }
+    return 0;
+}
+
+/* Equal strengths on the room and figure give references for both ways of
+ * splitting each effect, with the other effect either on or off. */
+static int matteRouting(void) {
+    static Picture plain, equal[2][2], mixed;
+    const float grainAmount[] = {0, 0.024f};
+    CHECK(mattePicture(NULL, 1, 0, &plain) == 0);
+    for (int matte = 0; matte <= 1; ++matte) {
+        for (int grain = 0; grain <= 1; ++grain) {
+            SceneParams scene = {0};
+            scene.light.matte = scene.light.matteCharacters = (float)matte;
+            scene.light.grain = scene.light.grainCharacters = grainAmount[grain];
+            Picture* ref = &equal[matte][grain];
+            CHECK(mattePicture(&scene, 0, 0, ref) == 0);
+            /* Flat paint has no variation unless grain was explicitly requested. */
+            for (int left = 25; left <= 33; left += 8) {
+                int varied = 0;
+                for (int x = left * N; x < (left + 6) * N; ++x) varied |= ref->wide[x] != ref->wide[left * N];
+                CHECK(varied == grain);
+            }
+        }
+    }
+    for (int wide = 0; wide <= 1; ++wide) CHECK(changed(&plain, &equal[0][0], wide, 0, WIDE) == 0);
+    for (int matte = 0; matte <= 1; ++matte) {
+        for (int grain = 0; grain <= 1; ++grain) {
+            const Picture *room = &equal[matte][grain], *otherMatte = &equal[1 - matte][grain],
+                          *otherGrain = &equal[matte][1 - grain];
+            for (int wide = 0; wide <= 1; ++wide) {
+                CHECK(changed(room, otherMatte, wide, 24, 32) > 0 && changed(room, otherMatte, wide, 32, 40) > 0);
+                CHECK(changed(room, otherGrain, wide, 24, 32) > 0 && changed(room, otherGrain, wide, 32, 40) > 0);
+            }
+            SceneParams scene = {0};
+            scene.light.matte = (float)matte;
+            scene.light.matteCharacters = (float)(1 - matte);
+            scene.light.grain = scene.light.grainCharacters = grainAmount[grain];
+            CHECK(mattePicture(&scene, 1, 0, &mixed) == 0);
+            CHECK(filmStrips(&mixed, room, otherMatte) == 0);
+            scene.light.matteCharacters = scene.light.matte;
+            scene.light.grainCharacters = grainAmount[1 - grain];
+            CHECK(mattePicture(&scene, 1, 0, &mixed) == 0);
+            CHECK(filmStrips(&mixed, room, otherGrain) == 0);
+        }
+    }
+    /* A stripe softens the adjacent paint on the same side of a silhouette only. */
+    SceneParams both = {0};
+    both.light.matte = both.light.matteCharacters = 1;
+    const Picture* flat = &equal[1][0];
+    CHECK(mattePicture(&both, 1, 0, &mixed) == 0);
+    for (int wide = 0; wide <= 1; ++wide) CHECK(changed(flat, &mixed, wide, 0, WIDE) == 0);
+    CHECK(mattePicture(&both, 1, 1, &mixed) == 0);
+    /* The dark line itself stays the same, even against bright paint. */
+    static Picture ink;
+    CHECK(mattePicture(NULL, 1, 1, &ink) == 0);
+    CHECK(changed(&ink, &mixed, 1, 28, 29) == 0);
+    for (int wide = 0; wide <= 1; ++wide) {
+        CHECK(changed(flat, &mixed, wide, 27, 28) > 0);
+        CHECK(changed(flat, &mixed, wide, 32, 40) == 0);
+    }
+    CHECK(mattePicture(&both, 1, 2, &mixed) == 0);
+    for (int wide = 0; wide <= 1; ++wide) {
+        CHECK(changed(flat, &mixed, wide, 24, 32) == 0);
+        CHECK(changed(flat, &mixed, wide, 33, 34) > 0);
+    }
+    /* Check the menu strengths and their matching grain, then measure
+     * just the matte on a sprite. Its neighbour must stay put. */
+    const float characters[] = {0, 0.625f, 0.875f, 1.5f};
+    uint32_t last = plain.wide[28 * N];
+    for (int level = 1; level <= 3; ++level) {
+        SceneParams scene = {0};
+        sceneSetMatteCharacters(level);
+        sceneParams(&scene);
+        CHECK(scene.light.matteCharacters == characters[level]);
+        CHECK(scene.light.grainCharacters == 0.014f * characters[level]);
+        CHECK(scene.light.matte == 0 && scene.light.grain == 0);
+        scene.light.grainCharacters = 0;
+        CHECK(mattePicture(&scene, 1, 0, &mixed) == 0);
+        uint32_t now = mixed.wide[28 * N];
+        /* Amber loses shine, with no lift or grey tint. The RGB ratios
+         * stay within a rounding step of the original paint. */
+        uint32_t orig = plain.wide[28 * N];
+        CHECK((now & 255) < (last & 255));
+        for (int shift = 8; shift <= 16; shift += 8) {
+            int channel = (now >> shift) & 255;
+            CHECK(channel <= (int)((last >> shift) & 255));
+            int error = channel * (int)(orig & 255) - (int)((orig >> shift) & 255) * (int)(now & 255);
+            CHECK(abs(error) <= (int)(orig & 255));
+        }
+        CHECK(changed(&plain, &mixed, 1, 32, 40) == 0);
+        last = now;
+    }
+    sceneSetMatteCharacters(0);
+    return 0;
+}
+
+/* Black beside a bright wall, then a masked sprite one 5-bit step above black. */
+static int blackPicture(const SceneParams* scene, Picture* result) {
+    CHECK(beginPicture(1) == 0);
+    piece(0, 0, 24, H, 200, 200, 0, 0);
+    piece(24, 0, 48, H, 200, 200, 0xE8AC42, 0);
+    piece(48, 0, WIDE, H, -100, -100, 0x080808, DRAW_SET_MASK);
+    gvkSceneEnd(scene);
+    return readPicture(result);
+}
+
+static int trueBlackLevels(void) {
+    static Picture plain, now;
+    const uint32_t nearBlack[] = {0x080808, 0x040404, 0};
+    CHECK(blackPicture(NULL, &plain) == 0);
+    for (int level = 0; level <= 2; ++level) {
+        SceneParams scene = {0};
+        sceneSetTrueBlacks(level);
+        sceneParams(&scene);
+        CHECK(sceneLevelSetting("true_blacks") == level && scene.light.trueBlacks == level);
+        CHECK(blackPicture(&scene, &now) == 0);
+        for (int wide = 0; wide <= 1; ++wide) {
+            CHECK(changed(&plain, &now, wide, 0, level ? 48 : WIDE) == 0);
+            /* Off, Gentle and Deep leave 8, 4 and 0 respectively, keeping the mask. */
+            int x = (wide ? 56 : 56 - MARGIN) * N;
+            uint32_t before = wide ? plain.wide[x] : plain.narrow[x];
+            uint32_t after = wide ? now.wide[x] : now.narrow[x];
+            CHECK(after == ((before & 0xFF000000u) | nearBlack[level]));
+        }
+        /* The matte and grain would lift black, including at the bright edge. */
+        scene.light.matte = 1;
+        scene.light.grain = 0.024f;
+        CHECK(blackPicture(&scene, &now) == 0);
+        for (int wide = 0; wide <= 1; ++wide)
+            CHECK((changed(&plain, &now, wide, 0, 24) > 0) == (level == 0));
+    }
+    sceneSetTrueBlacks(0);
+    return 0;
+}
+
 static void fixtureView(SceneParams* scene, int place, int room) {
     static const short view[3][3] = {{12288, 0, 0}, {0, 12288, 0}, {0, 0, 12288}};
     static const int here[3];
@@ -693,7 +876,7 @@ static void fixtureView(SceneParams* scene, int place, int room) {
  * sources need a lamp in view before any light actually falls. */
 static int fixtureRouting(void) {
     enum { FIELDS = 730 };
-    int daylight = 0, placed = 0, detected = 0;
+    int daylight = 0, placed = 0, detected = 0, lights = 0;
     SceneParams scene = {0};
     sceneSetLightCharacters(1);
     sceneSetLighting(2);
@@ -707,13 +890,16 @@ static int fixtureRouting(void) {
         } else {
             CHECK(!fieldForest(field) && !fieldOpenSky(field) && !fieldPainted(field) && !fieldNoSea(field));
             CHECK(scene.light.lampHeight > 0 && scene.light.fixtureGain > 0 && scene.light.fixtureRoom == field);
-            if (roomFixtures(scene.light.fixtureRoom)) {
+            const RoomFixtures* fixtures = roomFixtures(scene.light.fixtureRoom);
+            if (fixtures) {
                 CHECK(scene.light.fixtureScale == 1); /* the usual field view, scaled by three */
                 ++placed;
+                lights += fixtures->count;
             } else ++detected;
         }
     }
-    CHECK(daylight == 85 && placed == 9 && detected == 636);
+    CHECK(daylight == 85 && placed == 21 && detected == 624);
+    CHECK(lights == 67);
     static const int invalid[] = {-1, FIELDS, PC_SCENE_FIELD_ROOMS - 1, PC_SCENE_FIELD_ROOMS};
     for (size_t i = 0; i < SDL_arraysize(invalid); ++i) {
         fixtureView(&scene, PC_SCENE_FIELD, invalid[i]);
@@ -874,6 +1060,8 @@ int main(void) {
     }
     failed += shadowIsNoWater();
     failed += standingIsNoWater();
+    failed += matteRouting();
+    failed += trueBlackLevels();
     failed += fixtureSettings();
     failed += leafLevels();
     dropReference();

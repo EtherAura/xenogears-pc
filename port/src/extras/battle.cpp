@@ -9,6 +9,7 @@
 #include "battle_clock.h"
 #include "battle_list.h"
 #include "battle_preview.h"
+#include "battle_seek.h"
 #include "battle_shown.h"
 #include "gif_timing.h"
 #include "battlefx_assets.h"
@@ -429,24 +430,33 @@ void step(int ticks) {
     if (S->frame == LIMIT && S->playing && (!canRepeat() || xgBattlePreviewActive(S->preview)))
         pause();
 }
+// Restart, the slider and the seek verb: whether the move, or the scene without
+// one, started again. The steps to the frame can still end in a failed preview.
 bool seek(int frame) {
     int index = S->selected;
     pause();
-    if (!play(index)) return false;
-    step(frame);
-    return !xgBattlePreviewFailed(S->preview);
+    return battleSeek(index, frame, play, [] { return build(); }, step);
 }
+// Play or Pause pressed. A preview with no tick left starts over (xg-er1pm);
+// one that cannot stays paused, with the error of its load on the status line.
 void toggle() {
     stopGif();
     if (!S->preview && !build())
         return;
-    if (S->playing)
+    switch (battlePress(S->playing, S->frame, LIMIT, xgBattlePreviewFailed(S->preview))) {
+    case XG_PLAY_PAUSE:
         pause();
-    else {
-        S->playing = true;
-        S->clock = {};
-        updateAudio();
+        return;
+    case XG_PLAY_RESTART:
+        if (!seek(0))
+            return;
+        break;
+    default:
+        break;
     }
+    S->playing = true;
+    S->clock = {};
+    updateAudio();
 }
 void advance(double seconds) {
     double tickRate = xgSpriteTickRate(2);
@@ -466,7 +476,7 @@ void advance(double seconds) {
             ++S->timing.sinceEnd;
         if (battleRepeatNow(S->repeat, S->playing, active, S->timing.sinceEnd, hold)) {
             BattleClock clock = S->clock;
-            if (!seek(0)) return;
+            if (!seek(0) || xgBattlePreviewFailed(S->preview)) return;
             toggle();
             S->clock = clock;
         }
@@ -607,7 +617,7 @@ bool startGif() {
     XgBattlePreview *original = std::exchange(S->preview, nullptr);
     int frame = S->frame, selected = S->selected;
     MoveTiming timing = S->timing;
-    bool started = seek(0);
+    bool started = seek(0) && !xgBattlePreviewFailed(S->preview);
     auto &gif = S->gif;
     gif.original = original;
     gif.originalFrame = frame;

@@ -2221,7 +2221,7 @@ static void testAnisotropy(void) {
 
 /* Changing upscale factor N (> 1) -> M (> 1) must resample existing hi-res
  * VRAM detail tiles rather than wiping static HD screens back to 1x pixels. */
-static void testHiRescalePreservesDetail(void) {
+static void testHiRescalePreservesDetail(int intermediate) {
     useScale(4);
     hiresSetColor(HIRES_COLOR_RAW);
     gvkHiConfigure(4, HIRES_COLOR_RAW);
@@ -2245,6 +2245,16 @@ static void testHiRescalePreservesDetail(void) {
         before[0] == before[3]) {
         failures++;
         printf("FAIL hi-res rescale setup: %08x %08x\n", before[0], before[3]);
+    }
+    /* Rebind both source descriptors before any readback of the
+     * intermediate scale. The previous rescale may still be in flight. */
+    if (intermediate) {
+        gvkHiPrepareScale(3);
+        checks++;
+        if (gvkHiConfigure(3, HIRES_COLOR_RAW) != 3 || !gvkHiVramPreserved()) {
+            failures++;
+            printf("FAIL hi-res rescale did not preserve the intermediate scale\n");
+        }
     }
     checks++;
     if (gvkHiConfigure(2, HIRES_COLOR_RAW) != 2 || !gvkHiVramPreserved()) {
@@ -2328,7 +2338,8 @@ int main(int argc, char** argv) {
     testSceneMsaa();
     testNegativeTexel();
     testAnisotropy();
-    testHiRescalePreservesDetail();
+    testHiRescalePreservesDetail(0);
+    testHiRescalePreservesDetail(1);
 
     DISPENV disp;
     SetDefDispEnv(&disp, 0, 0, 320, 240);

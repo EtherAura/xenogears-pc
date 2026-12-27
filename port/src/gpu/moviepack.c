@@ -65,8 +65,6 @@ typedef struct {
 
 typedef struct {
     int valid, frame, rgb24;
-    int displayed;
-    uint32_t firstVBlank; /* the buffer first reached the display, often after the upload */
     VRect r;          /* inclusive, VRAM halfwords */
     int w, h;         /* the frame in pixels */
     uint64_t gen;     /* the newest tile generation in r when it completed */
@@ -87,6 +85,8 @@ static struct {
     int samples, cursor, field; /* pictures per STR frame, first wanted picture, 15-bit background */
     int w, h; /* the last picture's size (0 before the stream's first) */
     Buffer buf[2];
+    int displayFrame, displayPicture; /* STR frame and 60 Hz picture requested at displayVBlank */
+    uint32_t displayVBlank;
     /* Only the logo's final picture outlives its reader. The field converts
      * that buffer into the outgoing side of the title transition. */
     Buffer titleBuffer;
@@ -468,6 +468,7 @@ void moviePackBegin(int disc, int stream, int first) {
     SDL_LockMutex(mp.lock);
     freeSlot(&mp.title);
     mp.playing = 1;
+    mp.displayFrame = 0;
     memset(mp.buf, 0, sizeof(mp.buf));
     if (mp.active && disc == mp.disc && stream == mp.stream) {
         /* the same stream again (a loop, a read retried): its pictures stay */
@@ -672,7 +673,6 @@ void moviePackFrame(int frame, int x0, int y0, int x1, int y1, int rgb24) {
         }
     }
     b->valid = 1;
-    b->displayed = 0;
     b->frame = frame;
     b->rgb24 = rgb24;
     b->r = r;
@@ -682,9 +682,9 @@ void moviePackFrame(int frame, int x0, int y0, int x1, int y1, int rgb24) {
     if (mp.active) {
         mp.field = !rgb24;
         int start = firstPicture(frame);
-        /* The other buffer can still be on screen for two vblanks. Keep
-         * reading from the displayed picture until the display flips. */
-        if (!rgb24 || mp.samples == 1 || !start || mp.cursor < start - mp.samples || mp.cursor > start) {
+        /* Upload can lead the display by one STR frame. Keep reading from
+         * the display cursor until the flip, including its timing margin. */
+        if (!rgb24 || mp.samples == 1 || !start || mp.cursor < start - mp.samples - SAMPLES / 2 || mp.cursor > start) {
             mp.cursor = start;
         }
         mp.want = frame;
@@ -726,6 +726,45 @@ void moviePackSlice(int frame, int x0, int y0, int x1, int y1, int fx0, int fy0,
 
 /* ---- the present pass ---- */
 
+int moviePackOpeningPicture(MoviePicture* out) {
+    if (!mp.active || !mp.enabled) return 0;
+    SDL_LockMutex(mp.lock);
+    Slot* s = mp.samples == SAMPLES && !mp.buf[0].valid ? findSlot(firstPicture(mp.want)) : NULL;
+    int ready = s && s->state == SLOT_READY;
+    if (ready) {
+        *out = (MoviePicture){(uint64_t)s->session << 32 | (uint32_t)s->frame, s->w, s->h, {0}};
+    }
+    SDL_UnlockMutex(mp.lock);
+    return ready;
+}
+
+/* STR buffers can flip after five then three vblanks. Run the replacement
+ * from the display clock, allowing half an STR frame of jitter either way.
+ * Never wait for a future picture, or run the clock through a seek. */
+static int displayPicture(int frame, int first, uint32_t vblank) {
+    int picture = first;
+    uint32_t elapsed = vblank - mp.displayVBlank; /* also across wrap */
+    int same = frame == mp.displayFrame;
+    if (mp.displayFrame && (same || frame == mp.displayFrame + 1) && elapsed <= SAMPLES) {
+        int last = first + SAMPLES - 1;
+        picture = mp.displayPicture + (int)elapsed;
+        if (picture < first - SAMPLES / 2) picture = first - SAMPLES / 2;
+        if (picture > last + SAMPLES / 2) picture = last + SAMPLES / 2;
+        if (picture > last) {
+            /* A cached picture alone must not advance a stalled movie. */
+            Slot* next = mp.want == frame + 1 ? findSlot(picture) : NULL;
+            if (!next || next->state != SLOT_READY) picture = last;
+        }
+    } else if (same) {
+        picture = first + SAMPLES - 1;
+    }
+    if (same && picture < mp.displayPicture) picture = mp.displayPicture;
+    mp.displayFrame = frame;
+    mp.displayPicture = picture;
+    mp.displayVBlank = vblank;
+    return picture;
+}
+
 int moviePackPicture(int x, int y, int w, int h, uint32_t vblank, MoviePicture* out) {
     if (!mp.active && mp.title.rgba && mp.enabled) {
         Buffer* b = &mp.titleBuffer;
@@ -751,18 +790,10 @@ int moviePackPicture(int x, int y, int w, int h, uint32_t vblank, MoviePicture* 
         if (newestGeneration(b->r) != b->gen) {
             continue; /* drawn or loaded over since */
         }
-        if (!b->displayed) {
-            b->displayed = 1;
-            b->firstVBlank = vblank;
-        }
         int picture = firstPicture(b->frame);
         if (!picture) break;
         if (mp.samples > 1) {
-            /* Count native vblanks since this buffer appeared, never calls
-             * to present or wall time. Each new STR frame reanchors the
-             * timeline even after a skip, seek or a longer hold. */
-            uint32_t age = vblank - b->firstVBlank;
-            picture += age < SAMPLES ? (int)age : SAMPLES - 1;
+            picture = displayPicture(b->frame, picture, vblank);
             /* After a backwards seek the other buffer can still show
              * the end of the previous run. Don't seek the reader back. */
             if (b->frame <= mp.want && picture > mp.cursor) {

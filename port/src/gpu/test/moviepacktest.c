@@ -582,6 +582,13 @@ int main(int argc, char** argv) {
                 SDL_Delay(2);
             }
             EXPECT(st.cacheFrames >= 6);
+            /* The uploaded opening colour must not replace the game's grey
+             * screen before the player delivers its first movie frame. */
+            for (int i = 0; i < 4; i++) {
+                EXPECT(present(mx, my, c) && near3(c, 100, 100, 100));
+            }
+            moviePackStats(&st);
+            EXPECT(!st.shown && !st.late && !st.missing);
             for (int i = 0; i < 6; i++) {
                 if (i % 4 == 0) playerFrame(1 + i / 4, 100);
                 EXPECT(present(mx, my, c) && near3(c, colours[i][0], colours[i][1], colours[i][2]));

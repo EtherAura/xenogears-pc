@@ -15,7 +15,9 @@
  *   9. A medium-bright floor (sRGB ~0.62, linear ~0.38 < SHADOW_KEEP_FROM) takes a
  *      full-strength lamp shadow, not halved by sRGB shadow-keep.
  *  10. Detected room lights reach scenery and unregistered sprites, respect the
- *      character toggle and leave no light in a subsequent unlit scene. */
+ *      character toggle and leave no light in a subsequent unlit scene.
+ *  11. Room shade follows the floor and the sprite in the garden and
+ *      portrait room, leaving other rooms with the same lamp counts alone. */
 #include <string.h>
 
 #include "common.h"
@@ -87,6 +89,7 @@ typedef struct {
     float sunShadow, lampHalo, lampShadow, lampPool, lampFlicker, flickerTime;
     float top, fixtureGain;
     int figureLight, noFeet;
+    int room, outside;
 } Case;
 
 static void drawBattleCursor(int x0, int y0, int x1, int y1, float z, int place) {
@@ -169,12 +172,21 @@ static int renderCase(const Case* c, Picture* out) {
         .focus = 100, .shadow = c->sunShadow, .sun = {0.7071068f, -0.7071068f, 0}, /* sun from right -> sun shadow left */
         .figures = !c->noFeet, .figure = {{((float)c->charX + (c->mode == 4 && c->charX == 48 ? 0.5f : 0.0f) - (float)(W / 2)) * fz / (float)SCREEN, (float)FLOOR, fz}},
         .top = c->top, .figureLight = c->figureLight,
-        .fixtureRoom = 315, .fixtureScale = 1, .fixtureGain = c->fixtureGain,
+        .fixtureRoom = c->room ? c->room : 315, .fixtureScale = 1, .fixtureGain = c->fixtureGain,
         .lampHalo = c->lampHalo, .lampShadow = c->lampShadow, .lampPool = c->lampPool,
         .lampHeight = 22.0f * fz / (float)SCREEN,
         .lampFlicker = c->lampFlicker, .flickerTime = c->flickerTime,
         .flickerSpeed = 1.8f, .flickerIrregular = 0.6f,
     };
+    if (c->room) {
+        /* Raise the lamps out of direct lighting range. Moving the first
+         * lamp across the floor now isolates the change in shade. */
+        const RoomLight* first = &roomFixtures(c->room)->light[0];
+        scene.light.roomRot[0][0] = scene.light.roomRot[1][1] = scene.light.roomRot[2][2] = 1;
+        scene.light.roomTrans[0] = (c->outside ? 5000 : 0) - first->x;
+        scene.light.roomTrans[1] = -5000;
+        scene.light.roomTrans[2] = fz - first->z;
+    }
     gvkSceneEnd(&scene);
     CHECK(gvkHiRead(0, out->pixels, 0, 0, W * N, H * N));
     return 0;
@@ -381,6 +393,30 @@ int main(void) {
         CHECK(memcmp(base.pixels, lit.pixels, sizeof(base.pixels)) == 0);
     }
 
+    /* 11. The same window in Lacan's memory and the three lamps at
+     * Maison's counter must not select either of the two shade patterns. */
+    const int places[] = {98, 670, 614, 282};
+    room.mode = 9;
+    room.fixtureGain = 1;
+    room.groundRgb = 0x706860;
+    for (int i = 0; i < 4; ++i) {
+        room.room = places[i];
+        for (int figures = 0; figures <= 1; ++figures) {
+            room.figureLight = figures;
+            room.outside = 0;
+            CHECK(renderCase(&room, &lit) == 0);
+            room.outside = 1;
+            CHECK(renderCase(&room, &base) == 0);
+            if (room.room == 670 || room.room == 282) {
+                CHECK(memcmp(base.pixels, lit.pixels, sizeof(base.pixels)) == 0);
+                continue;
+            }
+            CHECK(meanLuma(&base, 44, 40, 56, 48) < meanLuma(&lit, 44, 40, 56, 48));
+            double inside = meanLuma(&lit, 35, 25, 41, 41);
+            double outside = meanLuma(&base, 35, 25, 41, 41);
+            CHECK(figures ? outside < inside : outside == inside);
+        }
+    }
     gpuShutdown();
     SDL_Quit();
     printf("scene_lamptest: %d checks passed\n", checks);

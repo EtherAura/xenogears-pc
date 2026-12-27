@@ -7564,13 +7564,43 @@ msgstr "暗角"
 msgid "Keep contrast"
 msgstr "保持对比度"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Matte"
-msgstr "哑光质感"
+#: port/src/ui/options.cpp
+msgid "True blacks"
+msgstr "真黑"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Film grain"
-msgstr "胶片颗粒"
+#: port/src/ui/options.cpp
+msgid "Gentle"
+msgstr "柔和"
+
+#: port/src/ui/options.cpp
+msgid "Deep"
+msgstr "深黑"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Darken the deepest shadows while keeping lit areas unchanged. Gentle keeps "
+"more shadow detail. Deep turns the darkest shades black."
+msgstr "加深最暗的阴影，不改变受光区域。“柔和”保留更多暗部细节。“深黑”将最暗的色调变为全黑。"
+
+#: port/src/ui/options.cpp
+msgid "Matte environments"
+msgstr "场景哑光效果"
+
+#: port/src/ui/options.cpp
+msgid "Matte characters"
+msgstr "角色哑光效果"
+
+#: port/src/ui/options.cpp
+msgid "Film grain environments"
+msgstr "场景胶片颗粒"
+
+#: port/src/ui/options.cpp
+msgid "Film grain characters"
+msgstr "角色胶片颗粒"
+
+#: port/src/ui/options.cpp
+msgid "Follow matte"
+msgstr "跟随哑光效果"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Bokeh"
@@ -8189,14 +8219,16 @@ msgstr "增强（标准模式）"
 
 #: port/src/ui/options.cpp
 msgid ""
-"The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded "
-"vertical framing, resolution matched to the display, a CRT television's "
-"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free "
-"camera, battle camera, first-person look, Speedup, bug fixes, enemy info "
-"and battle retry, with vanilla 100% encounter rate and rewards."
+"Normal difficulty. 16:9 widescreen with expanded vertical framing, Auto "
+"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
+"free and battle cameras, first-person look, Speedup, bug fixes, battle "
+"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
+"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
+"battles. Enemy HP appears after you beat that type."
 msgstr ""
-"标准难度的增强配置：16:9 宽屏加扩展纵向取景、适应显示尺寸的分辨率、CRT 电视的色彩、原版美术、各 60 Hz 模式、全套 HD-2D "
-"特效、自由镜头、战斗镜头与第一人称视角、加速、Bug 修复、敌人信息和战败重试，遇敌率和奖励保持原版的 100%。"
+"标准难度。16:9 宽屏，扩展纵向取景，自动分辨率，4x MSAA，CRT 电视色彩，原版美术，60 Hz，HD-2D "
+"特效，自由镜头与战斗镜头，第一人称视角，加速，Bug 修复，战败重试和倒带。随机遇敌率为 25%，随机战斗的经验值和金钱为原来的 4 "
+"倍。剧情战斗奖励不变。所有战斗中必杀技的习得速度均为原来的 4 倍。首次击败某类敌人后才会显示这类敌人的 HP。"
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Hard Mode)"
@@ -8204,16 +8236,16 @@ msgstr "增强（困难模式）"
 
 #: port/src/ui/options.cpp
 msgid ""
-"The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded "
-"vertical framing, resolution matched to the display, a CRT television's "
-"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free "
-"camera, battle camera, first-person look, Speedup, bug fixes, enemy info "
-"and battle retry, with Hard difficulty, 26% encounter rate and 300% EXP, "
-"gold and deathblow learning."
+"Hard difficulty. 16:9 widescreen with expanded vertical framing, Auto "
+"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
+"free and battle cameras, first-person look, Speedup, bug fixes, battle "
+"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
+"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
+"battles. Enemy HP appears after you beat that type."
 msgstr ""
-"困难难度的增强配置：16:9 宽屏加扩展纵向取景、适应显示尺寸的分辨率、CRT 电视的色彩、原版美术、各 60 Hz 模式、全套 HD-2D "
-"特效、自由镜头、战斗镜头与第一人称视角、加速、Bug 修复、敌人信息和战败重试，并采用困难难度、26% 遇敌率以及 300% "
-"的经验值、金钱和必杀技习得。"
+"困难难度。16:9 宽屏，扩展纵向取景，自动分辨率，4x MSAA，CRT 电视色彩，原版美术，60 Hz，HD-2D "
+"特效，自由镜头与战斗镜头，第一人称视角，加速，Bug 修复，战败重试和倒带。随机遇敌率为 25%，随机战斗的经验值和金钱为原来的 4 "
+"倍。剧情战斗奖励不变。所有战斗中必杀技的习得速度均为原来的 4 倍。首次击败某类敌人后才会显示这类敌人的 HP。"
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode, Undub)"
@@ -9329,25 +9361,31 @@ msgid ""
 "not touched. Off by default."
 msgstr "在场景、战斗和世界地图中，画面边缘略微变暗，将视线引向中央。对话、头像和 HUD 不受影响。默认关闭。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"A matte finish on the picture in fields, battles and on the world map, "
-"characters included: the deepest shadows lifted a little and cooled, the "
-"highlights rolled off softly, the middle as it is. Dialogue, portraits and "
-"the HUD are not touched. Off by default."
-msgstr ""
-"在场景、战斗和世界地图中，为画面（包括角色）加上哑光质感：最暗的暗部略微提亮并偏冷，亮部柔和收敛，中间调保持不变。对话、头像和 HUD "
-"不受影响。默认关闭。"
+"Lift and cool the darkest shadows and soften highlights on the scenery. "
+"Character sprites have their own matte setting. Off by default."
+msgstr "提亮场景中最深的阴影，使其色调偏冷，并柔化高光。角色精灵的哑光效果可单独设置。默认关闭。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"A fine film grain on the picture in fields, battles and on the world map, "
-"characters included. The grain holds still: one pattern fixed to the "
-"screen, so it does not crawl or flicker. Dialogue, portraits and the HUD "
-"are not touched. Off by default."
+"Soften bright edges and highlights on character sprites while keeping their "
+"colours and dark outlines. Dialogue, portraits and the HUD stay unchanged. "
+"Off by default."
+msgstr "柔化角色精灵的亮边和高光，保留原有色彩和深色轮廓。对话、头像和 HUD 不受影响。默认关闭。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Add a still grain to the scenery. Follow matte matches the grain to Matte "
+"environments. Off removes it even with matte on."
+msgstr "为场景添加静止的胶片颗粒。选择“跟随哑光效果”时，颗粒强度与“场景哑光效果”一致。选择“关闭”后，即使开启哑光效果也不会显示颗粒。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Add a still grain to character sprites in fields and battles. Follow matte "
+"matches the grain to Matte characters. Off removes it even with matte on."
 msgstr ""
-"在场景、战斗和世界地图中，为画面（包括角色）加上细腻的胶片颗粒。颗粒保持静止：它是固定在屏幕上的同一图案，不会游动或闪烁。对话、头像和 HUD "
-"不受影响。默认关闭。"
+"为场景和战斗中的角色精灵添加静止的胶片颗粒。选择“跟随哑光效果”时，颗粒强度与“角色哑光效果”一致。选择“关闭”后，即使开启哑光效果也不会显示颗粒。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10171,11 +10209,12 @@ msgid ""
 "arena, with the arena's Vibration option on."
 msgstr "与 DualShock 上相同。Xenogears 本身只在机甲 Battling 竞技场中振动，且需开启竞技场自身的振动选项。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"The game's own, and the port's: hits taken and dealt, knock-outs, gear "
-"impacts, deathblows, and the camera shakes of battles and fields."
-msgstr "游戏原有的振动加上本移植版增加的振动：受到和造成的攻击、成员倒下、机甲撞击、必杀技，以及战斗和场景中的镜头晃动。"
+"Adds vibration for hits taken and dealt, knock-outs, Gear impacts, "
+"deathblows, camera shakes and selected sounds such as heartbeats and heavy "
+"footsteps."
+msgstr "攻击命中或受击、成员倒下、机甲撞击、施放必杀技和镜头晃动时会振动，也会随心跳声、重踏声等音效振动。"
 
 #: port/src/ui/sections.cpp
 msgid "Test"
@@ -15430,9 +15469,9 @@ msgstr "这些特效由增强引擎绘制；当前运行的是原版引擎。"
 
 #: port/src/ui/options.cpp
 msgid ""
-"The Enhanced look with harder battles: fewer of them, and three times the "
-"EXP and gold."
-msgstr "增强版画面搭配更高难度的战斗：遇敌更少，但经验值和金钱为三倍。"
+"Hard difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) "
+"with 4x EXP and gold."
+msgstr "困难难度。宽屏、60 Hz 和 HD-2D。随机遇敌率降至 25%，随机战斗可获得 4 倍经验值和金钱。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -15696,9 +15735,9 @@ msgstr "宽屏、高分辨率和 60 Hz，不开启光照和景深特效。"
 
 #: port/src/ui/options.cpp
 msgid ""
-"Widescreen, high resolution, 60 Hz, light and depth effects, free and "
-"battle cameras. Original difficulty."
-msgstr "宽屏、高分辨率、60 Hz、光照与景深特效、自由镜头和战斗镜头。保持原版难度。"
+"Normal difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) "
+"with 4x EXP and gold."
+msgstr "标准难度。宽屏、60 Hz 和 HD-2D。随机遇敌率降至 25%，随机战斗可获得 4 倍经验值和金钱。"
 
 #: port/src/ui/sections.cpp
 msgid ""

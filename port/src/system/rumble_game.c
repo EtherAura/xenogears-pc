@@ -26,6 +26,8 @@
  *                  an offset of 12 (battle) or an amplitude of 28 (field);
  *                  measured in the opening (New Game to Fei's room): field
  *                  amplitudes 8 to 32, the gear fight's offsets up to 8
+ *   sound effects  heartbeats, heavy steps and impacts, blasts, doors and
+ *                  the transition into battle, on their notes (below)
  * Misses, heals and MP changes do not vibrate. The arena's own vibration
  * (the game's motor) is in both modes (rumble.c).
  *
@@ -39,6 +41,7 @@
 #include "battle/battle.h"
 #include "field/field.h"
 #include "main/battle.h"
+#include "main/sound.h"
 #include "pc_photo.h"
 #include "pc_wide.h"
 #include "photo.h"
@@ -48,12 +51,84 @@
 
 extern BattleShake* battleCameraShakeTask;
 extern FieldBss_800AF880 fieldSceneState;
+extern SoundInstance* pSoundEffectsInstances;
+extern SoundVoice* spuVoiceOwners[24];
+extern s32 spuUpdateCounter;
 
 static u8 knockedOut[3];
 static int deathblowWas;
 
 static float clamp01(float x) {
     return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+/* SEDS IDs include the bank in the high half. Field sounds (04/A8,
+ * bank 0) can play on any channel. Follow one voice of each pair so the
+ * layers of a sound don't each produce a pulse.
+ *
+ * At the SFX rate (0x6600 per audioTick) the first note takes 1..3
+ * driver ticks, then sendAdsrToSpu writes its key-on on the next tick.
+ * For a one-shot, ignore the later notes that make up its tail. */
+static void soundEffect(const SoundTrack* t, int layer) {
+    int first = (u32)spuUpdateCounter - (u32)t->mC_time <= 4;
+    int id = t->m8.m8_id;
+    if (t->m76_volume <= 0) return;
+
+    /* Field 161 plays 0x24 at shorter and shorter intervals. Its short
+     * repeat of key 8 belongs to the first thump. In 0x25 (field 381)
+     * the sequencer loops the two notes without a new play request.
+     * Only the first layer keys on again for the second thump. */
+    if (id == 0x24 || id == 0x25) {
+        if (layer != 0) return;
+        float gain = clamp01((float)t->m76_volume / 0x7F00);
+        int key = t->m64_key;
+        if ((id == 0x24 && key == 8 && first) || (id == 0x25 && key == 7)) {
+            rumbleAdd(0.55f * gain, 0.10f * gain, 0, 2, 4, "heartbeat");
+        } else if ((id == 0x24 && key == 11) || (id == 0x25 && key == 8)) {
+            rumbleAdd(0.34f * gain, 0.07f * gain, 0, 1, 4, "heartbeat reply");
+        }
+        return;
+    }
+    /* The second layer starts immediately even on blast 0x115, whose
+     * first layer begins with a rest. */
+    if (layer != 1 || !first) return;
+
+    /* The bank sets full-volume steps and blasts near 0x4000. Follow
+     * the field's volume ramps (e.g. the approaching steps in field 24). */
+    float gain = clamp01((float)t->m76_volume / 0x4000);
+    switch (id) {
+    case 8: /* OP_OPEN_DOOR and OP_CLOSE_DOOR */
+        rumbleAdd(0.10f * gain, 0.23f * gain, 0, 1, 3, "door");
+        break;
+    case 0x8C:
+    case 0x8D:
+    case 0x8E:
+        rumbleAdd(0.44f * gain, 0.16f * gain, 0, 2, 7, "heavy step");
+        break;
+    case 0x114:
+    case 0x115:
+    case 0x116:
+        rumbleAdd(0.68f * gain, 0.39f * gain, 0, 3, 12, "blast");
+        break;
+    default:
+        /* 0C/02, bank 0x800: battleTransitionSoundEffects in game_init.c. */
+        if (id >= 0x08000001 && id <= 0x0800000A) {
+            rumbleAdd(0.38f * gain, 0.50f * gain, 4, 2, 8, "battle transition");
+        }
+        break;
+    }
+}
+
+void rumbleGameKeyOn(unsigned int voices) {
+    const SoundInstance* sfx = pSoundEffectsInstances;
+    if (!sfx || rumbleMode() != RUMBLE_ENHANCED || pcPhotoDrawing()) return;
+    for (int i = 0; i < sfx->m14_trackCount; i++) {
+        const SoundTrack* t = &sfx->m94_tracks[i];
+        unsigned int v = t->m27_voice;
+        if (v < 24 && (voices & (1u << v)) && (t->m0_flags & 1) && spuVoiceOwners[v] == &t->m30_voice) {
+            soundEffect(t, i & 1);
+        }
+    }
 }
 
 /* The game shows HP damage (type 0, 5, 7 or 8) of value on an entity. */

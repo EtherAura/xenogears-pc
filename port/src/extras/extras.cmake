@@ -188,6 +188,11 @@ xg_port_test(extras_replaytotest src/extras/test/replaytotest.cpp CXX INCLUDES "
 # a refused load leaves the scene described (battle_shown.h; xg-297eh).
 xg_port_test(extras_battleshowntest src/extras/test/battleshowntest.cpp CXX INCLUDES "${XG_EXTRAS_DIR}")
 
+# The Attack viewer's Play button and its way back to a frame: the last frame or
+# a failed preview starts over, a scene without a move loads again (battle_seek.h;
+# xg-er1pm).
+xg_port_test(extras_battleseektest src/extras/test/battleseektest.cpp CXX INCLUDES "${XG_EXTRAS_DIR}")
+
 # The battle preview's grouped moves, enemy list and first load on made-up labels.
 xg_port_test(extras_battlelisttest src/extras/test/battlelisttest.cpp CXX INCLUDES "${XG_EXTRAS_DIR}")
 

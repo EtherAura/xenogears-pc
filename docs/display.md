@@ -14,6 +14,19 @@ at once and are saved to `settings.ini`.
 
 ![F1 > Display](img/display-menu.png)
 
+The four **Enhanced** presets use Auto resolution and 4x smooth edges
+(MSAA). On GPUs without hardware pixel ordering, the game smooths edges
+using geometry to save GPU time. Depth of field and tilt shift are Strong,
+with a Narrow focus range. Lamp halos, leaf shadows, light shafts and Keep
+contrast are Medium. Particles stay Subtle. All four presets set
+**True blacks** to **Deep** and leave your matte and film grain settings
+unchanged. They use the original artwork and movies.
+
+If you haven’t set **Auto GPU limit**, applying one of these presets sets
+a 12 ms target on a dedicated GPU. Integrated graphics keep their 8 ms
+target. Auto can lower the internal resolution in demanding scenes.
+Your own limit, including Off, takes precedence.
+
 ## Widescreen
 
 ![4:3 TV and 16:9](img/display-aspect.webp)
@@ -260,18 +273,34 @@ changes. With every effect off it does nothing. The Enhanced engine only (F1 >
 System > Engine and updates > Engine). F1 > Effects > Atmosphere and colour >
 Keep contrast (Off, Subtle, Medium, Strong).
 
+## True blacks
+
+In Enhanced, open F1 > Effects > Atmosphere and colour > **True blacks**,
+next to Keep contrast. The default is **Off**. Choose **Gentle** to deepen
+the darkest shadows while keeping more detail, or **Deep** to lower them
+by one full step on the PS1 colour scale. The effect fades out towards the
+midtones. Both settings preserve pure black, even with matte or film grain
+on. The game draws dialogue, portraits and the HUD afterwards. The darker
+scene can show through translucent controls.
+
 ## Matte and film grain
 
-The picture's last touch, in fields, battles and on the world map, the
-characters included. Matte lifts the deepest shadows a little and cools them,
-rolls the highlights off softly and leaves the middle as it is. Film grain
-lays a fine grain over the picture that holds still: one pattern fixed to the
-screen, so it does not crawl or flicker, the same at every resolution. Both
-come after everything above, so the grain stays sharp where the picture is
-soft, and Keep contrast does not take the matte back. Dialogue, portraits and
-the HUD are not touched. The Enhanced engine only (F1 > System > Engine and
-updates > Engine). F1 > Effects > Atmosphere and colour > Matte and Film
-grain (each Off, Subtle, Medium, Strong).
+**Matte environments** softens highlights and lifts and cools the deepest
+shadows in the scenery. **Matte characters** softens bright edges and
+highlights on sprites while preserving their colours and dark outlines.
+Set them independently in fields, battles and on the world map. Gears and
+other 3D models use the environment setting. Older settings apply the same
+level to both until you change one.
+
+Matte also softens fine edges within each layer. **Film grain environments**
+and **Film grain characters** add a fixed pattern after the blur. Each
+defaults to **Follow matte**, which scales the grain with that layer's matte
+and leaves it out when the matte is off. Choose Off for a smooth finish, or
+set Subtle, Medium or Strong for grain independent of matte. Older Film grain
+settings apply to both layers until changed.
+
+Open F1 > Effects > Atmosphere and colour in Enhanced. These effects run
+after Keep contrast and leave dialogue, portraits and the HUD unchanged.
 
 ## Bokeh
 
@@ -408,8 +437,11 @@ Shift+F2 saves the newest ones in a ZIP.
 | Particles by place | Off |
 | Vignette | Off |
 | Keep contrast | Off |
-| Matte | Off |
-| Film grain | Off |
+| True blacks | Off |
+| Matte environments | Off |
+| Matte characters | Off |
+| Film grain environments | Follow matte |
+| Film grain characters | Follow matte |
 | Bokeh | Off |
 | Metal sheen | Off |
 | Water glints | Off |

@@ -619,16 +619,27 @@ static void ended(void) {
 
 /* The display flips after the second buffer is uploaded. A repeated present,
  * a missing vblank, the counter wrapping and a long hold all follow the
- * display's own clock. The next STR frame always starts on its own picture. */
+ * display's own clock. Discontinuous playback starts on its own picture. */
 static void highRate(void) {
     static const Case c = {"60 fps", 3088, 2160, 0, 4, 8, 0, 8};
     playing = &c;
     seen.asked = seen.misordered = seen.peak = seen.opens = seen.closes = 0;
     frameNs = 1000000000 / 60;
-    moviePackBegin(1, 5, 1);
-    moviePackFrame(1, 0, bufferOf(1), 480, bufferOf(1) + 224, 1);
     MoviePicture p;
     Reading r;
+    MoviePackStats stats;
+    hold(HOLD_DECODE);
+    moviePackBegin(1, 5, 1);
+    EXPECT(waitHeld());
+    EXPECT(!moviePackOpeningPicture(&p));
+    letGo();
+    EXPECT(rest(&c, 0, WAIT_MS, &r));
+    EXPECT(moviePackOpeningPicture(&p) && (uint32_t)p.id == 1 && p.w == c.w && p.h == c.h);
+    EXPECT(!moviePackPicture(0, bufferOf(1), 320, 224, 100, &p));
+    moviePackStats(&stats);
+    EXPECT(!stats.shown && !stats.late && !stats.missing);
+    moviePackFrame(1, 0, bufferOf(1), 480, bufferOf(1) + 224, 1);
+    EXPECT(!moviePackOpeningPicture(&p));
     uint32_t vb = UINT32_MAX - 2;
     for (int f = 1; f <= 15; f++) {
         for (int phase = 0; phase < 4; phase++, vb++) {
@@ -643,7 +654,6 @@ static void highRate(void) {
             }
         }
     }
-    MoviePackStats stats;
     moviePackStats(&stats);
     EXPECT(stats.shown == 60 && stats.invalid == 0 && stats.late == 0 && stats.missing == 0);
     EXPECT(moviePackPicture(0, bufferOf(15), 320, 224, vb + 10, &p) && (uint32_t)p.id == 60);
@@ -651,11 +661,54 @@ static void highRate(void) {
     EXPECT(moviePackPicture(0, bufferOf(16), 320, 224, vb + 13, &p) && (uint32_t)p.id == 63);
     moviePackShutdown();
     EXPECT(seen.misordered == 0 && seen.peak <= c.peak);
+    /* The source flips buffers a tick early or late. Every display tick
+     * should still show exactly one new sample, including across wrap. */
+    static const int holds[] = {5, 3, 3, 5, 4, 6, 2, 4};
+    seen.asked = seen.misordered = seen.peak = 0;
+    moviePackBegin(1, 5, 1);
+    moviePackFrame(1, 0, bufferOf(1), 480, bufferOf(1) + 224, 1);
+    vb = UINT32_MAX - 4;
+    int sample = 1;
+    for (int i = 0; i < (int)SDL_arraysize(holds); i++) {
+        int f = i + 1;
+        for (int tick = 0; tick < holds[i]; tick++, vb++, sample++) {
+            if (tick == holds[i] - 2) {
+                int y = bufferOf(f + 1);
+                moviePackFrame(f + 1, 0, y, 480, y + 224, 1);
+            }
+            EXPECT(rest(&c, sample - 1, WAIT_MS, &r));
+            for (int pass = 0; pass < 2; pass++) {
+                EXPECT(moviePackPicture(0, bufferOf(f), 320, 224, vb, &p) && (uint32_t)p.id == (uint32_t)sample);
+            }
+        }
+    }
+    moviePackStats(&stats);
+    EXPECT(stats.shown == 32 && !stats.late && !stats.missing);
+    moviePackShutdown();
+    EXPECT(!seen.misordered && seen.peak <= c.peak);
+    /* A late first present can find both buffers filled. The second
+     * upload must not evict the first two pictures. Once the player
+     * stalls, read-ahead alone cannot move on to the third frame. */
+    seen.asked = 0;
+    moviePackBegin(1, 5, 1);
+    EXPECT(rest(&c, 0, WAIT_MS, &r));
+    for (int f = 1; f <= 2; f++) {
+        int y = bufferOf(f);
+        moviePackFrame(f, 0, y, 480, y + 224, 1);
+    }
+    for (int tick = 0; tick < 12; tick++) {
+        int f = tick < 4 ? 1 : 2;
+        int expected = tick < 8 ? tick + 1 : 8;
+        EXPECT(rest(&c, expected - 1, WAIT_MS, &r));
+        EXPECT(moviePackPicture(0, bufferOf(f), 320, 224, tick, &p) && (int)(uint32_t)p.id == expected);
+    }
+    moviePackShutdown();
     /* A nonzero start and a loop are also on the STR timeline. */
     seen.asked = 0;
     moviePackBegin(1, 5, 21);
-    moviePackFrame(21, 0, 0, 480, 224, 1);
     EXPECT(rest(&c, 81, WAIT_MS, &r));
+    EXPECT(moviePackOpeningPicture(&p) && (uint32_t)p.id == 81);
+    moviePackFrame(21, 0, 0, 480, 224, 1);
     EXPECT(moviePackPicture(0, 0, 320, 224, 1000, &p) && (uint32_t)p.id == 81);
     EXPECT(moviePackPicture(0, 0, 320, 224, 1003, &p) && (uint32_t)p.id == 84);
     moviePackBegin(1, 5, 21);

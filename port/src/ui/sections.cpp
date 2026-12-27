@@ -1626,8 +1626,11 @@ void effectsSection() {
     opt::specRow("color_grade_area", sceneGrade() == 0);
     opt::specRow("vignette", engineThis() != ENGINE_ENHANCED);
     opt::specRow("contrast_keep", engineThis() != ENGINE_ENHANCED);
-    opt::specRow("matte", engineThis() != ENGINE_ENHANCED);
-    opt::specRow("film_grain", engineThis() != ENGINE_ENHANCED);
+    opt::specRow("true_blacks", engineThis() != ENGINE_ENHANCED);
+    opt::specRow("matte_environments", engineThis() != ENGINE_ENHANCED);
+    opt::specRow("matte_characters", engineThis() != ENGINE_ENHANCED);
+    opt::specRow("film_grain_environments", engineThis() != ENGINE_ENHANCED);
+    opt::specRow("film_grain_characters", engineThis() != ENGINE_ENHANCED);
     opt::specRow("metal_sheen", engineThis() != ENGINE_ENHANCED);
     opt::specRow("water_glints", engineThis() != ENGINE_ENHANCED);
     opt::specRow("particles", engineThis() != ENGINE_ENHANCED);

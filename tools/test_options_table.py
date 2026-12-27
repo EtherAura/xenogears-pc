@@ -4971,9 +4971,8 @@ def wizard_later_checks(exe: Path, work: Path, ver: str, check) -> None:
 # the list is open, as the help box does not scroll then: three lines of its narrowest size, 960x720.
 PRESET_TEXTS = {
     "Faithful": "The PlayStation's picture, with a CRT television's colours.",
-    "Enhanced (Normal Mode)": "Widescreen, high resolution, 60 Hz, light and depth effects, free and battle cameras. "
-                              "Original difficulty.",
-    "Enhanced (Hard Mode)": "The Enhanced look with harder battles: fewer of them, and three times the EXP and gold.",
+    "Enhanced (Normal Mode)": "Normal difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold.",
+    "Enhanced (Hard Mode)": "Hard difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold.",
     "Enhanced (Normal Mode, Undub)": "Enhanced (Normal Mode) with Japanese battle voices, Japanese cutscene audio and "
                                      "Japanese-translation subtitles.",
     "Enhanced (Hard Mode, Undub)": "Enhanced (Hard Mode) with Japanese battle voices, Japanese cutscene audio and "

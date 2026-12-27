@@ -100,7 +100,10 @@ typedef struct {
 } LightConstants;
 
 /* light.comp flags. A highlight mark belongs only to the display copy. */
-enum { LIGHT_DEBUG = 1, LIGHT_ALL = 2, LIGHT_CHARACTERS = 4, LIGHT_HDR = 8, LIGHT_SAME_DITHER = 16, LIGHT_WATER_FOUND = 32 };
+enum {
+    LIGHT_DEBUG = 1, LIGHT_ALL = 2, LIGHT_CHARACTERS = 4, LIGHT_HDR = 8, LIGHT_SAME_DITHER = 16, LIGHT_WATER_FOUND = 32,
+    LIGHT_WINDOW_SHADE = 64, LIGHT_GARDEN_SHADE = 128
+};
 static int sceneHdrFlag(void) {
     return gpuHdrActive() && vk.hdrHeadroom > 1.0f ? LIGHT_HDR : 0;
 }
@@ -1168,6 +1171,7 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p, int lampHaloMade,
         rg[41] = p->figureLight ? fminf(1, (lights ? lights->sprites : 0.86f) * p->fixtureGain) : 0;
         rg[42] = fminf(1, (lights ? lights->scenery : 0.80f) * p->fixtureGain);
         if (lights) {
+            rg[23] = fminf(p->fixtureGain, 1.0f); /* REACH_SLOT.w: fade room shade with the placed lights */
             rg[43] = (float)lights->count;
             fixturesInView(b + 4 * FIXTURE_SLOT, lights, p->fixtureScale, p->roomRot, p->roomTrans);
         }
@@ -1310,6 +1314,12 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
     if (block < 0) shadows = fog = particles = shafts = clouds = figures = dust = glare = range = surfaces = water = placeMeasure = top = lampHalos = lampShadows = lamps = 0; /* no room for the block: none of these here */
     int flags = (p->debug == 1 ? LIGHT_DEBUG : p->debug == 2 && water ? LIGHT_WATER_FOUND : 0) | (p->all ? LIGHT_ALL : 0) |
                 (figures ? LIGHT_CHARACTERS : 0) | sceneHdrFlag();
+    /* Follow the field being drawn. The same window in Lacan's memory
+     * stays golden across the whole room. */
+    if (lampShadows && p->fixtureGain > 0) {
+        if (p->fixtureRoom == 98) flags |= LIGHT_WINDOW_SHADE;
+        if (p->fixtureRoom == 614) flags |= LIGHT_GARDEN_SHADE;
+    }
     LightConstants c = {0, n, n < 3 ? n : 3, flags, x * n, y * n, w * n,
                         h * n, w, h, 0, 0, {p->up[0], p->up[1], p->up[2]}, p->screenZ, centerX, centerY, p->focus,
                         (float)block, p->top, p->shade, p->bounce, p->glow};
@@ -1641,34 +1651,40 @@ static void sceneParticlesDraw(int primary, int x, int y, int w, int h, int seco
                          centerY, block, moved);
 }
 
-/* The film (xg-rgcf.5.41): light.comp's pass 27, the matte and the grain over
- * every pixel of the frame, the scene's last step (after the lighting, the
- * blur and the particles, so the grain stays sharp in the blurred parts). It
- * reads only the copy, so it runs with or without the lighting; its two
- * numbers ride in the lighting's strengths, which it does not read. The
+/* Film (light.comp, pass 27) applies matte, grain and True blacks after
+ * lighting, blur and particles. The tap count holds the True blacks level.
+ * Each target has its own sprite marks in depth, even without lighting. The
  * second target's pixels sit at `layer` in the primary's frame (as the
  * composite's), so the grain's pattern falls on the same places of both. */
 void sceneFilmRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int y, int w, int h, int second,
                             int sx, int sy, int sw, int sh, int layerX, int layerY, int n, const LightParams* p) {
-    if (p->matte <= 0 && p->grain <= 0) return;
+    if (!sceneFilmOn(p)) return;
     rasterBarrier(cmd);
     vk.needBarrier = 0;
     int q = gtStart(cmd, GT_FILM);
     VkPipeline bound = VK_NULL_HANDLE;
     lightPipeline(cmd, LIGHT_FILM, &bound);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[primary], 0, NULL);
-    LightConstants c = {LIGHT_FILM, n, 1, 0, x * n, y * n, w * n, h * n, w, h, 0, 0, {0, 0, 0}, 0, 0, 0, 0, -1.0f,
-                        p->matte, p->grain, 0, 0};
+    LightConstants c = {LIGHT_FILM, n, p->trueBlacks, 0, x * n, y * n, w * n, h * n, w, h, 0, 0, {0, 0, 0}, 0, 0, 0, 0, -1.0f,
+                        p->matte, p->grain, p->matteCharacters, p->grainCharacters};
     c.color = vk.hiColor;
     c.ditherX = vk.scene.ditherX; c.ditherY = vk.scene.ditherY;
-    vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
-    vkCmdDispatch(cmd, (uint32_t)(w * n + 7) / 8, (uint32_t)(h * n + 7) / 8, 1);
-    if (second >= 0 && sw > 0 && sh > 0) {
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[second], 0, NULL);
-        c.originX = sx * n; c.originY = sy * n; c.sizeW = sw * n; c.sizeH = sh * n;
-        c.layerX = layerX; c.layerY = layerY;
-        vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
-        vkCmdDispatch(cmd, (uint32_t)(sw * n + 7) / 8, (uint32_t)(sh * n + 7) / 8, 1);
+    /* With matte on, snapshot each target in its own finished depth image.
+     * All neighbourhood reads then see the same picture. Without matte,
+     * grain and True blacks share a single dispatch per target. */
+    int targets = second >= 0 && sw > 0 && sh > 0 ? 2 : 1;
+    for (int snapshot = p->matte > 0 || p->matteCharacters > 0; snapshot >= 0; --snapshot) {
+        c.flags = snapshot;
+        for (int i = 0; i < targets; ++i) {
+            int target = i ? second : primary;
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1,
+                                    &ctx->sceneLightSet[target], 0, NULL);
+            c.originX = (i ? sx : x) * n; c.originY = (i ? sy : y) * n;
+            c.sizeW = (i ? sw : w) * n; c.sizeH = (i ? sh : h) * n;
+            c.layerX = i ? layerX : 0; c.layerY = i ? layerY : 0;
+            vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+            vkCmdDispatch(cmd, (uint32_t)(c.sizeW + 7) / 8, (uint32_t)(c.sizeH + 7) / 8, 1);
+        }
+        if (snapshot) lightingPassBarrier(cmd);
     }
     rasterBarrier(cmd);
     gtStop(cmd, q);
@@ -1678,7 +1694,7 @@ void sceneFilmRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int
 /* The film for a frame of the copy (sceneBlur's arguments). */
 void sceneFilm(int primary, int x, int y, int w, int h, int second, int sx, int sy, int sw, int sh,
                       int layerX, int layerY, int n, const LightParams* p) {
-    if ((p->matte <= 0 && p->grain <= 0) || w <= 0 || h <= 0 || n <= 0 || vk.hiN != n) return;
+    if (!sceneFilmOn(p) || w <= 0 || h <= 0 || n <= 0 || vk.hiN != n) return;
     if (!sceneLightImages(w, h)) return; /* (its set holds the lighting's layers too) */
     cpuResolveFlush();
     endBatch();
@@ -1728,7 +1744,7 @@ void gvkSceneEnd(const SceneParams* p) {
     vk.scene.active = 0;
     if (p == NULL || vk.hiN == 0) return;
     int blur = p->dof.radius > 0 || p->dof.debug || p->dof.tilt > 0, light = p->light.on;
-    int film = p->light.matte > 0 || p->light.grain > 0;
+    int film = sceneFilmOn(&p->light);
     if (!blur && !light && !film) return;
     VRect a = vk.scene.rect[SCENE_NARROW];
     int aw = a.x1 - a.x0 + 1, ah = a.y1 - a.y0 + 1;

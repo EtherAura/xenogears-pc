@@ -69,6 +69,7 @@ void pcFirstPersonSet(int on);
 int pcFirstPersonNavigation(void);
 void pcFirstPersonNavigationSet(int on);
 int gvkDeviceIntegrated(void); /* port/src/gpu/vk.c: Auto's GPU budget is 8 ms by default there */
+int gvkDeviceDiscrete(void);
 }
 
 namespace menu {
@@ -616,18 +617,34 @@ std::vector<Spec>& table() {
                       "toward the game's own, part of the way or all of it (Strong), easing as the scene changes. It does "
                       "nothing with every effect off. Off by default.")})
         .badges(ENHANCED);
-    // Film (xg-rgcf.5.41): a matte finish and a still grain, the scene's last step.
-    add("matte", N_("Matte"), [](int) { return sceneLevelSetting("matte"); },
-        [](int, int v) { sceneSetMatte(v); }, 0, dofLevels, 4).inSimple()
-        .describe({N_("A matte finish on the picture in fields, battles and on the world map, characters included: the "
-                      "deepest shadows lifted a little and cooled, the highlights rolled off softly, the middle as it is. "
-                      "Dialogue, portraits and the HUD are not touched. Off by default.")})
+    static const char* const blacks[] = {N_("Off"), N_("Gentle"), N_("Deep")};
+    add("true_blacks", N_("True blacks"), [](int) { return sceneLevelSetting("true_blacks"); },
+        [](int, int v) { sceneSetTrueBlacks(v); }, 0, blacks, 3).inSimple()
+        .describe({N_("Darken the deepest shadows while keeping lit areas unchanged. Gentle keeps more shadow detail. "
+                      "Deep turns the darkest shades black.")})
         .badges(ENHANCED);
-    add("film_grain", N_("Film grain"), [](int) { return sceneLevelSetting("film_grain"); },
-        [](int, int v) { sceneSetFilmGrain(v); }, 0, dofLevels, 4).inSimple()
-        .describe({N_("A fine film grain on the picture in fields, battles and on the world map, characters included. The "
-                      "grain holds still: one pattern fixed to the screen, so it does not crawl or flicker. Dialogue, "
-                      "portraits and the HUD are not touched. Off by default.")})
+    add("matte_environments", N_("Matte environments"), [](int) { return sceneLevelSetting("matte_environments"); },
+        [](int, int v) { sceneSetMatteEnvironments(v); }, 0, dofLevels, 4).inSimple()
+        .describe({N_("Lift and cool the darkest shadows and soften highlights on the scenery. Character sprites have "
+                      "their own matte setting. Off by default.")})
+        .badges(ENHANCED);
+    add("matte_characters", N_("Matte characters"), [](int) { return sceneLevelSetting("matte_characters"); },
+        [](int, int v) { sceneSetMatteCharacters(v); }, 0, dofLevels, 4).inSimple()
+        .describe({N_("Soften bright edges and highlights on character sprites while keeping their colours and dark "
+                      "outlines. Dialogue, portraits and the HUD stay unchanged. Off by default.")})
+        .badges(ENHANCED);
+    static const char* const grains[] = {N_("Off"), N_("Subtle"), N_("Medium"), N_("Strong"), N_("Follow matte")};
+    add("film_grain_environments", N_("Film grain environments"),
+        [](int) { return sceneLevelSetting("film_grain_environments"); },
+        [](int, int v) { sceneSetFilmGrainEnvironments(v); }, SCENE_GRAIN_MATTE, grains, 5).inSimple()
+        .describe({N_("Add a still grain to the scenery. Follow matte matches the grain to Matte environments. "
+                      "Off removes it even with matte on.")})
+        .badges(ENHANCED);
+    add("film_grain_characters", N_("Film grain characters"),
+        [](int) { return sceneLevelSetting("film_grain_characters"); },
+        [](int, int v) { sceneSetFilmGrainCharacters(v); }, SCENE_GRAIN_MATTE, grains, 5).inSimple()
+        .describe({N_("Add a still grain to character sprites in fields and battles. Follow matte matches the grain "
+                      "to Matte characters. Off removes it even with matte on.")})
         .badges(ENHANCED);
     add("bokeh", N_("Bokeh"), [](int) { return sceneLevelSetting("bokeh"); },
         [](int, int v) { sceneSetBokeh(v); }, 0, dofLevels, 4).inSimple()
@@ -1264,8 +1281,8 @@ std::vector<Spec>& table() {
         N_("No controller vibration."),
         N_("As on a DualShock. Xenogears itself vibrates only in the gear battling arena, with the arena's Vibration "
            "option on."),
-        N_("The game's own, and the port's: hits taken and dealt, knock-outs, gear impacts, deathblows, and the camera "
-           "shakes of battles and fields.")};
+        N_("Adds vibration for hits taken and dealt, knock-outs, Gear impacts, deathblows, camera shakes and selected "
+           "sounds such as heartbeats and heavy footsteps.")};
     add("vibration", N_("Vibration"), [](int) { return rumbleMode(); },
         [](int, int v) {
             rumbleSetMode(v);
@@ -4293,6 +4310,12 @@ struct Preset {
     std::vector<PresetValue> values;
     bool requiresJapaneseDiscs = false;
     const char* brief = nullptr; // N_(): one sentence, where about is a long list (presetText)
+    int discreteGpuMs = 0;
+
+    // A device default, not a required preset value. Even a saved Off is the player's choice.
+    int initialGpuLimit(bool discrete, const char* saved) const {
+        return discrete && !saved ? discreteGpuMs : 0;
+    }
 };
 
 // ---- the built-in presets' values
@@ -4357,11 +4380,14 @@ constexpr PresetValue faithfulValues[] = {
     {"color_grade", 0, nullptr},
     {"vignette", 0, nullptr},
     {"contrast_keep", 0, nullptr},
+    {"true_blacks", 0, nullptr},
     {"bokeh", 0, nullptr},
     {"metal_sheen", 0, nullptr},
     {"water_glints", 0, nullptr},
-    {"matte", 0, nullptr},
-    {"film_grain", 0, nullptr},
+    {"matte_environments", 0, nullptr},
+    {"matte_characters", 0, nullptr},
+    {"film_grain_environments", SCENE_GRAIN_MATTE, nullptr},
+    {"film_grain_characters", SCENE_GRAIN_MATTE, nullptr},
     {"particles", 0, nullptr},
     // Only the game's own pictures: on by default, smoothing adds pictures between them while
     // Speedup is on (interpolation.c).
@@ -4446,22 +4472,23 @@ constexpr PresetValue enhancedValues[] = {
     {"widefill", 1, nullptr},
     {"hdr_output", 1, nullptr},
     {"hdr_paper_white", 126, nullptr},
-    {"upscale", HIRES_UPSCALE_FIT, nullptr},
-    {"scene_msaa", 0, nullptr},
+    {"upscale", HIRES_UPSCALE_AUTO, nullptr},
+    {"scene_msaa", 2, nullptr},        // 4x
+    {"scene_msaa_exact", 0, nullptr},  // let GPUs without pixel ordering smooth edges from geometry
     {"texture_anisotropy", 3, nullptr},  // 8x filtering
     {"vsync_wait", 1, nullptr},
     {"display_lock", 1, nullptr},
     {"display_lock_tolerance", 20, nullptr},
     {"upscale_color", 1, nullptr},
-    {"depth_of_field", 2, nullptr},
+    {"depth_of_field", 3, nullptr},
     {"depth_of_field_focus", 0, nullptr},
     {"depth_of_field_dialogue", 1, nullptr},
-    {"tilt_shift", 2, nullptr},
+    {"tilt_shift", 3, nullptr},
     {"lighting", 2, nullptr},
     {"lighting_firelight", 1, nullptr},
     {"lighting_characters", 1, nullptr},
     {"glow", 2, nullptr},
-    {"lamp_halos", 1, nullptr},
+    {"lamp_halos", 2, nullptr},
     {"shadows", 2, nullptr},
     {"lamp_shadows", 2, nullptr},
     {"fog", 2, nullptr},
@@ -4473,13 +4500,14 @@ constexpr PresetValue enhancedValues[] = {
     {"particles_footsteps", 1, nullptr},
     {"particles_place", 1, nullptr},
     {"vignette", 2, nullptr},
-    {"contrast_keep", 3, nullptr},
+    {"contrast_keep", 2, nullptr},
+    {"true_blacks", 2, nullptr},
     {"bokeh", 2, nullptr},
     {"metal_sheen", 0, nullptr},
     {"water_glints", 2, nullptr},
-    {"light_shafts", 1, nullptr},
+    {"light_shafts", 2, nullptr},
     {"cloud_shadows", 2, nullptr},
-    {"leaf_shadows", 1, nullptr},
+    {"leaf_shadows", 2, nullptr},
     {"present_filter", 0, nullptr},
     // a CRT set's colours, as Faithful's: Display > TV colour's Consumer TV (9300 K, a CRT's phosphors,
     // the knobs in the middle)
@@ -4491,7 +4519,7 @@ constexpr PresetValue enhancedValues[] = {
     {"tv_red", 100, nullptr},
     {"tv_green", 100, nullptr},
     {"tv_blue", 100, nullptr},
-    {"present_movie_filter", 4, nullptr},
+    {"present_movie_filter", 0, nullptr}, // same as the picture
     {"upscale_cpu_effects", 1, nullptr},
     {"upscale_large", 0, nullptr},
     {"geometry_precision", 1, nullptr},
@@ -4574,13 +4602,14 @@ constexpr PresetValue enhancedValues[] = {
     {"enemy_defence", 100, nullptr},
     {"enemy_ether_defence", 100, nullptr},
     {"enemy_agility", 100, nullptr},
-    {"encounter_rate", 100, nullptr},
-    {"exp_multiplier", 100, nullptr},
-    {"gold_multiplier", 100, nullptr},
+    // A quarter as many random battles. Story fights still happen at the same rate.
+    {"encounter_rate", 25, nullptr},
+    {"exp_multiplier", 400, nullptr},
+    {"gold_multiplier", 400, nullptr},
     {"scripted_exp_multiplier", 100, nullptr},
     {"scripted_gold_multiplier", 100, nullptr},
-    {"deathblow_learning", 100, nullptr},
-    {"enemy_info", 1, nullptr},
+    {"deathblow_learning", 400, nullptr}, // per attack in either kind of battle
+    {"enemy_info", GAMEPLAY_ENEMY_INFO_BEATEN, nullptr},
     {"battle_retry", 1, nullptr},
     {"cheat_invincible", 0, nullptr},
     {"cheat_infinite_ep", 0, nullptr},
@@ -4591,7 +4620,7 @@ constexpr PresetValue enhancedValues[] = {
     {"text_hold_fast", 0, nullptr},
     {"text_auto_advance", 0, nullptr},
     {"chest_messages", 1, nullptr},
-    {"rewind", 0, nullptr},  // off: capturing costs frame time
+    {"rewind", 1, nullptr},
     {"rewind_seconds", 120, nullptr},
     {"rewind_interval", 2, nullptr},
     {"rewind_budget", 1024, nullptr},
@@ -4599,12 +4628,9 @@ constexpr PresetValue enhancedValues[] = {
     {"pause_minimized", 0, nullptr},
     {"achievements", 0, nullptr},
 };
-// Hard Mode: Hard difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning.
+// Hard Mode changes enemy difficulty, keeping the same encounter and reward balance.
 constexpr PresetValue enhancedHard[] = {
-    {"difficulty", 1, nullptr},        {"encounter_rate", 26, nullptr},
-    {"exp_multiplier", 300, nullptr},  {"gold_multiplier", 300, nullptr},
-    {"scripted_exp_multiplier", 300, nullptr}, {"scripted_gold_multiplier", 300, nullptr},
-    {"deathblow_learning", 300, nullptr},
+    {"difficulty", 1, nullptr},
 };
 // Undub: Japanese battle voices, Japanese cutscene audio and Japanese-translation subtitles.
 constexpr PresetValue enhancedUndub[] = {
@@ -4639,11 +4665,14 @@ constexpr PresetValue crispValues[] = {
     {"color_grade", 0, nullptr},
     {"vignette", 0, nullptr},
     {"contrast_keep", 0, nullptr},
+    {"true_blacks", 0, nullptr},
     {"bokeh", 0, nullptr},
     {"metal_sheen", 0, nullptr},
     {"water_glints", 0, nullptr},
-    {"matte", 0, nullptr},
-    {"film_grain", 0, nullptr},
+    {"matte_environments", 0, nullptr},
+    {"matte_characters", 0, nullptr},
+    {"film_grain_environments", SCENE_GRAIN_MATTE, nullptr},
+    {"film_grain_characters", SCENE_GRAIN_MATTE, nullptr},
     {"particles", 0, nullptr},
 };
 constexpr PresetValue enhanced60Values[] = {
@@ -4696,11 +4725,14 @@ constexpr PresetValue phonePerformanceValues[] = {
     {"color_grade", 0, nullptr},
     {"vignette", 0, nullptr},
     {"contrast_keep", 0, nullptr},
+    {"true_blacks", 0, nullptr},
     {"bokeh", 0, nullptr},
     {"metal_sheen", 0, nullptr},
     {"water_glints", 0, nullptr},
-    {"matte", 0, nullptr},
-    {"film_grain", 0, nullptr},
+    {"matte_environments", 0, nullptr},
+    {"matte_characters", 0, nullptr},
+    {"film_grain_environments", SCENE_GRAIN_MATTE, nullptr},
+    {"film_grain_characters", SCENE_GRAIN_MATTE, nullptr},
     {"particles", 0, nullptr},
 };
 constexpr PresetValue performanceValues[] = {
@@ -4726,11 +4758,14 @@ constexpr PresetValue performanceValues[] = {
     {"color_grade", 0, nullptr},
     {"vignette", 0, nullptr},
     {"contrast_keep", 0, nullptr},
+    {"true_blacks", 0, nullptr},
     {"bokeh", 0, nullptr},
     {"metal_sheen", 0, nullptr},
     {"water_glints", 0, nullptr},
-    {"matte", 0, nullptr},
-    {"film_grain", 0, nullptr},
+    {"matte_environments", 0, nullptr},
+    {"matte_characters", 0, nullptr},
+    {"film_grain_environments", SCENE_GRAIN_MATTE, nullptr},
+    {"film_grain_characters", SCENE_GRAIN_MATTE, nullptr},
     {"particles", 0, nullptr},
 };
 constexpr PresetValue streamingValues[] = {
@@ -4810,11 +4845,15 @@ constexpr int valueIn(const PresetValue (&list)[N], const char* key) {
 constexpr bool enhancedSets(const char* key, int value) {
     return valueIn(enhancedValues, key) == value && !sets(enhancedHard, key) && !sets(enhancedUndub, key);
 }
+static_assert(enhancedSets("true_blacks", 2), "the Enhanced presets use Deep for True blacks");
 static_assert(enhancedSets("metal_sheen", 0), "the Enhanced presets leave metal sheen off");
-static_assert(enhancedSets("lamp_halos", 1) && enhancedSets("lamp_shadows", 2),
-              "the Enhanced presets use Subtle lamp halos and Medium lamp shadows");
-static_assert(enhancedSets("leaf_shadows", 1) && enhancedSets("light_shafts", 1),
-              "the Enhanced presets use Subtle leaf shadows and light shafts");
+static_assert(enhancedSets("depth_of_field", 3) && enhancedSets("depth_of_field_focus", 0) &&
+                  enhancedSets("tilt_shift", 3) && enhancedSets("contrast_keep", 2),
+              "the Enhanced presets use Strong depth of field and tilt shift, Narrow focus and Medium contrast");
+static_assert(enhancedSets("lamp_halos", 2) && enhancedSets("lamp_shadows", 2),
+              "the Enhanced presets use Medium lamp halos and lamp shadows");
+static_assert(enhancedSets("leaf_shadows", 2) && enhancedSets("light_shafts", 2),
+              "the Enhanced presets use Medium leaf shadows and light shafts");
 static_assert(enhancedSets("water_glints", 2), "Medium water glints include moving light near water");
 static_assert(enhancedSets("particles", 1) && enhancedSets("particles_place", 1),
               "the Enhanced presets use Subtle particles matched to the location");
@@ -4877,29 +4916,29 @@ const std::vector<Preset>& presets() {
                     "no shader, no HD-2D effects, no motion smoothing, no free camera and no Speedup."),
                  faithful(), false, N_("The PlayStation's picture, with a CRT television's colours.")});
     p.push_back({N_("Enhanced (Normal Mode)"),
-                 N_("The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded vertical framing, "
-                    "resolution matched to the display, a CRT television's colours, original artwork, 60 Hz modes, "
-                    "full HD-2D scene effects, free camera, battle camera, first-person look, Speedup, bug fixes, "
-                    "enemy info and battle retry, with vanilla 100% encounter rate and rewards."),
+                 N_("Normal difficulty. 16:9 widescreen with expanded vertical framing, Auto resolution, 4x MSAA, "
+                    "CRT colours, original artwork, 60 Hz, HD-2D effects, free and battle cameras, first-person look, "
+                    "Speedup, bug fixes, battle retry and rewind. Random encounter rate is 25%. Random battles give "
+                    "4x EXP and gold. Story rewards stay the same. Deathblow practice is 4x in all battles. "
+                    "Enemy HP appears after you beat that type."),
                  enhanced(false, false), false,
-                 N_("Widescreen, high resolution, 60 Hz, light and depth effects, free and battle cameras. "
-                    "Original difficulty.")});
+                 N_("Normal difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold."), 12});
     p.push_back({N_("Enhanced (Hard Mode)"),
-                 N_("The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded vertical framing, "
-                    "resolution matched to the display, a CRT television's colours, original artwork, 60 Hz modes, "
-                    "full HD-2D scene effects, free camera, battle camera, first-person look, Speedup, bug fixes, "
-                    "enemy info and battle retry, with Hard difficulty, 26% encounter rate and 300% EXP, gold and "
-                    "deathblow learning."),
+                 N_("Hard difficulty. 16:9 widescreen with expanded vertical framing, Auto resolution, 4x MSAA, "
+                    "CRT colours, original artwork, 60 Hz, HD-2D effects, free and battle cameras, first-person look, "
+                    "Speedup, bug fixes, battle retry and rewind. Random encounter rate is 25%. Random battles give "
+                    "4x EXP and gold. Story rewards stay the same. Deathblow practice is 4x in all battles. "
+                    "Enemy HP appears after you beat that type."),
                  enhanced(true, false), false,
-                 N_("The Enhanced look with harder battles: fewer of them, and three times the EXP and gold.")});
+                 N_("Hard difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold."), 12});
     p.push_back({N_("Enhanced (Normal Mode, Undub)"),
                  N_("Enhanced (Normal Mode) with Japanese battle voices, Japanese cutscene audio and "
                     "Japanese-translation subtitles."),
-                 enhanced(false, true), true});
+                 enhanced(false, true), true, nullptr, 12});
     p.push_back({N_("Enhanced (Hard Mode, Undub)"),
                  N_("Enhanced (Hard Mode) with Japanese battle voices, Japanese cutscene audio and "
                     "Japanese-translation subtitles."),
-                 enhanced(true, true), true});
+                 enhanced(true, true), true, nullptr, 12});
     p.push_back({N_("Crisp Widescreen"),
                  N_("Clean modern presentation without post-processing: the Enhanced engine, 16:9 widescreen with "
                     "expanded vertical framing, Auto resolution, Nearest filter, 60 Hz modes, Speedup, and all "
@@ -5065,9 +5104,22 @@ std::vector<Change> changesOf(int preset, bool keepVoices = false) {
         if (!c.holds()) out.push_back(c);
     };
     if (preset < (int)presets().size()) {
-        for (const PresetValue& v : presets()[preset].values) consider(findSpec(v.key), v.value, v.text);
+        const Preset& p = presets()[preset];
+        for (const PresetValue& v : p.values) consider(findSpec(v.key), v.value, v.text);
+        const int ms = p.initialGpuLimit(gvkDeviceDiscrete(), settingsGet("upscale_gpu_ms"));
+        if (ms) consider(findSpec("upscale_gpu_ms"), ms, nullptr);
     } else {
-        for (const auto& kv : mine()) {
+        // Old My setup snapshots stored one level for the whole picture.
+        const auto saved = mine();
+        for (const auto& kv : saved) {
+            if (kv.first == "matte" || kv.first == "film_grain") {
+                for (const char* suffix : {"_environments", "_characters"}) {
+                    const std::string key = kv.first + suffix;
+                    if (std::none_of(saved.begin(), saved.end(), [&](const auto& item) { return item.first == key; }))
+                        consider(findSpec(key.c_str()), atoi(kv.second.c_str()), nullptr);
+                }
+                continue;
+            }
             const Spec* s = findSpec(kv.first.c_str());
             if (s == nullptr || !s->mine) continue; // (a My setup saved before the setting left it)
             consider(s, atoi(kv.second.c_str()), kv.second.c_str());

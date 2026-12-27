@@ -13,8 +13,8 @@
  * two digits), frame its number in the STR headers (from 1; five digits;
  * every stream on the four discs counts from 1 at its first sector, none
  * starts again). A video's frame for frame N is the one shown at (N - 1) /
- * 15 s. For a 60 fps video the 24-bit display also shows the three pictures
- * after that one on the next three vblanks, while that frame stays on screen.
+ * 15 s. A 60 fps video on the 24-bit display advances one picture per
+ * vblank. It tolerates up to two ticks of jitter in the STR buffer flips.
  * PNGs: compressed, or uncompressed (stored deflate blocks: read without
  * inflating, pngfast.c). Any size up to 4096 x 4096 (16 M pixels), best
  * one size for a stream; the picture covers the frame's rectangle
@@ -96,6 +96,9 @@ typedef struct {
     int rect[4];  /* the movie frame in display pixels: x, y, width, height */
 } MoviePicture;
 int moviePackPicture(int x, int y, int w, int h, uint32_t vblank, MoviePicture* out);
+/* A decoded opening picture for warming the upload buffers before the first
+ * STR frame arrives. This never starts the display clock or counts a view. */
+int moviePackOpeningPicture(MoviePicture* out);
 /* Picture id's pixels (bytes R, G, B, A) into dst, pitch bytes a row; 0 if
  * it is no longer held. */
 int moviePackCopy(uint64_t id, uint8_t* dst, size_t pitch);

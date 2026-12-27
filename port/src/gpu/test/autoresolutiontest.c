@@ -217,6 +217,35 @@ static int heldAuto(int device) {
     return 0;
 }
 
+/* Force two adjacent overloads without depending on the GPU clock.
+ * The replacement must not become visible during the 30-frame settle. */
+static int settledResize(const GpuDisplay* view) {
+    factorNow = 1;
+    hiresSetGpuBudget(12);
+    hiresSetUpscale(HIRES_UPSCALE_AUTO);
+    hiresSetPrecision(1);
+    CHECK(gvkHiConfigure(4, hiresColor()) == 4);
+    hiresVBlank(view, 1280, 960);
+    CHECK(gvkHiScale() == 4);
+    for (int scale = 4; scale >= 3; --scale) {
+        for (int i = 1; i <= 149; ++i) {
+            autoTime.scale = scale;
+            autoTime.readyFrames = 1;
+            autoTime.readyMs = 18.0;
+            hiresVBlank(view, 1280, 960);
+            CHECK(gvkHiScale() == (i == 149 ? scale - 1 : scale));
+            if (i == 120) CHECK(hiresPolicy().pendingFor == 1);
+        }
+    }
+    CHECK(hiresGpuBudget() == 12);
+    /* A change of mind and shutdown both discard unpublished images. */
+    gvkHiPrepareScale(3);
+    gvkHiPrepareScale(0);
+    CHECK(gvkHiScale() == 2);
+    gvkHiPrepareScale(3);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc == 3) {
         testSetEnv("XG_SETTINGS", argv[2]);
@@ -302,6 +331,7 @@ int main(int argc, char** argv) {
     CHECK(hiresGpuBudget() == 0 && hiresUpscale() == 0);
     hiresSetGpuBudget(50); gpuVBlank();
     CHECK(!heldAuto(1));
+    if (available) CHECK(!settledResize(view));
     gpuShutdown(); SDL_Quit();
     printf("Auto resolution: %d checks passed\n", checks);
     return 0;

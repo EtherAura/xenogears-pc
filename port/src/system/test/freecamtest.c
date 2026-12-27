@@ -282,7 +282,7 @@ static void testPitch(void) {
     stickTilt = 1;
     for (int i = 0; i < 10; i++) pitchFrame(30, &pitch);
     stickTilt = 0;
-    for (int i = 0; i < 4; i++) pitchFrame(30, &pitch); /* finish the eased release */
+    for (int i = 0; i < CAMERA_MOTION_TAPS; i++) pitchFrame(30, &pitch); /* finish the eased release */
     double tilt = pitch - 30;
     CHECK(fabs(tilt - 10 / 60.0 * TILT_SPEED * 180 / M_PI) < 0.01);
     CHECK(pcFreeCameraActive());
@@ -495,7 +495,7 @@ static int motionFrame(int ticks, float input, int consumeTurn) {
 }
 
 static void testMotion(void) {
-    struct Sample { double turn, tilt, zoom; int world; } sample[16];
+    struct Sample { double turn, tilt, zoom; int world; } sample[20];
     const double units = TURN_SPEED * 4096 / (60 * 2 * M_PI);
     fieldMapNumber = -1;
     settingsSetInt("free_camera", 1);
@@ -505,13 +505,13 @@ static void testMotion(void) {
         wc.zoom = 1;
         for (int i = 0; i < 30; i++) motionFrame(1, 0, 1);
         int total = 0;
-        for (int i = ticks; i <= 32; i += ticks) {
+        for (int i = ticks; i <= 40; i += ticks) {
             double before = fc.turn;
             int delta = motionFrame(ticks, i <= 12 ? 1 : i <= 22 ? -0.5f : 0, 1);
             total += delta;
             if (i == ticks) CHECK(fc.turn > 0 && fc.turn < TURN_SPEED * ticks / 60);
-            if (i <= 12) CHECK(fc.turn > before && delta > 0);
-            else if (i <= 26) CHECK(fc.turn < before && delta <= 0);
+            if (i <= 12) CHECK(fc.turn > before && delta >= 0);
+            else if (i <= 22 + CAMERA_MOTION_TAPS) CHECK(fc.turn < before && delta <= 0);
             else CHECK(fc.turn == before && delta == 0);
             CHECK(fabs(fc.pitch - fc.gamePitch - wc.tilt) < 1e-9);
             CHECK(fabs(fc.zoom - wc.zoom) < 1e-9);
@@ -526,12 +526,12 @@ static void testMotion(void) {
 
         /* A one-frame tap at 3% would disappear if each step were rounded. */
         total = motionFrame(ticks, 0.03f, 1);
-        for (int i = 0; i < 4; i += ticks) total += motionFrame(ticks, 0, 1);
+        for (int i = 0; i < CAMERA_MOTION_TAPS; i += ticks) total += motionFrame(ticks, 0, 1);
         CHECK(total == lround(units * ticks * 0.03) && total > 0);
         CHECK(motionFrame(ticks, 0, 1) == 0);
         total = 0;
         for (int i = 0; i < 60; i += ticks) total += motionFrame(ticks, 0.01f, 1);
-        for (int i = 0; i < 4; i += ticks) total += motionFrame(ticks, 0, 1);
+        for (int i = 0; i < CAMERA_MOTION_TAPS; i += ticks) total += motionFrame(ticks, 0, 1);
         CHECK(total == lround(units * 60 * 0.01));
 
         /* A field script owns a shot and the world stops taking turns. */

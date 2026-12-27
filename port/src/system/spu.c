@@ -29,6 +29,7 @@
 #include "spu/spu.h"
 #include "spu/binaural.h"
 #include "spu/output.h"
+#include "rumble.h"
 #include "settings.h"
 #include "system.h"
 #include "cputime.h"
@@ -161,9 +162,14 @@ void spuSync(double now) {
         }
         lastSample = sample;
     }
-    if (logging() && (REGS->m188_keyOn[0] | REGS->m188_keyOn[1] | REGS->m18C_keyOff[0] | REGS->m18C_keyOff[1])) {
-        fprintf(stderr, "spu %9.4f: key on %06x off %06x\n", now,
-                REGS->m188_keyOn[0] | (u32)REGS->m188_keyOn[1] << 16, REGS->m18C_keyOff[0] | (u32)REGS->m18C_keyOff[1] << 16);
+    u32 keyOn = REGS->m188_keyOn[0] | (u32)REGS->m188_keyOn[1] << 16;
+    if (logging() && (keyOn | REGS->m18C_keyOff[0] | REGS->m18C_keyOff[1])) {
+        fprintf(stderr, "spu %9.4f: key on %06x off %06x\n", now, keyOn,
+                REGS->m18C_keyOff[0] | (u32)REGS->m18C_keyOff[1] << 16);
+    }
+    /* The latch consumes each key-on once. Ignore the extras' private sound worlds. */
+    if (keyOn && toDevice && !sink) {
+        rumbleGameKeyOn(keyOn);
     }
     spuLatchDriver(REGS);
     if (irq) {
