@@ -95,7 +95,7 @@ HAND_STUBS = {
     "registry": "ImGui::BeginCombo, Selectable, Text, TextUnformatted, Button, GetIO (presets), "
                 "OpenPopup, BeginPopupModal, CloseCurrentPopup, "
                 "BeginDisabled, EndDisabled, IsKeyPressed, GetCursorScreenPos (bulk reset), "
-                "engine, aspect, vertical framing and Speedup settings adapters, rewindStats (zeroed), "
+                "engine, aspect, vertical framing, Speedup and film grain settings adapters, rewindStats (zeroed), "
                 "gameTextSource and gameTextSetSource (dialogue), GImGui (zeroed), menu::hint, "
                 "menu::textLines, menu::scale, l10nText (English)",
     "capture": "gameStackOnHost (call directly), menu::scale, l10nText (English), "
@@ -288,6 +288,12 @@ int presentExpandedVertical() { return settingsInt("expanded_vertical", 0); }
 void presentSetExpandedVertical(int v) { settingsSetInt("expanded_vertical", v); }
 int speedupEnabled() { return settingsInt("speedup", 0); }
 void speedupSetEnabled(int v) { settingsSetInt("speedup", v); }
+// Film grain follows the matte setting unless set: a generated stub's 0 would be its Off, which no preset has.
+int sceneLevelSetting(const char* key) {
+    return settingsInt(key, strncmp(key, "film_grain_", 11) == 0 ? SCENE_GRAIN_MATTE : 0);
+}
+void sceneSetFilmGrainEnvironments(int v) { settingsSetInt("film_grain_environments", v); }
+void sceneSetFilmGrainCharacters(int v) { settingsSetInt("film_grain_characters", v); }
 // (A generated stub leaves the struct as it was: settings that differ from one read to the next.)
 void rewindStats(RewindStats* out) { *out = {}; }
 

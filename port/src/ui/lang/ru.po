@@ -7976,11 +7976,11 @@ msgstr "Матовые персонажи"
 
 #: port/src/ui/options.cpp
 msgid "Film grain environments"
-msgstr "Плёночное зерно на окружении"
+msgstr "Плёночное зерно окружения"
 
 #: port/src/ui/options.cpp
 msgid "Film grain characters"
-msgstr "Плёночное зерно на персонажах"
+msgstr "Плёночное зерно персонажей"
 
 #: port/src/ui/options.cpp
 msgid "Follow matte"

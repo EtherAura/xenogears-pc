@@ -117,7 +117,8 @@ static int32_t step(int c, int32_t input, uint32_t cur, uint32_t start, int writ
 }
 
 /* Symmetric even taps of spuReverbFir (k and 38 - k share one coefficient);
- * the caller adds the centre tap (16384 = 1 << 14) when non-zero. */
+ * the caller adds the centre tap (16384, multiplied and not shifted: the
+ * sample can be negative) when non-zero. */
 static inline int32_t firEven(const int16_t* h, uint32_t now) {
     int32_t sum = 0;
     for (int k = 0; k < 19; k += 2) {
@@ -128,7 +129,7 @@ static inline int32_t firEven(const int16_t* h, uint32_t now) {
 }
 
 static inline int32_t fir(const int16_t* h, uint32_t now) {
-    return ((int32_t)h[(now - 19) & (HISTORY - 1)] << 14) + firEven(h, now);
+    return (int32_t)h[(now - 19) & (HISTORY - 1)] * 16384 + firEven(h, now);
 }
 
 void spuReverbClock(const int32_t in[2], int32_t out[2]) {
