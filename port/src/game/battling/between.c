@@ -178,14 +178,25 @@ typedef struct {
     u16 run[TILE_RUN];
 } Sandbox;
 
-/* A compare of the live memory with an image, in lanes (workersRun): lane
- * `part` of `parts` takes a range of whole bitmap words of pages. Mode 0:
- * the differing pages' bits set in out (zeroed first by the caller); mode
- * 1: the pages not in skip take the image's where they differ. */
+/* A compare/copy pass over the live memory and sandbox images, in lanes
+ * (workersRun): lane `part` of `parts` takes a range of whole bitmap words
+ * of pages.
+ *   mode 0 (recordTake): compare live vs `image` (prev); set differing bits
+ *       in `out` (cur->diff); copy live -> `dst` (cur->image) for every page
+ *       in cur->diff | `extra` (prev->diff).
+ *   mode 1 (sandboxLeave): restore live from `alt` (sb->live.image) for pages
+ *       in `skip` (sb->live.diff), and from `image` (rk->image) for any other
+ *       page the sandbox render modified.
+ *   mode 2 (sandboxEnter): for pages in `extra` (rk->diff) or where live
+ *       differs from `image` (rk->image), set bit in `out` (sb->live.diff),
+ *       save live -> `dst` (sb->live.image), and load `alt` (m->image) -> live. */
 typedef struct {
     const unsigned char* image;
+    unsigned char* dst;
+    const unsigned char* alt;
     u64* out;
     const u64* skip;
+    const u64* extra;
     int mode;
     uptr bytes[LANES_MAX];
 } Lanes;
@@ -237,33 +248,41 @@ static int sandboxInit(void) {
 
 /* ---- the memory sandbox --------------------------------------------------- */
 
-/* Page p's live address and length (a segment's tail page is short). */
-static uptr pageAt(uptr p, unsigned char** live) {
-    uptr off = p << PAGE_SHIFT;
-    int i;
-
-    for (i = 0; i < sb->segCount; i++) {
-        const Segment* g = &sb->seg[i];
-        if (off >= g->off && off < g->off + g->len) {
-            *live = g->live + (off - g->off);
-            return g->off + g->len - off < PAGE_SIZE ? g->off + g->len - off : PAGE_SIZE;
-        }
-    }
-    *live = NULL;
-    return 0;
-}
-
 static void bitsFill(u64* bits, int on) {
     __builtin_memset(bits, on ? 0xFF : 0, sb->diffWords * sizeof(u64));
 }
 
-/* The whole live memory into m; every page counts as different. */
+static int zeroPage(const unsigned char* p, uptr len) {
+    u64 any = 0;
+    uptr i = 0;
+    for (; i + 8 <= len; i += 8) {
+        u64 w;
+        __builtin_memcpy(&w, p + i, 8);
+        any |= w;
+    }
+    for (; i < len; i++) any |= p[i];
+    return any == 0;
+}
+
+/* The whole live memory into m; every page counts as different. Preserve
+ * OS zero pages on untouched heap regions so later compares hit L1 cache. */
 static void imageTakeAll(Memory* m) {
+    int fresh = m->frame == -2;
     int i;
 
     for (i = 0; i < sb->segCount; i++) {
         const Segment* g = &sb->seg[i];
-        __builtin_memcpy(m->image + g->off, g->live, g->len);
+        uptr off;
+        for (off = 0; off < g->len; off += PAGE_SIZE) {
+            uptr len = g->len - off < PAGE_SIZE ? g->len - off : PAGE_SIZE;
+            const unsigned char* src = g->live + off;
+            unsigned char* dst = m->image + g->off + off;
+            if (zeroPage(src, len)) {
+                if (!fresh && !zeroPage(dst, len)) __builtin_memset(dst, 0, len);
+            } else {
+                __builtin_memcpy(dst, src, len);
+            }
+        }
     }
     bitsFill(m->diff, 1);
     cpuTimeBetweenBytes(0, sb->imageLen);
@@ -285,28 +304,41 @@ static void laneRun(void* arg, int part, int parts) {
         uptr sp1 = p1 < segEnd ? p1 : segEnd;
         uptr p;
         for (p = sp0; p < sp1; p++) {
-            uptr segOff;
-            uptr len;
-            unsigned char* live;
-            const unsigned char* img;
-            if (L->mode == 1 && (L->skip[p >> 6] >> (p & 63) & 1)) continue;
-            segOff = (p - segStart) << PAGE_SHIFT;
-            len = g->len - segOff < PAGE_SIZE ? g->len - segOff : PAGE_SIZE;
-            live = g->live + segOff;
-            img = L->image + (p << PAGE_SHIFT);
-            if (__builtin_memcmp(live, img, len) == 0) continue;
+            uptr segOff = (p - segStart) << PAGE_SHIFT;
+            uptr len = g->len - segOff < PAGE_SIZE ? g->len - segOff : PAGE_SIZE;
+            uptr imgOff = p << PAGE_SHIFT;
+            unsigned char* live = g->live + segOff;
+            uptr word = p >> 6;
+            u64 bit = (u64)1 << (p & 63);
             if (L->mode == 0) {
-                L->out[p >> 6] |= (u64)1 << (p & 63);
+                int diff = __builtin_memcmp(live, L->image + imgOff, len) != 0;
+                if (diff) L->out[word] |= bit;
+                if (diff || (L->extra[word] & bit)) {
+                    __builtin_memcpy(L->dst + imgOff, live, len);
+                    bytes += len;
+                }
+            } else if (L->mode == 1) {
+                if (L->skip[word] & bit) {
+                    __builtin_memcpy(live, L->alt + imgOff, len);
+                    bytes += len;
+                } else if (__builtin_memcmp(live, L->image + imgOff, len) != 0) {
+                    __builtin_memcpy(live, L->image + imgOff, len);
+                    bytes += len;
+                }
             } else {
-                __builtin_memcpy(live, img, len);
-                bytes += len;
+                if ((L->extra[word] & bit) || __builtin_memcmp(live, L->image + imgOff, len) != 0) {
+                    L->out[word] |= bit;
+                    __builtin_memcpy(L->dst + imgOff, live, len);
+                    __builtin_memcpy(live, L->alt + imgOff, len);
+                    bytes += len * 2;
+                }
             }
         }
     }
     if (part < LANES_MAX) L->bytes[part] = bytes;
 }
 
-/* The compare in lanes; the bytes copied (mode 1). */
+/* The compare/copy pass in lanes; total bytes copied. */
 static uptr lanesRun(Lanes* L) {
     int parts, i;
     uptr bytes = 0;
@@ -317,40 +349,6 @@ static uptr lanesRun(Lanes* L) {
     return bytes;
 }
 
-/* out: the pages where the live memory differs from m's image (bits set). */
-static void diffLive(const Memory* m, u64* out) {
-    Lanes L;
-
-    bitsFill(out, 0);
-    L.image = m->image;
-    L.out = out;
-    L.skip = NULL;
-    L.mode = 0;
-    lanesRun(&L);
-}
-
-/* The set pages: the live memory into m's image (in), or m's image into the live memory. */
-static void pagesCopy(unsigned char* image, const u64* bits, int in) {
-    uptr w, bytes = 0;
-
-    for (w = 0; w < sb->diffWords; w++) {
-        u64 mask = bits[w];
-        while (mask) {
-            uptr p = (w << 6) + (uptr)__builtin_ctzll(mask);
-            unsigned char* live;
-            uptr len;
-            mask &= mask - 1;
-            if (p >= sb->pages) break;
-            len = pageAt(p, &live);
-            if (!len) continue;
-            if (in) __builtin_memcpy(image + (p << PAGE_SHIFT), live, len);
-            else __builtin_memcpy(live, image + (p << PAGE_SHIFT), len);
-            bytes += len;
-        }
-    }
-    cpuTimeBetweenBytes(0, bytes);
-}
-
 /* At frame k's render entry: frame k's pre-render memory into the record
  * of frame k-2 (by parity), as the pages that differ from frame k-1's
  * record (D_k) and the pages that record differs from frame k-2's on
@@ -358,13 +356,19 @@ static void pagesCopy(unsigned char* image, const u64* bits, int in) {
 static void recordTake(s32 frame) {
     Memory* cur = &sb->records[frame & 1];
     const Memory* prev = &sb->records[(frame - 1) & 1];
-    uptr w;
 
     cpuTimeBetween(1, 1);
     if (prev->frame == frame - 1 && cur->frame == frame - 2) {
-        diffLive(prev, cur->diff);
-        for (w = 0; w < sb->diffWords; w++) sb->both[w] = cur->diff[w] | prev->diff[w];
-        pagesCopy(cur->image, sb->both, 1);
+        Lanes L;
+        bitsFill(cur->diff, 0);
+        L.image = prev->image;
+        L.dst = cur->image;
+        L.alt = NULL;
+        L.out = cur->diff;
+        L.skip = NULL;
+        L.extra = prev->diff;
+        L.mode = 0;
+        cpuTimeBetweenBytes(0, lanesRun(&L));
     } else {
         imageTakeAll(cur);
     }
@@ -377,14 +381,19 @@ static void recordTake(s32 frame) {
  * pages that differ (D_k from m's successor rk, R_k: compared against rk)
  * go aside (sb->live) and take m's. */
 static void sandboxEnter(const Memory* m, const Memory* rk) {
-    uptr w;
+    Lanes L;
 
     cpuTimeBetween(1, 1);
     sb->liveSeed = portRandSeed();
-    diffLive(rk, sb->live.diff);
-    for (w = 0; w < sb->diffWords; w++) sb->live.diff[w] |= rk->diff[w];
-    pagesCopy(sb->live.image, sb->live.diff, 1);
-    pagesCopy(m->image, sb->live.diff, 0);
+    bitsFill(sb->live.diff, 0);
+    L.image = rk->image;
+    L.dst = sb->live.image;
+    L.alt = m->image;
+    L.out = sb->live.diff;
+    L.skip = NULL;
+    L.extra = rk->diff;
+    L.mode = 2;
+    cpuTimeBetweenBytes(0, lanesRun(&L));
     srand(m->seed);
     cpuTimeBetween(1, 0);
 }
@@ -396,10 +405,12 @@ static void sandboxLeave(const Memory* rk) {
     Lanes L;
 
     cpuTimeBetween(1, 1);
-    pagesCopy(sb->live.image, sb->live.diff, 0);
     L.image = rk->image;
+    L.dst = NULL;
+    L.alt = sb->live.image;
     L.out = NULL;
     L.skip = sb->live.diff;
+    L.extra = NULL;
     L.mode = 1;
     cpuTimeBetweenBytes(0, lanesRun(&L));
     srand(sb->liveSeed);

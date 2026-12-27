@@ -216,6 +216,8 @@ uint32_t gvkOrderedOverflow(void);
 uint64_t gvkDirectPasses(void);
 /* 1 where the device smooths the scene's edges in its direct passes when asked for scene MSAA. */
 int gvkSceneEdges(void);
+/* 1 where this device runs anisotropic filtering (off on PowerVR DXT-48-1536). */
+int gvkAnisotropySupported(void);
 void gvkSetOrderingMode(int mode);
 /* Append triangles (n vertices, a multiple of 3). */
 void gvkDraw(const GpuVertex* v, int n);
@@ -549,7 +551,10 @@ typedef struct {
     /* Metal sheen's strength (xg-rgcf.5.30) and water glints' strength and
      * how many (xg-rgcf.5.28), 0: none; the frame's time for them, seconds. */
     float sheen, glints, glintDensity, surfaceTime;
-    float reflections; /* strength on a marked surface: positive water, negative floor, zero off */
+    /* Reflections: the strength on a marked surface (positive water, negative floor, zero off); how far below the eye
+     * the half transparent water in view lies (0: none is), and whether it may have nothing under it (MIRROR_SEA). */
+    float reflections, reflectionLevel;
+    int reflectionSea;
     /* The open sea may be where nothing is drawn below the horizon (glints
      * there): a field outdoors whose fill is a sea, or the world map. */
     int glintSea;
@@ -681,6 +686,9 @@ typedef struct {
 } SceneDepths;
 void gp0ScenePicture(SceneArea picture);
 void gp0SceneSpan(SceneDepths* all, SceneSpan* picture);
+/* How far below the eye the scene's half transparent water lies (scene_reflections.h; view units), 0 when none was
+ * drawn. */
+float gp0SceneWater(void);
 /* The draw area as a 1x rectangle of VRAM, and of the wide target when the
  * frame is drawn wide (returns 2; inset: where VRAM's rectangle lies inside
  * the wide one), else 1; 0 when there is none. */

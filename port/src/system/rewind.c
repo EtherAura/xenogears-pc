@@ -589,7 +589,7 @@ static int applyBack(const uint8_t* d, size_t n) {
                 if (at + 8 + tl + size > n) {
                     return 0;
                 }
-                StateChunkRef r = {(const char*)d + at + 4, (int)tl, d + at + 8 + tl, size, 0, 1};
+                StateChunkRef r = {(const char*)d + at + 4, (int)tl, d + at + 8 + tl, size, 0, 1, 0};
                 if (!chunkSet(&img.c[i], &r, 1)) {
                     return 0;
                 }
@@ -814,6 +814,7 @@ static void compareChunks(const StateChunkRef* r, int n) {
     size_t total = 0;
     for (int i = 0; i < n; i++) {
         if (r[i].late) continue;
+        if (r[i].unchanged && img.c[i].size == r[i].size) continue;
         if (r[i].stable) {
             if (packing.stableCount == packing.stableCap) {
                 int cap = packing.stableCap ? packing.stableCap * 2 : 64;
@@ -1047,7 +1048,9 @@ static int packBusy(void) {
 static void packShutdown(void) {
     if (packing.thread) {
         SDL_SetAtomicInt(&packing.stop, 1);
-        if (packing.active) SDL_WaitSemaphore(packing.done);
+        /* Signal ready unconditionally and join the worker directly. Waiting
+         * on packing.done first deadlocks if packWorker wakes after stop is
+         * set and returns before signalling done. */
         SDL_SignalSemaphore(packing.ready);
         SDL_WaitThread(packing.thread, NULL);
     }

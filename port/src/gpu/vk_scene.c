@@ -200,6 +200,7 @@ void sceneDestroy(void) {
         memset(vk.frames[k].sceneLightPairViews, 0, sizeof(vk.frames[k].sceneLightPairViews));
     }
     vk.scene.active = 0;
+    vk.scene.coarseFailed = 0;
 }
 
 /* The scene's pipelines: the depth of field's and the lighting's compute
@@ -436,12 +437,107 @@ static int SDLCALL sceneCompilePairB(void* arg) {
     return 0;
 }
 
+typedef struct {
+    int w, c, u;
+} SceneDrawTask;
+
+typedef struct {
+    VkPipeline (*draw)[2][2];
+    SceneDrawTask tasks[8];
+    int count;
+    SDL_AtomicInt next;
+    VkResult results[4];
+} SceneDrawPool;
+
+typedef struct {
+    SceneDrawPool* pool;
+    int slot;
+} SceneDrawWorkerArg;
+
+static VkPipeline sceneCompileOneDraw(int w, int c, int u) {
+    int lock = !u && vk.interlock;
+    if (c) {
+        if (w) return createHiPipelineDepth(hiresWideCoarseDepthVertSpv, sizeof(hiresWideCoarseDepthVertSpv),
+                                            lock ? hiresWideCoarseDepthInterlockFragSpv : hiresWideCoarseDepthFragSpv,
+                                            lock ? sizeof(hiresWideCoarseDepthInterlockFragSpv) : sizeof(hiresWideCoarseDepthFragSpv), 4, 1);
+        return createHiPipelineDepth(hiresCoarseDepthVertSpv, sizeof(hiresCoarseDepthVertSpv),
+                                     lock ? hiresCoarseDepthInterlockFragSpv : hiresCoarseDepthFragSpv,
+                                     lock ? sizeof(hiresCoarseDepthInterlockFragSpv) : sizeof(hiresCoarseDepthFragSpv), 3, 1);
+    }
+    if (w) return createHiPipelineDepth(hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
+                                        lock ? hiresWideDepthInterlockFragSpv : hiresWideDepthFragSpv,
+                                        lock ? sizeof(hiresWideDepthInterlockFragSpv) : sizeof(hiresWideDepthFragSpv), 4, 1);
+    return createHiPipelineDepth(hiresDepthVertSpv, sizeof(hiresDepthVertSpv),
+                                 lock ? hiresDepthInterlockFragSpv : hiresDepthFragSpv,
+                                 lock ? sizeof(hiresDepthInterlockFragSpv) : sizeof(hiresDepthFragSpv), 3, 1);
+}
+
+static int SDLCALL sceneDrawWorker(void* arg) {
+    SceneDrawWorkerArg* a = arg;
+    SceneDrawPool* pool = a->pool;
+    Making before = makingBegin(VK_FAIL_SCENE, 1);
+    for (;;) {
+        if (closingDevice()) break;
+        int idx = SDL_AddAtomicInt(&pool->next, 1);
+        if (idx >= pool->count) break;
+        SceneDrawTask t = pool->tasks[idx];
+        pool->draw[t.w][t.c][t.u] = sceneCompileOneDraw(t.w, t.c, t.u);
+    }
+    pool->results[a->slot] = makingRefused();
+    makingEnd(before);
+    return 0;
+}
+
+static VkResult sceneRunDrawPool(SceneDrawPool* pool, int parallel) {
+    int want = (parallel && pool->count > 1) ? pool->count - 1 : 0;
+    if (want > 3) want = 3;
+    SDL_Thread* threads[3] = {NULL, NULL, NULL};
+    SceneDrawWorkerArg args[4];
+    for (int i = 0; i < 4; ++i) {
+        pool->results[i] = VK_SUCCESS;
+        args[i] = (SceneDrawWorkerArg){pool, i};
+    }
+    for (int i = 0; i < want; ++i)
+        threads[i] = hostThreadCreate(sceneDrawWorker, "scene draw", &args[i + 1]);
+    sceneDrawWorker(&args[0]);
+    for (int i = 0; i < want; ++i)
+        if (threads[i]) SDL_WaitThread(threads[i], NULL);
+    for (int i = 0; i <= want; ++i)
+        if (pool->results[i] != VK_SUCCESS) return pool->results[i];
+    return VK_SUCCESS;
+}
+
+static int sceneWantCoarseStartup(void) {
+    return hiresCoarseLarge() || hiresSceneScale() > 0 || vk.failTest != 0;
+}
+
+int sceneCoarseEnsure(void) {
+    if (vk.scene.draw[0][1][0] && vk.scene.draw[0][1][1] &&
+        vk.scene.draw[1][1][0] && vk.scene.draw[1][1][1]) return 1;
+    if (vk.scene.coarseFailed || vk.scene.state <= 0 || closingDevice()) return 0;
+    SceneDrawPool pool = {.draw = vk.scene.draw};
+    for (int w = 0; w < 2; ++w)
+        for (int u = 0; u < 2; ++u)
+            pool.tasks[pool.count++] = (SceneDrawTask){w, 1, u};
+    VkResult r = sceneRunDrawPool(&pool, vkParallelPipelines());
+    if (r == VK_SUCCESS && !closingDevice() &&
+        vk.scene.draw[0][1][0] && vk.scene.draw[0][1][1] &&
+        vk.scene.draw[1][1][0] && vk.scene.draw[1][1][1]) return 1;
+    for (int w = 0; w < 2; ++w)
+        for (int u = 0; u < 2; ++u) {
+            if (vk.scene.draw[w][1][u]) vkDestroyPipeline(vk.device, vk.scene.draw[w][1][u], NULL);
+            vk.scene.draw[w][1][u] = VK_NULL_HANDLE;
+        }
+    vk.scene.coarseFailed = 1;
+    return 0;
+}
+
 static void sceneCompile(ScenePipelines* p) {
     /* Compile the independent shader groups concurrently when multiple
      * cores are available (VkPipelineCache is externally synchronised by the
      * driver for concurrent creation calls). */
     int cores = SDL_GetNumLogicalCPUCores();
-    int parallel = cores >= 4 && !vk.failTest;
+    int parallel = vkParallelPipelines();
     SceneCompileJob dofJob = {p, VK_SUCCESS};
     SceneCompileJob lightAJob = {p, VK_SUCCESS};
     SceneCompileJob lightBJob = {p, VK_SUCCESS};
@@ -457,22 +553,20 @@ static void sceneCompile(ScenePipelines* p) {
     if (!tLightB) sceneCompileLightB(&lightBJob);
     if (!tPairA) sceneCompilePairA(&pairAJob);
     if (!tPairB) sceneCompilePairB(&pairBJob);
-    Making before = makingBegin(VK_FAIL_SCENE, 1);
-    /* [wide][coarse][unordered]: as the copy's own eight pipelines (gvkInit). */
-#define SCENE_PIPELINE(w, c, u, vs, fsLocked, fsPlain) \
-    if (!closingDevice()) \
-        p->draw[w][c][u] = createHiPipelineDepth(vs, sizeof(vs), !(u) && vk.interlock ? fsLocked : fsPlain, \
-            !(u) && vk.interlock ? sizeof(fsLocked) : sizeof(fsPlain), (w) ? 4 : 3, 1)
-    SCENE_PIPELINE(0, 0, 0, hiresDepthVertSpv, hiresDepthInterlockFragSpv, hiresDepthFragSpv);
-    SCENE_PIPELINE(0, 0, 1, hiresDepthVertSpv, hiresDepthInterlockFragSpv, hiresDepthFragSpv);
-    SCENE_PIPELINE(1, 0, 0, hiresWideDepthVertSpv, hiresWideDepthInterlockFragSpv, hiresWideDepthFragSpv);
-    SCENE_PIPELINE(1, 0, 1, hiresWideDepthVertSpv, hiresWideDepthInterlockFragSpv, hiresWideDepthFragSpv);
-    SCENE_PIPELINE(0, 1, 0, hiresCoarseDepthVertSpv, hiresCoarseDepthInterlockFragSpv, hiresCoarseDepthFragSpv);
-    SCENE_PIPELINE(0, 1, 1, hiresCoarseDepthVertSpv, hiresCoarseDepthInterlockFragSpv, hiresCoarseDepthFragSpv);
-    SCENE_PIPELINE(1, 1, 0, hiresWideCoarseDepthVertSpv, hiresWideCoarseDepthInterlockFragSpv, hiresWideCoarseDepthFragSpv);
-    SCENE_PIPELINE(1, 1, 1, hiresWideCoarseDepthVertSpv, hiresWideCoarseDepthInterlockFragSpv, hiresWideCoarseDepthFragSpv);
-#undef SCENE_PIPELINE
-    if (!vk.interlock && !closingDevice()) {
+    /* [wide][coarse][unordered]: compile full-res depth pipelines in parallel,
+     * and coarse depth pipelines only when coarse raster is configured at startup. */
+    SceneDrawPool drawPool = {.draw = p->draw};
+    int wantCoarse = sceneWantCoarseStartup();
+    for (int w = 0; w < 2; ++w)
+        for (int u = 0; u < 2; ++u)
+            drawPool.tasks[drawPool.count++] = (SceneDrawTask){w, 0, u};
+    if (wantCoarse) {
+        for (int w = 0; w < 2; ++w)
+            for (int u = 0; u < 2; ++u)
+                drawPool.tasks[drawPool.count++] = (SceneDrawTask){w, 1, u};
+    }
+    VkResult drawRefused = sceneRunDrawPool(&drawPool, parallel);
+    if (drawRefused == VK_SUCCESS && !vk.interlock && !closingDevice()) {
         Making optBefore = makingBegin(VK_FAIL_SCENE, 1);
         p->drawNative[0] = createHiPipelineNative(hiresDepthVertSpv, sizeof(hiresDepthVertSpv), hiresDepthFragSpv,
                                                   sizeof(hiresDepthFragSpv), 3, 1);
@@ -492,6 +586,7 @@ static void sceneCompile(ScenePipelines* p) {
     for (int32_t pass = 0; pass < LIGHT_PASS_COUNT; pass++)
         if (!p->lightOnly[pass]) { lightMissing = 1; break; }
     if (lightMissing && !closingDevice()) {
+        Making before = makingBegin(VK_FAIL_SCENE, 1);
         VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                      .stage = VK_SHADER_STAGE_COMPUTE_BIT, .pName = "main",
@@ -499,9 +594,10 @@ static void sceneCompile(ScenePipelines* p) {
         ci.layout = vk.scene.lightLayout;
         p->light = computePipeline(&ci);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+        VkResult ur = makingRefused();
+        makingEnd(before);
+        if (drawRefused == VK_SUCCESS) drawRefused = ur;
     }
-    VkResult drawRefused = makingRefused();
-    makingEnd(before);
     p->refused = dofJob.refused != VK_SUCCESS ? dofJob.refused :
                  lightAJob.refused != VK_SUCCESS ? lightAJob.refused :
                  lightBJob.refused != VK_SUCCESS ? lightBJob.refused :
@@ -561,8 +657,11 @@ static int sceneFinish(const ScenePipelines* p) {
             if (!vk.scene.lightOnly[k]) { lightOk = 0; break; }
     }
     int ok = dofOk && lightOk;
-    for (int w = 0; w < 2; w++) for (int c = 0; c < 2; c++) for (int u = 0; u < 2; u++)
-        if (!vk.scene.draw[w][c][u]) ok = 0;
+    for (int w = 0; w < 2; w++) for (int u = 0; u < 2; u++)
+        if (!vk.scene.draw[w][0][u]) ok = 0;
+    if (sceneWantCoarseStartup())
+        for (int w = 0; w < 2; w++) for (int u = 0; u < 2; u++)
+            if (!vk.scene.draw[w][1][u]) ok = 0;
     if (!ok) {
         sceneDestroy();
         vk.scene.state = -1;
@@ -676,23 +775,40 @@ int sceneMakeNow(int now) {
         coverWrite.dstBinding = i; coverWrite.pImageInfo = &coverImages[i];
         vkUpdateDescriptorSets(vk.device, 1, &coverWrite, 0, NULL);
     }
+    enum { SCENE_SET_COUNT = FRAMES * SCENE_TARGETS };
+    VkDescriptorSetLayout lightLayouts[SCENE_SET_COUNT], dofLayouts[SCENE_SET_COUNT], depthLayouts[SCENE_SET_COUNT];
+    VkDescriptorSet lightAlloc[SCENE_SET_COUNT], dofAlloc[SCENE_SET_COUNT], depthAlloc[SCENE_SET_COUNT];
+    for (int i = 0; i < SCENE_SET_COUNT; i++) {
+        lightLayouts[i] = vk.scene.lightSetLayout;
+        dofLayouts[i] = vk.scene.dofSetLayout;
+        depthLayouts[i] = vk.movieSetLayout;
+    }
+    VkDescriptorSetAllocateInfo batchAi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = vk.scene.pool, .descriptorSetCount = SCENE_SET_COUNT};
+    batchAi.pSetLayouts = lightLayouts;
+    if (vkAllocateDescriptorSets(vk.device, &batchAi, lightAlloc) != VK_SUCCESS) goto fail;
+    batchAi.pSetLayouts = dofLayouts;
+    if (vkAllocateDescriptorSets(vk.device, &batchAi, dofAlloc) != VK_SUCCESS) goto fail;
+    batchAi.pSetLayouts = depthLayouts;
+    if (vkAllocateDescriptorSets(vk.device, &batchAi, depthAlloc) != VK_SUCCESS) goto fail;
     for (int k = 0; k < FRAMES; k++) for (int t = 0; t < SCENE_TARGETS; t++) {
-        VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        ai.descriptorPool = vk.scene.pool; ai.descriptorSetCount = 1;
-        ai.pSetLayouts = &vk.scene.lightSetLayout;
-        if (vkAllocateDescriptorSets(vk.device, &ai, &vk.frames[k].sceneLightSet[t]) != VK_SUCCESS) goto fail;
+        int idx = k * SCENE_TARGETS + t;
+        vk.frames[k].sceneLightSet[t] = lightAlloc[idx];
         memset(vk.frames[k].sceneLightViews[t], 0, sizeof(vk.frames[k].sceneLightViews[t]));
-        ai.pSetLayouts = &vk.scene.dofSetLayout;
-        if (vkAllocateDescriptorSets(vk.device, &ai, &vk.frames[k].sceneDofSet[t]) != VK_SUCCESS) goto fail;
-        ai.pSetLayouts = &vk.movieSetLayout; /* hiLayout's set 1: one storage image */
-        if (vkAllocateDescriptorSets(vk.device, &ai, &vk.frames[k].sceneDepthSet[t]) != VK_SUCCESS) goto fail;
+        vk.frames[k].sceneDofSet[t] = dofAlloc[idx];
+        vk.frames[k].sceneDepthSet[t] = depthAlloc[idx];
         memset(vk.frames[k].sceneViews[t], 0, sizeof(vk.frames[k].sceneViews[t]));
     }
-    for (int k = 0; k < FRAMES; k++) {
-        VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            .descriptorPool = vk.scene.pool, .descriptorSetCount = 1, .pSetLayouts = &vk.scene.lightSetLayout};
-        if (vkAllocateDescriptorSets(vk.device, &ai, &vk.frames[k].sceneLightPairSet) != VK_SUCCESS) break;
-        memset(vk.frames[k].sceneLightPairViews, 0, sizeof(vk.frames[k].sceneLightPairViews));
+    VkDescriptorSetLayout pairLayouts[FRAMES];
+    VkDescriptorSet pairAlloc[FRAMES];
+    for (int k = 0; k < FRAMES; k++) pairLayouts[k] = vk.scene.lightSetLayout;
+    batchAi.descriptorSetCount = FRAMES;
+    batchAi.pSetLayouts = pairLayouts;
+    if (vkAllocateDescriptorSets(vk.device, &batchAi, pairAlloc) == VK_SUCCESS) {
+        for (int k = 0; k < FRAMES; k++) {
+            vk.frames[k].sceneLightPairSet = pairAlloc[k];
+            memset(vk.frames[k].sceneLightPairViews, 0, sizeof(vk.frames[k].sceneLightPairViews));
+        }
     }
     if (!now) {
         memset(&sceneBuild.made, 0, sizeof(sceneBuild.made));
@@ -1541,7 +1657,174 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
     }
     int paired = composite && pair &&
         sceneLightPair(ctx, primary, w, h, second, sx, sy, sw, sh, layerX, layerY, n);
-    for (int pass = 0; pass <= LIGHT_COMPOSITE; pass++) {
+    static int perPass = -1; /* XG_GPU_TIMING_PASSES: each pass its own kind (lp<n>) */
+    if (perPass < 0) perPass = envFlag("XG_GPU_TIMING_PASSES");
+    if (!perPass) {
+        /* Overlap passes whose written images are strictly disjoint so independent
+         * quarter-grid and full-grid chains share GPU waves with fewer barriers. */
+        int needQ = glow || bounce || particles || lamps;
+        int needFig = figures && surface;
+        int needCast = shadows || lampShadows;
+        int needFog = fog || particles || shafts || area || glare || clouds || water || top;
+        int qw = (w + 3) / 4, qh = (h + 3) / 4;
+#define DISPATCH_LIGHT(p_, gw_, gh_) do { \
+    c.pass = (p_); \
+    lightPipeline(cmd, c.pass, &bound); \
+    vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c); \
+    vkCmdDispatch(cmd, (uint32_t)((gw_) + 7) / 8, (uint32_t)((gh_) + 7) / 8, 1); \
+} while (0)
+        /* Wave 0: prepare -> base, glow, geo, shadowImg */
+        DISPATCH_LIGHT(0, w, h);
+        lightingPassBarrier(cmd);
+        /* The scene before lighting is now immutable in base. Mirror it onto
+         * each copy using that copy's surface coverage. No full-size scratch. */
+        if (p->reflections != 0 && vk.scene.lightOnly[LIGHT_REFLECTIONS]) {
+            LightConstants r = c;
+            r.pass = LIGHT_REFLECTIONS;
+            r.top = p->reflections;
+            r.shade = p->surfaceTime;
+            r.bounce = p->reflectionLevel;
+            r.glow = (float)p->reflectionSea;
+            lightPipeline(cmd, r.pass, &bound);
+            int inset = second >= 0 && sw > 0 && sh > 0;
+            for (int i = 0; i <= inset; ++i) {
+                if (i) {
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1,
+                                            &ctx->sceneLightSet[second], 0, NULL);
+                    r.originX = sx * n; r.originY = sy * n; r.sizeW = sw * n; r.sizeH = sh * n;
+                    r.layerX = layerX; r.layerY = layerY;
+                }
+                vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(r), &r);
+                vkCmdDispatch(cmd, (uint32_t)(r.sizeW / n + 7) / 8, (uint32_t)(r.sizeH / n + 7) / 8, 1);
+            }
+            if (inset)
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1,
+                                        &ctx->sceneLightSet[primary], 0, NULL);
+            lightingPassBarrier(cmd);
+        }
+        /* Wave 1: quarter (quarterA/Glow), softNormals X (tempB), shadowMarch (shadowImg) */
+        if (needQ || surface || shadows) {
+            if (needQ) DISPATCH_LIGHT(1, qw, qh);
+            if (surface) DISPATCH_LIGHT(5, w, h);
+            if (shadows) DISPATCH_LIGHT(LIGHT_SHADOWS, w, h);
+            lightingPassBarrier(cmd);
+        }
+        /* Wave 2: quarterAcross (quarterB/E/Pool), softNormals Y (tempC) */
+        if (needQ || surface) {
+            if (needQ) DISPATCH_LIGHT(2, qw, qh);
+            if (surface) DISPATCH_LIGHT(6, w, h);
+            lightingPassBarrier(cmd);
+        }
+        /* Wave 3: quarterDown (quarterA/Wide), topAndShade (terms) */
+        if (needQ || surface) {
+            if (needQ) DISPATCH_LIGHT(3, qw, qh);
+            if (surface) DISPATCH_LIGHT(7, w, h);
+            lightingPassBarrier(cmd);
+        }
+        /* Wave 4: sources (tempA), shadeBlur X (tempB) */
+        if (bounce || shade) {
+            if (bounce) DISPATCH_LIGHT(4, w, h);
+            if (shade) DISPATCH_LIGHT(8, w, h);
+            lightingPassBarrier(cmd);
+        }
+        /* Wave 5: quarterSources (quarterE), shadeBlur Y (terms) */
+        if (bounce || shade) {
+            if (bounce) DISPATCH_LIGHT(10, qw, qh);
+            if (shade) DISPATCH_LIGHT(9, w, h);
+            lightingPassBarrier(cmd);
+        }
+        /* Wave 6: gather (quarterPool), glowAcross (tempA), figureLight (terms) */
+        if (bounce || glow || needFig) {
+            if (bounce) DISPATCH_LIGHT(11, qw, qh);
+            if (glow) DISPATCH_LIGHT(12, w, h);
+            if (needFig) DISPATCH_LIGHT(24, w, h);
+            lightingPassBarrier(cmd);
+        }
+        /* Wave 7: glowDown (glow) and, when lamps are off, silhouettes (shadowImg) */
+        if (glow || (!lamps && shadows)) {
+            if (glow) DISPATCH_LIGHT(13, w, h);
+            if (!lamps && shadows) DISPATCH_LIGHT(LIGHT_SHADOWS + 1, w, h);
+            lightingPassBarrier(cmd);
+        }
+        if (lamps) {
+            int cw = (qw + 3) / 4, ch = (qh + 3) / 4;
+            int figs = p->figures < 0 ? 0 : p->figures > SCENE_FIGURES ? SCENE_FIGURES : p->figures;
+            int picks = figs + (p->fixtureGain > 0 && p->lampHeight > 0 && !roomFixtures(p->fixtureRoom));
+            for (int s = 0; s < 7; s++) {
+                if (s == 3 && !lampHalos) continue;
+                if (s >= 4 && !lampShadows) continue;
+                if (s == 5 && !picks) continue;
+                if (s == 6 && (p->lampPool <= 0 || p->debug == 1)) continue;
+                c.pass = LIGHT_LAMPS + s;
+                if (bound != vk.scene.lamp[s]) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lamp[s]);
+                    bound = vk.scene.lamp[s];
+                }
+                vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+                if (s == 4) vkCmdDispatch(cmd, (uint32_t)(cw + 7) / 8, (uint32_t)(ch + 7) / 8, 1);
+                else if (s == 5) vkCmdDispatch(cmd, (uint32_t)picks, 1, 1);
+                else vkCmdDispatch(cmd, (uint32_t)(qw + 7) / 8, (uint32_t)(qh + 7) / 8, 1);
+                lightingPassBarrier(cmd);
+            }
+            if (shadows) {
+                DISPATCH_LIGHT(LIGHT_SHADOWS + 1, w, h);
+                lightingPassBarrier(cmd);
+            }
+        }
+        if (lampShadows) {
+            c.pass = LIGHT_LAMPS + 7;
+            if (bound != vk.scene.lamp[7]) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lamp[7]);
+                bound = vk.scene.lamp[7];
+            }
+            vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+            vkCmdDispatch(cmd, (uint32_t)(w + 7) / 8, (uint32_t)(h + 7) / 8, 1);
+            lightingPassBarrier(cmd);
+        }
+        if (needCast) {
+            DISPATCH_LIGHT(LIGHT_SHADOWS + 2, w, h);
+            lightingPassBarrier(cmd);
+            DISPATCH_LIGHT(LIGHT_SHADOWS + 3, w, h);
+            lightingPassBarrier(cmd);
+        }
+        if (needFog) {
+            c.pass = LIGHT_FOG;
+            recordFog(cmd, ctx, c, &bound, placeMeasure);
+            lightingPassBarrier(cmd);
+        }
+        if (composite && shafts) {
+            DISPATCH_LIGHT(LIGHT_SHAFTS, qw, qh);
+            lightingPassBarrier(cmd);
+            DISPATCH_LIGHT(LIGHT_SHAFTS + 1, qw, qh);
+            lightingPassBarrier(cmd);
+        }
+        if (composite && water) {
+            gtStop(cmd, q);
+            q = gtStart(cmd, GT_WATER);
+            DISPATCH_LIGHT(LIGHT_WATER, w, h);
+            lightingPassBarrier(cmd);
+            DISPATCH_LIGHT(LIGHT_WATER + 1, w, h);
+            lightingPassBarrier(cmd);
+        }
+        if (composite) {
+            c.pass = LIGHT_COMPOSITE;
+            gtStop(cmd, q);
+            q = gtStart(cmd, GT_COMPOSITE);
+            if (paired) {
+                bindScenePair(cmd, ctx, pair, c, sx, sy, sw, sh, layerX, layerY);
+            } else {
+                compositePipeline(cmd, water, lamps, &bound);
+                vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+            }
+            vkCmdDispatch(cmd, (uint32_t)(w * n + 7) / 8, (uint32_t)(h * n + 7) / 8, 1);
+            lightingPassBarrier(cmd);
+            if (paired) {
+                bound = pair;
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[primary], 0, NULL);
+            }
+        }
+#undef DISPATCH_LIGHT
+    } else for (int pass = 0; pass <= LIGHT_COMPOSITE; pass++) {
         int needed = pass == 0 || (pass == LIGHT_COMPOSITE && composite) ||
                      (pass >= 1 && pass <= 3 && (glow || bounce || particles || lamps)) || /* the surroundings (the particles' light and lamps too), the glow's wide spreads */
                      ((pass == 4 || pass == 10 || pass == 11) && bounce) ||
@@ -1553,8 +1836,6 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
                      (pass == LIGHT_FOG && (fog || particles || shafts || area || glare || clouds || water || top)); /* the fog's colour; the room's brightness and colour; the glare's openness; the light kept */
         /* The sprites in the light (xg-rgcf.5.19): after the shade is
          * smoothed (9), each sprite pixel's part, on the PS1's grid. */
-        static int perPass = -1; /* XG_GPU_TIMING_PASSES: each pass its own kind (lp<n>) */
-        if (perPass < 0) perPass = envFlag("XG_GPU_TIMING_PASSES");
         if (pass == 10 && figures && surface) {
             int pq = perPass ? (gtStop(cmd, q), gtStart(cmd, GT_LP0 + 24)) : -1;
             c.pass = 24;
@@ -1669,6 +1950,8 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
             r.pass = LIGHT_REFLECTIONS;
             r.top = p->reflections;
             r.shade = p->surfaceTime;
+            r.bounce = p->reflectionLevel;
+            r.glow = (float)p->reflectionSea;
             lightPipeline(cmd, r.pass, &bound);
             int inset = second >= 0 && sw > 0 && sh > 0;
             for (int i = 0; i <= inset; ++i) {

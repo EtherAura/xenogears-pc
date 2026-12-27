@@ -291,7 +291,177 @@ static void mix(int16_t* out, int game, SpuHeadphones* phones, int enabled) {
     spu.clock++;
 }
 
+#define SPU_CHUNK 64
+
+static int voicesSafeForChunk(uint32_t fmMask, int game, uint16_t cnt) {
+    uint32_t revStart = ((uint32_t)spu.regs.m1A2_revWorkAddr << 2) & SPU_ADDR_MASK;
+    int revWriteOn = (cnt & 0x80) != 0;
+    uint32_t maxSafe = (revWriteOn && revStart < SPU_RAM_HALFWORDS) ? revStart : SPU_RAM_HALFWORDS;
+    uint32_t minSafe = game ? 0x800u : 0u;
+    if (maxSafe <= minSafe + 96u) {
+        return 0;
+    }
+    uint32_t upper = maxSafe - 96u;
+    for (int i = 0; i < 24; i++) {
+        const SpuVoice* v = &spu.voices[i];
+        const SpuVoiceRegs* r = &spu.regs.m0_voice[i];
+        uint32_t bit = 1u << i;
+        /* A parked silent voice with zero pitch and already-decoded current
+         * sample never reads SPU RAM during the chunk. */
+        if (v->level == 0 && v->phase == ENV_RELEASE && v->keyOnIn == 0 && !(fmMask & bit) &&
+            r->m4_pitch == 0 && v->decoded > (int)(v->counter >> 12)) {
+            continue;
+        }
+        if (v->addr < minSafe || v->addr >= upper || v->loopAddr < minSafe || v->loopAddr >= upper) {
+            return 0;
+        }
+        if (v->keyOnIn > 0) {
+            uint32_t startAddr = ((uint32_t)r->m6_addr << 2) & SPU_ADDR_MASK;
+            if (startAddr < minSafe || startAddr >= upper) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static void runChunked(int16_t* out, uint32_t frames, int game) {
+    uint16_t cnt = spu.regs.m1AA_control;
+    uint32_t fmMask = (uint32_t)spu.regs.m190_fm[0] | ((uint32_t)spu.regs.m190_fm[1] << 16);
+    uint32_t noiseMask = (uint32_t)spu.regs.m194_noise[0] | ((uint32_t)spu.regs.m194_noise[1] << 16);
+    uint32_t revMask = (uint32_t)spu.regs.m198_reverbOn[0] | ((uint32_t)spu.regs.m198_reverbOn[1] << 16);
+    int16_t cdVolL = (int16_t)spu.regs.m1B0_cdVolL;
+    int16_t cdVolR = (int16_t)spu.regs.m1B2_cdVolR;
+    int16_t revVolL = (int16_t)spu.regs.m184_revVolL;
+    int16_t revVolR = (int16_t)spu.regs.m186_revVolR;
+    uint16_t mainVolLReg = spu.regs.m180_mainVolL;
+    uint16_t mainVolRReg = spu.regs.m182_mainVolR;
+    int cdDry = (cnt & 1) != 0;
+    int cdWet = (cnt & 4) != 0;
+    int noiseShift = (cnt >> 10) & 0xF;
+    int noiseStep = 4 + ((cnt >> 8) & 3);
+    int32_t noiseReload = 0x20000 >> noiseShift;
+
+    int16_t noiseBuf[SPU_CHUNK];
+    int32_t dry0[SPU_CHUNK], dry1[SPU_CHUNK], wet0[SPU_CHUNK], wet1[SPU_CHUNK];
+    int32_t rev0[SPU_CHUNK], rev1[SPU_CHUNK];
+    int32_t fmBuf[2][SPU_CHUNK];
+    int32_t capV1[SPU_CHUNK], capV3[SPU_CHUNK];
+
+    uint32_t done = 0;
+    while (done < frames) {
+        uint32_t n = frames - done;
+        if (n > SPU_CHUNK) {
+            n = SPU_CHUNK;
+        }
+        /* Re-verify RAM safety at chunk boundary in case a voice looped/walked near bounds. */
+        if (n < 2 || !voicesSafeForChunk(fmMask, game, cnt)) {
+            for (uint32_t s = 0; s < n; s++) {
+                mix(out != NULL ? out + 2 * (done + s) : NULL, game, NULL, 0);
+            }
+            done += n;
+            continue;
+        }
+
+        /* 1. Noise generator for this chunk. */
+        {
+            uint16_t nv = spu.noise;
+            int32_t nt = spu.noiseTimer;
+            for (uint32_t s = 0; s < n; s++) {
+                nt -= noiseStep;
+                if (nt < 0) {
+                    int parity = ((nv >> 15) ^ (nv >> 12) ^ (nv >> 11) ^ (nv >> 10) ^ 1) & 1;
+                    nv = (uint16_t)(nv << 1 | parity);
+                    nt += noiseReload;
+                    if (nt < 0) {
+                        nt += noiseReload;
+                    }
+                }
+                if (noiseMask) {
+                    noiseBuf[s] = (int16_t)nv;
+                }
+            }
+            spu.noise = nv;
+            spu.noiseTimer = nt;
+        }
+
+        /* 2. Voice-outer mix across the chunk. */
+        memset(dry0, 0, n * sizeof(int32_t));
+        memset(dry1, 0, n * sizeof(int32_t));
+        memset(wet0, 0, n * sizeof(int32_t));
+        memset(wet1, 0, n * sizeof(int32_t));
+        int curFm = 0;
+        for (int i = 0; i < 24; i++) {
+            const int32_t* fmIn = (i > 0 && (fmMask & (1u << i))) ? fmBuf[curFm ^ 1] : NULL;
+            int32_t* fmOut = (i < 23 && (fmMask & (1u << (i + 1)))) ? fmBuf[curFm] : NULL;
+            int32_t* capOut = (game && i == 1) ? capV1 : (game && i == 3) ? capV3 : NULL;
+            spuVoiceRunBlock(i, n, noiseMask, fmMask, revMask, noiseBuf, fmIn, fmOut, capOut,
+                             dry0, dry1, wet0, wet1);
+            if (fmOut) {
+                curFm ^= 1;
+            }
+        }
+
+        /* 3. CD input, capture writes, and wet clamp. */
+        if (game) {
+            uint32_t capIdx = spu.captureIndex;
+            for (uint32_t s = 0; s < n; s++) {
+                int32_t cd[2];
+                spuCdNext(cd);
+                spu.ram[CAPTURE_CD_L + capIdx] = (uint16_t)spuClamp16(cd[0]);
+                spu.ram[CAPTURE_CD_R + capIdx] = (uint16_t)spuClamp16(cd[1]);
+                spu.ram[CAPTURE_VOICE1 + capIdx] = (uint16_t)spuClamp16(capV1[s]);
+                spu.ram[CAPTURE_VOICE3 + capIdx] = (uint16_t)spuClamp16(capV3[s]);
+                capIdx = (capIdx + 1) & 0x1FF;
+                int32_t c0 = (cd[0] * cdVolL) >> 15;
+                int32_t c1 = (cd[1] * cdVolR) >> 15;
+                if (cdDry) {
+                    dry0[s] += c0;
+                    dry1[s] += c1;
+                }
+                if (cdWet) {
+                    wet0[s] += c0;
+                    wet1[s] += c1;
+                }
+                wet0[s] = spuClamp16(wet0[s]);
+                wet1[s] = spuClamp16(wet1[s]);
+            }
+            spu.captureIndex = capIdx;
+        } else {
+            for (uint32_t s = 0; s < n; s++) {
+                wet0[s] = spuClamp16(wet0[s]);
+                wet1[s] = spuClamp16(wet1[s]);
+            }
+        }
+
+        /* 4. Reverb across the chunk. */
+        spuReverbClockBlock(wet0, wet1, rev0, rev1, n);
+
+        /* 5. Main volume mix and output write. */
+        int16_t* dst = out != NULL ? out + 2 * done : NULL;
+        for (uint32_t s = 0; s < n; s++) {
+            int32_t v0 = dry0[s] + ((rev0[s] * revVolL) >> 15);
+            int32_t v1 = dry1[s] + ((rev1[s] * revVolR) >> 15);
+            v0 = (spuClamp16(v0) * spu.mainVolume[0].level) >> 15;
+            v1 = (spuClamp16(v1) * spu.mainVolume[1].level) >> 15;
+            spuSweepClockInline(&spu.mainVolume[0], mainVolLReg);
+            spuSweepClockInline(&spu.mainVolume[1], mainVolRReg);
+            if (dst != NULL) {
+                dst[2 * s] = (int16_t)spuClamp16(v0);
+                dst[2 * s + 1] = (int16_t)spuClamp16(v1);
+            }
+        }
+        spu.clock += n;
+        done += n;
+    }
+}
+
 void spuRunBox(int16_t* out, uint32_t frames) {
+    uint16_t cnt = spu.regs.m1AA_control;
+    if (frames > 1 && !(cnt & 0x40) && (cnt & 0xC000) == 0xC000) {
+        runChunked(out, frames, 0);
+        return;
+    }
     for (uint32_t n = 0; n < frames; n++) {
         mix(out != NULL ? out + 2 * n : NULL, 0, NULL, 0);
     }
@@ -299,9 +469,14 @@ void spuRunBox(int16_t* out, uint32_t frames) {
 
 int spuRun(int16_t* out, uint32_t frames) {
     int raised;
+    uint16_t cnt = spu.regs.m1AA_control;
 
-    for (uint32_t n = 0; n < frames; n++) {
-        mix(out != NULL ? out + 2 * n : NULL, 1, NULL, 0);
+    if (frames > 1 && !(cnt & 0x40) && (cnt & 0xC000) == 0xC000) {
+        runChunked(out, frames, 1);
+    } else {
+        for (uint32_t n = 0; n < frames; n++) {
+            mix(out != NULL ? out + 2 * n : NULL, 1, NULL, 0);
+        }
     }
     raised = spu.irqRaised;
     spu.irqRaised = 0;

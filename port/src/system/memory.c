@@ -50,16 +50,34 @@ _Alignas(4096) unsigned char pcScratchpad[4096];
 #include "portmodules.h" /* gen/modules.c: the module table */
 
 static unsigned char** pristineData;
+static uint8_t* moduleTouched;
 
 void portModulesInit(void) {
     pristineData = calloc((size_t)portModuleCount, sizeof(*pristineData));
+    moduleTouched = calloc((size_t)portModuleCount, sizeof(*moduleTouched));
     for (int i = 0; i < portModuleCount; i++) {
         PortModule* m = &portModules[i];
+        if (moduleTouched != NULL && strcmp(m->name, "main") == 0) {
+            moduleTouched[i] = 1;
+        }
         if (m->dataStart != NULL && m->dataEnd > m->dataStart) {
             size_t size = (size_t)(m->dataEnd - m->dataStart);
             pristineData[i] = malloc(size);
             memcpy(pristineData[i], m->dataStart, size);
         }
+    }
+}
+
+int portModuleTouched(int index) {
+    if (moduleTouched == NULL || index < 0 || index >= portModuleCount) {
+        return 1;
+    }
+    return moduleTouched[index] != 0;
+}
+
+void portModuleTouchAll(void) {
+    if (moduleTouched != NULL) {
+        memset(moduleTouched, 1, (size_t)portModuleCount);
     }
 }
 
@@ -71,9 +89,9 @@ const unsigned char* portModulePristine(int index) {
 }
 
 /* Host memory for the 60 Hz Battling's sandbox copies (between.c; game-side
- * code has no libc). */
+ * code has no libc). calloc keeps untouched pages on the OS zero page. */
 void* portSandboxAlloc(size_t n) {
-    return malloc(n);
+    return calloc(1, n ? n : 1);
 }
 
 /* The sandbox itself and whether it was set up (between.c: 0 not yet, 1
@@ -140,6 +158,9 @@ void portResetModule(const char* name) {
         if (m->bssStart != NULL && m->bssEnd > m->bssStart) {
             memset(m->bssStart, 0, (size_t)(m->bssEnd - m->bssStart));
         }
+        if (moduleTouched != NULL) {
+            moduleTouched[i] = 1;
+        }
         moduleLoaded(name);
         return;
     }
@@ -153,6 +174,9 @@ void portClearModuleBss(const char* name) {
         if (strcmp(m->name, name) == 0) {
             if (m->bssStart != NULL && m->bssEnd > m->bssStart) {
                 memset(m->bssStart, 0, (size_t)(m->bssEnd - m->bssStart));
+            }
+            if (moduleTouched != NULL) {
+                moduleTouched[i] = 1;
             }
             return;
         }
@@ -254,6 +278,9 @@ void portRestoreModule(const char* name, void* copy) {
         }
         if (bss > 0) {
             memcpy(m->bssStart, (unsigned char*)copy + data, bss);
+        }
+        if (moduleTouched != NULL) {
+            moduleTouched[i] = 1;
         }
         moduleLoaded(name);
         break;

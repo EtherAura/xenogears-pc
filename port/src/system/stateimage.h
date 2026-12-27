@@ -26,6 +26,7 @@ typedef struct {
                  * device's late mapping, a module's own snapshot made aside): rewind's worker
                  * may compare it while the game goes on; else the game's live memory, in
                  * place, only while the game is parked */
+    int unchanged; /* never-loaded overlay memory guaranteed identical since startup */
 } StateChunkRef;
 
 /* On the host side of a park: the game's chunks now. Large chunks point at

@@ -444,6 +444,7 @@ void hiresSetAnisotropy(int value) {
 
 const char* hiresAnisotropyStatus(void) {
     if (!hiresAnisotropy()) return NULL;
+    if (!gvkAnisotropySupported()) return N_("Unavailable");
     if (hiresScaleNow() <= 1) return N_("Anisotropic filtering is available above 1x Resolution.");
     return NULL;
 }

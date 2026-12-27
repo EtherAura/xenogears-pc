@@ -80,8 +80,16 @@ void pcSceneSpeaker(int focusZ);
  * every visible fighter's depth in the drawn view (zero if absent). Both
  * sides of a focus transition use this frame's camera. Once per battle
  * frame before pcSceneDepth, when the display needs it. */
+#define BATTLE_FIGHTERS 11
 int pcSceneBattleFocusWanted(void);
-void pcSceneBattleFocus(unsigned subjects, const int depth[11]);
+void pcSceneBattleFocus(unsigned subjects, const int depth[BATTLE_FIGHTERS]);
+
+/* A fighter's 3D model as it is drawn in that view: how near and how far it
+ * reaches, and the depth of its middle, taken in place of the one given
+ * above (the game moves its fighters on once they are drawn). Called for each
+ * model, before pcSceneBattleFocus; middle 0 for a part attached to the
+ * fighter's own. A fighter without a model is flat, all at its depth. */
+void pcSceneBattleReach(unsigned fighter, float middle, float nearest, float farthest);
 
 /* Whether the script holds the scene (a scripted shot: the player has no
  * control of the field). There the depth of field keeps the character

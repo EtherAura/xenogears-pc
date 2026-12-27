@@ -296,11 +296,27 @@ static const float glareAmount[] = {0, 0.5f, 1.0f, 1.6f};
 /* A camera cut carries both ends of the move. Recompute both sets of
  * fighters in the current view as the focus eases over 0.2 seconds. */
 #define BATTLE_EASE 12u
+/* The blur starts with no slope: this much relative depth past the sharp
+ * range, its radius is still a tenth of a PS1 pixel at Strong. */
+#define BATTLE_SOFT 0.04f
+/* The blur must not pump with a beating wing: a fighter's reach grows by a
+ * quarter of what it lacks each vblank and shrinks by a twenty-fourth. A cut
+ * of the camera (more than six degrees in one frame) takes it as it is. */
+#define REACH_GROW 4.0f
+#define REACH_SHRINK 24.0f
+#define REACH_CUT 0.9945f
 typedef struct {
     unsigned from, to;
     uint32_t start;
     float blend;
-    int given, depth[11];
+    int given;
+    float depth[BATTLE_FIGHTERS], nearer[BATTLE_FIGHTERS], farther[BATTLE_FIGHTERS]; /* its middle, and its reach on either side */
+    float facing[3]; /* the view's direction and the vblank they were measured at */
+    uint32_t measured;
+    struct {
+        int seen;
+        float middle, nearest, farthest;
+    } model[BATTLE_FIGHTERS]; /* what has been drawn since */
 } BattleFocus;
 
 static struct {
@@ -1086,10 +1102,42 @@ int pcSceneBattleFocusWanted(void) {
     return sceneDof() && sc.battle;
 }
 
-void pcSceneBattleFocus(unsigned subjects, const int depth[11]) {
+void pcSceneBattleReach(unsigned fighter, float middle, float nearest, float farthest) {
+    if (fighter >= BATTLE_FIGHTERS || !(nearest <= farthest)) return;
+    BattleFocus* a = &sc.action;
+    if (a->model[fighter].seen) {
+        nearest = fminf(nearest, a->model[fighter].nearest);
+        farthest = fmaxf(farthest, a->model[fighter].farthest);
+    }
+    a->model[fighter].seen = 1;
+    a->model[fighter].nearest = nearest;
+    a->model[fighter].farthest = farthest;
+    if (middle > 0) a->model[fighter].middle = middle;
+}
+
+static float reachEase(float from, float to, float passed) {
+    return from + fminf(passed / (to > from ? REACH_GROW : REACH_SHRINK), 1.0f) * (to - from);
+}
+
+static void battleReach(BattleFocus* a, const int depth[BATTLE_FIGHTERS], uint32_t now) {
+    float passed = (float)(now - a->measured);
+    float turned = a->facing[0] * sc.rot[2][0] + a->facing[1] * sc.rot[2][1] + a->facing[2] * sc.rot[2][2];
+    if (passed > BATTLE_EASE || turned < REACH_CUT) passed = REACH_SHRINK;
+    for (int i = 0; i < BATTLE_FIGHTERS; i++) {
+        float z = a->depth[i] = depth[i] > 0 && a->model[i].middle > 0 ? a->model[i].middle : (float)depth[i];
+        int solid = z > 0 && a->model[i].seen;
+        a->nearer[i] = reachEase(a->nearer[i], solid ? fmaxf(z - a->model[i].nearest, 0) : 0, passed);
+        a->farther[i] = reachEase(a->farther[i], solid ? fmaxf(a->model[i].farthest - z, 0) : 0, passed);
+    }
+    memcpy(a->facing, sc.rot[2], sizeof(a->facing));
+    a->measured = now;
+    memset(a->model, 0, sizeof(a->model));
+}
+
+void pcSceneBattleFocus(unsigned subjects, const int depth[BATTLE_FIGHTERS]) {
     BattleFocus* a = &sc.action;
     uint32_t now = hwVSyncCount();
-    for (int i = 0; i < 11; i++)
+    for (int i = 0; i < BATTLE_FIGHTERS; i++)
         if ((subjects & (1u << i)) && depth[i] <= 0) subjects = 0;
     if (subjects & ~0x7ffu) subjects = 0;
     if (subjects != a->to) {
@@ -1101,7 +1149,7 @@ void pcSceneBattleFocus(unsigned subjects, const int depth[11]) {
     if (elapsed >= BATTLE_EASE) a->from = a->to;
     float t = elapsed >= BATTLE_EASE ? 1.0f : (float)elapsed / BATTLE_EASE;
     a->blend = t * t * (3.0f - 2.0f * t);
-    memcpy(a->depth, depth, sizeof(a->depth));
+    battleReach(a, depth, now);
     a->given = 1;
 }
 
@@ -1109,19 +1157,25 @@ typedef struct { float focus, band; } BattleLens;
 
 static BattleLens battleLens(unsigned subjects, BattleLens camera) {
     if (!subjects) return camera;
-    float lo = INFINITY, hi = 0;
-    for (int i = 0; i < 11; i++) {
+    float lo = INFINITY, hi = 0, nearest = INFINITY, farthest = 0;
+    for (int i = 0; i < BATTLE_FIGHTERS; i++) {
         if (!(subjects & (1u << i))) continue;
-        float z = (float)sc.action.depth[i];
+        float z = sc.action.depth[i];
         if (z <= 0) return camera;
         lo = fminf(lo, z);
         hi = fmaxf(hi, z);
+        nearest = fminf(nearest, z - sc.action.nearer[i]);
+        farthest = fmaxf(farthest, z + sc.action.farther[i]);
     }
-    /* Equal relative blur on each side in dof.comp when lo/f = f/hi.
-     * Halve the usual range, widening it to fit both ends plus a small
-     * margin for the depth steps of a fighter's drawing. */
-    float f = sqrtf(lo * hi);
-    return (BattleLens){f, fmaxf(camera.band * 0.5f, 1.0f - f / hi + 0.02f)};
+    /* A wing beside the eye must not take the whole scene into the range. */
+    nearest = fminf(lo, fmaxf(nearest, farthest * 0.25f));
+    /* Equal relative blur on each side in dof.comp when nearest/f =
+     * f/farthest. Halve the usual range, widening it to fit the fighters'
+     * middles plus a small margin for the depth steps of their drawing, and
+     * the edges of a large one to where the blur has only just begun. */
+    float f = sqrtf(nearest * farthest);
+    float middles = fmaxf(1.0f - f / hi, 1.0f - lo / f) + 0.02f, edges = 1.0f - f / farthest - BATTLE_SOFT;
+    return (BattleLens){f, fmaxf(camera.band * 0.5f, fmaxf(middles, edges))};
 }
 
 void sceneParams(SceneParams* p) {
@@ -1203,7 +1257,8 @@ void sceneParams(SceneParams* p) {
     /* Metal sheen: wherever the game lights a model. Water glints: fields and the world map. */
     int sheen = sceneMetalSheen();
     int glints = sc.place == PC_SCENE_FIELD || sc.place == PC_SCENE_WORLDMAP ? sceneWaterGlints() : 0;
-    const Reflector* reflector = fieldReflector(sceneReflectionField());
+    int surfaces;
+    const Reflector* reflector = fieldReflectors(sceneReflectionField(), &surfaces);
     /* The open sea: where nothing is drawn below the horizon, but only on the
      * world map and in a field outdoors whose fill is a sea. Below Shevat's
      * walkways the fill is the sky, as blue as a sea (xg-hya0). */
@@ -1249,7 +1304,9 @@ void sceneParams(SceneParams* p) {
     if (reflector) {
         static const float water[] = {0, 0.20f, 0.36f, 0.55f};
         static const float floor[] = {0, -0.10f, -0.20f, -0.32f};
-        l->reflections = (reflector->water ? water : floor)[sc.reflections];
+        l->reflections = (reflector->kind == MIRROR_FLOOR ? floor : water)[sc.reflections];
+        l->reflectionLevel = gp0SceneWater();
+        l->reflectionSea = reflector->kind == MIRROR_SEA;
     }
     l->glintSea = glintSea;
     l->keepSky = keepSky;
@@ -1862,8 +1919,9 @@ static void finish(int reached) {
                    p.light.up[0], p.light.up[1], p.light.up[2], p.light.screenZ, p.light.figures, sc.sunRoomId);
         if (p.light.shafts > 0) gpuLog("scene: %u light shafts %.2f time %.2f", sc.scenes, p.light.shafts, p.light.shaftTime);
         if (p.light.reflections != 0)
-            gpuLog("scene: %u reflections on %s %.2f", sc.scenes, p.light.reflections > 0 ? "water" : "floor",
-                   fabsf(p.light.reflections));
+            gpuLog("scene: %u reflections on %s %.2f, half transparent water %.0f below%s", sc.scenes,
+                   p.light.reflections > 0 ? "water" : "floor", fabsf(p.light.reflections), p.light.reflectionLevel,
+                   p.light.reflectionSea ? " (open sea)" : "");
         if (p.light.waterLight > 0)
             gpuLog("scene: %u light from water %.2f cell %.0f reach %.0f character %.0f%s%s%s", sc.scenes, p.light.waterLight,
                    p.light.waterCell, p.light.waterReach, p.light.waterTall, p.light.waterDay ? " by day" : "",

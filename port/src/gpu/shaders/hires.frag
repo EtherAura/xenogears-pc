@@ -880,6 +880,9 @@ void main() {
         (bypassClip || ownsClip(wq, isTwin ? vWideTex : vClipMin, isTwin ? vWideEdge : vClipMax));
     write = write && (writeNative || writeWide);
 #endif
+#ifndef INTERLOCK
+    if (!write) discard;
+#endif
     bool semi = (mode & DRAW_SEMI) != 0u;
     bool dithered = (mode & DRAW_DITHER) != 0u;
     int colorMode = nativeTrueColor ? 0 : pc.color;
@@ -905,7 +908,7 @@ void main() {
         ivec2 cmin = ivec2(vClipMin & 0xFFFFu, vClipMin >> 16);
         ivec2 cmax = ivec2(vClipMax & 0xFFFFu, vClipMax >> 16);
         if (any(lessThan(q, cmin)) || any(greaterThan(q, cmax))) {
-#ifdef TILE_IMAGE
+#ifndef INTERLOCK
             discard;
 #else
             write = false;
@@ -1012,24 +1015,29 @@ void main() {
                 clear = (word & (MASK | 0xF8F8F8u)) == 0u;
             }
             if (clear) {
-                write = false;
-            }
-            if ((word & MASK) == 0u && (mode & DRAW_FADE) == 0u) {
-                semi = false;
-            }
-            maskOut |= word & MASK;
-            ivec3 m = (mode & DRAW_RAW) != 0u ? ivec3(128) : c8;
-            ivec3 t8 = rgb8(word);
-            ivec3 t5 = t8 >> 3;
-            if (dithered || raw) {
-#ifdef XG_ANDROID_HIRES
-                factor8 = colorMode == 0 || raw ? t8 : t5 << 3;
-                shade8 = m;
+#ifndef INTERLOCK
+                discard;
 #else
-                front8 = colorMode == 0 || raw ? (t8 * m) >> 7 : (t5 * m) >> 4;
+                write = false;
 #endif
             } else {
-                front5 = (t5 * m) >> 7;
+                if ((word & MASK) == 0u && (mode & DRAW_FADE) == 0u) {
+                    semi = false;
+                }
+                maskOut |= word & MASK;
+                ivec3 m = (mode & DRAW_RAW) != 0u ? ivec3(128) : c8;
+                ivec3 t8 = rgb8(word);
+                ivec3 t5 = t8 >> 3;
+                if (dithered || raw) {
+#ifdef XG_ANDROID_HIRES
+                    factor8 = colorMode == 0 || raw ? t8 : t5 << 3;
+                    shade8 = m;
+#else
+                    front8 = colorMode == 0 || raw ? (t8 * m) >> 7 : (t5 * m) >> 4;
+#endif
+                } else {
+                    front5 = (t5 * m) >> 7;
+                }
             }
         } else if (dithered || raw) {
 #ifdef XG_ANDROID_HIRES

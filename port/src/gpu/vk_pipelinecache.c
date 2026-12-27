@@ -246,7 +246,7 @@ static void fileWrite(void) {
     VkResult r = VK_INCOMPLETE;
     for (int tries = 0; tries < 4 && r == VK_INCOMPLETE; tries++) { /* (it may grow between the two calls) */
         if (vkGetPipelineCacheData(vk.device, pc.cache, &size, NULL) != VK_SUCCESS || size == 0 ||
-            size == pc.fileSize || size > PIPELINE_CACHE_MOST) {
+            size <= pc.fileSize || size > PIPELINE_CACHE_MOST) {
             free(file);
             return;
         }
@@ -263,7 +263,7 @@ static void fileWrite(void) {
         file = room;
         r = vkGetPipelineCacheData(vk.device, pc.cache, &size, file + PIPELINE_CACHE_HEADER_SIZE);
     }
-    if (r != VK_SUCCESS || size == 0 || size == pc.fileSize) {
+    if (r != VK_SUCCESS || size == 0 || size <= pc.fileSize) {
         free(file);
         return;
     }

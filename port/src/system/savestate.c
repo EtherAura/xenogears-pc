@@ -81,6 +81,8 @@ static int digestEqual32(const uint8_t a[STATE_MAC_SIZE], const uint8_t b[STATE_
 unsigned char* portHeapStart(void);
 unsigned char* portHeapEnd(void);
 int portSavedModuleOnHeap(void);
+int portModuleTouched(int index) __attribute__((weak));
+void portModuleTouchAll(void) __attribute__((weak));
 int32_t portOverlayCd(void);
 void cardImageStateIo(XgState* s);
 extern u8 g_playTimeHours, g_playTimeMinutes, g_playTimeSeconds;
@@ -104,6 +106,7 @@ typedef struct {
     int late; /* device pixels still on their way (xgStateLate) */
     int direct; /* a complete late read: data is bound to its mapping after the wait */
     int aside; /* in place, in a copy the module keeps until its next snapshot (xgStateIoAside) */
+    int unchanged; /* untouched overlay section guaranteed unchanged since startup */
 } ListEntry;
 
 struct XgState {
@@ -521,6 +524,7 @@ void xgStateIo(XgState* s, const char* name, void* p, size_t n) {
         e->late = owed;
         e->direct = complete;
         e->aside = 0;
+        e->unchanged = 0;
         if (!keep && !complete && n > 0) {
             memcpy(s->out + s->size, p, n);
             s->size += (n + 15) & ~(size_t)15;
@@ -756,15 +760,29 @@ static int stackless;
 /* port/src/game/main/statetypes.c: the saved mode's loop, taken up at its safe point. */
 void pcResumeGame(void);
 
+static int moduleTouchedCheck(int i) {
+    return portModuleTouched == NULL || portModuleTouched(i);
+}
+
+static void moduleTouchAllHook(void) {
+    if (portModuleTouchAll != NULL) portModuleTouchAll();
+}
+
 static void memoryRegions(XgState* s) {
     char name[96];
     s->part = "mem";
+    if (s->mode == MODE_LOAD && s->chunks == NULL) {
+        moduleTouchAllHook();
+    }
     for (int i = 0; i < portModuleCount; i++) {
         PortModule* m = &portModules[i];
+        int untouched = s->mode == MODE_LIST && !moduleTouchedCheck(i);
         snprintf(name, sizeof name, "%s.data", m->name);
         xgStateIo(s, name, m->dataStart, m->dataEnd > m->dataStart ? (size_t)(m->dataEnd - m->dataStart) : 0);
+        if (untouched && !s->failed && s->listCount > 0) s->list[s->listCount - 1].unchanged = 1;
         snprintf(name, sizeof name, "%s.bss", m->name);
         xgStateIo(s, name, m->bssStart, m->bssEnd > m->bssStart ? (size_t)(m->bssEnd - m->bssStart) : 0);
+        if (untouched && !s->failed && s->listCount > 0) s->list[s->listCount - 1].unchanged = 1;
     }
     xgStateIo(s, "heap", portHeapStart(), (size_t)(portHeapEnd() - portHeapStart()));
     xgStateIo(s, "scratchpad", SCRATCHPAD, SCRATCHPAD_SIZE);
@@ -1178,6 +1196,7 @@ int stateListChunks(const StateChunkRef** chunks, int* count, int late) {
         /* the listing's copies and the device's mappings stay until the list after next;
          * a module's snapshot aside too (its next snapshot comes after that compare) */
         listed[i].stable = e->data == NULL || e->aside;
+        listed[i].unchanged = e->unchanged;
     }
     *chunks = listed;
     *count = listing.listCount;

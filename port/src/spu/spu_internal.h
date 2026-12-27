@@ -94,6 +94,9 @@ void spuVoiceKeyOff(int i);      /* a key off written (KOFF) */
 int32_t spuVoiceSample(int i);   /* the voice's output this sample */
 void spuVoiceAdvance(int i);     /* the voice's state, one sample on */
 int32_t spuVoicesStep(int32_t dry[2], int32_t wet[2], int splitCenter);
+void spuVoiceRunBlock(int i, uint32_t frames, uint32_t noiseMask, uint32_t fmMask, uint32_t revMask,
+                      const int16_t* noiseBuf, const int32_t* fmIn, int32_t* fmOut, int32_t* capOut,
+                      int32_t* dry0, int32_t* dry1, int32_t* wet0, int32_t* wet1);
 void spuEnvelopeClock(SpuVoice* v, const SpuVoiceRegs* r); /* one ADSR clock */
 void spuSweepClock(SpuSweep* s, uint16_t reg);
 void spuSweepClockSlow(SpuSweep* s, uint16_t reg);
@@ -109,6 +112,7 @@ static inline void spuSweepClockInline(SpuSweep* s, uint16_t reg) {
 /* reverb.c */
 void spuReverbReset(void);
 void spuReverbClock(const int32_t in[2], int32_t out[2]);
+void spuReverbClockBlock(const int32_t* in0, const int32_t* in1, int32_t* out0, int32_t* out1, uint32_t frames);
 
 static inline int32_t spuClamp16(int32_t v) {
     return v < -0x8000 ? -0x8000 : v > 0x7FFF ? 0x7FFF : v;

@@ -92,42 +92,73 @@ static int putSequence(uint8_t* out, size_t* op, size_t cap, const uint8_t* lit,
 }
 
 /* Packs a block into at most cap bytes; 0 when it does not get under cap. */
-static size_t packBlock(const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
-    uint32_t local[1u << HASH_BITS]; /* position + 1, 0 empty (64 KB: each call its own, threads pack too) */
+static size_t packBlock(const uint8_t* in, size_t n, uint8_t* out, size_t cap, uint32_t* local, uint32_t base) {
     size_t ip = 0, anchor = 0, op = 0;
     unsigned misses = 0;
 
-    memset(local, 0, sizeof(local));
     if (n < MIN_PACK) {
         return 0;
+    }
+    /* Fast path for all-zero blocks (common in memory images and sparse deltas):
+     * emit 1 literal zero + one distance-1 match covering [1, n - TAIL) + TAIL zeros. */
+    if (read64(in) == 0) {
+        size_t z = 8;
+        while (z + 8 <= n && read64(in + z) == 0) {
+            z += 8;
+        }
+        while (z < n && in[z] == 0) {
+            z++;
+        }
+        if (z == n) {
+            size_t matchLen = n - TAIL - 1;
+            if (!putSequence(out, &op, cap, in, 1, 1, matchLen)) {
+                return 0;
+            }
+            if (!putSequence(out, &op, cap, in + n - TAIL, TAIL, 0, 0)) {
+                return 0;
+            }
+            return op;
+        }
     }
     size_t limit = n - TAIL - MIN_MATCH;
     while (ip < limit) {
         uint32_t v = read32(in + ip);
         uint32_t h = hash4(v);
-        size_t cand = local[h];
-        local[h] = (uint32_t)ip + 1;
-        if (cand != 0 && ip - (cand - 1) <= MAX_DISTANCE && read32(in + cand - 1) == v) {
-            size_t ref = cand - 1;
+        uint32_t cand = local[h];
+        local[h] = base + (uint32_t)ip;
+        if (cand >= base && ip - (size_t)(cand - base) <= MAX_DISTANCE && read32(in + (size_t)(cand - base)) == v) {
+            size_t ref = (size_t)(cand - base);
             while (ip > anchor && ref > 0 && in[ip - 1] == in[ref - 1]) {
                 ip--;
                 ref--;
             }
             size_t len = MIN_MATCH;
             size_t most = n - TAIL - ip;
-            while (len + 8 <= most && read64(in + ip + len) == read64(in + ref + len)) {
+            while (len + 8 <= most) {
+                uint64_t diff = read64(in + ip + len) ^ read64(in + ref + len);
+                if (diff != 0) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && (defined(__GNUC__) || defined(__clang__))
+                    len += (size_t)(__builtin_ctzll(diff) >> 3);
+#else
+                    while (len < most && in[ip + len] == in[ref + len]) {
+                        len++;
+                    }
+#endif
+                    goto match_done;
+                }
                 len += 8;
             }
             while (len < most && in[ip + len] == in[ref + len]) {
                 len++;
             }
+        match_done:
             if (!putSequence(out, &op, cap, in + anchor, ip - anchor, ip - ref, len)) {
                 return 0;
             }
             ip += len;
             anchor = ip;
             if (ip >= 2 && ip - 2 < limit) {
-                local[hash4(read32(in + ip - 2))] = (uint32_t)(ip - 2) + 1;
+                local[hash4(read32(in + ip - 2))] = base + (uint32_t)(ip - 2);
             }
             misses = 0;
         } else {
@@ -141,10 +172,21 @@ static size_t packBlock(const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
 }
 
 size_t statePack(const uint8_t* in, size_t n, uint8_t* out) {
+    /* Reused across all blocks of this call via monotonic `base` (64 KB on the
+     * stack once, avoiding per-block memset while keeping calls thread-safe). */
+    uint32_t local[1u << HASH_BITS];
+    uint32_t base = 1;
     size_t op = 0;
+
+    memset(local, 0, sizeof(local));
     for (size_t at = 0; at < n || (n == 0 && at == 0); at += STATE_PACK_BLOCK) {
         size_t raw = n - at < STATE_PACK_BLOCK ? n - at : STATE_PACK_BLOCK;
-        size_t packed = raw ? packBlock(in + at, raw, out + op + 8, raw - 1) : 0;
+        if (base > UINT32_MAX - (uint32_t)raw) {
+            memset(local, 0, sizeof(local));
+            base = 1;
+        }
+        size_t packed = raw ? packBlock(in + at, raw, out + op + 8, raw - 1, local, base) : 0;
+        base += (uint32_t)raw;
         if (packed == 0) {
             memcpy(out + op + 8, in + at, raw);
             packed = raw;

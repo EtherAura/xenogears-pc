@@ -132,7 +132,11 @@ static struct {
     /* The marks the scene's primitives carry (SCENE_Z_LIT, SCENE_Z_WET): which
      * are wanted this scene, and the one of the primitive being drawn (0: none). */
     int sceneLitMarks, sceneCursorMarks, sceneWetMarks;
-    const Reflector* reflector;
+    /* The surfaces of this field that reflect (NULL: none, or the effect is off), and what of its half transparent
+     * water was drawn: the corners' summed distance below the eye, along the room's down, and how many. */
+    const Reflector* reflectors;
+    int reflectorCount, waterCorners;
+    double waterBelow;
     float primMark;
     int anisotropy, anisotropyScale;
     float sceneZ;
@@ -1055,7 +1059,9 @@ void gp0SceneDepth(int on, float z) {
         gp.sceneLitMarks = sceneMetalSheen() != 0 || lamps;
         gp.sceneCursorMarks = lamps && sceneIsBattle();
         gp.sceneWetMarks = sceneWaterGlints() != 0;
-        gp.reflector = fieldReflector(sceneReflectionField());
+        gp.reflectors = fieldReflectors(sceneReflectionField(), &gp.reflectorCount);
+        gp.waterBelow = 0;
+        gp.waterCorners = 0;
         gp.primMark = 0;
         gp.scratchOn = gp.stagedCount = 0;
         gp.sceneDepths = (SceneDepths){0};
@@ -1071,6 +1077,8 @@ void gp0SceneSpan(SceneDepths* all, SceneSpan* picture) {
     *all = gp.sceneDepths;
     *picture = gp.sceneSpan;
 }
+
+float gp0SceneWater(void) { return gp.waterCorners ? (float)(gp.waterBelow / gp.waterCorners) : 0; }
 
 int gp0SceneRects(VRect* narrow, VRect* wide, int inset[2]) {
     if (gp.clipX1 < gp.clipX0 || gp.clipY1 < gp.clipY0 || gp.clipX0 < 0 || gp.clipY0 < 0 ||
@@ -3241,7 +3249,9 @@ static float faceFootprint2(const PVertex* a, const PVertex* b, const PVertex* c
         t[i] = (float)v[i]->v * q[i];
     }
     float x1 = x[1] - x[0], x2 = x[2] - x[0], y1 = y[1] - y[0], y2 = y[2] - y[0];
-    float bound = (x1 * y2 - x2 * y1) * gp.anisotropyScale * fminf(q[0], fminf(q[1], q[2]));
+    float qmin = q[0] < q[1] ? q[0] : q[1];
+    if (q[2] < qmin) qmin = q[2];
+    float bound = (x1 * y2 - x2 * y1) * gp.anisotropyScale * qmin;
     if (bound == 0) return INFINITY;
     float qux = (q[1] - q[0]) * y2 - (q[2] - q[0]) * y1;
     float quy = (q[2] - q[0]) * x1 - (q[1] - q[0]) * x2;
@@ -3253,7 +3263,8 @@ static float faceFootprint2(const PVertex* a, const PVertex* b, const PVertex* c
     for (int i = 0; i < 3; i++) {
         float a0 = ux - v[i]->u * qux, a1 = uy - v[i]->u * quy;
         float b0 = vx - v[i]->v * qux, b1 = vy - v[i]->v * quy;
-        largest = fmaxf(largest, a0*a0 + a1*a1 + b0*b0 + b1*b1);
+        float norm2 = a0*a0 + a1*a1 + b0*b0 + b1*b1;
+        if (norm2 > largest) largest = norm2;
     }
     return largest / (bound * bound);
 }
@@ -4023,8 +4034,9 @@ static const GtePrecise* polygonProjection(const uint32_t* const* addresses, con
 
 /* Whether a polygon lies in the room as water does, by the corners the GTE gave it: level, or as the splash round the foot
  * of a fall, which slants a little less than 45 degrees. A beam of light is steeper, and a puff of smoke or an explosion's
- * glow faces the eye (all its corners at one depth): of those only what is seen from nearly straight above counts. */
-static int liesAsWater(const GtePrecise* p, int n) {
+ * glow faces the eye (all its corners at one depth): of those only what is seen from nearly straight above counts.
+ * below: how far its corners lie below the eye, summed. */
+static int liesAsWater(const GtePrecise* p, int n, double* below) {
     const float* up = sceneUp();
     if (up == NULL || p->screen == 0) return 0;
     double q[4][3];
@@ -4034,12 +4046,26 @@ static int liesAsWater(const GtePrecise* p, int n) {
         q[k][1] = (p[k].y - p[k].center[1] / 65536.0) * out;
         q[k][2] = p[k].z;
     }
+    *below = 0;
+    for (int k = 0; k < n; k++) *below -= q[k][0] * up[0] + q[k][1] * up[1] + q[k][2] * up[2];
     double a[3], b[3]; /* a quad's diagonals, two sides of a triangle */
     for (int i = 0; i < 3; i++) { a[i] = q[n - 1][i] - q[0][i]; b[i] = q[2][i] - q[1][i]; }
     const double normal[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
     double rise = normal[0] * up[0] + normal[1] * up[1] + normal[2] * up[2];
     double least = fabs(a[2]) < 1 && fabs(b[2]) < 1 ? 0.75 : 0.52; /* the squared cosine of 30 and of 44 degrees */
     return rise * rise > least * (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+}
+
+/* The surface of this field that reflects which a polygon's texture is of, by its page, palette and whole UV footprint. */
+static const Reflector* reflectorOf(const PVertex* v, int n, uint32_t tpage, uint32_t clut, int semi) {
+    uint32_t page = semi ? 0xFFFFu : 0xFFFFu & ~(3u << 5); /* an opaque polygon's blend mode means nothing */
+    for (const Reflector *r = gp.reflectors, *end = r + gp.reflectorCount; r < end; r++) {
+        if (r->clut != clut || r->blended != semi || ((r->page ^ tpage) & page)) continue;
+        int k = 0;
+        while (k < n && v[k].u >= r->u0 && v[k].u <= r->u1 && v[k].v >= r->v0 && v[k].v <= r->v1) k++;
+        if (k == n) return r;
+    }
+    return NULL;
 }
 
 static void polygon(void) {
@@ -4183,17 +4209,19 @@ static void polygon(void) {
         }
         /* Check the original texture page, palette and whole UV footprint, independent of filtering or a pack.
          * A dry face on the page (a wall beside a wooden floor) must also fail the level-surface test. */
-        const Reflector* r = gp.reflector;
-        int mirror = gp.sceneOn && r && textured && complete && !gp.texWindow && !(mode & DRAW_FADE) &&
-                     r->page == tpage && r->clut == clut && r->semi == semi;
-        for (int k = 0; mirror && k < n; k++)
-            mirror = v[k].u >= r->u0 && v[k].u <= r->u1 && v[k].v >= r->v0 && v[k].v <= r->v1;
+        const Reflector* mirror = gp.reflectors && gp.sceneOn && textured && complete && !gp.texWindow &&
+                                          !(mode & DRAW_FADE) ? reflectorOf(v, n, tpage, clut, semi) : NULL;
         if (mirror || gp.primMark == SCENE_Z_WET) {
-            if (!complete || !liesAsWater(precise, n)) {
+            double below;
+            if (!complete || !liesAsWater(precise, n, &below)) {
                 if (gp.primMark == SCENE_Z_WET) gp.primMark = 0;
             } else if (mirror) {
                 mode |= DRAW_REFLECT;
-                if (semi) gp.primMark = SCENE_Z_WET;
+                if (semi) {
+                    gp.primMark = SCENE_Z_WET;
+                    gp.waterBelow += below;
+                    gp.waterCorners += n;
+                }
             }
         }
     }

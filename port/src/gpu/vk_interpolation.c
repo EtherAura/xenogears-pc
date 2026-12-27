@@ -1097,7 +1097,7 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                 int inScene = blurAt >= 0 && first < (uint32_t)blurAt;
                 if (inScene && limit > (uint32_t)blurAt) limit = (uint32_t)blurAt;
                 int scene = (reduced || samples) && hiSceneTriangle(v);
-                int coarse = reduced && scene;
+                int coarse = reduced && scene && (inScene ? sceneCoarseEnsure() : hiCoarseEnsure());
                 int msaa = samples && scene;
                 /* The coarse shader can expand straight into the private
                  * copy. A list would append and resolve a node for every

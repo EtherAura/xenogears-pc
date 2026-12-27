@@ -98,6 +98,66 @@ static int battleFocus(void) {
     return 0;
 }
 
+/* A fighter is as deep as its model. Both ends of a large one stay as good
+ * as sharp, an ordinary one changes next to nothing, and a wing beside the
+ * eye still leaves the scene behind it its blur. */
+static int battleReach(void) {
+    int dof = sceneDof(), range = sceneDofFocus(), battle = sceneDofBattle();
+    int depth[BATTLE_FIGHTERS] = {2120, 0, 0, 1965};
+    SceneParams p;
+    sceneSetDof(2);
+    sceneSetDofFocus(0);
+    sceneSetDofBattle(1);
+    battleView(&p, 1000, 9, depth, 2000);
+    battleView(&p, 1012, 9, depth, 2000);
+    float flat = p.dof.focus;
+    CHECK(fabsf(flat - sqrtf(2120.0f * 1965.0f)) < 0.01f && p.dof.band == 0.09f);
+    /* After a pause, as after a cut, it is taken as it is. */
+    pcSceneBattleReach(3, 1965, 1694, 3000);
+    pcSceneBattleReach(3, 0, 2400, 5398); /* a part of its own on one of its bones */
+    battleView(&p, 1100, 9, depth, 2000);
+    float whole = p.dof.focus;
+    CHECK(fabsf(whole - sqrtf(1694.0f * 5398.0f)) < 0.01f);
+    CHECK(1.0f - whole / 5398.0f < p.dof.band + 0.041f && 1.0f - 1694.0f / whole < p.dof.band + 0.041f);
+    CHECK(1.0f - 1965.0f / whole < p.dof.band - 0.019f && p.dof.band < 0.41f);
+    /* From one frame to the next it shrinks slowly and grows fast. */
+    pcSceneBattleReach(3, 1965, 1865, 2065);
+    battleView(&p, 1101, 9, depth, 2000);
+    CHECK(p.dof.focus < whole && p.dof.focus > whole * 0.96f);
+    for (int i = 0; i < 200; i++) {
+        pcSceneBattleReach(0, 2120, 2020, 2220);
+        pcSceneBattleReach(3, 1965, 1865, 2065);
+        battleView(&p, 1102 + i, 9, depth, 2000);
+    }
+    CHECK(fabsf(p.dof.focus / flat - 1.0f) < 0.01f && p.dof.band == 0.09f);
+    for (int i = 0; i < 16; i++) {
+        pcSceneBattleReach(3, 1965, 1694, 5398);
+        battleView(&p, 1302 + i, 9, depth, 2000);
+        CHECK(p.dof.focus < whole && (i || p.dof.focus < flat * 1.25f));
+    }
+    CHECK(p.dof.focus > whole * 0.99f);
+    /* The model's own middle is where the fighter was drawn. */
+    pcSceneBattleReach(3, 2165, 2165, 2165);
+    battleView(&p, 1400, 9, depth, 2000);
+    CHECK(fabsf(p.dof.focus - sqrtf(2120.0f * 2165.0f)) < 0.01f);
+    /* Calls that name no fighter or no depths, and a fighter not in the turn. */
+    pcSceneBattleReach(BATTLE_FIGHTERS, 100, 10, 90000);
+    pcSceneBattleReach(0, 1500, 3000, 100);
+    pcSceneBattleReach(5, 1500, 10, 90000);
+    battleView(&p, 1500, 9, depth, 2000);
+    CHECK(p.dof.focus == flat && p.dof.band == 0.09f);
+    pcSceneBattleReach(3, 1965, -50, 5398);
+    battleView(&p, 1600, 9, depth, 2000);
+    CHECK(p.dof.focus > 2120 && p.dof.focus < 5398 && p.dof.band < 0.5f);
+    sceneSetDofBattle(battle);
+    sceneSetDofFocus(range);
+    sceneSetDof(dof);
+    testVblank = 0;
+    pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);
+    sceneWalkBegin();
+    return 0;
+}
+
 static const float contrast[RANGE_MEASURES] = {0.1f, 0.9f, 0.3f, 0.7f, 0.35f, 0.5f};
 
 /* A Gear's print stays in the room when the eye moves. Neither loading
@@ -1414,6 +1474,7 @@ int main(void) {
     testSetEnv("XG_PRESENT_FILTER", "nearest");
     CHECK(photoMeasures() == 0);
     CHECK(battleFocus() == 0);
+    CHECK(battleReach() == 0);
     puts("Scene photo focus and contrast readbacks passed");
     CHECK(gpuInit(NULL));
     gvkWideTouch(639);

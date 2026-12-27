@@ -16,6 +16,7 @@
 #include "gpu/field_places.h"
 #include "gpu/outdoor_fields.h"
 #include "gpu/scene_fixtures.h"
+#include "gpu/scene_reflections.h"
 #include "gpu/vk_internal.h"
 #include "system/engine.h"
 #include "test/env.h"
@@ -37,7 +38,8 @@ typedef struct {
     uint32_t wide[WIDE * H * N * N];
 } Picture;
 
-enum { BOKEH, GLINTS, SHEEN, LEAVES, WATER_LIGHT, HALOS, LAMP_SHADOWS, PARTICLE_PLACE, REFLECT_WATER, REFLECT_FLOOR, EFFECTS };
+enum { BOKEH, GLINTS, SHEEN, LEAVES, WATER_LIGHT, HALOS, LAMP_SHADOWS, PARTICLE_PLACE, REFLECT_WATER, REFLECT_FLOOR,
+       REFLECT_SEA, EFFECTS };
 static const struct {
     const char* name;
     float normal;          /* Medium's strength (scene.c) */
@@ -53,6 +55,7 @@ static const struct {
     {"particles by place", 1.0f, 1, {{0, WIDE}}},
     {"water reflections", 0.36f, 2, {{20, 30}, {50, 58}}},
     {"floor reflections", -0.20f, 2, {{20, 30}, {50, 58}}},
+    {"open sea reflections", 0.36f, 1, {{20, 30}}},
 };
 
 /* What the leaves' scene has on their layer: them, clouds of their size (what
@@ -265,6 +268,15 @@ static void drawScene(int effect, int marks) {
         piece(44, 20, 70, H, ground(20) * wet, ground(H) * wet, 0x2068BA, DRAW_SEMI | tag);
         piece(20, 9, 30, 30, ground(30), ground(30), 0xF0A040, 0);
         piece(50, 9, 58, 34, -ground(34), -ground(34), 0xB04010, 0);
+    } else if (effect == REFLECT_SEA) {
+        /* The open sea, where nothing has a depth, under a sky far behind it. A post stands in it and a walkway
+         * hangs high above. To the right there is nothing at all, with a post as far off as the first. */
+        piece(0, 0, WIDE, 16, 900, 900, 0x907860, 0);
+        piece(0, 16, 66, H, SCENE_Z_NONE, SCENE_Z_NONE, 0x1E4696, 0);
+        piece(66, 16, WIDE, H, SCENE_Z_NONE, SCENE_Z_NONE, 0x000000, 0);
+        piece(20, 9, 30, 36, ground(36), ground(36), 0xF0A040, 0);
+        piece(46, 24, 60, 32, 0.5f * ground(32), 0.5f * ground(32), 0x907860, 0);
+        piece(70, 9, 76, 36, ground(36), ground(36), 0xF0A040, 0);
     } else if (effect == GLINTS || effect == WATER_LIGHT) {
         /* The open sea, where nothing has a depth, and a pool blended over
          * level ground in front of a wall. For the light it throws, a post
@@ -381,7 +393,11 @@ static int render(int effect, int form, int marks, float strength, Picture* resu
         lookingDown(scene.light.up);
         if (effect == GLINTS) scene.light.glints = strength;
         else if (effect == SHEEN) scene.light.sheen = strength;
-        else if (effect == REFLECT_WATER || effect == REFLECT_FLOOR) scene.light.reflections = strength;
+        else if (effect == REFLECT_WATER || effect == REFLECT_FLOOR || effect == REFLECT_SEA) {
+            scene.light.reflections = strength;
+            scene.light.reflectionLevel = effect == REFLECT_SEA ? FLOOR : 0;
+            scene.light.reflectionSea = effect == REFLECT_SEA;
+        }
         else if (effect == LEAVES) {
             scene.light.clouds = strength;
             scene.light.cloudSize = layer <= SMALL_CLOUDS ? 34 : 120;
@@ -694,6 +710,14 @@ static int offIsBefore(int effect) {
                     CHECK(a[(foot + 3 * N) * stride + x] != b[(foot + 3 * N) * stride + x]);
                 }
             }
+            if (effect == REFLECT_SEA) { /* the post's alone, and only under its foot: not the sky's, nor the walkway's */
+                CHECK(changed(&before, &now, wide, 0, 19) == 0);
+                CHECK(changed(&before, &now, wide, 31, WIDE) == 0);
+                int stride = (wide ? WIDE : W) * N, x = (25 - (wide ? 0 : MARGIN)) * N;
+                const uint32_t *a = wide ? before.wide : before.narrow, *b = wide ? now.wide : now.narrow;
+                for (int y = 0; y < 36 * N; ++y) CHECK(a[y * stride + x] == b[y * stride + x]);
+                CHECK(a[39 * N * stride + x] != b[39 * N * stride + x]);
+            }
             most[wide] = SDL_max(most[wide], changed(&before, &now, wide, 0, WIDE));
         }
         /* The reference has none of it, whatever strength it is given (it
@@ -901,19 +925,50 @@ static void fixtureView(SceneParams* scene, int place, int room) {
     sceneParams(scene);
 }
 
+/* The table: a field's rows together, of one kind (the open sea is water), each a part of its page. */
+static int reflectionTable(void) {
+    int fields = 0;
+    for (int i = 0; i < REFLECTORS; ++i) {
+        const Reflector *r = reflectorTable + i, *last = i ? r - 1 : NULL;
+        CHECK(!last || last->field <= r->field);
+        CHECK(r->field < 730 && r->u0 <= r->u1 && r->v0 <= r->v1 && r->kind <= MIRROR_SEA);
+        CHECK(r->blended ? r->kind != MIRROR_FLOOR : r->kind != MIRROR_SEA && !(r->page & 3 << 5));
+        if (last && last->field == r->field) CHECK(last->kind == r->kind && memcmp(last, r, sizeof(*r)) != 0);
+        else ++fields;
+    }
+    int count, found = 0;
+    for (int field = -1; field <= 730; ++field) {
+        const Reflector* r = fieldReflectors(field, &count);
+        CHECK((r != NULL) == (count > 0));
+        for (int i = 0; i < count; ++i) CHECK(r[i].field == field);
+        found += count;
+    }
+    CHECK(found == REFLECTORS);
+    printf("reflections: %d surfaces in %d fields\n", (int)REFLECTORS, fields);
+    return 0;
+}
+
 /* A ship's blue hull is not its sea. Draw the very same blue through
  * different palettes or crops, and check the actual GP0 packet markings. */
 static int reflectionTextures(void) {
     static POLY_FT4 face;
     static Picture before, now;
+    /* 335: the opaque sea, whose blend mode means nothing. 97: the second of two marble floors. 719: rippling water
+     * over nothing, only in its own blend mode, whose level under the eye the packet itself gives. */
     static const struct {
-        int palette, u, slant, reflects;
-    } cases[] = {{487, 64, 0, 1}, {488, 64, 0, 0}, {487, 63, 0, 0}, {487, 64, 90, 0}};
-    u16 tex[8 * 16], palette[2 * 256];
-    for (size_t i = 0; i < SDL_arraysize(tex); ++i) tex[i] = 0x0101;
-    for (size_t i = 0; i < SDL_arraysize(palette); ++i) palette[i] = 0x6204;
-    RECT image = {542, 90, 8, 16}, clut = {0, 487, 256, 2};
-    LoadImage(&image, tex);
+        int field, page, blend, blended, palette, u, v, slant, reflects;
+    } cases[] = {{335, 512, 0, 0, 487, 64, 90, 0, 1},  {335, 512, 0, 0, 488, 64, 90, 0, 0},
+                 {335, 512, 0, 0, 487, 63, 90, 0, 0},  {335, 512, 0, 0, 487, 64, 90, 90, 0},
+                 {335, 512, 1, 0, 487, 64, 90, 0, 1},  {335, 512, 0, 1, 487, 64, 90, 0, 0},
+                 {97, 512, 0, 0, 496, 16, 0, 0, 1},    {97, 512, 0, 0, 496, 16, 100, 0, 0},
+                 {719, 320, 0, 1, 480, 8, 8, 0, 1},    {719, 320, 3, 1, 480, 8, 8, 0, 1},
+                 {719, 320, 1, 1, 480, 8, 8, 0, 0},    {719, 320, 0, 0, 480, 8, 8, 0, 0}};
+    static u16 page[256 * 256];
+    u16 palette[17 * 256];
+    for (size_t i = 0; i < SDL_arraysize(page); ++i) page[i] = 0x0101;
+    for (size_t i = 0; i < SDL_arraysize(palette); ++i) palette[i] = 0xE204;
+    RECT image = {320, 0, 256, 256}, clut = {0, 480, 256, 17};
+    LoadImage(&image, page);
     LoadImage(&clut, palette);
     DRAWENV env;
     SetDefDrawEnv(&env, 0, 0, W, H);
@@ -924,13 +979,14 @@ static int reflectionTextures(void) {
         for (int on = 0; on <= 1; ++on) {
             sceneSetReflections(on ? 2 : 0);
             SceneParams scene = {0};
-            fixtureView(&scene, PC_SCENE_FIELD, 335);
+            fixtureView(&scene, PC_SCENE_FIELD, cases[i].field);
             CHECK(beginPicture(0) == 0);
             piece(0, 0, WIDE, H, 180, 180, 0x907860, 0);
             SetPolyFT4(&face);
             SetShadeTex(&face, 1);
-            setUVWH(&face, cases[i].u, 90, 8, 8);
-            face.tpage = GetTPage(1, 0, 512, 0);
+            SetSemiTrans(&face, cases[i].blended);
+            setUVWH(&face, cases[i].u, cases[i].v, 8, 8);
+            face.tpage = GetTPage(1, cases[i].blend, cases[i].page, 0);
             face.clut = GetClut(0, cases[i].palette);
             s16* xy[] = {&face.x0, &face.x1, &face.x2, &face.x3};
             for (int k = 0; k < 4; ++k) {
@@ -945,12 +1001,19 @@ static int reflectionTextures(void) {
             DrawPrim(&face);
             gp0Flush();
             gp0SceneDepth(0, SCENE_Z_NONE);
+            int through = on && cases[i].blended && cases[i].reflects;
+            CHECK(through ? fabsf(gp0SceneWater() - FLOOR) < 0.5f : gp0SceneWater() == 0);
+            scene.light.reflectionLevel = gp0SceneWater();
+            scene.light.focus = 100; /* (the open sea mirrors nothing far behind the leader) */
             /* A post standing on it. */
             piece(30, 10, 40, 32, ground(32), ground(32), 0xF0A040, 0);
             gvkSceneEnd(&scene);
             CHECK(readPicture(on ? &now : &before) == 0);
         }
-        CHECK((changed(&before, &now, 0, 30, 40) > 0) == cases[i].reflects);
+        int mirrored = changed(&before, &now, 0, 30, 40);
+        printf("field %d, blend %d%s, palette %d, corner %d,%d, slant %d: %d words reflect\n", cases[i].field,
+               cases[i].blend, cases[i].blended ? " on" : "", cases[i].palette, cases[i].u, cases[i].v, cases[i].slant, mirrored);
+        CHECK((mirrored > 0) == cases[i].reflects);
     }
     sceneSetReflections(0);
     return 0;
@@ -970,6 +1033,8 @@ static int reflectionSettings(void) {
         fixtureView(&scene, PC_SCENE_FIELD, 9);
         CHECK(scene.light.on && scene.light.reflections < floor);
         floor = scene.light.reflections;
+        fixtureView(&scene, PC_SCENE_FIELD, 719);
+        CHECK(scene.light.on && scene.light.reflections == water && scene.light.reflectionSea);
         fixtureView(&scene, PC_SCENE_FIELD, 424);
         CHECK(scene.light.reflections == 0);
         fixtureView(&scene, PC_SCENE_BATTLE, 335);
@@ -1172,6 +1237,7 @@ int main(void) {
     failed += matteRouting();
     failed += trueBlackLevels();
     failed += reflectionSettings();
+    failed += reflectionTable();
     failed += reflectionTextures();
     failed += fixtureSettings();
     failed += leafLevels();

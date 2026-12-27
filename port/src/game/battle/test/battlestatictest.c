@@ -125,6 +125,11 @@ MATRIX* MulMatrix0(MATRIX* a, MATRIX* b, MATRIX* c) { (void)a, (void)b; memset(c
 MATRIX* MulMatrix2(MATRIX* a, MATRIX* b) { (void)a; return b; }
 MATRIX* CompMatrix(MATRIX* a, MATRIX* b, MATRIX* c) { (void)a, (void)b; memset(c, 0, sizeof *c); return c; }
 int pcInterpolationHighRate(void) { return 0; }
+static int reachCalls, reachFighter;
+static float reachMiddle, reachNearest, reachFarthest;
+void pcSceneBattleReach(unsigned fighter, float middle, float nearest, float farthest) {
+    reachCalls++, reachFighter = (int)fighter, reachMiddle = middle, reachNearest = nearest, reachFarthest = farthest;
+}
 int pcInterpolationBuilding(void) { return 0; }
 int interpolationEnabled(void) { return 0; }
 int pcGameplayBattle60(void) { return 0; }
@@ -189,6 +194,80 @@ void AddPrim(void* ot, void* p) { (void)ot, (void)p; }
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); failures++; } } while (0)
 
+/* A point through a matrix as the GTE takes it, in the open. */
+static void through(const MATRIX* m, const double in[3], double out[3]) {
+    for (int r = 0; r < 3; r++) out[r] = m->t[r] + (m->m[r][0] * in[0] + m->m[r][1] * in[1] + m->m[r][2] * in[2]) / 4096.0;
+}
+
+/* gearpose.c gearReach: the depths of a drawn model's nearest and farthest
+ * points, every point taken through the part, the body and the view. */
+static void reachTest(void) {
+    static SVECTOR arm[3] = {{0, 0, 0, 0}, {900, -40, 10, 0}, {-30, 20, 700, 0}}, shell[2] = {{0, -300, 0, 0}, {50, 60, -80, 0}};
+    static sModelBlock blocks[2] = {{.m2_numVertices = 3, .m8_vertices = arm}, {.m2_numVertices = 2, .m8_vertices = shell}};
+    static sModelBlock* list[2] = {&blocks[0], &blocks[1]};
+    static sMechaInitVar4 model = {.m0_blocks = list, .m4_count = 2};
+    static sMechaBone bones[4];
+    static sLoadedMechas body, blade, loose;
+    sLoadedMechas* mechas[14] = {[3] = &body, [12] = &blade, [13] = &loose};
+    /* The view turned about y and tilted, the body turned about y, the arm lying across it. */
+    MATRIX view = {{{3547, 0, 2048}, {-700, 3848, 1213}, {-1925, -1401, 3333}}, {30, -200, 2500}};
+    bones[0].mA_numBones = 4;
+    bones[0].mC_localMatrix = (MATRIX){{{2896, 0, -2896}, {0, 4096, 0}, {2896, 0, 2896}}, {400, -100, 250}};
+    bones[1].m7_isEnabled = bones[2].m7_isEnabled = 1;
+    bones[1].m2C_boneFinalMatrix = (MATRIX){{{0, -4096, 0}, {4096, 0, 0}, {0, 0, 4096}}, {60, -500, 90}};
+    bones[2].m8_geometryId = 0xFFFF;
+    bones[3].m2C_boneFinalMatrix.t[2] = 30000; /* switched off: not drawn */
+    body.m0_model = blade.m0_model = loose.m0_model = &model;
+    body.m1C_scale = 8192, body.m24_dimensions[0] = 600, bones[0].m4C_scale[1] = 2048;
+    body.m4_bones = blade.m4_bones = loose.m4_bones = bones;
+    body.m5C_attachMecha = loose.m5C_attachMecha = 0xFF;
+    blade.m5C_attachMecha = 3;
+    double nearest = 1e9, farthest = -1e9;
+    for (int i = 0; i < 3; i++) {
+        double p[3] = {arm[i].vx, arm[i].vy, arm[i].vz}, q[3];
+        through(&bones[1].m2C_boneFinalMatrix, p, q);
+        through(&bones[0].mC_localMatrix, q, p);
+        through(&view, p, q);
+        nearest = q[2] < nearest ? q[2] : nearest, farthest = q[2] > farthest ? q[2] : farthest;
+    }
+    double foot[3] = {400, -100 - 300, 250}, middle[3]; /* 600 tall at this size: half way up */
+    through(&view, foot, middle);
+    gearReach(&body, &view, -1, mechas, 14);
+    CHECK(reachCalls == 1 && reachFighter == 3 && farthest - nearest > 500);
+    CHECK(reachMiddle > middle[2] - 0.1 && reachMiddle < middle[2] + 0.1);
+    CHECK(reachNearest > nearest - 0.1 && reachNearest < nearest + 0.1);
+    CHECK(reachFarthest > farthest - 0.1 && reachFarthest < farthest + 0.1);
+    /* A part of its own counts for the fighter whose bone holds it, whatever circle a state file names. */
+    gearReach(&blade, &view, -1, mechas, 14);
+    CHECK(reachCalls == 2 && reachFighter == 3 && reachMiddle == 0);
+    body.m5C_attachMecha = 12;
+    gearReach(&blade, &view, -1, mechas, 14);
+    body.m5C_attachMecha = 200;
+    gearReach(&blade, &view, -1, mechas, 14);
+    body.m5C_attachMecha = 0xFF;
+    /* Neither the scenery nor a model outside the battle's list is a fighter. */
+    int before = reachCalls;
+    gearReach(&loose, &view, -1, mechas, 14);
+    gearReach(&loose, &view, -1, mechas, 13);
+    CHECK(reachCalls == before);
+    /* A part turned to the camera lies along the view: its own z is its depth. */
+    bones[1].m52_billboardMode = 2;
+    bones[1].m8_geometryId = 1;
+    body.m1C_scale = 2048;
+    gearReach(&body, &view, -1, mechas, 14);
+    CHECK(reachFarthest - reachNearest > 39.9 && reachFarthest - reachNearest < 40.1);
+    bones[1].m52_billboardMode = 1; /* only about the body's height */
+    gearReach(&body, &view, -1, mechas, 14);
+    CHECK(reachFarthest - reachNearest > 163.0 && reachFarthest - reachNearest < 163.3); /* 80 / 2 + 360 * 1401 / 4096 */
+    /* No model yet, and an index past it. */
+    before = reachCalls;
+    bones[1].m8_geometryId = 2;
+    gearReach(&body, &view, -1, mechas, 14);
+    body.m0_model = NULL;
+    gearReach(&body, &view, -1, mechas, 14);
+    CHECK(reachCalls == before);
+}
+
 int main(void) {
     static u8 dummyStrings[32];
     static OTag ot[8];
@@ -251,6 +330,7 @@ int main(void) {
         pcGearPoseAttach(&m, &parent);
         CHECK(slots[0].built == 0);
     }
+    reachTest();
 
     /* widetest.c: hostile loaded=1 with count > WIDETEST_MAX or < 0. */
     loaded = 1;

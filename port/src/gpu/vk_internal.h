@@ -504,6 +504,7 @@ typedef struct {
     } msaa;
     /* upscale_large=half (drawHiBatch): the hi-res passes at N/2 with 2x2 blocks, narrow and wide, interlocked and not. */
     VkPipeline hiCoarsePipeline, hiCoarseUnorderedPipeline, hiWideCoarsePipeline, hiWideCoarseUnorderedPipeline;
+    int hiUnoptimised, hiCoarseFailed;
     VkPipeline interpolationWidePipeline;
     VkPipeline hiWidePipeline;
     VkPipeline hiUtilPipeline, capturePipeline;
@@ -533,6 +534,7 @@ typedef struct {
         /* [wide][coarse][unordered] */
         VkPipeline draw[2][2][2];
         VkPipeline drawNative[2]; /* wide: nativeSamplesOnly=true */
+        int coarseFailed;
         int insetX, insetY;        /* the copy of VRAM's frame inside the wide one, 1x */
         /* The colour image's first PS1 pixel in the game's frame, for the
          * 15-bit modes' dither (scene_color.glsl): smooth motion's canvas
@@ -595,6 +597,7 @@ typedef struct {
     VkDeviceMemory sceneBlock; /* the retired canvas backing the first depth and scratch images */
     unsigned sceneBlockUsers;
     int mesaUhd770;
+    int intelMesa;
     VkDeviceMemory targetBlock; /* VRAM, scratch, wide and dummy32, when shared */
     VkDeviceMemory frameBlock; /* frame buffers and readback, when shared */
     FrameCtx frames[FRAMES];
@@ -832,6 +835,7 @@ typedef struct {
     PFN_vkCmdBeginRendering tileBegin;
     PFN_vkCmdEndRendering tileEnd;
     int tileMaxScale;
+    int noAnisotropy; /* PowerVR DXT-48-1536: avoid mid-frame native mip spills and flicker */
     VkPipeline tileDraw, tileWideDraw, tileHiDraw, tileHiWideDraw;
     VkPipeline tileUnit[2][2]; /* 1x tile shaders, indexed by depth and wide target */
     VkPipeline tileHiNative[2][2], tileUnitNative[2][2]; /* depth, wide: nativeSamplesOnly=true */
@@ -1100,6 +1104,7 @@ int hiBatchDisjoint(const HiVertex* v, uint32_t count);
 #define HI_RECT_LAYERS 8
 uint32_t hiRectLayers(const HiVertex* v, uint32_t count, uint32_t ends[HI_RECT_LAYERS]);
 int hiSceneTriangle(const HiVertex* a);
+int hiCoarseEnsure(void);
 VkRect2D hiMsaaScissor(const HiVertex* vertices, uint32_t count, int raster, int w, int h);
 VkPipeline hiMsaaPipeline(int samples, int depth, int coarse, int wide);
 void hiMsaaDraw(VkCommandBuffer cmd, VkPipeline pipeline, VkDescriptorSet target, VkDescriptorSet depth, VkRect2D clip,
@@ -1152,6 +1157,8 @@ int sceneMake(void);
 int sceneMakeNow(int now);
 void sceneMakeStartup(void);
 int sceneBuildCollect(int wait);
+int sceneCoarseEnsure(void);
+int vkParallelPipelines(void);
 void sceneDestroy(void);
 int sceneDepthImage(int t, int w, int h);
 int makeSceneLayer(int w, int h, int allowSystem, int releasePresent, VkImage* image, VkDeviceMemory* memory, VkImageView* view);

@@ -1548,7 +1548,10 @@ float cloudReach(vec3 p, float z, int b) {
 // read there, on axes fixed in the room as the sun is (along its way across
 // the ground and across it), so the shadows keep their places on the ground
 // as the camera moves and slant across walls.
-float cloudAt(vec2 at, float z, int b) {
+float cloudAtReach(vec2 at, float z, int b, out float reach) {
+    vec3 p = place(at, z);
+    reach = cloudReach(p, z, b);
+    if (reach <= 0.0) return 0.0;
     vec4 s = block[b + CLOUD_SLOT], o = block[b + CLOUD_SLOT + 1];
     vec3 up = pc.view.xyz, sun = block[b].xyz;
     vec3 along = sun - up * dot(sun, up);
@@ -1556,13 +1559,16 @@ float cloudAt(vec2 at, float z, int b) {
     if (length2 < 1.0e-6) along = cross(up, abs(up.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0));
     along = normalize(along);
     vec3 across = cross(up, along);
-    vec3 p = place(at, z);
     vec3 rel = p - o.xyz;
     float height = dot(rel, up);
     float sunUp = max(dot(sun, up), CLOUD_LOW_SUN);
     vec2 g = vec2(dot(rel, along) - height * dot(sun, along) / sunUp, dot(rel, across)) / max(s.y, 1.0) + s.zw;
-    float reach = cloudReach(p, z, b);
-    return reach > 0.0 ? reach * cloudCover(g) : 0.0;
+    return reach * cloudCover(g);
+}
+
+float cloudAt(vec2 at, float z, int b) {
+    float reach;
+    return cloudAtReach(at, z, b, reach);
 }
 
 #ifndef NO_LEAVES
@@ -2332,7 +2338,8 @@ uint compositeWord(vec2 at, uint word, uint raw) {
         cloudDark = 0.0;
     }
 #endif
-    float cloud = code != 0.0 && cloudDark > 0.0 ? cloudAt(at, abs(code), b) : 0.0;
+    float cloudUnder = 0.0;
+    float cloud = code != 0.0 && cloudDark > 0.0 ? cloudAtReach(at, abs(code), b, cloudUnder) : 0.0;
 
     if ((pc.flags & DEBUG) != 0) {
 #ifndef NO_LAMPS
@@ -2433,8 +2440,7 @@ uint compositeWord(vec2 at, uint word, uint raw) {
     }
 #endif
     if (code != 0.0 && cloudDark > 0.0) {
-        float under = cloudReach(place(at, abs(code)), abs(code), b); // as cloudAt fades them
-        c = brighten(c, vec3(mix(1.0, block[b + KEEP_SLOT].x, under)));
+        c = brighten(c, vec3(mix(1.0, block[b + KEEP_SLOT].x, cloudUnder)));
     }
 #ifndef NO_WATER_LIGHT
     // The light water throws, over what the shadows and the clouds leave.
@@ -3463,6 +3469,8 @@ vec3 filmNoise(vec2 q) {
 // softening taps. Keep the sprite mark, sky and kept pictures separate.
 // The real colour image still holds the coverage, HDR and mask bits.
 const uint FILM_SPRITE = 0x01000000u;
+const uint FILM_KIND_MASK = 0x03000000u;
+const uint FILM_SAME = 0x04000000u;
 void filmSnapshot(ivec2 l) {
     uint raw = imageLoad(depth, l).r;
     uint kind = raw == DEPTH_FAR ? 0x02000000u : raw == DEPTH_SHARP ? 0x03000000u :
@@ -3484,7 +3492,7 @@ vec3 soften(ivec2 l, uint kind, vec3 c, float m) {
     for (int i = 0; i < 4; ++i) {
         ivec2 at = clamp(l + stepXY[i] * radius, ivec2(0), pc.size - 1);
         uint tap = imageLoad(depth, at).r;
-        sum += (tap & 0xFF000000u) == kind ? filmColor(tap) : c;
+        sum += (tap & FILM_KIND_MASK) == kind ? filmColor(tap) : c;
     }
     return mix(c, sum * 0.25, 0.18 * m);
 }
@@ -3528,7 +3536,7 @@ void film(ivec2 l) {
         rgb = snap & 0xFFFFFFu;
         // Exact black stays untouched even at a bright edge, or under grain.
         if (blacks != 0 && rgb == 0u) return;
-        uint kind = snap & 0xFF000000u;
+        uint kind = snap & FILM_KIND_MASK;
         float matte = kind == FILM_SPRITE ? pc.strength.z : pc.strength.x;
         if (kind == FILM_SPRITE) grain = pc.strength.w;
         if (matte <= 0.0 && grain == 0.0 && blacks == 0) return;
@@ -3567,15 +3575,22 @@ void film(ivec2 l) {
 
 #ifdef PAIR_COMPOSITE
 void filmSnapshotPair(ivec2 l) {
-    filmSnapshot(l);
+    uint raw = imageLoad(depth, l).r;
+    uint kind = raw == DEPTH_FAR ? 0x02000000u : raw == DEPTH_SHARP ? 0x03000000u :
+                (raw & DEPTH_FIGURE) != 0u ? FILM_SPRITE : 0u;
+    uint rgb = imageLoad(color, pc.origin + l).r & 0xFFFFFFu;
+    uint wideSnap = rgb | kind;
     ivec2 other = l - pc.layer * pc.n;
     if (all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, unpackPair(pc.taps)))) {
-        uint raw = imageLoad(otherDepth, other).r;
-        uint kind = raw == DEPTH_FAR ? 0x02000000u : raw == DEPTH_SHARP ? 0x03000000u :
-                    (raw & DEPTH_FIGURE) != 0u ? FILM_SPRITE : 0u;
-        uint rgb = imageLoad(otherColor, unpackPair(pc.pass) + other).r & 0xFFFFFFu;
-        imageStore(otherDepth, other, uvec4(rgb | kind));
+        uint otherRaw = imageLoad(otherDepth, other).r;
+        uint otherKind = otherRaw == DEPTH_FAR ? 0x02000000u : otherRaw == DEPTH_SHARP ? 0x03000000u :
+                         (otherRaw & DEPTH_FIGURE) != 0u ? FILM_SPRITE : 0u;
+        uint otherRgb = imageLoad(otherColor, unpackPair(pc.pass) + other).r & 0xFFFFFFu;
+        uint otherSnap = otherRgb | otherKind;
+        imageStore(otherDepth, other, uvec4(otherSnap));
+        if (otherSnap == wideSnap) wideSnap |= FILM_SAME;
     }
+    imageStore(depth, l, uvec4(wideSnap));
 }
 
 vec3 softenOther(ivec2 other, ivec2 otherSize, uint kind, vec3 c, float m) {
@@ -3585,7 +3600,7 @@ vec3 softenOther(ivec2 other, ivec2 otherSize, uint kind, vec3 c, float m) {
     for (int i = 0; i < 4; ++i) {
         ivec2 at = clamp(other + stepXY[i] * radius, ivec2(0), otherSize - 1);
         uint tap = imageLoad(otherDepth, at).r;
-        sum += (tap & 0xFF000000u) == kind ? filmColor(tap) : c;
+        sum += (tap & FILM_KIND_MASK) == kind ? filmColor(tap) : c;
     }
     return mix(c, sum * 0.25, 0.18 * m);
 }
@@ -3607,27 +3622,28 @@ void filmPair(ivec2 l) {
 
     if (matteOn) {
         uint snap = imageLoad(depth, l).r;
+        bool sameCenter = (snap & FILM_SAME) != 0u;
         uint rgb = snap & 0xFFFFFFu;
-        uint kind = snap & 0xFF000000u;
+        uint kind = snap & FILM_KIND_MASK;
         float matte = kind == FILM_SPRITE ? pc.strength.z : pc.strength.x;
         float grain = kind == FILM_SPRITE ? pc.strength.w : pc.strength.y;
         uint widePacked = rgb;
         uint wideOutRgb = rgb;
         bool wideChanged = false;
-        uint taps[4];
         bool haveTaps = false;
+        bool allNeighborsSame = sameCenter;
+        int radius = max(1, (pc.n + 1) / 2);
         if (!(blacks != 0 && rgb == 0u) && (matte > 0.0 || grain > 0.0 || blacks != 0)) {
             vec3 incoming = filmColor(rgb);
             vec3 shown = incoming;
             if (matte > 0.0) {
                 const ivec2 stepXY[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
-                int radius = max(1, (pc.n + 1) / 2);
                 vec3 sum = vec3(0.0);
                 for (int i = 0; i < 4; ++i) {
                     ivec2 at = clamp(l + stepXY[i] * radius, ivec2(0), pc.size - 1);
                     uint tap = imageLoad(depth, at).r;
-                    taps[i] = tap;
-                    sum += (tap & 0xFF000000u) == kind ? filmColor(tap) : shown;
+                    allNeighborsSame = allNeighborsSame && (tap & FILM_SAME) != 0u;
+                    sum += (tap & FILM_KIND_MASK) == kind ? filmColor(tap) : shown;
                 }
                 haveTaps = true;
                 vec3 soft = mix(shown, sum * 0.25, 0.18 * matte);
@@ -3650,43 +3666,32 @@ void filmPair(ivec2 l) {
             }
         }
         if (!inset) return;
-        uint otherSnap = imageLoad(otherDepth, other).r;
+        // Fast path: filmSnapshotPair marked FILM_SAME whenever the inset's
+        // snapshot matches wide. When centre and all four interior taps match,
+        // skip all five otherDepth reads.
+        bool interior = all(greaterThanEqual(other, ivec2(radius))) && all(lessThan(other, otherSize - radius));
+        if (sameCenter) {
+            if ((blacks != 0 && rgb == 0u) || (matte <= 0.0 && grain == 0.0 && blacks == 0)) return;
+            if ((grain == 0.0 || sameQ) && (matte <= 0.0 || (haveTaps && interior && allNeighborsSame))) {
+                if (!wideChanged) return;
+                uint otherWord = imageLoad(otherColor, otherP).r;
+                uint outRgb = wideOutRgb;
+                if ((pc.flags & SAME_DITHER) == 0) {
+                    uvec3 o = uvec3(widePacked & 255u, (widePacked >> 8) & 255u, (widePacked >> 16) & 255u);
+                    o = sceneColorMode(o, otherP, pc.n, pc.color, pc.ditherOrigin);
+                    outRgb = o.r | o.g << 8 | o.b << 16;
+                }
+                imageStore(otherColor, otherP, uvec4((otherWord & 0xFF000000u) | outRgb));
+                return;
+            }
+        }
+        uint otherSnap = sameCenter ? (snap & ~FILM_SAME) : imageLoad(otherDepth, other).r;
         uint otherRgb = otherSnap & 0xFFFFFFu;
         if (blacks != 0 && otherRgb == 0u) return;
-        uint otherKind = otherSnap & 0xFF000000u;
+        uint otherKind = otherSnap & FILM_KIND_MASK;
         float otherMatte = otherKind == FILM_SPRITE ? pc.strength.z : pc.strength.x;
         float otherGrain = otherKind == FILM_SPRITE ? pc.strength.w : pc.strength.y;
         if (otherMatte <= 0.0 && otherGrain == 0.0 && blacks == 0) return;
-        bool reuse = otherSnap == snap && (otherGrain == 0.0 || sameQ);
-        if (reuse && otherMatte > 0.0) {
-            int radius = max(1, (pc.n + 1) / 2);
-            // Narrow softens against its own frame edges; reuse wide only
-            // in the interior where all four neighbours match.
-            if (haveTaps && all(greaterThanEqual(other, ivec2(radius))) &&
-                all(lessThan(other, otherSize - radius))) {
-                const ivec2 stepXY[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
-                for (int i = 0; i < 4; ++i) {
-                    if (imageLoad(otherDepth, other + stepXY[i] * radius).r != taps[i]) {
-                        reuse = false;
-                        break;
-                    }
-                }
-            } else {
-                reuse = false;
-            }
-        }
-        if (reuse) {
-            if (!wideChanged) return;
-            uint otherWord = imageLoad(otherColor, otherP).r;
-            uint outRgb = wideOutRgb;
-            if ((pc.flags & SAME_DITHER) == 0) {
-                uvec3 o = uvec3(widePacked & 255u, (widePacked >> 8) & 255u, (widePacked >> 16) & 255u);
-                o = sceneColorMode(o, otherP, pc.n, pc.color, pc.ditherOrigin);
-                outRgb = o.r | o.g << 8 | o.b << 16;
-            }
-            imageStore(otherColor, otherP, uvec4((otherWord & 0xFF000000u) | outRgb));
-            return;
-        }
         vec3 incoming = filmColor(otherRgb);
         vec3 shown = incoming;
         if (otherMatte > 0.0) {
@@ -3779,31 +3784,44 @@ void filmPair(ivec2 l) {
 // Pass 30. The water or floor is one of the field's tagged textures. A
 // nearer opaque face replaces its mark. Walk up each uninterrupted strip
 // to its own edge, so a post and the wall behind it have different axes.
-bool reflects(uint raw) {
-    return raw != DEPTH_FAR && (raw & DEPTH_REFLECT) != 0u;
+// Half transparent water leaves the depth of its bed: its own is that of a
+// level pc.strength.z under the eye (0: the surface is opaque). The open sea
+// (pc.strength.w) has nothing under it, and no mark: there it is also what
+// lies below the horizon and has no depth at all.
+// What stands on the surface has its depth at the edge, within these shares:
+// a wall far behind the sea's horizon does not, nor a walkway high above it.
+const vec2 MIRROR_CONTACT = vec2(0.90, 1.10);
+
+// The depth of the surface that reflects at a pixel of the copy; 0: none does.
+float mirrorDepth(ivec2 l, uint raw) {
+    bool marked = raw != DEPTH_FAR && (raw & DEPTH_REFLECT) != 0u;
+    if (!marked && (raw != DEPTH_FAR || pc.strength.w == 0.0)) return 0.0;
+    if (pc.strength.z <= 0.0) return marked ? depthCode(raw) : 0.0;
+    vec2 at = (vec2(l) + 0.5) / float(pc.n) + vec2(pc.layer);
+    float down = -dot(vec3(at - pc.lens.xy, pc.view.w), pc.view.xyz) / pc.view.w; // above 0: below the horizon
+    return down > 0.02 ? pc.strength.z / down : 0.0;
 }
 
 void reflectScene(ivec2 t) {
-    uint raw = imageLoad(depth, middle(t)).r;
-    if (!reflects(raw)) return;
+    float edge = mirrorDepth(middle(t), imageLoad(depth, middle(t)).r);
+    if (edge == 0.0) return;
     bool water = pc.strength.x > 0.0;
     int limit = water ? 48 : 32;
     int dy = 1;
-    float edge = depthCode(raw);
     for (; dy < limit; ++dy) {
         if (dy > t.y) return;
-        uint z = imageLoad(depth, middle(t - ivec2(0, dy))).r;
-        if (!reflects(z)) break;
-        edge = depthCode(z);
+        ivec2 above = middle(t - ivec2(0, dy));
+        float z = mirrorDepth(above, imageLoad(depth, above).r);
+        if (z == 0.0) break;
+        edge = z;
     }
     if (dy == limit) return;
     ivec2 at = t + pc.layer;
     ivec2 foot = at - ivec2(0, dy);
     if (any(lessThan(foot, ivec2(0))) || any(greaterThanEqual(foot, pc.work))) return;
     vec4 contact = imageLoad(geo, foot);
-    // A far backdrop at the horizon does not stand on the surface. Don't
-    // turn a flat rug on the boards into a second, inverted rug either.
-    if (contact.a == 0.0 || abs(contact.a) > 1.10 * edge) return;
+    if (abs(contact.a) < MIRROR_CONTACT.x * edge || abs(contact.a) > MIRROR_CONTACT.y * edge) return;
+    // Don't turn a flat rug on the boards into a second, inverted rug.
     if (!water && contact.a > 0.0 && abs(dot(contact.xyz, pc.view.xyz)) > 0.92) return;
 
     float d = float(dy) - 0.5;
@@ -3832,17 +3850,24 @@ void reflectScene(ivec2 t) {
     vec3 reflected = sqrt(max(sum / count, vec3(0.0)));
     float fade = 1.0 - d / float(limit);
     float amount = abs(pc.strength.x) * fade * fade * count / (water ? 4.0 : 9.0);
+    // The sky stands where the open sea ends. It would lie on it as a pale band.
+    if (pc.strength.w > 0.0) amount *= backdropFade(abs(contact.a));
+    if (amount <= 0.0) return;
     // Only read and write this invocation's own colour pixels. The mirror
     // comes from prepare's immutable grid. Keep the fine silhouette of a
     // foreground figure even where a pixel of the grid straddles its edge.
     for (int y = 0; y < pc.n; ++y) for (int x = 0; x < pc.n; ++x) {
         ivec2 l = t * pc.n + ivec2(x, y);
-        if (!reflects(imageLoad(depth, l).r)) continue;
+        uint raw = imageLoad(depth, l).r;
+        if (mirrorDepth(l, raw) == 0.0) continue;
         ivec2 p = pc.origin + l;
         uint word = imageLoad(color, p).r;
         vec3 c = sqrt(light(word));
-        vec3 tint = 0.78 + 0.22 * c / max(0.08, max(c.r, max(c.g, c.b)));
-        vec3 shown = mix(c, reflected * tint, amount);
+        float most = max(c.r, max(c.g, c.b));
+        vec3 tint = 0.78 + 0.22 * c / max(0.08, most);
+        // Nothing at all may lie beside the water: black stays black.
+        float here = raw == DEPTH_FAR ? amount * min(most / 0.08, 1.0) : amount;
+        vec3 shown = mix(c, reflected * tint, here);
         uvec3 o = sceneColorMode(uvec3(shown * 255.0 + 0.5), p, pc.n, pc.color, pc.ditherOrigin);
         imageStore(color, p, uvec4((word & 0xFF000000u) | o.r | o.g << 8 | o.b << 16));
     }

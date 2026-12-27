@@ -16,6 +16,8 @@
  * word and the data word it is in.
  */
 
+#include <string.h>
+
 #include "spu_internal.h"
 
 /* ---- envelope and sweep rates ---- */
@@ -440,6 +442,195 @@ int32_t spuVoicesStep(int32_t dry[2], int32_t wet[2], int splitCenter) {
     wet[0] = wet0;
     wet[1] = wet1;
     return center;
+}
+
+static inline void fastReleaseDivider(SpuVoice* v, uint16_t adsr2, uint32_t frames) {
+    int rate = (adsr2 & 0x1F) << 2;
+    uint32_t inc = rateInc(rate, 0, 0x7C);
+    if (inc == 0) {
+        return;
+    }
+    if (v->divider < 0x8000u) {
+        if (inc == 0x8000u) {
+            v->divider = 0;
+            return;
+        }
+        uint32_t rem = (0x8000u - v->divider + inc - 1u) / inc;
+        if (frames < rem) {
+            v->divider += frames * inc;
+        } else {
+            uint32_t period = (0x8000u + inc - 1u) / inc;
+            v->divider = ((frames - rem) % period) * inc;
+        }
+        return;
+    }
+    for (uint32_t s = 0; s < frames; s++) {
+        v->divider += inc;
+        if (v->divider & 0x8000u) {
+            v->divider = 0;
+        }
+    }
+}
+
+static inline void fastSilentFinish(SpuVoice* v, const SpuVoiceRegs* r, uint32_t frames) {
+    uint16_t regL = r->m0_volL;
+    uint16_t regR = r->m2_volR;
+    if (!(regL & 0x8000)) {
+        v->volume[0].level = (int16_t)(regL << 1);
+    } else {
+        for (uint32_t s = 0; s < frames; s++) {
+            spuSweepClockSlow(&v->volume[0], regL);
+        }
+    }
+    if (!(regR & 0x8000)) {
+        v->volume[1].level = (int16_t)(regR << 1);
+    } else {
+        for (uint32_t s = 0; s < frames; s++) {
+            spuSweepClockSlow(&v->volume[1], regR);
+        }
+    }
+    if (v->keyOffIn >= 0) {
+        v->keyOffIn = v->keyOffIn >= (int)frames ? v->keyOffIn - (int)frames : -1;
+    }
+}
+
+void spuVoiceRunBlock(int i, uint32_t frames, uint32_t noiseMask, uint32_t fmMask, uint32_t revMask,
+                      const int16_t* noiseBuf, const int32_t* fmIn, int32_t* fmOut, int32_t* capOut,
+                      int32_t* dry0, int32_t* dry1, int32_t* wet0, int32_t* wet1) {
+    SpuVoice* v = &spu.voices[i];
+    const SpuVoiceRegs* r = &spu.regs.m0_voice[i];
+    uint32_t bit = 1u << i;
+    int isFm = i > 0 && (fmMask & bit) != 0;
+    int isNoise = (noiseMask & bit) != 0;
+    int isRev = (revMask & bit) != 0;
+    uint32_t maxStep = SPU_MEASURED_ARITHMETIC ? 0x3FFFu : 0x4000u;
+    uint32_t constStep = r->m4_pitch;
+    if (constStep > maxStep) {
+        constStep = maxStep;
+    }
+
+    /* Fast path for silent released voices with no pending key-on or FM. */
+    if (v->level == 0 && v->phase == ENV_RELEASE && v->keyOnIn == 0 && !isFm) {
+        if (constStep == 0 && v->decoded > (int)(v->counter >> 12)) {
+            v->out = 0;
+            if (fmOut) memset(fmOut, 0, frames * sizeof(int32_t));
+            if (capOut) memset(capOut, 0, frames * sizeof(int32_t));
+            fastReleaseDivider(v, r->mA_adsr2, frames);
+            fastSilentFinish(v, r, frames);
+            return;
+        }
+        if (constStep > 0 && v->addr == v->loopAddr && v->history[0] == 0 && v->history[1] == 0) {
+            uint32_t a = v->addr & SPU_ADDR_MASK;
+            uint16_t h = spu.ram[a];
+            if ((h & 0x0100) != 0 && v->header == (uint8_t)h && a + 7 <= SPU_ADDR_MASK &&
+                (spu.ram[a + 1] | spu.ram[a + 2] | spu.ram[a + 3] | spu.ram[a + 4] |
+                 spu.ram[a + 5] | spu.ram[a + 6] | spu.ram[a + 7]) == 0) {
+                uint32_t wany = 0;
+                for (int k = 0; k < 3 + SPU_BLOCK_SAMPLES; k++) {
+                    wany |= (uint16_t)v->window[k];
+                }
+                if (wany == 0) {
+                    const uint32_t blockSpan = SPU_BLOCK_SAMPLES << 12;
+                    uint64_t total = (uint64_t)v->counter + (uint64_t)frames * constStep;
+                    uint32_t wraps = (uint32_t)(total / blockSpan);
+                    uint32_t newCounter = (uint32_t)(total % blockSpan);
+                    uint32_t prevCounter = newCounter >= constStep ? newCounter - constStep
+                                                                   : newCounter + blockSpan - constStep;
+                    if (wraps > 0) {
+                        spu.endx |= bit;
+                        v->decoded = (newCounter < constStep) ? 0 : (uint8_t)((prevCounter >> 12) + 1);
+                    } else {
+                        uint8_t wd = (uint8_t)((prevCounter >> 12) + 1);
+                        if (wd > v->decoded) {
+                            v->decoded = wd;
+                        }
+                    }
+                    v->counter = newCounter;
+                    v->out = 0;
+                    if (fmOut) memset(fmOut, 0, frames * sizeof(int32_t));
+                    if (capOut) memset(capOut, 0, frames * sizeof(int32_t));
+                    fastReleaseDivider(v, r->mA_adsr2, frames);
+                    fastSilentFinish(v, r, frames);
+                    return;
+                }
+            }
+        }
+    }
+
+    uint16_t regL = r->m0_volL;
+    uint16_t regR = r->m2_volR;
+    int directL = !(regL & 0x8000);
+    int directR = !(regR & 0x8000);
+    int32_t directValL = (int16_t)(regL << 1);
+    int32_t directValR = (int16_t)(regR << 1);
+    int sustainHold = ((r->mA_adsr2 >> 6) & 0x7F) == 0x7F;
+    uint16_t rawPitch = r->m4_pitch;
+
+    for (uint32_t s = 0; s < frames; s++) {
+        int n = (int)(v->counter >> 12);
+        if (v->decoded <= n) {
+            if (!isFm && v->keyOnIn == 0) {
+                uint64_t endC = (uint64_t)v->counter + (uint64_t)(frames - 1u - s) * constStep;
+                int targetN = endC >= (SPU_BLOCK_SAMPLES << 12) ? (SPU_BLOCK_SAMPLES - 1) : (int)(endC >> 12);
+                decode(v, targetN);
+            } else {
+                decode(v, n);
+            }
+        }
+        int32_t x;
+        if (v->level == 0) {
+            x = 0;
+            v->out = 0;
+        } else {
+            int32_t samp = isNoise ? noiseBuf[s] : interpolate(v);
+            x = (samp * v->level) >> 15;
+            v->out = x;
+        }
+        if (fmOut) fmOut[s] = x;
+        if (capOut) capOut[s] = x;
+        if (x != 0) {
+            int32_t l = (x * v->volume[0].level) >> 15;
+            int32_t rv = (x * v->volume[1].level) >> 15;
+            dry0[s] += l;
+            dry1[s] += rv;
+            if (isRev) {
+                wet0[s] += l;
+                wet1[s] += rv;
+            }
+        }
+        if (v->keyOnIn > 0 && --v->keyOnIn == 0) {
+            start(i);
+        }
+        uint32_t step = constStep;
+        if (isFm) {
+            int32_t factor = fmIn[s] + 0x8000;
+            step = (uint32_t)(((int32_t)(int16_t)rawPitch * factor) >> 15) & 0xFFFF;
+            if (step > maxStep) {
+                step = maxStep;
+            }
+        }
+        v->counter += step;
+        if (v->counter >= (SPU_BLOCK_SAMPLES << 12)) {
+            v->counter -= (SPU_BLOCK_SAMPLES << 12);
+            leaveBlock(i);
+        }
+        if (!(v->phase == ENV_SUSTAIN && sustainHold && v->divider < 0x8000u)) {
+            spuEnvelopeClock(v, r);
+        }
+        if (directL) {
+            v->volume[0].level = directValL;
+        } else {
+            spuSweepClockSlow(&v->volume[0], regL);
+        }
+        if (directR) {
+            v->volume[1].level = directValR;
+        } else {
+            spuSweepClockSlow(&v->volume[1], regR);
+        }
+        if (v->keyOffIn >= 0 && v->keyOffIn-- == 0) {
+            spuVoiceKeyOff(i);
+        }
+    }
 }
 
 /* psx-spx "KON", "SSA", "ENDX": the start address becomes the current

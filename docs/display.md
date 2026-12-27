@@ -162,8 +162,10 @@ speaking, the characters stay sharp and only the scenery softens: the
 focus is then where the script aims the camera, not on them.
 
 Enable **Battle focus** in F1 > Effects > Depth of field to keep the fighter
-taking a turn and their targets sharp. The focus moves over a fifth of a
-second. Between turns or when the target is unknown, it follows the camera.
+taking a turn and their targets sharp. A giant stays sharp from its nearest
+edge to its farthest, except where part of it comes right up to the camera.
+The focus moves over a fifth of a second. Between turns or when the target
+is unknown, it follows the camera.
 This is easiest to see in Gear battles. It starts off and needs Depth of
 field turned on.
 
@@ -371,12 +373,15 @@ Effects > Atmosphere and colour > Water glints (Off, Subtle, Medium, Strong).
 
 In the Enhanced engine, open **F1 > Effects > Atmosphere and colour >
 Reflections** and choose Off, Subtle, Medium or Strong. It starts off.
-Try Strong in the Lahan tavern and walk past the furniture. The boards
-pick up a soft reflection that fades with distance. In the Aveh waterway
-and by the Ethos ship, the reflected picture ripples with the water.
+More than two hundred rooms and scenes have something that reflects. Try
+Strong in the Lahan tavern and walk past the furniture. The boards pick up
+a soft reflection that fades with distance, and so do the polished floors
+of Aveh Castle, Shevat and Solaris. In pools and fountains, and on the open
+sea around a ship, the reflected picture ripples with the water.
 
-Only selected surfaces reflect. They can show nearby objects and characters
-visible on screen. Water glints and Reflections work independently.
+Other ground stays as it was. A reflection can show nearby objects and
+characters visible on screen. Water glints and Reflections work
+independently.
 
 ## Light shafts
 

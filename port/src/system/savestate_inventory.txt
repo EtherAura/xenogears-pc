@@ -592,6 +592,7 @@ system/memory.c portBattlingSandbox host the 60 Hz Battling's sandbox (between.c
 system/memory.c portBattlingSandboxState host whether that sandbox is set up (between.c), once per process
 system/memory.c pcScratchpad state the PS1 scratchpad (include/common.h PSX_SCRATCH): part "scratchpad" (savestate.c)
 system/memory.c pristineData host pristine module data, the copy's place
+system/memory.c moduleTouched host which overlays have been loaded in this process (untouched overlays hold pristine data and zero BSS)
 system/memory.c loadedModules state
 system/memory.c moduleChanges host counts loads for retailmem.c, which looks its places up again after a load
 system/memory.c savedModule state the gear shop's copy of field_mecha

@@ -165,3 +165,84 @@ void spuReverbClock(const int32_t in[2], int32_t out[2]) {
         out[1] = spuClamp16(firEven(spu.reverbOut[1], t) >> 14);
     }
 }
+
+/* Block reverb step for IRQ-off chunks: hoist constant reverb registers once
+ * across all samples of the block while producing identical 16-bit outputs and
+ * SPU RAM writes. */
+void spuReverbClockBlock(const int32_t* in0, const int32_t* in1, int32_t* out0, int32_t* out1, uint32_t frames) {
+    uint32_t start = ((uint32_t)spu.regs.m1A2_revWorkAddr << 2) & SPU_ADDR_MASK;
+    uint32_t cur = spu.reverbAddr;
+    int writeOn = (spu.regs.m1AA_control & 0x80) != 0;
+    int32_t rVIIR = VOL(vIIR);
+    int32_t rVWALL = VOL(vWALL);
+    int32_t rVCOMB1 = VOL(vCOMB1);
+    int32_t rVCOMB2 = VOL(vCOMB2);
+    int32_t rVCOMB3 = VOL(vCOMB3);
+    int32_t rVCOMB4 = VOL(vCOMB4);
+    int32_t rVAPF1 = VOL(vAPF1);
+    int32_t rVAPF2 = VOL(vAPF2);
+    int32_t rVLIN[2] = {VOL(vLIN), VOL(vRIN)};
+    int64_t invIIR = 0x8000 - rVIIR;
+    uint32_t aMLSame[2] = {ADDR(mLSAME), ADDR(mRSAME)};
+    uint32_t aDLSame[2] = {ADDR(dLSAME), ADDR(dRSAME)};
+    uint32_t aMLDiff[2] = {ADDR(mLDIFF), ADDR(mRDIFF)};
+    uint32_t aDLDiff[2] = {ADDR(dRDIFF), ADDR(dLDIFF)}; /* c ^ 1 */
+    uint32_t aComb1[2] = {ADDR(mLCOMB1), ADDR(mRCOMB1)};
+    uint32_t aComb2[2] = {ADDR(mLCOMB2), ADDR(mRCOMB2)};
+    uint32_t aComb3[2] = {ADDR(mLCOMB3), ADDR(mRCOMB3)};
+    uint32_t aComb4[2] = {ADDR(mLCOMB4), ADDR(mRCOMB4)};
+    uint32_t aApf1[2] = {ADDR(mLAPF1), ADDR(mRAPF1)};
+    uint32_t aApf2[2] = {ADDR(mLAPF2), ADDR(mRAPF2)};
+    uint32_t aApf1Src[2] = {ADDR(mLAPF1) - ADDR(dAPF1), ADDR(mRAPF1) - ADDR(dAPF1)};
+    uint32_t aApf2Src[2] = {ADDR(mLAPF2) - ADDR(dAPF2), ADDR(mRAPF2) - ADDR(dAPF2)};
+    uint32_t t = (uint32_t)spu.clock;
+
+    for (uint32_t s = 0; s < frames; s++, t++) {
+        uint32_t now = t & (HISTORY - 1);
+        spu.reverbIn[0][now] = (int16_t)in0[s];
+        spu.reverbIn[1][now] = (int16_t)in1[s];
+        if (t & 1) {
+            spu.reverbOut[0][now] = spu.reverbOut[1][now] = 0;
+            uint32_t mid = (t - 19) & (HISTORY - 1);
+            out0[s] = spu.reverbOut[0][mid];
+            out1[s] = spu.reverbOut[1][mid];
+        } else {
+            int32_t down[2];
+            down[0] = spuClamp16(fir(spu.reverbIn[0], t) >> 15);
+            down[1] = spuClamp16(fir(spu.reverbIn[1], t) >> 15);
+            for (int c = 0; c < 2; c++) {
+                int32_t in = mul(down[c], rVLIN[c]);
+                {
+                    int32_t x = spuClamp16(in + mul((int16_t)spu.ram[area(cur, start, aDLSame[c])], rVWALL));
+                    int32_t old = (int16_t)spu.ram[area(cur, start, aMLSame[c] - 1)];
+                    int32_t val = spuClamp16(mul(x, rVIIR) + (int32_t)(((int64_t)old * invIIR) >> 15));
+                    if (writeOn) spu.ram[area(cur, start, aMLSame[c])] = (uint16_t)val;
+                }
+                {
+                    int32_t x = spuClamp16(in + mul((int16_t)spu.ram[area(cur, start, aDLDiff[c])], rVWALL));
+                    int32_t old = (int16_t)spu.ram[area(cur, start, aMLDiff[c] - 1)];
+                    int32_t val = spuClamp16(mul(x, rVIIR) + (int32_t)(((int64_t)old * invIIR) >> 15));
+                    if (writeOn) spu.ram[area(cur, start, aMLDiff[c])] = (uint16_t)val;
+                }
+                int32_t comb = mul((int16_t)spu.ram[area(cur, start, aComb1[c])], rVCOMB1) +
+                               mul((int16_t)spu.ram[area(cur, start, aComb2[c])], rVCOMB2) +
+                               mul((int16_t)spu.ram[area(cur, start, aComb3[c])], rVCOMB3) +
+                               mul((int16_t)spu.ram[area(cur, start, aComb4[c])], rVCOMB4);
+                int32_t fa = (int16_t)spu.ram[area(cur, start, aApf1Src[c])];
+                int32_t fb = (int16_t)spu.ram[area(cur, start, aApf2Src[c])];
+                int32_t apf1 = spuClamp16(comb - mul(fa, rVAPF1));
+                int32_t apf2 = spuClamp16(fa + mul(apf1, rVAPF1) - mul(fb, rVAPF2));
+                if (writeOn) {
+                    spu.ram[area(cur, start, aApf1[c])] = (uint16_t)apf1;
+                    spu.ram[area(cur, start, aApf2[c])] = (uint16_t)apf2;
+                }
+                spu.reverbOut[c][now] = (int16_t)spuClamp16(fb + mul(apf2, rVAPF2));
+            }
+            cur = (cur + 1) & SPU_ADDR_MASK;
+            if (cur < start) cur = start;
+            out0[s] = spuClamp16(firEven(spu.reverbOut[0], t) >> 14);
+            out1[s] = spuClamp16(firEven(spu.reverbOut[1], t) >> 14);
+        }
+    }
+    spu.reverbAddr = cur;
+}

@@ -26,6 +26,7 @@
 #include "pc_gameplay.h"
 #include "pc_host.h"
 #include "pc_game.h"
+#include "pc_scene.h"
 #include "../../gpu/gear_contact.h"
 
 /* The halfway pose's own work is the PC's: the game's GTE registers and
@@ -533,9 +534,60 @@ static void gearFootprints(const sLoadedMechas* m, s32 pose, sLoadedMechas* cons
     sceneGearFeet(slot, m->m21_sourceEntryId, root->t, m->m60_groundY, height, soles);
 }
 
+/* Battle focus: how near and how far the drawn pose lies in the view, and
+ * the depth of the body half way up. A part attached to a Gear's bone counts
+ * for the Gear. Read from the vertices: a wing lies across its joint's axes,
+ * so its box would reach much farther. */
+static void gearReach(const sLoadedMechas* m, const MATRIX* view, s32 pose, sLoadedMechas* const* mechas, unsigned count) {
+    sMechaBone* bones = m->m4_bones;
+    const sMechaInitVar4* model = m->m0_model;
+    if (!bones || bones->mA_numBones > GEAR_BONES || !model || !model->m0_blocks) return;
+    unsigned slot, steps;
+    for (slot = 0; slot < count && mechas[slot] != m; slot++) {}
+    for (steps = 0; slot < count && mechas[slot] && mechas[slot]->m5C_attachMecha != 0xFF && steps < count; steps++)
+        slot = mechas[slot]->m5C_attachMecha;
+    if (slot >= BATTLE_FIGHTERS) return;
+    /* The view's depth along the Gear's own axes, then along each part's. */
+    const MATRIX* root = pcGearPoseRoot(pose, &bones->mC_localMatrix);
+    float body[3], origin = gearAxis(view, 2, (float)root->t[0], (float)root->t[1], (float)root->t[2]);
+    int i, j, k;
+    for (k = 0; k < 3; k++)
+        body[k] = (view->m[2][0] * root->m[0][k] + view->m[2][1] * root->m[1][k] + view->m[2][2] * root->m[2][k]) / 4096.0f;
+    float nearest = 0, farthest = 0;
+    int seen = 0;
+    for (i = 1; i < bones->mA_numBones; i++) {
+        sMechaBone* bone = bones + i;
+        unsigned id = bone->m8_geometryId;
+        if (!bone->m7_isEnabled || id == 0xFFFF || id >= model->m4_count) continue;
+        const sModelBlock* mesh = model->m0_blocks[id];
+        if (!mesh || !mesh->m8_vertices) continue;
+        const MATRIX* part = pcGearPoseFinal(pose, i, &bone->m2C_boneFinalMatrix);
+        float axis[3], centre = origin;
+        for (k = 0; k < 3; k++) {
+            axis[k] = (body[0] * part->m[0][k] + body[1] * part->m[1][k] + body[2] * part->m[2][k]) / (4096.0f * 4096.0f);
+            centre += body[k] * (part->t[k] / 4096.0f);
+        }
+        if (bone->m52_billboardMode > 0) { /* turned to the camera, as submitMechaForRendering_battle draws it */
+            axis[0] = 0;
+            axis[1] = bone->m52_billboardMode == 1 ? body[1] / 4096.0f : 0;
+            axis[2] = m->m1C_scale / 4096.0f;
+        }
+        for (j = 0; j < mesh->m2_numVertices; j++, seen = 1) {
+            const SVECTOR* v = mesh->m8_vertices + j;
+            float z = centre + axis[0] * v->vx + axis[1] * v->vy + axis[2] * v->vz;
+            if (!seen || z < nearest) nearest = z;
+            if (!seen || z > farthest) farthest = z;
+        }
+    }
+    float half = m->m24_dimensions[0] * (m->m1C_scale / 4096.0f) * (bones->m4C_scale[1] / 4096.0f) * 0.5f;
+    float middle = mechas[slot] == m ? gearAxis(view, 2, (float)root->t[0], root->t[1] - half, (float)root->t[2]) : 0;
+    if (seen) pcSceneBattleReach(slot, middle, nearest, farthest);
+}
+
 unsigned pcGearPoseDraw(const sLoadedMechas* m, const MATRIX* view, s32 pose, int field,
                        sLoadedMechas* const* mechas, unsigned count) {
     if (field && sceneGearSand()) gearFootprints(m, pose, mechas, count);
+    if (!field && pcSceneBattleFocusWanted()) gearReach(m, view, pose, mechas, count);
     if (!pcInterpolationGearFrame(field)) return 0;
     ReplayPose recipe;
     int axis;

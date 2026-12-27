@@ -1474,6 +1474,7 @@ static int createDevice(int headless) {
     vkGetPhysicalDeviceProperties(vk.physical, &props);
     selectedDeviceType = props.deviceType;
     int dxtPass = 0;
+    vk.noAnisotropy = 0;
 #ifdef __ANDROID__
     /* A system update can change the driver without changing the GPU or Vulkan API.
      * Keep the vendor's raw version and log it even if device creation fails. */
@@ -1481,6 +1482,13 @@ static int createDevice(int headless) {
     dxtPass = dxtRenderPassDefault(&props, bestChoice.compat, bestChoice.interlock,
                                    envText("XG_VK_COMPAT"), envFlag("XG_VK_TILE_IMAGE"),
                                    envFlag("XG_VK_TILE_NATIVE_ONLY"));
+    /* On PowerVR DXT-48-1536, anisotropic filtering fills RES_MIP_WORDS in
+     * battle and forces mid-frame span submissions that drop geometry and
+     * flicker scenes. Keep the player's setting intact, but run without it. */
+    vk.noAnisotropy = props.vendorID == 0x1010 && props.deviceID == 0x71061212;
+    if (vk.noAnisotropy) {
+        gpuLog("vulkan: anisotropic filtering off on PowerVR DXT-48-1536");
+    }
 #endif
     vk.queueFamily = bestChoice.family;
     vk.interlock = bestChoice.interlock && !envFlag("XG_VK_NO_INTERLOCK") && vk.safeLevel < 2;
@@ -1841,6 +1849,8 @@ static int createDevice(int headless) {
         props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
         intelMesa = deviceIdentity(vk.physical).driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
     vk.mesaUhd770 = intelMesa;
+    if (props.vendorID == 0x8086)
+        vk.intelMesa = deviceIdentity(vk.physical).driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
     if (props.vendorID == 0x1002 && vk.safeLevel == 0 && deviceIdentity(vk.physical).driverID == VK_DRIVER_ID_MESA_RADV) {
         const char* driver = SDL_GetCurrentVideoDriver();
         vk.radvWayland = driver && !SDL_strcmp(driver, "wayland");
@@ -1852,6 +1862,7 @@ static int createDevice(int headless) {
      * allocations stalled a scene change for hundreds of ms (xg-2eq5x). */
     if (props.vendorID == 0x8086 && props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && vk.safeLevel == 0)
         intelMesa = deviceIdentity(vk.physical).driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
+    vk.intelMesa = intelMesa;
 #endif
     vk.sceneFrameUsage = envFlagOr("XG_VK_SIMULTANEOUS_USE", nvidiaLinux)
                              ? VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT
@@ -2591,40 +2602,118 @@ static VkPipeline hiSharedCompileMsaa(int samples, int depth, int native) {
                           native ? HI_NATIVE_TRUE : HI_GENERAL, (VkSampleCountFlagBits)samples, VK_FALSE);
 }
 
-static int SDLCALL hiSharedBuildRun(void* unused) {
-    (void)unused;
-    if (hiShared.wantShared) {
-        if (!closingDevice())
+typedef struct {
+    int kind;
+} HiSharedTask;
+
+typedef struct {
+    HiSharedTask tasks[8];
+    int count;
+    SDL_AtomicInt next;
+} HiSharedPool;
+
+static int SDLCALL hiSharedWorker(void* arg) {
+    HiSharedPool* pool = arg;
+    for (;;) {
+        if (closingDevice()) break;
+        int idx = SDL_AddAtomicInt(&pool->next, 1);
+        if (idx >= pool->count) break;
+        int kind = pool->tasks[idx].kind;
+        int rate = hiShared.wantMsaa == 4;
+        switch (kind) {
+        case 0:
             hiShared.pipeline[0] = makeHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
                 xgSpv_hires_shared_interlock_frag, sizeof(xgSpv_hires_shared_interlock_frag),
                 HI_PIPELINE_SHARED, 0, HI_GENERAL, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
-        if (!closingDevice())
+            break;
+        case 1:
             hiShared.pipeline[1] = makeHiPipeline(hiresDepthVertSpv, sizeof(hiresDepthVertSpv),
                 xgSpv_hires_shared_depth_interlock_frag, sizeof(xgSpv_hires_shared_depth_interlock_frag),
                 HI_PIPELINE_SHARED, 1, HI_GENERAL, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
-        if (!hiShared.pipeline[0] && !hiShared.pipeline[1]) return 0;
-    }
-#define NATIVE_PIPELINE(v, f, kind, depth) \
-    (closingDevice() ? VK_NULL_HANDLE : \
-     makeHiPipeline(v, sizeof(v), f, sizeof(f), kind, depth, HI_NATIVE_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE))
-    if (hiShared.pipeline[0])
-        hiShared.nativeShared[0] = NATIVE_PIPELINE(hiresVertSpv, xgSpv_hires_shared_interlock_frag, HI_PIPELINE_SHARED, 0);
-    if (hiShared.pipeline[1])
-        hiShared.nativeShared[1] = NATIVE_PIPELINE(hiresDepthVertSpv, xgSpv_hires_shared_depth_interlock_frag, HI_PIPELINE_SHARED, 1);
-    hiShared.nativeDraw[0][0] = NATIVE_PIPELINE(hiresVertSpv, hiresInterlockFragSpv, 3, 0);
-    hiShared.nativeDraw[0][1] = NATIVE_PIPELINE(hiresWideVertSpv, hiresWideInterlockFragSpv, 4, 0);
-    hiShared.nativeDraw[1][0] = NATIVE_PIPELINE(hiresDepthVertSpv, xgSpv_hires_depth_interlock_frag, 3, 1);
-    hiShared.nativeDraw[1][1] = NATIVE_PIPELINE(hiresWideDepthVertSpv, xgSpv_hires_wide_depth_interlock_frag, 4, 1);
-#undef NATIVE_PIPELINE
-    if (hiShared.wantShared && hiShared.wantMsaa && !closingDevice()) {
-        int rate = hiShared.wantMsaa == 4;
-        for (int depth = 0; depth < hiShared.wantDepths && !closingDevice(); ++depth) {
-            if (!hiShared.pipeline[depth]) continue;
-            hiShared.msaa[rate][depth] = hiSharedCompileMsaa(hiShared.wantMsaa, depth, 0);
-            if (!closingDevice() && hiShared.msaa[rate][depth])
-                hiShared.nativeMsaa[rate][depth] = hiSharedCompileMsaa(hiShared.wantMsaa, depth, 1);
+            break;
+        case 2:
+            hiShared.nativeDraw[0][0] = makeHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
+                hiresInterlockFragSpv, sizeof(hiresInterlockFragSpv), 3, 0, HI_NATIVE_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+            break;
+        case 3:
+            hiShared.nativeDraw[0][1] = makeHiPipeline(hiresWideVertSpv, sizeof(hiresWideVertSpv),
+                hiresWideInterlockFragSpv, sizeof(hiresWideInterlockFragSpv), 4, 0, HI_NATIVE_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+            break;
+        case 4:
+            hiShared.nativeDraw[1][0] = makeHiPipeline(hiresDepthVertSpv, sizeof(hiresDepthVertSpv),
+                xgSpv_hires_depth_interlock_frag, sizeof(xgSpv_hires_depth_interlock_frag), 3, 1, HI_NATIVE_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+            break;
+        case 5:
+            hiShared.nativeDraw[1][1] = makeHiPipeline(hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
+                xgSpv_hires_wide_depth_interlock_frag, sizeof(xgSpv_hires_wide_depth_interlock_frag), 4, 1, HI_NATIVE_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+            break;
+        case 6:
+            hiShared.nativeShared[0] = makeHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
+                xgSpv_hires_shared_interlock_frag, sizeof(xgSpv_hires_shared_interlock_frag),
+                HI_PIPELINE_SHARED, 0, HI_NATIVE_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+            break;
+        case 7:
+            hiShared.nativeShared[1] = makeHiPipeline(hiresDepthVertSpv, sizeof(hiresDepthVertSpv),
+                xgSpv_hires_shared_depth_interlock_frag, sizeof(xgSpv_hires_shared_depth_interlock_frag),
+                HI_PIPELINE_SHARED, 1, HI_NATIVE_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+            break;
+        case 8:
+            hiShared.msaa[rate][0] = hiSharedCompileMsaa(hiShared.wantMsaa, 0, 0);
+            if (!closingDevice() && hiShared.msaa[rate][0])
+                hiShared.nativeMsaa[rate][0] = hiSharedCompileMsaa(hiShared.wantMsaa, 0, 1);
+            break;
+        case 9:
+            hiShared.msaa[rate][1] = hiSharedCompileMsaa(hiShared.wantMsaa, 1, 0);
+            if (!closingDevice() && hiShared.msaa[rate][1])
+                hiShared.nativeMsaa[rate][1] = hiSharedCompileMsaa(hiShared.wantMsaa, 1, 1);
+            break;
         }
     }
+    return 0;
+}
+
+int vkParallelPipelines(void) {
+    if (vk.failTest || SDL_GetNumLogicalCPUCores() < 4) return 0;
+    /* Cached pipeline deserialisation runs under a single driver cache lock;
+     * worker pools on a warm cache only add contention. */
+    if (pipelineCacheTaken() > 0) return 0;
+    return 1;
+}
+
+static void hiSharedRunPool(HiSharedPool* pool) {
+    if (pool->count == 0 || closingDevice()) return;
+    SDL_Thread* threads[5] = {NULL};
+    int want = (pool->count > 1 && vkParallelPipelines()) ? pool->count - 1 : 0;
+    int cap = (vk.intelMesa && pipelineCacheTaken() == 0 && SDL_GetNumLogicalCPUCores() >= 8) ? 5 : 3;
+    if (want > cap) want = cap;
+    for (int i = 0; i < want; ++i)
+        threads[i] = hostThreadCreate(hiSharedWorker, "hi shared worker", pool);
+    hiSharedWorker(pool);
+    for (int i = 0; i < want; ++i)
+        if (threads[i]) SDL_WaitThread(threads[i], NULL);
+}
+
+static int SDLCALL hiSharedBuildRun(void* unused) {
+    (void)unused;
+    if (hiShared.wantShared) {
+        HiSharedPool first = {0};
+        first.tasks[first.count++] = (HiSharedTask){0};
+        first.tasks[first.count++] = (HiSharedTask){1};
+        hiSharedRunPool(&first);
+        if (!hiShared.pipeline[0] && !hiShared.pipeline[1]) return 0;
+    }
+    HiSharedPool rest = {0};
+    if (hiShared.pipeline[0]) rest.tasks[rest.count++] = (HiSharedTask){6};
+    if (hiShared.pipeline[1]) rest.tasks[rest.count++] = (HiSharedTask){7};
+    rest.tasks[rest.count++] = (HiSharedTask){2};
+    rest.tasks[rest.count++] = (HiSharedTask){3};
+    rest.tasks[rest.count++] = (HiSharedTask){4};
+    rest.tasks[rest.count++] = (HiSharedTask){5};
+    if (hiShared.wantShared && hiShared.wantMsaa) {
+        for (int depth = 0; depth < hiShared.wantDepths; ++depth)
+            if (hiShared.pipeline[depth]) rest.tasks[rest.count++] = (HiSharedTask){8 + depth};
+    }
+    hiSharedRunPool(&rest);
     return 0;
 }
 
@@ -3272,14 +3361,18 @@ void drawOrdered(FrameCtx* f,const void* src,size_t stride,VkDeviceSize offset,
  * writes. The pass covers the vertices' box only (tileNote, kept as they are
  * added: the vertex buffer is not read back), so a small batch does not load
  * and store all of VRAM. */
+/* Inline min/max for finite screen coordinates without libm PLT calls. */
+static inline float fastMinf(float a, float b) { return a < b ? a : b; }
+static inline float fastMaxf(float a, float b) { return a > b ? a : b; }
+
 static void tileNote(const GpuVertex* v, int n) {
     if (vk.tileDraw == VK_NULL_HANDLE) return;
     for (int i = 0; i < n; i++) {
         if (!isfinite(v[i].x) || !isfinite(v[i].y)) vk.tileWhole = 1;
-        vk.tileBox[0] = fminf(vk.tileBox[0], v[i].x);
-        vk.tileBox[1] = fminf(vk.tileBox[1], v[i].y);
-        vk.tileBox[2] = fmaxf(vk.tileBox[2], v[i].x);
-        vk.tileBox[3] = fmaxf(vk.tileBox[3], v[i].y);
+        vk.tileBox[0] = fastMinf(vk.tileBox[0], v[i].x);
+        vk.tileBox[1] = fastMinf(vk.tileBox[1], v[i].y);
+        vk.tileBox[2] = fastMaxf(vk.tileBox[2], v[i].x);
+        vk.tileBox[3] = fastMaxf(vk.tileBox[3], v[i].y);
     }
 }
 
@@ -3292,7 +3385,14 @@ static void tilePass(FrameCtx* f, VkImageView view, VkImageView second, VkPipeli
                      int fbW, int fbH, const void* constants, uint32_t constantBytes) {
     if (box.x1 <= box.x0 || box.y1 <= box.y0) return;
     VkCommandBuffer cmd = f->cmd;
-    VkRect2D area = {{box.x0, box.y0}, {(uint32_t)(box.x1 - box.x0), (uint32_t)(box.y1 - box.y0)}};
+    /* On PowerVR DXT dynamic rendering (tileMaxScale), a non-zero scissor
+     * offset clips lower rows (such as the wide target's second buffer),
+     * dropping geometry on alternating frames. Keep the full attachment as
+     * both render area and scissor there; the fragment shaders still enforce
+     * each primitive's clip rectangle. Adreno and Mali keep the tight box. */
+    VkRect2D area = vk.tileMaxScale
+        ? (VkRect2D){{0, 0}, {(uint32_t)fbW, (uint32_t)fbH}}
+        : (VkRect2D){{box.x0, box.y0}, {(uint32_t)(box.x1 - box.x0), (uint32_t)(box.y1 - box.y0)}};
     VkDescriptorSet roaaSet = VK_NULL_HANDLE;
     if (vk.tileRoaa) {
         VkRenderPass pass = layout == vk.pipelineLayout ? vk.roaa.pass16
@@ -4587,6 +4687,7 @@ uint64_t gvkDirectPasses(void) { return vk.direct.passes; }
  * (hires.c hiresSceneEdgesNow): it orders pixels through the lists, where multisampling costs
  * about twice what those passes do, and has every build for it. */
 int gvkSceneEdges(void) { return vk.orderedEnabled && vk.direct.state > 0 && vk.direct.smooth; }
+int gvkAnisotropySupported(void) { return !vk.noAnisotropy; }
 int gpuPresentFormat(void) { return (int)vk.presentFormat; }
 int gpuHdrRequested(void) { return settingsBool("hdr_output", 0); }
 void gpuSetHdrRequested(int on) {
@@ -4668,7 +4769,7 @@ static int resMake(void) {
      * full re-upload in one vblank (about 80 ms on the game thread: xg-2fy.2). */
     /* The cache may be allocated during boot, before the configured display
      * copy has been made. Size it from the settings in that case. */
-    long initialMb = hiresAnisotropy() && hiresUpscale() != 1 &&
+    long initialMb = hiresAnisotropy() && gvkAnisotropySupported() && hiresUpscale() != 1 &&
                      textureUsePack(PC_TEX_3D) && texturePackActive() ? 128 : 64;
     for (mb = mb < initialMb ? mb : initialMb; mb >= 1; mb /= 2) {
         if (deviceBuffer(&vk.resBuf, &vk.resMem, (VkDeviceSize)mb << 20,
@@ -5072,7 +5173,9 @@ void gpuPackPrepare(void) {
         if (f->resStage.buffer == VK_NULL_HANDLE) {
             createHostBuffer(&f->resStage, RES_STAGE_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0);
         }
-        if (f->resStage.map != NULL) memset(f->resStage.map, 0, RES_STAGE_BYTES); /* its pages, now */
+        if (f->resStage.map != NULL) {
+            for (size_t off = 0; off < RES_STAGE_BYTES; off += 4096) f->resStage.map[off] = 0;
+        }
     }
 }
 
@@ -8247,10 +8350,6 @@ static VkRect2D hiBatchScissor(const HiVertex* vertices, uint32_t count, int n, 
     return (VkRect2D){{x0*n, y0*n}, {(uint32_t)(x1-x0+1)*n, (uint32_t)(y1-y0+1)*n}};
 }
 
-/* Inline min/max for finite screen coordinates without libm PLT calls. */
-static inline float fastMinf(float a, float b) { return a < b ? a : b; }
-static inline float fastMaxf(float a, float b) { return a > b ? a : b; }
-
 /* MSAA submits the run again for each scratch band. Limit the band to the
  * geometry as well as the draw clip, especially for small runs mixed into
  * a full-screen scene. Round outward on the native grid so every coarse
@@ -8391,8 +8490,8 @@ typedef struct {
 
 /* Adds triangle t to the pass, or 0: it needs a pass of its own. */
 static int hiShiftBoxesAdd(HiShiftBoxes* s, const HiVertex* t) {
-    float x0 = fminf(t[0].x, fminf(t[1].x, t[2].x)) - 1, x1 = fmaxf(t[0].x, fmaxf(t[1].x, t[2].x)) + 1;
-    float y0 = fminf(t[0].y, fminf(t[1].y, t[2].y)) - 1, y1 = fmaxf(t[0].y, fmaxf(t[1].y, t[2].y)) + 1;
+    float x0 = fastMinf(t[0].x, fastMinf(t[1].x, t[2].x)) - 1, x1 = fastMaxf(t[0].x, fastMaxf(t[1].x, t[2].x)) + 1;
+    float y0 = fastMinf(t[0].y, fastMinf(t[1].y, t[2].y)) - 1, y1 = fastMaxf(t[0].y, fastMaxf(t[1].y, t[2].y)) + 1;
     int own = -1;
     for (int i = 0; i < s->count; i++) {
         if (s->box[i].shift == t[0].rasterShift) own = i;
@@ -8405,8 +8504,8 @@ static int hiShiftBoxesAdd(HiShiftBoxes* s, const HiVertex* t) {
         s->box[own].x0 = x0; s->box[own].y0 = y0; s->box[own].x1 = x1; s->box[own].y1 = y1;
         return 1;
     }
-    s->box[own].x0 = fminf(s->box[own].x0, x0); s->box[own].y0 = fminf(s->box[own].y0, y0);
-    s->box[own].x1 = fmaxf(s->box[own].x1, x1); s->box[own].y1 = fmaxf(s->box[own].y1, y1);
+    s->box[own].x0 = fastMinf(s->box[own].x0, x0); s->box[own].y0 = fastMinf(s->box[own].y0, y0);
+    s->box[own].x1 = fastMaxf(s->box[own].x1, x1); s->box[own].y1 = fastMaxf(s->box[own].y1, y1);
     return 1;
 }
 
@@ -8822,17 +8921,16 @@ static int SDLCALL hiMsaaBuildRun(void* unused) {
         }
     }
     int workers = 0;
-    SDL_Thread* threads[3] = {NULL, NULL, NULL};
-    if (!closingDevice() && pool.count > 1 && SDL_GetNumLogicalCPUCores() >= 4 && !vk.failTest) {
-        int want = pool.count - 1;
-        if (want > 3) want = 3;
-        for (int i = 0; i < want; ++i) {
-            threads[i] = hostThreadCreate(hiMsaaDrawWorker, "scene MSAA worker", &pool);
-            if (threads[i]) workers++;
-        }
+    SDL_Thread* threads[5] = {NULL};
+    int want = (!closingDevice() && pool.count > 1 && vkParallelPipelines()) ? pool.count - 1 : 0;
+    int cap = (vk.intelMesa && pipelineCacheTaken() == 0 && SDL_GetNumLogicalCPUCores() >= 8) ? 5 : 3;
+    if (want > cap) want = cap;
+    for (int i = 0; i < want; ++i) {
+        threads[i] = hostThreadCreate(hiMsaaDrawWorker, "scene MSAA worker", &pool);
+        if (threads[i]) workers++;
     }
     hiMsaaDrawWorker(&pool);
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < want; ++i)
         if (threads[i]) SDL_WaitThread(threads[i], NULL);
     (void)workers;
     msaaBuild.elapsed = SDL_GetTicksNS() - start;
@@ -10333,6 +10431,7 @@ static void drawHiBatch(FrameCtx* f, int wide) {
             VkDeviceSize at = offset + (size_t)first * sizeof(*v);
             uint32_t run = end - first;
             VkPipeline aaPipeline = scene && samples ? hiMsaaPipeline(samples, depthSet != VK_NULL_HANDLE, coarse, wide) : VK_NULL_HANDLE;
+            if (!aaPipeline && coarse && (depthSet ? !sceneCoarseEnsure() : !hiCoarseEnsure())) coarse = 0;
             if (aaPipeline) {
                 HiDrawConstants draw = c;
                 draw.rasterScale = coarse ? raster : n;
@@ -10374,6 +10473,7 @@ static void drawHiBatch(FrameCtx* f, int wide) {
         raster = n / 2;
         anyCoarse = hiBatchCoarseRuns(src, count, coarseMark);
     }
+    if (anyCoarse && (sceneDepth ? !sceneCoarseEnsure() : !hiCoarseEnsure())) anyCoarse = 0;
     if (vk.env.hiresStats) { /* what ends the coarse runs: the batch's triangles by class */
         uint32_t cls[8] = {0}, runs = 0, coarseRuns = 0; uint8_t prev = 2;
         for (uint32_t i = 0; i + 2 < count; i += 3) {
@@ -11086,66 +11186,166 @@ static VkPipeline* const hiPipelines[] = {&vk.hiDrawPipeline, &vk.hiWidePipeline
                                           &vk.hiUtilPipeline};
 
 typedef struct {
+    int kind;
     int unoptimised;
-    VkResult result;
-} HiCoarseJob;
+} HiPipeTask;
 
-/* Only this job writes the four coarse handles. Each thread has its own
- * refusal state. Join before publishing, retrying or destroying any handle. */
-static int SDLCALL makeHiCoarse(void* arg) {
-    HiCoarseJob* job = arg;
-    int unoptimised = job->unoptimised;
+typedef struct {
+    HiPipeTask tasks[10];
+    int count;
+    SDL_AtomicInt next;
+    VkResult results[6];
+} HiPipePool;
+
+typedef struct {
+    HiPipePool* pool;
+    int slot;
+} HiPipeWorkerArg;
+
+static void makeHiOne(int kind, int unoptimised) {
+    const uint32_t* plain = unoptimised ? hiresFragO0Spv : hiresFragSpv;
+    size_t plainSize = unoptimised ? sizeof(hiresFragO0Spv) : sizeof(hiresFragSpv);
+    const uint32_t* wide = unoptimised ? hiresWideFragO0Spv : hiresWideFragSpv;
+    size_t wideSize = unoptimised ? sizeof(hiresWideFragO0Spv) : sizeof(hiresWideFragSpv);
     const uint32_t* coarse = unoptimised ? hiresCoarseFragO0Spv : hiresCoarseFragSpv;
     size_t coarseSize = unoptimised ? sizeof(hiresCoarseFragO0Spv) : sizeof(hiresCoarseFragSpv);
     const uint32_t* wideCoarse = unoptimised ? hiresWideCoarseFragO0Spv : hiresWideCoarseFragSpv;
     size_t wideCoarseSize = unoptimised ? sizeof(hiresWideCoarseFragO0Spv) : sizeof(hiresWideCoarseFragSpv);
-    Making before = makingBegin(VK_FAIL_HIRES, 1);
-    if (!closingDevice())
+    switch (kind) {
+    case 0:
+        vk.hiDrawPipeline = createHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
+                                             vk.interlock ? hiresInterlockFragSpv : plain,
+                                             vk.interlock ? sizeof(hiresInterlockFragSpv) : plainSize, 1);
+        break;
+    case 1:
+        vk.hiWidePipeline = createHiPipeline(hiresWideVertSpv, sizeof(hiresWideVertSpv),
+                                             vk.interlock ? hiresWideInterlockFragSpv : wide,
+                                             vk.interlock ? sizeof(hiresWideInterlockFragSpv) : wideSize, 2);
+        break;
+    case 2:
+        /* Replay submits individual triangles or proved disjoint batches. Their
+         * destinations cannot race, so per-pixel fragment locks add no ordering. */
+        vk.interpolationWidePipeline = createHiPipeline(hiresWideVertSpv, sizeof(hiresWideVertSpv), wide, wideSize, 2);
+        break;
+    case 3:
+        vk.hiUnorderedPipeline = createHiPipeline(hiresVertSpv, sizeof(hiresVertSpv), plain, plainSize, 1);
+        break;
+    case 4:
         vk.hiCoarsePipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv),
                                                vk.interlock ? hiresCoarseInterlockFragSpv : coarse,
                                                vk.interlock ? sizeof(hiresCoarseInterlockFragSpv) : coarseSize, 1);
-    if (!closingDevice())
+        break;
+    case 5:
         vk.hiCoarseUnorderedPipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv), coarse, coarseSize, 1);
-    if (!closingDevice())
+        break;
+    case 6:
         vk.hiWideCoarsePipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv),
                                                    vk.interlock ? hiresWideCoarseInterlockFragSpv : wideCoarse,
                                                    vk.interlock ? sizeof(hiresWideCoarseInterlockFragSpv) : wideCoarseSize, 2);
-    if (!closingDevice())
+        break;
+    case 7:
         vk.hiWideCoarseUnorderedPipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv), wideCoarse, wideCoarseSize, 2);
-    job->result = makingRefused();
+        break;
+    case 8:
+        vk.capturePipeline = createHiPipeline(presentVertSpv, sizeof(presentVertSpv), captureFragSpv, sizeof(captureFragSpv), 0);
+        vk.hiUtilPipeline = createHiPipeline(presentVertSpv, sizeof(presentVertSpv), hiresUtilFragSpv, sizeof(hiresUtilFragSpv), 0);
+        break;
+    }
+}
+
+static int SDLCALL hiPipeWorker(void* arg) {
+    HiPipeWorkerArg* a = arg;
+    HiPipePool* pool = a->pool;
+    Making before = makingBegin(VK_FAIL_HIRES, 1);
+    for (;;) {
+        if (closingDevice()) break;
+        int idx = SDL_AddAtomicInt(&pool->next, 1);
+        if (idx >= pool->count) break;
+        makeHiOne(pool->tasks[idx].kind, pool->tasks[idx].unoptimised);
+    }
+    pool->results[a->slot] = makingRefused();
     makingEnd(before);
+    return 0;
+}
+
+static VkResult runHiPipePool(HiPipePool* pool, int parallel) {
+    int cores = SDL_GetNumLogicalCPUCores();
+    int want = (parallel && vkParallelPipelines() && pool->count > 1) ? pool->count - 1 : 0;
+    if (want > 5) want = 5;
+    if (want > cores - 1) want = cores - 1;
+    SDL_Thread* threads[5] = {NULL};
+    HiPipeWorkerArg args[6];
+    for (int i = 0; i < 6; ++i) {
+        pool->results[i] = VK_SUCCESS;
+        args[i] = (HiPipeWorkerArg){pool, i};
+    }
+    int spawned = 0;
+    for (int i = 0; i < want; ++i) {
+        threads[i] = hostThreadCreate(hiPipeWorker, "xg-hi-pipe", &args[i + 1]);
+        if (threads[i]) spawned++;
+    }
+    hiPipeWorker(&args[0]);
+    for (int i = 0; i < want; ++i)
+        if (threads[i]) SDL_WaitThread(threads[i], NULL);
+    VkResult r = VK_SUCCESS;
+    for (int i = 0; i <= want; ++i) {
+        if (pool->results[i] != VK_SUCCESS) { r = pool->results[i]; break; }
+    }
+    (void)spawned;
+    return r;
+}
+
+static int hiWantCoarseStartup(void) {
+    return hiresCoarseLarge() || hiresSceneScale() > 0 || vk.failTest != 0;
+}
+
+static void destroyHiCoarsePipelines(void) {
+    VkPipeline* const coarse[4] = {&vk.hiCoarsePipeline, &vk.hiCoarseUnorderedPipeline,
+                                   &vk.hiWideCoarsePipeline, &vk.hiWideCoarseUnorderedPipeline};
+    for (int i = 0; i < 4; ++i) {
+        if (*coarse[i] != VK_NULL_HANDLE) vkDestroyPipeline(vk.device, *coarse[i], NULL);
+        *coarse[i] = VK_NULL_HANDLE;
+    }
+}
+
+int hiCoarseEnsure(void) {
+    if (vk.hiCoarsePipeline && vk.hiCoarseUnorderedPipeline &&
+        vk.hiWideCoarsePipeline && vk.hiWideCoarseUnorderedPipeline) return 1;
+    if (vk.hiCoarseFailed || vk.hiUnavailable || closingDevice()) return 0;
+    int unoptimised = vk.hiUnoptimised;
+    HiPipePool pool = {0};
+    for (int k = 4; k <= 7; ++k) pool.tasks[pool.count++] = (HiPipeTask){k, unoptimised};
+    VkResult r = runHiPipePool(&pool, 1);
+    if (r != VK_SUCCESS && !unoptimised && !closingDevice()) {
+        destroyHiCoarsePipelines();
+        HiPipePool retry = {0};
+        for (int k = 4; k <= 7; ++k) retry.tasks[retry.count++] = (HiPipeTask){k, 1};
+        r = runHiPipePool(&retry, 0);
+    }
+    if (r == VK_SUCCESS && !closingDevice() && vk.hiCoarsePipeline && vk.hiCoarseUnorderedPipeline &&
+        vk.hiWideCoarsePipeline && vk.hiWideCoarseUnorderedPipeline) return 1;
+    destroyHiCoarsePipelines();
+    vk.hiCoarseFailed = 1;
     return 0;
 }
 
 /* The group made, the four plain fragment shaders as spirv-opt left them or, unoptimised, as glslc wrote them
  * (gpu.cmake: the same source); the first refusal of any. */
 static VkResult makeHiPipelines(int unoptimised, int parallel) {
-    HiCoarseJob coarse = {unoptimised, VK_SUCCESS};
     uint64_t start = SDL_GetTicksNS();
-    SDL_Thread* worker = parallel ? hostThreadCreate(makeHiCoarse, "xg-hi-coarse", &coarse) : NULL;
-    const uint32_t* plain = unoptimised ? hiresFragO0Spv : hiresFragSpv;
-    size_t plainSize = unoptimised ? sizeof(hiresFragO0Spv) : sizeof(hiresFragSpv);
-    const uint32_t* wide = unoptimised ? hiresWideFragO0Spv : hiresWideFragSpv;
-    size_t wideSize = unoptimised ? sizeof(hiresWideFragO0Spv) : sizeof(hiresWideFragSpv);
-    Making before = makingBegin(VK_FAIL_HIRES, 1);
-    vk.hiDrawPipeline = createHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
-                                         vk.interlock ? hiresInterlockFragSpv : plain,
-                                         vk.interlock ? sizeof(hiresInterlockFragSpv) : plainSize, 1);
-    vk.hiWidePipeline = createHiPipeline(hiresWideVertSpv, sizeof(hiresWideVertSpv),
-                                         vk.interlock ? hiresWideInterlockFragSpv : wide,
-                                         vk.interlock ? sizeof(hiresWideInterlockFragSpv) : wideSize, 2);
-    /* Replay submits individual triangles or proved disjoint batches. Their
-     * destinations cannot race, so per-pixel fragment locks add no ordering. */
-    vk.interpolationWidePipeline=createHiPipeline(hiresWideVertSpv,sizeof(hiresWideVertSpv),wide,wideSize,2);
-    vk.hiUnorderedPipeline=createHiPipeline(hiresVertSpv,sizeof(hiresVertSpv),plain,plainSize,1);
-    if (!worker) makeHiCoarse(&coarse);
-    vk.capturePipeline = createHiPipeline(presentVertSpv,sizeof(presentVertSpv),captureFragSpv,sizeof(captureFragSpv),0);
-    vk.hiUtilPipeline =
-        createHiPipeline(presentVertSpv, sizeof(presentVertSpv), hiresUtilFragSpv, sizeof(hiresUtilFragSpv), 0);
-    VkResult r = makingRefused();
-    makingEnd(before);
-    if (worker) SDL_WaitThread(worker, NULL);
-    if (r == VK_SUCCESS && coarse.result == VK_SUCCESS && !vk.interlock && !closingDevice()) {
+    HiPipePool pool = {0};
+    int wantCoarse = hiWantCoarseStartup();
+    for (int k = 0; k <= 3; ++k) pool.tasks[pool.count++] = (HiPipeTask){k, unoptimised};
+    if (wantCoarse) {
+        for (int k = 4; k <= 7; ++k) pool.tasks[pool.count++] = (HiPipeTask){k, unoptimised};
+    }
+    pool.tasks[pool.count++] = (HiPipeTask){8, unoptimised};
+    VkResult r = runHiPipePool(&pool, parallel);
+    if (r == VK_SUCCESS && !vk.interlock && !closingDevice()) {
+        const uint32_t* plain = unoptimised ? hiresFragO0Spv : hiresFragSpv;
+        size_t plainSize = unoptimised ? sizeof(hiresFragO0Spv) : sizeof(hiresFragSpv);
+        const uint32_t* wide = unoptimised ? hiresWideFragO0Spv : hiresWideFragSpv;
+        size_t wideSize = unoptimised ? sizeof(hiresWideFragO0Spv) : sizeof(hiresWideFragSpv);
         Making optBefore = makingBegin(VK_FAIL_HIRES, 1);
         vk.hiDrawNative = createHiPipelineNative(hiresVertSpv, sizeof(hiresVertSpv), plain, plainSize, 3, 0);
         if (!closingDevice())
@@ -11154,8 +11354,8 @@ static VkResult makeHiPipelines(int unoptimised, int parallel) {
     }
     if (parallel)
         gpuLog("vulkan: hi-res pipeline groups in %.0f ms (%s)", (double)(SDL_GetTicksNS() - start) / 1e6,
-               worker ? "parallel" : "serial");
-    return r == VK_SUCCESS ? coarse.result : r;
+               vkParallelPipelines() ? "parallel" : "serial");
+    return r;
 }
 
 static void destroyHiPipelines(void) {
@@ -11188,6 +11388,7 @@ static void createHiPipelines(int parallel) {
         return;
     }
     if (r == VK_SUCCESS) {
+        vk.hiUnoptimised = unoptimised;
         if (unoptimised) gpuLog("vulkan: hi-res with the plain shaders unoptimised");
         return;
     }
@@ -11321,15 +11522,16 @@ static void createFrames(int share) {
         VK_CHECK(vkAllocateDescriptorSets(vk.device, &mai, &f->movieSet));
         writeMovieSet(f);
         mai.descriptorPool = vk.interpolationPool;
-        for (int k = 0; k <= INTERP_FRAMES; k++) {
-            mai.pSetLayouts = &vk.setLayout;
-            VK_CHECK(vkAllocateDescriptorSets(vk.device, &mai, &f->interpolationSet[k]));
-            mai.pSetLayouts = &vk.movieSetLayout;
-            VK_CHECK(vkAllocateDescriptorSets(vk.device, &mai, &f->interpolationPicture[k]));
-        }
-        mai.pSetLayouts = &vk.setLayout;
-        for (int k = INTERP_FRAMES+1; k < INTERP_SETS; k++)
-            VK_CHECK(vkAllocateDescriptorSets(vk.device, &mai, &f->interpolationSet[k]));
+        VkDescriptorSetLayout setLayouts[INTERP_SETS];
+        for (int k = 0; k < INTERP_SETS; k++) setLayouts[k] = vk.setLayout;
+        mai.descriptorSetCount = INTERP_SETS;
+        mai.pSetLayouts = setLayouts;
+        VK_CHECK(vkAllocateDescriptorSets(vk.device, &mai, f->interpolationSet));
+        VkDescriptorSetLayout picLayouts[INTERP_FRAMES + 1];
+        for (int k = 0; k <= INTERP_FRAMES; k++) picLayouts[k] = vk.movieSetLayout;
+        mai.descriptorSetCount = INTERP_FRAMES + 1;
+        mai.pSetLayouts = picLayouts;
+        VK_CHECK(vkAllocateDescriptorSets(vk.device, &mai, f->interpolationPicture));
         if (gt.on) {
             VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
