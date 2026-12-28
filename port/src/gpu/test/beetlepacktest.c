@@ -51,6 +51,10 @@ static void move(int sx, int sy, int dx, int dy, int w, int h) {
     for (int j = 0; j < h; ++j) memmove(&vramShadow[dy + j][dx], &vramShadow[sy + j][sx], (size_t)w * 2);
     vramMarkCopied((VRect){dx, dy, dx + w - 1, dy + h - 1}, 0);
 }
+static void store(int x, int y, int w, int h, uint16_t* dst) {
+    for (int j = 0; j < h; ++j) memcpy(dst + (size_t)j * (size_t)w, &vramShadow[y + j][x], (size_t)w * 2);
+    beetleTrackStore(x, y, w, h, dst);
+}
 static uint32_t seed = 12345;
 static uint16_t rnd(void) {
     seed = seed * 1664525u + 1013904223u;
@@ -287,7 +291,7 @@ int main(int argc, char** argv) {
         CHECK(owner(515, 257, &crc, &ux, &uy) && ux == 3 && uy == 1);
     }
 
-    /* Palettes: named by the entries their one upload sent; 'missing' otherwise. */
+    /* Palettes: named by the entries their owning uploads sent; 'missing' when any entry is unowned. */
     {
         uint32_t crc = 0;
         load(0, 480, 16, 1, P1);
@@ -295,10 +299,13 @@ int main(int argc, char** argv) {
         load(16, 480, 16, 1, P2);
         uint16_t one = 0x1234;
         load(19, 480, 1, 1, &one);
-        CHECK(!beetlePaletteName((uint16_t)(480 << 6 | 1), 16, &crc));
+        uint16_t p2mod[16];
+        memcpy(p2mod, P2, sizeof(p2mod));
+        p2mod[3] = one;
+        CHECK(beetlePaletteName((uint16_t)(480 << 6 | 1), 16, &crc) && crc == beetleCrc(p2mod, 16));
         load(32, 480, 8, 1, P2);
         load(40, 480, 8, 1, P2 + 8);
-        CHECK(!beetlePaletteName((uint16_t)(480 << 6 | 2), 16, &crc));
+        CHECK(beetlePaletteName((uint16_t)(480 << 6 | 2), 16, &crc) && crc == p2);
         load(48, 480, 16, 1, P2);
         vramShadow[480][51] ^= 0x7FFF; /* a drawing over an entry: the name stands */
         CHECK(beetlePaletteName((uint16_t)(480 << 6 | 3), 16, &crc) && crc == p2);
@@ -306,6 +313,18 @@ int main(int argc, char** argv) {
         CHECK(beetlePaletteName((uint16_t)(481 << 6 | 16), 256, &crc) && crc == beetleCrc(Pw + 256, 256));
         load(0, 482, 128, 1, Pw); /* 8-bit: 128 entries owned, 128 not */
         CHECK(!beetlePaletteName((uint16_t)(482 << 6), 256, &crc));
+        /* 8-bit partial overwrites (field compass 128+128 and Gear reticle 1+198+57). */
+        uint16_t combined[256];
+        load(0, 483, 256, 1, Pw);
+        load(0, 483, 128, 1, Pw + 256);
+        memcpy(combined, Pw + 256, 128 * 2);
+        memcpy(combined + 128, Pw + 128, 128 * 2);
+        CHECK(beetlePaletteName((uint16_t)(483 << 6), 256, &crc) && crc == beetleCrc(combined, 256));
+        load(0, 484, 256, 1, Pw);
+        load(1, 484, 198, 1, Pw + 200);
+        memcpy(combined, Pw, 256 * 2);
+        memcpy(combined + 1, Pw + 200, 198 * 2);
+        CHECK(beetlePaletteName((uint16_t)(484 << 6), 256, &crc) && crc == beetleCrc(combined, 256));
     }
 
     const uint16_t clut1 = (uint16_t)(480 << 6 | 0), clut3 = (uint16_t)(480 << 6 | 3);
@@ -334,6 +353,57 @@ int main(int argc, char** argv) {
         load(768, 64, 16, 16, T1);
         TextureRequest moved = {(uint16_t)(768 / 64), clut1, 0, 0, 64, 64, 16, 0, 0};
         CHECK(texturePackSample(textureCacheGet(moved), moved, 0, &s) && s.scale == 2 && s.v == 64);
+        /* StoreImage -> overwrite -> LoadImage preserves original upload ownership (same place or moved). */
+        uint16_t* saved = malloc(64 * 64 * 2);
+        CHECK(saved != NULL);
+        store(768, 64, 64, 64, saved);
+        fill(768, 64, 64, 64);
+        uint32_t ocrc = 0;
+        int oux = 0, ouy = 0;
+        CHECK(!owner(769, 65, &ocrc, &oux, &ouy));
+        load(768, 64, 64, 64, saved);
+        CHECK(owner(769, 65, &ocrc, &oux, &ouy) && ocrc == beetleCrc(T1, 256) && oux == 1 && ouy == 1);
+        CHECK(texturePackSample(textureCacheGet(moved), moved, 0, &s) && s.scale == 2 && s.v == 64);
+        /* Restored to another rectangle (as the field menu backup does): ownership moves with it. */
+        load(704, 128, 64, 64, saved);
+        CHECK(owner(705, 129, &ocrc, &oux, &ouy) && ocrc == beetleCrc(T1, 256) && oux == 1 && ouy == 1);
+        /* Modified pixels do not reuse the stashed ownership. */
+        saved[0] ^= 1;
+        load(704, 128, 64, 64, saved);
+        CHECK(owner(705, 129, &ocrc, &oux, &ouy) && ocrc != beetleCrc(T1, 256));
+        free(saved);
+    }
+    /* Large Beetle sheet (>1M decoded pixels, small compressed file): loads asynchronously on the
+     * loader threads instead of blocking the game thread, and crops small patches for the GPU. */
+    {
+        static uint16_t Big[64 * 204];
+        fillRandom(Big, 64 * 204, 1);
+        uint32_t bigCrc = beetleCrc(Big, 64 * 204);
+        uint32_t p256 = beetleCrc(Pw + 256, 256);
+        CHECK(named(path, sizeof(path), "%x-%x.png", bigCrc, p256));
+        /* 1024x1632 (128x204 8-bit at 8x = 1.67M pixels, < 20 KB compressed PNG on disk). */
+        CHECK(png(path, 1024, 1632, GREEN, NULL, 0));
+        texturePackReload();
+        load(0, 481, 512, 1, Pw);
+        load(960, 52, 64, 204, Big);
+        uint16_t clut256 = (uint16_t)(481 << 6 | 16);
+        TextureRequest fullReq = {(uint16_t)(960 / 64 | 1 << 7), clut256, 0, 0, 52, 128, 204, 0, 0};
+        TextureRequest smallPatch = {(uint16_t)(960 / 64 | 1 << 7), clut256, 0, 16, 84, 32, 24, 0, 0};
+        const DecodedTexture* bd = textureCacheGet(fullReq);
+        CHECK(bd != NULL);
+        /* First draw queues background decode and stays native until ready. */
+        CHECK(!texturePackSample(bd, smallPatch, 0, &s));
+        for (int tries = 0; tries < 1000 && texturePackPreloadPending() > 0; ++tries) SDL_Delay(5);
+        CHECK(texturePackPreloadPending() == 0);
+        /* Once decoded, a small unwindowed patch returns a cropped sample with stable revision. */
+        CHECK(texturePackSample(bd, smallPatch, 0, &s));
+        CHECK(s.scale == 8 && s.u == 16 && s.v == 84 && s.w == 32 && s.h == 24 && s.rgba && s.rgba[1] == 255);
+        uint64_t cropRev = s.revision;
+        CHECK(texturePackSample(bd, smallPatch, 0, &s) && s.revision == cropRev);
+        /* Windowed draws keep the full uncropped sheet. */
+        TextureRequest winPatch = smallPatch;
+        winPatch.window = 1;
+        CHECK(texturePackSample(bd, winPatch, 0, &s) && s.scale == 8 && s.w == 128 && s.h == 204);
     }
     /* File rules: upper case taken; leading zero, subfolder, 3x and '<upload>.png' not; 16x taken at 8x. */
     {

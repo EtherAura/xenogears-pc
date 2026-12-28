@@ -172,8 +172,14 @@ class RuleTests(unittest.TestCase):
                 self.assertIn("both-engines", chosen)
                 self.assertNotIn("four-part-start", chosen)
                 self.assertEqual(left["four-part-start"], tool)
+        for tool in ("tools/state_compat.py", "tools/state_corpus.py"):
+            with self.subTest(tool=tool):
+                chosen, left = changed.gates([tool])
+                self.assertIn("state-compat", chosen)
+                self.assertNotIn("state-compat-four-part", chosen)
+                self.assertEqual(left["state-compat-four-part"], tool)
         chosen, left = changed.gates(["tools/engine_part.py"])
-        for gate in ("payload-four-part", "four-part-start"):
+        for gate in ("payload-four-part", "four-part-start", "state-compat-four-part"):
             self.assertIn(gate, chosen)
             self.assertNotIn(gate, left)
 

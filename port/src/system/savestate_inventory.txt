@@ -648,6 +648,8 @@ system/pad.c padLogChecked host the pad log file
 system/pad.c padLogLast host the pad log file
 system/pad.c padOwner host which process's window owns the gamepads now (focus and release handoff): live, never loaded
 system/pad.c sessionWindowOpen host whether a separate session window is open now (padSessionWindow): live, never loaded
+system/pad.c sparePads host the controllers waiting for a free port: live, never loaded
+system/pad.c spareCount host how many controllers wait for a free port: live, never loaded
 system/quit.c * host quitting
 system/quit_at.c * host XG_QUIT_AT (its event handled by quitAtStateIo)
 system/photo.c * host the wish, held picture, step function and draw deadline

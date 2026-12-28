@@ -1454,6 +1454,17 @@ int pcVersusCallPartyGear(int slot) {
     return 1;
 }
 
+/* Where an enemy's Gear stands: its own position while no Gear is on it, else the lowest free one of the 8. */
+static s32 freeEnemyGearPosition(s32 own) {
+    const sBattleSlotLayout* rows = &battleSlotLayout[0x18];
+    s32 i;
+    if (rows[own].m0_count == 0) return own;
+    for (i = 0; i < 8; i++) {
+        if (rows[i].m0_count == 0) return i;
+    }
+    return own; /* never: at most five enemies fight */
+}
+
 static int mountEnemyGear(u8 slot) {
     const u8* controls;
     const u8* model;
@@ -1483,10 +1494,13 @@ static int mountEnemyGear(u8 slot) {
     entity->mA4_gear.m60_hp = entity->mA4_gear.m64_maxHp;
     entity->m15A_flags |= 0x80;
     visual->m4_isGear = 0x80;
+    position = freeEnemyGearPosition(position);
     visual->m0_positionSlot = position;
     visual->m1_indexInSlot = 0;
     visual->mA_X = battleMechaInitData->m100_gearPositions[position][side].vx;
     visual->mC_Z = battleMechaInitData->m100_gearPositions[position][side].vy;
+    /* Reserved as the loader does, so no other Gear moves onto it. The place on foot stays reserved for the exit. */
+    battleSlotLayout[0x18 + position].m0_count = battleSlotLayout[0x18 + position].m1_mask = 1;
     apConfigArray[slot].m1_gearState = 1;
     for (i = 0; i < 4; i++) {
         monstersScriptsEntities[m].m0_scripts[i] = scripts[i] == 0xFFFF ? NULL : (u8*)scripts + scripts[i];
@@ -1510,6 +1524,7 @@ static int mountEnemyGear(u8 slot) {
 static void exitEnemyGear(u8 slot) {
     u8 m = slot - 3;
     EnemyGearState* saved = &enemyGear[m];
+    markEnemyDead(slot); /* Release the Gear's position first: its visual and m1_gearState, reset below, name it. */
     saved->gear = battleEntities.m0_entities[slot];
     saved->gearScript = monstersScriptsEntities[m];
     saved->gearStatus = unknownMonsterStatus0[m];

@@ -14,6 +14,13 @@ enum { HEADER = 2048, PROGRAM = 4096, EXE = HEADER + PROGRAM, LOAD = 0x16000, LE
 enum Kind { GZIP, ZLIB, ZSTD, NO_SIZE };
 static const char* const kinds[] = {"gzip", "zlib", "Zstandard", "Zstandard"};
 static const char unknown[] = "This save state is packed in a way the port does not know.";
+#ifdef VERSION_JP
+static const char serial[] = "SLUS_006.64";
+static const char otherRelease[] = "This is a US save state (SLUS_006.64).";
+#else
+static const char serial[] = "SLPS_011.60";
+static const char otherRelease[] = "This is a Japanese save state (SLPS_011.60).";
+#endif
 
 static void put32(uint8_t* p, uint32_t v) {
     for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i));
@@ -29,9 +36,10 @@ static void append(Ps1StateBytes* file, const void* src, size_t n) {
     file->size += n;
 }
 
-/* Stored DEFLATE and raw Zstandard blocks. The short program fits in
- * one block, so a probe of the packed bytes alone can be misleading. */
-static Ps1StateBytes pack(enum Kind kind, const uint8_t* data, size_t size, size_t prefix) {
+/* The short program fits in one stored or raw block, so a probe of the
+ * packed bytes alone can be misleading. Optionally compress one zero. */
+static Ps1StateBytes packBlocks(enum Kind kind, const uint8_t* data, size_t size, size_t prefix,
+                                size_t compressedAt) {
     Ps1StateBytes file = {0};
     append(&file, NULL, prefix);
     const uint8_t gzip[] = {31, 139, 8, 0, 0, 0, 0, 0, 0, 255};
@@ -46,6 +54,19 @@ static Ps1StateBytes pack(enum Kind kind, const uint8_t* data, size_t size, size
         append(&file, zstd, sizeof zstd);
     }
     for (size_t i = 0; i < size;) {
+        if (i == compressedAt) {
+            if (data[i++] != 0) abort();
+            if (kind == GZIP || kind == ZLIB) {
+                /* Non-final fixed block, literal zero, end code (18 bits).
+                 * The next stored block's three zero bits share the last byte. */
+                const uint8_t fixed[] = {0x62, 0};
+                append(&file, fixed, sizeof fixed);
+            } else {
+                /* A compressed block with one raw literal and no sequences. */
+                const uint8_t compressed[] = {28, 0, 0, 8, 0, 0};
+                append(&file, compressed, sizeof compressed);
+            }
+        }
         uint32_t n = size - i > 65535 ? 65535 : (uint32_t)(size - i);
         uint8_t header[5] = {i + n == size};
         if (kind == GZIP || kind == ZLIB) {
@@ -73,6 +94,10 @@ static Ps1StateBytes pack(enum Kind kind, const uint8_t* data, size_t size, size
         append(&file, trailer, sizeof trailer);
     }
     return file;
+}
+
+static Ps1StateBytes pack(enum Kind kind, const uint8_t* data, size_t size, size_t prefix) {
+    return packBlocks(kind, data, size, prefix, size);
 }
 
 static int found(const Ps1StateBytes* state, const uint8_t* exe, const char* kind, size_t offset,
@@ -130,6 +155,181 @@ static int formats(const Ps1StateBytes* plain, const uint8_t* exe) {
         }
     }
     return 0;
+}
+
+/* LOAD is beyond the prefix. After checking the file header a successful
+ * probe checks the rest of that prefix for displaced DEFLATE headers. */
+static size_t ramPrefix(size_t offset) {
+    return offset < 65536 ? 65536 - offset : 0;
+}
+
+static int verifyCost(const Ps1StateBytes* file, const uint8_t* exe, size_t expected,
+                      const char* kind, size_t offset) {
+    int failures = 0;
+    size_t walked, headers, verified;
+    Ps1StateFacts facts;
+    const char* why = ps1StateSearchCounted(file, exe + HEADER, PROGRAM, LOAD, &facts, &walked, &headers, &verified);
+    if (kind) expected += ramPrefix(offset);
+    EXPECTF(verified == expected, "expected %zu verified bytes, got %zu", expected, verified);
+    if (!kind) {
+        EXPECT(walked < PS1_WALK_LIMIT && headers < PS1_HEADER_LIMIT);
+        EXPECTF(why && !strcmp(why, unknown), "got %s", why ? why : "success");
+    } else {
+        EXPECTF(!why, "got %s", why);
+        EXPECT(!why && facts.packing[0].kind && !strcmp(facts.packing[0].kind, kind));
+        EXPECT(!why && facts.field == 317 && facts.memoryOffset == offset);
+        EXPECT(verified < PS1_VERIFY_LIMIT);
+    }
+    return failures;
+}
+
+static int mixedBlocks(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    for (int kind = GZIP; kind <= ZSTD; kind++) {
+        for (size_t at = 0; at <= 65535; at += 65535) {
+            Ps1StateBytes file = packBlocks(kind, plain->data, plain->size, 37, at);
+            EXPECTF(!found(&file, exe, kinds[kind], 37, 1, NULL), "%s compressed at %zu", kinds[kind], at);
+            /* Stored block headers make the input larger than the output. */
+            size_t cost = kind == ZSTD ? 0 : 4096 + file.size - 37 - (kind == GZIP ? 18 : 6);
+            EXPECT(!verifyCost(&file, exe, cost, kinds[kind], LEAD));
+            free(file.data);
+        }
+        /* The second piece starts beyond the prefix. Its program is
+         * visible but the whole RAM image needs both pieces. */
+        size_t split = 70000;
+        Ps1StateBytes first = pack(kind, plain->data, split, 12);
+        Ps1StateBytes second = packBlocks(kind, plain->data + split, plain->size - split, 64, 0);
+        append(&first, second.data, second.size);
+        free(second.data);
+        EXPECTF(!found(&first, exe, kinds[kind], 12, 2, NULL), "%s mixed second piece", kinds[kind]);
+        free(first.data);
+    }
+    return failures;
+}
+
+/* The same state just over the first bound, once with the input hitting
+ * the bound first and once with the output hitting it first. */
+static int verifyRetries(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    const size_t first = 4 * 1024 * 1024, size = first + 1;
+    uint8_t* data = calloc(1, size);
+    CHECK(data);
+    memcpy(data, plain->data, plain->size);
+    const size_t prefix = 512;
+    Ps1StateBytes large = packBlocks(GZIP, data, size, prefix, 0);
+    size_t body = large.size - prefix - 18;
+    EXPECT(body > first);
+    EXPECT(!verifyCost(&large, exe, 2 * 4096 + first + body, "gzip", LEAD));
+
+    /* Replace the first 517 zeros with a fixed block containing one
+     * literal and two copies of length 258 at distance one. The end code
+     * shares the next byte with the non-final stored block header. */
+    const uint8_t run[] = {0x62, 0x18, 0x05, 0xA3, 0};
+    Ps1StateBytes small = pack(GZIP, data + 517, size - 517, prefix + sizeof run);
+    memcpy(small.data + prefix, large.data + prefix, 10);
+    memcpy(small.data + prefix + 10, run, sizeof run);
+    memcpy(small.data + small.size - 8, large.data + large.size - 8, 8);
+    EXPECT(small.size - prefix - 10 < first);
+    /* The program moves back by 517 bytes, less the gzip header, fixed
+     * block and two stored headers. RAM now appears to start before gzip. */
+    size_t shift = 517 - (10 + sizeof run + 2 * 5) - LEAD;
+    EXPECT(!verifyCost(&small, exe, shift + 1 + 2 * 4096 + first + size, "gzip", LEAD));
+    EXPECT(!found(&small, exe, "gzip", prefix, 1, NULL));
+    free(small.data);
+    free(large.data);
+    free(data);
+    return failures;
+}
+
+/* Both the gzip extra field and the zlib header end at the same fixed
+ * block. Non-final stored blocks then run right to the end of plain RAM. */
+static int shortStarts(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    Ps1StateBytes file = {0};
+    append(&file, plain->data, plain->size);
+    const uint8_t starts[] = {31, 139, 8, 4, 0, 0, 0, 0, 0, 255, 2, 0, 0x78, 1, 0x62, 0};
+    memcpy(file.data, starts, sizeof starts);
+    size_t last = 0;
+    for (size_t at = sizeof starts; at + 5 <= file.size;) {
+        uint32_t len = file.size - at - 5;
+        if (len > 65535) len = 65535;
+        last = at;
+        file.data[at] = 0;
+        put32(file.data + at + 1, len | (~len << 16));
+        at += 5 + len;
+    }
+    EXPECT(!verifyCost(&file, exe, 2 * (4096 + 4 * 1024 * 1024), "plain", LEAD));
+    /* A complete body with a missing or wrong trailer is still ambiguous. */
+    file.data[last] = 1;
+    EXPECT(!found(&file, exe, "plain", 0, 0, NULL));
+    const uint8_t wrong[] = {255, 255, 255, 255, 0, 0, 0, 0};
+    append(&file, wrong, sizeof wrong);
+    EXPECT(!found(&file, exe, "plain", 0, 0, NULL));
+    free(file.data);
+    return failures;
+}
+
+static int chanceStarts(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    for (int packed = 0; packed <= 1; packed++) {
+        /* Leave the last of the 64 stream tries for the real member. */
+        size_t count = packed ? 63 : 1024;
+        Ps1StateBytes file = {0};
+        if (packed) file = packBlocks(GZIP, plain->data, plain->size, count * 16, 0);
+        else {
+            append(&file, NULL, count * 16);
+            append(&file, plain->data, plain->size);
+        }
+        for (size_t i = 0; i < count; i++) {
+            uint8_t* p = file.data + i * 16;
+            const uint8_t gzip[] = {31, 139, 8};
+            const uint8_t zlib[] = {0x78, 0x9C};
+            if (i & 1) memcpy(p, gzip, sizeof gzip);
+            else memcpy(p, zlib, sizeof zlib);
+            /* Alternate invalid stored lengths with dynamic blocks
+             * claiming too many literal codes in their first three bytes. */
+            if (i & 2) p[(i & 1) ? 10 : 2] = 0xFD;
+        }
+        if (packed) EXPECT(!found(&file, exe, "gzip", count * 16, 1, NULL));
+        else {
+            /* A stored length inside RAM reaches the program by chance.
+             * Its four trailer bytes cannot be an Adler-32. */
+            size_t ram = count * 16 + LEAD;
+            const uint8_t stored[] = {0x78, 1, 1, 255, 255, 0, 0};
+            size_t at = ram + 45000;
+            memcpy(file.data + at, stored, sizeof stored);
+            memset(file.data + at + sizeof stored + 65535, 255, 4);
+            size_t cost = count / 2 * (4096 + 3) + 4096 + 5 + 65535;
+            EXPECT(!verifyCost(&file, exe, cost, "plain", ram));
+        }
+        free(file.data);
+    }
+    return failures;
+}
+
+/* Each extra field ends at the same DEFLATE body. The complete, unrelated
+ * member ends before RAM. The packed search reads it just once. */
+static int verifyLimit(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    const size_t prefix = 64 + 63 * 12;
+    uint8_t* zeros = calloc(1, PS1_RAM_SIZE);
+    CHECK(zeros);
+    Ps1StateBytes file = packBlocks(GZIP, zeros, PS1_RAM_SIZE, prefix, 0);
+    free(zeros);
+    for (size_t at = 64; at < prefix; at += 12) {
+        size_t skip = prefix + 10 - at - 12;
+        const uint8_t header[] = {31, 139, 8, 4, 0, 0, 0, 0, 0, 255, skip, skip >> 8};
+        memcpy(file.data + at, header, sizeof header);
+    }
+    append(&file, plain->data, plain->size);
+    EXPECT(!verifyCost(&file, exe, PS1_VERIFY_LIMIT, NULL, 0));
+    /* The same exhausted check must not hide the other release. */
+    Ps1StateBytes other = pack(ZLIB, (const uint8_t*)serial, sizeof serial, 0);
+    memcpy(file.data, other.data, other.size);
+    free(other.data);
+    EXPECT(!refused(&file, exe, otherRelease));
+    free(file.data);
+    return failures;
 }
 
 /* A state packed in pieces, each preceded by its size. */
@@ -260,10 +460,11 @@ static int gzipHeaders(const uint8_t* exe) {
 /* NULL kind means the walk could not prove the apparent plain state safe. */
 static int walkCost(const Ps1StateBytes* file, const uint8_t* exe, size_t expected, const char* kind, size_t offset) {
     int failures = 0;
-    size_t walked, headers;
+    size_t walked, headers, verified;
     Ps1StateFacts facts;
-    const char* why = ps1StateSearchCounted(file, exe + HEADER, PROGRAM, LOAD, &facts, &walked, &headers);
+    const char* why = ps1StateSearchCounted(file, exe + HEADER, PROGRAM, LOAD, &facts, &walked, &headers, &verified);
     EXPECTF(walked == expected, "expected %zu, walked %zu", expected, walked);
+    EXPECT(verified == (kind ? ramPrefix(offset) : 0));
     if (!kind) EXPECTF(why && !strcmp(why, unknown), "got %s", why ? why : "success");
     else {
         EXPECT(!why && facts.packing[0].kind && !strcmp(facts.packing[0].kind, kind));
@@ -308,6 +509,11 @@ static int longBlocks(const Ps1StateBytes* plain, const uint8_t* exe) {
         }
         append(&file, plain->data, plain->size);
         EXPECTF(!walkCost(&file, exe, PS1_WALK_LIMIT, NULL, 0), "%s", kinds[kind]);
+        /* A short piece can identify the release even after the walk stops. */
+        Ps1StateBytes other = pack(kind, (const uint8_t*)serial, sizeof serial, 0);
+        memcpy(file.data, other.data, other.size);
+        free(other.data);
+        EXPECT(!refused(&file, exe, otherRelease));
         free(file.data);
     }
     return failures;
@@ -379,10 +585,11 @@ static void repeatFrame(Ps1StateBytes* file, uint8_t byte, size_t size) {
  * cut short. Passing facts asks for a successful search instead. */
 static int headerCost(const Ps1StateBytes* file, const uint8_t* exe, size_t expected, Ps1StateFacts* facts) {
     int failures = 0;
-    size_t walked, headers;
+    size_t walked, headers, verified;
     Ps1StateFacts result = {0};
-    const char* why = ps1StateSearchCounted(file, exe + HEADER, PROGRAM, LOAD, &result, &walked, &headers);
+    const char* why = ps1StateSearchCounted(file, exe + HEADER, PROGRAM, LOAD, &result, &walked, &headers, &verified);
     EXPECTF(headers == expected, "expected %zu header bytes, got %zu", expected, headers);
+    EXPECT(verified == (facts ? ramPrefix(result.memoryOffset) : 0));
     if (facts) {
         EXPECTF(!why, "got %s", why);
         *facts = result;
@@ -451,6 +658,33 @@ static int checkedRuns(const Ps1StateBytes* plain, const uint8_t* exe) {
     const char* why = ps1StateUnpack(&file);
     EXPECT(why && !strcmp(why, unknown));
     EXPECT(file.data == original.data && file.size == original.size);
+    free(file.data);
+    return failures;
+}
+
+static int longSingleName(const uint8_t* exe) {
+    int failures = 0;
+    Ps1StateBytes member = pack(GZIP, (const uint8_t*)"x", 1, 0);
+    Ps1StateBytes file = {0};
+    append(&file, member.data, 10);
+    file.data[3] = 8;
+    append(&file, NULL, PS1_HEADER_LIMIT + 2);
+    memset(file.data + 10, 'N', PS1_HEADER_LIMIT + 1);
+    append(&file, member.data + 10, member.size - 10);
+    free(member.data);
+
+    Ps1StateBytes copy = {0};
+    append(&copy, file.data, file.size);
+    uint8_t* original = file.data;
+    const char* why = ps1StateUnpack(&file);
+    EXPECT(why && !strcmp(why, unknown));
+    EXPECT(file.data == original && file.size == copy.size && !memcmp(file.data, copy.data, copy.size));
+    free(copy.data);
+    if (why) {
+        EXPECT(!headerCost(&file, exe, PS1_HEADER_LIMIT, NULL));
+        memcpy(file.data + 10, serial, sizeof serial - 1);
+        EXPECT(!refused(&file, exe, otherRelease));
+    }
     free(file.data);
     return failures;
 }
@@ -652,11 +886,6 @@ static int hostile(const uint8_t* exe) {
     Ps1StateBytes other = {calloc(1, PS1_RAM_SIZE), PS1_RAM_SIZE};
     CHECK(other.data);
     CHECK(!refused(&other, exe, ps1NoGame));
-#ifdef VERSION_JP
-    const char serial[] = "SLUS_006.64";
-#else
-    const char serial[] = "SLPS_011.60";
-#endif
     memcpy(other.data, serial, sizeof serial);
     Ps1StateBytes packed = pack(ZSTD, other.data, other.size, 0);
     Ps1StateFacts facts;
@@ -681,6 +910,11 @@ int main(void) {
     memcpy(plain.data + LEAD + LOAD, exe + HEADER, PROGRAM);
     put32(plain.data + LEAD + (PS1_fieldMapNumber & (PS1_RAM_SIZE - 1)), 317);
     int failed = formats(&plain, exe) || layouts(&plain, exe) || limits(&plain, exe) || fixtures() || hostile(exe);
+    failed |= mixedBlocks(&plain, exe);
+    failed |= verifyRetries(&plain, exe);
+    failed |= shortStarts(&plain, exe);
+    failed |= chanceStarts(&plain, exe);
+    failed |= verifyLimit(&plain, exe);
     failed |= stoppedRuns(&plain, exe);
     failed |= fullRuns(&plain, exe);
     failed |= gzipHeaders(exe);
@@ -689,6 +923,7 @@ int main(void) {
     failed |= longNames(&plain, exe);
     failed |= sharedWalk(&plain, exe);
     failed |= checkedRuns(&plain, exe);
+    failed |= longSingleName(exe);
     failed |= overlappingHeaders(exe);
     failed |= afterHeaders(exe);
     free(plain.data);

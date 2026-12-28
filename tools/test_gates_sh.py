@@ -8,12 +8,14 @@ counted, never ok; a required gate that skips fails; a tool that says "<tool>: s
 The state gates' builds (pie_builds) are position-independent, built only for a state gate that runs and
 never where address randomisation is off: both gates then skip (a required one fails); they fail when one
 of the builds does not link.
-The executable of four parts (four-part, payload-four-part, four-part-start) is built only for a run that
-names one of those gates. Only a build that holds every part can be audited or started.
+The executable of four parts (four-part, payload-four-part, four-part-start, state-compat-four-part) is built
+only for a run that names one of those gates. Only a build that holds every part can be audited or started.
+The save-state check also needs a position-independent executable and takes state-compat's options.
 build_lock.py (gates.sh's locked()) runs a command holding a folder's lock, waits for another holder,
 passes the command's exit status on, and lets a command it runs take the same folder again.
 """
 
+import json
 import os
 import re
 import shlex
@@ -32,7 +34,8 @@ ROOT = Path(__file__).resolve().parent.parent
 GATES = ROOT / "tools" / "gates.sh"
 LOCK = ROOT / "tools" / "build_lock.py"
 FUNCS = ("matches", "want", "opted_in", "record", "skip", "gate", "locked", "configure_default", "no_build",
-         "four_part_check", "pie_build", "pie_builds", "pie_unready")
+         "four_part_check", "state_corpora", "state_aslr", "state_compat_args",
+         "pie_build", "pie_builds", "pie_unready")
 
 
 def gates_parts() -> str:
@@ -69,6 +72,8 @@ class GatesLauncherCli(unittest.TestCase):
                               p.stdout)
                 self.assertIn(b"--state-history latest", p.stdout)
                 self.assertIn(b"four-part-start", p.stdout)
+                self.assertIn(b"state-compat-four-part", p.stdout)
+                self.assertIn(b"--only 'state-*'", p.stdout)
                 self.assertNotIn(b"state history:", p.stdout)
 
     def test_state_history_is_all_unless_explicitly_scoped(self):
@@ -797,7 +802,11 @@ elif os.environ.get("BUILD_LOG"):
     print(os.environ["BUILD_LOG"])
     sys.exit(1)
 else:
-    (folder / "xenogears").write_bytes(b"\x7fELF")
+    # statecheck.position_independent reads the ELF type, regardless of the cache.
+    kind = 2 if os.environ.get("NO_PIE") else 3
+    (folder / "xenogears").write_bytes(b"\x7fELF" + bytes(12) + kind.to_bytes(2, "little"))
+    if not os.environ.get("NO_SCHEMA"):
+        (folder / "state_schema.json").touch()
     if os.environ["LINKED"] != "no map":
         (folder / "xenogears.map").write_text("Linker script and memory map\n\n" + "".join(
             f" .data          0x{0x401000 + 0x1000 * i:016x}       0x10 {obj}\n"
@@ -823,21 +832,46 @@ else:
 '''
 
 
+FOUR_PART_COMPAT = r'''
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+builds = [Path(args[i + 1]) for i, arg in enumerate(args) if arg == "--new"]
+report = Path(args[args.index("--report") + 1])
+if report.name == "state-compat-four-part.json":
+    folder, = builds
+    assert str(folder.resolve()) in os.environ.get("XG_BUILD_LOCKS", "").split(os.pathsep)
+for folder in builds:
+    assert (folder / "xenogears").is_file() and (folder / "state_schema.json").is_file()
+report.write_text(json.dumps(args))
+bad = int(os.environ.get("COMPAT_FAIL", "0"))
+print("state-compat:", "FAIL" if bad else "ok")
+sys.exit(bad)
+'''
+
+
 class FourPartGates(StandInBuilds):
     """The four-part block of gates.sh, unchanged, with gates.sh's closing loops over --only and --require.
     The detection is the real one (state_corpus.py, engine_part.py, state_schema.py) on a small link map.
-    cmake, readelf, the audit and the start are stand-ins. Every run has its own gate before the block (ninja)."""
+    cmake, readelf, the audit, the start and the state replays are stand-ins. Every run has its own gate before
+    the block (ninja)."""
 
     FOLDER = "build/pc/gates-four-part"
     CONFIGURE = (f"locked -S port -B {FOLDER} -G Ninja -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US -DXG_EXTRAS=ON "
-                 "-DXG_ENGINE=both -DXG_BOTH_RELEASES=ON")
+                 "-DXG_ENGINE=both -DXG_BOTH_RELEASES=ON -DXG_PIE=ON")
     BUILD = f"locked --build {FOLDER} --target xenogears"
+    OLD_CACHE = "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n"
     PARTS = {"original": "engine-original.o", "enhanced": "enhanced/engine-enhanced.o",
              "original-jp": "jp/engine-original.o", "enhanced-jp": "jp-enhanced/engine-enhanced.o"}
     LAUNCHER = "CMakeFiles/xenogears.dir/src/launcher/engines.c.o"
     LINKED = ["ok", "four-part", f"US and JP executable with both engines (four parts) linked in {FOLDER}"]
     AUDITED = ["ok", "payload-four-part", f"payload ok: --build {FOLDER}"]
     STARTED = ["ok", "four-part-start", f"both-engines: ok: --build {FOLDER}"]
+    COMPAT = "state-compat-four-part"
+    CHECKED = ["ok", COMPAT, "state-compat: ok"]
     NOT_PASSED = "four-part did not pass (see that gate)"
 
     def setUp(self):
@@ -848,6 +882,9 @@ class FourPartGates(StandInBuilds):
             "import os, sys\nbad = int(os.environ.get('PAYLOAD_FAIL', '0'))\n"
             "print('payload', 'FAIL:' if bad else 'ok:', *sys.argv[1:])\nsys.exit(bad)\n")
         (self.dir / "tools" / "check_both_engines.py").write_text(FOUR_PART_START)
+        (self.dir / "tools" / "state_compat.py").write_text(FOUR_PART_COMPAT)
+        (self.dir / "corpora/r1").mkdir(parents=True)
+        (self.dir / "corpora/r1/manifest.json").touch()
         (self.dir / "cmake.py").write_text(FOUR_PART_CMAKE)
         for name, text in (
                 ("cmake", f"exec {shlex.quote(sys.executable)} cmake.py \"$@\""),
@@ -855,6 +892,8 @@ class FourPartGates(StandInBuilds):
             (self.dir / "bin" / name).write_text(f"#!/bin/sh\n{text}\n")
             (self.dir / "bin" / name).chmod(0o755)
         self.env.pop("XG_FOUR_PART_BUILD", None)
+        self.env = {k: v for k, v in self.env.items() if not k.startswith("XG_STATE_COMPAT_")}
+        self.env.update(TESTS="0", STATE_HISTORY="all", XG_STATE_CORPORA="corpora", XG_STATE_COMPAT_WORK="work dir")
         self.env["LINKED"] = " ".join([*self.PARTS.values(), self.LAUNCHER])
 
     def gates(self, only: str = "", require: str = "", **env: str) -> list[list[str]]:
@@ -862,11 +901,13 @@ class FourPartGates(StandInBuilds):
         text = GATES.read_text()
         parts = [re.search(pattern, text) for pattern in (
             r"(?m)^FOUR_PART_BUILD=.*$",
-            r"(?ms)^if opted_in four-part \|\| opted_in payload-four-part \|\| opted_in four-part-start; then\n.*?^fi$",
+            r"(?ms)^corpora=.*?^if opted_in four-part \|\| opted_in payload-four-part "
+            r'\|\| opted_in four-part-start \|\| \[ "\$four_part_states" = 1 \]; then\n.*?^fi$',
+            r'(?ms)^PIE_BUILD=.*?^if \[ "\$TESTS" = 1 \] && want state-compat; then\n.*?^fi$',
             r'(?ms)^for p in "\$\{ASKED_LIST\[@\]\}"; do$.*?(?=^echo "gates \(full outputs in )')]
         self.assertNotIn(None, parts, "gates.sh: the four-part block or the closing loops moved")
-        folder, block, closing = (m.group(0) for m in parts)
-        out = self.run_gates("\n".join([folder, "record ninja 0 fine", block, closing]), only, require, **env)
+        folder, block, state, closing = (m.group(0) for m in parts)
+        out = self.run_gates("\n".join([folder, "record ninja 0 fine", block, state, closing]), only, require, **env)
         rows = [line.split(None, 2) for line in out[:-1]]
         self.assertEqual(rows[0], ["ok", "ninja", "fine"])
         marks = [row[0] for row in rows]
@@ -924,6 +965,29 @@ class FourPartGates(StandInBuilds):
         self.gates("four-part")
         self.assertEqual(self.gates("four-part"), [self.LINKED])
         self.assertEqual(self.cmakes(), [self.CONFIGURE, self.BUILD, self.BUILD])
+
+    def test_an_old_default_build_is_made_position_independent_once(self):
+        for pie in ("", "XG_PIE:BOOL=OFF\n"):
+            with self.subTest(pie=pie):
+                self.cache(self.FOLDER, self.OLD_CACHE + pie)
+                self.assertEqual(self.gates("four-part"), [self.LINKED])
+                self.assertEqual(self.gates(self.COMPAT), [self.LINKED, self.CHECKED])
+                self.assertEqual(self.cmakes(), [self.CONFIGURE, self.BUILD, self.BUILD])
+
+    def test_a_failed_reconfigure_does_not_build_from_the_old_cache(self):
+        self.cache(self.FOLDER, self.OLD_CACHE)
+        why = f"no configured build in {self.FOLDER} (its configure failed: see the gate configure-four-part)"
+        self.assertEqual(self.gates(f"four-part {self.COMPAT}", CMAKE_FAIL="1"), [
+            ["FAIL", "configure-four-part", "CMake Error: no SDL3 (out/configure-four-part.txt)"],
+            ["skip", "four-part", why], ["skip", self.COMPAT, why]])
+        self.assertEqual(self.cmakes(), [self.CONFIGURE])
+
+    def test_another_version_is_neither_reconfigured_nor_built(self):
+        self.cache(self.FOLDER, self.OLD_CACHE.replace("=US", "=JP"))
+        self.assertEqual(self.gates(self.COMPAT), [
+            ["FAIL", "four-part", f"{self.FOLDER} is not configured with -DXG_VERSION=US"],
+            ["skip", self.COMPAT, self.NOT_PASSED]])
+        self.assertEqual(self.cmakes(), [])
 
     def test_a_failed_configure(self):
         configure = ["FAIL", "configure-four-part", "CMake Error: no SDL3 (out/configure-four-part.txt)"]
@@ -1044,6 +1108,96 @@ class FourPartGates(StandInBuilds):
         self.assertEqual(self.gates("four-part-start", NO_DISCS="1"), [self.LINKED, ["skip", "four-part-start", why]])
         self.assertEqual(self.gates(require="four-part-start", NO_DISCS="1"),
                          [self.LINKED, ["FAIL", "four-part-start", f"required, but skipped: {why}"]])
+
+    def compat_args(self, gate: str) -> list[str]:
+        return json.loads((self.dir / "out" / f"{gate}.json").read_text())
+
+    def test_state_compat_alone_builds_once_even_with_no_tests(self):
+        for only, require, tests in ((self.COMPAT, "", "1"), (self.COMPAT, "", "0"),
+                                     ("", self.COMPAT, "0"), ("state-*", "", "0")):
+            with self.subTest(only=only, require=require, tests=tests):
+                shutil.rmtree(self.dir / "build", ignore_errors=True)
+                self.assertEqual(self.gates(only, require, TESTS=tests), [self.LINKED, self.CHECKED])
+                self.assertEqual(self.cmakes(), [self.CONFIGURE, self.BUILD])
+                self.assertEqual(self.compat_args(self.COMPAT), [
+                    "--aslr", "--corpora", "corpora", "--require-history", "--new", self.FOLDER,
+                    "--work", "work dir/four-part", "--sample", "6", "--full", "2", "--max-older", "6",
+                    "--backward-recent", "2", "--report", str(self.dir / "out/state-compat-four-part.json")])
+
+    def test_state_compat_shares_the_build_with_the_audit_and_start(self):
+        rows = self.gates(f"four-part payload-four-part four-part-start {self.COMPAT}", STATE_HISTORY="latest",
+                          XG_STATE_COMPAT_ROTATE="7", XG_STATE_COMPAT_MAX_SAMPLED="4")
+        self.assertEqual(rows, [self.LINKED, self.AUDITED, self.STARTED, self.CHECKED])
+        self.assertEqual(self.cmakes(), [self.CONFIGURE, self.BUILD])
+        self.assertEqual(self.compat_args(self.COMPAT), [
+            "--aslr", "--corpora", "corpora", "--history", "latest", "--new", self.FOLDER,
+            "--work", "work dir/four-part", "--sample", "6", "--full", "2",
+            "--report", str(self.dir / "out/state-compat-four-part.json")])
+
+    def test_both_state_compat_gates_take_the_same_rotation_and_cap(self):
+        rows = self.gates(f"state-compat {self.COMPAT}", TESTS="1", XG_STATE_COMPAT_ROTATE="3/7",
+                          XG_STATE_COMPAT_MAX_SAMPLED="4", XG_STATE_COMPAT_BACKWARD_RECENT="3",
+                          XG_STATE_COMPAT_SAMPLE="5", XG_STATE_COMPAT_FULL="1",
+                          XG_STATE_COMPAT_CASES="us-original/disc2 jp-enhanced/field")
+        self.assertEqual(rows, [self.LINKED, self.CHECKED, ["ok", "state-compat", "state-compat: ok"]])
+        plain = self.compat_args("state-compat")
+        builds = [a for suffix in ("", "-enhanced", "-jp", "-jp-enhanced")
+                  for a in ("--new", f"build/pc/gates-pie{suffix}")]
+        self.assertEqual(plain, [
+            "--aslr", "--corpora", "corpora", "--require-history", *builds,
+            "--case", "us-original/disc2", "--case", "jp-enhanced/field", "--work", "work dir",
+            "--sample", "5", "--full", "1", "--rotate", "3/7", "--max-older", "0", "--backward-recent", "3",
+            "--max-sampled", "4", "--report", str(self.dir / "out/state-compat.json")])
+        plain[plain.index("--new"):plain.index("--case")] = ["--new", self.FOLDER]
+        plain[plain.index("--work") + 1] += "/four-part"
+        plain[-1] = str(self.dir / "out/state-compat-four-part.json")
+        self.assertEqual(self.compat_args(self.COMPAT), plain)
+
+    def test_state_compat_skips_before_building_without_corpora_or_randomisation(self):
+        for env, why in (({"XG_STATE_CORPORA": "empty"},
+                          "no release corpora in empty (tools/state_corpus.py release makes them; XG_STATE_CORPORA)"),
+                         ({"ASLR_OFF": "setarch -R"},
+                          "address randomisation is off here (setarch -R); the state gates run at random addresses")):
+            with self.subTest(env=env):
+                self.assertEqual(self.gates(self.COMPAT, **env), [["skip", self.COMPAT, why]])
+                self.assertEqual(self.gates(require=self.COMPAT, **env),
+                                 [["FAIL", self.COMPAT, f"required, but skipped: {why}"]])
+                self.assert_nothing_done()
+
+    def test_state_compat_needs_a_passed_build_and_a_schema(self):
+        self.assertEqual(self.gates(self.COMPAT, XG_FOUR_PART_BUILD="build/mine"),
+                         [["skip", self.COMPAT, "no configured build in build/mine"]])
+        self.assert_nothing_done()
+        self.assertEqual(self.gates(self.COMPAT, BUILD_LOG="FAILED: xenogears"), [
+            ["FAIL", "four-part", "build: FAILED: xenogears (out/four-part.txt)"],
+            ["skip", self.COMPAT, self.NOT_PASSED]])
+        self.assertEqual(self.gates(self.COMPAT, NO_SCHEMA="1"),
+                         [self.LINKED, ["skip", self.COMPAT, f"no state schema in {self.FOLDER}"]])
+        self.assertFalse((self.dir / "out/state-compat-four-part.txt").exists())
+
+    def test_only_state_compat_needs_a_pie_and_checks_the_executable(self):
+        folder = "build/my four parts"
+        self.cache(folder, self.OLD_CACHE + "XG_DIST:BOOL=ON\nXG_PIE:BOOL=OFF\n")
+        rows = self.gates(self.COMPAT, XG_FOUR_PART_BUILD=folder)
+        self.assertEqual([row[:2] for row in rows], [["ok", "four-part"], ["ok", self.COMPAT]])
+        args = self.compat_args(self.COMPAT)
+        self.assertEqual(args[args.index("--new") + 1], folder)
+        build = f"locked --build {folder} --target xenogears"
+        self.assertEqual(self.cmakes(), [build])
+        why = f"{folder}/xenogears is not position-independent (configure with -DXG_PIE=ON)"
+        rows = self.gates(f"payload-four-part four-part-start {self.COMPAT}", XG_FOUR_PART_BUILD=folder, NO_PIE="1")
+        self.assertEqual([row[:2] for row in rows[:-1]],
+                         [["ok", "four-part"], ["ok", "payload-four-part"], ["ok", "four-part-start"]])
+        self.assertEqual(rows[-1], ["skip", self.COMPAT, why])
+        self.assertEqual(self.cmakes(), [build])
+        self.cache(folder, self.OLD_CACHE + "XG_PIE:BOOL=ON\n")
+        rows = self.gates(require=self.COMPAT, XG_FOUR_PART_BUILD=folder, NO_PIE="1")
+        self.assertEqual(rows[-1], ["FAIL", self.COMPAT, f"required, but skipped: {why}"])
+        self.assertEqual(self.cmakes(), [build])
+
+    def test_a_state_compat_failure_fails_its_gate(self):
+        self.assertEqual(self.gates(self.COMPAT, COMPAT_FAIL="1"),
+                         [self.LINKED, ["FAIL", self.COMPAT, "state-compat: FAIL"]])
 
 
 class BuildLockCli(unittest.TestCase):

@@ -163,10 +163,17 @@ static int rootChosen; /* root from texture_pack (the user's own pack), not the 
 static int isIndexMap(int kind) { return kind >= 1 && kind <= 4; }
 static int packVariant; /* 0 normal, 1 wideL, 2 wideR (set per packet by gp0SetPacket) */
 void texturePackSetVariant(int variant) { packVariant = (variant == 1 || variant == 2) ? variant : 0; }
+#ifdef __ANDROID__
 #define BEETLE_CACHE_MB 512 /* the pack cache's budget at least, with a Beetle pack (beetle_pack_cache_mb) */
+#else
+#define BEETLE_CACHE_MB 768 /* the pack cache's budget at least, with a Beetle pack (beetle_pack_cache_mb) */
+#endif
 static char beetleDir[PATH_BYTES];
 static struct { uint32_t upload, palette; char* name; }* beetleNames;
 static size_t beetleCap, beetleCount;
+static uint32_t* beetleUploads;
+static size_t beetleUploadCap, beetleUploadCount;
+static int beetleUploadHasZero;
 static int beetleFirstSetting; /* beetle_pack_order=beetle: its images before ours */
 static BeetlePackStats bstats;
 static uint64_t beetleGeneration;
@@ -948,7 +955,8 @@ static int decodeBeetle(const char* path, int w, int h, Decoded* out, int* found
     }
 #if SDL_VERSION_ATLEAST(3,4,0)
     SDL_Surface* source=SDL_LoadPNG_IO(io,true); if (!source) return 0;
-    SDL_Surface* image=SDL_ConvertSurface(source,SDL_PIXELFORMAT_RGBA32); SDL_DestroySurface(source);
+    SDL_Surface* image=source->format==SDL_PIXELFORMAT_RGBA32?source:SDL_ConvertSurface(source,SDL_PIXELFORMAT_RGBA32);
+    if (image!=source) SDL_DestroySurface(source);
     if (!image) return 0;
     if (image->w!=(int)pw || image->h!=(int)ph) { SDL_DestroySurface(image); return 0; }
     int step=1;
@@ -963,10 +971,18 @@ static int decodeBeetle(const char* path, int w, int h, Decoded* out, int* found
     for (int y=0;y<oh;++y) {
         const uint8_t* row=(const uint8_t*)image->pixels+(size_t)y*step*image->pitch;
         uint8_t* dst=out->rgba+(size_t)y*ow*4;
-        for (int x=0;x<ow;++x) {
-            memcpy(dst+x*4,row+(size_t)x*step*4,4);
-            uint8_t a=dst[x*4+3];
-            dst[x*4+3]=a==0?0:a==255?255:128;
+        if (step==1) {
+            memcpy(dst,row,(size_t)ow*4);
+            for (int x=0;x<ow;++x) {
+                uint8_t a=dst[x*4+3];
+                if (a!=0 && a!=255) dst[x*4+3]=128;
+            }
+        } else {
+            for (int x=0;x<ow;++x) {
+                memcpy(dst+x*4,row+(size_t)x*step*4,4);
+                uint8_t a=dst[x*4+3];
+                dst[x*4+3]=a==0?0:a==255?255:128;
+            }
         }
     }
     SDL_DestroySurface(image);
@@ -1018,7 +1034,8 @@ static void invalid(const char* path, uint64_t key) {
  * original, except in a room's first frames (roomFirstFrames): there its draw waits for the
  * loader, or decodes it there and then when no loader has started it (pageWait), within
  * ROOM_WAIT_NS a room, so a room entered does not show its native textures first (xg-hbc.27). */
-#define ASYNC_FROM (1024 * 1024) /* file bytes above which a replacement loads in the background */
+#define ASYNC_FROM (1024 * 1024)       /* file bytes above which a replacement loads in the background */
+#define BEETLE_ASYNC_PIXELS (1024u * 1024u) /* decoded pixels above which a Beetle PNG loads in the background */
 #define LOADER_THREADS 2         /* a room's dozen 4 MB pages in half the time; the decodes are I/O and copies */
 #define ROOM_FIRST_VBLANKS 60    /* a room's first frames: this many vblanks from its first page draw */
 typedef struct Job {
@@ -1204,6 +1221,17 @@ static int packFile(char* path, size_t size, uint64_t texel, uint64_t palette, i
     return packPngFile(path,size,base,sub,key,".indices",info)>0 ||
            packPngFile(path,size,base,sub,key,"",info)>0;
 }
+/* Peek a Beetle PNG's decoded pixel count from IHDR (24 bytes): large battle sheets compress
+ * well below ASYNC_FROM on disk yet decode to 6-13 MB of RGBA and would hitch the game thread. */
+static uint64_t beetlePngPixels(const char* path) {
+    SDL_IOStream* io=SDL_IOFromFile(path,"rb");
+    if (!io) return 0;
+    uint8_t head[24];
+    int ok=SDL_ReadIO(io,head,sizeof(head))==sizeof(head) && !memcmp(head,"\x89PNG\r\n\x1a\n",8) &&
+           be32(head+8)==13 && !memcmp(head+12,"IHDR",4);
+    SDL_CloseIO(io);
+    return ok ? (uint64_t)be32(head+16)*be32(head+20) : 0;
+}
 static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, int h, int limit) {
     poll();
     int isPage=indexed<=1 || indexed==BEETLE_KIND || indexed==WIDE_L_KIND || indexed==WIDE_R_KIND;
@@ -1229,7 +1257,7 @@ static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, in
         }
         return e;
     }
-    int page=isPage && info.size>ASYNC_FROM;
+    int page=isPage && (info.size>ASYNC_FROM || (indexed==BEETLE_KIND && beetlePngPixels(path)>BEETLE_ASYNC_PIXELS));
     /* a page drawn first in a room's first frames is decoded here (its draw would show the original) */
     int here=page && (pageSyncAlways || title || (lookupDraw && roomFirstFrames()));
     if (page && !here && enqueue(e,path,0,1)) { if (lookupDraw) pageDrawnLoading(e); return e; }
@@ -1721,6 +1749,38 @@ static void beetleAdd(uint32_t upload, uint32_t palette, const char* name) {
     }
     beetleNames[j].upload=upload; beetleNames[j].palette=palette; beetleNames[j].name=SDL_strdup(name);
     if (beetleNames[j].name) ++beetleCount;
+    if (upload==0) { beetleUploadHasZero=1; return; }
+    if ((beetleUploadCount+1)*2>beetleUploadCap) {
+        size_t cap=beetleUploadCap?beetleUploadCap*2:256;
+        uint32_t* t=calloc(cap,sizeof(*t));
+        if (t) {
+            uint32_t* old=beetleUploads; size_t oldCap=beetleUploadCap;
+            beetleUploads=t; beetleUploadCap=cap; beetleUploadCount=0;
+            for (size_t i=0;i<oldCap;++i) if (old[i]) {
+                uint32_t k=(uint32_t)(((uint64_t)old[i]*0x9E3779B97F4A7C15ull)>>32)&(uint32_t)(beetleUploadCap-1);
+                while (beetleUploads[k]) k=(k+1)&(uint32_t)(beetleUploadCap-1);
+                beetleUploads[k]=old[i]; ++beetleUploadCount;
+            }
+            free(old);
+        }
+    }
+    if (beetleUploadCap) {
+        uint32_t k=(uint32_t)(((uint64_t)upload*0x9E3779B97F4A7C15ull)>>32)&(uint32_t)(beetleUploadCap-1);
+        while (beetleUploads[k]) {
+            if (beetleUploads[k]==upload) return;
+            k=(k+1)&(uint32_t)(beetleUploadCap-1);
+        }
+        beetleUploads[k]=upload; ++beetleUploadCount;
+    }
+}
+int texturePackBeetleHasUpload(uint32_t upload) {
+    if (!bstats.enabled) return 0;
+    if (upload==0) return beetleUploadHasZero;
+    if (!beetleUploadCap) return 0;
+    for (uint32_t k=(uint32_t)(((uint64_t)upload*0x9E3779B97F4A7C15ull)>>32)&(uint32_t)(beetleUploadCap-1);
+         beetleUploads[k]; k=(k+1)&(uint32_t)(beetleUploadCap-1))
+        if (beetleUploads[k]==upload) return 1;
+    return 0;
 }
 static const char* beetleName(uint32_t upload, uint32_t palette) {
     if (!beetleCount) return NULL;
@@ -1731,6 +1791,7 @@ static const char* beetleName(uint32_t upload, uint32_t palette) {
 static void beetleNamesFree(void) {
     for (size_t i=0;i<beetleCap;++i) SDL_free(beetleNames[i].name);
     free(beetleNames); beetleNames=NULL; beetleCap=beetleCount=0;
+    free(beetleUploads); beetleUploads=NULL; beetleUploadCap=beetleUploadCount=0; beetleUploadHasZero=0;
 }
 /* A file name the core asks for: hex digits, no leading zero (0 is "0"), either case. */
 static int beetleHex(const char* s, size_t n, uint32_t* out) {

@@ -571,6 +571,7 @@ void textureFreezeAppearances(void);
 void textureAppearanceReload(void); /* settings.ini's texture keys read again (the menu's Undo wrote them back) */
 int textureUsePack(int kind);
 int texturePackActive(void); /* the texture pack or a Beetle PSX HW pack is in use */
+int texturePackBeetleEnabled(void);
 int textureUseGlyphs(int kind);
 
 /* User-owned packs, scoped to the compiled disc version. Counters describe

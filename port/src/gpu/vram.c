@@ -692,7 +692,7 @@ void vramOwnedDeviceDefault(int on, int gpuAt4x) {
 }
 
 void vramOwnedDraw(VRect r) {
-    tilesAdd(&owned.written, r);
+    if (!vramBookkeepingHeld()) tilesAdd(&owned.written, r);
 }
 
 int vramCpuOwned(VRect r) {
@@ -730,8 +730,10 @@ static int keepSyncing; /* a keep's readback (below): no read of the frame's eit
 static void keepDeviceRead(VRect r);
 
 void vramSyncRect(VRect r) {
-    /* The whole of VRAM (a dump, gpuReadVram) is no read of the frame's. */
-    if (!keepSyncing && (r.x0 > 0 || r.y0 > 0 || r.x1 < VRAM_W - 1 || r.y1 < VRAM_H - 1)) {
+    /* Only the native frame's partial reads leave hints. A picture between
+     * can also read tiles the native frame just drew. */
+    if (!keepSyncing && !vramBookkeepingHeld() &&
+        (r.x0 > 0 || r.y0 > 0 || r.x1 < VRAM_W - 1 || r.y1 < VRAM_H - 1)) {
         uint64_t m = tileMask(r);
         for (int y = r.y0 >> TILE_SHIFT; y <= r.y1 >> TILE_SHIFT; y++)
             for (uint64_t bits = owned.written.rows[y] & m; bits; bits &= bits - 1)
@@ -975,19 +977,11 @@ static void snapshot(XgState* s) {
     }
 }
 
-/* The CPU copy (exact: see above) and the provenance texture replacement
- * keys on. After a load the device gets the CPU copy (gpuStateLoaded):
- * nothing is drawn-only any more. The upload stamps (texture stability)
- * start over. */
-/* The bookkeeping kept aside and put back around a picture the 60 Hz
- * Battling draws into the displayed buffer and takes away again
- * (port/src/game/battling/between.c): the whole-VRAM StoreImage before it,
- * the draw and the put back after move the generations, the drawn and
- * rendered tiles and the upload ring, all in the save state (not the
- * owned hints: their vblank count runs on through the wait), which a rewind restore cannot replay (the sandbox ring is host
- * memory: a restored run skips one picture between, and its counters
- * would differ from the continuous run's for good, xg-hbc.22). The pixels
- * go back with the put back; so does this. */
+/* A rewind restore lacks Battling's sandbox ring and can skip a 60 Hz
+ * picture between (between.c). Put the tile and upload history back with
+ * the pixels so both runs leave the same save state. The CPU tile hints
+ * ignore draws and reads throughout the hold instead. The first vblank
+ * must still count and clear any native draws pending at the keep. */
 static struct {
     int on;
     TileSet drawn, rendered, cpuWritten;
@@ -1015,7 +1009,7 @@ void vramBookkeepingKeep(void) {
     kept.on = 1;
 }
 
-/* A picture between is drawn and its bookkeeping not yet put back (savestate.c stateVBlankPoint). */
+/* From before the picture between until its pixels are back (savestate.c parkAllowed). */
 int vramBookkeepingHeld(void) { return kept.on; }
 
 void vramBookkeepingPutBack(void) {
@@ -1230,6 +1224,10 @@ int vramKeepChanged(int* index, int* x, int* y, int* w, int* h, uint16_t* out) {
     return 0;
 }
 
+/* The CPU copy (exact: see above) and the provenance texture replacement
+ * keys on. After a load the device gets the CPU copy (gpuStateLoaded):
+ * nothing is drawn-only any more. The upload stamps (texture stability)
+ * start over. */
 void vramStateIo(XgState* s) {
     if (xgStateSaving(s)) {
         snapshot(s);

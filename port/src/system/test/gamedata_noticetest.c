@@ -28,6 +28,19 @@ int cdVerifyImage(const char* image, CdImageInfo* info, char* why, size_t size) 
     return 1;
 }
 
+/* What portDataReadModule asks, which no check here calls. */
+int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table[CD_FILE_TABLE_BYTES],
+                     uint8_t dirs[CD_DIRECTORY_BYTES], char* why, size_t size) {
+    (void)d;
+    (void)textSource;
+    (void)info;
+    (void)table;
+    (void)dirs;
+    (void)why;
+    (void)size;
+    return 0;
+}
+
 /* The fixture has just the tables in the sectors, no embedded copy. */
 int cdReadExeTables(CdDisc* d, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIRECTORY_BYTES]) {
     (void)d;

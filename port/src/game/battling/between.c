@@ -595,9 +595,9 @@ static void battling60Between(void) {
     gteSave(&gte);
     pcWideStash(1);
     cpuTimeBetween(0, 1);
-    /* VRAM's bookkeeping (generations, drawn tiles, owned hints: save state
-     * a rewind restore cannot replay for a picture between) first: the keep
-     * judges the changed tiles against its generations */
+    /* Save the native generations first so vramKeepChanged can find the
+     * tiles to put back. CPU tile hints ignore the picture's draws and
+     * reads until vramBookkeepingPutBack. */
     vramBookkeepingKeep();
     if (!vramKeepBegin()) {
         vramBookkeepingPutBack();

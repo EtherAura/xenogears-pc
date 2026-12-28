@@ -132,7 +132,8 @@
 #   four-part   opt-in build of the one executable for both releases (-DXG_ENGINE=both
 #               -DXG_BOTH_RELEASES=ON: one xenogears with the US and the JP game, each with both
 #               engines), in $XG_FOUR_PART_BUILD (default build/pc/gates-four-part, configured
-#               on first use like the US one). Checks the link and verifies all four parts
+#               on first use like the US one with -DXG_PIE=ON). Older default builds are
+#               reconfigured for PIE. Checks the link and verifies all four parts
 #               in the link map (tools/engine_part.py). Select with --only or require the gate
 #               by name, as android-compile (--no-tests does not leave it out). Skipped when
 #               an explicit build is missing
@@ -177,6 +178,13 @@
 #               $XG_STATE_COMPAT_CASES names the only cases to run (us-original/disc2, apart by
 #               blanks: a second look at those that failed); skipped without release corpora, and
 #               as the state gates' builds say
+#   state-compat-four-part  opt-in state-compat on the four-part executable alone, with the same
+#               history and sampling options, its work in four-part/ under state-compat's and its
+#               report in state-compat-four-part.json. Naming it alone builds the executable unless
+#               there are no release corpora or address randomisation is off. Skipped then, or if
+#               four-part did not pass, the executable is not position-independent or it has no
+#               state schema. --only 'state-*' also selects this gate and its build, even with
+#               --no-tests
 #   state-untyped pointers no annotation types (tools/state_untyped.py, xg-ety3): each corpus
 #               case (tools/state_corpus.py's) saved twice by each of the state gates' builds,
 #               each run at an address of its own (--aslr: the shift is the difference of the
@@ -447,7 +455,11 @@ locked() {
 configure_default() {
     local name=$1 dir=$2
     shift 2
-    [ -f "$dir/CMakeCache.txt" ] && return 0
+    if [ -f "$dir/CMakeCache.txt" ]; then
+        # Upgrade the gates' own four-part build once. Leave a different configuration for the cache check.
+        [ "$name" = configure-four-part ] || return 0
+        four_part_check "$dir" upgrade 2> /dev/null || return 0
+    fi
     { "$PY" tools/pc_sources.py && locked "$dir" cmake -S port -B "$dir" -G Ninja "$@"; } > "$OUT/$name.txt" 2>&1 && return 0
     record "$name" 1 "$(cut -c1-200 <<< "$(grep -m1 -iE 'error|failed' "$OUT/$name.txt" || tail -1 "$OUT/$name.txt")") (${OUT#"$ROOT"/}/$name.txt)"
 }
@@ -461,10 +473,10 @@ no_build() {
     fi
 }
 
-# four_part_check DIR cache|image: status 0 when the build folder DIR is configured for the executable of four parts
+# four_part_check DIR cache|upgrade|image|pie: status 0 when DIR is configured for the executable of four parts
 # (cache: tools/state_corpus.py holds_both_releases, which in a build folder reads the cache and not the
-# executable), or when its executable holds them (image: tools/engine_part.py finds each part's place in the link
-# map, inside the executable's loaded sections); else the last line printed says why not.
+# executable; upgrade: that cache still needs XG_PIE), when its executable holds them (image: tools/engine_part.py
+# finds each part's place in the link map, inside the executable's loaded sections), or when it is a PIE (pie).
 four_part_check() {
     (cd tools && "$PY" -c '
 import sys
@@ -472,9 +484,17 @@ from pathlib import Path
 import engine_part, state_corpus, state_schema
 root, folder, what = sys.argv[1:]
 exe = Path(root, folder, state_corpus.BOTH_EXECUTABLE)
-if what == "cache":
+if what in ("cache", "upgrade"):
     if not state_corpus.holds_both_releases(exe):
         sys.exit(f"{folder} is not configured with -DXG_ENGINE=both -DXG_BOTH_RELEASES=ON")
+    if state_corpus.cache_value(exe.parent, "XG_VERSION") not in (None, "US"):
+        sys.exit(f"{folder} is not configured with -DXG_VERSION=US")
+    if what == "upgrade" and state_corpus.cache_flag(exe.parent, "XG_PIE"):
+        sys.exit(1)
+elif what == "pie":
+    import statecheck
+    if not statecheck.position_independent(exe):
+        sys.exit(f"{folder}/{exe.name} is not position-independent (configure with -DXG_PIE=ON)")
 else:
     link_map = Path(f"{exe}.map").read_text(errors="replace")
     loaded = state_schema.loaded_ranges(exe)
@@ -504,16 +524,65 @@ pie_build() {
     fi
 }
 
+# state_corpora, state_aslr: a missing prerequisite prints the reason for skipping a state gate.
+state_corpora() {
+    compgen -G "$corpora/*/manifest.json" > /dev/null && return 0
+    echo "no release corpora in $corpora (tools/state_corpus.py release makes them; XG_STATE_CORPORA)"
+    return 1
+}
+
+state_aslr() {
+    local off
+    off=$(cd tools && "$PY" -c 'import statecheck as s; print(s.randomisation_off() or "")' 2> /dev/null)
+    [ -z "$off" ] && return 0
+    echo "address randomisation is off here ($off); the state gates run at random addresses"
+    return 1
+}
+
+# state_compat_args NAME --new BUILD ...: both gates give state_compat.py the same history, cases and bounds.
+# Keep each gate's runs and report apart.
+state_compat_args() {
+    local name=$1 compat_work c
+    local -a compat_history compat_bounds compat_cases
+    shift
+    compat_work="${XG_STATE_COMPAT_WORK:-}"
+    if [ -z "$compat_work" ]; then
+        if [ -d /mnt/Games/scratch ] && [ -w /mnt/Games/scratch ]; then
+            compat_work="/mnt/Games/scratch/xg-state-compat/$(printf '%s' "$OUT" | sha1sum | cut -c1-12)"
+        else
+            compat_work="$OUT/state-compat"
+        fi
+    fi
+    [ "$name" = state-compat-four-part ] && compat_work="$compat_work/four-part"
+    compat_history=(--require-history)
+    compat_bounds=()
+    if [ "$STATE_HISTORY" != all ]; then
+        compat_history=(--history "$STATE_HISTORY")
+    elif [ -n "${XG_STATE_COMPAT_ROTATE:-}" ]; then
+        # Every older release is in the rotation: no cap by default, and the tool refuses one that is set.
+        compat_bounds=(--rotate "$XG_STATE_COMPAT_ROTATE" --max-older "${XG_STATE_COMPAT_MAX_OLDER:-0}"
+                       --backward-recent "${XG_STATE_COMPAT_BACKWARD_RECENT:-2}")
+        [ -n "${XG_STATE_COMPAT_MAX_SAMPLED:-}" ] && compat_bounds+=(--max-sampled "$XG_STATE_COMPAT_MAX_SAMPLED")
+    else
+        compat_bounds=(--max-older "${XG_STATE_COMPAT_MAX_OLDER:-6}"
+                       --backward-recent "${XG_STATE_COMPAT_BACKWARD_RECENT:-2}")
+    fi
+    compat_cases=()
+    for c in ${XG_STATE_COMPAT_CASES:-}; do
+        compat_cases+=(--case "$c")
+    done
+    compat_args=(--aslr --corpora "$corpora" "${compat_history[@]}" "$@" "${compat_cases[@]}"
+                 --work "$compat_work" --sample "${XG_STATE_COMPAT_SAMPLE:-6}" --full "${XG_STATE_COMPAT_FULL:-2}"
+                 "${compat_bounds[@]}" --report "$OUT/$name.json")
+}
+
 # pie_builds: the state gates' builds (PIE_BUILD, PIE_BUILD_ENHANCED, PIE_BUILD_JP, PIE_BUILD_JP_ENHANCED) made
 # ready for the state gates that run: none where nothing is randomised (kernel.randomize_va_space 0, setarch -R:
 # statecheck.py randomisation_off), where both skip, and none for state-compat alone without release corpora
 # ($corpora).
 pie_builds() {
-    local off
-    off=$(cd tools && "$PY" -c 'import statecheck as s; print(s.randomisation_off() or "")' 2> /dev/null)
-    if [ -n "$off" ]; then
-        pie_skip="address randomisation is off here ($off); the state gates run at random addresses"
-    elif want state-untyped || compgen -G "$corpora/*/manifest.json" > /dev/null; then
+    pie_skip=$(state_aslr) || return 0
+    if want state-untyped || state_corpora > /dev/null; then
         pie_build "" "$PIE_BUILD" -DXG_VERSION=US
         pie_build -enhanced "$PIE_BUILD_ENHANCED" -DXG_VERSION=US -DXG_ENGINE=enhanced
         pie_build -jp "$PIE_BUILD_JP" -DXG_VERSION=JP
@@ -830,16 +899,24 @@ fi
 
 # The executable of four parts (-DXG_BOTH_RELEASES=ON: one xenogears that plays the US and the JP disc, each with
 # both engines), opt-in as android-compile is, since it compiles the game four times: it links and holds all four
-# parts. Each of the three gates requests the build. The audit and the start run only when named and only
-# after four-part passes.
-if opted_in four-part || opted_in payload-four-part || opted_in four-part-start; then
+# parts. The audit, the start and the save-state check run only when named and only after four-part passes.
+corpora="${XG_STATE_CORPORA:-work/state-corpus}"
+four_part_states=0
+if opted_in state-compat-four-part; then
+    if why=$(state_corpora && state_aslr); then
+        four_part_states=1
+    else
+        skip state-compat-four-part "$why"
+    fi
+fi
+if opted_in four-part || opted_in payload-four-part || opted_in four-part-start || [ "$four_part_states" = 1 ]; then
     four_part_log="$OUT/four-part.txt"
     four_part_why="four-part did not pass (see that gate)"
     if [ -z "${XG_FOUR_PART_BUILD:-}" ]; then
         configure_default configure-four-part "$FOUR_PART_BUILD" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US \
-            -DXG_EXTRAS=ON -DXG_ENGINE=both -DXG_BOTH_RELEASES=ON
+            -DXG_EXTRAS=ON -DXG_ENGINE=both -DXG_BOTH_RELEASES=ON -DXG_PIE=ON
     fi
-    if [ ! -f "$FOUR_PART_BUILD/CMakeCache.txt" ]; then
+    if [ ! -f "$FOUR_PART_BUILD/CMakeCache.txt" ] || [[ " ${recorded[*]} " == *" configure-four-part "* ]]; then
         four_part_why=$(no_build "$FOUR_PART_BUILD" -four-part)
         skip four-part "$four_part_why"
     elif ! four_part_check "$FOUR_PART_BUILD" cache > "$four_part_log" 2>&1; then
@@ -866,6 +943,18 @@ if opted_in four-part || opted_in payload-four-part || opted_in four-part-start;
             gate four-part-start locked "$FOUR_PART_BUILD" "$PY" tools/check_both_engines.py --build "$FOUR_PART_BUILD"
         else
             skip four-part-start "$four_part_why"
+        fi
+    fi
+    if [ "$four_part_states" = 1 ]; then
+        if [ -n "$four_part_why" ]; then
+            skip state-compat-four-part "$four_part_why"
+        elif ! four_part_check "$FOUR_PART_BUILD" pie >> "$four_part_log" 2>&1; then
+            skip state-compat-four-part "$(tail -1 "$four_part_log")"
+        elif [ ! -f "$FOUR_PART_BUILD/state_schema.json" ]; then
+            skip state-compat-four-part "no state schema in $FOUR_PART_BUILD"
+        else
+            state_compat_args state-compat-four-part --new "$FOUR_PART_BUILD"
+            gate state-compat-four-part locked "$FOUR_PART_BUILD" "$PY" tools/state_compat.py "${compat_args[@]}"
         fi
     fi
 fi
@@ -900,7 +989,6 @@ PIE_BUILD_JP_ENHANCED=build/pc/gates-pie-jp-enhanced
 pie_ready=()
 pie_skip=""
 pie_fail=""
-corpora="${XG_STATE_CORPORA:-work/state-corpus}"
 if [ "$TESTS" = 1 ] && want state-compat state-untyped; then
     pie_builds
 fi
@@ -917,42 +1005,15 @@ if [ "$TESTS" = 1 ] && want state-compat; then
     for b in "${pie_ready[@]}"; do
         [ -f "$b/state_schema.json" ] && compat_new+=(--new "$b")
     done
-    compat_work="${XG_STATE_COMPAT_WORK:-}"
-    if [ -z "$compat_work" ]; then
-        if [ -d /mnt/Games/scratch ] && [ -w /mnt/Games/scratch ]; then
-            compat_work="/mnt/Games/scratch/xg-state-compat/$(printf '%s' "$OUT" | sha1sum | cut -c1-12)"
-        else
-            compat_work="$OUT/state-compat"
-        fi
-    fi
-    if ! compgen -G "$corpora/*/manifest.json" > /dev/null; then
-        skip state-compat "no release corpora in $corpora (tools/state_corpus.py release makes them; XG_STATE_CORPORA)"
+    if ! why=$(state_corpora); then
+        skip state-compat "$why"
     elif pie_unready state-compat; then
         :
     elif [ ${#compat_new[@]} -eq 0 ]; then
         skip state-compat "no build with a state schema in $PIE_BUILD, $PIE_BUILD_ENHANCED, $PIE_BUILD_JP or $PIE_BUILD_JP_ENHANCED"
     else
-        compat_history=(--require-history)
-        compat_bounds=()
-        if [ "$STATE_HISTORY" != all ]; then
-            compat_history=(--history "$STATE_HISTORY")
-        elif [ -n "${XG_STATE_COMPAT_ROTATE:-}" ]; then
-            # Every older release is in the rotation: no cap by default, and the tool refuses one that is set.
-            compat_bounds=(--rotate "$XG_STATE_COMPAT_ROTATE" --max-older "${XG_STATE_COMPAT_MAX_OLDER:-0}"
-                           --backward-recent "${XG_STATE_COMPAT_BACKWARD_RECENT:-2}")
-            [ -n "${XG_STATE_COMPAT_MAX_SAMPLED:-}" ] && compat_bounds+=(--max-sampled "$XG_STATE_COMPAT_MAX_SAMPLED")
-        else
-            compat_bounds=(--max-older "${XG_STATE_COMPAT_MAX_OLDER:-6}"
-                           --backward-recent "${XG_STATE_COMPAT_BACKWARD_RECENT:-2}")
-        fi
-        compat_cases=()
-        for c in ${XG_STATE_COMPAT_CASES:-}; do
-            compat_cases+=(--case "$c")
-        done
-        gate state-compat "$PY" tools/state_compat.py --aslr --corpora "$corpora" "${compat_history[@]}" \
-            "${compat_new[@]}" "${compat_cases[@]}" --work "$compat_work" --sample "${XG_STATE_COMPAT_SAMPLE:-6}" \
-            --full "${XG_STATE_COMPAT_FULL:-2}" "${compat_bounds[@]}" \
-            --report "$OUT/state-compat.json"
+        state_compat_args state-compat "${compat_new[@]}"
+        gate state-compat "$PY" tools/state_compat.py "${compat_args[@]}"
     fi
 fi
 

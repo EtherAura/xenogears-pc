@@ -24,8 +24,15 @@ const char* ps1StateSearch(const Ps1StateBytes* file, const uint8_t* program, si
  * Leave room for comments over 8 MB while bounding repeated scans and CRCs. */
 #define PS1_HEADER_LIMIT (12u * 1024 * 1024)
 
-/* Report the stored-block walk and the decoder's gzip header bytes separately. */
+/* Count prefix bytes checked for DEFLATE within apparent RAM. Each
+ * decode costs another 4 KB plus the larger of input and output.
+ * The 4, 16 and 64 MB tries together fit in 85 MB, leaving room for
+ * chance starts and further pieces in the same search. */
+#define PS1_VERIFY_LIMIT (128u * 1024 * 1024)
+
+/* Report the block walk, decoder's gzip header bytes and mixed checks separately. */
 const char* ps1StateSearchCounted(const Ps1StateBytes* file, const uint8_t* program, size_t programSize,
-                                  uint32_t loadAddress, Ps1StateFacts* out, size_t* walked, size_t* headers);
+                                  uint32_t loadAddress, Ps1StateFacts* out, size_t* walked, size_t* headers,
+                                  size_t* verified);
 
 #endif /* PORT_SYSTEM_PS1UNPACK_H */

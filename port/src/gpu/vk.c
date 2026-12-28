@@ -5614,7 +5614,8 @@ static int resMake(void) {
      * full re-upload in one vblank (about 80 ms on the game thread: xg-2fy.2). */
     /* The cache may be allocated during boot, before the configured display
      * copy has been made. Size it from the settings in that case. */
-    long initialMb = hiresAnisotropy() && gvkAnisotropySupported() && hiresUpscale() != 1 &&
+    long initialMb = texturePackBeetleEnabled() ? 256
+                   : hiresAnisotropy() && gvkAnisotropySupported() && hiresUpscale() != 1 &&
                      textureUsePack(PC_TEX_3D) && texturePackActive() ? 128 : 64;
     for (mb = mb < initialMb ? mb : initialMb; mb >= 1; mb /= 2) {
         if (deviceBuffer(&vk.resBuf, &vk.resMem, (VkDeviceSize)mb << 20,

@@ -191,7 +191,13 @@ void packSwitch(const char* key, bool on) {
 
 bool packUnused(const char* key) {
     const int pack = packOf(key);
-    if (packFolder(key).empty() || !found(pack) || !usedFor(pack).empty()) return false;
+    if (packFolder(key).empty() || !found(pack)) return false;
+    if (pack == BEETLE) {
+        for (const auto& picture : pictures)
+            if (!textureUsePack(picture.kind)) return true;
+        return false;
+    }
+    if (!usedFor(pack).empty()) return false;
     return pack != PORTRAITS || availablePortraitSets() == 1; // (which of several sets is the player's to say)
 }
 
@@ -218,6 +224,7 @@ void packUseForAll(const char* key) {
             textureSetAppearance(kind, pack == SPRITES ? 9 : 6);
         }
     }
+    if (pack == BEETLE && found(TEXTURES)) texturePackBeetleSetFirst(1);
 }
 
 void packStatus(const char* key) {

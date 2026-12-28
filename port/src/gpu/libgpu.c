@@ -1408,7 +1408,10 @@ s32 StoreImage(RECT* rect, u32* data) {
         }
         if (!drawQuiet) hiresStore(pc->r); /* the hi-res copy keeps a stash (round trips) */
     }
-    if (!drawQuiet) vramStoreCapture(rect->x, rect->y, rect->w, rect->h, out); /* the Battling between's keep: no capture of the frame's */
+    if (!drawQuiet) {
+        vramStoreCapture(rect->x, rect->y, rect->w, rect->h, out); /* the Battling between's keep: no capture of the frame's */
+        beetleTrackStore(rect->x, rect->y, rect->w, rect->h, out);
+    }
     ps1timeGpuRect(PT_LOAD, rect->w, rect->h);
     queued('S');
     requestDone();

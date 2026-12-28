@@ -1,7 +1,8 @@
 /* Versus battle statics (game/battle/versus.c): hostile saved planMode, drawAt, planLen, opDraws, and outcomeCount
  * stay within MAX_DRAWS and MAX_OUTCOMES. And an enemy fighter's item (chooseEnemyItem) gives the party's item list
  * back, takes one from the right inventory, and leaves a revive's note for the turn's end. And an enemy script's target
- * ops in a custom match (pcVersusRosterTargetOp) choose from the fighters the script's op allows. */
+ * ops in a custom match (pcVersusRosterTargetOp) choose from the fighters the script's op allows. And an enemy's Gear
+ * (mountEnemyGear, exitEnemyGear) stands on a position of its own, reserved while it is there and free after it. */
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -38,6 +39,8 @@ sBattleItemList battleEffectBF;
 u8 selectedItemRow, selectedItemColumn, abilitySelectedTarget;
 u8 battleInputButton;
 u8 startCharacterJumpToEnemyVar0;
+sBattleSlotLayout battleSlotLayout[32];
+sUnkMonsterStatus unknownMonsterStatus0[8];
 
 s32 rand(void) { return 17; }
 void pcArenaLog(const char* fmt, ...) { (void)fmt; }
@@ -417,6 +420,216 @@ static void targetCases(void) {
     rosterMixed = rosterEnemyTeams = 0;
 }
 
+/* An enemy's Gear and its position (mountEnemyGear, exitEnemyGear), a party against one team of enemies. The enemies
+ * stand on foot in one row, each in its own place there; the Gear of slot i has position i - 3. */
+#define ENEMIES 5
+#define ENEMY_SIDE 1
+#define FOOT_ROW 5          /* no Gear's position in these cases, so that no foot row passes for a Gear's */
+#define GEAR_ROW(i) (0x18 + (i))
+#define FOOT_HP 300
+#define GEAR_HP 5000
+#define HURT_HP 1234
+#define TEXTURE_X(slot) (0x140 + (9 - (slot)) * 64) /* another order than the positions' */
+static sBattleMechaInitData positions;
+static sBattleSlotLayout rows[32]; /* what battleSlotLayout has to be */
+static int gearsOut;
+static struct { int meshes, slot, x; } mecha;
+static u16 gearBank[(0x32 + sizeof(sBattleEntity)) / 2 + 4]; /* the scripts' offset, the Gear, its four scripts */
+
+int pcArenaRosterGear(int slot, const unsigned char** controls, const unsigned char** model, int* x, int* position) {
+    if (gearsOut & SLOT(slot)) return 0;
+    *controls = *model = (const u8*)gearBank;
+    *x = TEXTURE_X(slot);
+    *position = slot - 3;
+    return 1;
+}
+void pcArenaRosterGearActivated(int slot) { gearsOut |= SLOT(slot); }
+void pcArenaRosterGearDeactivated(int slot) { gearsOut &= ~SLOT(slot); }
+const unsigned char* pcArenaRosterBank(int slot, int* bank, int* type) {
+    (void)slot;
+    *bank = *type = 0;
+    return (const u8*)gearBank;
+}
+const void* pcArenaRosterFootSheet(int slot) { (void)slot; return NULL; }
+void pcGameplayEnemyLoaded(void* entity, int slot, int set, int type) { (void)entity, (void)slot, (void)set, (void)type; }
+void uploadNpcSpriteSheet(s32* data, s32 x, s16 y) { (void)data, (void)x, (void)y; }
+s32 DrawSync(s32 mode) { (void)mode; return 0; }
+void releaseSpriteActor(s32 entity) { (void)entity; }
+void createBattleSpriteActor(u32 entity, s32 buffer, s32 animation) { (void)entity, (void)buffer, (void)animation; }
+void freeMecha_battle(s32 entity) { (void)entity; }
+void initMechaForBattle(u32 entity) { (void)entity; }
+void mechaInitEnvironmentMechaMesh(s32 entity, u16 flags, void* controls, void* model, s16 tpageX, s16 tpageY,
+                                   s16 clutX, s16 clutY, SVECTOR* position) {
+    (void)flags, (void)controls, (void)model, (void)tpageY, (void)clutX, (void)clutY, (void)position;
+    mecha.meshes++;
+    mecha.slot = entity;
+    mecha.x = tpageX;
+}
+
+/* The game's own (src/battle/b_80085350.c), for an enemy of a party. */
+void markEnemyDead(u8 slot) {
+    int row = battleVisualEntities[slot].m0_positionSlot + (slot >= 3) * 8 + (apConfigArray[slot].m1_gearState != 0) * 0x10;
+    battleSlotLayout[row].m0_count--;
+    battleSlotLayout[row].m1_mask &= ~SLOT(battleVisualEntities[slot].m1_indexInSlot);
+}
+
+/* A Gear's moving attack, as moveEntityToShootEntity leaves it. */
+static void moveGear(int slot, int position) {
+    sBattleVisualEntity* visual = &battleVisualEntities[slot];
+    markEnemyDead(slot);
+    visual->m0_positionSlot = position;
+    visual->m1_indexInSlot = 0;
+    visual->mA_X = positions.m100_gearPositions[position][ENEMY_SIDE].vx;
+    visual->mC_Z = positions.m100_gearPositions[position][ENEMY_SIDE].vy;
+    battleSlotLayout[GEAR_ROW(position)].m0_count = battleSlotLayout[GEAR_ROW(position)].m1_mask = 1;
+}
+
+static void row(int at, int count, int mask) {
+    rows[at].m0_count = count;
+    rows[at].m1_mask = mask;
+}
+
+static int rowsRight(void) { return memcmp(battleSlotLayout, rows, sizeof rows) == 0; }
+
+static int gearAt(int slot, int position) {
+    const sBattleVisualEntity* visual = &battleVisualEntities[slot];
+    const Vec2s16* place = &positions.m100_gearPositions[position][ENEMY_SIDE];
+    return visual->m4_isGear && apConfigArray[slot].m1_gearState == 1 && visual->m0_positionSlot == position &&
+           visual->m1_indexInSlot == 0 && visual->mA_X == place->vx && visual->mC_Z == place->vy;
+}
+
+static int mounts(int slot) {
+    memset(&mecha, 0, sizeof mecha);
+    return mountEnemyGear(slot) == 1 && mecha.meshes == 1 && mecha.slot == slot;
+}
+
+/* All on foot, no Gear called yet. */
+static void gearScene(void) {
+    int i, side;
+    sBattleEntity gear;
+
+    rosterActive = 1;
+    rosterMixed = rosterEnemyTeams = gearsOut = 0;
+    memset(enemyGear, 0, sizeof enemyGear);
+    memset(battleVisualEntities, 0, sizeof battleVisualEntities);
+    memset(&battleEntities, 0, sizeof battleEntities);
+    memset(apConfigArray, 0, sizeof apConfigArray);
+    memset(monstersScriptsEntities, 0, sizeof monstersScriptsEntities);
+    memset(unknownMonsterStatus0, 0, sizeof unknownMonsterStatus0);
+
+    /* one bank for all */
+    memset(&gear, 0, sizeof gear);
+    gear.mA4_gear.m64_maxHp = GEAR_HP;
+    memset(gearBank, 0, sizeof gearBank);
+    gearBank[0] = 0x32 + sizeof gear;
+    memcpy((u8*)gearBank + 0x32, &gear, sizeof gear);
+
+    for (i = 0; i < 8; i++) {
+        for (side = 0; side < 2; side++) {
+            positions.m100_gearPositions[i][side].vx = 1000 * (side + 1) + 10 * i;
+            positions.m100_gearPositions[i][side].vy = 5000 * (side + 1) + 10 * i;
+        }
+    }
+    battleMechaInitData = &positions;
+
+    memset(rows, 0, sizeof rows);
+    for (i = 0; i < 32; i++) rows[i].m2 = rows[i].m3 = 0x5A; /* not the count's or the mask's: never written */
+    row(0, 3, 7); /* the party */
+    row(8 + FOOT_ROW, ENEMIES, (1 << ENEMIES) - 1);
+    memcpy(battleSlotLayout, rows, sizeof rows);
+    for (i = 0; i < 11; i++) rosterSides[i] = i >= 3 ? ENEMY_SIDE : 0;
+    for (i = 3; i < 3 + ENEMIES; i++) {
+        battleVisualEntities[i].m0_positionSlot = FOOT_ROW;
+        battleVisualEntities[i].m1_indexInSlot = i - 3;
+        battleVisualEntities[i].m2_characterId = i - 3;
+        battleVisualEntities[i].mA_X = 70 + i;
+        battleVisualEntities[i].mC_Z = 90 + i;
+        battleEntities.m0_entities[i].m0_base.m4C_HP = FOOT_HP;
+    }
+}
+
+static void gearCases(void) {
+    sBattleVisualEntity foot;
+    int firstX, taken, i;
+
+    /* two Gears: each on its own position, reserved; no other row changes, those on foot neither */
+    gearScene();
+    CHECK(mounts(3) && mounts(4));
+    CHECK(gearAt(3, 0) && gearAt(4, 1));
+    row(GEAR_ROW(0), 1, 1);
+    row(GEAR_ROW(1), 1, 1);
+    CHECK(rowsRight());
+
+    /* a Gear knocked out: its position is free, not 255 */
+    gearScene();
+    CHECK(mounts(3) && mounts(4));
+    markEnemyDead(4);
+    CHECK(battleSlotLayout[GEAR_ROW(1)].m0_count == 0);
+    row(GEAR_ROW(0), 1, 1);
+    CHECK(rowsRight());
+
+    /* Exit Gear after a moving attack: the position it moved to is free, and the fighter is back in its place on foot */
+    gearScene();
+    foot = battleVisualEntities[4];
+    CHECK(mounts(4));
+    firstX = mecha.x;
+    CHECK(firstX == TEXTURE_X(4));
+    CHECK(battleEntities.m0_entities[4].mA4_gear.m60_hp == GEAR_HP);
+    moveGear(4, 2);
+    row(GEAR_ROW(2), 1, 1);
+    CHECK(rowsRight() && gearAt(4, 2));
+    battleEntities.m0_entities[4].mA4_gear.m60_hp = HURT_HP;
+    monstersScriptsEntities[1].m20_s16Vars[7] = 77;
+    unknownMonsterStatus0[1].m2_wasHit = 1;
+    exitEnemyGear(4);
+    row(GEAR_ROW(2), 0, 0);
+    CHECK(rowsRight());
+    CHECK(memcmp(&battleVisualEntities[4], &foot, sizeof foot) == 0);
+    CHECK(apConfigArray[4].m1_gearState == 0 && battleEntities.m0_entities[4].m0_base.m4C_HP == FOOT_HP);
+    CHECK(monstersScriptsEntities[1].m20_s16Vars[7] == 0 && unknownMonsterStatus0[1].m2_wasHit == 0);
+
+    /* called again with other Gears on its own position and on some of the rest: the lowest free one, theirs as they
+     * were; the same texture column, and the Gear as it was left */
+    for (taken = 1; taken < 8; taken++) {
+        gearScene();
+        CHECK(mounts(4));
+        firstX = mecha.x;
+        battleEntities.m0_entities[4].mA4_gear.m60_hp = HURT_HP;
+        monstersScriptsEntities[1].m20_s16Vars[7] = 77;
+        unknownMonsterStatus0[1].m2_wasHit = 1;
+        moveGear(4, 2);
+        exitEnemyGear(4);
+        CHECK(rowsRight());
+        if (taken == 1) {
+            /* one Gear, moved onto it: position 0 is the lowest */
+            CHECK(mounts(3));
+            moveGear(3, 1);
+            row(GEAR_ROW(1), 1, 1);
+        } else {
+            for (i = 0; i < taken; i++) {
+                battleSlotLayout[GEAR_ROW(i)].m0_count = battleSlotLayout[GEAR_ROW(i)].m1_mask = 1;
+                row(GEAR_ROW(i), 1, 1);
+            }
+        }
+        CHECK(rowsRight());
+        CHECK(mounts(4));
+        CHECK(gearAt(4, taken == 1 ? 0 : taken));
+        row(GEAR_ROW(taken == 1 ? 0 : taken), 1, 1);
+        CHECK(rowsRight());
+        if (taken == 1) CHECK(gearAt(3, 1));
+        CHECK(mecha.x == firstX);
+        CHECK(battleEntities.m0_entities[4].mA4_gear.m60_hp == HURT_HP);
+        CHECK(monstersScriptsEntities[1].m20_s16Vars[7] == 77 && unknownMonsterStatus0[1].m2_wasHit == 1);
+    }
+
+    gearScene();
+    memset(rosterSides, 0, sizeof rosterSides);
+    memset(battleVisualEntities, 0, sizeof battleVisualEntities);
+    memset(&battleEntities, 0, sizeof battleEntities);
+    battleMechaInitData = NULL;
+    rosterActive = 0;
+}
+
 int main(void) {
     static const s32 bad[] = {INT_MIN, -100, -1, MAX_DRAWS, MAX_DRAWS + 50, 10000, INT_MAX};
     u32 i;
@@ -452,6 +665,7 @@ int main(void) {
 
     itemCases();
     targetCases();
+    gearCases();
 
     printf("versusstatictest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

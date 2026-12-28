@@ -45,12 +45,26 @@ typedef struct {
     uint32_t crc, refs;
     int w, h;
     uint16_t* data; /* the upload as sent (palettes are named from it) */
+    uint64_t packGen;
+    uint8_t hasPack;
 } Slot;
+
+#define STASH_SLOTS 8
+#define STASH_MAX_WORDS (320u * 256u)
+typedef struct {
+    int w, h;
+    uint32_t crc;
+    uint64_t age;
+    uint16_t* px;
+    uint32_t* savedOwn;
+} StoreStash;
 
 static int tracking, held;
 static uint32_t* own;     /* [VRAM_H][VRAM_W] */
 static uint32_t* scratch; /* a copy's source ownership */
 static Slot slots[SLOTS];
+static StoreStash stash[STASH_SLOTS];
+static uint64_t stashClock;
 static int freeList[SLOTS], freeCount = -1;
 static int full; /* slots ran out: logged once */
 static BeetleStats stats;
@@ -91,7 +105,22 @@ static void release(uint32_t o) {
     }
 }
 
+static void stashDrop(StoreStash* st) {
+    if (st->savedOwn) {
+        size_t n = (size_t)st->w * (size_t)st->h;
+        for (size_t i = 0; i < n; ++i) release(st->savedOwn[i]);
+        free(st->savedOwn);
+    }
+    free(st->px);
+    memset(st, 0, sizeof(*st));
+}
+
+static void stashReset(void) {
+    for (int i = 0; i < STASH_SLOTS; ++i) stashDrop(&stash[i]);
+}
+
 void beetleTrackReset(void) {
+    stashReset();
     if (own) {
         memset(own, 0, (size_t)VRAM_W * VRAM_H * sizeof(*own));
     }
@@ -114,6 +143,7 @@ void beetleTrackEnable(int on) {
             on = 0;
         }
     }
+    if (!on) stashReset();
     if (on && !tracking) beetleTrackReset();
     tracking = on && own != NULL;
 }
@@ -126,24 +156,105 @@ void beetleTrackHold(int on) {
     held = on;
 }
 
+void beetleTrackStore(int x, int y, int w, int h, const uint16_t* data) {
+    if (!tracking || held || !data || w < 1 || h < 1 || w > VRAM_W || h > VRAM_H) return;
+    size_t n = (size_t)w * (size_t)h;
+    if (n > STASH_MAX_WORDS) return;
+    int any = 0;
+    for (int j = 0; j < h && !any; ++j) {
+        const uint32_t* row = own + (size_t)((y + j) & (VRAM_H - 1)) * VRAM_W;
+        for (int i = 0; i < w; ++i)
+            if (OWN_SLOT(row[(x + i) & (VRAM_W - 1)])) {
+                any = 1;
+                break;
+            }
+    }
+    if (!any) return;
+    uint32_t crc = beetleCrc(data, n);
+    StoreStash* dst = NULL;
+    for (int i = 0; i < STASH_SLOTS; ++i) {
+        StoreStash* st = &stash[i];
+        if (st->savedOwn && st->w == w && st->h == h && st->crc == crc && !memcmp(st->px, data, n * 2)) {
+            dst = st;
+            break;
+        }
+    }
+    if (!dst) {
+        dst = &stash[0];
+        for (int i = 0; i < STASH_SLOTS; ++i) {
+            if (!stash[i].savedOwn) {
+                dst = &stash[i];
+                break;
+            }
+            if (stash[i].age < dst->age) dst = &stash[i];
+        }
+    }
+    stashDrop(dst);
+    dst->px = malloc(n * 2);
+    dst->savedOwn = malloc(n * sizeof(*dst->savedOwn));
+    if (!dst->px || !dst->savedOwn) {
+        free(dst->px);
+        free(dst->savedOwn);
+        memset(dst, 0, sizeof(*dst));
+        return;
+    }
+    memcpy(dst->px, data, n * 2);
+    for (int j = 0; j < h; ++j) {
+        const uint32_t* row = own + (size_t)((y + j) & (VRAM_H - 1)) * VRAM_W;
+        for (int i = 0; i < w; ++i) {
+            uint32_t o = row[(x + i) & (VRAM_W - 1)];
+            dst->savedOwn[(size_t)j * (size_t)w + (size_t)i] = o;
+            if (OWN_SLOT(o)) ++slots[OWN_SLOT(o)].refs;
+        }
+    }
+    dst->w = w;
+    dst->h = h;
+    dst->crc = crc;
+    dst->age = ++stashClock;
+}
+
 void beetleTrackLoad(int x, int y, int w, int h, const uint16_t* src) {
     if (!tracking || held || w < 1 || h < 1 || w > VRAM_W || h > VRAM_H) return;
     if (freeCount < 0) slotsInit();
+    size_t n = (size_t)w * (size_t)h;
+    uint32_t crc = beetleCrc(src, n);
+    if (n <= STASH_MAX_WORDS) {
+        for (int k = 0; k < STASH_SLOTS; ++k) {
+            StoreStash* st = &stash[k];
+            if (st->savedOwn && st->w == w && st->h == h && st->crc == crc && !memcmp(st->px, src, n * 2)) {
+                st->age = ++stashClock;
+                for (size_t i = 0; i < n; ++i)
+                    if (OWN_SLOT(st->savedOwn[i])) ++slots[OWN_SLOT(st->savedOwn[i])].refs;
+                for (int j = 0; j < h; ++j) {
+                    uint32_t* row = own + (size_t)((y + j) & (VRAM_H - 1)) * VRAM_W;
+                    for (int i = 0; i < w; ++i) {
+                        uint32_t* at = &row[(x + i) & (VRAM_W - 1)];
+                        uint32_t o = *at;
+                        *at = st->savedOwn[(size_t)j * (size_t)w + (size_t)i];
+                        release(o);
+                    }
+                }
+                return;
+            }
+        }
+    }
     int s = 0;
     if (freeCount > 0) {
         s = freeList[--freeCount];
         Slot* sl = &slots[s];
-        sl->data = malloc((size_t)w * h * 2);
+        sl->data = malloc(n * 2);
         if (!sl->data) {
             freeList[freeCount++] = s;
             s = 0;
         } else {
-            memcpy(sl->data, src, (size_t)w * h * 2);
-            sl->crc = beetleCrc(src, (size_t)w * h);
+            memcpy(sl->data, src, n * 2);
+            sl->crc = crc;
             beetleNameLogUpload(sl->crc, x, y, w, h);
             sl->w = w;
             sl->h = h;
             sl->refs = 0;
+            sl->packGen = 0;
+            sl->hasPack = 0;
             ++stats.slots;
             ++stats.uploads;
         }
@@ -198,6 +309,7 @@ void beetleTrackMove(int sx, int sy, int dx, int dy, int w, int h) {
 
 void beetleTrackStateLoaded(void) {
     if (!tracking) return;
+    stashReset();
     for (int y = 0; y < VRAM_H; ++y)
         for (int x = 0; x < VRAM_W; ++x) {
             uint32_t* at = &own[(size_t)y * VRAM_W + x];
@@ -229,12 +341,10 @@ int beetlePaletteName(uint16_t clut, int entries, uint32_t* crc) {
     if (!tracking || entries < 1 || entries > 256) return 0;
     int cx = (clut & 63) * 16, cy = (clut >> 6) & 511;
     uint16_t words[256];
-    int slot = 0;
     for (int i = 0; i < entries; ++i) {
         uint32_t o = own[(size_t)cy * VRAM_W + ((cx + i) & (VRAM_W - 1))];
         int s = (int)OWN_SLOT(o);
-        if (!s || (slot && s != slot)) return 0;
-        slot = s;
+        if (!s) return 0;
         words[i] = slots[s].data[OWN_Y(o) * slots[s].w + OWN_X(o)];
     }
     *crc = beetleCrc(words, (size_t)entries);
@@ -254,6 +364,10 @@ int beetlePaletteName(uint16_t clut, int entries, uint32_t* crc) {
 #define MEMO_SLOTS 4096
 #define COMPOSITES 512
 #define COMPOSITE_BYTES (256u << 20)
+#define BEETLE_CROP_FROM (1024u * 1024u) /* sheets over 1M pixels crop to the drawn patch for the GPU */
+#define BEETLE_CROPS 2048
+#define BEETLE_CROP_HASH 4096
+#define BEETLE_CROP_BYTES (192u << 20)
 
 typedef struct {
     TextureRequest request;
@@ -276,17 +390,102 @@ typedef struct {
     uint64_t sig; /* what it shows: each texel's image place or native colour (walk) */
 } Composite;
 
+typedef struct {
+    uint64_t loaded, revision, touched;
+    int u, v, w, h;
+    size_t bytes;
+    uint8_t* rgba;
+} BeetleCrop;
+
 static Memo memos[MEMO_SLOTS];
 static Composite composites[COMPOSITES];
 static size_t compositeBytes;
+static BeetleCrop crops[BEETLE_CROPS];
+static int32_t cropBucket[BEETLE_CROP_HASH], cropChain[BEETLE_CROPS];
+static size_t cropBytes;
 static uint64_t memoClock, compositeSerials;
 static uint64_t sampleRevision = UINT64_C(0x4000000000000000);
+
+static unsigned cropHash(uint64_t loaded, int u, int v, int w, int h) {
+    uint64_t k = loaded ^ ((uint64_t)(uint16_t)u | (uint64_t)(uint16_t)v << 16 |
+                           (uint64_t)(uint16_t)w << 32 | (uint64_t)(uint16_t)h << 48) * 0x9E3779B97F4A7C15ull;
+    k ^= k >> 31;
+    return (unsigned)((k * 0xBF58476D1CE4E5B9ull) >> 52) & (BEETLE_CROP_HASH - 1);
+}
+
+static void cropDrop(int idx) {
+    BeetleCrop* c = &crops[idx];
+    if (!c->rgba) return;
+    unsigned h = cropHash(c->loaded, c->u, c->v, c->w, c->h);
+    int32_t* at = &cropBucket[h];
+    while (*at && *at != idx + 1) at = &cropChain[*at - 1];
+    if (*at == idx + 1) *at = cropChain[idx];
+    cropBytes -= c->bytes;
+    free(c->rgba);
+    memset(c, 0, sizeof(*c));
+}
+
+static const BeetleCrop* cropFor(const TexturePackImage* im, int ou, int ov, TextureRequest patch) {
+    unsigned h = cropHash(im->revision, patch.u, patch.v, patch.w, patch.h);
+    for (int32_t i = cropBucket[h]; i; i = cropChain[i - 1]) {
+        BeetleCrop* c = &crops[i - 1];
+        if (c->loaded == im->revision && c->u == patch.u && c->v == patch.v &&
+            c->w == patch.w && c->h == patch.h) {
+            c->touched = ++memoClock;
+            return c;
+        }
+    }
+    int s = im->scale, cw = patch.w * s, ch = patch.h * s;
+    size_t bytes = (size_t)cw * (size_t)ch * 4;
+    if (bytes > BEETLE_CROP_BYTES) return NULL;
+    int victim = 0;
+    for (int i = 0; i < BEETLE_CROPS; ++i) {
+        if (!crops[i].rgba) {
+            victim = i;
+            break;
+        }
+        if (crops[i].touched < crops[victim].touched) victim = i;
+    }
+    if (crops[victim].rgba) cropDrop(victim);
+    while (cropBytes + bytes > BEETLE_CROP_BYTES) {
+        int old = -1;
+        for (int i = 0; i < BEETLE_CROPS; ++i)
+            if (crops[i].rgba && (old < 0 || crops[i].touched < crops[old].touched)) old = i;
+        if (old < 0) break;
+        cropDrop(old);
+    }
+    BeetleCrop* c = &crops[victim];
+    c->rgba = malloc(bytes);
+    if (!c->rgba) return NULL;
+    int x0 = (patch.u - ou) * s, y0 = (patch.v - ov) * s, stride = im->w * s;
+    for (int y = 0; y < ch; ++y) {
+        memcpy(c->rgba + (size_t)y * (size_t)cw * 4,
+               im->rgba + ((size_t)(y0 + y) * (size_t)stride + (size_t)x0) * 4, (size_t)cw * 4);
+    }
+    c->loaded = im->revision;
+    c->u = patch.u;
+    c->v = patch.v;
+    c->w = patch.w;
+    c->h = patch.h;
+    c->bytes = bytes;
+    c->revision = ++sampleRevision;
+    c->touched = ++memoClock;
+    cropChain[victim] = cropBucket[h];
+    cropBucket[h] = victim + 1;
+    cropBytes += bytes;
+    return c;
+}
 
 void textureBeetleReset(void) {
     memset(memos, 0, sizeof(memos));
     for (int i = 0; i < COMPOSITES; ++i) free(composites[i].rgba);
     memset(composites, 0, sizeof(composites));
     compositeBytes = 0;
+    for (int i = 0; i < BEETLE_CROPS; ++i) free(crops[i].rgba);
+    memset(crops, 0, sizeof(crops));
+    memset(cropBucket, 0, sizeof(cropBucket));
+    memset(cropChain, 0, sizeof(cropChain));
+    cropBytes = 0;
 }
 
 void beetleStats(BeetleStats* out) {
@@ -399,11 +598,20 @@ static uint16_t nativeWord(const DecodedTexture* d, int depth, int vx, int vy, i
     return c;
 }
 
+static int slotHasPack(int s, uint64_t images) {
+    Slot* sl = &slots[s];
+    if (sl->packGen != images) {
+        sl->packGen = images;
+        sl->hasPack = (uint8_t)(texturePackBeetleHasUpload(sl->crc) != 0);
+    }
+    return sl->hasPack;
+}
+
 /* Walk the request: kind 1 (nothing replaced), 2 (one image with an offset)
  * or 3 (a composite, made here unless one showing the same is kept: a
  * request's decode revision moves with every palette upload in its page,
  * though what the composite shows mostly stays). */
-static void walk(const DecodedTexture* d, Memo* m) {
+static void walk(const DecodedTexture* d, Memo* m, uint64_t images) {
     TextureRequest r = d->request;
     int depth = (r.tpage >> 7) & 3, tph = depth == 0 ? 4 : depth == 1 ? 2 : 1;
     uint32_t palette = 0;
@@ -414,13 +622,13 @@ static void walk(const DecodedTexture* d, Memo* m) {
     }
     Seen seen[WALK_SEEN];
     int seenCount = 0, replaced = 0, single = 1, scale = 1, firstSlot = -1, du = 0, dv = 0;
-    uint64_t sig = 0xCBF29CE484222325ull;
     int shift = depth == 0 ? 2 : depth == 1 ? 1 : 0;
     int tx = (r.tpage & 15) * 64, ty = ((r.tpage >> 4) & 1) * 256;
     int hx0 = tx + (r.u >> shift), hx1 = tx + ((r.u + r.w - 1) >> shift);
     int plain = r.window == 0 && r.u >= 0 && r.v >= 0 && r.u + r.w <= 256 && r.v + r.h <= 256 && hx1 < VRAM_W;
     if (plain) {
-        /* no window, no wrap: a halfword at a time (its texels share its owner) */
+        /* Pass 1: find whether any upload has a replacement (and whether one covers it),
+         * skipping native colour hashing unless a composite is actually needed. */
         int lastSlot = -1, firstX = 0, firstY = 0;
         const Seen* e = NULL;
         uint32_t firstOwn = 0;
@@ -432,20 +640,14 @@ static void walk(const DecodedTexture* d, Memo* m) {
                 int s = (int)OWN_SLOT(o);
                 if (s != lastSlot) {
                     lastSlot = s;
-                    e = s ? seenFor(seen, &seenCount, s, palette, tph) : NULL;
-                    if (e && e->status == 1) sig = mix(sig, e->image.revision);
+                    e = (s && slotHasPack(s, images)) ? seenFor(seen, &seenCount, s, palette, tph) : NULL;
                 }
                 if (!e || e->status != 1) {
                     single = 0;
-                    /* the native texels' colours (a palette cycle elsewhere in the CLUT changes nothing) */
-                    uint64_t c = 0;
-                    for (int k = 0; k < tph; ++k) c = c << 16 | nativeWord(d, depth, vx, vy, k);
-                    sig = mix(sig, c ^ 0xFFFF000000000000ull);
                     continue;
                 }
                 ++replaced;
                 if (e->image.scale > scale) scale = e->image.scale;
-                sig = mix(sig, o >> SLOT_BITS); /* the place in the upload (the image's revision names the upload) */
                 if (firstSlot < 0) {
                     firstSlot = s;
                     firstOwn = o;
@@ -468,16 +670,14 @@ static void walk(const DecodedTexture* d, Memo* m) {
                 address(r, x, y, &vx, &vy, &sub);
                 uint32_t o = own[(size_t)vy * VRAM_W + vx];
                 int s = (int)OWN_SLOT(o);
-                const Seen* e = s ? seenFor(seen, &seenCount, s, palette, tph) : NULL;
+                const Seen* e = (s && slotHasPack(s, images)) ? seenFor(seen, &seenCount, s, palette, tph) : NULL;
                 if (!e || e->status != 1) {
                     single = 0;
-                    sig = mix(sig, 0xFFFF0000u | nativeWord(d, depth, vx, vy, sub));
                     continue;
                 }
                 ++replaced;
                 if (e->image.scale > scale) scale = e->image.scale;
                 int tu = (int)OWN_X(o) * tph + sub, tv = (int)OWN_Y(o);
-                sig = mix(mix(sig, e->image.revision), (uint64_t)tu << 32 | (uint32_t)tv);
                 if (firstSlot < 0) {
                     firstSlot = s;
                     du = r.u + x - tu;
@@ -498,6 +698,46 @@ static void walk(const DecodedTexture* d, Memo* m) {
         m->ov = dv;
         ++stats.singles;
         return;
+    }
+    uint64_t sig = 0xCBF29CE484222325ull;
+    if (plain) {
+        int lastSlot = -1;
+        const Seen* e = NULL;
+        for (int y = 0; y < r.h; ++y) {
+            int vy = ty + r.v + y;
+            const uint32_t* row = own + (size_t)vy * VRAM_W;
+            for (int vx = hx0; vx <= hx1; ++vx) {
+                uint32_t o = row[vx];
+                int s = (int)OWN_SLOT(o);
+                if (s != lastSlot) {
+                    lastSlot = s;
+                    e = (s && slotHasPack(s, images)) ? seenFor(seen, &seenCount, s, palette, tph) : NULL;
+                    if (e && e->status == 1) sig = mix(sig, e->image.revision);
+                }
+                if (!e || e->status != 1) {
+                    uint64_t c = 0;
+                    for (int k = 0; k < tph; ++k) c = c << 16 | nativeWord(d, depth, vx, vy, k);
+                    sig = mix(sig, c ^ 0xFFFF000000000000ull);
+                    continue;
+                }
+                sig = mix(sig, o >> SLOT_BITS);
+            }
+        }
+    } else {
+        for (int y = 0; y < r.h; ++y)
+            for (int x = 0; x < r.w; ++x) {
+                int vx, vy, sub;
+                address(r, x, y, &vx, &vy, &sub);
+                uint32_t o = own[(size_t)vy * VRAM_W + vx];
+                int s = (int)OWN_SLOT(o);
+                const Seen* e = (s && slotHasPack(s, images)) ? seenFor(seen, &seenCount, s, palette, tph) : NULL;
+                if (!e || e->status != 1) {
+                    sig = mix(sig, 0xFFFF0000u | nativeWord(d, depth, vx, vy, sub));
+                    continue;
+                }
+                int tu = (int)OWN_X(o) * tph + sub, tv = (int)OWN_Y(o);
+                sig = mix(mix(sig, e->image.revision), (uint64_t)tu << 32 | (uint32_t)tv);
+            }
     }
     sig = mix(sig, (uint64_t)scale);
     for (int i = 0; i < COMPOSITES; ++i) {
@@ -521,7 +761,7 @@ static void walk(const DecodedTexture* d, Memo* m) {
             address(r, x, y, &vx, &vy, &sub);
             uint32_t o = own[(size_t)vy * VRAM_W + vx];
             int s = (int)OWN_SLOT(o);
-            const Seen* e = s ? seenFor(seen, &seenCount, s, palette, tph) : NULL;
+            const Seen* e = (s && slotHasPack(s, images)) ? seenFor(seen, &seenCount, s, palette, tph) : NULL;
             uint8_t* block = out + ((size_t)y * scale * stride + (size_t)x * scale) * 4;
             if (e && e->status == 1) {
                 const TexturePackImage* im = &e->image;
@@ -550,7 +790,6 @@ static void walk(const DecodedTexture* d, Memo* m) {
 }
 
 int textureBeetleSample(const DecodedTexture* d, TextureRequest patch, TextureSample* out) {
-    (void)patch;
     if (!tracking || !d) return 0;
     uint64_t images = texturePackBeetleGeneration();
     unsigned h = memoHash(d->request);
@@ -566,7 +805,7 @@ int textureBeetleSample(const DecodedTexture* d, TextureRequest patch, TextureSa
         m->revision = d->revision;
         m->images = images;
         uint64_t t0 = SDL_GetTicksNS();
-        walk(d, m);
+        walk(d, m, images);
         if (!m->kind) m->kind = 1;
         ++stats.walks;
         stats.walkNs += SDL_GetTicksNS() - t0;
@@ -575,6 +814,18 @@ int textureBeetleSample(const DecodedTexture* d, TextureRequest patch, TextureSa
     if (m->kind == 2) {
         TexturePackImage im;
         if (texturePackBeetleImage(m->upload, m->palette, m->iw, m->ih, &im) != 1) return 0;
+        size_t fullPx = (size_t)im.w * (size_t)im.h * (size_t)im.scale * (size_t)im.scale;
+        if (patch.window == 0 && fullPx > BEETLE_CROP_FROM && patch.w >= 1 && patch.h >= 1 &&
+            patch.u >= m->ou && patch.v >= m->ov &&
+            patch.u + patch.w <= m->ou + im.w && patch.v + patch.h <= m->ov + im.h &&
+            (size_t)patch.w * (size_t)patch.h * 2 <= (size_t)im.w * (size_t)im.h) {
+            const BeetleCrop* c = cropFor(&im, m->ou, m->ov, patch);
+            if (c) {
+                *out = (TextureSample){c->rgba, c->revision, c->u, c->v, c->w, c->h, im.scale, NULL, texturePackGpuKeeps()};
+                ++stats.draws;
+                return 1;
+            }
+        }
         *out = (TextureSample){im.rgba, im.revision, m->ou, m->ov, im.w, im.h, im.scale, NULL, texturePackGpuKeeps()};
         ++stats.draws;
         return 1;

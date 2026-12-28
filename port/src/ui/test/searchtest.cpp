@@ -9474,6 +9474,20 @@ void checkPackStatus(const std::string& scratch) {
         packUse(pack.key, pack.folder.c_str());
         expect(settingsGet(kept.c_str()) == nullptr, "Use forgets the folder that was kept");
         resetPictures();
+        if (!strcmp(pack.key, "beetle_pack")) {
+            // Partial categories (e.g. 3D textures already using Cel 8x) still offer "Use it for all pictures",
+            // and choosing it beside an active texture pack gives the Beetle pack precedence.
+            textureSetAppearance(PC_TEX_3D, 9);
+            expect(packUnused(pack.key), "partial categories still offer Use it for all pictures for a Beetle pack");
+            packUse("texture_pack", (packs + "textures").c_str());
+            texturePackBeetleSetFirst(0);
+            packUseForAll(pack.key);
+            expect(!packUnused(pack.key), "Beetle pack covers every picture after Use it for all pictures");
+            expect(texturePackBeetleFirst() == 1, "Use it for all pictures gives a Beetle pack precedence over texture_pack");
+            texturePackBeetleSetFirst(0);
+            packSwitch("texture_pack", false);
+            resetPictures();
+        }
         if (!strcmp(pack.key, "portrait_packs")) {
             // A folder containing only a portrait set missing this disc's version folder is not found,
             // is not offered for "Use it for all pictures", and still reports regional unavailability if selected.

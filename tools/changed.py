@@ -67,10 +67,11 @@ RULES = [
 ]
 ALWAYS = "publish-classes tool-manifest"  # a few seconds each, and any file can break them
 # Gates that take long, and what a change must be in for one to run all the same.
-FOUR_PART = r"port/CMakeLists\.txt|tools/engine_part\.py"  # both checks share the build of all four parts
+FOUR_PART = r"port/CMakeLists\.txt|tools/engine_part\.py"  # these checks share the build of all four parts
 NIGHTLY = {
     "payload-four-part": FOUR_PART,
     "four-part-start": FOUR_PART,
+    "state-compat-four-part": FOUR_PART,
     "state-compat": r"port/src/(system/(state|savestate)|game/main/state)|tools/state_co(mpat|rpus)\.py",
     "state-untyped": r"tools/state_untyped",
 }

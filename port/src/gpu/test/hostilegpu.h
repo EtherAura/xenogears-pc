@@ -388,6 +388,9 @@ void beetleTrackLoad(int x, int y, int w, int h, const uint16_t* src) {
     gpuSeen = (x + w - 1) & (VRAM_W - 1);
     gpuTake(src, (VRect){0, 0, w - 1, h - 1}, w);
 }
+void beetleTrackStore(int x, int y, int w, int h, const uint16_t* data) {
+    (void)x, (void)y, (void)w, (void)h, (void)data;
+}
 void beetleTrackMove(int sx, int sy, int dx, int dy, int w, int h) {
     (void)sx, (void)sy, (void)dx, (void)dy, (void)w, (void)h;
 }
@@ -451,6 +454,7 @@ void textureGlyphReset(void) {}
 void textureGlyphUpload(int x, int y, int w, int h, const uint16_t* data) { (void)x, (void)y, (void)w, (void)h, (void)data; }
 int texturePromptRemap(TextureRequest from, TextureRequest* to) { return (void)from, to == NULL; }
 int texturePackActive(void) { return 0; }
+int texturePackBeetleEnabled(void) { return 0; }
 void texturePackBeetleInit(void) {}
 void texturePackSetVariant(int variant) { (void)variant; }
 void texturePackShutdown(void) {}

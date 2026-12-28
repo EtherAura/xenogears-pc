@@ -16,12 +16,13 @@ set(XG_EXTRAS_DIR "${CMAKE_CURRENT_LIST_DIR}")
 # The asset readers the system layer uses too (the Battle arena's roster,
 # system/arena_roster.c; the boss gauntlet's scan, system/gauntlet.c; the
 # game's text from field scripts, system/gametext.c): the disc and its files,
-# the tables, the enemy records and sprites, the field scripts and the sandbox
-# their game code runs in. They join the platform layer in every build, with
-# the extras or without them (xg-89ft.52).
+# the tables, the enemy records and sprites, the field scripts, the line a
+# person says next (talk_next.c) and the sandbox their game code runs in. They
+# join the platform layer in every build, with the extras or without them
+# (xg-89ft.52).
 set(XG_EXTRAS_READERS)
 foreach(reader disc files sandbox vgpu tables tables_battle tables_sound sprites_enemy bestiary_data
-        gallery_refs field_marks gallery_scan gallery_battle versus_list gauntlet_bosses)
+        gallery_refs field_marks gallery_scan gallery_battle talk_next versus_list gauntlet_bosses)
     list(APPEND XG_EXTRAS_READERS "${XG_EXTRAS_DIR}/${reader}.c")
 endforeach()
 target_sources(platform PRIVATE ${XG_EXTRAS_READERS})

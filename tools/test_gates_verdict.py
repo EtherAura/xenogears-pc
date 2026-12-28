@@ -105,8 +105,8 @@ class Verdicts(ToolCase):
                 ("build", ("ninja", "configure", "configure-pie-jp", "port-jp", "updater", "enhanced", "enhanced-jp",
                            "both-engines-config-jp", "android-compile", "four-part", "configure-four-part")),
                 ("game test", ("port-tests", "both-engines", "four-part-start")),
-                ("save state", ("state-compat", "state-untyped", "state-schema", "stateschema-c", "statevars",
-                                "statevars-updater"))):
+                ("save state", ("state-compat", "state-compat-four-part", "state-untyped", "state-schema",
+                                "stateschema-c", "statevars", "statevars-updater"))):
             for gate in gates:
                 with self.subTest(gate=gate):
                     status, report = self.judged(full_run(("FAIL", gate, "it broke")))
@@ -147,7 +147,7 @@ class Verdicts(ToolCase):
                       tool(summary(("ok", "ninja", "fine")))[1])
 
     def test_an_opt_in_build_is_not_missed_in_an_ordinary_run(self):
-        for gate in ("four-part", "four-part-start", "android-compile"):
+        for gate in ("four-part", "four-part-start", "state-compat-four-part", "android-compile"):
             with self.subTest(gate=gate):
                 self.assertNotIn(gate, self.judged(summary(("ok", "ninja", "fine")))[1]["not_run_hold"])
                 # asked for and skipped, it is shown like any other of its class
