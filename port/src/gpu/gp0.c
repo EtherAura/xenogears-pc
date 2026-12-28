@@ -4845,6 +4845,7 @@ void gp0Fill(VRect r, uint32_t rgb) {
     interpolationClear(r, rgb);
     PVertex c;
     decodeColor(&c, rgb);
+    gvkHiFrameClearing(r);
     rectangle(r.x0, r.y0, r.x1 - r.x0 + 1, r.y1 - r.y0 + 1, 0, 0, &c, DRAW_FILL, 0, 0, 0);
     wideFill(r, rgb);
 }

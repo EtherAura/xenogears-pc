@@ -1236,6 +1236,7 @@ int gvkSceneBegin(VRect narrow, const VRect* wide, int insetX, int insetY) {
         }
     }
     if (vk.hiN != n) return 0;
+    hiTwinSceneBegin();
     /* With tile passes the batches keep the depth in planes in the copies'
      * own pixel grid (tileHiDepthPass), copied into the depth images at the
      * end (scenePlanesFlush): the depth images' frames cannot be a pass's
@@ -2242,11 +2243,12 @@ void gvkSceneEnd(const SceneParams* p) {
     if (!vk.scene.active) return;
     endBatch(); /* the scene's batches, with their depth */
     scenePlanesFlush(recording());
+    int blur = p != NULL && (p->dof.radius > 0 || p->dof.debug || p->dof.tilt > 0), light = p != NULL && p->light.on;
+    int film = p != NULL && sceneFilmOn(&p->light);
+    int effects = vk.hiN != 0 && (blur || light || film);
+    hiTwinSceneEnd(effects);
     vk.scene.active = 0;
-    if (p == NULL || vk.hiN == 0) return;
-    int blur = p->dof.radius > 0 || p->dof.debug || p->dof.tilt > 0, light = p->light.on;
-    int film = sceneFilmOn(&p->light);
-    if (!blur && !light && !film) return;
+    if (!effects) return;
     VRect a = vk.scene.rect[SCENE_NARROW];
     int aw = a.x1 - a.x0 + 1, ah = a.y1 - a.y0 + 1;
     if (blur && p->measureFocus) sceneFocusRead(p->centreX, p->centreY, aw, ah);
@@ -2328,6 +2330,7 @@ int gvkSceneCover(const SceneCover* cover) {
     cpuResolveFlush();
     endBatch();
     VkCommandBuffer cmd = recording();
+    hiTwinWrite(r, 1);
     FrameCtx* ctx = frame();
     sceneSets(ctx, SCENE_WIDE);
     sceneCoverRecord(cmd, ctx, SCENE_WIDE, vk.hiWide, r.x0, r.y0, w, h, n, &hi);

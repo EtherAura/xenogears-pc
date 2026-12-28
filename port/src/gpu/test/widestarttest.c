@@ -86,6 +86,7 @@ void gp0WideFill(VRect r, uint32_t rgb) {
 
 void gp0Flush(void) {}
 void gvkHiEffectReset(void) {}
+void gvkHiFrameCleared(VRect r, int dx, int dy) { (void)r; (void)dx; (void)dy; }
 void gvkPrepareWideCapture(int columns, int height, int pictureW, int pictureH) {
     (void)columns; (void)height; (void)pictureW; (void)pictureH;
 }

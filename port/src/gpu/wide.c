@@ -1302,6 +1302,8 @@ void wideFill(VRect r, uint32_t rgb) {
             t.x1 = fbWidth(f) + 2 * f->m - 1;
         }
         gp0WideFill(t, rgb);
+        if (c.x0 == f->r.x0 && c.y0 == f->r.y0 && c.x1 == f->r.x1 && c.y1 == f->r.y1)
+            gvkHiFrameCleared(c, f->m - f->r.x0, f->dy);
     }
 }
 

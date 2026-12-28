@@ -173,6 +173,8 @@ void gvkHiMovieZoom(VRect src, VRect dst, double zoom, double centreY, int displ
 
 void gvkHiPacketBegin(void) {}
 void gvkHiPacketEnd(void) {}
+void gvkHiFrameClearing(VRect r) { (void)r; }
+void gvkHiFrameCleared(VRect r, int dx, int dy) { (void)r; (void)dx; (void)dy; }
 void gvkHiEffectReset(void) {}
 int gvkHiFeedbackSource(VRect r) { return gpuInsideRect(1, r); }
 int gvkHiSealFace(const HiVertex src[3], unsigned perimeter, int depth, int wide) {

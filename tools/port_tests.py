@@ -209,7 +209,7 @@ KNOWN: dict[str, str] = {}
 # Tests that open a Vulkan device (xenogears: the extras' scripted checks).
 GPU = {
     "celgputest",
-    "scenepairgputest",
+    "scenepairgputest", "framesharetest",
     "orderedgputest", "cpueffecttest", "highrefreshtest", "autoresolutiontest", "interpolationgputest", "distortion-replay", "transitiontest",
     "distortiontest", "driverfiltergputest", "geometrytest", "glyphgputest", "gputest",
     "moviepacktest", "pipelinecachegputest", "presentfiltertest", "presenttest", "promptgputest", "scene_effects_offtest", "scene_lamptest", "slangtest", "texturefiltertest",

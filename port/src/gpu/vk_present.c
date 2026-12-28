@@ -1932,6 +1932,8 @@ static void selectEnhancedPicture(PresentConstants* pc) {
         pc->disp[0] = pc->disp[1] = 0;
     } else if (pc->src == 0 || (pc->src == 1 && pc->disp[0] + pc->disp[2] <= vk.hiWideW &&
                                 pc->disp[1] + pc->disp[3] <= vk.hiWideH)) {
+        if (pc->src == 0 && pc->disp[2] > 0 && pc->disp[3] > 0)
+            hiTwinRead((VRect){pc->disp[0], pc->disp[1], pc->disp[0] + pc->disp[2] - 1, pc->disp[1] + pc->disp[3] - 1});
         pc->src += 2;
         if (pc->src == 3) {
             pc->wideSize[0] = vk.hiWideW * vk.hiN;

@@ -434,6 +434,10 @@ void gvkHiEffectReset(void);
 int wideEffectRect(VRect key, VRect* physical, int* shifted);
 /* MoveImage's side in the copy (the pieces vramWrap gives for w x h). */
 void gvkHiMove(const VPiece* src, int ns, const VPiece* dst, int nd, int w, int h, int setMask, int checkMask);
+/* A clear is about to cover r; a whole 4:3 frame r, and its place in the wide
+ * target (dx, dy) away, have just been cleared (vk.c HiTwin). */
+void gvkHiFrameClearing(VRect r);
+void gvkHiFrameCleared(VRect r, int dx, int dy);
 /* An upload into the wide target whose only change is the mask bit on every
  * pixel (pcWideCaptureMask): the copy keeps its pixels and gets the bit. */
 void gvkUploadWideMasked(VRect r, const uint16_t* src, int pitch);

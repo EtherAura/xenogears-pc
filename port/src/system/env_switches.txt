@@ -149,6 +149,7 @@ XG_GPU_TRACE                      developer path   the ordering tables, primitiv
 XG_GPU_TRACE_VBLANKS              developer flag   XG_GPU_TRACE also marks each vblank
 XG_GRADLE                         tool      path   build_android.sh: the Gradle to run
 XG_HEADLESS                       developer flag   no window, no dialogs and no gamepads (tests and tools)
+XG_HIRES_NARROW                   developer text   always: the 4:3 frame behind a wide picture is drawn even when nothing reads it, as before; skip: left out whether the graphics card is behind or not, also on drivers where that was not compared (Windows), to measure it there; mark: magenta where it was left out
 XG_HIRES_STATS                    developer flag   with XG_GPU_TIMING, report submitted triangles, shared pairs and native sampling for each hi-res pass
 XG_HOST_STEP                      developer flag   records the host's display grid on the stepped clock (presentation dumps)
 XG_HTTP_LOCAL                     test      flag   requests to http://127.0.0.1 allowed (system/http.c): a test's own server
