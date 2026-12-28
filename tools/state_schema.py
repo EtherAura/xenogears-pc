@@ -1277,10 +1277,30 @@ def loaded_ranges(exe: Path) -> list[tuple[int, int]]:
     return sorted(out)
 
 
+RANGE_LIMIT = 32 << 20  # stateschema.c ST_MAX_EXTENT: the game refuses a schema with a longer range
+
+
+def bounded_ranges(exe: Path, sections: list[tuple[int, int, int, bool]]) -> list[tuple[int, int, int, bool]]:
+    """data_sections' rows, each longer than RANGE_LIMIT cut into pieces the game reads (Windows' .rdata holds every
+    constant of both engines). A piece ends after a zero byte where it can: then no string lies in two."""
+    if all(hi - lo <= RANGE_LIMIT for lo, hi, _, _ in sections):
+        return sections
+    data, out = exe.read_bytes(), []
+    for lo, hi, fo, written in sections:
+        while hi - lo > RANGE_LIMIT:
+            size = data.rfind(b"\0", fo, fo + RANGE_LIMIT) + 1 - fo
+            if size <= 0:
+                size = RANGE_LIMIT
+            out.append((lo, lo + size, fo, written))
+            lo, fo = lo + size, fo + size
+        out.append((lo, hi, fo, written))
+    return out
+
+
 def data_sections(exe: Path) -> list[tuple[int, int, int, bool]]:
     """An image's file-backed data: (start, end, file offset, whether the program may write it) of its allocated
-    PROGBITS sections that are not code. PE: the sections of initialised data that stay loaded (not code, not
-    discardable: no debug sections, no .reloc), each to the end of its raw data."""
+    PROGBITS sections that are not code, a long one in pieces (bounded_ranges). PE: the sections of initialised data
+    that stay loaded (not code, not discardable: no debug sections, no .reloc), each to the end of its raw data."""
     out = []
     if is_pe(exe):
         img = PeImage(exe)
@@ -1294,13 +1314,13 @@ def data_sections(exe: Path) -> list[tuple[int, int, int, bool]]:
                     raise SystemExit(f"state_schema: {exe}: read-only range [{lo:#x}, {lo + size:#x}), "
                                      f"file offsets [{fo:#x}, {fo + size:#x}): data missing from file")
                 out.append((lo, lo + size, fo, bool(f & PeImage.WRITE)))
-        return out
+        return bounded_ranges(exe, out)
     for line in subprocess.run(["readelf", "-SW", str(exe)], capture_output=True, text=True).stdout.splitlines():
         m = re.match(r"\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+\S+\s+(\S*)", line)
         if m and m.group(2) == "PROGBITS" and "A" in m.group(6) and "X" not in m.group(6) and int(m.group(3), 16):
             lo = int(m.group(3), 16)
             out.append((lo, lo + int(m.group(5), 16), int(m.group(4), 16), "W" in m.group(6)))
-    return out
+    return bounded_ranges(exe, out)
 
 
 def read_only(exe: Path) -> list[list[int]]:
@@ -1317,7 +1337,7 @@ def state_constants(exe: Path, modsec: list) -> list[list[int]]:
     out = []
     for lo, hi in sorted([(lo, hi) for lo, hi, _, written in data_sections(exe) if not written] +
                          [(lo, hi) for lo, hi, _, kind in modsec if kind == "data"]):
-        if out and lo <= out[-1][1]:
+        if out and lo <= out[-1][1] and max(out[-1][1], hi) - out[-1][0] <= RANGE_LIMIT:
             out[-1][1] = max(out[-1][1], hi)
         else:
             out.append([lo, hi])
@@ -1341,7 +1361,8 @@ def stripped_read_only(exe: Path) -> list[list[int]]:
     for sec in sorted((sec for sec in kept if sec["rawsize"]), key=lambda sec: sec["rawptr"]):
         moved[sec["rawptr"]] = at
         at += align(sec["rawsize"])
-    return [[lo, hi, moved[fo]] for lo, hi, fo in ro]
+    start = {fo: max(ptr for ptr in moved if ptr <= fo) for _, _, fo in ro}  # its section's (a piece may lie inside)
+    return [[lo, hi, moved[start[fo]] + fo - start[fo]] for lo, hi, fo in ro]
 
 
 ID_SEEDS = (0x243F6A8885A308D3, 0x13198A2E03707344)  # statefile.c stateBuildId's

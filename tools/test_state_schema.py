@@ -9,6 +9,7 @@ addresses and the report's counts, the image's identity (the same once the debug
 the schema to hand out (--ship: packed, its exe the image's name) and its check (--verify: against the image,
 stripped or not, and refused for another image, a wrong name or file offsets, absolute paths, damaged data
 or JSON that is not an object); per-ABI schemas and damaged inputs in --verify-apk;
+constant data longer than the game's limit for one range, in pieces;
 an AArch64 object's location in a block of merged globals;
 Clang DWARF 5 globals indexed into separate address tables;
 under link-time optimisation, a static's own type whatever another file's static of its name is, and no thread's
@@ -1025,6 +1026,56 @@ def pe_data_checks(base: Path, check) -> None:
         check(r.stderr == expected, f"PE: {folder} cut names the missing range ({r.stderr})")
 
 
+def long_range_checks(base: Path, check) -> None:
+    """Constant data longer than the game's reader takes in one range (Windows' .rdata, both engines in one image)."""
+    import state_schema as ss
+    import statecheck as sc
+    limit = re.search(r"#define ST_MAX_EXTENT \(\(int64_t\)(\d+) << (\d+)\)",
+                      (ROOT / "port/src/system/stateschema.c").read_text())
+    check(limit is not None and int(limit[1]) << int(limit[2]) == ss.RANGE_LIMIT, "RANGE_LIMIT is the game's own limit")
+    d = base / "long-range"
+    d.mkdir()
+    blob = d / "blob"
+    row = [(0x1000, 0x1010, 4, False)]
+    for data, want in ((b"....ab\0cd\0efghijkl", [(0x1000, 0x1006, 4), (0x1006, 0x100E, 10), (0x100E, 0x1010, 18)]),
+                       (b"....abcdefghijklmnop", [(0x1000, 0x1008, 4), (0x1008, 0x1010, 12)])):
+        blob.write_bytes(data)
+        with patch.object(ss, "RANGE_LIMIT", 8):
+            got = ss.bounded_ranges(blob, row)
+        check(got == [(*r, False) for r in want], f"a long range's pieces end after a zero byte, else at the limit ({got})")
+    check(ss.bounded_ranges(d / "none", row) is row, "a range the game takes stays whole, its file not read")
+    (d / "thing.c").write_text(SOURCE.replace("testmod", "m") +
+                               "const char longData[(34 << 20) + 5] = {1};\nconst char* longEnd = longData + (34 << 20);\n")
+    targets = [("xenogears", ["gcc"], "strip")]
+    if shutil.which("x86_64-w64-mingw32-gcc"):
+        targets.append(("xenogears.exe", ["x86_64-w64-mingw32-gcc"], "x86_64-w64-mingw32-strip"))
+    for name, cc, strip in targets:
+        w = d / name.replace(".", "-")
+        w.mkdir()
+        exe, packed, image = w / name, w / "xenogears.xgschema", w / "stripped" / name
+        subprocess.run([*cc, "-g", "-O0", "-o", str(exe), str(d / "thing.c")], check=True)
+        tool = [sys.executable, str(ROOT / "tools/state_schema.py")]
+        out = subprocess.run([*tool, str(w), "--source", str(d), "--ship", str(packed), "--quiet"],
+                             capture_output=True, text=True)
+        check(out.returncode == 0, f"{name}: a schema of long constant data ({out.stderr[-300:]})")
+        built = json.load(gzip.open(w / "state_schema.json.gz", "rt"))
+        ship = json.loads(sc.schema_text(packed.read_bytes()))
+        image.parent.mkdir()
+        subprocess.run([strip, "--strip-all", "-o", str(image), str(exe)], check=True)
+        at = {r[0]: r[1] for r in built["symbols"]}["longData"]
+        for schema, held in ((built, exe.read_bytes()), (ship, image.read_bytes())):
+            for key in ("ro", "constants"):
+                rows = sorted(schema[key])
+                check(all(0 < r[1] - r[0] <= ss.RANGE_LIMIT for r in rows), f"{name}: {key}: no range over the limit")
+                inside = [r for r in rows if r[1] > at and r[0] < at + (34 << 20) + 5]
+                check(len(inside) == 2 and inside[0][0] <= at and inside[0][1] == inside[1][0] and
+                      inside[1][1] >= at + (34 << 20) + 5, f"{name}: {key}: the pieces meet and hold all of it ({inside})")
+            lo, hi, fo = next(r for r in schema["ro"] if r[0] <= at < r[1])
+            check(held[fo + at - lo] == 1 and not any(held[fo + at - lo + 1:fo + hi - lo]),
+                  f"{name}: the first piece's file offset")
+        verify_case(check, packed, image, None, "--stripped")
+
+
 def apk_checks(base: Path, check) -> None:
     """Two host libraries of one name under different ABI names, each stripped after --ship."""
     import errno, zipfile
@@ -1335,6 +1386,7 @@ def main() -> int:
         shadows_checks(d, check)
         bitfield_checks(d, check)
         apk_checks(d, check)
+        long_range_checks(d, check)
         # clang's places in a name (a lambda's, an unnamed struct's) as a build to hand out names them (xg-89ft.87)
         check(ss.place_names(f"f<(lambda at {ROOT}/port/src/ui/l10n.cpp:12:3) &>", "/b/x") ==
               "f<(lambda at port/src/ui/l10n.cpp:12:3) &>" and
