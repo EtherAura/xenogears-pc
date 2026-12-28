@@ -290,7 +290,7 @@ int currentIndex() {
     lib.indexValid = true;
     lib.index = -1;
     for (size_t i = 0; path[0] != '\0' && i < lib.presets.size(); i++) {
-        if (samePath(lib.presets[i].path.c_str(), path)) {
+        if (samePath(lib.presets[i].path.c_str(), path, PathStyle::Native)) {
             lib.index = (int)i;
             break;
         }

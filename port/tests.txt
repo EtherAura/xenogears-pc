@@ -211,6 +211,7 @@ gameplay_battlejumptest     settings
 gameplay_bugfixtest         settings
 gameplay_cheatstest         settings
 gameplay_practicetest       plain
+gameplay_practicetest_jp    plain
 gameplay_combattest         settings
 gameplay_comtest            plain
 gameplay_deathblowtest      settings

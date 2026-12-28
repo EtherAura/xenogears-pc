@@ -6,7 +6,7 @@
  * category (xg-htn.35.22; the user's choice: one per category):
  *
  *   dialogue      field dialogue (each field's section 7: texts and window
- *                 sizes) and the world map's place texts
+ *                 sizes), the world map's place texts and scripted battle dialogue
  *   battle        enemy and attack names, the battle's item names and labels
  *   menus         the menu's labels and descriptions (10/xx)
  *   names         the kernel's names (01/07): items, weapons, accessories,
@@ -50,6 +50,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+
+#include "gametext_second.h"
 
 enum { GT_DIALOGUE, GT_BATTLE, GT_MENUS, GT_NAMES, GT_CATEGORIES };
 enum { GT_SOURCE_DISC, GT_SOURCE_OTHER, GT_SOURCE_IMAGE, GT_SOURCE_PACK };
@@ -151,7 +153,10 @@ const uint8_t* gtTableWindowSizes(const GtTable* table);
 uint64_t gtFingerprint(const uint8_t* base, int size);
 
 /* The disc's text tables but the fields', by key. */
-enum { GT_KIND_KERNEL, GT_KIND_MENU, GT_KIND_BATTLE_COMMON, GT_KIND_BATTLE_SET, GT_KIND_WORLD, GT_KINDS };
+enum {
+    GT_KIND_KERNEL, GT_KIND_MENU, GT_KIND_BATTLE_COMMON, GT_KIND_BATTLE_SET, GT_KIND_WORLD,
+    GT_KIND_BATTLE_EVENT, GT_KINDS
+};
 typedef struct {
     int kind, file, member; /* the file in its kind's directory; the bundle member (from 1) or 0 */
 } GtKey;
@@ -175,6 +180,21 @@ int gtFontEncode(const GtFont* font, int index, uint8_t out[2]);     /* the code
 int gtFontWide(const GtFont* font, int index);
 /* The widths the image's own code gives its font's glyphs, set in `font` (parsed from gtImageFont). */
 void gtImageFontWidths(const GtImage* image, GtFont* font);
+
+/* gametext.c lends the second reader a field table or a pack. For a pack,
+ * image and font give its default names. Free owned after reading. */
+typedef struct {
+    GtImage* image;
+    const GtFont* font;
+    const GtFont* base; /* the retail font of image's region, if available */
+    GtImage* retail;
+    const GtFont* running;
+    GtTable table;
+    uint8_t* owned;
+    const GtPack* pack;
+    const GtFont* otherFont; /* optional fallback for a pack's letters */
+} GtSecondSource;
+SecondReason gtSecondSource(const char* source, int disc, int room, GtSecondSource* out);
 
 /* Source font slots: 0 the other release's, 1 a text image's, 2.. packs'.
  * Encoded text keeps immutable glyph snapshots across slot changes. */
@@ -309,6 +329,15 @@ typedef struct {
     int bankFirst;             /* a character the bank font has comes from it (a pack's own font) */
     const int16_t* bankEquiv;  /* a bank glyph drawn as the running font's (the same picture), or NULL */
 } GtEncode;
+/* Read one tag at '<', advancing text. It gives length bytes, a literal
+ * character (lt/gt/at), or a glyph index. No font or game state needed. */
+typedef struct {
+    uint8_t codes[4];
+    int length;
+    unsigned character;
+    int glyph;
+} GtPackTag;
+int gtPackTag(const char** text, GtPackTag* out, int strict);
 /* A pack's text as codes; 0 when it does not check out. */
 int gtPackEncode(const char* text, const GtEncode* enc, uint8_t* out, int cap);
 

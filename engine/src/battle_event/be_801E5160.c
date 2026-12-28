@@ -13,6 +13,7 @@
 #include "main/dialog.h"
 #include "battle_event/battle_event.h"
 #include "pc_gameplay.h"
+#include "pc_gametext.h"
 #include "pc_perfectworks.h"
 #include "pc_backlog.h"
 extern s32 g_playTimeInVsync; /* main: play time in vsyncs */
@@ -581,6 +582,23 @@ u8 battleEvent_DisplayDialog(u16 msg, u8 portrait, u16 flags) {
 
     x = battleEventVar0->m7F6_dialogParams[0];
     y = battleEventVar0->m7F6_dialogParams[1];
+    if (pcGameTextOn && battleEventVar0->m802_dialogBoxInitialized == 0) {
+        u16* params = battleEventVar0->m7F6_dialogParams;
+        u16 windowFlags = flags ? flags : params[4];
+        s32 face = !(windowFlags & (2 | 8)) && portrait != 0xFF ? 64 : 0;
+        s32 most = (320 - 24 - face - (x == 0x7FFF ? 0 : x)) / 4;
+        /* The text and its padding have 64 units before the portrait in video memory. */
+        if (most > 63) most = 63;
+        if (pcPerfectWorks(PW_BATTLE_DIALOGUE)) {
+            params[2] = pcGameTextBattleWindow(battleEventVarDialogueBundle, msg, params[2], most, NULL);
+        } else {
+            s32 rows = params[3];
+            /* Only whole letters fit. Round the limit down before rounding the text up. */
+            s32 units = pcGameTextBattleWindow(battleEventVarDialogueBundle, msg, params[2] * 3, most / 3 * 3, &rows);
+            params[2] = (units + 2) / 3;
+            params[3] = rows;
+        }
+    }
     /* Perfect Works' battle scripts give the width in 4-pixel text units, not 12-pixel ones */
     width = battleEventVar0->m7F6_dialogParams[2] * (pcPerfectWorks(PW_BATTLE_DIALOGUE) ? 4 : 12) + 0x18;
     if ((u16)flags == 0) {

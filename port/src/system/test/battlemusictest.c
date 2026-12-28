@@ -49,7 +49,7 @@ void setupReverb(s32 mode, s32 depth, s32 delay, s32 feedback);
 void stopAllMusicInstances(void);
 void resumeMusicInstance(SoundInstance* inst, s32 volume, s32 time);
 
-s32 currentlyLoadedMusic;
+s32 currentlyLoadedMusic, playMusicSubVar0;
 SoundInstance *pMusic, *savedMusicInstance;
 Wds* worldmapWdsResult;
 _Alignas(16) u8 battleMusic[0x3200];
@@ -246,6 +246,15 @@ static int musicCases(void) {
     playBattleMusic(pMusic, 0, 0x78);
     CHECK(pMusic->m70_volume.m0_value > 0 && pcFieldBattleMusic(GAME) == GAME);
     playBattleMusic(pMusic, 0x7F, 0x78);
+    CHECK(pcFieldBattleMusic(GAME) == LOADED);
+
+    /* A song whose own bank took the second resident one's room: the battle
+     * asks for the game's, which loads that bank again. */
+    play("town");
+    playMusicSubVar0 = 1;
+    CHECK(pcFieldBattleMusic(GAME) == GAME);
+    CHECK(pcFieldBattleMusic(0) == 0);
+    playMusicSubVar0 = 0;
     CHECK(pcFieldBattleMusic(GAME) == LOADED);
 
     online = 1;

@@ -23,6 +23,38 @@ picture is a whole number of times as high as the game's.
 
 The files are plain text, so you can change a number to suit your display.
 
+## A preset you saved yourself
+
+This works only for a preset you made from one of the nine setups. Any other
+saved preset has no MiSTer filter: it goes out as a slang preset file only.
+
+The port exports a slang preset file, and a small tool in the port's source
+makes the filters from it. You need Python 3 and a copy of the source.
+
+1. In the port, choose your preset in F1 > Display > Shaders > Recommended and
+   use Export slang preset. The port names the `.slangp` file it wrote.
+2. In the folder with the source, run this with the path of your file and the
+   name of a new folder:
+
+   ```
+   python tools/mister_filters.py --preset "My look.slangp" --folder my-filters
+   ```
+
+3. Copy the files from the `Filters` and `Shadow_Masks` folders in there to your
+   MiSTer, as above. They have your preset's name. A preset made from
+   CRT-Consumer or NewPixie has no shadow mask. If your MiSTer does not show
+   the letters of the name, rename the files.
+
+The exported file leaves out every setting that has the same number as in the
+original preset. If the tool needs one of those, it names it and writes nothing.
+Add it to the end of your `.slangp` file as a line like `DOTMASK = "0.5"`, with
+the number the setting has in your preset, and run the tool again. For a setting
+you did not change after choosing one of the nine setups, that look's file in
+the `slang` folder beside this one has the line to copy.
+
+The tool also stops, and says why, at a number these filters cannot follow, such
+as another kind of mask.
+
 ## Which files make which look
 
 From the crispest setup to the most blurred.
@@ -80,7 +112,7 @@ By setup:
 | Setup | What is missing |
 |---|---|
 | CRT-Geom | Beams that widen with brightness |
-| CRT-Easymode | Beams that widen with brightness; part of its extra brightness |
+| CRT-Easymode | Beams that widen with brightness; part of its extra brightness; the width of its beams is our choice, as the preset's settings do not give it |
 | CRT-Hyllian | Beams that widen with brightness; the strength of its grille and the width of its beams are our choice, as the preset's settings do not give them |
 | CRT-Lottes | Bloom in Standard and Soft; part of its extra brightness |
 | CRT-Royale | Halation, diffusion and bloom in Standard and Soft; beams that widen with brightness; the strength of its slot mask is our choice |

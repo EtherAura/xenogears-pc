@@ -6,6 +6,8 @@
 #include "practice.h"
 #include "versus.h"
 
+s32 isControllerConnected(s32 port);
+
 static sUnkMonsterStatus original[8];
 static int enemyTurnResolved;
 
@@ -38,4 +40,24 @@ int pcPracticeSilenceEnemies(void) {
 
 const sUnkMonsterStatus* pcPracticeScripts(int entity) {
     return pcPracticeStill(entity) ? &original[entity - 3] : NULL;
+}
+
+/* Keep the window height in step with pcArenaPromptBegin. A lone pad
+ * normally means player 1 chooses. In practice either pad can choose. */
+VersusEnding pcVersusEnding(u8 result) {
+    enum { P1_WINS, P2_WINS, ESCAPED, PRACTICE };
+#if VERSION_JP
+    static const char* const lines[] = {"PLAYER 1", "PLAYER 2", "ESCAPE", "PRACTICE"};
+#else
+    static const char* const lines[] = {"Player 1 wins", "Player 2 wins", "Player 1 escaped", "Practice is over"};
+#endif
+    static const char* const logs[] = {"player 1 won", "player 2 won", "player 1 escaped", "practice is over"};
+    int outcome = pcArenaPractice() ? PRACTICE : result == 0x81 ? P2_WINS : (result & 0x40) ? ESCAPED : P1_WINS;
+    int match = pcArenaMatchOn();
+    VersusEnding end = {lines[outcome], logs[outcome], 0, 0};
+    if (match) {
+        end.solo = match == 1 && (outcome == PRACTICE || pcComSide(0) || pcComSide(1));
+        end.players = match == 2 || (!end.solo && isControllerConnected(1)) ? 2 : 1;
+    }
+    return end;
 }

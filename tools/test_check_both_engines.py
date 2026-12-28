@@ -9,7 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import check_both_engines as check
 
@@ -170,6 +170,115 @@ class CheckBothEnginesTest(unittest.TestCase):
                     f"both-engines: {build_dir}/xenogears ran each engine it was asked for (3 runs of {vblanks} vblanks)",
                     output.getvalue().splitlines(),
                 )
+                self.assertEqual(output.getvalue().splitlines()[:-1], [
+                    f"  ok    original  XG_ENGINE=original: the original engine ran to vblank {vblanks}",
+                    f"  ok    enhanced  XG_ENGINE=enhanced: the enhanced engine ran to vblank {vblanks}",
+                    f"  ok    default   no XG_ENGINE: the original engine ran to vblank {vblanks}",
+                ])
+
+    SETUP = {
+        "us": "disc setup: US Disc 1 (SLUS_006.64), 100 file entries, 200 sectors",
+        "jp": "disc setup: JP Disc 1 (SLPS_011.60), 300 file entries, 400 sectors",
+    }
+
+    def run_four_part(self, present=("us", "jp"), *, setup=None, mismatch=None):
+        """Play the images in present. A (region, case) can log a different setup or save the wrong engine."""
+        with TemporaryDirectory(dir=check.ROOT) as tmp, chdir(tmp):
+            root = Path.cwd()
+            build = root / "build"
+            build.mkdir()
+            (build / "CMakeCache.txt").write_text(
+                "XG_ENGINE:STRING=both\nXG_VERSION:STRING=US\nXG_BOTH_RELEASES:BOOL=ON\n")
+            exe = build / "xenogears"
+            exe.touch()
+            images = {region: root / f"{region}.cue" for region in ("us", "jp")}
+            for region in present:
+                images[region].touch()
+            work = root / "engine runs"
+            launches = []
+
+            def launch(command, *, env, cwd, stdout, **kwargs):
+                region, name = cwd.relative_to(work).parts
+                self.assertEqual(command[1:], [str(exe), str(images[region])])
+                self.assertEqual(Path(stdout.name), cwd / "port.log")
+                self.assertEqual(Path(env["XG_CARD_DIR"]), cwd / "cards")
+                self.assertTrue((cwd / "cards").is_dir())
+                state = cwd / "state.xgs"
+                self.assertEqual(env["XG_STATE_SAVE"], f"240:{state}")
+                selection = env.get("XG_ENGINE")
+                launches.append((region, name, selection))
+                engine = "original" if (region, name) == mismatch else selection or "original"
+                state.write_bytes(self.state_header(engine))
+                stdout.write((setup or {}).get((region, name), self.SETUP[region]) + "\n")
+                stdout.write("quit at: vblank 300 (fake launcher)\n")
+                return subprocess.CompletedProcess(command, 0)
+
+            output = io.StringIO()
+            argv = ["check_both_engines.py", "--build", "build", "--work", "engine runs"]
+            with (
+                patch.object(check, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                patch.object(check.xgrun, "disc_image", side_effect=lambda region, n, **kw: images[region]) as disc,
+                patch.object(check.subprocess, "run", side_effect=launch),
+                redirect_stdout(output),
+            ):
+                status = check.main()
+
+            self.assertEqual(disc.call_args_list, [call("us", 1, root=root), call("jp", 1, root=root)])
+            cases = [("original", "original"), ("enhanced", "enhanced"), ("default", None)]
+            self.assertEqual(launches, [(region, name, engine) for region in present for name, engine in cases])
+            return status, output.getvalue().splitlines()
+
+    def test_four_part_plays_both_discs(self):
+        status, lines = self.run_four_part()
+        self.assertEqual(status, 0, lines)
+        self.assertEqual([line.split()[:5] for line in lines[:-1]],
+                         [["ok", region, "Disc", "1", name] for region in ("US", "JP")
+                          for name in ("original", "enhanced", "default")])
+        self.assertIn("US Disc 1 and JP Disc 1", lines[-1])
+        self.assertIn("6 runs of 300 vblanks", lines[-1])
+
+    def test_four_part_requires_the_right_disc_setup_line(self):
+        for region, name, line in (
+                ("jp", "original", ""),
+                ("jp", "enhanced", "earlier message: " + self.SETUP["jp"]),
+                ("jp", "default", self.SETUP["us"]),
+                ("jp", "enhanced", "disc setup: JP Disc 2 (SLPS_011.61)"),
+                ("jp", "original", "disc setup: JP Disc 1 (SLPS_011.61)"),
+                ("us", "original", self.SETUP["jp"]),
+                ("us", "enhanced", "disc setup: JP Disc 2 (SLPS_011.61)"),
+                ("us", "default", self.SETUP["us"] + "\n" + self.SETUP["jp"])):
+            with self.subTest(region=region, name=name, line=line):
+                status, lines = self.run_four_part(setup={(region, name): line})
+                self.assertEqual(status, 1, lines)
+                self.assertTrue(any(f"FAIL  {region.upper()} Disc 1 {name}" in row and "disc setup:" in row
+                                    for row in lines[:-1]), lines)
+                self.assertIn("both-engines: FAIL: 1 of 6 runs", lines[-1])
+
+    def test_four_part_still_checks_the_engine_and_plays_on_after_a_failure(self):
+        status, lines = self.run_four_part(mismatch=("us", "enhanced"))
+        self.assertEqual(status, 1, lines)
+        self.assertIn("the original engine ran, not the enhanced", lines[1])
+        self.assertIn("both-engines: FAIL: 1 of 6 runs", lines[-1])
+
+    def test_four_part_plays_either_disc_alone_and_names_the_other(self):
+        for present, missing in (("us", "JP"), ("jp", "US")):
+            with self.subTest(present=present):
+                status, lines = self.run_four_part((present,))
+                self.assertEqual(status, 0, lines)
+                self.assertEqual(len(lines), 4)
+                self.assertTrue(all(f"{present.upper()} Disc 1" in row for row in lines[:-1]))
+                self.assertIn("3 runs of 300 vblanks", lines[-1])
+                self.assertIn(f"{missing} Disc 1 not played", lines[-1])
+        status, lines = self.run_four_part(("jp",), mismatch=("jp", "enhanced"))
+        self.assertEqual(status, 1, lines)
+        self.assertIn("1 of 3 runs", lines[-1])
+        self.assertIn("US Disc 1 not played", lines[-1])
+
+    def test_four_part_skips_without_either_disc(self):
+        status, lines = self.run_four_part(())
+        self.assertEqual(status, 0, lines)
+        self.assertEqual(lines, ["both-engines: skipped: no disc image for US Disc 1 or JP Disc 1"])
 
     def test_relative_work_path(self):
         status, output = self.run_check()

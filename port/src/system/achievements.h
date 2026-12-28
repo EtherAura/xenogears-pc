@@ -144,9 +144,17 @@ typedef enum {
     ACHIEVEMENTS_STATUS_ERROR
 } AchievementsStatusKind;
 
+/* Saving the key can fail independently of signing in and loading the game. */
+typedef enum {
+    ACHIEVEMENTS_KEY_OK = 0,
+    ACHIEVEMENTS_KEY_REMOVE_FAILED,
+    ACHIEVEMENTS_KEY_SAVE_FAILED
+} AchievementsKeyStatus;
+
 typedef struct {
     AchievementsStatusKind kind;
     AchievementsResult lastError;
+    AchievementsKeyStatus keyStatus;
     int signedIn;
     int gameLoaded;
     int hasSavedToken;
@@ -176,7 +184,7 @@ void achievementsSignOut(void);
 int achievementsTokenExists(void);
 int achievementsTokenLoad(char* username, size_t usernameSize, char* token, size_t tokenSize);
 int achievementsTokenSave(const char* username, const char* token);
-void achievementsTokenDelete(void);
+int achievementsTokenDelete(void); /* Success includes an already absent key. */
 
 int achievementsActive(void);
 int achievementsStandingStill(void);
@@ -252,6 +260,11 @@ void achievementsSetStandingStillForTest(int overrideMode);
 void achievementsSetDiscHashForTest(const char* hash);
 int achievementsHardcoreEnabledForTest(void);
 void achievementsSetDataDirForTest(const char* dir);
+void achievementsSetTokenReadOnlyForTest(int readOnly);
+/* Install or clear with the client stopped. The local test client's worker
+ * calls this for API requests. Return static JSON, or NULL to simulate an outage. */
+typedef const char* (*AchievementsReplyFn)(const char* postData);
+void achievementsSetReplyForTest(AchievementsReplyFn reply);
 #endif
 
 #ifdef __cplusplus

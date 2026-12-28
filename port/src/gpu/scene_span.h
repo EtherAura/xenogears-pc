@@ -29,11 +29,9 @@ typedef struct {
  * a fade blended over the picture on the screen. */
 enum { SCENE_SCENERY, SCENE_FIGURE, SCENE_SKY, SCENE_OVERLAY };
 
-/* A polygon's kind. projected: it has a depth from the GTE (a room's
- * untextured face has none left once it reaches from side to side of the 4:3
- * picture: gp0.c widePolygonSides); blended: the game draws it
- * semi-transparent. What is seen through is no sky: the sky, or the painting,
- * is what lies behind it. */
+/* A polygon's kind. projected: it has a depth from the GTE; blended: the game
+ * draws it semi-transparent. What is seen through is no sky: the sky, or the
+ * painting, is what lies behind it. */
 static inline int sceneKind(int figure, int projected, int blended) {
     if (figure) return SCENE_FIGURE;
     if (projected) return SCENE_SCENERY;
@@ -113,6 +111,31 @@ static inline void sceneSpanAdd(SceneSpan* s, SceneArea picture, const SceneVert
         }
         s->corners = 1;
     }
+}
+
+/* The z of a piece the port adds beside, above or below a polygon that the GTE
+ * projected (gp0.c widePolygonSides, verticalPolygonBands). It is none of the
+ * scene's own polygons and counts for nothing. */
+#define SCENE_PIECE (-1.0f)
+
+/* Count a polygon as gp0.c has it. v: where it is drawn, and for z the depth
+ * the GTE gave the vertex, 0 for none, or SCENE_PIECE. slot: its slot's depth
+ * in the ordering table, for a vertex without one. across: it reaches from
+ * side to side of the 4:3 picture, and is drawn without the depth it was given.
+ *
+ * For the span it keeps that depth: a room's opaque face is scenery where it
+ * really is, and only what was never projected is a sky. One that is seen
+ * through and reaches that far (a beam, a mist) is an overlay however near it
+ * is, as a flash is: the painting still shows behind it. */
+static inline void sceneSpanPolygon(SceneSpan* s, SceneArea picture, SceneVertex* v, int count, float slot, int figure,
+                                    int across, int blended) {
+    int projected = 0;
+    for (int k = 0; k < count; k++) {
+        if (v[k].z < 0) return;
+        if (v[k].z > 0) projected = 1;
+        else v[k].z = slot;
+    }
+    sceneSpanAdd(s, picture, v, count, sceneKind(figure, projected && !(across && blended), blended));
 }
 
 /* A painted view is a scripted field shot (the caller's to know) that shows

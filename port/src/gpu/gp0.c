@@ -1008,27 +1008,37 @@ static void sceneVertexZ(HiVertex* o, const PVertex* p) {
 /* A whole polygon for the span of the scene's picture (scene_span.h): in the
  * wide pass alone, where the copy draws it, cut by the draw area as it is.
  * Once for each and before its triangles are walked or recorded, so smooth
- * motion, which records those outside the view too, changes nothing. */
-static void scenePolygon(const PVertex* v, int count, uint32_t mode, uint32_t tex) {
+ * motion, which records those outside the view too, changes nothing.
+ * given: the depth the GTE gave each vertex, for the span alone. The vertices'
+ * own is cleared where the polygon is drawn without it (widePolygonSides). */
+static void scenePolygon(const PVertex* v, int count, uint32_t mode, uint32_t tex, const float* given) {
     if (!gp.wide || !SCENE_Z_IS_DEPTH(gp.sceneZ) || gp.poseSkip) return;
     if ((mode & DRAW_TEXTURED) && ((tex >> 7) & 3) >= 2) return; /* no depth of its own (hiVertex) */
     int geometry = gp.pkt ? gp.pkt->geometry : 0;
     if (geometry == PC_GEOMETRY_HIDE && hiresPrecision()) return; /* not in the copy (triangle) */
     SceneVertex at[4];
-    int projected = 0;
+    int across = 0;
     for (int k = 0; k < count; k++) {
         const PVertex* p = &v[k];
         if (geometry == PC_GEOMETRY_ONLY && !p->precise) return;
-        if (p->depth > 0) projected = 1;
-        at[k] = (SceneVertex){p->precise ? p->preciseX : (float)p->x, p->precise ? p->preciseY : (float)p->y,
-                              p->depth > 0 ? p->depth : gp.sceneZ};
+        if (given[k] > 0 && p->depth <= 0) across = 1;
+        at[k] = (SceneVertex){p->precise ? p->preciseX : (float)p->x, p->precise ? p->preciseY : (float)p->y, given[k]};
     }
     SceneArea drawn = {(float)gp.clipX0, (float)gp.clipY0, (float)gp.clipX1 + 1.0f, (float)gp.clipY1 + 1.0f};
     /* A sprite, or what wideFigurePrim was told of: a Gear is a model and no sprite. */
     int figure = gp.pkt != NULL && (gp.pkt->figure || (gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE));
     /* Not one the port alone blends (pcFadePrim): the game draws that opaque. */
     int blended = (mode & (DRAW_SEMI | DRAW_FADE)) == DRAW_SEMI;
-    sceneSpanAdd(&gp.sceneSpan, sceneAreaWithin(gp.scenePicture, drawn), at, count, sceneKind(figure, projected, blended));
+    sceneSpanPolygon(&gp.sceneSpan, sceneAreaWithin(gp.scenePicture, drawn), at, count, gp.sceneZ, figure, across, blended);
+}
+
+/* scenePolygon's depths for what the GTE did not project, and for a piece
+ * added to a polygon: never the polygon's own. */
+static const float noDepths[4] = {0};
+static const float* pieceDepths(const float* given) {
+    static const float piece[4] = {SCENE_PIECE, SCENE_PIECE, SCENE_PIECE, SCENE_PIECE};
+    for (int k = 0; k < 4; k++) if (given[k] != 0) return piece;
+    return noDepths;
 }
 
 static void hiSpriteCellUv(HiVertex* o, const PVertex* p) {
@@ -1182,8 +1192,8 @@ static float faceFootprint2(const PVertex* a, const PVertex* b, const PVertex* c
 static void triangleReads(ReadSet* reads, const PVertex* a, const PVertex* b, const PVertex* c,
                           uint32_t tpage, uint32_t clut, int* uv);
 static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t tex,
-                          const GtePrecise* projected, unsigned piece) {
-    scenePolygon(v, count, mode, tex); /* every polygon comes by here whole, recorded or not */
+                          const GtePrecise* projected, unsigned piece, const float* given) {
+    scenePolygon(v, count, mode, tex, given); /* every polygon comes by here whole, recorded or not */
     if (!interpolationRecording(gp.wide) || interpolationCaptureSample() || gp.poseSkip) return;
     if (gp.pkt && ((gp.pkt->geometry == PC_GEOMETRY_ONLY && !gvkHiScale()) ||
                    (gp.pkt->geometry == PC_GEOMETRY_HIDE && gvkHiScale() && hiresPrecision()))) return;
@@ -3499,12 +3509,13 @@ static int triangleTooLarge(const PVertex* v) {
  * area's edge to its own, with its side's colours (a vertical gradient goes
  * on, nothing changes across), so its own pixels, and the centre, stay
  * exactly the 4:3 picture's; PC_WIDE_EXTEND (textured, or any shape)
- * stretches the polygon itself instead.
+ * stretches the polygon itself instead. given: scenePolygon's depths of it.
  */
 static void triangle(const PVertex* a, const PVertex* b, const PVertex* c, uint32_t mode, uint32_t tpage,
                      uint32_t clut, unsigned perimeter);
 
-static void widePolygonSides(PVertex* v, int n, int textured, uint32_t mode, uint32_t tpage, uint32_t clut, unsigned base) {
+static void widePolygonSides(PVertex* v, int n, int textured, uint32_t mode, uint32_t tpage, uint32_t clut, unsigned base,
+                             const float* given) {
     int mn = v[0].x, mx = v[0].x, my0 = v[0].y, my1 = v[0].y;
     for (int k = 1; k < n; k++) {
         mn = v[k].x < mn ? v[k].x : mn;
@@ -3547,20 +3558,21 @@ static void widePolygonSides(PVertex* v, int n, int textured, uint32_t mode, uin
     if (gp.wd.clipX0 < mn) {
         q[0] = *tl, q[1] = *tl, q[2] = *bl, q[3] = *bl;
         q[0].x = q[2].x = gp.wd.clipX0;
-        recordPolygon(q, 4, mode, tpage | clut << 16, NULL, base + 1);
+        recordPolygon(q, 4, mode, tpage | clut << 16, NULL, base + 1, pieceDepths(given));
         triangle(&q[1], &q[2], &q[3], mode, tpage, clut, 6);
         triangle(&q[0], &q[1], &q[2], mode, tpage, clut, 5);
     }
     if (gp.wd.clipX1 + 1 > mx) {
         q[0] = *tr, q[1] = *tr, q[2] = *br, q[3] = *br;
         q[1].x = q[3].x = gp.wd.clipX1 + 1;
-        recordPolygon(q, 4, mode, tpage | clut << 16, NULL, base + 2);
+        recordPolygon(q, 4, mode, tpage | clut << 16, NULL, base + 2, pieceDepths(given));
         triangle(&q[1], &q[2], &q[3], mode, tpage, clut, 6);
         triangle(&q[0], &q[1], &q[2], mode, tpage, clut, 5);
     }
 }
 
-static void verticalPolygonBands(PVertex* v, int n, int textured, uint32_t mode, uint32_t tpage, uint32_t clut) {
+static void verticalPolygonBands(PVertex* v, int n, int textured, uint32_t mode, uint32_t tpage, uint32_t clut,
+                                 const float* given) {
     if (textured || n != 4 || (gp.wd.clipY0 == gp.wd.edgeY0 && gp.wd.clipY1 == gp.wd.edgeY1)) return;
     const PVertex *tl = &v[0], *tr = &v[1], *bl = &v[2], *br = &v[3];
     if (tl->x != bl->x || tr->x != br->x || tl->y != tr->y || bl->y != br->y ||
@@ -3570,8 +3582,8 @@ static void verticalPolygonBands(PVertex* v, int n, int textured, uint32_t mode,
         q[0] = q[2] = *tl; q[1] = q[3] = *tr;
         q[0].y = q[1].y = gp.wd.clipY0;
         for (int k = 0; k < 4; k++) { q[k].precise = 0; q[k].depth = 0; }
-        widePolygonSides(q, 4, 0, mode, tpage, clut, 4);
-        recordPolygon(q, 4, mode, tpage | clut << 16, NULL, 3);
+        widePolygonSides(q, 4, 0, mode, tpage, clut, 4, pieceDepths(given));
+        recordPolygon(q, 4, mode, tpage | clut << 16, NULL, 3, pieceDepths(given));
         triangle(&q[1], &q[2], &q[3], mode, tpage, clut, 6);
         triangle(&q[0], &q[1], &q[2], mode, tpage, clut, 5);
     }
@@ -3579,8 +3591,8 @@ static void verticalPolygonBands(PVertex* v, int n, int textured, uint32_t mode,
         q[0] = q[2] = *bl; q[1] = q[3] = *br;
         q[2].y = q[3].y = gp.wd.clipY1 + 1;
         for (int k = 0; k < 4; k++) { q[k].precise = 0; q[k].depth = 0; }
-        widePolygonSides(q, 4, 0, mode, tpage, clut, 6);
-        recordPolygon(q, 4, mode, tpage | clut << 16, NULL, 4);
+        widePolygonSides(q, 4, 0, mode, tpage, clut, 6, pieceDepths(given));
+        recordPolygon(q, 4, mode, tpage | clut << 16, NULL, 4, pieceDepths(given));
         triangle(&q[1], &q[2], &q[3], mode, tpage, clut, 6);
         triangle(&q[0], &q[1], &q[2], mode, tpage, clut, 5);
     }
@@ -3995,7 +4007,7 @@ static int wideOversizedWanted(const PVertex* v, int n) {
 }
 
 static void wideOversized(const PVertex* v, int quad, int firstInvalid, int secondInvalid, uint32_t mode,
-                          uint32_t tpage, uint32_t clut, const GtePrecise* projected) {
+                          uint32_t tpage, uint32_t clut, const GtePrecise* projected, const float* given) {
     const VRect all = {gp.clipX0, gp.clipY0, gp.clipX1, gp.clipY1};
     int cx0 = all.x0 > gp.wd.edgeX0 ? all.x0 : gp.wd.edgeX0;
     int cx1 = all.x1 < gp.wd.edgeX1 ? all.x1 : gp.wd.edgeX1;
@@ -4011,7 +4023,7 @@ static void wideOversized(const PVertex* v, int quad, int firstInvalid, int seco
         if (part[k].x0 > part[k].x1 || part[k].y0 > part[k].y1) continue;
         gp.clipX0 = part[k].x0; gp.clipY0 = part[k].y0; gp.clipX1 = part[k].x1; gp.clipY1 = part[k].y1;
         /* Pieces 9..12: widePolygonSides and verticalPolygonBands use 1..8. */
-        recordPolygon(v + first, count, mode, tpage | clut << 16, projected, 9 + (unsigned)k);
+        recordPolygon(v + first, count, mode, tpage | clut << 16, projected, 9 + (unsigned)k, given + first);
         if (firstInvalid) triangle(&v[0], &v[1], &v[2], mode, tpage, clut, quad ? 5 : 7);
         if (secondInvalid) triangle(&v[1], &v[2], &v[3], mode, tpage, clut, 6);
     }
@@ -4184,6 +4196,7 @@ static void polygon(void) {
         v[k].precise = 0;
         v[k].depth = 0;
     }
+    float given[4] = {0}; /* the vertices' depths, for the scene's span when theirs are cleared (scenePolygon) */
     int subpixel = hiresPrecision();
     if (gvkHiScale() != 0 && (subpixel || gp.sceneOn || gp.sceneRaster)) {
         const GtePrecise* precise = polygonProjection(addr, raw_, 0, n);
@@ -4200,7 +4213,7 @@ static void polygon(void) {
             for (int k = 0; k < n; k++) {
                 /* The depth alone when subpixel geometry is off: the scene's
                  * depth image needs it, the vertices stay where they are. */
-                v[k].depth = (float)precise[k].z;
+                v[k].depth = given[k] = (float)precise[k].z;
                 if (!subpixel) continue;
                 v[k].precise = 1;
                 v[k].preciseX = preciseSnap(precise[k].x) + (float)(gp.offX + gp.wideShift);
@@ -4260,8 +4273,8 @@ static void polygon(void) {
             gp.portraitSource = (TextureRequest){(uint16_t)tpage,(uint16_t)clut,0,u,vv,extent,extent,0,0};
     }
     if (gp.wide && wideExtends(textured) && !allInvalid) {
-        verticalPolygonBands(v, n, textured, mode, tpage, clut);
-        widePolygonSides(v, n, textured, mode, tpage, clut, 0);
+        verticalPolygonBands(v, n, textured, mode, tpage, clut, given);
+        widePolygonSides(v, n, textured, mode, tpage, clut, 0, given);
     }
     gp.poseSkip = 0;
     if (quad && textured && gp.pkt && gp.pkt->poseGroup && gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE &&
@@ -4293,7 +4306,7 @@ static void polygon(void) {
         int visible = firstInvalid || secondInvalid ? 3 : n;
         const GtePrecise* projected = interpolationGeometryPacket() ?
             polygonProjection(addr, raw_, first, visible) : NULL;
-        recordPolygon(v + first, visible, mode, tpage | clut << 16, projected, 0);
+        recordPolygon(v + first, visible, mode, tpage | clut << 16, projected, 0, given + first);
         /* psx-spx "GPU Render Polygon Commands / Notes": a quad is the triangle
          * (v0, v1, v2), then (v1, v2, v3), each in packet order (which matters
          * for buildSpans' reference vertex). */
@@ -4308,7 +4321,7 @@ static void polygon(void) {
         int count = firstInvalid && secondInvalid ? 4 : 3;
         const GtePrecise* projected = interpolationGeometryPacket() ?
             polygonProjection(addr, raw_, first, count) : NULL;
-        wideOversized(v, quad, firstInvalid, secondInvalid, mode, tpage, clut, projected);
+        wideOversized(v, quad, firstInvalid, secondInvalid, mode, tpage, clut, projected, given);
     }
     gp.flatUvValid = 0;
     gp.spriteCellQuad = NULL;
@@ -4350,7 +4363,7 @@ static void rectangle(int x, int y, int w, int h, int u0, int v0, const PVertex*
                 q[k].precise = 0; q[k].depth = 0;
             }
             cacheClut(to.tpage,to.clut);
-            recordPolygon(q, 4, mode, to.tpage | (uint32_t)to.clut << 16, NULL, piece);
+            recordPolygon(q, 4, mode, to.tpage | (uint32_t)to.clut << 16, NULL, piece, noDepths);
             triangle(&q[0],&q[1],&q[2],mode,to.tpage,to.clut,5);
             triangle(&q[1],&q[2],&q[3],mode,to.tpage,to.clut,6);
             return;

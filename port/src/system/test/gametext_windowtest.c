@@ -25,6 +25,8 @@ const char* cdSwapPath(int which) { (void)which; return NULL; }
 const char* regionalSourcePath(int disc) { (void)disc; return NULL; }
 void regionalSetPackCaptionReader(RegionalPackCaption reader) { (void)reader; }
 int gameplayModOnDisc(void) { return 0; }
+static int online;
+int netplayActive(void) { return online; }
 static u8* gameFont; /* the game's font in memory: none yet */
 u8* getFontData(void) { return gameFont; }
 u32* getTextBundle(void) { return NULL; } /* no text here names a string bank */
@@ -143,7 +145,7 @@ static int makeField(void) {
     return 0;
 }
 
-static int writePack(const char* ini, const char* field) {
+static int writePack(const char* ini, const char* field, const char* battle) {
     FILE* file = fopen(ini, "wb");
     CHECK(file != NULL);
     fputs("name=Window test\nrelease=" THIS_REGION "\nwindows=grow\n", file);
@@ -153,6 +155,12 @@ static int writePack(const char* ini, const char* field) {
     for (int i = 0; i < TEXTS; i++)
         fprintf(file, "@@ field/1/%d/%d w=%d h=%d\n%s\n", (int)fieldMapNumber, i, texts[i].width, texts[i].height,
                 texts[i].text);
+    CHECK(fclose(file) == 0);
+    file = fopen(battle, "wb");
+    CHECK(file != NULL);
+    fputs("@@ battle/event/1/2/0\nAbcdefgh\n"
+          "@@ battle/event/1/2/1\nAbcdefgh\nIjklmnop\n"
+          "@@ battle/event/1/2/2\nA\nB\nC\nD\nE\n", file);
     CHECK(fclose(file) == 0);
     return 0;
 }
@@ -296,6 +304,78 @@ static void widest(void) {
     expectSize("4 one the disc has wider", WIDE_ON_DISC, 70, 1);
 }
 
+/* Use the same made-up font with a different cached table for each image source. */
+static int battleImages(u8* battle) {
+    KnownTable* k = knownTable(battle);
+    CHECK(k != NULL && k->key.kind == GT_KIND_BATTLE_EVENT);
+    for (int src = SRC_OTHER; src <= SRC_IMAGE; src++) {
+        u8 data[] = {3, 0, 0, 0, 12, 0, 12, 0, 12, 0, 12, 0, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0};
+        if (src == SRC_OTHER) data[18] = 0;
+        u8* blob = malloc(sizeof data);
+        k->source[src] = calloc(1, sizeof(SourceTable));
+        CHECK(blob != NULL && k->source[src] != NULL);
+        memcpy(blob, data, sizeof data);
+        sourceTableSet(k->source[src], src, NULL, blob, sizeof data, 0);
+        k->tried[src] = 1;
+        fonts.src[src].data = discFont(NULL, &fonts.src[src].size);
+        CHECK(gtFontParse(fonts.src[src].data, fonts.src[src].size, &fonts.src[src].font));
+        fonts.src[src].tried = 1;
+        cfg.source[GT_DIALOGUE] = src == SRC_OTHER ? GT_SOURCE_OTHER : GT_SOURCE_IMAGE;
+        s32 rows = 1;
+        int width = src == SRC_OTHER ? 12 : 14;
+        CHECK(pcGameTextBattleWindow(battle, 0, 9, 63, &rows) == width && rows == 1);
+        CHECK(pcGameTextString(battle, 0) != NULL);
+        forgetSource(src);
+    }
+    return 0;
+}
+
+static int battleWindows(void) {
+    /* The four entries share a disc string. The pack leaves the last one out. */
+    u8 battle[] = {3, 0, 0, 0, 12, 0, 12, 0, 12, 0, 12, 0, 0x11, 0x11, 0x11, 0x11, 0x11, 0};
+    int disc = 1;
+    GtKey key = {GT_KIND_BATTLE_EVENT, 2, 2};
+    addKnown(&disc, &key, battle, sizeof battle);
+    int given = cfg.given[GT_DIALOGUE], kept = cfg.kept[GT_DIALOGUE];
+    s32 rows = 2;
+    CHECK(pcGameTextBattleWindow(battle, 0, 18, 63, &rows) == 18 && rows == 2);
+    rows = 1;
+    CHECK(pcGameTextBattleWindow(battle, 0, 9, 63, &rows) == 16 && rows == 1);
+    CHECK(pcGameTextBattleWindow(battle, 0, 9, 12, &rows) == 12 && rows == 2);
+    CHECK(pcGameTextBattleWindow(battle, 1, 9, 12, &rows) == 12 && rows == 4);
+    CHECK(pcGameTextBattleWindow(battle, 1, 9, 13, NULL) == 13);
+    rows = 1;
+    CHECK(pcGameTextBattleWindow(battle, 2, 9, 63, &rows) == 9 && rows == 4);
+    rows = 1;
+    CHECK(pcGameTextString(battle, 3) == NULL);
+    CHECK(pcGameTextBattleWindow(battle, 3, 6, 63, &rows) == 6 && rows == 1);
+
+    /* The printer's position partway through the line survives a state load. */
+    u8* line = pcGameTextString(battle, 0);
+    CHECK(line != NULL && arenaAt(line) != NULL);
+    CHECK(cfg.given[GT_DIALOGUE] == given + 1 && cfg.kept[GT_DIALOGUE] == kept + 1);
+    u8* cursor = line + 3;
+    stateSave();
+    *cursor = 0;
+    stateLoad();
+    char tail[32];
+    CHECK(gtTextToUtf8(THIS_REGION, cursor, sizeof tail, tail, sizeof tail) && !strcmp(tail, "defgh"));
+    CHECK(pcGameTextString(battle, 0) == line);
+
+    online = 1;
+    CHECK(pcGameTextString(battle, 0) == NULL);
+    CHECK(pcGameTextBattleWindow(battle, 0, 6, 63, &rows) == 6 && rows == 1);
+    CHECK(pcGameTextString(table, SHORT) != NULL);
+    online = 0;
+    CHECK(pcGameTextString(battle, 0) == line);
+    cfg.source[GT_DIALOGUE] = GT_SOURCE_DISC;
+    CHECK(pcGameTextString(battle, 0) == NULL);
+    CHECK(pcGameTextBattleWindow(battle, 0, 6, 63, &rows) == 6 && rows == 1);
+    CHECK(battleImages(battle) == 0);
+    cfg.source[GT_DIALOGUE] = GT_SOURCE_PACK;
+    return 0;
+}
+
 /* Asked before the game has its font (an export from the pre-game menu): no font then, the disc's once it is there. */
 static void beforeTheGame(void) {
     gameFont = NULL;
@@ -433,6 +513,7 @@ static int allCases(void) {
     CHECK(afterRename() == 0);
     inTurn();
     widest();
+    CHECK(battleWindows() == 0);
     escapesMeasured();
     escapesCounted();
     escapesWrapped();
@@ -443,19 +524,21 @@ static int allCases(void) {
 int main(void) {
     char* cwd = SDL_GetCurrentDirectory();
     CHECK(cwd != NULL);
-    char dir[1024], pack[1100], ini[1200], field[1200];
+    char dir[1024], pack[1100], ini[1200], field[1200], battle[1200];
     snprintf(dir, sizeof dir, "%sxg-gametext_windowtest-%u", cwd, (unsigned)SDL_GetTicksNS());
     SDL_free(cwd);
     snprintf(pack, sizeof pack, "%s/windows", dir);
     snprintf(ini, sizeof ini, "%s/pack.ini", pack);
     snprintf(field, sizeof field, "%s/field.txt", pack);
+    snprintf(battle, sizeof battle, "%s/battle.txt", pack);
     CHECK(SDL_setenv_unsafe("XG_SETTINGS", "none", 1) == 0 && SDL_setenv_unsafe("XG_PACK_DIR", dir, 1) == 0);
     CHECK(SDL_CreateDirectory(pack));
 
-    int stopped = writePack(ini, field) || allCases();
+    int stopped = writePack(ini, field, battle) || allCases();
 
     SDL_RemovePath(ini);
     SDL_RemovePath(field);
+    SDL_RemovePath(battle);
     SDL_RemovePath(pack);
     SDL_RemovePath(dir);
     CHECK(!SDL_GetPathInfo(dir, NULL));

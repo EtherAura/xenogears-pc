@@ -6,6 +6,7 @@
  * title string). gcc-2.6.3-psx -O2 -G0, ASPSX 2.34.
  */
 #include "common.h"
+#include "pc_coach.h"
 #include "pc_retail_heap.h"
 #include "menu/menu.h"
 #include "main/game_state.h"
@@ -2888,9 +2889,11 @@ void drawSkillMenu(void) {
     s32 i;
 
     if (gMenuContext->m33C_drawFlags->m4D_draw438 != 0) {
+        PC_ONLY(u32 coached = pcCoachSkillDraw());
         for (i = 0; i < 13; i++) {
             if (gMenuContext->m438_skillMenu->m2596_enabled[i] != 0) {
                 MENU_TEXT_PRIM(&gMenuContext->m1D4_currentDrawContext->m70_ot[4], &gMenuContext->m438_skillMenu->m0_names[i].m0_polys[gMenuContext->m438_skillMenu->m0_names[i].m7D_oddOrEven]);
+                PC_ONLY(if (coached & (1u << i)) continue);
                 /* retail bug: the value label is drawn with the name label's m7D */
                 MENU_TEXT_PRIM(&gMenuContext->m1D4_currentDrawContext->m70_ot[4], &gMenuContext->m438_skillMenu->m680_values[i].m0_polys[gMenuContext->m438_skillMenu->m0_names[i].m7D_oddOrEven]);
             }
@@ -2898,6 +2901,7 @@ void drawSkillMenu(void) {
         transformAndAddPrim(1, gMenuContext->m438_skillMenu->mD00_characterName.m50_vertex, gMenuContext->m438_skillMenu->mD00_characterName.m0_polys, gMenuContext->m438_skillMenu->mD00_characterName.m7D_oddOrEven);
         for (i = 0; i < 13; i++) {
             drawMultiPolys(gMenuContext->m438_skillMenu->m257C_glyphCount[i], gMenuContext->m438_skillMenu->mD80_glyphs[i][0], gMenuContext->m438_skillMenu->m2589_glyphOddOrEven[i]);
+            PC_ONLY(if (coached & (1u << i)) continue);
             if (gMenuContext->m438_skillMenu->m25A3_showBar[i] != 0) {
                 AddPrim(&gMenuContext->m1D4_currentDrawContext->m70_ot[4], &gMenuContext->m438_skillMenu->m21D0_bars[i][gMenuContext->m438_skillMenu->m25B0_barOddOrEven[i]]);
             }

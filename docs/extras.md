@@ -120,8 +120,12 @@ the other joins using the host's address, port and session code. Once
 connected, choose **BONUS BATTLING → PLAYER1 VS PLAYER2**.
 **Battle modes → Versus battle** lists the local and online match types.
 Open a match type to set it up. The bottom box describes the selected control.
-When a match ends both players choose **Rematch** or **Leave**. Leave goes
-back to where you were.
+At the end of a two-player match, both players choose **Rematch** or
+**Leave**. Leave goes back to where you were.
+
+**Practice battle** is a battle against an enemy that never acts: HP, EP,
+fuel and items are not used up, and it goes on until you escape or leave.
+The party comes from a memory card save.
 
 In a **Versus battle** player 2 fights your party with the second controller:
 an enemy formation, with attacks selected in a battle window and targets
@@ -202,8 +206,11 @@ minigame. The player who joins is player 2, and also chooses **Minigames** and
 **Online play** before joining. Player 2's buttons are the same as with two
 players on one device. The host can give a side to the COM, where the
 minigame has a COM for that side; the player whose side it takes watches the
-match. Both players choose Rematch or Leave. After Leave, or if the connection
-is lost, each player's own game comes back as it was.
+match. A small mark shows you which character is yours; the other player does
+not see it, and **Mark your character** turns it off. At the metronome there
+is one character for both, and no mark. Both players choose Rematch or Leave.
+After Leave, or if the connection is lost, each player's own game comes back
+as it was.
 
 The card game, the metronome and the two fair games let you choose who plays.
 **Player 1 plays as** offers all eleven playable characters, wherever your

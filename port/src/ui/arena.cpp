@@ -355,8 +355,12 @@ void matchState(int phase, void (*resumeGame)()) {
         break;
     default:
         markBlock();
-        hint("In a match: at its end both players choose Rematch or Leave. Leave brings your game back as it "
-                  "was.");
+        if (pcArenaPractice()) {
+            hint("Practice battle: it goes on until you escape or leave.");
+        } else {
+            hint("In a match: at its end both players choose Rematch or Leave. Leave brings your game back as it "
+                 "was.");
+        }
         if (ImGui::Button(tr("Leave the match"))) {
             sfx::play(sfx::BACK);
             pcArenaMatchQuit();
@@ -1040,10 +1044,7 @@ void versusGearOptions() {
     hint("Use Call Gear again to return to fighting on foot.");
 }
 
-void versusFormation(void (*resumeGame)()) {
-    comSideOptions();
-    musicPicker();
-    opponentHpOption();
+void versusFormation(bool practice, void (*resumeGame)()) {
     const XgVersusFormation* formation = formationPicker(formations.local);
     versusGearOptions();
     XgPartyRecord record;
@@ -1053,8 +1054,10 @@ void versusFormation(void (*resumeGame)()) {
     opt::plain();
     markBlock();
     ImGui::BeginDisabled(!available || formation == nullptr || !partyOk);
-    if (ImGui::Button(tr("Fight"))) {
-        if (pcArenaMatchStartSaved(ARENA_MATCH_VERSUS, formation->table, formation->config, &record)) {
+    if (ImGui::Button(tr(practice ? "Start" : "Fight"))) {
+        bool started = practice ? pcArenaMatchStartPractice(formation->table, formation->config, &record)
+                                : pcArenaMatchStartSaved(ARENA_MATCH_VERSUS, formation->table, formation->config, &record);
+        if (started) {
             needsArenaPicture = true;
             sfx::play(sfx::CHOOSE);
             resumeGame();
@@ -1088,13 +1091,21 @@ void versusBlock(void (*resumeGame)()) {
     if (opt::beginSubmenu("formation", N_("Enemy battle"), nullptr,
                           N_("Fight preset enemy formations or build custom teams for two players."))) {
         static bool custom = false;
-        if (customEnemyTeams(custom)) {
-            comSideOptions();
-            musicPicker();
+        customEnemyTeams(custom);
+        comSideOptions();
+        musicPicker();
+        if (custom) {
             rosterBlock(false, resumeGame);
         } else {
-            versusFormation(resumeGame);
+            opponentHpOption();
+            versusFormation(false, resumeGame);
         }
+        opt::endSubmenu();
+    }
+    if (opt::beginSubmenu("practice", N_("Practice battle"), nullptr,
+                          N_("Try every command on an enemy that stands still. Nothing is used up and nobody falls. "
+                             "Your own game waits unchanged."))) {
+        versusFormation(true, resumeGame);
         opt::endSubmenu();
     }
     if (opt::beginSubmenu("mirror", N_("Mirror match"), nullptr,
@@ -1629,6 +1640,7 @@ void onlineBlock(OnlineMatch mode) {
             else minigameOpponent = pcMinigameOpponentSetting(game); // the page's level
         }
         onlineMinigameCharacters(O.host, minigameAs);
+        opt::specRow("minigame_marker");
         break;
     }
     if (O.host && mode != OnlineMinigame) musicPicker();

@@ -422,7 +422,108 @@ static int overlays(void) {
     return 0;
 }
 
+/* A quad as gp0.c tells it. z: the depth the GTE gave it (0: none; SCENE_PIECE:
+ * a piece the port adds to one that has a depth); slot: its slot's; across: it
+ * reaches from side to side of the 4:3 picture and is drawn without its depth. */
+static void told(SceneSpan* s, const float at[4], float z, float slot, int figure, int across, int blended) {
+    SceneVertex v[4];
+    quad(v, at[0], at[1], at[2], at[3], z);
+    sceneSpanPolygon(s, PICTURE, v, 4, slot, figure, across, blended);
+}
+
+/* A room's own face from side to side of the 4:3 picture. */
+static int faces(void) {
+    enum { DIG_AT = 4609 };
+    static const float slot[4] = {8, 5000, 9800, 29176};
+    static const float band[4] = {50, 300, 380, 400}; /* within both paintings */
+    static const float beside[4][4] = {{0, 300, 50, 400}, {380, 300, 432, 400}, {50, 256, 380, 300}, {50, 400, 380, 480}};
+
+    for (int behind = 0; behind < 2; behind++) {
+        float lookAt = behind ? LOOK_AT : DIG_AT, depth = behind ? DESERT : 9800;
+        int kind = behind ? SCENE_PAINTED_BEHIND : SCENE_PAINTED;
+        SceneSpan alone = {0};
+        if (behind) desert(&alone, DESERT), desertFigures(&alone);
+        else dazil(&alone);
+        CHECK(scenePainted(&alone, NARROW, lookAt, SCENE_NOT_PAINTED) == kind);
+        float focused = sceneFocus(&alone, kind, alone.nearest, lookAt);
+
+        /* a) Opaque and at the painting's depth, drawn after it or before,
+         * with the pieces beside it, above and below: the same view, the same
+         * focus. Its slot says nothing. */
+        for (int k = 0; k < 16; k++) {
+            float z = slot[k / 4];
+            SceneSpan s = {0};
+            if (k & 1) told(&s, band, depth, z, 0, 1, 0);
+            if (behind) desert(&s, DESERT), desertFigures(&s);
+            else dazil(&s);
+            if (!(k & 1)) told(&s, band, depth, z, 0, 1, 0);
+            if (k & 2)
+                for (int p = 0; p < 4; p++) told(&s, beside[p], SCENE_PIECE, z, 0, 0, 0);
+            for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++)
+                CHECK(scenePainted(&s, NARROW, lookAt, before) == kind);
+            CHECK(sceneFocus(&s, kind, alone.nearest, lookAt) == focused);
+            CHECK(memcmp(&s, &alone, sizeof(s)) == 0);
+        }
+
+        /* b) Never projected, and opaque: a sky still, and so are its pieces. It ends the view. */
+        for (int k = 0; k < 8; k++) {
+            SceneSpan s = alone;
+            told(&s, k & 1 ? beside[0] : band, 0, slot[k / 2], 0, 0, 0);
+            CHECK(s.sky);
+            for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++)
+                CHECK(scenePainted(&s, NARROW, lookAt, before) == SCENE_NOT_PAINTED);
+        }
+
+        /* c) Well in front of the painting: what any scenery there is, by its
+         * real depth. A figure's is a figure at its own. */
+        for (int k = 0; k < 4; k++) {
+            SceneSpan s = alone, same = alone;
+            told(&s, band, 700, slot[k], 0, 1, 0);
+            addQuad(&same, PICTURE, band[0], band[1], band[2], band[3], 700, SCENE_SCENERY);
+            CHECK(memcmp(&s, &same, sizeof(s)) == 0 && !s.sky && s.sceneryNearest == 700);
+            for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++)
+                CHECK(scenePainted(&s, NARROW, lookAt, before) == SCENE_NOT_PAINTED);
+            s = same = alone;
+            told(&s, band, 700, slot[k], 1, 1, k & 1);
+            addQuad(&same, PICTURE, band[0], band[1], band[2], band[3], 700, SCENE_FIGURE);
+            CHECK(memcmp(&s, &same, sizeof(s)) == 0 && scenePainted(&s, NARROW, lookAt, kind) == kind);
+        }
+
+        /* d) Seen through, it is an overlay wherever it is, as is a piece of
+         * it: it changes nothing. */
+        static const float near[5] = {24, 700, DESERT, 9800, 29000};
+        for (int k = 0; k < 20; k++) {
+            SceneSpan s = alone;
+            told(&s, band, near[k / 4], slot[k % 4], 0, 1, 1);
+            told(&s, beside[k % 4], SCENE_PIECE, slot[k % 4], 0, 0, 1);
+            CHECK(memcmp(&s, &alone, sizeof(s)) == 0);
+        }
+        /* One that is drawn with its depth is part of the room, as before. */
+        SceneSpan s = alone, same = alone;
+        told(&s, band, 700, 8, 0, 0, 1);
+        addQuad(&same, PICTURE, band[0], band[1], band[2], band[3], 700, SCENE_SCENERY);
+        CHECK(memcmp(&s, &same, sizeof(s)) == 0);
+    }
+
+    /* In front of the dig and within PAINTING_HELD of it, as its scenery may be: held, and no more. */
+    SceneSpan s = {0};
+    dazil(&s);
+    told(&s, band, 7000, 8, 0, 1, 0);
+    CHECK(scenePainted(&s, NARROW, DIG_AT, SCENE_PAINTED) == SCENE_PAINTED);
+    CHECK(scenePainted(&s, NARROW, DIG_AT, SCENE_NOT_PAINTED) == SCENE_NOT_PAINTED);
+
+    /* A vertex the GTE gave no depth beside others it did: at its slot. */
+    SceneVertex v[4];
+    quad(v, 50, 300, 380, 400, 9800);
+    v[2].z = 0;
+    s = (SceneSpan){0};
+    sceneSpanPolygon(&s, PICTURE, v, 4, 9000, 0, 0, 0);
+    CHECK(!s.sky && scenery(&s, 9000, 9800));
+    return 0;
+}
+
 int main(void) {
+    CHECK(faces() == 0);
     CHECK(screen(16, 9) == 0);
     CHECK(screen(21, 9) == 0);
     CHECK(screen(32, 9) == 0);

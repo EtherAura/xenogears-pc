@@ -22,6 +22,7 @@ static int online, match;
 static int opponentSetting;
 static int seatSetting[2] = {0, -1};
 static int levelSetting;
+static int markerSetting = -1;
 static int characterSetting[2] = {-1, -1};
 static char gameSetting[16];
 static int saves;
@@ -31,6 +32,9 @@ int netplayActive(void) { return online; }
 int pcMinigameMatch(int* terms) { (void)terms; return match; }
 void pcArenaLog(const char* fmt, ...) { (void)fmt; }
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
+int settingsBool(const char* key, int def) {
+    return strcmp(key, "minigame_marker") == 0 && markerSetting >= 0 ? markerSetting : def;
+}
 int settingsInt(const char* key, int def) {
     if (strcmp(key, "minigame_level") == 0) return levelSetting;
     if (strcmp(key, "minigame_player1") == 0) return characterSetting[0];
@@ -71,6 +75,11 @@ static void marker(void) {
     match = -1;
     CHECK(!minigameMarkGet(&x, &y));
     match = MINIGAME_POP;
+    CHECK(markerSetting == -1); /* unset: on */
+    CHECK(minigameMarkGet(&x, &y) && x == 95.5f && y == 42.25f);
+    markerSetting = 0;
+    CHECK(!minigameMarkGet(&x, &y));
+    markerSetting = 1;
     CHECK(minigameMarkGet(&x, &y) && x == 95.5f && y == 42.25f);
     vblank = 110;
     CHECK(minigameMarkGet(&x, &y) && x == 95.5f && y == 42.25f);

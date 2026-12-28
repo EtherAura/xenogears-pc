@@ -333,6 +333,12 @@ int pcGameplayDeathblowLearning(void) {
     return percentSetting("deathblow_learning", 0, 1000);
 }
 
+int pcGameplayDeathblowCoach(void) {
+    static int coach = -1;
+    if (coach < 0) coach = envInt("XG_DEATHBLOW_COACH", 0) == 1;
+    return coach && pcGameplayDeathblowLearning() != 0;
+}
+
 void pcGameplaySetDeathblowLearning(int percent) {
     settingsDescribe("deathblow_learning", "Deathblow practice per attack in percent, 0..1000; 100=original");
     settingsSetInt("deathblow_learning", percent < 0 ? 0 : percent > 1000 ? 1000 : percent);
@@ -359,6 +365,30 @@ unsigned int pcGameplayDeathblowPractice(unsigned int character, unsigned int co
     *carry = (unsigned char)(total % 100);
     unsigned int result = progress + total / 100;
     return result > 65535 ? 65535 : result;
+}
+
+int pcGameplayDeathblowUses(unsigned int loadout, unsigned int combo, unsigned int progress,
+                            unsigned int increment, unsigned int need) {
+    int percent = pcGameplayDeathblowLearning();
+    if (!percent) return -1;
+    if (progress >= need) return 0;
+    if (!increment || progress >= 65000 || need > 65535) return -1;
+
+    /* In hundredths, the carry plus n attacks is one sum. Outside the
+     * carry table Practice drops the fraction after each attack. */
+    unsigned int carry = 0;
+    unsigned int step = increment * (unsigned)percent;
+    if (loadout < 16 && combo < 8) {
+        if (percent != 100) carry = practiceCarry[loadout][combo];
+    } else {
+        step -= step % 100;
+    }
+    if (!step) return -1;
+    unsigned int before = ((need - progress) * 100 - carry - 1) / step;
+    /* The last attack can cross 65000, but it must start below it
+     * (startBattleAttackAnimation). */
+    if (progress + (before * step + carry) / 100 >= 65000) return -1;
+    return (int)before + 1;
 }
 
 int pcGameplayBattleRetry(void) {

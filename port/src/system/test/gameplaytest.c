@@ -24,7 +24,7 @@ u8 fieldTransitionCompleted, requestedBattleConfig, battleInitVar1;
 u8 encounterProbabilityWeight[16];
 s16 worldmapEncounterCountdowns[16];
 s32 worldmapEncounterTimer, worldmapEncounterPeriod, worldmapEncounterTimerCount, worldmapEncounterTriggered;
-s32 currentlyLoadedMusic = -1;
+s32 currentlyLoadedMusic = -1, playMusicSubVar0;
 SoundInstance* pMusic;
 static int draws, battles, battleWays, refills, checks;
 
@@ -208,7 +208,8 @@ static int worldmapRollCases(void) {
     return 0;
 }
 
-/* The roll's music in a room where every encounter asks for 0x1D and song 5 plays (XG_BATTLE_MUSIC). */
+/* The roll's music in a room where every encounter asks for 0x1D and song 5 plays (XG_BATTLE_MUSIC), with the
+ * second resident sample bank loaded or not. */
 static int fieldRollMusicCases(void) {
     static union {
         SeqFile file;
@@ -217,8 +218,9 @@ static int fieldRollMusicCases(void) {
     static SoundInstance playing;
     const struct {
         const char* mode;
+        int bankUnloaded;
         int music;
-    } cases[] = {{"0", 0x1D}, {"1", 5}, {"0", 0x1D}};
+    } cases[] = {{"0", 0, 0x1D}, {"1", 0, 5}, {"1", 1, 0x1D}, {"0", 1, 0x1D}, {"0", 0, 0x1D}};
 
     memcpy(score.bytes, "smds", 4);
     score.file.m8_size = sizeof(score);
@@ -232,6 +234,7 @@ static int fieldRollMusicCases(void) {
     rate(100);
     for (unsigned c = 0; c < sizeof(cases)/sizeof(*cases); c++) {
         testSetEnv("XG_BATTLE_MUSIC", cases[c].mode);
+        playMusicSubVar0 = cases[c].bankUnloaded;
         field();
         op9DVar1.m11C_encounterTriggerTimes[0] = 1;
         for (int i = 0; i < 16; i++) op9DVar1.mEC_encounterMusicIds[i] = 0x1D;

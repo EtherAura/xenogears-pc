@@ -5,18 +5,16 @@
 # everything under xenogears-pc-<version>/), and sha256sums is stamped from the
 # asset's .sha256.
 #
-# The package has no game data: the port reads the player's own disc. Like
-# the Ubuntu package (port/cmake/deb.cmake) it holds one executable in
-# /usr/bin with both engines for both the US and JP releases, built Release
-# with the extras. It installs four state schemas, one per engine and region,
-# in /usr/share/xenogears-pc and its licences in /usr/share/doc. makepkg strips
-# the executable's debug information (its default options), which the schemas
-# are read from first.
+# The port reads the player's own disc. The package installs one executable
+# with both engines in /usr/bin, built Release with the extras, and its
+# licences in /usr/share/doc. Each engine gets a state schema per release
+# in /usr/share/xenogears-pc, read before makepkg strips debug information.
 #
-# The source cannot build the port by itself yet: the PC link step reads the
-# US split PS1 assembly and either the JP split or matching JP link tables.
-# The release tarball holds none of these inputs. prepare() checks for them
-# before the PC build starts.
+# Supply the US split PS1 assembly (asm/us) for a US-only package. With
+# the JP split (asm/jp) or matching JP link tables, the same executable
+# plays both releases. Without the JP split, a JP table layout requires
+# tables for both engines. prepare() checks these inputs before the build.
+# The release tarball carries none of them.
 
 pkgname=xenogears-pc
 pkgver=@PKGVER@
@@ -56,7 +54,11 @@ prepare() {
 
     # CMake auto-selects tables for JP when there is no JP split.
     local jp_tables=port/link-tables/jp
-    if [[ ! -e asm/jp && -f "$jp_tables/asm-layout.json" &&
+    if [[ ! -f "$jp_tables/asm-layout.json" ]]; then
+        plain "No Japanese link inputs: this package will play US discs only."
+        return 0
+    fi
+    if [[ ! -e asm/jp &&
           -f "$jp_tables/original-linux-x86_64/facts.json" &&
           -f "$jp_tables/enhanced-linux-x86_64/facts.json" ]]; then
         return 0
@@ -70,6 +72,8 @@ prepare() {
 
 build() {
     cd "$pkgname-$pkgver"
+    local releases=ON
+    [[ -d asm/jp || -f port/link-tables/jp/asm-layout.json ]] || releases=OFF
     # CMake's own Release flags, as the Ubuntu and Windows release builds use:
     # the port's frames and saves are checked against builds made with them,
     # not with a distribution's added flags.
@@ -80,7 +84,7 @@ build() {
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DXG_VERSION=US \
         -DXG_ENGINE=both \
-        -DXG_BOTH_RELEASES=ON \
+        -DXG_BOTH_RELEASES=$releases \
         -DXG_STATE_SCHEMA=ON \
         -DXG_EXTRAS=ON \
         -DXG_PACKAGE_VERSION="$pkgver" \

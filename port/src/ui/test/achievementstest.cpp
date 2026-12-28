@@ -813,16 +813,145 @@ static void testSetupAndStartup(const char* host) {
     achievementsSetSetting(0);
     achievementsSetDiscHashForTest(nullptr);
 }
+
+// Script the worker's replies so the account checks also run without loopback sockets.
+static SDL_AtomicInt accountLogins, accountAwards;
+
+static const char* accountReply(const char* post) {
+    char op[32];
+    formGet(post, "r", op, sizeof op);
+    if (strcmp(op, "login2") == 0) {
+        SDL_AddAtomicInt(&accountLogins, 1);
+        char user[128];
+        formGet(post, "u", user, sizeof user);
+        if (strcmp(user, "UiSecond") == 0)
+            return "{\"Success\":true,\"User\":\"UiSecond\",\"Token\":\"ui-tok-456\",\"Score\":0}";
+        return "{\"Success\":true,\"User\":\"UiTester\",\"Token\":\"ui-tok-123\",\"Score\":0}";
+    }
+    if (strcmp(op, "gameid") == 0) return "{\"Success\":true,\"GameID\":88802}";
+    if (strcmp(op, "achievementsets") == 0) return UI_SOLO_JSON;
+    if (strcmp(op, "startsession") == 0)
+        return "{\"Success\":true,\"Unlocks\":[],\"HardcoreUnlocks\":[],\"ServerNow\":1700000100}";
+    if (strcmp(op, "awardachievement") == 0) SDL_AddAtomicInt(&accountAwards, 1);
+    return nullptr;
+}
+
+static void testAccountKeyFailures(const char* dir) {
+    const std::string keyDir = std::string(dir) + "/keys";
+    EXPECT(SDL_CreateDirectory(keyDir.c_str()));
+    achievementsSetDataDirForTest(keyDir.c_str());
+    achievementsSetDiscHashForTest(FAKE_SOLO_HASH);
+    achievementsSetReplyForTest(accountReply);
+    achievementsSetSetting(1);
+    auto localClient = []() {
+        char why[256];
+        bool started = achievementsInitForTest("http://127.0.0.1:1", fakeRead, why, sizeof why) != 0;
+        EXPECTF(started, "local account client: %s", why);
+        return started;
+    };
+    auto signIn = [&](const char* user) {
+        if (localClient()) EXPECT(achievementsSignIn(user, "example"));
+        AchievementsStatus st = waitForAccount();
+        EXPECT(st.signedIn && st.gameLoaded && strcmp(st.username, user) == 0);
+        drawFrame();
+        return st;
+    };
+    auto firstKeySaved = []() {
+        char user[128], token[128];
+        return achievementsTokenLoad(user, sizeof user, token, sizeof token) &&
+               strcmp(user, "UiTester") == 0 && strcmp(token, "ui-tok-123") == 0;
+    };
+    const char* removeWarning = "previous sign-in key is still on this device";
+    const char* saveWarning = "Could not save the sign-in key";
+    const char* priorKey = "previous account's key next time";
+
+    EXPECT(signIn("UiTester").hasSavedToken && firstKeySaved());
+    EXPECT(hasDrawn("Signed in as UiTester") && !hasDrawn(removeWarning) && !hasDrawn(saveWarning));
+    const std::string keyPath = keyDir + "/achievements.key";
+    const char expected[] = "v1\nUiTester\nui-tok-123\n";
+    size_t size = 0;
+    void* contents = SDL_LoadFile(keyPath.c_str(), &size);
+    EXPECT(contents && size == sizeof expected - 1 && memcmp(contents, expected, size) == 0);
+    SDL_free(contents);
+#ifndef _WIN32
+    struct stat info;
+    EXPECT(lstat(keyPath.c_str(), &info) == 0 && (info.st_mode & 0777) == 0600);
+#endif
+
+    // Leave an unsent award behind when removal fails.
+    fakeRam[0x1000] = 0;
+    achievementsVBlank(0);
+    fakeRam[0x1000] = 77;
+    achievementsVBlank(1);
+    Uint64 start = SDL_GetTicks();
+    while (SDL_GetAtomicInt(&accountAwards) < 2 && SDL_GetTicks() - start < 3000) {
+        achievementsPoll();
+        SDL_Delay(5);
+    }
+    EXPECT(achievementsPendingCount() == 1);
+    achievementsSetTokenReadOnlyForTest(1);
+    achievementsSignOut();
+    drawFrame();
+    EXPECT(!achievementsActive() && !achievementsSignedIn() && firstKeySaved());
+    EXPECT(hasDrawn(removeWarning) && !hasDrawn("Signed in as"));
+
+    EXPECT(SDL_GetAtomicInt(&accountAwards) >= 2);
+    SDL_SetAtomicInt(&accountAwards, 0);
+    AchievementsStatus st = signIn("UiSecond");
+    EXPECT(st.hasSavedToken && firstKeySaved());
+    EXPECT(hasDrawn("Signed in as UiSecond") && hasDrawn(saveWarning));
+    EXPECT(hasDrawn("only until you close the game") && hasDrawn(priorKey));
+    EXPECT(st.pendingUnlocks == 0 && achievementsPendingCount() == 1);
+    EXPECT(SDL_GetAtomicInt(&accountAwards) == 0);
+    int logins = SDL_GetAtomicInt(&accountLogins);
+    EXPECT(logins == 2);
+
+    // Retry with the actual Account button while already signed out.
+    achievementsSignOut();
+    drawFrame();
+    EXPECT(hasDrawn(removeWarning) && !hasDrawn(saveWarning) && firstKeySaved());
+    achievementsSetTokenReadOnlyForTest(0);
+    ImGuiWindow* account = ImGui::FindWindowByName("##host");
+    EXPECT(account != nullptr);
+    if (account) ImGui::ActivateItemByID(account->GetID("Sign out"));
+    drawFrame();
+    drawFrame();
+    EXPECT(!achievementsTokenExists() && !hasDrawn(removeWarning) && !hasDrawn(saveWarning));
+    if (localClient()) achievementsStartup();
+    EXPECT(!waitForAccount().signedIn);
+    EXPECT(SDL_GetAtomicInt(&accountLogins) == logins);
+    achievementsSignOut();
+
+    // A first sign-in can also fail to persist. Signing out with no file is harmless.
+    achievementsSetTokenReadOnlyForTest(1);
+    EXPECT(!signIn("UiSecond").hasSavedToken);
+    EXPECT(hasDrawn(saveWarning) && hasDrawn("only until you close the game") && !hasDrawn(priorKey));
+    achievementsSetTokenReadOnlyForTest(0);
+    achievementsSignOut();
+    drawFrame();
+    EXPECT(!achievementsSignedIn() && !hasDrawn(removeWarning) && !hasDrawn(saveWarning));
+
+    achievementsSetSetting(0);
+    achievementsSetReplyForTest(nullptr);
+    achievementsSetDiscHashForTest(nullptr);
+    achievementsSetDataDirForTest(nullptr);
+    fakeRam[0x1000] = 0;
+    removeTree(keyDir.c_str());
+    EXPECT(!SDL_GetPathInfo(keyDir.c_str(), nullptr));
+}
 #endif
 
 static void testOverlaysListAndBadges(const char* dir) {
     const char* httpName = nullptr;
-    if (!httpReady(&httpName) || !startServer()) return;
-
-    char host[64], why[256];
-    snprintf(host, sizeof host, "http://127.0.0.1:%d", SRV.port);
+    if (!httpReady(&httpName)) return;
     SDL_Environment* env = SDL_GetEnvironment();
     SDL_SetEnvironmentVariable(env, "XG_HTTP_LOCAL", "1", true);
+#ifndef VERSION_JP
+    testAccountKeyFailures(dir);
+#endif
+    if (!startServer()) return;
+    char host[64], why[256];
+    snprintf(host, sizeof host, "http://127.0.0.1:%d", SRV.port);
 
     achievementsSetDataDirForTest(dir);
     menu::achievementsResetUiForTest();

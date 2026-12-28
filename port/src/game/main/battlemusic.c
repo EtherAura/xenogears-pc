@@ -2,7 +2,10 @@
  *
  * Rooms: the game loads a battle's song only when it is not the one already
  * loaded, so a battle that names the loaded song lets it run on, with nothing
- * to put back afterwards.
+ * to put back afterwards. Loading the battle's song also loads the second
+ * resident sample bank again where the room's song took its place, and a sound
+ * of the battle's plays from that bank: in such a room the battle's own song
+ * plays, as in the game.
  *
  * The world map swaps the songs itself: it holds its own in savedMusicInstance
  * while the battle's plays, and takes it back afterwards. A song that goes on
@@ -13,6 +16,7 @@
 #include "pc_gameplay.h"
 
 extern s32 currentlyLoadedMusic; /* src/main/kernel.c, -1 none */
+extern s32 playMusicSubVar0;     /* src/main/kernel.c, 1 while the second resident bank is unloaded */
 extern u8 battleMusic[0x3200];   /* main: the score of the field's or the world map's music */
 extern s32 audioTickEvent;       /* the sound clock */
 
@@ -39,7 +43,7 @@ static s32 songPlays(void) {
 }
 
 s32 pcFieldBattleMusic(s32 id) {
-    if (pcGameplayBattleMusic() != 1 || currentlyLoadedMusic == -1) {
+    if (pcGameplayBattleMusic() != 1 || currentlyLoadedMusic == -1 || playMusicSubVar0 != 0) {
         return id;
     }
     return songPlays() ? currentlyLoadedMusic : id;

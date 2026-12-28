@@ -23,6 +23,7 @@ int pcMinigameMatch(int* terms) {
     return match;
 }
 int netplayActive(void) { return 1; }
+int settingsBool(const char* key, int def) { (void)key; return def; }
 int pcVersusPerspective(void) { return view; }
 unsigned int hwVSyncCount(void) { return vblank; }
 int pcArenaMatchOn(void) { return 2; }

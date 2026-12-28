@@ -5122,6 +5122,10 @@ msgid "Back to your game..."
 msgstr "正在返回你的游戏..."
 
 #: port/src/ui/arena.cpp
+msgid "Practice battle: it goes on until you escape or leave."
+msgstr "练习战会持续到你逃跑或退出比赛为止。"
+
+#: port/src/ui/arena.cpp
 msgid ""
 "In a match: at its end both players choose Rematch or Leave. Leave brings "
 "your game back as it was."
@@ -5525,6 +5529,16 @@ msgstr "敌人对战"
 msgid ""
 "Fight preset enemy formations or build custom teams for two players."
 msgstr "挑战预设的敌人编队，或为两名玩家组建自定义队伍。"
+
+#: port/src/ui/arena.cpp
+msgid "Practice battle"
+msgstr "练习战"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Try every command on an enemy that stands still. Nothing is used up and "
+"nobody falls. Your own game waits unchanged."
+msgstr "对着静止不动的敌人试试所有指令。不会消耗任何东西，也没有人会倒下。你原来的游戏会暂停，进度保持不变。"
 
 #: port/src/ui/arena.cpp
 msgid "Mirror match"
@@ -7380,6 +7394,14 @@ msgstr "模糊"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Wide fill"
 msgstr "宽屏填充"
+
+#: port/src/ui/options.cpp
+msgid "Mark your character"
+msgstr "标记自己的角色"
+
+#: port/src/ui/options.cpp
+msgid "In an online minigame, a small mark over the character you play. Only your own screen shows it."
+msgstr "在线玩小游戏时，你操控的角色头上会出现一个小标记。这个标记只会显示在你的屏幕上。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Fullscreen"
@@ -14190,6 +14212,22 @@ msgstr "等待同步"
 #: port/src/ui/achievements.cpp
 msgid "Account"
 msgstr "用户"
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"The previous sign-in key is still on this device. Choose Sign out to try "
+"removing it again."
+msgstr "未能移除之前的登录密钥，密钥仍保存在此设备上。请选择“退出登录”重试。"
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"Could not save the sign-in key. This sign-in lasts only until you close the "
+"game."
+msgstr "无法保存登录密钥。关闭游戏后，本次登录将失效。"
+
+#: port/src/ui/achievements.cpp
+msgid "The game will try the previous account's key next time."
+msgstr "下次启动时，游戏会试着用上一位用户的密钥登录。"
 
 #: port/src/ui/achievements.cpp
 msgid "A sign-in key is kept on this device until you sign out."

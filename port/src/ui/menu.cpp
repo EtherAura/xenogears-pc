@@ -24,6 +24,7 @@
 #include "hotkey.h"
 #include "menu.h"
 #include "menu_sounds.h"
+#include "minigame_mark.h"
 #include "motion.h"
 #include "options.h"
 #include "pointer.h"
@@ -47,6 +48,7 @@ extern "C" {
 #include "system/gauntlet.h"
 #include "system/gauntlet_clock.h"
 #include "system/keyname.h"
+#include "system/minigame.h"
 #include "system/mouse.h"
 #include "system/netplay.h"
 #include "system/pad.h"
@@ -4596,6 +4598,27 @@ static void drawGauntletClock(ImDrawList* dl, int w, int h, unsigned elapsed, un
     if (pio.DrawCallback_SetSamplerLinear != nullptr) dl->AddCallback(pio.DrawCallback_SetSamplerLinear, nullptr);
 }
 
+static bool placeMinigameMark(MinigameMark& mark, int rect[4]) {
+    float dx, dy, x, y, x0, y0, x1, y1;
+    if (!minigameMarkGet(&dx, &dy) || !presentDisplayToWindow(dx, dy, &x, &y) || !presentPictureRect(rect))
+        return false;
+    // Measure one game pixel near the origin even when the head is far off screen.
+    if (!presentDisplayToWindow(0, 0, &x0, &y0) || !presentDisplayToWindow(1, 1, &x1, &y1)) return false;
+    mark = minigameMarkPlace(x, y, x1 - x0, y1 - y0, rect);
+    return true;
+}
+
+static void drawMinigameMark(ImDrawList* dl, const MinigameMark& m, const int rect[4]) {
+    // A dark triangle with a light inset keeps the outline inside the six pixels.
+    ImVec2 left(m.left.x, m.left.y), right(m.right.x, m.right.y), tip(m.tip.x, m.tip.y);
+    ImVec2 center(tip.x, (left.y + right.y + tip.y) / 3);
+    auto inset = [center](ImVec2 p) { return ImLerp(center, p, 0.6f); };
+    dl->PushClipRect(ImVec2(rect[0], rect[1]), ImVec2(rect[0] + rect[2], rect[1] + rect[3]), true);
+    dl->AddTriangleFilled(left, right, tip, IM_COL32(24, 20, 36, 255));
+    dl->AddTriangleFilled(inset(left), inset(right), inset(tip), IM_COL32(255, 248, 194, 255));
+    dl->PopClipRect();
+}
+
 extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture) {
     const bool notice = !netplayNotice.empty() && (netplayNoticeModal || SDL_GetTicks() < netplayNoticeUntil);
     // The notices are ours while the game's look is here: present.c leaves
@@ -4619,13 +4642,15 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
     const bool achOverlay = achievementsOverlayReady(st.open);
     if (overGame) {
         // Over the game: a movie's captions, Perfect Works' movie subtitles (pwsubs.cpp), the touch pad
-        // (touchpad.cpp), the gauntlet timer, a notice, a title, or achievement notices/indicators.
+        // (touchpad.cpp), a minigame mark, the gauntlet timer, a notice, a title, or achievement notices/indicators.
         const char* text = picture ? regionalSubtitle() : nullptr;
         bool pad = touchShown() != 0;
         bool pwSubs = pwSubsShown(picture);
+        MinigameMark triangle{};
+        const bool mark = !st.open && placeMinigameMark(triangle, rect);
         unsigned elapsed, best;
         const bool timer = pcGauntletClock(&elapsed, &best) != 0;
-        if ((!text && !pad && !notice && !pwSubs && !gameNotice && !timer && !card && !achOverlay) || !begin()) return;
+        if ((!text && !pad && !mark && !notice && !pwSubs && !gameNotice && !timer && !card && !achOverlay) || !begin()) return;
         if (!skin::native()) text = nullptr;
         // Zoom may put the movie's edges outside the presentation target.
         // Captions belong to the visible picture, including after a resize.
@@ -4637,7 +4662,7 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
             visibleWidth=visibleMax.x-visibleMin.x, visibleHeight=visibleMax.y-visibleMin.y;
             if (visibleWidth<16 || visibleHeight<24) text = nullptr;
         }
-        if (!text && !pad && !notice && !pwSubs && !gameNotice && !timer && !card && !achOverlay) return;
+        if (!text && !pad && !mark && !notice && !pwSubs && !gameNotice && !timer && !card && !achOverlay) return;
         skin::refreshArt();
         ImGui_ImplVulkan_NewFrame();
         gameStackForJava(ImGui_ImplSDL3_NewFrame); // (its cursor calls: pointer.h)
@@ -4648,6 +4673,7 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
         ImDrawList* overlay=ImGui::GetForegroundDrawList();
         if (pwSubs) pwSubsDraw(overlay, picture);
         if (text) skin::caption(overlay, text, visibleMin, visibleMax);
+        if (mark) drawMinigameMark(overlay, triangle, rect);
         if (pad) touchpadDraw(overlay, float(w), float(h));
         TouchControl controls[32];
         int count = pad && (timer || card || achOverlay) ? touchControls(controls, IM_COUNTOF(controls), float(w), float(h)) : 0;

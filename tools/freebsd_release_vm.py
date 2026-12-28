@@ -20,10 +20,13 @@ part way (the cutter's timeout) is kept in the guest and goes on at the next run
 SIGTERM, SIGHUP or SIGINT stops the current step, cleans up as a failure would (a guest this run started is shut
 down, --out holds the pair or nothing of this run's) and exits 128 plus the signal's number; more of them do not cut
 the cleanup short. The guest is asked to shut down at once and stopped hard when it is not seen to be off 120 s later.
-Even with every virsh call hanging this takes 170 s at most (20 s for the request, the 120 s, 30 s for the hard stop);
-the log says so when the guest may still be on. SIGKILL cannot be handled and leaves the guest on, so a caller sends
-SIGTERM first and gives the cleanup 180 s before it. Only a virsh start under way ends before the cleanup begins: it
-normally returns at once, but one that hangs adds up to its own limit of 120 s, which takes 300 s to cover.
+Even with every virsh call hanging this takes 170 s at most (20 s for the request, the 120 s, 20 s for the hard stop,
+10 s for a look at the guest when that failed); the log says so when the guest may still be on. SIGKILL cannot be
+handled and leaves the guest on, so a caller sends SIGTERM first and gives the cleanup 180 s before it. Only a virsh
+start under way ends before the cleanup begins: it normally returns at once, but one that hangs adds up to its own limit
+of 120 s, which takes 300 s to cover. Such a start may take effect later still, so the cleanup then watches the guest
+for 60 s of its 170 s before it takes "shut off" for an answer, and asks a guest that came on after the request once
+more.
 """
 from __future__ import annotations
 
@@ -159,6 +162,7 @@ class Guest:
         self.config = config
         self.log = log
         self.booted = False
+        self.unsure = False  # booted by a start that timed out: the guest may be off, and come on later
 
     def virsh(self, *args: str, whole: bool = False, timeout: float = 120) -> subprocess.CompletedProcess:
         # In a session of its own: a signal to the driver's process group must not end a power command. Untranslated:
@@ -195,7 +199,7 @@ class Guest:
                 try:
                     self.virsh("start", domain, whole=True)
                 except subprocess.TimeoutExpired:
-                    self.booted = True  # it may still have taken effect
+                    self.booted = self.unsure = True  # it may still have taken effect, or do so later
                     raise
                 self.booted = True
                 self.log(f"started the guest {domain} (it was {state})")
@@ -222,25 +226,51 @@ class Guest:
         STOP.closing = True
         if not self.booted:
             return
-        end = time.monotonic() + 170
+        begun = time.monotonic()
+        end = begun + 170
+        # A start that timed out may still take effect after a look that says "shut off": only a look from here on
+        # settles it. 60 s, on top of the 120 s the start had, are half of the wait below: a guest that comes on at the
+        # end of them still has the other half to shut down in before the hard stop.
+        settled = begun + (60 if self.unsure else 0)
         _, refused = self.attempt("shutdown", 20)  # the guest may have got a request that failed: it has its time too
-        wait = min(time.monotonic() + 120, end - 30)
-        found = "the guest's state could not be read"
-        while (left := wait - time.monotonic()) > 0:
+        asked = time.monotonic()
+        wait = min(asked + 120, end - 30)
+        missed = self.unsure and bool(refused)  # the guest may have been off when it was asked
+        seen_on = False
+        read, found = "", "the guest's state could not be read"
+        while (left := wait - (now := time.monotonic())) > 0:
             state, error = self.attempt("domstate", min(10, left))
-            if state == "shut off":
-                self.log("shut the guest down again")
+            if state == "shut off" and now >= settled:
+                self.log("the guest is off: its start timed out, and it was not seen on after that"
+                         if self.unsure and not seen_on else "shut the guest down again")
                 return
             if state:
-                found = "the guest did not shut down in 120 s" + (f" ({refused})" if refused else "")
+                read = found = f"the guest's state was \"{state}\" {now - begun:.0f} s into the cleanup"
+                if state == "shut off":
+                    missed = True
+                else:
+                    seen_on = True
+                    if missed:
+                        missed = False
+                        _, refused = self.attempt("shutdown", min(20, max(wait - time.monotonic(), 0)))
+                        asked = time.monotonic()
+                    found = (f"the guest did not shut down in {round(wait - asked)} s"
+                             + (f" ({refused})" if refused else ""))
             else:
-                found = f"the guest's state could not be read ({error or 'virsh domstate said nothing'})"
+                # The last look has only what is left of the wait: its failure does not undo what was read before.
+                found = (f"{read} and could not be read after that" if read else "the guest's state could not be read")
+                found += f" ({error or 'virsh domstate said nothing'})"
             time.sleep(2)
-        _, error = self.attempt("destroy", max(end - time.monotonic(), 20))  # 20: should this process have been held up
-        if error:
-            self.log(f"{found}, and the hard stop failed ({error}): the guest may still be on")
-        else:
+        # 10 s are kept for a look after a hard stop that failed. 20 and 5: should this process have been held up.
+        _, error = self.attempt("destroy", max(end - 10 - time.monotonic(), 20))
+        if not error:
             self.log(f"{found}: stopped it")
+            return
+        state, _ = self.attempt("domstate", max(end - time.monotonic(), 5))  # it may have gone off by itself
+        if state == "shut off":
+            self.log(f"{found}, and the hard stop failed ({error}), but the guest is off")
+        else:
+            self.log(f"{found}, and the hard stop failed ({error}): the guest may still be on")
 
 
 def source_archive(tag: str, given: Path | None, scratch: Path) -> Path:

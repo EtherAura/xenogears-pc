@@ -52,11 +52,12 @@
  *
  * The end: whoever wins, a line in the same window says so ("Player 1 wins",
  * "Player 2 wins"); in a match (one started from the menu, which kept the
- * game it came from, or an online session: include/pc_arena.h) both players
+ * game it came from, or an online session: include/pc_arena.h) the players
  * then choose Rematch or Leave (port/src/game/main/arena.c) while the battle
  * goes on drawing, the line still up: a rematch is the game's soft reset
  * into the match's start again, Leave the platform's (the kept game back, or
- * the session's end). Otherwise the battle ends the way that gives nothing
+ * the session's end). Practice names no winner and one player chooses.
+ * Outside a match the battle ends the way that gives nothing
  * and costs nothing: battleRunningVar1 0x21 for a party that won (the
  * victory without rewards: finishBattle skips processBattleRewards,
  * battle_boot returns to the field), 0x40 for a wiped party (an escape's
@@ -2576,11 +2577,11 @@ static void promptUpdate(const u8* result) {
 
 /* A match's end (the header): Rematch or Leave, the battle drawn meanwhile;
  * it leaves only by the soft reset or the platform's (never returns). */
-static void matchPrompt(const u8* result) {
+static void matchPrompt(const u8* result, int solo) {
     s32 sound;
     s32 d;
 
-    pcArenaPromptBegin(pcComSide(0) || pcComSide(1)); /* a COM's side: the one player decides (both, online) */
+    pcArenaPromptBegin(solo);
     promptShownPick[0] = promptShownPick[1] = -1; /* printed at once */
     for (;;) {
         promptUpdate(result);
@@ -2606,6 +2607,7 @@ static void matchPrompt(const u8* result) {
 void pcVersusBattleOver(void) {
     u8 r;
     u8 line[LABEL];
+    VersusEnding end;
     s32 frames;
     s32 previous;
     s32 held;
@@ -2616,18 +2618,14 @@ void pcVersusBattleOver(void) {
     }
     r = performAttackSub3_var0.m2_battleRunningVar1;
     lastResult = r;
-#if VERSION_JP
-    word(line, r == 0x81 ? "PLAYER 2" : (r & 0x40) ? "ESCAPE" : "PLAYER 1");
-#else
-    word(line, r == 0x81 ? "Player 2 wins" : (r & 0x40) ? "Player 1 escaped" : "Player 1 wins");
-#endif
+    end = pcVersusEnding(r);
+    word(line, end.line);
     line[LABEL - 1] = 0;
     pcArenaLog("versus battle over: window 0 %s", battleVar1 != NULL && !battleVar1->mB0_isDialogWindowInitialized[WINDOW] &&
                                                      !battleVar1->mB8_isDialogWindowInitialized2[WINDOW] ? "free" : "busy");
-    if (pcArenaMatchOn()) {
+    if (end.players) {
         /* the window for the prompt's lines too (matchPrompt); a whole line a step */
-        opened = openWindowSized(line, 1 + (pcArenaMatchOn() == 2 || (isControllerConnected(1) && !pcComSide(0) && !pcComSide(1)) ? 2 : 1),
-                                 PROMPT_UNITS, -1, -1);
+        opened = openWindowSized(line, 1 + end.players, PROMPT_UNITS, -1, -1);
         if (opened) {
             window.m68_charsPerStep = 0xFF;
         }
@@ -2646,8 +2644,8 @@ void pcVersusBattleOver(void) {
         }
     }
     if (pcArenaMatchOn()) {
-        pcArenaLog("versus battle over: %s", r == 0x81 ? "player 2 won" : (r & 0x40) ? "player 1 escaped" : "player 1 won");
-        matchPrompt(line); /* the result stays up above it */
+        pcArenaLog("versus battle over: %s", end.log);
+        matchPrompt(line, end.solo); /* the result stays up above it */
     }
     if (opened) {
         closeWindow();

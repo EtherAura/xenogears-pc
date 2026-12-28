@@ -3,6 +3,7 @@
  * Provisional file 0x801E0F78-0x801E23CC. gcc-2.6.3-psx -O2 -G0, ASPSX 2.34.
  */
 #include "common.h"
+#include "pc_coach.h"
 #include "pc_retail_heap.h"
 #include "menu/menu.h"
 #include "main/memory.h"
@@ -295,6 +296,7 @@ void setupSkillMenuPage(u8 slot) {
     freeHeap(image);
     setupCharacterNameLabel(&gMenuContext->m438_skillMenu->mD00_characterName, slot, 0, 2);
     gMenuContext->m33C_drawFlags->m4D_draw438 = 1;
+    PC_ONLY(pcCoachSkillPage(slot));
 }
 
 void setupSkillMenuPage(u8 slot);

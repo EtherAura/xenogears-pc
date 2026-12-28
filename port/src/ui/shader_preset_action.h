@@ -3,6 +3,43 @@
 
 #include <SDL3/SDL.h>
 
+/* The chain's settings lists and the menu compare the same file names. List
+ * entries are bounded by their delimiters and need not be nul-terminated. */
+static inline int presetPathChar(unsigned char c) {
+#ifdef _WIN32
+    return c == '\\' ? '/' : SDL_tolower(c);
+#else
+    return c;
+#endif
+}
+
+/* Only at a component boundary. Consume all separators after the dot so
+ * that .//a stays relative. Leave the root, '..' and dots in names alone. */
+static inline const char* skipPresetDots(const char* p, const char* end) {
+    while (end - p >= 2 && p[0] == '.' && presetPathChar(p[1]) == '/') {
+        p += 2;
+        while (p < end && presetPathChar(*p) == '/') p++;
+    }
+    return p;
+}
+
+static inline int presetPathMatches(const char* a, size_t aLen, const char* b, size_t bLen) {
+    if (!aLen || !bLen) return aLen == bLen; /* "" means Off */
+    const char *aEnd = a + aLen, *bEnd = b + bLen;
+    int previous = '/';
+    for (;;) {
+        if (previous == '/') {
+            a = skipPresetDots(a, aEnd);
+            b = skipPresetDots(b, bEnd);
+        }
+        if (a == aEnd || b == bEnd) return a == aEnd && b == bEnd;
+        previous = presetPathChar(*a++);
+        if (previous != presetPathChar(*b++)) return 0;
+    }
+}
+
+#ifdef __cplusplus
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -18,8 +55,11 @@ extern "C" {
 
 namespace menu {
 
-// The same file ('/' and '\' alike; on Windows any case).
-inline bool samePath(const char* a, const char* b) {
+// Portable paths accept either slash. Preset files use the host's separators.
+enum class PathStyle { Portable, Native };
+
+inline bool samePath(const char* a, const char* b, PathStyle style = PathStyle::Portable) {
+    if (style == PathStyle::Native) return presetPathMatches(a, strlen(a), b, strlen(b));
     for (;; a++, b++) {
         int x = *a == '\\' ? '/' : (unsigned char)*a, y = *b == '\\' ? '/' : (unsigned char)*b;
 #ifdef _WIN32
@@ -196,7 +236,7 @@ inline bool savedShaderExists(const std::string& folder, const char* file) {
 
 inline bool savedShaderInUse(const std::string& folder, const SettingsShaderPreset& preset) {
     return settingsShaderPresetSelected(preset.name) && pictureShaderInUse() &&
-           samePath(preset.file, shaderChainPath()) && savedShaderExists(folder, preset.file);
+           samePath(preset.file, shaderChainPath(), PathStyle::Native) && savedShaderExists(folder, preset.file);
 }
 
 inline SavedShaderResult chooseSavedShader(const std::string& folder, const SettingsShaderPreset& preset) {
@@ -230,6 +270,7 @@ inline std::string shaderExportFolder() {
 }
 
 // The file's text, from the original's path in the shader folder and the entry's parameters; "": NotHeld.
+// tools/mister_filters.py --preset reads this form, and its test writes it: change them together.
 inline std::string exportedShaderText(const std::string& original, const char* params) {
     // Text in quotes ends at the next quote or line, and a path's '\' separates names as '/' does.
     if (original.find_first_of("\"\\\r\n") != std::string::npos || strpbrk(params, "\"\r\n") != nullptr) return "";
@@ -342,4 +383,5 @@ inline ExportShaderResult exportSavedShader(const std::string& folder, const Set
 
 } // namespace menu
 
+#endif // __cplusplus
 #endif

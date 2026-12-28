@@ -8,3 +8,8 @@ xg_port_test(achievementstest src/system/test/achievementstest.c
              "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src"
     OPTIONS -Wall -Wextra -Wno-unused-parameter
     LIBS SDL3::SDL3 m $<$<BOOL:${WIN32}>:winhttp> $<$<BOOL:${WIN32}>:ws2_32>)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # The two processes script their own replies without opening network sockets.
+    target_compile_definitions(achievementstest PRIVATE XG_PENDING_PROCESS_TEST)
+    target_link_options(achievementstest PRIVATE -Wl,--wrap=httpSend)
+endif()

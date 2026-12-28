@@ -1418,7 +1418,18 @@ void achievementsRows(bool compact) {
         achievementsStatus(&st);
         bool busy = st.kind == ACHIEVEMENTS_STATUS_SIGNING_IN || st.kind == ACHIEVEMENTS_STATUS_LOADING_GAME;
 
-        bool showedSignOutHint = false;
+        bool retryRemoval = !busy && st.keyStatus == ACHIEVEMENTS_KEY_REMOVE_FAILED;
+        bool showSignOut = retryRemoval;
+        if (retryRemoval) {
+            colouredText(skin::textWarning, tr("The previous sign-in key is still on this device. "
+                                               "Choose Sign out to try removing it again."));
+        } else if (st.keyStatus == ACHIEVEMENTS_KEY_SAVE_FAILED) {
+            colouredText(skin::textWarning, tr("Could not save the sign-in key. "
+                                               "This sign-in lasts only until you close the game."));
+            if (st.hasSavedToken)
+                colouredText(skin::textWarning, tr("The game will try the previous account's key next time."));
+        }
+
         if (disabled) {
             if (noSchema) {
                 colouredText(skin::textDimmed, tr("Not available in this build."));
@@ -1431,16 +1442,10 @@ void achievementsRows(bool compact) {
             }
         } else if (setting == 0 || (st.inSetup && st.hasSavedToken && !st.signedIn && !busy)) {
             if (!opt::indexing()) clearSessionOverlay();
-            if (st.hasSavedToken) {
+            if (st.hasSavedToken && !retryRemoval) {
                 colouredText(skin::textDimmed, tr("A sign-in key is kept on this device until you sign out."));
-                if (ImGui::Button(tr("Sign out")) && !opt::indexing()) {
-                    achievementsSignOut();
-                    scrubBytes(passBuf, sizeof passBuf);
-                    clearSessionOverlay();
-                }
-                hint("Removes the sign-in key from this device. Your account and achievements stay.");
-                showedSignOutHint = true;
-            } else {
+                showSignOut = true;
+            } else if (!retryRemoval) {
                 colouredText(skin::textDimmed, tr("Off"));
             }
         } else if (busy) {
@@ -1480,13 +1485,7 @@ void achievementsRows(bool compact) {
                 }
                 sameLineFor("Sign out");
             }
-            if (ImGui::Button(tr("Sign out")) && !opt::indexing()) {
-                achievementsSignOut();
-                scrubBytes(passBuf, sizeof passBuf);
-                clearSessionOverlay();
-            }
-            hint("Removes the sign-in key from this device. Your account and achievements stay.");
-            showedSignOutHint = true;
+            showSignOut = true;
         } else {
             if (!opt::indexing()) clearSessionOverlay();
             if (st.kind == ACHIEVEMENTS_STATUS_ERROR && st.lastError != ACHIEVEMENTS_OK) {
@@ -1496,9 +1495,17 @@ void achievementsRows(bool compact) {
                 scrubBytes(passBuf, sizeof passBuf);
                 openSignInPopup = true;
             }
+            if (retryRemoval) sameLineFor("Sign out");
         }
 
-        if (!showedSignOutHint) {
+        if (showSignOut) {
+            if (ImGui::Button(tr("Sign out")) && !opt::indexing()) {
+                achievementsSignOut();
+                scrubBytes(passBuf, sizeof passBuf);
+                clearSessionOverlay();
+            }
+            hint("Removes the sign-in key from this device. Your account and achievements stay.");
+        } else {
             hint("Your password goes to retroachievements.org once and is not kept. The game keeps a sign-in key on "
                  "this device until you sign out.");
         }

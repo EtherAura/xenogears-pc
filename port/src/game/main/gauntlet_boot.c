@@ -1,4 +1,4 @@
-/* The gauntlet uses the memory card's party data at a fresh battle boot. */
+/* Restore a memory card save for a game or a fresh gauntlet battle. */
 #include "common.h"
 #include "pc_retail_heap.h"
 #include "main/filesystem.h"
@@ -8,11 +8,15 @@
 #include "pc_convert.h"
 #include "../../card/party_record.h"
 #include "pc_card.h"
+#include "pc_gameid.h"
 #include "pc_gameplay.h"
 
 void decodeCharacterCodes(u16* codes, u8* out, u32 count);
+int cardSaveBlockChecksumOk(const u8* block); /* card/savecheck.h uses the host C headers */
 void pcVersusRebuildGearStats(MenuContext_330* ctx, u8 gearId, u8 pilot);
 extern s16 battleScriptGameStateVars[20]; /* main (game_init.c clears 20; a save keeps the first 16) */
+extern s32 fieldBootedOnce;
+extern u8 menuReturnState0;
 
 void pcGauntletDecodeName(const u8* raw, u8* name) {
     u8 text[20] = {0};
@@ -94,7 +98,7 @@ void pcVersusApplySavedGears(const XgPartyRecord* party) {
     freeHeap(raw);
 }
 
-int pcGauntletRestoreSave(const u8* block) {
+static int restoreSave(const u8* block, s32* playTime) {
     MenuSaveGame save;
     MenuContext_330 items;
     u32* raw;
@@ -124,9 +128,8 @@ int pcGauntletRestoreSave(const u8* block) {
     }
     if (valid) {
         loadGearParts(&items, bundle);
-        u16 bootField = gameState.m231A_fieldID;
         restoreSaveGameData(&save, &items);
-        gameState.m231A_fieldID = bootField;
+        if (playTime != NULL) *playTime = save.m0_summary.m0_playTime;
         for (i = 0; i < 31; i++) pcGauntletDecodeName(gameState.m0_names[i], gameState.m0_names[i]);
         __builtin_memcpy(battleScriptGameStateVars, gameState.m2324_battleScriptVars,
                          sizeof gameState.m2324_battleScriptVars);
@@ -135,6 +138,32 @@ int pcGauntletRestoreSave(const u8* block) {
     freeHeap(bundle);
     freeHeap(raw);
     return valid;
+}
+
+int pcGauntletRestoreSave(const u8* block) {
+    u16 bootField = gameState.m231A_fieldID;
+    if (!restoreSave(block, NULL)) return 0;
+    gameState.m231A_fieldID = bootField;
+    return 1;
+}
+
+int pcLoadSaveState(const u8* block) {
+    s32 previousTime = g_playTimeInVsync;
+    if (block == NULL || !cardSaveBlockChecksumOk(block)) return 0;
+    if (!restoreSave(block, &g_playTimeInVsync)) {
+        /* Waiting for the part tables can run vsyncCallback before a part fails. */
+        g_playTimeInVsync = previousTime;
+        return 0;
+    }
+    pcGameIdLoadTail(block + 0x100);
+    /* As in openFieldMenu, only a room takes its entrance from backup slot 42.
+     * The world map needs the saved mode, and the field ID keeps its Gear bits. */
+    if ((gameState.m231A_fieldID & 0x3FFF) < 0x400) {
+        gameState.m2320_worldmapMode = gameState.m1930_fieldVarsBackup[42];
+    }
+    fieldBootedOnce = 1; /* fieldEntryPoint keeps the music and menu result */
+    menuReturnState0 = 2; /* saveStateToKernel writes field variable 0x46 */
+    return 1;
 }
 
 void pcGauntletStartMusic(int id) {

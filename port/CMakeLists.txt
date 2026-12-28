@@ -1248,11 +1248,14 @@ xg_port_test(gameplay_menuitemrecipienttest_jp src/system/test/menuitemrecipient
 xg_gameplay_code(gameplay_menuitempicker_code "${XG_GAME_ROOT}/src/menu/m_801D9F98.c"
     "${XG_GAME_ROOT}/src/menu/m_801E3088.c" "${XG_GAME_ROOT}/src/menu/m_801C65F4.c"
     "${XG_GAME_ROOT}/src/menu/m_801E0F78.c" "${XG_GAME_ROOT}/src/menu/m_801DBE54.c"
-    "${XG_GAME_ROOT}/src/menu/m_801E2BE4.c" src/game/menu/comfort.c)
+    "${XG_GAME_ROOT}/src/menu/m_801E2BE4.c" src/game/menu/comfort.c src/game/menu/coach_menu.c
+    src/game/main/coach.c)
 xg_port_test(gameplay_menuitempickertest src/system/test/menuitempickertest.c
     $<TARGET_OBJECTS:gameplay_menuitempicker_code> $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
+    $<TARGET_OBJECTS:gameplay_menusaveeligibility_code>
     PORT src/system/pwmenu.c
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
+    -Wl,--wrap=setupPartyCard -Wl,--wrap=processLoadSaveMenuSub1
     -Wl,--wrap=menuDraw -Wl,--wrap=iniMenuContext364And380 -Wl,--wrap=processLoadSaveMenuSub7Sub0
     -Wl,--wrap=initItemMenu -Wl,--wrap=setupItemMenuSelection
     -Wl,--wrap=runSkillMenu -Wl,--wrap=runEtherListMenu -Wl,--wrap=freeEtherListMenu
@@ -1343,6 +1346,9 @@ xg_gameplay_code(gameplay_cheats_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/batt
 xg_gameplay_test(gameplay_cheatstest SOURCES src/game/battle/test/cheatstest.c GAME gameplay_cheats_code)
 xg_gameplay_test(gameplay_practicetest SOURCES src/game/battle/test/practicetest.c
     $<TARGET_OBJECTS:gameplay_cheats_code>)
+xg_port_test(gameplay_practicetest_jp src/game/battle/test/practicetest.c
+    src/game/battle/cheats.c src/game/battle/practice.c VERSION JP
+    PORT src/system/gameplay.c src/system/settings.c GC LIBS SDL3::SDL3)
 
 # Perfect Works Build's battle rules (port/src/game/battle/pwb_*.c): the battle's C calls them, so the tests that
 # link the battle's C link them and the switchboard too (port/src/system/perfectworks.c).
@@ -2418,6 +2424,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         -Wl,--wrap=regionalCaptionsAvailable
         -Wl,--wrap=engineThis -Wl,--wrap=engineExecutable -Wl,--wrap=engineRestart -Wl,--wrap=netplayActive
         -Wl,--wrap=pcArenaMatchAvailable -Wl,--wrap=pcArenaMinigameReady -Wl,--wrap=pcArenaMatchStart
+        -Wl,--wrap=pcArenaMatchStartPractice -Wl,--wrap=pcArenaMatchStartSaved -Wl,--wrap=pcArenaMatchPhase
+        -Wl,--wrap=pcArenaPractice -Wl,--wrap=pcArenaMatchQuit -Wl,--wrap=cdSwapPath
+        -Wl,--wrap=xgVersusScanBegin -Wl,--wrap=xgVersusScanStep -Wl,--wrap=xgVersusScanResult -Wl,--wrap=xgVersusScanFree
         -Wl,--wrap=xgBeastsRead -Wl,--wrap=pcArenaLoadoutEncode
         -Wl,--wrap=_ZN4menu15arenaSavesPanelEiP13XgPartyRecordb -Wl,--wrap=_ZN4menu19arenaItemSavePickerEi
         -Wl,--wrap=extrasJukeboxSongCount -Wl,--wrap=extrasJukeboxSongTitle -Wl,--wrap=extrasJukeboxPreview

@@ -852,7 +852,7 @@ typedef struct {
     int disc, field;
     int known;          /* 1: the retail field has dialogue (its fingerprint checks the game's table) */
     uint64_t retail;
-    int state[2];          /* per source: 0 not looked at, 1 its text fits, -1 not */
+    int state[2];          /* per source: 0 not looked at, 1 fits, -1 no table, -2 scripts differ */
     SourceTable source[2]; /* the sources' section 7 */
 } FieldText;
 
@@ -927,7 +927,7 @@ static FieldText* fieldText(int disc, int field) {
     GtImage* r = retailImage(disc);
     int size;
     uint8_t* blob = r ? gtFieldSection(r, field, 7, &size) : NULL;
-    if (blob != NULL) {
+    if (blob != NULL && size >= 6) {
         f->retail = gtFingerprint(blob, size);
         f->known = 1;
     }
@@ -943,10 +943,11 @@ static SourceTable* fieldSource(FieldText* f, int src) {
         GtImage* o = sourceImage(src, f->disc);
         int size;
         uint8_t* blob = r && o ? gtFieldSection(o, f->field, 7, &size) : NULL;
-        if (blob == NULL || !gtSameDialogue(r, o, f->field)) {
-            if (blob != NULL)
-                fprintf(stderr, "gametext: field %d (disc %d): the disc's dialogue (the %s's scripts differ)\n",
-                        f->field, f->disc, src == SRC_IMAGE ? "text image" : "other release");
+        if (blob == NULL) return NULL;
+        if (!gtSameDialogue(r, o, f->field)) {
+            f->state[src] = -2;
+            fprintf(stderr, "gametext: field %d (disc %d): the disc's dialogue (the %s's scripts differ)\n",
+                    f->field, f->disc, src == SRC_IMAGE ? "text image" : "other release");
             free(blob);
             return NULL;
         }
@@ -955,6 +956,82 @@ static SourceTable* fieldSource(FieldText* f, int src) {
         if (f->source[src].wh != NULL) f->state[src] = 1;
     }
     return f->state[src] == 1 ? &f->source[src] : NULL;
+}
+
+/* The second language owns one pack, independently of every category.
+ * Remember the attempted id even on failure, until another is chosen. */
+static GtPack* secondPack(const char* id) {
+    static char last[64];
+    static GtPack* kept;
+    if (strcmp(last, id)) {
+        gtPackFree(kept);
+        kept = NULL;
+        last[0] = '\0';
+        if (*id && strlen(id) < sizeof last) {
+            char why[300];
+            strcpy(last, id);
+            kept = gtPackLoad(last, why, sizeof why);
+        }
+    }
+    return kept;
+}
+
+/* A second reading has its own choice of source. Keep the original codes
+ * and their font together, before sourceText would put them in the arena. */
+SecondReason gtSecondSource(const char* source, int disc, int room, GtSecondSource* out) {
+    int src;
+    const GtPack* pack = NULL;
+    if (source == NULL) return SECOND_NO_SOURCE;
+    if (!strcmp(source, "disc")) src = -1;
+    else if (!strcmp(source, "other")) src = SRC_OTHER;
+    else if (!strcmp(source, "image")) src = SRC_IMAGE;
+    else if (!strncmp(source, "pack:", 5)) {
+        pack = secondPack(source + 5);
+        if (!pack) return SECOND_NO_SOURCE;
+        src = -1;
+    } else return SECOND_NO_SOURCE;
+
+    GtImage* r = retailImage(disc);
+    GtImage* im = src < 0 ? r : sourceImage(src, disc);
+    if (r == NULL || im == NULL) return SECOND_NO_SOURCE;
+    if (room < 0 || room >= 730) return SECOND_NO_LINE; /* gtFieldSection's field range */
+    const GtFont* running = runningFont();
+    if (running == NULL) return SECOND_BAD_LETTER;
+    *out = (GtSecondSource){.image = im, .font = running, .retail = r, .running = running};
+    if (pack) {
+        GtImage* names = !SDL_strcasecmp(gtPackRegion(pack), OTHER_REGION) ? otherImage(disc) : NULL;
+        if (names && !gtSameDialogue(r, names, room)) return SECOND_SCRIPTS_DIFFER;
+        out->pack = pack;
+        if (otherFontReady()) out->otherFont = &fonts.src[SRC_OTHER].font;
+        if (names && out->otherFont) {
+            out->image = names;
+            out->font = out->otherFont;
+        }
+    } else if (src < 0) {
+        int size;
+        uint8_t* blob = gtFieldSection(r, room, 7, &size);
+        if (!gtImageTableParse(r, blob, size, &out->table)) {
+            free(blob);
+            return SECOND_NO_LINE;
+        }
+        out->owned = blob;
+    } else {
+        FieldText* f = fieldText(disc, room);
+        if (f == NULL || !f->known) return SECOND_NO_LINE;
+        SourceTable* s = fieldSource(f, src);
+        if (s == NULL) return f->state[src] == -2 ? SECOND_SCRIPTS_DIFFER : SECOND_NO_LINE;
+        if (!sourceFontReady(src)) return SECOND_BAD_LETTER;
+        out->font = &fonts.src[src].font;
+        out->table = s->table;
+    }
+    out->base = out->font;
+    if (src == SRC_IMAGE) {
+        const char* region = gtImageRegion(im);
+        if (!strcmp(region, gtImageRegion(r))) out->base = running;
+        else if (!strcmp(region, OTHER_REGION) && otherFontReady()) out->base = &fonts.src[SRC_OTHER].font;
+        else out->base = NULL;
+    }
+    return SECOND_OK;
 }
 
 /* The game's table is the current field's (the retail one's fingerprint). */
@@ -1411,37 +1488,46 @@ static void discAsImageSet(int on) {
 
 typedef struct {
     int units, lines, line, page, prop, spacing, space, savedNames;
+    int limit; /* count automatic line breaks at this width, or 0 for explicit breaks alone */
     GtPen pen;
 } Measure;
-
-static void measureGlyph(Measure* m, const u16* glyph, int units) {
-    if (m->prop) {
-        int a, b;
-        gtPenGlyph(&m->pen, glyph, units, m->spacing, m->space, &a, &b);
-        m->line = (m->pen.end + 3) / 4;
-    } else {
-        m->line += units;
-    }
-    if (m->line > m->units) m->units = m->line;
-}
-
-static void measureBlank(Measure* m, int units) { /* a substring not known yet: as many narrow glyphs */
-    if (m->prop) {
-        m->pen.px += units * 4;
-        m->pen.end = SDL_max(m->pen.end, m->pen.px);
-        m->pen.ink = 1;
-        m->line = (m->pen.end + 3) / 4;
-    } else {
-        m->line += units;
-    }
-    if (m->line > m->units) m->units = m->line;
-}
 
 static void measureBreak(Measure* m, int page) {
     m->line = 0;
     memset(&m->pen, 0, sizeof(m->pen));
     m->page = page ? 1 : m->page + 1;
     if (m->page > m->lines) m->lines = m->page;
+}
+
+static int measureAdvance(Measure* m, const u16* glyph, int units) {
+    if (!m->prop) return m->line + units;
+    if (glyph != NULL) {
+        int a, b;
+        gtPenGlyph(&m->pen, glyph, units, m->spacing, m->space, &a, &b);
+    } else {
+        m->pen.px += units * 4;
+        m->pen.end = SDL_max(m->pen.end, m->pen.px);
+        m->pen.ink = 1;
+    }
+    return (m->pen.end + 3) / 4;
+}
+
+static void measureGlyph(Measure* m, const u16* glyph, int units) {
+    int next = measureAdvance(m, glyph, units);
+    if (m->limit && m->line && next > m->limit) {
+        measureBreak(m, 0);
+        next = measureAdvance(m, glyph, units);
+    }
+    m->line = next;
+    if (m->line > m->units) m->units = m->line;
+}
+
+static void measureBlank(Measure* m, int units) { /* a substring not known yet: as many narrow glyphs */
+    while (m->limit && units > 3) {
+        measureGlyph(m, NULL, 2);
+        units -= 2;
+    }
+    measureGlyph(m, NULL, units);
 }
 
 /* As updateDialogTextImage reads it: a substring as the game would print it
@@ -1578,9 +1664,10 @@ s32 pcGameTextWrap(const void* window, u8** text, s16* cursorX, s32 width) {
 
 /* Read anew each time: after a load another text can have the same address, and a name or a bank's string in a text
  * can have changed. */
-static Measure measured(const u8* codes, const GtLayout* layout) {
+static Measure measured(const u8* codes, const GtLayout* layout, int limit) {
     Measure m;
     memset(&m, 0, sizeof(m));
+    m.limit = limit;
     m.prop = layout->proportional;
     m.spacing = layout->spacing;
     m.space = layout->space;
@@ -1588,8 +1675,8 @@ static Measure measured(const u8* codes, const GtLayout* layout) {
     measureText(&m, codes, 0);
     return m;
 }
-static int measuredWidth(const u8* codes, const GtLayout* layout) { return measured(codes, layout).units; }
-static int measuredLines(const u8* codes, const GtLayout* layout) { return measured(codes, layout).lines; }
+static int measuredWidth(const u8* codes, const GtLayout* layout) { return measured(codes, layout, 0).units; }
+static int measuredLines(const u8* codes, const GtLayout* layout, int width) { return measured(codes, layout, width).lines; }
 
 /* ---- the lookup (include/pc_gametext.h) -------------------------------------------------- */
 
@@ -1612,24 +1699,27 @@ static u8* tablePackString(const GtKey* tableKey, int disc, int category, s32 in
         snprintf(key, sizeof(key), "%s/%d", name, (int)index);
         text = packFind(category, key, NULL, NULL);
     }
-    return counted(category, text ? packEncoded(category, text, 0) : NULL);
+    return text ? packEncoded(category, text, 0) : NULL;
 }
 
+extern int netplayActive(void) __attribute__((weak));
+
 /* Entry `index` of a table from the chosen source (NULL: the table's own); *scope the names' (GT_SCOPE_*) for one
- * of the game's text tables, 0 for any other table. */
-static u8* sourceString(u8* table, s32 index, unsigned* scope) {
+ * of the game's text tables, 0 for any other table. Count a text when given to the printer, once per lookup. */
+static u8* sourceString(u8* table, s32 index, unsigned* scope, int count) {
     *scope = 0;
     if (table == NULL) return NULL;
     if (logOn > 0) fprintf(stderr, "gametext: table %p entry %d\n", (void*)table, (int)index);
     FieldText* f = currentField(table);
     if (f != NULL) {
         *scope = GT_SCOPE_FIELD;
+        int category = count ? GT_DIALOGUE : -1;
         int source = sourceUsed(GT_DIALOGUE);
         switch (source) {
         case GT_SOURCE_OTHER:
         case GT_SOURCE_IMAGE: {
             SourceTable* s = fieldSource(f, source == GT_SOURCE_OTHER ? SRC_OTHER : SRC_IMAGE);
-            u8* text = s != NULL ? sourceText(s, index, GT_DIALOGUE) : counted(GT_DIALOGUE, NULL);
+            u8* text = s != NULL ? sourceText(s, index, category) : counted(category, NULL);
             if (text && source == GT_SOURCE_OTHER) *scope |= GT_SCOPE_OTHER;
             return text;
         }
@@ -1637,7 +1727,7 @@ static u8* sourceString(u8* table, s32 index, unsigned* scope) {
             char key[64];
             snprintf(key, sizeof(key), "field/%d/%d/%d", f->disc, f->field, (int)index);
             const char* text = packFind(GT_DIALOGUE, key, NULL, NULL);
-            return counted(GT_DIALOGUE, text ? packEncoded(GT_DIALOGUE, text, 1) : NULL);
+            return counted(category, text ? packEncoded(GT_DIALOGUE, text, 1) : NULL);
         }
         default:
             return NULL;
@@ -1649,21 +1739,24 @@ static u8* sourceString(u8* table, s32 index, unsigned* scope) {
     }
     KnownTable* k = knownTable(table);
     if (k == NULL) return NULL;
+    /* The battle waits for the printer. Both players must finish the same line at the same time. */
+    if (k->key.kind == GT_KIND_BATTLE_EVENT && netplayActive != NULL && netplayActive()) return NULL;
     *scope = k->key.kind == GT_KIND_KERNEL ? GT_SCOPE_NAMES
              : k->key.kind == GT_KIND_MENU ? GT_SCOPE_MENUS
              : k->key.kind == GT_KIND_WORLD ? GT_SCOPE_WORLD
                                              : GT_SCOPE_BATTLE;
+    int category = count ? k->category : -1;
     int source = sourceUsed(k->category);
     switch (source) {
     case GT_SOURCE_OTHER:
     case GT_SOURCE_IMAGE: {
         SourceTable* s = knownSource(k, source == GT_SOURCE_OTHER ? SRC_OTHER : SRC_IMAGE);
-        u8* text = s != NULL ? sourceText(s, index, k->category) : counted(k->category, NULL);
+        u8* text = s != NULL ? sourceText(s, index, category) : counted(category, NULL);
         if (text && source == GT_SOURCE_OTHER) *scope |= GT_SCOPE_OTHER;
         return text;
     }
     case GT_SOURCE_PACK:
-        return tablePackString(&k->key, k->disc, k->category, index);
+        return counted(category, tablePackString(&k->key, k->disc, k->category, index));
     default:
         return NULL;
     }
@@ -2025,7 +2118,7 @@ static u8* namedTableString(u8* table, s32 index, unsigned scope, u8* s) {
 u8* pcGameTextString(u8* table, s32 index) {
     noticeDiscs();
     unsigned scope;
-    u8* s = sourceString(table, index, &scope);
+    u8* s = sourceString(table, index, &scope, 1);
     return namedTableString(table, index, scope, s);
 }
 
@@ -2039,7 +2132,7 @@ u8* pcGameTextItemDescription(u8* table, s32 index, s32 member) {
         /* Both tables contain the Hob descriptions, so use the caller's member
          * to select the pack entry even if their fingerprints are identical. */
         const GtKey key = {GT_KIND_MENU, 2, member};
-        u8* replacement = tablePackString(&key, currentDisc(), GT_MENUS, index);
+        u8* replacement = counted(GT_MENUS, tablePackString(&key, currentDisc(), GT_MENUS, index));
         if (replacement != NULL && *replacement != 0)
             return namedTableString(table, index, GT_SCOPE_MENUS, replacement);
     } else if (pcGameTextOn) {
@@ -2079,7 +2172,7 @@ s32 pcGameTextFitWidth(u8* table, s32 index, s32 width, s32 most) {
         width <= 0)
         return width;
     unsigned scope;
-    u8* s = sourceString(table, index, &scope);
+    u8* s = sourceString(table, index, &scope, 0);
     u8* text = s != NULL ? s : table + rd16(table + 4 + index * 2);
     u8* named = namesText(text, scope);
     /* a longer name widens the window as much as it lengthens the text's longest line, no more: a text that ran
@@ -2095,6 +2188,30 @@ s32 pcGameTextFitWidth(u8* table, s32 index, s32 width, s32 most) {
         fprintf(stderr, "gametext: names: window width %d, was %d (the text's widest line %d, now %d)\n", want,
                 (int)width, was, now);
     return want;
+}
+
+s32 pcGameTextBattleWindow(u8* table, s32 line, s32 width, s32 most, s32* rows) {
+    if (cfg.source[GT_DIALOGUE] == GT_SOURCE_DISC || table == NULL || line < 0 || line > rd16(table) || width <= 0)
+        return width;
+    noticeDiscs();
+    unsigned scope;
+    u8* text = sourceString(table, line, &scope, 0);
+    if (text == NULL) return width;
+    text = namedTableString(table, line, scope, text);
+    const ArenaText* entry = arenaAt(text);
+    GtLayout layout = {0};
+    if (entry != NULL) {
+        layout.proportional = entry->proportional;
+        layout.spacing = entry->spacing;
+        layout.space = entry->space;
+    }
+    int need = measuredWidth(text, &layout);
+    width = SDL_max(width, SDL_min(need, most));
+    if (rows != NULL && *rows < 4) {
+        int lines = measuredLines(text, &layout, width);
+        *rows = SDL_max(*rows, SDL_min(lines, 4));
+    }
+    return width;
 }
 
 s32 pcGameTextWindowOverridesScript(u8* table, s32 index) {
@@ -2163,7 +2280,7 @@ s32 pcGameTextWindow(u8* table, s32 index, s32 which) {
         return -1;
     }
     if (layout.windows == GT_WINDOWS_GROW && v > 0) {
-        int need = which ? measuredLines(codes, &layout) : measuredWidth(codes, &layout);
+        int need = which ? measuredLines(codes, &layout, 0) : measuredWidth(codes, &layout);
         if (need > v) v = need;
     }
     /* 55 width units leave room for a portrait; the VRAM band holds 7 lines. */

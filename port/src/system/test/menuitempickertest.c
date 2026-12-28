@@ -29,9 +29,11 @@ void freeSkillMenu(void);
 u32 computeSkillLearnPercent(u8 slot, u8 index);
 void setupSkillEntryProgress(u8 index, u8 state, u16* image, u32 pct);
 void setupSkillMenuPage(u8 slot);
+void drawSkillMenu(void);
 void setupStatusMenuForCharacter3Sub2Sub1(s32 max, s32 x, s32 y, u8 compare, u8 hidden);
 
 GameState gameState;
+s32 g_playTimeInVsync;
 static MenuContext menu;
 MenuContext* gMenuContext = &menu;
 static MenuContext_33C drawFlags;
@@ -284,6 +286,12 @@ static struct GlyphCall {
 } glyphCalls[sizeof(glyphPolyCounts)];
 static size_t glyphCallCount;
 static int captureGlyphs;
+static int coach, drawingSkills;
+static struct SkillDraw {
+    unsigned names, values, bars, learned;
+    int builds, count[SKILL_ROWS];
+    POLY_FT4* glyphs[SKILL_ROWS][8];
+} skillDraw;
 static struct NameLabelCalls {
     int initCount, tpageCount, setupCount;
     POLY_FT4* initialized;
@@ -308,6 +316,13 @@ u8* getUsableItemName(s32 id) {
 }
 s32 pcGameTextCompare(const u8* a, const u8* b) { return a[0] - b[0]; }
 int pcGameplayMenuComfort(void) { return menuComfort; }
+int pcGameplayDeathblowCoach(void) { return coach; }
+/* This member earns three points at 100%. The rate and carry are
+ * exercised against real attacks by gameplay_coachtest. */
+int pcGameplayDeathblowUses(unsigned loadout, unsigned combo, unsigned progress, unsigned step, unsigned need) {
+    if (loadout != 4 || combo >= 7 || step != 3) abort();
+    return need <= progress ? 0 : (need - progress + step - 1) / step;
+}
 int pcPadMenuSquare(void) { return menuSquare; }
 u8* getDeathblowName(s32 bank, s32 idx) { return emptyText; }
 u8* getWeaponName(s32 id) { weaponName[0] = id; return weaponName; }
@@ -315,6 +330,14 @@ u8* getAccessoryName(s32 id) { accessoryName[0] = id; return accessoryName; }
 u8* getGearWeaponName(s32 id) { gearWeaponName[0] = id; return gearWeaponName; }
 u8* getGearAccessoryName(s32 id) { gearAccessoryName[0] = id; return gearAccessoryName; }
 s32 setupStringInPolyFT4(struct Font* font, s32 glyph, void* polys, s32 oddOrEven, s16 x, s16 y, u16 scale) {
+    if (drawingSkills) {
+        POLY_FT4* p = (POLY_FT4*)polys + oddOrEven;
+        if (oddOrEven != menu.m308_oddOrEven || font != menu.m2DC_font || scale != 0x1000) abort();
+        p->x0 = x;
+        p->y0 = y;
+        p->u0 = glyph; /* Tag the quad so the draw can identify cached glyphs too. */
+        skillDraw.builds++;
+    }
     if (captureGlyphs) {
         size_t i = glyphCallCount++;
         if (i < sizeof(glyphPolyCounts)) {
@@ -324,6 +347,39 @@ s32 setupStringInPolyFT4(struct Font* font, s32 glyph, void* polys, s32 oddOrEve
     }
     return 1; /* One rendered quad per glyph submitted by the native code. */
 }
+
+/* Observe drawSkillMenu at the ordering table, including the game's own
+ * names, values, learned glyphs and bars. */
+s32 RotTransPers4(SVECTOR* a, SVECTOR* b, SVECTOR* c, SVECTOR* d, s32* x0, s32* x1, s32* x2, s32* x3,
+                  s32* depth, s32* flag) { return 0; }
+void pcTextureClassDefault(void* prim, int kind) {}
+void pcTextureTextPrim(void* ot, void* prim) {
+    MenuContext_438* page = menu.m438_skillMenu;
+    for (int i = 0; i < SKILL_ROWS; i++) {
+        int buffer = page->m0_names[i].m7D_oddOrEven;
+        if (prim == &page->m0_names[i].m0_polys[buffer]) skillDraw.names |= 1u << i;
+        if (prim == &page->m680_values[i].m0_polys[buffer]) skillDraw.values |= 1u << i;
+    }
+}
+void pcTextureHudPrim(void* ot, void* prim) {
+    MenuContext_438* page = menu.m438_skillMenu;
+    if (prim == &page->mD00_characterName.m0_polys[page->mD00_characterName.m7D_oddOrEven]) return;
+    for (int i = 0; i < SKILL_ROWS; i++) {
+        if (prim == &page->m21D0_bars[i][page->m25B0_barOddOrEven[i]]) {
+            skillDraw.bars |= 1u << i;
+            return;
+        }
+        if (prim == &page->mD80_glyphs[i][0][page->m2589_glyphOddOrEven[i]]) {
+            skillDraw.learned |= 1u << i;
+            return;
+        }
+    }
+    POLY_FT4* p = prim;
+    int row = (p->y0 - 0x1F) / 13;
+    if (row < 0 || row >= SKILL_ROWS || skillDraw.count[row] >= 8) abort();
+    skillDraw.glyphs[row][skillDraw.count[row]++] = p;
+}
+
 u8* getDialogParamPointer(u8* data, s32 id) {
     descriptionId = id;
     return emptyText;
@@ -415,7 +471,7 @@ void updateMenuSelection2(s32 count, MenuContext_4E0* rows, void* unused, s32* x
                           u8* flags, u8 sel, u8 base, u8 mode) {}
 void setMenuPolyShadeMode(POLY_FT4* poly, u8 mode) {}
 void setMenuBoxShadeMode(u8 box, u8 mode) {}
-void setupPartyCard(MenuContext_1E08* card, u8 id, u8 row, s32* x, s32* y, u8 mode) { partyCardHits++; }
+void __wrap_setupPartyCard(MenuContext_1E08* card, u8 id, u8 row, s32* x, s32* y, u8 mode) { partyCardHits++; }
 void __real_iniMenuContext364And380(u8 index, u16 x, u16 y, u16 width, u16 height,
                                    u8 animate, u8 transformDisabled, s32 otIndex, u8 drawInner);
 void __wrap_iniMenuContext364And380(u8 index, u16 x, u16 y, u16 width, u16 height,
@@ -429,7 +485,7 @@ void __wrap_processLoadSaveMenuSub7Sub0(u8 index) {
         skillCalls.box = index;
     }
 }
-void processLoadSaveMenuSub1(void) {}
+void __wrap_processLoadSaveMenuSub1(void) {}
 void processLoadSaveMenuSub2(u8 show, u8 hideGold) {}
 void setupScrollBarThumb(s32 x, s32 y, s32 height) { thumbUpdates++; }
 void disableDraw428(void) {}
@@ -1304,6 +1360,151 @@ static int runSkillsSparseGlyphs(void) {
     return 0;
 }
 
+static void drawSkillsAt(int time, int buffer) {
+    g_playTimeInVsync = time;
+    menu.m308_oddOrEven = buffer;
+    menu.m1D4_currentDrawContext = &menu.m6C_drawContexts[buffer];
+    skillDraw = (struct SkillDraw){0};
+    drawingSkills = 1;
+    drawSkillMenu();
+    drawingSkills = 0;
+}
+
+static int checkCoachEntry(int row, const u8* glyphs, int count) {
+    int x = 0xD4;
+    CHECK(skillDraw.count[row] == count);
+    for (int i = 0; i < count; i++) {
+        const POLY_FT4* p = skillDraw.glyphs[row][i];
+        if (i && glyphs[i] < 10 && glyphs[i - 1] >= 10) x += 4;
+        CHECK(p->u0 == glyphs[i]);
+        CHECK(p->x0 == x && p->y0 == 0x1F + 13 * row);
+        x += glyphs[i] < 10 ? 8 : 12;
+    }
+    return 0;
+}
+
+static int runSkillsCoach(void) {
+    static MenuStatTable requirements[11];
+    static MenuContext_438 skills = { .m2578_skillRequirements = requirements };
+    static MenuEtherData learned[LEARNED_ENTRY_BASE + 7];
+    static MenuContext_330 data = { .m20_perCharacter = { [TARGET_ID] = learned } };
+    u16 (*needs)[7] = requirements[TARGET_ID].m0_requirements;
+    u8* levels = (u8*)&requirements[TARGET_ID] + 0x100;
+    GameStateCharacter* member = &gameState.m26C_party[TARGET_ID];
+    const unsigned percentages = (1u << 1) | (1u << 4) | (1u << 5) | (1u << 6);
+    const unsigned unchanged = (1u << 4) | (1u << 6);
+    const int start = 37;
+
+    memset(&gameState, 0, sizeof(gameState));
+    drawFlags = (MenuContext_33C){ .m30_partyMemberId = { CONTROL_ID, 0xFF, TARGET_ID } };
+    menu = (MenuContext){ .m330_itemData = &data, .m33C_drawFlags = &drawFlags, .m438_skillMenu = &skills };
+    memset(skillComboGlyphs, 0xFF, sizeof(skillComboGlyphs));
+    skillComboGlyphs[0] = 0xF9;
+    for (int i = 0; i < SKILL_ROWS; i++) menu2BitmaskMsbFirst[i] = 0x8000u >> i;
+    gameState.m16C0_abilities[TARGET_ID].m0_unlockedAbilitiesBitField[0] = 0x8000;
+    member->m56_battleCommandLoadout = 4;
+    member->m55_deathblowLearnRate = 2;
+    member->mA1_deathblowLearnBonus = 1;
+    member->m62_Level = 8;
+    member->m90_deathblowProgress[0] = 30;
+    member->m90_deathblowProgress[5] = 6;
+    levels[0] = 255; /* Already learned, so this level never blocks another row. */
+    needs[1][0] = 60;
+    needs[1][5] = 12;
+    needs[2][3] = 5000;
+    needs[2][6] = 3;
+    levels[2] = 10;
+    needs[3][6] = 6;
+    needs[4][0] = 30; /* All met. */
+    needs[5][0] = 30;
+    levels[5] = 14; /* Level alone. */
+    needs[6][0] = 30;
+    needs[6][1] = 65535; /* Never, even though the average is 50%. */
+    for (int i = 7; i < SKILL_ROWS; i++) needs[i][0] = 60;
+    GameState before = gameState;
+
+    scenario = "Skills coach off";
+    setupSkillMenuPage(TARGET_SLOT);
+    MenuContext_438 original = skills;
+    drawSkillsAt(start, 0);
+    CHECK(skillDraw.names == (percentages | 1) && skillDraw.values == skillDraw.names);
+    CHECK(skillDraw.bars == percentages && skillDraw.learned == 1 && !skillDraw.builds);
+
+    scenario = "Skills with no coach rows yet (older state)";
+    coach = 1;
+    drawSkillsAt(start, 0);
+    CHECK(skillDraw.values == (percentages | 1) && skillDraw.bars == percentages && !skillDraw.builds);
+
+    scenario = "Skills coach, two percentages replaced and one hidden row without a name";
+    setupSkillMenuPage(TARGET_SLOT);
+    CHECK(!memcmp(&original, &skills, sizeof(skills)));
+    drawSkillsAt(start, 1);
+    CHECK(skillDraw.names == (percentages | 1) && skillDraw.values == (unchanged | 1));
+    CHECK(skillDraw.learned == 1 && skillDraw.bars == unchanged);
+    CHECK(skillDraw.builds == 14 && !skillDraw.count[0] && !skillDraw.count[3]);
+    if (checkCoachEntry(1, (u8[]){0xFA, 1, 0}, 3) ||
+        checkCoachEntry(2, (u8[]){0xFA, 0xFA, 0xFA, 0xFA, 9, 9, 9}, 7) ||
+        checkCoachEntry(5, (u8[]){0x15, 0x1F, 1, 4}, 4)) return 1;
+    POLY_FT4* odd = skillDraw.glyphs[2][0];
+    drawSkillsAt(start + 1, 0);
+    CHECK(skillDraw.builds == 14 && skillDraw.glyphs[2][0] != odd);
+    drawSkillsAt(start + 89, 1);
+    CHECK(!skillDraw.builds && skillDraw.glyphs[2][0] == odd);
+
+    scenario = "Skills coach, both rows advance together and only the current buffer changes";
+    drawSkillsAt(start + 90, 0);
+    CHECK(skillDraw.builds == 5 && odd->u0 == 0xFA);
+    if (checkCoachEntry(1, (u8[]){0xFA, 0xFB, 2}, 3) ||
+        checkCoachEntry(2, (u8[]){0xF9, 1}, 2)) return 1;
+    drawSkillsAt(start + 91, 1);
+    CHECK(skillDraw.builds == 5 && odd->u0 == 0xF9);
+    drawSkillsAt(start + 180, 0);
+    if (checkCoachEntry(1, (u8[]){0xFA, 1, 0}, 3) ||
+        checkCoachEntry(2, (u8[]){0x15, 0x1F, 1, 0}, 4)) return 1;
+    CHECK(!memcmp(&before, &gameState, sizeof(before)));
+
+    scenario = "Skills coach, only the first of two reachable hidden rows";
+    POLY_FT4* even = skillDraw.glyphs[2][0];
+    levels[2] = 8;
+    needs[2][3] = 300;
+    setupSkillMenuPage(TARGET_SLOT);
+    CHECK(even->u0 == 0x15 && odd->u0 == 0xF9); /* Page setup writes neither set. */
+    drawSkillsAt(start + 181, 1);
+    CHECK(!skillDraw.count[3] && even->u0 == 0x15);
+    if (checkCoachEntry(2, (u8[]){0xFA, 0xFA, 0xFA, 0xFA, 1, 0, 0}, 7)) return 1;
+
+    scenario = "Skills coach, no hidden row after a blocking level or a skill ready to learn";
+    levels[1] = 9;
+    setupSkillMenuPage(TARGET_SLOT);
+    drawSkillsAt(start + 182, 0);
+    CHECK(skillDraw.count[1] && !skillDraw.count[2] && !skillDraw.count[3]);
+    levels[1] = 255;
+    setupSkillMenuPage(TARGET_SLOT);
+    drawSkillsAt(start + 183, 1);
+    CHECK(!skillDraw.count[1] && !skillDraw.count[2] && (skillDraw.bars & 2));
+    levels[1] = 8;
+    needs[1][0] = 30;
+    needs[1][5] = 6;
+    setupSkillMenuPage(TARGET_SLOT);
+    drawSkillsAt(start + 184, 0);
+    CHECK(!skillDraw.count[1] && !skillDraw.count[2] && (skillDraw.bars & 2));
+
+    scenario = "Skills coach, the last six need the game flag";
+    for (int i = 7; i < SKILL_ROWS; i++) CHECK(!skillDraw.count[i]);
+    gameState.m22B6_gameFlags = 0x4000;
+    setupSkillMenuPage(TARGET_SLOT);
+    drawSkillsAt(start + 185, 1);
+    CHECK(skillDraw.names == (percentages | 1 | 0x1F80));
+    CHECK(!(skillDraw.bars & 0x1F80) && !(skillDraw.values & 0x1F80));
+    for (int i = 7; i < SKILL_ROWS; i++) {
+        if (checkCoachEntry(i, (u8[]){0xFA, 1, 0}, 3)) return 1;
+    }
+    coach = 0;
+    drawSkillsAt(start + 186, 0);
+    CHECK(skillDraw.bars == (percentages | 0x1F80) && skillDraw.values == skillDraw.names);
+    return 0;
+}
+
 static int runGoldDigits(void) {
     enum { X = 37, Y = 53 };
     static const struct GoldCase {
@@ -1973,7 +2174,7 @@ int main(void) {
         runMenuBoxInit() || runMenuBoxOpening() ||
         runNameLabelPalettes() || runNameLabelRects() || runSkillsLifecycle() ||
         runSkillsSwitch() || runSkillsLoop() || runSkillsThreshold() || runSkillsPercent() || runSkillsProgress() ||
-        runSkillsSparseGlyphs() || runGoldDigits() || runItemList() || runItemListBackward() ||
+        runSkillsSparseGlyphs() || runSkillsCoach() || runGoldDigits() || runItemList() || runItemListBackward() ||
         runItemListPageJumps() || runItemListSwap() || runItemListSwapCancel() ||
         runItemSort(6) || runItemSort(7) ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },

@@ -17,6 +17,8 @@
  *   battle set    0D/2+2n: the enemy set's strings at the u16 at +0x30
  *   world         24/2C+0Bc: LZSS, its place texts at the u32 at +0x1C
  *                 (finalizeWorldMapFileLoading)
+ *   battle event  20/02: pairs of LZSS members, script then dialogue
+ *                 (battleEventEntry). Some pairs have no dialogue.
  *   field         04/B8+2n: section 7 (dialogue), section 5 (scripts)
  * Measured on the four retail images: every one of these parses as a table.
  */
@@ -35,6 +37,7 @@
 #define USER_OFFSET 24
 #define USER_SIZE 2048
 #define FILE_MAX (16 << 20)
+#define FILE_SLACK 16
 
 struct GtImage {
     CdDisc* disc;
@@ -129,12 +132,12 @@ uint8_t* gtImageFile(GtImage* im, int dir, int file, int* size) {
     int32_t bytes = (int32_t)le32(e + 3);
     if (lba == 0xFFFFFF || bytes <= 0 || bytes > FILE_MAX) return NULL;
     int sectors = (bytes + USER_SIZE - 1) / USER_SIZE;
-    uint8_t* out = malloc((size_t)sectors * USER_SIZE + 16);
+    uint8_t* out = malloc((size_t)sectors * USER_SIZE + FILE_SLACK);
     if (out == NULL || !readUser(im, (int)lba, sectors, out)) {
         free(out);
         return NULL;
     }
-    memset(out + sectors * USER_SIZE, 0, 16);
+    memset(out + sectors * USER_SIZE, 0, FILE_SLACK);
     *size = sectors * USER_SIZE;
     return out;
 }
@@ -401,6 +404,7 @@ int gtKeyCategory(const GtKey* k) {
     case GT_KIND_BATTLE_SET:
         return GT_BATTLE;
     case GT_KIND_WORLD:
+    case GT_KIND_BATTLE_EVENT:
         return GT_DIALOGUE;
     default:
         return -1;
@@ -416,6 +420,7 @@ static const struct {
     [GT_KIND_BATTLE_COMMON] = {0x0C, 3, 1, 1, 0, 1},
     [GT_KIND_BATTLE_SET] = {0x0D, 2, 2, 76, 0, 0},
     [GT_KIND_WORLD] = {0x24, 0x2C, 0x0B, 17, 1, 0},
+    [GT_KIND_BATTLE_EVENT] = {0x20, 2, 1, 1, 0, 1},
 };
 
 typedef struct {
@@ -436,6 +441,7 @@ static int fileTables(GtImage* im, int kind, int file, int onlyMember, GtVisit v
         Rekeyed r = {visit, user, {kind, file, 0}};
         return fileTables(im, GT_KIND_KERNEL, kinds[GT_KIND_KERNEL].first, GT_J2C_WORLD_MEMBER, visitRekeyed, &r);
     }
+    int battleEvent = kind == GT_KIND_BATTLE_EVENT;
     uint8_t* raw = gtImageFile(im, kinds[kind].dir, file, &bytes);
     if (raw == NULL) return 0;
     uint8_t* data = raw;
@@ -453,11 +459,13 @@ static int fileTables(GtImage* im, int kind, int file, int onlyMember, GtVisit v
         if (n == 0 || n > 512 || 4 + 4 * n > (uint32_t)size) n = 0;
         for (uint32_t m = 1; m <= n; m++) {
             if (onlyMember && (int)m != onlyMember) continue;
+            if (battleEvent && (m & 1)) continue; /* script */
             if (kind == GT_KIND_KERNEL && m == GT_J2C_WORLD_MEMBER && im->info.j2cChinese && visit != visitRekeyed)
                 continue;
             uint32_t at = le32(data + 4 * m);
             if (at >= (uint32_t)size) continue;
             uint32_t end = m < n ? le32(data + 4 * (m + 1)) : (uint32_t)size;
+            if (battleEvent && (at < 4 + 4 * n || end <= at || end > (uint32_t)size)) continue;
             if (end < at || end > (uint32_t)size) end = (uint32_t)size;
             key.member = (int)m;
             if (kinds[kind].compressed) {
@@ -468,7 +476,10 @@ static int fileTables(GtImage* im, int kind, int file, int onlyMember, GtVisit v
                 }
             } else {
                 int n2;
-                uint8_t* member = gtLzss(data + at, size - (int)at, &n2);
+                /* The last LZSS group can read into the next script. Beyond
+                 * the final sector gtImageFile supplies FILE_SLACK zeros. */
+                int limit = battleEvent ? (int)end + FILE_SLACK : size;
+                uint8_t* member = gtLzss(data + at, limit - (int)at, &n2);
                 if (member != NULL && gtImageTableParse(im, member, n2, &t)) {
                     visit(user, &key, member, n2);
                     visited++;

@@ -38,6 +38,7 @@ extern "C" {
 #include "system/engine.h"
 #include "system/gameplay.h"
 #include "system/hw.h"
+#include "system/minigame.h"
 #include "system/mouse.h"
 #include "system/ps1time.h"
 #include "system/pad.h"
@@ -371,6 +372,16 @@ std::vector<Spec>& table() {
         IM_COUNTOF(compassNames))
         .describe({N_("Where a wide picture shows the compass of a field: at the screen's edge, or where a narrower "
                       "frame's edge would be. Off: no compass.")})
+        .mine = false;
+    add("minigame_marker", N_("Mark your character"),
+        [](int) { return storedBool("minigame_marker", MINIGAME_MARKER_DEFAULT); },
+        [](int, int v) {
+            settingsDescribe("minigame_marker", "Minigames: mark your character online, 1 (default) or 0 "
+                                               "(F1 > Extras > Minigames)");
+            keySet("minigame_marker", v);
+        },
+        MINIGAME_MARKER_DEFAULT).inSimple()
+        .describe({N_("In an online minigame, a small mark over the character you play. Only your own screen shows it.")})
         .mine = false;
     add("fullscreen", N_("Fullscreen"),
         [](int) {

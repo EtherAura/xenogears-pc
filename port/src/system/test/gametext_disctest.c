@@ -8,7 +8,8 @@
  *   b  an image without 01/06 gives no font and size 0
  *   c  a small 01/06 gives the font's bytes and size
  *   d  section offsets from the archive's size less 4 on, up to FFFFFFFF, give nothing and size 0 (last: a bad
- *      read there ends the test) */
+ *      read there ends the test)
+ *   e  only whole dialogue tables from a battle event bundle */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,8 @@ enum {
     DISC_SECTORS = 8,
     FONT_LBA = 2,
     FIELD_LBA = 4,
+    EVENT_LBA = 6,
+    EVENT_ENTRY = 8,
     FONT_ENTRY = 5, /* 01/06 in the file table, directory 1 from its first entry */
     FIELD = 3,
     FIELD_DIR = 10, /* directory 4's first entry */
@@ -48,6 +51,15 @@ static const uint8_t section[] = {'d', 'i', 'a', 'l', 'o', 'g', 'u', 'e', '.', 0
 static const uint8_t packedFont[] = {12, 0, 0, 0, 0x10, 1, 2, 3, 4, 0x04, 0x50};
 static const uint8_t font[] = {1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4};
 static const uint8_t packedLast[] = {1, 0, 0, 0, 0, 0x5A};
+
+/* Two script/dialogue pairs. Even the first script decompresses to a valid table. */
+static const uint8_t events[] = {
+    4, [4] = 20, [8] = 33, [12] = 46, [16] = 52,
+    [20] = 8, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 'S', 0,
+    [33] = 8, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 'A', 0,
+    [46] = 1, 0, 0, 0, 0, 7,
+    [52] = 8, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 'B', 0,
+};
 
 /* ---- the stubs (cd_internal.h) ---- */
 
@@ -108,6 +120,9 @@ static void sectionAt(uint32_t at) {
 static void build(void) {
     tables(&wholeDisc, sizeof(packedFont));
     tables(&bareDisc, 0);
+    wholeDisc.dirs[2 * 0x20] = EVENT_ENTRY; /* file 2 */
+    entry(&wholeDisc, EVENT_ENTRY, EVENT_LBA, sizeof events);
+    putFile(EVENT_LBA, 0, events, sizeof events);
     putFile(FONT_LBA, 0, packedFont, sizeof(packedFont));
     putFile(FIELD_LBA, SECTION_AT, packedSection, sizeof(packedSection));
     putFile(FIELD_LBA, ARCHIVE_SIZE - (int)sizeof(packedLast), packedLast, sizeof(packedLast));
@@ -142,6 +157,64 @@ static void smallFont(GtImage* im) {
     uint8_t* out = gtImageFont(im, &size);
     EXPECTF(out != NULL && size == (int)sizeof(font) && !memcmp(out, font, sizeof(font)), "size %d", size);
     free(out);
+}
+
+static void visitEvent(void* user, const GtKey* key, const uint8_t* table, int size) {
+    int* count = user;
+    EXPECT(key->kind == GT_KIND_BATTLE_EVENT && key->file == 2 && key->member == 2 * (*count + 1));
+    EXPECT(gtKeyCategory(key) == GT_DIALOGUE);
+    EXPECT(size == 8 && table[6] == 'A' + *count && table[7] == 0);
+    (*count)++;
+}
+
+static void battleEvents(GtImage* im) {
+    int count = 0, size;
+    EXPECT(gtImageTables(im, visitEvent, &count) == 2 && count == 2);
+    GtKey key = {GT_KIND_BATTLE_EVENT, 2, 1};
+    uint8_t* copy = gtImageTable(im, &key, &size);
+    EXPECT(copy == NULL && size == 0);
+    free(copy);
+    key.member = 4;
+    copy = gtImageTable(im, &key, &size);
+    EXPECT(copy != NULL && size == 8 && copy[6] == 'B');
+    free(copy);
+
+    /* The next script starts with 'A', 0 and the sector padding with 'B', 0.
+     * Each supplies the last two literals of the preceding line table. */
+    uint8_t* file = sectors[EVENT_LBA] + USER_OFFSET;
+    uint8_t* fileSize = im->table + 7 * EVENT_ENTRY + 3;
+    put32(file + 12, 44);
+    put32(fileSize, sizeof events - 2);
+    count = 0;
+    EXPECT(gtImageTables(im, visitEvent, &count) == 2 && count == 2);
+
+    /* A 24-literal stream takes 31 bytes. It needs all 13 stored bytes,
+     * two bytes of sector padding and all 16 zeros after the sector. */
+    uint8_t* last = file + USER_SIZE - 15;
+    put32(fileSize, USER_SIZE - 2);
+    put32(file + 16, USER_SIZE - 15);
+    memcpy(last, file + 52, sizeof events - 52);
+    put32(last, 24);
+    copy = gtImageTable(im, &key, &size);
+    EXPECT(copy != NULL && size == 24 && copy[6] == 'B' && copy[23] == 0);
+    free(copy);
+
+    /* 32 literals take 40 bytes. The two members have only 11 and 15 bytes
+     * respectively, even counting the whole sector for the last one. */
+    put32(file + 33, 32);
+    memset(file + 46, 0, 3 * 9); /* three more literal groups if read without a bound */
+    put32(last, 32);
+    for (key.member = 2; key.member <= 4; key.member += 2) {
+        copy = gtImageTable(im, &key, &size);
+        EXPECT(copy == NULL && size == 0);
+        free(copy);
+    }
+    count = 0;
+    EXPECT(gtImageTables(im, visitEvent, &count) == 0 && count == 0);
+    /* A complete stream with an offset outside the table is no dialogue either. */
+    put32(last, 8);
+    last[9] = 8;
+    EXPECT(gtImageTables(im, visitEvent, &count) == 0 && count == 0);
 }
 
 static void badOffsets(GtImage* im) {
@@ -186,6 +259,7 @@ int main(void) {
     goodSection(whole);
     noFont(bare);
     smallFont(whole);
+    battleEvents(whole);
     initialNames();
     badOffsets(whole);
     gtImageClose(whole);

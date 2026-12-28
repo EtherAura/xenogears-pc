@@ -165,6 +165,18 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(changed.tool_tests(["tools/busywait.py"]), {"test_busywait": "tools/busywait.py"})
         self.assertIn("uninit", changed.gates(["tools/uninit_allow.txt"])[0])
 
+    def test_the_shared_checker_alone_does_not_request_a_four_part_build(self):
+        for tool in ("tools/check_both_engines.py", "tools/xgrun.py"):
+            with self.subTest(tool=tool):
+                chosen, left = changed.gates([tool])
+                self.assertIn("both-engines", chosen)
+                self.assertNotIn("four-part-start", chosen)
+                self.assertEqual(left["four-part-start"], tool)
+        chosen, left = changed.gates(["tools/engine_part.py"])
+        for gate in ("payload-four-part", "four-part-start"):
+            self.assertIn(gate, chosen)
+            self.assertNotIn(gate, left)
+
     def test_an_unknown_file_and_the_gates_themselves_run_everything(self):
         self.assertEqual(changed.gates(["busywait.md", "somewhere/new.c"]), (None, {"somewhere/new.c": "no rule in tools/changed.py"}))
         self.assertIsNone(changed.gates(["tools/gates.sh"])[0])

@@ -17,6 +17,9 @@ typedef SOCKET Socket;
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#ifdef XG_PENDING_PROCESS_TEST
+#include <sys/wait.h>
+#endif
 #include <unistd.h>
 typedef int Socket;
 #define NO_SOCKET (-1)
@@ -1071,6 +1074,14 @@ static void makeTempDir(char* out, size_t cap, const char* tag) {
     SDL_CreateDirectory(out);
 }
 
+/* Only after all clients using this test directory have stopped. */
+static void removePendingDir(const char* dir) {
+    char path[600];
+    snprintf(path, sizeof path, "%s/achievements-pending.txt.lock", dir);
+    SDL_RemovePath(path);
+    SDL_RemovePath(dir);
+}
+
 static int waitPendingCount(int want) {
     Uint64 start = SDL_GetTicks();
     while (SDL_GetTicks() - start < 5000) {
@@ -1306,7 +1317,7 @@ static void testStateRewindRetryAndPending(void) {
     achievementsSetStandingStillForTest(-1);
     achievementsSetDataDirForTest(NULL);
     SDL_RemovePath(pendPath);
-    SDL_RemovePath(dir);
+    removePendingDir(dir);
 }
 
 static void testTokenFileAndSignInFlow(void) {
@@ -1437,7 +1448,7 @@ static void testTokenFileAndSignInFlow(void) {
     achievementsSetDiscHashForTest(NULL);
     achievementsSetDataDirForTest(NULL);
     SDL_RemovePath(keyPath);
-    SDL_RemovePath(dir);
+    removePendingDir(dir);
 }
 
 static int waitAwardAttempts(int want) {
@@ -1458,9 +1469,12 @@ typedef struct {
     char path[600];
 } PendingTest;
 
-static void beginPendingTest(PendingTest* t) {
+static void makePendingDir(PendingTest* t) {
     makeTempDir(t->dir, sizeof t->dir, "pending");
     snprintf(t->path, sizeof t->path, "%s/achievements-pending.txt", t->dir);
+}
+
+static void setupPendingClient(const PendingTest* t) {
     achievementsSetDataDirForTest(t->dir);
     achievementsSetStandingStillForTest(0);
     achievementsSetDiscHashForTest(FAKE_DISC1_HASH);
@@ -1473,13 +1487,18 @@ static void beginPendingTest(PendingTest* t) {
     SDL_UnlockMutex(S.lock);
 }
 
+static void beginPendingTest(PendingTest* t) {
+    makePendingDir(t);
+    setupPendingClient(t);
+}
+
 static void endPendingTest(const PendingTest* t) {
     achievementsShutdown();
     achievementsSetStandingStillForTest(-1);
     achievementsSetDiscHashForTest(NULL);
     achievementsSetDataDirForTest(NULL);
     SDL_RemovePath(t->path);
-    SDL_RemovePath(t->dir);
+    removePendingDir(t->dir);
     SDL_LockMutex(S.lock);
     S.failAwards = S.expireAwardToken = S.sessionUnlocked101 = 0;
     S.awardAttempts = S.awardCount = 0;
@@ -1654,6 +1673,280 @@ static void testPendingAlreadyEarned(void) {
     endPendingTest(&t);
 }
 
+#ifdef XG_PENDING_PROCESS_TEST
+/* These pending tests script responses on the real HTTP worker. The
+ * loopback tests still go through the normal transport. */
+static int scriptedWindow;
+int __real_httpSend(const HttpRequest* req, HttpAnswer* answer, char* why, size_t whySize);
+
+int __wrap_httpSend(const HttpRequest* req, HttpAnswer* answer, char* why, size_t whySize) {
+    if (!scriptedWindow) return __real_httpSend(req, answer, why, whySize);
+    const char* body = req->body;
+    char op[32], award[160];
+    const char* json;
+    if (!formParam(body, "r", op, sizeof op)) return 0;
+    answer->status = 200;
+    if (strcmp(op, "login2") == 0) {
+        json = "{\"Success\":true,\"User\":\"Tester\",\"Token\":\"tok-synth-9876\",\"Score\":0,\"Messages\":0}";
+    } else if (strcmp(op, "gameid") == 0) {
+        json = "{\"Success\":true,\"GameID\":99901}";
+    } else if (strcmp(op, "achievementsets") == 0) {
+        json = SYNTH_SETS_JSON;
+    } else if (strcmp(op, "startsession") == 0) {
+        SDL_LockMutex(S.lock);
+        json = S.sessionUnlocked101
+                   ? "{\"Success\":true,\"Unlocks\":[{\"ID\":101,\"When\":1700000000}],"
+                     "\"HardcoreUnlocks\":[],\"ServerNow\":1700000100}"
+                   : "{\"Success\":true,\"Unlocks\":[],\"HardcoreUnlocks\":[],\"ServerNow\":1700000100}";
+        SDL_UnlockMutex(S.lock);
+    } else if (strcmp(op, "awardachievement") == 0) {
+        char a[16], h[16], m[64];
+        formParam(body, "a", a, sizeof a);
+        formParam(body, "h", h, sizeof h);
+        formParam(body, "m", m, sizeof m);
+        unsigned id = (unsigned)strtoul(a, NULL, 10);
+        SDL_LockMutex(S.lock);
+        S.awardAttempts++;
+        if (S.expireAwardToken) {
+            /* A 401 keeps the row pending without an automatic retry. */
+            answer->status = 401;
+            json = "{\"Success\":false,\"Error\":\"Token expired\",\"Code\":\"expired_token\"}";
+        } else {
+            if (S.awardCount < (int)SDL_arraysize(S.awardedIds)) {
+                S.awardedIds[S.awardCount] = id;
+                S.awardedHardcore[S.awardCount] = atoi(h);
+                SDL_strlcpy(S.awardedHashes[S.awardCount], m, sizeof S.awardedHashes[0]);
+                S.awardCount++;
+            }
+            snprintf(award, sizeof award, "{\"Success\":true,\"Score\":0,\"SoftcoreScore\":30,"
+                     "\"AchievementID\":%u,\"AchievementsRemaining\":2}", id);
+            json = award;
+        }
+        SDL_UnlockMutex(S.lock);
+    } else {
+        return 0;
+    }
+    answer->bytes = (uint8_t*)SDL_strdup(json);
+    answer->size = strlen(json);
+    return answer->bytes != NULL;
+}
+
+static int windowSent(int fd, char expected) {
+    char byte;
+    return read(fd, &byte, 1) == 1 && byte == expected;
+}
+
+static int pendingRows(const char* path, unsigned first, unsigned second) {
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) return 0;
+    char header[64];
+    int ok = fgets(header, sizeof header, f) != NULL && strcmp(header, "# achievements pending 1\n") == 0;
+    while (ok && (first != 0 || second != 0)) {
+        unsigned id;
+        long long when;
+        int used = 0;
+        ok = fscanf(f, FAKE_DISC1_HASH " %u %lld Tester\n%n", &id, &when, &used) == 2 && used && when > 0;
+        if (ok && id != 0 && id == first) first = 0;
+        else if (ok && id != 0 && id == second) second = 0;
+        else ok = 0;
+    }
+    ok = ok && fgetc(f) == EOF && !ferror(f);
+    fclose(f);
+    return ok;
+}
+
+static int pendingWindow(const PendingTest* t, int input, int output, int windowA) {
+    setupPendingClient(t);
+    SDL_LockMutex(S.lock);
+    S.expireAwardToken = 1;
+    SDL_UnlockMutex(S.lock);
+    startPendingClient();
+    loadDiscOne();
+    EXPECT(achievementsPendingCount() == 0);
+
+    if (windowA) {
+        CHECK(windowSent(input, 'L'));
+        trigger101();
+        EXPECT(waitAwardAttempts(1));
+        EXPECT(pendingRows(t->path, 101, 0));
+        CHECK(write(output, "A", 1) == 1);
+        CHECK(windowSent(input, 'B'));
+        EXPECT(pendingRows(t->path, 101, 103));
+
+        SDL_LockMutex(S.lock);
+        S.expireAwardToken = 0;
+        SDL_UnlockMutex(S.lock);
+        achievementsFlushPending();
+        EXPECT(waitAwardCount(1));
+        EXPECT(waitPendingCount(0));
+        SDL_LockMutex(S.lock);
+        EXPECT(S.awardCount == 1 && S.awardedIds[0] == 101);
+        SDL_UnlockMutex(S.lock);
+        EXPECT(pendingRows(t->path, 103, 0));
+        achievementsShutdown();
+        CHECK(write(output, "C", 1) == 1);
+        CHECK(windowSent(input, 'D'));
+
+        setupPendingClient(t);
+        startPendingClient();
+        EXPECT(waitPendingCount(0));
+        SDL_LockMutex(S.lock);
+        EXPECT(S.awardAttempts == 1 && S.awardCount == 1 && S.awardedIds[0] == 103 &&
+               S.awardedHardcore[0] == 0 && strcmp(S.awardedHashes[0], FAKE_DISC1_HASH) == 0);
+        SDL_UnlockMutex(S.lock);
+        EXPECT(!SDL_GetPathInfo(t->path, NULL));
+    } else {
+        CHECK(write(output, "L", 1) == 1);
+        CHECK(windowSent(input, 'A'));
+        achievementsVBlank(0);
+        fakeScratch[0x10] = 99;
+        achievementsVBlank(1);
+        EXPECT(EV.unlockedCount == 1 && EV.unlockedIds[0] == 103);
+        EXPECT(waitAwardAttempts(1));
+
+        /* Ensure B caches both rows before A confirms 101, even if saving
+         * 103 did not import any of A's rows into B's retry queue. */
+        achievementsShutdown();
+        setupPendingClient(t);
+        startPendingClient();
+        loadDiscOne();
+        EXPECT(achievementsPendingCount() == 2);
+        CHECK(write(output, "B", 1) == 1);
+        CHECK(windowSent(input, 'C'));
+
+        SDL_LockMutex(S.lock);
+        S.expireAwardToken = 0;
+        SDL_UnlockMutex(S.lock);
+        achievementsVBlank(0);
+        fakeRam[0x1004] = 7;
+        for (int i = 1; i <= 3; i++) achievementsVBlank(i);
+        EXPECT(EV.unlockedCount == 1 && EV.unlockedIds[0] == 102);
+        EXPECT(pendingRows(t->path, 103, 102));
+        EXPECT(waitAwardCount(1));
+        loadDiscOne(); /* drain 102's response before checking the file */
+        EXPECT(pendingRows(t->path, 103, 0));
+        achievementsShutdown();
+        CHECK(write(output, "D", 1) == 1);
+    }
+    return failures != 0;
+}
+
+static void testPendingAcrossProcesses(void) {
+    int toA[2], toB[2];
+    if (pipe(toA) != 0) {
+        EXPECT(0);
+        return;
+    }
+    if (pipe(toB) != 0) {
+        EXPECT(0);
+        close(toA[0]);
+        close(toA[1]);
+        return;
+    }
+    PendingTest t;
+    makePendingDir(&t);
+    /* Fork before any HTTP or server threads exist. Close unused pipe
+     * ends so an early exit wakes the other window. */
+    pid_t windows[2];
+    for (int i = 0; i < 2; i++) {
+        windows[i] = fork();
+        if (windows[i] == 0) {
+            if (i == 0) {
+                close(toB[0]);
+                close(toA[1]);
+            }
+            alarm(30);
+            failures = 0;
+            int result = pendingWindow(&t, i == 0 ? toA[0] : toB[0], i == 0 ? toB[1] : toA[1], i == 0);
+            achievementsShutdown();
+            _exit(result);
+        }
+        close(toA[i]);
+        close(toB[1 - i]);
+    }
+    for (int i = 0; i < 2; i++) {
+        int status;
+        EXPECTF(windows[i] > 0 && waitpid(windows[i], &status, 0) == windows[i] &&
+                WIFEXITED(status) && WEXITSTATUS(status) == 0, "pending window %c failed", 'A' + i);
+    }
+    SDL_RemovePath(t.path);
+    removePendingDir(t.dir);
+}
+
+static void testPendingSaveFailure(int badLock) {
+    PendingTest t;
+    beginPendingTest(&t);
+    if (badLock) {
+        char lock[640];
+        snprintf(lock, sizeof lock, "%s.lock", t.path);
+        EXPECT(SDL_CreateDirectory(lock));
+    }
+    startPendingClient();
+    loadDiscOne();
+
+    /* Another writer left a row after our empty load. Either the lock
+     * cannot be opened or the data exceeds the reader's size limit. */
+    size_t cap = 128u * 1024u + 2;
+    char* file = malloc(cap);
+    EXPECT(file != NULL);
+    if (file != NULL) {
+        int n = snprintf(file, cap, "# achievements pending 1\n%s 103 %lld Tester\n", FAKE_DISC1_HASH,
+                         (long long)time(NULL));
+        if (!badLock) {
+            memset(file + n, ' ', cap - n - 1);
+            file[cap - 1] = '\0';
+        }
+        EXPECT(SDL_SaveFile(t.path, file, strlen(file)));
+        trigger101();
+        EXPECT(pendingFileEquals(t.path, file));
+        EXPECT(waitPendingCount(0));
+        EXPECT(pendingFileEquals(t.path, file));
+        free(file);
+    }
+    endPendingTest(&t);
+}
+
+static void testPendingPruning(void) {
+    PendingTest t;
+    beginPendingTest(&t);
+    long long now = (long long)time(NULL);
+    char file[256];
+    snprintf(file, sizeof file, "# achievements pending 1\n%s 101 %lld Tester\n%s 102 %lld Tester\n",
+             FAKE_DISC1_HASH, now, FAKE_DISC1_HASH, now - 15LL * 86400);
+    EXPECT(SDL_SaveFile(t.path, file, strlen(file)));
+    S.expireAwardToken = S.sessionUnlocked101 = 1;
+    startPendingClient();
+    EXPECT(pendingRows(t.path, 101, 0)); /* 102 expired */
+    EXPECT(waitAwardAttempts(1));
+
+    /* A new 103 on disk must survive the server's confirmation of 101
+     * at game load, even though this client has never seen 103. */
+    snprintf(file, sizeof file, "# achievements pending 1\n%s 101 %lld Tester\n%s 103 %lld Tester\n",
+             FAKE_DISC1_HASH, now, FAKE_DISC1_HASH, now);
+    EXPECT(SDL_SaveFile(t.path, file, strlen(file)));
+    loadDiscOne();
+    EXPECT(achievementsPendingCount() == 0);
+    EXPECT(pendingRows(t.path, 103, 0));
+    endPendingTest(&t);
+}
+
+static void testScriptedPending(void) {
+    scriptedWindow = 1;
+    S.port = 12345;
+    S.lock = SDL_CreateMutex();
+    EXPECT(S.lock != NULL);
+    if (S.lock != NULL) {
+        testPendingAcrossProcesses();
+        testPendingSaveFailure(1);
+        testPendingSaveFailure(0);
+        testPendingPruning();
+        SDL_DestroyMutex(S.lock);
+    }
+    memset(&S, 0, sizeof S);
+    scriptedWindow = 0;
+}
+#endif
+
 static void testCrossAccountRetryIsolation(void) {
     char host[64], why[256], dir[512], pendPath[600];
     snprintf(host, sizeof host, "http://127.0.0.1:%d", S.port);
@@ -1791,7 +2084,7 @@ static void testCrossAccountRetryIsolation(void) {
     achievementsSetDiscHashForTest(NULL);
     achievementsSetDataDirForTest(NULL);
     SDL_RemovePath(pendPath);
-    SDL_RemovePath(dir);
+    removePendingDir(dir);
 }
 
 static void testBadgeCache(void) {
@@ -1940,6 +2233,9 @@ int main(void) {
     printf("achievementstest: http=%s\n", httpName != NULL ? httpName : "none");
     if (ready) {
         testNoClientInAutomatedRuns();
+#ifdef XG_PENDING_PROCESS_TEST
+        testScriptedPending();
+#endif
         if (startFakeServer() == 0) {
             testClientEndToEnd();
             testStateRewindRetryAndPending();

@@ -1039,8 +1039,11 @@ int hwInit(void) {
  * at full speed; gapCheck only leaves out a boot longer than MAX_BACKLOG,
  * so a warm boot stalled and a cold one did not. */
 void hwGameStart(void) {
-    /* A soft reset can abandon the world map tick before it ends its
-     * defer. Discard the tick's deferred time with it. */
+    /* A soft reset can abandon a frame inside its clock scopes: the 60 Hz
+     * field holds the clock from a tick to its frame between, and the world
+     * map tick defers it. End both, and discard the tick's deferred time:
+     * under a hold left over, safe points would deliver nothing. */
+    clockHold = 0;
     clockDefer = 0;
     clockDeferred = 0;
     if (stepClock || pausedAt != 0 || lastBeatNs == 0) {

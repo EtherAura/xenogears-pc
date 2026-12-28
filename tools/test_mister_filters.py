@@ -2,10 +2,13 @@
 """The MiSTer FPGA filters and shadow masks of the recommended CRT setups (tools/mister_filters.py).
 
 The files kept in the repository, read here by a strict reader of their own formats, and the tool on temporary copies: a
-changed, a missing or an extra file and a table it cannot map each make it fail, and such a table writes nothing. No
-MiSTer is run: this proves the files' form and their order, not how a picture looks.
+changed, a missing or an extra file and a table it cannot map each make it fail, and such a table writes nothing. The
+files of a saved preset (--preset) go through the same readers. No MiSTer is run: this proves the files' form and their
+order, not how a picture looks.
 """
 
+import contextlib
+import io
 import re
 import shutil
 import subprocess
@@ -15,6 +18,7 @@ import unittest
 from pathlib import Path
 
 import mister_filters
+import shader_presets
 
 # The names players choose from, as the menu has them and as the files do.
 SETUPS = {
@@ -299,6 +303,185 @@ class Mapping(unittest.TestCase):
                     text = self.with_row(setup, lambda row: re.sub(rf"\b{name}=", f"{name}X=", row))
                     with self.assertRaisesRegex(mister_filters.TableError, rf"^{setup}-sharp: no {name} in the table"):
                         mister_filters.files(text)
+
+
+def recommended(look):
+    """{name: number} of a recommended look, each number as the menu writes one (%g: 1.0 is 1)"""
+    text = shader_presets.presets(SOURCE)[f"{look}.slangp"]
+    return {name: f"{float(value):g}" for name, value in mister_filters.VALUE.findall(text)}
+
+
+def exported(original, values):
+    """A saved preset's file as the menu's Export slang preset writes it: the form is exportedShaderText's
+    (port/src/ui/shader_preset_action.h), which names this tool; a change there is a change here. `original` is the path
+    in the shader folder of what the preset was made from. The menu gives only the values that are not the original's
+    own (slangParamsText in port/src/gpu/slangp.c)."""
+    head = (f'#reference "../{original}"\n' if original.endswith(".slangp")
+            else f'shaders = "1"\nshader0 = "../{original}"\nfilter_linear0 = "false"\n')
+    return head + "".join(f'{name} = "{value}"\n' for name, value in values.items())
+
+
+class SavedPresets(unittest.TestCase):
+    """--preset: the files of one exported preset."""
+
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.out = self.temp / "my filters"
+
+    def save(self, text, name="Living room"):
+        path = self.temp / f"{name}.slangp"
+        path.write_bytes(text.encode("utf-8"))
+        return path
+
+    def run_tool(self, *args):
+        return subprocess.run([sys.executable, mister_filters.__file__, *map(str, args)], capture_output=True,
+                              text=True)
+
+    def written(self, text, name="Living room"):
+        """{path: rows} of the preset's files, by the strict readers"""
+        shutil.rmtree(self.out, ignore_errors=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            mister_filters.save_preset(self.save(text, name), self.out)  # (what --preset runs)
+        return {p.relative_to(self.out).as_posix(): (read_mask if p.parent.name == "Shadow_Masks" else read_filter)(p)
+                for p in self.out.rglob("*") if p.is_file()}
+
+    def refused(self, message, *args):
+        """The tool fails with the message and writes nothing, in the port's own folder neither"""
+        def everything():
+            return {p: p.read_bytes() for folder in (self.temp, mister_filters.FOLDER)
+                    for p in folder.rglob("*") if p.is_file()}
+
+        before = everything()
+        done = self.run_tool(*args)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertRegex(done.stderr, message)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertEqual(everything(), before)
+        self.assertFalse(self.out.exists())
+
+    def test_the_command(self):
+        text = exported("crt/crt-consumer.slangp", recommended("crt-consumer-soft"))
+        want = self.written(text, "夜 の TV")
+        there = {p: p.read_bytes() for p in self.out.rglob("*") if p.is_file()}
+        self.assertEqual(len(want), 2)
+        shutil.rmtree(self.out)
+        for _ in range(2):  # (the second time over the first one's files)
+            done = self.run_tool("--preset", self.temp / "夜 の TV.slangp", "--folder", self.out)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(done.stdout, "mister_filters: 2 files written\n")
+            self.assertEqual({p: p.read_bytes() for p in self.out.rglob("*") if p.is_file()}, there)
+
+    def test_the_recommended_values_give_the_recommended_files(self):
+        for look in LOOKS:
+            with self.subTest(look):
+                setup = look.rpartition("-")[0]
+                got = self.written(exported(f"crt/{setup}.slangp", recommended(look)))
+                want = {name.replace(look, "Living room"):
+                        (read_mask if "Masks" in name else read_filter)(mister_filters.FOLDER / name)
+                        for name in look_files(look)}
+                self.assertEqual(got, want)
+
+    def test_a_changed_sharpness(self):
+        across, down, mask = (f"{folder}/Living room-{kind}.txt" for folder, kind in (
+            ("Filters", "horizontal"), ("Filters", "vertical"), ("Shadow_Masks", "mask")))
+        for setup, name, sharper, softer in (("crt-geom", "SHARPER", "2.5", "1.5"),
+                                             ("crt-easymode", "SHARPNESS_H", "0.95", "0.6"),
+                                             ("crt-lottes", "hardPix", "-7", "-4"),
+                                             ("crt-royale", "beam_horiz_sigma", "0.2", "0.4")):
+            with self.subTest(setup):
+                values = recommended(f"{setup}-standard")
+                sharp, same, soft = (self.written(exported(f"crt/{setup}.slangp", values | {name: value}))
+                                     for value in (sharper, values[name], softer))
+                self.assertLess(spread(sharp[across]), spread(same[across]))
+                self.assertLess(spread(same[across]), spread(soft[across]))
+                for other in (down, mask):
+                    self.assertEqual(sharp[other], same[other])
+                    self.assertEqual(soft[other], same[other])
+
+    def test_where_the_original_is(self):
+        # The menu finds the setups in any subfolder of the shader folder, in any case.
+        values = recommended("crt-geom-soft")
+        want = self.written(exported("crt/crt-geom.slangp", values))
+        for original in ("crt-geom.slangp", "slang shaders/été/crt-geom.slangp", "CRT/CRT-Geom.slangp"):
+            with self.subTest(original):
+                self.assertEqual(self.written(exported(original, values)), want)
+
+    def test_a_file_changed_by_hand(self):
+        # A line added at the end, as the pages say, by an editor with line endings and a mark of its own.
+        values = recommended("crt-geom-soft")
+        want = self.written(exported("crt/crt-geom.slangp", values))
+        dotmask = values.pop("DOTMASK")
+        text = exported("crt/crt-geom.slangp", values) + f'\nDOTMASK = "{dotmask}"'
+        self.assertEqual(self.written("\ufeff" + text.replace("\n", "\r\n")), want)
+
+    def test_names(self):
+        text = exported("crt/crt-geom.slangp", recommended("crt-geom-sharp"))
+        for name, title in (("My living room, 50% ###", "My living room, 50% ###"), ("夜のテレビ", "?????"),
+                            ("été 2-1a2b3c4d", "?t? 2-1a2b3c4d"), ("v1.5", "v1.5")):
+            with self.subTest(name):
+                self.assertEqual(sorted(self.written(text, name)),
+                                 [f"Filters/{name}-horizontal.txt", f"Filters/{name}-vertical.txt",
+                                  f"Shadow_Masks/{name}-mask.txt"])
+                for kind in ("horizontal", "vertical"):
+                    first = lines_of(self.out / f"Filters/{name}-{kind}.txt")[0]
+                    self.assertTrue(first.startswith(f"# {title}, {kind} filter: "), first)
+
+    def test_presets_it_refuses(self):
+        geom, lottes = recommended("crt-geom-standard"), recommended("crt-lottes-soft")
+        good = exported("crt/crt-geom.slangp", geom)
+        menu = "Living room.slangp: not a file that Export slang preset"
+        nine = "Living room.slangp: made from {}, and only a preset made from one of the nine setups"
+        cases = [
+            ("", menu),
+            ("shaders = 1\nshader0 = crt-geom.slang\n", menu),
+            ('#reference "crt-geom.slangp"\nSHARPER = "2"\n', menu),
+            (good + "SHARPER=2\n", """'SHARPER=2' is not name = "number\""""),
+            (exported("crt/crt-geom.slangp", geom | {"DOTMASK": "half"}), """'DOTMASK = "half"' is not name"""),
+            (exported("crt/crt-geom.slangp", geom | {"DOTMASK": "nan"}), """'DOTMASK = "nan"' is not name"""),
+            (exported("crt/crt-geom.slangp", geom | {"DOTMASK": "1e999"}), """'DOTMASK = "1e999"' is not name"""),
+            (exported("crt/tube.slangp", geom), nine.format("crt/tube.slangp")),
+            (exported("crt/shaders/crt-geom.slang", geom), nine.format("crt/shaders/crt-geom.slang")),
+            (exported("slang/crt-geom-sharp.slangp", geom), nine.format("slang/crt-geom-sharp.slangp")),
+            (exported("crt/crt-geom.slangp", geom | {"SHARPER": "0"}), "its values make no filter"),
+            (exported("crt/crt-geom.slangp", geom | {"SHARPER": "0.25"}), "a spot across 2 wide, want more than 0"),
+            (exported("crt/crt-lottes.slangp", lottes | {"hardPix": "0"}), "its values make no filter"),
+            (exported("crt/crt-lottes.slangp", lottes | {"bloomAmount": "-1"}), "its values make no scanlines"),
+            (exported("crt/crt-lottes.slangp", lottes | {"shadowMask": "3"}), "shadowMask=3 has no mapping"),
+        ]
+        for text, message in cases:
+            with self.subTest(message):
+                self.refused(message, "--preset", self.save(text), "--folder", self.out)
+
+    def test_values_that_are_not_in_the_file(self):
+        for setup, drives in Mapping.DRIVES.items():
+            for look in (f"{setup}-{variant}" for variant in VARIANTS):
+                for name in drives:
+                    with self.subTest(look, value=name):
+                        values = recommended(look)
+                        del values[name]
+                        path = self.save(exported(f"crt/{setup}.slangp", values))
+                        with self.assertRaisesRegex(mister_filters.TableError,
+                                                    rf"^Living room\.slangp: no {name} in the file"):
+                            mister_filters.saved_files(path)
+        # All of them at once, and a preset saved with no change of its own has none.
+        path = self.save(exported("crt/crt-geom.slangp", {}))
+        self.refused("no SHARPER, scanline_weight, DOTMASK in the file, .* add a line", "--preset", path, "--folder",
+                     self.out)
+
+    def test_files_and_folders_it_refuses(self):
+        text = exported("crt/crt-geom.slangp", recommended("crt-geom-sharp"))
+        path, own = self.save(text), mister_filters.FOLDER
+        other = self.temp / "Living room.txt"
+        other.write_text(text, encoding="ascii")
+        link = self.temp / "link"
+        link.symlink_to(own, target_is_directory=True)
+        self.refused("--preset needs --folder", "--preset", path)
+        for folder in (own, own / "Filters", own / "Filters/..", link):
+            self.refused("is the folder of the port's own filters", "--preset", path, "--folder", folder)
+        self.refused("--check: not allowed with argument --preset", "--preset", path, "--check", "--folder", self.out)
+        self.refused("Living room.txt: not a file that Export slang preset", "--preset", other, "--folder", self.out)
+        self.refused("No such file", "--preset", self.temp / "gone.slangp", "--folder", self.out)
+        self.refused("File exists|Not a directory", "--preset", path, "--folder", other)
 
 
 if __name__ == "__main__":

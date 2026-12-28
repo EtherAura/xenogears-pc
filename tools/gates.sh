@@ -132,13 +132,17 @@
 #   four-part   opt-in build of the one executable for both releases (-DXG_ENGINE=both
 #               -DXG_BOTH_RELEASES=ON: one xenogears with the US and the JP game, each with both
 #               engines), in $XG_FOUR_PART_BUILD (default build/pc/gates-four-part, configured
-#               on first use like the US one): it links, and its link map places all four parts
-#               in it (tools/engine_part.py); it is not started. Select with --only or require
-#               the gate by name, as android-compile (--no-tests does not leave it out); skipped
-#               when an explicit build is missing
+#               on first use like the US one). Checks the link and verifies all four parts
+#               in the link map (tools/engine_part.py). Select with --only or require the gate
+#               by name, as android-compile (--no-tests does not leave it out). Skipped when
+#               an explicit build is missing
 #   payload-four-part  opt-in too: the payload gate on that executable, against both releases'
 #               module images. Naming it alone builds the executable; skipped unless four-part
 #               passed
+#   four-part-start  opt-in headless runs of that executable on US Disc 1 and JP Disc 1
+#               (tools/check_both_engines.py), as each engine and with the default. Naming it
+#               alone builds the executable. Skipped unless four-part passed and at least one
+#               image is present. The summary names any disc left out
 #   tailcheck   tables the C declares shorter than the PS1 data at their label, which
 #               the PC link cuts at the declared size (tools/tailcheck.py, xg-htn.35.154):
 #               each gets a PC fix or a reason in tools/tailcheck_allow.txt; in the US,
@@ -816,9 +820,9 @@ fi
 
 # The executable of four parts (-DXG_BOTH_RELEASES=ON: one xenogears that plays the US and the JP disc, each with
 # both engines), opt-in as android-compile is, since it compiles the game four times: it links and holds all four
-# parts, then the payload gate looks in it for both releases' module images. Either gate named does the build; when
-# four-part does not pass there is nothing to audit, so payload-four-part is a skip.
-if opted_in four-part || opted_in payload-four-part; then
+# parts. Each of the three gates requests the build. The audit and the start run only when named and only
+# after four-part passes.
+if opted_in four-part || opted_in payload-four-part || opted_in four-part-start; then
     four_part_log="$OUT/four-part.txt"
     four_part_why="four-part did not pass (see that gate)"
     if [ -z "${XG_FOUR_PART_BUILD:-}" ]; then
@@ -845,6 +849,13 @@ if opted_in four-part || opted_in payload-four-part; then
             gate payload-four-part "$PY" tools/payloadcheck.py --build "$FOUR_PART_BUILD"
         else
             skip payload-four-part "$four_part_why"
+        fi
+    fi
+    if opted_in four-part-start; then
+        if [ -z "$four_part_why" ]; then
+            gate four-part-start locked "$FOUR_PART_BUILD" "$PY" tools/check_both_engines.py --build "$FOUR_PART_BUILD"
+        else
+            skip four-part-start "$four_part_why"
         fi
     fi
 fi

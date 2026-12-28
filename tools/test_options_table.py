@@ -3808,6 +3808,13 @@ def checks(rec: Records, others: dict[str, list[str]], calls: list[Call], check)
           "names: the movie shader's names are of same, none and builtin:movie-smooth.slangp, in that order "
           "(shaders.cpp's list)", str(movie))
 
+    marker = rec.specs.get("minigame_marker", {})
+    check(marker.get("simple") and marker.get("default") == "1" and marker.get("names") == ["Off", "On"]
+          and marker.get("values") == ["0", "1"]
+          and any(c.file == "arena.cpp" and c.keys == ["minigame_marker"] for c in drawn)
+          and not any(p["key"] == "minigame_marker" for p in rec.presets),
+          "minigames: Simple on/off row, on by default and left alone by built-in presets", str(marker))
+
     hold = rec.specs.get("text_hold_fast", {})
     hold_rows = [r for r in keyed if r["keys"] == ["text_hold_fast"]]
     hold_names, hold_values = map(list, zip(*HOLD_CHOICES))

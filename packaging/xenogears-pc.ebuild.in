@@ -5,12 +5,11 @@
 # vYYYY.MM.N through November 2026, then vYYYY.MM.DD.R), and the source is that release's xenogears-pc-<version>.tar.gz
 # asset: git archive of the tag, everything under xenogears-pc-<version>/.
 #
-# The package has no game data: the port reads the player's own disc. Like
-# the Ubuntu package (port/cmake/deb.cmake) it holds the one US executable,
-# which has both engines in it (-DXG_ENGINE=both), built Release with the
-# extras, in /usr/bin, each engine's state schema (xenogears.xgschema and
-# xenogears-enhanced.xgschema) in /usr/share/xenogears-pc and its licences in
-# /usr/share/doc.
+# The port reads the player's own disc. The package installs one executable
+# with both engines (-DXG_ENGINE=both), built Release with the extras, in
+# /usr/bin and its licences in /usr/share/doc. With US and JP tables it plays
+# both releases and installs four state schemas in /usr/share/xenogears-pc.
+# With US tables alone it plays US discs and installs two state schemas.
 #
 # Portage unpacks the matching audited link-tables archive beside the source.
 # The PC link checks the tables against the sources and compiler's objects.
@@ -67,17 +66,21 @@ python_check_deps() {
 }
 
 src_prepare() {
-	local tables="${WORKDIR}/link-tables/us"
-	local engine config plan
-	[[ -f ${tables}/asm-layout.json ]] || die "missing link tables: ${tables}/asm-layout.json"
-	for engine in original enhanced; do
-		config="${tables}/${engine}-linux-x86_64"
-		[[ -f ${config}/facts.json ]] || die "missing link tables: ${config}/facts.json"
-		plan=
-		for plan in "${config}"/srcdata/*.json; do
-			[[ -f ${plan} ]] && break
+	local regions=( us )
+	[[ -d ${WORKDIR}/link-tables/jp ]] && regions+=( jp )
+	local region tables engine config plan
+	for region in "${regions[@]}"; do
+		tables="${WORKDIR}/link-tables/${region}"
+		[[ -f ${tables}/asm-layout.json ]] || die "missing link tables: ${tables}/asm-layout.json"
+		for engine in original enhanced; do
+			config="${tables}/${engine}-linux-x86_64"
+			[[ -f ${config}/facts.json ]] || die "missing link tables: ${config}/facts.json"
+			plan=
+			for plan in "${config}"/srcdata/*.json; do
+				[[ -f ${plan} ]] && break
+			done
+			[[ -f ${plan} ]] || die "missing link tables: no source data plans in ${config}/srcdata"
 		done
-		[[ -f ${plan} ]] || die "missing link tables: no source data plans in ${config}/srcdata"
 	done
 	cmake_src_prepare
 	# The PC source list CMake requires (build/pc/sources.cmake).
@@ -103,6 +106,8 @@ src_configure() {
 	#    the port is an object library, which that setting does not change;
 	#    OFF below keeps it so for any library later added without a type.
 	unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
+	local releases=OFF
+	[[ -d ${WORKDIR}/link-tables/jp ]] && releases=ON
 	local mycmakeargs=(
 		-DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG"
 		-DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG"
@@ -110,6 +115,7 @@ src_configure() {
 		-DXG_VERSION=US
 		-DXG_ENGINE=both
 		-DXG_EXTRAS=ON
+		-DXG_BOTH_RELEASES="${releases}"
 		-DXG_LINK_FROM=tables
 		-DXG_LINK_TABLES="${WORKDIR}/link-tables"
 		-DXG_PACKAGE_VERSION="${PV}"

@@ -29,31 +29,39 @@ in both executables, which the packaged ones no longer hold, stay in the cache's
 crash-symbols folder for the newest 25 versions: tools/crash_symbols.py names a
 crash report's calls from them.
 
+With --discs and --both-releases, give both Disc 1 images. Each executable
+plays the US and the Japanese discs and comes with a state schema and link
+tables for each engine of each release. This is the US build. Leave out
+--region, including with --write-tables or --write-linux.
+
 With --discs and --write-tables DIR: those tables as files in DIR and nothing
 else (for a checkout of one's own: DIR is its port/link-tables), for the US
 release or, with --region jp and the JP Disc 1 image in --discs, the JP one.
+With --both-releases, DIR holds both us/ and jp/.
 
-With --discs and --write-linux DIR: one region's Linux tarball and its
-.sha256 (--region, default us; for jp, the JP Disc 1 image in --discs), built
-in the Linux builder with the release's configuration and packaged as the
-release's is (the one executable with both engines, its payload audit, each
-engine's state schema checked against it), in DIR and nothing else. It is no
-release asset: the releases' Linux tarball is US. The release run keeps a JP
-one beside its save-state corpus, so the state-compat gate loads states both
-ways in JP too (tools/state_corpus.py release --build).
+With --discs and --write-linux DIR: one Linux tarball and its .sha256 in DIR
+and nothing else. It holds one release (--region, default us) or, with
+--both-releases, both. It is built in the Linux builder with the release's
+configuration and packaged as the release's is (the one executable with both
+engines, its payload audit, each engine's state schema checked against it).
+It is no release asset. By default the release's Linux tarball is US. The
+release run keeps a JP one beside its save-state corpus, so the state-compat
+gate loads states both ways in JP too (tools/state_corpus.py release --build).
 
-Without --discs: the Linux and Windows executables of one region (--region,
-default us; --only linux or windows for one of them), built in the same
-builders from link tables: --tables FILE, a release's link-tables.tar.gz, else
-the checkout's own port/link-tables. No disc is read and none is needed. It is
-not the release: there is no payload audit without the images, so nothing is
-packaged. The executables go into new folders of --out with their SHA-256
-beside them, and each is compared with the one both engines' tables record:
-with the same sources it must be the same bytes, which passed the audit when
-the tables were made (a difference is a failure). With other sources there is
-nothing to compare, which --reproduce turns into a failure. The default cache
-gets the builders (and for Windows the pinned library sources) when it has
-none (Docker, network); a cache named with --cache is never fetched into.
+Without --discs, build the Linux and Windows executables in the same builders
+from a release's link-tables.tar.gz (--tables FILE) or the checkout's own
+port/link-tables. With both US and JP layouts, each executable plays both
+releases. Otherwise the default is US. Use --region us or --region jp to
+build one release. Use --only linux or --only windows to build one platform.
+No disc is read. Without the images there is no payload audit or packaging.
+The executables go into new folders of --out with their SHA-256 beside them,
+and each is compared with the one every engine's tables record. For the same
+releases and sources it must be the same bytes, which passed the audit when
+the tables were made (a difference is a failure). With other sources or
+releases there is nothing to compare, which --reproduce turns into a failure.
+The default cache gets the builders (and for Windows the pinned library
+sources) when it has none (Docker, network). A cache named with --cache is
+never fetched into.
 """
 
 from __future__ import annotations
@@ -73,6 +81,8 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -108,6 +118,7 @@ ENGINES = ("original", "enhanced")
 EXECUTABLE = {"linux": "bin/xenogears", "windows": "xenogears.exe"}  # what the build of both engines installs
 SCHEMAS = {"linux": ("share/xenogears-pc/xenogears.xgschema", "share/xenogears-pc/xenogears-enhanced.xgschema"),
            "windows": ("xenogears.xgschema", "xenogears-enhanced.xgschema")}  # the Original's, the Enhanced's
+JP_SCHEMAS = {"linux": linux_release.JP_SCHEMAS, "windows": windows_release.JP_SCHEMAS}
 # An executable of the Enhanced engine alone and a desktop entry for one, which the releases with an executable
 # per engine held: never in a release now, so a stage or a package that holds one is refused.
 ENGINE_ALONE = {"linux": ("bin/xenogears-enhanced", "share/applications/xenogears-enhanced.desktop"),
@@ -279,8 +290,18 @@ def host_sandbox(work: Path, cwd: Path, *inputs: Path) -> list[str]:
             "--chdir", str(cwd), "--"]
 
 
+def extract_and_configure(work: Path, tree: Path, python: Path, images: dict[str, Path]) -> None:
+    """Check and extract each Disc 1 image, then configure all the regions together."""
+    command = [*host_sandbox(work, tree, python, *(image.parent for image in images.values())),
+               python / "bin/python3", "-E", "-s", "-B"]
+    for region, image in images.items():
+        run(*command, "tools/extract.py", region, "--image", image, "--check-image")
+    run(*command, "tools/configure.py", *images)
+
+
 def build_windows(work: Path, tree: Path, cache: Path, python: Path, ubuntu: Path, mingw: Path,
-                  discs: Path, tag: str, pending: Path, makensis: str | None, tables: Path) -> None:
+                  discs: Path, tag: str, pending: Path, makensis: str | None, tables: Path,
+                  both_releases: bool = False) -> None:
     """The Windows assets, built in the Windows builder; each engine's link tables into tables/<engine>/, each with
     the SHA-256 of the one executable's installed bytes; and that executable as it was linked, work/UNSTRIPPED."""
     env = dict(os.environ, PATH=os.pathsep.join([str(python / "bin"), os.environ.get("PATH", os.defpath)]))
@@ -291,7 +312,7 @@ def build_windows(work: Path, tree: Path, cache: Path, python: Path, ubuntu: Pat
         "bash", tree / "packaging/build-windows-zip.sh", "--installer",
         "--makensis", makensis, "--discs", discs, "--cache", cache, "--version", tag,
         "--out", pending, "--scratch", work, "--builder", mingw, "--tables-out", tables,
-        "--unstripped", work / UNSTRIPPED, env=env)
+        "--unstripped", work / UNSTRIPPED, *(["--both-releases"] if both_releases else []), env=env)
 
 
 def windows_builder(mingw: Path, work: Path, cache: Path, *command) -> None:
@@ -305,42 +326,60 @@ def windows_builder(mingw: Path, work: Path, cache: Path, *command) -> None:
         "--setenv", "GIT_CEILING_DIRECTORIES", "/work/w", "--chdir", "/work/w/tree", "--", *command)
 
 
-def windows_executable(work: Path, mingw: Path, cache: Path, region: str, *, audit: bool, tables: bool) -> Path:
-    """The Windows executable of one region, which holds both engines, built in work/tree by tools/build_windows.sh
+def windows_executable(work: Path, mingw: Path, cache: Path, region: str, *, audit: bool, tables: bool,
+                       both_releases: bool = False) -> Path:
+    """The Windows executable with both engines, built in work/tree by tools/build_windows.sh
     --dist --engine both in the Windows builder (with the payload audit, or without for a tree that has no disc
     images; with each engine's link tables written, or not), installed into work/windows-stage; that folder, which
     must hold the executable and each engine's state schema, and no executable of one engine."""
     options = [*(["--jp"] if region == "jp" else []), "--dist", *([] if audit else ["--no-audit"]),
                *(["--write-tables"] if tables else []), "--engine", "both"]
+    if both_releases:
+        options.append("--both-releases")
     windows_builder(mingw, work, cache, "bash", "/work/w/tree/tools/build_windows.sh", *options, "/work/w/windows-stage")
     stage = work / "windows-stage"
-    staged_executable(stage, "windows")
+    # A build for its tables can hold four parts. Read its cache before checking the stage, as linux_tables does.
+    folder = work / "tree/build/pc" / WINDOWS_BUILD.format(region=region)
+    four_part = four_part_build(folder)
+    if both_releases or not tables:
+        check_releases("Windows", both_releases, four_part)
+    staged_executable(stage, "windows", four_part=four_part)
     return stage
 
 
-def build_linux(work: Path, tree: Path, python: Path, ubuntu: Path, image: Path, tag: str,
-                deb: str, pending: Path, digest: str) -> Path:
+def check_releases(platform: str, both_releases: bool, four_part: bool) -> None:
+    if both_releases and not four_part:
+        raise ReleaseError(f"--both-releases requested but the {platform} build does not hold all four parts")
+    if four_part and not both_releases:
+        raise ReleaseError(f"the {platform} build holds all four parts without --both-releases")
+
+
+def build_linux(work: Path, tree: Path, python: Path, ubuntu: Path, images: dict[str, Path], tag: str,
+                deb: str, pending: Path, digest: str, both_releases: bool = False) -> Path:
     """Record both engines' tables against the audited DEB and tarball executable."""
-    for argv in (("tools/extract.py", "us", "--image", image, "--check-image"), ("tools/configure.py", "us")):
-        run(*host_sandbox(work, tree, python, image.parent), python / "bin/python3", "-E", "-s", "-B", *argv)
-    count = release_inputs.module_count(tree, "us")
+    extract_and_configure(work, tree, python, images)
+    count = sum(release_inputs.module_count(tree, region) for region in images)
     print(f"Linux release: {count} checked module images", flush=True)
     build = work / "linux"
     build.mkdir()
-    builder(ubuntu, tree, build, "/bin/bash", "/work/source/packaging/build-linux-release.sh", tag, deb, out=pending)
+    builder(ubuntu, tree, build, "/bin/bash", "/work/source/packaging/build-linux-release.sh", tag, deb,
+            *(["--both-releases"] if both_releases else []), out=pending)
     folder = build / "both"
-    installed = sha256(staged_executable(build / "us-stage"))
+    four_part = four_part_build(folder)
+    check_releases("Linux", both_releases, four_part)
+    installed = sha256(staged_executable(build / "us-stage", four_part=four_part))
     tarball = pending / linux_release.release_names(tag)["tarball"]
-    if sha256(staged_executable(build / "stage/usr")) != installed or packaged_executable(tarball) != installed:
+    if (sha256(staged_executable(build / "stage/usr", four_part=four_part)) != installed
+            or packaged_executable(tarball, four_part=four_part) != installed):
         raise ReleaseError(f"the Linux build's {EXECUTABLE['linux']} differs from the bytes packaged in "
                            f"{deb} or {tarball.name}")
-    four_part = four_part_build(folder)
     record_tables(engine_folders(folder, four_part), "linux", "us", installed, digest, four_part)
     print(f"Link tables: us linux {installed} ({count} module images; the audited package executable)", flush=True)
     return folder
 
 
-def build_steamdeck(work: Path, tree: Path, cache: Path, root: Path, tag: str, pending: Path) -> None:
+def build_steamdeck(work: Path, tree: Path, cache: Path, root: Path, tag: str, pending: Path,
+                    four_part: bool = False) -> None:
     """The Steam Deck's archive and its .sha256 into pending: the Linux tarball just made there, and SDL3 and dav1d
     built in their own builder (packaging/build-steamdeck-libs.sh: the pinned sources from the cache, no network)."""
     build = work / "steamdeck"
@@ -353,8 +392,9 @@ def build_steamdeck(work: Path, tree: Path, cache: Path, root: Path, tag: str, p
         "--", "/bin/bash", "/work/source/packaging/build-steamdeck-libs.sh")
     linux = pending / linux_release.release_names(tag)["tarball"]
     made = steamdeck_release.package(tag, linux, build / "libs", pending)
-    if packaged_executable(Path(made["tarball"])) != packaged_executable(linux):
-        raise ReleaseError(f"{Path(made['tarball']).name} holds another executable than {linux.name}")
+    deck = Path(made["tarball"])
+    if packaged_executable(deck, four_part=four_part) != packaged_executable(linux, four_part=four_part):
+        raise ReleaseError(f"{deck.name} holds another executable than {linux.name}")
     for line in made["program"]:
         print(f"Steam Deck: {line}", flush=True)
 
@@ -381,21 +421,30 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def engine_alone(platform: str, paths) -> list[str]:
-    """Those of these paths that are an executable of the Enhanced engine alone or a desktop entry for one
-    (ENGINE_ALONE), on Windows in whatever case the name is written: it is the same file there."""
+def required_files(platform: str, paths, four_part: bool, found: str) -> tuple[str, ...]:
+    """Refuse a second executable and any schemas of a release the executable doesn't hold. On Windows the
+    same name in another case is the same file. Return the files the stage or package must hold."""
     fold = str.casefold if platform == "windows" else str
-    alone = {fold(rel) for rel in ENGINE_ALONE[platform]}
-    return sorted(path for path in paths if fold(path) in alone)
+    alone, unexpected = [], []
+    for path in paths:
+        name = fold(path)
+        if name in ENGINE_ALONE[platform]:
+            alone.append(path)
+        if not four_part and name in JP_SCHEMAS[platform]:
+            unexpected.append(path)
+    if alone:
+        raise ReleaseError(f"{found} {', '.join(sorted(alone))}: a release holds one executable with both engines")
+    if unexpected:
+        raise ReleaseError(f"{found} {', '.join(sorted(unexpected))}: Japanese schemas are for a four-part build")
+    return (EXECUTABLE[platform], *SCHEMAS[platform], *(JP_SCHEMAS[platform] if four_part else ()))
 
 
-def staged_executable(stage: Path, platform: str = "linux") -> Path:
+def staged_executable(stage: Path, platform: str = "linux", four_part: bool = False) -> Path:
     """The one executable in a builder's stage. Each engine's state schema must be there with it, and a stage
     that holds an executable of one engine is refused: a release holds the one executable and no other."""
     who = "the Windows builder" if platform == "windows" else "the builder"
-    if alone := engine_alone(platform, (path.relative_to(stage).as_posix() for path in stage.rglob("*"))):
-        raise ReleaseError(f"{who} left {', '.join(alone)}: a release holds one executable with both engines")
-    for rel in (EXECUTABLE[platform], *SCHEMAS[platform]):
+    paths = (path.relative_to(stage).as_posix() for path in stage.rglob("*"))
+    for rel in required_files(platform, paths, four_part, f"{who} left"):
         path = stage / rel
         if path.is_symlink() or not path.is_file() or not path.stat().st_size:
             raise ReleaseError(f"{who} left no {rel}")
@@ -428,10 +477,12 @@ def audit(ubuntu: Path, tree: Path, build: Path, region: str, count: int, four_p
     return lines[1]
 
 
-def record(folder: Path, file: str, digest_: str, sources: str) -> None:
+def record(folder: Path, file: str, digest_: str, sources: str, four_part: bool = False) -> None:
     """executable.json beside a build's link tables: the executable it made of them, audited."""
-    (folder / "link-tables" / RECORD).write_text(
-        json.dumps({"version": 1, "file": file, "sha256": digest_, "sources": sources}, sort_keys=True) + "\n")
+    entry = {"version": 1, "file": file, "sha256": digest_, "sources": sources}
+    if four_part:
+        entry["releases"] = REGIONS
+    (folder / "link-tables" / RECORD).write_text(json.dumps(entry, sort_keys=True) + "\n")
 
 
 def jp_part(engine: str) -> str:
@@ -534,22 +585,25 @@ def record_tables(folders: dict[str, Path], platform: str, region: str, made: st
             raise ReleaseError(f"the {platform.title()} build's link tables of the {what} engine are {got!r}, "
                                f"not {want!r}")
     for key, *_ in parts:
-        record(folders[key], EXECUTABLE[platform], made, digest)
+        record(folders[key], EXECUTABLE[platform], made, digest, four_part=four_part)
 
 
-def linux_tables(work: Path, tree: Path, ubuntu: Path, tag: str, digest: str, region: str = "us") -> list[Path]:
-    """The Linux executable of one region built for its link tables, audited and recorded with each engine's
-    tables; its build folder, from which tools/link_tables.py takes both sets."""
+def linux_tables(work: Path, tree: Path, ubuntu: Path, tag: str, digest: str, region: str = "us",
+                 both_releases: bool = False) -> list[Path]:
+    """The Linux executable built for its link tables, audited and recorded with each engine's tables.
+    Return its build folder, from which tools/link_tables.py takes all the sets."""
     count = release_inputs.module_count(tree, region)
     build = work / "tables"
     build.mkdir()
     builder(ubuntu, tree, build, "/bin/bash", "/work/source/packaging/build-linux-executables.sh", region, tag,
-            "--write-tables")
-    exe = staged_executable(build / f"{region}-stage")
+            "--write-tables", *(["--both-releases"] if both_releases else []))
     folder = build / LINUX_BUILD.format(region=region)
     # The build around the four parts (its cache says XG_BOTH_RELEASES) holds the Japanese release's engines too: it
     # is audited against both discs' images, and its tables are all four sets.
     four_part = four_part_build(folder)
+    if both_releases:
+        check_releases("Linux", both_releases, four_part)
+    exe = staged_executable(build / f"{region}-stage", four_part=four_part)
     if four_part:
         count = sum(release_inputs.module_count(tree, part) for part in REGIONS)
     verdict = audit(ubuntu, tree, build, region, count, four_part)
@@ -614,16 +668,15 @@ def gather_tables(work: Path, tree: Path, python: Path, builds: list[Path], regi
     return staged
 
 
-def check_package(name: str, platform: str, entries: set[str], files: set[str]) -> None:
+def check_package(name: str, platform: str, entries: set[str], files: set[str], four_part: bool = False) -> None:
     """What a package holds under its one folder (entries: every path there; files: the regular files among
     them): the executable and each engine's state schema, and no executable or desktop entry of one engine."""
-    if alone := engine_alone(platform, entries):
-        raise ReleaseError(f"{name} holds {', '.join(alone)}: a release holds one executable with both engines")
-    if missing := [rel for rel in (EXECUTABLE[platform], *SCHEMAS[platform]) if rel not in files]:
+    required = required_files(platform, entries, four_part, f"{name} holds")
+    if missing := [rel for rel in required if rel not in files]:
         raise ReleaseError(f"{name} holds no {', '.join(missing)}")
 
 
-def packaged_windows(archive: Path, tag: str) -> str:
+def packaged_windows(archive: Path, tag: str, four_part: bool = False) -> str:
     """SHA-256 of the executable in the release's .zip, by its name under the one folder; the .zip must hold each
     engine's state schema with it and no second executable (check_package)."""
     import zipfile
@@ -632,7 +685,7 @@ def packaged_windows(archive: Path, tag: str) -> str:
         with zipfile.ZipFile(archive) as packed:
             listed = {name.removeprefix(f"{top}/") for name in packed.namelist() if name.startswith(f"{top}/")}
             check_package(archive.name, "windows", {name.rstrip("/") for name in listed},
-                          {name for name in listed if not name.endswith("/")})
+                          {name for name in listed if not name.endswith("/")}, four_part=four_part)
             return hashlib.sha256(packed.read(f"{top}/{EXECUTABLE['windows']}")).hexdigest()
     except (zipfile.BadZipFile, KeyError) as error:
         raise ReleaseError(f"could not read {archive.name}: {error}") from error
@@ -668,6 +721,20 @@ def pack_tables(staged: Path, pending: Path, tag: str) -> None:
         sums.unlink(missing_ok=True)
 
 
+def table_layouts(asset: Path | None) -> set[str]:
+    """Find the layouts for choosing output names. Only unpack_tables validates and extracts an archive."""
+    if asset is None:
+        return {region for region in REGIONS if (ROOT / release_inputs.TABLES / region / "asm-layout.json").is_file()}
+    if not asset.is_file():
+        raise ReleaseError(f"--tables {asset}: no such file")
+    try:
+        with tarfile.open(asset) as archive:
+            names = {Path(member.name) for member in archive if member.isfile()}
+    except (tarfile.TarError, EOFError, OSError) as error:
+        raise ReleaseError(f"--tables {asset}: not a link tables archive ({error})") from error
+    return {region for region in REGIONS if Path(TABLES_FOLDER) / region / "asm-layout.json" in names}
+
+
 def unpack_tables(asset: Path, tree: Path) -> None:
     """A release's link tables into the private copy's port/link-tables, in place of any it has. Only folders and
     regular files under link-tables/ are taken; anything else in the archive is a refusal."""
@@ -687,7 +754,7 @@ def unpack_tables(asset: Path, tree: Path) -> None:
         raise ReleaseError(f"--tables {asset}: not a link tables archive ({error})") from error
 
 
-def packaged_executable(tarball: Path) -> str:
+def packaged_executable(tarball: Path, four_part: bool = False) -> str:
     """SHA-256 of the executable in the Linux tarball, by its name under the one folder; the tarball must hold
     each engine's state schema with it and no executable or desktop entry of one engine (check_package)."""
     entries, files, found = set(), set(), None
@@ -707,7 +774,7 @@ def packaged_executable(tarball: Path) -> str:
                         found = hashlib.file_digest(archive.extractfile(member), "sha256").hexdigest()
     except (tarfile.TarError, EOFError) as error:
         raise ReleaseError(f"could not read {tarball.name}: {error}") from error
-    check_package(tarball.name, "linux", entries, files)
+    check_package(tarball.name, "linux", entries, files, four_part=four_part)
     return found
 
 
@@ -780,31 +847,44 @@ def install_tables(staged: Path, dest: Path) -> None:
         print(target)
 
 
-def compare(got: str, tables: Path, digest: str, reproduce: bool, what: str, platform: str = "linux") -> list[str]:
-    """The executable made (its SHA-256) against the one each engine's tables record, since it was linked from
-    both sets; the lines to print, or ReleaseError when the same sources gave other bytes or the record is of
-    another file, or with reproduce when a set gives nothing to compare."""
+def compare(got: str, tables: Path, digest: str, reproduce: bool, what: str, platform: str = "linux",
+            four_part: bool = False) -> list[str]:
+    """Compare the executable with every set it links from. tables is the selected region's folder,
+    us/ beside jp/ for a four-part build. With reproduce, each set must have a comparable record."""
     name = EXECUTABLE[platform]
     lines, failures = [], []
-    for engine in ENGINES:
+    for _, region, engine, label in table_parts("us", four_part):
+        folder = tables.parent / region if four_part else tables
         try:
-            recorded = json.loads((tables / TABLES_CONFIG[platform].format(engine=engine) / RECORD).read_text())
+            recorded = json.loads((folder / TABLES_CONFIG[platform].format(engine=engine) / RECORD).read_text())
             want, sources, file = recorded["sha256"], recorded["sources"], recorded["file"]
+            both = "releases" in recorded
+            if both and recorded["releases"] != list(REGIONS):
+                raise ValueError("invalid releases in executable record")
         except (OSError, ValueError, KeyError, TypeError):
             want = sources = file = None
+        else:
+            if both != four_part:
+                held = "both releases" if both else "one release"
+                line = f"{name} {got} ({label} engine): nothing to compare (the tables record an executable of {held})"
+                if reproduce:
+                    failures.append(f"--reproduce: {line}")
+                else:
+                    lines.append(line)
+                continue
         if sources != digest:
-            lines.append(f"{name} {got}: nothing to compare (the {engine} engine's tables record "
+            lines.append(f"{name} {got}: nothing to compare (the {label} engine's tables record "
                          + ("no executable)" if sources is None else "an executable of other sources)"))
             if reproduce:
-                failures.append(f"--reproduce: the {engine} engine's tables record no {name} built from these "
+                failures.append(f"--reproduce: the {label} engine's tables record no {name} built from these "
                                 "sources")
         elif file != name:
-            failures.append(f"the {engine} engine's tables record {file} for these same sources, not {name}")
+            failures.append(f"the {label} engine's tables record {file} for these same sources, not {name}")
         elif want == got:
-            lines.append(f"{name} {got}: the bytes of the disc-backed build the {engine} engine's tables were made "
+            lines.append(f"{name} {got}: the bytes of the disc-backed build the {label} engine's tables were made "
                          "with (payload audit passed there)")
         else:
-            failures.append(f"{name} is {got}, but the {engine} engine's tables record {want} for these same "
+            failures.append(f"{name} is {got}, but the {label} engine's tables record {want} for these same "
                             f"sources: {what}")
     if failures:
         raise ReleaseError("; ".join(failures))
@@ -853,10 +933,14 @@ def promote(pending: Path, out: Path, names: list[str]) -> None:
 
 
 def build_free(args, cache: Path, ubuntu: Path, mingw: Path, tag: str) -> None:
-    """The Linux and Windows executables of one region from link tables: no disc is read."""
+    """Build from link tables for both releases when available, unless a single region was requested."""
+    layouts = table_layouts(args.tables)
+    four_part = args.region is None and layouts == set(REGIONS)
+    region = args.region or "us"
     platforms = (args.only,) if args.only else PLATFORMS
     folders = {"linux": linux_release.release_names(tag)["folder"], "windows": windows_release.release_names(tag)["folder"]}
-    sums = f"{linux_release.PACKAGE}-{linux_release.release_names(tag)['version']}-{args.region}-executables.sha256"
+    suffix = "" if four_part else f"-{region}"
+    sums = f"{linux_release.PACKAGE}-{linux_release.release_names(tag)['version']}{suffix}-executables.sha256"
     names = [folders[platform] for platform in platforms] + [sums]
     out = args.out.absolute()
     check_out(out, names)
@@ -864,12 +948,10 @@ def build_free(args, cache: Path, ubuntu: Path, mingw: Path, tag: str) -> None:
         raise ReleaseError(f"--out {out} overlaps {cache}")
     if ROOT.is_relative_to(out.resolve()):
         raise ReleaseError(f"--out {out} contains the source checkout")
-    if args.tables is None and not (ROOT / release_inputs.TABLES / args.region / "asm-layout.json").is_file():
-        raise ReleaseError(f"this checkout has no link tables for {args.region} ({release_inputs.TABLES}): give a "
+    if args.tables is None and region not in layouts:
+        raise ReleaseError(f"this checkout has no link tables for {region} ({release_inputs.TABLES}): give a "
                            f"release's with --tables ({tables_asset(tag)} of the release this checkout is), "
                            "or build from your disc (--discs)")
-    if args.tables is not None and not args.tables.is_file():
-        raise ReleaseError(f"--tables {args.tables}: no such file")
     if "linux" in platforms and not (ubuntu / UBUNTU_MARK).is_file():
         raise ReleaseError(f"the build cache has no Linux builder. Run bash build-release.sh --fetch-only --cache {cache}")
     if "windows" in platforms:
@@ -892,27 +974,33 @@ def build_free(args, cache: Path, ubuntu: Path, mingw: Path, tag: str) -> None:
         digest = release_inputs.tree_digest(tree)
         if args.tables is not None:
             unpack_tables(args.tables.resolve(), tree)
-            if not (tree / release_inputs.TABLES / args.region / "asm-layout.json").is_file():
-                raise ReleaseError(f"--tables {args.tables}: it holds no tables for {args.region}")
-        tables = tree / release_inputs.TABLES / args.region
+            for part_region in REGIONS if four_part else (region,):
+                if not (tree / release_inputs.TABLES / part_region / "asm-layout.json").is_file():
+                    raise ReleaseError(f"--tables {args.tables}: it holds no tables for {part_region}")
+        tables = tree / release_inputs.TABLES / region
         stages, verdicts, lines = {}, [], []
         if "linux" in platforms:
             builder(ubuntu, tree, build_dir, "python3", "-I", "-B", "/work/source/tools/pc_sources.py", writable=True)
             builder(ubuntu, tree, build_dir, "/bin/bash", "/work/source/packaging/build-linux-executables.sh",
-                    args.region, tag)
-            stages["linux"] = build_dir / f"{args.region}-stage"
-            made = sha256(staged_executable(stages["linux"]))
+                    region, tag, *(["--both-releases"] if four_part else []))
+            stages["linux"] = build_dir / f"{region}-stage"
+            made = sha256(staged_executable(stages["linux"], four_part=four_part))
             verdicts += compare(made, tables, digest, args.reproduce,
-                                "the build is not reproduced (another builder image?)")
+                                "the build is not reproduced (another builder image?)", four_part=four_part)
             lines.append(f"{made}  {folders['linux']}/{EXECUTABLE['linux']}\n")
         if "windows" in platforms:
-            if not all((tables / TABLES_CONFIG["windows"].format(engine=engine) / "facts.json").is_file()
-                       for engine in ENGINES):
-                raise ReleaseError(f"the tables hold no Windows tables for {args.region} (--only linux builds Linux alone)")
-            stages["windows"] = windows_executable(work, mingw, cache, args.region, audit=False, tables=False)
+            for _, part_region, engine, _ in table_parts(region, four_part):
+                config = TABLES_CONFIG["windows"].format(engine=engine)
+                if not (tables.parent / part_region / config / "facts.json").is_file():
+                    missing = f" ({config}/facts.json)" if four_part else ""
+                    raise ReleaseError(f"the tables hold no Windows tables for {part_region}{missing} "
+                                       "(--only linux builds Linux alone)")
+            stages["windows"] = windows_executable(work, mingw, cache, region, audit=False, tables=False,
+                                                   both_releases=four_part)
             made = sha256(stages["windows"] / EXECUTABLE["windows"])
             verdicts += compare(made, tables, digest, args.reproduce,
-                                "the build is not reproduced (another builder image?)", platform="windows")
+                                "the build is not reproduced (another builder image?)", platform="windows",
+                                four_part=four_part)
             lines.append(f"{made}  {folders['windows']}/{EXECUTABLE['windows']}\n")
         check_out(out, names)
         out.mkdir(parents=True, exist_ok=True)
@@ -936,11 +1024,25 @@ def build_free(args, cache: Path, ubuntu: Path, mingw: Path, tag: str) -> None:
         print(path)
 
 
-def build_tables(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str) -> None:
-    """The link tables of one region's Linux and Windows executables, from the disc, into --write-tables; no
-    asset."""
+def prepare_disc_inputs(discs: Path, region: str, both_releases: bool,
+                        fetch_tools: Callable[[], None] | None) -> dict[str, Path]:
+    """Find the requested Disc 1 images, then fill the default cache if the fetch was deferred."""
+    images = {region: release_inputs.disc_image(ROOT, discs, region)}
+    if both_releases:
+        try:
+            images["jp"] = release_inputs.disc_image(ROOT, discs, "jp")
+        except release_inputs.InputError as error:
+            raise ReleaseError(f"--both-releases needs the Japanese Disc 1 image: {error}") from error
+    if fetch_tools is not None:
+        fetch_tools()
+    return images
+
+
+def build_tables(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str, *,
+                 fetch_tools: Callable[[], None] | None = None) -> None:
+    """The link tables of the Linux and Windows executables from disc, into --write-tables. No asset."""
     discs = args.discs.resolve()
-    image = release_inputs.disc_image(ROOT, discs, args.region)
+    images = prepare_disc_inputs(discs, args.region, args.both_releases, fetch_tools)
     dest = args.write_tables.absolute()
     if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
         raise ReleaseError(f"--write-tables {dest}: expected a folder")
@@ -959,29 +1061,27 @@ def build_tables(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag
         (work / "tmp").mkdir()
         release_inputs.copy_tree(ROOT, tree, work, cache, discs)
         digest = release_inputs.tree_digest(tree)
-        for argv in (("tools/extract.py", args.region, "--image", image, "--check-image"),
-                     ("tools/configure.py", args.region)):
-            run(*host_sandbox(work, tree, python, image.parent), python / "bin/python3", "-E", "-s", "-B", *argv)
-        builds = linux_tables(work, tree, ubuntu, tag, digest, region=args.region)
-        stage = windows_executable(work, mingw, cache, args.region, audit=True, tables=True)
+        extract_and_configure(work, tree, python, images)
+        builds = linux_tables(work, tree, ubuntu, tag, digest, region=args.region, both_releases=args.both_releases)
+        stage = windows_executable(work, mingw, cache, args.region, audit=True, tables=True,
+                                   both_releases=args.both_releases)
         folder = tree / "build/pc" / WINDOWS_BUILD.format(region=args.region)
         made = sha256(stage / EXECUTABLE["windows"])
         four_part = same_parts(four_part_build(builds[0]), four_part_build(folder))
         windows_tables({key: (part, made) for key, part in engine_folders(folder, four_part).items()}, args.region,
                        digest, four_part=four_part)
-        builds.append(folder)  # the build of both engines: tools/link_tables.py takes both of its sets
+        builds.append(folder)  # tools/link_tables.py takes all the sets from each build
         install_tables(gather_tables(work, tree, python, builds, args.region, four_part=four_part), dest)
 
 
-def build_linux_tarball(args, cache: Path, python: Path, ubuntu: Path, tag: str) -> None:
-    """One region's Linux tarball and its .sha256 from that region's disc, into --write-linux: the executable with
-    both engines built in the Linux builder as the release's tables build builds it
-    (packaging/build-linux-executables.sh, the release's configuration and version), then packaged by
-    linux_release.py as build-linux-release.sh packages the release's (the executable's payload audit, each
-    engine's state schema against it). No asset."""
+def build_linux_tarball(args, cache: Path, python: Path, ubuntu: Path, tag: str, *,
+                        fetch_tools: Callable[[], None] | None = None) -> None:
+    """One Linux tarball and its .sha256 from disc, into --write-linux. Build the executable as for the link
+    tables, then package it with linux_release.py as for a release, with the payload audit and each engine's
+    state schema checked against the executable. No release asset."""
     region = args.region
     discs = args.discs.resolve()
-    image = release_inputs.disc_image(ROOT, discs, region)
+    images = prepare_disc_inputs(discs, region, args.both_releases, fetch_tools)
     dest = args.write_linux.absolute()
     names = [linux_release.release_names(tag)[key] for key in ("tarball", "sha256")]
     check_out(dest, names)
@@ -1001,17 +1101,19 @@ def build_linux_tarball(args, cache: Path, python: Path, ubuntu: Path, tag: str)
         for folder in (pending, build_dir, work / "tmp"):
             folder.mkdir()
         release_inputs.copy_tree(ROOT, tree, work, cache, discs, dest)
-        for argv in (("tools/extract.py", region, "--image", image, "--check-image"),
-                     ("tools/configure.py", region)):
-            run(*host_sandbox(work, tree, python, image.parent), python / "bin/python3", "-E", "-s", "-B", *argv)
-        count = release_inputs.module_count(tree, region)
-        print(f"Linux {region} tarball: {count} checked module images", flush=True)
-        builder(ubuntu, tree, build_dir, "/bin/bash", "/work/source/packaging/build-linux-executables.sh", region, tag)
-        stage = build_dir / f"{region}-stage"
-        staged_executable(stage)
+        extract_and_configure(work, tree, python, images)
+        count = sum(release_inputs.module_count(tree, part) for part in images)
+        what = "tarball for both releases (US and JP)" if args.both_releases else f"{region} tarball"
+        print(f"Linux {what}: {count} checked module images", flush=True)
+        builder(ubuntu, tree, build_dir, "/bin/bash", "/work/source/packaging/build-linux-executables.sh", region, tag,
+                *(["--both-releases"] if args.both_releases else []))
+        folder = LINUX_BUILD.format(region=region)
+        four_part = four_part_build(build_dir / folder)
+        check_releases("Linux", args.both_releases, four_part)
+        staged_executable(build_dir / f"{region}-stage", four_part=four_part)
         builder(ubuntu, tree, build_dir, "python3", "-I", "-B", "/work/source/packaging/linux_release.py", "package",
                 "--tag", tag, "--stage", f"/work/build/{region}-stage", "--out-dir", "/work/out", "--ver", region,
-                "--build", f"/work/build/{LINUX_BUILD.format(region=region)}", out=pending)
+                "--build", f"/work/build/{folder}", out=pending)
         promote(pending, dest, names)
 
 
@@ -1027,10 +1129,11 @@ def keep_crash_symbols(cache: Path, tag: str, linux: Path, windows: Path) -> Non
               "crash reports stay unnamed", file=sys.stderr)
 
 
-def build(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str) -> None:
+def build(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str, *,
+          fetch_tools: Callable[[], None] | None = None) -> None:
     names, deb = asset_names(tag)
     discs = args.discs.resolve()
-    image = release_inputs.disc_image(ROOT, discs, "us")
+    images = prepare_disc_inputs(discs, "us", args.both_releases, fetch_tools)
     out = args.out.absolute()
     check_out(out, names)
     for folder in (discs, cache):
@@ -1057,16 +1160,19 @@ def build(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str) 
         digest = release_inputs.tree_digest(tree)
         windows = work / "windows-tables"
         windows.mkdir()
-        build_windows(work, tree, cache, python, ubuntu, mingw, discs, tag, pending, makensis, windows)
-        linux = build_linux(work, tree, python, ubuntu, image, tag, deb, pending, digest)
-        build_steamdeck(work, tree, cache, steamdeck, tag, pending)
+        build_windows(work, tree, cache, python, ubuntu, mingw, discs, tag, pending, makensis, windows,
+                      both_releases=args.both_releases)
+        linux = build_linux(work, tree, python, ubuntu, images, tag, deb, pending, digest,
+                            both_releases=args.both_releases)
+        build_steamdeck(work, tree, cache, steamdeck, tag, pending, four_part=args.both_releases)
         builds = [linux]
         archive = windows_release.release_names(tag)["zip"]
         # packaging/build-windows-zip.sh --tables-out: each engine's tables in a folder of its own, each with the
         # SHA-256 of the one executable's installed bytes; from a build of both releases the Japanese pair besides
         found, four_part = windows_table_sets(windows)
-        packaged = packaged_windows(pending / archive, tag)
+        packaged = packaged_windows(pending / archive, tag, four_part=four_part)
         four_part = same_parts(four_part_build(builds[0]), four_part)
+        check_releases("Windows", args.both_releases, four_part)
         windows_tables(found, "us", digest, packaged, archive, four_part=four_part)
         builds += [folder for folder, _ in found.values()]
         pack_tables(gather_tables(work, tree, python, builds, "us", four_part=four_part), pending, tag)
@@ -1078,22 +1184,26 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="build-release.sh", description=__doc__)
     parser.add_argument("--fetch-only", action="store_true", help="prepare the cache without disc input")
     parser.add_argument("--cache", type=Path, help=f"dependency cache (default {DEFAULT_CACHE})")
-    parser.add_argument("--discs", type=Path, help="folder holding the US Disc 1 image, or the "
-                        "JP Disc 1 image with --region jp for --write-tables or --write-linux. "
-                        "Without --discs, build Linux and Windows executables from link tables "
-                        "(use --only to select one platform). Nothing is packaged in this mode.")
+    parser.add_argument("--discs", type=Path, help="folder holding the US Disc 1 image or both Disc 1 images "
+                        "with --both-releases. For the JP release alone, give the JP Disc 1 image with --region jp "
+                        "for --write-tables or --write-linux. Without --discs, build Linux and Windows executables "
+                        "from link tables (use --only to select one platform). Nothing is packaged in this mode.")
+    parser.add_argument("--both-releases", action="store_true",
+                        help="with --discs: executables that play the US and the Japanese discs "
+                        "(needs both Disc 1 images). Also works with --write-tables or --write-linux. "
+                        "Leave out --region.")
     parser.add_argument("--write-tables", type=Path, metavar="DIR",
                         help="with --discs: write Linux and Windows link tables as files into DIR (a checkout's "
-                        "port/link-tables) and build no asset")
+                        "port/link-tables) and build no asset. With --both-releases, write both us/ and jp/.")
     parser.add_argument("--write-linux", type=Path, metavar="DIR",
-                        help="with --discs: build one region's Linux tarball and its .sha256 into DIR, packaged as the "
-                        "release's, and no asset (the state-compat gate's JP executable)")
+                        help="with --discs: build one Linux tarball and its .sha256 into DIR, packaged as the "
+                        "release's, and no asset. With --both-releases, the one tarball holds both releases.")
     parser.add_argument("--tables", type=Path, metavar="FILE",
                         help="without --discs: a release's link-tables.tar.gz to link from, in place of the "
                         "checkout's port/link-tables")
     parser.add_argument("--region", choices=REGIONS,
-                        help="without --discs, or with --write-tables or --write-linux: the region to build "
-                        "(default us)")
+                        help="build one release. Without --discs the default is both releases when both layouts "
+                        "are present, otherwise us. With --write-tables or --write-linux the default is us.")
     parser.add_argument("--only", choices=PLATFORMS, help="without --discs: build this platform's executables alone")
     parser.add_argument("--reproduce", action="store_true",
                         help="without --discs: fail unless each executable is the one the tables record")
@@ -1104,6 +1214,13 @@ def main() -> int:
     parser.add_argument("--scratch", type=Path, help="existing scratch parent (default output's parent)")
     parser.add_argument("--makensis", help="use this compiler instead of the cached one")
     args = parser.parse_args()
+    if args.both_releases:
+        if args.fetch_only:
+            parser.error("--both-releases cannot be used with --fetch-only")
+        if not args.discs:
+            parser.error("--both-releases needs --discs with both Disc 1 images")
+        if args.region:
+            parser.error("--both-releases cannot be used with --region")
     version = None
     if args.version is not None:
         version = args.version.removeprefix("v")
@@ -1122,10 +1239,11 @@ def main() -> int:
     if not args.discs and (args.write_tables or args.write_linux or args.makensis):
         parser.error("--write-tables, --write-linux and --makensis need --discs")
     if args.write_tables and any((args.version, args.out, args.makensis, args.write_linux)):
-        parser.error("--write-tables makes the tables only: it takes --discs, --cache and --scratch")
+        parser.error("--write-tables makes the tables only: it takes --discs, --region or --both-releases, "
+                     "--cache and --scratch")
     if args.write_linux and any((args.out, args.makensis)):
-        parser.error("--write-linux makes the Linux tarball only: it takes --discs, --region, --cache, --version and "
-                     "--scratch")
+        parser.error("--write-linux makes the Linux tarball only: it takes --discs, --region or --both-releases, "
+                     "--cache, --version and --scratch")
     try:
         cache = (args.cache or DEFAULT_CACHE).expanduser().resolve()
         pins = python_pins()
@@ -1143,20 +1261,21 @@ def main() -> int:
                     version = now.strftime("%Y.%m.0")
             tag = f"v{version}"
             if args.discs:
-                if implicit:
-                    fetch(cache, pins, python, ubuntu, mingw)
+                # With both releases, find both images before fetching anything for the build.
+                fetch_tools = partial(fetch, cache, pins, python, ubuntu, mingw) if implicit else None
+                if fetch_tools and not args.both_releases:
+                    fetch_tools()
+                    fetch_tools = None
+                args.region = args.region or "us"
                 if args.write_tables:
-                    args.region = args.region or "us"
-                    build_tables(args, cache, python, ubuntu, mingw, tag)
+                    build_tables(args, cache, python, ubuntu, mingw, tag, fetch_tools=fetch_tools)
                 elif args.write_linux:
-                    args.region = args.region or "us"
-                    build_linux_tarball(args, cache, python, ubuntu, tag)
+                    build_linux_tarball(args, cache, python, ubuntu, tag, fetch_tools=fetch_tools)
                 else:
-                    build(args, cache, python, ubuntu, mingw, tag)
+                    build(args, cache, python, ubuntu, mingw, tag, fetch_tools=fetch_tools)
             else:
                 if args.cache is None:  # the default cache gets what it lacks; a named one is never fetched into
                     fetch_free(cache, ubuntu, mingw, (args.only,) if args.only else PLATFORMS)
-                args.region = args.region or "us"
                 build_free(args, cache, ubuntu, mingw, tag)
     except (OSError, subprocess.CalledProcessError, ReleaseError, release_inputs.InputError,
             windows_release.ReleaseError, linux_release.ReleaseError, deb_assets.AssetError) as error:

@@ -64,6 +64,7 @@
 
 #include "system/settings.h"
 #include "system/env.h"
+#include "ui/shader_preset_action.h"
 
 #ifdef XG_HAVE_GLSLANG
 #include <glslang/Include/glslang_c_interface.h>
@@ -1114,7 +1115,7 @@ static const char* nativeEntry(const char* list, const char* path) {
     for (const char* p = list; *p != '\0';) {
         const char* end = strchr(p, '|');
         size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
-        if (len == n && memcmp(p, path, n) == 0) {
+        if (presetPathMatches(p, len, path, n)) {
             return p;
         }
         if (end == NULL) {
@@ -1849,8 +1850,8 @@ static void keepParams(const char* from, const char* to) {
         }
         if (gt != NULL) {
             size_t n = (size_t)(gt - p);
-            int isFrom = n == fromLen && memcmp(p, from, n) == 0;
-            int isTo = n == toLen && memcmp(p, to, n) == 0;
+            int isFrom = presetPathMatches(p, n, from, fromLen);
+            int isTo = presetPathMatches(p, n, to, toLen);
             if (isTo && restored == NULL && (restored = malloc(len - n)) != NULL) {
                 memcpy(restored, gt + 1, len - n - 1);
                 restored[len - n - 1] = '\0';
@@ -1890,7 +1891,7 @@ int shaderChainSetPath(const char* path) {
         /* Before the device, or after refusing a setting at startup, use its whole name. */
         const char* from = sc.ready && sc.path[0] != '\0' ? sc.path : settingsGet("present_shader");
         if (from == NULL) from = "";
-        if (strcmp(from, p) != 0) {
+        if (!presetPathMatches(from, strlen(from), p, strlen(p))) {
             keepParams(from, p);
         }
         memmove(sc.path, p, strlen(p) + 1);
@@ -1935,16 +1936,22 @@ void shaderChainSetNative(int on) {
         if (on) {
             snprintf(text, have + n + 2, "%s%s%s", have ? list : "", have ? "|" : "", sc.path);
         } else {
-            /* the list without the entry and the separator beside it */
-            size_t before = (size_t)(at - list);
-            const char* after = at + n;
-            if (*after == '|') {
-                after++;
-            } else if (before > 0) {
-                before--;
-            }
-            memcpy(text, list, before);
-            snprintf(text + before, have + n + 2 - before, "%s", after);
+            /* Older lists can hold several spellings of the same path, each
+             * with its own length. Remove them all when switching it off. */
+            size_t used = 0;
+            do {
+                size_t before = (size_t)(at - list);
+                memcpy(text + used, list, before);
+                used += before;
+                list = at + strcspn(at, "|");
+                if (*list == '|') {
+                    list++;
+                } else if (used > 0) {
+                    used--;
+                }
+                at = nativeEntry(list, sc.path);
+            } while (at != NULL);
+            snprintf(text + used, have + n + 2 - used, "%s", list);
         }
         settingsSet(NATIVE_KEY, text);
         free(text);

@@ -3,6 +3,7 @@
 
     python tools/mister_filters.py             # write the files of the 27 looks
     python tools/mister_filters.py --check     # compare them with the table, write nothing
+    python tools/mister_filters.py --preset "My look.slangp" --folder OUT    # a saved preset's, from its exported file
 
 The nine setups, each in Sharp, Standard and Soft, are the shaders[] table in port/src/ui/shaders.cpp, read by
 tools/shader_presets.py. A look gets a horizontal filter, a vertical filter and, where the table names a mask, a shadow
@@ -12,8 +13,12 @@ A filter is 16 rows, one for each sixteenth of the way from a pixel to the next,
 pixel before, the pixel, the next and the one after. A mask is "v2", "width,height" and rows of cells, three hexadecimal
 digits each: the lit channels (red 4, green 2, blue 1), their gain (1 + n/16) and the level of the others (n/16).
 
-A table that does not read as expected, a setup without a mapping or a value it needs that is not there stops both
-forms before a file is written.
+A saved preset is a file of the menu's Export slang preset, made from one of the nine setups. Its filters go into another
+folder than the port's own and have the file's name, letters outside ASCII too; the text in them is ASCII, so the name in
+their first line has "?" for such a letter.
+
+A table or a saved preset that does not read as expected, a setup without a mapping or a value it needs that is not there
+stops every form before a file is written.
 """
 
 from __future__ import annotations
@@ -23,7 +28,7 @@ import re
 import sys
 from collections.abc import Callable
 from itertools import zip_longest
-from math import exp, hypot, log, pi, sin, sqrt
+from math import exp, hypot, isfinite, log, nan, pi, sin, sqrt
 from pathlib import Path
 from typing import NamedTuple
 
@@ -34,6 +39,12 @@ FOLDER = shader_presets.FOLDER.parent / "mister"
 PAGES = {"README.md", "README.ja.md"}  # (written by hand)
 
 VALUE = re.compile(r'^(\w+) = "([^"]+)"$', re.M)  # a value in the text of a slang preset
+
+# A saved preset's file, in the form exportedShaderText writes (port/src/ui/shader_preset_action.h): what it was made
+# from, a preset or a shader by itself, then a line for each value that is not the original's own.
+ORIGINAL = re.compile(r'#reference "\.\./([^"\n]+\.slangp)"\n'
+                      r'|shaders = "1"\nshader0 = "\.\./([^"\n]+\.slang)"\nfilter_linear0 = "false"\n', re.I)
+SAVED_VALUE = re.compile(r'([^\s#"=][^"=]*) = "([-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e[-+]?[0-9]+)?)"', re.I)
 
 UNITY = 128  # the weights of a row that keeps the brightness
 PHASES = 16
@@ -59,17 +70,30 @@ DOTS = ["MG", "GM"]                                # a dot mask: each row's dots
 SLOTS = ["RGBRGB", "RGB...", "RGBRGB", "...RGB"]   # a slot mask: bars between the slots, half a slot apart
 
 
+class PresetError(TableError):
+    """The file is not a saved preset that filters can be made from."""
+
+
 class Values(dict):
-    """A look's values by name; one that is not there is an error."""
+    """A look's values by name. One that is not there is noted in `missing`, for look_of to name them all, and has no
+    number until then."""
+
+    def __init__(self, values: list[tuple[str, str]]):
+        super().__init__((name, float(value)) for name, value in values)
+        self.missing: list[str] = []
 
     def __missing__(self, name: str) -> float:
-        raise TableError(f"no {name} in the table, which its filters are made from")
+        self.missing.append(name)
+        return nan
 
     def choice(self, name: str, known: dict):
         """What the value stands for, of the ones this tool knows."""
-        if self[name] not in known:
-            raise TableError(f"{name}={self[name]:g} has no mapping (known: {', '.join(map(str, known))})")
-        return known[self[name]]
+        value = self[name]
+        if name not in self:
+            return next(iter(known.values()))  # (for a look that look_of refuses)
+        if value not in known:
+            raise TableError(f"{name}={value:g} has no mapping (known: {', '.join(map(str, known))})")
+        return known[value]
 
 
 class Beam(NamedTuple):
@@ -244,17 +268,20 @@ def scanlines(beam: Beam) -> Callable[[float], float]:
     return lambda phase: 1 - beam.strength * (1 - min(1.0, signal(light(phase) / light(0))))
 
 
-def look_of(name: str, preset: str) -> Look:
-    """The look of a slang preset's text."""
-    setup = name.rpartition("-")[0]
+def look_of(name: str, setup: str, pairs: list[tuple[str, str]],
+            source: str = "the table, which its filters are made from") -> Look:
+    """The look of a setup with these values, name and number each; name and source are for the errors."""
     if setup not in SETUPS:
         raise TableError(f"{name}: no mapping for the setup {setup}")
     try:
-        look = SETUPS[setup](Values((key, float(value)) for key, value in VALUE.findall(preset)))
+        values = Values(pairs)
+        look = SETUPS[setup](values)
     except TableError as error:
         raise TableError(f"{name}: {error}") from None
     except (ArithmeticError, ValueError) as error:
         raise TableError(f"{name}: its values make no filter ({error})") from None
+    if values.missing:
+        raise TableError(f"{name}: no {', '.join(values.missing)} in {source}")
     for what, width in (("spot across", look.across), ("beam", look.beam.width), ("spot down", look.beam.mix)):
         if width is not None and not 0 < width <= 1:
             raise TableError(f"{name}: a {what} {width:.3g} wide, want more than 0 and at most 1")
@@ -264,33 +291,65 @@ def look_of(name: str, preset: str) -> Look:
     return look
 
 
+def look_files(name: str, look: Look) -> dict[str, str]:
+    """{path in the folder: its text} for one look."""
+    out = {}
+    beam = look.beam
+    title = "".join(letter if " " <= letter <= "~" else "?" for letter in name)
+    for kind, note, rows in (
+        ("horizontal", f"a spot of {look.across:.2f} pixels", filter_rows(look.across, lambda _: 1.0)),
+        ("vertical", f"a beam of {beam.width:.2f} lines", filter_rows(beam.mix or beam.width, scanlines(beam))),
+    ):
+        out[f"Filters/{name}-{kind}.txt"] = "\n".join([
+            f"# {title}, {kind} filter: {note} (standard deviation)",
+            "# An approximation, made from the Xenogears port's shader settings by tools/mister_filters.py",
+            *(",".join(map(str, row)) for row in rows)]) + "\n"
+    if look.mask is not None:
+        width, height = look.mask[0].count(",") + 1, len(look.mask)
+        if max(width, height) > MASK_MOST:
+            raise TableError(f"{name}: a mask of {width} by {height} cells, at most {MASK_MOST} fit")
+        # No comment in these: whether a mask file may have one is not known here.
+        out[f"Shadow_Masks/{name}-mask.txt"] = "\n".join(["v2", f"{width},{height}", *look.mask]) + "\n"
+    return out
+
+
 def files(text: str) -> dict[str, str]:
     """{path in the folder: its text} for every look of the table in shaders.cpp's text."""
-    looks = {name.removesuffix(".slangp"): look_of(name.removesuffix(".slangp"), preset)
-             for name, preset in shader_presets.presets(text).items()}
+    looks = {}
+    for file, preset in shader_presets.presets(text).items():
+        name = file.removesuffix(".slangp")
+        looks[name] = look_of(name, name.rpartition("-")[0], VALUE.findall(preset))
     for setup in SETUPS:
         across = [looks[f"{setup}-{variant.lower()}"].across for variant in VARIANTS]
         if across != sorted(across):
             raise TableError(f"{setup}: {', '.join(VARIANTS)} are not from sharp to soft "
                              f"(spots of {', '.join(f'{width:.3g}' for width in across)} pixels)")
-    out = {}
-    for name, look in looks.items():
-        beam = look.beam
-        for kind, note, rows in (
-            ("horizontal", f"a spot of {look.across:.2f} pixels", filter_rows(look.across, lambda _: 1.0)),
-            ("vertical", f"a beam of {beam.width:.2f} lines", filter_rows(beam.mix or beam.width, scanlines(beam))),
-        ):
-            out[f"Filters/{name}-{kind}.txt"] = "\n".join([
-                f"# {name}, {kind} filter: {note} (standard deviation)",
-                "# An approximation, made from the Xenogears port's shader settings by tools/mister_filters.py",
-                *(",".join(map(str, row)) for row in rows)]) + "\n"
-        if look.mask is not None:
-            width, height = look.mask[0].count(",") + 1, len(look.mask)
-            if max(width, height) > MASK_MOST:
-                raise TableError(f"{name}: a mask of {width} by {height} cells, at most {MASK_MOST} fit")
-            # No comment in these: whether a mask file may have one is not known here.
-            out[f"Shadow_Masks/{name}-mask.txt"] = "\n".join(["v2", f"{width},{height}", *look.mask]) + "\n"
-    return out
+    return {path: text for name, look in looks.items() for path, text in look_files(name, look).items()}
+
+
+def saved_files(path: Path) -> dict[str, str]:
+    """{path in the folder: its text} for the saved preset in a file of the menu's Export slang preset."""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        text = ""
+    original = ORIGINAL.match(text)
+    if original is None or path.suffix.lower() != ".slangp":
+        raise PresetError(f"{path.name}: not a file that Export slang preset in the port's menu writes")
+    file = original[1] or original[2]
+    setup = file.rpartition("/")[2].lower().removesuffix(".slangp")
+    if setup not in SETUPS:
+        raise PresetError(f"{path.name}: made from {file}, and only a preset made from one of the nine setups has "
+                          f"filters ({', '.join(SETUPS)})")
+    values = []
+    for line in filter(None, text[original.end():].split("\n")):
+        value = SAVED_VALUE.fullmatch(line)
+        if value is None or not isfinite(float(value[2])):
+            raise PresetError(f'{path.name}: {line!r} is not name = "number"')
+        values.append((value[1], value[2]))
+    look = look_of(path.name, setup, values, "the file, which its filters are made from. The menu leaves out a value "
+                   'that is the same in the original preset: add a line name = "number" for each')
+    return look_files(path.stem, look)
 
 
 def differences(want: dict[str, str], folder: Path) -> list[str]:
@@ -311,20 +370,46 @@ def differences(want: dict[str, str], folder: Path) -> list[str]:
     return out + [f"{name}: no look of the table (remove it)" for name in sorted(there - want.keys())]
 
 
+def write(out: dict[str, str], folder: Path) -> None:
+    for name, text in out.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(text.encode("ascii"))
+
+
+def save_preset(preset: Path, folder: Path) -> int:
+    """Write the saved preset's files. The port's own folder stays as it is: --check wants no other file there."""
+    try:
+        out = saved_files(preset)
+        for name in out:
+            if FOLDER.resolve() in (folder / name).resolve().parents:
+                raise PresetError(f"{folder} is the folder of the port's own filters: give another one")
+        write(out, folder)
+    except (OSError, TableError) as error:
+        sys.exit(f"mister_filters: {error}")
+    print(f"mister_filters: {len(out)} files written")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--check", action="store_true", help="compare the files with the table and write nothing")
+    form = ap.add_mutually_exclusive_group()
+    form.add_argument("--check", action="store_true", help="compare the files with the table and write nothing")
+    form.add_argument("--preset", type=Path, metavar="FILE.slangp",
+                      help="write the files of this saved preset, exported in the port's menu, into --folder")
     ap.add_argument("--table", type=Path, default=TABLE, help="the C++ file with the table")
-    ap.add_argument("--folder", type=Path, default=FOLDER, help="the files' folder")
+    ap.add_argument("--folder", type=Path, help="the files' folder (without --preset: the port's own)")
     a = ap.parse_args()
+    if a.preset is not None:
+        if a.folder is None:
+            ap.error("--preset needs --folder, the folder to write the files into")
+        return save_preset(a.preset, a.folder)
+    a.folder = a.folder or FOLDER
     try:
         want = files(a.table.read_text(encoding="utf-8"))
     except (OSError, TableError) as error:
         sys.exit(f"mister_filters: {a.table}: {error}")
     if not a.check:
-        for name, text in want.items():
-            (a.folder / name).parent.mkdir(parents=True, exist_ok=True)
-            (a.folder / name).write_bytes(text.encode("ascii"))
+        write(want, a.folder)
     if faults := differences(want, a.folder):
         print("\n".join(faults), file=sys.stderr)
         sys.exit(f"mister_filters: {len(faults)} of the files in {a.folder} are not the table's "

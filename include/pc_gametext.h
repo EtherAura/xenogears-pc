@@ -43,6 +43,10 @@ s32 pcGameTextWindowOverridesScript(u8* table, s32 index);
  * room), else `width` (system/gametext.h "names"). */
 s32 pcGameTextFitWidth(u8* table, s32 index, s32 width, s32 most);
 
+/* Grow a scripted battle window for a replacement line. Widths count four
+ * pixels each. Allow up to four rows, or pass NULL to keep the script's rule. */
+s32 pcGameTextBattleWindow(u8* table, s32 line, s32 width, s32 most, s32* rows);
+
 /* A field window keeps a height taller than the 4 lines the game forces on
  * portrait and fixed windows: its text is Megera's Russian, whose field code
  * makes 4 the least height there. `supplied`: the source gave the window

@@ -35,6 +35,7 @@ extern "C" {
 #include "card/saves.h"
 #include "cd/cd_internal.h"
 #include "cd/movievideo.h"
+#include "extras/versus_list.h"
 #include "main/game_state.h"
 #include "system/arena.h"
 #include "system/arena_rules.h"
@@ -4001,7 +4002,7 @@ void checkTouchScroll() {
 }
 
 template <typename Rows>
-ImGuiWindow* drawSliderPage(Rows rows) {
+ImGuiWindow* drawSliderPage(Rows rows, std::string* description = nullptr) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) ImGui_ImplSDL3_ProcessEvent(&event);
     ImGui_ImplSDL3_NewFrame();
@@ -4013,7 +4014,8 @@ ImGuiWindow* drawSliderPage(Rows rows) {
     menu::OptionHelp help;
     help.begin();
     rows();
-    help.finish();
+    if (description) *description = help.finish();
+    else help.finish();
     ImGui::End();
     ImGui::EndFrame();
     return pane;
@@ -4181,6 +4183,27 @@ struct MinigameLaunch {
     int fromSave;
 };
 MinigameLaunch* minigameLaunch;
+
+constexpr XgVersusFormation testFormations[] = {{23, 4, 1, "Test pair"}, {71, 9, 2, "Test trio"}};
+
+struct PracticeLaunch {
+    bool emptyDisc = false, partyOk = true, available = true, accept = true;
+    bool inMatch = false, practice = false;
+    XgPartyRecord party{};
+    int panels = 0;
+    bool playerOne = false;
+    int practiceStarts = 0, savedStarts = 0, kind = 0, resumes = 0, quits = 0;
+    int table = 0, config = 0;
+    bool fromPanel = false;
+
+    int start(int t, int c, const XgPartyRecord* record) {
+        table = t;
+        config = c;
+        fromPanel = record && !memcmp(record, &party, sizeof party);
+        return accept;
+    }
+};
+PracticeLaunch* practiceLaunch;
 
 void checkMinigameStart() {
     withMenuWindow([](SDL_Window* window) {
@@ -7644,7 +7667,7 @@ void checkPresetLists() {
     std::vector<std::pair<const char*, std::optional<std::string>>> saved;
     for (const char* key : {"present_shader", "present_shader_params", "present_shader_preset_params",
                             "present_shader_native", "present_shader_dir", "present_shader_next_key",
-                            "present_shader_user_selection", "present_movie_shader"}) {
+                            "present_shader_prev_key", "present_shader_user_selection", "present_movie_shader"}) {
         const char* value = settingsGet(key);
         saved.emplace_back(key, value ? std::optional<std::string>(value) : std::nullopt);
     }
@@ -7668,6 +7691,12 @@ void checkPresetLists() {
         {"the same path again changes nothing",
          "a.slangp", "glow=0.5", "x.slangp>mask=1|y.slangp>mask=3",
          "a.slangp", "glow=0.5", "x.slangp>mask=1|y.slangp>mask=3"},
+        {"successive dot components still name the relative preset",
+         "././/a.slangp", "TINT=0.75", "/a.slangp>TINT=0.25",
+         "a.slangp", "TINT=0.75", "/a.slangp>TINT=0.25"},
+        {"a dot at the end of a folder name and a parent component both count",
+         "b.slangp", "", "lib./a.slangp>TINT=1|lib/../a.slangp>TINT=0",
+         "lib/a.slangp", "", "lib./a.slangp>TINT=1|lib/../a.slangp>TINT=0"},
         {"no preset: the old one's parameters are kept",
          "a.slangp", "glow=0.5", "x.slangp>mask=1", "", "", "x.slangp>mask=1|a.slangp>glow=0.5"},
         {"from no preset back: the parameters kept come out",
@@ -7713,6 +7742,8 @@ void checkPresetLists() {
         {"off takes out a middle entry", "a.slangp", "x.slangp|a.slangp|y.slangp", {0}, "x.slangp|y.slangp"},
         {"off takes out the last entry", "a.slangp", "x.slangp|y.slangp|a.slangp", {0}, "x.slangp|y.slangp"},
         {"off takes out the only entry", "a.slangp", "a.slangp", {0}, ""},
+        {"off removes all spellings by their stored lengths", "lib/./a.slangp",
+         "x.slangp|lib/a.slangp|y.slangp|./lib/./a.slangp", {0}, "x.slangp|y.slangp"},
         {"on adds a path others begin or end like", "a.slangp", "my-a.slangp|a.slangp.old", {1},
          "my-a.slangp|a.slangp.old|a.slangp"},
         {"off leaves the paths that begin or end like it", "a.slangp", "my-a.slangp|a.slangp.old", {0},
@@ -7809,6 +7840,80 @@ void checkPresetLists() {
     shaderChainSetPath(movie.c_str());
     shaderChainEdit(0);
     expect(!*shaderChainError(), "the movie path error stays on the movie chain");
+
+    // Type one spelling and step through the two files as the folder lists them.
+    const std::string lib = root + "/lib", a = lib + "/a.slangp", b = lib + "/b.slangp";
+    const std::string dotted = lib + "/./a.slangp";
+    expect(std::filesystem::create_directories(lib, error) && write(a, "") && write(b, ""),
+           "create the two folder presets");
+    settingsSet("present_shader_dir", lib.c_str());
+    settingsSet("present_shader_prev_key", "Ctrl+F5");
+    settingsSet("present_shader_native", "");
+    shaderChainSetPath(dotted.c_str());
+    shaderChainSetNative(1);
+    settingsSet("present_shader_params", "TINT=0.75");
+    settingsSet("present_shader_preset_params", (a + ">TINT=0.25").c_str());
+    expect(dotted == shaderChainPath() && setting("present_shader") == dotted, "keep the typed ./ spelling");
+    expect(shaderPresetHotkey(SDL_SCANCODE_F5, SDL_KMOD_LSHIFT) && b == shaderChainPath() &&
+               setting("present_shader") == b && !shaderChainNative() && setting("present_shader_params").empty() &&
+               setting("present_shader_preset_params") == dotted + ">TINT=0.75",
+           "Shift+F5 from lib/./a selects b and saves a's current override once");
+    expect(shaderPresetHotkey(SDL_SCANCODE_F5, SDL_KMOD_LCTRL) && a == shaderChainPath() &&
+               setting("present_shader") == a && shaderChainNative() && setting("present_shader_params") == "TINT=0.75" &&
+               setting("present_shader_preset_params").empty(),
+           "Ctrl+F5 restores a's override and PS1 resolution under the folder spelling");
+    shaderChainSetNative(1);
+    expect(setting("present_shader_native") == dotted, "the folder spelling adds no second PS1 entry");
+    shaderChainSetPath(dotted.c_str());
+    expect(dotted == shaderChainPath() && setting("present_shader") == dotted && shaderChainNative() &&
+               setting("present_shader_params") == "TINT=0.75" && setting("present_shader_preset_params").empty(),
+           "choosing the dotted spelling directly keeps the override in use");
+
+    // Each step caches the index of the path it started on. A different file outside
+    // the folder starts at the first entry, even when the cached path named a.
+    shaderChainSetPath((".//" + a).c_str());
+    expect(shaderPresetHotkey(SDL_SCANCODE_F5, SDL_KMOD_LSHIFT) && b == shaderChainPath(),
+           "a leading .// keeps the relative preset's position");
+    shaderChainSetPath(("/" + a).c_str());
+    expect(shaderPresetHotkey(SDL_SCANCODE_F5, SDL_KMOD_LSHIFT) && a == shaderChainPath(),
+           "an absolute path cannot reuse the relative preset's index");
+#ifndef _WIN32
+    expect(shaderPresetHotkey(SDL_SCANCODE_F5, SDL_KMOD_LSHIFT) && b == shaderChainPath(),
+           "step from the folder spelling of a");
+    shaderChainSetPath((lib + "\\a.slangp").c_str());
+    expect(shaderPresetHotkey(SDL_SCANCODE_F5, SDL_KMOD_LSHIFT) && a == shaderChainPath(),
+           "a literal backslash matches neither the cached path nor the folder entry");
+#endif
+
+    const auto distinct = [&](const std::string& first, const std::string& second) {
+        const std::string pair = first + " and " + second;
+        settingsSet("present_shader_native", "");
+        shaderChainSetPath(first.c_str());
+        shaderChainSetNative(1);
+        settingsSet("present_shader_params", "TINT=0.75");
+        settingsSet("present_shader_preset_params", (second + ">TINT=0.25").c_str());
+        shaderChainSetPath(second.c_str());
+        expect(second == shaderChainPath() && setting("present_shader") == second && !shaderChainNative() &&
+                   setting("present_shader_params") == "TINT=0.25" &&
+                   setting("present_shader_preset_params") == first + ">TINT=0.75",
+               (pair + " keep separate overrides and PS1 resolution on the way out").c_str());
+        shaderChainSetNative(1);
+        expect(setting("present_shader_native") == first + "|" + second, (pair + " have two PS1 entries").c_str());
+        shaderChainSetPath(first.c_str());
+        expect(first == shaderChainPath() && setting("present_shader") == first && shaderChainNative() &&
+                   setting("present_shader_params") == "TINT=0.75" &&
+                   setting("present_shader_preset_params") == second + ">TINT=0.25",
+               (pair + " restore separate overrides on the way back").c_str());
+        shaderChainSetNative(0);
+        expect(!shaderChainNative() && setting("present_shader_native") == second,
+               (pair + " let the first PS1 entry be removed independently").c_str());
+    };
+    distinct(".//a.slangp", "/a.slangp");
+    distinct("././/a.slangp", "/a.slangp");
+#ifndef _WIN32
+    distinct("lib/a.slangp", "lib\\a.slangp");
+    distinct(".\\a.slangp", "a.slangp");
+#endif
     compilerAvailable = available;
     std::filesystem::remove_all(root, error);
     expect(!error, "remove the long preset folder and files");
@@ -10719,6 +10824,12 @@ extern "C" int __wrap_xgBeastsRead(XgDisc* disc, XgBeast** out, int count) {
 }
 extern "C" bool __real__ZN4menu15arenaSavesPanelEiP13XgPartyRecordb(int, XgPartyRecord*, bool);
 extern "C" bool __wrap__ZN4menu15arenaSavesPanelEiP13XgPartyRecordb(int player, XgPartyRecord* party, bool com) {
+    if (practiceLaunch) {
+        ++practiceLaunch->panels;
+        practiceLaunch->playerOne = player == 1 && !com;
+        if (practiceLaunch->partyOk) *party = practiceLaunch->party;
+        return practiceLaunch->partyOk;
+    }
     if (!mixedTeams) return __real__ZN4menu15arenaSavesPanelEiP13XgPartyRecordb(player, party, com);
     mixedTeams->parties.insert(player); // 0 online, 1 and 2 local
     *party = {};
@@ -10742,11 +10853,68 @@ extern "C" int __wrap_pcArenaLoadoutEncode(const ArenaLoadout* loadout, const in
     return size;
 }
 
+// The formation picker caches both the list and the selection by disc path.
+extern "C" decltype(cdSwapPath) __real_cdSwapPath;
+extern "C" const char* __wrap_cdSwapPath(int which) {
+    if (!practiceLaunch || which != 0) return __real_cdSwapPath(which);
+    return practiceLaunch->emptyDisc ? "practice-empty" : "practice-formations";
+}
+extern "C" decltype(xgVersusScanBegin) __real_xgVersusScanBegin;
+extern "C" XgVersusScan* __wrap_xgVersusScanBegin() {
+    if (!practiceLaunch) return __real_xgVersusScanBegin();
+    return practiceLaunch->emptyDisc ? nullptr : reinterpret_cast<XgVersusScan*>(practiceLaunch);
+}
+extern "C" decltype(xgVersusScanStep) __real_xgVersusScanStep;
+extern "C" int __wrap_xgVersusScanStep(XgVersusScan* scan, int budget) {
+    return practiceLaunch ? 1 : __real_xgVersusScanStep(scan, budget);
+}
+extern "C" decltype(xgVersusScanResult) __real_xgVersusScanResult;
+extern "C" int __wrap_xgVersusScanResult(XgVersusScan* scan, XgVersusFormation** out) {
+    if (!practiceLaunch) return __real_xgVersusScanResult(scan, out);
+    *out = static_cast<XgVersusFormation*>(malloc(sizeof testFormations));
+    if (!*out) return 0;
+    memcpy(*out, testFormations, sizeof testFormations);
+    return IM_COUNTOF(testFormations);
+}
+extern "C" decltype(xgVersusScanFree) __real_xgVersusScanFree;
+extern "C" void __wrap_xgVersusScanFree(XgVersusScan* scan) {
+    // The path change can also discard a real scan left in progress.
+    if (!practiceLaunch || scan != reinterpret_cast<XgVersusScan*>(practiceLaunch)) __real_xgVersusScanFree(scan);
+}
+
 extern "C" decltype(pcArenaMatchAvailable) __real_pcArenaMatchAvailable;
 extern "C" int __wrap_pcArenaMatchAvailable(const char** why) {
-    if (!minigameLaunch) return __real_pcArenaMatchAvailable(why);
+    if (!minigameLaunch && !practiceLaunch) return __real_pcArenaMatchAvailable(why);
     if (why) *why = nullptr;
-    return 1;
+    return !practiceLaunch || practiceLaunch->available;
+}
+extern "C" decltype(pcArenaMatchStartPractice) __real_pcArenaMatchStartPractice;
+extern "C" int __wrap_pcArenaMatchStartPractice(int table, int config, const XgPartyRecord* party) {
+    if (!practiceLaunch) return __real_pcArenaMatchStartPractice(table, config, party);
+    ++practiceLaunch->practiceStarts;
+    return practiceLaunch->start(table, config, party);
+}
+extern "C" decltype(pcArenaMatchStartSaved) __real_pcArenaMatchStartSaved;
+extern "C" int __wrap_pcArenaMatchStartSaved(int kind, int table, int config, const XgPartyRecord* party) {
+    if (!practiceLaunch) return __real_pcArenaMatchStartSaved(kind, table, config, party);
+    ++practiceLaunch->savedStarts;
+    practiceLaunch->kind = kind;
+    return practiceLaunch->start(table, config, party);
+}
+extern "C" decltype(pcArenaMatchPhase) __real_pcArenaMatchPhase;
+extern "C" int __wrap_pcArenaMatchPhase(int* kind) {
+    if (!practiceLaunch) return __real_pcArenaMatchPhase(kind);
+    if (kind) *kind = practiceLaunch->inMatch ? ARENA_MATCH_VERSUS : 0;
+    return practiceLaunch->inMatch ? ARENA_PHASE_IN : ARENA_PHASE_IDLE;
+}
+extern "C" decltype(pcArenaPractice) __real_pcArenaPractice;
+extern "C" int __wrap_pcArenaPractice() {
+    return practiceLaunch ? practiceLaunch->practice : __real_pcArenaPractice();
+}
+extern "C" decltype(pcArenaMatchQuit) __real_pcArenaMatchQuit;
+extern "C" void __wrap_pcArenaMatchQuit() {
+    if (!practiceLaunch) return __real_pcArenaMatchQuit();
+    ++practiceLaunch->quits;
 }
 extern "C" decltype(pcArenaMinigameReady) __real_pcArenaMinigameReady;
 extern "C" int __wrap_pcArenaMinigameReady(int game) {
@@ -12276,6 +12444,139 @@ void checkJukeboxPreview() {
            "ending the menu during a preview releases the player without restarting A");
 }
 #endif
+
+void checkPracticeStart() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const auto page = opt::pg;
+        opt::opened(false);
+        PracticeLaunch launch;
+        launch.party.m3_count = 2;
+        launch.party.m4_members[0] = 5;
+        launch.party.m4_members[1] = 3;
+        launch.party.m4_members[2] = XG_PARTY_NONE;
+        practiceLaunch = &launch;
+        ComboProbe picker{"##versuslist"};
+        ImGuiLastItemData button;
+        std::string text, description;
+        auto draw = [&] {
+            launch.panels = 0;
+            picker.items.clear();
+            comboProbe = &picker;
+            ImGuiWindow* pane = drawSliderPage([&] {
+                ImGui::LogToBuffer(0);
+                arenaSection(ArenaPart::Versus, [] { ++practiceLaunch->resumes; });
+                button = GImGui->LastItemData;
+                text = oneLine(GImGui->LogBuffer.c_str());
+                ImGui::LogFinish();
+            }, &description);
+            comboProbe = nullptr;
+            arenaFinishMenuFrame(); // Consume the pending menu picture request with the GPU off.
+            return pane;
+        };
+        auto shows = [&](const char* label) { return text.find(tr(label)) != std::string::npos; };
+        ImGuiWindow* pane = draw();
+        const ImGuiID arena = ImHashStr("arena", 0, pane->GetID(static_cast<int>(ArenaPart::Versus)));
+        const ImGuiID rows = ImHashStr("##rows0", 0, arena);
+        auto locate = [&](ImGuiID item, const char* label) {
+            ImGui::SetNavID(item, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+            draw();
+            const ImRect rect = ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]);
+            expect(shows(label) && GImGui->NavWindow == pane && GImGui->NavId == item && GImGui->NavIdIsAlive &&
+                       pane->InnerClipRect.Contains(rect), (std::string(label) + " has a visible control").c_str());
+            return rect.GetCenter();
+        };
+        auto open = [&](const char* id, const char* label) {
+            opt::clearSubmenu(EXTRAS);
+            draw();
+            const ImGuiID item = ImHashStr((std::string(tr("Open")) + "  >").c_str(), 0, ImHashStr(id, 0, rows));
+            clickAt(window, locate(item, label), draw);
+            draw();
+            const char* title = opt::submenuTitle(EXTRAS);
+            expect(title && !strcmp(title, tr(label)), (std::string("click opens ") + label).c_str());
+        };
+        auto choose = [&](int index) {
+            clickAt(window, picker.center, draw);
+            draw(); // Let the popup position its rows.
+            expect(picker.open && picker.items.size() == IM_COUNTOF(testFormations),
+                   "the formation picker lists both test formations");
+            if (index < (int)picker.items.size()) clickAt(window, picker.items[index].second, draw);
+            draw();
+            expect(!picker.open && picker.preview == testFormations[index].label, "the picker shows the clicked formation");
+        };
+        auto press = [&](const char* label, bool disabled = false) {
+            draw();
+            expect(button.ID == ImHashStr(tr(label), 0, arena) && pane->InnerClipRect.Contains(button.Rect) &&
+                       ((button.ItemFlags & ImGuiItemFlags_Disabled) != 0) == disabled,
+                   (std::string(label) + (disabled ? " is disabled" : " is enabled")).c_str());
+            clickAt(window, button.Rect.GetCenter(), draw);
+        };
+        auto blocked = [&](const char* reason) {
+            press("Start", true);
+            expect(!launch.practiceStarts && !launch.savedStarts && !launch.resumes, reason);
+        };
+
+        open("practice", "Practice battle");
+        expect(shows("Enemy formation") && picker.preview == tr("Choose an enemy formation."),
+               "Practice opens with no formation chosen");
+        locate(ImHashStr("##party-gears", 0, rows), "Start in Gear");
+        locate(ImHashStr("##call-gear", 0, rows), "Enable Gear");
+        locate(ImHashStr("##exit-gear", 0, rows), "Allow dismounting");
+        expect(launch.panels == 1 && launch.playerOne && !shows("Side 1 fights by") &&
+                   !shows("Side 2 fights by") && !shows("COM level") && !shows("Show COM turns"),
+               "Practice asks only for player 1's save and has no COM rows");
+        blocked("Start requests nothing without a formation");
+        choose(1);
+        launch.partyOk = false;
+        blocked("Start requests nothing with an unusable party");
+        launch.partyOk = true;
+        launch.available = false;
+        blocked("Start requests nothing when a match is unavailable");
+        launch.available = true;
+        launch.accept = false;
+        press("Start");
+        expect(launch.practiceStarts == 1 && !launch.savedStarts && !launch.resumes,
+               "a refused practice start leaves the menu open");
+        launch.practiceStarts = launch.savedStarts = 0;
+        launch.accept = true;
+        launch.party.m358_ammoTable[7] = 13; // The panel's record changed since the refused attempt.
+        press("Start");
+        expect(launch.practiceStarts == 1 && !launch.savedStarts && launch.table == testFormations[1].table &&
+                   launch.config == testFormations[1].config && launch.fromPanel && launch.resumes == 1,
+               "Start requests practice once with the picked formation and panel record and resumes once");
+
+        launch.inMatch = launch.practice = true;
+        draw();
+        expect(description == tr("Practice battle: it goes on until you escape or leave."),
+               "Practice shows only the escape or leave hint");
+        launch.resumes = 0;
+        press("Leave the match");
+        expect(launch.quits == 1 && launch.resumes == 1, "leaving practice quits once and resumes once");
+
+        launch.inMatch = launch.practice = false;
+        launch.practiceStarts = launch.savedStarts = launch.resumes = 0;
+        open("formation", "Enemy battle");
+        choose(0);
+        press("Fight");
+        expect(launch.savedStarts == 1 && launch.kind == ARENA_MATCH_VERSUS && !launch.practiceStarts &&
+                   launch.table == testFormations[0].table && launch.config == testFormations[0].config &&
+                   launch.fromPanel && launch.resumes == 1,
+               "Fight requests an ordinary versus battle once with the chosen formation and save");
+        launch.inMatch = true;
+        draw();
+        expect(description == tr("In a match: at its end both players choose Rematch or Leave. Leave brings your game "
+                                 "back as it was."), "ordinary versus shows only the two-player hint");
+
+        // Redraw on a different, empty disc to evict the synthetic list and choice.
+        launch.inMatch = false;
+        launch.emptyDisc = true;
+        draw();
+        expect(shows("Unavailable") && (button.ItemFlags & ImGuiItemFlags_Disabled), "the test formations are gone");
+        practiceLaunch = nullptr;
+        opt::opened(false);
+        opt::pg = page;
+    });
+}
 
 void checkMixedTeams(const std::string& scratch) {
     using namespace menu;
@@ -14495,6 +14796,7 @@ int main(int argc, char** argv) {
 #ifdef XG_UI_SEARCH_SHADER_PROBE
     const bool movieOnly = argc == 2 && strcmp(argv[1], "--movie-shader") == 0;
     if (!movieOnly) checkMinigameStart();
+    if (!movieOnly) checkPracticeStart();
     if (!movieOnly) checkMixedTeams(scratch);
     if (!movieOnly) checkBattleMusic();
 #ifdef XG_UI_SEARCH_JUKEBOX

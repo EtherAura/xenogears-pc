@@ -5,6 +5,7 @@
 #include <string.h>
 #include "battle/battle.h"
 #include "battle_loader/battle_loader.h"
+#include "game/battle/practice.h"
 #include "pc_arena.h"
 #include "pc_gameplay.h"
 #include "pc_perfectworks.h"
@@ -908,6 +909,9 @@ static TestRoster testRoster;
 int pcArenaRosterEnemyTeams(void) { return testRoster == ROSTER_ENEMY_TEAMS; }
 int pcArenaRosterMixed(void) { return testRoster == ROSTER_MIXED; }
 int pcArenaRosterSide(int entity) { return testRoster != ROSTER_STORY && entity >= 5; }
+int pcVersusRosterResult(unsigned mask) { (void)mask; abort(); } /* practice uses the ordinary win conditions */
+u16 jumpAnimationActiveActorBF;
+void checkWinConditions(void);
 void pcVersusRosterSpaceTeams(void) {}
 void pcGauntletSpaceGears(void) {}
 u8 battlePartyLayoutType;
@@ -978,8 +982,8 @@ int pcVersusInitCommandTargets(u8 actor, u16 flags, int useSelfTargets) {
     (void)actor; (void)flags; (void)useSelfTargets;
     return 0;
 }
-int pcVersusSession(void) { return PC_VERSUS_IDLE; }
 static int practice;
+int pcVersusSession(void) { return practice ? PC_VERSUS_IN : PC_VERSUS_IDLE; }
 int pcArenaPractice(void) { return practice; }
 
 /* The last reload must still refill Billy's gun without removing the item in practice. */
@@ -2859,6 +2863,46 @@ static void loadFormation(TestRoster roster, int monsters, int gearSlot) {
     memcpy(battleBssBlock.m4_visualEntities, battleVisualEntities, sizeof(battleVisualEntities));
 }
 
+/* The two enemies in the loader fixture now have both response scripts.
+ * Exercise battleMain's order with a knock-out on each side at load. */
+static int practiceLoad(u8* file, u16 scripts) {
+    const u16 responses[] = {8, 12};
+    sUnkMonsterStatus loaded[2];
+    sBattleEntity enemy = {0};
+    enemy.m0_base.m4C_HP = 30;
+    enemy.m0_base.m7C_statusFlags[0] = 0x8000;
+    enemy.mA4_gear.m60_hp = 400;
+    enemy.mA4_gear.m7C_statusFlags = 0x4000;
+    memcpy(file + 0x32, &enemy, sizeof enemy);
+    memcpy(file + 0x32 + sizeof enemy, &enemy, sizeof enemy);
+    memcpy(file + scripts + 4, responses, sizeof responses);
+    battleConfigFile2 = file;
+    practice = 1;
+    normal();
+    pcGameplayBattleStart(0, 0);
+    loadFormation(ROSTER_STORY, 2, 4);
+    battleEntities.m0_entities[0].m0_base.m4C_HP = 20;
+    battleEntities.m0_entities[0].m0_base.m7C_statusFlags[0] = 0x8000;
+    performAttackSub3_var0.m2_battleRunningVar1 = 0;
+    loadEnemies();
+    memcpy(loaded, unknownMonsterStatus0, sizeof loaded);
+    pcCheatBattleLoaded();
+    checkWinConditions();
+    for (int i = 0; i < 2; i++) {
+        const sUnkMonsterStatus* saved = pcPracticeScripts(i + 3);
+        CHECK(loaded[i].m0_hasWhenAttackedScript && loaded[i].m1_hasEndOfTurnScript);
+        CHECK(!unknownMonsterStatus0[i].m0_hasWhenAttackedScript && !unknownMonsterStatus0[i].m1_hasEndOfTurnScript);
+        CHECK(saved && !memcmp(saved, &loaded[i], sizeof *saved));
+    }
+    CHECK(battleEntities.m0_entities[0].m0_base.m4C_HP == 20);
+    CHECK(battleEntities.m0_entities[3].m0_base.m4C_HP == 30);
+    CHECK(battleEntities.m0_entities[4].mA4_gear.m60_hp == 400);
+    CHECK(allPlayerCharacterBitmask == ((1 << 0) | (1 << 3) | (1 << 4)));
+    CHECK(performAttackSub3_var0.m2_battleRunningVar1 == 0);
+    practice = 0;
+    return 0;
+}
+
 static int knockOutMonster(int slot) {
     sBattleEntity* target = &battleEntities.m0_entities[slot];
     int gear = battleVisualEntities[slot].m4_isGear != 0;
@@ -3635,6 +3679,7 @@ int main(int argc, char** argv) {
         CHECK(storyEtherNoKOAlly() == 0);
         CHECK(formationRelease() == 0);
         CHECK(reloadAmmo() == 0);
+        CHECK(practiceLoad(file, scripts) == 0);
 #endif
 #endif
     }

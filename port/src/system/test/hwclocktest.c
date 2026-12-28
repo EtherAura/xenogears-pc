@@ -79,6 +79,7 @@ void etcVBlank(void) {
 
 static void resetClock(void) {
     hwSetSteppedClock(1, 0);
+    clockHold = 0;
     clockDefer = 0;
     clockDeferred = 0;
     queueCount = 0;
@@ -263,6 +264,104 @@ static void testResetDuringDefer(void) {
     EXPECT(fired == 1);
 }
 
+/* The 60 Hz field holds the clock from a tick to its frame between, and a
+ * soft reset can come before the release. A nested hold and one with a defer
+ * end the same way. */
+static void testResetDuringHold(void) {
+    static const struct { int holds, defers; } abandoned[] = {{1, 0}, {2, 0}, {1, 1}};
+
+    for (size_t i = 0; i < sizeof abandoned / sizeof *abandoned; i++) {
+        int holds = abandoned[i].holds, defers = abandoned[i].defers;
+
+        resetClock();
+        fired = 0;
+        hwScheduleAt(1e-6, timer, NULL);
+        for (int n = 0; n < holds; n++) hwClockHold(1);
+        for (int n = 0; n < defers; n++) hwClockDefer(1);
+        hwSafePoint();
+        EXPECT(fabs(hwNow()) < 1e-12);
+        EXPECT(fired == 0);
+        EXPECT(queueCount == 1);
+        EXPECT(fabs(nextEventTime() - 1e-6) < 1e-12);
+
+        hwGameStart(); /* soft reset abandoned the frame before its releases */
+        EXPECT(fabs(hwNow()) < 1e-12);
+        EXPECT(fired == 0);
+        EXPECT(queueCount == 1);
+        EXPECT(fabs(nextEventTime() - 1e-6) < 1e-12);
+
+        hwSafePoint();
+        EXPECTF(fabs(hwNow() - 1e-6) < 1e-12, "%d holds, %d defers: first safe point at %.3f us",
+                holds, defers, hwNow() * 1e6);
+        EXPECTF(fired == 1, "%d holds, %d defers: %d timer calls", holds, defers, fired);
+        EXPECT(queueCount == 0);
+        hwClockSettle();
+        EXPECTF(fabs(hwNow() - 1e-6) < 1e-12, "%d holds, %d defers: settled at %.3f us",
+                holds, defers, hwNow() * 1e6);
+
+        /* The next game's own holds work as before. */
+        hwScheduleAt(2e-6, timer, NULL);
+        hwClockHold(1);
+        hwSafePoint();
+        hwSafePoint();
+        EXPECTF(fabs(hwNow() - 1e-6) < 1e-12, "%d holds, %d defers: held at %.3f us",
+                holds, defers, hwNow() * 1e6);
+        EXPECT(fired == 1);
+        hwClockHold(0);
+        hwSafePoint();
+        EXPECTF(fabs(hwNow() - 2e-6) < 1e-12, "%d holds, %d defers: released at %.3f us",
+                holds, defers, hwNow() * 1e6);
+        EXPECTF(fired == 2, "%d holds, %d defers: %d timer calls after a release", holds, defers, fired);
+
+        /* A release left over from before the reset takes nothing from the next hold. */
+        hwClockHold(0);
+        hwClockHold(1);
+        hwSafePoint();
+        EXPECTF(fabs(hwNow() - 2e-6) < 1e-12, "%d holds, %d defers: held at %.3f us after an extra release",
+                holds, defers, hwNow() * 1e6);
+        hwClockHold(0);
+        hwSafePoint();
+        EXPECTF(fabs(hwNow() - 3e-6) < 1e-12, "%d holds, %d defers: released at %.3f us after an extra release",
+                holds, defers, hwNow() * 1e6);
+        EXPECT(fired == 2);
+    }
+}
+
+/* The same on the real clock: the timer comes due during the hold, and the
+ * restart's own 3 ms leave the clock. */
+static void testResetDuringHoldRealClock(void) {
+    resetClock();
+    fired = 0;
+    fakeNs = SDL_MS_TO_NS(10000);
+    EXPECT(testSetEnv("XG_CLOCK", "") == 0);
+    EXPECT(hwInit() && !hwSteppedClock());
+    hwSetClockRate(1);
+    hwSetGameSpeed(1);
+    hwScheduleAt(0.001, timer, NULL);
+    hwClockHold(1);
+    fakeNs = SDL_MS_TO_NS(10002);
+    hwSafePoint();
+    EXPECT(fabs(hwNow() - 0.002) < 1e-12);
+    EXPECT(fired == 0);
+
+    fakeNs = SDL_MS_TO_NS(10005);
+    hwGameStart();
+    EXPECTF(fabs(hwNow() - 0.002) < 1e-12, "restarted at %.3f ms", hwNow() * 1e3);
+    EXPECT(fired == 0);
+    EXPECT(queueCount == 2); /* the timer and hwInit's first vblank */
+    hwSafePoint();
+    EXPECTF(fired == 1, "real clock: %d timer calls at the first safe point", fired);
+    EXPECT(queueCount == 1);
+    hwSafePoint();
+    EXPECTF(fired == 1, "real clock: %d timer calls at the second safe point", fired);
+
+    resetClock(); /* discard hwInit's first vblank */
+    noteEarliest();
+    startAt = 0;
+    startNs = lastBeatNs = fakeNs = 0;
+    fired = 0;
+}
+
 /* A menu session ends halfway through a pause, with a timer 1 ms away. */
 static void testRealClockDuringPause(void) {
     resetClock();
@@ -366,6 +465,8 @@ int main(void) {
     testBusyPastTick();
     testBusyEndsDuringTick();
     testResetDuringDefer();
+    testResetDuringHold();
+    testResetDuringHoldRealClock();
     testRealClockDuringPause();
     testMaskedSpinWait();
     SDL_Quit();

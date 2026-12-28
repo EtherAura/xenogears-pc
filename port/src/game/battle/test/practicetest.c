@@ -19,7 +19,11 @@ sUnkMonsterStatus unknownMonsterStatus0[8];
 u8 needBattleEventOverlay, battleEventMenuEnabled;
 
 static int practice, choices, lastEntity, lastStatus;
+static int match, secondPad, com[2];
 int pcArenaPractice(void) { return practice; }
+int pcArenaMatchOn(void) { return match; }
+int pcComSide(int side) { return com[side]; }
+s32 isControllerConnected(s32 port) { return port == 0 || (port == 1 && secondPad); }
 int pcVersusSession(void) { return PC_VERSUS_IN; }
 int pcArenaRosterActive(void) { return 0; }
 int pcVersusChooseMonsterTurn(u8 entity, s32 status) {
@@ -86,10 +90,52 @@ static int fight(int on) {
     return 0;
 }
 
+static int endings(void) {
+    const u8 results[] = {1, 0x81, 0x40};
+    const char* logs[] = {"player 1 won", "player 2 won", "player 1 escaped"};
+#if VERSION_JP
+    const char* lines[] = {"PLAYER 1", "PLAYER 2", "ESCAPE"};
+    const char* neutral = "PRACTICE";
+#else
+    const char* lines[] = {"Player 1 wins", "Player 2 wins", "Player 1 escaped"};
+    const char* neutral = "Practice is over";
+#endif
+    match = 1;
+    for (int pad = 0; pad <= 1; pad++) {
+        secondPad = pad;
+        for (int i = 0; i < 3; i++) {
+            practice = 1;
+            VersusEnding end = pcVersusEnding(results[i]);
+            CHECK(!strcmp(end.line, neutral));
+            CHECK(!strcmp(end.log, "practice is over"));
+            CHECK(end.solo && end.players == 1);
+
+            practice = 0;
+            end = pcVersusEnding(results[i]);
+            CHECK(!strcmp(end.line, lines[i]));
+            CHECK(!strcmp(end.log, logs[i]));
+            CHECK(!end.solo && end.players == 1 + pad);
+        }
+    }
+    for (int side = 0; side < 2; side++) {
+        com[side] = 1;
+        VersusEnding end = pcVersusEnding(1);
+        CHECK(end.solo && end.players == 1);
+        com[side] = 0;
+    }
+    secondPad = 0;
+    match = 2;
+    CHECK(pcVersusEnding(1).players == 2);
+    match = 0;
+    CHECK(pcVersusEnding(1).players == 0);
+    return 0;
+}
+
 int main(void) {
     for (int i = 0; i < PC_CHEAT_COUNT; i++) settingsPin(pcGameplayCheatKey(i), "0");
     CHECK(!fight(1));
     CHECK(!fight(0)); /* the next match neither passes turns nor exposes the previous scripts */
+    CHECK(!endings());
     printf("practice: %d checks passed\n", checks);
     return 0;
 }

@@ -929,6 +929,13 @@ static void proportionalPrint(void) {
     CHECK(pixel(image, 8, 1, 5, 1) == 3 && pixel(image, 8, 1, 6, 1) == 3);
 }
 
+static void countBattleTables(void* user, const GtKey* key, const uint8_t* table, int size) {
+    (void)table;
+    (void)size;
+    int* count = user;
+    if (key->kind == GT_KIND_BATTLE_EVENT) (*count)++;
+}
+
 /* A pack of the US disc's text, read back: every text the same bytes. */
 /* A disc 1 image's text as a pack and back: every 7th field's texts the same
  * bytes (US: the font's own characters; JP: also its kanji, all identified). */
@@ -940,6 +947,10 @@ static int roundTrip(const char* dir, const char* discPath) {
         return 0;
     }
     const char* region = gtImageRegion(us);
+    int battleTables = 0;
+    gtImageTables(us, countBattleTables, &battleTables);
+    printf("gametexttest: %s disc 1: %d battle dialogue tables\n", region, battleTables);
+    CHECK(battleTables == 41);
     /* the pictures' members: LZSS streams that end inside a group, read with what follows them */
     static const int members[][3] = {{0x10, 1, 2}, {0x10, 1, 3}, {0x0C, 3, 1}, {0x0C, 3, 2}};
     for (int i = 0; i < 4; i++) {
@@ -1440,9 +1451,10 @@ static void germanStatus(const char* dir, const char* usPath, const char* jpPath
     gtImageClose(de);
 }
 
-/* A US disc 1 image of made-up files: 01/06 and the fields 0 and 1 (04/B8, 04/BA), a sector each. */
-enum { IMAGE_SECTORS = 48, FONT_SECTOR = 45, FIELD_SECTOR = 46, FONT_ENTRY = 5, FIELD_DIR = 10,
-       FIELD_ENTRY = FIELD_DIR + 0xB8 - 1, IMAGE_ENTRIES = FIELD_ENTRY + 3 };
+/* A US disc 1 image of made-up files, a sector each. */
+enum { IMAGE_SECTORS = 50, FONT_SECTOR = 45, FIELD_SECTOR = 46, COMMON_SECTOR = 48, EVENT_SECTOR = 49,
+       FONT_ENTRY = 5, FIELD_DIR = 10, FIELD_ENTRY = FIELD_DIR + 0xB8 - 1,
+       COMMON_ENTRY = FIELD_ENTRY + 5, EVENT_ENTRY = COMMON_ENTRY + 2, IMAGE_ENTRIES = EVENT_ENTRY + 1 };
 static uint8_t textImage[IMAGE_SECTORS * 2352];
 
 static uint8_t* imageSector(int lba) { return textImage + lba * 2352 + 24; }
@@ -1470,6 +1482,26 @@ static void imageField(int n, const uint8_t* table, int size) {
     put32(archive + 0x10C + 4 * 7, (uint32_t)size);
     put32(archive + 0x130 + 4 * 7, 0x154);
     packLiterals(archive + 0x154, table, size);
+}
+
+/* A battle name and a script with two lines. The font's glyphs 7..9 are the digits 1..3. */
+static void imageBattle(void) {
+    static const uint8_t name[] = {0, 0, 0, 0, 6, 0, 0x11, 0};
+    static const uint8_t lines[] = {1, 0, 0, 0, 8, 0, 14, 0, 0x14, 3, 0x11, 0x14, 4, 0, 0x14, 5, 0};
+    put16(imageSector(40) + 2 * 0x0C, COMMON_ENTRY - 1);
+    imageEntry(COMMON_ENTRY, COMMON_SECTOR);
+    uint8_t* common = imageSector(COMMON_SECTOR);
+    put32(common, 1);
+    put32(common + 4, 8);
+    packLiterals(common + 8, name, sizeof name);
+    put16(imageSector(40) + 2 * 0x20, EVENT_ENTRY);
+    imageEntry(EVENT_ENTRY, EVENT_SECTOR);
+    uint8_t* events = imageSector(EVENT_SECTOR);
+    put32(events, 2);
+    put32(events + 4, 12);
+    put32(events + 8, 28);
+    packLiterals(events + 12, name, sizeof name); /* a script that looks like a table */
+    packLiterals(events + 28, lines, sizeof lines);
 }
 
 static void makeTextImage(void) {
@@ -1530,6 +1562,7 @@ static void windowSizes(const char* dir) {
     makeTextImage();
     imageField(0, noRoom, (int)sizeof(noRoom));
     imageField(1, sized, (int)sizeof(sized));
+    imageBattle();
     packFile(dir, "windows.bin", textImage, sizeof(textImage));
     snprintf(path, sizeof(path), "%s/windows.bin", dir);
     snprintf(pdir, sizeof(pdir), "%s/packs/windows", dir);
@@ -1544,6 +1577,24 @@ static void windowSizes(const char* dir) {
     text = gtPackFind(pack, "field/1/1/1", &w, &h);
     CHECK(text != NULL && !strcmp(text, "<wait>") && w == 31 && h == 2);
     CHECK(gtPackFind(pack, "field/1/0/0", NULL, NULL) == NULL);
+    text = gtPackFind(pack, "battle/common/1/1/0", NULL, NULL);
+    CHECK(text != NULL && !strcmp(text, "+"));
+    CHECK(gtPackFind(pack, "battle/event/1/1/0", NULL, NULL) == NULL);
+    text = gtPackFind(pack, "battle/event/1/2/0", NULL, NULL);
+    CHECK(text != NULL && !strcmp(text, "1+2"));
+    text = gtPackFind(pack, "battle/event/1/2/1", NULL, NULL);
+    CHECK(text != NULL && !strcmp(text, "3"));
+    gtPackFree(pack);
+
+    /* An older battle.txt has the name alone. A missing line asks for the disc's text. */
+    static const char old[] = "@@ battle/common/1/1/0\n+\n";
+    packFile(pdir, "battle.txt", old, sizeof old - 1);
+    pack = gtPackLoad("windows", why, sizeof why);
+    CHECK(pack != NULL);
+    text = gtPackFind(pack, "battle/common/1/1/0", NULL, NULL);
+    CHECK(text != NULL && !strcmp(text, "+"));
+    CHECK(gtPackFind(pack, "battle/event/1/2/0", NULL, NULL) == NULL);
+    CHECK(gtPackFind(pack, "battle/event/1/2/1", NULL, NULL) == NULL);
     gtPackFree(pack);
     gtImageClose(im);
 }

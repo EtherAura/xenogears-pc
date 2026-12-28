@@ -32,6 +32,7 @@
  *   menu/<disc>/<file>/<member>/<i>    10/0<file>
  *   battle/common/<disc>/<member>/<i>  0C/03
  *   battle/set/<disc>/<file>/<i>       0D/<file>
+ *   battle/event/<disc>/<member>/<i>   20/02
  *   world/<disc>/<file>/<i>            24/<file>
  * (disc 2's only where its table differs from disc 1's: a reader takes disc
  * 1's otherwise)
@@ -48,6 +49,7 @@
  */
 
 #include <SDL3/SDL.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -187,7 +189,9 @@ typedef struct {
     int seenCount, seenCap;
 } Export;
 
-static const char* const kindFiles[GT_KINDS] = {"kernel.txt", "menu.txt", "battle.txt", "battle.txt", "world.txt"};
+static const char* const kindFiles[GT_KINDS] = {
+    "kernel.txt", "menu.txt", "battle.txt", "battle.txt", "world.txt", "battle.txt"
+};
 
 void gtKeyName(const GtKey* k, int disc, char* out, size_t size) {
     switch (k->kind) {
@@ -195,6 +199,7 @@ void gtKeyName(const GtKey* k, int disc, char* out, size_t size) {
     case GT_KIND_MENU: snprintf(out, size, "menu/%d/%d/%d", disc, k->file, k->member); break;
     case GT_KIND_BATTLE_COMMON: snprintf(out, size, "battle/common/%d/%d", disc, k->member); break;
     case GT_KIND_BATTLE_SET: snprintf(out, size, "battle/set/%d/%d", disc, k->file); break;
+    case GT_KIND_BATTLE_EVENT: snprintf(out, size, "battle/event/%d/%d", disc, k->member); break;
     default: snprintf(out, size, "world/%d/%d", disc, k->file); break;
     }
 }
@@ -273,6 +278,7 @@ static int exportPack(GtImage* images[2], const char* dir, const char* name, con
     e.filter = filter;
     for (int k = 0; k < GT_KINDS; k++) e.file[k] = &files[k];
     e.file[GT_KIND_BATTLE_SET] = &files[GT_KIND_BATTLE_COMMON]; /* one battle.txt */
+    e.file[GT_KIND_BATTLE_EVENT] = &files[GT_KIND_BATTLE_COMMON];
     Buf* field = &files[GT_KINDS];
     for (int d = 0; d < 2; d++) {
         if (images[d] == NULL) continue;
@@ -318,7 +324,7 @@ static int exportPack(GtImage* images[2], const char* dir, const char* name, con
                   "#print=proportional\n#spacing=2\n#space=4\n#windows=pack\n#windows=grow\n");
     int ok = writeFile(dir, "pack.ini", &ini) && writeFile(dir, "field.txt", field);
     for (int k = 0; k < GT_KINDS && ok; k++) {
-        if (k == GT_KIND_BATTLE_SET) continue;
+        if (k == GT_KIND_BATTLE_SET || k == GT_KIND_BATTLE_EVENT) continue;
         ok = writeFile(dir, kindFiles[k], &files[k]);
     }
     int failed = ini.failed;
@@ -1067,6 +1073,76 @@ static const int16_t* cachedReverse(ReverseCache* cache, const uint16_t* uni, in
     return cache->rev;
 }
 
+/* The encoder has always accepted a numeric prefix. A reader diagnosing
+ * malformed tags also checks the separator and the rest of the tag. */
+static int tagNumber(const char** p, int max, int separator, int* value) {
+    char* end;
+    if (separator && !strspn(*p, " \t\r\n")) return 0;
+    long n = strtol(*p, &end, 10);
+    if (end == *p || n < 0 || n > max) return 0;
+    *p = end;
+    *value = (int)n;
+    return 1;
+}
+
+int gtPackTag(const char** text, GtPackTag* out, int strict) {
+    const char* s = *text;
+    const char* end = strchr(s, '>');
+    if (*s != '<' || end == NULL || end - s > 40) return 0;
+    char tag[48];
+    snprintf(tag, sizeof tag, "%.*s", (int)(end - s - 1), s + 1);
+    s = end + 1;
+    *out = (GtPackTag){0};
+    if (!strcmp(tag, "wait")) {
+        out->codes[out->length++] = 2;
+        if (*s == '\n') {
+            out->codes[out->length++] = 1;
+            s++;
+        }
+    } else if (!strcmp(tag, "close")) {
+        out->codes[out->length++] = 3;
+    } else if (!strcmp(tag, "box")) {
+        out->codes[out->length++] = 0xFF;
+        out->codes[out->length++] = 0xFF;
+    } else if (!strcmp(tag, "lt") || !strcmp(tag, "gt") || !strcmp(tag, "at")) {
+        out->character = tag[0] == 'l' ? '<' : tag[0] == 'g' ? '>' : '@';
+    } else if (!strcmp(tag, "ref")) {
+        out->codes[out->length++] = 0x0F;
+        out->codes[out->length++] = 4;
+    } else {
+        const char* p = tag;
+        if (!strncmp(p, "g:", 2)) {
+            p += 2;
+            if (!tagNumber(&p, INT_MAX, 0, &out->glyph)) return 0;
+        } else {
+            int a, b, k;
+            if (!strncmp(p, "str", 3)) {
+                p += 3;
+                k = 3;
+            } else {
+                char word[16];
+                int used;
+                if (sscanf(p, "%15s%n", word, &used) != 1) return 0;
+                p += used;
+                for (k = 0; k < 16 && strcmp(word, escapeTags[k]); k++) {
+                }
+                if (k == 16 || k == 3 || k == 4) return 0;
+            }
+            if (!tagNumber(&p, 255, strict, &a)) return 0;
+            out->codes[out->length++] = 0x0F;
+            out->codes[out->length++] = (uint8_t)k;
+            out->codes[out->length++] = (uint8_t)a;
+            if (k == 3) {
+                if (!tagNumber(&p, 255, strict, &b)) return 0;
+                out->codes[out->length++] = (uint8_t)b;
+            }
+        }
+        if (strict && p[strspn(p, " \t\r\n")]) return 0;
+    }
+    *text = s;
+    return 1;
+}
+
 int gtPackEncode(const char* text, const GtEncode* enc, uint8_t* out, int cap) {
     static ReverseCache caches[2];
     const int16_t* rev[2] = {cachedReverse(&caches[0], enc->toUni, enc->toUniCount),
@@ -1079,32 +1155,17 @@ int gtPackEncode(const char* text, const GtEncode* enc, uint8_t* out, int cap) {
             out[o++] = 1;
             s++;
         } else if (*s == '<') {
-            const char* end = strchr(s, '>');
-            if (end == NULL || end - s > 40) return 0;
-            char tag[48];
-            snprintf(tag, sizeof(tag), "%.*s", (int)(end - s - 1), s + 1);
-            s = end + 1;
-            int a = 0, b = 0, k;
-            if (!strcmp(tag, "wait")) {
-                out[o++] = 2;
-                if (*s == '\n') {
-                    out[o++] = 1;
-                    s++;
-                }
-            } else if (!strcmp(tag, "close")) {
-                out[o++] = 3;
-            } else if (!strcmp(tag, "box")) {
-                out[o++] = 0xFF;
-                out[o++] = 0xFF;
-            } else if (!strcmp(tag, "lt") || !strcmp(tag, "gt") || !strcmp(tag, "at")) {
-                unsigned cp = tag[0] == 'l' ? '<' : tag[0] == 'g' ? '>' : '@';
-                int g = rev[0] ? rev[0][cp] : -1;
+            GtPackTag tag;
+            if (!gtPackTag(&s, &tag, 0)) return 0;
+            if (tag.length) {
+                memcpy(out + o, tag.codes, (size_t)tag.length);
+                o += tag.length;
+            } else if (tag.character) {
+                int g = rev[0] ? rev[0][tag.character] : -1;
                 if (g < 0) return 0;
                 o += gtFontEncode(enc->to, g, out + o);
-            } else if (!strcmp(tag, "ref")) {
-                out[o++] = 0x0F;
-                out[o++] = 4;
-            } else if (sscanf(tag, "g:%d", &a) == 1) {
+            } else {
+                int a = tag.glyph;
                 if (enc->gIsTo) {
                     int n = gtFontEncode(enc->to, a, out + o);
                     if (n == 0) return 0;
@@ -1115,20 +1176,6 @@ int gtPackEncode(const char* text, const GtEncode* enc, uint8_t* out, int cap) {
                     if (n == 0) return 0;
                     o += n;
                 }
-            } else if (sscanf(tag, "str %d %d", &a, &b) == 2 && a >= 0 && a < 256 && b >= 0 && b < 256) {
-                out[o++] = 0x0F;
-                out[o++] = 3;
-                out[o++] = (uint8_t)a;
-                out[o++] = (uint8_t)b;
-            } else {
-                char word[16];
-                if (sscanf(tag, "%15s %d", word, &a) != 2 || a < 0 || a > 255) return 0;
-                for (k = 0; k < 16 && strcmp(word, escapeTags[k]); k++) {
-                }
-                if (k == 16 || k == 3 || k == 4) return 0;
-                out[o++] = 0x0F;
-                out[o++] = (uint8_t)k;
-                out[o++] = (uint8_t)a;
             }
         } else {
             unsigned cp = gtNextUtf8(&s);

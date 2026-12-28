@@ -5155,6 +5155,10 @@ msgid "Back to your game..."
 msgstr "元のゲームにもどっています..."
 
 #: port/src/ui/arena.cpp
+msgid "Practice battle: it goes on until you escape or leave."
+msgstr "練習バトルは、逃げるか対戦から抜けるまで続きます。"
+
+#: port/src/ui/arena.cpp
 msgid ""
 "In a match: at its end both players choose Rematch or Leave. Leave brings "
 "your game back as it was."
@@ -5559,6 +5563,16 @@ msgstr "敵との対戦"
 msgid ""
 "Fight preset enemy formations or build custom teams for two players."
 msgstr "既存の敵編成やカスタムチームで二人対戦を行います。"
+
+#: port/src/ui/arena.cpp
+msgid "Practice battle"
+msgstr "練習バトル"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Try every command on an enemy that stands still. Nothing is used up and "
+"nobody falls. Your own game waits unchanged."
+msgstr "動かない敵を相手に、すべてのコマンドを試せます。何も消費せず、誰も戦闘不能になりません。元のゲームはそのままの状態で一時停止します。"
 
 #: port/src/ui/arena.cpp
 msgid "Mirror match"
@@ -7419,6 +7433,14 @@ msgstr "ぼかし"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Wide fill"
 msgstr "ワイドの余白"
+
+#: port/src/ui/options.cpp
+msgid "Mark your character"
+msgstr "自分のキャラクターに目印"
+
+#: port/src/ui/options.cpp
+msgid "In an online minigame, a small mark over the character you play. Only your own screen shows it."
+msgstr "オンライン対戦のミニゲームで、自分が操作するキャラクターの頭上に小さな目印が付きます。自分の画面にだけ表示されます。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Fullscreen"
@@ -14346,6 +14368,22 @@ msgstr "送信待ち"
 #: port/src/ui/achievements.cpp
 msgid "Account"
 msgstr "アカウント"
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"The previous sign-in key is still on this device. Choose Sign out to try "
+"removing it again."
+msgstr "前のサインインキーがこの端末に残っています。「サインアウト」を選ぶと、もう一度削除を試みます。"
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"Could not save the sign-in key. This sign-in lasts only until you close the "
+"game."
+msgstr "サインインキーを保存できませんでした。今回のサインインが有効なのは、ゲームを終了するまでです。"
+
+#: port/src/ui/achievements.cpp
+msgid "The game will try the previous account's key next time."
+msgstr "次回起動時は、前のアカウントのキーでサインインを試みます。"
 
 #: port/src/ui/achievements.cpp
 msgid "A sign-in key is kept on this device until you sign out."

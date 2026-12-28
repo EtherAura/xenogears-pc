@@ -45,6 +45,11 @@
 #include "retailmem.h"
 #include "savestate.h"
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 #define CLIENT_NAME "ProjectExodus-Xenogears"
 #define HTTP_RESPONSE_LIMIT (4u * 1024u * 1024u)
 #define MAX_REFUSED_LOG 128
@@ -191,6 +196,7 @@ static struct {
 
     AchievementsStatusKind statusKind;
     AchievementsResult lastError;
+    AchievementsKeyStatus keyStatus;
     int inSetup;
 
     uint32_t refusedAddrs[MAX_REFUSED_LOG];
@@ -201,6 +207,8 @@ static struct {
     int hasDiscHashOverride;
     char discHashOverride[33];
     char testDataDir[1024];
+    int tokenReadOnly;
+    AchievementsReplyFn testReply;
 #endif
 } A
 #if XG_TEST_HOOKS
@@ -502,6 +510,9 @@ int achievementsTokenExists(void) {
 }
 
 int achievementsTokenSave(const char* username, const char* token) {
+#if XG_TEST_HOOKS
+    if (A.tokenReadOnly) return 0;
+#endif
     if (!validTokenLine(username) || !validTokenLine(token)) return 0;
     char path[1200];
     if (!dataFilePath(TOKEN_FILE, path, sizeof path)) return 0;
@@ -557,14 +568,22 @@ int achievementsTokenLoad(char* username, size_t usernameSize, char* token, size
     return ok;
 }
 
-void achievementsTokenDelete(void) {
+int achievementsTokenDelete(void) {
+#if XG_TEST_HOOKS
+    if (A.tokenReadOnly && achievementsTokenExists()) return 0;
+#endif
     char path[1200];
-    if (!dataFilePath(TOKEN_FILE, path, sizeof path)) return;
+    if (!dataFilePath(TOKEN_FILE, path, sizeof path)) return 0;
 #ifndef _WIN32
-    unlink(path);
+    if (unlink(path) != 0) return errno == ENOENT;
     syncParentDir(path);
+    return 1;
 #else
-    SDL_RemovePath(path);
+    wchar_t wide[sizeof path];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, SDL_arraysize(wide))) return 0;
+    if (DeleteFileW(wide)) return 1;
+    DWORD error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
 #endif
 }
 
@@ -579,59 +598,104 @@ static int safeSingleToken(const char* s) {
     return 1;
 }
 
-static void pendingSave(void) {
+/* The game thread owns A.pending, including the inFlight bits. A PendingFile
+ * is a separate, short-lived copy of the rows on disk. Lock a stable sibling
+ * because the data file can be replaced or deleted. Never unlink the lock
+ * file, even when the queue empties. The OS drops the lock on process exit. */
+typedef struct {
     char path[1200];
-    if (!dataFilePath(PENDING_FILE, path, sizeof path)) return;
-    if (A.pendingCount <= 0) {
-        SDL_RemovePath(path);
+#ifdef _WIN32
+    HANDLE lock;
+#else
+    int lock;
+#endif
+    PendingUnlock rows[PENDING_MAX_ENTRIES];
+    int count;
+} PendingFile;
+
+static int pendingLock(PendingFile* file) {
+    char path[sizeof file->path + sizeof ".lock"];
+    snprintf(path, sizeof path, "%s.lock", file->path);
+#ifdef _WIN32
+    wchar_t wide[sizeof path];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, SDL_arraysize(wide))) return 0;
+    file->lock = CreateFileW(wide, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file->lock == INVALID_HANDLE_VALUE) return 0;
+    OVERLAPPED offset = {0};
+    if (LockFileEx(file->lock, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset)) return 1;
+    CloseHandle(file->lock);
+    return 0;
+#else
+    file->lock = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (file->lock < 0) return 0;
+    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_len = 1};
+    while (fcntl(file->lock, F_SETLKW, &lock) != 0) {
+        if (errno == EINTR) continue;
+        close(file->lock);
+        return 0;
+    }
+    return 1;
+#endif
+}
+
+static void pendingClose(PendingFile* file) {
+#ifdef _WIN32
+    OVERLAPPED offset = {0};
+    UnlockFileEx(file->lock, 0, 1, 0, &offset);
+    CloseHandle(file->lock);
+#else
+    close(file->lock);
+#endif
+    free(file);
+}
+
+static void pendingSave(const PendingFile* file) {
+    if (file->count == 0) {
+        SDL_RemovePath(file->path);
         return;
     }
-    size_t cap = 64u + (size_t)A.pendingCount * 200u;
+    size_t cap = 64u + (size_t)file->count * 200u;
     char* buf = (char*)malloc(cap);
     if (buf == NULL) return;
     size_t len = (size_t)snprintf(buf, cap, "# achievements pending 1\n");
-    for (int i = 0; i < A.pendingCount && len + 1 < cap; i++) {
-        const PendingUnlock* e = &A.pending[i];
+    for (int i = 0; i < file->count; i++) {
+        const PendingUnlock* e = &file->rows[i];
         int n = snprintf(buf + len, cap - len, "%s %u %lld %s\n", e->discHash, (unsigned)e->id,
                          (long long)e->unlockTime, e->username);
-        if (n > 0 && len + (size_t)n < cap) len += (size_t)n;
+        if (n <= 0 || (size_t)n >= cap - len) {
+            free(buf);
+            return;
+        }
+        len += (size_t)n;
     }
-    (void)writeFileAtomic(path, buf, len);
+    (void)writeFileAtomic(file->path, buf, len);
     free(buf);
 }
 
-static int pendingPruneExpired(int64_t now) {
-    int removed = 0;
-    int dst = 0;
-    for (int i = 0; i < A.pendingCount; i++) {
-        const PendingUnlock* e = &A.pending[i];
-        if (e->unlockTime <= 0 || (now > e->unlockTime && now - e->unlockTime > PENDING_MAX_AGE_SECS)) {
-            removed++;
-            continue;
-        }
-        if (dst != i) A.pending[dst] = A.pending[i];
-        dst++;
+static int pendingIndex(const PendingUnlock* rows, int count, const char* hash, uint32_t id, const char* username) {
+    for (int i = 0; i < count; i++) {
+        if (rows[i].id == id && strcmp(rows[i].discHash, hash) == 0 &&
+            SDL_strcasecmp(rows[i].username, username) == 0) return i;
     }
-    A.pendingCount = dst;
-    return removed;
+    return -1;
 }
 
-static int pendingAddMemory(const char* hash, uint32_t id, int64_t unlockTime, const char* username) {
+static int pendingAddMemory(PendingUnlock* rows, int* count, const char* hash, uint32_t id, int64_t unlockTime,
+                            const char* username) {
     if (!validHash(hash) || id == 0 || id >= ACHIEVEMENT_WARNING_ID_MIN || unlockTime <= 0 ||
         !safeSingleToken(username)) {
         return 0;
     }
     char lower[33];
     copyLowerHash(lower, hash);
-    for (int i = 0; i < A.pendingCount; i++) {
-        if (A.pending[i].id == id && strcmp(A.pending[i].discHash, lower) == 0 &&
-            SDL_strcasecmp(A.pending[i].username, username) == 0) {
-            if (unlockTime < A.pending[i].unlockTime) A.pending[i].unlockTime = unlockTime;
-            return 0;
-        }
+    int i = pendingIndex(rows, *count, lower, id, username);
+    if (i >= 0) {
+        if (unlockTime < rows[i].unlockTime) rows[i].unlockTime = unlockTime;
+        return 0;
     }
-    if (A.pendingCount >= PENDING_MAX_ENTRIES) return 0;
-    PendingUnlock* e = &A.pending[A.pendingCount++];
+    if (*count >= PENDING_MAX_ENTRIES) return 0;
+    PendingUnlock* e = &rows[(*count)++];
     memset(e, 0, sizeof *e);
     memcpy(e->discHash, lower, sizeof e->discHash);
     e->id = id;
@@ -640,14 +704,31 @@ static int pendingAddMemory(const char* hash, uint32_t id, int64_t unlockTime, c
     return 1;
 }
 
-static void pendingLoad(void) {
-    if (A.pendingLoaded) return;
-    A.pendingLoaded = 1;
-    char path[1200];
-    if (!dataFilePath(PENDING_FILE, path, sizeof path)) return;
+/* Only a missing file starts an empty queue. Never save over an unreadable
+ * file, an oversized file or a short read. Check its size under the lock. */
+static int pendingRead(PendingFile* file) {
+    file->count = 0;
+#ifdef _WIN32
+    wchar_t wide[sizeof file->path];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, file->path, -1, wide, SDL_arraysize(wide))) return 0;
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    if (!GetFileAttributesExW(wide, GetFileExInfoStandard, &info)) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || info.nFileSizeHigh != 0) return 0;
+    uint64_t expected = info.nFileSizeLow;
+#else
+    struct stat st;
+    if (lstat(file->path, &st) != 0) return errno == ENOENT;
+    if (!S_ISREG(st.st_mode)) return 0;
+    uint64_t expected = (uint64_t)st.st_size;
+#endif
     uint8_t* raw = NULL;
     size_t sz = 0;
-    if (!readRegularFile(path, &raw, &sz, 128u * 1024u, 0)) return;
+    const size_t limit = 128u * 1024u;
+    if (expected > limit || !readRegularFile(file->path, &raw, &sz, limit, 0)) return 0;
+    if (sz != expected || memchr(raw, '\0', sz) != NULL) {
+        free(raw);
+        return 0;
+    }
     char* p = (char*)raw;
     while (*p != '\0') {
         char* end = strchr(p, '\n');
@@ -658,41 +739,95 @@ static void pendingLoad(void) {
             unsigned id = 0;
             long long ts = 0;
             if (sscanf(p, "%63s %u %lld %127s", hash, &id, &ts, user) == 4) {
-                pendingAddMemory(hash, (uint32_t)id, (int64_t)ts, user);
+                pendingAddMemory(file->rows, &file->count, hash, (uint32_t)id, (int64_t)ts, user);
             }
         }
         if (end == NULL) break;
         p = end + 1;
     }
     free(raw);
-    if (pendingPruneExpired((int64_t)time(NULL)) > 0) {
-        pendingSave();
+    return 1;
+}
+
+static PendingFile* pendingOpen(void) {
+    PendingFile* file = malloc(sizeof *file);
+    if (file == NULL) return NULL;
+    if (!dataFilePath(PENDING_FILE, file->path, sizeof file->path) || !pendingLock(file)) {
+        free(file);
+        return NULL;
     }
+    if (!pendingRead(file)) {
+        pendingClose(file);
+        return NULL;
+    }
+    return file;
+}
+
+/* Remove only rows selected from our own queue. A newer unlock under the
+ * same key may have replaced an expired one while this window was open. */
+static void pendingRemoveRows(const uint8_t* remove) {
+    if (!memchr(remove, 1, (size_t)A.pendingCount)) return;
+    PendingFile* file = pendingOpen();
+    int changed = 0;
+    int dst = 0;
+    for (int i = 0; i < A.pendingCount; i++) {
+        const PendingUnlock* e = &A.pending[i];
+        if (!remove[i]) {
+            if (dst != i) A.pending[dst] = *e;
+            dst++;
+        } else if (file != NULL) {
+            int j = pendingIndex(file->rows, file->count, e->discHash, e->id, e->username);
+            if (j >= 0 && file->rows[j].unlockTime <= e->unlockTime) {
+                file->count--;
+                memmove(&file->rows[j], &file->rows[j + 1], (size_t)(file->count - j) * sizeof *e);
+                changed = 1;
+            }
+        }
+    }
+    A.pendingCount = dst;
+    if (file != NULL) {
+        if (changed) pendingSave(file);
+        pendingClose(file);
+    }
+}
+
+static void pendingPruneExpired(int64_t now) {
+    uint8_t remove[PENDING_MAX_ENTRIES] = {0};
+    for (int i = 0; i < A.pendingCount; i++) {
+        const PendingUnlock* e = &A.pending[i];
+        remove[i] = e->unlockTime <= 0 || (now > e->unlockTime && now - e->unlockTime > PENDING_MAX_AGE_SECS);
+    }
+    pendingRemoveRows(remove);
+}
+
+static void pendingLoad(void) {
+    if (A.pendingLoaded) return;
+    A.pendingLoaded = 1;
+    PendingFile* file = pendingOpen();
+    if (file == NULL) return;
+    A.pendingCount = file->count;
+    memcpy(A.pending, file->rows, (size_t)file->count * sizeof *file->rows);
+    pendingClose(file);
+    pendingPruneExpired((int64_t)time(NULL));
 }
 
 static void pendingRecord(const char* hash, uint32_t id, int64_t unlockTime, const char* username) {
     pendingLoad();
-    if (pendingAddMemory(hash, id, unlockTime, username)) {
-        pendingSave();
-    }
+    if (!pendingAddMemory(A.pending, &A.pendingCount, hash, id, unlockTime, username)) return;
+    PendingFile* file = pendingOpen();
+    if (file == NULL) return;
+    if (pendingAddMemory(file->rows, &file->count, hash, id, unlockTime, username)) pendingSave(file);
+    pendingClose(file);
 }
 
 static void pendingRemoveForUser(uint32_t id, const char* username) {
     if (id == 0) return;
-    int changed = 0;
-    int dst = 0;
+    uint8_t remove[PENDING_MAX_ENTRIES] = {0};
     for (int i = 0; i < A.pendingCount; i++) {
-        int match = A.pending[i].id == id &&
+        remove[i] = A.pending[i].id == id &&
                     (username == NULL || username[0] == '\0' || SDL_strcasecmp(A.pending[i].username, username) == 0);
-        if (match) {
-            changed = 1;
-            continue;
-        }
-        if (dst != i) A.pending[dst] = A.pending[i];
-        dst++;
     }
-    A.pendingCount = dst;
-    if (changed) pendingSave();
+    pendingRemoveRows(remove);
 }
 
 static void pendingClearInFlight(uint32_t id) {
@@ -790,22 +925,15 @@ static void pendingPruneAlreadyUnlocked(void) {
     const rc_client_user_t* u = rc_client_get_user_info(A.client);
     if (u == NULL || u->username == NULL) return;
     pendingLoad();
-    int changed = 0;
-    int dst = 0;
+    uint8_t remove[PENDING_MAX_ENTRIES] = {0};
     for (int i = 0; i < A.pendingCount; i++) {
-        PendingUnlock* e = &A.pending[i];
+        const PendingUnlock* e = &A.pending[i];
         if (SDL_strcasecmp(e->username, u->username) == 0 && strcmp(e->discHash, A.activeHash) == 0) {
             const rc_client_achievement_t* ach = rc_client_get_achievement_info(A.client, e->id);
-            if (ach != NULL && ach->unlocked != 0) {
-                changed = 1;
-                continue;
-            }
+            remove[i] = ach != NULL && ach->unlocked != 0;
         }
-        if (dst != i) A.pending[dst] = A.pending[i];
-        dst++;
     }
-    A.pendingCount = dst;
-    if (changed) pendingSave();
+    pendingRemoveRows(remove);
 }
 
 void achievementsFlushPending(void) {
@@ -815,7 +943,7 @@ void achievementsFlushPending(void) {
 
     pendingLoad();
     int64_t now = (int64_t)time(NULL);
-    if (pendingPruneExpired(now) > 0) pendingSave();
+    pendingPruneExpired(now);
 
     rc_api_host_t apiHost;
     memset(&apiHost, 0, sizeof apiHost);
@@ -1117,12 +1245,12 @@ static void onManagedLogin(AchievementsResult result, int rawCode, const char* m
         A.lastError = result;
         return;
     }
+    A.keyStatus = ACHIEVEMENTS_KEY_OK;
     if (saveToken) {
         AchievementsUser u;
-        if (achievementsUserInfo(&u)) {
-            (void)achievementsTokenSave(u.username, u.token);
-            wipeBytes(&u, sizeof u);
-        }
+        if (!achievementsUserInfo(&u) || !achievementsTokenSave(u.username, u.token))
+            A.keyStatus = ACHIEVEMENTS_KEY_SAVE_FAILED;
+        wipeBytes(&u, sizeof u);
     }
     if (A.inSetup) {
         A.statusKind = ACHIEVEMENTS_STATUS_IDLE;
@@ -1195,10 +1323,10 @@ int achievementsSignIn(const char* username, const char* password) {
 }
 
 void achievementsSignOut(void) {
-    achievementsTokenDelete();
+    int removed = achievementsTokenDelete();
+    /* Retire the old client's award retries even if its key is still on disk. */
     achievementsShutdown();
-    A.statusKind = ACHIEVEMENTS_STATUS_IDLE;
-    A.lastError = ACHIEVEMENTS_OK;
+    A.keyStatus = removed ? ACHIEVEMENTS_KEY_OK : ACHIEVEMENTS_KEY_REMOVE_FAILED;
 }
 
 void achievementsStatus(AchievementsStatus* out) {
@@ -1206,6 +1334,7 @@ void achievementsStatus(AchievementsStatus* out) {
     memset(out, 0, sizeof *out);
     out->kind = A.statusKind;
     out->lastError = A.lastError;
+    out->keyStatus = A.keyStatus;
     out->signedIn = achievementsSignedIn();
     out->gameLoaded = A.client != NULL && rc_client_is_game_loaded(A.client);
     out->hasSavedToken = achievementsTokenExists();
@@ -1553,8 +1682,21 @@ static int SDLCALL workerRun(void* unused) {
             req.download = 0;
             req.cancelled = workerCancelled;
 
-            char why[160] = "";
-            job->transportOk = httpSend(&req, &job->answer, why, sizeof why);
+#if XG_TEST_HOOKS
+            if (A.host[0] && A.testReply != NULL) {
+                const char* json = A.testReply(job->postData);
+                if (json != NULL) {
+                    job->answer.status = 200;
+                    job->answer.bytes = (uint8_t*)SDL_strdup(json);
+                    job->answer.size = strlen(json);
+                    job->transportOk = job->answer.bytes != NULL;
+                }
+            } else
+#endif
+            {
+                char why[160] = "";
+                job->transportOk = httpSend(&req, &job->answer, why, sizeof why);
+            }
 
             /* Wipe sensitive request material immediately after transfer. */
             wipeString(&job->url);
@@ -2043,6 +2185,7 @@ void achievementsShutdown(void) {
     A.pendingLoaded = 0;
     A.statusKind = ACHIEVEMENTS_STATUS_IDLE;
     A.lastError = ACHIEVEMENTS_OK;
+    A.keyStatus = ACHIEVEMENTS_KEY_OK;
     atomic_store_explicit(&A.stopping, 0, memory_order_release);
     if (uiAchievementsSessionEnded != NULL) uiAchievementsSessionEnded();
 }
@@ -2560,5 +2703,13 @@ void achievementsSetDataDirForTest(const char* dir) {
     A.pendingCount = 0;
     A.pendingLoaded = 0;
     clearBadgeCache();
+}
+
+void achievementsSetTokenReadOnlyForTest(int readOnly) {
+    A.tokenReadOnly = readOnly;
+}
+
+void achievementsSetReplyForTest(AchievementsReplyFn reply) {
+    if (A.worker == NULL) A.testReply = reply;
 }
 #endif

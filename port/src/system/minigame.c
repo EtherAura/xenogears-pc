@@ -173,6 +173,7 @@ int minigameMarkGet(float* x, float* y) {
         minigameMarkClear(); /* a load can put the clock back */
         return 0;
     }
+    if (!settingsBool("minigame_marker", MINIGAME_MARKER_DEFAULT)) return 0;
     *x = mark.x;
     *y = mark.y;
     return 1;

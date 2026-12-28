@@ -50,7 +50,7 @@ TABLE = (
         configure configure-jp configure-updater configure-enhanced configure-enhanced-jp configure-both
         configure-four-part configure-pie configure-pie-enhanced configure-pie-jp configure-pie-jp-enhanced"""),
     # Each builds its executable first, and fails when that does not link.
-    (HOLD, "game test", "port-tests both-engines"),
+    (HOLD, "game test", "port-tests both-engines four-part-start"),
     (HOLD, "save state", "state-compat state-untyped state-schema stateschema-c statevars statevars-updater"),
 
     (FILE, "source check", """
@@ -77,7 +77,7 @@ TABLE = (
 )
 CLASSES = {gate: (cls, kind) for cls, kind, gates in TABLE for gate in gates.split()}
 # Gates of the hold class whose missing line says nothing: recorded only on a failure, or only when asked for.
-OFTEN_ABSENT = re.compile(r"configure.*|android-compile|four-part")
+OFTEN_ABSENT = re.compile(r"configure.*|android-compile|four-part|four-part-start")
 
 HEADING = re.compile(r"gates \(full outputs in (.*)/\):")
 ROW = re.compile(r"  (ok  |FAIL|skip)  (\S+)(.*)", re.S)

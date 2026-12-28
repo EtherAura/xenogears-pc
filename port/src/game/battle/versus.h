@@ -10,6 +10,15 @@
 
 #define VERSUS_LABEL 24 /* game-text bytes of a label */
 
+/* practice.c: the result above Rematch / Leave and who chooses. */
+typedef struct {
+    const char* line;
+    const char* log;
+    int players; /* prompt rows, zero outside a match */
+    int solo;    /* one player can choose on either pad */
+} VersusEnding;
+VersusEnding pcVersusEnding(u8 result);
+
 /* versus.c */
 int pcVersusChooseMonsterTurn(u8 entity, s32 status); /* 1 if the choice finished the turn */
 int pcVersusActionPromptActive(void);                     /* waiting for enemy attack or target input */

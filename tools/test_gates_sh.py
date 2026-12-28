@@ -8,8 +8,8 @@ counted, never ok; a required gate that skips fails; a tool that says "<tool>: s
 The state gates' builds (pie_builds) are position-independent, built only for a state gate that runs and
 never where address randomisation is off: both gates then skip (a required one fails); they fail when one
 of the builds does not link.
-The executable of four parts (four-part, payload-four-part) is built only for a run that names one of the two
-gates, and passes only when the executable holds every part; without that pass its payload gate never reads ok.
+The executable of four parts (four-part, payload-four-part, four-part-start) is built only for a run that
+names one of those gates. Only a build that holds every part can be audited or started.
 build_lock.py (gates.sh's locked()) runs a command holding a folder's lock, waits for another holder,
 passes the command's exit status on, and lets a command it runs take the same folder again.
 """
@@ -68,6 +68,7 @@ class GatesLauncherCli(unittest.TestCase):
                 self.assertIn(b"--require state-compat,port-tests  # these must run: a skip of one fails",
                               p.stdout)
                 self.assertIn(b"--state-history latest", p.stdout)
+                self.assertIn(b"four-part-start", p.stdout)
                 self.assertNotIn(b"state history:", p.stdout)
 
     def test_state_history_is_all_unless_explicitly_scoped(self):
@@ -760,10 +761,28 @@ else:
 '''
 
 
+FOUR_PART_START = r'''
+import os
+import sys
+from pathlib import Path
+
+option, folder = sys.argv[1:]
+assert option == "--build"
+assert str(Path(folder).resolve()) in os.environ.get("XG_BUILD_LOCKS", "").split(os.pathsep)
+assert (Path(folder) / "xenogears").is_file()
+if os.environ.get("NO_DISCS"):
+    print("both-engines: skipped: no disc images")
+else:
+    bad = int(os.environ.get("START_FAIL", "0"))
+    print("both-engines:", "FAIL:" if bad else "ok:", option, folder)
+    sys.exit(bad)
+'''
+
+
 class FourPartGates(StandInBuilds):
-    """The block of gates.sh for four-part and payload-four-part, unchanged, with gates.sh's closing loops over --only
-    and --require. The detection is the real one (state_corpus.py, engine_part.py, state_schema.py) on a small link
-    map; cmake, readelf and the audit are stand-ins. Every run has a gate of its own before the block (ninja)."""
+    """The four-part block of gates.sh, unchanged, with gates.sh's closing loops over --only and --require.
+    The detection is the real one (state_corpus.py, engine_part.py, state_schema.py) on a small link map.
+    cmake, readelf, the audit and the start are stand-ins. Every run has its own gate before the block (ninja)."""
 
     FOLDER = "build/pc/gates-four-part"
     CONFIGURE = (f"locked -S port -B {FOLDER} -G Ninja -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US -DXG_EXTRAS=ON "
@@ -774,6 +793,7 @@ class FourPartGates(StandInBuilds):
     LAUNCHER = "CMakeFiles/xenogears.dir/src/launcher/engines.c.o"
     LINKED = ["ok", "four-part", f"US and JP executable with both engines (four parts) linked in {FOLDER}"]
     AUDITED = ["ok", "payload-four-part", f"payload ok: --build {FOLDER}"]
+    STARTED = ["ok", "four-part-start", f"both-engines: ok: --build {FOLDER}"]
     NOT_PASSED = "four-part did not pass (see that gate)"
 
     def setUp(self):
@@ -783,6 +803,7 @@ class FourPartGates(StandInBuilds):
         (self.dir / "tools" / "payloadcheck.py").write_text(
             "import os, sys\nbad = int(os.environ.get('PAYLOAD_FAIL', '0'))\n"
             "print('payload', 'FAIL:' if bad else 'ok:', *sys.argv[1:])\nsys.exit(bad)\n")
+        (self.dir / "tools" / "check_both_engines.py").write_text(FOUR_PART_START)
         (self.dir / "cmake.py").write_text(FOUR_PART_CMAKE)
         for name, text in (
                 ("cmake", f"exec {shlex.quote(sys.executable)} cmake.py \"$@\""),
@@ -797,7 +818,7 @@ class FourPartGates(StandInBuilds):
         text = GATES.read_text()
         parts = [re.search(pattern, text) for pattern in (
             r"(?m)^FOUR_PART_BUILD=.*$",
-            r"(?ms)^if opted_in four-part \|\| opted_in payload-four-part; then\n.*?^fi$",
+            r"(?ms)^if opted_in four-part \|\| opted_in payload-four-part \|\| opted_in four-part-start; then\n.*?^fi$",
             r'(?ms)^for p in "\$\{ASKED_LIST\[@\]\}"; do$.*?(?=^echo "gates \(full outputs in )')]
         self.assertNotIn(None, parts, "gates.sh: the four-part block or the closing loops moved")
         folder, block, closing = (m.group(0) for m in parts)
@@ -833,7 +854,9 @@ class FourPartGates(StandInBuilds):
 
     def test_only_selects_either_and_builds(self):
         for only, rows in (("four-part", [self.LINKED]), ("payload-four-part", [self.LINKED, self.AUDITED]),
-                           ("four-part payload-four-part", [self.LINKED, self.AUDITED])):
+                           ("four-part payload-four-part", [self.LINKED, self.AUDITED]),
+                           ("four-part-start", [self.LINKED, self.STARTED]),
+                           ("four-part payload-four-part four-part-start", [self.LINKED, self.AUDITED, self.STARTED])):
             with self.subTest(only=only):
                 shutil.rmtree(self.dir / "build", ignore_errors=True)
                 self.assertEqual(self.gates(only), rows)
@@ -841,7 +864,8 @@ class FourPartGates(StandInBuilds):
 
     def test_require_by_name_selects_either_and_builds(self):
         for require, rows in (("four-part", [self.LINKED]), ("payload-four-part", [self.LINKED, self.AUDITED]),
-                              ("four-part,payload-four-part", [self.LINKED, self.AUDITED])):
+                              ("four-part,payload-four-part", [self.LINKED, self.AUDITED]),
+                              ("four-part-start", [self.LINKED, self.STARTED])):
             with self.subTest(require=require):
                 shutil.rmtree(self.dir / "build", ignore_errors=True)
                 self.assertEqual(self.gates(require=require), rows)
@@ -863,6 +887,7 @@ class FourPartGates(StandInBuilds):
         for only, require, rows in (
                 ("four-part", "", [["skip", "four-part", why]]),
                 ("payload-four-part", "", [["skip", "payload-four-part", why]]),
+                ("four-part-start", "", [["skip", "four-part-start", why]]),
                 ("", "four-part", [["FAIL", "four-part", f"required, but skipped: {why}"]]),
                 ("", "payload-four-part", [["skip", "four-part", why],
                                            ["FAIL", "payload-four-part", f"required, but skipped: {why}"]])):
@@ -943,6 +968,38 @@ class FourPartGates(StandInBuilds):
     def test_retail_data_in_it_fails_the_payload_gate_alone(self):
         self.assertEqual(self.gates("payload-four-part", PAYLOAD_FAIL="1"),
                          [self.LINKED, ["FAIL", "payload-four-part", f"payload FAIL: --build {self.FOLDER}"]])
+
+    def test_start_uses_the_explicit_build_and_its_lock(self):
+        folder = "build/my four parts"
+        self.cache(folder, "XG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n")
+        rows = self.gates("four-part-start", XG_FOUR_PART_BUILD=folder)
+        self.assertEqual([row[:2] for row in rows], [["ok", "four-part"], ["ok", "four-part-start"]])
+        self.assertEqual(rows[1][2], f"both-engines: ok: --build {folder}")
+        self.assertEqual(self.cmakes(), [f"locked --build {folder} --target xenogears"])
+
+    def test_start_skips_for_the_same_reason_as_the_audit(self):
+        both = "payload-four-part four-part-start"
+        why = "no configured build in build/mine"
+        self.assertEqual(self.gates(both, XG_FOUR_PART_BUILD="build/mine"),
+                         [["skip", "payload-four-part", why], ["skip", "four-part-start", why]])
+        self.assert_nothing_done()
+        rows = self.gates(both, BUILD_LOG="FAILED: xenogears")
+        self.assertEqual(rows, [["FAIL", "four-part", "build: FAILED: xenogears (out/four-part.txt)"],
+                                ["skip", "payload-four-part", self.NOT_PASSED],
+                                ["skip", "four-part-start", self.NOT_PASSED]])
+        rows = self.gates(require="four-part-start", LINKED="no map")
+        self.assertEqual(rows[0][:2], ["FAIL", "four-part"])
+        self.assertEqual(rows[1:], [["FAIL", "four-part-start", f"required, but skipped: {self.NOT_PASSED}"]])
+        self.assertFalse((self.dir / "out/four-part-start.txt").exists())
+
+    def test_a_failed_or_skipped_start(self):
+        failed = ["FAIL", "four-part-start", f"both-engines: FAIL: --build {self.FOLDER}"]
+        self.assertEqual(self.gates("payload-four-part four-part-start", START_FAIL="1"),
+                         [self.LINKED, self.AUDITED, failed])
+        why = "both-engines: skipped: no disc images"
+        self.assertEqual(self.gates("four-part-start", NO_DISCS="1"), [self.LINKED, ["skip", "four-part-start", why]])
+        self.assertEqual(self.gates(require="four-part-start", NO_DISCS="1"),
+                         [self.LINKED, ["FAIL", "four-part-start", f"required, but skipped: {why}"]])
 
 
 class BuildLockCli(unittest.TestCase):

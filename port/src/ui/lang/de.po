@@ -5377,6 +5377,10 @@ msgid "Back to your game..."
 msgstr "Zurück zu deinem Spiel..."
 
 #: port/src/ui/arena.cpp
+msgid "Practice battle: it goes on until you escape or leave."
+msgstr "Der Übungskampf läuft, bis du fliehst oder das Match verlässt."
+
+#: port/src/ui/arena.cpp
 msgid ""
 "In a match: at its end both players choose Rematch or Leave. Leave brings "
 "your game back as it was."
@@ -5798,6 +5802,19 @@ msgid ""
 msgstr ""
 "Kämpfe gegen vorgegebene Gegnerformationen oder stelle eigene Teams für "
 "zwei Spieler zusammen."
+
+#: port/src/ui/arena.cpp
+msgid "Practice battle"
+msgstr "Übungskampf"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Try every command on an enemy that stands still. Nothing is used up and "
+"nobody falls. Your own game waits unchanged."
+msgstr ""
+"Probiere alle Befehle an einem Gegner aus, der stillsteht. Nichts wird "
+"verbraucht und niemand wird außer Gefecht gesetzt. Dein Spiel wartet "
+"unverändert auf dich."
 
 #: port/src/ui/arena.cpp
 msgid "Mirror match"
@@ -7841,6 +7858,14 @@ msgstr "Unschärfe"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Wide fill"
 msgstr "Breitbild-Füllung"
+
+#: port/src/ui/options.cpp
+msgid "Mark your character"
+msgstr "Eigene Figur markieren"
+
+#: port/src/ui/options.cpp
+msgid "In an online minigame, a small mark over the character you play. Only your own screen shows it."
+msgstr "In Online-Minispielen erscheint eine kleine Markierung über deiner Figur. Nur du siehst sie auf deinem Bildschirm."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Fullscreen"
@@ -15457,6 +15482,22 @@ msgstr "Wartet auf Abgleich"
 #: port/src/ui/achievements.cpp
 msgid "Account"
 msgstr "Konto"
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"The previous sign-in key is still on this device. Choose Sign out to try "
+"removing it again."
+msgstr "Der bisherige Anmeldeschlüssel ist noch auf diesem Gerät gespeichert. Wähle „Abmelden“, um das Entfernen erneut zu versuchen."
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"Could not save the sign-in key. This sign-in lasts only until you close the "
+"game."
+msgstr "Der Anmeldeschlüssel konnte nicht gespeichert werden. Diese Anmeldung gilt nur, bis du das Spiel beendest."
+
+#: port/src/ui/achievements.cpp
+msgid "The game will try the previous account's key next time."
+msgstr "Beim nächsten Start versucht das Spiel, den Schlüssel des vorherigen Kontos zu verwenden."
 
 #: port/src/ui/achievements.cpp
 msgid "A sign-in key is kept on this device until you sign out."

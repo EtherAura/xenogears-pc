@@ -28,8 +28,10 @@ finds by name under **Game text language**. For images kept elsewhere, choose
 To change it later, open **F1 → Language & text → Language**. Choose the disc
 language, the other region if its discs were found, a saved image pair, or
 an installed text pack. This applies to dialogue, battles, names, menus and
-their picture labels. The choice is saved immediately. Open a new dialogue,
-reopen the menu or start a new battle to see the change.
+their picture labels. What the characters say in the middle of a battle
+follows it too; a text pack made before needs to be made again for that.
+The choice is saved immediately. Open a new dialogue, reopen the menu or
+start a new battle to see the change.
 
 To register patched images, open **F1 → Language & text → Translation sources
 → Text images**, enter their paths and a translation name, then choose

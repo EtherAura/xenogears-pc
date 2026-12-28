@@ -5393,6 +5393,10 @@ msgid "Back to your game..."
 msgstr "De volta ao seu jogo..."
 
 #: port/src/ui/arena.cpp
+msgid "Practice battle: it goes on until you escape or leave."
+msgstr "A batalha de treino continua até fugir ou sair da partida."
+
+#: port/src/ui/arena.cpp
 msgid ""
 "In a match: at its end both players choose Rematch or Leave. Leave brings "
 "your game back as it was."
@@ -5811,6 +5815,18 @@ msgid ""
 msgstr ""
 "Enfrente formações de inimigos predefinidas ou crie equipas personalizadas "
 "para dois jogadores."
+
+#: port/src/ui/arena.cpp
+msgid "Practice battle"
+msgstr "Batalha de treino"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Try every command on an enemy that stands still. Nothing is used up and "
+"nobody falls. Your own game waits unchanged."
+msgstr ""
+"Experimente todos os comandos contra um inimigo imóvel. Não se gasta nada "
+"e ninguém fica fora de combate. O seu jogo fica em pausa, sem alterações."
 
 #: port/src/ui/arena.cpp
 msgid "Mirror match"
@@ -7843,6 +7859,14 @@ msgstr "Desfocagem"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Wide fill"
 msgstr "Preenchimento lateral"
+
+#: port/src/ui/options.cpp
+msgid "Mark your character"
+msgstr "Marcar a sua personagem"
+
+#: port/src/ui/options.cpp
+msgid "In an online minigame, a small mark over the character you play. Only your own screen shows it."
+msgstr "Nos minijogos online, aparece uma pequena marca sobre a personagem que controla. Só é visível no seu ecrã."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Fullscreen"
@@ -15437,6 +15461,22 @@ msgstr "A aguardar envio"
 #: port/src/ui/achievements.cpp
 msgid "Account"
 msgstr "Conta"
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"The previous sign-in key is still on this device. Choose Sign out to try "
+"removing it again."
+msgstr "A chave de sessão anterior ainda está neste dispositivo. Escolha \"Terminar sessão\" para tentar removê-la novamente."
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"Could not save the sign-in key. This sign-in lasts only until you close the "
+"game."
+msgstr "Não foi possível guardar a chave de sessão. Esta sessão termina quando fechar o jogo."
+
+#: port/src/ui/achievements.cpp
+msgid "The game will try the previous account's key next time."
+msgstr "Da próxima vez, o jogo tentará usar a chave da conta anterior."
 
 #: port/src/ui/achievements.cpp
 msgid "A sign-in key is kept on this device until you sign out."

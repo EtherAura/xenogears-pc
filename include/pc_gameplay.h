@@ -55,7 +55,8 @@ void pcGameplayBattleStart(int config, int chained);
 /* A random battle's music (XG_BATTLE_MUSIC): 0 the game's, 1 the area's song
  * goes on; always 0 online. pcFieldBattleMusic (port/src/game/main/battlemusic.c)
  * gives the song for a room's random battle that would play id: the loaded
- * one when it is a song that can be heard, else id. No random draws. */
+ * one when it is a song that can be heard and the second resident sample bank
+ * is loaded, else id, which loads that bank again. No random draws. */
 int pcGameplayBattleMusic(void);
 int pcFieldBattleMusic(int id);
 /* The world map's (the same file). Leaving for a battle: 1 when its song goes
@@ -89,6 +90,11 @@ unsigned int pcGameplayGold(unsigned int amount);
  * progress, the setting's share of increment with a carried remainder. */
 unsigned int pcGameplayDeathblowPractice(unsigned int character, unsigned int combo, unsigned int progress,
                                          unsigned int increment);
+/* Attacks left at the current rate and carry, or -1 if practice cannot
+ * reach need. Asking leaves the next attack's carry alone. */
+int pcGameplayDeathblowUses(unsigned int loadout, unsigned int combo, unsigned int progress,
+                            unsigned int increment, unsigned int need);
+int pcGameplayDeathblowCoach(void);
 /* Dialogue settings. The printer started text (twoByteLead: dialogFontVar0)
  * in window; extra printer steps for window this frame; the field (context
  * 0) or battle (1) page waiting for confirm at play time now (vsyncs): 1
@@ -239,6 +245,9 @@ int pcGauntletGameRoster(unsigned char* ids, unsigned char* hasGear, unsigned ch
 int pcGauntletBootMode(void);
 int pcGauntletRestoreSave(const unsigned char* block);
 void pcGauntletStartMusic(int id);
+/* Restore an 8 KB card block for entry into its room or the world map.
+ * Returns 0 on refusal, leaving the running game unchanged. */
+int pcLoadSaveState(const unsigned char* block);
 #endif
 
 #endif

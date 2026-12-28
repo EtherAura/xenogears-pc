@@ -114,6 +114,7 @@
  *   minigame_player1         player 1's character, 0 (Fei) to 10 in the game's
  *   minigame_player2         order, and player 2's in a fair game for two
  *                            (default -1: the party's own)
+ *   minigame_marker          mark your character online, 1 (default) or 0
  * XG_ARENA_MATCH=<vblank>:minigame,<cards|rps|metronome|pop|balloons>[,<opponent>
  * [,<seats>[,<character 1>[,<character 2>]]]] asks for a match as the menu
  * does (system/arena.c's header; the seats: 1 for player 1 with the
@@ -146,8 +147,9 @@ int pcMinigameFind(const char* id);
 int pcMinigameTerms(int game, int opponent, int players);
 int pcMinigameValid(int game, int config);
 int pcMinigameOnline(int game); /* 1: its two-player match can be an online session's */
-/* The local player's head in display pixels. 0 outside an online minigame
- * or when the field has no recent point for the overlay. */
+/* The local player's head in display pixels. 0 with the mark off, outside
+ * an online minigame or when the field has no recent point for the overlay. */
+#define MINIGAME_MARKER_DEFAULT 1
 int minigameMarkGet(float* x, float* y);
 
 /* 1: its field is Disc 1's alone, so a match of it starts from that disc (arena.c pcArenaMinigameReady). The
