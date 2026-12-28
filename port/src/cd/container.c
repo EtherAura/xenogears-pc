@@ -108,11 +108,38 @@ static int chdTypeBytes(const char* type, int* audio) {
     return 0;
 }
 
+/* Why chd_open_file did not open a .chd, no more than its error proves; NULL for one it does not give here. */
+static const char* chdReason(chd_error err) {
+    switch (err) {
+    case CHDERR_INVALID_FILE: /* the header or the map of the hunks: past the file's end, or values that cannot be */
+    case CHDERR_INVALID_DATA:
+    case CHDERR_READ_ERROR:
+    case CHDERR_DECOMPRESSION_ERROR: /* the map; also an LZMA or Zstandard decoder that got no memory */
+        return N_("the .chd cannot be read (it may be damaged or incomplete): copy it again, or make a new one with "
+                  "chdman createcd");
+    case CHDERR_REQUIRES_PARENT:
+        return N_("the .chd was made as the difference from another .chd (its parent) and cannot be used alone: make "
+                  "a complete one with chdman createcd");
+    case CHDERR_UNSUPPORTED_VERSION:
+    case CHDERR_UNSUPPORTED_FORMAT: /* a compression */
+        return N_("the .chd is of a version or compression the port does not read: make it again with a current "
+                  "chdman createcd");
+    case CHDERR_CODEC_ERROR: /* a CD or FLAC decoder's, of the hunks' size alone */
+        return N_("the .chd's hunks are not whole CD frames");
+    case CHDERR_OUT_OF_MEMORY:
+        return N_("out of memory opening the .chd");
+    default:
+        return NULL;
+    }
+}
+
 static int chdOpen(CdContainer* c, char* why, size_t size) {
     chd_error err = chd_open_file(c->fp, CHD_OPEN_READ, NULL, &c->chd);
     if (err != CHDERR_NONE) {
+        const char* reason = chdReason(err);
         c->chd = NULL;
-        say(why, size, "the .chd cannot be read (%s)", chd_error_string(err));
+        if (reason != NULL) say(why, size, "%s", reason);
+        else say(why, size, "the .chd cannot be read (%s)", chd_error_string(err));
         return 0;
     }
     const chd_header* h = chd_get_header(c->chd);

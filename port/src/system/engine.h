@@ -35,7 +35,7 @@ char* enginePackDir(const char* name, char* out, unsigned long size);
 
 /* main, before it takes its own options off them: the launch arguments as given. Every hand-over
  * passes them on through one carry list:
- *   carried    --extras, --state FILE, --netplay with its own options (netplay.c netplayArgs), the disc
+ *   carried    --extras, --state FILE, --ps1-state FILE, --netplay with its own options (netplay.c netplayArgs), the disc
  *   one-shot   --setup and --menu: acted on by the engine that reads them
  * The start's hand-over (enginePass, engineRedirect: before main has read any of them) passes all of
  * them; a start after a quit (engineStartAfter: engineRestart's, an update's) passes the carried ones,
@@ -97,7 +97,7 @@ const char* engineOtherRelease(void);
 #define RELEASE_PASS 0x58475250
 int engineReleasePass(void);
 /* Setup chose the other release. Quit as for engineRestart and start this file as that release
- * (XG_RELEASE_PICK) with --setup alone, on setupFolder (XG_SETUP_FOLDER). Carry disc and disc2
+ * (XG_RELEASE_PICK) with --setup and any --ps1-state FILE, on setupFolder (XG_SETUP_FOLDER). Carry disc and disc2
  * (empty for no partner) from memory even if the save failed, replacing any XG_DISC and XG_DISC2
  * in the child. 1 when the quit is requested. 0 if this file lacks the other release or the
  * restart is unavailable, with no change to settings or the pending quit. */

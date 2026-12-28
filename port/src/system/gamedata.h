@@ -27,6 +27,10 @@ int portDataCheck(const char* image, char* why, size_t size);
  * The caller frees it. NULL if missing, unreadable or larger than limit. */
 uint8_t* portDataReadBoot(const char* image, const char* exe, uint32_t limit, uint32_t* bytes);
 
+/* One overlay as the game loads it, decompressed, without applying any of
+ * its data. The caller frees the result. */
+uint8_t* portDataReadModule(const char* image, const char* name, uint32_t* bytes);
+
 /* A module the last loaded image changes (xg-mrj.4.9). */
 typedef struct {
     const char* name; /* the module (config/<ver>/disc.yaml) */

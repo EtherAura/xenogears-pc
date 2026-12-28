@@ -370,8 +370,7 @@ int newestSlot() {
     return newest;
 }
 
-void picture(const Slot& s, float w, float h) {
-    ImVec2 at = ImGui::GetCursorScreenPos();
+void picture(const Slot& s, ImVec2 at, float w, float h) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (s.known && s.tex != nullptr && s.info.exists && s.info.signStatus != STATE_SIGN_INVALID) {
         ImTextureRef ref;
@@ -381,7 +380,6 @@ void picture(const Slot& s, float w, float h) {
     } else {
         dl->AddRectFilled(at, ImVec2(at.x + w, at.y + h), IM_COL32(0, 0, 0, 96));
     }
-    ImGui::Dummy(ImVec2(w, h));
 }
 
 // A slot in words, a line each: its name and when it was saved, where, the play time and whose it is.
@@ -1207,11 +1205,18 @@ void statesSection() {
             return slotActions.activate(action, availability, S.ask, S.askSlot, stateRequestLoad, stateRequestSave);
         };
         float u = scale();
-        picture(cur, 64 * u, 48 * u);
+        const float w = 64 * u, h = 48 * u;
+        ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(w, h));
         ImGui::SameLine(0, 8 * u);
         ImGui::BeginGroup();
         textLines(details(selected, selected == newest).c_str());
         ImGui::EndGroup();
+        // With large text a long place name can make the box higher than the screen, and it opens scrolled to its
+        // buttons: the picture stays in view, beside the words that show.
+        const float foot = std::max(at.y + h, ImGui::GetItemRectMax().y);
+        at.y = std::min(at.y + ImGui::GetScrollY(), foot - h);
+        picture(cur, at, w, h);
         bool loads = availability.allows(StateSlotAction::Load);
         const bool canShare = filled(selected) && cur.info.canShare != 0 && !exportBusy && !dialogBusy;
         const int pick = dialogButtons({{tr("Load"), !loads, loads},

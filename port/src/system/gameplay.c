@@ -921,7 +921,8 @@ void pcGameplaySetBattle60(int on) {
 /* xg-hbc.19.3: the 60 Hz field draws a 20 or 15 fps room (three or four frames
  * a native frame): the sprites' speed and gravity factors keep more bits
  * (engine/src/main/sprite_actor.c). Set at a field frame's start and cleared at
- * its end or by the soft reset (reset.c), which a frame's vblank wait can take;
+ * its end, or by what a frame's vblank wait can take instead: the soft reset
+ * (reset.c) and the load of a state outside the field (savestate.c loadedHooks);
  * kept here, the game modules' own data being the retail image's. */
 static int spritePrecise;
 void pcGameplaySetSpritePrecise(int on) {

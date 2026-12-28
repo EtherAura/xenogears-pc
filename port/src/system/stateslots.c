@@ -596,8 +596,10 @@ void stateFormatSafePlace(int32_t mode, int32_t place, char* out, size_t size) {
     static const char* const safeModes[7] = {
         N_("Title"), N_("Field"), N_("Battle"), N_("World map"), N_("Gear arena"), N_("Menu"), N_("Movie"),
     };
-    if (mode == 1 && place >= 0 && place <= 729) {
-        snprintf(out, size, "Field %d", (int)place);
+    int madeMode, room; /* (the room without the flags above it) */
+    stateMadeIn(mode, place, &madeMode, &room);
+    if (room >= 0 && room <= 729) {
+        snprintf(out, size, "Field %d", room);
     } else if (mode >= 0 && mode < 7) {
         snprintf(out, size, "%s", safeModes[mode]);
     } else {

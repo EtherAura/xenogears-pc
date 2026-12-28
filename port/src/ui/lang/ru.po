@@ -7,6 +7,30 @@ msgstr ""
 "X-Language-Name: Русский\n"
 
 #: port/src/cd/container.c
+msgid ""
+"the .chd cannot be read (it may be damaged or incomplete): copy it again, "
+"or make a new one with chdman createcd"
+msgstr ""
+"не удалось прочитать .chd (возможно, файл повреждён или неполон): скопируйте "
+"его ещё раз или создайте новый командой chdman createcd"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd was made as the difference from another .chd (its parent) and "
+"cannot be used alone: make a complete one with chdman createcd"
+msgstr ""
+".chd создан как разница с другим .chd (родительским) и не может "
+"использоваться отдельно: создайте полный командой chdman createcd"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd is of a version or compression the port does not read: make it "
+"again with a current chdman createcd"
+msgstr ""
+"порт не читает .chd такой версии или с таким сжатием: создайте его заново "
+"актуальной версией chdman createcd"
+
+#: port/src/cd/container.c
 msgid "the .chd is a GD-ROM, not a PlayStation CD"
 msgstr "в .chd записан GD-ROM, а не CD для PlayStation"
 
@@ -97,6 +121,10 @@ msgstr "это не образ диска .chd или .pbp"
 #: port/src/cd/container.c
 msgid "out of memory opening the disc image"
 msgstr "недостаточно памяти, чтобы открыть образ диска"
+
+#: port/src/cd/disc.c
+msgid "the disc image has too many or too long tracks"
+msgstr "в образе диска слишком много дорожек, или они слишком длинные"
 
 #: port/src/extras/battle.cpp
 msgid "Attack: 3 AP"

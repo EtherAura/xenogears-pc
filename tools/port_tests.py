@@ -213,7 +213,8 @@ GPU = {
     "orderedgputest", "cpueffecttest", "highrefreshtest", "autoresolutiontest", "interpolationgputest", "distortion-replay", "transitiontest",
     "distortiontest", "driverfiltergputest", "geometrytest", "glyphgputest", "gputest",
     "moviepacktest", "pipelinecachegputest", "presentfiltertest", "presenttest", "promptgputest", "scene_effects_offtest", "scene_lamptest", "slangtest", "texturefiltertest",
-    "textureedgetest", "texturepackgputest", "portraitgputest", "texturetest", "verticaltest", "xenogears",
+    "textureedgetest", "texturepackgputest", "portraitgputest", "texturetest", "verticaltest", "vulkandummytest",
+    "xenogears",
 }
 
 # Tests whose result depends on the host's real clock (keyed by test name, or

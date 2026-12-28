@@ -5,6 +5,7 @@
 #include "system/gamedata.h"
 #include "system/hw.h"
 #include "system/ps1state.h"
+#include "system/ps1start.h"
 #include "system/release.h"
 #include "system/settings.h"
 #include "system/statefile.h"
@@ -150,7 +151,7 @@ int netplayConnect(const char* path) {
 void quitShutdown(int gpu) { (void)gpu; }
 void quitNow(void) { abort(); }
 int cardCommand(int argc, char** argv) { (void)argc; (void)argv; abort(); }
-/* --ps1-state-info's, which no case here runs. */
+/* PS1 state options, which no case here runs. */
 const char* ps1StateRead(const char* path, Ps1StateBytes* file) { (void)path; (void)file; abort(); }
 const char* ps1StateInspect(const Ps1StateBytes* state, const uint8_t* exe, size_t exeSize, Ps1StateFacts* out) {
     (void)state; (void)exe; (void)exeSize; (void)out;
@@ -160,6 +161,11 @@ uint8_t* portDataReadBoot(const char* image, const char* exe, uint32_t limit, ui
     (void)image; (void)exe; (void)limit; (void)bytes;
     abort();
 }
+int ps1StartRequestOnDisc(const Ps1StateBytes* file, const char* image, const char* exe, char* why, size_t size) {
+    (void)file; (void)image; (void)exe; (void)why; (void)size;
+    abort();
+}
+const char* settingsLoadDeferred(void) { abort(); }
 void settingsAbandon(void) { abort(); }
 int portDataNotice(char* text, size_t size) { (void)text; (void)size; return 0; }
 void gameTextFollowDisc(const char* name, const char* language) { (void)name; (void)language; }

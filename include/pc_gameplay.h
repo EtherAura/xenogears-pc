@@ -20,7 +20,8 @@ int pcGameplayField60(void);
 int pcGameplayField60Slow(void);
 /* A 60 Hz field frame of a 20 or 15 fps room: the sprites' speed and gravity
  * keep more bits (engine/src/main/sprite_actor.c). Set at a field frame's start
- * and cleared at its end (engine/src/field/f_80072140.c) or by the soft reset. */
+ * and cleared at its end (engine/src/field/f_80072140.c), by the soft reset or
+ * by the load of a state outside the field. */
 void pcGameplaySetSpritePrecise(int on);
 int pcGameplaySpritePrecise(void);
 /* The Enhanced engine's 60 Hz world map (worldmap60, XG_WORLDMAP60;
@@ -65,9 +66,11 @@ int pcFieldBattleMusic(int id);
  * on, with a stopped copy of it in savedMusicInstance; 0 when the battle's own
  * is to play (a gauntlet's always does). Coming back: 1 when the world map's
  * song is still the one loaded; it reads only the game's memory, so it is
- * right after a loaded state, whatever the switch says now. */
+ * right after a loaded state, whatever the switch says now. pcWorldMusicRaise
+ * then brings that song to full volume, without starting it again. */
 int pcWorldBattleMusicKeep(void);
 int pcWorldMusicKept(void);
+void pcWorldMusicRaise(void);
 /* Who acts next in battle (XG_TURN_ORDER, include/pc_turnorder.h): 1 on, 0 off
  * and always online. pcGameplayTurnBegan, asked once a picture with the slot
  * of the one who acts (-1 between turns), is 1 in a turn's first picture. */

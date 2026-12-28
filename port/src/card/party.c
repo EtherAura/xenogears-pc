@@ -168,6 +168,19 @@ static int nameOk(const uint8_t* n, int region, const uint8_t* codes, const char
     return 1;
 }
 
+int xgPartyGameNamesOk(const GameState* state, const uint8_t* codes) {
+    if (!codes) return 0;
+    int region = cardGameRegion();
+    for (size_t i = 0; i < sizeof state->m0_names / sizeof state->m0_names[0]; i++) {
+        /* As in xgPartyPackGame, a shorter name can leave old bytes after its zero. */
+        uint8_t name[XG_PARTY_NAME] = {0};
+        const char* bad;
+        for (size_t j = 0; j < sizeof name && state->m0_names[i][j]; j++) name[j] = state->m0_names[i][j];
+        if (!nameOk(name, region, codes, &bad)) return 0;
+    }
+    return 1;
+}
+
 /* A list of ids and counts: ids first..last, counts 1-99, no repeats, then
  * only zeros. The bad index, or -1. */
 static int listBad(const uint8_t* ids, const uint8_t* counts, int first, int last) {

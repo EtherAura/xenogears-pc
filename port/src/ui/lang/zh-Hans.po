@@ -7,6 +7,24 @@ msgstr ""
 "X-Language-Name: 简体中文\n"
 
 #: port/src/cd/container.c
+msgid ""
+"the .chd cannot be read (it may be damaged or incomplete): copy it again, "
+"or make a new one with chdman createcd"
+msgstr "无法读取此 .chd（可能已损坏或不完整）：请重新复制，或用 chdman createcd 重新制作"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd was made as the difference from another .chd (its parent) and "
+"cannot be used alone: make a complete one with chdman createcd"
+msgstr "此 .chd 只记录了与另一个 .chd（parent）的差异，无法单独使用：请用 chdman createcd 制作完整的 .chd"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd is of a version or compression the port does not read: make it "
+"again with a current chdman createcd"
+msgstr "移植版无法读取此 .chd 的版本或压缩格式：请用当前版本的 chdman createcd 重新制作"
+
+#: port/src/cd/container.c
 msgid "the .chd is a GD-ROM, not a PlayStation CD"
 msgstr "此 .chd 是 GD-ROM，不是 PlayStation 的 CD"
 
@@ -90,6 +108,10 @@ msgstr "不是 .chd 或 .pbp 光盘镜像"
 #: port/src/cd/container.c
 msgid "out of memory opening the disc image"
 msgstr "内存不足，无法打开光盘镜像"
+
+#: port/src/cd/disc.c
+msgid "the disc image has too many or too long tracks"
+msgstr "光盘镜像的音轨过多或过长"
 
 #: port/src/extras/battle.cpp
 msgid "Attack: 3 AP"

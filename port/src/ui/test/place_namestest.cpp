@@ -99,13 +99,50 @@ static void states() {
     }
 }
 
+static std::string words(int mode, int room, const char* label, const char* safePlace) {
+    char out[128];
+    uiPlaceOfState(mode, room, label, safePlace, out, sizeof out);
+    return out;
+}
+
+// A room without a name: a state's label has the game's field id as it is, with flags above the room for one walked
+// through in a Gear (0xC000 + 238). What is shown has the room, as for a state whose label has no flags.
+static void unnamed() {
+    const struct { int mode, room; const char* label; const char* shown; } made[] = {
+        {1, 238, "Field 49390", "Field 238"},
+        {1, 238, "Field 238", "Field 238"},
+        {1, 490, "Field 33258", "Field 490"}, // (one flag alone)
+        {1, 800, "Field 49952", "Field 800"},
+        // No room is known, or the label has no number: the label.
+        {1, -1, "Field 66186", "Field 66186"},
+        {1, 238, "Field", "Field"},
+        {1, 238, "Field ", "Field "},
+        {1, 238, "Field 12 b", "Field 12 b"},
+        {1, 238, "Made up 49390", "Made up 49390"},
+        {1, 238, nullptr, ""},
+        {0, -1, "Field 49390", "Field 49390"},
+        {99, 238, "Field 49390", "Field 49390"},
+    };
+    for (const auto& m : made) {
+        for (const bool translate : {false, true}) {
+            const std::string what = std::string("mode ") + std::to_string(m.mode) + ", room " + std::to_string(m.room) +
+                                     ", label " + (m.label != nullptr ? m.label : "none") +
+                                     (translate ? " in the chosen language" : "");
+            translating = translate;
+            check(placeOfState(m.mode, m.room, m.label) == m.shown, what);
+            if (m.label != nullptr) check(words(m.mode, m.room, m.label, "Field 1") == m.shown, "the note of " + what);
+            translating = false;
+        }
+    }
+    // An untrusted state: safePlace has the room without the flags (stateslotstest.c), in the chosen language.
+    check(words(1, 238, nullptr, "Field 238") == "Field 238", "the note of an untrusted state in a room without a name");
+    translating = true;
+    check(words(1, 238, nullptr, "Field 238") == "~Field 238", "the same in the chosen language");
+    translating = false;
+}
+
 // The corner note's words (system/uihooks.h): the label of a trusted state, for any other safePlace's.
 static void note() {
-    auto words = [](int mode, int room, const char* label, const char* safePlace) {
-        char out[128];
-        uiPlaceOfState(mode, room, label, safePlace, out, sizeof out);
-        return std::string(out);
-    };
     check(words(1, 1, "Field 1", "Field 1") == "Lahan Village", "the note of a named room");
     check(words(1, 1, nullptr, "Field 1") == "Lahan Village", "the note of an untrusted state in a named room");
     check(words(1, 238, "Field 238", "Field 238") == "Field 238", "the note of a room without a name");
@@ -126,6 +163,7 @@ int main() {
     lists();
     rooms();
     states();
+    unnamed();
     note();
     std::printf("place names: %d checks, %d failures\n", checks, failures);
     return failures != 0;

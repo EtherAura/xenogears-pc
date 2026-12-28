@@ -296,6 +296,26 @@ static uint8_t* readModule(CdDisc* d, const CdImageInfo* info, const uint8_t* ta
     return file;
 }
 
+uint8_t* portDataReadModule(const char* image, const char* name, uint32_t* bytes) {
+    *bytes = 0;
+    for (int i = 0; i < portModuleCount; i++) {
+        const PortModuleData* m = &portModuleData[i];
+        if (m->dir < 0 || strcmp(m->name, name)) continue;
+        CdDisc* d = discOpen(image);
+        if (!d) return NULL;
+        CdImageInfo info;
+        uint8_t table[CD_FILE_TABLE_BYTES], dirs[CD_DIRECTORY_BYTES], exeDirs[CD_EXE_DIRECTORY_BYTES];
+        uint8_t* file = NULL;
+        if (cdReadImageIndex(d, 0, &info, table, dirs, NULL, 0) && !strcmp(info.region, portDataRegion)) {
+            cdReadExeTables(d, table, exeDirs);
+            file = readModule(d, &info, table, dirs, m, bytes, NULL, 0);
+        }
+        discClose(d);
+        return file;
+    }
+    return NULL;
+}
+
 static const ModSig* sigOf(const char* name) {
     for (int i = 0; i < modSigCount; i++) {
         if (strcmp(modSig[i].name, name) == 0) {

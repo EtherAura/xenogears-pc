@@ -991,8 +991,8 @@ target_compile_definitions(fieldmoviesound_code PRIVATE
 xg_port_test(fieldmoviesoundcursortest src/game/field/test/fieldmoviesoundcursortest.c
     $<TARGET_OBJECTS:fieldaction_code> $<TARGET_OBJECTS:fieldmoviesound_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
-# Save state and restart requests (savestate.c, included): what waits, what is refused, where the game parks. The
-# game's own soft reset runs for a restart asked for while the game still boots (xg-eifpv).
+# Save state and restart requests (savestate.c, included): what waits, what is refused, where the game parks, and what
+# a load resets. The game's own soft reset runs for a restart asked for while the game still boots (xg-eifpv).
 xg_gameplay_code(softreboot_code "${XG_GAME_ROOT}/src/main/kernel.c" "${XG_GAME_ROOT}/src/main/sound.c")
 xg_port_test(staterequesttest src/system/test/staterequesttest.c $<TARGET_OBJECTS:softreboot_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS SDL3::SDL3)

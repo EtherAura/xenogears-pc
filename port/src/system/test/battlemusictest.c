@@ -48,6 +48,7 @@ void saveMusicInstanceSnapshot(SoundInstance* inst);
 void setupReverb(s32 mode, s32 depth, s32 delay, s32 feedback);
 void stopAllMusicInstances(void);
 void resumeMusicInstance(SoundInstance* inst, s32 volume, s32 time);
+void interpolateAudioParam(AudioParam* param);
 
 s32 currentlyLoadedMusic, playMusicSubVar0;
 SoundInstance *pMusic, *savedMusicInstance;
@@ -513,6 +514,111 @@ static int worldKeepCases(void) {
     return 0;
 }
 
+enum { FULL = 0x7F, RAISE_TIME = 0xF0 /* the game's resume of the world map's song */ };
+
+/* The sound clock's part in a volume that is on its way. */
+static void volumeTicks(int n) {
+    while (n-- > 0 && pMusic->m70_volume.m8_counter != 0) interpolateAudioParam(&pMusic->m70_volume);
+}
+
+/* The volume climbs from where it is to full, in the resume's time. */
+static int climbs(void) {
+    s32 last = pMusic->m70_volume.m0_value;
+
+    CHECK(pMusic->m70_volume.mA_target == FULL << 8 && pMusic->m70_volume.m8_counter == RAISE_TIME);
+    for (int t = 1; t <= RAISE_TIME; t++) {
+        volumeTicks(1);
+        CHECK(pMusic->m70_volume.m0_value > last && pMusic->m70_volume.m8_counter == RAISE_TIME - t);
+        last = pMusic->m70_volume.m0_value;
+    }
+    CHECK(last == FULL << 24);
+    return 0;
+}
+
+/* Back from a fight with a song that was turned down to volume over time, of
+ * which some ticks have passed: all but its volume stays as it was. */
+static int raiseFrom(int volume, int time, int ticks) {
+    static _Alignas(16) u8 songBefore[0x2000];
+    s32 size = getSoundInstanceSize(TRACKS) + KIT_SIZE;
+
+    playWorld("town", 1);
+    CHECK(pcWorldBattleMusicKeep() == 1 && size <= (s32)sizeof(songBefore));
+    SoundInstance* song = pMusic;
+    playBattleMusic(song, volume, time);
+    volumeTicks(ticks);
+    s32 low = song->m70_volume.m0_value;
+    CHECK(low > 0 && low < FULL << 24);
+    CHECK(pcWorldMusicKept() == 1);
+    freeSoundInstance(savedMusicInstance);
+    savedMusicInstance = NULL;
+    Chip before = chipNow();
+    memcpy(songBefore, song, size);
+
+    pcWorldMusicRaise();
+    CHECK(pMusic == song && song->m70_volume.m0_value == low); /* no jump, and not from silence */
+    ((SoundInstance*)songBefore)->m70_volume = song->m70_volume;
+    CHECK(memcmp(songBefore, song, size) == 0 && song->m24_tickCount == TICK);
+    CHECK(undisturbed(&before) && isMusicInstancePlaying(song));
+    CHECK(instances() == 1 && listed(song) && savedMusicInstance == NULL && clockOn && noError());
+    CHECK(climbs() == 0);
+    return 0;
+}
+
+static int worldRaiseCases(void) {
+    static u8 songBefore[0x2000];
+    s32 size = getSoundInstanceSize(TRACKS) + KIT_SIZE;
+
+    CHECK(size <= (s32)sizeof(songBefore));
+    testSetEnv("XG_BATTLE_MUSIC", "1");
+    CHECK(raiseFrom(0x60, 0, 0) == 0);
+    CHECK(raiseFrom(0x60, 0x78, 0x78) == 0); /* an attack's */
+    CHECK(raiseFrom(0x60, 0x78, 0x20) == 0); /* ... still on its way down */
+    CHECK(raiseFrom(1, 0, 0) == 0);
+    CHECK(raiseFrom(0, 0x78, 0x77) == 0); /* one tick from silence */
+
+    for (int mode = 0; mode <= 1; mode++) { /* a loaded state comes back whatever the switch says */
+        testSetEnv("XG_BATTLE_MUSIC", mode ? "1" : "0");
+
+        /* Silent: the sound clock has stopped the song and marked it, and it
+         * goes on from there. */
+        playWorld("town", 1);
+        playBattleMusic(pMusic, 0, 0x78);
+        volumeTicks(0x78);
+        CHECK(pMusic->m70_volume.m0_value == 0);
+        startMusicInstanceSub0(pMusic);
+        pMusic->m10_flags |= 0x100;
+        SoundInstance* song = pMusic;
+        u8* at = song->m94_tracks[TRACKS - 1].m14_pc;
+        CHECK(!isMusicInstancePlaying(song));
+        pcWorldMusicRaise();
+        CHECK(pMusic == song && isMusicInstancePlaying(song) && !(song->m10_flags & 0x100));
+        CHECK(song->m24_tickCount == TICK && song->m94_tracks[TRACKS - 1].m14_pc == at);
+        CHECK(instances() == 1 && clockOn && noError());
+        CHECK(climbs() == 0);
+
+        /* At full volume there is nothing to do. */
+        playWorld("town", 1);
+        Chip before = chipNow();
+        memcpy(songBefore, pMusic, size);
+        pcWorldMusicRaise();
+        CHECK(memcmp(songBefore, pMusic, size) == 0 && undisturbed(&before) && noError());
+
+        /* A song that was stopped, not faded out, is not started. */
+        playWorld("town", 1);
+        startMusicInstanceSub0(pMusic);
+        pcWorldMusicRaise();
+        CHECK(!isMusicInstancePlaying(pMusic) && noError());
+
+        /* No instance: nothing, and no error. */
+        playWorld("town", 1);
+        before = chipNow();
+        pMusic = NULL;
+        pcWorldMusicRaise();
+        CHECK(pMusic == NULL && instances() == 1 && undisturbed(&before) && clockOn && noError());
+    }
+    return 0;
+}
+
 /* Coming back asks the score that is loaded, not the switch. */
 static int worldBackCases(void) {
     playWorld("town", 0);
@@ -539,6 +645,7 @@ int main(void) {
     CHECK(worldControlCases() == 0);
     CHECK(worldLeaveCases() == 0);
     CHECK(worldKeepCases() == 0);
+    CHECK(worldRaiseCases() == 0);
     CHECK(worldBackCases() == 0);
 #endif
     printf("battlemusic: %d checks passed\n", checks);

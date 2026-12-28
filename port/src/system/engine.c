@@ -38,7 +38,7 @@
  * of the environment: main has no SDL.
  *
  * With both releases, a restart into the other release's setup carries
- * --setup alone. XG_RELEASE_PICK chooses the release and XG_SETUP_FOLDER
+ * --setup and any PS1 state request. XG_RELEASE_PICK chooses the release and XG_SETUP_FOLDER
  * keeps the search folder. XG_RELEASE_DISC and XG_RELEASE_DISC2 replace
  * the old disc overrides for this start, even if settings.ini could not
  * be written. Only the part that stays takes them into its settings.
@@ -280,7 +280,7 @@ void engineInit(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         launchArgs[launchCount++] = argv[i];
         if (options && oneShot(argv[i])) continue;
-        if (options && strcmp(argv[i], "--state") == 0 && i + 1 < argc) {
+        if (options && (strcmp(argv[i], "--state") == 0 || strcmp(argv[i], "--ps1-state") == 0) && i + 1 < argc) {
             carryArgs[carryCount++] = argv[i++];
             launchArgs[launchCount++] = argv[i];
         } else if (options && strcmp(argv[i], "--extras") != 0) {
@@ -296,6 +296,10 @@ void engineForgetDisc(void) {
 }
 
 #ifndef __ANDROID__ /* the app's restart takes its arguments from its intent */
+static int carriesPs1State(void) {
+    return carryCount >= 3 && !strcmp(carryArgs[1], "--ps1-state");
+}
+
 /* A new process's argument list: exe, option (unless NULL), then args after its first (count in all;
  * none when engineInit had none). NULL without memory; the caller frees it. */
 static const char** argumentsFor(const char* exe, const char* option, char* const* args, int count) {
@@ -383,8 +387,11 @@ int engineStartAfter(const char* exe) {
     androidRestart(); /* the app again, in a new process: this one ends there */
     return 0;
 #else
-    /* The other release's setup screen (engineRestartRelease): --setup alone, the discs in the environment. */
-    const char** args = argumentsFor(exe, restartSetup ? "--setup" : NULL, carryArgs, restartRelease ? 1 : carryCount);
+    /* The other release's setup gets its discs in the environment. Keep
+     * a PS1 start and its path together when dropping the old disc. */
+    int count = carryCount;
+    if (restartRelease) count = carriesPs1State() ? 3 : 1;
+    const char** args = argumentsFor(exe, restartSetup ? "--setup" : NULL, carryArgs, count);
     if (args == NULL) return 0;
     char pid[32];
 #ifdef _WIN32
@@ -558,7 +565,8 @@ int engineReleasePass(void) {
      * hand-over) is not passed on: this release's setup then says the disc is not its own. */
     const char* pick = envText("XG_RELEASE_PICK");
     if (pick != NULL && SDL_strcasecmp(pick, THIS_RELEASE) == 0) return 0;
-    fprintf(stderr, "engine: the starting disc is the %s release's\n", OTHER_RELEASE);
+    /* The selected release gives the single diagnostic for a refused PS1 start. */
+    if (!carriesPs1State()) fprintf(stderr, "engine: the starting disc is the %s release's\n", OTHER_RELEASE);
     settingsAbandon(); /* the other release's part reads and keeps the settings from here on */
     return 1;
 #else

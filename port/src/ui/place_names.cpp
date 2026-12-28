@@ -80,6 +80,13 @@ const char* const areas[] = {
 };
 const int areaCount = (int)(sizeof areas / sizeof areas[0]);
 
+// "Field 238", the label of a state made in a field (system/savestate.c stateFillHeader).
+bool fieldLabel(const char* label) {
+    if (label == nullptr || strncmp(label, "Field ", 6) != 0) return false;
+    const char* number = label + 6;
+    return number[0] != '\0' && number[strspn(number, "0123456789")] == '\0';
+}
+
 } // namespace
 
 const char* placeAreaListed(int i) {
@@ -102,7 +109,11 @@ const char* placeArea(int room) {
 std::string placeOfState(int mode, int room, const char* label) {
     const char* place = nullptr;
     switch (mode) { // the game's modes (system/system.h portGameMode)
-    case 1: place = placeArea(room); break;
+    case 1:
+        place = placeArea(room);
+        // The label has the game's field id as it is, with flags above the room (0xC000 more in a Gear).
+        if (place == nullptr && room >= 0 && fieldLabel(label)) return "Field " + std::to_string(room);
+        break;
     case 2: place = tr("In a battle"); break;
     case 3: place = tr("World map"); break;
     case 4: place = tr("Gear arena"); break;

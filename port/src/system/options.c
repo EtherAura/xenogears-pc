@@ -251,10 +251,17 @@ int cdBootDiscNumber(void);
 int cdSwapForReset(void);
 void cdBootTablesReload(void);
 
+/* system/ps1start.c, absent from tests of the other starts. */
+void ps1StartPrepare(void) __attribute__((weak));
+int ps1StartBootMode(void) __attribute__((weak));
+int ps1StartState(void) __attribute__((weak));
+void ps1StartCancel(void) __attribute__((weak));
+
 void portStartPrepare(void) {
     softResetPending = 0; /* a soft reset served by checkSoftReboot is now done */
     start.active = 0;
     if (!start.pending) {
+        if (ps1StartPrepare != NULL) ps1StartPrepare();
         return;
     }
     if (cdBootDiscNumber() != start.request.disc && !cdSwapForReset()) {
@@ -274,6 +281,10 @@ int pcGauntletStartState(void) __attribute__((weak));
 int portBootMode(void) {
     if (start.pending || start.active) {
         return 1;
+    }
+    if (ps1StartBootMode != NULL) {
+        int mode = ps1StartBootMode();
+        if (mode >= 0) return mode;
     }
     if (pcGauntletBootMode != NULL && pcGauntletBootMode() >= 0) {
         return pcGauntletBootMode();
@@ -367,7 +378,8 @@ void portStartState(void) {
         return;
     }
     start.music = 0;
-    if ((pcGauntletStartState != NULL && pcGauntletStartState()) ||
+    if ((ps1StartState != NULL && ps1StartState()) ||
+        (pcGauntletStartState != NULL && pcGauntletStartState()) ||
         (pcArenaStartState != NULL && pcArenaStartState())) {
         return; /* the extra mode has its own start */
     }
@@ -453,6 +465,7 @@ void portStartKeepMusic(int music) {
 void optionsStateIo(XgState* s) {
     XG_STATE_VAR(s, start);
     if (!XG_STATE_LEFT(s)) {
+        if (ps1StartCancel != NULL) ps1StartCancel();
         XG_STATE_RANGE(s, start.request.variableCount, 0, PORT_START_VARIABLES);
         for (int i = 0; i < start.request.variableCount; i++) {
             XG_STATE_RANGE(s, start.request.variables[i].index, 0,

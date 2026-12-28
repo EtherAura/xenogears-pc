@@ -4,6 +4,7 @@
 #include "../diagnostics.h"
 #include "../legend_input.h"
 #include "../motion.h"
+#include "../place_names.h"
 #include "../pointer.h"
 #include "../settings_paging.h"
 #ifdef XG_UI_SEARCH_EXTRAS
@@ -42,6 +43,8 @@ extern "C" {
 #include "cd/cd_internal.h"
 #include "cd/movievideo.h"
 #include "extras/versus_list.h"
+#include "gpu/gpu.h"
+#include "gpu/notice.h"
 #include "main/game_state.h"
 #include "system/arena.h"
 #include "system/arena_rules.h"
@@ -902,8 +905,10 @@ std::string stateBytes(int slot) {
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
-// A made-up state of no build's: its slot is filled, and cannot be loaded.
-bool writeState(const std::string& path, int number, const char* region, int engine, int disc) {
+// A made-up state of no build's: its slot is filled, and cannot be loaded. room: the field it was made in (-1: none).
+// own: this build's, which the slot list takes for one that loads.
+bool writeState(const std::string& path, int number, const char* region, int engine, int disc, int room = -1,
+                bool own = false) {
     uint8_t body[512];
     memset(body, number, sizeof body);
     StateHeader h{};
@@ -911,6 +916,8 @@ bool writeState(const std::string& path, int number, const char* region, int eng
     h.engine = (uint32_t)engine;
     h.disc = (uint32_t)disc;
     snprintf(h.label, sizeof h.label, "Made-up state %d", number);
+    if (room >= 0) h.mode = 1, h.place = room;
+    if (own) memcpy(h.buildId, stateBuildId(), sizeof h.buildId);
     h.savedAt = 86400 * number;
     h.bodySize = sizeof body;
     h.bodyHash = stateHash(body, sizeof body, 0);
@@ -12204,6 +12211,170 @@ std::string helpMisplaced(const ImRect& panel) {
     return "";
 }
 
+// The words of a slot (states.cpp details) in the window that shows them: every line inside it, none over `picture`
+// (NULL: there is none). Empty: so they are.
+std::string wordsMisplaced(ImGuiWindow* w, const ImRect* picture) {
+    if (w == nullptr || !w->Active) return "it is not drawn";
+    if (w->ContentSize.x > w->Size.x - w->WindowPadding.x * 2 + 1) return "a line is wider than its window";
+    const Drawn drawn(*w->DrawList);
+    if (drawn.letters.empty()) return "it has no letters";
+    for (const auto& letter : drawn.letters) {
+        if (letter.at.Min.x < w->Pos.x - 1 || letter.at.Max.x > w->Pos.x + w->Size.x + 1) return "a letter leaves it";
+        if (letter.cut && w->ScrollMax.y <= 0) return "a letter is cut";
+        if (picture != nullptr && picture->Overlaps(letter.at)) return "a letter is over the picture";
+    }
+    return "";
+}
+
+// The longest names of areas (place_names.h), in every language and at four sizes. A slot's words have all of the name in
+// the description and in the slot's box, inside each, and leave the box's picture and the grid where a short name does.
+// The corner note has every name whole: describe's buffer (stateslots.c) and the notice's (gpu.h, notice.h) hold it.
+void checkLongPlaces() {
+    withStatesPage(1, [](StatesPage& page) {
+        using namespace menu;
+        const KeepSettings keep{"menu_font_scale", "ui_language"};
+        const int language = l10nIsAutomatic() ? (int)L10N_AUTOMATIC : l10nLanguage();
+        const float previousUnit = skin::unit();
+        const char* const intro = "A save state saves the game at any moment; loading it goes right back there.";
+        char date[32]; // (as long as every other: stateslotstest.c checkDateText)
+        stateDateText(86400, date, sizeof date);
+#ifdef VERSION_JP
+        const char* const here = "JP";
+#else
+        const char* const here = "US";
+#endif
+        auto roomOf = [](const char* area) {
+            for (int room = 0; room < 730; ++room) {
+                const char* its = placeAreaEnglish(room);
+                if (its != nullptr && strcmp(its, area) == 0) return room;
+            }
+            return -1;
+        };
+        auto described = []() -> ImGuiWindow* {
+            for (ImGuiWindow* w : GImGui->Windows) {
+                if (w->Active && strstr(w->Name, "/description") != nullptr) return w;
+            }
+            return nullptr;
+        };
+        // The picture's place in the slot's box: these states have none, so a dark box of its size.
+        auto pictureIn = [](ImGuiWindow* w, ImRect& at) {
+            const ImVector<ImDrawVert>& v = w->DrawList->VtxBuffer;
+            for (int i = 0; i + 2 < v.Size; ++i) {
+                at = ImRect(v[i].pos, v[i + 2].pos);
+                if (v[i].col == IM_COL32(0, 0, 0, 96) && v[i + 2].col == v[i].col &&
+                    fabsf(at.GetWidth() - 64 * skin::unit()) < 1 && fabsf(at.GetHeight() - 48 * skin::unit()) < 1) return true;
+            }
+            return false;
+        };
+        struct Look {
+            int width, height, font;
+        };
+        const Look looks[] = {{1280, 800, 100}, {960, 720, 150}, {640, 480, 100}, {640, 480, 150}};
+        int scrolled = 0; // boxes that opened below their top
+        for (int i = 0; i < l10nLanguageCount(); ++i) {
+            l10nSetLanguage(i);
+            for (int n = 0; n < 2; ++n) page.draw(); // (the language's letters)
+            const std::string in = std::string(l10nLanguageCode(i)) + ": ";
+            const char *widest = nullptr, *shortest = nullptr;
+            size_t bytes = 0, line = 0;
+            bool whole = true;
+            for (int n = 0; const char* area = placeAreaListed(n); ++n) {
+                if (widest == nullptr || drawnWidth(tr(area)) > drawnWidth(tr(widest))) widest = area;
+                if (shortest == nullptr || drawnWidth(tr(area)) < drawnWidth(tr(shortest))) shortest = area;
+                // The note of a slot that loads, with the last slot's number; the buffer is describe's.
+                char place[128], want[512], english[512];
+                uiPlaceOfState(1, roomOf(area), "Field 1", "Field 1", place, sizeof place);
+                bytes = std::max(bytes, strlen(tr(area)));
+                snprintf(want, sizeof want, tr("Slot %d: %s\n%s"), STATE_SLOTS, tr(area), date);
+                line = std::max(line, (size_t)snprintf(english, sizeof english, "Slot %d: %s: %s", STATE_SLOTS, tr(area), date));
+                presentNotice("Slot %d: %s\n%s", STATE_SLOTS, place, date);
+                PresentNotice note{};
+                const bool same = strcmp(place, tr(area)) == 0 && presentNoticeGet(&note) &&
+                                  std::string(note.text) + "\n" + note.why == want;
+                if (!same) printf("  %s%s: the note says \"%s\", \"%s\"\n", in.c_str(), area, note.text, note.why);
+                whole &= same;
+            }
+            expect(whole, (in + "the corner note has every area's name whole").c_str());
+            expect(bytes < 128 && line < sizeof(Notice::line), (in + "the longest name fits the note's buffers").c_str());
+            printf("  %swidest name \"%s\"; longest %zu bytes of 127, its note's log line %zu of %zu\n", in.c_str(), tr(widest),
+                   bytes, line, sizeof(Notice::line) - 1);
+
+            // By size: the grid's cell and the box's picture with the shortest name.
+            std::map<int, std::array<ImRect, 2>> places;
+            for (const auto& [area, loads] : {std::pair(shortest, true), std::pair(widest, true), std::pair(shortest, false),
+                                              std::pair(widest, false)}) {
+                page.close();
+                expect(writeState(stateFile(3), 3, here, engineThis(), cdBootDiscNumber(), roomOf(area), loads),
+                       "write slot 3's state");
+                page.reopen();
+                XgStateInfo info{};
+                expect(stateSlotInfo(3, &info) && (info.usable != 0) == loads, "slot 3's state loads, or does not, as wanted");
+                stateInfoFree(&info);
+                // The same through describe() itself: a slot that cannot be loaded says why under the place.
+                stateNoteSlot();
+                char want[256], when[32];
+                stateDateText(info.savedAt, when, sizeof when);
+                if (loads) snprintf(want, sizeof want, tr("Slot %d: %s\n%s"), 3, tr(area), when);
+                else snprintf(want, sizeof want, tr(NC_("save state", "Slot %d: %s")), 3, tr(area));
+                PresentNotice note{};
+                expect(presentNoticeGet(&note) && note.text + (loads ? std::string("\n") + note.why : "") == want,
+                       (in + "slot 3's note has its place").c_str());
+                for (int at = 0; at < (int)IM_COUNTOF(looks); ++at) {
+                    const Look& look = looks[at];
+                    settingsSetInt("menu_font_scale", look.font);
+                    SDL_SetWindowSize(page.window, look.width, look.height);
+                    for (int n = 0; n < 3; ++n) page.draw();
+                    const std::string on = in + std::to_string(look.width) + "x" + std::to_string(look.height) + " " +
+                                           std::to_string(look.font) + "%, " + area + (loads ? ": " : " (cannot load): ");
+                    auto okay = [&](const char* what, const std::string& wrong) {
+                        if (!wrong.empty()) printf("  %s%s: %s\n", on.c_str(), what, wrong.c_str());
+                        return wrong.empty();
+                    };
+                    const std::string help = searchTestHelpBoxText();
+                    const std::string words = help.substr(0, help.find(std::string("\n") + tr(intro)));
+                    bool right = words.size() < help.size() && packed(words).find(packed(tr(area))) != std::string::npos;
+                    right &= packed(page.text()).find(packed(words)) != std::string::npos;
+                    ImGuiWindow* description = described();
+                    right &= okay("the description", wordsMisplaced(description, nullptr));
+                    const float room = description != nullptr ? description->Size.x : 0;
+                    const ImRect cell = GImGui->NavWindow->NavRectRel[ImGuiNavLayer_Main]; // slot 3's, however far the pane scrolled
+                    right &= okay("the grid", cell.Min.x >= 0 && cell.Max.x <= GImGui->NavWindow->Size.x ? "" : "a slot leaves the pane");
+                    expect(right, (on + "the description has the slot's words whole and inside it").c_str());
+
+                    page.openBox();
+                    for (int n = 0; n < 2; ++n) page.draw();
+                    ImGuiWindow* box = GImGui->OpenPopupStack.empty() ? nullptr : GImGui->OpenPopupStack.back().Window;
+                    right = packed(page.text()).find(packed(words)) != std::string::npos;
+                    // (As it opens: with large text the box can be higher than the screen, and is at its buttons then.)
+                    scrolled += box != nullptr && box->Scroll.y > 0;
+                    ImRect picture;
+                    const bool pictured = box != nullptr && pictureIn(box, picture);
+                    right &= okay("the slot's box", wordsMisplaced(box, pictured ? &picture : nullptr));
+                    right &= okay("the slot's box", !pictured                          ? "no picture"
+                                                    : !box->InnerRect.Contains(picture) ? "the picture leaves it"
+                                                                                        : "");
+                    if (area == shortest) places[at] = {cell, picture};
+                    const float moved = fabsf(picture.Min.x - places[at][1].Min.x);
+                    right &= okay("the slot's box", moved < 1 ? "" : "the picture is pushed aside");
+                    right &= okay("the grid", cell.Min.x == places[at][0].Min.x && cell.Min.y == places[at][0].Min.y ? "" : "a slot is pushed aside");
+                    expect(right, (on + "the slot's box has its words whole, beside its picture").c_str());
+                    if (box != nullptr) {
+                        printf("  %sthe name is %.0f pixels wide, the description %.0f, the box beside the picture %.0f; the box "
+                               "is %.0f high, %.0f more to scroll, a line %.0f\n", on.c_str(), drawnWidth(tr(area)), room,
+                               box->WorkRect.Max.x - picture.Max.x - 8 * skin::unit(), box->Size.y, box->ScrollMax.y,
+                               ImGui::GetTextLineHeightWithSpacing());
+                    }
+                    page.tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+                    page.draw();
+                }
+            }
+        }
+        expect(scrolled > 0, "some of the boxes were higher than the screen");
+        l10nSetLanguage(language);
+        skin::setUnit(previousUnit);
+    });
+}
+
 void checkPreviewPlace() {
     withMenuWindow([](SDL_Window* window) {
         using namespace menu;
@@ -15951,6 +16122,7 @@ int main(int argc, char** argv) {
         checkStateDelete();
         checkOtherVersionsStates();
         checkStatesReopen();
+        checkLongPlaces();
         checkShadersReopen();
         checkSlangPresetCancel();
         checkSavedFileMissing();
@@ -16056,6 +16228,7 @@ int main(int argc, char** argv) {
     checkStateDelete();
     checkOtherVersionsStates();
     checkStatesReopen();
+    checkLongPlaces();
     checkPreviewPlace();
     checkPreviewKeys();
     checkPreviewValues();

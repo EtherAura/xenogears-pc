@@ -7,6 +7,26 @@ msgstr ""
 "X-Language-Name: 日本語\n"
 
 #: port/src/cd/container.c
+msgid ""
+"the .chd cannot be read (it may be damaged or incomplete): copy it again, "
+"or make a new one with chdman createcd"
+msgstr ""
+".chd を読めません（壊れているか、不完全な可能性があります）。もう一度コピーするか、chdman createcd で作り直してください"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd was made as the difference from another .chd (its parent) and "
+"cannot be used alone: make a complete one with chdman createcd"
+msgstr ""
+".chd は別の .chd（parent）との差分として作られたもので、単独では使えません。chdman createcd で完全なものを作ってください"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd is of a version or compression the port does not read: make it "
+"again with a current chdman createcd"
+msgstr "この移植版では読めないバージョンか圧縮形式の .chd です。現行の chdman createcd で作り直してください"
+
+#: port/src/cd/container.c
 msgid "the .chd is a GD-ROM, not a PlayStation CD"
 msgstr ".chd は GD-ROM で、PlayStation の CD ではありません"
 
@@ -93,6 +113,10 @@ msgstr ".chd や .pbp のディスクイメージではありません"
 #: port/src/cd/container.c
 msgid "out of memory opening the disc image"
 msgstr "ディスクイメージを開くためのメモリーが足りません"
+
+#: port/src/cd/disc.c
+msgid "the disc image has too many or too long tracks"
+msgstr "ディスクイメージのトラックが多すぎるか、長すぎます"
 
 #: port/src/extras/battle.cpp
 msgid "Attack: 3 AP"

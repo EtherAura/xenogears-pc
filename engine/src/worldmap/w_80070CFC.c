@@ -1659,6 +1659,7 @@ void worldmapMode0_update(void) {
     } else if (pcMusicKept) { /* the song's score is in place, and it plays */
         freeHeap(worldmapWds);
         loadSequence(fieldSeq);
+        pcWorldMusicRaise(); /* at full volume again, as the resume below leaves its song */
     } else {
         freeHeap(worldmapWds);
         loadSequence(fieldSeq);

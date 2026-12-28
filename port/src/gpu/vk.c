@@ -911,12 +911,19 @@ static void failSay(int kind, const char* device, uint32_t version, const char* 
     snprintf(failure.lacks, sizeof failure.lacks, "%s", lacks);
 }
 
+/* Why SDL gave no Vulkan loader ("": it gave one). SDL_Vulkan_GetInstanceExtensions may only be called once it has:
+ * a video driver without Vulkan (SDL's dummy one) has no such function, and SDL calls it unchecked (xg-qpeie). */
+static char sdlNoVulkan[256];
+
 static int loadLoader(void) {
+    sdlNoVulkan[0] = '\0';
     vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
     if (vkGetInstanceProcAddr == NULL && SDL_Vulkan_LoadLibrary(NULL)) {
         vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
     }
     if (vkGetInstanceProcAddr == NULL) {
+        const char* why = SDL_GetError(); /* (kept: the loads below may say another) */
+        snprintf(sdlNoVulkan, sizeof sdlNoVulkan, "%s", why[0] != '\0' ? why : "SDL loaded no Vulkan");
         /* No video driver with Vulkan (headless): load the loader directly. */
         static const char* const names[] = {"libvulkan.so.1", "libvulkan.so", "vulkan-1.dll", "libvulkan.1.dylib"};
         for (size_t i = 0; i < sizeof(names) / sizeof(names[0]) && vkGetInstanceProcAddr == NULL; i++) {
@@ -12581,6 +12588,10 @@ int gvkInit(void* sdlWindow) {
     if (!loadLoader()) {
         pipelineCachePreloadCancel();
         return 0;
+    }
+    if (!headless && sdlNoVulkan[0] != '\0') {
+        gpuLog("vulkan: no window surface (%s); running headless", sdlNoVulkan);
+        headless = 1;
     }
     if (!createInstance(!headless)) {
         if (headless || !createInstance(0)) {

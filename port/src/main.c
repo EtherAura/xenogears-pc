@@ -10,6 +10,8 @@
  *                            leaving them quits
  *   xenogears --state FILE [disc.cue]
  *                            the game from a save state (system/savestate.h)
+ *   xenogears --ps1-state FILE [disc.cue]
+ *                            enter the room from a PS1 save state
  *   xenogears --setup [disc.cue]       verify and save the player's disc paths
  *   xenogears --verify-discs FIRST [OTHER]   read-only checks, no window/GPU
  *   xenogears --ps1-state-info FILE         inspect a PS1 emulator's save state
@@ -35,6 +37,7 @@
 #include "cd/regional.h"
 #include "system/gamedata.h"
 #include "system/ps1state.h"
+#include "system/ps1start.h"
 #include "system/gametext.h"
 #include "system/env.h"
 #include "system/cores.h"
@@ -268,6 +271,48 @@ static int ps1StateCommand(int argc, char** argv) {
     return 0;
 }
 
+/* Validate before starting the log or the window. A hand-over repeats this
+ * with the original arguments in the chosen engine or release. */
+static int ps1StartCommand(const char* path, const char* disc) {
+    Ps1StateBytes file;
+    const char* reason = ps1StateRead(path, &file);
+    if (reason) {
+        fprintf(stderr, "%s\n", reason);
+        return 1;
+    }
+    const char* notes = settingsLoadDeferred();
+    if (enginePass()) {
+        free(file.data);
+        return ENGINE_PASS;
+    }
+#ifdef XG_BOTH_RELEASES
+    engineTakeReleaseDiscs();
+#endif
+    if (!disc) disc = defaultDisc();
+    CdImageInfo info;
+    char why[256];
+    if (!cdVerifyImageQuiet(disc, &info)) {
+        reason = "Cannot read the starting disc image (give a disc image or choose one in setup).";
+    } else if (SDL_strcmp(info.region, BUILD_REGION)) {
+        if (engineReleasePass()) {
+            free(file.data);
+            return RELEASE_PASS;
+        }
+        reason = "This build needs a " BUILD_REGION " disc image.";
+    } else if (!ps1StartRequestOnDisc(&file, disc, info.exe, why, sizeof why)) {
+        reason = why;
+    }
+    free(file.data);
+    if (reason) {
+        settingsAbandon();
+        fprintf(stderr, "%s\n", reason);
+        return 1;
+    }
+    engineRedirect();
+    fputs(notes, stderr);
+    return 0;
+}
+
 /* The modules' data from the player's disc (system/gamedata.h), before
  * anything keeps or reads it. The game starts from an image of the build's
  * release (disc setup checked the region); the extras may start from either
@@ -452,10 +497,12 @@ int main(int argc, char** argv) {
              "       xenogears PLAYLIST.m3u[8]\n"
 #endif
              "       xenogears --verify-discs FIRST.cue [OTHER.cue]\n"
+             "       xenogears --ps1-state FILE [disc.cue]\n"
              "       xenogears --ps1-state-info FILE\n"
              "--setup: choose, verify and save the starting and other disc\n"
              "--menu: open the pre-game menu (presets, settings, discs, BIOS) before starting\n"
              "--state FILE: start the game from a save state (F1 > Save states)\n"
+             "--ps1-state FILE: start at the entrance of the room in a PS1 save state\n"
              "--ps1-state-info FILE: inspect a PS1 emulator's save state\n"
              "No image argument: XG_DISC, saved disc, then the local build default");
         return 0;
@@ -478,14 +525,23 @@ int main(int argc, char** argv) {
     }
     /* xenogears --extras [disc]: the extras alone (port/src/extras/extras.h). */
     int extras = 0, setup = 0, startMenu = 0;
+    const char* ps1 = NULL;
     static const char* state; /* static: still right after the soft reset's longjmp */
     while (argc > 1 && (SDL_strcmp(argv[1], "--extras") == 0 || SDL_strcmp(argv[1], "--setup") == 0 ||
-                        SDL_strcmp(argv[1], "--menu") == 0 ||
+                        SDL_strcmp(argv[1], "--menu") == 0 || SDL_strcmp(argv[1], "--ps1-state") == 0 ||
                         (SDL_strcmp(argv[1], "--state") == 0 && argc > 2))) {
         extras |= SDL_strcmp(argv[1], "--extras") == 0;
         setup |= SDL_strcmp(argv[1], "--setup") == 0;
         startMenu |= SDL_strcmp(argv[1], "--menu") == 0;
-        if (SDL_strcmp(argv[1], "--state") == 0) {
+        if (SDL_strcmp(argv[1], "--ps1-state") == 0) {
+            if (ps1 || argc < 3 || !argv[2][0]) {
+                fprintf(stderr, "Give --ps1-state the path to one save state file.\n");
+                return 1;
+            }
+            ps1 = argv[2];
+            argc--;
+            argv++;
+        } else if (SDL_strcmp(argv[1], "--state") == 0) {
             state = argv[2];
             argc--;
             argv++;
@@ -493,16 +549,25 @@ int main(int argc, char** argv) {
         argc--;
         argv++;
     }
+    if (ps1 && (state || extras || netplay || argc > 2 || (argc > 1 && argv[1][0] == '-'))) {
+        fprintf(stderr, "Give --ps1-state one save state file and an optional disc image.\n");
+        return 1;
+    }
     if (argc > 2 || (argc > 1 && argv[1][0] == '-')) {
         fprintf(stderr, "xenogears: unknown arguments; use --help\n"); return 2;
     }
     /* The engine the player asked for (system/engine.h): the other one takes over here, with the
      * launch arguments, when it is wanted and found. Nothing with effects comes before this. */
-    if (enginePass()) return ENGINE_PASS; /* both engines in this executable: its main calls the other's entry */
-    engineRedirect();
+    if (ps1) {
+        int result = ps1StartCommand(ps1, argc > 1 ? argv[1] : NULL);
+        if (result) return result;
+    } else {
+        if (enginePass()) return ENGINE_PASS; /* both engines in this executable: its main calls the other's entry */
+        engineRedirect();
 #ifdef XG_BOTH_RELEASES
-    engineTakeReleaseDiscs();
+        engineTakeReleaseDiscs();
 #endif
+    }
     startCrashLog(netplay);
     startNotesBegin();
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -518,13 +583,13 @@ int main(int argc, char** argv) {
     }
 #endif
     const char* savedDisc = settingsGet("disc");
-    setup |= argc == 1 && (savedDisc == NULL || savedDisc[0] == 0) && cdSetupInteractive();
+    setup |= !ps1 && argc == 1 && (savedDisc == NULL || savedDisc[0] == 0) && cdSetupInteractive();
     const char* disc = argc > 1 ? argv[1] : defaultDisc();
     int fromPlaylist = 0;
 #ifndef __ANDROID__
     CdPlaylist playlist;
     /* --setup opens on the playlist's discs; on one this build cannot use, as on an image it cannot use. */
-    fromPlaylist = argc > 1 && !extras && !netplay && cdIsPlaylist(disc) &&
+    fromPlaylist = argc > 1 && !ps1 && !extras && !netplay && cdIsPlaylist(disc) &&
                    (!setup || cdResolvePlaylist(disc, BUILD_REGION, &playlist));
     if (fromPlaylist) {
         if (!setup && !cdResolvePlaylist(disc, NULL, &playlist)) return 1;
@@ -541,7 +606,7 @@ int main(int argc, char** argv) {
 #endif
     /* A direct image of the other release can also pass to that release's part.
      * If unavailable, the ordinary disc setup handles the region mismatch. */
-    if (!extras && disc != NULL && disc[0] != '\0') {
+    if (!ps1 && !extras && disc != NULL && disc[0] != '\0') {
         CdImageInfo info;
         char why[256];
         if (cdVerifyImage(disc, &info, why, sizeof why) && SDL_strcmp(info.region, BUILD_REGION) != 0 &&
@@ -549,7 +614,7 @@ int main(int argc, char** argv) {
             crashLogPass();
             return RELEASE_PASS;
         }
-    } else if (setup && argc == 1 && !extras && !netplay && engineOtherRelease() != NULL) {
+    } else if (!ps1 && setup && argc == 1 && !extras && !netplay && engineOtherRelease() != NULL) {
         /* With no starting image, prefer this release if both are nearby. */
         char found[4096];
         if (!cdSetupDiscover(BUILD_REGION, NULL, 0, found) && cdSetupDiscover(OTHER_REGION, NULL, 0, found) &&
@@ -766,9 +831,9 @@ int main(int argc, char** argv) {
         if (game != 1) {
             return mainEnd(0);
         }
-        portStartPrepare();
     }
-    startNotesPost(!netplay && !extras && state == NULL);
+    if (extras || ps1) portStartPrepare();
+    startNotesPost(!netplay && !extras && state == NULL && !ps1);
     uiAchievementsInit();
     achievementsStartup();
 

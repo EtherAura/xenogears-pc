@@ -1306,6 +1306,11 @@ void padPumpEvents(void) {
             fflush(padLog);
         }
         rumbleEvent(&e); /* the window's focus (rumble.c) */
+        /* A photo or menu can take the event before the game's mouse sees
+         * it. Deliver interruptions once, even while they own input. */
+        bool mouseInterrupted = e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WINDOW_MINIMIZED ||
+                                e.type == SDL_EVENT_WILL_ENTER_BACKGROUND;
+        if (mouseInterrupted) mouseEvent(&e);
         if (padDeviceEvent(&e)) continue;
         touchInputSeen(&e); /* a key or a controller hides an automatic touch pad */
         if (e.type == SDL_EVENT_KEY_UP && e.key.scancode == SDL_SCANCODE_RETURN) {
@@ -1332,7 +1337,7 @@ void padPumpEvents(void) {
         if (touchEvent(&e)) {
             continue; /* the touch pad's fingers (touch.c), and their mouse */
         }
-        mouseEvent(&e); /* the mouse as the game's pad (mouse.c) */
+        if (!mouseInterrupted) mouseEvent(&e); /* the mouse as the game's pad (mouse.c) */
         switch (e.type) {
         case SDL_EVENT_QUIT:
             /* The window closed: the game never polls for it. */

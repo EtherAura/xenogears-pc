@@ -13,7 +13,8 @@ system/backup.c * host the menu's saves backup: its status and its worker (files
 
 system/invariants.c * host the XG_INVARIANT_LOG file (tools/engine_diff.py): never in a state
 system/retailmem.c * host where the reads by PS1 address find their bytes, looked up again after a load (retailMemForget)
-system/ps1state.c * host read-only inspection of a PS1 save state before launch
+system/ps1state.c * host the reader borrowing PS1 RAM during inspection
+system/ps1start.c * host a checked room start for one boot, discarded on a native load
 system/achievements.c * host the achievements client, its worker thread and queued HTTP calls (never in a state)
 
 system/startnotes.c * host the start's notes on a new version and on how to open the settings
@@ -477,7 +478,7 @@ system/cputime.c * host XG_CPU_TIMING
 system/displaylock.c * host the display lock
 system/gameplay.c dialogStepSkip derived set and cleared within one field frame (xg-hbc.11)
 system/gameplay.c dialogHideLines derived set and cleared around one window's text draw (xg-hbc.19.5)
-system/gameplay.c spritePrecise derived set at a field frame's start, cleared at its end or by the soft reset (xg-hbc.19.3)
+system/gameplay.c spritePrecise derived set at a field frame's start, cleared at its end, by the soft reset or by the load of a state outside the field (xg-hbc.19.3)
 system/gameplay.c field60Checked host the field60 experiment setting, read once (xg-hbc.6)
 system/gameplay.c field60On host the field60 experiment setting, read once (xg-hbc.6)
 system/gameplay.c field60SlowChecked host the field60slow setting, read once (xg-hbc.19.3; Enhanced builds only)
@@ -695,6 +696,10 @@ system/statepad.c * host save states' gamepad chords: the setting and the player
 system/stateportable.c * host portable slots: this build's state schema, read once and kept (never in a state)
 system/stateslots.c * host save states: the writer thread and the slots' files (on disk, never in a state)
 system/stateusable.c * host save states: why the last one asked about does not load (never in a state)
+system/storyend.c beforeFights state the first entrance to the last bosses (storyEndStateIo)
+system/storyend.c haveCopy state
+system/storyend.c lastRoom state
+system/storyend.c reached state
 system/release.c * host which release this copy is and how it was installed (its release.txt, read once at start)
 update/update_check.c * host the update check (XG_UPDATER): its setting's state, the check thread and what it found
 update/update_fetch.c * host the update check's fetcher (told to stop when the process ends)

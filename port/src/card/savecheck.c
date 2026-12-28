@@ -565,6 +565,24 @@ int cardSaveCheck(const uint8_t* b, const CardSaveTables* t, CardSaveWhy* why) {
     return passes(why);
 }
 
+int cardSaveCheckGame(const GameState* game, const CardSaveTables* t, CardSaveWhy* why) {
+    /* Lay out exactly the parts those checks read as buildSaveGameData
+     * would. The card squeezes each Gear into a shorter record. */
+    uint8_t b[CARD_SAVE_DATA + sizeof(MenuSaveGame)] = {0};
+    memcpy(b + CARD_SAVE_PARTY, game->m26C_party, sizeof game->m26C_party);
+    memcpy(b + CARD_SAVE_ABILITIES, game->m16C0_abilities, sizeof game->m16C0_abilities);
+    for (int i = 0; i < GEARS; i++) {
+        uint8_t* gear = b + GEAR_RECORDS + i * sizeof(MenuSaveGear);
+        memcpy(gear, &game->m978_gears[i], sizeof(MenuSaveGearEquip));
+        memcpy(gear + offsetof(MenuSaveGear, m2C_hp), &game->m978_gears[i].m60_hp, sizeof(int32_t));
+    }
+    const uint8_t* bytes = (const uint8_t*)game;
+    memcpy(b + BLOCK1820, bytes + offsetof(GameState, m1820_worldmapPosition), sizeof(MenuSaveBlock1820));
+    memcpy(b + CARD_SAVE_STATE, bytes + CARD_SAVE_STATE_FROM, CARD_SAVE_STATE_BYTES);
+    return charactersOk(b, t, why) && gearsOk(b, t, why) && inventoriesOk(b, t, why) && resumeOk(b, t, why) &&
+           passes(why);
+}
+
 /* ---- the disc's tables ---------------------------------------------------------------------------------------- */
 
 int cardSaveBankIds(const uint8_t* bank, size_t size, int per) {

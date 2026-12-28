@@ -24,6 +24,7 @@
 #include "pc_game.h"
 #include "pc_interpolation.h"
 #include "wide_room.h"
+#include "../../system/storyend.h"
 
 extern s32 g_frameOddOrEven;
 extern u8* currentModelInstanceDrawPrims;
@@ -200,6 +201,7 @@ static const WideMirror wideMirrors[] = {
 static u8 wideMirrorPrims[WIDE_MIRRORS][2][0x20000];
 
 extern s32 fieldMapNumber;
+s32 getCurrentDiscNumber(void);
 
 s32 pcFieldWideRoom(void) {
     return fieldWideRoom(wideRoomGet(), fieldMapNumber);
@@ -342,6 +344,7 @@ void pcFieldMovieBlock(s32 on) {
     /* Field speed holds 1x for every movie, the ones below that leave the
      * picture wide too: told before `on` becomes the wide picture's. */
     if (on) pcFirstPersonEnd();
+    else storyEndMovie(getCurrentDiscNumber(), fieldMapNumber & 0xFFF, fieldMovieParams.m0_movieId);
     fieldSpeedMovie(on);
     if (on && onlyUpdateDirector == 2) {
         on = 0;

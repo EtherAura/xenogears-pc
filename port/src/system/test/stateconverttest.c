@@ -1302,6 +1302,35 @@ static void convertChecks(void) {
         free(want.p);
     }
 
+    /* A story copy in the running game must not add chunks to an older
+     * state. For a new state, the saved moment decides the copy's size. */
+    {
+        Bytes live = {0}, old = {0}, empty = {0};
+        uint64_t fullSize = 4, noCopy = 0;
+        const uint8_t raw[] = {1, 2, 3, 4};
+        chunk(&old, "zz.raw", raw, sizeof raw);
+        chunk(&live, "zz.raw", raw, sizeof raw);
+        chunk(&live, "storyend.copySize", &fullSize, sizeof fullSize);
+        chunk(&live, "storyend.bytes", raw, sizeof raw);
+        chunk(&empty, "zz.raw", raw, sizeof raw);
+        chunk(&empty, "storyend.copySize", &noCopy, sizeof noCopy);
+        chunk(&empty, "storyend.bytes", raw, 0);
+        uint8_t* tp = NULL;
+        size_t tn = 0;
+        int ok = stateConvertTemplate(live.p, live.n, sb, old.p, old.n, &tp, &tn, err, sizeof err);
+        check(ok && tn == old.n && !memcmp(tp, old.p, tn), "no story chunks in an older state's template");
+        free(tp);
+        ok = stateConvertTemplate(live.p, live.n, sb, empty.p, empty.n, &tp, &tn, err, sizeof err);
+        check(ok && tn == empty.n, "no story copy in a state saved before the last battles");
+        free(tp);
+        ok = stateConvertTemplate(empty.p, empty.n, sb, live.p, live.n, &tp, &tn, err, sizeof err);
+        check(ok && tn == live.n, "room for the saved story copy even when there is none now");
+        free(tp);
+        free(old.p);
+        free(live.p);
+        free(empty.p);
+    }
+
     /* Optional achievements.progress chunk: omitted when converting an older state without it,
      * and carried raw at the writer's size when both states include it. */
     {

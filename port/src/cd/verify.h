@@ -27,6 +27,8 @@ typedef struct {
  * longer than 2047). */
 enum { CD_ERROR_SIZE = 2048 + 600 };
 int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size);
+/* Same verification when the caller supplies the one message on failure. */
+int cdVerifyImageQuiet(const char* path, CdImageInfo* info);
 /* The same as a text source (system/gametext.h). Every known translation's own discs start
  * the game too, so both accept the same images. */
 int cdVerifyTextImage(const char* path, CdImageInfo* info, char* why, size_t size);

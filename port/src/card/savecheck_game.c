@@ -147,6 +147,13 @@ static int imageTables(GtImage* im, CardSaveTables* t, uint8_t codes[XG_PARTY_CO
     return all;
 }
 
+int cardSaveImageTables(const char* path, CardSaveTables* out, uint8_t codes[XG_PARTY_CODE_TABLE]) {
+    GtImage* image = gtImageOpen(path, NULL, 0);
+    int ok = imageTables(image, out, codes);
+    gtImageClose(image);
+    return ok;
+}
+
 int cardSaveGameTables(CardSaveTables* out) {
     static struct {
         int tried, complete;

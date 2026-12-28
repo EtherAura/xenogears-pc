@@ -251,6 +251,7 @@ XG_STATE_COMPAT_BACKWARD_RECENT   tool      int    gates.sh: the state-compat ga
 XG_STATE_COMPAT_CASES             tool      text   gates.sh: the only cases the state-compat gate runs (us-original/disc2), apart by blanks
 XG_STATE_COMPAT_FULL              tool      int    gates.sh: the state-compat gate's most recent releases run in full
 XG_STATE_COMPAT_MAX_OLDER         tool      int    gates.sh: the state-compat gate's cap on evenly spaced older releases (0: all)
+XG_STATE_COMPAT_MAX_SAMPLED       tool      int    gates.sh: with XG_STATE_COMPAT_ROTATE, the state-compat gate's cap on the releases sampled in one night, others the next night (unset or 0: no cap)
 XG_STATE_COMPAT_ROTATE            tool      text   gates.sh: N: the state-compat gate loads every case of one of N parts of the older releases, another part each night (K/N: part K; unset: no rotation)
 XG_STATE_COMPAT_SAMPLE            tool      int    gates.sh: the state-compat gate's sample per configuration
 XG_STATE_COMPAT_WORK              tool      path   gates.sh: the state-compat gate's scratch

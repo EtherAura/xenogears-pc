@@ -264,6 +264,17 @@ int main(int argc, char** argv) {
     memcpy(copied, retail, COPY_SIZE);
     CHECK(save(path) && portDataCheck(path, why, sizeof why) && !memcmp(copied, retail, COPY_SIZE));
 
+    /* Compare the running program with the disc's version, without applying it. */
+    uint32_t bytes;
+    uint8_t* module = portDataReadModule(path, "ovl", &bytes);
+    CHECK(module && bytes == OVL_SIZE);
+    CHECK(!memcmp(module, ovl(), 2048) && !memcmp(module + 2048, sector(OVL_LBA + 1), OVL_SIZE - 2048));
+    CHECK(!memcmp(copied, retail, COPY_SIZE));
+    free(module);
+    CHECK(!portDataReadModule(path, "unknown", &bytes) && bytes == 0);
+    setSize(0, 0);
+    CHECK(save(path) && !portDataReadModule(path, "ovl", &bytes));
+
     if (checkPerfectWorksSettings())
         return 1;
 

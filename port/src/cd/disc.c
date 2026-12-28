@@ -19,6 +19,7 @@
 
 #include "cd_internal.h"
 #include "../system/cores.h"
+#include "../system/l10n.h" /* N_: a container's reason, translated where it is shown (setup.c) */
 
 #include <SDL3/SDL.h>
 #include <ctype.h>
@@ -41,6 +42,7 @@
  * images too (movievideo.c compareMovies), and each caller reads it right
  * after its own discOpen. */
 static _Thread_local char lastError[CD_ERROR_SIZE];
+static _Thread_local int quietOpen;
 const char* discLastError(void) { return lastError; }
 static void imageError(const char* fmt, ...) {
     va_list ap;
@@ -49,7 +51,7 @@ static void imageError(const char* fmt, ...) {
     va_end(ap);
     size_t n = strlen(lastError);
     if (n && lastError[n - 1] == '\n') lastError[n - 1] = 0;
-    fprintf(stderr, "%s\n", lastError);
+    if (!quietOpen) fprintf(stderr, "%s\n", lastError);
 }
 
 #define MAX_FILES 99
@@ -507,7 +509,7 @@ static int openContainer(CdDisc* disc, const char* file, int number) {
         const CdContainerTrack* t = cdContainerTrack(disc->container, i);
         if (disc->fileCount >= MAX_FILES || disc->trackCount >= MAX_TRACKS ||
             (int64_t)time + t->pregap + t->sectors + t->postgap > INT_MAX / 2) {
-            imageError("cd: %s has too many or too long tracks\n", file);
+            imageError("cd: %s: %s\n", file, N_("the disc image has too many or too long tracks"));
             return 0;
         }
         int f = disc->fileCount++;
@@ -599,6 +601,13 @@ CdDisc* discOpen(const char* path) {
         discClose(disc);
         return NULL;
     }
+    return disc;
+}
+
+CdDisc* discOpenQuiet(const char* path) {
+    quietOpen++;
+    CdDisc* disc = discOpen(path);
+    quietOpen--;
     return disc;
 }
 

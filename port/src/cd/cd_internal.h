@@ -27,6 +27,7 @@ enum { CD_EXE_DIRECTORY_BYTES = 0x80 };
 int cdReadExeTables(CdDisc* disc, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIRECTORY_BYTES]);
 
 CdDisc* discOpen(const char* path);
+CdDisc* discOpenQuiet(const char* path); /* the caller reports the failure */
 int discIsJapanese(CdDisc* disc);
 /* This thread's last open failure, in English, at most CD_ERROR_SIZE bytes (verify.h, whose `why` it is). */
 const char* discLastError(void);

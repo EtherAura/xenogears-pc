@@ -54,12 +54,12 @@ static const char* const reasons[REASONS] = {
     "This is a JP disc; this game build requires US images.",
 };
 
-/* What a .chd or .pbp is refused with by its reader (cd/container.c): its reasons with no value in them, as the player
- * reads them in English. */
+/* What a .chd or .pbp is refused with by its reader (cd/container.c; TRACK_LIMIT: cd/disc.c): the reasons with no value
+ * in them, as the player reads them in English. */
 enum {
     GD_ROM, NO_CD, PART_FRAMES, NO_CHD_MEMORY, PAST_CHD_END, NO_TRACKS, NO_PBP, NO_PBP_DISC, NO_DISC_LIST, NO_DISCS,
     PSP_GAME, PBP_CUT_SHORT, ENCRYPTED, PAST_INDEX, NO_PBP_MEMORY, NO_BLOCK_INDEX, NOT_UNPACKED, NO_CONTAINER,
-    NO_IMAGE_MEMORY, CONTAINER_REASONS
+    NO_IMAGE_MEMORY, DAMAGED_CHD, CHILD_CHD, OTHER_CHD, TRACK_LIMIT, CONTAINER_REASONS
 };
 static const char* const containerReasons[CONTAINER_REASONS] = {
     "the .chd is a GD-ROM, not a PlayStation CD",
@@ -82,6 +82,11 @@ static const char* const containerReasons[CONTAINER_REASONS] = {
     "your disc instead",
     "not a .chd or .pbp disc image",
     "out of memory opening the disc image",
+    "the .chd cannot be read (it may be damaged or incomplete): copy it again, or make a new one with chdman createcd",
+    "the .chd was made as the difference from another .chd (its parent) and cannot be used alone: make a complete one "
+    "with chdman createcd",
+    "the .chd is of a version or compression the port does not read: make it again with a current chdman createcd",
+    "the disc image has too many or too long tracks",
 };
 
 /* What cdVerifyPair says of two images that are no pair, or of no image at all (cd/verify.c), in English. */
@@ -860,14 +865,29 @@ static int reasonChecks(const char* root) {
     return 0;
 }
 
-/* A refused .chd or .pbp for containerReasonChecks: the reason's own (containerReasons), or one with a value in it. */
-enum { BAD_CHD = CONTAINER_REASONS, NO_TRACK_FIELDS, OTHER_TRACK_TYPE, LONG_PREGAP };
+/* A refused .chd or .pbp for containerReasonChecks: the reason's own (containerReasons), one of the files that share a
+ * reason (reasonOf), or one whose reason has a value in it. */
+enum {
+    BAD_CHD = CONTAINER_REASONS, MAP_PAST_END, CUT_HEADER, BAD_MAP, HAS_PARENT, NEXT_VERSION, OTHER_CODEC,
+    CODEC_PART_FRAMES, NO_TRACK_FIELDS, OTHER_TRACK_TYPE, LONG_PREGAP
+};
+static int reasonOf(int which) {
+    switch (which) {
+    case BAD_CHD: case MAP_PAST_END: case CUT_HEADER: case BAD_MAP: return DAMAGED_CHD;
+    case HAS_PARENT: return CHILD_CHD;
+    case NEXT_VERSION: case OTHER_CODEC: return OTHER_CHD;
+    case CODEC_PART_FRAMES: return PART_FRAMES;
+    }
+    return which;
+}
 static int refusedContainer(const char* path, int which) {
     enum { FRAME = 2448, STORE_SIZE = 0x28 + 0x100000 + 1 };
 #define TRACK(type, frames, pregap, stored) \
     "TRACK:1 TYPE:" type " SUBTYPE:NONE FRAMES:" frames " PREGAP:" pregap " PGTYPE:" stored " PGSUB:NONE POSTGAP:0"
     /* The lead-out at sector 80 (00:03:05), track 1 at 0 (00:02:00), and no more. */
     static const uint8_t toc[0x3FC] = {0x41, 0, 0xA2, 0, 0, 0, 0, 0x00, 0x03, 0x05, 0x41, 0, 0x01, 0, 0, 0, 0, 0x00, 0x02};
+    /* A whole .chd but for what is written over its header (smallChd): only that refuses it. */
+#define WHOLE_CHD(hunk) smallChd(path, hunk, "CHT2", TRACK("MODE2_RAW", "8", "0", "MODE2_RAW"))
     memset(image, 0, 4096);
     memcpy(image, "\0PBP", 4);
     switch (which) {
@@ -876,6 +896,16 @@ static int refusedContainer(const char* path, int which) {
     case PART_FRAMES: return smallChd(path, 4096, "CHT2", TRACK("MODE2_RAW", "8", "0", "MODE2_RAW"));
     case PAST_CHD_END: return smallChd(path, 8 * FRAME, "CHT2", TRACK("MODE2_RAW", "80", "0", "MODE2_RAW"));
     case BAD_CHD: return smallChd(path, 0, NULL, NULL);
+    case MAP_PAST_END: return WHOLE_CHD(8 * FRAME) && patch(path, 44, "\0\0\x10\0", 4);
+    case CUT_HEADER: /* its first half */
+        memcpy(image, "MComprHD\0\0\0\x7C\0\0\0\x05", 16);
+        return save(path, 64);
+    case BAD_MAP: /* a compressed one, of 16 bytes that are none */
+        return WHOLE_CHD(8 * FRAME) && patch(path, 16, "cdzl", 4) && patch(path, 124, "\0\0\0\x10", 4);
+    case HAS_PARENT: return WHOLE_CHD(8 * FRAME) && patch(path, 104, "\x01", 1); /* (its SHA-1) */
+    case NEXT_VERSION: return WHOLE_CHD(8 * FRAME) && patch(path, 15, "\x06", 1);
+    case OTHER_CODEC: return WHOLE_CHD(8 * FRAME) && patch(path, 20, "none", 4); /* (the second of its four) */
+    case CODEC_PART_FRAMES: return WHOLE_CHD(4096) && patch(path, 20, "cdzl", 4);
     case NO_TRACK_FIELDS: return smallChd(path, 8 * FRAME, "CHT2", "TRACK:1 100%s");
     case OTHER_TRACK_TYPE: return smallChd(path, 8 * FRAME, "CHT2", TRACK("MODE9", "8", "0", "MODE9"));
     case LONG_PREGAP: return smallChd(path, 8 * FRAME, "CHT2", TRACK("AUDIO", "8", "9", "VAUDIO"));
@@ -892,21 +922,24 @@ static int refusedContainer(const char* path, int which) {
     case NOT_UNPACKED: return refusedPbp(path, "PSISOIMG0000", STORE_SIZE) && patch(path, 0x28 + 0x800, toc, sizeof toc);
     }
     return 0;
+#undef WHOLE_CHD
 #undef TRACK
 }
 
 /* `containerReasons` in the interface's language, as reasonChecks has `reasons`: in the setup screen's line for each,
  * and from an image refused with it, root/unread/bad.chd or bad.pbp, through the folder search (which keeps the reason
  * alone, in English) and in the text for images given as descriptors. A reason with a value in it is English there. No
- * file made here gives the rest of them: no memory, a read that fails, or a check that an earlier one hides. */
+ * file made here gives the rest of them: no memory, a read that fails, a check that an earlier one hides, or more
+ * tracks than a container's reader takes. */
 static int containerReasonChecks(const char* root) {
     static const struct {
         int which;
-        const char* why; /* NULL: containerReasons' */
+        const char* why; /* NULL: containerReasons' (reasonOf) */
     } cases[] = {
         {GD_ROM, NULL}, {NO_CD, NULL}, {PART_FRAMES, NULL}, {PAST_CHD_END, NULL}, {NO_PBP, NULL}, {NO_PBP_DISC, NULL},
         {NO_DISC_LIST, NULL}, {NO_DISCS, NULL}, {PSP_GAME, NULL}, {PBP_CUT_SHORT, NULL}, {ENCRYPTED, NULL},
-        {NOT_UNPACKED, NULL}, {BAD_CHD, "the .chd cannot be read (invalid data)"},
+        {NOT_UNPACKED, NULL}, {BAD_CHD, NULL}, {MAP_PAST_END, NULL}, {CUT_HEADER, NULL}, {BAD_MAP, NULL},
+        {HAS_PARENT, NULL}, {NEXT_VERSION, NULL}, {OTHER_CODEC, NULL}, {CODEC_PART_FRAMES, NULL},
         {NO_TRACK_FIELDS, "the .chd's track 1 says nothing usable (TRACK:1 100%s)"},
         {OTHER_TRACK_TYPE, "the .chd's track 1 is of type MODE9, which the port does not read"},
         {LONG_PREGAP, "the .chd's track 1 keeps a pregap longer than itself"},
@@ -926,7 +959,7 @@ static int containerReasonChecks(const char* root) {
     }
     snprintf(dir, sizeof dir, "%s/unread", root); CHECK(SDL_CreateDirectory(dir));
     for (size_t i = 0; i < SDL_arraysize(cases); i++) {
-        const char *why = cases[i].why ? cases[i].why : containerReasons[cases[i].which];
+        const char *why = cases[i].why ? cases[i].why : containerReasons[reasonOf(cases[i].which)];
         const char *name = strstr(why, ".chd") ? "bad.chd" : "bad.pbp", *mark = cases[i].why ? "" : REASON_TRANSLATED;
         snprintf(path, sizeof path, "%s/%s", dir, name);
         CHECK(refusedContainer(path, cases[i].which));
@@ -1016,9 +1049,10 @@ static int shownAsItIs(const char* path, const char* words) {
 
 /* What the screen says of a refused image or pair, by files in root/chosen, removed afterwards. */
 static int refusalChecks(const char* root) {
-    enum { US1, US2, JP2, DAMAGED, CUT, EMPTY, PART, TWO, VALUE, SHEET, FILES };
+    enum { US1, US2, JP2, DAMAGED, CUT, EMPTY, PART, TWO, VALUE, HURT, CHILD, NEWER, SHEET, FILES };
     static const char* const names[FILES] = {"us1.bin", "us2.bin", "jp2.bin", "damaged.bin", "cut.bin", "empty.pbp",
-                                             "part.pbp", "two.pbp", "value.chd", "sheet.cue"};
+                                             "part.pbp", "two.pbp", "value.chd", "hurt.chd", "child.chd", "newer.chd",
+                                             "sheet.cue"};
     char dir[1024], at[FILES][1100], path[1200], text_[64];
     snprintf(dir, sizeof dir, "%s/chosen", root); CHECK(SDL_CreateDirectory(dir));
     for (int i = 0; i < FILES; i++) snprintf(at[i], sizeof at[i], "%s/%s", dir, names[i]);
@@ -1027,7 +1061,8 @@ static int refusalChecks(const char* root) {
     fixture(2, 0); CHECK(save(at[US2], sizeof image));
     fixture(2, 1); CHECK(save(at[JP2], sizeof image));
     CHECK(refusedContainer(at[EMPTY], NO_PBP_DISC) && refusedContainer(at[PART], PBP_CUT_SHORT));
-    CHECK(refusedContainer(at[VALUE], BAD_CHD));
+    CHECK(refusedContainer(at[VALUE], OTHER_TRACK_TYPE) && refusedContainer(at[HURT], BAD_CHD));
+    CHECK(refusedContainer(at[CHILD], HAS_PARENT) && refusedContainer(at[NEWER], NEXT_VERSION));
     CHECK(text(at[SHEET], "FILE \"us1.bin\" BINARY\n  TRACK 01 MODE2/2352\n"));
     /* The first of the two is no PSISOIMG0000 (its place in pbpOfTwo's file), the second US Disc 2. */
     CHECK(pbpOfTwo(at[TWO]) && patch(at[TWO], 0x100 + 0x1000, "NPUMDIMG0000", 12));
@@ -1057,8 +1092,13 @@ static int refusalChecks(const char* root) {
     EXPECT(containerRefusedWith(path, at[TWO], at[TWO], "two.pbp", containerReasons[PSP_GAME], 1));
     snprintf(path, sizeof path, "%s#1", at[TWO]);
     EXPECT(containerRefusedWith(at[US1], path, at[TWO], "two.pbp#1", containerReasons[PSP_GAME], 1));
+    /* A .chd that libchdr does not open. */
+    EXPECT(containerRefusedWith(at[HURT], NULL, at[HURT], "hurt.chd", containerReasons[DAMAGED_CHD], 1));
+    EXPECT(containerRefusedWith(at[US1], at[CHILD], at[CHILD], "child.chd", containerReasons[CHILD_CHD], 1));
+    EXPECT(containerRefusedWith(at[US1], at[NEWER], at[NEWER], "newer.chd", containerReasons[OTHER_CHD], 1));
     /* A reason with a value in it stays English. */
-    EXPECT(containerRefusedWith(at[US1], at[VALUE], at[VALUE], "value.chd", "the .chd cannot be read (invalid data)", 0));
+    EXPECT(containerRefusedWith(at[US1], at[VALUE], at[VALUE], "value.chd",
+                                "the .chd's track 1 is of type MODE9, which the port does not read", 0));
 
 #ifdef __linux__
     /* A path longer than 1023 bytes: the reason is whole, so it is found. (The folders: 6 of 200 characters.) */
@@ -1110,6 +1150,15 @@ static int refusalChecks(const char* root) {
     snprintf(want, sizeof want, "One.pbp: %s%s", REASON_TRANSLATED, none);
     cdSetupRefusalText("/proc/self/fd/60001", NULL, NULL, why, givenName, line, sizeof line);
     EXPECTF(!strcmp(line, want), "\"%s\"", line);
+
+    /* Two that no small file gives, in the disc reader's form. */
+    for (int i = 0; i < 2; i++) {
+        const char* reason = containerReasons[i ? TRACK_LIMIT : NO_CHD_MEMORY];
+        snprintf(why, sizeof why, "cd: /xg/b.chd: %s", reason);
+        snprintf(want, sizeof want, "b.chd: %s%s", REASON_TRANSLATED, reason);
+        cdSetupRefusalText("/xg/b.chd", NULL, NULL, why, NULL, line, sizeof line);
+        EXPECTF(!strcmp(line, want), "\"%s\"", line);
+    }
     translating = 0;
 
     for (int i = 0; i < FILES; i++) CHECK(SDL_RemovePath(at[i]));

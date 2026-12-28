@@ -76,6 +76,7 @@ static int digestEqual32(const uint8_t a[STATE_MAC_SIZE], const uint8_t b[STATE_
 #endif
 
 #include "portmodules.h" /* gen/modules.c: the module table */
+#include "pc_gameplay.h"
 #include "pc_host.h"
 
 unsigned char* portHeapStart(void);
@@ -149,6 +150,10 @@ int xgStateSaving(const XgState* s) {
 
 int xgStateListing(const XgState* s) {
     return s->mode == MODE_LIST;
+}
+
+int xgStateAtEnd(const XgState* s) {
+    return !xgStateSaving(s) && (s->chunks ? s->chunk == s->chunkCount : s->in.pos == s->in.size);
 }
 
 static void fail(XgState* s, const char* fmt, ...) {
@@ -702,6 +707,7 @@ static const Part parts[] = {
     {"wide", wideStateIo},       {"prim", primStateIo},       {"quitat", quitAtStateIo},
     {"gametext", gametextStateIo}, {"gametextfont", gametextFontStateIo}, {"moviepack", moviePackStateIo},
     {"battlespeed", battleSpeedStateIo}, {"achievements", achievementsStateIo},
+    {"storyend", storyEndStateIo},
 };
 
 /* The stack protector's guard value: random per process. Linux's C libraries
@@ -1108,6 +1114,13 @@ int stateLateBodyOwed(void) {
 
 static void loadedHooks(uint64_t dumpFrames) {
     precisionStateLoaded();
+    /* The field frame a load interrupts never reaches the end that switches the sprites' extra precision off,
+     * and another mode's state would run with it until the next field frame. A field state keeps it as it is:
+     * it may go on inside a frame, from a script's wait (OPX_DF) before that frame's sprite steps, and
+     * nothing in it says whether it does. The field sets it again at each frame's start. */
+    if (portGameMode() != 1) { /* the loaded state's mode, kernel.c's numbers: 1 is the field */
+        pcGameplaySetSpritePrecise(0);
+    }
     mouseStateLoaded();
     mouseBattleStateLoaded();
     rumbleGameStateLoaded();

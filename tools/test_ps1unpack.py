@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run both PS1 state reader tests for both releases under ASan and UBSan."""
+"""Run PS1 state unpacking, inspection and start tests for both releases under ASan and UBSan."""
 
 import os
 import subprocess
@@ -16,7 +16,7 @@ def main() -> int:
     if cc is None:
         print("FAIL  no C compiler (CC, cc, gcc, clang)")
         return 2
-    tests = [Part(PORT / "tests.d" / f"{name}.cmake") for name in ("ps1unpacktest", "ps1statetest")]
+    tests = [Part(PORT / "tests.d" / f"{name}.cmake") for name in ("ps1unpacktest", "ps1statetest", "ps1starttest")]
     cflags, libs = sdl_flags()
     flags = [cc, "-std=gnu11", "-O1", "-g", *SANITIZE, "-fno-strict-aliasing", "-DPLATFORM_PC",
              "-I", str(PORT / "src"), "-I", str(ROOT / "include"), *cflags]

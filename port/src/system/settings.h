@@ -26,6 +26,10 @@
  * again at exit if something is still unsaved.
  */
 
+/* Read settings before launch and let the caller print the load messages
+ * once the start has been accepted. The returned text belongs to settings. */
+const char* settingsLoadDeferred(void);
+
 /* The value of a key: the environment's override, else the file's, else
  * NULL. The text stays valid until the key is set again. */
 const char* settingsGet(const char* key);

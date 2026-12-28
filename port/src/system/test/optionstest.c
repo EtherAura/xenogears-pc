@@ -12,6 +12,7 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "pc_host.h"
+#include "system/start.h"
 #include "test/env.h"
 
 GameState gameState;
@@ -30,6 +31,40 @@ int portTakeSoftReset(void);
 
 static int checks, failures;
 #include "test/check.h"
+
+static int ps1, gauntlet, arena, prepared;
+void ps1StartPrepare(void) { if (ps1) prepared++; }
+int ps1StartBootMode(void) { return ps1 ? 1 : -1; }
+int pcGauntletBootMode(void) { return gauntlet ? 2 : -1; }
+int pcArenaBootMode(void) { return arena ? 4 : -1; }
+
+static int take(int* pending, int field) {
+    if (!*pending) return 0;
+    *pending = 0;
+    gameState.m231A_fieldID = field;
+    return 1;
+}
+
+int ps1StartState(void) { return take(&ps1, 42); }
+int pcGauntletStartState(void) { return take(&gauntlet, 43); }
+int pcArenaStartState(void) { return take(&arena, 44); }
+
+static void startOrder(void) {
+    PortStartRequest scene = {.field = 41, .disc = 1, .party = {0, 255, 255}};
+    ps1 = gauntlet = arena = 1;
+    EXPECT(portRequestStart(&scene));
+    const int modes[] = {1, 1, 2, 4};
+    for (int i = 0; i < 4; i++) {
+        portStartPrepare();
+        EXPECT(portBootMode() == modes[i]);
+        portStartState();
+        EXPECT(gameState.m231A_fieldID == 41 + i);
+        EXPECT(prepared == (i != 0));
+        EXPECT(portSceneReplayActive() == (i == 0));
+    }
+    portStartPrepare();
+    EXPECT(portBootMode() == -1);
+}
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -147,6 +182,7 @@ int main(void) {
     }
     testSetEnv("XG_BOOT_MODE", "");
     softResetRequest();
+    startOrder();
     printf("XG_PARTY, XG_FIELD, XG_PRESET, soft reset request: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

@@ -169,6 +169,11 @@
 #               date, so that N nights in a row load every case of every release; K/N is part K,
 #               a night's again. Both directions of every case need BACKWARD_RECENT=-1 with it;
 #               a MAX_OLDER other than 0, or SAMPLE=0, fails the gate with it.
+#               $XG_STATE_COMPAT_MAX_SAMPLED=M (unset or 0: no cap; read only with ROTATE) has at
+#               most M releases sampled in one of its nights, others the next night, and the rest
+#               not loaded that night (the summary counts them): the N nights still load every
+#               case of every release. The releases BACKWARD_RECENT asks for beside the FULL ones
+#               are never left out and count in M, which fails the gate unless it is more.
 #               $XG_STATE_COMPAT_CASES names the only cases to run (us-original/disc2, apart by
 #               blanks: a second look at those that failed); skipped without release corpora, and
 #               as the state gates' builds say
@@ -935,6 +940,7 @@ if [ "$TESTS" = 1 ] && want state-compat; then
             # Every older release is in the rotation: no cap by default, and the tool refuses one that is set.
             compat_bounds=(--rotate "$XG_STATE_COMPAT_ROTATE" --max-older "${XG_STATE_COMPAT_MAX_OLDER:-0}"
                            --backward-recent "${XG_STATE_COMPAT_BACKWARD_RECENT:-2}")
+            [ -n "${XG_STATE_COMPAT_MAX_SAMPLED:-}" ] && compat_bounds+=(--max-sampled "$XG_STATE_COMPAT_MAX_SAMPLED")
         else
             compat_bounds=(--max-older "${XG_STATE_COMPAT_MAX_OLDER:-6}"
                            --backward-recent "${XG_STATE_COMPAT_BACKWARD_RECENT:-2}")

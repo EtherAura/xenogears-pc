@@ -732,6 +732,16 @@ class ConfigureDefault(StandInBuilds):
                          args("--rotate no such part --max-older 0 --backward-recent 2 "))
         for history in ("latest", "representative"):
             self.assertEqual(asked(history, XG_STATE_COMPAT_ROTATE="7"), args("", f"--history {history}"))
+        # The cap on the releases a rotation samples: passed when it is set, as it is, and with a rotation alone.
+        for cap in ("4", "0", "no number"):
+            self.assertEqual(asked(XG_STATE_COMPAT_ROTATE="7", XG_STATE_COMPAT_MAX_SAMPLED=cap),
+                             args(f"--rotate 7 --max-older 0 --backward-recent 2 --max-sampled {cap} "))
+        self.assertEqual(asked(XG_STATE_COMPAT_ROTATE="7", XG_STATE_COMPAT_MAX_SAMPLED=""),
+                         args("--rotate 7 --max-older 0 --backward-recent 2 "))
+        self.assertEqual(asked(XG_STATE_COMPAT_MAX_SAMPLED="4"), args("--max-older 6 --backward-recent 2 "))
+        for history in ("latest", "representative"):
+            self.assertEqual(asked(history, XG_STATE_COMPAT_ROTATE="7", XG_STATE_COMPAT_MAX_SAMPLED="4"),
+                             args("", f"--history {history}"))
 
     def test_without_address_randomisation_both_skip_and_nothing_is_built(self):
         off = "kernel.randomize_va_space is 0"

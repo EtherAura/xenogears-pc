@@ -103,6 +103,9 @@ int xgStateConverted(const XgState* s) XG_STATE_WEAK;
  * going on, so what a module keeps aside for it stays until the list after next (xgStateIoAside).
  * A save's body has copied its bytes by the time the pass returns. */
 int xgStateListing(const XgState* s) XG_STATE_WEAK;
+/* VERIFY / LOAD have reached the end of a body or rewind list, before
+ * a trailing part that earlier builds did not save. */
+int xgStateAtEnd(const XgState* s) XG_STATE_WEAK;
 /* n bytes at p, tagged: copied into the state, or back from it. */
 void xgStateIo(XgState* s, const char* tag, void* p, size_t n) XG_STATE_WEAK;
 /* The same for a copy the module made aside, kept until its list after next
@@ -220,6 +223,7 @@ void gametextFontStateIo(XgState* s);
 void moviePackStateIo(XgState* s);
 void battleSpeedStateIo(XgState* s);
 void achievementsStateIo(XgState* s);
+void storyEndStateIo(XgState* s);
 
 /* Before a save: the device's drawing read back into the CPU copy of VRAM,
  * owed texture-cache walks done (gp0.c; output-identical). */

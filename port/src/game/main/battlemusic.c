@@ -96,3 +96,14 @@ s32 pcWorldMusicKept(void) {
 
     return worldmapWdsResult != NULL && score->m16_sampleBank == worldmapWdsResult->m20_bankNumber;
 }
+
+/* Back at full volume, over the time the game takes to bring its own song back.
+ * A script can have turned the song down before the fight, and an attack in it
+ * can turn it down for good. The volume moves from where it is and the song
+ * plays on; one that reached silence, where the driver stops it, goes on from
+ * there. */
+void pcWorldMusicRaise(void) {
+    if (pMusic != NULL) {
+        playBattleMusic(pMusic, 0x7F, 0xF0);
+    }
+}

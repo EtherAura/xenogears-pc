@@ -7,6 +7,30 @@ msgstr ""
 "X-Language-Name: Français\n"
 
 #: port/src/cd/container.c
+msgid ""
+"the .chd cannot be read (it may be damaged or incomplete): copy it again, "
+"or make a new one with chdman createcd"
+msgstr ""
+"impossible de lire le .chd (il est peut-être endommagé ou incomplet) : "
+"copiez-le à nouveau ou créez-en un autre avec chdman createcd"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd was made as the difference from another .chd (its parent) and "
+"cannot be used alone: make a complete one with chdman createcd"
+msgstr ""
+"le .chd a été créé comme la différence avec un autre .chd (son parent) et ne "
+"peut pas être utilisé seul : créez-en un complet avec chdman createcd"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd is of a version or compression the port does not read: make it "
+"again with a current chdman createcd"
+msgstr ""
+"le .chd est d'une version ou d'une compression que le portage ne lit pas : "
+"recréez-le avec une version récente de chdman createcd"
+
+#: port/src/cd/container.c
 msgid "the .chd is a GD-ROM, not a PlayStation CD"
 msgstr "le .chd est un GD-ROM, pas un CD PlayStation"
 
@@ -98,6 +122,10 @@ msgstr "ce n'est pas une image de disque .chd ou .pbp"
 #: port/src/cd/container.c
 msgid "out of memory opening the disc image"
 msgstr "mémoire insuffisante pour ouvrir l'image de disque"
+
+#: port/src/cd/disc.c
+msgid "the disc image has too many or too long tracks"
+msgstr "l'image de disque a des pistes trop nombreuses ou trop longues"
 
 #: port/src/extras/battle.cpp
 msgid "Attack: 3 AP"

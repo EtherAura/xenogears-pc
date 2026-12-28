@@ -20,7 +20,8 @@ const char* placeAreaListed(int i);
 
 // Where a save state was made, from its header's numbers (system/savestate.h
 // XgStateInfo mode, room): the room's area, or "World map", "In a battle"...
-// For a room without a name and for an unknown mode it is `label` as given.
+// For a room without a name and for an unknown mode it is `label` as given, but
+// the number in a room's "Field 49390" is the room's, without the flags: "Field 238".
 std::string placeOfState(int mode, int room, const char* label);
 
 // safePlace (system/savestate.h stateFormatSafePlace) in the chosen language:

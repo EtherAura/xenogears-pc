@@ -16,7 +16,8 @@ sweep logs of the 600 vblanks after the load equal the writer's own continuation
     tools/state_compat.py --new BUILD --history latest                     replay the newest release both ways
     tools/state_compat.py ... [--new-corpus DIR] [--sample N] [--full K] [--max-older M] [--backward-recent B]
                               [--forward-only | --backward-only] [--jobs N]
-    tools/state_compat.py --new BUILD --sample N --full K --rotate NIGHTS   every case, over that many nights
+    tools/state_compat.py --new BUILD --sample N --full K --rotate NIGHTS [--max-sampled M]
+                                                                            every case, over that many nights
     tools/state_compat.py --aslr --new BUILD ...                              the new build at random addresses
 
 BUILD as state_corpus.py takes it (a build folder, an install, an unpacked release): one configuration
@@ -37,6 +38,14 @@ releases --full names, those of one of N parts get every case, the next part the
 sampled. A release's part comes from its own tag (rotation_part), so any N nights in a row load every case of
 every release that was there throughout, whatever is filed meanwhile. K/N names the part, for a second look at a
 night's run. Backward loads go where --backward-recent says: only its -1 covers that direction too.
+
+--max-sampled M bounds the sampled releases of such a night, which are otherwise one more with every release: at
+most M of them are loaded, others the next night (sampling_order), and the rest not at all that night. The releases
+that get every case stay the same, so any N nights in a row still load every case of every release. The releases
+--backward-recent asks for are never left out: those that would be sampled come first and count in M, which has to
+be more than they are. The choice is the date's: a second run on a night, or K/N for the latest night of that part,
+samples the same releases while the same ones are filed. For each release to have its turn, what is left of M
+beside those has to be at least twice the releases filed in a day.
 
 --aslr (xg-89ft.12): the new builds are position-independent (XG_PIE, as every Linux release is) and run where
 the system's address randomisation puts them, as players run them: each of their runs (the new corpus' writers,
@@ -197,11 +206,53 @@ def rotation_part(release: str, parts: int) -> int:
     return (datetime.date(year, month, 1).toordinal() + day + int(number or 0)) % parts + 1
 
 
+def night_number(now: datetime.datetime | None = None) -> int:
+    """Tonight's number, one more each night. A night is from noon to noon, so that a run starting before midnight
+    one night and after it the next neither skips a number nor has one twice."""
+    return ((now or datetime.datetime.now()) - datetime.timedelta(hours=12)).toordinal()
+
+
 def night_part(parts: int, now: datetime.datetime | None = None) -> int:
-    """Tonight's part of a rotation: each in its turn, one a night. A night is from noon to noon, so that a run
-    starting before midnight one night and after it the next neither skips a part nor has one twice."""
-    night = (now or datetime.datetime.now()) - datetime.timedelta(hours=12)
-    return night.toordinal() % parts + 1
+    """Tonight's part of a rotation: each in its turn, one a night (night_number)."""
+    return night_number(now) % parts + 1
+
+
+def part_night(part: int, parts: int, now: datetime.datetime | None = None) -> int:
+    """The number of the latest night whose part this was: tonight's own when it is tonight's part."""
+    tonight = night_number(now)
+    return tonight - (tonight - (part - 1)) % parts
+
+
+def sampling_order(older: dict[int, str], cap: int, part: int, parts: int, night: int) -> list[int]:
+    """The keys of older (its releases, earliest first) that are not in the night's part, in the order in which
+    the night samples them: the first cap are its turn. First comes the part half a rotation away, so that a
+    release is sampled midway between its nights in full, then the parts after that one.
+
+    A part of more than cap releases takes its turns in blocks of cap, another block each time the part comes
+    first. The turns are counted in a power of two, and one past the last block is a block of the lower half
+    again: a release filed at the end moves no block, and (unlike with a remainder by the number of blocks, which
+    changes as releases are filed) none is passed over for good, provided that cap is at least twice the releases
+    filed in a night. With a smaller one the turns can fall behind the releases filed."""
+    order = []
+    for step in range(parts):
+        away = (parts // 2 + step) % parts
+        if away == 0:
+            continue  # the night's own part, in full
+        group = [k for k, release in older.items() if rotation_part(release, parts) == (part - 1 + away) % parts + 1]
+        blocks = -(-len(group) // cap)
+        turns = 1
+        while turns < blocks:
+            turns *= 2
+        turn = night // parts % turns  # the part comes first once in parts nights
+        if turn >= blocks:
+            turn -= turns // 2
+        order += group[turn * cap:] + group[:turn * cap]
+    return order
+
+
+def asked_beyond_full(backward_recent: int, full: int) -> int:
+    """How many of the newest releases backward_recent asks for beside the most recent ones that full names."""
+    return max(0, backward_recent - max(0, full))
 
 
 def matches(rec: dict, only: list[str]) -> bool:
@@ -220,7 +271,8 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         directions: tuple = ("forward", "backward"), tolerate: int = 0, logs: tuple = SUPPORTED_LOGS,
         keep: bool = False, quiet: bool = False, out=sys.stdout, full: int = -1,
         reader_for: Callable[[str, dict, Path], cs.Build] | None = None, *, history: str = "all",
-        max_older: int = 0, backward_recent: int = -1, rotate: tuple[int, int] | None = None) -> Result:
+        max_older: int = 0, backward_recent: int = -1, rotate: tuple[int, int] | None = None,
+        max_sampled: int = 0, now: datetime.datetime | None = None) -> Result:
     """The gate. new_builds: configuration -> state_corpus.Build of the new side; new_corpus: its corpus (made
     in work when None and the backward direction is asked). sample: cases per release, configuration and
     direction (0: all); with full >= 0 only the releases between the first canonical one and the full most
@@ -228,7 +280,9 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
     (0: every earlier release). backward_recent: backward loads only into the B newest releases (-1: every
     checked release, 0: none). history: development-only release selection. rotate (part, parts): the releases
     of that part (rotation_part) get every case too, beside those of full; it takes a sample for the others, and
-    leaves none out, so no max_older."""
+    leaves none out, so no max_older. max_sampled: with rotate, at most M of those others are sampled, the ones
+    backward_recent asks for first and then by turns (sampling_order), and the rest not loaded (0: every one is
+    sampled). now: the time that says which night it is, for max_sampled (the clock's when None)."""
     t0 = time.monotonic()
     result = Result(corpora_root)
     scoped = history != "all"
@@ -249,6 +303,11 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         if rotate is not None and (not 1 <= rotate[0] <= rotate[1] or sample < 1 or max_older > 0 or scoped):
             raise cs.CorpusError("rotate must be a part from 1 to its parts, with a sample, no max_older and the "
                                  "whole history")
+        if max_sampled < 0 or (max_sampled > 0 and rotate is None):
+            raise cs.CorpusError("max_sampled must be 0 or more, and more than 0 only with rotate")
+        if 0 < max_sampled <= asked_beyond_full(backward_recent if "backward" in directions else 0, full):
+            raise cs.CorpusError("max_sampled must be more than the releases backward_recent asks for beside those "
+                                 "of full")
         everything = cs.corpora(corpora_root)
         if scoped:
             if (history not in ("latest", "representative") or new_release or set(directions) != {"forward", "backward"}
@@ -292,13 +351,20 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         full_idx = {0} | set(range(max(0, total_earlier - full), total_earlier))
     else:
         full_idx = set()
+    want_backward = "backward" in directions and backward_recent != 0
+    recent_backward = (set(range(max(0, total_earlier - backward_recent), total_earlier))
+                       if want_backward and backward_recent > 0 else set())
     if rotate is not None:
         part, of_parts = rotate
+        always = full_idx | recent_backward  # checked every night
         full_idx |= {i for i, (_, m) in enumerate(earlier) if rotation_part(m["release"], of_parts) == part}
-    want_backward = "backward" in directions and backward_recent != 0
-    if max_older > 0:
-        recent_backward = (set(range(max(0, total_earlier - backward_recent), total_earlier))
-                           if want_backward and backward_recent > 0 else set())
+    if max_sampled > 0:
+        older = {i: m["release"] for i, (_, m) in enumerate(earlier) if i not in always}
+        by_turns = sampling_order(older, max_sampled - asked_beyond_full(len(recent_backward), full), part, of_parts,
+                                  part_night(part, of_parts, now))
+        keep_idx = full_idx | always | set(by_turns[:max_sampled - len(always - full_idx)])
+        omitted_middle = 0
+    elif max_older > 0:
         anchor_idx = (full_idx if full >= 0 else {0}) | recent_backward
         middle_idx = [i for i in range(total_earlier) if i not in anchor_idx]
         chosen_middle = set(spread(middle_idx, max_older))
@@ -309,7 +375,7 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         omitted_middle = 0
     checked = [(i, d, m) for i, (d, m) in enumerate(earlier) if i in keep_idx]
     if want_backward and backward_recent > 0:
-        backward_idx = set(range(max(0, total_earlier - backward_recent), total_earlier)) & keep_idx
+        backward_idx = recent_backward & keep_idx
     elif want_backward:
         backward_idx = set(keep_idx)
     else:
@@ -414,9 +480,14 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
     parts = []
     if rotate is not None:  # the sampled releases are no range then: the ones in full are named
         in_full = [m["release"] for i, _, m in checked if i in full_idx]
-        parts.append(f"rotation part {part} of {of_parts}: every case of {', '.join(in_full) or 'no release'}"
-                     + (f" and {sample} case{'s' if sample != 1 else ''} per configuration and direction of the other "
-                        f"{len(between)}" if between else ""))
+        every = f"rotation part {part} of {of_parts}: every case of {', '.join(in_full) or 'no release'}"
+        cases = f"{sample} case{'s' if sample != 1 else ''} per configuration and direction"
+        if max_sampled > 0:
+            unloaded = total_earlier - len(checked)
+            parts += [every, f"{len(between)} other release{'s' if len(between) != 1 else ''} sampled ({cases})",
+                      f"{unloaded} release{'s' if unloaded != 1 else ''} not loaded tonight"]
+        else:
+            parts.append(every + (f" and {cases} of the other {len(between)}" if between else ""))
     elif between:
         parts.append(f"{sample} case{'s' if sample != 1 else ''} per configuration and direction of "
                      f"{between[0]}{f' to {between[-1]}' if len(between) > 1 else ''}, every case of the "
@@ -507,6 +578,10 @@ def main() -> int:
                     help="with --sample: one of N parts of the releases gets every case too, another part each night "
                          "(from the date; K/N: part K), so that N nights in a row load every case; not with "
                          "--max-older")
+    ap.add_argument("--max-sampled", type=int, default=0, metavar="M",
+                    help="with --rotate: at most M releases are sampled in one night, others the next night, and the "
+                         "rest not loaded that night; those --backward-recent asks for always are, and count in M "
+                         "(0: every release that does not get every case is sampled)")
     ap.add_argument("--max-older", type=int, default=0, metavar="M",
                     help="at most M evenly spaced releases between the first canonical release and the --full most "
                          "recent (0: every earlier release)")
@@ -544,6 +619,14 @@ def main() -> int:
         ap.error("--rotate and --max-older exclude each other: a rotation leaves no release out")
     if args.rotate and args.sample < 1:
         ap.error("--rotate needs --sample 1 or more: without a sample every release gets every case each night")
+    if args.max_sampled < 0:
+        ap.error("--max-sampled takes 0 or more")
+    if args.max_sampled > 0 and not args.rotate:
+        ap.error("--max-sampled needs --rotate: only a rotation still loads the releases it leaves out")
+    beyond = asked_beyond_full(args.backward_recent, args.full)
+    if 0 < args.max_sampled <= beyond:
+        ap.error(f"--max-sampled must be more than {beyond}, the releases --backward-recent asks for beside the --full "
+                 "ones: they count in it, and the others would have no turn")
     directions = ("forward",) if args.forward_only else ("backward",) if args.backward_only else ("forward", "backward")
     cache = cs.ReleaseCache(args.cache, assets_from=args.assets_from, offline=args.offline)
     try:
@@ -583,7 +666,7 @@ def main() -> int:
     result = run(args.corpora, new_corpus, new_builds, args.release, cache, args.jobs, args.discs, args.work,
                  args.sample, args.case, directions, args.tolerate, args.logs, args.keep, full=args.full,
                  history=args.history, max_older=args.max_older, backward_recent=args.backward_recent,
-                 rotate=args.rotate)
+                 rotate=args.rotate, max_sampled=args.max_sampled)
     if args.require_history and args.history == "all":
         result.errors.extend(result.left_out)
     if randomised is not None and not result.vacuous:

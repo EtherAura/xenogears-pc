@@ -45,4 +45,10 @@ const char* ps1StateFacts(const uint8_t* ram, size_t size, Ps1StateFacts* out);
 /* The file as read and the disc's complete boot executable, header included. */
 const char* ps1StateInspect(const Ps1StateBytes* state, const uint8_t* exe, size_t exeSize, Ps1StateFacts* out);
 
+/* Use the same search but let a reader borrow the 2 MB of RAM in place of
+ * collecting facts. Its return value is the result of the inspection. */
+typedef const char* (*Ps1StateReader)(const uint8_t* ram, void* context);
+const char* ps1StateInspectWith(const Ps1StateBytes* state, const uint8_t* exe, size_t exeSize,
+                                Ps1StateReader read, void* context);
+
 #endif /* PORT_SYSTEM_PS1STATE_H */

@@ -213,6 +213,18 @@ static int compressed(void) {
     return 0;
 }
 
+typedef struct {
+    const uint8_t* expected;
+    const char* reason;
+    int calls;
+} Reader;
+
+static const char* readRam(const uint8_t* ram, void* context) {
+    Reader* r = context;
+    r->calls++;
+    return memcmp(ram, r->expected, PS1_RAM_SIZE) ? "Wrong memory." : r->reason;
+}
+
 static int facts(const uint8_t* program, uint8_t* exe) {
     Ps1StateBytes plain = {calloc(PS1_RAM_SIZE + LEAD, 1), PS1_RAM_SIZE + LEAD};
     CHECK(plain.data);
@@ -235,6 +247,17 @@ static int facts(const uint8_t* program, uint8_t* exe) {
     CHECK(isReason(ps1StateUnpack(&both), "cannot be read"));
     both.data[first.size - 4] ^= 1;
     Ps1StateFacts f;
+    /* The unpacker lends the joined RAM to this call alone, even on refusal. */
+    Reader reader = {ram, NULL, 0};
+    for (int i = 0; i < 2; i++) {
+        reader.reason = i ? "Room refused." : NULL;
+        CHECK(ps1StateInspectWith(&both, exe, HEADER + PROGRAM, readRam, &reader) == reader.reason);
+        CHECK(reader.calls == i + 1);
+        CHECK(!ps1StateInspect(&both, exe, HEADER + PROGRAM, &f));
+        CHECK(f.field == 412 && f.disc == 2 && f.gold == 7654321 && f.memoryOffset == LEAD);
+        CHECK(f.packing[0].kind && !strcmp(f.packing[0].kind, "gzip") && f.packing[0].streams == 2);
+        CHECK(!f.packing[1].kind && reader.calls == i + 1);
+    }
     Ps1StateBytes* files[] = {&plain, &gzip, &both};
     for (size_t i = 0; i < SDL_arraysize(files); i++) {
         CHECK(!ps1StateUnpack(files[i]));

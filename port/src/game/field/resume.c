@@ -11,6 +11,7 @@
 
 extern u16 g_padButtonForField;
 void pcDiscardQueuedFieldStart(void);
+void pcFieldStoryCopy(void) __attribute__((weak));
 
 static struct {
     s32 firstFrame;
@@ -18,6 +19,7 @@ static struct {
 } fieldLoop;
 
 void pcFieldSafePoint(s32 firstFrame, s32 comboHeld) {
+    if (pcFieldStoryCopy) pcFieldStoryCopy();
     fieldLoop.firstFrame = firstFrame;
     fieldLoop.comboHeld = comboHeld;
     pcSafePoint(PC_SAFE_FIELD);

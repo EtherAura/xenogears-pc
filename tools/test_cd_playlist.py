@@ -522,6 +522,52 @@ def catalog_text(language, english):
     return text
 
 
+# What a .chd that libchdr does not open is left out with (cd/container.c chdReason), by run_chd_refusal_cases' files.
+CHD_REASONS = {
+    "damaged.chd": "the .chd cannot be read (it may be damaged or incomplete): copy it again, or make a new one with "
+                   "chdman createcd",
+    "child.chd": "the .chd was made as the difference from another .chd (its parent) and cannot be used alone: "
+                 "make a complete one with chdman createcd",
+    "newer.chd": "the .chd is of a version or compression the port does not read: "
+                 "make it again with a current chdman createcd",
+}
+
+
+def small_chd(at=0, data=b"", track=b"MODE2_RAW"):
+    """A .chd of version 5 (its big-endian header, as libchdr's chd.h lays it out) of one hunk, not compressed and not
+    stored, and one track; `data` written over it from `at` on."""
+    says = (b"TRACK:1 TYPE:%s SUBTYPE:NONE FRAMES:8 PREGAP:0 PGTYPE:MODE2_RAW PGSUB:NONE POSTGAP:0\0" % track)
+    hunk, header = 8 * 2448, 124
+    chd = bytearray(struct.pack(">8sII16xQQQII60x", b"MComprHD", header, 5, hunk, header, header + 4, hunk, 2448))
+    chd += struct.pack(">I4sIQ", 0, b"CHT2", len(says), 0) + says  # the hunk's place (none), then the track's entry
+    chd[at:at + len(data)] = data
+    return bytes(chd)
+
+
+def run_chd_refusal_cases(work, exe):
+    """The .chd files the folder search leaves out, each with its reason in every language of the catalogs; one with a
+    value in it is English in all of them."""
+    folder = work / "searched chds"
+    folder.mkdir()
+    files = {
+        "damaged.chd": small_chd(40, struct.pack(">Q", 1 << 20)),  # its map past the file's end
+        "child.chd": small_chd(104, b"\x01"),  # its parent's SHA-1
+        "newer.chd": small_chd(12, struct.pack(">I", 6)),  # its version
+        "track.chd": small_chd(track=b"MODE9"),
+    }
+    for name, chd in files.items():
+        (folder / name).write_bytes(chd)
+    for language in ("en", *sorted(po.stem for po in (CD.parent / "ui/lang").glob("*.po"))):
+        result = subprocess.run([str(exe), "discover", str(folder)], cwd=work, timeout=10, capture_output=True,
+                                encoding="utf-8", env=dict(os.environ, XG_UI_LANGUAGE=language))
+        assert result.returncode == 0 and not result.stdout, result
+        lines = sorted(row for row in result.stderr.splitlines() if row.startswith("disc setup: "))
+        reasons = {name: catalog_text(language, reason) for name, reason in CHD_REASONS.items()}
+        reasons["track.chd"] = "the .chd's track 1 is of type MODE9, which the port does not read"
+        wanted = sorted(f"disc setup: {folder / name} was left out: {reason}" for name, reason in reasons.items())
+        assert lines == wanted, (language, wanted, lines)
+
+
 def run_discovery_refusal_cases(work, exe):
     """The folder search's .iso/.img and .chd/.pbp it leaves out: their names and why, in the player's language."""
     folder = work / "searched images"
@@ -550,7 +596,7 @@ def run_discovery_refusal_cases(work, exe):
     beside_cue = sheet / "beside cue.iso"
     write_cooked(beside_cue, 80)
     # Containers their reader refuses: no disc in the .pbp; a table of contents that does not read, as a PlayStation
-    # Store copy's; and a .chd of a header alone, whose reason has a value in it (English in every language).
+    # Store copy's; and a .chd of its first word alone, so of version 0.
     empty = folder / "空 empty.pbp"
     empty.write_bytes(b"\0PBP" + bytes(4092))
     store = folder / "store copy.pbp"
@@ -566,6 +612,7 @@ def run_discovery_refusal_cases(work, exe):
         empty: "the .pbp holds no PlayStation disc",
         store: "the .pbp's disc is encrypted (a PlayStation Store copy) or damaged: "
                "make a .cue/.bin image of your disc instead",
+        header: CHD_REASONS["newer.chd"],
     }
 
     def discover(language):
@@ -578,7 +625,7 @@ def run_discovery_refusal_cases(work, exe):
         for quiet in (valid, cue, beside_cue, folder / "unrelated.bin"):
             assert not any(str(quiet) in row for row in lines), (quiet, result)
         found = {}
-        for path in (cooked, foreign, damaged, header, *refused):
+        for path in (cooked, foreign, damaged, *refused):
             rows = [row for row in lines if str(path) in row]
             assert len(rows) == 1, (path, language, result)
             found[path] = rows[0]
@@ -587,7 +634,6 @@ def run_discovery_refusal_cases(work, exe):
         for path, reason in refused.items():
             wanted = f"disc setup: {path} was left out: {catalog_text(language, reason)}"
             assert found[path] == wanted, (language, wanted, found[path])
-        assert found[header].startswith(f"disc setup: {header} was left out: the .chd cannot be read ("), found[header]
         # The verifier's own reason, in the player's language; never that it is another game's.
         start, _, reason = found[damaged].partition(" was left out: ")
         assert start == f"disc setup: {damaged}" and reason.strip(), (language, found[damaged])
@@ -701,6 +747,7 @@ def main():
         run_raw_beside_cases(work, exe)
         run_image_diagnostic_cases(work, exe)
         run_discovery_refusal_cases(work, exe)
+        run_chd_refusal_cases(work, exe)
         run_window_cases(work, exe)
     print("CD playlist: production folder discovery, verification, desktop startup, drive selection and swap checks passed")
 

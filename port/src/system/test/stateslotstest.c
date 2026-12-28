@@ -416,6 +416,7 @@ static void checkSlotPlaces(int slot, const char* path) {
         {1, 0, "Field 0", 1, 0, NULL},
         {1, 650, "Field 650", 1, 650, "the place of room 650"},
         {1, 0xC000 + 650, "Field 49802", 1, 650, "the place of room 650"}, /* walked through in a Gear */
+        {1, 0xC000 + 238, "Field 49390", 1, 238, NULL}, /* (the label stays the file's: ui/place_names.cpp words it) */
         {1, 0x400, "Field 1024", 3, -1, NULL}, /* on the way to the world map */
         {1, 0xC000 + 0x401, "Field 50177", 3, -1, NULL},
         {2, -1, "Battle", 2, -1, NULL},
@@ -867,6 +868,23 @@ static void checkSharingSlots(const char* dir) {
     CHECK(strcmp(place, "Battle") == 0);
     stateFormatSafePlace(99, 0, place, sizeof place);
     CHECK(strcmp(place, "Unknown") == 0);
+    /* The room without the flags above it (walked through in a Gear); no number for what is no room. */
+    const struct {
+        int32_t place;
+        const char* safe;
+    } fields[] = {
+        {0, "Field 0"},           {729, "Field 729"},       {0xC000 + 238, "Field 238"}, {0x4000 + 238, "Field 238"},
+        {0xC000 + 0, "Field 0"},  {0xC000 + 729, "Field 729"}, {730, "Field"},           {0xC000 + 730, "Field"},
+        {0x400, "Field"},         {0xC000 + 0x401, "Field"}, {-1, "Field"},              {0x10000 + 238, "Field"},
+    };
+    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++) {
+        stateFormatSafePlace(1, fields[i].place, place, sizeof place);
+        if (strcmp(place, fields[i].safe) != 0) {
+            fprintf(stderr, "stateslotstest: the safe place of field %d is %s, not %s\n", (int)fields[i].place, place,
+                    fields[i].safe);
+            failures++;
+        }
+    }
 
     XgStateInfo info;
     memset(&info, 0, sizeof info);
@@ -952,6 +970,20 @@ static void checkSharingSlots(const char* dir) {
             stateNoteSlot();
             CHECK(lastPlace.calls == 1 && !lastPlace.hasLabel && lastPlace.mode == 1 && lastPlace.room == 638);
             CHECK(strcmp(lastNotice, NC_("save state", "Slot 5: Field 638")) == 0);
+            /* The same in a Gear, in a room without a name: the room, not its number with the flags. */
+            const int32_t geared = 0xC000 + 238;
+            raw[80] = geared & 0xFF;
+            raw[81] = geared >> 8;
+            CHECK(SDL_SaveFile(slot5, raw, 256 + pn));
+            CHECK(stateSlotInfo(5, &badVer) && !badVer.ownMac && badVer.label[0] == '\0');
+            CHECK(strcmp(badVer.safePlace, "Field 238") == 0 && badVer.mode == 1 && badVer.room == 238);
+            stateInfoFree(&badVer);
+            stateNoteSlot();
+            CHECK(!lastPlace.hasLabel && lastPlace.mode == 1 && lastPlace.room == 238);
+            CHECK(strcmp(lastNotice, NC_("save state", "Slot 5: Field 238")) == 0);
+            raw[80] = 638 & 0xFF;
+            raw[81] = 638 >> 8;
+            CHECK(SDL_SaveFile(slot5, raw, 256 + pn));
             stateSelectSlot(previous);
             /* Approval survives a slot-list refresh, grants no device or raw
              * trust and follows the complete bytes, not the slot number. */

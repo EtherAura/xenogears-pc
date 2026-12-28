@@ -27,6 +27,11 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "party_record.h"
+
+#ifndef __cplusplus
+#include "main/game_state.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -66,6 +71,12 @@ typedef struct {
 /* 1 when the save block passes every rule, else 0 with why filled (why may
  * be NULL). The checksum is not one of the rules (saves.c cardGameSaveRead). */
 int cardSaveCheck(const uint8_t* block, const CardSaveTables* tables, CardSaveWhy* why);
+
+#ifndef __cplusplus
+/* The same record checks for live data, without a card summary or encoded
+ * names. Check the game's decoded names with xgPartyGameNamesOk. */
+int cardSaveCheckGame(const GameState* game, const CardSaveTables* tables, CardSaveWhy* why);
+#endif
 
 /* The summary alone (the block's +0x100..+0x1FF, the part the save screen
  * reads before a load): the rules of cardSaveCheck that concern it. */
@@ -111,6 +122,10 @@ int cardSaveLocationLimit(const uint8_t* file, size_t size);
  * release's tables, read once per disc from its image (system/gametext.h).
  * 1 when every one was read; otherwise those read are set and the others 0. */
 int cardSaveGameTables(CardSaveTables* out);
+
+/* Before opening the drive, read just this image's tables. The caller
+ * keeps codes alive for as long as it uses out. */
+int cardSaveImageTables(const char* path, CardSaveTables* out, uint8_t codes[XG_PARTY_CODE_TABLE]);
 
 #ifdef __cplusplus
 }

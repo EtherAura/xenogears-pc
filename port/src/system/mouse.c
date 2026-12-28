@@ -214,6 +214,11 @@ void mouseEvent(const SDL_Event* e) {
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         m.focusAt = e->window.timestamp;
         break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+    case SDL_EVENT_WINDOW_MINIMIZED:
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+        mouseCancelInput();
+        break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         if (!mouseGameEnabled() || (m.focusAt != 0 && e->button.timestamp - m.focusAt < FOCUS_GUARD_NS)) {
             break;
@@ -403,8 +408,8 @@ unsigned short mouseVBlankAt(uint64_t now) {
     return held;
 }
 
-/* A load or the menu taking input ends the game's gestures. Keep focusAt
- * so the click that focused the window is still guarded. */
+/* A release can be lost when play is interrupted. Keep focusAt so the
+ * click that focused the window is still guarded. */
 void mouseCancelInput(void) {
     m.count = 0;
     m.now = (Press){0};

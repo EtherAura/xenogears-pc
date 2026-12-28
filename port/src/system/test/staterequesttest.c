@@ -1,4 +1,4 @@
-/* Portable slot requests, safe-point parking, schema and replay refusal, and a load's notice. */
+/* Portable slot requests, safe-point parking, schema and replay refusal, a load's notice and what it resets. */
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -193,6 +193,69 @@ static void checkLoadedReport(int how, int ownMoved, int own, const char* writer
     CHECK(strcmp(reason, why) == 0);
     CHECK(strcmp(line, expectedLog) == 0);
     notices = 0;
+}
+
+/* What a load resets once the state is in place (loadedHooks): each hook as it is called. The sprites' extra
+ * precision is kept as gameplay.c keeps it, the loaded state's mode as memory.c does. */
+enum { FIELD_MODE = 1, BATTLE_MODE = 2 }; /* kernel.c's numbers */
+static char hookOrder[240];
+static uint64_t hookDumpFrames;
+static int spritePrecise;
+static int gameMode;
+static void noteHook(const char* name) {
+    size_t len = strlen(hookOrder);
+    snprintf(hookOrder + len, sizeof hookOrder - len, "%s%s", len ? " " : "", name);
+}
+int portGameMode(void) { return gameMode; }
+void pcGameplaySetSpritePrecise(int on) {
+    noteHook(on ? "sprites-on" : "sprites-off");
+    spritePrecise = on != 0;
+}
+void precisionStateLoaded(void) { noteHook("precision"); }
+void mouseStateLoaded(void) { noteHook("mouse"); }
+void mouseBattleStateLoaded(void) { noteHook("mouse-battle"); }
+void rumbleGameStateLoaded(void) { noteHook("rumble"); }
+void wideRoomClear(void) { noteHook("wide-room"); }
+void spuOutputStateLoaded(uint64_t dumpFrames) {
+    noteHook("spu");
+    hookDumpFrames = dumpFrames;
+}
+void gpuStateLoaded(void) { noteHook("gpu"); }
+void dumpStateLoaded(void) { noteHook("dump"); }
+void retailMemForget(void) { noteHook("retail"); }
+void achievementsStateLoaded(void) { noteHook("achievements"); }
+
+static void checkLoadHooks(int mode, int before, int after) {
+    const int priorFailures = failures;
+    const uint64_t dumpFrames = hookDumpFrames + 600;
+    const char* order = mode == FIELD_MODE
+        ? "precision mouse mouse-battle rumble wide-room spu gpu dump retail achievements"
+        : "precision sprites-off mouse mouse-battle rumble wide-room spu gpu dump retail achievements";
+    gameMode = mode;
+    pcGameplaySetSpritePrecise(before);
+    hookOrder[0] = '\0';
+    loadedHooks(dumpFrames);
+    CHECK(spritePrecise == after);
+    CHECK(strcmp(hookOrder, order) == 0);
+    CHECK(hookDumpFrames == dumpFrames);
+    if (failures != priorFailures) {
+        fprintf(stderr, "Load of a state in mode %d, extra precision %d before and %d after: %s\n", mode, before,
+                spritePrecise, hookOrder);
+    }
+}
+
+/* A load can interrupt a field frame that has the sprites' extra precision on. Any other mode's state goes on
+ * without it, every time. A field state may go on inside such a frame: it is left as it was. */
+static void checkLoadResetsSpritePrecision(void) {
+    static const int others[] = {-1, 0, BATTLE_MODE, 3, 4, 5, 6}; /* -1: before the first mode */
+    for (size_t i = 0; i < sizeof others / sizeof *others; i++) {
+        checkLoadHooks(others[i], 0, 0);
+        checkLoadHooks(others[i], 1, 0);
+        checkLoadHooks(others[i], 1, 0); /* on again, and the next load */
+    }
+    checkLoadHooks(FIELD_MODE, 0, 0);
+    checkLoadHooks(FIELD_MODE, 1, 1);
+    checkLoadHooks(BATTLE_MODE, 1, 0); /* a battle's after the field's */
 }
 
 static void checkBusyCardDefersSave(int card, int saveSlot) {
@@ -1352,6 +1415,7 @@ int main(void) {
     /* Same build without this installation's MAC (e.g. another machine or relocation check). */
     checkLoadedReport(LOADS_CONVERTED, 0, 1, "this version, not saved by this installation", -1, 0, "",
                       "Loaded slot 2 (Field 10), converted from this version, not saved by this installation");
+    checkLoadResetsSpritePrecision();
     CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN") == 0);
     CHECK(stateSlotsPortable());
     CHECK(!stateBusy());

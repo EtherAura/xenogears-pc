@@ -71,9 +71,12 @@
  * opponent HP or EP shows. The opponent is the other side from the one this
  * screen shows (mirror.c pcVersusInfoFirst): in a mirror match player 2's
  * copy ("Fei (P2)") on player 1's screen, the party ("Fei", the mirror's
- * strings) on player 2's; in a versus battle against a formation the
- * enemies. Select is read from the pad of the player whose screen this is
- * (both pads on one screen).
+ * strings) on player 2's; in a party against a custom enemy team that team
+ * on player 1's screen, the party on player 2's (pcVersusRosterOpponentHud;
+ * the battle's strings have no name for its members, so theirs come from
+ * gameState.m0_names); in a versus battle against a formation the enemies.
+ * Select is read from the pad of the player whose screen this is (both pads
+ * on one screen).
  */
 #include "common.h"
 #include "psyq.h"
@@ -159,6 +162,7 @@ void drawBattleDialogWindow(u8 idx, u16 x, u16 y, u16 w, u16 h);
 #define HP_STRIDE ((2 | 1) + 3) /* a digit image: renderString at 2 units, (width | 1) + 3 halfwords a row */
 #define NO_NAME 0xFF
 #define NAME_GEAR 0x80    /* in nameId: a custom team's fighter in its Gear, which has another name */
+#define NAME_MEMBER 0x40  /* nameId of the party's slot 0 against a custom team: apart from the team's ids */
 
 typedef struct {
     u8 nameId;              /* the name rendered in nameImage, NO_NAME for none */
@@ -929,6 +933,7 @@ void pcBattleEnemyInfo(void) {
     s32 first = FIRST_ENEMY; /* the side listed: its first slot, how many, their bits */
     s32 slots = ENEMIES;
     u16 side = 0x7F8;
+    s32 members = 0; /* the side listed is the party, against a custom team */
     u16 marked;
     s32 i;
     s32 j;
@@ -948,6 +953,10 @@ void pcBattleEnemyInfo(void) {
                : view == 1 ? pcPadHeldRemappedPort(0)
                            : pcPadHeldRemappedPort(0) | pcPadHeldRemappedPort(1);
         first = pcVersusInfoFirst();
+        if (pcVersusRosterOpponentHud()) {
+            members = 1;
+            first = 0;
+        }
         if (pcArenaRosterMixed()) {
             first = 0;
             slots = BATTLE_SLOTS;
@@ -1016,12 +1025,20 @@ void pcBattleEnemyInfo(void) {
         r = &rows[count++];
         r->slot = (u8)slot;
         custom = pcArenaRosterActive() && slot >= pcArenaRosterFirstEnemy();
-        nameId = versus ? (u8)pcVersusInfoName(slot) : battleMonsterMapping[slot];
+        nameId = members ? NAME_MEMBER + slot : versus ? (u8)pcVersusInfoName(slot) : battleMonsterMapping[slot];
         if (custom && (e->m15A_flags & 0x80)) nameId |= NAME_GEAR;
         if (t->nameId != nameId || t->nameWidth < 0 || t->nameWidth > STRIDE * 4) {
+            u8 member[VERSUS_LABEL];
+            u8* name;
+
             t->nameId = nameId;
-            u8* name = custom ? pcVersusEnemyText(slot, -1)
+            if (members) {
+                pcVersusGameText(member, gameState.m0_names[BATTLE_CHARACTER(slot)], sizeof(gameState.m0_names[0]) - 1);
+                name = member;
+            } else {
+                name = custom ? pcVersusEnemyText(slot, -1)
                               : getDialogParamPointer(currentBattleSpecificStrings, nameId);
+            }
             t->nameWidth = renderLine(name, t->nameImage);
         }
         n = collectStatuses(e, ids);

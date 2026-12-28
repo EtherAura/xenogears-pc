@@ -158,6 +158,15 @@ int main(int argc, char** argv) {
     engineForgetDisc();
     CHECK(engineRestart(ENGINE_ENHANCED) == 1);
     GIVEN(asked, "--state|a.state| enhanced - -");
+    launch(ARGS("--ps1-state", "My Room.state", "My Disc.cue"));
+    CHECK(engineRestart(ENGINE_ENHANCED) == 1);
+    GIVEN(asked, "--ps1-state|My Room.state|My Disc.cue| enhanced - -");
+    launch(ARGS("--setup", "--ps1-state", "My Room.state", "My Disc.cue"));
+    engineForgetDisc();
+    GIVEN(self, "--ps1-state|My Room.state| original - -");
+    launch(ARGS("--ps1-state", "My Room.state"));
+    engineForgetDisc();
+    GIVEN(self, "--ps1-state|My Room.state| original - -");
     launch(ARGS("--setup"));
     engineForgetDisc();
     GIVEN(self, " original - -");
@@ -170,6 +179,9 @@ int main(int argc, char** argv) {
     launch(ARGS("--extras", "My Disc.cue"));
     CHECK(engineRestartRelease("/discs") == 1);
     GIVEN(asked, "--setup| original " OTHER_RELEASE " /discs");
+    launch(ARGS("--ps1-state", "My Room.state", "My Disc.cue"));
+    CHECK(engineRestartRelease("/discs") == 1);
+    GIVEN(asked, "--setup|--ps1-state|My Room.state| original " OTHER_RELEASE " /discs");
 
     /* An update's start. */
     launch(ARGS("--menu", "--extras", "My Disc.cue"));

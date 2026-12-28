@@ -15,8 +15,10 @@ u16 g_padButtonForField;
 static u16 queued[4];
 static int discards;
 static int partyWaits;
+static int storyFrames, storyFramesAtPark;
 
 void pcFieldPartyChangeWait(void) { partyWaits++; }
+void pcFieldStoryCopy(void) { storyFrames++; }
 
 void pcDiscardQueuedFieldStart(void) {
     int i;
@@ -30,6 +32,7 @@ static s32 savedId;
 static u8 savedLoop[sizeof(fieldLoop)], savedWait[sizeof(fieldWait)], savedMenu[sizeof(fieldMenu)];
 
 void stateSafePark(void) {
+    storyFramesAtPark = storyFrames;
     parks++;
     savedId = safePointId;
     memcpy(savedLoop, &fieldLoop, sizeof fieldLoop);
@@ -44,6 +47,7 @@ static void reset(void) {
     savedId = 0;
     discards = 0;
     partyWaits = 0;
+    storyFrames = storyFramesAtPark = 0;
     safePointId = 0;
     resumePoint = 0;
     menuHost = -1;
@@ -94,8 +98,10 @@ static void waitResumes(s32 kind, s32 playTime, s32 firstFrame, s32 comboHeld) {
     s32 wide = 11;
     reset();
     pcFieldSafePoint(firstFrame ^ 1, comboHeld + 1); /* the loop's top before the wait: other locals */
+    CHECK(storyFrames == 1 && storyFramesAtPark == 1);
     CHECK(!partyWaits);
     pcFieldWaitSafePoint(kind, playTime, firstFrame, comboHeld);
+    CHECK(storyFrames == 1);
     CHECK(partyWaits == 1);
     CHECK(parks == 2);
     CHECK(savedId == PC_SAFE_FIELD_WAIT);
@@ -133,7 +139,9 @@ static void loopTop(void) {
     s32 ff = -1, ch = -1, pt = 777;
     reset();
     pcFieldWaitSafePoint(PC_FIELD_WAIT_PAUSE, 4321, 0, 9);
+    CHECK(storyFrames == 0);
     pcFieldSafePoint(1, 5);
+    CHECK(storyFrames == 1 && storyFramesAtPark == 1);
     CHECK(savedId == PC_SAFE_FIELD);
     playOn();
     g_padButtonForField = 0x0800 | 0x0002;
@@ -162,6 +170,7 @@ static void menus(void) {
     pcFieldMenuKeep((void*)&checks, 0x1234, (void*)&failures, (void*)&parks, 3, 1);
     pcMenuHost(PC_SAFE_MODE(PC_SAFE_FIELD));
     pcSafePoint(pcMenuSafeId(PC_SAFE_SUB_STATUS));
+    CHECK(storyFrames == 2);
     CHECK(savedId == ((1 << 8) | PC_SAFE_SUB_STATUS));
     playOn();
     g_padButtonForField = 0x0800;

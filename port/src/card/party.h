@@ -88,6 +88,8 @@ int xgPartyPack(XgPartyRecord* out, const uint8_t* block, const int members[XG_P
  * Gear parts come from the start of each member's full Gear record. */
 int xgPartyPackGame(XgPartyRecord* out, const GameState* state, const int members[XG_PARTY_MEMBERS],
                     const uint8_t* codes, XgPartyWhy* why);
+/* All character and Gear names in a running game are already decoded. */
+int xgPartyGameNamesOk(const GameState* state, const uint8_t* codes);
 #endif
 
 /* A checked save's battle item counts, indexed by item ID minus one. */

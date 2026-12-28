@@ -76,8 +76,9 @@ int slowdownLogVBlank(int64_t* n) {
     return 1;
 }
 int slowdownBiosMissed(void) { return fixtureMissed; }
-/* the settings menu (system/uihooks.h): none here, unless the follow mode closes it for one vblank */
+/* The settings menu (system/uihooks.h): closed unless a test takes an event or simulates a close. */
 static int testMenuClosed;
+static Uint32 testMenuEvent;
 void uiRequestToggle(void) {}
 /* Where the event poll runs (xg-loou; the follow mode's last part): pad.c's test hook calls pollProbe just
  * before each SDL_PollEvent, and the menu's uiEvent here sees each event pad.c hands on. */
@@ -124,6 +125,10 @@ int uiEvent(const SDL_Event* e) {
         pollPresses++;
         pollPressesOffGame += !onGameStack((const void*)&here);
         pollMarker = here;
+    }
+    if (testMenuEvent && e->type == testMenuEvent) {
+        testMenuEvent = 0;
+        return 1;
     }
     return 0;
 }
@@ -675,7 +680,69 @@ static int mouseFieldExit(void) {
     mouseEvent(&side);
     for (int frame = 0; frame < 4; frame++) CHECK(mouseVBlankAt(at) == R1);
     for (int frame = 0; frame < 5; frame++) CHECK(mouseVBlankAt(at) == 0);
+
+    /* Stay in the field. A lost release must not turn the camera on the
+     * next motion, and neither the held nor the queued notch may survive. */
+    const struct {
+        Uint32 type;
+        const char* name;
+    } interruptions[] = {
+        {SDL_EVENT_WINDOW_FOCUS_LOST, "focus loss"},
+        {SDL_EVENT_WINDOW_MINIMIZED, "minimize"},
+        {SDL_EVENT_WILL_ENTER_BACKGROUND, "background"},
+    };
+    testWideMode = PC_WIDE_FIELD;
+    Uint64 now = at;
+    wheel.wheel.y = 2.0f;
+    motion.motion.x = motion.motion.xrel = release.button.x = 160.0f;
+    for (size_t i = 0; i < sizeof interruptions / sizeof interruptions[0]; i++) {
+        for (int scroll = 0; scroll <= 1; scroll++) {
+            if (scroll) {
+                wheel.wheel.timestamp = now;
+                mouseEvent(&wheel);
+                CHECK(mouseVBlankAt(now) == up);
+            } else {
+                down.button.timestamp = now;
+                mouseEvent(&down); /* no button-up while away */
+            }
+
+            /* Exercise the pump both when the menu passes the event on
+             * and when it takes it. The menu must still see it either way. */
+            SDL_Event stop = { .type = interruptions[i].type };
+            if (scroll) testMenuEvent = stop.type;
+            CHECK(SDL_PushEvent(&stop));
+            padPumpEvents();
+            CHECK(testMenuEvent == 0);
+
+            now += SDL_MS_TO_NS(10);
+            SDL_Event gain = { .window = { .type = SDL_EVENT_WINDOW_FOCUS_GAINED, .timestamp = now } };
+            mouseEvent(&gain);
+            motion.motion.state = 0;
+            motion.motion.timestamp = now;
+            mouseEvent(&motion);
+            for (int frame = 0; frame < 16; frame++) {
+                bits = mouseVBlankAt(now);
+                EXPECTF(bits == 0, "%s during %s, sample %d got %#x", interruptions[i].name,
+                        scroll ? "wheel" : "right press", frame, bits);
+            }
+
+            /* The refocusing click is guarded. After 250 ms one sixth
+             * of the fallback width gives exactly one two-sample turn. */
+            side.button.timestamp = now;
+            mouseEvent(&side);
+            CHECK(mouseVBlankAt(now) == 0);
+            now += SDL_MS_TO_NS(300);
+            down.button.timestamp = motion.motion.timestamp = release.button.timestamp = now;
+            motion.motion.state = SDL_BUTTON_RMASK;
+            mouseEvent(&down);
+            mouseEvent(&motion);
+            mouseEvent(&release);
+            for (int frame = 0; frame < 2; frame++) CHECK(mouseVBlankAt(now) == R1);
+            for (int frame = 0; frame < 3; frame++) CHECK(mouseVBlankAt(now) == 0);
+        }
+    }
     SDL_Quit();
+    if (failures) return 1;
     printf("pad mouse field exit: %d checks passed\n", checks);
     return 0;
 }

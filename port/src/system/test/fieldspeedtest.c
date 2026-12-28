@@ -48,6 +48,7 @@
 #include "../selectchord.c"
 #include "../reset.c"
 #include "../fieldspeed.h"
+#include "../storyend.h"
 #include "common.h"
 #include "field/field.h"
 #include "pc_speedup.h"
@@ -144,6 +145,15 @@ void pcWideBlock(unsigned int reason, int on) {
 /* The field's data wide.c's movie call reads, and its two calls. */
 MovieParams fieldMovieParams;
 s32 onlyUpdateDirector;
+s32 fieldMapNumber;
+static int movieEnds, endedDisc, endedRoom, endedMovie;
+s32 getCurrentDiscNumber(void) { return 2; }
+void storyEndMovie(int disc, int room, int movie) {
+    movieEnds++;
+    endedDisc = disc;
+    endedRoom = room;
+    endedMovie = movie;
+}
 void pcFieldMovieBlock(s32 on);
 void pcFieldWideExit(void);
 
@@ -466,12 +476,17 @@ int main(int argc, char** argv) {
         /* The movie beside a running field, outside the frame buffers: the
          * wide picture is not blocked; the speed is held all the same. */
         onlyUpdateDirector = 2;
+        fieldMapNumber = 0x4000 | 41;
+        fieldMovieParams.m0_movieId = 5;
+        movieEnds = 0;
         fieldMovieParams.m2_buffer0X = fieldMovieParams.m6_buffer1X = 0x200;
         fieldMovieParams.m10_modeAndSize[1] = fieldMovieParams.m10_modeAndSize[2] = 64;
         pcFieldMovieBlock(1);
+        CHECK(movieEnds == 0); /* wide.c changes on to 0 for this picture */
         CHECK((wideBlocked & PC_WIDE_BLOCK_MOVIE) == 0);
         CHECK(vblank() == 1 && steady(60, 1));
         pcFieldMovieBlock(0);
+        CHECK(movieEnds == 1 && endedDisc == 2 && endedRoom == 41 && endedMovie == 5);
         onlyUpdateDirector = 0;
         memset(&fieldMovieParams, 0, sizeof fieldMovieParams);
         CHECK(vblank() == fast[f]);

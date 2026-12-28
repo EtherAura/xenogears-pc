@@ -141,9 +141,14 @@ static const uint8_t* atAddress(const uint8_t* ram, uint32_t address, size_t byt
     return ps1Range(address, bytes) ? ram + (address & RAM_MASK) : NULL;
 }
 
+/* The unpacker still owns the bytes at the point where it asks for facts. */
+static _Thread_local Ps1StateReader reader;
+static _Thread_local void* readerContext;
+
 const char* ps1StateFacts(const uint8_t* ram, size_t size, Ps1StateFacts* out) {
     _Static_assert(sizeof(GameState) == 0x2358, "PS1 game state layout");
     if (size < PS1_RAM_SIZE) return ps1Cut;
+    if (reader) return reader(ram, readerContext);
     const uint8_t* state = atAddress(ram, PS1_gameState, sizeof(GameState));
     const uint8_t* field = atAddress(ram, PS1_fieldMapNumber, 4);
     const uint8_t* party = atAddress(ram, PS1_currentParty, 3 * 4);
@@ -181,4 +186,15 @@ const char* ps1StateInspect(const Ps1StateBytes* state, const uint8_t* exe, size
     uint32_t load = rd32(exe + 0x18), bytes = rd32(exe + 0x1C);
     if (bytes > exeSize - 2048) return ps1BadProgram;
     return ps1StateSearch(state, exe + 2048, bytes, load, out);
+}
+
+const char* ps1StateInspectWith(const Ps1StateBytes* state, const uint8_t* exe, size_t exeSize,
+                                Ps1StateReader read, void* context) {
+    Ps1StateFacts scratch = {0};
+    reader = read;
+    readerContext = context;
+    const char* why = ps1StateInspect(state, exe, exeSize, &scratch);
+    reader = NULL;
+    readerContext = NULL;
+    return why;
 }

@@ -100,21 +100,26 @@ static struct {
     int session, solo, story, opponent, knownOnly, beaten;
     int padReads, ports, readouts;
 } info = {.story = 1};
-/* The custom match a case plays: its first enemy's slot and player 2's first slot. */
+/* The custom match a case plays: its first enemy's slot and player 2's first
+ * slot; opponentHud: a party against a custom team, player 2's side shown. */
 static struct CustomMatch {
-    int active, mixed, teams, first, second, hudSide;
+    int active, mixed, teams, first, second, hudSide, opponentHud;
 } custom = {.first = 3, .second = 3};
 /* The names the enemy window asks for and renders. */
 static struct {
     int asked, askedCount, askedOther; /* a custom team's: slots (bits), calls, calls for another string */
     int rendered, renderedCount;       /* those rendered: slots (bits), calls */
     int battle[8], battleCount;        /* the battle's strings: indices in order, calls */
+    int party, partyCount;             /* gameState's: characters (bits), calls */
+    int partyRendered;                 /* those rendered: characters (bits) */
 } names;
+#define PARTY_MARK 0x80 /* pcVersusGameText's first byte here: this and the character */
 static u8 teamNames[11];
 /* What the enemy window draws since a case began. */
 static struct {
     int slashes;                /* one per HP or EP readout */
     POLY_FT4 (*slash[16])[2];   /* which, in order */
+    int slashX[16];             /* and where: further left the longer the maximum */
     int height;
 } drawn;
 /* The tints asked for since a case began, and the last one's colour. */
@@ -189,7 +194,7 @@ int pcArenaRosterMixed(void) { return custom.mixed; }
 int pcArenaRosterEnemyTeams(void) { return custom.teams; }
 int pcArenaRosterFirstEnemy(void) { return custom.first; }
 int pcVersusHudSide(void) { return custom.hudSide; }
-int pcVersusRosterOpponentHud(void) { return 0; }
+int pcVersusRosterOpponentHud(void) { return custom.opponentHud; }
 u8* pcVersusEnemyText(int s, int k) {
     names.asked |= 1 << s;
     names.askedCount++;
@@ -209,16 +214,17 @@ s32 renderString(u8* text, u16* img, s16 units, s32 flag) {
     for (int s = 0; s < 11; s++) {
         if (text == &teamNames[s]) names.rendered |= 1 << s, names.renderedCount++;
     }
+    if (text[0] & PARTY_MARK) names.partyRendered |= 1 << (text[0] & ~PARTY_MARK);
     renderLineCalls++;
     return 24;
 }
 void setStatusEffectMessage(u8 type, u16 flag) { (void)type, (void)flag; }
 void setGearStatusEffectMessage(u8 type, u16 mask) { (void)type, (void)mask; }
 s32 battleSetupStringInPolyFT4Large(s32 c, POLY_FT4 (*p)[2], s16 x, s16 y) {
-    (void)x, (void)y;
+    (void)y;
     if (c == 0x71) { /* one slash per HP or EP readout */
         info.readouts++;
-        if (drawn.slashes < 16) drawn.slash[drawn.slashes] = p;
+        if (drawn.slashes < 16) drawn.slash[drawn.slashes] = p, drawn.slashX[drawn.slashes] = x;
         drawn.slashes++;
     }
     return 0;
@@ -250,6 +256,17 @@ static int checks, failures;
 int pcBestiaryKnown(int set, int type) {
     CHECK(set == 12 && type == 5);
     return info.beaten;
+}
+
+/* A party member's name, whole and with its terminator, told apart by where it is read from. */
+void pcVersusGameText(u8* out, const u8* s, s32 max) {
+    int character = (int)((s - gameState.m0_names[0]) / (s32)sizeof gameState.m0_names[0]);
+    CHECK(character >= 0 && character < 3 && s == gameState.m0_names[character]);
+    CHECK(max >= (s32)sizeof gameState.m0_names[0] - 1 && max < VERSUS_LABEL);
+    names.party |= 1 << (character & 31);
+    names.partyCount++;
+    out[0] = (u8)(PARTY_MARK | character);
+    out[1] = 0;
 }
 
 /* The same enemy has EP and a different name index in the versus view. */
@@ -441,6 +458,134 @@ static void enemyRows(void) {
     rowsFrame(0, 8, 8, 0);
     CHECK(rowsDrawn(7, 0));
     CHECK(drawn.height == 110);
+}
+
+/* A party in slots 0 to 2 against a custom team in the first slots from 3, seen
+ * by player 1 or 2: everyone on foot with HP and EP, none with a status,
+ * hidden or marked. */
+static void partyMatch(int team, int player) {
+    info.session = PC_VERSUS_IN;
+    info.opponent = 1;
+    info.story = info.solo = info.knownOnly = 0;
+    custom = (struct CustomMatch){.active = 1, .first = 3, .second = 3};
+    custom.hudSide = custom.opponentHud = player == 2;
+    shown = 1;
+    fillSlots(2 + team);
+    for (int s = 0; s < 11; s++) {
+        sBattleEntity* e = &battleEntities.m0_entities[s];
+        if (s < 3) {
+            isBattleSlotFilled.m0_isBattleSlotFilled[s] = 1;
+            e->m0_base.m4C_HP = e->m0_base.m4E_MaxHP = 100;
+        }
+        rideGear(s, 0);
+        e->m0_base.m50_MP = e->m0_base.m52_MaxMP = 20;
+        memset(e->m0_base.m7C_statusFlags, 0, sizeof e->m0_base.m7C_statusFlags);
+        memset(e->m0_base.m84_statusFlags2, 0, sizeof e->m0_base.m84_statusFlags2);
+        battleVisualEntities[s].m3_hidden = 0;
+    }
+    updateTargetSelectionMarkerSub0_var0 = 0;
+}
+
+static void partyFrame(int vsyncs) {
+    memset(&drawn, 0, sizeof drawn);
+    nameFrame(vsyncs);
+}
+
+/* Whether the last frame asked for and rendered the names of these party
+ * members (bits), each once, and no other fighter's. */
+static int partyNamed(int members) {
+    return names.party == members && names.partyRendered == members &&
+           names.partyCount == __builtin_popcount(members) && !names.askedCount && !names.battleCount;
+}
+
+/* The same for a custom team's fighters (bits by slot). */
+static int teamNamed(int slots) {
+    return names.asked == slots && names.rendered == slots && names.renderedCount == __builtin_popcount(slots) &&
+           !names.askedOther && !names.partyCount && !names.battleCount;
+}
+
+/* A party against a custom team: player 2's window lists the party, player
+ * 1's the team. */
+static void partyListed(void) {
+    static sBattleEntity savedEntities[3];
+    static sBattleVisualEntity savedVisuals[3];
+    const BattleBss_800D2DCC savedFilled = isBattleSlotFilled;
+    const struct CustomMatch savedCustom = custom;
+    u8 savedMapping[sizeof battleMonsterMapping];
+    static u8 messages[4];
+    u8* savedMessages = battleAttackNameStrings;
+
+    memcpy(savedEntities, battleEntities.m0_entities, sizeof savedEntities);
+    memcpy(savedVisuals, battleVisualEntities, sizeof savedVisuals);
+    memcpy(savedMapping, battleMonsterMapping, sizeof savedMapping);
+    battleAttackNameStrings = messages; /* apart from the names' strings */
+
+    partyMatch(5, 2);
+    partyFrame(10);
+    CHECK(partyNamed(0x7));
+    CHECK(rowsDrawn(3, 0x7));
+
+    /* Knocked out: left out. */
+    partyMatch(5, 2);
+    battleEntities.m0_entities[1].m0_base.m4C_HP = 0;
+    battleEntities.m0_entities[1].m0_base.m7C_statusFlags[0] = PC_ENEMY_INFO_KO;
+    partyFrame(10);
+    CHECK(partyNamed(1 << 0 | 1 << 2));
+    CHECK(rowsDrawn(2, 0x3));
+
+    /* In a Gear: its HP, two digits longer than on foot, and no EP. */
+    partyMatch(5, 2);
+    rideGear(1, 1);
+    battleEntities.m0_entities[1].mA4_gear.m60_hp = battleEntities.m0_entities[1].mA4_gear.m64_maxHp = 12000;
+    partyFrame(10);
+    CHECK(partyNamed(0x7));
+    CHECK(rowsDrawn(3, 0x5)); /* HP, EP, the Gear's HP, HP, EP */
+    CHECK(drawn.slashX[0] == drawn.slashX[3] && drawn.slashX[2] == drawn.slashX[0] - 2 * HP_CELL);
+
+    /* The one marked member. */
+    partyMatch(5, 2);
+    updateTargetSelectionMarkerSub0_var0 = 1 << 1;
+    partyFrame(10);
+    CHECK(partyNamed(1 << 1));
+    CHECK(rowsDrawn(1, 0x1));
+
+    /* One screen: the view changes with the turn, and with it every name, also
+     * where slot 0 maps to the name id of slot 3. */
+    battleMonsterMapping[0] = 3;
+    partyMatch(3, 1);
+    partyFrame(10);
+    CHECK(teamNamed(1 << 3 | 1 << 4 | 1 << 5));
+    for (int turn = 0; turn < 4; turn++) {
+        int player = turn & 1 ? 1 : 2;
+        partyMatch(3, player);
+        partyFrame(1);
+        CHECK(player == 2 ? partyNamed(0x7) : teamNamed(1 << 3 | 1 << 4 | 1 << 5));
+        CHECK(rowsDrawn(3, 0x7));
+        partyFrame(1);
+        CHECK(!renderLineCalls);
+        CHECK(rowsDrawn(3, 0x7));
+    }
+
+    /* Player 1's view. */
+    partyMatch(2, 1);
+    partyFrame(10);
+    CHECK(teamNamed(1 << 3 | 1 << 4));
+    CHECK(rowsDrawn(2, 0x3));
+
+    /* A stock versus match on player 2's screen: the enemies, as on player 1's. */
+    partyMatch(2, 1);
+    custom = (struct CustomMatch){.first = 3, .second = 3, .hudSide = 1};
+    partyFrame(10);
+    CHECK(names.battleCount == 2 && names.battle[0] == 3 && names.battle[1] == 4);
+    CHECK(!names.partyCount && !names.askedCount);
+    CHECK(rowsDrawn(2, 0x3));
+
+    memcpy(battleEntities.m0_entities, savedEntities, sizeof savedEntities);
+    memcpy(battleVisualEntities, savedVisuals, sizeof savedVisuals);
+    memcpy(battleMonsterMapping, savedMapping, sizeof savedMapping);
+    isBattleSlotFilled = savedFilled;
+    custom = savedCustom;
+    battleAttackNameStrings = savedMessages;
 }
 
 /* The colour drawRosterHp tints the fighter in slot 3 with, or -1 for none. */
@@ -752,6 +897,7 @@ int main(void) {
     enemyWindow();
     enemyNames();
     enemyRows();
+    partyListed();
     rosterHpTint();
 
     printf("battlestatictest: %d checks, %d failed\n", checks, failures);

@@ -13,6 +13,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,6 +62,8 @@ typedef struct {
 
 static struct {
     int loaded;
+    int deferLog;
+    char loadLog[4096];
     int none; /* XG_SETTINGS=none, or no pref path */
     int unreadable; /* the file is there but could not be read: never written in this run */
     int saveFailed; /* last settingsSave attempt failed to write */
@@ -84,6 +87,19 @@ static struct {
 /* settingsReplaced. Its caller may be another thread and nothing here has a lock: it sets this and touches nothing
  * else, and settingsSave works out what it means. */
 static SDL_AtomicInt folderFileReplaced;
+
+static void loadMessage(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+static void loadMessage(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    if (st.deferLog) {
+        size_t used = strlen(st.loadLog);
+        vsnprintf(st.loadLog + used, sizeof st.loadLog - used, fmt, ap);
+    } else {
+        vfprintf(stderr, fmt, ap);
+    }
+    va_end(ap);
+}
 
 static const char* pinned(const char* key) {
     for (int i = 0; i < st.pinCount; i++) {
@@ -171,7 +187,7 @@ static void parseLine(Lines* file, char* raw) {
     char* eq = strchr(s, '=');
     if (*s == '\0' || *s == '#' || *s == ';' || *s == '[' || eq == NULL) {
         if (*s != '\0' && *s != '#' && *s != ';' && *s != '[') {
-            fprintf(stderr, "settings: %s: ignoring '%s' (not key=value)\n", st.path, s);
+            loadMessage("settings: %s: ignoring '%s' (not key=value)\n", st.path, s);
         }
         addText(file, raw);
         return;
@@ -424,7 +440,7 @@ static void userFolderResolveIn(const char* base) {
     int portable = portableFolder(base, folder, sizeof folder);
     if (portable < 0) {
         uf.mode = USER_FOLDER_PORTABLE_FAILED;
-        fprintf(stderr, "xenogears: %s: the usual save folder instead\n", uf.why);
+        loadMessage("xenogears: %s: the usual save folder instead\n", uf.why);
     } else if (portable > 0) {
         if (useFolder(folder, why, sizeof why)) {
             uf.mode = USER_FOLDER_PORTABLE;
@@ -433,8 +449,8 @@ static void userFolderResolveIn(const char* base) {
         }
         uf.mode = USER_FOLDER_PORTABLE_FAILED;
         snprintf(uf.why, sizeof uf.why, "%s: %s", folder, why);
-        fprintf(stderr, "xenogears: portable.txt's folder %s cannot be used (%s): the usual save folder instead\n",
-                folder, why);
+        loadMessage("xenogears: portable.txt's folder %s cannot be used (%s): the usual save folder instead\n",
+                    folder, why);
     }
 #else
     (void)base;
@@ -494,7 +510,7 @@ static void load(void) {
     } else {
         char* pref = userFolder();
         if (pref == NULL) {
-            fprintf(stderr, "settings: no save folder (%s); settings are not kept\n", SDL_GetError());
+            loadMessage("settings: no save folder (%s); settings are not kept\n", SDL_GetError());
             st.none = 1;
             return;
         }
@@ -506,7 +522,7 @@ static void load(void) {
     if (f != NULL) {
         st.existed = 1;
         st.unreadable = !readLines(f, &st.live, why, sizeof(why));
-        fprintf(stderr, "settings: %s\n", st.path);
+        loadMessage("settings: %s\n", st.path);
     } else {
         snprintf(why, sizeof(why), "%s", SDL_GetError());
         if (SDL_GetPathInfo(st.path, NULL)) {
@@ -518,13 +534,20 @@ static void load(void) {
     }
     if (st.unreadable) {
         /* A save would replace the player's file with one that lacks what could not be read. */
-        fprintf(stderr, "settings: cannot read %s (%s); settings are not saved in this run\n", st.path, why);
+        loadMessage("settings: cannot read %s (%s); settings are not saved in this run\n", st.path, why);
     }
     st.firstRun = !st.unreadable;
     for (int i = 0; i < st.live.count; i++) {
         if (st.live.lines[i].key != NULL && !startsOwn(st.live.lines[i].key)) st.firstRun = 0;
     }
     atexit(saveAtExit);
+}
+
+const char* settingsLoadDeferred(void) {
+    st.deferLog = 1;
+    load();
+    st.deferLog = 0;
+    return st.loadLog;
 }
 
 void settingsReplaced(void) {
