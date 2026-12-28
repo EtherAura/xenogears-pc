@@ -92,6 +92,10 @@ void pcGameplaySetDisableBattleFlashes(int enabled);
 int pcGameplayAutoRunSetting(void);
 int pcGameplayAutoRun(void);
 void pcGameplaySetAutoRun(int enabled);
+/* Page through equipment (default off, always off online). */
+int pcGameplayEquipPagesSetting(void);
+int pcGameplayEquipPages(void);
+void pcGameplaySetEquipPages(int enabled);
 /* Party Change on foot, stored preference and effective offline setting. */
 int pcGameplayPartyChangeAnywhereSetting(void);
 int pcGameplayPartyChangeAnywhere(void);

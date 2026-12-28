@@ -32,6 +32,7 @@
 #ifdef _WIN32
 #include <process.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -1414,7 +1415,7 @@ std::string currentFolder() {
 }
 
 template <typename Check>
-void withMenuGamepad(const char* name, Check check);
+void withMenuGamepad(const char* name, Check check, int axes = 0);
 
 // Start and finish with the question open. After each cancellation, use the control that got focus
 // back to ask again (Browse opens through the folder picker fixture).
@@ -5584,7 +5585,7 @@ void checkStickChordWithMenuUnavailable(SDL_Window* window, SDL_Joystick* joysti
 }
 
 template <typename Check>
-void withMenuGamepad(const char* name, Check check) {
+void withMenuGamepad(const char* name, Check check, int axes) {
     withMenuWindow([&](SDL_Window* window) {
         using namespace menu;
         // The hidden dummy window cannot take focus.
@@ -5602,6 +5603,7 @@ void withMenuGamepad(const char* name, Check check) {
             SDL_VirtualJoystickDesc desc;
             SDL_INIT_INTERFACE(&desc);
             desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+            desc.naxes = axes;
             desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
             desc.vendor_id = 0xc0de;
             desc.product_id = 0x0007;
@@ -5629,6 +5631,120 @@ void withMenuGamepad(const char* name, Check check) {
             else SDL_ResetHint(hints[i]);
         }
     });
+}
+
+template <typename Draw>
+void checkStickFocus(SDL_Window* window, SDL_Joystick* joystick, const char* name, bool background, Draw draw) {
+    const KeepSettings keep{"pad_background"};
+    padSetBackgroundInput(background);
+    const std::string label = std::string(name) + (background ? " (background on) " : " (background off) ");
+    auto check = [&](bool ok, const char* what) { expect(ok, (label + what).c_str()); };
+    auto focus = [&] {
+        SDL_ShowWindow(window);
+        SDL_RaiseWindow(window);
+        check(SDL_GetKeyboardFocus() == window, "has keyboard focus");
+    };
+    auto blur = [&] {
+        SDL_HideWindow(window);
+        check(SDL_GetKeyboardFocus() == nullptr, "lost keyboard focus");
+    };
+    auto stick = [&](Sint16 y) {
+        check(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHTY, y), "set right stick");
+        SDL_UpdateJoysticks();
+    };
+    auto frames = [&](int count) {
+        for (int i = 0; i < count; ++i) draw();
+    };
+
+    focus();
+    stick(0);
+    frames(4);
+    ImGuiWindow* pane = GImGui->NavWindow;
+    check(pane && pane->ScrollMax.y > pane->Scroll.y && padMenuInput(false).rightY == 0,
+          "starts neutral with room to scroll");
+    if (!pane) {
+        blur();
+        return;
+    }
+    const float start = pane->Scroll.y;
+    stick(24576);
+    frames(3);
+    check(pane->Scroll.y > start && pane->Scroll.y < pane->ScrollMax.y, "scrolls before focus loss");
+    blur();
+    draw(); // Apply the last focused frame's SetScrollY request.
+    const float lost = pane->Scroll.y;
+    check(lost < pane->ScrollMax.y, "still has room after the last focused step");
+    const float stickDown = ImGui::GetKeyData(ImGuiKey_GamepadRStickDown)->AnalogValue;
+    check(background ? stickDown > 0 : stickDown == 0, "applies Background input on the first unfocused frame");
+    frames(4);
+    printf("%sRIGHTY %d, scroll %.0f -> %.0f -> %.0f of %.0f\n", label.c_str(),
+           SDL_GetJoystickAxis(joystick, SDL_GAMEPAD_AXIS_RIGHTY), start, lost, pane->Scroll.y, pane->ScrollMax.y);
+    check(background ? pane->Scroll.y > lost : pane->Scroll.y == lost, "respects Background input while unfocused");
+    if (!background) {
+        check(SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1") && padMenuInput(false).rightY > 0,
+              "the live SDL hint alone enables the stick");
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "0");
+    }
+
+    const float away = pane->Scroll.y;
+    focus();
+    frames(2);
+    check(pane->Scroll.y > away, "scrolls on return with the stick still held");
+    stick(0);
+    draw();
+    const float stopped = pane->Scroll.y;
+    frames(3);
+    check(pane->Scroll.y == stopped && stopped < pane->ScrollMax.y, "stops on release");
+    stick(-24576);
+    frames(3);
+    check(pane->Scroll.y < stopped, "a fresh deflection scrolls up");
+    blur();
+    draw();
+    stick(0);
+    frames(2);
+    const float centred = pane->Scroll.y;
+    focus();
+    frames(3);
+    check(centred > 0 && pane->Scroll.y == centred, "stays still after centring while unfocused");
+
+    auto down = [&](bool pressed) {
+        check(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_DPAD_DOWN, pressed), "set D-pad Down");
+        SDL_UpdateJoysticks();
+        draw();
+    };
+    down(true);
+    check(ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, false), "sees D-pad Down");
+    blur();
+    frames(2);
+    check(!ImGui::IsKeyDown(ImGuiKey_GamepadDpadDown), "focus loss clears the digital key");
+    focus();
+    draw();
+    check(!ImGui::IsKeyDown(ImGuiKey_GamepadDpadDown), "a held button does not press again on return");
+    blur();
+    down(false);
+    focus();
+    down(true);
+    check(ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, false), "sees a fresh press after release while away");
+    down(false);
+    blur();
+}
+
+void checkF1StickFocus() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode", "menu_font_scale", "menu_scale"};
+    settingsSet("menu_mode", "advanced");
+    settingsUnset("menu_font_scale");
+    settingsUnset("menu_scale");
+    for (bool background : {false, true}) {
+        withMenuGamepad("F1 stick fixture", [&](SDL_Window* window, SDL_Joystick* joystick) {
+            const float previousUnit = skin::unit();
+            openControlsForKeyCapture(window);
+            opt::openCategory(CONTROLS, "Button bindings");
+            checkStickFocus(window, joystick, "F1", background, [&] { searchTestToggleFrame(window); });
+            opt::opened(false);
+            skin::setUnit(previousUnit);
+        }, SDL_GAMEPAD_AXIS_COUNT);
+    }
 }
 
 // The SDL backend targets the window with keyboard focus. Apply ImGui's request
@@ -6299,6 +6415,14 @@ void checkExtrasInput(const std::string& scratch) {
     auto returns = menu::opt::returnSubmenu;
     const bool entered = menu::opt::submenuEntered;
     checkExtrasTypingKeys(scratch);
+    for (bool background : {false, true}) {
+        withMenuGamepad("Extras stick fixture", [&](SDL_Window* window, SDL_Joystick* joystick) {
+            expect(SDL_SetWindowSize(window, 480, 200), "give the Extras options a short pane");
+            extras::searchTestOpenExtras(window, "battle-arena");
+            checkStickFocus(window, joystick, "Extras", background, [&] { extras::searchTestExtrasFrame(window); });
+            extras::searchTestCloseExtras(window, true);
+        }, SDL_GAMEPAD_AXIS_COUNT);
+    }
     withMenuGamepad("Extras picker fixture", [&](SDL_Window* window, SDL_Joystick* joystick) {
         checkExtrasPickerClose(window, joystick, scratch);
     });
@@ -10049,8 +10173,8 @@ void checkArrangement() {
           "Metal sheen", "Water glints", "Reflections", "Particles", "Particle size (A)", "Footstep dust", "Particles by place"}},
         // (the running release's Control scheme: checkControlScheme)
         {CONTROLS, "Controller",
-         {"Control scheme", "Auto-run", "Party change (experimental)", "Controller profile (A)", "Button symbols",
-          "Background input (A)", "Left stick as D-pad", "Stick dead zone (A)"}},
+         {"Control scheme", "Auto-run", "Page through equipment", "Party change (experimental)",
+          "Controller profile (A)", "Button symbols", "Background input (A)", "Left stick as D-pad", "Stick dead zone (A)"}},
         {CONTROLS, "Vibration", {}},
         {CONTROLS, "Touch pad", {}},
         {CONTROLS, "Mouse", {}},
@@ -10351,6 +10475,51 @@ void checkCleanupEdges() {
                        jaHelp.find("/no-such-xg-folder-l10n-check") != std::string::npos &&
                        jaHelp.find("No Xenogears image") == std::string::npos,
                    "switching interface language re-translates setup error message");
+#ifndef _WIN32
+            // An image the check refuses: the screen has its name and the reason in the interface's language, the
+            // log the check's own message in English; after a language change the screen alone says it again.
+            const std::string folder = "build/ui-search-refused-" + uniqueScratchSuffix();
+            std::error_code error;
+            const bool made = std::filesystem::create_directories(folder, error);
+            const std::string image = currentFolder() + folder + "/bad.pbp", log = folder + "/stderr.txt";
+            const std::string empty = std::string("\0PBP", 4) + std::string(4092, '\0');
+            expect(made && SDL_SaveFile(image.c_str(), empty.data(), empty.size()), "create the refused image fixture");
+            const char* const reason = "the .pbp holds no PlayStation disc";
+            // What `action` writes to stderr.
+            auto logged = [&log](const std::function<void()>& action) {
+                fflush(stderr);
+                const int own = dup(STDERR_FILENO), file = ::open(log.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
+                if (own < 0 || file < 0 || dup2(file, STDERR_FILENO) < 0) return std::string("stderr was not redirected");
+                close(file);
+                action();
+                fflush(stderr);
+                dup2(own, STDERR_FILENO);
+                close(own);
+                std::ifstream in(log);
+                return std::string(std::istreambuf_iterator<char>(in), {});
+            };
+            l10nSetLanguage(ja);
+            discSetupOpened("US", true, false);
+            const std::string refusal = logged([&] { discSetupCommand("setup-first", image.c_str()); });
+            const std::string jaReason = tr(reason), jaStatus = readDiscFolderHelp();
+            expect(refusal.find("ui: cd: " + image + ": " + reason + "\n") != std::string::npos,
+                   "the log has a refused image's reason in English");
+            expect(jaReason != reason && jaStatus.find("bad.pbp: " + jaReason) != std::string::npos &&
+                       jaStatus.find("cd: ") == std::string::npos,
+                   "the setup screen has a refused image's name and reason in the interface's language");
+            std::string enStatus, jaAgain;
+            const std::string switched = logged([&] {
+                l10nSetLanguage(en);
+                enStatus = readDiscFolderHelp();
+                l10nSetLanguage(ja);
+                jaAgain = readDiscFolderHelp();
+            });
+            expect(enStatus.find(std::string("bad.pbp: ") + reason) != std::string::npos && jaAgain == jaStatus,
+                   "switching interface language re-translates a refused image's reason");
+            expect(switched.find("ui: ") == std::string::npos, "switching interface language logs no refusal again");
+            std::filesystem::remove_all(folder, error);
+            expect(!error && !std::filesystem::exists(folder), "remove the refused image fixture");
+#endif
             l10nSetLanguage(prevLang);
         }
 
@@ -13003,7 +13172,6 @@ void checkJukeboxPreview() {
     S->keepMenu = true;
     S->volume = 50;
     const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, XG_JB_RATE};
-    S->streamTried = true;
     S->stream = SDL_CreateAudioStream(&spec, &spec);
     expect(S->stream != nullptr, "create an unbound Jukebox stream");
     if (!S->stream) {
@@ -15577,6 +15745,7 @@ int main(int argc, char** argv) {
         checkTitleHeadings();
         checkArcWheel();
         checkScrollRange();
+        checkF1StickFocus();
         checkPopupWheel();
         checkTouchAfterLifecycle();
         checkExtrasReopenKeys();
@@ -15692,6 +15861,7 @@ int main(int argc, char** argv) {
     checkTitleHeadings();
     checkArcWheel();
     checkScrollRange();
+    checkF1StickFocus();
     checkPopupWheel();
     checkTouchAfterLifecycle();
     checkExtrasReopenKeys();

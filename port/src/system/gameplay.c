@@ -97,6 +97,27 @@ void pcGameplaySetAutoRun(int enabled) {
     settingsSave();
 }
 
+int pcGameplayEquipPagesSetting(void) {
+    return settingsBool("equip_pages", 0);
+}
+
+int pcGameplayEquipPages(void) {
+    return pcGameplayEquipPagesSetting() && !(netplayActive != NULL && netplayActive());
+}
+
+void pcGameplaySetEquipPages(int enabled) {
+    settingsDescribe("equip_pages", "L1 and R1 page through open equipment lists. Off by default and always off online.");
+    settingsSetInt("equip_pages", enabled != 0);
+    settingsSave();
+}
+
+s32 pcListPage(s32 first, s32 last, s32 button) {
+    if (!pcGameplayEquipPages()) return first;
+    if (button == 9) return first > last - 8 ? last : first + 8;
+    if (button == 10) return first < 8 ? 0 : first - 8;
+    return first;
+}
+
 int pcGameplayPartyChangeAnywhereSetting(void) {
     return settingsBool("party_change_anywhere", 0);
 }

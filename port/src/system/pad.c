@@ -1858,6 +1858,14 @@ PadMenuInput padMenuInput(bool checkRelease) {
     SDL_free(ids);
     for (int button = 0; button < PAD_BUTTONS; ++button)
         input.down[button] = (buttons & buttonInfo[button].bit) != 0;
+    /* SDL ignores background events but polling can still see a held stick.
+     * Keep tracking buttons so a held one is no new press on return. */
+    if ((rightX || rightY) && SDL_GetKeyboardFocus() == NULL &&
+        !SDL_GetHintBoolean(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, false) && SDL_WasInit(SDL_INIT_VIDEO)) {
+        int windows = 0;
+        SDL_free(SDL_GetWindows(&windows));
+        if (windows > 0) return input;
+    }
     input.rightX = rightX / 32767.0f;
     input.rightY = rightY / 32767.0f;
     return input;

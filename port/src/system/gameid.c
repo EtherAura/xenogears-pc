@@ -47,12 +47,15 @@ char* gameRecordPath(const char* name, unsigned id) {
     const char* back = strrchr(settings, '\\');
     if (back != NULL && (slash == NULL || back > slash)) slash = back;
 #endif
+    const char* ending = strrchr(name, '.'); /* the name's own, or .txt */
     size_t folder = slash != NULL ? (size_t)(slash - settings + 1) : 0;
     size_t size = strlen(name) + sizeof("-00000000.txt");
     char* path = malloc(folder + size);
     if (path == NULL) return NULL;
     memcpy(path, settings, folder);
-    if (id != 0) snprintf(path + folder, size, "%s-%08x.txt", name, id);
+    if (ending != NULL && id != 0) snprintf(path + folder, size, "%.*s-%08x%s", (int)(ending - name), name, id, ending);
+    else if (ending != NULL) snprintf(path + folder, size, "%s", name);
+    else if (id != 0) snprintf(path + folder, size, "%s-%08x.txt", name, id);
     else snprintf(path + folder, size, "%s.txt", name);
     return path;
 }

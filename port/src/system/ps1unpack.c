@@ -12,23 +12,24 @@ enum { PREFIX = 64 * 1024, GAP = 64, MAX_STREAMS = 64, MAX_OUTPUT = 256 * 1024 *
 static const char unknown[] = "This save state is packed in a way the port does not know.";
 
 typedef struct {
-    size_t used;
+    size_t left;
     int stopped;
-} Walk;
+} Allowance;
 
 /* A checksum must fit in full. A scan can use the last few bytes. */
-static int charge(Walk* walk, size_t n) {
-    if (walk->stopped) return 0;
-    if (n > PS1_WALK_LIMIT - walk->used) {
-        walk->stopped = 1;
+static int charge(Allowance* work, size_t n) {
+    if (work->stopped) return 0;
+    if (n > work->left) {
+        work->stopped = 1;
         return 0;
     }
-    walk->used += n;
-    if (walk->used == PS1_WALK_LIMIT) walk->stopped = 1;
+    work->left -= n;
+    if (!work->left) work->stopped = 1;
     return 1;
 }
 
 typedef struct {
+    Allowance* headers;  /* shared by all attempts, including failed ones */
     Ps1StateBytes bytes; /* size is charged even on failure */
     size_t used;         /* input through the trailer of this stream alone */
     int badHeader;
@@ -81,9 +82,9 @@ static const char* deflateBody(const uint8_t* p, size_t n, size_t limit, Decoded
     return NULL;
 }
 
-/* RFC 1952. Leave space for the trailer at every step. Only the stored
- * block walk pays for looking at a header. Decoding passes NULL. */
-static const char* gzipHeader(const uint8_t* p, size_t n, size_t* start, Walk* walk) {
+/* RFC 1952. Leave space for the trailer at every step. The stored-block
+ * walk and the decoder each pay for their own scans and checksums. */
+static const char* gzipHeader(const uint8_t* p, size_t n, size_t* start, Allowance* work) {
     if (n < 10 + 8) return ps1Cut;
     if (!gzipPrefix(p, n)) return ps1Unreadable;
     unsigned flags = p[3];
@@ -97,17 +98,18 @@ static const char* gzipHeader(const uint8_t* p, size_t n, size_t* start, Walk* w
     }
     for (unsigned flag = 8; flag <= 16; flag <<= 1) { /* name, comment */
         if (flags & flag) {
+            if (work->stopped) return unknown;
             size_t span = end - at;
-            if (walk && span > PS1_WALK_LIMIT - walk->used) span = PS1_WALK_LIMIT - walk->used;
+            if (span > work->left) span = work->left;
             const uint8_t* zero = memchr(p + at, 0, span);
-            if (walk) charge(walk, zero ? (size_t)(zero - (p + at)) + 1 : span);
-            if (zero == NULL) return ps1Cut;
+            charge(work, zero ? (size_t)(zero - (p + at)) + 1 : span);
+            if (!zero) return work->stopped ? unknown : ps1Cut;
             at = (size_t)(zero - p) + 1;
         }
     }
     if (flags & 2) { /* header CRC */
         if (end - at < 2) return ps1Cut;
-        if (walk && !charge(walk, at)) return ps1Cut;
+        if (!charge(work, at)) return unknown;
         if (rd16(p + at) != (uint16_t)SDL_crc32(0, p, at)) return ps1Unreadable;
         at += 2;
     }
@@ -118,7 +120,7 @@ static const char* gzipHeader(const uint8_t* p, size_t n, size_t* start, Walk* w
 
 static const char* gzipMember(const uint8_t* p, size_t n, size_t limit, Decoded* out) {
     size_t start;
-    const char* why = gzipHeader(p, n, &start, NULL);
+    const char* why = gzipHeader(p, n, &start, out->headers);
     if (why) {
         /* A short header is still evidence unless a field already rules it out. */
         out->badHeader = why == ps1Unreadable || !gzipPrefix(p, n);
@@ -206,8 +208,12 @@ typedef struct {
     size_t left;
     unsigned tries;
     int exhausted;
-    Walk walk;
+    Allowance walk, headers;
 } Budget;
+
+static Budget newBudget(void) {
+    return (Budget){.left = MAX_OUTPUT, .walk.left = PS1_WALK_LIMIT, .headers.left = PS1_HEADER_LIMIT};
+}
 
 typedef struct {
     const Packing* format;
@@ -244,7 +250,7 @@ static Piece* unpackAt(Layer* layer, const Packing* format, size_t at, size_t li
     Piece* piece = &layer->pieces[layer->count++];
     piece->start = at;
     piece->format = format;
-    Decoded out = {0};
+    Decoded out = {.headers = &budget->headers};
     piece->why = format->decode(layer->file->data + at, layer->file->size - at, limit, &out);
     budget->left -= out.bytes.size;
     piece->end = at + out.used;
@@ -285,7 +291,7 @@ static const char* join(Layer* layer, Piece* first, Ps1StateBytes* joined, unsig
             break;
         }
         if (next->why) {
-            if (next->why == ps1TooLarge) blocked = next->why;
+            if (next->why == ps1TooLarge || next->why == unknown) blocked = next->why;
             continue;
         }
         if (next->bytes.size > PS1_STATE_LIMIT - total) {
@@ -315,7 +321,7 @@ const char* ps1StateUnpack(Ps1StateBytes* file) {
     if (!file->size || (file->size == 1 && file->data[0] == 0x1F)) return ps1Cut;
     const Packing* format = packingAt(file->data, file->size);
     if (!format) return NULL;
-    Budget budget = {.left = MAX_OUTPUT};
+    Budget budget = newBudget();
     Layer layer = {.file = file, .budget = &budget};
     Piece* first = unpackAt(&layer, format, 0, PS1_STATE_LIMIT);
     const char* why = first->why;
@@ -335,7 +341,7 @@ const char* ps1StateUnpack(Ps1StateBytes* file) {
 
 /* Walk lengths only, never inflate a third layer. If this piece ends
  * before the program, give the caller the position past its trailer. */
-static int storedPiece(const uint8_t* p, size_t n, size_t program, size_t* used, Walk* walk) {
+static int storedPiece(const uint8_t* p, size_t n, size_t program, size_t* used, Allowance* walk) {
     if (zstdStart(p, n)) {
         ZSTD_FrameHeader header;
         if (ZSTD_getFrameHeader(&header, p, n) != 0) return 0;
@@ -383,7 +389,7 @@ static int storedPiece(const uint8_t* p, size_t n, size_t program, size_t* used,
  * The program may be in a later piece beyond the header search window.
  * Follow only the same signature within a gap of a complete piece.
  * If we cannot finish checking, plain memory is unsafe too. */
-static int insideStoredData(const Ps1StateBytes* file, size_t offset, uint32_t loadAddress, Walk* walk) {
+static int insideStoredData(const Ps1StateBytes* file, size_t offset, uint32_t loadAddress, Allowance* walk) {
     size_t program = offset + (loadAddress & (PS1_RAM_SIZE - 1));
     for (size_t i = 0; i < offset && i < PREFIX; i++) {
         size_t through = i;
@@ -509,15 +515,16 @@ finish:
 }
 
 const char* ps1StateSearchCounted(const Ps1StateBytes* file, const uint8_t* program, size_t programSize,
-                                  uint32_t loadAddress, Ps1StateFacts* out, size_t* walked) {
-    *walked = 0;
+                                  uint32_t loadAddress, Ps1StateFacts* out, size_t* walked, size_t* headers) {
+    *walked = *headers = 0;
     if (!file->size) return ps1Cut;
-    Search search = {.budget.left = MAX_OUTPUT, .program = program, .programSize = programSize,
+    Search search = {.budget = newBudget(), .program = program, .programSize = programSize,
                      .loadAddress = loadAddress, .out = out, .path[0].kind = "plain"};
     int done = probe(&search, file) || streams(&search, file, 0);
-    *walked = search.budget.walk.used;
+    *walked = PS1_WALK_LIMIT - search.budget.walk.left;
+    *headers = PS1_HEADER_LIMIT - search.budget.headers.left;
     if (done) return search.reason;
-    if (search.budget.walk.stopped) return unknown;
+    if (search.budget.walk.stopped || search.budget.headers.stopped) return unknown;
     if (search.reason) return search.reason;
     if (search.budget.exhausted) return unknown;
     if (search.damaged) return search.damaged;
@@ -526,6 +533,6 @@ const char* ps1StateSearchCounted(const Ps1StateBytes* file, const uint8_t* prog
 
 const char* ps1StateSearch(const Ps1StateBytes* file, const uint8_t* program, size_t programSize,
                            uint32_t loadAddress, Ps1StateFacts* out) {
-    size_t walked;
-    return ps1StateSearchCounted(file, program, programSize, loadAddress, out, &walked);
+    size_t walked, headers;
+    return ps1StateSearchCounted(file, program, programSize, loadAddress, out, &walked, &headers);
 }

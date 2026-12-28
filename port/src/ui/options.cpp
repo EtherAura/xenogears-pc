@@ -1143,6 +1143,10 @@ std::vector<Spec>& table() {
         .describe({N_("The party runs in fields without a button held, on foot or in a Gear. Hold the run button (Cancel) "
                       "to walk, and to make the shorter jump. Rooms where the game allows no running stay as they are, "
                       "and online play uses the original. Off: the original, hold the button to run.")});
+    add("equip_pages", N_("Page through equipment"), [](int) { return pcGameplayEquipPagesSetting(); },
+        [](int, int v) { pcGameplaySetEquipPages(v); }, 0).inSimple()
+        .describe({N_("On the Equip screens, L1 and R1 move a page at a time through the open list, as in the item list. "
+                      "Off: the original, one line at a time.")});
     add("party_change_anywhere", N_("Party change (experimental)"), [](int) { return pcGameplayPartyChangeAnywhereSetting(); },
         [](int, int v) { pcGameplaySetPartyChangeAnywhere(v); }, 0).inSimple()
         .foundBy("members, swap")
@@ -4444,6 +4448,7 @@ constexpr PresetValue faithfulValues[] = {
     {"cutscene_sound_captions", 0, nullptr},
     {"cutscene_lyrics", 0, nullptr},
     {"auto_run", 0, nullptr},
+    {"equip_pages", 0, nullptr},
     {"party_change_anywhere", 0, nullptr},
     {"vibration", RUMBLE_GAME, nullptr},
     {"original_bug_fixes", 0, nullptr},
@@ -4593,6 +4598,7 @@ constexpr PresetValue enhancedValues[] = {
     {"cutscene_lyrics", 0, nullptr},
     {"cutscene_invented_language", 0, nullptr},
     {"auto_run", 0, nullptr},
+    {"equip_pages", 0, nullptr},
     {"party_change_anywhere", 0, nullptr},
     {"pad_background", 0, nullptr},
     {"pad_stick_dpad", 1, nullptr},

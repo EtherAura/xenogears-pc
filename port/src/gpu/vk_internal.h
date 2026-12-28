@@ -558,9 +558,9 @@ typedef struct {
          * the ordinary composites above compile without either so Off stays exact. */
         VkPipeline lightLampComposite, lightLampPair, lightLampDustPair, lightLampClearPair;
         VkPipeline lightWaterLamp, lightWaterLampPair;
-        /* Particles by place (light.comp PARTICLE_PLACE, xg-rgcf.5.35): dedicated pipelines for the fog pass's
-         * world-map snow reading (18, 25), placing (20) and drawing (21, single and paired), so the default
-         * pipelines hold nothing of it. */
+        /* Particles by place (PARTICLE_PLACE, xg-rgcf.5.35): light_places.comp measures snow in the fog
+         * passes (18, 25), places the particles (20) and draws them (21). The paired draw (21) uses
+         * light_pair.comp. The main module omits the place code. */
         VkPipeline lightFogPlace, lightFogPartialPlace, particlePlace, particleDrawPlace, particlePairPlace;
         /* The passes that take the most time, each a pipeline made for
          * that pass alone (light.comp ONLY_PASS; sceneCompile's list);

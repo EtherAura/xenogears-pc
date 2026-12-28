@@ -175,14 +175,14 @@ int xgPreviewEffect(const uint8_t* seds, int sedsSize, const uint8_t* wds, int w
 /* ---- the preview's audio stream --------------------------------------------------------------- */
 
 static SDL_AudioStream* stream;
-static int streamTried;
+static int openFailed;
 
 static SDL_AudioStream* openStream(void) {
-    if (!streamTried) {
-        streamTried = 1;
+    if (stream == NULL && !openFailed) {
         SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, XG_PREVIEW_RATE};
         stream = xgTapOpen(&spec); /* the device's, or a recording's (audiotap.h) */
         if (stream == NULL) {
+            openFailed = 1;
             fprintf(stderr, "extras: no audio device for previews: %s\n", SDL_GetError());
         }
     }
@@ -206,6 +206,8 @@ void xgPreviewQueue(const int16_t* frames, int count) {
 }
 
 void xgPreviewStop(void) {
+    /* Play and the battle preview both stop before queuing a new sound. */
+    openFailed = 0;
     if (stream != NULL) {
         SDL_ClearAudioStream(stream);
     }

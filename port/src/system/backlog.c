@@ -74,6 +74,7 @@ typedef struct {
 
 static Entry entries[BACKLOG_ENTRIES];
 static uint32_t serial; /* the newest entry's (0: none yet) */
+static uint32_t made;   /* the entries made so far, those dropped since too */
 static int count;
 
 static Entry* bySerial(uint32_t s) {
@@ -93,7 +94,9 @@ static Entry* newEntry(int kind) {
     Entry* e = &entries[serial % BACKLOG_ENTRIES];
     release(e); /* the oldest, once the ring is full */
     e->info.serial = ++serial;
+    e->info.made = ++made;
     e->info.kind = kind;
+    e->info.story = e->info.room = -1;
     e->info.portrait = -1;
     if (count < BACKLOG_ENTRIES) {
         count++;
@@ -148,6 +151,10 @@ int backlogGet(int index, BacklogEntry* out) {
     out->pixels = e->pixels;
     out->text = e->text;
     return 1;
+}
+
+int backlogNewest(int back, BacklogEntry* out) {
+    return back >= 0 && back < BACKLOG_NEWEST && backlogGet(count - 1 - back, out);
 }
 
 /* ---- the windows being printed ---- */

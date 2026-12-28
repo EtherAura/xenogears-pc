@@ -63,6 +63,18 @@ const char* cdRefusedImageText(int kind);
  * looked up), else as it is. Called with a CdSetupSkip's path, kind and why, or
  * a shorter copy of the path. */
 void cdSetupSkipLine(const char* path, int kind, const char* why, char* out, size_t size);
+/* Why an image the player chose was refused, as the screen shows it, in `out`
+ * (always NUL-terminated, cut to `size`): `why` in the interface's language, or
+ * as it is when no catalog has it. `why` is that of cdVerifyPair(first, other,
+ * ..., info, ...), or of cdVerifyImage(first, info, ...) with `other` NULL. The
+ * disc reader's message about a .chd or .pbp, "cd: FILE: reason", is shown as
+ * "NAME: reason" (cdSetupSkipLine), NAME that of the image refused: `other`
+ * where `info` has the first one's identity, else `first` (`info` may be NULL
+ * without `other`). nameOf gives the file's name for a path that has none
+ * (android.h androidPathName); NULL: the paths' own. A caller that logs the
+ * refusal logs `why`: that stays English. */
+void cdSetupRefusalText(const char* first, const char* other, const CdImageInfo* info, const char* why,
+                        const char* (*nameOf)(const char* path), char* out, size_t size);
 /* The images an app was given as open descriptors, `list` their numbers ("41,43":
  * the Android loader's XG_ANDROID_IMAGES), that a game of `region` (NULL: any)
  * cannot use, for the player: into `out` a line for each (cdSetupSkipLine),

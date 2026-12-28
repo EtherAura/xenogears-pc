@@ -228,13 +228,36 @@ class ImageTests(unittest.TestCase):
 LACKS = unbuilt()
 
 
+def copy_if_there(source: str, target: str) -> None:
+    """copytree()'s copy: a file that another build replaces just now may be gone since it was listed."""
+    with contextlib.suppress(FileNotFoundError):
+        shutil.copy2(source, target)
+
+
+def state(folder: Path) -> dict[Path, tuple[int, ...]]:
+    """What a write, a replacement or a removal changes, of a folder and of everything in it."""
+    found = {path: path.lstat() for path in (folder, *folder.rglob("*"))}
+    return {path: (s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for path, s in found.items()}
+
+
 @unittest.skipIf(LACKS, f"the real modules: {LACKS}")
 class RealModuleTests(unittest.TestCase):
+    """In a tree that is this one but for its retail build, a copy: what changes there, build_modules() did, and not
+    another build that runs beside the tests."""
+
     @classmethod
     def setUpClass(cls):
-        cls.dir = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
-        built = [path for path in (ROOT / "build/us").iterdir() if path.is_file()]
-        cls.before = {path: path.stat().st_mtime_ns for path in built}
+        cls.dir, tree = (Path(cls.enterClassContext(tempfile.TemporaryDirectory())) for _ in range(2))
+        for name in ("asm", "config", "disc", "include", "linker", "src", "tools"):
+            (tree / name).symlink_to(ROOT / name)
+        cls.retail = tree / "build/us"
+        shutil.copytree(ROOT / "build/us", cls.retail, copy_function=copy_if_there)
+        cls.enterClassContext(contextlib.chdir(tree))
+        for module in (B, C, P, V):
+            for name, value in list(vars(module).items()):
+                if isinstance(value, Path) and value.is_relative_to(ROOT):  # ROOT and the paths made from it
+                    cls.enterClassContext(mock.patch.object(module, name, tree / value.relative_to(ROOT)))
+        cls.before = state(cls.retail)
         cls.modules = B.build_modules("us", str(cls.dir))
 
     def test_without_the_define_it_is_retails(self):
@@ -253,7 +276,10 @@ class RealModuleTests(unittest.TestCase):
         self.assertEqual(B.symbols(self.dir / "retail/menu.elf"), B.symbols(self.dir / "changed/menu.elf"))
 
     def test_the_retail_build_is_untouched(self):
-        self.assertEqual({path: path.stat().st_mtime_ns for path in self.before}, self.before)
+        """Nothing in the copy was written, replaced, added or removed, and no command names the one it was made from."""
+        changed = {str(path.relative_to(self.retail)) for path, _ in state(self.retail).items() ^ self.before.items()}
+        self.assertEqual(changed, set())
+        self.assertNotIn(str(ROOT / "build/us"), (self.dir / "build.ninja").read_text())
 
     def test_a_module_that_grows_is_refused(self):
         """The same build with a change that adds instructions: the linker's image is too big, or things move."""

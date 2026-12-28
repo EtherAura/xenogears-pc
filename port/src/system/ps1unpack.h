@@ -20,8 +20,12 @@ const char* ps1StateSearch(const Ps1StateBytes* file, const uint8_t* program, si
  * Allow 128 times that across all probes, including each byte scanned or checksummed. */
 #define PS1_WALK_LIMIT (8u * 1024 * 1024)
 
-/* Same search, also reporting the work spent ruling out stored data. */
+/* 64 gzip headers with full extra fields and CRCs cost about 4 MB.
+ * Leave room for comments over 8 MB while bounding repeated scans and CRCs. */
+#define PS1_HEADER_LIMIT (12u * 1024 * 1024)
+
+/* Report the stored-block walk and the decoder's gzip header bytes separately. */
 const char* ps1StateSearchCounted(const Ps1StateBytes* file, const uint8_t* program, size_t programSize,
-                                  uint32_t loadAddress, Ps1StateFacts* out, size_t* walked);
+                                  uint32_t loadAddress, Ps1StateFacts* out, size_t* walked, size_t* headers);
 
 #endif /* PORT_SYSTEM_PS1UNPACK_H */

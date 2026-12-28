@@ -57,8 +57,8 @@ Checks:
                   edit during the draw while preserving the neighboring settings.
   Vibration  Controls previews and selects The game's, saves Enhanced during the draw, and
              previews and selects Enhanced in a fresh process.
-  Controller  Auto-run and Party change start Off and save each combo selection. Faithful,
-              Enhanced and Reset all turn Party change off again.
+  Controller  Auto-run, Page through equipment and Party change start Off and save each
+              combo selection. Faithful, Enhanced and Reset all turn them off again.
   TV colour  Display indexes the nine rows under a root heading in Advanced; Simple shows TV colour
              and Television only. Search jumps to and focuses each row. The prior layout fails the new route
              checks while neighboring rows keep their membership and routes.
@@ -2056,11 +2056,20 @@ int main(int argc, char** argv) {
     if (vibrationProbe && argc == 3) vibrationClick = atoi(argv[2]);
     if (argc == 3 && strcmp(argv[1], "--apply-preset") == 0) return applyPresetNamed(argv[2]) ? 0 : 1;
     if (argc == 2 && strcmp(argv[1], "--reset-all") == 0) return resetAllToDefaults() > 0 ? 0 : 1;
-    const bool autoRunProbe = argc >= 2 && strcmp(argv[1], "--auto-run") == 0;
-    const bool partyChangeProbe = argc >= 2 && strcmp(argv[1], "--party-change") == 0;
-    const char* toggleKey = autoRunProbe ? "auto_run" : partyChangeProbe ? "party_change_anywhere" : nullptr;
-    if (toggleKey) {
-        toggleId = std::string("##") + toggleKey;
+    const struct Toggle {
+        const char* flag;
+        const char* key;
+        int (*setting)();
+    } toggles[] = {
+        {"--auto-run", "auto_run", pcGameplayAutoRunSetting},
+        {"--equip-pages", "equip_pages", pcGameplayEquipPagesSetting},
+        {"--party-change", "party_change_anywhere", pcGameplayPartyChangeAnywhereSetting},
+    };
+    const Toggle* toggle = nullptr;
+    for (const auto& t : toggles)
+        if (argc >= 2 && strcmp(argv[1], t.flag) == 0) toggle = &t;
+    if (toggle) {
+        toggleId = std::string("##") + toggle->key;
         if (argc == 3) toggleClick = atoi(argv[2]);
     }
     // The index, as the Search page makes it (a query matching no row: the filtered pass draws none).
@@ -2090,18 +2099,16 @@ int main(int argc, char** argv) {
         for (const auto& label : vibrationSelected) printf("\t%s", label.c_str());
         printf("\n");
     }
-    if (toggleKey) {
+    if (toggle) {
         // Read every line for this key before an exit handler can save pending settings.
         std::ifstream ini(getenv("XG_SETTINGS"));
-        const std::string prefix = std::string(toggleKey) + "=";
+        const std::string prefix = std::string(toggle->key) + "=";
         std::string saved;
         for (std::string line; std::getline(ini, line);) {
             if (line.compare(0, prefix.size(), prefix) == 0) saved += (saved.empty() ? "" : "|") + line;
         }
-        const char* stored = settingsGet(toggleKey);
-        const int value = autoRunProbe ? pcGameplayAutoRunSetting() : pcGameplayPartyChangeAnywhereSetting();
-        printf("%s\t%s\t%d\t%s\t%s", autoRunProbe ? "auto-run" : "party-change", togglePreview.c_str(),
-               value, stored ? stored : "", saved.c_str());
+        const char* stored = settingsGet(toggle->key);
+        printf("toggle\t%s\t%d\t%s\t%s", togglePreview.c_str(), toggle->setting(), stored ? stored : "", saved.c_str());
         for (const auto& label : toggleSelected) printf("\t%s", label.c_str());
         printf("\n");
     }
@@ -3741,8 +3748,7 @@ class Records:
         self.lock_tolerance = []
         self.compass = []
         self.vibration = []
-        self.auto_run = []
-        self.party_change = []
+        self.toggle = []
         self.audio_draw = []
         for line in out.splitlines():
             f = line.split("\t")
@@ -3781,11 +3787,10 @@ class Records:
                 # The shared English stub leaves NC_ context prefixes on labels.
                 self.vibration = [preview.partition("\x04")[2] or preview, mode, stored, saved,
                                   *(label.partition("\x04")[2] or label for label in selected)]
-            elif f[0] in ("auto-run", "party-change"):
+            elif f[0] == "toggle":
                 preview, value, stored, saved, *selected = f[1:]
-                toggle = self.auto_run if f[0] == "auto-run" else self.party_change
-                toggle.extend([preview.partition("\x04")[2] or preview, value, stored, saved,
-                               *(label.partition("\x04")[2] or label for label in selected)])
+                self.toggle.extend([preview.partition("\x04")[2] or preview, value, stored, saved,
+                                    *(label.partition("\x04")[2] or label for label in selected)])
 
 
 def other_label_check(rec: Records, calls: list[Call], check) -> None:
@@ -3993,6 +3998,7 @@ def controls_checks(rec: Records, ver: str, check) -> None:
         # One row, the running release's: the other release's setting does nothing in it (xg-zyrq1.1).
         ("", "Controller", "Control scheme", "jp_controls_us" if ver == "us" else "us_controls_jp"),
         ("", "Controller", "Auto-run", "auto_run"),
+        ("", "Controller", "Page through equipment", "equip_pages"),
         ("", "Controller", "Party change (experimental)", "party_change_anywhere"),
         ("", "Controller", "Controller profile", ""),
         ("", "Controller", "Button symbols", "button_symbols"),
@@ -6258,70 +6264,50 @@ def main() -> int:
         check(reloaded == ["Enhanced", "2", "enhanced", "enhanced", "Enhanced"],
               "Vibration: fresh process previews Enhanced as the sole selection without a click",
               repr(reloaded))
-        auto_rows = [row for row in rec.rows if row["keys"] == ["auto_run"]]
-        check(len(auto_rows) == 1 and auto_rows[0]["section"] == "Controls" and auto_rows[0]["label"] == "Auto-run"
-              and auto_rows[0]["items"] == ["Off", "On"],
-              "Auto-run: Controls > Auto-run offers Off|On", repr(auto_rows))
-        ini = "auto-run-empty.ini"
-        (work / ini).write_text("", encoding="utf-8")
-        actual = (records(exe, ini, "--auto-run").auto_run, fx.keys(work / ini))
-        check(actual == (["Off", "0", "", "", "Off"], {}),
-              "Auto-run: an empty INI previews and selects Off with getter 0", repr(actual))
-        ini = "auto-run.ini"
-        others_saved = {"field_compass": "2", "vsync_wait": "spin"}
-        (work / ini).write_text("".join(f"{key}={value}\n" for key, value in others_saved.items()), encoding="utf-8")
-        for click, before, after in ((1, "Off", "On"), (0, "On", "Off")):
-            value = "1" if after == "On" else "0"
-            written = records(exe, ini, "--auto-run", str(click)).auto_run
-            lines = [line for line in (work / ini).read_text(encoding="utf-8").splitlines()
-                     if line.split("=", 1)[0].strip() == "auto_run"]
-            saved = fx.keys(work / ini)
-            reloaded = records(exe, ini, "--auto-run").auto_run
-            check(written == [before, value, value, f"auto_run={value}", before]
-                  and lines == [f"auto_run={value}"]
-                  and saved == {**others_saved, "auto_run": value}
-                  and reloaded == [after, value, value, f"auto_run={value}", after],
-                  f"Auto-run: select {after} through the combo, save exactly auto_run={value} with other keys "
-                  f"unchanged, and a fresh process previews and selects {after}",
-                  f"write: {written}; lines: {lines}; saved: {saved}; reload: {reloaded}")
-        party_key = "party_change_anywhere"
-        party = rec.specs.get(party_key, {})
-        party_rows = [row for row in rec.rows if row["keys"] == [party_key]]
-        check(party.get("simple") and party.get("default") == "0" and party.get("values") == ["0", "1"]
-              and len(party_rows) == 1 and party_rows[0]["items"] == ["Off", "On"],
-              "Party change: Simple dropdown offers Off|On and defaults to Off", repr((party, party_rows)))
-        ini = "party-change.ini"
-        (work / ini).write_bytes(b"")
-        actual = (records(exe, ini, "--party-change").party_change, (work / ini).read_bytes())
-        check(actual == (["Off", "0", "", "", "Off"], b""),
-              "Party change: an empty INI previews and selects Off with getter 0 and stays empty", repr(actual))
-        others_saved = {"auto_run": "1", "field_compass": "2", "vsync_wait": "spin"}
-        (work / ini).write_text("".join(f"{key}={value}\n" for key, value in others_saved.items()), encoding="utf-8")
-        for value, before, after in (("1", "Off", "On"), ("0", "On", "Off")):
-            written = records(exe, ini, "--party-change", value).party_change
-            lines = [line for line in (work / ini).read_text(encoding="utf-8").splitlines()
-                     if line.split("=", 1)[0].strip() == party_key]
-            saved = fx.keys(work / ini)
-            reloaded = records(exe, ini, "--party-change").party_change
-            check(written == [before, value, value, f"{party_key}={value}", before]
-                  and lines == [f"{party_key}={value}"] and saved == {**others_saved, party_key: value}
-                  and reloaded == [after, value, value, f"{party_key}={value}", after],
-                  f"Party change: select {after} through the combo, save exactly {party_key}={value} with other "
-                  f"keys unchanged, and a fresh process previews and selects {after}",
-                  f"write: {written}; lines: {lines}; saved: {saved}; reload: {reloaded}")
-        party_presets = [(p["preset"], p["value"]) for p in rec.presets if p["key"] == party_key]
-        check(party_presets == [(name, "0") for name in ("Faithful", "Enhanced (Normal Mode)", "Enhanced (Hard Mode)",
-                                                         "Enhanced (Normal Mode, Undub)", "Enhanced (Hard Mode, Undub)")],
-              "Party change: Faithful and all four Enhanced presets set Off, none sets On", repr(party_presets))
-        for name in ("Faithful", "Enhanced (Normal Mode)", "Enhanced (Hard Mode)", "Reset all"):
-            (work / ini).write_text(f"{party_key}=1\n", encoding="utf-8")
-            action = ("--reset-all",) if name == "Reset all" else ("--apply-preset", name)
-            records(exe, ini, *action)
-            saved = fx.keys(work / ini).get(party_key)
-            reloaded = records(exe, ini, "--party-change").party_change
-            check(saved == "0" and reloaded == ["Off", "0", "0", f"{party_key}=0", "Off"],
-                  f"Party change: {name} saves 0 starting from 1 and a fresh process shows Off",
-                  f"saved: {saved}; reload: {reloaded}")
+        for key, label, probe in (("auto_run", "Auto-run", "--auto-run"),
+                                  ("equip_pages", "Page through equipment", "--equip-pages"),
+                                  ("party_change_anywhere", "Party change (experimental)", "--party-change")):
+            spec = rec.specs.get(key, {})
+            rows = [row for row in rec.rows if row["keys"] == [key]]
+            check(len(rows) == 1 and rows[0]["section"] == "Controls" and rows[0]["group"] == "Controller"
+                  and rows[0]["label"] == label and rows[0]["items"] == ["Off", "On"],
+                  f"{label}: one Controls > Controller row offers Off|On", repr(rows))
+            check(spec.get("simple") and spec.get("default") == "0" and spec.get("values") == ["0", "1"],
+                  f"{label}: Simple dropdown defaults to Off", repr(spec))
+            ini = f"{key}.ini"
+            (work / ini).write_bytes(b"")
+            actual = (records(exe, ini, probe).toggle, fx.keys(work / ini), (work / ini).read_bytes())
+            check(actual == (["Off", "0", "", "", "Off"], {}, b""),
+                  f"{label}: an empty INI previews and selects Off with getter 0 and stays empty", repr(actual))
+            others_saved = {"field_compass": "2", "vsync_wait": "spin"}
+            if key != "auto_run":
+                others_saved["auto_run"] = "1"
+            (work / ini).write_text("".join(f"{k}={v}\n" for k, v in others_saved.items()), encoding="utf-8")
+            for value, before, after in (("1", "Off", "On"), ("0", "On", "Off")):
+                written = records(exe, ini, probe, value).toggle
+                lines = [line for line in (work / ini).read_text(encoding="utf-8").splitlines()
+                         if line.split("=", 1)[0].strip() == key]
+                saved = fx.keys(work / ini)
+                reloaded = records(exe, ini, probe).toggle
+                check(written == [before, value, value, f"{key}={value}", before]
+                      and lines == [f"{key}={value}"] and saved == {**others_saved, key: value}
+                      and reloaded == [after, value, value, f"{key}={value}", after],
+                      f"{label}: select {after} through the combo, save exactly {key}={value} with other keys "
+                      f"unchanged, and a fresh process previews and selects {after}",
+                      f"write: {written}; lines: {lines}; saved: {saved}; reload: {reloaded}")
+            presets = [(p["preset"], p["value"]) for p in rec.presets if p["key"] == key]
+            check(presets == [(name, "0") for name in ("Faithful", "Enhanced (Normal Mode)", "Enhanced (Hard Mode)",
+                                                       "Enhanced (Normal Mode, Undub)", "Enhanced (Hard Mode, Undub)")],
+                  f"{label}: Faithful and all four Enhanced presets set Off, none sets On", repr(presets))
+            for name in ("Faithful", "Enhanced (Normal Mode)", "Enhanced (Hard Mode)", "Reset all"):
+                (work / ini).write_text(f"{key}=1\n", encoding="utf-8")
+                action = ("--reset-all",) if name == "Reset all" else ("--apply-preset", name)
+                records(exe, ini, *action)
+                saved = fx.keys(work / ini).get(key)
+                reloaded = records(exe, ini, probe).toggle
+                check(saved == "0" and reloaded == ["Off", "0", "0", f"{key}=0", "Off"],
+                      f"{label}: {name} saves 0 starting from 1 and a fresh process shows Off",
+                      f"saved: {saved}; reload: {reloaded}")
         ini = "audio-ceiling.ini"
         (work / ini).write_text("audio_latency=63\naudio_latency_max=187\n", encoding="utf-8")
         audio_draw = records(exe, ini, "--audio-ceiling").audio_draw

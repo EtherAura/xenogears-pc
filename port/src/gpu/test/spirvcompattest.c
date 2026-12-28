@@ -477,6 +477,9 @@ static size_t checkEnded(const char* name, const uint32_t* in, size_t inN, const
 }
 
 int main(void) {
+    /* Some phone drivers refuse every lighting pass if the main module gets too large. */
+    size_t lightWords = sizeof xgSpv_light_comp / sizeof xgSpv_light_comp[0];
+    CHECK(lightWords < 80000, "light.comp: %zu words, expected fewer than 80000", lightWords);
     madeUp();
     validate = haveSpirvVal();
     madeUpEnded();

@@ -73,6 +73,7 @@ struct XgMovie {
     int identity[5];        /* the movie they were looked up for (regionalMovieIdentity) */
     int identified;
     int audible;
+    int openFailed; /* until the next start, even across a pause */
     int recording;
     int16_t* rec;
     size_t recFrames, recCap;
@@ -99,14 +100,13 @@ static void leave(XgMovie* m) {
 /* ---- the movie's audio stream ---------------------------------------------------------------- */
 
 static SDL_AudioStream* stream;
-static int streamTried;
 
-static SDL_AudioStream* openStream(void) {
-    if (!streamTried) {
-        streamTried = 1;
+static SDL_AudioStream* openStream(XgMovie* m) {
+    if (stream == NULL && !m->openFailed) {
         SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, XG_MOVIE_RATE};
         stream = xgTapOpen(&spec); /* the device's, or a recording's (audiotap.h) */
         if (stream == NULL) {
+            m->openFailed = 1;
             fprintf(stderr, "extras: gallery: no audio device: %s\n", SDL_GetError());
         }
     }
@@ -126,7 +126,7 @@ void xgMovieAudioStop(void) {
 /* The world's SPU output (44.1 kHz stereo). */
 static void sink(void* user, const int16_t* frames, uint32_t count) {
     XgMovie* m = user;
-    if (m->audible && openStream() != NULL) {
+    if (m->audible && openStream(m) != NULL) {
         int volume = settingsInt("volume", 100);
         volume = volume < 0 ? 0 : volume > 100 ? 100 : volume;
         SDL_SetAudioStreamGain(stream, (float)(volume * volume) / 10000.0f);
@@ -221,6 +221,7 @@ int xgMovieStart(XgMovie* m, int streamNo, int offset, int first, int last, int 
     }
     m->frame = 0;
     m->playing = 0;
+    m->openFailed = 0;
     m->sinceFrame = 0;
     memset(m->caption, 0, sizeof m->caption);
     m->identified = 0;

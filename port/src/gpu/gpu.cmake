@@ -131,7 +131,11 @@ xg_gpu_shader(dof.comp dof_pair.comp -DDOF_COMPOSITE -DPAIR_COMPOSITE)
 # A painted view's scale at its scene's end, for the hi-res copies and the 1x wide target.
 xg_gpu_shader(scene_cover.comp scene_cover.comp)
 xg_gpu_shader(scene_cover.comp scene_cover_native.comp -DNATIVE)
-xg_gpu_shader(light.comp light.comp)
+# Some phone drivers refuse every pass if the main lighting module grows too large.
+# Build the fog and particle passes with particles by place separately. The paired
+# draw keeps both variants in light_pair.comp.
+xg_gpu_shader(light.comp light.comp -DNO_PARTICLE_PLACE)
+xg_gpu_shader(light.comp light_places.comp -DPLACE_PASSES)
 xg_gpu_shader(light.comp light_pair.comp -DPAIR_COMPOSITE)
 xg_gpu_shader(light.comp light_lamps.comp -DLAMP_PASSES)
 xg_gpu_shader(hires_util.frag hires_util.frag)

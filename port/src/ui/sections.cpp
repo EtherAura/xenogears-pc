@@ -250,7 +250,7 @@ void headers(const char* const* names, int count) {
 
 // A line saying how an action went: green, or red for a failure.
 struct Message {
-    char text[1200];
+    char text[CD_ERROR_SIZE]; // (whole for a refused image's, which may name a long path: setRefused)
     bool error;
     int serial; // l10nSerial() when `text` was formatted
     void clear() {
@@ -263,12 +263,17 @@ struct Message {
         if (stale()) clear();
     }
     void vset(bool failed, bool quiet, const char* fmt, va_list ap) {
-        char log[sizeof(text)];
+        char log[sizeof(text)], shown[sizeof(text)];
         va_list again;
         va_copy(again, ap);
         vsnprintf(log, sizeof(log), fmt, again); // the log in English (scripts read it)
         va_end(again);
-        vsnprintf(text, sizeof(text), tr(fmt), ap); // the screen in the menu's language
+        vsnprintf(shown, sizeof(shown), tr(fmt), ap); // the screen in the menu's language
+        put(failed, quiet, log, shown);
+    }
+    // `log` for stderr and `shown` for the screen, each as it is.
+    void put(bool failed, bool quiet, const char* log, const char* shown) {
+        snprintf(text, sizeof(text), "%s", shown);
         error = failed;
         serial = l10nSerial();
         if (!quiet) {
@@ -308,6 +313,15 @@ const char* shownPath(const char* path) {
 #else
     return path;
 #endif
+}
+
+// An image the verifier refused with `why` (cd/verify.h): the log says that as it is, in English, and the screen the
+// same in the menu's language (cd/setup.h cdSetupRefusalText has the rest).
+void setRefused(Message& msg, bool quiet, const char* first, const char* other, const CdImageInfo* info,
+                const char* why) {
+    char shown[sizeof msg.text];
+    cdSetupRefusalText(first, other, info, why, shownPath, shown, sizeof shown);
+    msg.put(true, quiet, why, shown);
 }
 
 } // namespace
@@ -2161,9 +2175,12 @@ void audioSection() {
             char* path = japanesePaths[disc-1].sync(regionalSourcePath(disc));
             if (pathField("japanese-image", path, sizeof japanesePaths[0].text, 60+disc,
                           false, japaneseFilters, 2, "Use")) {
-                char why[1200] = ""; // a path cdSetupPath refuses leaves it as it is
+                char why[CD_ERROR_SIZE] = ""; // a path cdSetupPath refuses leaves it as it is
+                char absolute[4096] = "";     // what regionalSetSource checks, so what `why` names
+                cdSetupPath(path, absolute, sizeof absolute);
                 bool ok = regionalSetSource(disc, path, why, sizeof why);
-                regionalMsg[disc-1].set(!ok, "%s", why);
+                if (ok) regionalMsg[disc-1].set(false, "%s", why);
+                else setRefused(regionalMsg[disc-1], false, absolute, NULL, NULL, why);
                 if (ok) gameTextOtherDiscs(); // the names and Japanese text look for the discs again
             }
             if (battle || movies) hint("%s", regionalSourceStatus(disc));
@@ -2685,6 +2702,7 @@ void controlsSection() {
         opt::specRow("jp_controls_us");
     }
     opt::specRow("auto_run");
+    opt::specRow("equip_pages");
     opt::specRow("party_change_anywhere");
     if (row("Controller profile")) {
         const int profile = padProfilePort();
@@ -3653,9 +3671,9 @@ Message biosMsg, discMsg;
 // Why cdSwapSetOther refused `path` as the other disc, in `msg`.
 void otherDiscRefused(Message& msg, const char* path) {
     CdImageInfo info[2];
-    char why[1024];
+    char why[CD_ERROR_SIZE];
     if (cdVerifyPair(cdSwapPath(0), path, NULL, info, why, sizeof why)) msg.set(true, "%s cannot be read.", shownPath(path));
-    else msg.set(true, "%s", why);
+    else setRefused(msg, false, cdSwapPath(0), path, info, why);
 }
 
 #ifdef __ANDROID__
@@ -3741,7 +3759,7 @@ bool switchStartingImage();
 
 bool verifySetup(bool allowSwitch = false) {
     if (setup.other[0]) setup.keepOther = false; // emptied after this, the player emptied it
-    char why[1024];
+    char why[CD_ERROR_SIZE];
     char first[4096], other[4096];
     if (!cdSetupPath(setup.first, first, sizeof first) || !cdSetupPath(setup.other, other, sizeof other)) {
         setup.messageKind = DiscSetup::MSG_VERIFY;
@@ -3760,7 +3778,7 @@ bool verifySetup(bool allowSwitch = false) {
         gameTextFollowDisc(setup.info[0].mod, setup.info[0].language);
     } else if (!allowSwitch || !switchStartingImage()) {
         setup.messageKind = DiscSetup::MSG_VERIFY;
-        setup.message.set(true, "%s", why);
+        setRefused(setup.message, false, setup.first, setup.other, setup.info, why);
     }
     return setup.valid;
 }
@@ -3929,7 +3947,7 @@ void noSetupImages(bool quiet = false) {
 void refreshSetupMessages() {
     if (setup.message.stale()) {
         if (setup.messageKind == DiscSetup::MSG_VERIFY && setup.first[0]) {
-            char why[1024], first[4096], other[4096];
+            char why[CD_ERROR_SIZE], first[4096], other[4096];
             CdImageInfo info[2];
             if (!cdSetupPath(setup.first, first, sizeof first) || !cdSetupPath(setup.other, other, sizeof other)) {
                 setup.message.setQuiet(true, "Cannot resolve the image path. Use a complete path within 4095 bytes.");
@@ -3937,7 +3955,7 @@ void refreshSetupMessages() {
                 setup.message.setQuiet(false, "Image identity and file-table checks passed%s",
                                        other[0] ? tr(" for both discs") : "");
             } else {
-                setup.message.setQuiet(true, "%s", why);
+                setRefused(setup.message, true, first, other, info, why);
             }
         } else if (setup.messageKind == DiscSetup::MSG_NO_IMAGES) {
             noSetupImages(true);
@@ -5341,10 +5359,10 @@ void battleVoicesRow(const char* startingImage) {
         if (pathField("japanese-image", setup.japanese[disc - 1], sizeof setup.japanese[0], 71 + disc, false,
                       japaneseFilters, 2, "Use")) {
             CdImageInfo info;
-            char absolute[4096], why[1024];
+            char absolute[4096] = "", why[CD_ERROR_SIZE] = ""; // (a path cdSetupPath refuses leaves `why` as it is)
             if (!cdSetupPath(setup.japanese[disc - 1], absolute, sizeof absolute) ||
                 !cdVerifyImage(absolute, &info, why, sizeof why)) {
-                setup.japaneseMessage.set(true, "%s", why);
+                setRefused(setup.japaneseMessage, false, absolute, NULL, NULL, why);
             } else if (strcmp(info.region, "JP") != 0 || info.disc != disc) {
                 setup.japaneseMessage.set(true, "Choose Japanese Disc %d; selected %s Disc %d.", disc, info.region,
                                           info.disc);
@@ -5498,9 +5516,9 @@ void translationRow() {
         if (pathField("translation", setup.translation[d], sizeof setup.translation[d], 70 + d, false, discFilters, 2,
                       "Verify", true, true)) {
             CdImageInfo info;
-            char why[1024];
+            char why[CD_ERROR_SIZE];
             if (!cdVerifyTextImage(setup.translation[d], &info, why, sizeof why))
-                setup.translationMessage.set(true, "%s", why);
+                setRefused(setup.translationMessage, false, setup.translation[d], NULL, NULL, why);
             else if (info.disc != d + 1)
                 setup.translationMessage.set(true, "This is Disc %d, not Disc %d.", info.disc, d + 1);
             else if (info.mod != nullptr)

@@ -8,6 +8,9 @@
 #include "main/memory.h"
 #include "main/game_state.h"
 #include "main/dialog.h"
+#ifdef PLATFORM_PC
+#include "pc_gameplay.h"
+#endif
 
 extern u8 equipMenuLabelConfig[];  /* equip menu label config, 6 bytes per slot */
 extern s32 equipMenuCursorY[];
@@ -868,6 +871,12 @@ void runEquipMenu(u8 slot, u8 arg1, u8 isGear) {
         } else {
             changed = 0;
             switch (gMenuContext->m325_menuButton) {
+#ifdef PLATFORM_PC
+            case 9:
+            case 10:
+                page = pcListPage(page, count, gMenuContext->m325_menuButton);
+                break;
+#endif
             case 5:
                 restoreEquipment(slot, isGear);
                 drawList = 0;

@@ -355,8 +355,10 @@ def check_output(out: Path, force: bool, inputs: list[Path]) -> Path:
 def write_image(source: Path, sectors: dict[int, bytes], out: Path, cue: Path,
                 check: Callable[[Path], None] | None = None) -> None:
     """The source with these sectors in place of its own. Both files get their names only once they are whole and
-    `check`, given the new .bin under its temporary name, has not raised; and both or neither: when the second cannot
-    have its name, the files that were there (--force) are there again."""
+    `check`, given the new .bin under its temporary name, has not raised; and both or neither, whatever raises here,
+    KeyboardInterrupt too: until the .cue has its name, the files that were there (--force) are there again; from then
+    on the new ones stay, though the exception still comes through. A second interruption, during that clean-up, can
+    leave the earlier .bin under its .old name."""
     new_out, new_cue = (path.with_name(f".{path.name}.{os.getpid()}.part") for path in (out, cue))
     old_out = out.with_name(f".{out.name}.{os.getpid()}.old")
     try:
@@ -369,17 +371,22 @@ def write_image(source: Path, sectors: dict[int, bytes], out: Path, cue: Path,
         if check:
             check(new_out)
         replaced = os.path.lexists(out)
-        if replaced:
-            os.replace(out, old_out)  # Set aside, not removed, until the .cue has its name too.
         try:
+            if replaced:
+                os.replace(out, old_out)  # Set aside, not removed, until the .cue has its name too.
             os.replace(new_out, out)
             os.replace(new_cue, cue)
-        except BaseException:
-            out.unlink(missing_ok=True)
-            if replaced:
+            old_out.unlink(missing_ok=True)
+        except BaseException as error:
+            # An interrupted rename may be done or not: the files tell. The .cue has its name once its temporary one is
+            # gone, unless that was gone before the rename.
+            if not os.path.lexists(new_cue) and not isinstance(error, FileNotFoundError):
+                old_out.unlink(missing_ok=True)
+            elif not replaced:
+                out.unlink(missing_ok=True)
+            elif os.path.lexists(old_out):
                 os.replace(old_out, out)
             raise
-        old_out.unlink(missing_ok=True)
     finally:
         new_out.unlink(missing_ok=True)
         new_cue.unlink(missing_ok=True)

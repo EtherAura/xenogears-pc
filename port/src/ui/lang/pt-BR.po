@@ -11220,6 +11220,19 @@ msgstr ""
 "online usa o original. Desativado: o original, segure o botão para correr."
 
 #: port/src/ui/options.cpp
+msgid "Page through equipment"
+msgstr "Equipamento por páginas"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On the Equip screens, L1 and R1 move a page at a time through the open "
+"list, as in the item list. Off: the original, one line at a time."
+msgstr ""
+"Nas telas de equipamento, pressione L1 ou R1 para percorrer a lista aberta "
+"uma página por vez, como na lista de itens. Com a opção desativada, você "
+"percorre a lista uma linha por vez, como no original."
+
+#: port/src/ui/options.cpp
 msgid "Party change (experimental)"
 msgstr "Alterar grupo (experimental)"
 
@@ -15205,12 +15218,29 @@ msgid "A directory points outside the Xenogears file table."
 msgstr "Um diretório aponta para fora da tabela de arquivos de Xenogears."
 
 #: port/src/cd/verify.c
+msgid "Choose a Xenogears .cue image (or a raw 2352-byte .bin)."
+msgstr "Escolha uma imagem .cue de Xenogears (ou um .bin bruto de 2352 bytes)."
+
+#: port/src/cd/verify.c
 msgid "This is a US disc; this game build requires JP images."
 msgstr "Este é um disco US; esta build do jogo requer imagens JP."
 
 #: port/src/cd/verify.c
 msgid "This is a JP disc; this game build requires US images."
 msgstr "Este é um disco JP; esta build do jogo requer imagens US."
+
+#: port/src/cd/verify.c
+msgid ""
+"The two images have different regions. Choose both discs from the same "
+"release."
+msgstr ""
+"As duas imagens são de regiões diferentes. Escolha os dois discos da mesma "
+"versão."
+
+#: port/src/cd/verify.c
+msgid "Both images are the same disc number. Choose Disc 1 and Disc 2."
+msgstr ""
+"As duas imagens têm o mesmo número de disco. Escolha o Disco 1 e o Disco 2."
 
 #: port/src/gpu/hires.c port/src/gpu/hires.c
 #, c-format

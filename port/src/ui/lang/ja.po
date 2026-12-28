@@ -10563,6 +10563,18 @@ msgstr ""
 "フィールドでは、ボタンを押さなくてもパーティが走ります。生身でもギアでも同じです。走るボタン(キャンセル)を押している間は歩き、ジャンプも短くなります。ゲームが走れなくしている部屋はそのままで、オンライン対戦では原作どおりです。オフで原作どおり、ボタンを押している間だけ走ります。"
 
 #: port/src/ui/options.cpp
+msgid "Page through equipment"
+msgstr "装備リストのページ送り"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On the Equip screens, L1 and R1 move a page at a time through the open "
+"list, as in the item list. Off: the original, one line at a time."
+msgstr ""
+"装備画面でリストを開いているときに、アイテムリストと同じように L1 と R1 で 1 ページずつ移動できます。オフでは原作どおり 1 "
+"行ずつ移動します。"
+
+#: port/src/ui/options.cpp
 msgid "Party change (experimental)"
 msgstr "パーティ変更(試験機能)"
 
@@ -14159,12 +14171,26 @@ msgid "A directory points outside the Xenogears file table."
 msgstr "ゼノギアスのファイルテーブルの範囲外を指すディレクトリがあります。"
 
 #: port/src/cd/verify.c
+msgid "Choose a Xenogears .cue image (or a raw 2352-byte .bin)."
+msgstr "ゼノギアスの .cue イメージ（または2352バイトのRAWセクタの .bin）を選んでください。"
+
+#: port/src/cd/verify.c
 msgid "This is a US disc; this game build requires JP images."
 msgstr "これは US のディスクです。このビルドのゲームには JP のイメージが必要です。"
 
 #: port/src/cd/verify.c
 msgid "This is a JP disc; this game build requires US images."
 msgstr "これは JP のディスクです。このビルドのゲームには US のイメージが必要です。"
+
+#: port/src/cd/verify.c
+msgid ""
+"The two images have different regions. Choose both discs from the same "
+"release."
+msgstr "2つのイメージの地域が違います。同じ版のディスクを2枚とも選んでください。"
+
+#: port/src/cd/verify.c
+msgid "Both images are the same disc number. Choose Disc 1 and Disc 2."
+msgstr "2つのイメージのディスク番号が同じです。ディスク 1 とディスク 2 を選んでください。"
 
 #: port/src/gpu/hires.c port/src/gpu/hires.c
 #, c-format

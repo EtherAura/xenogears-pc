@@ -219,6 +219,23 @@ static const char* containerReason(const char* file, const char* why) {
     return strncmp(why + 4 + n, ": ", 2) == 0 ? why + 4 + n + 2 : NULL;
 }
 
+void cdSetupRefusalText(const char* first, const char* other, const CdImageInfo* info, const char* why,
+                        const char* (*nameOf)(const char* path), char* out, size_t size) {
+    if (out == NULL || size == 0) return;
+    /* cdVerifyPair opens the other image once it has the first one's identity. */
+    const char* path = other && *other && info && info[0].region[0] ? other : first;
+    const char* reason = NULL;
+    char file[4096];
+    /* (a cue sheet's "cd: SHEET: track 2 has no INDEX 01" is the disc reader's own) */
+    if (path && !hasExtension(path, "cue")) {
+        reason = containerReason(path, why);
+        /* "<file>#2": the message names the file alone. (0: no disc's number, which the disc reader says itself) */
+        if (reason == NULL && cdImagePathDisc(path, file, sizeof file) > 0) reason = containerReason(file, why);
+    }
+    if (reason != NULL) cdSetupSkipLine(nameOf ? nameOf(path) : path, CD_REFUSED_OTHER, reason, out, size);
+    else snprintf(out, size, "%s", l10nText(why));
+}
+
 /* `why`, the verifier's reason against the image at `path`, without the path the disc reader's own messages name.
  * "cd: PATH: ..." is a container's, which stands without it. Any other "cd: PATH ..." (no disc image, no whole number of
  * sectors) is a file's alone, told only of one with Xenogears' identity (CD_REFUSED_OTHER): a copy cut short, in

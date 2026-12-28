@@ -84,12 +84,21 @@ static const char* const containerReasons[CONTAINER_REASONS] = {
     "out of memory opening the disc image",
 };
 
+/* What cdVerifyPair says of two images that are no pair, or of no image at all (cd/verify.c), in English. */
+enum { OTHER_REGION, SAME_DISC, NO_PATH, PAIR_REASONS };
+static const char* const pairReasons[PAIR_REASONS] = {
+    "The two images have different regions. Choose both discs from the same release.",
+    "Both images are the same disc number. Choose Disc 1 and Disc 2.",
+    "Choose a Xenogears .cue image (or a raw 2352-byte .bin).",
+};
+
 const char* l10nText(const char* english);
 const char* l10nText(const char* english) {
-    static char translated[REASONS + CONTAINER_REASONS][256];
+    enum { FIXED = REASONS + CONTAINER_REASONS };
+    static char translated[FIXED + PAIR_REASONS][256];
     if (strstr(english, "it is not Xenogears")) return FOREIGN_TRANSLATED;
-    for (int i = 0; translating && i < REASONS + CONTAINER_REASONS; i++) {
-        const char* reason = i < REASONS ? reasons[i] : containerReasons[i - REASONS];
+    for (int i = 0; translating && i < FIXED + PAIR_REASONS; i++) {
+        const char* reason = i < REASONS ? reasons[i] : i < FIXED ? containerReasons[i - REASONS] : pairReasons[i - FIXED];
         if (strcmp(english, reason) != 0) continue;
         snprintf(translated[i], sizeof translated[i], "%s%s", REASON_TRANSLATED, reason);
         return translated[i];
@@ -961,6 +970,154 @@ static int containerReasonChecks(const char* root) {
     return 0;
 }
 
+/* ---- an image the player chose, refused (cdSetupRefusalText) ---- */
+
+/* Whether cdVerifyPair refuses the two (other NULL: the first alone) with `log`, in English in every language, and the
+ * screen shows that as `start` and `reason`, the reason translated where `known`. */
+static int refusedWith(const char* first, const char* other, const char* region, const char* log, const char* start,
+                       const char* reason, int known) {
+    CdImageInfo info[2];
+    char why[CD_ERROR_SIZE], text[CD_ERROR_SIZE], want[CD_ERROR_SIZE];
+    int ok = 1;
+    for (int on = 0; on < 2; on++) {
+        translating = on;
+        int refused = !cdVerifyPair(first, other, region, info, why, sizeof why);
+        cdSetupRefusalText(first, other, info, why, NULL, text, sizeof text);
+        translating = 0;
+        snprintf(want, sizeof want, "%s%s%s", start, on && known ? REASON_TRANSLATED : "", reason);
+        if (refused && !strcmp(why, log) && !strcmp(text, want)) continue;
+        fprintf(stderr, "translating %d, refused %d: \"%s\" shown as \"%s\", not \"%s\"\n", on, refused, why, text, want);
+        ok = 0;
+    }
+    return ok;
+}
+
+/* The same for the container `file` (its path as the disc reader says it) among the two, NAME what the screen calls it. */
+static int containerRefusedWith(const char* first, const char* other, const char* file, const char* name,
+                                const char* reason, int known) {
+    char log[CD_ERROR_SIZE], start[300];
+    snprintf(log, sizeof log, "cd: %s: %s", file, reason);
+    snprintf(start, sizeof start, "%s: ", name);
+    return refusedWith(first, other, NULL, log, start, reason, known);
+}
+
+/* A message of the disc reader's own about the image at `path`, which it names: shown as it is in every language. */
+static int shownAsItIs(const char* path, const char* words) {
+    CdImageInfo info;
+    char why[CD_ERROR_SIZE], text[CD_ERROR_SIZE];
+    translating = 1;
+    int refused = !cdVerifyImage(path, &info, why, sizeof why);
+    cdSetupRefusalText(path, NULL, NULL, why, NULL, text, sizeof text);
+    translating = 0;
+    if (refused && !strncmp(why, "cd: ", 4) && strstr(why, words) && !strcmp(text, why)) return 1;
+    fprintf(stderr, "%s, refused %d: \"%s\" shown as \"%s\"\n", path, refused, why, text);
+    return 0;
+}
+
+/* What the screen says of a refused image or pair, by files in root/chosen, removed afterwards. */
+static int refusalChecks(const char* root) {
+    enum { US1, US2, JP2, DAMAGED, CUT, EMPTY, PART, TWO, VALUE, SHEET, FILES };
+    static const char* const names[FILES] = {"us1.bin", "us2.bin", "jp2.bin", "damaged.bin", "cut.bin", "empty.pbp",
+                                             "part.pbp", "two.pbp", "value.chd", "sheet.cue"};
+    char dir[1024], at[FILES][1100], path[1200], text_[64];
+    snprintf(dir, sizeof dir, "%s/chosen", root); CHECK(SDL_CreateDirectory(dir));
+    for (int i = 0; i < FILES; i++) snprintf(at[i], sizeof at[i], "%s/%s", dir, names[i]);
+    fixture(1, 0); CHECK(save(at[US1], sizeof image) && save(at[CUT], sizeof image - 100));
+    memset(sector(43), 0, 2048); CHECK(save(at[DAMAGED], sizeof image));
+    fixture(2, 0); CHECK(save(at[US2], sizeof image));
+    fixture(2, 1); CHECK(save(at[JP2], sizeof image));
+    CHECK(refusedContainer(at[EMPTY], NO_PBP_DISC) && refusedContainer(at[PART], PBP_CUT_SHORT));
+    CHECK(refusedContainer(at[VALUE], BAD_CHD));
+    CHECK(text(at[SHEET], "FILE \"us1.bin\" BINARY\n  TRACK 01 MODE2/2352\n"));
+    /* The first of the two is no PSISOIMG0000 (its place in pbpOfTwo's file), the second US Disc 2. */
+    CHECK(pbpOfTwo(at[TWO]) && patch(at[TWO], 0x100 + 0x1000, "NPUMDIMG0000", 12));
+
+    /* The verifier's own: no pair, no image, and one of the two whichever it is. */
+    const struct {
+        const char *first, *other, *region, *reason;
+    } own[] = {
+        {at[US1], at[JP2], NULL, pairReasons[OTHER_REGION]}, {at[US1], at[US1], "US", pairReasons[SAME_DISC]},
+        {"", "", "US", pairReasons[NO_PATH]}, {at[DAMAGED], NULL, "US", reasons[NO_CNF]},
+        {at[DAMAGED], at[EMPTY], "US", reasons[NO_CNF]}, {at[US1], at[DAMAGED], "US", reasons[NO_CNF]},
+        {at[US1], at[EMPTY], "JP", reasons[US_DISC]},
+    };
+    for (size_t i = 0; i < SDL_arraysize(own); i++)
+        EXPECTF(refusedWith(own[i].first, own[i].other, own[i].region, own[i].reason, "", own[i].reason, 1),
+                "the verifier's own, case %d", (int)i);
+
+    /* A container by its file's name, that of the one refused. */
+    const char *none = containerReasons[NO_PBP_DISC], *part = containerReasons[PBP_CUT_SHORT];
+    EXPECT(containerRefusedWith(at[EMPTY], NULL, at[EMPTY], "empty.pbp", none, 1));
+    EXPECT(containerRefusedWith(at[EMPTY], at[US2], at[EMPTY], "empty.pbp", none, 1));
+    EXPECT(containerRefusedWith(at[EMPTY], at[PART], at[EMPTY], "empty.pbp", none, 1));
+    EXPECT(containerRefusedWith(at[US1], at[EMPTY], at[EMPTY], "empty.pbp", none, 1));
+    EXPECT(containerRefusedWith(at[US1], at[PART], at[PART], "part.pbp", part, 1));
+    /* Two discs of one file, which the message names alike: "#N" says which. */
+    snprintf(path, sizeof path, "%s#2", at[TWO]);
+    EXPECT(containerRefusedWith(path, at[TWO], at[TWO], "two.pbp", containerReasons[PSP_GAME], 1));
+    snprintf(path, sizeof path, "%s#1", at[TWO]);
+    EXPECT(containerRefusedWith(at[US1], path, at[TWO], "two.pbp#1", containerReasons[PSP_GAME], 1));
+    /* A reason with a value in it stays English. */
+    EXPECT(containerRefusedWith(at[US1], at[VALUE], at[VALUE], "value.chd", "the .chd cannot be read (invalid data)", 0));
+
+#ifdef __linux__
+    /* A path longer than 1023 bytes: the reason is whole, so it is found. (The folders: 6 of 200 characters.) */
+    char deep[4000], file[4096];
+    size_t n = (size_t)snprintf(deep, sizeof deep, "%s", dir);
+    for (int i = 0; i < 6; i++) n += (size_t)snprintf(deep + n, sizeof deep - n, "/%0200d", i);
+    CHECK(SDL_CreateDirectory(deep));
+    snprintf(file, sizeof file, "%s/part.pbp", deep); CHECK(refusedContainer(file, PBP_CUT_SHORT));
+    EXPECT(containerRefusedWith(file, NULL, file, "part.pbp", part, 1));
+    EXPECT(containerRefusedWith(at[US1], file, file, "part.pbp", part, 1));
+    CHECK(SDL_RemovePath(file));
+    snprintf(file, sizeof file, "%s/gone.bin", deep);
+    EXPECT(shownAsItIs(file, "/gone.bin: ")); /* (whole too) */
+    for (int i = 0; i < 6; i++) {
+        CHECK(SDL_RemovePath(deep));
+        *strrchr(deep, '/') = '\0';
+    }
+#endif
+
+    /* The disc reader's own messages, two of them worded as a container's are ("cd: FILE: ..."). */
+    snprintf(path, sizeof path, "%s/gone.bin", dir);
+    EXPECT(shownAsItIs(path, "cannot open "));
+    EXPECT(shownAsItIs(at[CUT], "/chosen/cut.bin"));
+    EXPECT(shownAsItIs(at[SHEET], "sheet.cue: track 1 has no INDEX 01"));
+    snprintf(path, sizeof path, "%s#7", at[TWO]);
+    EXPECT(shownAsItIs(path, "two.pbp: no disc 7 "));
+
+    /* Any other reason as it is, never a format; and no more than fits. */
+    static const char* const unknown[] = {"100%s of %d%n, 5%", "%", "", "cd: ", "cd: /xg/b.pbp", "cd: /xg/b.pbp:"};
+    char line[1024];
+    translating = 1;
+    for (size_t i = 0; i < SDL_arraysize(unknown); i++) {
+        cdSetupRefusalText("/xg/b.pbp", NULL, NULL, unknown[i], NULL, line, sizeof line);
+        EXPECTF(!strcmp(line, unknown[i]), "\"%s\" shown as \"%s\"", unknown[i], line);
+    }
+    cdSetupRefusalText(NULL, NULL, NULL, pairReasons[NO_PATH], NULL, line, sizeof line);
+    EXPECTF(!strncmp(line, REASON_TRANSLATED, strlen(REASON_TRANSLATED)), "\"%s\"", line);
+    memset(text_, 'x', sizeof text_);
+    cdSetupRefusalText("/xg/b.pbp", NULL, NULL, "cd: /xg/b.pbp: 100%s", NULL, text_, 9);
+    EXPECT(!strcmp(text_, "b.pbp: 1") && text_[9] == 'x');
+    cdSetupRefusalText("/xg/b.pbp", NULL, NULL, "100%s", NULL, text_, 3);
+    EXPECT(!strcmp(text_, "10") && text_[3] == 'b'); /* (what the call before left there) */
+
+    /* A file with no name in its path (the Android app's) by the name it was given. */
+    givenCount = 0;
+    give(60001, "PS1/One.pbp");
+    char why[256], want[256];
+    snprintf(why, sizeof why, "cd: /proc/self/fd/60001: %s", none);
+    snprintf(want, sizeof want, "One.pbp: %s%s", REASON_TRANSLATED, none);
+    cdSetupRefusalText("/proc/self/fd/60001", NULL, NULL, why, givenName, line, sizeof line);
+    EXPECTF(!strcmp(line, want), "\"%s\"", line);
+    translating = 0;
+
+    for (int i = 0; i < FILES; i++) CHECK(SDL_RemovePath(at[i]));
+    CHECK(SDL_RemovePath(dir));
+    CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
+    return 0;
+}
+
 /* The drive's functions swap.c would want (not used here). */
 int cdChangeDisc(const char* p) { (void)p; return 1; }
 int cdInsertDisc(const char* p) { (void)p; return 1; }
@@ -1153,6 +1310,7 @@ int main(int argc, char** argv) {
     CHECK(skips == 0 && more == 0 && besideIso == 0 && besideCue == 0);
     if (reasonChecks(root) != 0) return 1;
     if (containerReasonChecks(root) != 0) return 1;
+    if (refusalChecks(root) != 0) return 1;
     if (leftOutCopyChecks(root) != 0) return 1;
 
     /* A .chd or .pbp its reader refused is listed as other, with the reader's reason, in a folder without sheets

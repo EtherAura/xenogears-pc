@@ -28,9 +28,7 @@ int cdReadExeTables(CdDisc* disc, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t di
 
 CdDisc* discOpen(const char* path);
 int discIsJapanese(CdDisc* disc);
-/* This thread's last open failure, in English: a container's is "cd: FILE: " and its reader's reason. Both are whole in
- * CD_ERROR_SIZE bytes (disc.c refuses a path longer than 2047). */
-enum { CD_ERROR_SIZE = 2048 + 600 };
+/* This thread's last open failure, in English, at most CD_ERROR_SIZE bytes (verify.h, whose `why` it is). */
 const char* discLastError(void);
 void discClose(CdDisc* disc);
 void discWarm(const CdDisc* disc); /* its files into the system's file cache, in the background (once per path) */

@@ -485,7 +485,7 @@ int cdReadExeTables(CdDisc* d, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[
 static int verifyAs(const char* path, int textSource, CdImageInfo* info, char* why, size_t size) {
     memset(info, 0, sizeof(*info));
     if (!path || !*path)
-        return error(why, size, "Choose a Xenogears .cue image (or a raw 2352-byte .bin).");
+        return error(why, size, N_("Choose a Xenogears .cue image (or a raw 2352-byte .bin)."));
     CdDisc* d = discOpen(path);
     if (!d) return error(why, size, discLastError());
     uint8_t table[CD_FILE_TABLE_BYTES], dirs[CD_DIRECTORY_BYTES];
@@ -514,9 +514,10 @@ int cdVerifyPair(const char* first, const char* other, const char* region, CdIma
     if (!cdVerifyImage(other, &info[1], why, size))
         return 0;
     if (strcmp(info[0].region, info[1].region))
-        return error(why, size, "The two images have different regions. Choose both discs from the same release.");
+        return error(why, size,
+                     N_("The two images have different regions. Choose both discs from the same release."));
     if (info[0].disc == info[1].disc)
-        return error(why, size, "Both images are the same disc number. Choose Disc 1 and Disc 2.");
+        return error(why, size, N_("Both images are the same disc number. Choose Disc 1 and Disc 2."));
     return 1;
 }
 /* The disc digit of a delimited "cd1"/"disc2" (either case) at `p` in a file name, after a '-', '_' or ' ' and

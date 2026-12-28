@@ -10486,6 +10486,17 @@ msgstr ""
 "隊伍在場景中不需按住按鈕就會奔跑，徒步或搭乘機甲時皆然。按住奔跑按鈕（取消）則改為步行，並做出較短的跳躍。遊戲不允許奔跑的房間維持不變，線上遊玩則使用原版的操作。關閉：原版的操作，按住按鈕才會奔跑。"
 
 #: port/src/ui/options.cpp
+msgid "Page through equipment"
+msgstr "裝備清單翻頁"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On the Equip screens, L1 and R1 move a page at a time through the open "
+"list, as in the item list. Off: the original, one line at a time."
+msgstr ""
+"在裝備畫面開啟清單後，可以像在道具清單中一樣，按 L1 或 R1 一次翻一頁。關閉後和原版一樣，一次只能移動一行。"
+
+#: port/src/ui/options.cpp
 msgid "Party change (experimental)"
 msgstr "更換隊員（實驗性）"
 
@@ -14009,12 +14020,26 @@ msgid "A directory points outside the Xenogears file table."
 msgstr "有目錄指向 Xenogears 檔案表之外。"
 
 #: port/src/cd/verify.c
+msgid "Choose a Xenogears .cue image (or a raw 2352-byte .bin)."
+msgstr "請選擇 Xenogears 的 .cue 映像檔（或 2352 位元組原始磁區的 .bin）。"
+
+#: port/src/cd/verify.c
 msgid "This is a US disc; this game build requires JP images."
 msgstr "這是 US 光碟；此遊戲組建需要 JP 映像檔。"
 
 #: port/src/cd/verify.c
 msgid "This is a JP disc; this game build requires US images."
 msgstr "這是 JP 光碟；此遊戲組建需要 US 映像檔。"
+
+#: port/src/cd/verify.c
+msgid ""
+"The two images have different regions. Choose both discs from the same "
+"release."
+msgstr "兩個映像檔的地區不同。請選擇同一版本的兩片光碟。"
+
+#: port/src/cd/verify.c
+msgid "Both images are the same disc number. Choose Disc 1 and Disc 2."
+msgstr "兩個映像檔的光碟編號相同。請選擇光碟 1 和光碟 2。"
 
 #: port/src/gpu/hires.c port/src/gpu/hires.c
 #, c-format

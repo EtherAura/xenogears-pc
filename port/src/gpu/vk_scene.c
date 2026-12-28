@@ -41,6 +41,7 @@
 #include "dof_pair.comp.spv.h"
 #include "light.comp.spv.h"
 #define lightCompSpv xgSpv_light_comp
+#include "light_places.comp.spv.h"
 #include "light_pair.comp.spv.h"
 #include "light_lamps.comp.spv.h"
 #include "scene_cover.comp.spv.h"
@@ -264,7 +265,7 @@ static VkPipeline sceneWaterPipeline(VkComputePipelineCreateInfo ci, int32_t pas
     return sceneLightSpec(ci, pass, VK_FALSE, VK_TRUE, VK_FALSE);
 }
 
-/* A pass of light.comp with particles by place, which no other pipeline has. */
+/* Particles by place in light_places.comp, or the paired draw in light_pair.comp. */
 static VkPipeline scenePlacePipeline(VkComputePipelineCreateInfo ci, int32_t pass) {
     const int32_t values[] = {pass, VK_TRUE}; /* ONLY_PASS, PARTICLE_PLACE */
     const VkSpecializationMapEntry entries[] = {{0, 0, sizeof(int32_t)}, {3, sizeof(int32_t), sizeof(int32_t)}};
@@ -347,13 +348,17 @@ static int SDLCALL sceneCompileLightA(void* arg) {
     VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .pName = "main"};
+    ci.layout = vk.scene.lightLayout;
     if (!closingDevice()) {
         ci.stage.module = shaderModule(lightCompSpv, sizeof(lightCompSpv));
-        ci.layout = vk.scene.lightLayout;
         for (int32_t pass = 0; pass < 16 && !closingDevice(); pass++) {
             if (!lightWantSpecialize(pass)) continue;
             p->lightOnly[pass] = scenePassPipeline(ci, pass);
         }
+        vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+    }
+    if (!closingDevice()) {
+        ci.stage.module = shaderModule(xgSpv_light_places_comp, sizeof(xgSpv_light_places_comp));
         if (!closingDevice()) p->lightFogPlace = scenePlacePipeline(ci, LIGHT_FOG);
         if (!closingDevice()) p->lightFogPartialPlace = scenePlacePipeline(ci, LIGHT_FOG_PARTIAL);
         if (!closingDevice()) p->particlePlace = scenePlacePipeline(ci, 20);
@@ -580,8 +585,7 @@ static void sceneCompile(ScenePipelines* p) {
     if (tLightB) SDL_WaitThread(tLightB, NULL);
     if (tPairA) SDL_WaitThread(tPairA, NULL);
     if (tPairB) SDL_WaitThread(tPairB, NULL);
-    /* Only compile the unspecialized light uber-shader when at least one pass
-     * lacks a dedicated pipeline (avoids compiling the entire 30-pass module). */
+    /* Only compile the general light pipeline if a main pass lacks its own. */
     int lightMissing = 0;
     for (int32_t pass = 0; pass < LIGHT_PASS_COUNT; pass++)
         if (!p->lightOnly[pass]) { lightMissing = 1; break; }

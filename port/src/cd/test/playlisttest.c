@@ -4,6 +4,7 @@
 #include "system/engine.h"
 #include "system/gamedata.h"
 #include "system/hw.h"
+#include "system/ps1state.h"
 #include "system/release.h"
 #include "system/settings.h"
 #include "system/statefile.h"
@@ -149,6 +150,17 @@ int netplayConnect(const char* path) {
 void quitShutdown(int gpu) { (void)gpu; }
 void quitNow(void) { abort(); }
 int cardCommand(int argc, char** argv) { (void)argc; (void)argv; abort(); }
+/* --ps1-state-info's, which no case here runs. */
+const char* ps1StateRead(const char* path, Ps1StateBytes* file) { (void)path; (void)file; abort(); }
+const char* ps1StateInspect(const Ps1StateBytes* state, const uint8_t* exe, size_t exeSize, Ps1StateFacts* out) {
+    (void)state; (void)exe; (void)exeSize; (void)out;
+    abort();
+}
+uint8_t* portDataReadBoot(const char* image, const char* exe, uint32_t limit, uint32_t* bytes) {
+    (void)image; (void)exe; (void)limit; (void)bytes;
+    abort();
+}
+void settingsAbandon(void) { abort(); }
 int portDataNotice(char* text, size_t size) { (void)text; (void)size; return 0; }
 void gameTextFollowDisc(const char* name, const char* language) { (void)name; (void)language; }
 const PortDataReport* portDataReport(void) { static PortDataReport none; return &none; } /* the release */

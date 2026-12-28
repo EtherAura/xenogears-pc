@@ -11264,6 +11264,19 @@ msgstr ""
 "Original, zum Rennen die Taste halten."
 
 #: port/src/ui/options.cpp
+msgid "Page through equipment"
+msgstr "Ausrüstung durchblättern"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On the Equip screens, L1 and R1 move a page at a time through the open "
+"list, as in the item list. Off: the original, one line at a time."
+msgstr ""
+"Im Ausrüstungsmenü blätterst du mit L1 und R1 wie in der Gegenstandsliste "
+"seitenweise durch die geöffnete Liste. Ist die Option aus, scrollst du wie "
+"im Original Zeile für Zeile."
+
+#: port/src/ui/options.cpp
 msgid "Party change (experimental)"
 msgstr "Gruppe ändern (experimentell)"
 
@@ -15283,12 +15296,30 @@ msgstr ""
 "Xenogears-Dateitabelle."
 
 #: port/src/cd/verify.c
+msgid "Choose a Xenogears .cue image (or a raw 2352-byte .bin)."
+msgstr ""
+"Wähle ein .cue-Abbild von Xenogears (oder ein rohes .bin mit "
+"2352-Byte-Sektoren)."
+
+#: port/src/cd/verify.c
 msgid "This is a US disc; this game build requires JP images."
 msgstr "Das ist eine US-Disc; dieser Build des Spiels braucht JP-Abbilder."
 
 #: port/src/cd/verify.c
 msgid "This is a JP disc; this game build requires US images."
 msgstr "Das ist eine JP-Disc; dieser Build des Spiels braucht US-Abbilder."
+
+#: port/src/cd/verify.c
+msgid ""
+"The two images have different regions. Choose both discs from the same "
+"release."
+msgstr ""
+"Die beiden Abbilder haben verschiedene Regionen. Wähle beide Discs aus "
+"derselben Fassung."
+
+#: port/src/cd/verify.c
+msgid "Both images are the same disc number. Choose Disc 1 and Disc 2."
+msgstr "Beide Abbilder haben dieselbe Disc-Nummer. Wähle Disc 1 und Disc 2."
 
 #: port/src/gpu/hires.c port/src/gpu/hires.c
 #, c-format

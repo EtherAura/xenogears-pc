@@ -481,6 +481,65 @@ class ImageTests(unittest.TestCase):
                 self.out.unlink()
                 cue.unlink()
 
+    def test_an_interruption_among_the_renames_leaves_a_matching_pair(self):
+        """An exception just before or just after each rename and the removal of the file set aside: both files are what
+        they were, or both are new."""
+        module, cue = {"raw": self.module("raw", edited(RAW, 1))}, self.out.with_suffix(".cue")
+        known = {path.read_bytes(): path.name for path in self.dir.iterdir()}
+        P.rebuild("us", self.image, module, self.out, True, ENTRIES)
+        known |= {path.read_bytes(): f"the new {path.suffix}" for path in (self.out, cue)}
+        rename, remove = os.replace, Path.unlink
+
+        def run(there: tuple, at: int | None = None, after: bool = False, error: type = KeyboardInterrupt):
+            """The steps of a run over the files `there`, and what the folder holds then. at: the step that raises."""
+            for path in (self.out, cue):
+                path.unlink(missing_ok=True)
+                if path in there:
+                    path.write_text(f"my {path.name}")
+                    known[path.read_bytes()] = f"my {path.suffix}"
+            steps = []
+
+            def step(name, work, *args, **kw):
+                steps.append(name)
+                if len(steps) - 1 != at:
+                    return work(*args, **kw)
+                if after:
+                    work(*args, **kw)
+                raise error("stop")
+
+            def unlink(path, **kw):
+                return step("remove", remove, path, **kw) if path.suffix == ".old" else remove(path, **kw)
+
+            with mock.patch("os.replace", lambda *args: step(Path(args[1]).suffix, rename, *args)), \
+                    mock.patch.object(Path, "unlink", unlink), \
+                    contextlib.nullcontext() if at is None else self.assertRaisesRegex(error, "stop"):
+                P.rebuild("us", self.image, module, self.out, True, ENTRIES)
+            return steps, {path.name: known.get(path.read_bytes(), "something else") for path in self.dir.iterdir()}
+
+        inputs = {"disc.bin": "disc.bin", "raw.module": "raw.module"}
+        new = {**inputs, "new.bin": "the new .bin", "new.cue": "the new .cue"}
+        for there in ((), (self.out,), (cue,), (self.out, cue)):
+            steps, found = run(there)
+            self.assertEqual(steps, [".old"] * (self.out in there) + [".bin", ".cue", "remove"])
+            self.assertEqual(found, new)
+            before = {**inputs, **{path.name: f"my {path.suffix}" for path in there}}
+            for at, name in enumerate(steps):
+                for after in (False, True):
+                    for error in (KeyboardInterrupt, OSError):
+                        with self.subTest(there=[path.name for path in there], step=name, after=after, error=error.__name__):
+                            named = at > steps.index(".cue") or name == ".cue" and after
+                            self.assertEqual(run(there, at, after, error)[1], new if named else before)
+
+    def test_a_cue_that_is_gone_before_its_name_leaves_what_was_there(self):
+        """Its temporary file is not there, as after its rename; but it never had its name."""
+        module = {"raw": self.module("raw", edited(RAW, 1))}
+        self.out.write_text("my new.bin")
+        before = {path.name: path.read_bytes() for path in self.dir.iterdir()}
+        with self.assertRaises(FileNotFoundError):
+            P.rebuild("us", self.image, module, self.out, True, ENTRIES,
+                      lambda made: next(self.dir.glob(".new.cue.*.part")).unlink())
+        self.assertEqual({path.name: path.read_bytes() for path in self.dir.iterdir()}, before)
+
     def run_main(self, *argv) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

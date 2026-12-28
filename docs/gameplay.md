@@ -265,7 +265,10 @@ on foot or in a Gear. Hold the run button (the game's Cancel) to walk, and to
 make the shorter jump. Rooms where the game allows no running stay as they are.
 It starts off: hold the button to run, as on the PlayStation.
 
-**Party change (experimental)** is just below Auto-run. It starts off and is
+**Page through equipment**, on the same page: with a list open on the Equip
+screens, L1 and R1 move a page at a time, as they do in the item list. It starts off.
+
+**Party change (experimental)** is the next setting. It starts off and is
 always off online. With it on, hold L2 alone for half a second while on foot
 in a field to open Party Change. You must be free to act and the room must
 allow a swap. Save first. The option may still miss some rooms or points in

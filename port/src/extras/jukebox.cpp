@@ -206,7 +206,6 @@ struct State {
     double meterTime = 0;
 
     SDL_AudioStream* stream = nullptr;
-    bool streamTried = false;
     bool active = false; // the player renders (something plays, or a tail)
     int tailFrames = 0, silentFrames = 0; // rendered samples after the sequencer ends
     int song = -1;       // the Jukebox score playing (or last chosen)
@@ -702,9 +701,11 @@ XgJbEngine* makeEngine() {
 
 // ---- playing -----------------------------------------------------------------------------------------
 
-SDL_AudioStream* stream() {
-    if (!S->streamTried) {
-        S->streamTried = true;
+// Try once when a score, effect or movie starts. The frame pump only feeds an open stream.
+SDL_AudioStream* startOutput() {
+    S->active = true;
+    S->tailFrames = S->silentFrames = 0;
+    if (S->stream == nullptr) {
         SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, XG_JB_RATE};
         S->stream = xgTapOpen(&spec); // the device's, or a recording's (audiotap.h)
         if (S->stream == nullptr) {
@@ -759,9 +760,7 @@ bool startSong(int i, bool preview = false) {
     S->fadingOnce = false;
     S->musicRun = true;
     xgJbMute(S->player, muteMask());
-    S->active = true;
-    S->tailFrames = S->silentFrames = 0;
-    if (stream() != nullptr) {
+    if (startOutput() != nullptr) {
         SDL_ClearAudioStream(S->stream);
         setGain();
     }
@@ -786,6 +785,15 @@ void changePlayback(int mode) {
     savePlayback();
 }
 
+void stop() {
+    if (S->player != nullptr) {
+        xgJbStop(S->player);
+    }
+    S->movie = MovieFeed(); // what was already sent to SDL plays out
+    S->fadingOnce = false;
+    S->musicRun = false;
+}
+
 bool playEffect(int bank, int n) {
     if (bank < 0 || bank >= (int)S->effectBanks.size() || S->player == nullptr) {
         return false;
@@ -799,9 +807,11 @@ bool playEffect(int bank, int n) {
         error("Cannot read %s", placeName(b.at).c_str());
         return false;
     }
+    // Effects mix with playing audio. Drop anything left waiting by a failed open.
+    if (S->active && !S->stream) stop();
     std::vector<int> banks = effectBanks(data, n);
     if (!haveBanks(S->player, banks, b.at)) {
-        xgJbStop(S->player); // the music too: its banks may go
+        xgJbStopVoices(S->player); // the score's banks may go, but the movie feed continues
         S->musicRun = false;
         if (!loadBanks(S->player, banks, b.at)) {
             error("Effect bank %s: a sample bank it uses is not on the discs", placeName(b.at).c_str());
@@ -812,9 +822,7 @@ bool playEffect(int bank, int n) {
         return false;
     }
     S->effect = n;
-    S->active = true;
-    S->tailFrames = S->silentFrames = 0;
-    stream();
+    startOutput();
     return true;
 }
 
@@ -828,24 +836,13 @@ bool playMovie(int i) {
     S->song = -1;
     S->musicRun = false;
     S->effect = -1;
-    S->active = true;
-    S->tailFrames = S->silentFrames = 0;
-    if (stream() != nullptr) {
+    if (startOutput() != nullptr) {
         SDL_ClearAudioStream(S->stream);
     }
     const Movie& m = S->movies[(size_t)i];
     status("Playing movie %d's audio (disc %d, %02X/%03X)", m.file - 2, xgDiscNumber(S->discs[(size_t)m.disc]),
            MOVIE_DIR, m.file);
     return true;
-}
-
-void stop() {
-    if (S->player != nullptr) {
-        xgJbStop(S->player);
-    }
-    S->movie = MovieFeed(); // what is queued in the CD input plays out
-    S->fadingOnce = false;
-    S->musicRun = false;
 }
 
 // A voice can retain an envelope after its sample has stopped. Use actual
@@ -866,7 +863,7 @@ void pump() {
     if (S->player == nullptr) {
         return;
     }
-    if (S->active && stream() != nullptr) {
+    if (S->active && S->stream != nullptr) {
         int queued = SDL_GetAudioStreamQueued(S->stream) / 4;
         int target = (int)(QUEUE_AHEAD * XG_JB_RATE);
         if (queued < target) {

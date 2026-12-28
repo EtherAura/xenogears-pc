@@ -10,6 +10,7 @@
 #include "pc_pwrules.h"
 #include "pc_retail_heap.h"
 #include "pc_state.h"
+#include "system/gameplay.h"
 
 enum {
     PARTY_SLOT = 1, BILLY = 4, OTHER_CHARACTER = 1,
@@ -73,9 +74,14 @@ void unequipWeaponToInventory(u8 slot, u8 isGear);
 /* The builder draws the page after filtering. Supply headless presentation stubs. */
 static u16 textImage[0x3F6 / sizeof(u16)];
 static u8 emptyName[1];
+static int previewEntries = -1;
+static int invalidLookup;
 void* pcAllocTextImage(s32 size) { return textImage; }
 s32 freeHeap(void* ptr) { return 0; }
-u8* getWeaponName(s32 idx) { return emptyName; }
+u8* getWeaponName(s32 idx) {
+    if (previewEntries >= 0 && (idx < 20 || idx >= 20 + previewEntries)) invalidLookup = 1;
+    return emptyName;
+}
 u8* getAccessoryName(s32 idx) { return emptyName; }
 u8* getGearWeaponName(s32 idx) { return emptyName; }
 u8* getGearAccessoryName(s32 idx) { return emptyName; }
@@ -111,19 +117,17 @@ static int checkNameLabel(void) {
     return 0;
 }
 
-enum { NO_INPUT = 0xFF, DOWN = 1, UP = 3, ENTER = 4, CANCEL = 5 };
+enum { NO_INPUT = 0xFF, DOWN = 1, UP = 3, ENTER = 4, CANCEL = 5, R1 = 9, L1 = 10 };
 
-static const u8 previewButtons[] = {
-    NO_INPUT, ENTER, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
-    UP, NO_INPUT, CANCEL, NO_INPUT, CANCEL,
-};
-static struct EquipPreview {
+struct EquipPreview {
     s32 row, page;
     u16 attack;
     u8 weapon, pointerVisible, slotCursorEnabled;
     int idsUnchanged, countsUnchanged;
-} previewFrames[sizeof(previewButtons)];
-static size_t previewFrame;
+};
+static const u8* previewButtons;
+static struct EquipPreview* previewFrames;
+static size_t previewFrame, previewLength;
 static s32 pointerRow, pointerPage;
 static u8 previewInventoryIds[sizeof(gameState.m1D9C_inventory1Ids)];
 static u8 previewInventoryCounts[sizeof(gameState.m1D38_inventory1Counts)];
@@ -131,7 +135,7 @@ static MenuContext_428 previewCursors;
 static MenuContext_35C previewStats;
 
 void __wrap_menuDraw(void) {
-    if (previewFrame >= sizeof(previewButtons)) {
+    if (previewFrame >= previewLength) {
         fprintf(stderr, "Equip menu continued past the last scripted input\n");
         abort();
     }
@@ -178,7 +182,12 @@ void iniMenuContext364And380(u8 index, u16 x, u16 y, u16 width, u16 height, u8 a
 void setupStatusScreenEquipNames(u8 slot, u8 mode, u8 compare, u8 isGear) {}
 void setupStatusMenuForCharacter3Sub2(u8 slot, u8 alt, u8 compare, u8 hidden) {}
 void setupScrollBarThumb(s32 x, s32 y, s32 h) {}
-u8* getDialogParamPointer(u8* buf, s32 idx) { return emptyName; }
+u8* getDialogParamPointer(u8* buf, s32 idx) {
+    /* Three lines per weapon. The equipped weapon (13) also has a description. */
+    s32 id = idx / 3;
+    if (id != 13 && (id < 20 || id >= 20 + previewEntries)) invalidLookup = 1;
+    return emptyName;
+}
 void updateMenuPointerGlyph(s32 row, s32 page, u8 mode, u8 slot) {
     pointerRow = row;
     pointerPage = page;
@@ -199,7 +208,60 @@ void pcMenuTake(s32 sub, s32 count, ...) { abort(); }
 void pcResumeDone(void) { abort(); }
 void pcSafePoint(s32 where) {}
 
+static int online;
+int netplayActive(void) { return online; }
+
+static int runWeaponPreview(int entries, const u8* buttons, size_t length, struct EquipPreview* frames) {
+    GameStateCharacter* character = &gameState.m26C_party[OTHER_CHARACTER];
+
+    previewEntries = entries;
+    invalidLookup = 0;
+    previewButtons = buttons;
+    previewFrames = frames;
+    previewLength = length;
+    previewFrame = 0;
+    pointerRow = pointerPage = 0;
+    *character = (GameStateCharacter){ .m58_attack = 20, .m6A_weaponModifier = { 13 } };
+    weapons[13].mC_power = 3;
+    memset(gameState.m1D9C_inventory1Ids, 0, sizeof(gameState.m1D9C_inventory1Ids));
+    memset(gameState.m1D38_inventory1Counts, 0, sizeof(gameState.m1D38_inventory1Counts));
+    for (u8 i = 0; i < entries; i++) {
+        weapons[20 + i] = (MenuWeaponStats){
+            .m0_equipMask = OTHER_MASK, .m6_slotType = { MATCHING_TYPE }, .mC_power = 4 + i,
+        };
+        gameState.m1D9C_inventory1Ids[i] = 20 + i;
+        gameState.m1D38_inventory1Counts[i] = 1;
+    }
+    memcpy(previewInventoryIds, gameState.m1D9C_inventory1Ids, sizeof(previewInventoryIds));
+    memcpy(previewInventoryCounts, gameState.m1D38_inventory1Counts, sizeof(previewInventoryCounts));
+    drawFlags = (MenuContext_33C){ .m30_partyMemberId = { [PARTY_SLOT] = OTHER_CHARACTER } };
+    menuContext.m428_cardCursors = &previewCursors;
+    menuContext.m35C_selectedStats = &previewStats;
+
+    /* Draw runs before recomputation and input handling. Idle frames around
+     * cancel capture the final preview and then the restored attack. */
+    runEquipMenu(PARTY_SLOT, 0, 0);
+    previewEntries = -1;
+    previewButtons = NULL;
+    previewFrames = NULL;
+    CHECK(previewFrame == length);
+    CHECK(!invalidLookup);
+    for (size_t i = 0; i < previewFrame; i++) {
+        CHECK(frames[i].idsUnchanged);
+        CHECK(frames[i].countsUnchanged);
+    }
+    CHECK(character->m6A_weaponModifier[0] == 13);
+    CHECK(itemData.mB8_computedStats[0] == 23);
+    CHECK(memcmp(gameState.m1D9C_inventory1Ids, previewInventoryIds, sizeof(previewInventoryIds)) == 0);
+    CHECK(memcmp(gameState.m1D38_inventory1Counts, previewInventoryCounts, sizeof(previewInventoryCounts)) == 0);
+    return 0;
+}
+
 static int checkWeaponPreviewScroll(void) {
+    static const u8 buttons[] = {
+        NO_INPUT, ENTER, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
+        UP, NO_INPUT, CANCEL, NO_INPUT, CANCEL,
+    };
     static const struct {
         size_t frame;
         u8 row, page, weapon, attack, listOpen;
@@ -217,36 +279,10 @@ static int checkWeaponPreviewScroll(void) {
         { 12, 6, 1, 27, 31, 1 }, /* Up */
         { 14, 0, 0, 13, 23, 0 }, /* list cancel */
     };
-    GameStateCharacter* character = &gameState.m26C_party[OTHER_CHARACTER];
-
-    *character = (GameStateCharacter){ .m58_attack = 20, .m6A_weaponModifier = { 13 } };
-    weapons[13].mC_power = 3;
-    memset(gameState.m1D9C_inventory1Ids, 0, sizeof(gameState.m1D9C_inventory1Ids));
-    memset(gameState.m1D38_inventory1Counts, 0, sizeof(gameState.m1D38_inventory1Counts));
-    for (u8 i = 0; i < 9; i++) {
-        weapons[20 + i] = (MenuWeaponStats){
-            .m0_equipMask = OTHER_MASK, .m6_slotType = { MATCHING_TYPE }, .mC_power = 4 + i,
-        };
-        gameState.m1D9C_inventory1Ids[i] = 20 + i;
-        gameState.m1D38_inventory1Counts[i] = 1;
-    }
-    memcpy(previewInventoryIds, gameState.m1D9C_inventory1Ids, sizeof(previewInventoryIds));
-    memcpy(previewInventoryCounts, gameState.m1D38_inventory1Counts, sizeof(previewInventoryCounts));
-    drawFlags = (MenuContext_33C){ .m30_partyMemberId = { [PARTY_SLOT] = OTHER_CHARACTER } };
-    menuContext.m428_cardCursors = &previewCursors;
-    menuContext.m35C_selectedStats = &previewStats;
-
-    /* Draw runs before recomputation and input handling. The idle frame before
-     * list cancel lets us capture Up before cancel restores the weapon. The
-     * idle frame after list cancel lets us capture the recomputed attack. */
-    runEquipMenu(PARTY_SLOT, 0, 0);
-    CHECK(previewFrame == sizeof(previewButtons));
-    for (size_t i = 0; i < previewFrame; i++) {
-        CHECK(previewFrames[i].idsUnchanged);
-        CHECK(previewFrames[i].countsUnchanged);
-    }
+    struct EquipPreview frames[sizeof(buttons)];
+    CHECK(runWeaponPreview(9, buttons, sizeof(buttons), frames) == 0);
     for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
-        const struct EquipPreview* frame = &previewFrames[expected[i].frame];
+        const struct EquipPreview* frame = &frames[expected[i].frame];
         CHECK(frame->weapon == expected[i].weapon);
         CHECK(frame->attack == expected[i].attack);
         CHECK(frame->pointerVisible == expected[i].listOpen);
@@ -256,10 +292,49 @@ static int checkWeaponPreviewScroll(void) {
             CHECK(frame->page == expected[i].page);
         }
     }
-    CHECK(character->m6A_weaponModifier[0] == 13);
-    CHECK(itemData.mB8_computedStats[0] == 23);
-    CHECK(memcmp(gameState.m1D9C_inventory1Ids, previewInventoryIds, sizeof(previewInventoryIds)) == 0);
-    CHECK(memcmp(gameState.m1D38_inventory1Counts, previewInventoryCounts, sizeof(previewInventoryCounts)) == 0);
+    return 0;
+}
+
+static int checkWeaponPages(int entries, int moves) {
+    const u8 buttons[] = {
+        NO_INPUT, ENTER, entries ? DOWN : NO_INPUT, R1, R1, R1, L1, L1, L1,
+        NO_INPUT, CANCEL, NO_INPUT, CANCEL,
+    };
+    static const u8 pages[] = { 0, 8, 12, 12, 4, 0, 0 };
+    struct EquipPreview frames[sizeof(buttons)];
+    CHECK(runWeaponPreview(entries, buttons, sizeof(buttons), frames) == 0);
+    /* Frame 4 shows the starting row, then one frame per shoulder press. */
+    for (size_t i = 0; i < sizeof(pages); i++) {
+        const struct EquipPreview* frame = &frames[4 + i];
+        int page = moves ? pages[i] : 0;
+        int row = entries ? 1 : 0;
+        CHECK(frame->pointerVisible && !frame->slotCursorEnabled);
+        CHECK(frame->page == page);
+        CHECK(frame->row == row);
+        CHECK(frame->weapon == (entries ? 20 + page + row : 0));
+        CHECK(frame->attack == (entries ? 24 + page + row : 20));
+    }
+    return 0;
+}
+
+static int checkEquipPages(void) {
+    CHECK(!pcGameplayEquipPagesSetting() && !pcGameplayEquipPages());
+    CHECK(pcListPage(4, 12, R1) == 4 && pcListPage(4, 12, L1) == 4);
+    CHECK(checkWeaponPages(20, 0) == 0);
+    pcGameplaySetEquipPages(1);
+    CHECK(pcGameplayEquipPagesSetting() && pcGameplayEquipPages());
+    CHECK(pcListPage(4, 12, DOWN) == 4);
+    CHECK(checkWeaponPages(20, 1) == 0);
+    CHECK(checkWeaponPages(5, 0) == 0);
+    CHECK(checkWeaponPages(0, 0) == 0);
+    online = 1;
+    CHECK(pcGameplayEquipPagesSetting() && !pcGameplayEquipPages());
+    CHECK(pcListPage(4, 12, R1) == 4 && pcListPage(4, 12, L1) == 4);
+    CHECK(checkWeaponPages(20, 0) == 0);
+    online = 0;
+    CHECK(pcGameplayEquipPages());
+    pcGameplaySetEquipPages(0);
+    CHECK(!pcGameplayEquipPagesSetting() && !pcGameplayEquipPages());
     return 0;
 }
 
@@ -424,7 +499,7 @@ int main(void) {
     CHECK(memcmp(gameState.m1D38_inventory1Counts, partialAmmoCounts, sizeof(partialAmmoCounts)) == 0);
     CHECK(gameStateAmmoByWeaponItem[51] == 100);
 
-    if (checkWeaponPreviewScroll() != 0) {
+    if (checkWeaponPreviewScroll() != 0 || checkEquipPages() != 0) {
         return 1;
     }
     printf("equip candidates: %d checks passed\n", checks);

@@ -47,8 +47,11 @@ extern "C" {
 enum { BACKLOG_FIELD, BACKLOG_WORLDMAP, BACKLOG_BATTLE, BACKLOG_MOVIE };
 
 typedef struct {
-    uint32_t serial;        /* 1, 2, ... in the order the texts came */
+    uint32_t serial;        /* 1, 2, ... in the order the texts came; used again after an entry dropped as said twice */
+    uint32_t made;          /* 1, 2, ... too, and never used again: which entry this is */
     int kind;               /* BACKLOG_* */
+    int story;              /* the story's step when the text began, or -1: not of the player's own story */
+    int room;               /* the room it was shown in, or -1 for none */
     int rows;               /* text rows */
     int width;              /* pixels: the widest row's printed width */
     int stride;             /* bytes from one pixel line to the next */
@@ -77,6 +80,10 @@ int backlogCount(void);
 /* index 0 the oldest kept, backlogCount() - 1 the newest; 0 past the end.
  * The pointers stay good until the next text comes or the backlog clears. */
 int backlogGet(int index, BacklogEntry* out);
+/* The same from the other end: the newest (0), the one before it (1), up to
+ * BACKLOG_NEWEST - 1. */
+#define BACKLOG_NEWEST 24
+int backlogNewest(int back, BacklogEntry* out);
 void backlogClear(void);
 
 /* port/src/cd/regional.c, at each movie frame: the caption shown now (NULL

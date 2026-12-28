@@ -260,9 +260,9 @@ static int gzipHeaders(const uint8_t* exe) {
 /* NULL kind means the walk could not prove the apparent plain state safe. */
 static int walkCost(const Ps1StateBytes* file, const uint8_t* exe, size_t expected, const char* kind, size_t offset) {
     int failures = 0;
-    size_t walked;
+    size_t walked, headers;
     Ps1StateFacts facts;
-    const char* why = ps1StateSearchCounted(file, exe + HEADER, PROGRAM, LOAD, &facts, &walked);
+    const char* why = ps1StateSearchCounted(file, exe + HEADER, PROGRAM, LOAD, &facts, &walked, &headers);
     EXPECTF(walked == expected, "expected %zu, walked %zu", expected, walked);
     if (!kind) EXPECTF(why && !strcmp(why, unknown), "got %s", why ? why : "success");
     else {
@@ -373,6 +373,150 @@ static void repeatFrame(Ps1StateBytes* file, uint8_t byte, size_t size) {
         append(file, block, sizeof block);
         size -= len;
     }
+}
+
+/* A failed search must report the limit even if an earlier piece looked
+ * cut short. Passing facts asks for a successful search instead. */
+static int headerCost(const Ps1StateBytes* file, const uint8_t* exe, size_t expected, Ps1StateFacts* facts) {
+    int failures = 0;
+    size_t walked, headers;
+    Ps1StateFacts result = {0};
+    const char* why = ps1StateSearchCounted(file, exe + HEADER, PROGRAM, LOAD, &result, &walked, &headers);
+    EXPECTF(headers == expected, "expected %zu header bytes, got %zu", expected, headers);
+    if (facts) {
+        EXPECTF(!why, "got %s", why);
+        *facts = result;
+    } else EXPECTF(why && !strcmp(why, unknown), "got %s", why ? why : "success");
+    return failures;
+}
+
+/* The name and comment are scanned through both zeroes, then included
+ * again in the CRC along with the fixed header, XLEN and extra field. */
+enum { STRINGS = sizeof "slot.gz\0save", CRC_AT = 10 + 2 + 65535 + STRINGS, MEMBER_COST = STRINGS + CRC_AT };
+
+static void checkedMember(Ps1StateBytes* file, const uint8_t* data, size_t size, size_t longComment) {
+    Ps1StateBytes member = pack(GZIP, data, size, 0);
+    size_t start = file->size;
+    member.data[3] = 2 | 16; /* header CRC and comment */
+    if (!longComment) member.data[3] |= 4 | 8; /* extra and name */
+    append(file, member.data, 10);
+    if (longComment) {
+        append(file, NULL, longComment);
+        memset(file->data + start + 10, 'C', longComment - 1);
+    } else {
+        const uint8_t extra[] = {255, 255, 'A', 'A', 251, 255}; /* One 65531-byte subfield. */
+        append(file, extra, sizeof extra);
+        append(file, NULL, 65531);
+        append(file, "slot.gz\0save", STRINGS);
+    }
+    uint32_t crc = SDL_crc32(0, file->data + start, file->size - start);
+    const uint8_t check[] = {crc, crc >> 8};
+    append(file, check, sizeof check);
+    append(file, member.data + 10, member.size - 10);
+    free(member.data);
+}
+
+static int checkedRuns(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    for (unsigned count = 1; count <= 64; count *= 64) {
+        Ps1StateBytes file = {0};
+        for (unsigned i = 0; i < count; i++) {
+            size_t start = i * plain->size / count;
+            size_t end = (i + 1) * plain->size / count;
+            checkedMember(&file, plain->data + start, end - start, 0);
+        }
+        Ps1StateFacts facts;
+        EXPECT(!headerCost(&file, exe, count * MEMBER_COST, &facts));
+        EXPECT(facts.field == 317 && facts.memoryOffset == LEAD);
+        EXPECT(facts.packing[0].kind && !strcmp(facts.packing[0].kind, "gzip"));
+        EXPECT(facts.packing[0].streams == count);
+        if (count == 1) {
+            file.data[CRC_AT] ^= 1;
+            EXPECT(ps1StateUnpack(&file) == ps1Unreadable);
+        } else {
+            EXPECT(!ps1StateUnpack(&file));
+            EXPECT(file.size == plain->size && !memcmp(file.data, plain->data, plain->size));
+        }
+        free(file.data);
+    }
+
+    /* The second piece is beyond the prefix. Both comments fit but the
+     * second CRC does not. Unpacking must not return just the first piece. */
+    size_t comment = PS1_HEADER_LIMIT / 4;
+    Ps1StateBytes file = {0};
+    checkedMember(&file, plain->data, LEAD + LOAD + PROGRAM, comment);
+    checkedMember(&file, plain->data, 1, comment);
+    EXPECT(!headerCost(&file, exe, 3 * comment + 10, NULL));
+    Ps1StateBytes original = file;
+    const char* why = ps1StateUnpack(&file);
+    EXPECT(why && !strcmp(why, unknown));
+    EXPECT(file.data == original.data && file.size == original.size);
+    free(file.data);
+    return failures;
+}
+
+static int overlappingHeaders(const uint8_t* exe) {
+    int failures = 0;
+    Ps1StateBytes file = {0};
+    append(&file, NULL, 2 * 1024 * 1024);
+    memset(file.data, 255, file.size);
+    file.data[file.size - 11] = 0; /* One terminator, then room for CRC and trailer. */
+    for (int crc = 0; crc <= 1; crc++) {
+        const uint8_t name[] = {31, 139, 8, crc ? 10 : 8};
+        for (unsigned i = 0; i < 32; i++) memcpy(file.data + i * 10, name, sizeof name);
+        EXPECT(!headerCost(&file, exe, PS1_HEADER_LIMIT, NULL));
+
+        /* With CRCs the outer member leaves room for three names but only
+         * two checksums. Each name is ten bytes shorter than the last. */
+        Ps1StateBytes outer = {0};
+        checkedMember(&outer, file.data, file.size, 0);
+        size_t first = file.size - 11 - 10 + 1;
+        size_t names = first + (first - 10) + (first - 20);
+        size_t checksums = (first + 10) + first;
+        EXPECT(!headerCost(&outer, exe, crc ? MEMBER_COST + names + checksums : PS1_HEADER_LIMIT, NULL));
+        free(outer.data);
+    }
+    free(file.data);
+    return failures;
+}
+
+/* Keep a complete state in the prefix using repeated zeroes. The false
+ * gzip headers use XLEN to skip over it, so all their names start in the
+ * long nonzero tail. Finding the state needs no more header scans. */
+static int afterHeaders(const uint8_t* exe) {
+    int failures = 0;
+    Ps1StateBytes compact = {0};
+    repeatFrame(&compact, 0, LOAD);
+    Ps1StateBytes program = pack(ZSTD, exe + HEADER, PROGRAM, 0);
+    append(&compact, program.data, program.size);
+    free(program.data);
+    repeatFrame(&compact, 0, PS1_RAM_SIZE - LOAD - PROGRAM);
+    for (int kind = GZIP; kind <= ZSTD; kind++) {
+        Ps1StateBytes file = pack(kind, compact.data, compact.size, 1024);
+        size_t tail = file.size;
+        EXPECT(tail < 65536);
+        if (tail >= 65536) {
+            free(file.data);
+            break;
+        }
+        append(&file, NULL, 2 * 1024 * 1024 - tail);
+        memset(file.data + tail, 255, file.size - tail);
+        file.data[file.size - 11] = 0;
+        for (size_t at = 0; at < 32 * 12; at += 12) {
+            size_t skip = tail - at - 12;
+            const uint8_t name[] = {31, 139, 8, 14, 0, 0, 0, 0, 0, 255, skip, skip >> 8};
+            memcpy(file.data + at, name, sizeof name);
+        }
+        Ps1StateFacts facts;
+        EXPECT(!headerCost(&file, exe, PS1_HEADER_LIMIT, &facts));
+        EXPECT(facts.packing[0].kind && !strcmp(facts.packing[0].kind, kinds[kind]));
+        EXPECT(facts.packing[0].offset == 1024 && facts.packing[0].streams == 1);
+        EXPECT(facts.packing[1].kind && !strcmp(facts.packing[1].kind, "Zstandard"));
+        EXPECT(facts.packing[1].streams == 3 && facts.memoryOffset == 0);
+        free(file.data);
+    }
+    free(compact.data);
+    return failures;
 }
 
 /* All six frames start in the first 64 KB, so the last is already
@@ -544,6 +688,9 @@ int main(void) {
     failed |= longBlocks(&plain, exe);
     failed |= longNames(&plain, exe);
     failed |= sharedWalk(&plain, exe);
+    failed |= checkedRuns(&plain, exe);
+    failed |= overlappingHeaders(exe);
+    failed |= afterHeaders(exe);
     free(plain.data);
     if (failed) return 1;
     printf("ps1unpacktest: %d checks passed\n", checks);

@@ -2,6 +2,8 @@
 #define PC_GAMEPLAY_H
 
 #ifdef PLATFORM_PC
+#include <common.h>
+
 /* Square sorts the Item page (XG_MENU_COMFORT, off by default). */
 int pcGameplayMenuComfort(void);
 /* The caller owns the fractional countdown tick in its overlay, so reset
@@ -173,6 +175,12 @@ int pcCheatShielded(int entity);
  * pcFieldRunHeld whether the character runs this frame. */
 int pcGameplayAutoRun(void);
 int pcFieldRunHeld(void);
+/* Open equipment lists show eight rows. first and last are the first
+ * visible line and its maximum, independent of the cursor row. */
+int pcGameplayEquipPagesSetting(void);
+void pcGameplaySetEquipPages(int enabled);
+int pcGameplayEquipPages(void);
+s32 pcListPage(s32 first, s32 last, s32 button);
 /* The optional on-foot Party Change shortcut is always off online. */
 int pcGameplayPartyChangeAnywhere(void);
 /* Raw port 1 before Select filtering, over all vblanks of a native field frame.

@@ -2,7 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 // Scene lighting over one frame of the hi-res copy (port/src/gpu/scene.c,
-// vk.c sceneLightRecord; docs/PORT_HD2D.md sections 14, 15). It runs where
+// vk_scene.c sceneLightRecord; docs/PORT_HD2D.md sections 14, 15). It runs where
 // the depth of field does, before it: after the scene's last packet, before
 // the first packet of the UI. Written from the textbook pieces named below
 // and our own prototype; no other project's code.
@@ -61,7 +61,8 @@
 //   27     film (matte, grain and True blacks), the scene's very last step:
 //          after the depth of field, the tilt-shift and the particles
 //          (vk.c sceneFilm, xg-rgcf.5.41);
-//   18     the fog's colour: one group sums the grid into the frame's block;
+//   18, 25 the fog's colour: one group sums the grid or pass 25's partial sums;
+//   20, 21 place and draw the particles after the blur;
 //   22, 23 light shafts, on the quarter grid: their sources, then each
 //          quarter pixel gathers them back toward the sun;
 //   28, 29 the light water throws: where water is, then what its light
@@ -94,18 +95,18 @@
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
-// The pass a pipeline is made for, or -1: any (pc.pass). The fog's colour
-// (18), the composite (19) and the particles over the copy (21) each have a
-// pipeline of its own (vk.c sceneCompile): made for one pass, the shader
-// keeps none of the others' code, registers or shared memory, so more of it
-// runs at once. The results are the same.
+// The pass a pipeline is made for, or -1 for the general pipeline (pc.pass).
+// Specializing one pass lets the driver drop the others' code and shared
+// memory (vk_scene.c sceneCompile).
 layout(constant_id = 0) const int ONLY_PASS = -1;
 // One paired variant for scenes without moving cloud shadows or sun glare.
 layout(constant_id = 1) const bool CLEAR_PAIR = false;
 // The light water throws (WATER_SLOT): only in the pipelines of a scene that has it. Its code in all of them would cost
 // every picture registers.
 layout(constant_id = 2) const bool WATER_LIGHT = false;
-// Particles by place (PLACE_SLOT): only in the pipelines of a scene that has them (18, 25, 20, 21).
+// PLACE_PASSES builds just the fog and particle passes (18, 25, 20, 21) with
+// particles by place. The main module builds them with NO_PARTICLE_PLACE.
+// PAIR_COMPOSITE keeps both ways of drawing the particles (21).
 layout(constant_id = 3) const bool PARTICLE_PLACE = false;
 // Dedicated composite variants with lamp halos/shadows enabled (xg-rgcf.5.37, .38):
 // off by default so the ordinary composite pipelines stay untouched to the bit.
@@ -496,6 +497,7 @@ vec2 quarterUv(vec2 at, sampler2D image) {
     return clamp((at - 0.5) / 4.0, vec2(0.5), vec2(quarters()) - 0.5) / vec2(textureSize(image, 0));
 }
 
+#ifndef PLACE_PASSES
 // A value in [0, 1) that differs from pixel to pixel in a fixed pattern
 // (interleaved gradient noise): it turns each pixel's ring of samples.
 float turn(ivec2 t) {
@@ -1116,6 +1118,7 @@ vec3 lightAt(vec2 at, vec2 uv, float code, bool figure) {
     if (smoothDepth) result.z = around.a;
     return result;
 }
+#endif
 
 // Brighter by a factor with a shoulder: black stays black, white stays white.
 vec3 brighten(vec3 c, vec3 factor) {
@@ -1326,6 +1329,7 @@ void fogColour(bool partial) {
 }
 #endif
 
+#ifndef PLACE_PASSES
 // Light shafts: the way light travels across the screen, from the room's sun
 // (view space, toward the sun: x right, y down), down when the sun is
 // straight ahead or behind.
@@ -1416,14 +1420,16 @@ vec3 shaftLight(vec2 at, uint raw, int b) {
     }
     return s.x * light;
 }
+#endif
 
 // Cloud shadows: a value noise on a lattice that repeats every 256 cells, so
 // the cover repeats every 512 cloud sizes and the drift can wrap there
 // (scene.c CLOUD_PERIOD) without a jump.
+const uint CLOUD_X = 374761393u, CLOUD_Y = 668265263u, CLOUD_SEED = 2147483647u, CLOUD_MIX = 1274126177u;
 float cloudHash(ivec2 i, uint seed) {
     uvec2 u = uvec2(i & 255);
-    uint h = u.x * 374761393u + u.y * 668265263u + seed * 2147483647u;
-    h = (h ^ (h >> 13)) * 1274126177u;
+    uint h = u.x * CLOUD_X + u.y * CLOUD_Y + seed * CLOUD_SEED;
+    h = (h ^ (h >> 13)) * CLOUD_MIX;
     return float((h ^ (h >> 16)) & 0xFFFFu) / 65535.0;
 }
 
@@ -1431,8 +1437,21 @@ float cloudNoise(vec2 p, uint seed) {
     vec2 i = floor(p), f = p - i;
     vec2 u = f * f * (3.0 - 2.0 * f);
     ivec2 k = ivec2(i);
+#if defined(PLACE_PASSES) || defined(PAIR_COMPOSITE) || defined(LAMP_PASSES)
     return mix(mix(cloudHash(k, seed), cloudHash(k + ivec2(1, 0), seed), u.x),
                mix(cloudHash(k + ivec2(0, 1), seed), cloudHash(k + ivec2(1, 1), seed), u.x), u.y);
+#else
+    // The main module inlines this at every noise sample. Do the integer
+    // part of cloudHash for all four corners together to keep it small.
+    // Keep the same scalar conversions and interpolation in the same order.
+    uvec4 x = uvec4((k.x + ivec4(0, 1, 0, 1)) & 255);
+    uvec4 y = uvec4((k.y + ivec4(0, 0, 1, 1)) & 255);
+    uvec4 h = x * CLOUD_X + y * CLOUD_Y + seed * CLOUD_SEED;
+    h = (h ^ (h >> 13)) * CLOUD_MIX;
+    h = (h ^ (h >> 16)) & 0xFFFFu;
+    return mix(mix(float(h.x) / 65535.0, float(h.y) / 65535.0, u.x),
+               mix(float(h.z) / 65535.0, float(h.w) / 65535.0, u.x), u.y);
+#endif
 }
 
 // How much cloud covers a point of the cloud layer (in cloud sizes): four
@@ -1658,7 +1677,7 @@ vec2 dustFoot(vec4 p) { return p.xy * pc.view.w / p.z + pc.lens.xy; }
 // one of the group's pixels, each invocation testing one puff's box against
 // the group's (with a little to spare), so a pixel goes through only those,
 // in the same order (DUST_MAX is under 64).
-#ifndef LAMP_PASSES
+#if !defined(LAMP_PASSES) && !defined(PLACE_PASSES)
 shared uint dustNear[2];
 
 #ifdef PAIR_COMPOSITE
@@ -2581,6 +2600,7 @@ float skyKept(uint raw, uint word, int b) {
 }
 
 #ifndef LAMP_PASSES
+#ifndef PLACE_PASSES
 // The composite's last steps, on a pixel's light c taken as drawn at depth `raw` (its code `code`): the glow, then
 // on the shown colour the fog, the grade and its lean, footstep dust, water glints, light shafts, the sun glare,
 // the vignette and the range kept. shafts and glare: what those two added; vignette: its factor (HDR highlights).
@@ -2679,6 +2699,7 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
     }
     return shown;
 }
+#endif
 
 // Ambient particles (xg-rgcf.5.10), after the blur: dust where the place is
 // lit, embers where it is dark (how bright the room is on the whole: the fog
@@ -2723,8 +2744,7 @@ uint particleCell(ivec3 c, uint salt) {
     return particleHash(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u ^ salt);
 }
 
-void particleRecord(int i) {
-    int b = int(pc.lens.w);
+void particleRecord(int i, int b) {
     int rec = b + PART_REC + 3 * i;
     vec4 setting = block[b + PART_SLOT + 3]; // the box, the time (s), the size, the level
     vec4 lens = block[b + PART_SLOT + 4];    // the depth of field's band, gain, radius (PS1 pixels); w: the tilt-shift's
@@ -2877,7 +2897,7 @@ float placeSin(float turns) { return sin(6.2831853 * fract(turns)); }
 // in the desert, and fine spray near ships at sea. The whole grid moves with the common wind or fall so fast kinds
 // travel smoothly without wrapping mid-air; only each particle's speed difference wraps inside its cell, faded at
 // both ends.
-void placeRecord(int i) {
+void placeRecord(int i, int b) {
     // Per kind: count at Medium, maximum count (fits the 2048 budget in 4:3 without a hole), cell size (fraction of
     // the first focus), and base particle radius (PS1 pixels at focus0; sand and spray use ~1.3x larger grains to
     // keep the prototype's visual density within the 2048-record budget).
@@ -2889,7 +2909,6 @@ void placeRecord(int i) {
         vec4(2900.0, 3300.0, 0.1666667, 0.58)
     );
     const float INV_TAU = 0.15915494;
-    int b = int(pc.lens.w);
     int rec = b + PART_REC + 3 * i;
     vec4 setting = block[b + PART_SLOT + 3]; // box, time (s), size, level
     vec4 lens = block[b + PART_SLOT + 4];    // dof band, gain, radius (PS1 px); w: tilt-shift
@@ -3287,6 +3306,7 @@ void particlesDraw(ivec2 l) {
 #endif
 }
 
+#ifndef PLACE_PASSES
 // Pass 26: the ends of the picture's range, for the host to keep them (scene.c sceneRangeMeasured).
 // Each PS1 pixel the game drew anything on counts once: its own mean light (base) and the light of the copy's
 // pixel at its middle after the composite, each into RANGE_BINS bins even in the square root of the 8-bit value
@@ -3873,6 +3893,7 @@ void reflectScene(ivec2 t) {
     }
 }
 #endif
+#endif // !PLACE_PASSES
 
 void main() {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
@@ -3893,6 +3914,9 @@ void main() {
     t.x = pairColumn(t.x);
     if (t.x < pc.size.x && t.y < pc.size.y) composite(t);
 #else
+#ifdef PLACE_PASSES
+    int pass = ONLY_PASS;
+#else
     int pass = ONLY_PASS >= 0 ? ONLY_PASS : pc.pass;
     if (ONLY_PASS == 30) {
 #ifndef NO_REFLECTIONS
@@ -3907,17 +3931,18 @@ void main() {
         }
         return;
     }
+#endif
     if (pass == 20) {
         int i = int(gl_WorkGroupID.x) * 64 + int(gl_LocalInvocationIndex); // groups of 8x8: 64 particles each
         if (i < PARTICLES_MAX) {
-#ifndef NO_PARTICLE_PLACE
             int b = int(pc.lens.w);
+#ifndef NO_PARTICLE_PLACE
             if (PARTICLE_PLACE && b >= 0 && int(block[b + PLACE_SLOT].x) > 0 &&
                 block[b + PLACE_SLOT].y > PLACE_SNOW_MID)
-                placeRecord(i);
+                placeRecord(i, b);
             else
 #endif
-                particleRecord(i);
+                particleRecord(i, b);
         }
         return;
     }
@@ -3925,6 +3950,7 @@ void main() {
         if (t.x < pc.size.x && t.y < pc.size.y) particlesDraw(t);
         return;
     }
+#ifndef PLACE_PASSES
     if (pass == 11) {
         // Every invocation of the group marks the sources (barriers), then
         // those on the grid gather.
@@ -3941,10 +3967,12 @@ void main() {
         if (t.x < pc.size.x && t.y < pc.size.y) composite(t);
         return;
     }
+#endif
     if (pass == 18 || pass == 25) {
         fogColour(pass == 25);
         return;
     }
+#ifndef PLACE_PASSES
     if (pass == 26) {
         rangeEnds();
         return;
@@ -3985,6 +4013,7 @@ void main() {
 #endif
     default: castBlur(t, ivec2(0, 1), true); break;
     }
+#endif // !PLACE_PASSES
 #endif
 }
 #else

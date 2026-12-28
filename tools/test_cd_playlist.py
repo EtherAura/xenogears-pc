@@ -677,8 +677,9 @@ def main():
         work = Path(scratch)
         exe = work / "app" / "playlisttest"
         exe.parent.mkdir()  # Keep the executable's discovery folder separate from the working directory.
+        # (main.c's own headers name one of the game's: card/party.h, main/game_state.h)
         cc = ["cc", "-std=c11", "-Wall", "-Wextra", "-DPLATFORM_PC", "-I", str(CD.parent),
-              "-ffunction-sections", "-fdata-sections"]
+              "-I", str(ROOT / "include"), "-ffunction-sections", "-fdata-sections"]
         entries = build_l10n(work, flags) + build_containers(work)
         for region in ("US", "JP"):
             obj = work / f"desktop{region}.o"

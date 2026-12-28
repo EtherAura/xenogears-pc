@@ -82,6 +82,10 @@ static void testRecordPath(void) {
     CHECK(recordIs("/a.b/c/settings.ini", "bestiary", 0, "/a.b/c/bestiary.txt"));
     CHECK(recordIs("settings.ini", "lines", 0, "lines.txt"));
     CHECK(recordIs("settings.ini", "lines", 1, "lines-00000001.txt"));
+    CHECK(recordIs("/a.b/c/settings.ini", "lastlines.bin", 0xBEEF, "/a.b/c/lastlines-0000beef.bin"));
+    CHECK(recordIs("settings.ini", "lastlines.bin", 0xFFFFFFFFu, "lastlines-ffffffff.bin"));
+    CHECK(recordIs("settings.ini", "lastlines.bin", 0, "lastlines.bin"));
+    CHECK(recordIs("settings.ini", "a.b.longer", 1, "a.b-00000001.longer"));
     CHECK(recordIs("", "lines", 1, NULL));
     CHECK(recordIs(NULL, "lines", 0, NULL));
 }

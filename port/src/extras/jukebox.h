@@ -54,9 +54,10 @@ int xgJbBanks(XgJbEngine* e, int* banks, int max);
  * banks must be loaded (a missing one plays from the first bank, as in the
  * game). 1 on success. */
 int xgJbPlay(XgJbEngine* e, const uint8_t* smds, int size);
-/* Music and effects stop at once (their voices released with the driver's
- * short release). */
+/* Release the score and effects and discard buffered movie audio. */
 void xgJbStop(XgJbEngine* e);
+/* Release just the voices before replacing sample banks under a movie. */
+void xgJbStopVoices(XgJbEngine* e);
 /* The music's volume to 0 over `seconds` (the driver's ramp, 240 steps a
  * second). */
 void xgJbFade(XgJbEngine* e, double seconds);

@@ -392,6 +392,25 @@ int main(void) {
         CHECK(e.serial == firstSerial + (uint32_t)i + 1);
     }
 
+    /* The newest, from the other end: up to BACKLOG_NEWEST of them. */
+    for (int back = 0; back < BACKLOG_NEWEST; back++) {
+        BacklogEntry same;
+        CHECK(backlogNewest(back, &e) && backlogGet(BACKLOG_ENTRIES - 1 - back, &same) && e.serial == same.serial);
+        CHECK(e.text == same.text && e.kind == BACKLOG_MOVIE && e.story == -1 && e.room == -1);
+    }
+    CHECK(!backlogNewest(BACKLOG_NEWEST, &e) && !backlogNewest(-1, &e) && !backlogNewest(0, NULL));
+    backlogClear();
+    CHECK(!backlogNewest(0, &e));
+    text(&a, 2, 3, 1);
+    CHECK(backlogNewest(0, &e) && e.rows == 2 && e.story == -1 && e.room == -1 && !backlogNewest(1, &e));
+    /* A text said twice is dropped and its serial used again; `made` tells the two apart. */
+    text(&a, 2, 3, 1);
+    CHECK(backlogCount() == 2 && backlogNewest(0, &e));
+    uint32_t droppedSerial = e.serial, droppedMade = e.made;
+    text(&a, 1, 5, 2);
+    CHECK(backlogCount() == 2 && backlogNewest(0, &e) && e.serial == droppedSerial && e.made == droppedMade + 1);
+    CHECK(backlogNewest(1, &e) && e.serial == droppedSerial - 1 && e.made == droppedMade - 1);
+
     /* Portraits: a field window's face kept with its text, copied once per
      * portrait, none for a window without one; cleared with the backlog. */
     backlogClear();

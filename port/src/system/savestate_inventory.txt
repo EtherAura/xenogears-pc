@@ -159,6 +159,7 @@ extras/bestiary_record.c * host the extras (their own worlds; states wait until 
 extras/disc.c * host the extras (their own worlds; states wait until they are left)
 extras/files.c * host the extras (their own worlds; states wait until they are left)
 extras/gallery_movie.c * host the extras (their own worlds; states wait until they are left)
+extras/lastlines.c * host the last texts of each of the player's games: files of their own, and no state takes a text back
 extras/models.c * host the extras (their own worlds; states wait until they are left)
 extras/observe.c * host the extras (their own worlds; states wait until they are left)
 extras/preview.c * host the extras (their own worlds; states wait until they are left)

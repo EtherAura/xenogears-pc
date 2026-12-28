@@ -212,11 +212,27 @@ int xgJbPlay(XgJbEngine* e, const uint8_t* smds, int size) {
     return ok;
 }
 
-void xgJbStop(XgJbEngine* e) {
+static void stopPlayback(XgJbEngine* e, int discardMovie) {
     enter(e);
     dropScore(e);
     stopAllSounds();
+    if (discardMovie) {
+        /* The UI thread also runs the mixer in xgJbRender. SDL consumes
+         * only the PCM already sent to it. Inside this world spuCdReset
+         * clears its own queue and resampler. */
+        spuCdReset();
+        xaPartInit(e->xa); /* the player's predictor between xgJbXa calls */
+        e->spillCount = 0;
+    }
     leave(e);
+}
+
+void xgJbStop(XgJbEngine* e) {
+    stopPlayback(e, 1);
+}
+
+void xgJbStopVoices(XgJbEngine* e) {
+    stopPlayback(e, 0);
 }
 
 void xgJbFade(XgJbEngine* e, double seconds) {
