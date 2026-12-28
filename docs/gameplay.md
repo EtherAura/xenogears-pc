@@ -324,7 +324,8 @@ and closing, and the sound of entering battle. Gear thrusters build to a
 low rumble, machinery jolts as it engages and lifts give a gentle pulse
 when they start and stop. Gunshots and cannon fire give a sharp kick.
 You can also feel thunder roll during the storm in the Aveh transport
-scene. Use **Vibration strength** to adjust the intensity and **Test**
+scene, and the opening logo splash vibrates in time with its effects.
+Use **Vibration strength** to adjust the intensity and **Test**
 to try a short pulse. You'll need a controller with motors on pad 1.
 
 **F1 > Audio > Sound > Binaural audio** places instruments and panned sound

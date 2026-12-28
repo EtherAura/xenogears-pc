@@ -28,7 +28,8 @@
  *                  amplitudes 8 to 32, the gear fight's offsets up to 8
  *   sound effects  heartbeats, heavy steps and impacts, blasts, doors,
  *                  machinery, lifts, Gear launches, gunfire and the battle
- *                  transition, on their notes, plus thunder in two movies
+ *                  transition, on their notes, plus thunder in two movies and
+ *                  the opening logo splash
  * Misses, heals and MP changes do not vibrate. The arena's own vibration
  * (the game's motor) is in both modes (rumble.c).
  *
@@ -298,6 +299,65 @@ static void thunder(float* large, float* small) {
     if (0.18f * crack > *small) *small = 0.18f * crack;
 }
 
+/* The opening logo splash (disc 1 clip 16, disc 2 clip 7, identical in both
+ * regions). Follow the movie's 15 Hz frame clock so skipping with a button
+ * or pausing stops the motors immediately and a held frame never fires again. */
+static void bootSplash(float* large, float* small) {
+    static const struct {
+        int frame;
+        float large, small;
+    } keys[] = {
+        {12, 0.00f, 0.00f},  /* electric arcs begin */
+        {18, 0.14f, 0.24f},
+        {22, 0.18f, 0.30f},
+        {28, 0.26f, 0.24f},
+        {31, 0.44f, 0.32f},  /* publisher reveal snap */
+        {36, 0.28f, 0.18f},
+        {44, 0.16f, 0.06f},
+        {56, 0.00f, 0.00f},  /* hold settles quiet */
+        {72, 0.00f, 0.00f},  /* golden ring sweep */
+        {75, 0.28f, 0.34f},
+        {78, 0.24f, 0.28f},
+        {84, 0.00f, 0.00f},
+        {92, 0.00f, 0.00f},  /* radiant star charge-up */
+        {102, 0.22f, 0.20f},
+        {108, 0.44f, 0.42f},
+        {110, 0.80f, 0.56f}, /* white starburst burst */
+        {116, 0.82f, 0.54f},
+        {119, 0.68f, 0.44f},
+        {124, 0.36f, 0.28f}, /* crimson streak storm */
+        {128, 0.28f, 0.26f},
+        {133, 0.34f, 0.24f},
+        {138, 0.30f, 0.20f},
+        {143, 0.28f, 0.20f},
+        {147, 0.44f, 0.34f}, /* title swoop */
+        {151, 0.56f, 0.44f},
+        {153, 0.78f, 0.58f}, /* crimson X flash and lock-in */
+        {159, 0.74f, 0.52f},
+        {166, 0.52f, 0.34f},
+        {174, 0.44f, 0.24f},
+        {181, 0.22f, 0.10f},
+        {190, 0.08f, 0.00f},
+        {200, 0.00f, 0.00f}, /* quiet through final hold and fade out */
+    };
+    int movie[5];
+    if (!regionalMovieIdentity(movie)) return;
+    int disc = movie[1], clip = movie[2], frame = movie[4];
+    if (!((disc == 1 && clip == 16) || (disc == 2 && clip == 7))) return;
+    const int n = (int)(sizeof(keys) / sizeof(keys[0]));
+    if (frame <= keys[0].frame || frame >= keys[n - 1].frame) return;
+    for (int i = 1; i < n; i++) {
+        if (frame <= keys[i].frame) {
+            float t = (float)(frame - keys[i - 1].frame) / (float)(keys[i].frame - keys[i - 1].frame);
+            float lo = keys[i - 1].large + t * (keys[i].large - keys[i - 1].large);
+            float hi = keys[i - 1].small + t * (keys[i].small - keys[i - 1].small);
+            if (lo > *large) *large = lo;
+            if (hi > *small) *small = hi;
+            return;
+        }
+    }
+}
+
 void rumbleGamePoll(float* large, float* small) {
     static int shown = -1;
     int mode = pcWideGetMode(), amp = 0;
@@ -326,6 +386,7 @@ void rumbleGamePoll(float* large, float* small) {
     *large = 0.85f * shake;
     *small = 0.35f * shake;
     thunder(large, small);
+    bootSplash(large, small);
     if (amp != shown) {
         rumbleLog("rumble: %s camera shake %d (%.0f%%)", mode == PC_WIDE_BATTLE ? "battle" : "field", amp, shake * 100);
         shown = amp;

@@ -604,6 +604,7 @@ system/net.c * host networking (netplay)
 system/netplay.c * host netplay: an input source, like the pads' devices
 system/netplay_launch.c * host netplay: the session the menu started, a process of its own
 system/openurl.c * host a page or folder being opened outside the game
+system/options.c bootSplashBypassed host whether this process has done an offline player soft reset (skips the boot logo and splash until quit)
 system/options.c softResetPending host the live F1 reset request
 system/options.c session host an online session's start (netplay.c): the session's terms, never a state's (states are off in a session)
 system/options.c start state

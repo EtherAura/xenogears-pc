@@ -44,6 +44,15 @@ int main(void) {
     EXPECT(portBootMode() == 5);
     portSetSessionStart(NULL);
     EXPECT(portBootMode() == -1);
+
+    /* Offline in-game button reset bypasses the splash without affecting XG_BOOT_MODE. */
+    EXPECT(portBypassBootSplash() == 0);
+    portNotePlayerSoftReset();
+    EXPECT(portBypassBootSplash() == 1);
+    EXPECT(bootMode("2") == 2);
+    EXPECT(bootMode("") == 1); /* XG_FIELD is still "14" from above */
+    CHECK(testSetEnv("XG_FIELD", "") == 0);
+    EXPECT(bootMode("") == -1);
     printf("XG_BOOT_MODE: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

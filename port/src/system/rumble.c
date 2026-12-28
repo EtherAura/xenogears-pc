@@ -91,7 +91,7 @@ int rumbleMode(void) {
                                   "battling arena, with its Vibration option on); enhanced: also the port's for hits, "
                                   "deathblows, gear impacts, camera shakes and sounds including heartbeats, heavy "
                                   "footsteps, blasts, doors, battle transitions, Gear launches, machinery, lifts, "
-                                  "gunfire and thunder; off");
+                                  "gunfire, thunder and the opening logo splash; off");
     const char* v = settingsGet("vibration");
     if (v == NULL) {
         return RUMBLE_GAME;

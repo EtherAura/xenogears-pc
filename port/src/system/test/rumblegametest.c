@@ -195,6 +195,72 @@ static void thunder(void) {
         rumbleGamePoll(&large, &small);
         EXPECT(!large && !small);
     }
+    memset(movie, 0, sizeof(movie));
+}
+
+static void bootSplash(void) {
+    float large, small;
+    int before = sounds;
+    static const struct {
+        int jp, disc, clip;
+    } cases[] = {
+        {0, 1, 16},
+        {1, 1, 16},
+        {0, 2, 7},
+        {1, 2, 7},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        movie[0] = cases[i].jp;
+        movie[1] = cases[i].disc;
+        movie[2] = cases[i].clip;
+        movie[4] = 0;
+        rumbleGamePoll(&large, &small);
+        EXPECT(!large && !small);
+        movie[4] = 12;
+        rumbleGamePoll(&large, &small);
+        EXPECT(!large && !small);
+        movie[4] = 31; /* reveal snap */
+        rumbleGamePoll(&large, &small);
+        EXPECT(large > 0.4f && small > 0.25f);
+        movie[4] = 60; /* quiet hold */
+        rumbleGamePoll(&large, &small);
+        EXPECT(!large && !small);
+        movie[4] = 75; /* golden ring */
+        rumbleGamePoll(&large, &small);
+        EXPECT(large > 0.2f && small > 0.25f);
+        movie[4] = 116; /* starburst peak */
+        rumbleGamePoll(&large, &small);
+        float burstLarge = large, burstSmall = small;
+        EXPECT(burstLarge > 0.75f && burstSmall > 0.45f);
+        /* Holding the same frame keeps the same continuous level with no extra events. */
+        rumbleGamePoll(&large, &small);
+        EXPECT(large == burstLarge && small == burstSmall && sounds == before);
+        movie[4] = 153; /* title X flash */
+        rumbleGamePoll(&large, &small);
+        EXPECT(large > 0.7f && small > 0.5f);
+        /* Skipping stops the movie immediately. */
+        movie[1] = 0;
+        rumbleGamePoll(&large, &small);
+        EXPECT(!large && !small);
+        movie[1] = cases[i].disc;
+        movie[4] = 200; /* quiet through final hold and fade out */
+        rumbleGamePoll(&large, &small);
+        EXPECT(!large && !small);
+        movie[4] = 237;
+        rumbleGamePoll(&large, &small);
+        EXPECT(!large && !small);
+    }
+    /* Non-splash clips stay silent. */
+    static const int other[][2] = {{1, 7}, {2, 16}, {1, 13}, {2, 0}};
+    for (size_t i = 0; i < sizeof(other) / sizeof(other[0]); i++) {
+        movie[0] = 0;
+        movie[1] = other[i][0];
+        movie[2] = other[i][1];
+        movie[4] = 116;
+        rumbleGamePoll(&large, &small);
+        EXPECT(!large && !small);
+    }
+    memset(movie, 0, sizeof(movie));
 }
 
 /* Two tracks per effect, starting at voice 8. A key-on for both layers
@@ -331,6 +397,7 @@ int main(void) {
     EXPECT(sounds == 0);
     soundEffects();
     thunder();
+    bootSplash();
     printf("Game rumble: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

@@ -43,7 +43,8 @@ void rumbleAdd(float large, float small, int attack, int hold, int decay, const 
 void rumbleGameKeyOn(unsigned int voices);
 void rumbleGameResetSounds(void); /* forget tracked field sounds when leaving enhanced mode */
 /* rumble_game.c, each vblank in enhanced mode: the game's continuous sources
- * (camera shakes and thunder) as levels, and events via rumbleAdd. */
+ * (camera shakes, thunder and the opening logo splash) as levels, and events
+ * via rumbleAdd. */
 void rumbleGamePoll(float* large, float* small);
 /* (and the game's PLATFORM_PC hooks, rumble_game.c: pcRumbleBattleDamage,
  * pcRumbleOffered) */

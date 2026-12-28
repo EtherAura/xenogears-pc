@@ -239,6 +239,33 @@ void kernelMain(void) {
     rect.w = 0x180;
     rect.h = 0x1E0;
     ClearImage(&rect, 0, 0, 0);
+#ifdef PLATFORM_PC
+    if (portBypassBootSplash()) {
+        /* When the boot logo and splash movie are skipped after a soft reset,
+         * neither showBootLogo()'s PutDispEnv(0,0,320,224) nor moviePlaybackLoop()'s
+         * wider clear runs. Clear all 1024x512 of VRAM and reset the draw/display
+         * environment to (0,0,320,224) while the display is still masked so neither
+         * stale VRAM pixels nor initFontSystem()'s offscreen CLUT uploads can flash
+         * before the title screen fades in. */
+        DRAWENV clearDraw;
+        DISPENV clearDisp;
+        s32 qx;
+        s32 qy;
+        for (qy = 0; qy < 0x200; qy += 0x100) {
+            for (qx = 0; qx < 0x400; qx += 0x200) {
+                rect.x = qx;
+                rect.y = qy;
+                rect.w = 0x200;
+                rect.h = 0x100;
+                ClearImage(&rect, 0, 0, 0);
+            }
+        }
+        SetDefDrawEnv(&clearDraw, 0, 0, 0x140, 0xE0);
+        SetDefDispEnv(&clearDisp, 0, 0, 0x140, 0xE0);
+        PutDrawEnv(&clearDraw);
+        PutDispEnv(&clearDisp);
+    }
+#endif
     DrawSync(0);
     SetDispMask(1);
     InitGeom();
@@ -309,8 +336,17 @@ void kernelMain(void) {
     } else {
         movieType.m1_number = 7;
     }
-    if (isControllerConnected(0) != 0 && newPadButtonForScripts == 0x90C) {
-        while (newPadButtonForScripts == 0x90C) {
+    if (isControllerConnected(0) != 0 &&
+        (newPadButtonForScripts == 0x90C
+#ifdef PLATFORM_PC
+         || (portBypassBootSplash() && (newPadButtonForScripts & 0x90C) != 0)
+#endif
+        )) {
+        while (newPadButtonForScripts == 0x90C
+#ifdef PLATFORM_PC
+               || (portBypassBootSplash() && (newPadButtonForScripts & 0x90C) != 0)
+#endif
+        ) {
             loadInputFromVSyncBuffer();
             PORT_YIELD(); /* after a soft reset: until the vsync callback sees the buttons released */
         }
@@ -321,7 +357,7 @@ void kernelMain(void) {
 #endif
 #if !VERSION_JP
 #ifdef PLATFORM_PC
-    if (!arenaIntro && pcGauntletBootMode() < 0) {
+    if (!arenaIntro && pcGauntletBootMode() < 0 && !portBypassBootSplash()) {
 #endif
     showBootLogo();
     postBootLogoNop();
@@ -338,8 +374,10 @@ void kernelMain(void) {
         gameStackScrub();
         bootGame(0);
     }
-#endif
+    setGameMode(portBypassBootSplash() ? movieType.m2_returnMode : 6);
+#else
     setGameMode(6);
+#endif
 #ifdef PLATFORM_PC
     /* The host libraries started above ran on this stack: their leftovers
      * would show in bootGame's frame (kept for the whole game) as a slot
@@ -569,12 +607,18 @@ void checkSoftReboot(void) {
     /* The PC also resets into a start the extras asked for (their cutscene
      * replay: port/src/system/options.c), as the player's combination would;
      * and it resets when the F1 menu asked it to (options.c portSoftResetPending). */
-    if (newPadButtonForScripts == 0x90C || portStartPending() || portSoftResetPending()) {
-#else
-    if (newPadButtonForScripts == 0x90C) {
-#endif
+    int playerReset = (newPadButtonForScripts == 0x90C || portSoftResetPending());
+    if (playerReset || portStartPending()) {
+        if (playerReset) {
+            portNotePlayerSoftReset();
+        }
         softReboot();
     }
+#else
+    if (newPadButtonForScripts == 0x90C) {
+        softReboot();
+    }
+#endif
 }
 
 /* softReboot: shut the hardware down and re-enter the boot entry point. */

@@ -11,16 +11,21 @@
 
 #include "common.h"
 #include "main/game_state.h"
+#include "pc_host.h"
 #include "test/env.h"
 
 GameState gameState;
 int cdBootDiscNumber(void) { return 1; }
 int cdSwapForReset(void) { return 0; }
 void cdBootTablesReload(void) {}
+static int online, replaying;
+int netplayActive(void) { return online; }
+int slowdownLogVBlank(int64_t* vblank) {
+    if (vblank) *vblank = 0;
+    return replaying;
+}
 void portStartPrepare(void);
-void portStartState(void);
 void portRequestSoftReset(void);
-int portSoftResetPending(void);
 int portTakeSoftReset(void);
 
 static int checks, failures;
@@ -73,21 +78,51 @@ static const struct {
 
 static void softResetRequest(void) {
     EXPECT(portSoftResetPending() == 0);
-    portStartPrepare(); /* a start with no request makes none */
+    EXPECT(portBypassBootSplash() == 0); /* fresh process shows the boot splash */
+    portStartPrepare();                  /* a start with no request makes none */
     EXPECT(portSoftResetPending() == 0);
+    EXPECT(portBypassBootSplash() == 0);
 
+    /* Online matches and PS1 slowdown replays keep the original boot path. */
+    online = 1;
+    portNotePlayerSoftReset();
+    EXPECT(portBypassBootSplash() == 0);
+    portRequestSoftReset();
+    EXPECT(portTakeSoftReset() == 1);
+    EXPECT(portBypassBootSplash() == 0);
+    online = 0;
+    EXPECT(portBypassBootSplash() == 0);
+
+    replaying = 1;
+    portNotePlayerSoftReset();
+    EXPECT(portBypassBootSplash() == 0);
+    replaying = 0;
+    EXPECT(portBypassBootSplash() == 0);
+
+    /* An offline F1 > Reset marks the process so the splash is skipped. */
     portRequestSoftReset();
     EXPECT(portSoftResetPending() == 1);
     EXPECT(portSoftResetPending() == 1); /* asking does not take it */
     EXPECT(portTakeSoftReset() == 1);
     EXPECT(portTakeSoftReset() == 0); /* once */
     EXPECT(portSoftResetPending() == 0);
+    EXPECT(portBypassBootSplash() == 1);
 
+    /* A second reset keeps it bypassed for this process, while online and
+     * slowdown replays still keep the original boot path. */
     portRequestSoftReset();
     EXPECT(portSoftResetPending() == 1); /* a second request counts again */
     portStartPrepare();                  /* the reset it caused */
     EXPECT(portSoftResetPending() == 0);
     EXPECT(portTakeSoftReset() == 0);
+    EXPECT(portBypassBootSplash() == 1);
+    online = 1;
+    EXPECT(portBypassBootSplash() == 0);
+    online = 0;
+    replaying = 1;
+    EXPECT(portBypassBootSplash() == 0);
+    replaying = 0;
+    EXPECT(portBypassBootSplash() == 1);
 }
 
 int main(void) {

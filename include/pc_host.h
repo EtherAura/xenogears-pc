@@ -17,11 +17,14 @@ extern "C" {
 
 /* Options and start-up (port/src/system/options.c): an XG_* option's value
  * (NULL when unset), the boot the platform asked for, a start or soft reset
- * pending at the kernel's loop, the start's state and music. */
+ * pending at the kernel's loop, the process-lifetime boot splash bypass after
+ * a player reset, and the start's state and music. */
 const char* portOption(const char* name);
 int portBootMode(void);
 int portStartPending(void);
 int portSoftResetPending(void);
+void portNotePlayerSoftReset(void);
+int portBypassBootSplash(void);
 void portStartState(void);
 int portStartMusic(int music);
 /* A scene replay runs (port/src/system/start.h). */

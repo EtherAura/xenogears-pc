@@ -64,6 +64,7 @@
 
 #include "common.h"
 #include "main/game_state.h"
+#include "pc_host.h"
 #include "start.h"
 #include "savestate.h"
 #include "env.h"
@@ -164,8 +165,10 @@ static struct {
     int music; /* the start's music for its first field boot, 1 + id; 0 none or taken (portStartMusic) */
 } start;
 
-/* system/netplay.c (weak: tests link this file without it). */
+/* system/netplay.c and system/slowdown.c (weak: tests link this file without them). */
 int netplayRefuses(const char* what) __attribute__((weak)); /* system/netplay.c: not in an online session */
+int netplayActive(void) __attribute__((weak));              /* system/netplay.c: online match in progress */
+int slowdownLogVBlank(int64_t* vblank) __attribute__((weak)); /* system/slowdown.c: PS1 timing replay active */
 
 int portRequestStart(const PortStartRequest* request) {
     if (netplayRefuses != NULL && netplayRefuses("a start from the extras")) return 0; /* one side alone: apart */
@@ -197,6 +200,27 @@ int portStartPending(void) {
  * chord): the game's next checkSoftReboot (kernel.c) does it at its own safe
  * point, never inside a callback, where a longjmp would strand the clock. */
 static int softResetPending;
+/* Process-lifetime flag (host only, never stored in save states): once the
+ * player triggers an offline soft reset (Start+Select+L1+R1 or F1 > Reset),
+ * subsequent boots in this process skip the boot logo and opening splash until
+ * the game is quit and restarted. */
+static int bootSplashBypassed;
+
+static int keepOriginalBootSplash(void) {
+    int64_t unused;
+    return (netplayActive != NULL && netplayActive()) ||
+           (slowdownLogVBlank != NULL && slowdownLogVBlank(&unused));
+}
+
+void portNotePlayerSoftReset(void) {
+    if (!keepOriginalBootSplash()) {
+        bootSplashBypassed = 1;
+    }
+}
+
+int portBypassBootSplash(void) {
+    return !keepOriginalBootSplash() && bootSplashBypassed;
+}
 
 void portRequestSoftReset(void) {
     softResetPending = 1;
@@ -212,6 +236,9 @@ int portSoftResetPending(void) {
 int portTakeSoftReset(void) {
     int was = softResetPending;
     softResetPending = 0;
+    if (was) {
+        portNotePlayerSoftReset();
+    }
     return was;
 }
 
