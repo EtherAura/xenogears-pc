@@ -1180,6 +1180,38 @@ msgid "Not met yet."
 msgstr "Pas encore rencontré."
 
 #: port/src/extras/bestiary.cpp
+msgid ""
+"Only a story event brings it. Its fight cannot be played on its own yet."
+msgstr ""
+"Il n'apparaît que dans un événement de l'histoire. Son combat ne peut pas "
+"encore être joué séparément."
+
+#: port/src/extras/bestiary.cpp
+msgid "Load your game first: its party fights."
+msgstr "Chargez d'abord votre partie : c'est son équipe qui combat."
+
+#: port/src/extras/bestiary.cpp
+msgid "In Gears"
+msgstr "En Gears"
+
+#: port/src/extras/bestiary.cpp
+#, c-format
+msgid "Against: %s"
+msgstr "Contre : %s"
+
+#: port/src/extras/bestiary.cpp
+msgid "Nobody in your party has a Gear: you fight on foot."
+msgstr "Personne dans votre équipe n'a de Gear : vous combattez à pied."
+
+#: port/src/extras/bestiary.cpp
+msgid ""
+"Meet it again with your party. Nothing won or lost is kept: your game comes "
+"back as it was."
+msgstr ""
+"Affrontez-le à nouveau avec votre équipe. Rien de ce qui est gagné ou perdu "
+"n'est conservé : votre partie revient telle qu'elle était."
+
+#: port/src/extras/bestiary.cpp
 msgid "You have not met this enemy yet."
 msgstr "Vous n'avez pas encore rencontré cet ennemi."
 
@@ -5508,6 +5540,10 @@ msgid "Practice battle: it goes on until you escape or leave."
 msgstr ""
 "Le combat d'entraînement continue jusqu'à ce que vous fuyiez ou quittiez "
 "le match."
+
+#: port/src/ui/arena.cpp
+msgid "A fight from the Bestiary: at its end choose Rematch or Leave."
+msgstr "Un combat du Bestiaire : à la fin, choisissez Rematch ou Leave."
 
 #: port/src/ui/arena.cpp
 msgid ""

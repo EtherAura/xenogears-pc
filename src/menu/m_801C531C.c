@@ -5,6 +5,7 @@
  * 0x801C5000-0x801C5028 (the dispatcher's jump table). gcc-2.6.3-psx -O2 -G0, ASPSX 2.34.
  */
 #include "common.h"
+#include "pc_gameid.h"
 #include "pc_retail_heap.h"
 #include "pc_speedup.h"
 #include "menu/menu.h"
@@ -70,6 +71,7 @@ u8 menu2_executeMainMenuSelection(u8 arg0) {
         break;
     case 9:
         loadInitialGameState();
+        PC_ONLY(pcGameIdNewGame());
     case 0:
         flag = 0;
         ret = 0;

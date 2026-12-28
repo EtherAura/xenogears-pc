@@ -1,5 +1,6 @@
 #include "bestiary_data.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -358,12 +359,32 @@ static void placeFrom(XgBeastPlace* p, const uint8_t* c) {
     p->arena = c[2];
     p->event = c[3];
     for (int i = 0; i < 8; i++) p->types[i] = c[8 + i];
+    memcpy(p->raw, c, sizeof p->raw);
 }
 
 static int hasEnemies(const uint8_t* c) {
     for (int i = 0; i < 8; i++)
         if ((c[8 + i] & 0x7F) != 0x7F) return 1;
     return 0;
+}
+
+int xgBeastFightPlace(const XgBeastPlace* places, const int* story, const unsigned char* allMet, int count) {
+    enum { KEYS = 4 };
+    int best = -1, bestKey[KEYS] = {0};
+    for (int i = 0; i < count; i++) {
+        const XgBeastPlace* p = &places[i];
+        if (p->flags & 0x20) continue;
+        int enemies = 0;
+        for (int k = 0; k < 8; k++) enemies += (p->types[k] & 0x7F) != 0x7F;
+        /* the lower one goes first, the first key that differs decides */
+        const int key[KEYS] = {!allMet[i], enemies, p->kind == XG_PLACE_FIELD_SCRIPTED, story[i] < 0 ? INT_MAX : story[i]};
+        int k = 0;
+        while (best >= 0 && k < KEYS && key[k] == bestKey[k]) k++;
+        if (best >= 0 && (k == KEYS || key[k] > bestKey[k])) continue;
+        best = i;
+        memcpy(bestKey, key, sizeof bestKey);
+    }
+    return best;
 }
 
 /* Field section k (archive 04/B8+2n: sizes at +0x10C, offsets at +0x130,

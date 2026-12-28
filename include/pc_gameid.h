@@ -31,7 +31,7 @@
 #define PC_GAMEID_CLEAR_FLAGS_AT 5                             /* in the record */
 #define PC_GAMEID_CLEAR_FLAG_CLEARED 0x01
 
-void pcGameIdNewGame(void);              /* kernel boot: a fresh game, no id yet */
+void pcGameIdNewGame(void);              /* kernel boot or New Game at the title, no id until the first save */
 void pcGameIdLoadTail(const u8* data);   /* a save's data (block +0x100) is loaded */
 void pcGameIdSaveTail(u8* data);         /* a save's data is about to be summed and written */
 #endif

@@ -1134,6 +1134,34 @@ msgid "Not met yet."
 msgstr "まだ出会っていません。"
 
 #: port/src/extras/bestiary.cpp
+msgid ""
+"Only a story event brings it. Its fight cannot be played on its own yet."
+msgstr "ストーリーのイベントにだけ出てくる敵です。このバトルだけを遊ぶことはまだできません。"
+
+#: port/src/extras/bestiary.cpp
+msgid "Load your game first: its party fights."
+msgstr "先にゲームをロードしてください。そのパーティが戦います。"
+
+#: port/src/extras/bestiary.cpp
+msgid "In Gears"
+msgstr "ギアで戦います"
+
+#: port/src/extras/bestiary.cpp
+#, c-format
+msgid "Against: %s"
+msgstr "相手: %s"
+
+#: port/src/extras/bestiary.cpp
+msgid "Nobody in your party has a Gear: you fight on foot."
+msgstr "パーティのだれもギアを持っていないので、生身で戦います。"
+
+#: port/src/extras/bestiary.cpp
+msgid ""
+"Meet it again with your party. Nothing won or lost is kept: your game comes "
+"back as it was."
+msgstr "今のパーティでもう一度戦います。勝って得たものも、負けて失ったものも残らず、ゲームは元の状態にもどります。"
+
+#: port/src/extras/bestiary.cpp
 msgid "You have not met this enemy yet."
 msgstr "この敵にはまだ出会っていません。"
 
@@ -5245,6 +5273,10 @@ msgstr "元のゲームにもどっています..."
 #: port/src/ui/arena.cpp
 msgid "Practice battle: it goes on until you escape or leave."
 msgstr "練習バトルは、逃げるか対戦から抜けるまで続きます。"
+
+#: port/src/ui/arena.cpp
+msgid "A fight from the Bestiary: at its end choose Rematch or Leave."
+msgstr "モンスター一覧からのバトルです。終わったら再戦するか抜けるかを選びます。"
 
 #: port/src/ui/arena.cpp
 msgid ""

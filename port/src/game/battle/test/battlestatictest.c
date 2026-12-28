@@ -111,6 +111,16 @@ static struct {
     int battle[8], battleCount;        /* the battle's strings: indices in order, calls */
 } names;
 static u8 teamNames[11];
+/* What the enemy window draws since a case began. */
+static struct {
+    int slashes;                /* one per HP or EP readout */
+    POLY_FT4 (*slash[16])[2];   /* which, in order */
+    int height;
+} drawn;
+/* The tints asked for since a case began, and the last one's colour. */
+static struct {
+    int calls, color;
+} tinted;
 int pcArenaRosterSide(int e) { return e < custom.second ? 0 : 1; }
 int pcVersusSession(void) { return info.session; }
 int pcArenaMatchSolo(void) { return info.solo; }
@@ -205,16 +215,20 @@ s32 renderString(u8* text, u16* img, s16 units, s32 flag) {
 void setStatusEffectMessage(u8 type, u16 flag) { (void)type, (void)flag; }
 void setGearStatusEffectMessage(u8 type, u16 mask) { (void)type, (void)mask; }
 s32 battleSetupStringInPolyFT4Large(s32 c, POLY_FT4 (*p)[2], s16 x, s16 y) {
-    (void)p, (void)x, (void)y;
-    if (c == 0x71) info.readouts++; /* one slash per HP or EP readout */
+    (void)x, (void)y;
+    if (c == 0x71) { /* one slash per HP or EP readout */
+        info.readouts++;
+        if (drawn.slashes < 16) drawn.slash[drawn.slashes] = p;
+        drawn.slashes++;
+    }
     return 0;
 }
 s32 battleSetupStringInPolyFT4Small(s32 c, POLY_FT4 (*p)[2], s16 x, s16 y) { (void)c, (void)p, (void)x, (void)y; return 0; }
 void battleSetupTextPoly(POLY_FT4* p) { (void)p; }
-void tintFT4(POLY_FT4* p, s32 a, s32 b, u8 c) { (void)p, (void)a, (void)b, (void)c; }
+void tintFT4(POLY_FT4* p, s32 a, s32 b, u8 c) { (void)p, (void)a, (void)b; tinted.calls++, tinted.color = c; }
 void battleRenderPolyArray(POLY_FT4* p, s32 n, s32 odd) { (void)p, (void)n, (void)odd; }
 void setupBattleDialogWindow(u8 idx) { (void)idx; }
-void drawBattleDialogWindow(u8 idx, u16 x, u16 y, u16 w, u16 h) { (void)idx, (void)x, (void)y, (void)w, (void)h; }
+void drawBattleDialogWindow(u8 idx, u16 x, u16 y, u16 w, u16 h) { (void)idx, (void)x, (void)y, (void)w; drawn.height = h; }
 void pcTextureTextPrim(void* ot, void* p) { (void)ot, (void)p; }
 void pcWidePrim(void* p, int dx, unsigned int flags) { (void)p, (void)dx, (void)flags; }
 void pcTextureClass(void* p, int cls) { (void)p, (void)cls; }
@@ -364,6 +378,115 @@ static void enemyNames(void) {
     info.story = 0;
     info.opponent = 1;
     battleAttackNameStrings = savedMessages;
+}
+
+/* A new battle's first frame of the window, a stock versus match's or a story
+ * battle's: enemies in the first slots, the first withEp of them with EP, all
+ * on foot and without a status; marked: the targets' bits. */
+static void rowsFrame(int versus, int enemies, int withEp, int marked) {
+    info.session = versus ? PC_VERSUS_IN : PC_VERSUS_IDLE;
+    info.opponent = versus;
+    info.story = !versus;
+    info.solo = info.knownOnly = 0;
+    custom = (struct CustomMatch){.first = 3, .second = 3};
+    shown = 1;
+    fillSlots(2 + enemies);
+    for (int s = 3; s < 11; s++) {
+        sBattleEntity* e = &battleEntities.m0_entities[s];
+        rideGear(s, 0);
+        e->m0_base.m50_MP = e->m0_base.m52_MaxMP = s < 3 + withEp ? 20 : 0;
+        memset(e->m0_base.m7C_statusFlags, 0, sizeof e->m0_base.m7C_statusFlags);
+        memset(e->m0_base.m84_statusFlags2, 0, sizeof e->m0_base.m84_statusFlags2);
+    }
+    updateTargetSelectionMarkerSub0_var0 = marked;
+    memset(&drawn, 0, sizeof drawn);
+    nameFrame(10);
+    updateTargetSelectionMarkerSub0_var0 = 0;
+}
+
+/* Whether the window drew the HP of rows 0 to count - 1, each with its own EP
+ * right after it where epRows has the row's bit, and nothing else. */
+static int rowsDrawn(int count, int epRows) {
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        if (drawn.slash[n++] != &slashPolys[i]) return 0;
+        if ((epRows & 1 << i) && drawn.slash[n++] != &epSlashPolys[i]) return 0;
+    }
+    return drawn.slashes == n;
+}
+
+/* A list too tall for the window loses EP lines from the last row up, and a
+ * whole row only when no EP line is left. */
+static void enemyRows(void) {
+    rowsFrame(1, 5, 2, 0); /* just fits */
+    CHECK(rowsDrawn(5, 0x3));
+    CHECK(drawn.height == 110);
+    rowsFrame(1, 5, 3, 0);
+    CHECK(rowsDrawn(5, 0x3));
+    CHECK(drawn.height == 110);
+    rowsFrame(1, 5, 5, 0);
+    CHECK(rowsDrawn(5, 0x3));
+    CHECK(drawn.height == 110);
+    rowsFrame(1, 4, 4, 0);
+    CHECK(rowsDrawn(4, 0x7));
+    CHECK(drawn.height == 110);
+
+    /* The one marked target, the fifth, keeps its EP. */
+    rowsFrame(1, 5, 5, 1 << 7);
+    CHECK(rowsDrawn(1, 0x1));
+    CHECK(drawn.height == 40);
+    CHECK(names.battleCount == 1 && names.battle[0] == 7);
+
+    /* A story battle has no EP line to drop: the eighth enemy goes. */
+    rowsFrame(0, 8, 8, 0);
+    CHECK(rowsDrawn(7, 0));
+    CHECK(drawn.height == 110);
+}
+
+/* The colour drawRosterHp tints the fighter in slot 3 with, or -1 for none. */
+static int rosterTint(void) {
+    const RosterHud hud = {0};
+    memset(&tinted, 0, sizeof tinted);
+    drawRosterHp(&hud, 0, 3, 0, 0, 68);
+    CHECK(tinted.calls <= 1);
+    return tinted.calls ? tinted.color : -1;
+}
+
+static int footTint(int hp) {
+    battleEntities.m0_entities[3].m0_base.m4C_HP = hp;
+    return rosterTint();
+}
+
+static int gearTint(int hp) {
+    battleEntities.m0_entities[3].mA4_gear.m60_hp = hp;
+    return rosterTint();
+}
+
+/* The team display's HP is red (2) up to an eighth of the maximum and yellow
+ * (1) up to a quarter, by the HP it prints: a Gear's own, not its pilot's. */
+static void rosterHpTint(void) {
+    sBattleEntity* e = &battleEntities.m0_entities[3];
+    const sBattleEntity saved = *e;
+
+    e->m0_base.m4E_MaxHP = 800;
+    e->mA4_gear.m60_hp = e->mA4_gear.m64_maxHp = 8000;
+    e->m15A_flags &= ~0x80;
+    CHECK(footTint(100) == 2);
+    CHECK(footTint(101) == 1);
+    CHECK(footTint(200) == 1);
+    CHECK(footTint(201) == -1);
+
+    e->m15A_flags |= 0x80;
+    e->m0_base.m4C_HP = 800;
+    CHECK(gearTint(1000) == 2);
+    CHECK(gearTint(1001) == 1);
+    CHECK(gearTint(2000) == 1);
+    CHECK(gearTint(2001) == -1);
+    CHECK(gearTint(-1) == 2); /* below 0 counts as 0 */
+    e->m0_base.m4C_HP = 1;
+    CHECK(gearTint(8000) == -1);
+
+    *e = saved;
 }
 
 /* A point through a matrix as the GTE takes it, in the open. */
@@ -628,6 +751,8 @@ int main(void) {
     CHECK(lastDrawn == g_playTimeInVsync);
     enemyWindow();
     enemyNames();
+    enemyRows();
+    rosterHpTint();
 
     printf("battlestatictest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

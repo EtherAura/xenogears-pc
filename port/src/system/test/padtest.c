@@ -2223,6 +2223,35 @@ int main(int argc, char** argv) {
         gameStackRun(pollEntry);
         CHECK(!pollFailed && !gameStackActive());
 #endif
+        /* With two players, press South after the spare takes port 2. With one, hold it
+         * before the switch: opening the spare must not count as a press that takes port 1. */
+        for (int players = 2; players >= 1; players--) {
+            testPad2Playing = players == 2;
+            SDL_JoystickID two = device("Second gamepad", 0xc0de, 0x0001, "ps4");
+            CHECK(two != 0);
+            padVBlank();
+            CHECK(padProfileDevice(0) == xbox && padProfileDevice(1) == two);
+            padSelectProfile(1);
+            padSetGamepadInput(4, SDL_GAMEPAD_BUTTON_EAST); /* this pad alone uses East for Cross */
+            SDL_JoystickID spare = device("Spare gamepad", 0xc0de, 0x0002, "xboxone");
+            CHECK(spare != 0 && spare != xbox && spare != two);
+            SDL_Joystick* sj = SDL_OpenJoystick(spare);
+            CHECK(sj != NULL);
+            neutral(sj);
+            SAMPLE(sj, SDL_GAMEPAD_BUTTON_SOUTH, players == 1); /* consume the add with both ports full */
+            CHECK(padProfileDevice(0) == xbox && padProfileDevice(1) == two);
+            CHECK(SDL_DetachVirtualJoystick(two));
+            padVBlank();
+            if (players == 2) SAMPLE(sj, SDL_GAMEPAD_BUTTON_SOUTH, true);
+            CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xff && second[3] == 0xbf);
+            CHECK(padProfileDevice(0) == xbox && padProfileDevice(1) == spare && first[3] == 0xff);
+            SAMPLE(sj, SDL_GAMEPAD_BUTTON_SOUTH, false);
+            CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xff && second[3] == 0xff);
+            SDL_CloseJoystick(sj);
+            CHECK(SDL_DetachVirtualJoystick(spare));
+            padVBlank();
+            CHECK(padProfileDevice(0) == xbox && padProfileDevice(1) == 0 && second[0] == 0xff);
+        }
 #undef SAMPLE
 #undef LOW
         StopPAD();

@@ -18,7 +18,10 @@
  *   One-hit kills: a party member's hit that does damage first brings the
  *     enemy's HP (on foot or in a Gear) down to that damage, so the game's
  *     own code knocks it out as from a lethal hit, rewards and all. In random
- *     battles, or in every battle (gameplay.c pcGameplayCheat).
+ *     battles, or in every battle (gameplay.c pcGameplayCheat). The attacker
+ *     is the one performAttackSub3 or performItemOnTargets noted before the
+ *     damage was worked out; the queue entry may still name who used it
+ *     before. The end-of-turn loss (type 8) has no attacker: left alone.
  *
  * Invincibility and one-hit kills leave a battle whose loss its battle event
  * turns into the story's own outcome as written (needBattleEventOverlay with
@@ -123,7 +126,9 @@ void pcCheatDamage(s32 queue, s32 entity) {
         }
         return;
     }
-    if (kind != KIND_HP || damage == 0 || d->m23_battleEntityIndex >= 3 || !pcGameplayCheat(PC_CHEAT_ONE_HIT_KILLS) ||
+    /* One-hit kills: a party member's hit, never the end-of-turn loss (type 8). */
+    if (kind != KIND_HP || d->m18_damageType[entity] == 8 || damage == 0 ||
+        battleEntities.m5FC1_performAttackSub3_attacker >= 3 || !pcGameplayCheat(PC_CHEAT_ONE_HIT_KILLS) ||
         storyLoss()) {
         return;
     }

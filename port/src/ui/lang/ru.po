@@ -1167,6 +1167,38 @@ msgid "Not met yet."
 msgstr "Ещё не встречен."
 
 #: port/src/extras/bestiary.cpp
+msgid ""
+"Only a story event brings it. Its fight cannot be played on its own yet."
+msgstr ""
+"Он появляется только в сюжетном событии. Отдельно сыграть этот бой пока "
+"нельзя."
+
+#: port/src/extras/bestiary.cpp
+msgid "Load your game first: its party fights."
+msgstr "Сначала загрузите свою игру: сражается её отряд."
+
+#: port/src/extras/bestiary.cpp
+msgid "In Gears"
+msgstr "В Гирах"
+
+#: port/src/extras/bestiary.cpp
+#, c-format
+msgid "Against: %s"
+msgstr "Против: %s"
+
+#: port/src/extras/bestiary.cpp
+msgid "Nobody in your party has a Gear: you fight on foot."
+msgstr "Ни у кого в отряде нет Гира: бой будет пешим."
+
+#: port/src/extras/bestiary.cpp
+msgid ""
+"Meet it again with your party. Nothing won or lost is kept: your game comes "
+"back as it was."
+msgstr ""
+"Сразитесь с ним снова своим отрядом. Ни выигранное, ни проигранное не "
+"сохраняется: игра вернётся такой, какой была."
+
+#: port/src/extras/bestiary.cpp
 msgid "You have not met this enemy yet."
 msgstr "Вы ещё не встречали этого врага."
 
@@ -5437,6 +5469,10 @@ msgstr "Возврат в вашу игру..."
 msgid "Practice battle: it goes on until you escape or leave."
 msgstr ""
 "Тренировочный бой продолжается, пока вы не сбежите или не покинете матч."
+
+#: port/src/ui/arena.cpp
+msgid "A fight from the Bestiary: at its end choose Rematch or Leave."
+msgstr "Бой из Бестиария: в конце выберите Rematch или Leave."
 
 #: port/src/ui/arena.cpp
 msgid ""

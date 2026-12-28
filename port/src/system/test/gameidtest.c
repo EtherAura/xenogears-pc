@@ -128,6 +128,24 @@ static int idRecordIs(const u8* data, unsigned id) {
     return memcmp(data + 0x1E00, want, 8) == 0;
 }
 
+/* New Game after a loss gets its own id. Continue can still return to the old game. */
+static void testNewGameAfterLoss(void) {
+    static u8 oldSave[0x1F00], newSave[0x1F00];
+    pcGameIdNewGame();
+    pcGameIdSaveTail(oldSave);
+    unsigned oldId = portGameId();
+    CHECK(oldId != 0 && idRecordIs(oldSave, oldId));
+
+    pcGameIdNewGame();
+    CHECK(portGameId() == 0 && portGameFresh());
+    pcGameIdSaveTail(newSave);
+    unsigned newId = portGameId();
+    CHECK(newId != 0 && newId != oldId && idRecordIs(newSave, newId));
+
+    pcGameIdLoadTail(oldSave);
+    CHECK(portGameId() == oldId && !portGameFresh());
+}
+
 /* The clear record after the id: 'XGCL', version 1, flags (bit 0: cleared), two zero bytes. */
 static void testCleared(void) {
     static const u8 record[8] = {'X', 'G', 'C', 'L', 1, 1, 0, 0};
@@ -316,6 +334,7 @@ int main(void) {
     gameIdStateIo(&st);
     CHECK(portGameCleared() == 0);
 
+    testNewGameAfterLoss();
     testCleared();
     testLinesHook();
     testRecordPath();

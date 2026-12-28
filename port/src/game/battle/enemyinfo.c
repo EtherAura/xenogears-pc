@@ -65,7 +65,8 @@
  * players) Select toggles the window and it lists the opponent's members
  * with their HP and, under each, their EP (m50/m52 as the ether menu's
  * readout has it, "EP" in the dialogue font; not for a Gear or a member
- * without EP, as many enemies are), every HP
+ * without EP, as many enemies are; in a list too tall for the window EP
+ * lines go before any member does, the last member's first), every HP
  * shown (no bestiary rule); without it there is no window at all, so no
  * opponent HP or EP shows. The opponent is the other side from the one this
  * screen shows (mirror.c pcVersusInfoFirst): in a mirror match player 2's
@@ -718,21 +719,23 @@ static void drawRosterHp(const RosterHud* hud, s32 index, s32 slot, s32 x, s32 y
     const sBattleEntity* actor = &battleEntities.m0_entities[slot];
     POLY_FT4 (*polys)[2] = rosterHp[index];
     Readout hp;
+    u32 value;
+    u32 maxHp;
     s32 count = 0;
     s32 digits;
     s32 naturalWidth;
     u8 tint;
     s32 k;
 
-    entityHp(actor, &hp);
+    pcEnemyInfoHp(actor, &value, &maxHp);
+    hpDigits(value, maxHp, &hp);
     digits = hp.hpCount + hp.maxCount;
     naturalWidth = (digits + 1) * HP_CELL;
     for (k = 0; k <= digits; k++) {
         s32 glyph = k == hp.hpCount ? 0x71 : 0x67 + hp.digits[k - (k > hp.hpCount)];
         count += battleSetupStringInPolyFT4Large(glyph, &polys[count], x + k * HP_CELL, y);
     }
-    tint = actor->m0_base.m4C_HP <= actor->m0_base.m4E_MaxHP / 8 ? 2
-           : actor->m0_base.m4C_HP <= actor->m0_base.m4E_MaxHP / 4 ? 1 : 0;
+    tint = value <= maxHp / 8 ? 2 : value <= maxHp / 4 ? 1 : 0;
     if (tint) tintFT4(polys[0], 0, count, tint);
     for (k = 0; k < count; k++) {
         POLY_FT4* poly = &polys[k][hud->odd];
@@ -1057,11 +1060,18 @@ void pcBattleEnemyInfo(void) {
     if (epLines != 0 && STATUS_INDENT + epWidth > nameWidth) {
         nameWidth = STATUS_INDENT + epWidth;
     }
-    /* The window's size: statuses, then the last rows, go when it would not fit. */
+    /* The window's size: when it would not fit, statuses go, then EP lines,
+     * then whole rows, each from the last row up. */
     innerH = 2 * WIN_PAD_Y + count * ROW_H + epLines * ROW_H + statusLines * STATUS_H;
     for (i = count - 1; i >= 0 && WIN_BOTTOM - innerH < WIN_TOP_MIN; i--) {
         innerH -= rows[i].statusCount * STATUS_H;
         rows[i].statusCount = 0;
+    }
+    for (i = count - 1; i >= 0 && WIN_BOTTOM - innerH < WIN_TOP_MIN; i--) {
+        if (rows[i].epShown) {
+            innerH -= ROW_H;
+            rows[i].epShown = 0;
+        }
     }
     while (count > 1 && WIN_BOTTOM - innerH < WIN_TOP_MIN) {
         count--;

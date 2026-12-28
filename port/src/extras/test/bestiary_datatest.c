@@ -23,7 +23,10 @@
  * Then a field's battles (xgBeastFieldPlaces) from a made-up field archive and
  * script: the random places of op F7, the scripted ones of ops 71 and FE 84,
  * each config once however often the script repeats an op, and the story of
- * op 87 (xg-618cq). */
+ * op 87 (xg-618cq). Every place, the world map's too, carries its config's
+ * 32 bytes as they stand.
+ *
+ * Then the place an enemy's Fight button plays (xgBeastFightPlace). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -180,6 +183,12 @@ unsigned int pcGameplayGold(unsigned int amount) {
 
 /* ---- the archive --------------------------------------------------------------------------- */
 
+/* The bytes of config k that no field of a place names, each its own value: only raw has them. */
+static void fillRest(uint8_t* c, int k) {
+    for (int i = 4; i < 0x20; i++)
+        if (i < 8 || i >= 16) c[i] = (uint8_t)(7 * i + 0x25 * k + 1);
+}
+
 /* Zone offsets all 0 (no table) and one zone table at TABLE: 16 configs of
  * 0x20 bytes (every enemy slot empty but those set below), then weights[4][16]. */
 static void build(void) {
@@ -188,7 +197,10 @@ static void build(void) {
     archiveSize = ARCHIVE;
     archiveMissing = 0;
     uint8_t* t = archive + TABLE;
-    for (int k = 0; k < 16; k++) memset(t + 0x20 * k + 8, 0x7F, 8);
+    for (int k = 0; k < 16; k++) {
+        memset(t + 0x20 * k + 8, 0x7F, 8);
+        fillRest(t + 0x20 * k, k);
+    }
     /* config 0: set 5, its battle event, arena 2, event 7, types 1 and 2 */
     t[0x00] = 5;
     t[0x01] = 0x20;
@@ -226,6 +238,7 @@ static int checkPlace(const XgBeastPlace* p, int z, int range, int config, int w
     CHECK(p->disc == 2 && p->kind == XG_PLACE_WORLD && p->world == WORLD && p->field == 0);
     CHECK(p->zone == z && p->range == range && p->config == config);
     CHECK(p->weight == weight && p->total == total && p->randomMaybe == 0);
+    CHECK(sizeof p->raw == 0x20 && memcmp(p->raw, archive + TABLE + 0x20 * config, 0x20) == 0);
     if (config == 0) {
         CHECK(p->set == 5 && p->flags == 0x20 && p->arena == 2 && p->event == 7);
         CHECK(p->types[0] == 1 && p->types[1] == 2);
@@ -738,6 +751,7 @@ static void buildField(int bytes) {
         uint8_t* c = t + 0x20 * k;
         for (int i = 0; i < 4; i++) c[i] = (uint8_t)(0x20 * (i + 1) + k); /* set, flags, arena, event */
         memset(c + 8, 0x7F, 8);
+        fillRest(c, k);
         if (k == 2) continue;
         c[8] = (uint8_t)k;
         c[9] = (uint8_t)(0x80 | k);
@@ -800,6 +814,8 @@ static void expectFieldPlace(const char* label, int i, const XgBeastPlace* p, co
     for (int j = 2; j < 8; j++) empty += p->types[j] == 0x7F;
     EXPECTF(p->types[0] == k && p->types[1] == (0x80 | k) && empty == 6, "%s: place %d has types %d, %d and %d empty",
             label, i, p->types[0], p->types[1], empty);
+    EXPECTF(memcmp(p->raw, fieldArchive + FIELD_TABLE + 0x20 * k, 0x20) == 0, "%s: place %d's raw is not its config's bytes",
+            label, i);
 }
 
 /* The field's places, at most max, and its story, by the script added so far,
@@ -870,6 +886,59 @@ static void checkFieldPlaces(void) {
     fieldSize = 0;
 }
 
+/* ---- the place a Fight button plays --------------------------------------------------------- */
+
+#define ROOM XG_PLACE_FIELD_RANDOM
+#define SCENE XG_PLACE_FIELD_SCRIPTED
+#define MAP XG_PLACE_WORLD
+#define MAX_PLACES 4
+
+typedef struct {
+    const char* label;
+    int want, count;
+    struct {
+        int allMet, enemies, kind, story, flags;
+    } p[MAX_PLACES];
+} FightCase;
+
+/* Where a case is about one rule, the places passed over are the better ones by the rules after it. */
+static const FightCase fightCases[] = {
+    {"no places", -1, 0, {{0}}},
+    {"story events alone", -1, 2, {{1, 1, ROOM, 0, 0x20}, {1, 1, SCENE, 0, 0xE0}}},
+    {"never a story event", 1, 3, {{1, 1, ROOM, 0, 0x20}, {0, 8, SCENE, -1, 0}, {1, 1, SCENE, 0, 0xA0}}},
+    {"no Gears and no escape are no story event", 1, 2, {{1, 3, ROOM, 1, 0}, {1, 2, ROOM, 1, 0xC0}}},
+    {"every enemy met first", 1, 3, {{0, 1, ROOM, 0, 0}, {1, 8, SCENE, -1, 0}, {0, 1, MAP, 0, 0}}},
+    {"then the fewest enemies", 2, 3, {{1, 4, ROOM, 0, 0}, {1, 3, ROOM, 0, 0}, {1, 2, SCENE, -1, 0}}},
+    {"then a room's random battle before a scripted one", 1, 2, {{1, 2, SCENE, 0, 0}, {1, 2, ROOM, -1, 0}}},
+    {"then a world map's before a scripted one", 1, 2, {{1, 2, SCENE, 0, 0}, {1, 2, MAP, -1, 0}}},
+    {"a room's and a world map's are alike", 1, 3, {{1, 2, ROOM, 0x40, 0}, {1, 2, MAP, 0x30, 0}, {1, 2, ROOM, 0x38, 0}}},
+    {"then the earliest", 2, 4, {{1, 2, ROOM, 0x40, 0}, {1, 2, ROOM, 0x30, 0}, {1, 2, ROOM, 0, 0}, {1, 2, ROOM, 0x10, 0}}},
+    {"an unknown story last", 1, 3, {{1, 2, ROOM, -1, 0}, {1, 2, ROOM, 0x154, 0}, {1, 2, ROOM, -1, 0}}},
+    {"the first of equals", 1, 4, {{1, 2, ROOM, 0x31, 0}, {1, 2, ROOM, 0x30, 0}, {1, 2, ROOM, 0x30, 0}, {1, 2, MAP, 0x30, 0}}},
+    {"the first of equals of unknown story", 0, 2, {{1, 2, SCENE, -1, 0}, {1, 2, SCENE, -1, 0}}},
+    {"nobody met: the other rules", 1, 2, {{0, 3, ROOM, 0, 0}, {0, 2, ROOM, 0, 0}}},
+};
+
+static void checkFightPlace(void) {
+    for (size_t c = 0; c < sizeof fightCases / sizeof *fightCases; c++) {
+        const FightCase* f = &fightCases[c];
+        XgBeastPlace p[MAX_PLACES];
+        int story[MAX_PLACES];
+        unsigned char allMet[MAX_PLACES];
+        memset(p, 0, sizeof p);
+        for (int i = 0; i < f->count; i++) {
+            p[i].kind = f->p[i].kind;
+            p[i].flags = f->p[i].flags;
+            story[i] = f->p[i].story;
+            allMet[i] = (unsigned char)f->p[i].allMet;
+            /* from the last slot down, every other one a Gear; an empty one may have the Gear bit */
+            for (int k = 0; k < 8; k++) p[i].types[7 - k] = k < f->p[i].enemies ? k | (k & 1 ? 0x80 : 0) : k & 1 ? 0xFF : 0x7F;
+        }
+        int got = xgBeastFightPlace(p, story, allMet, f->count);
+        EXPECTF(got == f->want, "%s: place %d, not %d", f->label, got, f->want);
+    }
+}
+
 int main(void) {
     if (checkValid() || checkZoneCount() || checkBadOffsets() || checkShortAndMissing() || checkItemNameCache() || checkAttackCache())
         return 1;
@@ -880,6 +949,7 @@ int main(void) {
     checkSetCount();
     checkBeastsRead();
     checkFieldPlaces();
+    checkFightPlace();
     if (failures) return 1;
     printf("bestiary_datatest: %d checks passed\n", checks);
     return 0;

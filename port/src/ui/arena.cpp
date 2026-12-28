@@ -357,6 +357,8 @@ void matchState(int phase, void (*resumeGame)()) {
         markBlock();
         if (pcArenaPractice()) {
             hint("Practice battle: it goes on until you escape or leave.");
+        } else if (pcArenaMatchSolo()) {
+            hint("A fight from the Bestiary: at its end choose Rematch or Leave.");
         } else {
             hint("In a match: at its end both players choose Rematch or Leave. Leave brings your game back as it "
                  "was.");
@@ -1044,6 +1046,18 @@ void versusGearOptions() {
     hint("Use Call Gear again to return to fighting on foot.");
 }
 
+// A battle was asked for: the page shatters into it and the game goes on, or the refusal sounds.
+bool battleAsked(bool started, void (*resumeGame)()) {
+    if (!started) {
+        sfx::play(sfx::BUZZ);
+        return false;
+    }
+    needsArenaPicture = true;
+    sfx::play(sfx::CHOOSE);
+    resumeGame();
+    return true;
+}
+
 void versusFormation(bool practice, void (*resumeGame)()) {
     const XgVersusFormation* formation = formationPicker(formations.local);
     versusGearOptions();
@@ -1055,15 +1069,9 @@ void versusFormation(bool practice, void (*resumeGame)()) {
     markBlock();
     ImGui::BeginDisabled(!available || formation == nullptr || !partyOk);
     if (ImGui::Button(tr(practice ? "Start" : "Fight"))) {
-        bool started = practice ? pcArenaMatchStartPractice(formation->table, formation->config, &record)
-                                : pcArenaMatchStartSaved(ARENA_MATCH_VERSUS, formation->table, formation->config, &record);
-        if (started) {
-            needsArenaPicture = true;
-            sfx::play(sfx::CHOOSE);
-            resumeGame();
-        } else {
-            sfx::play(sfx::BUZZ);
-        }
+        battleAsked(practice ? pcArenaMatchStartPractice(formation->table, formation->config, &record)
+                             : pcArenaMatchStartSaved(ARENA_MATCH_VERSUS, formation->table, formation->config, &record),
+                    resumeGame);
     }
     ImGui::EndDisabled();
     availability(available, why);
@@ -2078,6 +2086,15 @@ void arenaFinishMenuFrame() {
 
 void captureBattleMenuOnRender() {
     needsArenaPicture = true;
+}
+
+bool arenaStartFight(const unsigned char (&config)[0x20], bool gears, void (*resumeGame)()) {
+    PcArenaFight fight = {};
+    memcpy(fight.config, config, sizeof fight.config);
+    fight.gears = gears;
+    fight.music = -1;
+    XgPartyRecord party;
+    return battleAsked(pcArenaGameParty(&party, nullptr) && pcArenaMatchStartFight(&fight, &party), resumeGame);
 }
 
 void arenaSection(ArenaPart part, void (*resumeGame)()) {

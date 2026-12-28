@@ -219,16 +219,23 @@ static int marginFor(const GpuDisplay* d);
 
 /* Menus retain the extra rows captured from their field, world map or title
  * backdrop. Movies keep their authored framing. */
-static int verticalFor(const GpuDisplay* d) {
+static int linesFor(const GpuDisplay* d) {
     return presentExpandedVertical() &&
            (wd.kind == PC_WIDE_FIELD || wd.kind == PC_WIDE_BATTLE || wd.kind == PC_WIDE_MENU ||
             wd.kind == PC_WIDE_WORLDMAP) &&
            wd.block == 0 && d->enabled && !d->rgb24 && d->rows == 1 && d->frameLines == 240 &&
-           d->w >= 256 && d->w <= 640 && d->h >= 192 && d->h < 240 &&
-           d->tvLine >= 0 && d->tvLine + d->h <= 240;
+           d->w >= 256 && d->w <= 640 && d->h >= 192 && d->tvLine >= 0 && d->tvLine + d->h <= 240;
 }
 
-int wideActive(void) { return wd.m != 0 || verticalFor(&wd.disp); }
+static int verticalFor(const GpuDisplay* d) { return linesFor(d) && d->h < 240; }
+
+/* A display of all 240 lines adds none, but its frame buffer may be shorter
+ * (the battle selector's: 224 lines). The lines below that one are the
+ * frame's extra rows then, not what VRAM has there. Only the frame on show
+ * has them: a capture of it is the native picture's, as without them. */
+static int fullHeightFor(const GpuDisplay* d) { return linesFor(d) && d->h == 240; }
+
+int wideActive(void) { return wd.m != 0 || linesFor(&wd.disp); }
 int wideBlockReasons(void) { return (int)wd.block; }
 
 /* A new margin now (a mode or block change takes effect at once, so the
@@ -507,7 +514,7 @@ static void unclean(WideFb* f, const char* why) {
 static void frameLines(const WideFb* f, int* top, int* bottom, int* dy) {
     int h = f->r.y1 - f->r.y0 + 1;
     *top = *bottom = *dy = 0;
-    if (verticalFor(&wd.disp)) {
+    if (linesFor(&wd.disp)) {
         *top = wd.disp.tvLine;
         *bottom = 240 - *top - h;
         if (*bottom < 0) *bottom = 0;
@@ -897,7 +904,7 @@ void wideStripPadding(int defer) {
 static void capture(WideFb* f, VRect src, VRect dst) {
     int w = src.x1 - src.x0 + 1, h = src.y1 - src.y0 + 1;
     dropSlots(dst);
-    if (h > WIDE_SLOT_H) {
+    if (h > WIDE_SLOT_H || (wd.m == 0 && fullHeightFor(&wd.disp))) {
         return;
     }
     flushDirty(f);
@@ -912,7 +919,7 @@ static void capture(WideFb* f, VRect src, VRect dst) {
         return;
     }
     int top = 0, bottom = 0, lines = 0;
-    if (full && f->vertical && src.y0 == f->r.y0 && h >= 192) {
+    if (full && f->vertical && !fullHeightFor(&wd.disp) && src.y0 == f->r.y0 && h >= 192) {
         top = f->top;
         bottom = f->r.y1 + f->bottom - src.y1;
         if (bottom < 0) bottom = 0;
@@ -1576,10 +1583,19 @@ void wideVBlank(const GpuDisplay* d) {
             }
             f = NULL;
         }
-        if (v->has && f != NULL && d->y + d->h - 1 > f->r.y1) {
+        /* Display lines below the frame buffer that are the frame's own extra
+         * rows. VRAM has something else there for each buffer (the battle
+         * selector's touch: the other buffer's first rows below one, nothing
+         * below the other), so its rows would change with every flip. */
+        int own = 0;
+        if (v->has && f != NULL && f->vertical && f->clean && fullHeightFor(d)) {
+            own = d->y + d->h - 1 - f->r.y1;
+            own = own < 0 ? 0 : own < f->bottom ? own : f->bottom;
+        }
+        if (v->has && f != NULL && d->y + d->h - 1 > f->r.y1 + own) {
             /* Display lines below the frame buffer (a 240-line display of a
              * 224-line buffer): VRAM's, with plain margins. */
-            int y0 = f->r.y1 + 1, n = d->y + d->h - y0;
+            int y0 = f->r.y1 + own + 1, n = d->y + d->h - y0;
             if (y0 + n > VRAM_H) {
                 n = VRAM_H - y0;
             }
@@ -1618,14 +1634,14 @@ void wideVBlank(const GpuDisplay* d) {
                 v->h += v->top + v->bottom;
             }
             int aspectWide = presentAspect(NULL, NULL) == PRESENT_ASPECT_WIDE;
-            if (!aspectWide && (v->top || v->bottom)) {
+            if (!aspectWide && (v->top || v->bottom || own)) {
                 /* An aspect change can show a frame drawn with the previous
                  * horizontal margins until the next draw. Keep its centre. */
                 v->x += v->m;
                 v->w -= 2 * v->m;
                 v->m = 0;
             }
-            v->wide = f->clean && (aspectWide || v->top || v->bottom);
+            v->wide = f->clean && (aspectWide || v->top || v->bottom || own);
         }
     }
     if (!v->has && d->enabled && d->w > 0 && d->h > 0 && presentAspect(NULL, NULL) == PRESENT_ASPECT_WIDE) {

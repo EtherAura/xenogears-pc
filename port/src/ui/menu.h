@@ -99,6 +99,10 @@ void arenaSection(ArenaPart part, void (*resumeGame)());
 void arenaFallback(void (*resumeGame)());
 void captureBattleMenuOnRender();
 void arenaFinishMenuFrame();
+// The running game's party against one battle, by its config's bytes (the Bestiary's Fight button); gears:
+// the members with a Gear start in it. The page shatters into it as the versus page does. True when it
+// started, resumeGame called; else the refusal's sound alone.
+bool arenaStartFight(const unsigned char (&config)[0x20], bool gears, void (*resumeGame)());
 void gauntletSection(void (*resumeGame)());
 // The pre-game / setup screen (ui.h uiDiscSetup): pages on the commands' arc,
 // plus Settings (opens the full menu before launch), Start and Quit.

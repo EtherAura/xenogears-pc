@@ -67,14 +67,21 @@ static void battle(void) {
     practice = 0;
 }
 
-/* Queue entry 0: `damage` of `type` to `entity` from `attacker`. */
-static u16 hit(int entity, int type, u16 damage, int attacker) {
+/* Queue entry 0: `damage` of `type` to `entity` from `attacker`, the entry
+ * still naming `owner`, who used it before. */
+static u16 hitOwned(int entity, int type, u16 damage, int owner, int attacker) {
     sBattleVar48* d = &battleCurrentDamages[0];
     d->m18_damageType[entity] = (u8)type;
     d->m0_damageValue[entity] = damage;
-    d->m23_battleEntityIndex = (u8)attacker;
+    d->m23_battleEntityIndex = (u8)owner;
+    battleEntities.m5FC1_performAttackSub3_attacker = (u8)attacker;
     pcCheatDamage(0, entity);
     return d->m0_damageValue[entity];
+}
+
+/* The same, the entry naming the attacker. */
+static u16 hit(int entity, int type, u16 damage, int attacker) {
+    return hitOwned(entity, type, damage, attacker, attacker);
 }
 
 static int behavior(void) {
@@ -214,6 +221,32 @@ static int behavior(void) {
     battle();
     versusState = PC_VERSUS_IN;
     CHECK(hit(3, 0, 40, 0) == 40 && battleEntities.m0_entities[3].m0_base.m4C_HP == 500); /* versus */
+    /* The attacker counts, not the queue entry's last owner: a member's hit
+     * after an enemy used the entry ... */
+    battle();
+    CHECK(hitOwned(3, 0, 40, 4, 0) == 40 && battleEntities.m0_entities[3].m0_base.m4C_HP == 40);
+    battle();
+    battleVisualEntities[4].m4_isGear = 1;
+    CHECK(hitOwned(4, 0, 1200, 4, 0) == 1200 && battleEntities.m0_entities[4].mA4_gear.m60_hp == 1200);
+    /* ... and an enemy's hit on an enemy after a member used it. */
+    battle();
+    CHECK(hitOwned(4, 0, 40, 0, 3) == 40 && battleEntities.m0_entities[4].m0_base.m4C_HP == 500);
+    battle();
+    battleVisualEntities[4].m4_isGear = 1;
+    CHECK(hitOwned(4, 0, 1200, 0, 3) == 1200 && battleEntities.m0_entities[4].mA4_gear.m60_hp == 80000);
+    /* The end-of-turn loss is nobody's hit. */
+    battle();
+    CHECK(hitOwned(3, 8, 40, 0, 0) == 40 && battleEntities.m0_entities[3].m0_base.m4C_HP == 500);
+    /* A member's other kinds of HP damage. */
+    battle();
+    CHECK(hit(3, 5, 40, 0) == 40 && battleEntities.m0_entities[3].m0_base.m4C_HP == 40);
+    battle();
+    CHECK(hit(3, 7, 40, 2) == 40 && battleEntities.m0_entities[3].m0_base.m4C_HP == 40);
+    /* A hit on the party, whoever used the entry before. */
+    battle();
+    CHECK(hitOwned(0, 0, 300, 0, 3) == 300 && battleEntities.m0_entities[0].m0_base.m4C_HP == 500);
+    battle();
+    CHECK(hitOwned(1, 0, 300, 4, 0) == 300 && battleEntities.m0_entities[1].m0_base.m4C_HP == 500);
     /* Random battles only: a scripted battle keeps its enemies' HP. */
     testSetEnv("XG_CHEAT_ONE_HIT_KILLS", "1");
     battle();

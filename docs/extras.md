@@ -92,6 +92,11 @@ with WAV export.
 Every enemy: its numbers, weaknesses, drops, attacks and where it appears.
 Everything, or only what you have met (My progress).
 
+**Fight** on an enemy's page lets your party meet it again, from anywhere in
+the game. It is there for every enemy you have met. At the end choose
+**Rematch** or **Leave**; your game is where it was, and nothing won or lost
+is kept. Enemies that only a story event brings cannot be fought this way yet.
+
 ![An enemy's attack in the attack viewer](img/extras-bestiary-battle.webp)
 
 An attack played in the attack viewer.

@@ -87,6 +87,7 @@ typedef struct {
     int types[8];
     int weight, total;        /* random battles: its weight of the table's total (+1 on a field) */
     int randomMaybe;          /* a field whose encounter op takes its numbers from variables */
+    unsigned char raw[0x20];  /* the config itself: a battle started from it (system/arena.h) takes it whole */
 } XgBeastPlace;
 
 /* Field n's battles: its random table (archive section 6: 16 configs and 16
@@ -108,6 +109,13 @@ int xgBeastWorldPlaces(XgDisc* disc, int world, XgBeastPlace* out, int max);
  * story range's lower bound (0, 0x36, 0xC9, 0x154). */
 int xgBeastWorldStory(int world);
 int xgBeastRangeStory(int range);
+
+/* The battle an enemy's Fight button plays, of the count places it appears
+ * in: never one with a battle event (flag 0x20); first those whose every
+ * enemy the player has met (allMet), then the fewest enemies, then a random
+ * battle before a scripted one, then the lowest story progress (story, -1
+ * unknown: after the known ones), then the first. -1: none. */
+int xgBeastFightPlace(const XgBeastPlace* places, const int* story, const unsigned char* allMet, int count);
 
 /* Every enemy type of every set on this disc, appended to *out (realloc'd);
  * returns the new count, -1 on a read error. */

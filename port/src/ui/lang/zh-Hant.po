@@ -1129,6 +1129,34 @@ msgid "Not met yet."
 msgstr "尚未遭遇。"
 
 #: port/src/extras/bestiary.cpp
+msgid ""
+"Only a story event brings it. Its fight cannot be played on its own yet."
+msgstr "它只在劇情事件中出現，目前還不能單獨進行這場戰鬥。"
+
+#: port/src/extras/bestiary.cpp
+msgid "Load your game first: its party fights."
+msgstr "請先讀取你的遊戲：由其中的隊伍出戰。"
+
+#: port/src/extras/bestiary.cpp
+msgid "In Gears"
+msgstr "乘機甲出戰"
+
+#: port/src/extras/bestiary.cpp
+#, c-format
+msgid "Against: %s"
+msgstr "對手：%s"
+
+#: port/src/extras/bestiary.cpp
+msgid "Nobody in your party has a Gear: you fight on foot."
+msgstr "隊伍中沒有人擁有機甲：將徒步戰鬥。"
+
+#: port/src/extras/bestiary.cpp
+msgid ""
+"Meet it again with your party. Nothing won or lost is kept: your game comes "
+"back as it was."
+msgstr "用你的隊伍再次與它交戰。贏得或輸掉的東西都不會保留：你的遊戲會恢復原狀。"
+
+#: port/src/extras/bestiary.cpp
 msgid "You have not met this enemy yet."
 msgstr "你尚未遭遇這個敵人。"
 
@@ -5212,6 +5240,10 @@ msgstr "正在返回你的遊戲..."
 #: port/src/ui/arena.cpp
 msgid "Practice battle: it goes on until you escape or leave."
 msgstr "練習戰會持續到你逃跑或離開對戰為止。"
+
+#: port/src/ui/arena.cpp
+msgid "A fight from the Bestiary: at its end choose Rematch or Leave."
+msgstr "來自敵人圖鑑的戰鬥：結束時請選擇再戰或離開。"
 
 #: port/src/ui/arena.cpp
 msgid ""

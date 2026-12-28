@@ -69,6 +69,8 @@ void finishSearchTestImport();
 void shaderPresetRows();
 void movieShaderRows();
 void resetSearchTestMenu();
+void searchTestWithIme(SDL_Window* window, void (*check)(SDL_Window*));
+void searchTestImeUpdate();
 void searchTestOpenSetup(bool wizard);
 void searchTestRestoreInputAfterExtras();
 int searchTestMenuFrame(SDL_Window* window);
@@ -5778,6 +5780,127 @@ ImGuiID activateSearchQuery(SDL_Window* window) {
     return pressSearchShortcut(window);
 }
 
+#ifdef XG_UI_SEARCH_SHADER_PROBE
+// The dummy driver has no dead keys. Only a real SDL session stop (wrapped below)
+// can cancel the pending acute before the next character arrives.
+struct {
+    SDL_Window* window;
+    int starts, stops;
+    Sint64 type;
+    bool acute;
+} imeSession;
+
+void checkFieldComposition(SDL_Window* window) {
+    using namespace menu;
+    SDL_ShowWindow(window);
+    SDL_RaiseWindow(window);
+    expect(SDL_GetKeyboardFocus() == window, "the text fields have keyboard focus");
+    imeSession.window = window;
+    struct Field {
+        const char* label;
+        char text[128]{};
+        ImGuiID id = 0;
+        ImVec2 point{};
+    };
+    Field first{"Starting disc"}, other{"Other disc"}, user{"Username"}, password{"Password"};
+    ImGuiContext& g = *GImGui;
+    auto draw = [&] {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) ImGui_ImplSDL3_ProcessEvent(&event);
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+        requestTextInputKind(TextInputKind::Default);
+        ImGui::SetNextWindowSize(ImVec2(400, 240));
+        ImGui::Begin("Text fields");
+        for (Field* field : {&first, &other, &user, &password}) {
+            ImGui::SetNextItemWidth(100);
+            ImGui::InputText(field->label, field->text, sizeof field->text,
+                             field == &password ? ImGuiInputTextFlags_Password : 0);
+            field->id = ImGui::GetItemID();
+            const ImVec2 p = ImGui::GetItemRectMin();
+            field->point = ImVec2(p.x + 10, p.y + 10);
+            if (field == &user && ImGui::IsItemActive()) requestTextInputKind(TextInputKind::Username);
+        }
+        ImGui::End();
+        ImGui::Render();
+        searchTestImeUpdate();
+    };
+    auto editing = [&](const Field& field) {
+        return field.id && g.ActiveId == field.id && ImGui::GetInputTextState(field.id) &&
+               g.PlatformImeData.WantTextInput && SDL_TextInputActive(window);
+    };
+    auto type = [&](const char* text) {
+        SDL_Event input{};
+        input.type = SDL_EVENT_TEXT_INPUT;
+        input.text.windowID = SDL_GetWindowID(window);
+        input.text.text = text;
+        expect(SDL_PushEvent(&input), "queue text for the active field");
+        draw();
+    };
+    auto key = [&](SDL_Scancode scan, SDL_Keycode code) {
+        for (bool down : {true, false}) {
+            pushKey(window, scan, code, down);
+            draw();
+        }
+    };
+    auto switchTo = [&](const Field& from, const Field& to, SDL_TextInputType kind) {
+        const auto before = imeSession;
+        bool direct = false;
+        clickAt(window, to.point, [&] {
+            draw();
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                direct = g.ActiveIdPreviousFrame == from.id && editing(to);
+        });
+        const std::string label = std::string(from.label) + " to " + to.label;
+        expect(direct && editing(to), (label + " transfers editing on mouse down").c_str());
+        expect(imeSession.stops == before.stops + 1 && imeSession.starts == before.starts + 1 &&
+                   imeSession.type == kind,
+               (label + " restarts text input once with the requested type").c_str());
+    };
+
+    draw();
+    clickAt(window, first.point, draw);
+    const char* path = "folder/starting-disc.cue";
+    type(path);
+    const auto& edit = g.InputTextState;
+    expect(editing(first) && g.IO.WantTextInput && !strcmp(first.text, path) && edit.Scroll.x > 0 &&
+               imeSession.starts == 1 && !imeSession.stops && imeSession.type == SDL_TEXTINPUT_TYPE_TEXT,
+           "Starting disc edits a long path in one ordinary text session");
+    imeSession.acute = true; // No TEXT_EDITING event for this dead key.
+    const int cursor = edit.GetCursorPos();
+    const float caret = g.PlatformImeData.InputPos.x;
+    key(SDL_SCANCODE_LEFT, SDLK_LEFT);
+    expect(editing(first) && edit.GetCursorPos() == cursor - 1 && g.PlatformImeData.InputPos.x < caret &&
+               imeSession.acute, "moving the caret in Starting disc preserves the dead key");
+    const float scroll = edit.Scroll.x;
+    key(SDL_SCANCODE_HOME, SDLK_HOME);
+    expect(editing(first) && edit.GetCursorPos() == 0 && edit.Scroll.x < scroll && imeSession.acute &&
+               imeSession.starts == 1 && !imeSession.stops, "scrolling Starting disc preserves the dead key");
+
+    switchTo(first, other, SDL_TEXTINPUT_TYPE_TEXT);
+    type(imeSession.acute ? "é" : "e");
+    expect(!strcmp(first.text, path), "switching fields preserves Starting disc");
+    expect(editing(other) && !strcmp(other.text, "e"),
+           (std::string("Other disc gets plain e on the first keystroke, got ") + other.text).c_str());
+    switchTo(other, user, SDL_TEXTINPUT_TYPE_TEXT_USERNAME);
+    switchTo(user, password, SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN);
+
+    const auto before = imeSession;
+    SDL_HideWindow(window);
+    searchTestImeUpdate();
+    expect(!SDL_GetKeyboardFocus() && !SDL_TextInputActive(window) && imeSession.stops == before.stops + 1,
+           "losing window focus ends the text session");
+    SDL_ShowWindow(window);
+    SDL_RaiseWindow(window);
+    searchTestImeUpdate();
+    searchTestImeUpdate();
+    expect(editing(password) && imeSession.starts == before.starts + 1 && imeSession.stops == before.stops + 1 &&
+               imeSession.type == SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN,
+           "regaining focus restores the password session once");
+    imeSession = {};
+}
+#endif
+
 void checkSearchReopen() {
     withMenuWindow([](SDL_Window* window) {
         using namespace menu;
@@ -11245,6 +11368,34 @@ extern "C" void SDLCALL __wrap_SDL_ShowOpenFileDialog(SDL_DialogFileCallback cal
     const char* files[] = {shaderPick->answer, nullptr};
     callback(user, files, 0);
 }
+extern "C" decltype(SDL_StartTextInput) __real_SDL_StartTextInput;
+extern "C" bool SDLCALL __wrap_SDL_StartTextInput(SDL_Window* window) {
+    const bool ok = __real_SDL_StartTextInput(window);
+    if (ok && window == imeSession.window) {
+        ++imeSession.starts;
+        imeSession.type = SDL_TEXTINPUT_TYPE_TEXT;
+    }
+    return ok;
+}
+extern "C" decltype(SDL_StartTextInputWithProperties) __real_SDL_StartTextInputWithProperties;
+extern "C" bool SDLCALL __wrap_SDL_StartTextInputWithProperties(SDL_Window* window, SDL_PropertiesID props) {
+    const bool ok = __real_SDL_StartTextInputWithProperties(window, props);
+    if (ok && window == imeSession.window) {
+        ++imeSession.starts;
+        imeSession.type = SDL_GetNumberProperty(props, SDL_PROP_TEXTINPUT_TYPE_NUMBER, -1);
+    }
+    return ok;
+}
+extern "C" decltype(SDL_StopTextInput) __real_SDL_StopTextInput;
+extern "C" bool SDLCALL __wrap_SDL_StopTextInput(SDL_Window* window) {
+    const bool active = window == imeSession.window && SDL_TextInputActive(window);
+    const bool ok = __real_SDL_StopTextInput(window);
+    if (ok && active) {
+        ++imeSession.stops;
+        imeSession.acute = false;
+    }
+    return ok;
+}
 extern "C" char* __wrap_enginePackDir(const char*, char* out, unsigned long size) {
     snprintf(out, size, "%s", packDefault.c_str());
     return out;
@@ -15775,6 +15926,7 @@ int main(int argc, char** argv) {
         checkSearchHeldStart();
         checkSearchHeldR1();
         checkSearchHeadingReset();
+        withMenuWindow([](SDL_Window* window) { menu::searchTestWithIme(window, checkFieldComposition); });
         checkSearchReopen();
         checkSearchWishes();
         checkSearchWords();

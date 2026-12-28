@@ -910,10 +910,10 @@ PFN_vkVoidFunction loadVk(const char* name, void* user) {
 // Text input / soft-keyboard state (SDL3 + Android). Replaces ImGui_ImplSDL3's
 // plain SDL_StartTextInput() so credential inputs pass SDL3 text-input
 // properties (username / hidden password, no autocorrect or capitalization, and
-// Android NO_SUGGESTIONS) and cleanly restart the Android soft keyboard when
-// focus switches directly between fields of different kinds.
+// Android NO_SUGGESTIONS) and each field gets its own composition.
 struct {
     SDL_Window* window = nullptr;
+    ImGuiID activeField = 0;
     ImGuiPlatformImeData data = {};
     bool dirty = false;
     TextInputKind frameKind = TextInputKind::Default;
@@ -962,17 +962,16 @@ void imeUpdate() {
     SDL_Window* win = SDL_GetKeyboardFocus();
     const ImGuiPlatformImeData& data = ime.data;
     const bool want = data.WantVisible || data.WantTextInput;
+    const auto* edit = want && GImGui ? ImGui::GetInputTextState(GImGui->ActiveId) : nullptr;
     TextInputKind kind = ime.frameKind;
-    if (want && kind == TextInputKind::Default && GImGui != nullptr) {
-        if (const ImGuiInputTextState* edit = ImGui::GetInputTextState(GImGui->ActiveId)) {
-            if ((edit->Flags & ImGuiInputTextFlags_Password) != 0) kind = TextInputKind::Password;
-        }
-    }
+    if (kind == TextInputKind::Default && edit && (edit->Flags & ImGuiInputTextFlags_Password))
+        kind = TextInputKind::Password;
     ime.wantedKind = want ? kind : TextInputKind::Default;
 
     if ((!want || ime.window != win) && ime.window != nullptr) {
         imeStop(ime.window);
         ime.window = nullptr;
+        ime.activeField = 0;
         ime.activeKind = TextInputKind::Default;
         ime.restartPending = false;
         ime.restartWaitFrames = 0;
@@ -988,11 +987,12 @@ void imeUpdate() {
         ime.window = win;
     }
 
-    // Switching directly between fields with different input kinds (for example
-    // Username -> Password) must stop text input first so SDL3 re-sends the
-    // Android soft keyboard InputType instead of keeping the previous keyboard.
-    if (SDL_TextInputActive(win) && ime.activeKind != ime.wantedKind) {
+    // A dead key can be pending without a text editing event. Restart once on a
+    // field switch to clear it, or on a kind change to refresh Android's InputType.
+    const bool switched = edit && ime.activeField && edit->ID != ime.activeField;
+    if (SDL_TextInputActive(win) && (switched || ime.activeKind != ime.wantedKind)) {
         imeStop(win);
+        ime.activeField = 0;
         ime.activeKind = TextInputKind::Default;
         ime.restartPending = true;
         ime.restartWaitFrames = 0;
@@ -1015,6 +1015,7 @@ void imeUpdate() {
         imeStart(win, ime.wantedKind);
         ime.activeKind = ime.wantedKind;
     }
+    if (edit) ime.activeField = edit->ID;
 }
 
 // The clipboard through SDL (ImGui's text fields), on the thread's own stack where Java runs it
@@ -3179,6 +3180,7 @@ void stopTextInput(SDL_Window* window) {
     ime.window = nullptr;
     ime.data = {};
     ime.dirty = false;
+    ime.activeField = 0;
     ime.activeKind = TextInputKind::Default;
     if (window != nullptr && SDL_TextInputActive(window)) imeStop(window);
 }
@@ -3362,6 +3364,25 @@ void run() {
 } // namespace
 
 #ifdef XG_UI_SEARCH_TEST
+// Run a small ImGui page with the menu's IME callback in place of the SDL backend's.
+void searchTestWithIme(SDL_Window* window, void (*check)(SDL_Window*)) {
+    auto& callback = ImGui::GetPlatformIO().Platform_SetImeDataFn;
+    const auto backend = callback;
+    const auto saved = ime;
+    const auto savedCall = imeCall;
+    ime = {};
+    callback = setImeData;
+    check(window);
+    stopTextInput(window);
+    callback = backend;
+    ime = saved;
+    imeCall = savedCall;
+}
+
+void searchTestImeUpdate() {
+    imeUpdate(); // frame() also checks for changes after Render, even with an unchanged caret.
+}
+
 void searchTestRestoreInputAfterExtras() {
     restoreInputAfterExtras();
 }

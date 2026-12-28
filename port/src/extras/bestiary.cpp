@@ -18,6 +18,10 @@
 // save" marks as met every enemy whose estimated first appearance is no
 // later than a save's (or the paused game's) story progress.
 //
+// Fight, on the page of an enemy in the player's record: the paused game's
+// party meets it again as a match (system/arena.h pcArenaMatchStartFight), in
+// one of the battles it appears in (bestiary_data.h xgBeastFightPlace).
+//
 // Script commands (XG_EXTRAS_SCRIPT "do ..."):
 //   wait                   finish reading the fields and the world map now
 //   tab <story|az|bosses>  the list   page <-1|1> the previous or next tab (L1/R1)
@@ -45,7 +49,9 @@
 #include "imgui.h"
 #include "ui/wrapped.h"
 #include "imgui_internal.h"
+#include "ui/arena_saves.h"
 #include "ui/l10n.h"
+#include "ui/menu.h"
 #include "ui/skin.h"
 #include "library.h"
 #include "view.h"
@@ -59,6 +65,7 @@ extern "C" {
 #include "bestiary_record.h"
 #include "cd/cd.h"
 #include "disc.h"
+#include "system/arena.h"
 #include "system/settings.h"
 #include "tables.h"
 #include "tables_int.h"
@@ -94,11 +101,24 @@ struct Row {
     int entry = -1;
 };
 
+// The battle an enemy's Fight button starts, and the paused game's party for it.
+struct Fight {
+    bool offered = false;   // the enemy is in the player's record: its page has the button
+    int place = -1;         // State::places; -1: only story events bring the enemy
+    std::string against;    // the group's names, as the list shows them
+    bool gears = false;     // one of the group is a Gear, and the battle allows Gears
+    bool game = false;      // a game is being played
+    std::string refused;    // why its party cannot fight ("": it can)
+    bool partyGear = false; // one of its party has a Gear
+};
+
 struct State {
     XgDisc* discs[2] = {nullptr, nullptr};
     std::vector<XgBeast> beasts;
     std::vector<Place> places;
     std::vector<Entry> entries;
+    std::map<long long, int> recordOf; // recordKey -> beasts
+    std::vector<int> entryOf;          // by beast: its entry, -1 none (in no battle, or a story scene's stand-in)
     int fieldStory[2][FIELDS];
     // the scan of fields and world maps (a few per frame)
     int scanDisc = 0, scanField = 0, scanWorld = 0;
@@ -122,6 +142,7 @@ struct State {
     std::vector<XgBeastAttack> attacks;
     XgBeast withOptions = {};
     bool optionsDiffer = false;
+    Fight fight;
     // the picture
     std::unique_ptr<View> view{new View};
     XgBattlePreview* preview = nullptr;
@@ -166,25 +187,40 @@ std::string chapter(int story) {
 
 const XgBeast& shown(const Entry& e) { return S->beasts[e.records.front()]; }
 
-std::string entryName(const Entry& e) {
-    if (!e.name.empty()) return e.name;
-    const XgBeast& b = shown(e);
+std::string beastName(const XgBeast& b) {
+    if (b.name[0]) return b.name;
     char buf[64];
     snprintf(buf, sizeof(buf), tr("Set %d, type %d"), b.set, b.type);
     return buf;
 }
 
+std::string entryName(const Entry& e) { return e.name.empty() ? beastName(shown(e)) : e.name; }
+
+int stateOf(const XgBeast& b) { return xgBestiaryState(regionOf(b.disc), b.disc, b.set, b.type); }
 // XG_BESTIARY_* of an entry: any of its records.
 int stateOf(const Entry& e) {
     int flags = 0;
-    for (int r : e.records) {
-        const XgBeast& b = S->beasts[r];
-        flags |= xgBestiaryState(regionOf(b.disc), b.disc, b.set, b.type);
-    }
+    for (int r : e.records) flags |= stateOf(S->beasts[r]);
     return flags;
 }
-bool met(const Entry& e) { return !S->progress || (stateOf(e) & (XG_BESTIARY_SEEN | XG_BESTIARY_CAUGHT_UP)); }
+// In the player's own record, whatever the list shows.
+bool recorded(int flags) { return (flags & (XG_BESTIARY_SEEN | XG_BESTIARY_CAUGHT_UP)) != 0; }
+bool met(const Entry& e) { return !S->progress || recorded(stateOf(e)); }
 bool defeated(const Entry& e) { return !S->progress || (stateOf(e) & XG_BESTIARY_DEFEATED); }
+
+long long recordKey(int disc, int set, int type) { return (long long)disc << 16 | set << 8 | type; }
+// A battle's enemy of this type id, by the battle's own disc and set (its entry may show another set's
+// record). -1: that set has none.
+int beastAt(const XgBeastPlace& p, int type) {
+    auto found = S->recordOf.find(recordKey(p.disc, p.set, type & 0x7F));
+    return found == S->recordOf.end() ? -1 : found->second;
+}
+// The same enemy met in any set counts, as in the list.
+bool beastRecorded(int beast) {
+    if (beast < 0) return false;
+    int entry = S->entryOf[beast];
+    return recorded(entry >= 0 ? stateOf(S->entries[entry]) : stateOf(S->beasts[beast]));
+}
 
 // ---- reading -----------------------------------------------------------------------------------
 
@@ -279,25 +315,23 @@ void buildEntries() {
             pl.story = s;
         }
     }
-    std::map<long long, int> recordOf; // (disc, set, type) -> beast
     for (int i = 0; i < (int)S->beasts.size(); i++) {
         const XgBeast& b = S->beasts[i];
-        recordOf[(long long)b.disc << 16 | b.set << 8 | b.type] = i;
+        S->recordOf[recordKey(b.disc, b.set, b.type)] = i;
     }
     std::map<uint64_t, int> byIdentity;
-    std::vector<int> entryOfBeast(S->beasts.size(), -1);
+    S->entryOf.assign(S->beasts.size(), -1);
     for (int pi = 0; pi < (int)S->places.size(); pi++) {
         const XgBeastPlace& p = S->places[pi].p;
         if (p.set == 0) continue; // the debug set (its names are "?????")
         for (int t : p.types) {
             if ((t & 0x7F) == 0x7F) continue;
-            auto found = recordOf.find((long long)p.disc << 16 | p.set << 8 | (t & 0x7F));
-            if (found == recordOf.end()) continue;
-            int bi = found->second;
+            int bi = beastAt(p, t);
+            if (bi < 0) continue;
             const XgBeast& rec = S->beasts[bi];
             if (rec.hp == 0)
                 continue; // a stand-in of a story scene (no HP, the default numbers: Alpha Weltall's prologue, 12 nameless ones)
-            if (entryOfBeast[bi] < 0) {
+            if (S->entryOf[bi] < 0) {
                 const XgBeast& b = S->beasts[bi];
                 auto id = byIdentity.find(b.identity);
                 if (id == byIdentity.end()) {
@@ -305,10 +339,10 @@ void buildEntries() {
                     S->entries.push_back({});
                     S->entries.back().name = b.name;
                 }
-                entryOfBeast[bi] = id->second;
+                S->entryOf[bi] = id->second;
                 S->entries[id->second].records.push_back(bi);
             }
-            Entry& e = S->entries[entryOfBeast[bi]];
+            Entry& e = S->entries[S->entryOf[bi]];
             if (std::find(e.places.begin(), e.places.end(), pi) == e.places.end()) e.places.push_back(pi);
         }
     }
@@ -456,10 +490,63 @@ void select(int entry) {
     S->detailFor = -1;
 }
 
+// The enemy's fight: which of its battles, who is in it, and whether the paused game's party can go.
+Fight fightOf(const Entry& e) {
+    Fight f;
+    f.offered = recorded(stateOf(e));
+    if (!f.offered) return f;
+    std::vector<XgBeastPlace> places;
+    std::vector<int> story;
+    std::vector<unsigned char> allMet;
+    for (int pi : e.places) {
+        const Place& pl = S->places[pi];
+        bool all = true;
+        for (int t : pl.p.types)
+            if ((t & 0x7F) != 0x7F) all = all && beastRecorded(beastAt(pl.p, t));
+        places.push_back(pl.p);
+        story.push_back(pl.story);
+        allMet.push_back(all);
+    }
+    int chosen = xgBeastFightPlace(places.data(), story.data(), allMet.data(), (int)places.size());
+    if (chosen < 0) return f;
+    f.place = e.places[chosen];
+    const XgBeastPlace& p = places[chosen];
+    std::vector<std::pair<std::string, int>> names; // in the battle's order, a repeated one counted
+    for (int t : p.types) {
+        if ((t & 0x7F) == 0x7F) continue;
+        if ((t & 0x80) && !(p.flags & 0x40)) f.gears = true;
+        int b = beastAt(p, t);
+        std::string name = b >= 0 && (!S->progress || beastRecorded(b)) ? beastName(S->beasts[b]) : "???";
+        auto same = std::find_if(names.begin(), names.end(), [&](const auto& n) { return n.first == name; });
+        if (same == names.end()) names.push_back({name, 1});
+        else same->second++;
+    }
+    for (const auto& [name, count] : names) {
+        f.against += (f.against.empty() ? "" : ", ") + name;
+        if (count > 1) f.against += " x" + std::to_string(count);
+    }
+    if (!fromGame() || !pcArenaGameLoaded()) return f;
+    f.game = true;
+    XgPartyRecord party = {};
+    XgPartyWhy why = {};
+    if (!pcArenaGameParty(&party, &why)) {
+        // Refused before its members were taken, the record names none.
+        int who = why.member >= 0 && why.member < party.m3_count ? party.m4_members[why.member] : -1;
+        char text[320];
+        menu::arenaPartyReason(why.reason, who, text, sizeof(text));
+        f.refused = text;
+        return f;
+    }
+    for (int k = 0; k < party.m3_count; k++)
+        f.partyGear |= party.m10_characters[k][0xA0] != 0xFF; // GameStateCharacter mA0_gearNum: 0xFF none
+    return f;
+}
+
 void details() {
     if (S->detailFor == S->sel || S->sel < 0) return;
     S->detailFor = S->sel;
     const Entry& e = S->entries[S->sel];
+    S->fight = fightOf(e);
     const XgBeast& b = shown(e);
     XgBeastAttack buf[48];
     int n = xgBeastAttacks(S->discs[b.disc - 1], b.set, b.type, buf, 48);
@@ -529,6 +616,7 @@ int catchUp(int region, int progress) {
     }
     xgBestiarySave();
     S->rowsDirty = true;
+    S->detailFor = -1; // an enemy just marked has its Fight button
     return marked;
 }
 
@@ -1011,6 +1099,37 @@ void picturePane(ImVec2 min, ImVec2 max, bool focused) {
     endPane();
 }
 
+// Why the enemy's fight cannot start now, in the menu's language; nullptr when it can.
+const char* fightOff() {
+    const Fight& f = S->fight;
+    if (f.place < 0) return tr("Only a story event brings it. Its fight cannot be played on its own yet.");
+    if (!f.game) return tr("Load your game first: its party fights.");
+    const char* why = nullptr;
+    if (!pcArenaMatchAvailable(&why)) return why != nullptr ? tr(why) : "";
+    return f.refused.empty() ? nullptr : f.refused.c_str();
+}
+
+// Under the buttons: whom the fight is against, and what it means or why it is off.
+void fightLines(const char* off) {
+    const Fight& f = S->fight;
+    if (f.place >= 0) {
+        bool onFoot = f.gears && f.game && f.refused.empty() && !f.partyGear;
+        std::string gears = f.gears && !onFoot ? std::string(" - ") + tr("In Gears") : "";
+        wrappedText((std::string(tr("Against: %s")) + "%s").c_str(), f.against.c_str(), gears.c_str());
+        if (onFoot) hint("Nobody in your party has a Gear: you fight on foot.");
+    }
+    if (off != nullptr) hint("%s", off);
+    else hint("Meet it again with your party. Nothing won or lost is kept: your game comes back as it was.");
+}
+
+// The next button of a row, on a line of its own where the pane has no room beside the last one.
+void besideButton(const char* label) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    float width = ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x;
+    float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right) ImGui::SameLine();
+}
+
 // What the bestiary knows of the enemy, in a pane that scrolls.
 void infoPane(ImVec2 min, ImVec2 max) {
     float u = unit();
@@ -1034,15 +1153,25 @@ void infoPane(ImVec2 min, ImVec2 max) {
         if (e.name.empty())
             hint(regionOf(b.disc) == 'J' ? "Its name is not a text of the JP font (a code that is no letter)."
                                          : "Its name has no spelling in the game font's narrow letters.");
+        const char* off = S->fight.offered ? fightOff() : nullptr;
+        if (S->fight.offered) {
+            ImGui::BeginDisabled(off != nullptr);
+            // leaveIntoGame closes the bestiary after this frame, which is drawn whole for the shatter.
+            if (ImGui::Button(tr("Fight")))
+                menu::arenaStartFight(S->places[S->fight.place].p.raw, S->fight.gears, leaveIntoGame);
+            ImGui::EndDisabled();
+            besideButton(tr("Attack viewer"));
+        }
         if (ImGui::Button(tr("Attack viewer"))) followBattle(e, nullptr);
         if (b.visual > 0) {
-            ImGui::SameLine();
+            besideButton(tr("Sprite viewer"));
             if (ImGui::Button(tr("Sprite viewer"))) {
                 char src[48];
                 snprintf(src, sizeof(src), "enemy %d %d", b.set, b.type);
                 if (!follow({"sprites", {{"source", src}}})) error("The Sprite viewer could not be opened");
             }
         }
+        if (S->fight.offered) fightLines(off);
         if (!beaten) {
             ImGui::Dummy(ImVec2(0, 4 * u));
             hint("Defeat it to see its numbers, weaknesses, drops and attacks.");

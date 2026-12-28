@@ -2476,6 +2476,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(ui_searchtest PRIVATE -fno-lto
         -Wl,--wrap=shaderChainAvailable -Wl,--wrap=shaderChainEdit -Wl,--wrap=enginePackDir
         -Wl,--wrap=shaderChainSetPath -Wl,--wrap=shaderChainPasses -Wl,--wrap=SDL_ShowOpenFileDialog
+        -Wl,--wrap=SDL_StartTextInput -Wl,--wrap=SDL_StartTextInputWithProperties -Wl,--wrap=SDL_StopTextInput
         -Wl,--wrap=regionalCaptionsAvailable
         -Wl,--wrap=engineThis -Wl,--wrap=engineExecutable -Wl,--wrap=engineRestart -Wl,--wrap=netplayActive
         -Wl,--wrap=pcArenaMatchAvailable -Wl,--wrap=pcArenaMinigameReady -Wl,--wrap=pcArenaMatchStart

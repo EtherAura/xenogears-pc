@@ -940,11 +940,24 @@ static void logGamepad(int port, const char* more) {
             SDL_GetGamepadVendor(pad), SDL_GetGamepadProduct(pad), more);
 }
 
+/* Only controllers added while both ports were full can be waiting. A
+ * removed controller can still appear in SDL's list when the event arrives. */
+static SDL_JoystickID* sparePads;
+static size_t spareCount;
+
+static void removeSpare(size_t index) {
+    spareCount--;
+    memmove(sparePads + index, sparePads + index + 1, (spareCount - index) * sizeof(*sparePads));
+    if (spareCount == 0) {
+        free(sparePads);
+        sparePads = NULL;
+    }
+}
+
 static void addGamepad(SDL_JoystickID id) {
-    for (int i = 0; i < 2; i++) {
-        if (gamepads[i] != NULL && SDL_GetGamepadID(gamepads[i]) == id) {
-            return;
-        }
+    if (gamepadPort(id) >= 0) return;
+    for (size_t i = 0; i < spareCount; i++) {
+        if (sparePads[i] == id) return; /* padInit and the add event can see the same device */
     }
     for (int i = 0; i < 2; i++) {
         if (gamepads[i] == NULL) {
@@ -971,16 +984,33 @@ static void addGamepad(SDL_JoystickID id) {
             return;
         }
     }
+    SDL_JoystickID* pads = realloc(sparePads, (spareCount + 1) * sizeof(*pads));
+    if (pads != NULL) {
+        sparePads = pads;
+        sparePads[spareCount++] = id;
+    }
 }
 
 static void removeGamepad(SDL_JoystickID id) {
-    for (int i = 0; i < 2; i++) {
-        if (gamepads[i] != NULL && SDL_GetGamepadID(gamepads[i]) == id) {
-            rumbleForget(gamepads[i]);
-            closeGamepad(gamepads[i]);
-            gamepads[i] = NULL;
-            gamepadHeld[i] = 0;
+    int port = gamepadPort(id);
+    if (port < 0) {
+        for (size_t i = 0; i < spareCount; i++) {
+            if (sparePads[i] == id) {
+                removeSpare(i);
+                break;
+            }
         }
+        return;
+    }
+    rumbleForget(gamepads[port]);
+    closeGamepad(gamepads[port]);
+    gamepads[port] = NULL;
+    gamepadHeld[port] = 0;
+    while (spareCount && gamepads[port] == NULL) {
+        SDL_JoystickID spare = sparePads[0];
+        removeSpare(0);
+        /* Its own removal may already be queued behind this one. */
+        if (SDL_IsGamepad(spare)) addGamepad(spare);
     }
 }
 
