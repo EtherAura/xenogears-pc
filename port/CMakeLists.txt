@@ -665,7 +665,13 @@ xg_port_test(resettest src/system/test/resettest.c PORT src/system/reset.c src/g
 # The free camera's test switches (system/freecam.c whole, xg-xil4q): wrap() always returns, non-finite and
 # out-of-range XG_FREECAM/XG_WORLDCAM fields refused or held to the ranges, bad XG_FREECAM_SWEEP refused.
 xg_port_test(freecamtest src/system/test/freecamtest.c PORT src/system/settings.c LIBS SDL3::SDL3 m)
-xg_port_test(spu_outputtest src/spu/test/outputtest.c PORT src/system/settings.c LIBS SDL3::SDL3)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Include the clock and state dispatcher, dropping the unused game and device code.
+    xg_port_test(spu_outputtest src/spu/test/outputtest.c GC DEFINES XG_STATE_SERVE_TEST
+        PORT src/system/settings.c LIBS SDL3::SDL3 m)
+else()
+    xg_port_test(spu_outputtest src/spu/test/outputtest.c PORT src/system/settings.c LIBS SDL3::SDL3)
+endif()
 # The settings menu's sounds (spu/menusfx.c) on a synthetic bank: a note, loops and their breaks, a loop broken
 # before its first end, a track that ends with the bank.
 xg_port_test(spu_menusfxtest src/spu/test/menusfxtest.c PORT src/spu/menusfx.c src/spu/core.c src/spu/voice.c
@@ -1309,10 +1315,11 @@ xg_port_test(gameplay_itemscrolltest src/system/test/itemscrolltest.c
     $<TARGET_OBJECTS:gameplay_menuitempicker_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
-# Party Change second confirmation with synthetic active and reserve rosters.
+# Party Change cards and confirmation with synthetic active and reserve rosters.
 xg_gameplay_code(gameplay_menupartyswap_code "${XG_GAME_ROOT}/src/menu_party/pt_801C5018.c")
+xg_gameplay_code(gameplay_partycard_code "${XG_GAME_ROOT}/src/main/font.c" src/game/menu/resume.c)
 xg_port_test(gameplay_menupartyswaptest src/system/test/menupartyswaptest.c
-    $<TARGET_OBJECTS:gameplay_menupartyswap_code>
+    $<TARGET_OBJECTS:gameplay_menupartyswap_code> $<TARGET_OBJECTS:gameplay_partycard_code> PORT src/gpu/prim.c
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # Party Change reserve roster with synthetic character availability.
@@ -2445,7 +2452,7 @@ endif()
 # callbacks stubbed, jukebox.cpp to seed its library without a public test API.
 set(xg_searchtest_cpp "menu|options|sections|states")
 if(XG_EXTRAS)
-    string(APPEND xg_searchtest_cpp "|shell")
+    string(APPEND xg_searchtest_cpp "|shell|picker")
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND XG_EXTRAS)
     string(APPEND xg_searchtest_cpp "|jukebox")
@@ -2457,7 +2464,7 @@ xg_port_test(ui_searchtest src/ui/test/searchtest.cpp src/ui/menu.cpp src/ui/sec
     CXX INCLUDES "${XG_IMGUI_DIR}" "${CMAKE_BINARY_DIR}/gen")
 target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_TEST $<TARGET_PROPERTY:ui,COMPILE_DEFINITIONS>)
 if(XG_EXTRAS)
-    target_sources(ui_searchtest PRIVATE src/extras/shell.cpp)
+    target_sources(ui_searchtest PRIVATE src/extras/shell.cpp src/extras/picker.cpp)
     target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_EXTRAS)
 endif()
 target_include_directories(ui_searchtest PRIVATE $<TARGET_PROPERTY:ui,INCLUDE_DIRECTORIES>)

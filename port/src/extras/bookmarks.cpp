@@ -112,6 +112,12 @@ std::string Bookmark::key() const {
     for (size_t i = 1; i < target.commands.size(); ++i) { add(target.commands[i].name); add(target.commands[i].argument); }
     char s[17]; snprintf(s, sizeof(s), "%016llx", (unsigned long long)h); return s;
 }
+void BookmarkEdit::open(const Bookmark& b) {
+    const std::string key = b.key();
+    if (key_ == key) return;
+    key_ = key;
+    snprintf(name, sizeof name, "%s", b.label.c_str());
+}
 bool Bookmarks::load(std::string& why) {
     why.clear(); if (path_.empty()) return true;
     std::vector<uint8_t> bytes; bool missing;

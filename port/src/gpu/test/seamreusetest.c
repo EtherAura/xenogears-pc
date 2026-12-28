@@ -132,6 +132,47 @@ static int stripDepths(void) {
     return 0;
 }
 
+/* A face moved by whole pixels gets its strips moved as far, to the bit, wherever gp0SealMoves says so of the first
+ * (gvkHiFace then takes the one in VRAM from the wide target's): on the snapping grid, off it, and with corners halfway
+ * between two of its places, where it must not say so. */
+static int movedFaces(void) {
+    HiVertex v[3], w[3], first[21], second[21];
+    uint32_t seed = 0x30BED;
+    int same = 0, halfway = 0, far = 0;
+    for (unsigned n = 0; n < 200000; n++) {
+        randomFace(w, &seed, n);
+        const float dx = (float)((int)(randomWord(&seed) % 1025) - 512), dy = (float)((int)(randomWord(&seed) % 1025) - 512);
+        const unsigned perimeter = 1 + n % 7, kind = n % 5;
+        int exact = 1;
+        for (int k = 0; k < 3; k++) {
+            float x = (float)((int)(randomWord(&seed) % 262144) - 131072), y = (float)((int)(randomWord(&seed) % 262144) - 131072);
+            if (kind == 1) { w[k].x = x / 256; w[k].y = y / 256; }
+            if (kind == 2) { w[k].x = x / 8192; w[k].y = y / 4096; }
+            if (kind == 3) { w[k].x = (x + 0.5f) / 256; w[k].y = k < 2 ? 40 + 0.5f / 256 : (y + 0.5f) / 256; } /* the first edge is level */
+            if (kind == 4) { w[k].x = x / 256 + (k ? 34000.0f : 0); w[k].y = y / 256; } /* too far for the grid */
+            w[k].z = 200.0f + 90 * k;
+            v[k] = w[k];
+            v[k].x -= dx;
+            v[k].y -= dy;
+            exact &= v[k].x + dx == w[k].x && v[k].y + dy == w[k].y;
+        }
+        int count = gp0SealTriangle(w, first, perimeter, n & 1);
+        if (!gp0SealMoves()) {
+            if (kind == 3) halfway++;
+            if (kind == 4) far++;
+            continue;
+        }
+        CHECK(kind != 4 || count == 3);
+        if (!exact) continue;
+        CHECK(gp0SealTriangle(v, second, perimeter, n & 1) == count);
+        for (int i = 0; i < count; i++) { second[i].x += dx; second[i].y += dy; }
+        CHECK(!memcmp(first, second, (size_t)count * sizeof(*first)));
+        same += count > 3;
+    }
+    CHECK(same > 80000 && halfway > 10000 && far > 10000);
+    return 0;
+}
+
 /* Milliseconds for the production path over ready faces, scene depth on:
  * depth tied to w as the game's perspective faces have it, or of its own. */
 static double depthTime(int tied) {
@@ -149,7 +190,7 @@ static double depthTime(int tied) {
 }
 
 int main(void) {
-    if (clippedEdges() || stripDepths()) return 1;
+    if (clippedEdges() || stripDepths() || movedFaces()) return 1;
     HiVertex v[3], actual[21], expected[21];
     for (unsigned n = 0; n < 12000; n++) {
         face(v, n);

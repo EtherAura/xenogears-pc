@@ -7,6 +7,7 @@ one engine: its two configurations, their schemas, the engine each run names."""
 from __future__ import annotations
 
 import contextlib
+import datetime
 import errno
 import functools
 import hashlib
@@ -3184,6 +3185,169 @@ class GateTest(TestCase):
             with self.subTest(bad=bad), patch.object(sys, "argv", ["state_compat.py", "--new", "/x", *bad]), \
                     self.assertRaises(SystemExit):
                 state_compat.main()
+
+    ROTATION_CASES = ["a", "b", "c", "d"]
+
+    def night(self, root: Path, **options) -> tuple[state_compat.Result, set[tuple[str, str, str]]]:
+        """A run against root's corpora, both ways into every release, one case sampled, the first release and
+        the two newest in full: its result and its loads (direction, release, case)."""
+        new = root / "new"
+        if not new.exists():
+            write_corpus(root, "new", {"us-original": ("bb" * 16, self.ROTATION_CASES)})
+        builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), None)}
+        seen = []
+
+        def fake(reader, corpus, rec, work, *a, same_install=False, **k):
+            seen.append(("backward" if same_install else "forward", work.parent.parent.name, rec["case"]))
+            return cs.Loaded(True, [], [], "converted")
+
+        with patch.object(cs, "check_load", side_effect=fake), \
+                patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, *a: Path(e["path"])), \
+                patch.object(cs, "image_id", return_value="aa" * 16):
+            r = state_compat.run(root / "corpora", new, builds, work=root / "w", quiet=True, sample=1, full=2,
+                                 **options)
+        self.assertTrue(r.passed, r.line())
+        self.assertEqual(len(seen), len(set(seen)))  # no load twice
+        return r, set(seen)
+
+    def test_rotation_loads_every_case_in_n_nights(self):
+        """A release is filed before every night, and once one between two older ones: any N nights in a row still
+        load every case of every release there throughout, both ways, and no night leaves a release out."""
+        for parts in (1, 2, 3, 5):
+            with self.subTest(parts=parts), TemporaryDirectory() as t:
+                root = Path(t)
+                filed = [cs.FIRST_CANONICAL_RELEASE, "v2026.11.30", "v2026.11.40", "v2026.12.01.1", "v2026.12.01.2",
+                         "v2026.12.03.1", "v2026.12.04.1"]
+                corpus = {"us-original": ("aa" * 16, self.ROTATION_CASES)}
+                for release in filed:
+                    write_corpus(root / "corpora", release, corpus)
+                start = datetime.datetime(2026, 12, 28, 23)  # the nights pass the end of a month and of a year
+                nights = []  # (the releases there, the loads)
+                rotated = set()  # loaded in full, being neither the first nor one of the two newest
+                for i in range(2 * parts + 3):
+                    more = [f"v2026.12.{5 + i:02}.1"] + (["v2026.12.02.1"] if i == parts else [])
+                    for release in more:
+                        write_corpus(root / "corpora", release, corpus)
+                    filed = sorted(filed + more, key=cs.release_order)
+                    part = state_compat.night_part(parts, start + datetime.timedelta(days=i))
+                    r, loads = self.night(root, rotate=(part, parts))
+                    self.assertEqual(r.earlier, filed)
+                    in_full = [x for x in filed if all((d, x, c) in loads for d in ("forward", "backward")
+                                                       for c in self.ROTATION_CASES)]
+                    for x in filed:  # the others: the sample, both ways
+                        self.assertEqual(sum(rel == x for _, rel, _ in loads), 8 if x in in_full else 2, x)
+                    self.assertLessEqual({filed[0], *filed[-2:]}, set(in_full))
+                    self.assertIn(f"(rotation part {part} of {parts}: every case of {', '.join(in_full)}"
+                                  + (" and 1 case per configuration and direction of the other "
+                                     f"{len(filed) - len(in_full)}" if len(in_full) < len(filed) else "") + ")",
+                                  r.line())
+                    self.assertEqual(len(in_full) == len(filed), parts == 1)
+                    rotated |= set(in_full) - {filed[0], *filed[-2:]}
+                    nights.append((filed, loads))
+                for i in range(len(nights) - parts + 1):
+                    window = nights[i:i + parts]
+                    together = set().union(*(loads for _, loads in window))
+                    self.assertLessEqual({(d, x, c) for d in ("forward", "backward") for x in window[0][0]
+                                          for c in self.ROTATION_CASES}, together, f"nights {i} to {i + parts - 1}")
+                # Filed before the first night, one of the newest then: the rotation reached it once it was not.
+                self.assertIn("v2026.12.05.1", rotated)
+
+    def test_rotation_with_backward_recent_bounds_only_the_backward_loads(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            releases = [f"v2026.12.{day:02}.1" for day in range(1, 9)]
+            for release in releases:
+                write_corpus(root / "corpora", release, {"us-original": ("aa" * 16, self.ROTATION_CASES)})
+            both = [self.night(root, rotate=(part, 3), backward_recent=1) for part in (1, 2, 3)]
+            together = set().union(*(loads for _, loads in both))
+            self.assertEqual({(x, c) for d, x, c in together if d == "forward"},
+                             {(x, c) for x in releases for c in self.ROTATION_CASES})
+            self.assertEqual({x for d, x, _ in together if d == "backward"}, {releases[-1]})
+            for r, _ in both:
+                self.assertTrue(r.sampled.endswith("; backward for the newest"), r.sampled)
+
+    def test_without_rotation_nothing_changes(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            releases = [f"v2026.12.{day:02}.1" for day in range(1, 9)]
+            for release in releases:
+                write_corpus(root / "corpora", release, {"us-original": ("aa" * 16, self.ROTATION_CASES)})
+            full, between = [releases[0], *releases[-2:]], releases[1:-2]
+            expected = {(d, x, c) for d in ("forward", "backward") for x in full for c in self.ROTATION_CASES}
+            expected |= {(d, x, "a") for d in ("forward", "backward") for x in between}
+            for options in ({}, {"rotate": None}):
+                r, loads = self.night(root, **options)
+                self.assertEqual(loads, expected)
+                self.assertEqual(r.sampled, "1 case per configuration and direction of v2026.12.02.1 to v2026.12.06.1, "
+                                            "every case of the other 3")
+            r, loads = self.night(root, max_older=2, backward_recent=1)
+            self.assertEqual(r.earlier, [releases[0], releases[1], releases[5], *releases[-2:]])
+            self.assertEqual(r.sampled, "1 case per configuration and direction of v2026.12.02.1 to v2026.12.06.1, "
+                                        "every case of the other 3; 5 of 8 earlier releases; backward for the newest")
+
+    def test_rotation_part_is_the_releases_own(self):
+        for parts in (1, 2, 5, 7):
+            days = [state_compat.rotation_part(f"v2026.12.{day:02}.1", parts) for day in range(1, 29)]
+            self.assertEqual(set(days), set(range(1, parts + 1)))
+            sizes = [days.count(part) for part in range(1, parts + 1)]
+            self.assertLessEqual(max(sizes) - min(sizes), 1)  # a release a day: even parts
+            for name in ("v2026.11.0", "v2026.11.40", "v2027.02.31.99", "local"):  # any name a corpus can have
+                self.assertIn(state_compat.rotation_part(name, parts), range(1, parts + 1))
+
+    def test_night_part_takes_its_turn_each_night(self):
+        at = datetime.datetime
+        for parts in (1, 2, 5, 7):
+            first = at(2026, 12, 29, 22)
+            nights = [state_compat.night_part(parts, first + datetime.timedelta(days=i)) for i in range(3 * parts)]
+            for i in range(2 * parts + 1):
+                self.assertEqual(sorted(nights[i:i + parts]), list(range(1, parts + 1)))
+        # The run starts a little before midnight one night, after it the next: still one part a night.
+        nights = [state_compat.night_part(7, x) for x in (at(2026, 12, 30, 23, 55), at(2027, 1, 1, 0, 5),
+                                                          at(2027, 1, 1, 23, 55))]
+        self.assertEqual([(x - nights[0]) % 7 for x in nights], [0, 1, 2])
+
+    def test_rotate_option(self):
+        build = cs.Build("us", "original", Path("/new/xenogears"), None)
+
+        def asked(*options: str) -> dict:
+            with patch.object(sys, "argv", ["state_compat.py", "--new", "/new", "--offline", *options]), \
+                    patch("sys.stdout", new_callable=io.StringIO), \
+                    patch.object(cs, "resolve_builds", return_value=[build]), \
+                    patch.object(state_compat, "night_part", side_effect=lambda parts: parts - 1), \
+                    patch.object(state_compat, "run", return_value=state_compat.Result(Path("x"))) as run:
+                self.assertEqual(state_compat.main(), 0)
+            return run.call_args.kwargs
+
+        self.assertIsNone(asked()["rotate"])
+        self.assertIsNone(asked("--sample", "6", "--full", "2", "--max-older", "6")["rotate"])
+        self.assertEqual(asked("--sample", "6", "--rotate", "7")["rotate"], (6, 7))  # tonight's
+        self.assertEqual(asked("--sample", "6", "--rotate", "3/7", "--max-older", "0")["rotate"], (3, 7))
+
+        number = "is neither a number of nights N"
+        for bad, why in (*((("--sample", "6", f"--rotate={value}"), number)
+                           for value in ("", "0", "-1", "x", "7.0", "0/7", "8/7", "3/", "/7", "3/0", "1/2/3", "7 ")),
+                         (("--rotate", "7"), "--rotate needs --sample 1 or more"),
+                         (("--sample", "0", "--rotate", "7"), "--rotate needs --sample 1 or more"),
+                         (("--sample", "6", "--rotate", "7", "--max-older", "6"), "--rotate and --max-older exclude"),
+                         (("--sample", "6", "--rotate", "7", "--history", "latest"), "--rotate and --history"),
+                         (("--sample", "6", "--rotate", "7", "--history", "representative"), "--rotate and --history")):
+            with self.subTest(bad=bad), patch("sys.stderr", new_callable=io.StringIO) as err:
+                with self.assertRaises(SystemExit) as stop:
+                    asked(*bad)
+                self.assertEqual(stop.exception.code, 2)
+                self.assertIn(why, err.getvalue().splitlines()[-1])  # the line gates.sh shows
+
+    def test_run_refuses_a_rotation_that_would_leave_cases_out(self):
+        with TemporaryDirectory() as t:
+            write_corpus(Path(t), "v2026.12.01.1", {"us-original": ("aa" * 16, ["field"])})
+            for options in ({"rotate": (0, 3), "sample": 1}, {"rotate": (4, 3), "sample": 1}, {"rotate": (1, 3)},
+                            {"rotate": (1, 3), "sample": 1, "max_older": 2},
+                            {"rotate": (1, 3), "sample": 1, "history": "latest"}):
+                with self.subTest(options=options), patch.object(cs, "check_load") as check_load:
+                    r = state_compat.run(Path(t), new_builds={}, quiet=True, **options)
+                    self.assertFalse(r.passed)
+                    self.assertIn("rotate must be a part", r.errors[0])
+                    check_load.assert_not_called()
 
     def test_full_sampling_dispatches_exact_cases_by_release(self):
         with TemporaryDirectory() as t:

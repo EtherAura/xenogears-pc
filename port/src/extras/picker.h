@@ -31,6 +31,11 @@ bool openExportDir(); // in the system's file manager
 void openPicker(const char* id, const char* title, const char* startFolder, const char* extensions, bool folders);
 bool picker(const char* id, std::string* chosen);
 bool pickerOpen(); // a picker is showing (it takes Esc)
+void cancelPicker(); // leaving Extras discards even a choice the caller hasn't collected
+
+#ifdef XG_UI_SEARCH_TEST
+bool searchTestChooseFolder();
+#endif
 
 } // namespace extras
 

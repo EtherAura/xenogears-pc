@@ -30,6 +30,7 @@
 
 #include "vk_internal.h"
 #include "vk_image_job.h"
+#include "vk_dxt.h"
 #include "shaders/prompt.glsl"
 #include "driverfilter.h"
 #include "devicefault.h"
@@ -1074,20 +1075,6 @@ static int compatForced(void) {
     if (strcmp(v, "khr") != 0 && strcmp(v, "1") != 0) gpuLog("vulkan: XG_VK_COMPAT=%s: taken as khr", v);
     return 1;
 }
-
-#ifdef __ANDROID__
-/* On the Android DXT-48-1536, dynamic rendering loses MSAA samples and large
- * passes can fail at command end. Use render passes with core barriers and
- * shaders. An explicit compatibility choice (including 0) or a requested
- * tile path keeps its usual meaning. */
-static int dxtRenderPassDefault(const VkPhysicalDeviceProperties* p, int compat, int interlock,
-                                const char* requested, int tile, int nativeOnly) {
-    unsigned minor = VK_API_VERSION_MINOR(p->apiVersion);
-    return !compat && !interlock && !requested && !tile && !nativeOnly &&
-           p->vendorID == 0x1010 && p->deviceID == 0x71061212 &&
-           VK_API_VERSION_MAJOR(p->apiVersion) == 1 && (minor == 3 || minor == 4);
-}
-#endif
 
 static void lacking(DeviceChoice* c, const char* what) {
     size_t n = strlen(c->lacks);
@@ -2972,16 +2959,6 @@ void gvkSceneRangeFetch(int gen, int seq) {
     }
 }
 
-/* The game waited from `began` to `end` for the device to finish an earlier
- * frame. Eight waits of a millisecond or more, with few shorter ones between
- * them, mean that the device is the slower of the two (hiTwinWorth); a room
- * being loaded makes fewer. */
-static void deviceBehind(uint64_t began, uint64_t end) {
-    int n = vk.behindWaits + (end - began < SDL_NS_PER_MS ? -1 : 4);
-    vk.behindWaits = n < 0 ? 0 : n > 32 ? 32 : n;
-    if (n >= 32) vk.behind = end;
-}
-
 /* Three queued submissions can leave Wayland Mailbox without a free
  * image on a busy Radeon. Three waits over a refresh within a quarter
  * second indicate a burst. Retire the older of the last two submissions
@@ -2991,9 +2968,7 @@ static void waitForRecording(FrameCtx* f) {
     uint64_t began = vk.radvWayland && presentNativeMailbox() ? SDL_GetTicksNS() : 0;
     if (began && vk.slowReuse[0] && began - vk.slowReuse[0] < SDL_NS_PER_SECOND)
         waitFrameFor(&vk.frames[(vk.cur + FRAMES - 2) % FRAMES], CPU_VK_REUSE);
-    uint64_t behind = vk.twinDraws && f->submitted ? SDL_GetTicksNS() : 0;
     waitFrameFor(f, CPU_VK_REUSE);
-    if (behind) deviceBehind(behind, SDL_GetTicksNS());
     if (began) {
         uint64_t end = SDL_GetTicksNS();
         if (end - began > SDL_NS_PER_SECOND / 60) {
@@ -3099,6 +3074,36 @@ static GpuVertex wideBuf[WIDE_MAX];
 static HiVertex hiBuf[HI_MAX];
 static HiVertex hiWideBuf[HI_MAX];
 static uint64_t hiSharedPackets[2][HI_MAX / 3]; /* each triangle's packet (hiSharedNote) */
+
+/* The triangles of the command being drawn that its wide pass queued
+ * (gvkHiFace), and what they were made from besides their vertices. */
+#define HI_WIDE_FACES 8
+static struct {
+    int count, next;     /* `next`: the first the pass into VRAM has not come to */
+    uint32_t first, n;   /* the last one queued into either list (n 0: it was not) */
+    struct {
+        uint32_t first, n; /* its vertices in hiWideBuf, sealed */
+        unsigned edges;
+        int moves;         /* sealed elsewhere it is the same (gp0SealMoves) */
+        int sampled, filter, mipped;
+        TextureSample sample;
+        TexturePackMip mip;
+    } at[HI_WIDE_FACES];
+} hiWideFaces;
+
+/* One of the 4:3 list's whose twin is in the wide list: its vertices are not
+ * in hiBuf until the batch is drawn, and only if it is not left out then
+ * (HiTwin). */
+typedef struct {
+    uint32_t narrow, wide, n;     /* its first vertex in each list, and how many */
+    float dx, dy;                 /* from its place to its twin's */
+    uint32_t shift, clipMin, clipMax, wideTex, wideEdge; /* what the 4:3 one has of its own (HiVertex) */
+    uint32_t run[2];              /* multisampled: its run in each list (0: in none) */
+    uint32_t frame;               /* HiTwin.number of the frame it is in, hiTwin.at[slot] */
+    uint8_t slot, mipped, scene, left;
+} HiFace;
+static HiFace hiFaces[HI_MAX / 3];
+static uint32_t hiFaceCount;
 static void drawHiBatch(FrameCtx* f, int wide);
 static void drawOrderedNative(FrameCtx* f, const GpuVertex* src, VkDeviceSize offset, uint32_t count, int wide);
 static void wideTouch(int x1);
@@ -3561,6 +3566,14 @@ static void recordHiUtil(VkCommandBuffer cmd, const HiUtilConstants* u, int x, i
  * left out, and its pixels copied out of the wide target when something
  * reads them.
  *
+ * Nearly all of a frame are 3D faces. A command is drawn wide first, so its
+ * faces in VRAM are known for the wide ones moved by whole pixels as they
+ * are queued (gvkHiFace). Each is only given its place in the list (hiFaces):
+ * its vertices are written when the batch is drawn, unless it is left out
+ * then. That costs the game's thread less than sealing and queueing it a
+ * second time did. The other triangles are paired at the end of the batch
+ * (hiTwinPlan).
+ *
  * A triangle that is in one alone, or different in the two (a counter moved
  * to the wide picture's side), ends that for the tiles it reaches: they are
  * copied as they are before it, and drawn in both images from there on. Once
@@ -3583,6 +3596,7 @@ typedef struct {
     int dx, dy;       /* from there to its place in the wide target */
     int tile;         /* a tile is 1 << tile pixels wide and high */
     int live;         /* its tiles but `own` are the wide frame's middle */
+    uint32_t number;  /* its own among all frames (HiFace.frame) */
     int stale;        /* and the copy of VRAM has not been given their last draws */
     int copies;       /* how often it was given all of them */
     uint32_t from[2]; /* the open lists' vertices (4:3, wide) before these are not its own */
@@ -3592,6 +3606,7 @@ typedef struct {
     struct {          /* the batch about to be drawn (hiTwinPlan) */
         HiTiles own, reach;
         uint32_t wide, run; /* for from[1] and run, if the wide list is retained */
+        int faces;          /* how many of hiFaces are in the frame */
         int draws, left;    /* whether 4:3 triangles reach the frame, and are left out */
     } next;
 } HiTwin;
@@ -3601,11 +3616,18 @@ static struct {
     int live;      /* how many are */
     int reads;     /* a triangle of the open batch draws from the copy of VRAM */
     int cuts;      /* hiRunCut is for the 4:3 list as it is */
+    int apart;     /* the two images' viewports differ (hiTwinViewports); 2: and did not when faces of the open batch were queued */
     int off, mark; /* XG_HIRES_NARROW */
-    int any, all;  /* its `skip`: on any device, and whether that is behind or not (the tests: all) */
-    uint64_t frames, triangles, copies, ends;
+    int any;       /* its `skip`: on any device */
+    uint64_t frames, triangles, copies, ends, again; /* again: faces of the 4:3 pass made in the wide one */
+    struct { int known; uint32_t shift, clip[4]; HiTwin* in; } face; /* hiTwinOf's last answer */
 } hiTwin;
-static struct { uint32_t narrow, wide; HiTileBox at; int quad; } hiTwinPairs[HI_MAX / 3];
+/* The triangles of both lists that no face stands for: those between the face
+ * before `face` and it (4:3, wide). */
+static struct { uint32_t from[2], to[2], face; } hiGaps[HI_MAX / 3 + 1];
+static uint32_t hiGapCount;
+/* The twins found in the gaps, in order; `face`: their gap's. */
+static struct { uint32_t narrow, wide, face; HiTileBox at; int quad; } hiTwinPairs[HI_MAX / 3];
 static uint32_t hiTwinRuns[2][HI_MAX / 3]; /* multisampled: each triangle's run in its list (0: in none) */
 static uint8_t hiTwinLeft[HI_MAX / 3];     /* the 4:3 triangles left out */
 static uint8_t hiRunCut[HI_MAX / 3];       /* a triangle that starts a run where nothing left between two shows it */
@@ -3696,13 +3718,6 @@ static int hiTwinMostly(const HiTwin* t, const HiTiles* s) {
 /* Fragments ordered by interlock, not by lists or tiles. */
 static int hiTwinOn(void) { return (vk.twinDraws || hiTwin.any) && vk.interlock && !vk.orderedEnabled && !hiTwin.off; }
 
-/* Finding the twins costs the game's thread up to a millisecond a vblank, so
- * frames are shared only while the device is the one that is behind
- * (deviceBehind), and for a minute after. */
-static int hiTwinWorth(void) {
-    return hiTwin.all || (vk.behind && SDL_GetTicksNS() - vk.behind < 60 * SDL_NS_PER_SECOND);
-}
-
 /* Whether the 4:3 frame r, (dx, dy) from its place in the wide target, is
  * drawn there by the same rasterisation: drawHiBatch's own limits. */
 static int hiTwinFits(VRect r, int dx, int dy) {
@@ -3714,9 +3729,36 @@ static int hiTwinFits(VRect r, int dx, int dy) {
            (uint32_t)((vk.hiWideW > VRAM_W ? vk.hiWideW : VRAM_W) * n) <= vk.limits.maxFramebufferWidth;
 }
 
+/* Whether the two images' viewports are not of one size. hires.vert divides a
+ * corner's place by that and multiplies it by w: the device then rounds it to
+ * one of its own places in each. On the snapping grid (gp0.c preciseSnap) it
+ * is at such a place and stays there; anywhere else, as a redrawn figure's
+ * can be, the two can be neighbours. */
+static void hiTwinViewports(void) {
+    const int wideH = hiWideRasterHeight(vk.hiN, vk.hiWideH), rasters[2] = {vk.hiN, hiresSceneScaleNow()};
+    int apart = 0;
+    for (int i = 0; i < 2; i++) {
+        int narrow[2], wide[2];
+        hiBatchViewport(0, wideH, rasters[i], &narrow[0], &narrow[1]);
+        hiBatchViewport(1, wideH, rasters[i], &wide[0], &wide[1]);
+        apart |= narrow[0] != wide[0] || narrow[1] != wide[1];
+    }
+    if (!apart) hiTwin.apart = 0;
+    else if (!hiTwin.apart) hiTwin.apart = hiFaceCount ? 2 : 1;
+}
+
+static int hiOnGrid(const HiVertex v[3]) {
+    for (int k = 0; k < 3; k++) {
+        const float x = v[k].x * 256, y = v[k].y * 256;
+        if (!(fabsf(x) < 0x1p30f) || !(fabsf(y) < 0x1p30f) || x != (float)(int)x || y != (float)(int)y) return 0;
+    }
+    return 1;
+}
+
 static void hiTwinDrop(HiTwin* t) {
     if (!t->live) return;
     t->live = t->stale = 0;
+    hiTwin.face.known = 0;
     hiTwin.live--;
     if (hiTwin.scene == t) hiTwin.scene = NULL;
 }
@@ -3765,11 +3807,12 @@ static void hiTwinEnd(VkCommandBuffer cmd, HiTwin* t) {
     hiTwin.ends++;
 }
 
-/* The pixels of frame t a triangle can reach, by its box and its clip; 0 if
- * none. A sample lies on its pixel's corner, so a box covers nothing in the
- * pixel its right or bottom edge starts. Multisampled, a scene's triangle is
- * sampled round the middle of its hi-res pixels, `half` of one further on. */
-static int hiTwinBox(const HiVertex* v, const HiTwin* t, int wide, float half, VRect* box) {
+/* The pixels of frame t a triangle can reach, by its box, `pad` wider on each
+ * side, and its clip; 0 if none. A sample lies on its pixel's corner, so a box
+ * covers nothing in the pixel its right or bottom edge starts. Multisampled, a
+ * scene's triangle is sampled round the middle of its hi-res pixels, `half` of
+ * one further on. */
+static int hiTwinBox(const HiVertex* v, const HiTwin* t, int wide, float half, float pad, VRect* box) {
     int dx = wide ? t->dx : 0, dy = wide ? t->dy : 0;
     VRect b = t->r;
     if (!(v->mode & (DRAW_FILL | DRAW_RESOLVED)))
@@ -3779,8 +3822,8 @@ static int hiTwinBox(const HiVertex* v, const HiTwin* t, int wide, float half, V
     *box = b;
     for (int k = 0; k < 3; k++) if (!isfinite(v[k].x) || !isfinite(v[k].y) || !(v[k].w > 0)) return 1;
     if (half > 0 && !hiSceneTriangle(v)) half = 0;
-    float x0 = fastMinf(v[0].x, fastMinf(v[1].x, v[2].x)) - (float)dx + half, x1 = fastMaxf(v[0].x, fastMaxf(v[1].x, v[2].x)) - (float)dx + half;
-    float y0 = fastMinf(v[0].y, fastMinf(v[1].y, v[2].y)) - (float)dy + half, y1 = fastMaxf(v[0].y, fastMaxf(v[1].y, v[2].y)) - (float)dy + half;
+    float x0 = fastMinf(v[0].x, fastMinf(v[1].x, v[2].x)) - (float)dx + half - pad, x1 = fastMaxf(v[0].x, fastMaxf(v[1].x, v[2].x)) - (float)dx + half + pad;
+    float y0 = fastMinf(v[0].y, fastMinf(v[1].y, v[2].y)) - (float)dy + half - pad, y1 = fastMaxf(v[0].y, fastMaxf(v[1].y, v[2].y)) - (float)dy + half + pad;
     if (!(x0 < (float)(b.x1 + 1)) || !(x1 > (float)b.x0) || !(y0 < (float)(b.y1 + 1)) || !(y1 > (float)b.y0)) return 0;
     if (x0 > (float)b.x0) box->x0 = (int)x0;
     if (y0 > (float)b.y0) box->y0 = (int)y0;
@@ -3789,12 +3832,20 @@ static int hiTwinBox(const HiVertex* v, const HiTwin* t, int wide, float half, V
     return 1;
 }
 
-/* The next triangle of a list that reaches frame t. */
-static uint32_t hiTwinNext(const HiTwin* t, int wide, uint32_t i, float half, VRect* box) {
+/* The next triangle of a list, before `end`, that reaches frame t. */
+static uint32_t hiTwinNext(const HiTwin* t, int wide, uint32_t i, uint32_t end, float half, VRect* box) {
     const HiVertex* v = wide ? hiWideBuf : hiBuf;
-    const uint32_t count = wide ? vk.hiWideCount : vk.hiCount;
-    while (i < count && !hiTwinBox(v + i, t, wide, half, box)) i += 3;
+    while (i < end && !hiTwinBox(v + i, t, wide, half, 0, box)) i += 3;
     return i;
+}
+
+/* The tiles of frame t face f can reach, by its triangle and two pixels round
+ * it for the strips (as noteFaceBounds). 0: none. */
+static int hiFaceTiles(const HiFace* f, const HiTwin* t, float half, HiTileBox* at) {
+    VRect box;
+    if (!hiTwinBox(hiWideBuf + f->wide, t, 1, half, f->n > 3 ? 2 : 0, &box)) return 0;
+    *at = hiTwinTiles(t, box);
+    return 1;
 }
 
 /* A 15-bit texture without a sample of its own: from the copy of VRAM or
@@ -3819,7 +3870,8 @@ static int hiTwinPair(const HiVertex* a, const HiVertex* b, const HiTwin* t) {
     if (a->mode != b->mode || (a->mode & (DRAW_FILL | DRAW_RESOLVED)) || a->tex != b->tex || a->texWindow != b->texWindow ||
         a->uvMin != b->uvMin || a->uvMax != b->uvMax || memcmp(a->sample, b->sample, sizeof(a->sample)) != 0 ||
         hiTwinCopyTexture(a) || a->sample[3] >= INTERP_SAMPLE_PALETTE ||
-        (a->sample[3] && (((a->sample[3] & 255u) - 1u) & TEXTURE_FILTER_ANISOTROPIC_PACK) && a->wideEdge != b->wideEdge)) return 0;
+        (a->sample[3] && (((a->sample[3] & 255u) - 1u) & TEXTURE_FILTER_ANISOTROPIC_PACK) && a->wideEdge != b->wideEdge) ||
+        (hiTwin.apart && !hiOnGrid(b))) return 0;
     VRect na = {(int)(a->clipMin & 65535u), (int)(a->clipMin >> 16), (int)(a->clipMax & 65535u), (int)(a->clipMax >> 16)};
     VRect nb = {(int)(b->clipMin & 65535u), (int)(b->clipMin >> 16), (int)(b->clipMax & 65535u), (int)(b->clipMax >> 16)};
     nb = rectCut(rectMoved(nb, -t->dx, -t->dy), t->r);
@@ -3841,77 +3893,180 @@ static int hiFlatQuad(const HiVertex* v) {
 }
 
 /* The same for two such rectangles, at i in the 4:3 list and j in the wide
- * one: a darkening of the whole frame is taller in the wide target. */
-static int hiTwinFlat(const HiTwin* t, uint32_t i, uint32_t j, VRect boxA, VRect boxB) {
+ * one, before `ends`: a darkening of the whole frame is taller in the wide
+ * target. */
+static int hiTwinFlat(const HiTwin* t, uint32_t i, uint32_t j, const uint32_t ends[2], VRect boxA, VRect boxB) {
     const HiVertex *a = hiBuf + i, *b = hiWideBuf + j;
-    if (i + 6 > vk.hiCount || j + 6 > vk.hiWideCount || a->mode != b->mode || a->tex != b->tex || a->z != b->z || a->r != b->r ||
+    if (i + 6 > ends[0] || j + 6 > ends[1] || a->mode != b->mode || a->tex != b->tex || a->z != b->z || a->r != b->r ||
         a->g != b->g || a->b != b->b || boxA.x0 != boxB.x0 || boxA.y0 != boxB.y0 || boxA.x1 != boxB.x1 || boxA.y1 != boxB.y1 ||
         !hiFlatQuad(a) || !hiFlatQuad(b)) return 0;
     if (a->mode & DRAW_FILL) return a[0].x >= t->r.x0 && a[0].y >= t->r.y0 && a[1].x <= t->r.x1 + 1 && a[2].y <= t->r.y1 + 1;
     return rectWithin((VRect){(int)(a->clipMin & 65535u), (int)(a->clipMin >> 16), (int)(a->clipMax & 65535u), (int)(a->clipMax >> 16)}, t->r);
 }
 
+/* A list's runs, multisampled: consecutive triangles of the scene, moved
+ * alike. Returns the next triangle's (0: in none). */
+typedef struct { uint32_t run, last, shift; } HiRuns;
+static uint32_t hiRunOf(HiRuns* r, int scene, uint32_t shift) {
+    if (!scene) r->last = 0;
+    else if (!r->last || shift != r->shift) { r->last = ++r->run; r->shift = shift; }
+    return r->last;
+}
+
+/* The open lists as faces with gaps between them. */
+static void hiTwinScan(int samples) {
+    uint32_t at[2] = {0, 0};
+    HiRuns runs[2] = {{0}};
+    hiGapCount = 0;
+    for (int i = 0; i < HI_TWINS; i++) hiTwin.at[i].next.faces = 0;
+    for (uint32_t k = 0; k <= hiFaceCount; k++) {
+        HiFace* f = k < hiFaceCount ? &hiFaces[k] : NULL;
+        const uint32_t to[2] = {f ? f->narrow : vk.hiCount, f ? f->wide : vk.hiWideCount};
+        if (at[0] != to[0] || at[1] != to[1]) {
+            for (int w = 0; w < 2; w++) {
+                const HiVertex* v = w ? hiWideBuf : hiBuf;
+                hiGaps[hiGapCount].from[w] = at[w];
+                hiGaps[hiGapCount].to[w] = to[w];
+                for (uint32_t i = at[w]; samples && i < to[w]; i += 3) hiTwinRuns[w][i / 3] = hiRunOf(&runs[w], hiSceneTriangle(v + i), v[i].rasterShift);
+            }
+            hiGaps[hiGapCount++].face = k;
+        }
+        if (!f) break;
+        HiTwin* t = &hiTwin.at[f->slot];
+        if (t->live && t->number == f->frame) t->next.faces++;
+        else f->slot = HI_TWINS; /* its frame has ended */
+        if (samples) {
+            f->run[0] = hiRunOf(&runs[0], f->scene, f->shift);
+            f->run[1] = hiRunOf(&runs[1], f->scene, 0);
+        }
+        at[0] = to[0] + f->n;
+        at[1] = to[1] + f->n;
+    }
+}
+
+/* The twins of frame t (hiTwin.at[slot]) in the lists' order, faces and the
+ * `pairs` found in the gaps. 0: there are no more. */
+typedef struct { uint32_t face, pair; const HiFace* f; uint32_t run[2]; HiTileBox at; } HiStep;
+static int hiTwinStep(HiStep* s, int slot, uint32_t pairs) {
+    for (;;) {
+        if (s->pair < pairs && hiTwinPairs[s->pair].face <= s->face) {
+            const uint32_t k = s->pair++;
+            s->f = NULL;
+            s->run[0] = hiTwinRuns[0][hiTwinPairs[k].narrow / 3];
+            s->run[1] = hiTwinRuns[1][hiTwinPairs[k].wide / 3];
+            s->at = hiTwinPairs[k].at;
+            return 1;
+        }
+        if (s->face >= hiFaceCount) return 0;
+        s->f = &hiFaces[s->face++];
+        if (s->f->slot != slot) continue;
+        s->run[0] = s->f->run[0];
+        s->run[1] = s->f->run[1];
+        return 1;
+    }
+}
+
+/* Whether a run of frame t's twins in one list is parted where the other's is not. */
+static int hiTwinParted(const HiTwin* t, int slot, uint32_t pairs) {
+    HiStep s = {0};
+    uint32_t runs[2] = {0, t->run};
+    while (hiTwinStep(&s, slot, pairs)) {
+        if (!s.run[0]) continue;
+        if ((s.run[0] != runs[0]) != (s.run[1] != runs[1])) return 1;
+        runs[0] = s.run[0]; runs[1] = s.run[1];
+    }
+    return 0;
+}
+
 /* What the batch about to be drawn does to frame t (t->next). Its triangles
- * in the two lists are paired in order, command by command; the tiles of
- * those without a twin are drawn in both images from here on. whole: no
- * triangle is left out; keepWide: the wide list stays open. 0: the frames
- * are two from before this batch on.
+ * in the two lists are paired in order, command by command: the faces are
+ * already, the rest is looked through here. The tiles of those without a twin
+ * are drawn in both images from here on. whole: no triangle is left out;
+ * keepWide: the wide list stays open. 0: the frames are two from before this
+ * batch on.
  *
  * Multisampled, a triangle blends with the ones of its run in each pixel. A
  * sprite at the wide picture's side parts a run in one list alone: the tiles
  * both of its parts reach are drawn in both images too. */
 static int hiTwinPlan(HiTwin* t, int whole, int keepWide, float half) {
-    const uint32_t nc = vk.hiCount, wc = vk.hiWideCount;
-    uint32_t pairs = 0, alone[2] = {0, 0}; /* triangles before these have no twin */
-    VRect a = t->r, b = t->r;
-    uint32_t i = hiTwinNext(t, 0, t->from[0], half, &a), j = hiTwinNext(t, 1, t->from[1], half, &b);
+    const int slot = (int)(t - hiTwin.at);
+    uint32_t pairs = 0;
     t->next.own = t->own;
-    t->next.draws = i < nc;
+    for (uint32_t k = 0; hiTwin.apart == 2 && k < hiFaceCount; k++) { /* no twins any more */
+        HiTileBox at;
+        if (hiFaces[k].slot == slot && !hiOnGrid(hiWideBuf + hiFaces[k].wide) && hiFaceTiles(&hiFaces[k], t, half, &at)) hiTilesAdd(&t->next.own, at);
+    }
+    t->next.draws = 0;
     t->next.left = 0;
-    while (i < nc || (j < wc && !keepWide)) {
-        uint64_t pa = i < nc ? hiSharedPackets[0][i / 3] : UINT64_MAX, pb = j < wc ? hiSharedPackets[1][j / 3] : UINT64_MAX;
-        if (pa == pb && i >= alone[0] && j >= alone[1]) {
-            int same = hiTwinPair(hiBuf + i, hiWideBuf + j, t), quad = !same && hiTwinFlat(t, i, j, a, b);
-            if (same || quad) {
-                hiTwinPairs[pairs].narrow = i; hiTwinPairs[pairs].wide = j;
-                hiTwinPairs[pairs].at = hiTwinTiles(t, a); hiTwinPairs[pairs++].quad = quad;
-                i = hiTwinNext(t, 0, i + (quad ? 6 : 3), half, &a);
-                j = hiTwinNext(t, 1, j + (quad ? 6 : 3), half, &b);
-                continue;
+    t->next.wide = vk.hiWideCount;
+    for (uint32_t g = 0; g < hiGapCount; g++) {
+        const uint32_t *ends = hiGaps[g].to, nc = ends[0], wc = ends[1];
+        const int open = keepWide && hiGaps[g].face == hiFaceCount; /* the last wide ones' twins can be in the next batch */
+        uint32_t alone[2] = {0, 0}; /* triangles before these have no twin */
+        VRect a = t->r, b = t->r;
+        uint32_t i = hiTwinNext(t, 0, hiGaps[g].from[0] > t->from[0] ? hiGaps[g].from[0] : t->from[0], nc, half, &a);
+        uint32_t j = hiTwinNext(t, 1, hiGaps[g].from[1] > t->from[1] ? hiGaps[g].from[1] : t->from[1], wc, half, &b);
+        if (i < nc) t->next.draws = 1;
+        while (i < nc || (j < wc && !open)) {
+            uint64_t pa = i < nc ? hiSharedPackets[0][i / 3] : UINT64_MAX, pb = j < wc ? hiSharedPackets[1][j / 3] : UINT64_MAX;
+            if (pa == pb && i >= alone[0] && j >= alone[1]) {
+                int same = hiTwinPair(hiBuf + i, hiWideBuf + j, t), quad = !same && hiTwinFlat(t, i, j, ends, a, b);
+                if (same || quad) {
+                    hiTwinPairs[pairs].narrow = i; hiTwinPairs[pairs].wide = j; hiTwinPairs[pairs].face = hiGaps[g].face;
+                    hiTwinPairs[pairs].at = hiTwinTiles(t, a); hiTwinPairs[pairs++].quad = quad;
+                    i = hiTwinNext(t, 0, i + (quad ? 6 : 3), nc, half, &a);
+                    j = hiTwinNext(t, 1, j + (quad ? 6 : 3), wc, half, &b);
+                    continue;
+                }
+                alone[0] = i + 3; alone[1] = j + 3;
+                for (uint32_t s = 3; s <= 3 * HI_TWIN_AHEAD; s += 3) {
+                    if (i + s < nc && hiSharedPackets[0][(i + s) / 3] == pa && hiTwinPair(hiBuf + i + s, hiWideBuf + j, t)) { alone[0] = i + s; alone[1] = 0; break; }
+                    if (j + s < wc && hiSharedPackets[1][(j + s) / 3] == pa && hiTwinPair(hiBuf + i, hiWideBuf + j + s, t)) { alone[0] = 0; alone[1] = j + s; break; }
+                }
             }
-            alone[0] = i + 3; alone[1] = j + 3;
-            for (uint32_t s = 3; s <= 3 * HI_TWIN_AHEAD; s += 3) {
-                if (i + s < nc && hiSharedPackets[0][(i + s) / 3] == pa && hiTwinPair(hiBuf + i + s, hiWideBuf + j, t)) { alone[0] = i + s; alone[1] = 0; break; }
-                if (j + s < wc && hiSharedPackets[1][(j + s) / 3] == pa && hiTwinPair(hiBuf + i, hiWideBuf + j + s, t)) { alone[0] = 0; alone[1] = j + s; break; }
+            if (pa < pb || (pa == pb && i < alone[0])) {
+                hiTilesAdd(&t->next.own, hiTwinTiles(t, a));
+                i = hiTwinNext(t, 0, i + 3, nc, half, &a);
+            } else {
+                hiTilesAdd(&t->next.own, hiTwinTiles(t, b));
+                j = hiTwinNext(t, 1, j + 3, wc, half, &b);
             }
         }
-        if (pa < pb || (pa == pb && i < alone[0])) {
-            hiTilesAdd(&t->next.own, hiTwinTiles(t, a));
-            i = hiTwinNext(t, 0, i + 3, half, &a);
-        } else {
-            hiTilesAdd(&t->next.own, hiTwinTiles(t, b));
-            j = hiTwinNext(t, 1, j + 3, half, &b);
-        }
+        if (open) t->next.wide = j;
     }
-    t->next.wide = j;
     if (hiTwinMostly(t, &t->next.own)) return 0;
-    uint32_t runs[2] = {0, t->run};
-    HiTiles seen = t->reach, part = {0};
-    for (uint32_t k = 0; k < pairs && half > 0; k++) {
-        const uint32_t ra = hiTwinRuns[0][hiTwinPairs[k].narrow / 3], rb = hiTwinRuns[1][hiTwinPairs[k].wide / 3];
-        if (!ra || hiTilesHold(&t->next.own, hiTwinPairs[k].at)) continue;
-        if (ra != runs[0] || rb != runs[1]) {
-            const int both = ra != runs[0] && rb != runs[1];
-            for (int y = 0; y < HI_TWIN_TILES; y++) { seen.row[y] = both ? 0 : seen.row[y] | part.row[y]; part.row[y] = 0; }
-            runs[0] = ra; runs[1] = rb;
-        }
-        hiTilesAddMet(&t->next.own, &seen, hiTwinPairs[k].at);
-        hiTilesAdd(&part, hiTwinPairs[k].at);
+    for (uint32_t k = 0; whole && t->stale && !t->next.draws && k < hiFaceCount; k++) {
+        HiTileBox at;
+        t->next.draws = hiFaces[k].slot == slot && hiFaceTiles(&hiFaces[k], t, half, &at);
     }
-    t->next.run = runs[1];
-    for (int y = 0; y < HI_TWIN_TILES; y++) t->next.reach.row[y] = seen.row[y] | part.row[y];
-    if (half > 0 && hiTwinMostly(t, &t->next.own)) return 0;
-    for (uint32_t k = 0; k < pairs && !whole; k++) {
+    if (half > 0 && (keepWide || hiTwinParted(t, slot, pairs))) {
+        uint32_t runs[2] = {0, t->run};
+        HiTiles seen = t->reach, part = {0};
+        HiStep s = {0};
+        while (hiTwinStep(&s, slot, pairs)) {
+            if (!s.run[0] || (s.f && !hiFaceTiles(s.f, t, half, &s.at)) || hiTilesHold(&t->next.own, s.at)) continue;
+            if (s.run[0] != runs[0] || s.run[1] != runs[1]) {
+                const int both = s.run[0] != runs[0] && s.run[1] != runs[1];
+                for (int y = 0; y < HI_TWIN_TILES; y++) { seen.row[y] = both ? 0 : seen.row[y] | part.row[y]; part.row[y] = 0; }
+                runs[0] = s.run[0]; runs[1] = s.run[1];
+            }
+            hiTilesAddMet(&t->next.own, &seen, s.at);
+            hiTilesAdd(&part, s.at);
+        }
+        t->next.run = runs[1];
+        for (int y = 0; y < HI_TWIN_TILES; y++) t->next.reach.row[y] = seen.row[y] | part.row[y];
+        if (hiTwinMostly(t, &t->next.own)) return 0;
+    }
+    if (whole) return 1;
+    uint64_t own = 0;
+    for (int y = 0; y < HI_TWIN_TILES; y++) own |= t->next.own.row[y];
+    for (uint32_t k = 0; k < hiFaceCount && t->next.faces; k++) {
+        HiTileBox at;
+        if (hiFaces[k].slot != slot || (own && hiFaceTiles(&hiFaces[k], t, half, &at) && hiTilesMeet(&t->next.own, at))) continue;
+        hiFaces[k].left = 1;
+        t->next.left += (int)hiFaces[k].n / 3;
+    }
+    for (uint32_t k = 0; k < pairs; k++) {
         if (hiTilesMeet(&t->next.own, hiTwinPairs[k].at)) continue;
         memset(hiTwinLeft + hiTwinPairs[k].narrow / 3, 1, hiTwinPairs[k].quad ? 2 : 1);
         t->next.left += hiTwinPairs[k].quad ? 2 : 1;
@@ -3965,9 +4120,9 @@ static void hiTwinNote(const HiVertex* v, int n) {
 
 /* What the batch about to be drawn reads of the copy of VRAM. Returns
  * whether it may read what it writes. */
-static int hiTwinReads(const HiVertex* v, uint32_t count) {
+static int hiTwinReads(const HiVertex* v, uint32_t from, uint32_t to) {
     int own = 0;
-    for (uint32_t i = 0; i < count; i += 3) {
+    for (uint32_t i = from; i < to; i += 3) {
         const HiVertex* a = v + i;
         if (a->sample[3] >= INTERP_SAMPLE_PALETTE) {
             hiTwinRead((VRect){0, 0, VRAM_W - 1, VRAM_H - 1});
@@ -3989,6 +4144,56 @@ static size_t hiVertexEnd(size_t at, uint32_t count) {
     return count ? (at + (size_t)count * sizeof(HiVertex) + sizeof(GpuVertex) - 1) / sizeof(GpuVertex) * sizeof(GpuVertex) : at;
 }
 
+/* A face's vertices as the pass into VRAM would have queued them. */
+static void hiFaceFill(const HiFace* f, HiVertex* to, uint64_t* packets) {
+    const HiVertex* from = hiWideBuf + f->wide;
+    for (uint32_t i = 0; i < f->n; i++) {
+        to[i] = from[i];
+        to[i].x -= f->dx;
+        to[i].y -= f->dy;
+        to[i].clipMin = f->clipMin;
+        to[i].clipMax = f->clipMax;
+        to[i].wideTex = f->wideTex;
+        if (!f->mipped) to[i].wideEdge = f->wideEdge;
+        to[i].rasterShift = f->shift;
+    }
+    for (uint32_t i = 0; i < f->n / 3; i++) packets[i] = hiSharedPackets[1][f->wide / 3];
+}
+
+/* The 4:3 list as it is drawn: every face's vertices in it but those left
+ * out (all: none is). cuts: hiRunCut for what stays. */
+static void hiFacesPack(int all, int cuts) {
+    uint32_t out = 0, run = 0, i = 0;
+    for (uint32_t k = 0; k <= hiFaceCount; k++) {
+        const HiFace* f = k < hiFaceCount ? &hiFaces[k] : NULL;
+        for (const uint32_t to = f ? f->narrow : vk.hiCount; i < to; i += 3) {
+            if (!all && hiTwinLeft[i / 3]) continue;
+            if (cuts) {
+                hiRunCut[out / 3] = run && hiTwinRuns[0][i / 3] && hiTwinRuns[0][i / 3] != run;
+                run = hiTwinRuns[0][i / 3];
+            }
+            if (out != i) {
+                memcpy(hiBuf + out, hiBuf + i, 3 * sizeof(*hiBuf));
+                hiSharedPackets[0][out / 3] = hiSharedPackets[0][i / 3];
+            }
+            out += 3;
+        }
+        if (!f) break;
+        i += f->n;
+        if (!all && f->left) continue;
+        if (cuts) {
+            memset(hiRunCut + out / 3, 0, f->n / 3);
+            hiRunCut[out / 3] = run && f->run[0] && f->run[0] != run;
+            run = f->run[0];
+        }
+        hiFaceFill(f, hiBuf + out, &hiSharedPackets[0][out / 3]);
+        out += f->n;
+    }
+    vk.hiCount = out;
+    hiFaceCount = 0;
+    hiTwin.apart = hiTwin.apart != 0;
+}
+
 /* The batch about to be drawn, without the 4:3 triangles whose twins draw
  * all they would. Returns 0, or, multisampled with some left out, how far
  * the vertex buffer is used once both lists are drawn: as far as the whole
@@ -4000,19 +4205,16 @@ static size_t hiTwinBatch(FrameCtx* f, int keepWide) {
     int whole = keepWide, planned[HI_TWINS] = {0};
     uint32_t left = 0;
     size_t end = 0;
+    hiTwinViewports();
+    hiTwinScan(samples);
     if (hiTwin.reads) {
-        whole |= hiTwinReads(hiBuf, nc) | hiTwinReads(hiWideBuf, wc);
+        for (uint32_t g = 0; g < hiGapCount; g++)
+            whole |= hiTwinReads(hiBuf, hiGaps[g].from[0], hiGaps[g].to[0]) | hiTwinReads(hiWideBuf, hiGaps[g].from[1], hiGaps[g].to[1]);
         hiTwin.reads = 0;
     }
-    if (vk.hiWideTailDraw || !hiTwin.live) return 0; /* (the tail: rows below the frames, in their own image's coordinates) */
-    for (int w = 0; w < 2 && samples; w++) {
-        uint32_t run = 0, last = 0, shift = 0;
-        for (uint32_t i = 0; i < (w ? wc : nc); i += 3) {
-            const HiVertex* v = (w ? hiWideBuf : hiBuf) + i;
-            if (!hiSceneTriangle(v)) last = 0;
-            else if (!last || v->rasterShift != shift) { last = ++run; shift = v->rasterShift; }
-            hiTwinRuns[w][i / 3] = last;
-        }
+    if (vk.hiWideTailDraw || !hiTwin.live) { /* (the tail: rows below the frames, in their own image's coordinates) */
+        if (hiFaceCount) hiFacesPack(1, 0);
+        return 0;
     }
     memset(hiTwinLeft, 0, nc / 3);
     for (int i = 0; i < HI_TWINS; i++) {
@@ -4022,7 +4224,7 @@ static size_t hiTwinBatch(FrameCtx* f, int keepWide) {
         if (planned[i]) left += (uint32_t)t->next.left;
     }
     if (left && samples) {
-        uint32_t merged = hiShared.layout ? drawHiSharedBatch(f, 1) : 0;
+        const uint32_t merged = hiShared.layout ? drawHiSharedBatch(f, 1) : 0;
         end = merged ? hiVertexEnd(f->vertexUsed, merged) : hiVertexEnd(hiVertexEnd(f->vertexUsed, nc), wc);
         if (hiVertexEnd(hiVertexEnd(f->vertexUsed, nc - 3 * left), wc) > end) { left = 0; end = 0; whole = 1; }
     }
@@ -4045,21 +4247,8 @@ static size_t hiTwinBatch(FrameCtx* f, int keepWide) {
         if (keepWide) t->reach = t->next.reach;
         else memset(&t->reach, 0, sizeof(t->reach));
     }
+    if (left || hiFaceCount) hiFacesPack(!left, left && samples);
     if (!left) return 0;
-    uint32_t out = 0, run = 0;
-    for (uint32_t i = 0; i < nc / 3; i++) {
-        if (hiTwinLeft[i]) continue;
-        if (samples) {
-            hiRunCut[out] = run && hiTwinRuns[0][i] && hiTwinRuns[0][i] != run;
-            run = hiTwinRuns[0][i];
-        }
-        if (out != i) {
-            memcpy(hiBuf + 3 * out, hiBuf + 3 * i, 3 * sizeof(*hiBuf));
-            hiSharedPackets[0][out] = hiSharedPackets[0][i];
-        }
-        out++;
-    }
-    vk.hiCount = 3 * out;
     hiTwin.cuts = samples != 0;
     hiTwin.triangles += left;
     return end;
@@ -4092,9 +4281,9 @@ void gvkHiFrameClearing(VRect r) {
     }
 }
 
-/* The last six vertices of a list are a clear of r. */
-static const HiVertex* hiTwinClear(const HiVertex* v, uint32_t count, VRect r) {
-    if (count < 6) return NULL;
+/* The last six vertices of a list, after `from`, are a clear of r. */
+static const HiVertex* hiTwinClear(const HiVertex* v, uint32_t from, uint32_t count, VRect r) {
+    if (count < from + 6) return NULL;
     v += count - 6;
     return v->mode == DRAW_FILL && hiFlatQuad(v) && v[0].x <= r.x0 && v[0].y <= r.y0 && v[1].x > r.x1 && v[2].y > r.y1 ? v : NULL;
 }
@@ -4102,9 +4291,10 @@ static const HiVertex* hiTwinClear(const HiVertex* v, uint32_t count, VRect r) {
 /* A clear of the whole 4:3 frame r and of its place in the wide target,
  * (dx, dy) away, has just been queued: from here on they can be one. */
 void gvkHiFrameCleared(VRect r, int dx, int dy) {
-    if (vk.scene.active || vk.widePictureBuilding || !hiTwinFits(r, dx, dy) || !hiTwinWorth()) return;
+    if (vk.scene.active || vk.widePictureBuilding || !hiTwinFits(r, dx, dy)) return;
     const VRect wide = rectMoved(r, dx, dy);
-    const HiVertex *a = hiTwinClear(hiBuf, vk.hiCount, r), *b = hiTwinClear(hiWideBuf, vk.hiWideCount, wide);
+    const HiFace* face = hiFaceCount ? &hiFaces[hiFaceCount - 1] : NULL;
+    const HiVertex *a = hiTwinClear(hiBuf, face ? face->narrow + face->n : 0, vk.hiCount, r), *b = hiTwinClear(hiWideBuf, 0, vk.hiWideCount, wide);
     if (!a || !b || a->r != b->r || a->g != b->g || a->b != b->b) return;
     HiTwin* to = NULL;
     for (int i = 0; i < HI_TWINS; i++) {
@@ -4116,7 +4306,9 @@ void gvkHiFrameCleared(VRect r, int dx, int dy) {
     *to = (HiTwin){.r = r, .dx = dx, .dy = dy, .tile = 3, .live = 1, .from = {vk.hiCount, vk.hiWideCount}};
     while ((r.x1 - r.x0) >> to->tile >= HI_TWIN_TILES || (r.y1 - r.y0) >> to->tile >= HI_TWIN_TILES) to->tile++;
     hiTwin.live++;
-    hiTwin.frames++;
+    to->number = (uint32_t)++hiTwin.frames;
+    hiTwinViewports();
+    hiTwin.face.known = 0;
 }
 
 /* The images are about to be made again, from what is in them. */
@@ -4125,12 +4317,13 @@ static void hiTwinClose(void) {
 }
 
 /* For the tests: whether all frames are shared from here on, or none is.
- * Returns how many triangles were left out so far. */
-uint64_t gvkHiFrameSharing(int on) {
+ * Returns how many triangles were left out so far; again: how many faces of
+ * the 4:3 pass were made in the wide one. */
+uint64_t gvkHiFrameSharing(int on, uint64_t* again) {
     endBatch();
     hiTwinClose();
     hiTwin.off = !on;
-    hiTwin.all = on;
+    if (again) *again = hiTwin.again;
     return hiTwin.triangles;
 }
 
@@ -4176,7 +4369,7 @@ static void finishBatch(int nativeOnly) {
             resFlush(frame());
             if (vk.wideCount && !keepWideNative) drawWideBatch(frame());
             if (vk.hiWideCount && !keepWide) {
-                if (hiTwin.live) hiTwinBatch(frame(), 0);
+                if (hiTwin.live || hiFaceCount) hiTwinBatch(frame(), 0);
                 drawHiBatch(frame(),1);
             }
         }
@@ -4215,7 +4408,7 @@ static void finishBatch(int nativeOnly) {
     resFlush(f);
     if (vk.wideCount && !keepWideNative) drawWideBatch(f);
     if (hiSharedThread && (vk.hiCount || vk.hiWideCount)) hiSharedReady();
-    size_t end = hiTwin.live ? hiTwinBatch(f, keepWide) : 0;
+    size_t end = hiTwin.live || hiFaceCount ? hiTwinBatch(f, keepWide) : 0;
     if (end || !hiShared.layout || keepWide || !drawHiSharedBatch(f, 0)) {
         if (vk.hiCount) drawHiBatch(f,0);
         if (vk.hiWideCount && !keepWide) drawHiBatch(f,1);
@@ -8473,6 +8666,8 @@ static int hiConfigure(int n, int color) {
     vk.hiVramSystem = vk.hiWideSystem = 0;
     vk.hiCount = vk.hiWideCount = 0;
     vk.hiWideScanned = 0; vk.hiWideDependent = 0;
+    hiFaceCount = 0;
+    hiWideFaces.count = 0;
     if (n > 0) {
         /* Both halves fit wherever the 1024-wide VRAM does. Keep every
          * capture in one image so its coordinates and readbacks stay exact. */
@@ -8881,7 +9076,9 @@ static void hiQueueTexture(const HiVertex* v, int n, int wide, const TextureSamp
             }
         }
     }
-    hiSharedNote(wide, wide ? vk.hiWideCount : vk.hiCount, (uint32_t)n);
+    hiWideFaces.first = wide ? vk.hiWideCount : vk.hiCount;
+    hiWideFaces.n = (uint32_t)n;
+    hiSharedNote(wide, hiWideFaces.first, (uint32_t)n);
     if (hiTwin.live && !sample) hiTwinNote(v, n);
     if (wide) vk.hiWideCount += (uint32_t)n; else vk.hiCount += (uint32_t)n;
 }
@@ -8952,7 +9149,8 @@ static void hiDrawTexture(const HiVertex* v, int n, int wide, const TextureSampl
     }
 }
 void gvkHiDrawTexture(const HiVertex* v,int n,int wide,const TextureSample* sample,int filter) {hiDrawTexture(v,n,wide,sample,filter,0,0,NULL);}
-int gvkHiSealFace(const HiVertex src[3], unsigned perimeter, int depth, int wide) {
+/* A face without a decoded texture, sealed straight into its list. 0: hiDrawTexture has to look at it. */
+static int hiSealFace(const HiVertex src[3], unsigned perimeter, int depth, int wide) {
     if (!vk.hiN || (wide && (!vk.hiWide || (src->mode & DRAW_FILL) ||
         (int)(src->clipMax >> 16) >= vk.hiWideH ||
         ((src->mode & DRAW_TEXTURED) && ((src->tex >> 7) & 3) >= 2 && src->wideTex)))) return 0;
@@ -8965,6 +9163,8 @@ int gvkHiSealFace(const HiVertex src[3], unsigned perimeter, int depth, int wide
     uint32_t* count = wide ? &vk.hiWideCount : &vk.hiCount;
     HiVertex* dst = (wide ? hiWideBuf : hiBuf) + *count;
     int n = gp0SealTriangle(src, dst, perimeter, depth);
+    hiWideFaces.first = *count;
+    hiWideFaces.n = (uint32_t)n;
     hiSharedNote(wide, *count, (uint32_t)n);
     if (hiTwin.live) hiTwinNote(src, 3);
     if (vk.orderedEnabled) noteFaceBounds(wide, *count, dst, n, 1);
@@ -8974,6 +9174,122 @@ int gvkHiSealFace(const HiVertex src[3], unsigned perimeter, int depth, int wide
 void gvkHiDrawFace(const HiVertex* v, int n, int wide, const TextureSample* sample, int filter,
                    const TexturePackMip* packMip) {
     hiDrawTexture(v, n, wide, sample, filter, 0, 1, packMip);
+}
+
+/* Whether triangle v of the pass into VRAM is triangle w of the wide pass but
+ * for its place, (dx, dy) whole pixels away, and what goes with that: clip,
+ * edges, shift. (Both sums as written: a move that rounds is none.) */
+static int hiFaceMoved(const HiVertex* v, const HiVertex* w, float* mx, float* my) {
+    const float dx = *mx = w->x - v->x, dy = *my = w->y - v->y;
+    if (!(fabsf(dx) < 32768) || !(fabsf(dy) < 32768) || dx != (float)(int)dx || dy != (float)(int)dy) return 0;
+    enum { FROM = offsetof(HiVertex, u), SIZE = offsetof(HiVertex, clipMin) - FROM }; /* texels, colours, mode, texture */
+    for (int k = 0; k < 3; k++, v++, w++) {
+        if (v->x + dx != w->x || w->x - dx != v->x || v->y + dy != w->y || w->y - dy != v->y || v->w != w->w || v->z != w->z ||
+            v->uvMin != w->uvMin || v->uvMax != w->uvMax || memcmp((const char*)v + FROM, (const char*)w + FROM, SIZE) != 0) return 0;
+    }
+    return 1;
+}
+
+static int hiSampleSame(const TextureSample* a, const TextureSample* b) {
+    return a->revision == b->revision && a->rgba == b->rgba && a->indices == b->indices && a->u == b->u && a->v == b->v &&
+           a->w == b->w && a->h == b->h && a->scale == b->scale && a->keep == b->keep && a->window == b->window;
+}
+
+static int hiMipSame(const TexturePackMip* a, const TexturePackMip* b) {
+    return a->palette == b->palette && a->pixels == b->pixels && a->keep == b->keep && !memcmp(&a->patch, &b->patch, sizeof(a->patch));
+}
+
+/* The shared frame a triangle v of the 4:3 list is in, whose twin w is in the
+ * wide one, (dx, dy) away: all it draws is inside, and w draws the same there. */
+static HiTwin* hiTwinOf(const HiVertex* v, const HiVertex* w, float dx, float dy) {
+    if (!hiTwin.live || (v->mode & (DRAW_FILL | DRAW_RESOLVED)) || hiTwinCopyTexture(w) || w->sample[3] >= INTERP_SAMPLE_PALETTE) return NULL;
+    const uint32_t clip[4] = {v->clipMin, v->clipMax, w->clipMin, w->clipMax};
+    if (!hiTwin.face.known || hiTwin.face.shift != v->rasterShift || memcmp(hiTwin.face.clip, clip, sizeof(clip)) != 0) {
+        const VRect a = {(int)(clip[0] & 65535u), (int)(clip[0] >> 16), (int)(clip[1] & 65535u), (int)(clip[1] >> 16)};
+        const VRect b = {(int)(clip[2] & 65535u), (int)(clip[2] >> 16), (int)(clip[3] & 65535u), (int)(clip[3] >> 16)};
+        hiTwin.face.known = 1;
+        hiTwin.face.shift = v->rasterShift;
+        memcpy(hiTwin.face.clip, clip, sizeof(clip));
+        hiTwin.face.in = NULL;
+        for (int i = 0; i < HI_TWINS && a.x0 <= a.x1 && a.y0 <= a.y1; i++) {
+            HiTwin* t = &hiTwin.at[i];
+            if (!t->live) continue;
+            const VRect in = rectCut(rectMoved(b, -t->dx, -t->dy), t->r);
+            if (rasterShiftX(v) == t->dx && rasterShiftY(v) == t->dy && in.x0 == a.x0 && in.y0 == a.y0 && in.x1 == a.x1 && in.y1 == a.y1) {
+                hiTwin.face.in = t;
+            } else if (rectsMeet(a, t->r) || rectsMeet(b, rectMoved(t->r, t->dx, t->dy))) {
+                hiTwin.face.in = NULL; /* another frame's too: looked through with the rest */
+                break;
+            }
+        }
+    }
+    HiTwin* t = hiTwin.face.in;
+    return t && dx == (float)t->dx && dy == (float)t->dy && (!hiTwin.apart || hiOnGrid(w)) ? t : NULL;
+}
+
+/* Triangle v of the pass into VRAM, if the wide pass of the command had it
+ * too: a place in the list, its vertices only where they are needed. */
+static int hiFaceAgain(const HiVertex* v, unsigned edges, const TextureSample* sample, int filter, const TexturePackMip* mip) {
+    int k = hiWideFaces.next;
+    float dx = 0, dy = 0;
+    for (; k < hiWideFaces.count; k++) {
+        if (hiWideFaces.at[k].edges == edges && hiWideFaces.at[k].moves && hiWideFaces.at[k].sampled == (sample != NULL) &&
+            (!sample || (hiWideFaces.at[k].filter == filter && hiWideFaces.at[k].mipped == (mip != NULL) &&
+                         hiSampleSame(&hiWideFaces.at[k].sample, sample) && (!mip || hiMipSame(&hiWideFaces.at[k].mip, mip)))) &&
+            hiFaceMoved(v, hiWideBuf + hiWideFaces.at[k].first, &dx, &dy)) break;
+    }
+    if (k >= hiWideFaces.count) return 0;
+    const HiVertex* w = hiWideBuf + hiWideFaces.at[k].first;
+    const HiFace f = {.wide = hiWideFaces.at[k].first, .n = hiWideFaces.at[k].n, .dx = dx, .dy = dy, .shift = v->rasterShift,
+                      .clipMin = v->clipMin, .clipMax = v->clipMax, .wideTex = v->wideTex, .wideEdge = v->wideEdge,
+                      .mipped = mip && w->sample[3], .slot = HI_TWINS};
+    /* As for any other triangle: hiSealFace, hiDrawTexture. */
+    hiReplayTexture(v);
+    if (!vk.hiN) return 0;
+    if (cpuResolve && cpuResolve->pending) cpuResolveFlush();
+    hiReserve(edges && !sample ? 3 + 6 * __builtin_popcount(edges & 7) : (int)f.n, 0);
+    if (!hiWideFaces.count) return 0; /* the batch had to end, and the wide list with it */
+    hiWideFaces.next = k + 1;
+    HiTwin* t = hiTwinOf(v, w, dx, dy);
+    if (t) {
+        HiFace* to = &hiFaces[hiFaceCount++];
+        *to = f;
+        to->narrow = vk.hiCount;
+        to->slot = (uint8_t)(t - hiTwin.at);
+        to->frame = t->number;
+        to->scene = hiSceneTriangle(w) != 0;
+    } else {
+        hiFaceFill(&f, hiBuf + vk.hiCount, &hiSharedPackets[0][vk.hiCount / 3]);
+        if (vk.orderedEnabled) noteFaceBounds(0, vk.hiCount, hiBuf + vk.hiCount, (int)f.n, 1);
+    }
+    vk.hiCount += f.n;
+    hiTwin.again++;
+    return 1;
+}
+
+void gvkHiFacesBegin(void) { hiWideFaces.count = hiWideFaces.next = 0; }
+
+void gvkHiFace(const HiVertex v[3], unsigned edges, int depth, int wide, const TextureSample* sample, int filter,
+               const TexturePackMip* packMip) {
+    if (!wide && hiWideFaces.next < hiWideFaces.count && hiFaceAgain(v, edges, sample, filter, packMip)) return;
+    hiWideFaces.n = 0;
+    if (!edges || sample || !hiSealFace(v, edges, depth, wide)) {
+        HiVertex sealed[21];
+        int n = edges ? gp0SealTriangle(v, sealed, edges, depth) : 3;
+        gvkHiDrawFace(edges ? sealed : v, n, wide, sample, filter, packMip);
+    }
+    if (!wide || hiTwin.off || !hiWideFaces.n || hiWideFaces.count == HI_WIDE_FACES ||
+        hiWideFaces.first + hiWideFaces.n != vk.hiWideCount) return;
+    const int k = hiWideFaces.count++;
+    hiWideFaces.at[k].first = hiWideFaces.first;
+    hiWideFaces.at[k].n = hiWideFaces.n;
+    hiWideFaces.at[k].edges = edges;
+    hiWideFaces.at[k].moves = !edges || gp0SealMoves();
+    hiWideFaces.at[k].sampled = sample != NULL;
+    hiWideFaces.at[k].filter = filter;
+    hiWideFaces.at[k].mipped = packMip != NULL;
+    if (sample) hiWideFaces.at[k].sample = *sample;
+    if (packMip) hiWideFaces.at[k].mip = *packMip;
 }
 void gvkHiDrawCaptured(const HiVertex* v,int n,int wide) {hiDrawTexture(v,n,wide,NULL,0,1,0,NULL);}
 void gvkHiDraw(const HiVertex* v, int n) { gvkHiDrawTexture(v,n,0,NULL,0); }
@@ -10685,7 +11001,7 @@ static VkRect2D hiSharedMsaaScissor(const HiVertex* vertices, uint32_t count, in
 }
 
 /* The number of vertices drawn, or 0: the batch keeps its two lists. measure:
- * that number without drawing. */
+ * that number without drawing, for lists that may still hold faces' places. */
 static uint32_t drawHiSharedBatch(FrameCtx* f, int measure) {
     static struct { uint32_t narrow, wide; } pairs[HI_MAX / 3];
     int n = vk.hiN, depth = vk.scene.active;
@@ -10706,8 +11022,10 @@ static uint32_t drawHiSharedBatch(FrameCtx* f, int measure) {
      * Picking a different power of two can move perspective seam edges. */
     int vw = hiViewportSize(ww), vh = hiViewportSize(wh);
     int native = vk.hiColor == HIRES_COLOR_TRUE && hiShared.nativeShared[depth];
-    if (hiViewportSize(nw) != vw || !hiSharedBatchSafe(hiBuf, nc, 0, &native) ||
-        !hiSharedBatchSafe(hiWideBuf, wc, 1, &native)) return 0;
+    if (hiViewportSize(nw) != vw || !hiSharedBatchSafe(hiWideBuf, wc, 1, &native)) return 0;
+    for (uint32_t k = 0; measure && k < hiFaceCount; k++)
+        hiFaceFill(&hiFaces[k], hiBuf + hiFaces[k].narrow, &hiSharedPackets[0][hiFaces[k].narrow / 3]);
+    if (!hiSharedBatchSafe(hiBuf, nc, 0, &native)) return 0;
 
     uint32_t paired = 0, nextWide = 0;
     for (uint32_t i = 0; i < nc; i += 3) {
@@ -10925,6 +11243,7 @@ static uint32_t drawHiSharedBatch(FrameCtx* f, int measure) {
     f->vertexUsed += (size_t)count * sizeof(HiVertex);
     f->vertexUsed = (f->vertexUsed + sizeof(GpuVertex) - 1) / sizeof(GpuVertex) * sizeof(GpuVertex);
     vk.hiCount = vk.hiWideCount = vk.hiWideScanned = vk.hiWideDependent = 0;
+    hiWideFaces.count = 0;
     return count;
 }
 
@@ -11028,6 +11347,7 @@ static void drawHiBatch(FrameCtx* f, int wide) {
     }
     if (wide) {
         hiShared.wideRetained = 0;
+        hiWideFaces.count = 0;
         vk.hiWideCount = 0;
         vk.hiWideScanned = 0; vk.hiWideDependent = 0;
     } else {
@@ -12249,7 +12569,7 @@ int gvkInit(void* sdlWindow) {
     memset(&hiTwin, 0, sizeof(hiTwin));
     hiTwin.off = narrow && !strcmp(narrow, "always");
     hiTwin.mark = narrow && !strcmp(narrow, "mark");
-    hiTwin.any = hiTwin.all = narrow && !strcmp(narrow, "skip");
+    hiTwin.any = narrow && !strcmp(narrow, "skip");
     failTestParse();
     int headless = envFlag("XG_HEADLESS") || sdlWindow == NULL;
     {
@@ -12469,9 +12789,9 @@ void gvkShutdown(void) {
     if (vk.direct.coarsePasses) gpuLog("vulkan: %llu coarse direct passes", (unsigned long long)vk.direct.coarsePasses);
     if (vk.direct.nativePasses) gpuLog("vulkan: %llu native direct passes", (unsigned long long)vk.direct.nativePasses);
     if(vk.direct.passes)gpuLog("vulkan: %llu direct passes beside the lists",(unsigned long long)vk.direct.passes);
-    if (vk.env.stats) gpuLog("hires: %llu wide frames, %llu triangles left out of the 4:3 ones behind them, %llu copies, %llu frames drawn twice in the end",
-                             (unsigned long long)hiTwin.frames, (unsigned long long)hiTwin.triangles,
-                             (unsigned long long)hiTwin.copies, (unsigned long long)hiTwin.ends);
+    if (vk.env.stats) gpuLog("hires: %llu wide frames, %llu triangles left out of the 4:3 ones behind them, %llu copies, %llu frames drawn twice in the end, %llu faces made once",
+                             (unsigned long long)hiTwin.frames, (unsigned long long)hiTwin.triangles, (unsigned long long)hiTwin.copies,
+                             (unsigned long long)hiTwin.ends, (unsigned long long)hiTwin.again);
     if(vk.env.stats)gpuLog("vulkan: %llu native batches, %llu submissions, %llu readbacks",(unsigned long long)vk.statBatches,
            (unsigned long long)vk.statSubmits,(unsigned long long)vk.statReadbacks);
     orderedDestroy();

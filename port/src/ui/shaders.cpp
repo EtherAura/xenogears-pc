@@ -487,6 +487,16 @@ void exportNoteLine(const std::string& entry) {
     ImGui::PopStyleColor();
 }
 
+// Escape or the gamepad's cancel button in a box: its Cancel (ImGui leaves a modal box open on them, and the menu's
+// own back is off while one is open).
+bool cancelKeyPressed() {
+    if (!ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+        return false;
+    }
+    sfx::play(sfx::BACK);
+    return true;
+}
+
 void savedShaderControls(bool canSave, const std::string& folder, const SettingsShaderPreset* selected) {
     if (opt::indexing()) return;
     static std::vector<char> name;
@@ -538,7 +548,7 @@ void savedShaderControls(bool canSave, const std::string& folder, const Settings
     bool canSubmit = canSave && (!modifying || (selected != nullptr && originalName == selected->name));
     const int pick = dialogButtons({{tr("Save"), !canSubmit}, {tr("Cancel")}});
     submit = (pick == 0) || submit;
-    if (pick == 1) {
+    if (pick == 1 || cancelKeyPressed()) {
         ImGui::CloseCurrentPopup();
     } else if (submit && canSubmit) {
         SaveShaderResult result = modifying ? modifyPictureShader(*selected, name.data())
@@ -578,8 +588,9 @@ void savedShaderDeleteDialog(const std::string& requested) {
     textLines(N_("Delete this saved slang preset? The shader folder stays unchanged."));
     ImGui::TextUnformatted(name.c_str());
     const int pick = dialogButtons({{tr("Cancel")}, {tr("Delete")}});
-    if (pick == 0) ImGui::CloseCurrentPopup();
-    if (pick == 1) {
+    if (pick == 0 || cancelKeyPressed()) {
+        ImGui::CloseCurrentPopup();
+    } else if (pick == 1) {
         bool deletingSelection = settingsShaderPresetSelected(name.c_str());
         result = deleteSavedShader(name.c_str());
         if (result == DeleteShaderResult::Deleted) {

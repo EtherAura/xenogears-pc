@@ -699,6 +699,40 @@ class ConfigureDefault(StandInBuilds):
         self.assertNotIn("--max-older", scoped[1])
         self.assertNotIn("--backward-recent", scoped[1])
 
+    def test_state_compat_rotates_only_when_asked(self):
+        (self.dir / "corpora/r1").mkdir(parents=True)
+        (self.dir / "corpora/r1/manifest.json").touch()
+        (self.dir / "tools/state_compat.py").write_text("import sys\nprint(' '.join(sys.argv[1:]))\n")
+        state_gate = re.search(r"(?ms)^if \[ \"\$TESTS\" = 1 \] && want state-compat; then\n.*?^fi$",
+                               GATES.read_text())
+        self.assertIsNotNone(state_gate)
+        # A nightly run's own settings are not this test's.
+        self.env = {k: v for k, v in self.env.items() if not k.startswith("XG_STATE_COMPAT_")}
+
+        def asked(history: str = "all", **env: str) -> str:
+            out = self.run_gates(self.PIE + '\nTESTS=1\ntouch build/pie/state_schema.json\n' + state_gate.group(),
+                                 only="state-compat", require="state-compat", STATE_HISTORY=history,
+                                 XG_STATE_COMPAT_WORK="w", **env)
+            self.assertEqual(out[-1], "failed=0 skipped=0")
+            return out[1].split(maxsplit=2)[2]
+
+        def args(bounds: str, history: str = "--require-history", sample: int = 6) -> str:
+            return (f"--aslr --corpora corpora {history} --new build/pie --work w --sample {sample} --full 2 {bounds}"
+                    f"--report {self.dir}/out/state-compat.json")
+
+        self.assertEqual(asked(), args("--max-older 6 --backward-recent 2 "))
+        self.assertEqual(asked(XG_STATE_COMPAT_ROTATE=""), args("--max-older 6 --backward-recent 2 "))
+        # No release is left out unless a cap is set, which reaches the tool: it refuses the two together.
+        self.assertEqual(asked(XG_STATE_COMPAT_ROTATE="7"), args("--rotate 7 --max-older 0 --backward-recent 2 "))
+        self.assertEqual(asked(XG_STATE_COMPAT_ROTATE="7", XG_STATE_COMPAT_BACKWARD_RECENT="-1"),
+                         args("--rotate 7 --max-older 0 --backward-recent -1 "))
+        self.assertEqual(asked(XG_STATE_COMPAT_ROTATE="7", XG_STATE_COMPAT_MAX_OLDER="4", XG_STATE_COMPAT_SAMPLE="0"),
+                         args("--rotate 7 --max-older 4 --backward-recent 2 ", sample=0))
+        self.assertEqual(asked(XG_STATE_COMPAT_ROTATE="no such part"),
+                         args("--rotate no such part --max-older 0 --backward-recent 2 "))
+        for history in ("latest", "representative"):
+            self.assertEqual(asked(history, XG_STATE_COMPAT_ROTATE="7"), args("", f"--history {history}"))
+
     def test_without_address_randomisation_both_skip_and_nothing_is_built(self):
         off = "kernel.randomize_va_space is 0"
         why = f"address randomisation is off here ({off}); the state gates run at random addresses"

@@ -104,14 +104,14 @@ int pcFieldPartyChangeRequest(void) {
     return 1;
 }
 
-static int isFreePlayPartyChange(void) {
+int pcFieldPartyChangeIsFreePlay(void) {
     /* A script can replace a pending request. OPX_56 and OPX_CF both
      * increment g_menuOpenCount even when they request the same menu. */
     return fieldPartyChange.requested && g_menuIdToOpen == 1 && g_menuOpenCount == 0;
 }
 
 int pcFieldPartyChangeReturn(void) {
-    int freePlay = isFreePlayPartyChange();
+    int freePlay = pcFieldPartyChangeIsFreePlay();
 
     fieldPartyChange.requested = 0;
     return freePlay;
@@ -238,7 +238,7 @@ static int planMenuPartySwap(PartySwap* swap, const u8* party) {
 int pcFieldPartyChangeCanSwap(const u8 party[3]) {
     PartySwap swap;
 
-    if (!isFreePlayPartyChange() || isOpeningParty(party)) return 1;
+    if (!pcFieldPartyChangeIsFreePlay() || isOpeningParty(party)) return 1;
     return planMenuPartySwap(&swap, party);
 }
 

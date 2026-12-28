@@ -206,6 +206,7 @@ gpu/gp0.c exactCleared host batch statistics (XG_BATCH_LOG)
 gpu/gp0.c exactOn host the XG_BATCH_EXACT switch
 gpu/gp0.c log host debug switches
 gpu/gp0.c scratch derived per-primitive scratch
+gpu/gp0.c sealMoves derived about the triangle sealed last, asked right after (gp0SealMoves)
 gpu/gp0.c poseActors derived sprite pose timing for in-betweens, rebuilt as frames draw
 gpu/gp0.c heldPoseActors host actor pose keys and times across a photo
 gpu/hires.c detailKept derived the copy's detail marks under the displayed buffer kept across one Battling picture between (hiresDetailKeep/PutBack)

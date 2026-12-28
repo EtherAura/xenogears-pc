@@ -184,6 +184,62 @@ static void eachOfTheHead(void) {
     }
 }
 
+static int isFigure(const void* packet) {
+    const WidePacket* p = widePacket(packet);
+    return p != NULL && p->figure;
+}
+
+/* Marking figures never costs another packet its slot (wideFigurePrim): however many figures a picture has, what the
+ * game places after them is placed. */
+static void figureRoom(void) {
+    static OTag figures[PACKETS / 2], others[FIGURE_RESERVE], box;
+    const int most = PACKETS / 2, room = most - FIGURE_RESERVE;
+    situation = MARGINS;
+    play();
+    widePacketsDone();
+    EXPECT(wideActive() && wd.kind == PC_WIDE_FIELD && wd.count == 0);
+    /* As many figures as the table takes packets, then a text box. */
+    for (int i = 0; i < most; i++) wideFigurePrim(&figures[i]);
+    pcWidePrim(&box, 40, PC_WIDE_HANDLED);
+    const WidePacket* p = widePacket(&box);
+    EXPECT(p != NULL && p->dx == 40 && p->flags == PC_WIDE_HANDLED && !p->figure);
+    /* Up to the reserve each figure is marked, and has nothing but the mark. A new one past it has no slot. */
+    int marked = 0, plain = 0;
+    for (int i = 0; i < room; i++) {
+        const WidePacket* f = widePacket(&figures[i]);
+        marked += isFigure(&figures[i]);
+        plain += f != NULL && f->dx == 0 && f->flags == 0 && !f->classified && f->geometry == 0;
+    }
+    EXPECTF(marked == room && plain == room, "%d marked and %d plain of %d", marked, plain, room);
+    int past = 0;
+    for (int i = room; i < most; i++) past += widePacket(&figures[i]) != NULL;
+    EXPECTF(past == 0 && wd.count == room + 1, "%d past the reserve, %d in all", past, wd.count);
+    /* A packet that has a slot is marked past it too, and keeps its place. */
+    wideFigurePrim(&box);
+    wideFigurePrim(&figures[0]);
+    p = widePacket(&box);
+    EXPECT(isFigure(&box) && p->dx == 40 && p->flags == PC_WIDE_HANDLED);
+    EXPECT(isFigure(&figures[0]) && wd.count == room + 1);
+    /* Every other caller has the whole table, and no more than that. */
+    int placed = 0;
+    for (int i = 0; i < FIGURE_RESERVE; i++) pcWidePrim(&others[i], i + 1, 0);
+    for (int i = 0; i < FIGURE_RESERVE; i++) {
+        p = widePacket(&others[i]);
+        placed += p != NULL && p->dx == i + 1;
+    }
+    EXPECTF(placed == FIGURE_RESERVE - 1 && wd.count == most, "%d placed, %d in all", placed, wd.count);
+    EXPECT(widePacket(&others[FIGURE_RESERVE - 1]) == NULL);
+    wideFigurePrim(&others[0]);
+    EXPECT(isFigure(&others[0]) && widePacket(&others[0])->dx == 1);
+    /* The next picture's figures are marked again. */
+    widePacketsDone();
+    EXPECT(wd.count == 0 && !isFigure(&figures[0]));
+    wideFigurePrim(&figures[most - 1]);
+    EXPECT(isFigure(&figures[most - 1]) && wd.count == 1);
+    widePacketsDone();
+    gpuShutdown();
+}
+
 int main(void) {
     for (situation = 0; situation < SITUATIONS; situation++) {
         play();
@@ -210,6 +266,7 @@ int main(void) {
         for (int i = 0; i < 400; i++, seed++) taken(hostileLoad(wideStateIo, seed));
         gpuShutdown();
     }
+    figureRoom();
     printf("widehostiletest: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

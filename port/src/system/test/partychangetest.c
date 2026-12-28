@@ -234,8 +234,10 @@ void enterMenu(void) {
         pcSafePoint(pcMenuSafeId(PC_SAFE_SUB_PARTY));
     }
     if (scriptedState) {
+        EXPECT(!pcFieldPartyChangeIsFreePlay());
         checkChoice((u8[]){ 10, 2, 6 }, 1); /* script choices bypass the field's restrictions */
     } else if (saveInMenu || resumed) {
+        EXPECT(pcFieldPartyChangeIsFreePlay());
         /* Trade 10 for 0, then 3 for 2. Even if the kernel already
          * reflects the first choice, the field still has the opening party. */
         checkChoice((u8[]){ 0, 3, 6 }, 1);
@@ -849,9 +851,12 @@ static int shortcut(void) {
     padPartyChangeSample(L2, 0);
     CHECK(fieldFrame(102, L2, 0) == EMPTY);
     CHECK(fieldFrame(129, L2, L2) == EMPTY);
+    CHECK(!pcFieldPartyChangeIsFreePlay());
     CHECK(fieldFrame(130, L2, L2) == 1 && !g_menuOpenCount);
+    CHECK(pcFieldPartyChangeIsFreePlay());
     CHECK(fieldFrame(132, L2, L2) == 1); /* waiting for menu parity */
     openFieldMenu();
+    CHECK(!pcFieldPartyChangeIsFreePlay());
     CHECK(!returnedToField(0, 0));
     CHECK(fieldFrame(200, L2, L2) == EMPTY);
     CHECK(fieldFrame(230, L2, L2) == EMPTY);
@@ -1337,6 +1342,7 @@ static int scriptedReturn(int count) {
     file.code[file.entries[5][0] + 3] = 0x26; /* 2 would be refused in free play */
     g_menuIdToOpen = 1;
     g_menuOpenCount = count;
+    CHECK(!pcFieldPartyChangeIsFreePlay());
     changeParty = 1;
     openFieldMenu();
     return scriptedResult();
@@ -1452,6 +1458,7 @@ static int menus(void) {
     prepareMenu();
     CHECK(pcFieldPartyChangeRequest());
     g_menuIdToOpen = 0x80;
+    CHECK(!pcFieldPartyChangeIsFreePlay());
     checkChoice((u8[]){ 10, 3, 1 }, 1); /* another menu took over */
     g_menuDisabled = 1;
     openFieldMenu();

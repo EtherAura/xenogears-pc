@@ -146,7 +146,7 @@ void draw() {
     ImGui::SetNextWindowPos(ImVec2(floorf((io.DisplaySize.x - size.x) / 2 / u) * u,
                                    floorf((io.DisplaySize.y - size.y) / 2 / u) * u));
     ImGui::SetNextWindowSize(size);
-    ImGui::SetNextWindowFocus();
+    // Begin focuses the picker when it appears. Refocusing it would take focus from the rows.
     ImGui::Begin("##picker", nullptr,
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar);
@@ -164,7 +164,7 @@ void draw() {
         }
     }
     float footer = ImGui::GetFrameHeightWithSpacing() + 4 * u;
-    ImGui::BeginChild("##entries", ImVec2(0, -footer), ImGuiChildFlags_None);
+    ImGui::BeginChild("##entries", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
     for (int i = 0; i < (int)pk.entries.size(); i++) {
         const Entry& e = pk.entries[i];
         std::string label = e.folder ? e.name + (e.name == ".." ? "" : "/") : e.name;
@@ -287,5 +287,18 @@ bool picker(const char* id, std::string* chosen) {
 bool pickerOpen() {
     return pk.open;
 }
+
+void cancelPicker() {
+    pk = {};
+}
+
+#ifdef XG_UI_SEARCH_TEST
+// Stop between "Use this folder" and picker() handing the result to its owner.
+bool searchTestChooseFolder() {
+    if (!pk.open || !pk.folders) return false;
+    choose(pk.folder);
+    return pk.done;
+}
+#endif
 
 } // namespace extras

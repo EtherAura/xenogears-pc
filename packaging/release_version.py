@@ -28,9 +28,10 @@ legacy form and has no release= line.
 
 The same rules are written again where Python is not at hand: the game's reader
 (port/src/system/release.c), the CMake package (port/cmake/deb.cmake) and the tag checks of the
-release workflows (.github/workflows/release-source.yml and disc-free-build.yml). The
-development repository runs one table of versions through each of them and through this file,
-and fails on any disagreement. Standard library only.
+release workflows (.github/workflows/release-source.yml in both repositories, plus
+disc-free-build.yml and winget.yml in the port's repository). The development repository
+runs one table of versions through each of them and through this file, and fails on any
+disagreement. Standard library only.
 """
 from __future__ import annotations
 

@@ -177,14 +177,14 @@ void gvkHiFrameClearing(VRect r) { (void)r; }
 void gvkHiFrameCleared(VRect r, int dx, int dy) { (void)r; (void)dx; (void)dy; }
 void gvkHiEffectReset(void) {}
 int gvkHiFeedbackSource(VRect r) { return gpuInsideRect(1, r); }
-int gvkHiSealFace(const HiVertex src[3], unsigned perimeter, int depth, int wide) {
-    (void)perimeter, (void)depth;
-    gpuEnhanced(src, 3, wide);
-    return 0;
-}
 void gvkHiDrawFace(const HiVertex* v, int n, int wide, const TextureSample* sample, int filter, const TexturePackMip* mip) {
     (void)sample, (void)filter, (void)mip;
     gpuEnhanced(v, n, wide);
+}
+void gvkHiFacesBegin(void) {}
+void gvkHiFace(const HiVertex v[3], unsigned edges, int depth, int wide, const TextureSample* sample, int filter, const TexturePackMip* mip) {
+    HiVertex sealed[21];
+    gvkHiDrawFace(edges ? sealed : v, edges ? gp0SealTriangle(v, sealed, edges, depth) : 3, wide, sample, filter, mip);
 }
 void gvkHiDrawCaptured(const HiVertex* v, int n, int wide) { gpuEnhanced(v, n, wide); }
 void gvkHiDrawTexture(const HiVertex* v, int n, int wide, const TextureSample* sample, int filter) {

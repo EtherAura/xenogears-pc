@@ -16,4 +16,12 @@ const char* ps1StateUnpack(Ps1StateBytes* file);
 const char* ps1StateSearch(const Ps1StateBytes* file, const uint8_t* program, size_t programSize,
                            uint32_t loadAddress, Ps1StateFacts* out);
 
+/* A full 64 KB prefix takes 65536 steps before any block or gzip work.
+ * Allow 128 times that across all probes, including each byte scanned or checksummed. */
+#define PS1_WALK_LIMIT (8u * 1024 * 1024)
+
+/* Same search, also reporting the work spent ruling out stored data. */
+const char* ps1StateSearchCounted(const Ps1StateBytes* file, const uint8_t* program, size_t programSize,
+                                  uint32_t loadAddress, Ps1StateFacts* out, size_t* walked);
+
 #endif /* PORT_SYSTEM_PS1UNPACK_H */

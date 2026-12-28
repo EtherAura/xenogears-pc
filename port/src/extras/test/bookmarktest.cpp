@@ -16,6 +16,44 @@ static Bookmark asset(int field = 120) {
     b.target = {"maps", {{"image", b.image}, {"field", std::to_string(field)}, {"camera", "free"}, {"orbit", "35 -15 1500"}}};
     return b;
 }
+static void checkRename(const std::string& path) {
+    Bookmarks store(path);
+    std::string why;
+    size_t index;
+    const auto first = asset();
+    auto second = asset(121);
+    second.label = "Second field";
+    check(store.put(first, index, why) && store.put(second, index, why) && index == 1, "two bookmarks for rename");
+
+    BookmarkEdit edit;
+    edit.open(store.items()[0]);
+    check(edit.name == first.label, "open with saved name");
+    strcpy(edit.name, "Draft");
+    edit.open(store.items()[0]);
+    check(!strcmp(edit.name, "Draft"), "redraw preserves draft");
+    edit.close();
+    edit.open(store.items()[0]);
+    check(edit.name == first.label, "Back without Apply reloads saved name on reopening");
+
+    edit.name[0] = '\0';
+    check(!store.rename(0, edit.name, why), "refuse empty draft");
+    edit.open(store.items()[0]);
+    check(!edit.name[0] && store.items()[0].label == first.label, "refused draft stays editable");
+    const char* label = "Caf\xc3\xa9";
+    strcpy(edit.name, label);
+    check(store.rename(0, edit.name, why), "apply corrected UTF-8 draft");
+    edit.close();
+    Bookmarks reloaded(path);
+    check(reloaded.load(why) && reloaded.items().size() == 2 && reloaded.items()[0].label == label &&
+          reloaded.items()[0].key() == first.key(), "UTF-8 rename persists under the same key");
+    edit.open(reloaded.items()[0]);
+    check(!strcmp(edit.name, label), "reopen with applied UTF-8 name");
+
+    check(reloaded.erase(0, why) && reloaded.items().size() == 1, "delete first bookmark");
+    edit.close();
+    edit.open(reloaded.items()[0]);
+    check(edit.name == second.label, "remaining bookmark opens with its own name at row zero");
+}
 int main() {
     auto root = std::filesystem::temp_directory_path() / ("xg-bookmarktest-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     auto file = root / "settings.ini.bookmarks";
@@ -179,6 +217,7 @@ int main() {
     for (size_t i = 0; i < Bookmarks::limit; ++i) check(full.put(asset((int)i), index, why), "bounded collection add");
     check(!full.put(asset(128), index, why) && full.items().size() == 128, "collection limit");
     check(full.rename(0, "still editable", why) && full.erase(0, why) && full.put(asset(128), index, why), "full collection recovery");
+    checkRename((root / "rename").string());
     std::filesystem::remove_all(root);
     printf("bookmarks: %d checks passed\n", checks);
 }

@@ -200,6 +200,7 @@ struct State {
     // when it closes; the row the cursor goes back to there (an entry's id, a bookmark's key); and in
     // Bookmarks, the bookmark whose page is open (its key; empty: their list).
     std::string homeCategory, homeReturn, homeBookmark;
+    BookmarkEdit bookmarkEdit;
     bool bookmarkFromPage = false; // the bookmark queued was opened from its page (dispatchBookmark)
     const Viewer* viewer; // the open one, null: home
     char status[256];
@@ -391,6 +392,11 @@ public:
 };
 ShellNavigationHost navigationHost;
 
+void closeBookmarkPage() {
+    st.homeBookmark.clear();
+    st.bookmarkEdit.close();
+}
+
 void closeViewer() {
     st.navigation.clear(navigationHost);
     menu::opt::clearSubmenu(menu::EXTRAS);
@@ -430,7 +436,7 @@ bool openViewer(const char* id) {
             // Not from the home's rows (a script, XG_EXTRAS_OPEN): it closes to the home's list.
             st.homeCategory.clear();
             st.homeReturn.clear();
-            st.homeBookmark.clear();
+            closeBookmarkPage();
             navigationHost.open(target.viewer);
             st.navigation.root(target.viewer);
             for (const auto& command : target.commands) navigationHost.command(command);
@@ -547,7 +553,7 @@ void viewerBack() {
         if (!st.homeBookmark.empty()) {
             // A bookmark's page: back to the Bookmarks category's list, on its row.
             st.homeReturn = st.homeBookmark;
-            st.homeBookmark.clear();
+            closeBookmarkPage();
             st.homeHelp = {};
             st.homeFocus = true;
         } else if (menu::opt::popSubmenu(menu::EXTRAS)) {
@@ -1195,19 +1201,14 @@ ImVec2 at(ImVec2 o, float x, float y) {
 }
 
 #ifdef XG_UI_SEARCH_TEST
-SearchTestBookmark testBookmark;
+SearchTestExtras testExtras;
 #endif
 
 void drawBookmark(size_t index) {
     auto& store = bookmarks();
     const Bookmark b = store.items()[index]; // editing can replace the store's vector
-    const std::string key = b.key();
-    static char name[161] = "";
-    static std::string nameKey;
-    if (nameKey != key) {
-        nameKey = key;
-        snprintf(name, sizeof name, "%s", b.label.c_str());
-    }
+    st.bookmarkEdit.open(b);
+    auto& name = st.bookmarkEdit.name;
 
     menu::opt::row(N_("Open bookmark"));
     if (ImGui::Button(tr("Open"))) {
@@ -1221,8 +1222,8 @@ void drawBookmark(size_t index) {
     ImGui::SetNextItemWidth(-1);
     ImGui::InputText("##bookmark-name", name, sizeof name);
 #ifdef XG_UI_SEARCH_TEST
-    testBookmark.id = ImGui::GetItemID();
-    testBookmark.name = name;
+    testExtras.bookmarkId = ImGui::GetItemID();
+    testExtras.bookmarkName = name;
 #endif
     std::string why;
     menu::opt::row(N_("Rename"));
@@ -1247,16 +1248,15 @@ void drawBookmark(size_t index) {
         if (!store.erase(index, why)) error("%s", why.c_str());
         else {
             viewerBack();
-            nameKey.clear();
             st.pictureKey.clear();
             status("Bookmark deleted");
             return;
         }
     }
 
-    if (st.pictureKey != key) {
+    if (st.pictureKey != st.homeBookmark) {
         st.bookmarkPicture.reset();
-        st.pictureKey = key;
+        st.pictureKey = st.homeBookmark;
         std::vector<uint32_t> pixels;
         if (store.picture(index, pixels)) {
             st.bookmarkPicture.reset(new View);
@@ -1292,7 +1292,7 @@ void drawHomeRows() {
     const char* chosen = nullptr;
     const char* chosenGroup = nullptr;
     std::string chosenBookmark;
-    if (!categoryOpen(bookmarksGroup)) st.homeBookmark.clear();
+    if (!categoryOpen(bookmarksGroup)) closeBookmarkPage();
     menu::opt::beginPage("extras-home", menu::EXTRAS);
     menu::opt::categories();
     const auto list = homeEntries();
@@ -1320,7 +1320,7 @@ void drawHomeRows() {
     if (page < items.size()) {
         drawBookmark(page);
     } else {
-        st.homeBookmark.clear();
+        closeBookmarkPage();
         for (size_t i = 0; i < items.size(); ++i) {
             const Bookmark& b = items[i];
             if (!menu::opt::row(b.label.c_str())) continue;
@@ -1357,7 +1357,7 @@ void drawHome(const Area& area) {
             if (categoryOpen(homeGroupName(HomeGroup::Minigames)) && !menu::opt::stepCategory(menu::EXTRAS, step))
                 menu::opt::stepCategory(menu::EXTRAS, -step);
             sound(1);
-            st.homeBookmark.clear();
+            closeBookmarkPage();
         }
     }
     const bool focus = st.homeFocus;
@@ -1387,6 +1387,9 @@ void drawExports(const Area& area) {
         if (ImGui::Button(tr("Change..."))) {
             openPicker("export", tr("The export folder"), exportDir(), "", true);
         }
+#ifdef XG_UI_SEARCH_TEST
+        testExtras.change = ImGui::GetItemID();
+#endif
         menu::hint("Exports go to %s", exportDir());
         menu::opt::row(N_("Default"));
         if (ImGui::Button(tr("Reset"))) changeExportDir("");
@@ -1818,10 +1821,7 @@ void frame(SDL_Window* window) {
     menu::arenaFinishMenuFrame();
 }
 
-bool run(bool fromMenu, const char* initialTarget = nullptr) {
-    if (st.open || !begin()) {
-        return false;
-    }
+void openShell(SDL_Window* window, bool fromMenu, const char* initialTarget) {
     st.menuCtx = ImGui::GetCurrentContext();
     st.menuUnit = skin::unit();
     ImGui::SetCurrentContext(st.ctx);
@@ -1847,7 +1847,7 @@ bool run(bool fromMenu, const char* initialTarget = nullptr) {
     menu::opt::clearSubmenu(menu::EXTRAS);
     st.homeCategory.clear();
     st.homeReturn.clear();
-    st.homeBookmark.clear();
+    closeBookmarkPage();
     st.homeHelp = {};
     st.homeFocus = true;
     resetViewerNav();
@@ -1861,7 +1861,7 @@ bool run(bool fromMenu, const char* initialTarget = nullptr) {
     fprintf(stderr, "extras: open (%s)\n", fromMenu ? "from the menu, the game paused" : "--extras");
     {
         int pw = 0, ph = 0;
-        SDL_GetWindowSizeInPixels(presentWindow(), &pw, &ph);
+        SDL_GetWindowSizeInPixels(window, &pw, &ph);
         logEvent("open (%s); drive %s; other disc %s; window %dx%d pixels", fromMenu ? "F1 menu" : "--extras",
                  cdSwapPath(0) != nullptr ? cdSwapPath(0) : "-", cdSwapPath(1) != nullptr ? cdSwapPath(1) : "-", pw, ph);
     }
@@ -1880,6 +1880,44 @@ bool run(bool fromMenu, const char* initialTarget = nullptr) {
         const bool* keys = SDL_GetKeyboardState(&n);
         openButtons(keys, n);
     }
+}
+
+void closeShell(SDL_Window* window) {
+    closeViewer();
+    closeBookmarkPage();
+    cancelPicker();
+    if (!st.fromMenu || st.intoGame) extrasJukeboxEnd();
+    st.bookmarkSave = st.bookmarkOpen = false;
+    st.helpRequested = false;
+    st.mouseAsk = st.mouseAskOpen = false;
+    cancelExtrasTouch();
+    touchCancelAll();
+    releaseButtons();
+    st.scriptStick = false;
+    SDL_StopTextInput(window);
+    SDL_CaptureMouse(false);
+    SDL_SetCursor(SDL_GetDefaultCursor());
+    settingsSave();
+    ImGui::SetCurrentContext(st.menuCtx);
+    if (st.menuCtx != nullptr) {
+        skin::setUnit(st.menuUnit); // the menu's style and the skin's unit as it had them
+    }
+    if (!st.fromMenu) {
+        hwPause(0);
+    }
+    st.open = false;
+    fprintf(stderr, "extras: closed\n");
+    logEvent("closed%s", st.intoGame ? " (into the game)" : "");
+    if (st.quitAfter) {
+        quitNow();
+    }
+}
+
+bool run(bool fromMenu, const char* initialTarget = nullptr) {
+    if (st.open || !begin()) {
+        return false;
+    }
+    openShell(presentWindow(), fromMenu, initialTarget);
     uint64_t next = SDL_GetTicksNS();
     bool viaPad = false;
     while (!st.leaving || (viaPad = gamepadHeld())) {
@@ -1911,32 +1949,7 @@ bool run(bool fromMenu, const char* initialTarget = nullptr) {
             break;
         }
     }
-    closeViewer();
-    if (!fromMenu || st.intoGame) extrasJukeboxEnd();
-    st.bookmarkSave = st.bookmarkOpen = false;
-    st.helpRequested = false;
-    st.mouseAsk = st.mouseAskOpen = false;
-    cancelExtrasTouch();
-    touchCancelAll();
-    releaseButtons();
-    st.scriptStick = false;
-    SDL_StopTextInput(presentWindow());
-    SDL_CaptureMouse(false);
-    SDL_SetCursor(SDL_GetDefaultCursor());
-    settingsSave();
-    ImGui::SetCurrentContext(st.menuCtx);
-    if (st.menuCtx != nullptr) {
-        skin::setUnit(st.menuUnit); // the menu's style and the skin's unit as it had them
-    }
-    if (!fromMenu) {
-        hwPause(0);
-    }
-    st.open = false;
-    fprintf(stderr, "extras: closed\n");
-    logEvent("closed%s", st.intoGame ? " (into the game)" : "");
-    if (st.quitAfter) {
-        quitNow();
-    }
+    closeShell(presentWindow());
     return true;
 }
 
@@ -1957,20 +1970,32 @@ void searchTestOpenBookmark(Bookmarks store, const bool* keys) {
     openButtons(keys, SDL_SCANCODE_COUNT);
 }
 
-SearchTestBookmark searchTestBookmarkFrame(SDL_Window* window) {
-    testBookmark = {};
-    pump();
-    frame(window);
-    ++st.frames;
-    testBookmark.leaving = st.leaving;
-    return testBookmark;
-}
-
 void searchTestCloseBookmark() {
     releaseButtons();
     menu::opt::clearSubmenu(menu::EXTRAS);
     skin::setUnit(st.menuUnit);
     st = {};
+}
+
+void searchTestOpenExtras(SDL_Window* window, const char* target) {
+    st.ctx = ImGui::GetCurrentContext();
+    openShell(window, true, target);
+}
+
+SearchTestExtras searchTestExtrasFrame(SDL_Window* window) {
+    testExtras = {};
+    pump();
+    frame(window);
+    ++st.frames;
+    testExtras.home = !st.viewer && !menu::opt::inSubmenu(menu::EXTRAS);
+    testExtras.leaving = st.leaving;
+    testExtras.error = st.statusError;
+    return testExtras;
+}
+
+void searchTestCloseExtras(SDL_Window* window, bool last) {
+    closeShell(window);
+    if (last) st = {}; // Keep the context and opening history between visits.
 }
 #endif
 

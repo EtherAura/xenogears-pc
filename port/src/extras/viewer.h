@@ -54,14 +54,17 @@ class View;
 
 #ifdef XG_UI_SEARCH_TEST
 class Bookmarks;
-struct SearchTestBookmark {
-    ImGuiID id;
-    const char* name;
-    bool leaving;
+struct SearchTestExtras {
+    ImGuiID bookmarkId;
+    const char* bookmarkName;
+    ImGuiID change;
+    bool home, leaving, error;
 };
 void searchTestOpenBookmark(Bookmarks store, const bool* keys);
-SearchTestBookmark searchTestBookmarkFrame(SDL_Window* window);
 void searchTestCloseBookmark();
+void searchTestOpenExtras(SDL_Window* window, const char* target);
+SearchTestExtras searchTestExtrasFrame(SDL_Window* window);
+void searchTestCloseExtras(SDL_Window* window, bool last = false);
 #endif
 
 // The part of the window a viewer draws in this frame (ImGui coordinates:

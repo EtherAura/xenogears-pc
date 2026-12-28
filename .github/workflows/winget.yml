@@ -112,7 +112,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          python -I -c '
+          python -I - <<'PY'
           import json, os, re, subprocess, sys
 
           repo = "microsoft/winget-pkgs"
@@ -121,7 +121,7 @@ jobs:
 
           def get(endpoint, *args, allow_missing=False):
               result = subprocess.run(["gh", "api", "--include", "--method", "GET", endpoint, *args],
-                                      capture_output=True, text=True, encoding="utf-8")
+                                      stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8")
               headers, separator, body = result.stdout.partition("\n\n")
               status = re.fullmatch(r"HTTP/\d+(?:\.\d+)? (\d{3})(?: .*)?", headers.partition("\n")[0])
               if not separator or not status:
@@ -170,7 +170,7 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print("kind=" + kind, file=output)
               print("submit=yes", file=output)
-          '
+          PY
 
       - name: Update the winget-pkgs fork
         id: sync

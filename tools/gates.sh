@@ -163,10 +163,15 @@
 #               every release) evenly spaced older releases between them get
 #               $XG_STATE_COMPAT_SAMPLE (6; 0 for every case) cases per configuration, and
 #               backward loads run into the $XG_STATE_COMPAT_BACKWARD_RECENT (2; -1 for every
-#               checked release, 0 for forward only) newest releases; $XG_STATE_COMPAT_CASES
-#               names the only cases to run (us-original/disc2, apart by blanks: a second look
-#               at those that failed); skipped without release corpora, and as the state gates'
-#               builds say
+#               checked release, 0 for forward only) newest releases. $XG_STATE_COMPAT_ROTATE=N
+#               (unset or empty: no rotation) is for a run each night: no older release is left
+#               out, and one of N parts of them gets every case, another part each night by the
+#               date, so that N nights in a row load every case of every release; K/N is part K,
+#               a night's again. Both directions of every case need BACKWARD_RECENT=-1 with it;
+#               a MAX_OLDER other than 0, or SAMPLE=0, fails the gate with it.
+#               $XG_STATE_COMPAT_CASES names the only cases to run (us-original/disc2, apart by
+#               blanks: a second look at those that failed); skipped without release corpora, and
+#               as the state gates' builds say
 #   state-untyped pointers no annotation types (tools/state_untyped.py, xg-ety3): each corpus
 #               case (tools/state_corpus.py's) saved twice by each of the state gates' builds,
 #               each run at an address of its own (--aslr: the shift is the difference of the
@@ -926,6 +931,10 @@ if [ "$TESTS" = 1 ] && want state-compat; then
         compat_bounds=()
         if [ "$STATE_HISTORY" != all ]; then
             compat_history=(--history "$STATE_HISTORY")
+        elif [ -n "${XG_STATE_COMPAT_ROTATE:-}" ]; then
+            # Every older release is in the rotation: no cap by default, and the tool refuses one that is set.
+            compat_bounds=(--rotate "$XG_STATE_COMPAT_ROTATE" --max-older "${XG_STATE_COMPAT_MAX_OLDER:-0}"
+                           --backward-recent "${XG_STATE_COMPAT_BACKWARD_RECENT:-2}")
         else
             compat_bounds=(--max-older "${XG_STATE_COMPAT_MAX_OLDER:-6}"
                            --backward-recent "${XG_STATE_COMPAT_BACKWARD_RECENT:-2}")

@@ -666,8 +666,6 @@ typedef struct {
     int graphicsPresentQueue; /* the presentation worker can record graphics on its queue */
     int radeonFifoCopy; /* Windows Radeon with a separate present-capable transfer family. */
     int twinDraws; /* Intel, NVIDIA on Linux: a triangle covers the same pixels in both hi-res copies (hiTwinOn, framesharetest) */
-    int behindWaits; /* 0 to 32: how steadily the game waits for the device (deviceBehind) */
-    uint64_t behind; /* when the device was last the slower of the two, in ns; 0 never */
     int radeonFifoWindowed; /* Also watch for slow acquires in visible, windowed FIFO. */
     int mailboxSpare; /* Allow one extra image for Wayland Mailbox. */
     int radvWayland;
@@ -1016,7 +1014,7 @@ void hiTwinRead(VRect r);
 void hiTwinWrite(VRect r, int wide);
 void hiTwinSceneBegin(void);
 void hiTwinSceneEnd(int effects);
-uint64_t gvkHiFrameSharing(int on);
+uint64_t gvkHiFrameSharing(int on, uint64_t* again);
 int gvkHiFramesShared(void);
 VkPipeline createPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int draw,
                           VkFormat colorFormat);

@@ -29,7 +29,8 @@
  * its own HP.
  *
  * What, from live battle state: the name (currentBattleSpecificStrings
- * through battleMonsterMapping, the string the turn's name label shows), in
+ * through battleMonsterMapping, the string the turn's name label shows; a
+ * custom team's fighter from its own bank, pcVersusEnemyText), in
  * the dialogue font (renderString into a RAM image here, never VRAM, drawn
  * as one opaque TILE per run of same pixel value in the font's own colours:
  * fontPalettes, the CLUT of an even text line); current/max HP (sBattleEntity
@@ -156,9 +157,10 @@ void drawBattleDialogWindow(u8 idx, u16 x, u16 y, u16 w, u16 h);
 #define HP_SLASH_DY 11    /* and below the digits' top (0xC6 -> 0xD1 there) */
 #define HP_STRIDE ((2 | 1) + 3) /* a digit image: renderString at 2 units, (width | 1) + 3 halfwords a row */
 #define NO_NAME 0xFF
+#define NAME_GEAR 0x80    /* in nameId: a custom team's fighter in its Gear, which has another name */
 
 typedef struct {
-    u8 nameId;              /* the string rendered in nameImage, NO_NAME for none */
+    u8 nameId;              /* the name rendered in nameImage, NO_NAME for none */
     u8 statusCount;         /* statuses rendered in statusImage */
     u8 statusIds[STATUSES];
     s32 nameWidth;
@@ -999,6 +1001,7 @@ void pcBattleEnemyInfo(void) {
         Row* r;
         u8 ids[STATUSES];
         u8 nameId;
+        s32 custom; /* a custom team's fighter: named from its own bank */
         s32 n;
 
         if (!pcEnemyInfoListed(e, slot, side, isBattleSlotFilled.m0_isBattleSlotFilled[slot],
@@ -1009,12 +1012,13 @@ void pcBattleEnemyInfo(void) {
         }
         r = &rows[count++];
         r->slot = (u8)slot;
+        custom = pcArenaRosterActive() && slot >= pcArenaRosterFirstEnemy();
         nameId = versus ? (u8)pcVersusInfoName(slot) : battleMonsterMapping[slot];
+        if (custom && (e->m15A_flags & 0x80)) nameId |= NAME_GEAR;
         if (t->nameId != nameId || t->nameWidth < 0 || t->nameWidth > STRIDE * 4) {
             t->nameId = nameId;
-            u8* name = (pcArenaRosterMixed() ? slot >= pcArenaRosterFirstEnemy() : pcArenaRosterEnemyTeams())
-                           ? pcVersusEnemyText(slot, -1)
-                           : getDialogParamPointer(currentBattleSpecificStrings, t->nameId);
+            u8* name = custom ? pcVersusEnemyText(slot, -1)
+                              : getDialogParamPointer(currentBattleSpecificStrings, nameId);
             t->nameWidth = renderLine(name, t->nameImage);
         }
         n = collectStatuses(e, ids);

@@ -368,6 +368,8 @@ typedef struct {
  * plane when sceneDepth: out holds the triangle then the strips; returns their vertex count (3:
  * no strip). The live copy's and the motion smoothing's replay's (vk.c). */
 int gp0SealTriangle(const HiVertex src[3], HiVertex out[21], unsigned perimeter, int sceneDepth);
+/* Whether the last triangle it sealed gets the same strips a whole number of pixels away, to the bit. */
+int gp0SealMoves(void);
 
 /* hires.c: upscale_color */
 #define HIRES_COLOR_TRUE 0     /* no dither, blending in 8 bits (shaders/hires.frag) */
@@ -404,9 +406,14 @@ int gvkHiMayWriteCaptures(const HiVertex* v, int n);
 struct TextureSample;
 struct TexturePackMip;
 int gvkHiFeedbackSource(VRect source);
+/* A triangle of a command (gvkHiFacesBegin starts one), sealed along its
+ * `edges`: into the wide target first, then into VRAM. The second is taken
+ * from the first where it is the same but for its place. */
+void gvkHiFacesBegin(void);
+void gvkHiFace(const HiVertex v[3], unsigned edges, int depth, int wide, const struct TextureSample* sample, int filter,
+               const struct TexturePackMip* packMip);
 /* One live projected triangle, optionally followed by its seam-edge strips.
  * All vertices share clip, texture and sampling state. */
-int gvkHiSealFace(const HiVertex src[3], unsigned perimeter, int depth, int wide);
 void gvkHiDrawFace(const HiVertex* v, int n, int wide, const struct TextureSample* sample, int filter,
                   const struct TexturePackMip* packMip);
 void gvkHiDrawCaptured(const HiVertex* v,int n,int wide);

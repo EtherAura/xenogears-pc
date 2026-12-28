@@ -75,9 +75,156 @@ static bool testRatio(SDL_AudioStream* s, float ratio) {
 #undef SDL_SetAudioStreamGetCallback
 #include "test/check.h"
 static int checks;
+#ifdef XG_STATE_SERVE_TEST
+/* The real park and clock, with the state's file/stack work replaced by
+ * device reads. The unbound stream calls onDeviceGet inside each read. */
+#define SDL_GetTicksNS() SDL_MS_TO_NS(fakeTicks)
+#include "../../system/hw.c"
+#undef SDL_GetTicksNS
+static int serveSave(void);
+static void serveLoad(void);
+static void serveRestart(void);
+static void serveReturn(void);
+#include "../../system/savestate.c"
+
+void quitPoll(int pump) { (void)pump; }
+void rewindSettle(void) {}
+int stateHarnessReload(void) { return 0; }
+void photoServe(void) { abort(); }
+void stateAnchorTake(void) { abort(); }
+void rewindServe(int what) { (void)what; abort(); }
+void stateAnchorRewound(uint32_t now) { (void)now; abort(); }
+const uint16_t* gvkLateWait(int set) { (void)set; abort(); }
+void parCopy(const ParCopyJob* jobs, int count) { (void)jobs; (void)count; abort(); }
+
+static int failures, deferSave, loadSucceeds, quickSave;
+
+static void waitForState(int kind) {
+    int16_t block[512 * 2];
+    EXPECT(req.kind == kind);
+    double before = hwNow();
+    Uint64 start = fakeTicks;
+    for (int i = 0; i < 6; i++) {
+        fakeTicks = start + (i + 1) * 70 / 6;
+        int bytes = SDL_GetAudioStreamData(stream, block, sizeof block);
+        /* At 48 kHz the third block is partial. At 44.1 kHz with a
+         * faster playback ratio the second one is already short. */
+        if (blockFrames && i == (deviceSpec.freq == SPU_RATE ? 1 : 2)) {
+            EXPECT(bytes > 0 && bytes < 512 * 4);
+        } else {
+            EXPECT(bytes == (i < 2 ? 512 * 4 : 0));
+        }
+        EXPECT(hwNow() == before);
+    }
+}
+
+static int serveSave(void) {
+    if (quickSave) fakeTicks++;
+    else waitForState(REQ_SAVE);
+    return !deferSave;
+}
+static void serveRestart(void) { waitForState(REQ_RESTART); }
+static void serveReturn(void) { waitForState(REQ_RETURN); }
+static void serveLoad(void) {
+    waitForState(REQ_LOAD);
+    if (loadSucceeds) spuOutputStateLoaded(600);
+}
+
+static int statePause(int kind, const char* what, const int16_t* steady) {
+    int16_t fresh[2048 * 2], got[2048 * 2];
+    for (int i = 0; i < 2048; ++i) {
+        fresh[2 * i] = (int16_t)(10000 + i);
+        fresh[2 * i + 1] = (int16_t)(-10000 - i);
+    }
+    spuOutputStateLoaded(600);
+    spuOutputPush(steady, 512);
+    spuOutputPush(steady, 512);
+    CHECK(!devicePaused && !SDL_GetAtomicInt(&prefilling) && SDL_GetAudioStreamQueued(stream) == 1024 * 4);
+    if (blockFrames) CHECK(SDL_GetAudioStreamFrequencyRatio(stream) > 1.0f);
+    int before = spuOutputStarved();
+    fakeTicks = 10000;
+    hwSetSteppedClock(0, 2.5);
+    req.kind = kind;
+    stateServe();
+    CHECK(fakeTicks == 10070 && hwNow() == 2.5);
+    fakeTicks++;
+    CHECK(hwNow() > 2.5);
+    CHECK(req.kind == (deferSave ? REQ_SAVE : REQ_NONE));
+    CHECK(!SDL_GetAtomicInt(&paused));
+    int debt = SDL_GetAtomicInt(&owed);
+    int shortReads = spuOutputStarved() - before;
+    int refill = devicePaused && SDL_GetAtomicInt(&prefilling);
+    /* Without a flush the resampler keeps input even when it has run dry. */
+    int tail = SDL_GetAudioStreamQueued(stream) / 4;
+    CHECK(SDL_GetAudioStreamAvailable(stream) == 0);
+    CHECK(blockFrames ? tail > 0 : tail == 0);
+    EXPECTF(refill && fadeIn == FADE_IN_FRAMES && !debt,
+            "%s: %d input frames left, prefill %d, device paused %d, fade %d, owed %d",
+            what, tail, SDL_GetAtomicInt(&prefilling), devicePaused, fadeIn, debt);
+    uint32_t first = ringPos;
+    spuOutputPush(fresh, 512);
+    int held = devicePaused && SDL_GetAtomicInt(&prefilling);
+    spuOutputPush(fresh + 1024, 1536);
+    int queued = SDL_GetAudioStreamQueued(stream) / 4 - tail;
+    EXPECTF(!debt && !shortReads && queued == 2048,
+            "%s: %d owed, %d underruns, %d fresh frames retained", what, debt, shortReads, queued);
+    if (queued != 2048) return 1;
+    CHECK(refill && held && !devicePaused && !SDL_GetAtomicInt(&prefilling));
+    if (blockFrames) {
+        /* Compare the samples submitted to SDL before rate conversion. */
+        for (int i = 0; i < 2048; ++i) memcpy(got + 2 * i, ring[(first + i) % RING_FRAMES], 4);
+    } else {
+        CHECK(SDL_GetAudioStreamData(stream, got, sizeof got) == sizeof got);
+    }
+    for (int i = 0; i < FADE_IN_FRAMES; ++i) {
+        float gain = 1.0f - (float)(FADE_IN_FRAMES - i) / FADE_IN_FRAMES;
+        CHECK(got[2 * i] == (int16_t)(fresh[2 * i] * gain));
+        CHECK(got[2 * i + 1] == (int16_t)(fresh[2 * i + 1] * gain));
+    }
+    CHECK(!memcmp(got + 2 * FADE_IN_FRAMES, fresh + 2 * FADE_IN_FRAMES, (2048 - FADE_IN_FRAMES) * 4));
+    /* Only the successful load rewinds the native dump. */
+    long at = loadSucceeds ? 600 : 600 + 1024;
+    CHECK(spuOutputDumpFrames() == (uint64_t)at + 2048);
+    CHECK(fseek(dump, at * 4, SEEK_SET) == 0);
+    CHECK(fread(got, 4, 2048, dump) == 2048 && !memcmp(fresh, got, sizeof got));
+    CHECK(fgetc(dump) == EOF && fseek(dump, 0, SEEK_END) == 0);
+    return 0;
+}
+
+static int statePauses(const int16_t* steady) {
+    int failed = statePause(REQ_SAVE, "save", steady);
+    deferSave = 1;
+    failed |= statePause(REQ_SAVE, "save waiting for a safe point", steady);
+    deferSave = 0;
+    failed |= statePause(REQ_LOAD, "refused load", steady);
+    failed |= statePause(REQ_RESTART, "refused restart", steady);
+    failed |= statePause(REQ_RETURN, "refused return", steady);
+    loadSucceeds = 1;
+    failed |= statePause(REQ_LOAD, "load", steady);
+
+    /* A quick save leaves playable audio and a partial batch in order.
+     * An ordinary short read between saves is still owed afterwards. */
+    int16_t got[544 * 2];
+    quickSave = 1;
+    spuOutputPush(steady, 512);
+    spuOutputPush(steady, 17);
+    req.kind = REQ_SAVE;
+    stateServe();
+    CHECK(!devicePaused && !fadeIn && pendingFrames == 17);
+    CHECK(SDL_GetAudioStreamData(stream, got, sizeof got) == 512 * 4);
+    CHECK(!memcmp(got, steady, 512 * 4) && SDL_GetAtomicInt(&owed) == 32);
+    req.kind = REQ_SAVE;
+    stateServe();
+    CHECK(SDL_GetAtomicInt(&owed) == 32 && pendingFrames == 17);
+    spuOutputPush(steady, 143); /* 17 pending + 143 fresh - 32 late = one batch */
+    CHECK(!SDL_GetAtomicInt(&owed) && !pendingFrames && SDL_GetAudioStreamQueued(stream) == 128 * 4);
+    return failed || failures;
+}
+#else
 /* hw.c's virtual clock rate (the display lock's), which the stream follows. */
-static double testClockRate = 1;
-double hwClockRate(void) { return testClockRate; }
+static double clockRate = 1;
+double hwClockRate(void) { return clockRate; }
+#endif
 
 static bool changeDevice(int frames, int rate) {
     blockFrames = frames;
@@ -461,13 +608,17 @@ int main(void) {
 
     /* The stream plays at the virtual clock's rate (the display lock's), the
      * drift correction on top: at the target it adds nothing. */
-    testClockRate = 1.00291;
+    clockRate = 1.00291;
     spuOutputStateLoaded(600);
     spuOutputPush(steady, 896);
     smoothed = targetFrames;
     spuOutputPush(steady, 128);
     CHECK(playbackRatio == (float)1.00291);
-    testClockRate = 1;
+    clockRate = 1;
+
+#ifdef XG_STATE_SERVE_TEST
+    CHECK(statePauses(steady) == 0);
+#endif
 
     /* Underruns grow the target by 20 ms each up to audio_latency_max; half a
      * minute without one gives 10 ms back. */
@@ -485,6 +636,20 @@ int main(void) {
     settingsSetInt("audio_latency_max", 1);
     spuOutputApplySettings();
     CHECK(targetFrames == 1024);
+
+#ifdef XG_STATE_SERVE_TEST
+    /* Pass the real drift ratio through testRatio, also at the native rate. */
+    quickSave = loadSucceeds = 0;
+    clockRate = 1.00291;
+    CHECK(changeDevice(512, 48000));
+    int failed = statePause(REQ_SAVE, "48 kHz save", steady);
+    failed |= statePause(REQ_LOAD, "48 kHz refused load", steady);
+    CHECK(changeDevice(512, SPU_RATE));
+    failed |= statePause(REQ_SAVE, "44.1 kHz save with drift", steady);
+    failed |= statePause(REQ_LOAD, "44.1 kHz refused load with drift", steady);
+    CHECK(!failed && !failures);
+    clockRate = 1;
+#endif
 
     fclose(dump);
     dump = NULL;

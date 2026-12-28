@@ -1600,6 +1600,7 @@ void stateKeptDrop(void) {
     kept.body = NULL;
 }
 
+#ifndef XG_STATE_SERVE_TEST /* outputtest.c supplies the work done with the game parked. */
 static void serveRestart(void) {
     if (req.keep) {
         size_t size;
@@ -1631,6 +1632,7 @@ static void serveReturn(void) {
     rewindReset();
     fprintf(stderr, "state: the kept game is back (vblank %u)\n", kept.header.vblank);
 }
+#endif
 
 static const char* pendingWhat(void) {
     static char text[80];
@@ -1932,6 +1934,7 @@ void stateSafePark(void) {
     }
 }
 
+#ifndef XG_STATE_SERVE_TEST
 static int serveSave(void) {
     if (req.exact) {
         req.exact = 0;
@@ -2313,6 +2316,9 @@ static void serveLoad(void) {
         fprintf(stderr, "state: load took %.2f ms\n", (double)(SDL_GetTicksNS() - t0) * 1e-6);
     }
 }
+#endif
+
+void spuOutputStatePause(int on); /* spu/output.c */
 
 void stateServe(void) {
     if (req.kind == REQ_NONE) {
@@ -2340,6 +2346,8 @@ void stateServe(void) {
         req.kind = REQ_NONE;
         return;
     }
+    int served = 1;
+    spuOutputStatePause(1);
     hwPause(1);
     hwPausedFrame();
     if (req.kind == REQ_REWIND) {
@@ -2354,19 +2362,16 @@ void stateServe(void) {
         serveReturn();
     } else if (req.kind == REQ_SAVE) {
         rewindSettle(); /* a capture's late pixels first: they land where a save's snapshot goes */
-        if (!serveSave()) {
-            hwPausedFrame(); /* (the anchor went meanwhile: the save waits on for a safe point) */
-            hwPause(0);
-            return;
-        }
-        if (req.sync && stateHarnessReload()) {
+        served = serveSave(); /* If the anchor went meanwhile, keep waiting for a safe point. */
+        if (served && req.sync && stateHarnessReload()) {
             serveLoad(); /* the harness: put back what was just saved (a load must change nothing) */
         }
     } else {
         rewindSettle();
         serveLoad();
     }
-    req.kind = REQ_NONE;
+    if (served) req.kind = REQ_NONE;
     hwPausedFrame();
     hwPause(0);
+    spuOutputStatePause(0);
 }

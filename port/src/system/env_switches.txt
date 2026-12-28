@@ -150,7 +150,7 @@ XG_GPU_TRACE                      developer path   the ordering tables, primitiv
 XG_GPU_TRACE_VBLANKS              developer flag   XG_GPU_TRACE also marks each vblank
 XG_GRADLE                         tool      path   build_android.sh: the Gradle to run
 XG_HEADLESS                       developer flag   no window, no dialogs and no gamepads (tests and tools)
-XG_HIRES_NARROW                   developer text   always: the 4:3 frame behind a wide picture is drawn even when nothing reads it, as before; skip: left out whether the graphics card is behind or not, also on drivers where that was not compared (Windows), to measure it there; mark: magenta where it was left out
+XG_HIRES_NARROW                   developer text   always: the 4:3 frame behind a wide picture is made and drawn like the picture, even when nothing reads it; skip: left out also on drivers where that was not compared (Windows), to measure it there; mark: magenta where it was left out
 XG_HIRES_STATS                    developer flag   with XG_GPU_TIMING, report submitted triangles, shared pairs and native sampling for each hi-res pass
 XG_HOST_STEP                      developer flag   records the host's display grid on the stepped clock (presentation dumps)
 XG_HTTP_LOCAL                     test      flag   requests to http://127.0.0.1 allowed (system/http.c): a test's own server
@@ -251,6 +251,7 @@ XG_STATE_COMPAT_BACKWARD_RECENT   tool      int    gates.sh: the state-compat ga
 XG_STATE_COMPAT_CASES             tool      text   gates.sh: the only cases the state-compat gate runs (us-original/disc2), apart by blanks
 XG_STATE_COMPAT_FULL              tool      int    gates.sh: the state-compat gate's most recent releases run in full
 XG_STATE_COMPAT_MAX_OLDER         tool      int    gates.sh: the state-compat gate's cap on evenly spaced older releases (0: all)
+XG_STATE_COMPAT_ROTATE            tool      text   gates.sh: N: the state-compat gate loads every case of one of N parts of the older releases, another part each night (K/N: part K; unset: no rotation)
 XG_STATE_COMPAT_SAMPLE            tool      int    gates.sh: the state-compat gate's sample per configuration
 XG_STATE_COMPAT_WORK              tool      path   gates.sh: the state-compat gate's scratch
 XG_STATE_COPY_HELPERS             developer int    helper threads for a capture's copy of the game's memory (0: the game thread alone, as before; 3 by default)

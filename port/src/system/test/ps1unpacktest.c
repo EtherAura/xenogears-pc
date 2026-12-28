@@ -257,6 +257,21 @@ static int gzipHeaders(const uint8_t* exe) {
     return failures;
 }
 
+/* NULL kind means the walk could not prove the apparent plain state safe. */
+static int walkCost(const Ps1StateBytes* file, const uint8_t* exe, size_t expected, const char* kind, size_t offset) {
+    int failures = 0;
+    size_t walked;
+    Ps1StateFacts facts;
+    const char* why = ps1StateSearchCounted(file, exe + HEADER, PROGRAM, LOAD, &facts, &walked);
+    EXPECTF(walked == expected, "expected %zu, walked %zu", expected, walked);
+    if (!kind) EXPECTF(why && !strcmp(why, unknown), "got %s", why ? why : "success");
+    else {
+        EXPECT(!why && facts.packing[0].kind && !strcmp(facts.packing[0].kind, kind));
+        EXPECT(!why && facts.field == 317 && facts.memoryOffset == offset);
+    }
+    return failures;
+}
+
 static int plainHeaders(const Ps1StateBytes* plain, const uint8_t* exe) {
     int failures = 0;
     for (int kind = GZIP; kind <= ZSTD; kind++) {
@@ -264,8 +279,84 @@ static int plainHeaders(const Ps1StateBytes* plain, const uint8_t* exe) {
         Ps1StateBytes header = pack(kind, plain->data, LEAD, 11);
         memcpy(plain->data, header.data, LEAD);
         EXPECTF(!found(plain, exe, "plain", 0, 0, NULL), "%s header", kinds[kind]);
+        /* One block, then every possible gap from zero through 64. */
+        EXPECT(!walkCost(plain, exe, LEAD + 1 + 65, "plain", LEAD));
         memset(plain->data, 0, LEAD);
         free(header.data);
+    }
+    return failures;
+}
+
+/* Every empty piece leads to the same long run of non-final empty blocks.
+ * None covers the program in the full RAM image that follows. */
+static int longBlocks(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    const uint8_t zlib[] = {0x78, 1, 1, 0, 0, 255, 255, 0, 0, 0, 1};
+    const uint8_t zstd[] = {0x28, 0xB5, 0x2F, 0xFD, 0x20, 0, 1, 0, 0};
+    for (int kind = ZLIB; kind <= ZSTD; kind++) {
+        const uint8_t* piece = kind == ZLIB ? zlib : zstd;
+        size_t size = kind == ZLIB ? sizeof zlib : sizeof zstd;
+        size_t header = kind == ZLIB ? 2 : 6;
+        size_t block = kind == ZLIB ? 5 : 3;
+        Ps1StateBytes file = {0};
+        append(&file, NULL, 1024 * size + header + 262144 * block);
+        for (size_t i = 0; i < 1024; i++) memcpy(file.data + i * size, piece, size);
+        memcpy(file.data + 1024 * size, piece, header);
+        if (kind == ZLIB) {
+            for (size_t i = 1024 * size + header; i < file.size; i += block)
+                file.data[i + 3] = file.data[i + 4] = 255; /* complement of zero */
+        }
+        append(&file, plain->data, plain->size);
+        EXPECTF(!walkCost(&file, exe, PS1_WALK_LIMIT, NULL, 0), "%s", kinds[kind]);
+        free(file.data);
+    }
+    return failures;
+}
+
+/* All the names end at the same zero, megabytes past the last start. */
+static int longNames(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    const size_t prefix = 5 * 512 * 1024;
+    Ps1StateBytes file = {0};
+    append(&file, NULL, prefix);
+    memset(file.data, 255, prefix);
+    const uint8_t name[] = {31, 139, 8, 8};
+    for (size_t i = 0; i + 10 <= 65536; i += 10) memcpy(file.data + i, name, sizeof name);
+    append(&file, plain->data, plain->size);
+    EXPECT(!walkCost(&file, exe, PS1_WALK_LIMIT, NULL, 0));
+
+    /* The first checksum fits, the second does not. Eleven positions,
+     * two names (the second ten bytes shorter) and one header CRC. */
+    file.data[3] |= 2;
+    file.data[13] |= 2;
+    size_t first = prefix - 10 + 1;
+    EXPECT(!walkCost(&file, exe, 11 + first + (first - 10) + (first + 10), NULL, 0));
+    free(file.data);
+    return failures;
+}
+
+/* A real gzip comment can use the whole allowance. The decoder must still
+ * get to the RAM at byte zero. With a shorter comment the prefix of the
+ * decoded piece needs more steps than the file left it. */
+static int sharedWalk(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    for (size_t lead = 0; lead <= LEAD; lead += LEAD) {
+        size_t comment = PS1_WALK_LIMIT + 1 - lead / 2;
+        Ps1StateBytes member = pack(GZIP, plain->data + LEAD - lead, PS1_RAM_SIZE + lead, 0);
+        Ps1StateBytes file = {0};
+        append(&file, member.data, 10);
+        file.data[3] = 16;
+        append(&file, NULL, comment);
+        memset(file.data + 10, 'C', comment - 1);
+        append(&file, member.data + 10, member.size - 10);
+        free(member.data);
+        if (lead) EXPECT(!walkCost(&file, exe, PS1_WALK_LIMIT, NULL, 0));
+        else {
+            EXPECT(!walkCost(&file, exe, PS1_WALK_LIMIT, "gzip", 0));
+            file.size--; /* A damaged stream cannot settle the plain reading. */
+            EXPECT(!walkCost(&file, exe, PS1_WALK_LIMIT, NULL, 0));
+        }
+        free(file.data);
     }
     return failures;
 }
@@ -450,6 +541,9 @@ int main(void) {
     failed |= fullRuns(&plain, exe);
     failed |= gzipHeaders(exe);
     failed |= plainHeaders(&plain, exe);
+    failed |= longBlocks(&plain, exe);
+    failed |= longNames(&plain, exe);
+    failed |= sharedWalk(&plain, exe);
     free(plain.data);
     if (failed) return 1;
     printf("ps1unpacktest: %d checks passed\n", checks);

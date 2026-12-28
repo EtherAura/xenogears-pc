@@ -1348,6 +1348,7 @@ typedef struct {
     double depthScale;   /* z / w where it is one power of two at all three vertices, else 0 */
     int depth;           /* carry the scene depth on */
     int inRange;         /* every coordinate is within 2^40 */
+    int tied;            /* a corner is all but halfway between two places of the snapping grid */
     const HiVertex* src; /* the face itself: its copy in out may be GPU memory, which is never read */
     HiVertex flat;       /* the first vertex, marked as fringe */
 } SealFace;
@@ -1355,15 +1356,22 @@ typedef struct {
 /* The strip corners' snap, as preciseSnap for |v| < 2^42: there adding and
  * taking off 1.5 * 2^52 rounds to a whole number, and one less where that
  * is above the value is its floor. No call, and the compiler can vectorize
- * it. (Never -0: v * 256 + 0.5 is not, and x - x is +0.) */
-static void preciseSnaps(const double v[8], float out[8]) {
+ * it. (Never -0: v * 256 + 0.5 is not, and x - x is +0.) Returns whether a
+ * value is so near the middle between two places that the last bits of its
+ * sum decide (gp0SealMoves). */
+static int preciseSnaps(const double v[8], float out[8]) {
     const double whole = 6755399441055744.0;
+    double past[8];
     for (int i = 0; i < 8; i++) {
         double t = v[i] * 256.0 + 0.5;
         double r = (t + whole) - whole;
         r -= r > t ? 1.0 : 0.0;
         out[i] = (float)(r * (1.0 / 256.0));
+        past[i] = t - r;
     }
+    int tied = 0;
+    for (int i = 0; i < 8; i++) tied |= (past[i] < 0x1p-20) | (past[i] > 1 - 0x1p-20);
+    return tied;
 }
 
 /* One fringe strip from its four corners (at: their x, then their y). Keep
@@ -1488,14 +1496,25 @@ static inline double fastHypot(double dx, double dy) {
     return hypot(dx, dy);
 }
 
+/* A face moved by whole pixels, exactly, has the same differences between its
+ * corners, and everything below is made from those but the sums that place
+ * the strips' corners. Snapped, a place is moved as exactly: a float holds it
+ * within 65536 pixels, and only a sum all but halfway between two places
+ * could be rounded to the other one. */
+static int sealMoves;
+
+int gp0SealMoves(void) { return sealMoves; }
+
 /* hiSeal's production modes. The same operations as its reference below,
  * but nothing is worked out twice and out is only written, in order. */
 static int hiSealBatched(const HiVertex src[3], HiVertex out[21], unsigned perimeter, int depth) {
     SealFace face;
     memcpy(out, src, 3 * sizeof(*out));
     int n = 3;
+    sealMoves = 1;
     if (!perimeter) return n;
     face.src = src;
+    face.tied = 0;
     face.dx1 = src[1].x - src[0].x; face.dy1 = src[1].y - src[0].y;
     face.dx2 = src[2].x - src[0].x; face.dy2 = src[2].y - src[0].y;
     double area = face.area = face.dx1 * face.dy2 - face.dx2 * face.dy1;
@@ -1506,12 +1525,14 @@ static int hiSealBatched(const HiVertex src[3], HiVertex out[21], unsigned perim
     face.flat.mode |= DRAW_FRINGE;
     double longest = 0, dx[3], dy[3], lengths[3];
     face.inRange = 1; /* the corners, within two units of a vertex, are in preciseSnaps' range */
+    int near = 1;
     for (int i = 0; i < 3; i++) {
         int j = (i + 1) % 3;
         dx[i] = src[j].x - src[i].x; dy[i] = src[j].y - src[i].y;
         lengths[i] = fastHypot(dx[i], dy[i]);
         if (lengths[i] > longest) longest = lengths[i];
         face.inRange &= (fabsf(src[i].x) < 0x1p40f) & (fabsf(src[i].y) < 0x1p40f);
+        near &= (fabsf(src[i].x) < 32768) & (fabsf(src[i].y) < 32768);
     }
     /* fmin(1.0, ...) without the call: 1 for a NaN too. */
     double overlap = fabs(area) / (4 * longest);
@@ -1529,10 +1550,11 @@ static int hiSealBatched(const HiVertex src[3], HiVertex out[21], unsigned perim
         double ix = nx * inset, iy = ny * inset;
         const double corners[8] = {x0 - ix, x1 - ix, x0 + nx, x1 + nx, y0 - iy, y1 - iy, y0 + ny, y1 + ny};
         float at[8];
-        if (face.inRange) preciseSnaps(corners, at);
+        if (face.inRange) face.tied |= preciseSnaps(corners, at);
         else for (int k = 0; k < 8; k++) at[k] = preciseSnap(corners[k]);
         if (hiStrip(&face, at, out + n)) n += 6;
     }
+    sealMoves = near && !face.tied;
     return n;
 }
 
@@ -1664,16 +1686,9 @@ static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uin
         sceneVertexZ(&o[i], p[i]);
     }
 
-    if (seal) {
-        perimeter = visibleSeams(o, perimeter);
-        seal = perimeter != 0;
-    }
-    if (seal && !gp.sampled && gvkHiSealFace(o, perimeter, gp.sceneOn, gp.wide)) return;
-    HiVertex sealed[21];
-    int n = seal ? gp0SealTriangle(o, sealed, perimeter, gp.sceneOn) : 0;
     const TextureSample* sample = gp.sampled && (mode & DRAW_TEXTURED) ? &gp.sample : NULL;
     const TexturePackMip* mips = sample && (gp.filter & TEXTURE_FILTER_ANISOTROPIC_PACK) ? &gp.packMips : NULL;
-    gvkHiDrawFace(n ? sealed : o, n ? n : 3, gp.wide, sample, gp.filter, mips);
+    gvkHiFace(o, seal ? visibleSeams(o, perimeter) : 0, gp.sceneOn, gp.wide, sample, gp.filter, mips);
 }
 
 int gp0SealTriangle(const HiVertex src[3], HiVertex out[21], unsigned perimeter, int sceneDepth) {
@@ -5190,6 +5205,7 @@ static void execute(void) {
         gp.replayed = 0;
         packetProjectionChecked = packetProjectionValid = 0;
         memset(&gp.wideUv, 0, sizeof(gp.wideUv));
+        gvkHiFacesBegin();
         if (!polylineStart && wideBegin()) {
             uint32_t e1 = gp.e1;
             if (gp.pkt == NULL || !(gp.pkt->flags & PC_WIDE_NATIVE_ONLY)) {

@@ -186,6 +186,8 @@ typedef struct {
 PcPartyChangeInput pcPadTakePartyChangeInput(void);
 void pcFieldPartyChangeReset(void);
 void pcFieldPartyChangeTick(void);
+/* True while the shortcut still owns the Party Change request. */
+int pcFieldPartyChangeIsFreePlay(void);
 /* Check the proposed party without consuming the request. Scripted menus always allow it. */
 int pcFieldPartyChangeCanSwap(const unsigned char party[3]);
 /* Consume the request on every menu return. True only for free play. */

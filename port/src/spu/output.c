@@ -107,6 +107,9 @@ static SDL_AtomicInt paused; /* the game's thread sets it; the device's callback
 static int16_t pending[OUTPUT_FRAMES][2];
 static uint32_t pendingFrames;
 static SDL_AtomicInt prefilling; /* the same */
+/* The stream lock protects both flags, including in onDeviceGet. */
+static bool statePaused;  /* stateServe has stopped the clock */
+static bool stateDrained; /* a device request came up short during this park */
 /* Device requests the queue could not fill (SDL's get callback: more wanted than queued), outside
  * pauses and the prefill: an underrun the device pads with silence, heard as a crackle. The
  * push-time dry count cannot see one that a later push refills. */
@@ -126,6 +129,10 @@ static void SDLCALL onDeviceGet(void* user, SDL_AudioStream* s, int additional, 
     (void)user; (void)s;
     if (additional <= 0 && !logStats) return;
     if (SDL_GetAtomicInt(&prefilling) || SDL_GetAtomicInt(&paused)) return;
+    if (statePaused) {
+        if (additional > 0) stateDrained = true;
+        return;
+    }
     if (logStats) {
         if (total > 0) requestedFrames += total / (int)(sizeof(int16_t) * 2);
         if (additional > 0) shortFrames += additional / (int)(sizeof(int16_t) * 2);
@@ -517,6 +524,26 @@ void spuOutputPush(const int16_t* frames, uint32_t count) {
 }
 
 /* ---- save states (system/savestate.h) ---- */
+
+/* A short park can play straight through. A short read tells us the device
+ * ran dry even when SDL's resampler still has a few input frames queued.
+ * A load has already started its own prefill.
+ * Keep the pending batch and any debt from before the park. */
+void spuOutputStatePause(int on) {
+    if (stream == NULL || !SDL_LockAudioStream(stream)) return;
+    statePaused = on;
+    if (on) stateDrained = false;
+    bool refill = !on && stateDrained && !SDL_GetAtomicInt(&paused) && !SDL_GetAtomicInt(&prefilling);
+    /* Keep short reads covered until the device stops. Device operations
+     * must run outside the stream lock that the callback takes. */
+    if (refill) SDL_SetAtomicInt(&prefilling, 1);
+    SDL_UnlockAudioStream(stream);
+    if (refill) {
+        SDL_PauseAudioStreamDevice(stream);
+        smoothed = targetFrames;
+        fadeIn = FADE_IN_FRAMES;
+    }
+}
 
 /* The dump's length in frames: a state records it. */
 uint64_t spuOutputDumpFrames(void) {

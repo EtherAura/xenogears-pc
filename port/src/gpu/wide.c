@@ -1783,8 +1783,16 @@ void pcTextureInterface(void* prim) {
     if (p) p->interfaceArt = 1;
 }
 
+/* The slots figures leave to every other caller. A figure without a mark
+ * counts as scenery, and at most a painted view is judged wrongly, or its
+ * scale (scene_span.h); a text box without its slot would lose its place in
+ * the wide frame. A quarter of what the table takes, and over four times the
+ * most packets of every kind measured before one DrawOTag in a field (1789). */
+#define FIGURE_RESERVE (PACKETS / 8)
+
 void wideFigurePrim(void* prim) {
     if (wd.kind != PC_WIDE_FIELD || !wideActive()) return;
+    if (wd.count >= PACKETS / 2 - FIGURE_RESERVE && !widePacket(prim)) return;
     WidePacket* p = packetSlot(prim);
     if (p) p->figure = 1;
 }

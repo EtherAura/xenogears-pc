@@ -14,6 +14,14 @@ struct Bookmark {
     std::string key() const;
 };
 bool validBookmark(const Bookmark& b);
+// The editable name belongs to one visit to a bookmark's page.
+struct BookmarkEdit {
+    char name[161] = {};
+    void open(const Bookmark& b);
+    void close() { key_.clear(); name[0] = '\0'; }
+private:
+    std::string key_;
+};
 class Bookmarks {
 public:
     static constexpr size_t limit = 128;

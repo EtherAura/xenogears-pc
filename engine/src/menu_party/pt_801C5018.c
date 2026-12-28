@@ -1443,7 +1443,68 @@ void setupPartyCard(MenuContext_1E08* p, u8 slot, u8 row, s32* xTable, s32* yTab
     p->mBE6_oddOrEven = gMenuContext->m308_oddOrEven;
 }
 
-void setupPartyChangeCards(u8 first) {
+/* Check the two menu slots before asking the field about the proposed party. */
+static int canSwapPartyMember(s32 member, s32 reserve) {
+    const u8* active = gMenuContext->m33C_drawFlags->m30_partyMemberId;
+    u8 id;
+    u8 party[3];
+
+    if (active[member] == 0xFF || menu2CheckBitmask(gameState.m2318_partyFrameLock, active[member])) return 0;
+    id = gMenuContext->m1E14_reserve[reserve];
+    if (id == 0xFF || menu2CheckBitmask(gameState.m2318_partyFrameLock, id)) return 0;
+    __builtin_memcpy(party, active, sizeof(party));
+    party[member] = id;
+    return pcFieldPartyChangeCanSwap(party);
+}
+
+/* Raw glyphs ignore RGB. Their buffers start zeroed and the font leaves RGB alone. */
+static void shadePartyGlyphs(POLY_FT4* polys, s32 count, s32 buffer, int dim) {
+    s32 i;
+    u8 shade = dim ? 0x40 : 0;
+
+    for (i = 0; i < count; i++) {
+        POLY_FT4* p = &polys[i * 2 + buffer];
+        SetShadeTex(p, !dim);
+        setRGB0(p, shade, shade, shade);
+    }
+}
+
+/* Use the buffer drawPartyCard shows. Each reserve row can have a different one. */
+static void shadePartyCard(MenuContext_1E08* card, s32 member, s32 reserve) {
+    int dim = member >= 0 && reserve >= 0 && !canSwapPartyMember(member, reserve);
+    s32 buffer = card->mBE6_oddOrEven;
+    u8 shade = dim ? 0x40 : 0x80;
+
+    setRGB0(&card->m4B0_poly[buffer], shade, shade, shade);
+    shadePartyGlyphs(card->m460_poly, 1, buffer, dim);
+    shadePartyGlyphs(card->m0_polys, card->mBE8_0Length, buffer, dim);
+    shadePartyGlyphs(card->m500_polys, card->mBE0_500Length, buffer, dim);
+    shadePartyGlyphs(card->m6E0_polys, card->mBE2_6E0Length, buffer, dim);
+    shadePartyGlyphs(card->m870_polys, card->mBE3_870Length, buffer, dim);
+    shadePartyGlyphs(card->mA00_polys, card->mBE4_A00Length, buffer, dim);
+    shadePartyGlyphs(card->mAF0_polys, card->mBE5_AF0Length, buffer, dim);
+    shadePartyGlyphs(card->m2D0_polys, card->mBE9_2D0Length, buffer, dim);
+}
+
+typedef struct {
+    s32 member, reserve; /* first pick's slot, -1 on the other side or when cleared */
+} PartyChoice;
+
+static void shadePartyChoices(const PartyChoice* choice, s32 first) {
+    MenuContext_1E08* card;
+    s32 i;
+
+    for (i = 0; i < 3; i++) {
+        card = gMenuContext->m1E08_partyCards[i];
+        if (card->mBE7_enabled) shadePartyCard(card, i, choice->reserve);
+    }
+    for (i = 0; i < 6; i++) {
+        card = gMenuContext->m1DF0_reserveCards[i];
+        if (card->mBE7_enabled) shadePartyCard(card, choice->member, first + i);
+    }
+}
+
+static void setupPartyChangeCards(u8 first, const PartyChoice* choice) {
     s32 i;
     s32 idx;
     MenuContext_1E08* card;
@@ -1456,6 +1517,7 @@ void setupPartyChangeCards(u8 first) {
         card = gMenuContext->m1E08_partyCards[i];
         if (gMenuContext->m33C_drawFlags->m30_partyMemberId[i] != 0xFF) {
             setupPartyCard(card, gMenuContext->m33C_drawFlags->m30_partyMemberId[i], i, xTable, yTable, 0x38, 1);
+            if (choice) shadePartyCard(card, i, choice->reserve);
         } else {
             card->mBE7_enabled = 0;
         }
@@ -1472,6 +1534,7 @@ void setupPartyChangeCards(u8 first) {
         if (gMenuContext->m1E14_reserve[idx] != 0xFF) {
             menuDraw();
             setupPartyCard(card, gMenuContext->m1E14_reserve[idx], i, xTable, yTable, 0x20, 0);
+            if (choice) shadePartyCard(card, choice->member, idx);
         } else {
             card->mBE7_enabled = 0;
         }
@@ -1534,8 +1597,6 @@ void disableDraw428() {
 }
 
 u8 swapPartyMember(u8 side, s32 row, s32 scroll, u8 prevSide, s32 prevRow, s32 prevScroll) {
-    u8 partyOk;
-    u8 reserveOk;
     u8 result;
     u8 member;
     u8 reserve;
@@ -1544,8 +1605,6 @@ u8 swapPartyMember(u8 side, s32 row, s32 scroll, u8 prevSide, s32 prevRow, s32 p
     s32 i;
 
     result = 0;
-    partyOk = 1;
-    reserveOk = 1;
     if (side == 0) {
         member = row;
         reserve = prevRow + prevScroll;
@@ -1553,21 +1612,7 @@ u8 swapPartyMember(u8 side, s32 row, s32 scroll, u8 prevSide, s32 prevRow, s32 p
         member = prevRow;
         reserve = row + scroll;
     }
-    if (gMenuContext->m33C_drawFlags->m30_partyMemberId[member] == 0xFF) {
-        partyOk = 0;
-    } else if (menu2CheckBitmask(gameState.m2318_partyFrameLock, gMenuContext->m33C_drawFlags->m30_partyMemberId[member])) {
-        partyOk = 0;
-    }
-    if (gMenuContext->m1E14_reserve[reserve] == 0xFF) {
-        reserveOk = 0;
-    } else if (menu2CheckBitmask(gameState.m2318_partyFrameLock, gMenuContext->m1E14_reserve[reserve])) {
-        reserveOk = 0;
-    }
-    if (partyOk && reserveOk) {
-        u8 party[3];
-        __builtin_memcpy(party, gMenuContext->m33C_drawFlags->m30_partyMemberId, sizeof(party));
-        party[member] = gMenuContext->m1E14_reserve[reserve];
-        if (!pcFieldPartyChangeCanSwap(party)) return 0;
+    if (canSwapPartyMember(member, reserve)) {
         tmp = gMenuContext->m33C_drawFlags->m30_partyMemberId[member];
         gMenuContext->m33C_drawFlags->m30_partyMemberId[member] = gMenuContext->m1E14_reserve[reserve];
         gMenuContext->m1E14_reserve[reserve] = tmp;
@@ -1599,6 +1644,9 @@ void runPartyChangeMenu(void) {
     s32 prevScroll;
     s32 i;
 
+    int freePlay = pcFieldPartyChangeIsFreePlay();
+    PartyChoice choice = { -1, -1 };
+
     if (pcResumeMenu() == PC_SAFE_SUB_PARTY) {
         /* a stackless load: the screen's frame goes on (include/pc_state.h) */
         pcMenuTake(PC_SAFE_SUB_PARTY, 8, PC_LOCAL(row), PC_LOCAL(scroll), PC_LOCAL(side), PC_LOCAL(selected), PC_LOCAL(shownScroll),
@@ -1621,12 +1669,18 @@ void runPartyChangeMenu(void) {
     }
     while (loop) {
     partyLoop:
+        /* Recreate the choice on resume, including states with unshaded cards. */
+        if (freePlay && selected != (choice.member >= 0 || choice.reserve >= 0)) {
+            choice.member = selected && !prevSide ? prevRow : -1;
+            choice.reserve = selected && prevSide ? prevRow + prevScroll : -1;
+            shadePartyChoices(&choice, shownScroll);
+        }
         pcMenuKeep(PC_SAFE_SUB_PARTY, 8, PC_LOCAL(row), PC_LOCAL(scroll), PC_LOCAL(side), PC_LOCAL(selected), PC_LOCAL(shownScroll),
                    PC_LOCAL(prevRow), PC_LOCAL(prevSide), PC_LOCAL(prevScroll));
         pcSafePoint(pcMenuSafeId(PC_SAFE_SUB_PARTY)); /* between frames: a canonical state's place */
         menuDraw();
         if (scroll != shownScroll) {
-            setupPartyChangeCards(scroll);
+            setupPartyChangeCards(scroll, freePlay ? &choice : NULL);
             shownScroll = scroll;
         }
         setPartyChangeCursor(side, row, 0);

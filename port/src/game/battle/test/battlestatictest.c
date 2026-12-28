@@ -100,7 +100,18 @@ static struct {
     int session, solo, story, opponent, knownOnly, beaten;
     int padReads, ports, readouts;
 } info = {.story = 1};
-int pcArenaRosterSide(int e) { return e < 3 ? 0 : 1; }
+/* The custom match a case plays: its first enemy's slot and player 2's first slot. */
+static struct CustomMatch {
+    int active, mixed, teams, first, second, hudSide;
+} custom = {.first = 3, .second = 3};
+/* The names the enemy window asks for and renders. */
+static struct {
+    int asked, askedCount, askedOther; /* a custom team's: slots (bits), calls, calls for another string */
+    int rendered, renderedCount;       /* those rendered: slots (bits), calls */
+    int battle[8], battleCount;        /* the battle's strings: indices in order, calls */
+} names;
+static u8 teamNames[11];
+int pcArenaRosterSide(int e) { return e < custom.second ? 0 : 1; }
 int pcVersusSession(void) { return info.session; }
 int pcArenaMatchSolo(void) { return info.solo; }
 int pcComSide(int s) { (void)s; return 1; }
@@ -163,15 +174,34 @@ int pcVersusOpponentHpSetting(void) { return info.opponent; }
 int pcVersusPerspective(void) { return 0; }
 int pcVersusInfoFirst(void) { return 3; }
 int pcVersusInfoName(int s) { return s; }
-int pcArenaRosterMixed(void) { return 0; }
-int pcArenaRosterEnemyTeams(void) { return 0; }
-int pcArenaRosterFirstEnemy(void) { return 3; }
-int pcVersusHudSide(void) { return 0; }
+int pcArenaRosterActive(void) { return custom.active; }
+int pcArenaRosterMixed(void) { return custom.mixed; }
+int pcArenaRosterEnemyTeams(void) { return custom.teams; }
+int pcArenaRosterFirstEnemy(void) { return custom.first; }
+int pcVersusHudSide(void) { return custom.hudSide; }
 int pcVersusRosterOpponentHud(void) { return 0; }
-u8* pcVersusEnemyText(int s, int k) { (void)s, (void)k; return NULL; }
+u8* pcVersusEnemyText(int s, int k) {
+    names.asked |= 1 << s;
+    names.askedCount++;
+    if (k != -1) names.askedOther++;
+    return &teamNames[s];
+}
 void pcVersusWord(u8* out, const char* s) { (void)s; out[0] = 0; }
-u8* getDialogParamPointer(u8* buf, s32 idx) { (void)idx; return buf; }
-s32 renderString(u8* text, u16* img, s16 units, s32 flag) { (void)text, (void)img, (void)units, (void)flag; renderLineCalls++; return 24; }
+u8* getDialogParamPointer(u8* buf, s32 idx) {
+    if (buf == currentBattleSpecificStrings) { /* a name, not a status */
+        if (names.battleCount < 8) names.battle[names.battleCount] = idx;
+        names.battleCount++;
+    }
+    return buf;
+}
+s32 renderString(u8* text, u16* img, s16 units, s32 flag) {
+    (void)img, (void)units, (void)flag;
+    for (int s = 0; s < 11; s++) {
+        if (text == &teamNames[s]) names.rendered |= 1 << s, names.renderedCount++;
+    }
+    renderLineCalls++;
+    return 24;
+}
 void setStatusEffectMessage(u8 type, u16 flag) { (void)type, (void)flag; }
 void setGearStatusEffectMessage(u8 type, u16 mask) { (void)type, (void)mask; }
 s32 battleSetupStringInPolyFT4Large(s32 c, POLY_FT4 (*p)[2], s16 x, s16 y) {
@@ -242,6 +272,98 @@ static void enemyWindow(void) {
     pcBattleEnemyInfo();
     CHECK(!info.padReads && info.ports == 3 && lastDrawn == g_playTimeInVsync);
     CHECK(texts[0].nameId == 3 && info.readouts == 2 && epWidth == 24);
+}
+
+/* The window's next frame (after 1 vsync) or its first in another battle
+ * (after 10), its names counted afresh. */
+static void nameFrame(int vsyncs) {
+    memset(&names, 0, sizeof names);
+    renderLineCalls = 0;
+    g_playTimeInVsync += vsyncs;
+    pcBattleEnemyInfo();
+}
+
+static void rideGear(int slot, int in) {
+    sBattleEntity* e = &battleEntities.m0_entities[slot];
+    e->mA4_gear.m60_hp = e->mA4_gear.m64_maxHp = in ? 500 : 0;
+    e->m15A_flags = in ? e->m15A_flags | 0x80 : e->m15A_flags & ~0x80;
+}
+
+static void fillSlots(int last) {
+    for (int s = 3; s < 11; s++) {
+        isBattleSlotFilled.m0_isBattleSlotFilled[s] = s <= last;
+        battleEntities.m0_entities[s].m0_base.m4C_HP = battleEntities.m0_entities[s].m0_base.m4E_MaxHP = 100;
+    }
+}
+
+/* A custom team's fighters are named from their own banks, on foot and in a
+ * Gear; every other fighter from the battle's strings. */
+static void enemyNames(void) {
+    static u8 messages[4];
+    u8* savedMessages = battleAttackNameStrings;
+    battleAttackNameStrings = messages; /* apart from the names' strings */
+    info.session = PC_VERSUS_IN;
+    info.solo = info.story = 0;
+    info.opponent = 1;
+
+    /* A party against a custom team. */
+    custom = (struct CustomMatch){.active = 1, .first = 3, .second = 3};
+    fillSlots(4);
+    nameFrame(10);
+    CHECK(names.asked == (1 << 3 | 1 << 4) && names.askedCount == 2 && !names.askedOther);
+    CHECK(names.rendered == (1 << 3 | 1 << 4) && names.renderedCount == 2 && !names.battleCount);
+    nameFrame(1);
+    CHECK(!renderLineCalls);
+
+    /* Slot 3 into its Gear, then out: another name each time, rendered once. */
+    for (int in = 1; in >= 0; in--) {
+        rideGear(3, in);
+        nameFrame(1);
+        CHECK(names.asked == 1 << 3 && names.rendered == 1 << 3 && names.renderedCount == 1);
+        CHECK(!names.askedOther && !names.battleCount);
+        nameFrame(1);
+        CHECK(!renderLineCalls);
+    }
+
+    /* Enemy teams: the side this screen does not show. */
+    custom = (struct CustomMatch){.active = 1, .teams = 1, .first = 3, .second = 5};
+    fillSlots(6);
+    nameFrame(10);
+    CHECK(names.asked == (1 << 5 | 1 << 6) && names.renderedCount == 2 && !names.askedOther && !names.battleCount);
+    custom.hudSide = 1;
+    nameFrame(10);
+    CHECK(names.asked == (1 << 3 | 1 << 4) && names.renderedCount == 2 && !names.askedOther && !names.battleCount);
+
+    /* Mixed: player 2's party in slots 3 and 4, its first enemy in slot 5. */
+    custom = (struct CustomMatch){.active = 1, .mixed = 1, .first = 5, .second = 3};
+    fillSlots(5);
+    nameFrame(10);
+    CHECK(names.battleCount == 2 && names.battle[0] == 3 && names.battle[1] == 4);
+    CHECK(names.asked == 1 << 5 && names.rendered == 1 << 5 && names.renderedCount == 1 && !names.askedOther);
+
+    /* Stock versus, on foot and in a Gear: the same string. */
+    custom = (struct CustomMatch){.first = 3, .second = 3};
+    fillSlots(3);
+    nameFrame(10);
+    CHECK(names.battleCount == 1 && names.battle[0] == 3 && !names.askedCount);
+    rideGear(3, 1);
+    nameFrame(1);
+    CHECK(!renderLineCalls);
+    nameFrame(10);
+    CHECK(names.battleCount == 1 && names.battle[0] == 3 && !names.askedCount);
+    rideGear(3, 0);
+
+    /* A story battle. */
+    info.session = PC_VERSUS_IDLE;
+    info.story = 1;
+    info.opponent = 0;
+    nameFrame(10);
+    CHECK(names.battleCount == 1 && names.battle[0] == 6 && !names.askedCount);
+
+    info.session = PC_VERSUS_IN;
+    info.story = 0;
+    info.opponent = 1;
+    battleAttackNameStrings = savedMessages;
 }
 
 /* A point through a matrix as the GTE takes it, in the open. */
@@ -505,6 +627,7 @@ int main(void) {
     pcBattleEnemyInfo();
     CHECK(lastDrawn == g_playTimeInVsync);
     enemyWindow();
+    enemyNames();
 
     printf("battlestatictest: %d checks, %d failed\n", checks, failures);
     return failures != 0;
