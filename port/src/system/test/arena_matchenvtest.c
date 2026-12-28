@@ -97,6 +97,11 @@ const uint8_t* cardGameSaveBlock(const CardGameSave* save) {
     return block;
 }
 int xgPartyReadItems(const uint8_t* block, uint8_t counts[XG_PARTY_ITEMS]) { (void)block; (void)counts; return 0; }
+int xgPartyPackGame(XgPartyRecord* out, const GameState* state, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
+                    XgPartyWhy* why) {
+    (void)state;
+    return xgPartyPack(out, NULL, members, codes, why);
+}
 int xgPartyPack(XgPartyRecord* out, const uint8_t* block, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
                 XgPartyWhy* why) {
     (void)block; (void)codes; (void)why;

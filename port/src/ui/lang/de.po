@@ -6,6 +6,100 @@ msgstr ""
 "Language: de\n"
 "X-Language-Name: Deutsch\n"
 
+#: port/src/cd/container.c
+msgid "the .chd is a GD-ROM, not a PlayStation CD"
+msgstr "die .chd-Datei ist eine GD-ROM, keine PlayStation-CD"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd holds no CD (a hard disk's or a DVD's image: make one with chdman "
+"createcd)"
+msgstr ""
+"die .chd-Datei enthält keine CD (das Abbild einer Festplatte oder DVD: "
+"bitte eines mit chdman createcd erstellen)"
+
+#: port/src/cd/container.c
+msgid "the .chd's hunks are not whole CD frames"
+msgstr "die Hunks der .chd-Datei bestehen nicht aus ganzen CD-Frames"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the .chd"
+msgstr "nicht genug Speicher zum Öffnen der .chd-Datei"
+
+#: port/src/cd/container.c
+msgid "the .chd's tracks run past its end"
+msgstr "die Spuren der .chd-Datei reichen über ihr Ende hinaus"
+
+#: port/src/cd/container.c
+msgid "the .chd has no tracks"
+msgstr "die .chd-Datei hat keine Spuren"
+
+#: port/src/cd/container.c
+msgid "the .pbp cannot be read"
+msgstr "die .pbp-Datei lässt sich nicht lesen"
+
+#: port/src/cd/container.c
+msgid "the .pbp holds no PlayStation disc"
+msgstr "die .pbp-Datei enthält keine PlayStation-Disc"
+
+#: port/src/cd/container.c
+msgid "the .pbp's list of discs cannot be read"
+msgstr "die Disc-Liste der .pbp-Datei lässt sich nicht lesen"
+
+#: port/src/cd/container.c
+msgid "the .pbp lists no discs"
+msgstr "die Disc-Liste der .pbp-Datei ist leer"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp holds no PlayStation disc (a PSP game, or a kind of .pbp the port "
+"does not read)"
+msgstr ""
+"die .pbp-Datei enthält keine PlayStation-Disc (ein PSP-Spiel oder eine Art "
+"von .pbp, die der Port nicht liest)"
+
+#: port/src/cd/container.c
+msgid "the .pbp's disc is cut short"
+msgstr "die Disc in der .pbp-Datei ist abgeschnitten"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp's disc is encrypted (a PlayStation Store copy) or damaged: make a "
+".cue/.bin image of your disc instead"
+msgstr ""
+"die Disc in der .pbp-Datei ist verschlüsselt (eine Kopie aus dem "
+"PlayStation Store) oder beschädigt: bitte stattdessen ein .cue/.bin-Abbild "
+"der eigenen Disc erstellen"
+
+#: port/src/cd/container.c
+msgid "the .pbp's disc is larger than its index"
+msgstr "die Disc in der .pbp-Datei ist größer als ihr Index"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the .pbp"
+msgstr "nicht genug Speicher zum Öffnen der .pbp-Datei"
+
+#: port/src/cd/container.c
+msgid "the .pbp's block index cannot be read"
+msgstr "der Blockindex der .pbp-Datei lässt sich nicht lesen"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp's disc does not unpack (encrypted, as a PlayStation Store copy is, "
+"or damaged): make a .cue/.bin image of your disc instead"
+msgstr ""
+"die Disc in der .pbp-Datei lässt sich nicht entpacken (verschlüsselt wie "
+"eine Kopie aus dem PlayStation Store oder beschädigt): bitte stattdessen "
+"ein .cue/.bin-Abbild der eigenen Disc erstellen"
+
+#: port/src/cd/container.c
+msgid "not a .chd or .pbp disc image"
+msgstr "kein .chd- oder .pbp-Disc-Abbild"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the disc image"
+msgstr "nicht genug Speicher zum Öffnen des Disc-Abbilds"
+
 #: port/src/extras/battle.cpp
 msgid "Attack: 3 AP"
 msgstr "Angriff: 3 AP"
@@ -11168,6 +11262,25 @@ msgstr ""
 "kürzeren Sprung zu machen. Räume, in denen das Spiel kein Rennen erlaubt, "
 "bleiben, wie sie sind, und das Online-Spiel nutzt das Original. Aus: das "
 "Original, zum Rennen die Taste halten."
+
+#: port/src/ui/options.cpp
+msgid "Party change (experimental)"
+msgstr "Gruppe ändern (experimentell)"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On foot in a field, hold L2 alone for half a second to open Party Change. "
+"It opens only when you're free to act and the room allows you to swap "
+"members. Save first. Some rooms or story moments with a fixed party may not "
+"be recognised yet. Always off during online play. Off keeps the original "
+"controls."
+msgstr ""
+"Wenn du in einem Gebiet zu Fuß unterwegs bist, halte nur L2 eine halbe "
+"Sekunde lang gedrückt, um „Gruppe ändern“ zu öffnen. Das geht nur, wenn du "
+"frei handeln kannst und der Raum den Tausch von Gruppenmitgliedern zulässt. "
+"Speichere zuerst. Manche Räume oder Stellen in der Geschichte mit fester "
+"Gruppe werden womöglich noch nicht erkannt. Im Online-Spiel ist die "
+"Funktion immer aus. Mit „Aus“ bleibt die ursprüngliche Steuerung erhalten."
 
 #: port/src/ui/sections.cpp
 msgid "Controller profile"

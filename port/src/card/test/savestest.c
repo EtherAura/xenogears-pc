@@ -327,6 +327,89 @@ static int withName(int k, const uint8_t* bytes, int n) {
     return checkOf(&r);
 }
 
+/* The same party from both sources, including the place of a refusal. */
+static void comparePacks(const uint8_t* save, const GameState* state, const int members[3], const uint8_t* table,
+                         int reason, int place) {
+    XgPartyRecord card, game;
+    XgPartyWhy cardWhy = {0}, gameWhy = {0};
+    GameState before = *state;
+    CHECK(xgPartyPack(&card, save, members, table, &cardWhy) == reason);
+    CHECK(xgPartyPackGame(&game, state, members, table, &gameWhy) == reason);
+    CHECK(!memcmp(state, &before, sizeof before));
+    CHECK(cardWhy.reason == reason && cardWhy.member == place);
+    CHECK(gameWhy.reason == reason && gameWhy.member == place);
+    if (reason == XG_PARTY_OK) {
+        CHECK(!memcmp(&game, &card, sizeof card));
+    } else {
+        CHECK(cardWhy.text[0] && gameWhy.text[0]);
+    }
+}
+
+static void testPackGame(void) {
+    uint8_t save[CARD_BLOCK];
+    GameState state = {0};
+    const int members[3] = {4, 0, 2};
+    baseSave(save);
+    /* Member 4 has Gear 5 and a name with a two-byte glyph. */
+    uint8_t* gear = save + CARD_SAVE_DATA + offsetof(MenuSaveGame, m99C_gears) + 5 * sizeof(MenuSaveGear);
+    for (int i = 0; i < XG_PARTY_GEAR_EQUIP; i++) gear[i] = (uint8_t)(i + 1);
+    put16(save + CARD_SAVE_NAMES + 4 * XG_PARTY_NAME, CODE_PAIR);
+    seal(save);
+    memcpy(state.m26C_party, save + CARD_SAVE_PARTY, sizeof state.m26C_party);
+    memcpy(state.m16C0_abilities, save + CARD_SAVE_ABILITIES, sizeof state.m16C0_abilities);
+    memcpy(&state.m978_gears[5], gear, XG_PARTY_GEAR_EQUIP);
+    memcpy((uint8_t*)&state + CARD_SAVE_STATE_FROM, save + CARD_SAVE_STATE, CARD_SAVE_STATE_BYTES);
+    for (int id = 0; id < CARD_SAVE_MEMBERS; id++) {
+        CHECK(xgPartyDecodeName(save + CARD_SAVE_NAMES + id * XG_PARTY_NAME, codes, state.m0_names[id]));
+    }
+    comparePacks(save, &state, members, codes, XG_PARTY_OK, -1);
+    comparePacks(save, &state, (int[3]){2, 4, 255}, codes, XG_PARTY_OK, -1);
+    /* loadInitialGameState can leave a longer name's bytes after the zero. */
+    memset(state.m0_names[0] + sizeof("Fei"), 0xFF, XG_PARTY_NAME - sizeof("Fei"));
+    comparePacks(save, &state, members, codes, XG_PARTY_OK, -1);
+
+    comparePacks(save, &state, (int[3]){0, 3, 255}, codes, XG_PARTY_NOT_JOINED, 1);
+    comparePacks(save, &state, (int[3]){2, 0, 2}, codes, XG_PARTY_BAD_MEMBERS, 2);
+    comparePacks(save, &state, (int[3]){0, 255, 4}, codes, XG_PARTY_BAD_MEMBERS, 2);
+    comparePacks(save, &state, (int[3]){0, 11, 255}, codes, XG_PARTY_BAD_MEMBERS, 1);
+    comparePacks(save, &state, (int[3]){255, 255, 255}, codes, XG_PARTY_BAD_MEMBERS, -1);
+    comparePacks(save, &state, members, NULL, XG_PARTY_NO_CODES, -1);
+    uint8_t missing[XG_PARTY_CODE_TABLE];
+    memcpy(missing, codes, sizeof missing);
+    missing[2 * CODE_PAIR + 1] = 0; /* the decoded pair is no longer in the table */
+    comparePacks(save, &state, members, missing, XG_PARTY_BAD_NAME, 0);
+
+    uint16_t maxHp = state.m26C_party[0].m4E_MaxHP;
+    state.m26C_party[0].m4E_MaxHP = 1000;
+    put16(save + REC(0) + F(m4E_MaxHP), 1000);
+    seal(save);
+    comparePacks(save, &state, members, codes, XG_PARTY_BAD_HP, 1);
+    state.m26C_party[0].m4E_MaxHP = maxHp;
+    put16(save + REC(0) + F(m4E_MaxHP), maxHp);
+    state.m16C0_abilities[2].m17_energyPerTurn = 8;
+    save[CARD_SAVE_ABILITIES + 2 * XG_PARTY_ABILITY + offsetof(GameStateSize20, m17_energyPerTurn)] = 8;
+    seal(save);
+    comparePacks(save, &state, members, codes, XG_PARTY_BAD_AP, 2);
+
+    /* Ten pairs fill the whole name without a terminator. */
+    for (int i = 0; i < XG_PARTY_NAME; i += 2) {
+        put16(save + CARD_SAVE_NAMES + i, CODE_PAIR2);
+        state.m0_names[0][i] = (uint8_t)lead;
+        state.m0_names[0][i + 1] = 0x41;
+    }
+    seal(save);
+    comparePacks(save, &state, (int[3]){4, 0, 255}, codes, XG_PARTY_BAD_NAME, 1);
+
+    /* A missing zero must not be supplied by cutting off the last glyph. */
+    XgPartyRecord record;
+    const int one[3] = {0, 255, 255};
+    memset(state.m0_names[0], 'A', XG_PARTY_NAME);
+    CHECK(xgPartyPackGame(&record, &state, one, codes, NULL) == XG_PARTY_BAD_NAME);
+    state.m0_names[0][XG_PARTY_NAME - 1] = 0;
+    CHECK(xgPartyPackGame(&record, &state, one, codes, NULL) == XG_PARTY_OK);
+    CHECK(!memcmp(record.m25C_names[0], state.m0_names[0], XG_PARTY_NAME));
+}
+
 static void testPack(void) {
     static uint8_t save[CARD_BLOCK];
     baseSave(save);
@@ -348,6 +431,9 @@ static void testPack(void) {
     CHECK(good.m298_itemIds[0] == 3 && good.m2C8_itemCounts[0] == 5);
     CHECK(good.m298_itemIds[1] == 7 && good.m2C8_itemCounts[1] == 99);
     CHECK(good.m298_itemIds[2] == 0x30 && good.m2C8_itemCounts[2] == 1 && good.m298_itemIds[3] == 0);
+    uint8_t items[XG_PARTY_ITEMS];
+    CHECK(xgPartyReadItems(save, items));
+    CHECK(items[2] == 5 && items[6] == 99 && items[0x2F] == 1);
     CHECK(good.m2F8_ammoIds[0] == 0x35 && good.m328_ammoCounts[0] == 20);
     CHECK(good.m2F8_ammoIds[1] == 0x3A && good.m328_ammoCounts[1] == 99 && good.m2F8_ammoIds[2] == 0);
     CHECK(!memcmp(good.m358_ammoTable, save + AT(m22B8_ammoCounts), XG_PARTY_AMMO_TABLE));
@@ -1716,6 +1802,7 @@ int main(int argc, char** argv) {
     if (argc > 1) return show(argc, argv);
     testReader();
     testPack();
+    testPackGame();
     testMcs();
     testTitleTerminator();
     testTitleSingleBytes();

@@ -46,6 +46,7 @@ static inline int presetPathMatches(const char* a, size_t aLen, const char* b, s
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <string>
 
 extern "C" {
@@ -88,6 +89,11 @@ void eachParam(const char* list, Take take) {
     }
 }
 
+// The value a parameter gets for v: v, or the end of its range that v is beyond.
+inline float paramInRange(const SlangParam& p, float v) {
+    return v < p.min ? p.min : v > p.max ? p.max : v;
+}
+
 // How many of the parameters in `list` (name=value;...) the picture's preset has
 // otherwise (each as the preset clamps it); apply: set them.
 inline int paramsDiffer(const char* list, bool apply) {
@@ -96,7 +102,7 @@ inline int paramsDiffer(const char* list, bool apply) {
         for (int i = 0; i < shaderChainParamCount(); i++) {
             const SlangParam* p = shaderChainParam(i);
             if (p == NULL || name != p->name) continue;
-            float want = v < p->min ? p->min : v > p->max ? p->max : v;
+            float want = paramInRange(*p, v);
             if (p->value != want) {
                 differ++;
                 if (apply) shaderChainSetParam(i, want);
@@ -269,9 +275,11 @@ inline std::string shaderExportFolder() {
     return folder;
 }
 
-// The file's text, from the original's path in the shader folder and the entry's parameters; "": NotHeld.
+// The file's text, from the original's path in the shader folder, that file and the entry's parameters; "": NotHeld.
+// It has every parameter of the original, with the value the picture gets when the entry is chosen. An original that
+// does not load has values nobody knows here: then the entry's own parameters only, as they were saved.
 // tools/mister_filters.py --preset reads this form, and its test writes it: change them together.
-inline std::string exportedShaderText(const std::string& original, const char* params) {
+inline std::string exportedShaderText(const std::string& original, const char* file, const char* params) {
     // Text in quotes ends at the next quote or line, and a path's '\' separates names as '/' does.
     if (original.find_first_of("\"\\\r\n") != std::string::npos || strpbrk(params, "\"\r\n") != nullptr) return "";
     const auto endsIn = [&](const char* type) {
@@ -288,13 +296,35 @@ inline std::string exportedShaderText(const std::string& original, const char* p
     } else {
         return "";
     }
+    const auto line = [](const std::string& name, const std::string& value) { return name + " = \"" + value + "\"\n"; };
+    const auto preset = std::make_unique<SlangPreset>(); // (too big for the stack)
+    const bool loaded = slangLoad(preset.get(), file);
+    slangFree(preset.get()); // (the shaders' sources: the parameters stay)
     bool held = true;
-    eachParam(params, [&](const std::string& name, const std::string& value, float) {
+    std::string saved;
+    // Not slangApplyParams: it takes an item that is no number for 0, and choosing the entry passes over it.
+    eachParam(params, [&](const std::string& name, const std::string& value, float v) {
         if (name.empty()) return;
         held = held && name[0] != '#'; // (its line would be a comment)
-        text += name + " = \"" + value + "\"\n";
+        saved += line(name, value);
+        for (int i = 0; i < preset->params; i++) {
+            SlangParam& p = preset->param[i];
+            if (name != p.name) continue;
+            p.value = paramInRange(p, v);
+            break;
+        }
     });
-    return held ? text : "";
+    if (!held) return "";
+    if (!loaded) return text + saved;
+    for (int i = 0; i < preset->params; i++) {
+        const SlangParam& p = preset->param[i];
+        // One the format cannot hold needs no line: it has the original's own value here, and the file names that.
+        if (p.name[0] == '#' || strpbrk(p.name, "\"=") != nullptr || !std::isfinite(p.value)) continue;
+        char value[SLANG_VALUE_TEXT];
+        slangValueText(p.value, value, sizeof value);
+        text += line(p.name, value);
+    }
+    return text;
 }
 
 // A name the player typed as a file name without its type, for Windows, Linux and Android alike: characters
@@ -365,7 +395,7 @@ inline ExportShaderResult exportSavedShader(const std::string& folder, const Set
                                             std::string& file) {
     file.clear();
     if (!savedShaderExists(folder, preset.file)) return ExportShaderResult::Missing;
-    const std::string text = exportedShaderText(pathInFolder(folder, preset.file), preset.params);
+    const std::string text = exportedShaderText(pathInFolder(folder, preset.file), preset.file, preset.params);
     if (text.empty()) return ExportShaderResult::NotHeld;
     const std::string exports = shaderExportFolder();
     if (exports.empty()) return ExportShaderResult::NoFolder;

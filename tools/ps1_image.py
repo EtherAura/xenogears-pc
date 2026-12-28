@@ -29,6 +29,7 @@ import shutil
 import struct
 import sys
 from array import array
+from collections.abc import Callable
 from operator import itemgetter
 from pathlib import Path
 from typing import NamedTuple
@@ -351,9 +352,11 @@ def check_output(out: Path, force: bool, inputs: list[Path]) -> Path:
     return cue
 
 
-def write_image(source: Path, sectors: dict[int, bytes], out: Path, cue: Path) -> None:
-    """The source with these sectors in place of its own. Both files get their names only once they are whole, and both
-    or neither: when the second cannot have its name, the files that were there (--force) are there again."""
+def write_image(source: Path, sectors: dict[int, bytes], out: Path, cue: Path,
+                check: Callable[[Path], None] | None = None) -> None:
+    """The source with these sectors in place of its own. Both files get their names only once they are whole and
+    `check`, given the new .bin under its temporary name, has not raised; and both or neither: when the second cannot
+    have its name, the files that were there (--force) are there again."""
     new_out, new_cue = (path.with_name(f".{path.name}.{os.getpid()}.part") for path in (out, cue))
     old_out = out.with_name(f".{out.name}.{os.getpid()}.old")
     try:
@@ -363,6 +366,8 @@ def write_image(source: Path, sectors: dict[int, bytes], out: Path, cue: Path) -
                 new.seek(lba * RAW_SECTOR)
                 new.write(raw)
         new_cue.write_text(f'FILE "{out.name}" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n')
+        if check:
+            check(new_out)
         replaced = os.path.lexists(out)
         if replaced:
             os.replace(out, old_out)  # Set aside, not removed, until the .cue has its name too.
@@ -396,9 +401,10 @@ def identify(disc: Image, version: str) -> dict:
 
 
 def rebuild(version: str, image: Path, files: dict[str, Path], out: Path, force: bool = False,
-            entries: dict[str, dict] | None = None) -> list[str]:
+            entries: dict[str, dict] | None = None, check: Callable[[Path], None] | None = None) -> list[str]:
     """Write `out` and its .cue: the image with these module files in it. ValueError or OSError, and no new file, when
-    that cannot be done. entries: the modules by name (config/<version>/disc.yaml's)."""
+    that cannot be done. entries: the modules by name (config/<version>/disc.yaml's). check: as write_image()'s; what it
+    raises comes through, and leaves no new file either."""
     if version not in {v for v, _ in SUPPORTED}:
         raise ValueError(f"the {version} release is not supported yet")
     entries = entries or {e["name"]: e for e in manifest(version)["files"]}
@@ -409,7 +415,7 @@ def rebuild(version: str, image: Path, files: dict[str, Path], out: Path, force:
         info = identify(disc, version)
         cue = check_output(out, force, [image, bin_path(image), *files.values()])
         sectors, lines = plan(disc, entries, {name: path.read_bytes() for name, path in files.items()})
-        write_image(disc.path, sectors, out, cue)
+        write_image(disc.path, sectors, out, cue, check)
     return [*lines, f"{out}: {len(sectors)} of {info['sectors']} sectors differ from {image}"]
 
 

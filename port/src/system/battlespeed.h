@@ -58,6 +58,8 @@ void battleSpeedBattleFrame(int wait, unsigned text);
 /* gameplay.c, as a battle starts (pcGameplayBattleStart: every start, a
  * chain's and a retry's too): a scripted battle's own speed begins at 1x. */
 void battleSpeedBattleStart(void);
+/* reset.c: the battle and its name holds end with the soft reset. */
+void battleSpeedReset(void);
 
 /* hw.c's vblank, before the GPU's: the factor of the frame this vblank
  * starts (hwSetGameSpeed) and whether its picture is shown. */

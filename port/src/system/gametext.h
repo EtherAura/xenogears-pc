@@ -119,6 +119,8 @@ int gtImageMegeraRussian(const GtImage* image); /* Megera's Russian discs (cd/ve
 #define GT_MEGERA_NARROW_TO 0xB7
 uint64_t gtImageIdentity(GtImage* image); /* release, disc, file table, directories and font: a copy has the same */
 int gtImageDisc(const GtImage* image);           /* 1 or 2 */
+int gtImageRelease(const GtImage* image);        /* unpatched disc */
+const char* gtImageLanguage(const GtImage* image); /* a known translation's text language, else NULL */
 uint8_t* gtImageFile(GtImage* image, int dir, int file, int* size); /* malloc'd; NULL: none */
 uint8_t* gtLzss(const uint8_t* src, int size, int* outSize);       /* malloc'd; NULL: no stream */
 uint8_t* gtFieldSection(GtImage* image, int field, int section, int* size);
@@ -186,13 +188,15 @@ void gtImageFontWidths(const GtImage* image, GtFont* font);
 typedef struct {
     GtImage* image;
     const GtFont* font;
-    const GtFont* base; /* the retail font of image's region, if available */
-    GtImage* retail;
-    const GtFont* running;
+    GtImage* runningImage;
+    GtFont running; /* this call's widths, sharing the game's glyphs */
     GtTable table;
     uint8_t* owned;
     const GtPack* pack;
+    GtImage* otherImage;
     const GtFont* otherFont; /* optional fallback for a pack's letters */
+    GtImage* textImage;
+    const GtFont* textFont; /* already loaded, for picture comparison */
 } GtSecondSource;
 SecondReason gtSecondSource(const char* source, int disc, int room, GtSecondSource* out);
 

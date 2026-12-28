@@ -442,6 +442,59 @@ static char* insertAfter(char* text, const char* at, const char* what) {
     return out;
 }
 
+/* The reader has its own empty GPU packet. Its address is meaningful only in a link. */
+static void endPacketChecks(void) {
+    const uint64_t packet = 32768, end = UINT64_C(0x00FFFFFFFFFFFFFF), count = UINT64_C(3) << 56;
+    char* json = insertAfter(schemaText(0, 0), "\"types\": {",
+                             "\"tag\":{\"k\":\"otag\",\"size\":8,\"name\":\"OTag\"},"
+                             "\"tags\":{\"k\":\"arr\",\"of\":\"tag\",\"size\":32,\"n\":4},");
+    if (json) json = insertAfter(json, "\"variables\": [",
+                                 "{\"name\":\"links\",\"addr\":4224,\"module\":\"main\",\"section\":\"data\","
+                                 "\"size\":32,\"tid\":\"tags\"},"
+                                 "{\"name\":\"terminator\",\"addr\":32768,\"platform\":\"gpu/libgpu.c\","
+                                 "\"size\":8,\"tid\":\"tag\"},");
+    char err[300] = {0};
+    StateSchema* a = json ? stateSchemaParse(json, strlen(json), err, sizeof err) : NULL;
+    StateSchema* b = json ? stateSchemaParseAt(json, strlen(json), SHIFT, err, sizeof err) : NULL;
+    free(json);
+    check(a && b, "end packet layouts");
+    if (a && b) {
+        uint8_t data[0x100] = {0};
+        Bytes src = {0}, dst = {0}, want = {0};
+        chunk(&dst, "mem.main.data", data, sizeof data);
+        put32(data + 48, 5);
+        put64(data + 8, packet); /* ordinary pointer */
+        put64(data + 80, 0xDEAD0000);
+        put64(data + 128, packet);
+        put64(data + 136, count | packet);
+        put64(data + 144, count | (packet + 1));
+        put64(data + 152, 0xDEAD0000);
+        chunk(&src, "mem.main.data", data, sizeof data);
+        put64(data + 8, 0);
+        put64(data + 80, 0);
+        put64(data + 128, packet + SHIFT);
+        put64(data + 136, count | (packet + SHIFT));
+        put64(data + 144, count | end);
+        put64(data + 152, end);
+        chunk(&want, "mem.main.data", data, sizeof data);
+        StateConvertSide wa = {src.p, src.n, a, {0}}, wb = {dst.p, dst.n, b, {0}};
+        StateConvertResult r;
+        int ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+        check(ok && r.size == want.n && !memcmp(r.body, want.p, want.n) &&
+                  warningCount(r.decodeWarnings, r.decodeWarningCount, "link to nothing known (the list ends there)") == 2 &&
+                  warningCount(r.decodeWarnings, r.decodeWarningCount, "pointer to what is not the game's (not carried)") == 1 &&
+                  warningCount(r.decodeWarnings, r.decodeWarningCount, "pointer to nothing known (not carried)") == 1,
+              "only the offset and the unknown link are lost, both invalid pointers are cleared");
+        if (!ok) printf("  %s\n", err);
+        stateConvertResultFree(&r);
+        free(src.p);
+        free(dst.p);
+        free(want.p);
+    }
+    stateSchemaFree(a);
+    stateSchemaFree(b);
+}
+
 /* Both bodies have already converted with their complete schemas. Reuse them for each omission. */
 static void heapMetadataChecks(StateConvertSide writer, StateConvertSide reader) {
     static const struct {
@@ -2589,6 +2642,7 @@ int main(int argc, char** argv) {
         return convertFiles(argc, argv);
     }
     convertChecks();
+    endPacketChecks();
     numberChecks();
     hugeCountChecks();
     partMorePointerChecks();

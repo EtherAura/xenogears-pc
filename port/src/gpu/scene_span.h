@@ -7,7 +7,8 @@
  * then with all of its vertices: the painting's own corners are outside the
  * picture.
  *
- * Lengths are PS1 pixels of the wide target.
+ * Lengths are PS1 pixels, of the wide target in a wide frame and of VRAM in
+ * any other (sceneSpanPass).
  */
 #ifndef PORT_GPU_SCENE_SPAN_H
 #define PORT_GPU_SCENE_SPAN_H
@@ -113,6 +114,12 @@ static inline void sceneSpanAdd(SceneSpan* s, SceneArea picture, const SceneVert
     }
 }
 
+/* Whether gp0.c's draw of a polygon is the one that counts. A wide frame's is
+ * drawn twice, into the wide target and then into VRAM: the first counts, in
+ * the wide target's pixels. In any other frame there is VRAM's draw alone, and
+ * it counts, in VRAM's pixels. The scene's picture is given in the same ones. */
+static inline int sceneSpanPass(int wideFrame, int widePass) { return !wideFrame == !widePass; }
+
 /* The z of a piece the port adds beside, above or below a polygon that the GTE
  * projected (gp0.c widePolygonSides, verticalPolygonBands). It is none of the
  * scene's own polygons and counts for nothing. */
@@ -121,7 +128,8 @@ static inline void sceneSpanAdd(SceneSpan* s, SceneArea picture, const SceneVert
 /* Count a polygon as gp0.c has it. v: where it is drawn, and for z the depth
  * the GTE gave the vertex, 0 for none, or SCENE_PIECE. slot: its slot's depth
  * in the ordering table, for a vertex without one. across: it reaches from
- * side to side of the 4:3 picture, and is drawn without the depth it was given.
+ * side to side of the 4:3 picture; a wide frame draws it without the depth it
+ * was given.
  *
  * For the span it keeps that depth: a room's opaque face is scenery where it
  * really is, and only what was never projected is a sky. One that is seen

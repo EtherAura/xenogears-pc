@@ -306,7 +306,7 @@ static int focus(void) {
     /* The same scene when it is no painted view: the nearest of everything. */
     CHECK(sceneFocus(&dig, SCENE_NOT_PAINTED, CRANE, AT) == CRANE);
     CHECK(sceneFocus(&dig, SCENE_NOT_PAINTED, 3000, AT) == AT);
-    /* A frame that is not wide: nothing of its picture is measured. */
+    /* Nothing in the picture. */
     SceneSpan none = {0};
     CHECK(sceneFocus(&none, SCENE_NOT_PAINTED, CRANE, AT) == CRANE);
 
@@ -522,7 +522,135 @@ static int faces(void) {
     return 0;
 }
 
+/* A scene's frame, and its draws as gp0.c makes them: a wide one goes into the
+ * wide target and then into VRAM, any other into VRAM alone. */
+typedef struct {
+    SceneArea vram;    /* the draw area: a display buffer */
+    int wide;
+    float dx, dy;      /* from VRAM to the wide target */
+    SceneArea picture; /* what is measured, and the 4:3 picture, both where the counted draws are */
+    SceneArea narrow;
+} Frame;
+
+/* The frame of a buffer at (x, y) that is not wide. */
+static Frame narrowFrame(float x, float y) {
+    SceneArea area = {x, y, x + 320, y + ROWS};
+    return (Frame){area, 0, 0, 0, scenePicture(area, 0), area};
+}
+
+/* A quad at a place in the 4:3 picture, near at its top edge and far at its
+ * lower one, counted in the passes that count. */
+static void draw(SceneSpan* s, const Frame* f, const float at[4], float top, float low) {
+    for (int pass = f->wide; pass >= 0; pass--) { /* the wide pass comes first */
+        if (!sceneSpanPass(f->wide, pass)) continue;
+        float x = f->vram.x0 + (pass ? f->dx : 0), y = f->vram.y0 + (pass ? f->dy : 0);
+        SceneVertex v[4];
+        quad(v, x + at[0], y + at[1], x + at[2], y + at[3], top);
+        v[2].z = v[3].z = low;
+        sceneSpanPolygon(s, f->picture, v, 4, 29176, 0, 0, 0);
+    }
+}
+
+/* A frame that is not wide, in either display buffer. */
+static int narrowFrames(void) {
+    enum { AT = 4609, CRANE = 5708, TOP = 9526, LOW = 10165 };
+    static const float dig[4] = {-20, -26, 345, 244};
+    static const float place[3][2] = {{0, 0}, {0, 256}, {320, 0}};
+    /* The crane wholly beside the picture (the first where Dazil's dig has it), and partly in it. */
+    static const float beside[5][4] = {{328, 4, 488, 224}, {-160, 4, -8, 224}, {40, -90, 280, -1}, {40, 225, 280, 300}, {320, 0, 420, 224}};
+    static const float inside[4][4] = {{300, 4, 488, 224}, {-160, 4, 20, 224}, {40, -90, 280, 10}, {40, 214, 280, 300}};
+
+    for (int b = 0; b < 3; b++) {
+        Frame f = narrowFrame(place[b][0], place[b][1]);
+        SceneSpan alone = {0};
+        draw(&alone, &f, dig, TOP, LOW);
+        CHECK(alone.nearest == TOP && alone.farthest == LOW && scenery(&alone, TOP, LOW));
+        CHECK(corners(&alone, f.vram.x0 - 20, f.vram.y0 - 26, f.vram.x0 + 345, f.vram.y0 + 244));
+
+        /* a) Beside the picture, drawn before the painting or after it: a painted view from its first
+         * scene, and sharp is the painting, though the crane is nearer, by a little or by a lot. */
+        for (int k = 0; k < 10; k++) {
+            for (int near = 3000; near <= CRANE; near += CRANE - 3000) {
+                SceneSpan s = {0};
+                if (k & 1) draw(&s, &f, beside[k / 2], (float)near, (float)near + 400);
+                draw(&s, &f, dig, TOP, LOW);
+                if (!(k & 1)) draw(&s, &f, beside[k / 2], (float)near, (float)near + 400);
+                CHECK(memcmp(&s, &alone, sizeof(s)) == 0);
+                int painting = scenePainted(&s, f.narrow, AT, SCENE_NOT_PAINTED);
+                CHECK(painting == SCENE_PAINTED && sceneFocus(&s, painting, (float)near, AT) == TOP);
+                CHECK(scenePainted(&s, f.narrow, AT, painting) == SCENE_PAINTED);
+            }
+        }
+
+        /* b) Partly in it: scenery as any other. No painted view, whatever was before, and the focus
+         * the scene has without one. */
+        for (int k = 0; k < 8; k++) {
+            SceneSpan s = {0};
+            if (k & 1) draw(&s, &f, inside[k / 2], CRANE, CRANE + 400);
+            draw(&s, &f, dig, TOP, LOW);
+            if (!(k & 1)) draw(&s, &f, inside[k / 2], CRANE, CRANE + 400);
+            CHECK(scenery(&s, CRANE, LOW));
+            for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++) {
+                int painting = scenePainted(&s, f.narrow, AT, before);
+                CHECK(painting == SCENE_NOT_PAINTED && sceneFocus(&s, painting, CRANE, AT) == CRANE);
+            }
+        }
+
+        /* c) A room: its floor from before the look-at point to well past it, and a far wall. That
+         * point is the focus. From a ledge, all of it beyond the point: the nearest of everything,
+         * in the picture or not. The same as when nothing of the picture is known. */
+        static const float floor[4] = {-200, 90, 520, 300}, wall[4] = {-60, -40, 380, 90}, pillar[4] = {340, 0, 400, 224};
+        SceneSpan none = {0};
+        for (int ledge = 0; ledge < 2; ledge++) {
+            float lookAt = ledge ? 1500 : 3000, all = ledge ? 1700 : 1200;
+            SceneSpan s = {0};
+            draw(&s, &f, wall, 6000, 6000);
+            draw(&s, &f, floor, 6000, ledge ? 2000 : 1200);
+            draw(&s, &f, pillar, all, all);
+            CHECK(scenery(&s, ledge ? 2000 : 1200, 6000));
+            for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++) {
+                int painting = scenePainted(&s, f.narrow, lookAt, before);
+                CHECK(painting == SCENE_NOT_PAINTED);
+                CHECK(sceneFocus(&s, painting, all, lookAt) == (ledge ? 1700 : 3000));
+                CHECK(sceneFocus(&s, painting, all, lookAt) == sceneFocus(&none, SCENE_NOT_PAINTED, all, lookAt));
+            }
+        }
+
+        /* A wide frame of the same buffer: the wide target's draws count and VRAM's do not, so each
+         * polygon counts once and lies where the picture is. */
+        Frame w = {f.vram, 1, 56 - f.vram.x0, 256 - f.vram.y0, PICTURE, NARROW};
+        SceneSpan wide = {0}, once = {0};
+        SceneVertex v[4];
+        draw(&wide, &w, dig, TOP, LOW);
+        quad(v, 36, 230, 401, 500, TOP);
+        v[2].z = v[3].z = LOW;
+        sceneSpanAdd(&once, PICTURE, v, 4, SCENE_SCENERY);
+        CHECK(memcmp(&wide, &once, sizeof(wide)) == 0 && corners(&wide, 36, 230, 401, 500));
+        draw(&wide, &w, beside[1], CRANE, CRANE + 400); /* in the wide picture, at its left */
+        quad(v, -104, 260, 48, 480, CRANE);
+        v[2].z = v[3].z = CRANE + 400;
+        sceneSpanAdd(&once, PICTURE, v, 4, SCENE_SCENERY);
+        CHECK(memcmp(&wide, &once, sizeof(wide)) == 0 && wide.nearest == CRANE);
+
+        /* The player changes the picture's shape in a shot: it goes on as what it was. Lahan's fires
+         * end no view that was one in the other shape, and begin none. */
+        static const float fire[4] = {100, 60, 130, 90};
+        for (int to = 0; to < 2; to++) {
+            const Frame *from = to ? &f : &w, *now = to ? &w : &f;
+            SceneSpan was = {0}, is = {0};
+            draw(&was, from, dig, 4547, 4923);
+            draw(&is, now, dig, 4547, 4923);
+            draw(&is, now, fire, 4092, 4092);
+            int before = scenePainted(&was, from->narrow, 4406, SCENE_NOT_PAINTED);
+            CHECK(before == SCENE_PAINTED && scenePainted(&is, now->narrow, 4406, before) == SCENE_PAINTED);
+            CHECK(scenePainted(&is, now->narrow, 4406, SCENE_NOT_PAINTED) == SCENE_NOT_PAINTED);
+        }
+    }
+    return 0;
+}
+
 int main(void) {
+    CHECK(narrowFrames() == 0);
     CHECK(faces() == 0);
     CHECK(screen(16, 9) == 0);
     CHECK(screen(21, 9) == 0);
@@ -601,7 +729,7 @@ int main(void) {
     addQuad(&s, p, 200, 20, 260, 80, NEAR, 0);
     CHECK(s.nearest == NEAR);
 
-    /* No picture (no wide frame), or a draw area outside it: nothing is measured. */
+    /* No picture, or a draw area outside it: nothing is measured. */
     s = (SceneSpan){0};
     addQuad(&s, (SceneArea){0}, -10, -10, 10, 10, NEAR, 0);
     addQuad(&s, sceneAreaWithin(p, (SceneArea){400, 0, 500, 200}), -500, -500, 900, 900, NEAR, 0);

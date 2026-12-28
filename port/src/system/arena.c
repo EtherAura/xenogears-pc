@@ -868,6 +868,20 @@ int pcArenaGameLoaded(void) {
     return gameLoaded();
 }
 
+int pcArenaGameParty(XgPartyRecord* out, XgPartyWhy* why) {
+    if (!pcArenaGameLoaded()) {
+        if (why != NULL) *why = (XgPartyWhy){XG_PARTY_BAD_SAVE, -1, "no game loaded"};
+        return 0;
+    }
+    int members[XG_PARTY_MEMBERS] = {XG_PARTY_NONE, XG_PARTY_NONE, XG_PARTY_NONE};
+    for (int k = 0, n = 0; k < XG_PARTY_MEMBERS; k++) {
+        int id = gameState.m1D34_currentParty[k];
+        if (id != XG_PARTY_NONE) members[n++] = id; /* leave invalid ids for the packer to refuse */
+    }
+    uint8_t codes[XG_PARTY_CODE_TABLE];
+    return xgPartyPackGame(out, &gameState, members, xgPartyGameCodes(codes) ? codes : NULL, why) == XG_PARTY_OK;
+}
+
 int pcArenaMatchKind(void) {
     return M.phase != MATCH_IDLE ? M.kind : 0;
 }

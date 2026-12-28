@@ -523,7 +523,7 @@ def catalog_text(language, english):
 
 
 def run_discovery_refusal_cases(work, exe):
-    """The folder search's .iso/.img it leaves out: their names and why, in the player's language."""
+    """The folder search's .iso/.img and .chd/.pbp it leaves out: their names and why, in the player's language."""
     folder = work / "searched images"
     nested = folder / "release"
     nested.mkdir(parents=True)
@@ -549,6 +549,24 @@ def run_discovery_refusal_cases(work, exe):
     write_image(cue.with_suffix(".bin"), 2, "SLUS_006.69")
     beside_cue = sheet / "beside cue.iso"
     write_cooked(beside_cue, 80)
+    # Containers their reader refuses: no disc in the .pbp; a table of contents that does not read, as a PlayStation
+    # Store copy's; and a .chd of a header alone, whose reason has a value in it (English in every language).
+    empty = folder / "空 empty.pbp"
+    empty.write_bytes(b"\0PBP" + bytes(4092))
+    store = folder / "store copy.pbp"
+    pbp = bytearray(0x28 + 0x100000 + 1)
+    pbp[:4] = b"\0PBP"
+    struct.pack_into("<I", pbp, 0x24, 0x28)
+    pbp[0x28:0x28 + 12] = b"PSISOIMG0000"
+    pbp[0x28 + 0x800:0x28 + 0x800 + 0x3FC] = b"\xff" * 0x3FC
+    store.write_bytes(pbp)
+    header = folder / "header.chd"
+    header.write_bytes(b"MComprHD" + bytes(4088))
+    refused = {
+        empty: "the .pbp holds no PlayStation disc",
+        store: "the .pbp's disc is encrypted (a PlayStation Store copy) or damaged: "
+               "make a .cue/.bin image of your disc instead",
+    }
 
     def discover(language):
         env = dict(os.environ, XG_UI_LANGUAGE=language)
@@ -560,11 +578,16 @@ def run_discovery_refusal_cases(work, exe):
         for quiet in (valid, cue, beside_cue, folder / "unrelated.bin"):
             assert not any(str(quiet) in row for row in lines), (quiet, result)
         found = {}
-        for path in (cooked, foreign, damaged):
+        for path in (cooked, foreign, damaged, header, *refused):
             rows = [row for row in lines if str(path) in row]
             assert len(rows) == 1, (path, language, result)
             found[path] = rows[0]
-        assert len(lines) == 3, result
+        assert len(lines) == 6, result
+        # A container reader's reason, whole and without the path said twice, in the player's language.
+        for path, reason in refused.items():
+            wanted = f"disc setup: {path} was left out: {catalog_text(language, reason)}"
+            assert found[path] == wanted, (language, wanted, found[path])
+        assert found[header].startswith(f"disc setup: {header} was left out: the .chd cannot be read ("), found[header]
         # The verifier's own reason, in the player's language; never that it is another game's.
         start, _, reason = found[damaged].partition(" was left out: ")
         assert start == f"disc setup: {damaged}" and reason.strip(), (language, found[damaged])

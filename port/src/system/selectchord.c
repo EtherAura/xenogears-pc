@@ -1,9 +1,8 @@
 /*
  * Select as the port's chord button (selectchord.h; xg-mrj.6).
  *
- * Threads: the game thread only (pad.c's vblank). Host state: the player's
- * hands, not the game's, so never in a save state; a load starts from no
- * Select held back, as pad.c's own edges do.
+ * Only the game thread touches hold, at pad.c's vblank and on a load with
+ * the game parked. This live input never goes into a save state.
  */
 
 #include "selectchord.h"
@@ -33,9 +32,16 @@ static struct {
     unsigned last; /* the live buttons at the last vblank */
     unsigned kept; /* the other buttons of a chord, kept from the game until let go */
     int pending;   /* Select is down and kept from the game */
-    int chord;     /* ... and another button made it a chord */
+    int chord;     /* a chord or a load has consumed this press */
     int tap;       /* vblanks left of a lone Select handed to the game after its release */
 } hold;
+
+void selectChordStateLoaded(void) {
+    /* Keep held buttons hidden and preserve their edges. Treat the old
+     * Select as a chord so even heldAfterMenu's first zero starts no tap. */
+    hold.tap = 0;
+    if (hold.pending) hold.chord = 1;
+}
 
 static int holding(void) {
     return (speedControlHoldsSelect != NULL && speedControlHoldsSelect()) ||

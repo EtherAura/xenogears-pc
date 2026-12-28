@@ -188,7 +188,7 @@ void pcGameplaySetRewardMultiplier(int reward, int percent) {
  * chain (battle event op 0x24). Every other start (field script ops 0x71 and
  * EX 0x84, chained battles, the debug selector) is scripted. The roll and the
  * script ops exclude each other (both need playMusicAuthorized, both clear
- * it), and a roll always leads into its battle. */
+ * it). A soft reset can interrupt the wait for the battle. */
 static int pendingRandomConfig = -1;
 static int battleClass = GAMEPLAY_BATTLE_SCRIPTED;
 
@@ -212,6 +212,11 @@ int pcGameplayTurnOrder(void) {
 /* A retried battle (port/src/game/main/retry.c) starts like a chained one
  * but keeps the class of the battle it repeats. */
 static int retryKeepsClass;
+
+void pcGameplayBattleReset(void) {
+    pendingRandomConfig = -1;
+    retryKeepsClass = 0;
+}
 
 /* Optional hooks for memory translation and achievements across battle retry
  * (weak: standalone gameplay tests link this file without them). */

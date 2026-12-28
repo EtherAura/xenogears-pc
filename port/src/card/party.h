@@ -2,10 +2,10 @@
 #define PORT_CARD_PARTY_H
 
 /*
- * A party record (xg-htn.35.143, party vs party): one side's party for a
- * versus battle, packed from a memory-card save (saves.h) and 1-3
- * members chosen from those who joined. Each player packs their own from a
- * save on their own machine; online, the record is what one machine sends
+ * A party record (xg-htn.35.143, party vs party) holds 1-3 members chosen
+ * from those who joined, packed from a memory-card save (saves.h) or the
+ * running game. For party vs party each player packs their own from a save
+ * on their own machine. Online, the record is what one machine sends
  * the other, so it is fixed in layout and free of pointers: the PS1's own
  * records, byte for byte (little-endian, as every target is), and the same
  * bytes on Linux and Windows (only byte arrays: no padding).
@@ -30,16 +30,20 @@
 #include <stdint.h>
 #include "party_record.h"
 
+#ifndef __cplusplus
+#include "main/game_state.h"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Why a pack or a check refused (xgPartyPack, xgPartyCheck return one). */
+/* Why a pack or a check refused (xgPartyPack, xgPartyPackGame, xgPartyCheck return one). */
 enum {
     XG_PARTY_OK = 0,
-    XG_PARTY_BAD_SAVE,       /* pack: not a complete save (its checksum) */
+    XG_PARTY_BAD_SAVE,       /* incomplete save (its checksum) or no game loaded */
     XG_PARTY_NO_CODES,       /* no character-code table (the disc could not be read) */
-    XG_PARTY_NOT_JOINED,     /* pack: a member who has not joined in that save */
+    XG_PARTY_NOT_JOINED,     /* a member who has not joined */
     XG_PARTY_BAD_HEADER,     /* format, size, flags or a reserved byte */
     XG_PARTY_BAD_REGION,     /* packed for the other region's game */
     XG_PARTY_BAD_MEMBERS,    /* 1-3 ids 0-10, no repeats, no gaps; nothing in an unused slot */
@@ -77,6 +81,14 @@ typedef struct {
  * (why may be NULL). */
 int xgPartyPack(XgPartyRecord* out, const uint8_t* block, const int members[XG_PARTY_MEMBERS],
                 const uint8_t* codes, XgPartyWhy* why);
+
+#ifndef __cplusplus
+/* As xgPartyPack, from the running game with no checksum to test. Its names
+ * are already text (only through the first zero), checked against codes.
+ * Gear parts come from the start of each member's full Gear record. */
+int xgPartyPackGame(XgPartyRecord* out, const GameState* state, const int members[XG_PARTY_MEMBERS],
+                    const uint8_t* codes, XgPartyWhy* why);
+#endif
 
 /* A checked save's battle item counts, indexed by item ID minus one. */
 int xgPartyReadItems(const uint8_t* block, uint8_t counts[XG_PARTY_ITEMS]);

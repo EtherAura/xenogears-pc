@@ -26,6 +26,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "cd_internal.h"
+#include "../system/l10n.h" /* N_: the reasons, translated where they are shown (setup.c) */
 
 #include "../../third_party/libchdr/include/libchdr/cdrom.h"
 #include "../../third_party/libchdr/include/libchdr/chd.h"
@@ -119,25 +120,25 @@ static int chdOpen(CdContainer* c, char* why, size_t size) {
     uint32_t got = 0;
     if (chd_get_metadata(c->chd, GDROM_TRACK_METADATA_TAG, 0, meta, sizeof meta, &got, NULL, NULL) == CHDERR_NONE ||
         chd_get_metadata(c->chd, GDROM_OLD_METADATA_TAG, 0, meta, sizeof meta, &got, NULL, NULL) == CHDERR_NONE) {
-        say(why, size, "the .chd is a GD-ROM, not a PlayStation CD");
+        say(why, size, N_("the .chd is a GD-ROM, not a PlayStation CD"));
         return 0;
     }
     uint32_t tag = CDROM_TRACK_METADATA2_TAG;
     if (chd_get_metadata(c->chd, tag, 0, meta, sizeof meta, &got, NULL, NULL) != CHDERR_NONE) {
         tag = CDROM_TRACK_METADATA_TAG;
         if (chd_get_metadata(c->chd, tag, 0, meta, sizeof meta, &got, NULL, NULL) != CHDERR_NONE) {
-            say(why, size, "the .chd holds no CD (a hard disk's or a DVD's image: make one with chdman createcd)");
+            say(why, size, N_("the .chd holds no CD (a hard disk's or a DVD's image: make one with chdman createcd)"));
             return 0;
         }
     }
     if (h == NULL || h->hunkbytes == 0 || h->hunkbytes % CD_FRAME_SIZE != 0 || h->hunkbytes > (1u << 24)) {
-        say(why, size, "the .chd's hunks are not whole CD frames");
+        say(why, size, N_("the .chd's hunks are not whole CD frames"));
         return 0;
     }
     c->framesPerHunk = (int)(h->hunkbytes / CD_FRAME_SIZE);
     c->hunk = malloc(h->hunkbytes);
     if (c->hunk == NULL) {
-        say(why, size, "out of memory opening the .chd");
+        say(why, size, N_("out of memory opening the .chd"));
         return 0;
     }
     c->hunkAt = -1;
@@ -174,12 +175,12 @@ static int chdOpen(CdContainer* c, char* why, size_t size) {
         c->first[c->trackCount++] = (int)frame;
         frame += count + (CD_TRACK_PADDING - count % CD_TRACK_PADDING) % CD_TRACK_PADDING;
         if (frame > frames + CD_TRACK_PADDING || frame > 0x7FFFFFFF) {
-            say(why, size, "the .chd's tracks run past its end");
+            say(why, size, N_("the .chd's tracks run past its end"));
             return 0;
         }
     }
     if (c->trackCount == 0) {
-        say(why, size, "the .chd has no tracks");
+        say(why, size, N_("the .chd has no tracks"));
         return 0;
     }
     return 1;
@@ -223,13 +224,13 @@ static int pbpOpen(CdContainer* c, int disc, char* why, size_t size) {
     uint8_t head[0x28];
     if (fseek64(c->fp, 0, SEEK_END) != 0 || (c->fileBytes = ftell64(c->fp)) <= 0 ||
         !readAt(c->fp, 0, head, sizeof head)) {
-        say(why, size, "the .pbp cannot be read");
+        say(why, size, N_("the .pbp cannot be read"));
         return 0;
     }
     int64_t psar = le32(head + 0x24);
     uint8_t magic[16];
     if (psar <= 0 || psar + (int64_t)sizeof magic > c->fileBytes || !readAt(c->fp, psar, magic, sizeof magic)) {
-        say(why, size, "the .pbp holds no PlayStation disc");
+        say(why, size, N_("the .pbp holds no PlayStation disc"));
         return 0;
     }
     int64_t iso = psar;
@@ -237,7 +238,7 @@ static int pbpOpen(CdContainer* c, int disc, char* why, size_t size) {
     if (memcmp(magic, "PSTITLEIMG000000", 16) == 0) {
         uint8_t offsets[PBP_DISCS * 4];
         if (!readAt(c->fp, psar + 0x200, offsets, sizeof offsets)) {
-            say(why, size, "the .pbp's list of discs cannot be read");
+            say(why, size, N_("the .pbp's list of discs cannot be read"));
             return 0;
         }
         int count = 0;
@@ -249,8 +250,8 @@ static int pbpOpen(CdContainer* c, int disc, char* why, size_t size) {
         }
         c->discs = count;
         if (count == 0 || iso == 0) {
-            say(why, size, count == 0 ? "the .pbp lists no discs" : "the .pbp holds %d discs, not a disc %d", count,
-                disc);
+            say(why, size, count == 0 ? N_("the .pbp lists no discs") : "the .pbp holds %d discs, not a disc %d",
+                count, disc);
             return 0;
         }
         if (!readAt(c->fp, iso, magic, sizeof magic)) magic[0] = 0;
@@ -259,12 +260,12 @@ static int pbpOpen(CdContainer* c, int disc, char* why, size_t size) {
         return 0;
     }
     if (memcmp(magic, "PSISOIMG0000", 12) != 0) {
-        say(why, size, "the .pbp holds no PlayStation disc (a PSP game, or a kind of .pbp the port does not read)");
+        say(why, size, N_("the .pbp holds no PlayStation disc (a PSP game, or a kind of .pbp the port does not read)"));
         return 0;
     }
     uint8_t toc[0x3FC];
     if (iso + 0x100000 > c->fileBytes || !readAt(c->fp, iso + 0x800, toc, sizeof toc)) {
-        say(why, size, "the .pbp's disc is cut short");
+        say(why, size, N_("the .pbp's disc is cut short"));
         return 0;
     }
     /* The table of contents: the lead-out and each track. A PlayStation Store copy is encrypted here. */
@@ -286,31 +287,31 @@ static int pbpOpen(CdContainer* c, int disc, char* why, size_t size) {
         }
     }
     if (bad || count == 0 || starts[0] != 0 || leadOut <= starts[count - 1]) {
-        say(why, size, "the .pbp's disc is encrypted (a PlayStation Store copy) or damaged: make a .cue/.bin image of "
-                       "your disc instead");
+        say(why, size, N_("the .pbp's disc is encrypted (a PlayStation Store copy) or damaged: make a .cue/.bin image "
+                          "of your disc instead"));
         return 0;
     }
     c->blockCount = (leadOut + PBP_BLOCK_SECTORS - 1) / PBP_BLOCK_SECTORS;
     if (c->blockCount > (0x100000 - 0x4000) / 32) {
-        say(why, size, "the .pbp's disc is larger than its index");
+        say(why, size, N_("the .pbp's disc is larger than its index"));
         return 0;
     }
     c->index = malloc((size_t)c->blockCount * 32);
     c->packed = malloc(PBP_BLOCK + 0x100);
     c->block = malloc(PBP_BLOCK);
     if (c->index == NULL || c->packed == NULL || c->block == NULL) {
-        say(why, size, "out of memory opening the .pbp");
+        say(why, size, N_("out of memory opening the .pbp"));
         return 0;
     }
     if (!readAt(c->fp, iso + 0x4000, c->index, (size_t)c->blockCount * 32)) {
-        say(why, size, "the .pbp's block index cannot be read");
+        say(why, size, N_("the .pbp's block index cannot be read"));
         return 0;
     }
     c->blocksAt = iso + 0x100000;
     c->blockAt = -1;
     const uint8_t* last = c->index + (size_t)(c->blockCount - 1) * 32;
     if (c->blocksAt + le32(last) + (last[4] | last[5] << 8) > c->fileBytes) {
-        say(why, size, "the .pbp's disc is cut short");
+        say(why, size, N_("the .pbp's disc is cut short"));
         return 0;
     }
     for (int i = 0; i < count; i++) {
@@ -327,8 +328,8 @@ static int pbpOpen(CdContainer* c, int disc, char* why, size_t size) {
     uint8_t sector[CD_RAW_SECTOR];
     static const uint8_t sync[12] = {0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0};
     if (!cdContainerRead(c, 0, 0, sector) || memcmp(sector, sync, sizeof sync) != 0) {
-        say(why, size, "the .pbp's disc does not unpack (encrypted, as a PlayStation Store copy is, or damaged): "
-                       "make a .cue/.bin image of your disc instead");
+        say(why, size, N_("the .pbp's disc does not unpack (encrypted, as a PlayStation Store copy is, or damaged): "
+                          "make a .cue/.bin image of your disc instead"));
         return 0;
     }
     return 1;
@@ -361,7 +362,7 @@ static int pbpRead(CdContainer* c, int track, int sector, uint8_t* out) {
 /* ---- either ---- */
 
 CdContainer* cdContainerOpen(FILE* fp, int disc, char* why, size_t size) {
-    say(why, size, "not a .chd or .pbp disc image");
+    say(why, size, N_("not a .chd or .pbp disc image"));
     int kind = cdContainerKind(fp);
     if (kind == CD_CONTAINER_NONE) {
         if (fp != NULL) fclose(fp);
@@ -369,7 +370,7 @@ CdContainer* cdContainerOpen(FILE* fp, int disc, char* why, size_t size) {
     }
     CdContainer* c = calloc(1, sizeof *c);
     if (c == NULL) {
-        say(why, size, "out of memory opening the disc image");
+        say(why, size, N_("out of memory opening the disc image"));
         fclose(fp);
         return NULL;
     }

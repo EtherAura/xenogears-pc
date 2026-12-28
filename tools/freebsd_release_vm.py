@@ -24,9 +24,14 @@ Even with every virsh call hanging this takes 170 s at most (20 s for the reques
 10 s for a look at the guest when that failed); the log says so when the guest may still be on. SIGKILL cannot be
 handled and leaves the guest on, so a caller sends SIGTERM first and gives the cleanup 180 s before it. Only a virsh
 start under way ends before the cleanup begins: it normally returns at once, but one that hangs adds up to its own limit
-of 120 s, which takes 300 s to cover. Such a start may take effect later still, so the cleanup then watches the guest
-for 60 s of its 170 s before it takes "shut off" for an answer, and asks a guest that came on after the request once
-more.
+of 120 s, which takes 300 s to cover.
+
+A virsh start that timed out or ended with an error may have taken effect all the same, or do so later (libvirt lost
+after the request was sent). The cleanup then watches the guest for 60 s of its 170 s before it takes "shut off" for an
+answer, asks a guest that came on after the request to shut down, and asks again every 20 s while it stays on: seconds
+after its boot a guest may ignore a request. Only a guest seen to be off just before the start is taken for this run's
+in this way. One that was on already, as that look or virsh's refusal to start it tells, is somebody else's and gets no
+power command.
 """
 from __future__ import annotations
 
@@ -66,6 +71,10 @@ LOCK = Path.home() / ".cache/xenogears-freebsd-builder.lock"
 BUSY = 75
 # What an overlay may replace: packaging files and the port's install and link rules, never a source file.
 OVERLAY_ALLOWED = ("packaging/", "port/cmake/deb.cmake", "port/CMakeLists.txt")
+# How virsh and libvirt word the refusal to start a guest that is on ("Domain is already active", "domain is already
+# running"). Matched loosely: a refusal taken for a lost start would shut down somebody else's guest.
+ALREADY_ON = ("already active", "already running")
+ASK_AGAIN = 20  # seconds between the shutdown requests to a guest whose start timed out or failed
 
 
 class BuildError(Exception):
@@ -161,8 +170,10 @@ class Guest:
     def __init__(self, config: dict, log):
         self.config = config
         self.log = log
-        self.booted = False
-        self.unsure = False  # booted by a start that timed out: the guest may be off, and come on later
+        self.booted = False  # this run started the guest, or may have
+        # How a start ended that may have taken effect or not ("timed out", "failed"): the guest may be off, and come
+        # on later. Empty after a start that returned normally.
+        self.unsure = ""
 
     def virsh(self, *args: str, whole: bool = False, timeout: float = 120) -> subprocess.CompletedProcess:
         # In a session of its own: a signal to the driver's process group must not end a power command. Untranslated:
@@ -198,8 +209,13 @@ class Guest:
                 # Not cut short by a signal: the guest could come on with nobody to shut it down.
                 try:
                     self.virsh("start", domain, whole=True)
-                except subprocess.TimeoutExpired:
-                    self.booted = self.unsure = True  # it may still have taken effect, or do so later
+                except (BuildError, subprocess.TimeoutExpired) as error:
+                    # It may still have taken effect, or do so later: virsh may have lost libvirt after the request.
+                    # Not so when the guest was on before it, as the look above or virsh's refusal tells: then it is
+                    # somebody else's. (An OSError is not caught: virsh could not be run, and nothing was started.)
+                    if state == "shut off" and not any(words in str(error).lower() for words in ALREADY_ON):
+                        self.booted = True
+                        self.unsure = "timed out" if isinstance(error, subprocess.TimeoutExpired) else "failed"
                     raise
                 self.booted = True
                 self.log(f"started the guest {domain} (it was {state})")
@@ -221,19 +237,22 @@ class Guest:
             return "", str(error)
 
     def down(self) -> None:
-        """Shut down a guest this run started, within 170 s whatever virsh does (the docstring above). Only the state
-        "shut off" counts as off. Nothing is logged before the hard stop: a log that fails must not prevent it."""
+        """Shut down a guest this run started or may have started, within 170 s whatever virsh does (the docstring
+        above). Only the state "shut off" counts as off. Nothing is logged before the hard stop: a log that fails must
+        not prevent it."""
         STOP.closing = True
         if not self.booted:
             return
         begun = time.monotonic()
         end = begun + 170
-        # A start that timed out may still take effect after a look that says "shut off": only a look from here on
-        # settles it. 60 s, on top of the 120 s the start had, are half of the wait below: a guest that comes on at the
-        # end of them still has the other half to shut down in before the hard stop.
+        # A start that timed out or failed may still take effect after a look that says "shut off": only a look from
+        # here on settles it. 60 s are half of the wait below: a guest that comes on at the end of them still has the
+        # other half to shut down in before the hard stop. Such a guest may be seen on seconds after its boot, too early
+        # to heed a request, so it is asked again every ASK_AGAIN seconds of the wait. After an ordinary start one
+        # request is enough.
         settled = begun + (60 if self.unsure else 0)
         _, refused = self.attempt("shutdown", 20)  # the guest may have got a request that failed: it has its time too
-        asked = time.monotonic()
+        asked = last = time.monotonic()  # the first request the guest was on for, as far as is known, and the latest
         wait = min(asked + 120, end - 30)
         missed = self.unsure and bool(refused)  # the guest may have been off when it was asked
         seen_on = False
@@ -241,7 +260,7 @@ class Guest:
         while (left := wait - (now := time.monotonic())) > 0:
             state, error = self.attempt("domstate", min(10, left))
             if state == "shut off" and now >= settled:
-                self.log("the guest is off: its start timed out, and it was not seen on after that"
+                self.log(f"the guest is off: its start {self.unsure}, and it was not seen on after that"
                          if self.unsure and not seen_on else "shut the guest down again")
                 return
             if state:
@@ -250,10 +269,11 @@ class Guest:
                     missed = True
                 else:
                     seen_on = True
-                    if missed:
-                        missed = False
+                    if missed or self.unsure and time.monotonic() - last >= ASK_AGAIN:
                         _, refused = self.attempt("shutdown", min(20, max(wait - time.monotonic(), 0)))
-                        asked = time.monotonic()
+                        last = time.monotonic()
+                        asked = last if missed else asked
+                        missed = False
                     found = (f"the guest did not shut down in {round(wait - asked)} s"
                              + (f" ({refused})" if refused else ""))
             else:

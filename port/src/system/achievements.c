@@ -142,6 +142,7 @@ typedef struct {
     int64_t unlockTime;
     char username[128];
     int inFlight;
+    int unsaved;
 } PendingUnlock;
 
 static struct {
@@ -184,7 +185,8 @@ static struct {
 
     uint8_t* loadedProgress;
     size_t loadedProgressSize;
-    int loadedProgressSeen;
+    int loadedProgressDeferred;
+    char deferredHash[33];
 
     uint8_t* retryProgress;
     size_t retryProgressSize;
@@ -193,6 +195,8 @@ static struct {
     PendingUnlock pending[PENDING_MAX_ENTRIES];
     int pendingCount;
     int pendingLoaded;
+    PendingUnlock pendingRemoved[PENDING_MAX_ENTRIES];
+    int pendingRemovedCount;
 
     AchievementsStatusKind statusKind;
     AchievementsResult lastError;
@@ -208,6 +212,8 @@ static struct {
     char discHashOverride[33];
     char testDataDir[1024];
     int tokenReadOnly;
+    int failFileRead;
+    int failFileWrite;
     AchievementsReplyFn testReply;
 #endif
 } A
@@ -300,7 +306,8 @@ static void clearLoadedProgress(void) {
     free(A.loadedProgress);
     A.loadedProgress = NULL;
     A.loadedProgressSize = 0;
-    A.loadedProgressSeen = 0;
+    A.loadedProgressDeferred = 0;
+    A.deferredHash[0] = '\0';
 }
 
 static void clearRetryProgress(void) {
@@ -369,6 +376,9 @@ static void syncParentDir(const char* path) {
 #endif
 
 static int writeFileAtomic(const char* path, const void* data, size_t size) {
+#if XG_TEST_HOOKS
+    if (A.failFileWrite) return 0;
+#endif
     if (path == NULL || path[0] == '\0') return 0;
     char tmp[1280];
 #ifdef _WIN32
@@ -412,6 +422,9 @@ static int writeFileAtomic(const char* path, const void* data, size_t size) {
 static int readRegularFile(const char* path, uint8_t** outData, size_t* outSize, size_t maxBytes, int requirePrivate) {
     if (outData != NULL) *outData = NULL;
     if (outSize != NULL) *outSize = 0;
+#if XG_TEST_HOOKS
+    if (A.failFileRead) return 0;
+#endif
     if (path == NULL || path[0] == '\0') return 0;
 #ifdef _WIN32
     size_t sz = 0;
@@ -650,14 +663,11 @@ static void pendingClose(PendingFile* file) {
     free(file);
 }
 
-static void pendingSave(const PendingFile* file) {
-    if (file->count == 0) {
-        SDL_RemovePath(file->path);
-        return;
-    }
+static int pendingSave(const PendingFile* file) {
+    if (file->count == 0) return SDL_RemovePath(file->path);
     size_t cap = 64u + (size_t)file->count * 200u;
     char* buf = (char*)malloc(cap);
-    if (buf == NULL) return;
+    if (buf == NULL) return 0;
     size_t len = (size_t)snprintf(buf, cap, "# achievements pending 1\n");
     for (int i = 0; i < file->count; i++) {
         const PendingUnlock* e = &file->rows[i];
@@ -665,12 +675,13 @@ static void pendingSave(const PendingFile* file) {
                          (long long)e->unlockTime, e->username);
         if (n <= 0 || (size_t)n >= cap - len) {
             free(buf);
-            return;
+            return 0;
         }
         len += (size_t)n;
     }
-    (void)writeFileAtomic(file->path, buf, len);
+    int ok = writeFileAtomic(file->path, buf, len);
     free(buf);
+    return ok;
 }
 
 static int pendingIndex(const PendingUnlock* rows, int count, const char* hash, uint32_t id, const char* username) {
@@ -763,61 +774,121 @@ static PendingFile* pendingOpen(void) {
     return file;
 }
 
-/* Remove only rows selected from our own queue. A newer unlock under the
- * same key may have replaced an expired one while this window was open. */
+static int pendingExpired(const PendingUnlock* e, int64_t now) {
+    return e->unlockTime <= 0 || (now > e->unlockTime && now - e->unlockTime > PENDING_MAX_AGE_SECS);
+}
+
+/* Keep failed removals out of the live queue, even if our first successful
+ * read comes after the server has confirmed a local unlock. */
+static void pendingRememberRemoval(const PendingUnlock* e) {
+    int i = pendingIndex(A.pendingRemoved, A.pendingRemovedCount, e->discHash, e->id, e->username);
+    if (i < 0) {
+        if (A.pendingRemovedCount == PENDING_MAX_ENTRIES) return;
+        i = A.pendingRemovedCount++;
+    } else if (A.pendingRemoved[i].unlockTime >= e->unlockTime) {
+        return;
+    }
+    A.pendingRemoved[i] = *e;
+}
+
+static int pendingNeedsSave(void) {
+    if (A.pendingRemovedCount) return 1;
+    for (int i = 0; i < A.pendingCount; i++) {
+        if (A.pending[i].unsaved) return 1;
+    }
+    return 0;
+}
+
+/* Import the disk queue only on the first successful read. Every write
+ * starts from a fresh locked copy and applies only our outstanding changes.
+ * Another process may have confirmed any of the other rows in A.pending. */
+static void pendingSync(void) {
+    if (A.pendingLoaded && !pendingNeedsSave()) return;
+    PendingFile* file = pendingOpen();
+    if (file == NULL) return;
+
+    int64_t now = (int64_t)time(NULL);
+    int dst = 0;
+    for (int i = 0; i < file->count; i++) {
+        const PendingUnlock* e = &file->rows[i];
+        if (!A.pendingLoaded && pendingExpired(e, now)) {
+            pendingRememberRemoval(e);
+            continue;
+        }
+        /* A newer unlock may have replaced an expired one under the same key. */
+        int j = pendingIndex(A.pendingRemoved, A.pendingRemovedCount, e->discHash, e->id, e->username);
+        if (j >= 0 && e->unlockTime <= A.pendingRemoved[j].unlockTime) continue;
+        if (!A.pendingLoaded) {
+            /* Merge without resetting inFlight on rows earned while storage was unavailable. */
+            pendingAddMemory(A.pending, &A.pendingCount, e->discHash, e->id, e->unlockTime, e->username);
+        }
+        if (dst != i) file->rows[dst] = *e;
+        dst++;
+    }
+    A.pendingLoaded = 1;
+    int changed = dst != file->count;
+    file->count = dst;
+
+    uint8_t added[PENDING_MAX_ENTRIES] = {0};
+    for (int i = 0; i < A.pendingCount; i++) {
+        PendingUnlock* e = &A.pending[i];
+        if (!e->unsaved) continue;
+        if (pendingIndex(file->rows, file->count, e->discHash, e->id, e->username) >= 0) {
+            e->unsaved = 0;
+        } else if (file->count < PENDING_MAX_ENTRIES) {
+            file->rows[file->count++] = *e;
+            added[i] = 1;
+            changed = 1;
+        }
+    }
+    if (!changed || pendingSave(file)) {
+        A.pendingRemovedCount = 0;
+        for (int i = 0; i < A.pendingCount; i++) {
+            if (added[i]) A.pending[i].unsaved = 0;
+        }
+    }
+    pendingClose(file);
+}
+
 static void pendingRemoveRows(const uint8_t* remove) {
     if (!memchr(remove, 1, (size_t)A.pendingCount)) return;
-    PendingFile* file = pendingOpen();
-    int changed = 0;
     int dst = 0;
     for (int i = 0; i < A.pendingCount; i++) {
-        const PendingUnlock* e = &A.pending[i];
-        if (!remove[i]) {
-            if (dst != i) A.pending[dst] = *e;
+        if (remove[i]) {
+            pendingRememberRemoval(&A.pending[i]);
+        } else {
+            if (dst != i) A.pending[dst] = A.pending[i];
             dst++;
-        } else if (file != NULL) {
-            int j = pendingIndex(file->rows, file->count, e->discHash, e->id, e->username);
-            if (j >= 0 && file->rows[j].unlockTime <= e->unlockTime) {
-                file->count--;
-                memmove(&file->rows[j], &file->rows[j + 1], (size_t)(file->count - j) * sizeof *e);
-                changed = 1;
-            }
         }
     }
     A.pendingCount = dst;
-    if (file != NULL) {
-        if (changed) pendingSave(file);
-        pendingClose(file);
-    }
+    /* Shutdown collects all completed awards before its final write. */
+    if (!atomic_load_explicit(&A.stopping, memory_order_acquire)) pendingSync();
 }
 
 static void pendingPruneExpired(int64_t now) {
     uint8_t remove[PENDING_MAX_ENTRIES] = {0};
     for (int i = 0; i < A.pendingCount; i++) {
-        const PendingUnlock* e = &A.pending[i];
-        remove[i] = e->unlockTime <= 0 || (now > e->unlockTime && now - e->unlockTime > PENDING_MAX_AGE_SECS);
+        remove[i] = pendingExpired(&A.pending[i], now);
     }
     pendingRemoveRows(remove);
 }
 
 static void pendingLoad(void) {
-    if (A.pendingLoaded) return;
-    A.pendingLoaded = 1;
-    PendingFile* file = pendingOpen();
-    if (file == NULL) return;
-    A.pendingCount = file->count;
-    memcpy(A.pending, file->rows, (size_t)file->count * sizeof *file->rows);
-    pendingClose(file);
-    pendingPruneExpired((int64_t)time(NULL));
+    if (!A.pendingLoaded) pendingSync();
+}
+
+static void pendingReset(void) {
+    A.pendingCount = 0;
+    A.pendingLoaded = 0;
+    A.pendingRemovedCount = 0;
 }
 
 static void pendingRecord(const char* hash, uint32_t id, int64_t unlockTime, const char* username) {
-    pendingLoad();
-    if (!pendingAddMemory(A.pending, &A.pendingCount, hash, id, unlockTime, username)) return;
-    PendingFile* file = pendingOpen();
-    if (file == NULL) return;
-    if (pendingAddMemory(file->rows, &file->count, hash, id, unlockTime, username)) pendingSave(file);
-    pendingClose(file);
+    if (pendingAddMemory(A.pending, &A.pendingCount, hash, id, unlockTime, username)) {
+        A.pending[A.pendingCount - 1].unsaved = 1;
+    }
+    pendingSync();
 }
 
 static void pendingRemoveForUser(uint32_t id, const char* username) {
@@ -918,6 +989,25 @@ static int enqueueHttpRequest(const rc_api_request_t* request, rc_client_server_
     return 1;
 }
 
+/* If the queue cannot be read at game load, remember the server's confirmations
+ * now. By the time the file is readable the flags may include local unlocks. */
+static void pendingRememberServerUnlocks(const char* username) {
+    rc_client_achievement_list_t* list = rc_client_create_achievement_list(
+        A.client, RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE, RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
+    if (list == NULL) return;
+    int64_t now = (int64_t)time(NULL);
+    for (uint32_t b = 0; b < list->num_buckets; b++) {
+        const rc_client_achievement_bucket_t* bucket = &list->buckets[b];
+        for (uint32_t i = 0; i < bucket->num_achievements; i++) {
+            const rc_client_achievement_t* ach = bucket->achievements[i];
+            if (ach->unlocked) {
+                pendingAddMemory(A.pendingRemoved, &A.pendingRemovedCount, A.activeHash, ach->id, now, username);
+            }
+        }
+    }
+    rc_client_destroy_achievement_list(list);
+}
+
 /* Only at successful game load, before the first frame, do the unlock flags
  * reflect the server's list. Media changes and repeat logins keep local unlocks. */
 static void pendingPruneAlreadyUnlocked(void) {
@@ -925,6 +1015,7 @@ static void pendingPruneAlreadyUnlocked(void) {
     const rc_client_user_t* u = rc_client_get_user_info(A.client);
     if (u == NULL || u->username == NULL) return;
     pendingLoad();
+    if (!A.pendingLoaded) pendingRememberServerUnlocks(u->username);
     uint8_t remove[PENDING_MAX_ENTRIES] = {0};
     for (int i = 0; i < A.pendingCount; i++) {
         const PendingUnlock* e = &A.pending[i];
@@ -941,7 +1032,7 @@ void achievementsFlushPending(void) {
     const rc_client_user_t* u = rc_client_get_user_info(A.client);
     if (u == NULL || u->username == NULL || u->token == NULL || u->token[0] == '\0') return;
 
-    pendingLoad();
+    pendingSync();
     int64_t now = (int64_t)time(NULL);
     pendingPruneExpired(now);
 
@@ -1790,6 +1881,25 @@ static int awardResponseShouldDropPending(const rc_api_server_response_t* resp) 
     return drop;
 }
 
+/* Account for completed awards even when shutdown precludes delivering the
+ * response to the client. Only the game thread processes worker replies. */
+static rc_api_server_response_t processReply(const HttpJob* job) {
+    rc_api_server_response_t resp = {0};
+    if (job->transportOk) {
+        resp.http_status_code = job->answer.status;
+        resp.body = job->answer.bytes != NULL ? (const char*)job->answer.bytes : "";
+        resp.body_length = job->answer.size;
+    } else {
+        resp.http_status_code = RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
+    }
+    if (job->isReplay) pendingClearInFlight(job->awardId);
+    if (job->awardId != 0 && job->transportOk && awardResponseShouldDropPending(&resp)) {
+        const rc_client_user_t* u = rc_client_get_user_info(A.client);
+        pendingRemoveForUser(job->awardId, u != NULL ? u->username : NULL);
+    }
+    return resp;
+}
+
 static void drainCompleted(void) {
     if (A.lock == NULL) return;
     drainBadgeCompleted();
@@ -1804,26 +1914,8 @@ static void drainCompleted(void) {
         list = job->next;
         if (A.client != NULL && job->generation == A.generation &&
             !atomic_load_explicit(&A.stopping, memory_order_acquire)) {
-            rc_api_server_response_t resp;
-            memset(&resp, 0, sizeof resp);
-            if (job->transportOk) {
-                resp.http_status_code = job->answer.status;
-                resp.body = job->answer.bytes != NULL ? (const char*)job->answer.bytes : "";
-                resp.body_length = job->answer.size;
-            } else {
-                resp.http_status_code = RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
-            }
-            if (job->isReplay) {
-                pendingClearInFlight(job->awardId);
-                if (job->transportOk && awardResponseShouldDropPending(&resp)) {
-                    const rc_client_user_t* u = rc_client_get_user_info(A.client);
-                    pendingRemoveForUser(job->awardId, u != NULL ? u->username : NULL);
-                }
-            } else {
-                if (job->awardId != 0 && job->transportOk && awardResponseShouldDropPending(&resp)) {
-                    const rc_client_user_t* u = rc_client_get_user_info(A.client);
-                    pendingRemoveForUser(job->awardId, u != NULL ? u->username : NULL);
-                }
+            rc_api_server_response_t resp = processReply(job);
+            if (!job->isReplay) {
                 /* Guard against upstream rcheevos dereferencing client->game inside
                  * rc_client_award_achievement_callback if the game changed or unloaded while
                  * the award HTTP request was still in flight, while still freeing callback_data. */
@@ -1976,6 +2068,8 @@ static void unlinkAsync(AsyncCtx* ctx) {
     }
 }
 
+static void applyLoadedProgress(void);
+
 static void RC_CCONV onAsyncDone(int result, const char* error_message, rc_client_t* client, void* userdata) {
     (void)client;
     AsyncCtx* ctx = (AsyncCtx*)userdata;
@@ -1995,8 +2089,13 @@ static void RC_CCONV onAsyncDone(int result, const char* error_message, rc_clien
             achievementsFlushPending();
         } else {
             memcpy(A.activeHash, hash, sizeof A.activeHash);
-            if (kind == ASYNC_LOAD_GAME) pendingPruneAlreadyUnlocked();
+            if (kind == ASYNC_LOAD_GAME) {
+                pendingPruneAlreadyUnlocked();
+                if (A.loadedProgressDeferred) applyLoadedProgress();
+            }
         }
+    } else if (kind != ASYNC_CHANGE_MEDIA && A.loadedProgressDeferred) {
+        clearLoadedProgress();
     }
     if (cb != NULL) {
         cb(mapResult(result), result, error_message != NULL ? error_message : "", user);
@@ -2045,8 +2144,7 @@ static int startClient(const char* host, uint32_t (*readFn)(uint32_t, uint8_t*, 
     A.activeHash[0] = '\0';
     A.wasStanding = 0;
     A.refusedCount = 0;
-    A.pendingCount = 0;
-    A.pendingLoaded = 0;
+    pendingReset();
     clearSavedProgress();
     clearLoadedProgress();
     clearRetryProgress();
@@ -2083,6 +2181,12 @@ void achievementsShutdown(void) {
         A.worker = NULL;
     }
 
+    /* No more replies can arrive. Honor confirmations since the last poll,
+     * then retry storage without submitting any more awards. */
+    for (HttpJob* job = A.doneHead; job != NULL; job = job->next) {
+        if (A.client != NULL && job->generation == A.generation && job->awardId != 0) processReply(job);
+    }
+    if (pendingNeedsSave()) pendingSync();
     A.generation++;
 
     while (A.badgeHead != NULL) {
@@ -2181,8 +2285,7 @@ void achievementsShutdown(void) {
     A.activeHash[0] = '\0';
     A.wasStanding = 0;
     A.refusedCount = 0;
-    A.pendingCount = 0;
-    A.pendingLoaded = 0;
+    pendingReset();
     A.statusKind = ACHIEVEMENTS_STATUS_IDLE;
     A.lastError = ACHIEVEMENTS_OK;
     A.keyStatus = ACHIEVEMENTS_KEY_OK;
@@ -2294,6 +2397,12 @@ static int currentDiscHash(char out[33]) {
     return cdDiscFingerprint != NULL && cdDiscFingerprint(out);
 }
 
+static void checkDeferredDisc(const char* hash) {
+    if (A.loadedProgressDeferred && (hash == NULL || SDL_strcasecmp(hash, A.deferredHash) != 0)) {
+        clearLoadedProgress();
+    }
+}
+
 int achievementsLoadGame(const char* hash, AchievementsCallback cb, void* user) {
     if (A.client == NULL) {
         if (cb != NULL) cb(ACHIEVEMENTS_ERR_NOT_READY, RC_INVALID_STATE, "client not ready", user);
@@ -2303,6 +2412,7 @@ int achievementsLoadGame(const char* hash, AchievementsCallback cb, void* user) 
     const char* useHash = hash;
     if (useHash == NULL || useHash[0] == '\0') {
         if (!currentDiscHash(computed)) {
+            clearLoadedProgress();
             if (cb != NULL) cb(ACHIEVEMENTS_ERR_NO_GAME, RC_NO_GAME_LOADED, "could not read disc fingerprint", user);
             return 0;
         }
@@ -2316,13 +2426,19 @@ int achievementsLoadGame(const char* hash, AchievementsCallback cb, void* user) 
     char lower[33];
     copyLowerHash(lower, useHash);
     clearSavedProgress();
-    clearLoadedProgress();
+    /* A login can precede the first available disc fingerprint. */
+    if (A.loadedProgressDeferred && !A.deferredHash[0]) {
+        memcpy(A.deferredHash, lower, sizeof A.deferredHash);
+    } else {
+        checkDeferredDisc(lower);
+    }
     clearRetryProgress();
     A.gameGeneration++;
     A.refusedCount = 0;
 
     AsyncCtx* ctx = allocAsync(cb, user, ASYNC_LOAD_GAME, lower);
     if (ctx == NULL) {
+        clearLoadedProgress();
         if (cb != NULL) cb(ACHIEVEMENTS_ERR_OTHER, RC_OUT_OF_MEMORY, "out of memory", user);
         return 0;
     }
@@ -2351,6 +2467,7 @@ int achievementsChangeMedia(const char* hash, AchievementsCallback cb, void* use
     }
     char lower[33];
     copyLowerHash(lower, hash);
+    checkDeferredDisc(lower);
     AsyncCtx* ctx = allocAsync(cb, user, ASYNC_CHANGE_MEDIA, lower);
     if (ctx == NULL) {
         if (cb != NULL) cb(ACHIEVEMENTS_ERR_OTHER, RC_OUT_OF_MEMORY, "out of memory", user);
@@ -2363,10 +2480,17 @@ int achievementsChangeMedia(const char* hash, AchievementsCallback cb, void* use
 void achievementsDiscChanged(void) {
     if (A.client == NULL || isStandingStill()) return;
     int loadState = rc_client_get_load_game_state(A.client);
-    if (!rc_client_is_game_loaded(A.client) && loadState == RC_CLIENT_LOAD_GAME_STATE_NONE) return;
+    int noGame = !rc_client_is_game_loaded(A.client) && loadState == RC_CLIENT_LOAD_GAME_STATE_NONE;
+    if (noGame && !A.loadedProgressDeferred) return;
     char hash[33];
-    if (!currentDiscHash(hash)) return;
-    if (A.activeHash[0] != '\0' && SDL_strcasecmp(hash, A.activeHash) == 0) return;
+    if (!currentDiscHash(hash)) {
+        checkDeferredDisc(NULL);
+        return;
+    }
+    if (noGame || SDL_strcasecmp(hash, A.activeHash) == 0) {
+        checkDeferredDisc(hash);
+        return;
+    }
     achievementsChangeMedia(hash, NULL, NULL);
 }
 
@@ -2520,6 +2644,7 @@ void achievementsReset(void) {
     if (A.client == NULL) return;
     if (isStandingStill() || A.wasStanding) return;
     clearSavedProgress();
+    clearLoadedProgress();
     clearRetryProgress();
     rc_client_reset(A.client);
 }
@@ -2580,7 +2705,6 @@ void achievementsStateIo(XgState* s) {
         if (xgStateOptionalIo(s, "progress", NULL, 0, ACHIEVEMENTS_MAX_PROGRESS_BYTES, &data, &sz)) {
             A.loadedProgress = data;
             A.loadedProgressSize = sz;
-            A.loadedProgressSeen = (data != NULL && sz > 0);
         }
         return;
     }
@@ -2590,29 +2714,45 @@ void achievementsStateIo(XgState* s) {
     (void)xgStateOptionalIo(s, "progress", NULL, 0, ACHIEVEMENTS_MAX_PROGRESS_BYTES, NULL, &sz);
 }
 
-void achievementsStateLoaded(void) {
-    clearRetryProgress();
+static void applyLoadedProgress(void) {
     uint8_t* data = A.loadedProgress;
     size_t sz = A.loadedProgressSize;
-    int seen = A.loadedProgressSeen;
     A.loadedProgress = NULL;
-    A.loadedProgressSize = 0;
-    A.loadedProgressSeen = 0;
+    clearLoadedProgress();
 
-    if (A.client != NULL && rc_client_is_game_loaded(A.client)) {
-        if (seen && data != NULL && sz > 0) {
-            if (!achievementsRestoreProgress(data, sz)) {
-                (void)achievementsRestoreProgress(NULL, 0);
-            }
-        } else {
-            /* Older state or capture without achievements progress: reset stale hit counters. */
-            (void)achievementsRestoreProgress(NULL, 0);
-        }
-        int standing = isStandingStill();
-        A.wasStanding = standing;
-        if (standing) snapshotProgress();
+    /* An absent or unusable chunk resets stale hit counters. */
+    if (data == NULL || sz == 0 || !achievementsRestoreProgress(data, sz)) {
+        (void)achievementsRestoreProgress(NULL, 0);
     }
     free(data);
+    A.wasStanding = isStandingStill();
+    if (A.wasStanding) snapshotProgress();
+}
+
+void achievementsStateLoaded(void) {
+    clearRetryProgress();
+    if (A.client != NULL && rc_client_is_game_loaded(A.client)) {
+        applyLoadedProgress();
+        return;
+    }
+
+    /* The game thread keeps the completed load's buffer until the matching
+     * set activates. A later LOAD replaces it, even if its chunk is absent. */
+    if (A.client != NULL && A.loadedProgress != NULL && A.loadedProgressSize > 0) {
+        for (const AsyncCtx* ctx = A.asyncHead; ctx != NULL; ctx = ctx->next) {
+            if (ctx->kind == ASYNC_LOGIN) {
+                (void)currentDiscHash(A.deferredHash);
+            } else if (ctx->kind == ASYNC_LOAD_GAME &&
+                       rc_client_get_load_game_state(A.client) != RC_CLIENT_LOAD_GAME_STATE_NONE) {
+                memcpy(A.deferredHash, ctx->mediaHash, sizeof A.deferredHash);
+            } else {
+                continue;
+            }
+            A.loadedProgressDeferred = 1;
+            return;
+        }
+    }
+    clearLoadedProgress();
 }
 
 void achievementsBattleCheckpoint(int enabled) {
@@ -2700,13 +2840,17 @@ void achievementsSetDataDirForTest(const char* dir) {
     } else {
         A.testDataDir[0] = '\0';
     }
-    A.pendingCount = 0;
-    A.pendingLoaded = 0;
+    pendingReset();
     clearBadgeCache();
 }
 
 void achievementsSetTokenReadOnlyForTest(int readOnly) {
     A.tokenReadOnly = readOnly;
+}
+
+void achievementsSetFileFailuresForTest(int failRead, int failWrite) {
+    A.failFileRead = failRead;
+    A.failFileWrite = failWrite;
 }
 
 void achievementsSetReplyForTest(AchievementsReplyFn reply) {

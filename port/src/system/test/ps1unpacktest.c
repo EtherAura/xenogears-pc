@@ -1,0 +1,335 @@
+/* A made-up program, its memory and the public stream formats around it. */
+#include <SDL3/SDL.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "system/ps1addr.h"
+#include "system/ps1unpack.h"
+
+static int checks;
+#include "test/check.h"
+
+enum { HEADER = 2048, PROGRAM = 4096, EXE = HEADER + PROGRAM, LOAD = 0x16000, LEAD = 319 };
+enum Kind { GZIP, ZLIB, ZSTD, NO_SIZE };
+static const char* const kinds[] = {"gzip", "zlib", "Zstandard", "Zstandard"};
+static const char unknown[] = "This save state is packed in a way the port does not know.";
+
+static void put32(uint8_t* p, uint32_t v) {
+    for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static void append(Ps1StateBytes* file, const void* src, size_t n) {
+    if (!n) return;
+    uint8_t* p = realloc(file->data, file->size + n);
+    if (!p) abort();
+    file->data = p;
+    if (src) memcpy(p + file->size, src, n);
+    else memset(p + file->size, 0, n);
+    file->size += n;
+}
+
+/* Stored DEFLATE and raw Zstandard blocks. The short program fits in
+ * one block, so a probe of the packed bytes alone can be misleading. */
+static Ps1StateBytes pack(enum Kind kind, const uint8_t* data, size_t size, size_t prefix) {
+    Ps1StateBytes file = {0};
+    append(&file, NULL, prefix);
+    const uint8_t gzip[] = {31, 139, 8, 0, 0, 0, 0, 0, 0, 255};
+    const uint8_t zlib[] = {0x78, 1};
+    uint8_t zstd[] = {0x28, 0xB5, 0x2F, 0xFD, 0, 0x38, 0, 0, 0};
+    if (kind == GZIP) append(&file, gzip, sizeof gzip);
+    else if (kind == ZLIB) append(&file, zlib, sizeof zlib);
+    else if (kind == NO_SIZE) append(&file, zstd, 6);
+    else {
+        zstd[4] = 0xA0;
+        put32(zstd + 5, (uint32_t)size);
+        append(&file, zstd, sizeof zstd);
+    }
+    for (size_t i = 0; i < size;) {
+        uint32_t n = size - i > 65535 ? 65535 : (uint32_t)(size - i);
+        uint8_t header[5] = {i + n == size};
+        if (kind == GZIP || kind == ZLIB) {
+            put32(header + 1, n | (~n << 16));
+            append(&file, header, 5);
+        } else {
+            put32(header, (n << 3) | header[0]);
+            append(&file, header, 3);
+        }
+        append(&file, data + i, n);
+        i += n;
+    }
+    if (kind == GZIP) {
+        uint8_t trailer[8];
+        put32(trailer, SDL_crc32(0, data, size));
+        put32(trailer + 4, (uint32_t)size);
+        append(&file, trailer, sizeof trailer);
+    } else if (kind == ZLIB) {
+        uint32_t a = 1, b = 0;
+        for (size_t i = 0; i < size; i++) {
+            a = (a + data[i]) % 65521;
+            b = (b + a) % 65521;
+        }
+        uint8_t trailer[] = {b >> 8, b, a >> 8, a};
+        append(&file, trailer, sizeof trailer);
+    }
+    return file;
+}
+
+static int found(const Ps1StateBytes* state, const uint8_t* exe, const char* kind, size_t offset,
+                 unsigned streams, const char* inner) {
+    Ps1StateFacts facts;
+    const char* why = ps1StateInspect(state, exe, EXE, &facts);
+    if (why) fprintf(stderr, "%s at %zu: %s\n", kind, offset, why);
+    CHECK(!why);
+    CHECK(facts.field == 317 && facts.memoryOffset == LEAD);
+    CHECK(facts.packing[0].kind && !strcmp(facts.packing[0].kind, kind));
+    CHECK(facts.packing[0].offset == offset && facts.packing[0].streams == streams);
+    if (inner) {
+        CHECK(facts.packing[1].kind && !strcmp(facts.packing[1].kind, inner));
+        CHECK(facts.packing[1].offset == 200 && facts.packing[1].streams == 1);
+    } else CHECK(!facts.packing[1].kind);
+    return 0;
+}
+
+static int refused(const Ps1StateBytes* state, const uint8_t* exe, const char* want) {
+    Ps1StateFacts facts;
+    const char* why = ps1StateInspect(state, exe, EXE, &facts);
+    if (!why || strcmp(why, want)) fprintf(stderr, "expected '%s', got '%s'\n", want, why ? why : "success");
+    CHECK(why && !strcmp(why, want));
+    return 0;
+}
+
+static int formats(const Ps1StateBytes* plain, const uint8_t* exe) {
+    CHECK(!found(plain, exe, "plain", 0, 0, NULL));
+    /* A false signature in the header must not hide real plain memory. */
+    const uint8_t stray[] = {0x28, 0xB5, 0x2F, 0xFD, 0x08};
+    memcpy(plain->data, stray, sizeof stray);
+    CHECK(!found(plain, exe, "plain", 0, 0, NULL));
+    memset(plain->data, 0, sizeof stray);
+    for (int kind = GZIP; kind <= NO_SIZE; kind++) {
+        for (size_t prefix = 0; prefix <= 200; prefix += 200) {
+            Ps1StateBytes file = pack(kind, plain->data, plain->size, prefix);
+            const char* path = "ps1unpacktest.state";
+            CHECK(!SDL_GetPathInfo(path, NULL));
+            CHECK(SDL_SaveFile(path, file.data, file.size));
+            Ps1StateBytes read;
+            const char* why = ps1StateRead(path, &read);
+            CHECK(SDL_RemovePath(path));
+            CHECK(!why && read.size == file.size);
+            CHECK(!found(&read, exe, kinds[kind], prefix, 1, NULL));
+            free(read.data);
+
+            file.size--;
+            CHECK(!refused(&file, exe, ps1Cut));
+            file.size++;
+            if (kind == GZIP || kind == ZLIB) {
+                file.data[file.size - (kind == GZIP ? 8 : 1)] ^= 1;
+                CHECK(!refused(&file, exe, ps1Unreadable));
+            }
+            free(file.data);
+        }
+    }
+    return 0;
+}
+
+/* A state packed in pieces, each preceded by its size. */
+static Ps1StateBytes pieces(const Ps1StateBytes* plain, enum Kind kind, unsigned count, size_t gap) {
+    Ps1StateBytes file = {0};
+    for (unsigned i = 0; i < count; i++) {
+        size_t start = i * plain->size / count;
+        size_t end = (i + 1) * plain->size / count;
+        Ps1StateBytes piece = pack(kind, plain->data + start, end - start, gap);
+        if (gap >= 4) put32(piece.data, (uint32_t)(piece.size - gap));
+        append(&file, piece.data, piece.size);
+        free(piece.data);
+    }
+    return file;
+}
+
+static int layouts(const Ps1StateBytes* plain, const uint8_t* exe) {
+    Ps1StateBytes five = pieces(plain, ZLIB, 5, 4);
+    CHECK(!found(&five, exe, "zlib", 4, 5, NULL));
+    free(five.data);
+    Ps1StateBytes many = pieces(plain, ZLIB, 64, 4);
+    CHECK(!found(&many, exe, "zlib", 4, 64, NULL));
+    free(many.data);
+    Ps1StateBytes split = pieces(plain, NO_SIZE, 2, 64);
+    CHECK(!found(&split, exe, "Zstandard", 64, 2, NULL));
+    free(split.data);
+    split = pieces(plain, ZLIB, 2, 65);
+    CHECK(!refused(&split, exe, ps1Cut));
+    free(split.data);
+    Ps1StateBytes gzip = pieces(plain, GZIP, 2, 0);
+    append(&gzip, "padding", 7);
+    CHECK(!found(&gzip, exe, "gzip", 0, 2, NULL));
+    CHECK(!ps1StateUnpack(&gzip));
+    CHECK(gzip.size == plain->size && !memcmp(gzip.data, plain->data, plain->size));
+    free(gzip.data);
+
+    Ps1StateBytes inner = pack(ZLIB, plain->data, plain->size, 200);
+    Ps1StateBytes outer = pack(GZIP, inner.data, inner.size, 16);
+    CHECK(!found(&outer, exe, "gzip", 16, 1, "zlib"));
+    Ps1StateBytes third = pack(ZSTD, outer.data, outer.size, 0);
+    CHECK(!refused(&third, exe, unknown));
+    free(third.data);
+    free(outer.data);
+
+    /* A false start, then an unrelated complete stream, then the state. */
+    const uint8_t bad[] = {0x78, 1, 7};
+    memcpy(inner.data, bad, sizeof bad);
+    Ps1StateBytes small = pack(ZLIB, bad, sizeof bad, 0);
+    memcpy(inner.data + 180, small.data, small.size);
+    CHECK(!found(&inner, exe, "zlib", 200, 1, NULL));
+    free(small.data);
+    free(inner.data);
+
+    /* Neither a bad FCHECK nor a stream requiring a dictionary is plain. */
+    Ps1StateBytes invalid = pack(ZLIB, plain->data, plain->size, 4);
+    invalid.data[5] = 0;
+    CHECK(!refused(&invalid, exe, unknown));
+    invalid.data[0] = 0x78;
+    invalid.data[1] = 0x20;
+    CHECK(!refused(&invalid, exe, unknown));
+    free(invalid.data);
+    return 0;
+}
+
+/* One 64 MB frame of repeated bytes. The deliberately wrong checksum
+ * fails only after the decoder has written all the output. */
+static Ps1StateBytes badFrame(void) {
+    uint8_t header[] = {0x28, 0xB5, 0x2F, 0xFD, 0xA4, 0, 0, 0, 4};
+    Ps1StateBytes file = {0};
+    append(&file, header, sizeof header);
+    for (int i = 0; i < 512; i++) {
+        uint8_t block[] = {2 + (i == 511), 0, 16, 'x'};
+        append(&file, block, sizeof block);
+    }
+    append(&file, NULL, 4);
+    return file;
+}
+
+static int limits(const Ps1StateBytes* plain, const uint8_t* exe) {
+    uint8_t large[] = {0x28, 0xB5, 0x2F, 0xFD, 0xE0, 0, 0, 0, 0, 1, 0, 0, 0};
+    Ps1StateBytes claim = {large, sizeof large};
+    CHECK(!refused(&claim, exe, ps1TooLarge)); /* 4 GB content */
+    large[4] = 0;
+    large[5] = 0x88; /* 128 MB window, unknown content size */
+    CHECK(!refused(&claim, exe, ps1TooLarge));
+    Ps1StateBytes edge = {0};
+    append(&edge, NULL, 65536);
+    append(&edge, large, sizeof large);
+    CHECK(!refused(&edge, exe, unknown));
+    Ps1StateBytes earlier = {edge.data + 1, edge.size - 1};
+    CHECK(!refused(&earlier, exe, ps1TooLarge));
+    free(edge.data);
+
+    Ps1StateBytes one = pack(ZLIB, (const uint8_t*)"x", 1, 0);
+    Ps1StateBytes bad = badFrame();
+    for (int failure = 0; failure <= 1; failure++) {
+        Ps1StateBytes piece = failure ? bad : one;
+        unsigned limit = failure ? 4 : 64;
+        Ps1StateBytes file = pack(ZLIB, plain->data, plain->size, limit * piece.size);
+        for (unsigned i = 0; i < limit; i++) memcpy(file.data + i * piece.size, piece.data, piece.size);
+        CHECK(!refused(&file, exe, unknown));
+        Ps1StateBytes less = {file.data + piece.size, file.size - piece.size};
+        CHECK(!found(&less, exe, "zlib", (limit - 1) * piece.size, 1, NULL));
+        free(file.data);
+    }
+    /* Remove the checksum to make an exact 64 MB first piece. */
+    bad.data[4] &= ~4u;
+    bad.size -= 4;
+    Ps1StateBytes extra = pack(ZSTD, (const uint8_t*)"x", 1, 0);
+    append(&bad, extra.data, extra.size);
+    CHECK(ps1StateUnpack(&bad) == ps1TooLarge);
+    free(extra.data);
+    free(bad.data);
+    free(one.data);
+    return 0;
+}
+
+static int fixtures(void) {
+    /* Fixed Huffman blocks in both wrappers, then a compressed Zstandard block. */
+    static const uint8_t gzip[] = {
+        0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x03, 0x0B, 0xCE, 0xCC, 0x29, 0x4B, 0x2D,
+        0x52, 0x28, 0x4A, 0xCC, 0xCC, 0x53, 0xC8, 0xCF, 0x53, 0x48, 0x2F, 0x4A, 0x4D, 0xCD, 0x53, 0x28,
+        0xCA, 0xCF, 0x4F, 0x2B, 0xD6, 0x53, 0x08, 0x1E, 0x06, 0x72, 0x00, 0xDB, 0x7F, 0xA4, 0xBF, 0xE0,
+        0x00, 0x00, 0x00,
+    };
+    static const uint8_t zlib[] = {
+        0x78, 0xDA, 0x0B, 0xCE, 0xCC, 0x29, 0x4B, 0x2D, 0x52, 0x28, 0x4A, 0xCC, 0xCC, 0x53, 0xC8, 0xCF,
+        0x53, 0x48, 0x2F, 0x4A, 0x4D, 0xCD, 0x53, 0x28, 0xCA, 0xCF, 0x4F, 0x2B, 0xD6, 0x53, 0x08, 0x1E,
+        0x06, 0x72, 0x00, 0x5E, 0x0D, 0x50, 0x21,
+    };
+    static const uint8_t zstd[] = {
+        0x28, 0xB5, 0x2F, 0xFD, 0x20, 0xE0, 0x1D, 0x01, 0x00, 0xE0, 0x53, 0x69, 0x6C, 0x76, 0x65, 0x72,
+        0x20, 0x72, 0x61, 0x69, 0x6E, 0x20, 0x6F, 0x6E, 0x20, 0x67, 0x72, 0x65, 0x65, 0x6E, 0x20, 0x72,
+        0x6F, 0x6F, 0x66, 0x73, 0x2E, 0x20, 0x01, 0x00, 0x04, 0x9F, 0x9A, 0x4E,
+    };
+    const char text[] = "Silver rain on green roofs. ";
+    const struct { const uint8_t* data; size_t size; } samples[] = {
+        {gzip, sizeof gzip}, {zlib, sizeof zlib}, {zstd, sizeof zstd},
+    };
+    CHECK((gzip[10] & 6) == 2 && (zlib[2] & 6) == 2 && (zstd[6] & 6) == 4);
+    for (size_t i = 0; i < SDL_arraysize(samples); i++) {
+        Ps1StateBytes file = {0};
+        append(&file, samples[i].data, samples[i].size);
+        CHECK(!ps1StateUnpack(&file));
+        CHECK(file.size == 8 * (sizeof text - 1));
+        for (size_t j = 0; j < file.size; j += sizeof text - 1)
+            CHECK(!memcmp(file.data + j, text, sizeof text - 1));
+        free(file.data);
+    }
+    return 0;
+}
+
+static int hostile(const uint8_t* exe) {
+    uint8_t small[128] = {0};
+    Ps1StateBytes opaque = {small, sizeof small};
+    CHECK(!refused(&opaque, exe, unknown));
+    for (int kind = GZIP; kind <= NO_SIZE; kind++) {
+        Ps1StateBytes file = pack(kind, small, sizeof small, 0);
+        Ps1StateFacts facts;
+        for (int i = 0; i < 100; i++) {
+            file.data[i] ^= 0xFF;
+            CHECK(ps1StateInspect(&file, exe, EXE, &facts) != NULL);
+            file.data[i] ^= 0xFF;
+        }
+        free(file.data);
+    }
+    Ps1StateBytes other = {calloc(1, PS1_RAM_SIZE), PS1_RAM_SIZE};
+    CHECK(other.data);
+    CHECK(!refused(&other, exe, ps1NoGame));
+#ifdef VERSION_JP
+    const char serial[] = "SLUS_006.64";
+#else
+    const char serial[] = "SLPS_011.60";
+#endif
+    memcpy(other.data, serial, sizeof serial);
+    Ps1StateBytes packed = pack(ZSTD, other.data, other.size, 0);
+    Ps1StateFacts facts;
+    const char* why = ps1StateInspect(&packed, exe, EXE, &facts);
+    CHECK(why && strstr(why, serial));
+    free(packed.data);
+    free(other.data);
+    return 0;
+}
+
+int main(void) {
+    uint8_t exe[EXE] = "PS-X EXE";
+    put32(exe + 0x18, LOAD);
+    put32(exe + 0x1C, PROGRAM);
+    uint32_t x = 7123;
+    for (size_t i = HEADER; i < EXE; i++) {
+        x = x * 1664525u + 1013904223u;
+        exe[i] = (uint8_t)(x >> 24);
+    }
+    Ps1StateBytes plain = {calloc(1, LEAD + PS1_RAM_SIZE), LEAD + PS1_RAM_SIZE};
+    CHECK(plain.data);
+    memcpy(plain.data + LEAD + LOAD, exe + HEADER, PROGRAM);
+    put32(plain.data + LEAD + (PS1_fieldMapNumber & (PS1_RAM_SIZE - 1)), 317);
+    int failed = formats(&plain, exe) || layouts(&plain, exe) || limits(&plain, exe) || fixtures() || hostile(exe);
+    free(plain.data);
+    if (failed) return 1;
+    printf("ps1unpacktest: %d checks passed\n", checks);
+    return 0;
+}

@@ -114,7 +114,8 @@ Recommended, Export slang preset writes it as a `.slangp` file into
 
 For MiSTer FPGA, which takes filters of its own instead, there are
 [video filters and shadow masks](../shader-presets/mister) that come near the
-same looks.
+same looks. A saved preset you made from one of the nine setups can go to MiSTer
+FPGA too: [its page](../shader-presets/mister) says how.
 
 ## TV colour
 

@@ -6,6 +6,94 @@ msgstr ""
 "Language: ja\n"
 "X-Language-Name: 日本語\n"
 
+#: port/src/cd/container.c
+msgid "the .chd is a GD-ROM, not a PlayStation CD"
+msgstr ".chd は GD-ROM で、PlayStation の CD ではありません"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd holds no CD (a hard disk's or a DVD's image: make one with chdman "
+"createcd)"
+msgstr ".chd に CD が入っていません（ハードディスクか DVD のイメージです。chdman createcd で作ってください）"
+
+#: port/src/cd/container.c
+msgid "the .chd's hunks are not whole CD frames"
+msgstr ".chd のハンクが CD のフレーム単位になっていません"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the .chd"
+msgstr ".chd を開くためのメモリーが足りません"
+
+#: port/src/cd/container.c
+msgid "the .chd's tracks run past its end"
+msgstr ".chd のトラックがファイルの終わりを越えています"
+
+#: port/src/cd/container.c
+msgid "the .chd has no tracks"
+msgstr ".chd にトラックがありません"
+
+#: port/src/cd/container.c
+msgid "the .pbp cannot be read"
+msgstr ".pbp を読めません"
+
+#: port/src/cd/container.c
+msgid "the .pbp holds no PlayStation disc"
+msgstr ".pbp に PlayStation のディスクが入っていません"
+
+#: port/src/cd/container.c
+msgid "the .pbp's list of discs cannot be read"
+msgstr ".pbp のディスクの一覧を読めません"
+
+#: port/src/cd/container.c
+msgid "the .pbp lists no discs"
+msgstr ".pbp のディスクの一覧が空です"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp holds no PlayStation disc (a PSP game, or a kind of .pbp the port "
+"does not read)"
+msgstr ".pbp に PlayStation のディスクが入っていません（PSP のゲームか、この移植版では読めない種類の .pbp です）"
+
+#: port/src/cd/container.c
+msgid "the .pbp's disc is cut short"
+msgstr ".pbp のディスクが途中で切れています"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp's disc is encrypted (a PlayStation Store copy) or damaged: make a "
+".cue/.bin image of your disc instead"
+msgstr ""
+".pbp のディスクが暗号化されている（PlayStation Store のコピー）か、壊れています。代わりに、お持ちのディスクから "
+".cue/.bin イメージを作ってください。"
+
+#: port/src/cd/container.c
+msgid "the .pbp's disc is larger than its index"
+msgstr ".pbp のディスクがインデックスより大きくなっています"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the .pbp"
+msgstr ".pbp を開くためのメモリーが足りません"
+
+#: port/src/cd/container.c
+msgid "the .pbp's block index cannot be read"
+msgstr ".pbp のブロックインデックスを読めません"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp's disc does not unpack (encrypted, as a PlayStation Store copy is, "
+"or damaged): make a .cue/.bin image of your disc instead"
+msgstr ""
+".pbp のディスクを展開できません（PlayStation Store "
+"のコピーのように暗号化されているか、壊れています）。代わりに、お持ちのディスクから .cue/.bin イメージを作ってください。"
+
+#: port/src/cd/container.c
+msgid "not a .chd or .pbp disc image"
+msgstr ".chd や .pbp のディスクイメージではありません"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the disc image"
+msgstr "ディスクイメージを開くためのメモリーが足りません"
+
 #: port/src/extras/battle.cpp
 msgid "Attack: 3 AP"
 msgstr "攻撃: 3 AP"
@@ -10473,6 +10561,21 @@ msgid ""
 "original. Off: the original, hold the button to run."
 msgstr ""
 "フィールドでは、ボタンを押さなくてもパーティが走ります。生身でもギアでも同じです。走るボタン(キャンセル)を押している間は歩き、ジャンプも短くなります。ゲームが走れなくしている部屋はそのままで、オンライン対戦では原作どおりです。オフで原作どおり、ボタンを押している間だけ走ります。"
+
+#: port/src/ui/options.cpp
+msgid "Party change (experimental)"
+msgstr "パーティ変更(試験機能)"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On foot in a field, hold L2 alone for half a second to open Party Change. "
+"It opens only when you're free to act and the room allows you to swap "
+"members. Save first. Some rooms or story moments with a fixed party may not "
+"be recognised yet. Always off during online play. Off keeps the original "
+"controls."
+msgstr ""
+"フィールドで生身のときに L2 だけを 0.5 "
+"秒間押し続けると、パーティ変更画面が開きます。自由に行動でき、メンバーを入れ替えられる部屋でのみ開けます。パーティが固定される部屋やストーリー上の場面をまだ判別できないことがあるので、先にセーブしてください。オンライン対戦では常にオフです。オフで原作どおりの操作になります。"
 
 #: port/src/ui/sections.cpp
 msgid "Controller profile"

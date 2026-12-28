@@ -440,6 +440,24 @@ class ImageTests(unittest.TestCase):
                     P.rebuild("us", self.image, module, self.out, False, ENTRIES)
                 self.assertEqual(sorted(self.dir.iterdir()), before)
 
+    def test_a_check_comes_before_the_names(self):
+        module, cue, data = self.module("raw", edited(RAW, 1)), self.out.with_suffix(".cue"), edited(RAW, 1)
+        for path in (self.out, cue):
+            path.write_text(f"my {path.name}")
+        before = {path.name: path.read_bytes() for path in self.dir.iterdir()}
+
+        def check(made):
+            with V.Image(made) as new:
+                self.assertEqual(new.read_file(1, 1), data)
+            self.assertEqual([path.read_text() for path in (self.out, cue)], ["my new.bin", "my new.cue"])
+            raise ValueError("not this one")
+
+        with self.assertRaisesRegex(ValueError, "not this one"):
+            P.rebuild("us", self.image, {"raw": module}, self.out, True, ENTRIES, check)
+        self.assertEqual({path.name: path.read_bytes() for path in self.dir.iterdir()}, before)
+        P.rebuild("us", self.image, {"raw": module}, self.out, True, ENTRIES, lambda made: None)
+        self.check_changes({(1, 1)})
+
     def test_a_cue_that_cannot_be_named_leaves_what_was_there(self):
         module, cue = {"raw": self.module("raw", edited(RAW, 1))}, self.out.with_suffix(".cue")
         rename = os.replace

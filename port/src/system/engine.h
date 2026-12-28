@@ -44,12 +44,12 @@ char* enginePackDir(const char* name, char* out, unsigned long size);
  * (XgActivity.restartApp). */
 void engineInit(int argc, char** argv);
 
-/* main, at the start: when the setting asks for the other engine and its executable exists, start it
- * in this process's place with the launch arguments (never from a process that was started this way).
- * Returns only when staying with this engine; engineNote says why when the player asked for the other
- * one. */
+/* main, at the start, once enginePass has stayed: when the setting asks for the other engine and its
+ * executable exists, start it in this process's place with the launch arguments (never from a process
+ * that was started this way). Returns only when staying with this engine, and says why on stderr when
+ * the setting asks for the other one. In an executable with both engines it always stays: enginePass
+ * has passed on every start but one with this engine picked on purpose (XG_ENGINE_PICK). */
 void engineRedirect(void);
-const char* engineNote(void);
 
 /* An executable with both engines: what an engine's entry returns to the
  * executable's main (port/src/launcher/engines.c) when the setting names the

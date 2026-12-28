@@ -760,6 +760,17 @@ void slangApplyParams(SlangPreset* p, const char* text) {
     }
 }
 
+void slangValueText(float v, char* out, size_t cap) {
+    /* Keep %g's six digits where both slangApplyParams and the menu
+     * get the same float back. Nine suffice even for fine steps. */
+    for (int digits = 6; digits <= 9; digits++) {
+        snprintf(out, cap, "%.*g", digits, (double)v);
+        if (!isfinite(v) || ((float)atof(out) == v && strtof(out, NULL) == v)) {
+            break;
+        }
+    }
+}
+
 void slangParamsText(const SlangPreset* p, char* out, size_t cap) {
     size_t n = 0;
     if (cap == 0) {
@@ -769,15 +780,8 @@ void slangParamsText(const SlangPreset* p, char* out, size_t cap) {
     for (int i = 0; i < p->params && n + 1 < cap; i++) {
         const SlangParam* e = &p->param[i];
         if (e->value != e->def) {
-            /* Keep %g's six digits where both slangApplyParams and the menu
-             * get the same float back. Nine suffice even for fine steps. */
-            char value[32];
-            for (int digits = 6; digits <= 9; digits++) {
-                snprintf(value, sizeof(value), "%.*g", digits, (double)e->value);
-                if (!isfinite(e->value) || ((float)atof(value) == e->value && strtof(value, NULL) == e->value)) {
-                    break;
-                }
-            }
+            char value[SLANG_VALUE_TEXT];
+            slangValueText(e->value, value, sizeof(value));
             int w = snprintf(out + n, cap - n, "%s%s=%s", n ? ";" : "", e->name, value);
             if (w < 0 || (size_t)w >= cap - n) {
                 out[n] = '\0';

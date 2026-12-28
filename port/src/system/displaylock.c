@@ -14,8 +14,8 @@
  * clock's rate (hwClockRate), its drift correction on top (port/src/spu/output.c).
  *
  * It changes the game's speed by the difference and adds the FIFO queue's
- * latency, so it is a setting. Stepped runs (XG_CLOCK=step) never lock (hw.c
- * does not call this there).
+ * latency, so it is a setting. The stepped clock releases any lock on entry
+ * and skips displayLockVBlank until real time resumes.
  *
  * Settings (settings.ini; XG_<KEY> in the environment overrides):
  *   display_lock=0|1             off (default) or on
@@ -164,6 +164,11 @@ static void setLocked(int on, double rate, double hz, double vblankHz) {
         lk.rate = rate;
         hwSetClockRate(rate);
     }
+}
+
+void displayLockRelease(void) {
+    lk.countdown = 0; /* Recheck on the first real vblank even if the period is unchanged. */
+    setLocked(0, 1, 0, 0);
 }
 
 /* At each vblank (real time; hw.c). */

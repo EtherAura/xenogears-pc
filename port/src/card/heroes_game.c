@@ -2,10 +2,9 @@
  * release's disc image, through the text system's read-only reader
  * (system/gametext_disc.c: never the drive's state), as party_game.c reads
  * the code table:
- *   - the new game's GameState: dir 0x10 file 3, not packed;
- *   - the level data's bundle: dir 0x12 file 2, the result screen's.
- * Both discs of a release hold the same two files. Not in the unit tests:
- * they bring their own tables. */
+ *   - shops, item data and the new game's GameState in directory 0x10
+ *   - the result screen's level data in directory 0x12.
+ * Both discs of a release hold the same tables. */
 
 #include <stdlib.h>
 #include <string.h>
@@ -15,11 +14,27 @@
 #include "system/gametext.h"
 
 #define MENU_DIR 0x10
+#define SHOPS 1
+#define ITEM_DATA 2
 #define NEW_GAME 3
 #define RESULT_DIR 0x12
 #define LEVEL_DATA 2
 
 static XgHeroTables tables; /* ready: read, and kept */
+
+/* The decoder can finish in the next member. Only the table itself belongs
+ * here, even when the stream unpacks to more bytes. */
+static int readMember(GtImage* im, int file, int member, void* table, size_t bytes) {
+    int size, got;
+    uint8_t* packed = gtImageMember(im, MENU_DIR, file, member, &size);
+    if (packed == NULL) return 0;
+    uint8_t* data = gtLzss(packed, size + GT_MEMBER_SLACK, &got);
+    free(packed);
+    int ok = data != NULL && got >= (int)bytes;
+    if (ok) memcpy(table, data, bytes);
+    free(data);
+    return ok;
+}
 
 /* The tables from one image of this release's region; not ready where they cannot be read. */
 static void readTables(GtImage* im) {
@@ -32,6 +47,13 @@ static void readTables(GtImage* im) {
     xgHeroTablesInit(&tables, game, (size_t)gameSize, bundle, (size_t)bundleSize);
     free(game);
     free(bundle);
+    if (!tables.ready) return;
+    uint8_t shops[XG_HERO_SHOPS][92];
+    tables.ready = readMember(im, ITEM_DATA, 1, tables.items, sizeof(tables.items)) &&
+                   readMember(im, ITEM_DATA, 2, tables.weapons, sizeof(tables.weapons)) &&
+                   readMember(im, ITEM_DATA, 3, tables.accessories, sizeof(tables.accessories)) &&
+                   readMember(im, SHOPS, 7, shops, sizeof(shops));
+    if (tables.ready) xgHeroStock(&tables, shops);
 }
 
 const XgHeroTables* xgHeroGameTables(void) {

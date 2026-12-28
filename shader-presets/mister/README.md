@@ -45,15 +45,16 @@ makes the filters from it. You need Python 3 and a copy of the source.
    CRT-Consumer or NewPixie has no shadow mask. If your MiSTer does not show
    the letters of the name, rename the files.
 
-The exported file leaves out every setting that has the same number as in the
-original preset. If the tool needs one of those, it names it and writes nothing.
-Add it to the end of your `.slangp` file as a line like `DOTMASK = "0.5"`, with
-the number the setting has in your preset, and run the tool again. For a setting
-you did not change after choosing one of the nine setups, that look's file in
-the `slang` folder beside this one has the line to copy.
+If the tool says that settings are not in the file, an earlier version of the
+port may have exported it: export the preset again and run the tool on the new
+file.
 
 The tool also stops, and says why, at a number these filters cannot follow, such
 as another kind of mask.
+
+If you make a preset of the same name again from a setup without a mask, the
+earlier `<name>-mask.txt` stays in the output folder. Delete it there, so that
+you do not copy it with the new filters.
 
 ## Which files make which look
 

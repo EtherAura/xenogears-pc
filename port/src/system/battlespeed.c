@@ -77,6 +77,8 @@ extern void fieldSpeedStateIo(XgState* s) __attribute__((weak));
 /* fieldspeed.c too: Speedup transitions, the main menu's way in and out. */
 extern int transitionSpeedChosen(void) __attribute__((weak));
 extern int transitionSpeedWanted(void) __attribute__((weak));
+/* selectchord.c is absent from tests of the speed controller alone. */
+extern void selectChordStateLoaded(void) __attribute__((weak));
 /* gameplay.c: the class of the battle that started last (weak: fieldspeedtest
  * links this file without it, and every battle is then the saved speed's). */
 extern int pcGameplayBattleClass(void) __attribute__((weak));
@@ -101,10 +103,10 @@ static int cachedChosen, cachedValid;
 static unsigned cachedRevision;
 
 /* A scripted battle's own speed (host: a choice of the player's like the
- * setting, never in a state and never saved). It lives from one battle start
- * to the next (battleSpeedBattleStart, a retry's too) and a state's load ends
- * it (battleSpeedStateIo): the battle loaded may be another one. Read and
- * written on the game's thread only, as the rest of this file. */
+ * setting, never in a state and never saved). It ends at the next battle
+ * start (even a retry), a soft reset or a state load (the battle loaded
+ * may be another one). Read and written on the game's thread only, as the
+ * rest of this file. */
 static struct {
     int speed;  /* 2 or 4 once the control stepped it there; else 1x */
     int noted;  /* the battle's corner note was asked for */
@@ -183,6 +185,17 @@ static uint32_t lastCdAudio;     /* hwVSyncCount() when CD audio was last queued
 static int seenCdAudio;
 static int sinceShown;           /* vblanks since the last picture shown */
 static int hidden;               /* this vblank's picture is withheld */
+
+/* A soft reset can leave a name up. CD audio carries on and the vblank
+ * already decided whether to show this picture. */
+void battleSpeedReset(void) {
+    lastBattleFrame = 0;
+    seenBattle = 0;
+    battleWait = 0;
+    battleText = 0;
+    textHold = 0;
+    battleSpeedBattleStart();
+}
 
 /* XG_BATTLE_SPEED_LOG (host). */
 static FILE* logFile;
@@ -522,6 +535,8 @@ void battleSpeedStateIo(XgState* s) {
     XG_STATE_VAR(s, hidden);
     XG_STATE_RANGE(s, sinceShown, 0, HW_GAME_SPEED_MAX - 1);
     if (xgStateLoading != NULL && xgStateLoading(s)) {
+        /* padStateIo suppresses held input even on a photo restore. */
+        if (selectChordStateLoaded != NULL) selectChordStateLoaded();
         /* A scripted battle's own speed is not in a state: the battle loaded
          * may be another one, so it is at 1x again (a note when that slows it). */
         if (!photoActive()) {

@@ -4522,7 +4522,20 @@ static int spentPacket(const Guard* g, const GuardedWord* w) {
     return offset < g->packetBytes && offset / g->arenaBytes != g->activeArena;
 }
 
+/* ClearOTag and ClearOTagR end a list at libgpu.c's zero-word end packet. The reader has its own even
+ * though no part saves it. Check the reader's exact address after merging union views, so a pointer
+ * sharing a word with a link cannot use this exception. The count belongs to the preceding packet. */
+static int linksToTerminator(const Ctx* c, const GuardedWord* w) {
+    if (w->kind != GUARD_LINK || w->n != 7 || w->why != NOT_THE_GAMES) return 0;
+    const StateSchema* s = c->b.s;
+    const StVar* v = stateSchemaVarAt(s, stateSchemaVarById(s, "pc:gpu/libgpu.c:terminator"));
+    if (!v || v->size != 8 || v->addr != bytesInt(w->at, w->n, 0).v) return 0;
+    const StType* t = ty(&c->b, v->type);
+    return t && t->kind == ST_OTAG && t->size == 8;
+}
+
 static void guardTakeOut(Ctx* c, const GuardedWord* w) {
+    if (linksToTerminator(c, w)) return;
     if (!spentPacket(c->guard, w)) {
         warn(c, &c->dec, w->kind == GUARD_LINK ? "link to nothing known (the list ends there)" : w->why);
     }

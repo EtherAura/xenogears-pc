@@ -12,6 +12,7 @@
  *                            the game from a save state (system/savestate.h)
  *   xenogears --setup [disc.cue]       verify and save the player's disc paths
  *   xenogears --verify-discs FIRST [OTHER]   read-only checks, no window/GPU
+ *   xenogears --ps1-state-info FILE         inspect a PS1 emulator's save state
  *   xenogears --netplay host|join ... [disc.cue]
  *                            two players over the network (system/netplay.c)
  */
@@ -33,6 +34,7 @@
 #include "cd/cd.h"
 #include "cd/regional.h"
 #include "system/gamedata.h"
+#include "system/ps1state.h"
 #include "system/gametext.h"
 #include "system/env.h"
 #include "system/cores.h"
@@ -206,6 +208,64 @@ static const char* defaultDisc(void) {
 #else
     return XG_ROOT "/bin/" BUILD_DISC1 "/" BUILD_DISC1 ".cue";
 #endif
+}
+
+/* Either engine can read the file. Only the release matters: the launcher
+ * passes the original arguments on intact, before engineInit or any UI. */
+static int ps1StateCommand(int argc, char** argv) {
+    if (argc != 3 || !argv[2][0]) {
+        fprintf(stderr, "Give --ps1-state-info the path to one save state file.\n");
+        return 1;
+    }
+    Ps1StateFacts facts;
+    Ps1StateBytes file;
+    const char* why = ps1StateRead(argv[2], &file);
+    if (!why) {
+        const char* image = defaultDisc();
+        settingsAbandon();
+        CdImageInfo info;
+        char detail[256];
+        /* Check for a missing path quietly before the disc reader logs an open error. */
+        if (!image[0] || cdRefusedImageKind(image) == CD_REFUSED_UNREADABLE ||
+            !cdVerifyImage(image, &info, detail, sizeof detail)) {
+            why = "Cannot read the starting disc image (set XG_DISC or choose a disc in setup).";
+        } else if (SDL_strcmp(info.region, BUILD_REGION) != 0) {
+            if (engineReleasePass()) {
+                free(file.data);
+                return RELEASE_PASS;
+            }
+            why = "This build needs a " BUILD_REGION " disc image.";
+        }
+        if (!why) {
+            uint32_t bytes = 0;
+            uint8_t* exe = portDataReadBoot(image, info.exe, PS1_STATE_LIMIT, &bytes);
+            why = ps1StateInspect(&file, exe, bytes, &facts);
+            free(exe);
+        }
+    }
+    free(file.data);
+    if (why) {
+        fprintf(stderr, "%s\n", why);
+        return 1;
+    }
+
+    static const char* const names[] = {"Fei", "Elly", "Citan", "Bart", "Billy", "Rico",
+                                        "Emeralda", "Chu-Chu", "Maria", "Citan (sword)", "Emeralda (adult)"};
+    printf("Release: %s\nDisc: %u\nRoom: %u\nParty: ", BUILD_REGION, facts.disc, facts.field);
+    for (int i = 0; i < 3; i++) {
+        unsigned id = facts.party[i];
+        if (i) printf(", ");
+        if (id < SDL_arraysize(names)) printf("%s (%u)", names[id], id);
+        else printf("empty");
+    }
+    printf("\nGold: %u\nPlay time: %02u:%02u:%02u\n", facts.gold, facts.hours, facts.minutes, facts.seconds);
+    for (int i = 0; i < 2 && facts.packing[i].kind; i++) {
+        const Ps1Packing* p = &facts.packing[i];
+        printf("%s: %s\nFirst stream offset: %zu\nStreams: %u\n", i ? "Inner packing" : "Packing",
+               p->kind, p->offset, p->streams);
+    }
+    printf("Memory offset: %zu\n", facts.memoryOffset);
+    return 0;
 }
 
 /* The modules' data from the player's disc (system/gamedata.h), before
@@ -392,15 +452,20 @@ int main(int argc, char** argv) {
              "       xenogears PLAYLIST.m3u[8]\n"
 #endif
              "       xenogears --verify-discs FIRST.cue [OTHER.cue]\n"
+             "       xenogears --ps1-state-info FILE\n"
              "--setup: choose, verify and save the starting and other disc\n"
              "--menu: open the pre-game menu (presets, settings, discs, BIOS) before starting\n"
              "--state FILE: start the game from a save state (F1 > Save states)\n"
+             "--ps1-state-info FILE: inspect a PS1 emulator's save state\n"
              "No image argument: XG_DISC, saved disc, then the local build default");
         return 0;
     }
     /* xenogears --card ...: the memory card tool (port/src/card/mcs.c). */
     if (argc > 1 && SDL_strcmp(argv[1], "--card") == 0) {
         return cardCommand(argc - 2, argv + 2);
+    }
+    if (argc > 1 && SDL_strcmp(argv[1], "--ps1-state-info") == 0) {
+        return ps1StateCommand(argc, argv);
     }
     /* The launch arguments as given, before main takes its options off them: what a hand-over to the
      * other engine passes on (system/engine.h's carry list). */

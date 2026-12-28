@@ -66,7 +66,7 @@ F1 で設定メニューが開きます（ゲームパッドでは Guide ボタ�
 
 同じ見た目は、slang プリセットを読み込める PS1・PS2 のエミュレーター用に、[slang プリセットのファイル](../shader-presets/slang)としても用意しています。自分で保存した slang プリセットも同じように使えます。「おすすめ」でそのプリセットを選び、「slangプリセットを書き出す（Export slang preset）」を使うと、セーブフォルダ（**F1 → メモリーカード（Memory cards） → セーブフォルダ（Save folder）**）の `slang-presets` に `.slangp` ファイルとして書き出します。
 
-独自のフィルターを使う MiSTer FPGA 用には、同じ見た目に近づけた[ビデオフィルターとシャドウマスク](../shader-presets/mister)を用意しています。
+独自のフィルターを使う MiSTer FPGA 用には、同じ見た目に近づけた[ビデオフィルターとシャドウマスク](../shader-presets/mister)を用意しています。9 種類の設定のどれかをもとにして自分で保存したプリセットも、[そのページ](../shader-presets/mister)の手順で MiSTer FPGA に使えます。
 
 ## テレビの色
 

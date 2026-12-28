@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import statecanon as cn  # noqa: E402
+import test_stateconvert_c as conv  # noqa: E402
 
 SOURCE = r"""
 #include <stdio.h>
@@ -773,6 +774,58 @@ def guard_checks(d: Path, states, a, check) -> None:
           f"decoded and guarded links compared separately: {result.stdout} {result.stderr}")
 
 
+def end_packet_checks(d: Path, check) -> None:
+    """Compare both stages and the final file to Python. The unknown link accounts for the one loss."""
+    exe = d / "stateconverttest"
+    lost = "link to nothing known (the list ends there)"
+    count = 5 << 56
+
+    def chunks(packet, last, stackless=False):
+        data = struct.pack("<4Q", 5, packet, count | packet, count | last)
+        return [("mem.main.data", data), ("mem.stack.sp", struct.pack("<Q", 0 if stackless else 8)),
+                ("mem.stack", b"" if stackless else b"frame123")]
+
+    def layout(name, base, bias):
+        packet = base + 0x2000
+        schema = {
+            "version": "us", "exe": str(exe), "parts": {}, "regions": {}, "functions": [],
+            "sections": {"main.data": [base, base + 32]},
+            "types": {"i": {"k": "int", "size": 4}, "tag": {"k": "otag", "name": "OTag", "size": 8},
+                      "tags": {"k": "arr", "of": "tag", "size": 24, "n": 3}},
+            "variables": [
+                {"name": "safePointId", "addr": base, "size": 4, "tid": "i", "module": "main", "section": "data"},
+                {"name": "links", "addr": base + 8, "size": 24, "tid": "tags", "module": "main", "section": "data"},
+                {"name": "terminator", "addr": packet, "size": 8, "tid": "tag", "platform": "gpu/libgpu.c"}],
+            "symbols": [["terminator", packet, 8, "d"]], "ro": [[base + 0x1000, base + 0x1010, 0]],
+        }
+        cn.rebase(schema, -bias)
+        build = d / name
+        conv.write_schema(build, schema)
+        state = build / "state.xgs"
+        state.write_bytes(state_bytes(chunks(packet, 0xDEAD0000)))
+        conv.with_bias(state, bias, state)
+        return state, cn.Schema(build, bias & cn.MASK64), build / "state_schema.json", packet
+
+    got, trace, ref = d / "end-c.xgs", d / "end.trace", d / "end-ref.xgs"
+    failures = []
+    for wa, wb in ((0, 0), (conv.BIAS_W, -conv.BIAS_R)):
+        a = layout("end-a", 0x400000, wa)
+        b = layout("end-b", 0x1400000, wb)
+        for (src, writer, js, _), (dst, reader, jt, packet) in ((a, b), (b, a)):
+            cache = {}
+            for stackless in (True, False):
+                body, ew, dw, dec, doc = conv.reference(src, writer, dst, reader, stackless, cache)
+                own, same = cn.decode(doc, writer, src)
+                cn.write_state(dst, body, ref)
+                r, ce, cd, cr, guard, _ = conv.c_convert(exe, src, js, dst, jt, stackless, got, trace)
+                if not (own == conv.body_of(src) and not same.warn and
+                        body == state_body(chunks(packet, cn.PRIM_LINK, stackless)) and
+                        r.returncode == 0 and ce == ew and cd == dw == {lost: 1} and cr == dec.applied and not guard and
+                        trace.read_bytes() == body * 2 and got.read_bytes() == ref.read_bytes()):
+                    failures.append((src.parent.name, writer.bias, stackless, r.stderr, dw, cd, guard))
+    check(not failures, f"GPU end packet, forward and reverse, both stack modes and load biases: {failures}")
+
+
 def main() -> int:
     if not shutil.which("cc"):
         print("statecanon tests: skipped (no C compiler)")
@@ -851,6 +904,7 @@ def main() -> int:
         write_state_checks(d, check)
         rules_checks(d, check)
         guard_checks(d, states, a, check)
+        end_packet_checks(d, check)
         chunk_checks(d, a, check)
         hardening_checks(a, check)
     print(f"statecanon tests: {checks} checks passed")

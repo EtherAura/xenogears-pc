@@ -31,7 +31,8 @@
  * started), and main then calls the Enhanced's: no second process. A change
  * of engine later (the setup screen, the engine's row in F1 > System) starts
  * this same file again with XG_ENGINE_PICK=original|enhanced, which main
- * obeys without asking. The engine that runs sets it in its own process too,
+ * obeys without asking, whatever the setting names (engineRedirect then only
+ * says so). The engine that runs sets it in its own process too,
  * so what the game starts from there (netplay's child, an update's restart)
  * runs the same engine. Read and set through the C library, not SDL's copy
  * of the environment: main has no SDL.
@@ -100,7 +101,6 @@ static int restartInto = -1;  /* engineRestart, engineRestartSetup: the engine t
 static int restartSetup;      /* engineRestartSetup, engineRestartRelease: on the setup screen (--setup) */
 static int restartRelease;    /* engineRestartRelease: the other release's, on this folder */
 static char restartFolder[4096];
-static char note[1024];
 static char found[RESTART_PATH_SIZE];
 
 int engineThis(void) {
@@ -309,17 +309,11 @@ static const char** argumentsFor(const char* exe, const char* option, char* cons
 }
 #endif
 
-const char* engineNote(void) {
-    return note;
-}
-
-/* Start the executable in this process's place, as engine e. Returns only on failure. */
-static void handOver(const char* exe, int e) {
+#if !defined(XG_ENGINE_BOTH) || defined(__ANDROID__) /* a file with both engines passes the start on in enginePass */
+/* Start the other engine's executable in this process's place. Returns only on failure. */
+static void handOver(const char* exe) {
     fflush(stdout);
     fflush(stderr);
-#ifndef XG_ENGINE_BOTH
-    (void)e; /* the executable is the engine */
-#endif
 #ifdef __ANDROID__
     (void)exe;
     androidRestart(); /* the app again, in a new process: its loader picks the library */
@@ -333,9 +327,6 @@ static void handOver(const char* exe, int e) {
         return;
     }
     SDL_SetEnvironmentVariable(env, "XG_ENGINE_LAUNCHED", "1", true);
-#ifdef XG_ENGINE_BOTH
-    SDL_SetEnvironmentVariable(env, "XG_ENGINE_PICK", engineName(e), true);
-#endif
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_INHERITED);
@@ -354,21 +345,12 @@ static void handOver(const char* exe, int e) {
     const char** args = argumentsFor(exe, NULL, launchArgs, launchCount);
     if (args == NULL) return;
     setenv("XG_ENGINE_LAUNCHED", "1", 1);
-#ifdef XG_ENGINE_BOTH
-    char picked[32] = "";
-    const char* pick = envText("XG_ENGINE_PICK");
-    if (pick != NULL) snprintf(picked, sizeof picked, "%s", pick);
-    setenv("XG_ENGINE_PICK", engineName(e), 1);
-#endif
     execv(exe, (char* const*)args);
-#ifdef XG_ENGINE_BOTH
-    if (picked[0] != '\0') setenv("XG_ENGINE_PICK", picked, 1);
-    else unsetenv("XG_ENGINE_PICK");
-#endif
     unsetenv("XG_ENGINE_LAUNCHED");
     free(args);
 #endif
 }
+#endif
 
 int enginePass(void) {
 #if defined(XG_ENGINE_BOTH) && !defined(__ANDROID__)
@@ -515,41 +497,40 @@ void engineWaitForStarter(void) {
 }
 
 void engineRedirect(void) {
-    note[0] = '\0';
     int want = engineSetting();
     if (want < 0 || want == engineThis()) return;
+    const char* here = engineTitle(engineThis());
+#if defined(XG_ENGINE_BOTH) && !defined(__ANDROID__)
+    /* enginePass stayed against the setting: only for a pick of this engine, which holds. */
+    fprintf(stderr, "engine: running the %s engine, as XG_ENGINE_PICK asks, not the setting's %s engine\n", here,
+            engineTitle(want));
+#else
 #ifdef __ANDROID__
     /* The loader was asked for this engine and loaded the other: a restart would do the same. */
     const char* asked = envTextOf(SDL_getenv("XG_ANDROID_ENGINE_ASKED"));
     if (asked != NULL && SDL_strcasecmp(asked, engineName(want)) == 0) {
-        snprintf(note, sizeof note, "The %s engine is not part of this app", engineTitle(want));
-        fprintf(stderr, "engine: %s; running the %s engine\n", note, engineTitle(engineThis()));
+        fprintf(stderr, "engine: The %s engine is not part of this app; running the %s engine\n", engineTitle(want), here);
         return;
     }
 #endif
     if (envFlagOf(SDL_getenv("XG_ENGINE_LAUNCHED"))) {
-        snprintf(note, sizeof note, "Started by the %s engine: staying here", engineTitle(engineThis()));
-        fprintf(stderr, "engine: %s\n", note);
+        fprintf(stderr, "engine: Started by the %s engine: staying here\n", here);
         return;
     }
     const char* exe = engineExecutable(want);
     if (exe == NULL) {
 #ifdef __ANDROID__
-        snprintf(note, sizeof note, "The %s engine is not part of this app", engineTitle(want));
-#elif defined(XG_ENGINE_BOTH)
-        snprintf(note, sizeof note, "This executable's own file was not found: it cannot start again as the %s engine",
-                 engineTitle(want));
+        fprintf(stderr, "engine: The %s engine is not part of this app; running the %s engine\n", engineTitle(want), here);
 #else
-        snprintf(note, sizeof note, "The %s engine's executable (%s) was not found beside this one",
-                 engineTitle(want), want == ENGINE_ENHANCED ? "xenogears-enhanced" : "xenogears");
+        fprintf(stderr, "engine: The %s engine's executable (%s) was not found beside this one; running the %s engine\n",
+                engineTitle(want), want == ENGINE_ENHANCED ? "xenogears-enhanced" : "xenogears", here);
 #endif
-        fprintf(stderr, "engine: %s; running the %s engine\n", note, engineTitle(engineThis()));
         return;
     }
     fprintf(stderr, "engine: starting the %s engine, %s\n", engineTitle(want), exe);
-    handOver(exe, want);
-    snprintf(note, sizeof note, "Could not start %s", exe);
-    fprintf(stderr, "engine: %s; running the %s engine\n", note, engineTitle(engineThis()));
+    handOver(exe);
+    fprintf(stderr, "engine: Could not start %s; running the %s engine\n", exe, here);
+#endif
 }
 
 /* quit.c's quitRequestStart (system.h), weak: tests link this file without the quit

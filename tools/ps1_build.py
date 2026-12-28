@@ -18,8 +18,9 @@ written beside it. Neither may exist yet, unless --force is given.
 
 A change must fit in place. Refused: a module of another size, one in which a
 function or a datum has moved, and one that no longer fits the disc compressed.
-The new image is removed again when anything differs outside the places of the
-changed modules; files that --force replaced do not come back then.
+The new files take their names only after the comparison: when anything differs
+outside the places of the changed modules they are removed, and the files that
+--force would have replaced stay as they were.
 
 Today's change: the picture behind the menus is dimmed a quarter as much, from
 the title's Continue/New Game menu on (src/menu/m_801C65F4.c).
@@ -164,12 +165,12 @@ def build_modules(version: str, folder: str | None = None) -> dict[str, Module]:
 
 # --- the image -----------------------------------------------------------------------------------------------
 
-def compare(given: Path, made: Path, entries: dict[str, dict], modules: dict[str, bytes]) -> list[str]:
+def compare(given: Path, made: Path, out: Path, entries: dict[str, dict], modules: dict[str, bytes]) -> list[str]:
     """A line for each file in which the new image differs from the given one. ValueError when it differs anywhere but
-    in the places of these modules, or does not hold them there."""
+    in the places of these modules, or does not hold them there. out: the name `made` is to have, for the messages."""
     with V.Image(given) as old, V.Image(made) as new:
         if old.sectors != new.sectors:
-            raise ValueError(f"{made} has {new.sectors} sectors, not the {old.sectors} of {given}")
+            raise ValueError(f"{out} has {new.sectors} sectors, not the {old.sectors} of {given}")
         inside: dict[int, str] = {}  # sector -> the module it belongs to
         own: dict[str, str] = {}  # place -> the module it holds
         for name in modules:
@@ -179,7 +180,7 @@ def compare(given: Path, made: Path, entries: dict[str, dict], modules: dict[str
         changed = [lba for lba in range(old.sectors) if old.raw(lba) != new.raw(lba)]
         outside = [lba for lba in changed if lba not in inside]
         if outside:
-            raise ValueError(f"{made} differs from {given} in {len(outside)} sectors outside the changed modules' "
+            raise ValueError(f"{out} differs from {given} in {len(outside)} sectors outside the changed modules' "
                              f"places, from sector {outside[0]} on")
         lines = []
         table = [({"where": f"{r['dir']:02X}/{r['file']:02X}"} | r) for r in V.compare_files(old, new)]
@@ -187,7 +188,7 @@ def compare(given: Path, made: Path, entries: dict[str, dict], modules: dict[str
             if r["status"] == "same":
                 continue
             if r["status"] != "changed":
-                raise ValueError(f"{r['where']} is {r['status']} in {made}")
+                raise ValueError(f"{r['where']} is {r['status']} in {out}")
             lba, size = r["variant"]
             holds = sorted({inside[at] for at in changed if lba <= at < lba + (size + USER_SIZE - 1) // USER_SIZE})
             lines.append(f"{r['where']} differs: " + (own[r["where"]] if r["where"] in own else
@@ -195,15 +196,16 @@ def compare(given: Path, made: Path, entries: dict[str, dict], modules: dict[str
         for name, data in modules.items():
             for place in P.places(new, entries[name]):
                 if not V.same_copy(place.data, data):
-                    raise ValueError(f"{made} does not hold the new {name} in {place.where}")
+                    raise ValueError(f"{out} does not hold the new {name} in {place.where}")
         return [*lines, f"nothing else differs: {len(changed)} of {old.sectors} sectors, all of them in "
                 f"{', '.join(modules)}"]
 
 
 def make_image(version: str, image: Path, modules: dict[str, Module], out: Path, force: bool = False,
                entries: dict[str, dict] | None = None) -> list[str]:
-    """Write `out` and its .cue, the image with these modules, and compare the two. ValueError or OSError, and no new
-    file, when that cannot be done or the comparison finds more than the modules. entries: as rebuild()'s."""
+    """Write `out` and its .cue, the image with these modules, once a comparison of the two images finds the modules and
+    nothing else. ValueError or OSError when it does not or that cannot be done: then there is no new file, and what was
+    there (force) stays. entries: as rebuild()'s."""
     entries = entries or {e["name"]: e for e in P.manifest(version)["files"]}
     files = {name: module.path.read_bytes() for name, module in modules.items()}
     with V.Image(image) as disc:
@@ -214,13 +216,10 @@ def make_image(version: str, image: Path, modules: dict[str, Module], out: Path,
                 if not V.same_copy(place.data, module.retail):
                     raise ValueError(f"{image}: its {name} module ({place.where}) is not the retail one, and what was "
                                      "changed there would be lost")
-    lines = P.rebuild(version, image, {name: module.path for name, module in modules.items()}, out, force, entries)
-    try:
-        return lines + compare(image, out, entries, files)
-    except BaseException:
-        out.unlink(missing_ok=True)
-        out.with_suffix(".cue").unlink(missing_ok=True)
-        raise
+    found: list[str] = []
+    lines = P.rebuild(version, image, {name: module.path for name, module in modules.items()}, out, force, entries,
+                      lambda made: found.extend(compare(image, made, out, entries, files)))
+    return lines + found
 
 
 def main(argv: list[str] | None = None) -> int:

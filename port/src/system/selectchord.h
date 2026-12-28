@@ -31,4 +31,8 @@
  * handed of them. */
 unsigned selectChordFilter(unsigned live);
 
+/* battleSpeedStateIo on load, including rewind. Cancel any remaining tap
+ * samples and keep a pending Select hidden until release without a tap. */
+void selectChordStateLoaded(void);
+
 #endif /* PORT_SELECTCHORD_H */

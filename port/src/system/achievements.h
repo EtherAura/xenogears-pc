@@ -261,6 +261,7 @@ void achievementsSetDiscHashForTest(const char* hash);
 int achievementsHardcoreEnabledForTest(void);
 void achievementsSetDataDirForTest(const char* dir);
 void achievementsSetTokenReadOnlyForTest(int readOnly);
+void achievementsSetFileFailuresForTest(int failRead, int failWrite);
 /* Install or clear with the client stopped. The local test client's worker
  * calls this for API requests. Return static JSON, or NULL to simulate an outage. */
 typedef const char* (*AchievementsReplyFn)(const char* postData);

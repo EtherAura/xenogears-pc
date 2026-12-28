@@ -94,6 +94,11 @@ int xgPartyCheck(const XgPartyRecord* r, const uint8_t* codes, XgPartyWhy* why) 
     (void)r; (void)codes; (void)why;
     return XG_PARTY_NO_CODES;
 }
+int xgPartyPackGame(XgPartyRecord* out, const GameState* state, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
+                    XgPartyWhy* why) {
+    (void)state;
+    return xgPartyPack(out, NULL, members, codes, why);
+}
 int xgPartyPack(XgPartyRecord* out, const uint8_t* block, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
                 XgPartyWhy* why) {
     (void)out; (void)block; (void)members; (void)codes; (void)why;

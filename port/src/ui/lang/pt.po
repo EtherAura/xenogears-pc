@@ -6,6 +6,99 @@ msgstr ""
 "Language: pt\n"
 "X-Language-Name: Português (Portugal)\n"
 
+#: port/src/cd/container.c
+msgid "the .chd is a GD-ROM, not a PlayStation CD"
+msgstr "o .chd é um GD-ROM, não um CD de PlayStation"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd holds no CD (a hard disk's or a DVD's image: make one with chdman "
+"createcd)"
+msgstr ""
+"o .chd não contém um CD (é a imagem de um disco rígido ou de um DVD: crie "
+"uma com chdman createcd)"
+
+#: port/src/cd/container.c
+msgid "the .chd's hunks are not whole CD frames"
+msgstr "os hunks do .chd não são frames de CD inteiros"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the .chd"
+msgstr "memória insuficiente ao abrir o .chd"
+
+#: port/src/cd/container.c
+msgid "the .chd's tracks run past its end"
+msgstr "as pistas do .chd ultrapassam o seu fim"
+
+#: port/src/cd/container.c
+msgid "the .chd has no tracks"
+msgstr "o .chd não tem pistas"
+
+#: port/src/cd/container.c
+msgid "the .pbp cannot be read"
+msgstr "não é possível ler o .pbp"
+
+#: port/src/cd/container.c
+msgid "the .pbp holds no PlayStation disc"
+msgstr "o .pbp não contém nenhum disco de PlayStation"
+
+#: port/src/cd/container.c
+msgid "the .pbp's list of discs cannot be read"
+msgstr "não é possível ler a lista de discos do .pbp"
+
+#: port/src/cd/container.c
+msgid "the .pbp lists no discs"
+msgstr "a lista de discos do .pbp está vazia"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp holds no PlayStation disc (a PSP game, or a kind of .pbp the port "
+"does not read)"
+msgstr ""
+"o .pbp não contém nenhum disco de PlayStation (é um jogo de PSP ou um tipo "
+"de .pbp que o port não lê)"
+
+#: port/src/cd/container.c
+msgid "the .pbp's disc is cut short"
+msgstr "o disco do .pbp está truncado"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp's disc is encrypted (a PlayStation Store copy) or damaged: make a "
+".cue/.bin image of your disc instead"
+msgstr ""
+"o disco do .pbp está encriptado (uma cópia da PlayStation Store) ou "
+"danificado: em vez disso, crie uma imagem .cue/.bin do seu disco"
+
+#: port/src/cd/container.c
+msgid "the .pbp's disc is larger than its index"
+msgstr "o disco do .pbp é maior do que o seu índice"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the .pbp"
+msgstr "memória insuficiente ao abrir o .pbp"
+
+#: port/src/cd/container.c
+msgid "the .pbp's block index cannot be read"
+msgstr "não é possível ler o índice de blocos do .pbp"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp's disc does not unpack (encrypted, as a PlayStation Store copy is, "
+"or damaged): make a .cue/.bin image of your disc instead"
+msgstr ""
+"não é possível descomprimir o disco do .pbp (encriptado, como uma cópia da "
+"PlayStation Store, ou danificado): em vez disso, crie uma imagem .cue/.bin "
+"do seu disco"
+
+#: port/src/cd/container.c
+msgid "not a .chd or .pbp disc image"
+msgstr "não é uma imagem de disco .chd ou .pbp"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the disc image"
+msgstr "memória insuficiente ao abrir a imagem de disco"
+
 #: port/src/extras/battle.cpp
 msgid "Attack: 3 AP"
 msgstr "Ataque: 3 AP"
@@ -11163,6 +11256,25 @@ msgstr ""
 "salto mais curto. As salas onde o jogo não permite correr ficam como estão, "
 "e o jogo online usa o original. Desativado: o original, mantenha o botão "
 "premido para correr."
+
+#: port/src/ui/options.cpp
+msgid "Party change (experimental)"
+msgstr "Alterar grupo (experimental)"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On foot in a field, hold L2 alone for half a second to open Party Change. "
+"It opens only when you're free to act and the room allows you to swap "
+"members. Save first. Some rooms or story moments with a fixed party may not "
+"be recognised yet. Always off during online play. Off keeps the original "
+"controls."
+msgstr ""
+"Quando estiver a pé num campo, mantenha apenas L2 premido durante meio "
+"segundo para abrir «Alterar grupo». O menu só se abre quando puder agir "
+"livremente e a sala permitir trocar os membros do grupo. Guarde o jogo "
+"primeiro. Algumas salas ou momentos da história em que o grupo é fixo podem "
+"ainda não ser reconhecidos. No jogo online, a opção está sempre desativada. "
+"«Desativado» mantém os comandos originais."
 
 #: port/src/ui/sections.cpp
 msgid "Controller profile"

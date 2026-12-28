@@ -94,6 +94,7 @@ static int unpackLevels(uint8_t out[XG_HERO_LEVEL_BYTES], const uint8_t* bundle,
 
 int xgHeroTablesInit(XgHeroTables* t, const uint8_t* game, size_t gameSize, const uint8_t* bundle, size_t bundleSize) {
     t->ready = 0;
+    t->haveEquipment = 0;
     if (game == NULL || gameSize < XG_HERO_GAME_BYTES || !unpackLevels(t->levels, bundle, bundleSize)) return 0;
     int64_t sum = 0;
     for (int i = 0; i < LEVEL_MAX; i++) {
@@ -274,7 +275,7 @@ static int heroName(const XgHeroTables* t, int id, const uint8_t* codes, uint8_t
     return xgPartyDecodeName(name, codes, out);
 }
 
-static void heroCharacter(const XgHeroTables* t, int id, int level, GameStateCharacter* c) {
+static int heroCharacter(const XgHeroTables* t, int id, int level, GameStateCharacter* c) {
     int v[NUMBERS];
     numbersAt(t, id, level, v);
     newGameCharacter(t, heroes[id].record, c);
@@ -293,6 +294,16 @@ static void heroCharacter(const XgHeroTables* t, int id, int level, GameStateCha
     c->m44_expToNextLevel = c->m48_expToNextLevel2 = experienceAt(t, level - 1);
     c->m56_battleCommandLoadout = id;
     c->mA0_gearNum = heroes[id].gear;
+    if (t->haveEquipment) {
+        sLevelUpCharData row;
+        levelRow(t, id, &row);
+        if (id == CITAN_SWORD) {
+            /* The sword alone comes from the second form's placeholder. */
+            c->m6A_weaponModifier[0] = t->game[offsetof(GameState, m26C_party[CITAN_SWORD].m6A_weaponModifier)];
+        }
+        return xgHeroEquip(c, t, row.mBC_statGoals[ETHER - ATTACK][0] > row.mBC_statGoals[0][0]);
+    }
+    return 1;
 }
 
 static void heroAbilities(const XgHeroTables* t, int id, int level, GameStateSize20* a) {
@@ -301,6 +312,13 @@ static void heroAbilities(const XgHeroTables* t, int id, int level, GameStateSiz
 }
 
 int xgHeroMake(XgPartyRecord* out, const XgHeroTables* t, const XgHeroAsk* ask, const uint8_t* codes, XgPartyWhy* why) {
+    XgHeroLoadout loadout = {*ask, XG_HERO_ITEMS_FEW};
+    return xgHeroMakeLoadout(out, t, &loadout, codes, why);
+}
+
+int xgHeroMakeLoadout(XgPartyRecord* out, const XgHeroTables* t, const XgHeroLoadout* loadout, const uint8_t* codes,
+                      XgPartyWhy* why) {
+    const XgHeroAsk* ask = &loadout->party;
     static const char* const rules[] = {
         [XG_HERO_PARTY_UNKNOWN] = "an id that is not 0-10",
         [XG_HERO_PARTY_TWICE] = "somebody twice",
@@ -332,7 +350,9 @@ int xgHeroMake(XgPartyRecord* out, const XgHeroTables* t, const XgHeroAsk* ask, 
         if (id == XG_PARTY_NONE) continue;
         GameStateCharacter c;
         GameStateSize20 a;
-        heroCharacter(t, id, level, &c);
+        if (!heroCharacter(t, id, level, &c)) {
+            return refuse(why, XG_PARTY_BAD_SAVE, k, "member %d (id %d): invalid starting equipment", k + 1, id);
+        }
         heroAbilities(t, id, level, &a);
         memcpy(out->m10_characters[k], &c, sizeof(c));
         memcpy(out->m1FC_abilities[k], &a, sizeof(a));
@@ -343,5 +363,6 @@ int xgHeroMake(XgPartyRecord* out, const XgHeroTables* t, const XgHeroAsk* ask, 
         }
     }
     memcpy(out->m358_ammoTable, t->game + offsetof(GameState, m22B8_ammoCounts), XG_PARTY_AMMO_TABLE);
+    if (t->haveEquipment) xgHeroSupply(out, t, level, loadout->items);
     return xgPartyCheck(out, codes, why);
 }

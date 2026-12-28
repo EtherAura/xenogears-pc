@@ -1,5 +1,5 @@
-/* A side's party for party vs party (party.h): packed from a save block,
- * and the range checks every record passes, ours and a peer's alike. */
+/* A party (party.h) from a save block or the running game, and the range
+ * checks every record passes, ours and a peer's alike. */
 
 #include "party.h"
 
@@ -326,10 +326,11 @@ static void takeList(const uint8_t* ids, const uint8_t* counts, int entries, int
     }
 }
 
-static void takeItems(const uint8_t* block, uint8_t* ids, uint8_t* counts) {
-    takeList(block + CARD_SAVE_AT(offsetof(GameState, m2026_inventory0Ids)),
-             block + CARD_SAVE_AT(offsetof(GameState, m1F90_inventory0Counts)), sizeof(gameState.m2026_inventory0Ids), 1,
-             ITEM_LAST, ids, counts);
+/* Both inventories and the ammo-count table are in the tail saved verbatim. */
+#define TAIL_AT(field) (offsetof(GameState, field) - CARD_SAVE_STATE_FROM)
+static void takeItems(const uint8_t* tail, uint8_t* ids, uint8_t* counts) {
+    takeList(tail + TAIL_AT(m2026_inventory0Ids), tail + TAIL_AT(m1F90_inventory0Counts),
+             sizeof(gameState.m2026_inventory0Ids), 1, ITEM_LAST, ids, counts);
 }
 
 int xgPartyReadItems(const uint8_t* block, uint8_t counts[XG_PARTY_ITEMS]) {
@@ -337,18 +338,40 @@ int xgPartyReadItems(const uint8_t* block, uint8_t counts[XG_PARTY_ITEMS]) {
     if (!cardGameSaveRead(block, &save)) return 0;
     uint8_t ids[XG_PARTY_ITEMS] = {0};
     uint8_t packed[XG_PARTY_ITEMS] = {0};
-    takeItems(block, ids, packed);
+    takeItems(block + CARD_SAVE_STATE, ids, packed);
     memset(counts, 0, XG_PARTY_ITEMS);
     for (int i = 0; i < XG_PARTY_ITEMS && ids[i] != 0; i++) counts[ids[i] - 1] = packed[i];
     return 1;
 }
 
-int xgPartyPack(XgPartyRecord* out, const uint8_t* b, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
-                XgPartyWhy* why) {
+/* Exactly one source, a save block or the running game. Gear equipment is
+ * the same prefix in both, but the saved records are shorter. */
+static int packParty(XgPartyRecord* out, const uint8_t* block, const GameState* state,
+                     const int members[XG_PARTY_MEMBERS], const uint8_t* codes, XgPartyWhy* why) {
+    const uint8_t *characters, *abilities, *gears, *tail;
+    size_t gearSize;
+    int joined;
     memset(out, 0, sizeof(*out));
-    if (codes == NULL) return fail(why, XG_PARTY_NO_CODES, -1, "no character-code table to decode the names with");
-    CardGameSave save;
-    if (!cardGameSaveRead(b, &save)) return fail(why, XG_PARTY_BAD_SAVE, -1, "not a complete save (its checksum)");
+    if (codes == NULL) {
+        return fail(why, XG_PARTY_NO_CODES, -1, "no character-code table to %s the names with", state ? "check" : "decode");
+    }
+    if (state != NULL) {
+        joined = state->m1D30_partyMemberBitField;
+        characters = (const uint8_t*)&state->m26C_party;
+        abilities = (const uint8_t*)&state->m16C0_abilities;
+        gears = (const uint8_t*)&state->m978_gears;
+        gearSize = sizeof(GameStateGear);
+        tail = (const uint8_t*)state + CARD_SAVE_STATE_FROM;
+    } else {
+        CardGameSave save;
+        if (!cardGameSaveRead(block, &save)) return fail(why, XG_PARTY_BAD_SAVE, -1, "not a complete save (its checksum)");
+        joined = save.joined;
+        characters = block + CARD_SAVE_PARTY;
+        abilities = block + CARD_SAVE_ABILITIES;
+        gears = block + CARD_SAVE_DATA + offsetof(MenuSaveGame, m99C_gears);
+        gearSize = sizeof(MenuSaveGear);
+        tail = block + CARD_SAVE_STATE;
+    }
     int count = 0;
     while (count < XG_PARTY_MEMBERS && members[count] != XG_PARTY_NONE) count++;
     for (int k = 0; k < XG_PARTY_MEMBERS; k++) {
@@ -356,8 +379,9 @@ int xgPartyPack(XgPartyRecord* out, const uint8_t* b, const int members[XG_PARTY
         if (k >= count ? id != XG_PARTY_NONE : id < 0 || id > ID_MAX) {
             return fail(why, XG_PARTY_BAD_MEMBERS, k, "place %d: id %d", k + 1, id);
         }
-        if (k < count && !(save.joined & 1 << id)) {
-            return fail(why, XG_PARTY_NOT_JOINED, k, "member %d (id %d) has not joined in this save", k + 1, id);
+        if (k < count && !(joined & 1 << id)) {
+            return fail(why, XG_PARTY_NOT_JOINED, k, "member %d (id %d) has not joined in this %s", k + 1, id,
+                        state ? "game" : "save");
         }
     }
     if (count == 0) return fail(why, XG_PARTY_BAD_MEMBERS, -1, "no members");
@@ -373,21 +397,34 @@ int xgPartyPack(XgPartyRecord* out, const uint8_t* b, const int members[XG_PARTY
         }
         int id = members[k];
         out->m4_members[k] = (uint8_t)id;
-        memcpy(out->m10_characters[k], b + CARD_SAVE_PARTY + id * XG_PARTY_RECORD, XG_PARTY_RECORD);
-        memcpy(out->m1FC_abilities[k], b + CARD_SAVE_ABILITIES + id * XG_PARTY_ABILITY, XG_PARTY_ABILITY);
+        memcpy(out->m10_characters[k], characters + id * XG_PARTY_RECORD, XG_PARTY_RECORD);
+        memcpy(out->m1FC_abilities[k], abilities + id * XG_PARTY_ABILITY, XG_PARTY_ABILITY);
         unsigned gear = out->m10_characters[k][offsetof(GameStateCharacter, mA0_gearNum)];
         if (gear < GEAR_COUNT) {
-            const uint8_t* savedGear = b + CARD_SAVE_DATA + offsetof(MenuSaveGame, m99C_gears) + gear * sizeof(MenuSaveGear);
-            memcpy(out->m3B8_gearEquip[k], savedGear, XG_PARTY_GEAR_EQUIP);
+            memcpy(out->m3B8_gearEquip[k], gears + gear * gearSize, XG_PARTY_GEAR_EQUIP);
         }
-        if (!xgPartyDecodeName(b + CARD_SAVE_NAMES + id * XG_PARTY_NAME, codes, out->m25C_names[k])) {
+        if (state != NULL) {
+            /* A longer name can have left bytes after the zero. Copy all
+             * bytes if there is no zero so xgPartyCheck sees that too. */
+            const uint8_t* name = state->m0_names[id];
+            for (int i = 0; i < XG_PARTY_NAME && name[i] != 0; i++) out->m25C_names[k][i] = name[i];
+        } else if (!xgPartyDecodeName(block + CARD_SAVE_NAMES + id * XG_PARTY_NAME, codes, out->m25C_names[k])) {
             return fail(why, XG_PARTY_BAD_NAME, k, "member %d (id %d): a name the code table cannot decode", k + 1, id);
         }
     }
-    takeItems(b, out->m298_itemIds, out->m2C8_itemCounts);
-    takeList(b + CARD_SAVE_AT(offsetof(GameState, m1D9C_inventory1Ids)),
-             b + CARD_SAVE_AT(offsetof(GameState, m1D38_inventory1Counts)), sizeof(gameState.m1D9C_inventory1Ids),
-             AMMO_FIRST, AMMO_LAST, out->m2F8_ammoIds, out->m328_ammoCounts);
-    memcpy(out->m358_ammoTable, b + CARD_SAVE_AT(offsetof(GameState, m22B8_ammoCounts)), XG_PARTY_AMMO_TABLE);
+    takeItems(tail, out->m298_itemIds, out->m2C8_itemCounts);
+    takeList(tail + TAIL_AT(m1D9C_inventory1Ids), tail + TAIL_AT(m1D38_inventory1Counts),
+             sizeof(gameState.m1D9C_inventory1Ids), AMMO_FIRST, AMMO_LAST, out->m2F8_ammoIds, out->m328_ammoCounts);
+    memcpy(out->m358_ammoTable, tail + TAIL_AT(m22B8_ammoCounts), XG_PARTY_AMMO_TABLE);
     return xgPartyCheck(out, codes, why);
+}
+
+int xgPartyPack(XgPartyRecord* out, const uint8_t* block, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
+                XgPartyWhy* why) {
+    return packParty(out, block, NULL, members, codes, why);
+}
+
+int xgPartyPackGame(XgPartyRecord* out, const GameState* state, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
+                    XgPartyWhy* why) {
+    return packParty(out, NULL, state, members, codes, why);
 }

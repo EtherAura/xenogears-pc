@@ -2,4 +2,4 @@
 # with a line, and each made only once; one child run per request. Ready-made heroes are the real maker's.
 # test: plain
 xg_port_test(arena_matchenvtest src/system/test/arena_matchenvtest.c GC PORT src/system/arena.c src/system/minigame.c
-    src/card/heroes.c LIBS SDL3::SDL3)
+    src/card/heroes.c src/card/heroes_equip.c LIBS SDL3::SDL3)

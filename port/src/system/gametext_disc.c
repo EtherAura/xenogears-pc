@@ -89,6 +89,8 @@ void gtImageClose(GtImage* im) {
 const char* gtImagePath(const GtImage* im) { return im ? im->path : ""; }
 const char* gtImageRegion(const GtImage* im) { return im ? im->info.region : ""; }
 int gtImageDisc(const GtImage* im) { return im ? im->info.disc : 0; }
+int gtImageRelease(const GtImage* im) { return im && im->info.release; }
+const char* gtImageLanguage(const GtImage* im) { return im ? im->info.language : NULL; }
 int gtImageAtelierFrench(const GtImage* im) { return im && im->info.atelierFrench; }
 int gtImageJ2cChinese(const GtImage* im) { return im && im->info.j2cChinese; }
 int gtImageMegeraRussian(const GtImage* im) { return im && im->info.megeraRussian; }

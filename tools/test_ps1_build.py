@@ -118,17 +118,16 @@ class ImageTests(unittest.TestCase):
         return {path.name for path in self.dir.iterdir() if path.suffix != ".module"}
 
     def also_writing(self, at: int, data: bytes):
-        """rebuild() that writes these bytes too, somewhere in the new image."""
-        rebuild = P.rebuild
+        """compare() of a new image that holds these bytes too, somewhere."""
+        compare = B.compare
 
-        def wrapped(*args):
-            lines = rebuild(*args)
-            with open(self.out, "r+b") as image:
+        def wrapped(given, made, *rest):
+            with open(made, "r+b") as image:
                 image.seek(at)
                 image.write(data)
-            return lines
+            return compare(given, made, *rest)
 
-        return mock.patch.object(P, "rebuild", wrapped)
+        return mock.patch.object(B, "compare", wrapped)
 
     def test_only_the_module_changes(self):
         lines = self.make(raw=(RAW, edited(RAW, 10)), copied=(PACKED, edited(PACKED, 5)))
@@ -164,6 +163,44 @@ class ImageTests(unittest.TestCase):
         with self.also_writing(at, RAW[:16]), self.assertRaisesRegex(ValueError, "does not hold the new raw in 01/01"):
             self.make(raw=(RAW, edited(RAW, 10)))
         self.assertEqual(self.names(), {"disc.bin"})
+
+    def test_a_failed_comparison_leaves_what_was_there(self):
+        """With force: the earlier files, whichever there are, keep their bytes, and nothing else stays."""
+        with V.Image(self.image) as disc:
+            other, own = (disc.files[key][1] * RAW_SECTOR + 24 for key in ((1, 3), (1, 1)))
+        failures = (("a difference elsewhere", self.also_writing(other, b"x"), ValueError,
+                     f"^{self.out} differs from {self.image} in 1 sectors outside"),
+                    ("a module that was not written", self.also_writing(own, RAW[:16]), ValueError,
+                     f"^{self.out} does not hold the new raw in 01/01"),
+                    ("an interruption", mock.patch.object(V, "compare_files", side_effect=KeyboardInterrupt),
+                     KeyboardInterrupt, ""))
+        cue = self.out.with_suffix(".cue")
+        for name, failure, error, message in failures:
+            for there in ((), (self.out,), (cue,), (self.out, cue)):
+                with self.subTest(name, there=[path.name for path in there]):
+                    for path in (self.out, cue):
+                        path.unlink(missing_ok=True)
+                    for path in there:
+                        path.write_text(f"my {path.name}")
+                    with failure, self.assertRaisesRegex(error, message):
+                        self.make(force=True, raw=(RAW, edited(RAW, 10)))
+                    self.assertEqual(self.names(), {"disc.bin", *(path.name for path in there)})
+                    for path in there:
+                        self.assertEqual(path.read_text(), f"my {path.name}")
+
+    def test_force_replaces_both_files(self):
+        cue, module = self.out.with_suffix(".cue"), edited(RAW, 10)
+        for path in (self.out, cue):
+            path.write_text(f"my {path.name}")
+        with self.assertRaisesRegex(ValueError, "new.bin exists already"):
+            self.make(raw=(RAW, module))
+        self.assertEqual([path.read_text() for path in (self.out, cue)], ["my new.bin", "my new.cue"])
+        lines = self.make(force=True, raw=(RAW, module))
+        self.assertRegex(lines[1], f"^{self.out}: 1 of [0-9]+ sectors differ from {self.image}$")
+        self.assertEqual(self.names(), {"disc.bin", "new.bin", "new.cue"})
+        self.assertIn('FILE "new.bin" BINARY', cue.read_text())
+        with V.Image(cue) as new:
+            self.assertEqual(new.read_file(1, 1), module)
 
     def test_another_size_is_refused(self):
         with self.assertRaisesRegex(ValueError, "exactly the 5000"):

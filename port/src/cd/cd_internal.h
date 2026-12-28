@@ -28,7 +28,10 @@ int cdReadExeTables(CdDisc* disc, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t di
 
 CdDisc* discOpen(const char* path);
 int discIsJapanese(CdDisc* disc);
-const char* discLastError(void); /* this thread's last open failure */
+/* This thread's last open failure, in English: a container's is "cd: FILE: " and its reader's reason. Both are whole in
+ * CD_ERROR_SIZE bytes (disc.c refuses a path longer than 2047). */
+enum { CD_ERROR_SIZE = 2048 + 600 };
+const char* discLastError(void);
 void discClose(CdDisc* disc);
 void discWarm(const CdDisc* disc); /* its files into the system's file cache, in the background (once per path) */
 int discRead(CdDisc* disc, int lba, uint8_t* out); /* 2352 bytes; 0 outside the disc */
@@ -61,7 +64,9 @@ typedef struct {
     int postgap;      /* sectors after it, never stored */
 } CdContainerTrack;
 int cdContainerKind(FILE* fp); /* by its first bytes: CD_CONTAINER_* */
-/* Disc `disc` (1 on) of the image open as fp, which it takes (closed on a failure too); NULL and why if not. */
+/* Disc `disc` (1 on) of the image open as fp, which it takes (closed on a failure too); NULL and why if not. `why` is in
+ * English; the reasons with no value in them are marked for the catalogs (N_), to be translated where they are shown
+ * (setup.c). */
 CdContainer* cdContainerOpen(FILE* fp, int disc, char* why, size_t size);
 void cdContainerClose(CdContainer* c);
 int cdContainerKindOf(const CdContainer* c);

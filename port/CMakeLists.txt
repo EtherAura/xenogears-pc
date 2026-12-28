@@ -794,8 +794,9 @@ xg_port_test(battlepacingtest src/system/test/battlepacingtest.c src/system/slow
 xg_port_test(battlepacingtest_boot src/system/test/battlepacingtest.c src/system/slowdown.c
     DEFINES XG_TEST_BOOT_ALIGNMENT slowdownVSyncReturn=observedSlowdownVSyncReturn
     PORT src/system/libetc.c src/system/speedup.c src/system/settings.c LIBS SDL3::SDL3 m)
-# hw.c's host presentation budget on the real clock (includes hw.c whole).
-xg_port_test(hostpolltest src/system/test/hostpolltest.c LIBS SDL3::SDL3 m)
+# hw.c's host presentation budget and display lock across clock changes (includes hw.c whole).
+xg_port_test(hostpolltest src/system/test/hostpolltest.c
+    PORT src/system/displaylock.c src/system/settings.c LIBS SDL3::SDL3 m)
 # The stepped clock when an interrupt crosses the next deadline (includes hw.c whole).
 xg_port_test(hwclocktest src/system/test/hwclocktest.c LIBS SDL3::SDL3 m)
 xg_port_test(cputimetest src/system/test/cputimetest.c LIBS SDL3::SDL3 m)

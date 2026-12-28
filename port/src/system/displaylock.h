@@ -29,4 +29,7 @@ typedef struct DisplayLockStatus {
 /* Fill `out` with whether Display lock holds now and why. */
 void displayLockStatus(DisplayLockStatus* out);
 
+/* Whether the lock currently requests FIFO presentation. */
+int displayLockFifo(void);
+
 #endif /* PORT_DISPLAYLOCK_H */

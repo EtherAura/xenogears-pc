@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "main/game_state.h"
 #include "party.h"
 
 #ifdef __cplusplus
@@ -24,11 +25,20 @@ extern "C" {
 #define XG_HERO_GAME_BYTES 0x2358 /* the new game's GameState (10/03) */
 #define XG_HERO_LEVEL_BYTES 0xD3C /* sLevelUpData: 11 rows of 0x110 bytes, then 99 s32 of experience */
 
+enum { XG_HERO_ITEMS = 150, XG_HERO_WEAPONS = 100, XG_HERO_ACCESSORIES = 200, XG_HERO_SHOPS = 40 };
+
 /* The tables a hero is made from, copied out of the caller's buffers. */
 typedef struct {
     int ready;
     uint8_t game[XG_HERO_GAME_BYTES];
     uint8_t levels[XG_HERO_LEVEL_BYTES];
+    int haveEquipment;
+    uint8_t items[XG_HERO_ITEMS][0x10];
+    uint8_t weapons[XG_HERO_WEAPONS][0x10];
+    uint8_t accessories[XG_HERO_ACCESSORIES][0x10];
+    uint8_t soldItems[XG_HERO_ITEMS];
+    uint8_t soldWeapons[XG_HERO_WEAPONS];
+    uint8_t soldAccessories[XG_HERO_ACCESSORIES];
 } XgHeroTables;
 
 /* Takes the tables. game: the new game's GameState, its first
@@ -40,11 +50,24 @@ typedef struct {
  * s32). */
 int xgHeroTablesInit(XgHeroTables* t, const uint8_t* game, size_t gameSize, const uint8_t* bundle, size_t bundleSize);
 
+/* After xgHeroTablesInit, fill items, weapons and accessories from the first
+ * three members of 10/02 and index the shops (10/01 member 7) here. Without
+ * these tables the growth calculation keeps the starting equipment. */
+void xgHeroStock(XgHeroTables* t, const uint8_t shops[XG_HERO_SHOPS][92]);
+
 /* Whom to make: character ids 0-10, XG_PARTY_NONE for nobody, all at one level. */
 typedef struct {
     int members[XG_PARTY_MEMBERS];
     int level;
 } XgHeroAsk;
+
+/* The developer switch supplies just the party above. A full request can
+ * also choose the party's supplies, shared by its members. */
+typedef enum { XG_HERO_ITEMS_NONE, XG_HERO_ITEMS_FEW, XG_HERO_ITEMS_PLENTY } XgHeroItems;
+typedef struct {
+    XgHeroAsk party;
+    XgHeroItems items;
+} XgHeroLoadout;
 
 /* Why a party cannot be (xgHeroParty). */
 enum {
@@ -63,12 +86,21 @@ int xgHeroParty(int members[XG_PARTY_MEMBERS], int* why);
 
 /* Makes the party of ask, in the order xgHeroParty leaves it, and checks it
  * (xgPartyCheck). codes: the code table, as for xgPartyPack. Every member has
- * full HP and EP, the new game's equipment and Gear parts, and every move of
- * their level; no items and no rounds in the lists. Returns XG_PARTY_OK or
+ * full HP and EP, the new game's Gear parts, and the equipment and moves of
+ * their level. xgHeroMake asks for a few items. Returns XG_PARTY_OK or
  * why not (why may be NULL): XG_PARTY_BAD_SAVE when t was refused,
  * XG_PARTY_BAD_MEMBERS for a party that cannot be, XG_PARTY_BAD_LEVEL, or
  * what the check found. */
 int xgHeroMake(XgPartyRecord* out, const XgHeroTables* t, const XgHeroAsk* ask, const uint8_t* codes, XgPartyWhy* why);
+int xgHeroMakeLoadout(XgPartyRecord* out, const XgHeroTables* t, const XgHeroLoadout* ask, const uint8_t* codes,
+                      XgPartyWhy* why);
+
+/* heroes_equip.c works on the character being packed, never the running game.
+ * Wear refreshes just the bonuses, weapon powers and status fields. Equip
+ * returns 0 if a starting gun or round we must keep is outside the table. */
+void xgHeroWear(GameStateCharacter* c, const XgHeroTables* t);
+int xgHeroEquip(GameStateCharacter* c, const XgHeroTables* t, int preferEther);
+void xgHeroSupply(XgPartyRecord* out, const XgHeroTables* t, int level, XgHeroItems items);
 
 /* heroes_game.c (the game's build only): the running release's tables, read
  * from its disc image (never the drive's state) at the first ask that can

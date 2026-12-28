@@ -435,7 +435,7 @@ static struct {
     VRect frameNarrow, frameWideRect;
     float cover; /* the scale a painted view is shown at (0: as it is; 1 or more on a frame wider than 16:9) */
     float coverHalf; /* half the width it is shown in, PS1 pixels, black beside it (0: the whole frame) */
-    int painting; /* what the last scene of a wide frame was (scenePainted): not 0, a painted view */
+    int painting; /* what the last scene was (scenePainted): not 0, a painted view */
     int pictureSlot;
 
     int drawing;         /* the device took the scene: depth writes are on */
@@ -1709,7 +1709,7 @@ static void walkStart(void) {
         if (sc.log) gpuLog("scene: not drawn: %s", sc.status);
         return;
     }
-    gp0ScenePicture(paintingPicture());
+    gp0ScenePicture(paintingPicture(), sc.frameWide);
     gp0SceneDepth(1, SCENE_Z_NONE);
 }
 
@@ -1722,10 +1722,13 @@ static void walkStart(void) {
  * the nearest of it: a flat picture is then sharp and clear all over, and a
  * view past a ledge focuses on the ledge. Rooms with anything at or before
  * the point (the floor under the camera's target, in every walked room) are
- * as before, and the two meet without a step. In a painted view only what is
- * in its picture counts (scene_span.h sceneFocus): something nearer beside it
- * or off the screen, as the crane of Dazil's dig (field 39), would put the
- * painting out of focus (xg-2vsas). painting: this scene's (paintedView). */
+ * as before, and the two meet without a step. In a painted view, in a frame of
+ * any width, only what is in its picture counts (scene_span.h sceneFocus):
+ * something nearer beside it or off the screen, as the crane of Dazil's dig
+ * (field 39), would put the painting out of focus (xg-2vsas). The game drops
+ * most of that itself in a frame that is not wide, but smooth motion records
+ * what is off the screen, and its depth counts for `all`. painting: this
+ * scene's (paintedView). */
 static void focusOnNearest(const SceneDepths* all, const SceneSpan* span, int painting) {
     sc.focusRaised = 0;
     if (sc.place != PC_SCENE_FIELD || sc.focusCentre || sc.lookAtZ <= 0 || sc.lookAtOnly) return;
@@ -1779,14 +1782,23 @@ static float paintingHalf(float drawn, int* middle) {
     return *middle ? wide169 : frame;
 }
 
+/* The scene's frame where its polygons are measured (scene_span.h
+ * sceneSpanPass): in the wide target, or in VRAM when it is not wide. */
+static VRect measuredFrame(void) { return sc.frameWide ? sc.frameWideRect : sc.frameNarrow; }
+
+static SceneArea frameArea(void) {
+    VRect r = measuredFrame();
+    return (SceneArea){(float)r.x0, (float)r.y0, (float)r.x1 + 1.0f, (float)r.y1 + 1.0f};
+}
+
 /* That picture, for gp0's span of the scene now starting, and COVER_MARGIN
  * more on each side: what touches the picture's side is in it, and a painting
  * made of several polygons is known as far out as coverPainting needs it.
- * Empty without a wide frame. */
+ * A frame that is not wide is all picture: nothing is scaled in it, and only
+ * the focus asks. */
 static SceneArea paintingPicture(void) {
-    if (!sc.frameWide) return (SceneArea){0};
-    SceneArea frame = {(float)sc.frameWideRect.x0, (float)sc.frameWideRect.y0, (float)sc.frameWideRect.x1 + 1.0f,
-                       (float)sc.frameWideRect.y1 + 1.0f};
+    SceneArea frame = frameArea();
+    if (!sc.frameWide) return scenePicture(frame, 0);
     int middle;
     return scenePicture(frame, paintingHalf(0.5f * (frame.x1 - frame.x0), &middle) + COVER_MARGIN);
 }
@@ -1807,19 +1819,20 @@ static int edgeWithin(const float* a, const float* b, float y0, float y1, float 
     return 1;
 }
 
-/* The 4:3 picture's place in the wide frame. */
+/* The 4:3 picture's place in the wide frame, or the whole of one that is not wide. */
 static SceneArea narrowPicture(void) {
+    if (!sc.frameWide) return frameArea();
     float x = (float)(sc.frameWideRect.x0 + sc.frameInset), y = (float)(sc.frameWideRect.y0 + sc.frameInsetY);
     return (SceneArea){x, y, x + (float)(sc.frameNarrow.x1 - sc.frameNarrow.x0 + 1),
                        y + (float)(sc.frameNarrow.y1 - sc.frameNarrow.y0 + 1)};
 }
 
 /* What this scene is (scenePainted), asked once as it ends and before its
- * focus and its scale, which depend on it. A frame that is not wide has none
- * of its picture measured and is no painted view; sc.painting then stays the
- * last wide scene's, for the next one. */
+ * focus and its scale, which depend on it. In a frame of any width:
+ * sc.painting is the scene's before it, wide or not, so a view goes on as what
+ * it was when the player changes the picture's shape in a shot, and nothing is
+ * left of a shot seen before the last change. */
 static int paintedView(const SceneSpan* span) {
-    if (!sc.frameWide) return SCENE_NOT_PAINTED;
     int shot = sc.place == PC_SCENE_FIELD && sc.scripted && !sc.focusCentre && sc.lookAtZ > 0;
     sc.painting = shot ? scenePainted(span, narrowPicture(), (float)sc.lookAtZ, sc.painting) : SCENE_NOT_PAINTED;
     return sc.painting;
@@ -1897,12 +1910,13 @@ static void finish(int reached) {
         gpuLog("scene: %u focus %d%s band %.3f radius %.2f%s", sc.scenes, sc.focusZ, sc.focusCentre ? " (centre)" : "",
                p.dof.band, p.dof.radius, reached ? "" : " (no UI tag: not blurred)");
         if (sc.focusRaised) gpuLog("scene: %u focus on the nearest drawn (the look-at point is at %d)", sc.scenes, sc.focusRaised);
+        VRect frame = measuredFrame();
         if (span.corners)
             gpuLog("scene: %u depths %.0f to %.0f, in the picture %.0f to %.0f (scenery %.0f to %.0f), corners %.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f in %d..%d x %d..%d, shown at %.4f%s",
                    sc.scenes, all.nearest, all.farthest, span.nearest, span.farthest, span.sceneryNearest,
                    span.sceneryFarthest, span.corner[0][0], span.corner[0][1],
                    span.corner[2][0], span.corner[2][1], span.corner[3][0], span.corner[3][1], span.corner[1][0], span.corner[1][1],
-                   sc.frameWideRect.x0, sc.frameWideRect.x1, sc.frameWideRect.y0, sc.frameWideRect.y1,
+                   frame.x0, frame.x1, frame.y0, frame.y1,
                    sc.cover > 0 ? sc.cover : 1.0f, sc.painting == SCENE_PAINTED ? " (a painted view)" : sc.painting ? " (a painted view behind figures)" : "");
         if (sc.speakerBlend > 0)
             gpuLog("scene: %u speaker %d blend %.2f focus %.0f", sc.scenes, sc.speakerLast, sc.speakerBlend, p.dof.focus);

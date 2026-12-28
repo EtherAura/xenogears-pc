@@ -21,10 +21,10 @@ int gameplayModOnDisc(void) { return 0; }
 int pcPadDialogSlot(int slot) { return slot == 5 ? 1 : -1; }
 
 enum { DISC, OTHER, IMAGE, IMAGES, OWN = IMAGES };
-enum { FONT, KERNEL, NAMES, ROOM, DIFFERENT, EXAMPLES, BAD_OFFSETS, SECTORS };
-enum { LEAD = 0x40, GLYPHS = LEAD - 0x10 + 2 };
+enum { LEAD = 0xB8, GLYPHS = LEAD - 0x10 + 2, FONT_SECTORS = 3 };
+enum { FONT, KERNEL = FONT_SECTORS, NAMES, ROOM, DIFFERENT, EXAMPLES, BAD_OFFSETS, SHARED, ORDERED, SECTORS };
 struct CdDisc {
-    uint8_t data[SECTORS][USER_SIZE];
+    uint8_t data[SECTORS * USER_SIZE];
 };
 static CdDisc discs[IMAGES];
 static GtImage images[IMAGES];
@@ -33,7 +33,7 @@ u8* getFontData(void) { return gameFont; }
 
 int readSector(CdDisc* disc, int lba, uint8_t* out) {
     if (lba < 0 || lba >= SECTORS) return 0;
-    memcpy(out + USER_OFFSET, disc->data[lba], USER_SIZE);
+    memcpy(out + USER_OFFSET, disc->data + lba * USER_SIZE, USER_SIZE);
     return 1;
 }
 
@@ -57,12 +57,12 @@ static void fileAt(GtImage* im, int dir, int file, int lba) {
     put16(im->dirs + 2 * dir, 1);
     uint8_t* row = im->table + 7 * (file - 1);
     row[0] = (uint8_t)lba;
-    put16(row + 3, USER_SIZE);
+    put16(row + 3, lba == FONT ? FONT_SECTORS * USER_SIZE : USER_SIZE);
 }
 
 static void field(int which, int sector, const uint8_t* table, int size) {
     fileAt(&images[which], 4, 0xB8 + 2 * (sector - ROOM), sector);
-    uint8_t* archive = discs[which].data[sector];
+    uint8_t* archive = discs[which].data + sector * USER_SIZE;
     uint8_t script = sector == DIFFERENT ? (uint8_t)which : 0;
     put16(archive + 0x10C + 5 * 4, 1);
     put16(archive + 0x130 + 5 * 4, 0x180);
@@ -72,8 +72,14 @@ static void field(int which, int sector, const uint8_t* table, int size) {
     pack(archive + 0x200, table, size);
 }
 
-/* The banks have two entries each, except for the nested text, a
- * self-reference, a cut-off text and the image's missing bank 25. */
+/* Entry 0 is the tail of entry 1. Entry 2 has no end code. Use exactly
+ * the same bytes in a room and in bank 7. */
+static const uint8_t shared[] = {
+    2, 0, 0, 0, 17, 0, 16, 0, 19, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x13, 0, 0x14
+};
+
+/* Besides the two-entry banks, a nested text, a self-reference, a
+ * cut-off text, shared endings and the image's missing bank 25. */
 static void makeKernel(int which) {
     uint8_t kernel[1024] = {0};
     put16(kernel, 53);
@@ -82,6 +88,7 @@ static void makeKernel(int which) {
         put16(kernel + (b + 1) * 4, at);
         if (b == 27) {
             for (int i = 0; i < 28; i++) kernel[at + 2 * i + 1] = (uint8_t)(0x10 + i);
+            kernel[at + 2 * 16 + 1] = 0x93; /* page 1's zero in the extra narrow range */
             kernel[at + 2 * 28 + 1] = (uint8_t)(0x31 + which);
             kernel[at + 2 * 29] = LEAD;
             kernel[at + 2 * 29 + 1] = 2; /* past the font */
@@ -95,6 +102,9 @@ static void makeKernel(int which) {
             put16(kernel + at + 4, 6);
             memcpy(kernel + at + 6, text, bytes);
             at += 6 + bytes;
+        } else if (b == 7) {
+            memcpy(kernel + at, shared, sizeof shared);
+            at += sizeof shared;
         } else if (b == 17 || b == 22 || b == 23 || b == 24 || (b == 25 && which != IMAGE) ||
                    b == 26 || b == 49 || b == 50 || b == 51) {
             uint8_t marker = (uint8_t)(0x10 + b % 32);
@@ -103,8 +113,8 @@ static void makeKernel(int which) {
             at += sizeof table;
         }
     }
-    pack(discs[which].data[KERNEL], kernel, at);
-    uint8_t* names = discs[which].data[NAMES];
+    pack(discs[which].data + KERNEL * USER_SIZE, kernel, at);
+    uint8_t* names = discs[which].data + NAMES * USER_SIZE;
     for (int i = 0; i < 31; i++) {
         uint8_t* p = names + 0x14 * i;
         if (i < 2) {
@@ -120,6 +130,7 @@ static void makeKernel(int which) {
 
 enum {
     TIMING, END_02, END_0D, BANKS, REFERENCE, MEMBERS, NUMBERS, BUTTONS, BOX, EMPTY,
+    BANK_TAIL, BANK_WHOLE, BANK_NO_END, WIDTHS,
     BAD_ESCAPE, BAD_CONTROL, BAD_NUMBER, BAD_MEMBER, BAD_PLACE, BAD_BUTTON, NO_BANK, CYCLE,
     SHORT_BANK, SHORT_TEXT, SHORT_ESCAPE, BAD_GLYPH, SHORT_GLYPH, ENTRIES
 };
@@ -141,6 +152,10 @@ static const struct {
     [BUTTONS] = TEXT(15, 15, 0, 15, 15, 1, 0x12, 0),
     [BOX] = TEXT(0xFF, 0xFF, 0),
     [EMPTY] = TEXT(0),
+    [BANK_TAIL] = TEXT(15, 3, 7, 0, 0),
+    [BANK_WHOLE] = TEXT(15, 3, 7, 1, 0),
+    [BANK_NO_END] = TEXT(15, 3, 7, 2, 0),
+    [WIDTHS] = TEXT(0x92, 0x93, 0xB6, 0xB7, 15, 5, 2, 15, 10, 0, 0),
     [BAD_ESCAPE] = TEXT(0x10, 15, 0x10, 0),
     [BAD_CONTROL] = TEXT(4, 0),
     [BAD_NUMBER] = TEXT(15, 9, 4, 0),
@@ -197,20 +212,30 @@ static void makeImage(int which) {
     for (int g = 0; g < GLYPHS; g++)
         for (int row = 0; row < 11; row++)
             put16(font + 14 + 22 * g + row * 2, rowBits(which, 0x10 + g, row));
-    pack(discs[which].data[FONT], font, sizeof font);
+    pack(discs[which].data + FONT * USER_SIZE, font, sizeof font);
     if (which == DISC) memcpy(gameFont, font, sizeof font);
     uint8_t table[] = {0, 0, 0, 0, 8, 0, 6, 2, 0x11, 1, LEAD, 0, 2, 1, 0x12, 3, 0};
     table[8] += which;
     field(which, ROOM, table, sizeof table);
     field(which, DIFFERENT, table, sizeof table);
+    field(which, SHARED, shared, sizeof shared);
+    uint8_t ordered[sizeof shared];
+    memcpy(ordered, shared, sizeof ordered);
+    ordered[4] = 16;
+    ordered[6] = 17;
+    field(which, ORDERED, ordered, sizeof ordered);
 }
 
-static int picture(const SecondItem* item, int which, int code, unsigned character) {
-    if (item->kind != SECOND_LETTER || item->width != (code - 0x10 < 8 ? 2 : 3)) return 0;
+static int pictureWidth(const SecondItem* item, int which, int code, unsigned character, int width) {
+    if (item->kind != SECOND_LETTER || item->width != width) return 0;
     if (item->character != character) return 0;
     for (int row = 0; row < 11; row++)
         if (item->rows[row] != rowBits(which, code, row)) return 0;
     return 1;
+}
+
+static int picture(const SecondItem* item, int which, int code, unsigned character) {
+    return pictureWidth(item, which, code, character, code - 0x10 < 8 ? 2 : 3);
 }
 
 static int glyph(const SecondItem* item, int which, int code) {
@@ -329,8 +354,10 @@ static int packText(const char* id, const char* name, const char* text) {
 /* Only the other release has this letter in the first GLYPHS entries. */
 #ifdef VERSION_JP
 #define FOREIGN "B"
+#define NARROW "ア"
 #else
-#define FOREIGN "("
+#define FOREIGN "ア"
+#define NARROW "ぁ"
 #endif
 
 static int makePacks(void) {
@@ -347,7 +374,7 @@ static int makePacks(void) {
                    "@@ field/1/0/1\n<str 0 0><weapon 0><b24 0><b25 0><ref><button 0><button 1><str 4 0>\n"
                    "@@ field/1/0/2\n<name 128><name 129><name 130><name 30>\n"
                    "@@ field/1/0/3\n<num 0><num1 1><snum 1><snum 2><num 3>\n"
-                   "@@ field/1/0/4\n<delay 0><speed 255><slow 0><x6d 17><x6d 1><x6d 2>\n<x6d 64>\n<x6d 0>C\n"
+                   "@@ field/1/0/4\n<delay 0><speed 255><slow 0><x6d 17><x6d 1><x6d 2>\n<x6d 184>\n<x6d 0>C\n"
                    "@@ field/1/0/5\nA<auto 0>C\n"
                    "@@ field/1/0/6\nA<str 1 0>C\n"
                    "@@ field/1/0/7\n<x6d 15>\nC<g:1><x6d 15><wait>\nC\n"
@@ -366,7 +393,8 @@ static int makePacks(void) {
                    "@@ kernel/1/27/0\n<at>\n"
                    "@@ kernel/1/50/1\n<gt>\n"));
     CHECK(packText("test", "pack.ini", "release=" THIS_REGION "\nfont=" THIS_REGION "\n"));
-    CHECK(packText("test", "field.txt", "@@ field/1/0/0\n<g:1><name 0>\n@@ field/1/1/0\n<g:2>\n"));
+    CHECK(packText("test", "field.txt", "@@ field/1/0/0\n<g:1><name 0>\n@@ field/1/1/0\n<g:2>\n"
+                                       "@@ field/1/0/1\n<g:130><g:131><g:166><g:167>" NARROW "\n"));
     CHECK(packText("away", "pack.ini", "release=" OTHER_REGION "\nfont=" OTHER_REGION "\n"));
     CHECK(packText("away", "field.txt", "@@ field/1/0/0\n<g:1>\n@@ field/1/0/1\n<name 0>\n"
                                        "@@ field/1/0/2\n" FOREIGN "\n"));
@@ -384,7 +412,8 @@ static int packReadings(void) {
     CHECK(picture(line.items, OWN, 0x10, 'A')); /* even though both releases have it */
     CHECK(picture(line.items + 1, OWN, 0x11, 0xE9));
     CHECK(glyph(line.items + 2, DISC, 0x10 + gtUnicodeGlyph(THIS_REGION, 'C', NULL)));
-    CHECK(glyph(line.items + 3, OTHER, 0x10 + gtUnicodeGlyph(OTHER_REGION, FOREIGN[0], NULL)));
+    const char* foreign = FOREIGN;
+    CHECK(glyph(line.items + 3, OTHER, 0x10 + gtUnicodeGlyph(OTHER_REGION, gtNextUtf8(&foreign), NULL)));
     CHECK(picture(line.items + 4, OWN, 0x12, '<'));
     CHECK(picture(line.items + 5, OWN, 0x13, '>'));
     CHECK(picture(line.items + 6, OWN, 0x14, '@'));
@@ -452,6 +481,112 @@ static int packReadings(void) {
     return 0;
 }
 
+static int sharedEnds(void) {
+    SecondLine line;
+    /* Ordinary tables reject decreasing offsets. Even in order, the
+     * second entry's end code cannot finish the first. */
+    CHECK(!gameTextSecondLine("disc", 1, SHARED - ROOM, 1, NULL, &line) && line.reason == SECOND_NO_LINE);
+    CHECK(!gameTextSecondLine("disc", 1, EXAMPLES - ROOM, BANK_WHOLE, NULL, &line) && line.reason == SECOND_BAD_CODE);
+    CHECK(!gameTextSecondLine("disc", 1, ORDERED - ROOM, 0, NULL, &line) && line.reason == SECOND_BAD_CODE);
+    CHECK(gameTextSecondLine("disc", 1, ORDERED - ROOM, 1, NULL, &line));
+    CHECK(line.count == 1 && glyph(line.items, DISC, 0x13));
+
+    /* Use the font already loaded for the image. Only its table rule changes. */
+    int saved = images[IMAGE].info.j2cChinese;
+    images[IMAGE].info.j2cChinese = 1;
+    for (int bank = 0; bank <= 1; bank++) {
+        int room = bank ? EXAMPLES - ROOM : SHARED - ROOM;
+        int first = bank ? BANK_TAIL : 0;
+        CHECK(gameTextSecondLine("image", 1, room, first + 1, NULL, &line));
+        CHECK(line.count == 2 && glyph(line.items, IMAGE, 0x11) && glyph(line.items + 1, IMAGE, 0x13));
+        CHECK(gameTextSecondLine("image", 1, room, first, NULL, &line));
+        CHECK(line.count == 1 && glyph(line.items, IMAGE, 0x13));
+        CHECK(!gameTextSecondLine("image", 1, room, first + 2, NULL, &line));
+        CHECK(line.reason == SECOND_BAD_CODE && !line.items && !line.count);
+    }
+    images[IMAGE].info.j2cChinese = saved;
+    return 0;
+}
+
+static int narrowLetters(void) {
+    CdImageInfo saved = images[DISC].info;
+    images[DISC].info.megeraRussian = 1;
+    images[DISC].info.mod = "translation";
+    images[DISC].info.language = "ru";
+    const GtFont* game = runningFont();
+    uint8_t before[sizeof *game];
+    memcpy(before, game, sizeof before);
+    const int codes[] = {0x92, 0x93, 0xB6, 0xB7}, widths[] = {3, 2, 2, 3};
+    const SecondValues zero = {0};
+    SecondLine line;
+    for (int i = 0; i < 2; i++) {
+        CHECK(gameTextSecondLine(i ? "other" : "disc", 1, EXAMPLES - ROOM, WIDTHS, &zero, &line));
+        CHECK(line.count == 9);
+        for (int k = 0; k < 4; k++) {
+            if (i) CHECK(glyph(line.items + k, OTHER, codes[k]));
+            else CHECK(pictureWidth(line.items + k, DISC, codes[k], 0, widths[k]));
+            CHECK(pictureWidth(line.items + 4 + k, DISC, codes[k], 0, widths[k])); /* renamed */
+        }
+        CHECK(pictureWidth(line.items + 8, DISC, 0x93, 0, 2)); /* number */
+    }
+    CHECK(gameTextSecondLine("pack:test", 1, 0, 1, NULL, &line) && line.count == 5);
+    for (int k = 0; k < 4; k++) CHECK(pictureWidth(line.items + k, DISC, codes[k], 0, widths[k]));
+    /* A literal supplies its own character. Keep the game's choice of glyph. */
+    const char* text = NARROW;
+    unsigned cp = gtNextUtf8(&text);
+    int code = 0x10 + gtUnicodeGlyph(THIS_REGION, cp, NULL);
+    CHECK(code >= 0x93 && code <= 0xB6 && pictureWidth(line.items + 4, DISC, code, cp, 2));
+    CHECK(runningFont() == game && !memcmp(before, game, sizeof before));
+    for (int k = 0; k < 4; k++) CHECK(gtFontWide(game, codes[k] - 0x10));
+    images[DISC].info = saved;
+    return 0;
+}
+
+static int translations(void) {
+    CdImageInfo disc = images[DISC].info, away = images[OTHER].info, image = images[IMAGE].info;
+    SecondLine line;
+    images[DISC].info.mod = "edition";
+    CHECK(gameTextSecondLine("disc", 1, 0, 0, NULL, &line) && glyph(line.items, DISC, 0x11));
+    int us = !strcmp(THIS_REGION, "US") ? DISC : OTHER;
+    images[us].info.mod = "edition";
+    images[us].info.language = "en";
+    CHECK(gameTextSecondLine(us == DISC ? "disc" : "other", 1, 0, 0, NULL, &line));
+    CHECK(glyph(line.items, us, 0x11 + us));
+    images[OTHER].info = away;
+
+    /* The running disc cannot identify even an identical picture in a
+     * text image. A verified, unpatched image can do the reverse. */
+    images[DISC].info.language = "fr";
+    CHECK(gameTextSecondLine("disc", 1, 0, 0, NULL, &line) && line.count == 6);
+    CHECK(picture(line.items, DISC, 0x11, 0) && picture(line.items + 4, DISC, 0x12, 0));
+    CHECK(gameTextSecondLine("image", 1, 0, 0, NULL, &line) && line.count == 6);
+    CHECK(picture(line.items + 4, IMAGE, 0x12, 0));
+    CHECK(gameTextSecondLine("pack:test", 1, 0, 0, NULL, &line) && line.count == 3);
+    CHECK(picture(line.items, DISC, 0x11, 0) && picture(line.items + 2, DISC, 0x31, 0));
+    images[IMAGE].info.release = 1;
+    CHECK(gameTextSecondLine("disc", 1, 0, 0, NULL, &line) && line.count == 6);
+    CHECK(picture(line.items, DISC, 0x11, 0) && glyph(line.items + 4, DISC, 0x12));
+    images[DISC].info = disc;
+    images[IMAGE].info = image;
+
+    images[OTHER].info.mod = "translation";
+    images[OTHER].info.language = "de";
+    strcpy(images[IMAGE].info.region, OTHER_REGION);
+    CHECK(gameTextSecondLine("other", 1, 0, 0, NULL, &line) && line.count == 6);
+    CHECK(picture(line.items, OTHER, 0x12, 0));
+    CHECK(gameTextSecondLine("pack:away", 1, 0, 0, NULL, &line) && picture(line.items, OTHER, 0x11, 0));
+    CHECK(gameTextSecondLine("pack:away", 1, 0, 1, NULL, &line) && line.count == 2);
+    CHECK(picture(line.items + 1, OTHER, 0x32, 0));
+    CHECK(gameTextSecondLine("image", 1, EXAMPLES - ROOM, BANKS, NULL, &line) && line.count == 7);
+    CHECK(picture(line.items + 6, IMAGE, 0x14, 0));
+    images[IMAGE].info.release = 1;
+    CHECK(gameTextSecondLine("other", 1, EXAMPLES - ROOM, BANKS, NULL, &line) && line.count == 7);
+    CHECK(picture(line.items, OTHER, 0x11, 0) && glyph(line.items + 6, OTHER, 0x14));
+    images[OTHER].info = away;
+    images[IMAGE].info = image;
+    return 0;
+}
+
 static int absentDisc(void) {
     SecondLine line;
     /* Compare a text image of the other region with that region's font,
@@ -483,7 +618,7 @@ static int packLimits(void) {
         {"<slow 1a>", SECOND_BAD_CODE}, {"<close", SECOND_BAD_CODE}, {"<x6d 15>", SECOND_BAD_CODE},
         {"<x6d 4>", SECOND_BAD_CODE}, {"<str 0 9>", SECOND_BAD_CODE}, /* endless */
         {"<str 0 0>", SECOND_BAD_CODE}, /* nine levels */
-        {"<g:50>", SECOND_BAD_LETTER}, {"C\xE3\x81", SECOND_BAD_LETTER},
+        {"<g:170>", SECOND_BAD_LETTER}, {"C\xE3\x81", SECOND_BAD_LETTER},
         {"\xC1\x81", SECOND_BAD_LETTER}, {"\xED\xA0\x80", SECOND_BAD_LETTER}, {"Ж", SECOND_BAD_LETTER}
     };
     CHECK(packText("limits", "pack.ini", "release=" THIS_REGION "\n"));
@@ -564,6 +699,8 @@ int main(int argc, char** argv) {
     memcpy(gameState.m0_names[0], defaults, sizeof defaults);
     memcpy(gameState.m0_names[1], defaults, sizeof defaults);
     gameState.m0_names[1][2] = 0x35;
+    const uint8_t renamed[] = {0x92, 0x93, 0xB6, 0xB7, 0};
+    memcpy(gameState.m0_names[2], renamed, sizeof renamed);
     gameState.m0_names[30][0] = 0x31;
     dpadButtonMapping[0] = 5; /* becomes slot 1, the next button has none */
     crossedBoxGlyph[10] = 0x123;
@@ -581,6 +718,9 @@ int main(int argc, char** argv) {
     CHECK(numbers("image", EXAMPLES - ROOM, NUMBERS) == 0);
     CHECK(refused() == 0);
     CHECK(packReadings() == 0);
+    CHECK(sharedEnds() == 0);
+    CHECK(narrowLetters() == 0);
+    CHECK(translations() == 0);
     CHECK(absentDisc() == 0);
     CHECK(packLimits() == 0);
     save(&after);

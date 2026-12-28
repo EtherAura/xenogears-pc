@@ -196,6 +196,42 @@ static void olderSchemaChecks(void) {
 
 /* ---- the blocks' parts ------------------------------------------------------------------------------ */
 
+/* ClearOTag ends a list at libgpu's empty packet. Only a link may name that exact object. */
+static void endPacketChecks(void) {
+    static const char vars[] =
+        "{\"name\":\"heapFirstBlockData\",\"addr\":4160,\"size\":8,\"module\":\"main\",\"section\":\"data\",\"tid\":\"pvoid\"},"
+        "{\"name\":\"mixed\",\"addr\":4176,\"size\":8,\"module\":\"main\",\"section\":\"data\",\"tid\":\"mixed\"},"
+        "{\"name\":\"terminator\",\"addr\":32768,\"size\":8,\"platform\":\"gpu/libgpu.c\",\"tid\":\"OTag\"},"
+        "{\"name\":\"terminator\",\"addr\":32776,\"size\":8,\"platform\":\"gpu/other.c\",\"tid\":\"OTag\"},";
+    char json[sizeof progSchemaText + sizeof vars + sizeof progLists];
+    snprintf(json, sizeof json, progSchemaText, vars, progLists);
+    StateSchema* s = stateSchemaParse(json, strlen(json), error, sizeof error);
+    check(s != NULL, "the end packet's schema");
+    if (!s) return;
+    const uint64_t packet = 32768, count = UINT64_C(4) << 56;
+    ProgState st;
+    for (int stackless = 0; stackless <= 1; stackless++) {
+        progSound(&st, PRIMS);
+        uint8_t* b = st.heap + BLOCK;
+        progPut(b, count | packet, 8);
+        progPut(b + 8, 0xDEAD0000, 8); /* command data */
+        progPut(b + 24, packet, 8);
+        progPut(b + 32, packet + 1, 8);
+        progPut(b + 40, packet + 7, 8);
+        progPut(b + 48, packet + 8, 8); /* same name in a different file */
+        progPut(b + 56, 0xDEAD0000, 8);
+        progPut(st.holder + 8, packet, 8); /* a data pointer */
+        progPut(st.data + MIXED, packet, 8); /* a link and a pointer share this word */
+        check(guard(&st, s, stackless) && takenOut() == 6 && progGet(b) == (count | packet) &&
+                  progGet(b + 8) == 0xDEAD0000 && progGet(b + 24) == packet && progGet(b + 32) == END &&
+                  progGet(b + 40) == END && progGet(b + 48) == END && progGet(b + 56) == END &&
+                  !progGet(st.holder + 8) && !progGet(st.data + MIXED),
+              stackless ? "only exact links to the end packet stay without frames"
+                        : "only exact links to the end packet stay with frames");
+    }
+    stateSchemaFree(s);
+}
+
 /* Two retired arenas and one that can still hold a pending draw. */
 static void packetChecks(const StateSchema* s) {
     static const struct {
@@ -551,6 +587,7 @@ int main(void) {
         wordChecks(s);
         chosenChecks(s);
         olderSchemaChecks();
+        endPacketChecks();
         packetChecks(s);
         partChecks(s);
         partialChecks(s);

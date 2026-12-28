@@ -976,6 +976,14 @@ static GtPack* secondPack(const char* id) {
     return kept;
 }
 
+/* The image for an already loaded source font, in sourceFontReady's
+ * order. Never open another image just to compare pictures. */
+static GtImage* secondFontImage(int src) {
+    int d = currentDisc();
+    GtImage* im = sources[src].image[d - 1];
+    return im ? im : sources[src].image[2 - d];
+}
+
 /* A second reading has its own choice of source. Keep the original codes
  * and their font together, before sourceText would put them in the arena. */
 SecondReason gtSecondSource(const char* source, int disc, int room, GtSecondSource* out) {
@@ -997,7 +1005,9 @@ SecondReason gtSecondSource(const char* source, int disc, int room, GtSecondSour
     if (room < 0 || room >= 730) return SECOND_NO_LINE; /* gtFieldSection's field range */
     const GtFont* running = runningFont();
     if (running == NULL) return SECOND_BAD_LETTER;
-    *out = (GtSecondSource){.image = im, .font = running, .retail = r, .running = running};
+    *out = (GtSecondSource){.image = im, .runningImage = r, .running = *running};
+    gtImageFontWidths(r, &out->running);
+    out->font = &out->running;
     if (pack) {
         GtImage* names = !SDL_strcasecmp(gtPackRegion(pack), OTHER_REGION) ? otherImage(disc) : NULL;
         if (names && !gtSameDialogue(r, names, room)) return SECOND_SCRIPTS_DIFFER;
@@ -1024,12 +1034,12 @@ SecondReason gtSecondSource(const char* source, int disc, int room, GtSecondSour
         out->font = &fonts.src[src].font;
         out->table = s->table;
     }
-    out->base = out->font;
-    if (src == SRC_IMAGE) {
-        const char* region = gtImageRegion(im);
-        if (!strcmp(region, gtImageRegion(r))) out->base = running;
-        else if (!strcmp(region, OTHER_REGION) && otherFontReady()) out->base = &fonts.src[SRC_OTHER].font;
-        else out->base = NULL;
+    if (src == SRC_OTHER || (src == SRC_IMAGE && !strcmp(gtImageRegion(im), OTHER_REGION) && otherFontReady()))
+        out->otherFont = &fonts.src[SRC_OTHER].font;
+    if (out->otherFont) out->otherImage = secondFontImage(SRC_OTHER);
+    if (fonts.src[SRC_IMAGE].data && !discAsImage) {
+        out->textImage = secondFontImage(SRC_IMAGE);
+        out->textFont = &fonts.src[SRC_IMAGE].font;
     }
     return SECOND_OK;
 }

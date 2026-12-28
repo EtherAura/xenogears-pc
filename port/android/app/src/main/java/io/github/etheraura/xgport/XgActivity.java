@@ -92,6 +92,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -199,21 +200,74 @@ public class XgActivity extends SDLActivity {
         return true;
     }
 
-    /* Match the 60 Hz game surface without changing the device's resolution. */
+    private DisplayManager displayManager;
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        @Override
+        public void onDisplayAdded(int displayId) {}
+
+        @Override
+        public void onDisplayRemoved(int displayId) {}
+
+        @Override
+        public void onDisplayChanged(int displayId) {
+            Display display = getDisplay();
+            if (display != null && display.getDisplayId() == displayId) {
+                requestGameRefreshRate();
+            }
+        }
+    };
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        displayManager = getSystemService(DisplayManager.class);
+        if (displayManager != null) {
+            displayManager.registerDisplayListener(displayListener, new Handler(Looper.getMainLooper()));
+        }
+        requestGameRefreshRate(); // The game may have moved while the listener was stopped.
+    }
+
+    @Override
+    protected void onStop() {
+        if (displayManager != null) {
+            displayManager.unregisterDisplayListener(displayListener);
+            displayManager = null;
+        }
+        super.onStop();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration changed) {
+        super.onConfigurationChanged(changed);
+        requestGameRefreshRate();
+    }
+
+    /* Mode ids belong to one display. Keep its resolution and clear an old request if none fits. */
     private void requestGameRefreshRate() {
         Display display = getDisplay();
-        if (display == null) return;
-        Display.Mode current = display.getMode();
-        WindowManager.LayoutParams params = getWindow().getAttributes();
-        for (Display.Mode mode : display.getSupportedModes()) {
-            if (mode.getPhysicalWidth() == current.getPhysicalWidth()
-                    && mode.getPhysicalHeight() == current.getPhysicalHeight()
-                    && Math.abs(mode.getRefreshRate() - 60f) < 0.3f) {
-                params.preferredDisplayModeId = mode.getModeId();
-                getWindow().setAttributes(params);
-                Log.i("xenogears", "requested game display mode " + mode);
-                return;
+        int id = 0;
+        if (display != null) {
+            Display.Mode current = display.getMode();
+            Display.Mode[] modes = display.getSupportedModes();
+            int[] ids = new int[modes.length];
+            int[] widths = new int[modes.length];
+            int[] heights = new int[modes.length];
+            float[] rates = new float[modes.length];
+            for (int i = 0; i < modes.length; i++) {
+                ids[i] = modes[i].getModeId();
+                widths[i] = modes[i].getPhysicalWidth();
+                heights[i] = modes[i].getPhysicalHeight();
+                rates[i] = modes[i].getRefreshRate();
             }
+            id = RefreshMode.pick(current.getPhysicalWidth(), current.getPhysicalHeight(),
+                                  ids, widths, heights, rates);
+        }
+        WindowManager.LayoutParams params = getWindow().getAttributes();
+        // Setting the mode can itself trigger onDisplayChanged.
+        if (params.preferredDisplayModeId != id) {
+            params.preferredDisplayModeId = id;
+            getWindow().setAttributes(params);
+            Log.i(TAG, "requested game display mode " + id);
         }
     }
 
@@ -256,6 +310,9 @@ public class XgActivity extends SDLActivity {
 
         @Override
         public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+            // SDL reads the size and rate from the display it saved when the view was made.
+            Display display = getDisplay();
+            if (display != null) mDisplay = display;
             super.surfaceChanged(holder, format, width, height);
             Surface surface = holder.getSurface();
             if (surface != null && surface.isValid()) {

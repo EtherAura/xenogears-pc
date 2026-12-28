@@ -13,6 +13,7 @@ system/backup.c * host the menu's saves backup: its status and its worker (files
 
 system/invariants.c * host the XG_INVARIANT_LOG file (tools/engine_diff.py): never in a state
 system/retailmem.c * host where the reads by PS1 address find their bytes, looked up again after a load (retailMemForget)
+system/ps1state.c * host read-only inspection of a PS1 save state before launch
 system/achievements.c * host the achievements client, its worker thread and queued HTTP calls (never in a state)
 
 system/startnotes.c * host the start's notes on a new version and on how to open the settings
@@ -484,6 +485,7 @@ system/gameplay.c worldmap60On host the worldmap60 setting, read once (xg-hbc.19
 system/gameplay.c battle60Checked host the battle60 setting, read once (xg-hbc.19.2; read in Enhanced builds only, an Original build drops it)
 system/gameplay.c battle60On host the battle60 setting, read once (xg-hbc.19.2; read in Enhanced builds only, an Original build drops it)
 system/gameplay.c menuComfort host the XG_MENU_COMFORT switch, read once
+system/gameplay.c coach host the XG_DEATHBLOW_COACH switch, read once
 system/gameplay.c turnOrder host the XG_TURN_ORDER switch, read once
 system/gameplay.c turnActing host who acted in the last picture, for the XG_TURN_ORDER log alone
 system/gameplay.c autoSince state

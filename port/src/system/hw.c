@@ -64,6 +64,7 @@ extern void cardVBlank(void) __attribute__((weak));
 /* displaylock.c: the optional lock of the vblank to the display (weak: tests
  * that link this file alone have none). */
 extern void displayLockVBlank(void) __attribute__((weak));
+extern void displayLockRelease(void) __attribute__((weak));
 #if defined(__linux__) && !defined(__ANDROID__)
 /* The optional CPU clock hint for a burst of game-thread work. */
 extern void coresHintVBlank(int realtime) __attribute__((weak));
@@ -997,6 +998,10 @@ int hwSteppedClock(void) {
 
 int hwSetSteppedClock(int on, double now) {
     int before = stepClock;
+    /* Release while hwSetClockRate can still change the real clock. */
+    if (on && !before && displayLockRelease != NULL) {
+        displayLockRelease();
+    }
     stepClock = on;
     if (on) stepNow = now;
     else {

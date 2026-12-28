@@ -36,7 +36,7 @@ typedef struct {
 typedef struct {
     Language source, running;
     const GtPack* pack;
-    const GtFont* otherFont;
+    const GtFont *otherFont, *otherBase;
     int disc;
     const SecondValues* values;
     int count, closed, steps, depth;
@@ -63,11 +63,12 @@ static void release(Language* lang) {
     }
 }
 
-/* gtTableEntry limits the read to the table and 4096 bytes. Also stop
- * before a different entry, even in tables with shared or reordered texts. */
-static const uint8_t* entry(const GtTable* table, int index, int* length) {
+/* gtTableEntry stops at the table's end or 4096 bytes. In tables read in
+ * any order, another entry can start inside this one and share its end
+ * code. Only ordered tables also stop at the next higher offset. */
+static const uint8_t* entry(const GtImage* image, const GtTable* table, int index, int* length) {
     const uint8_t* p = gtTableEntry(table, index, length);
-    if (p == NULL) return NULL;
+    if (p == NULL || gtImageJ2cChinese(image)) return p;
     for (int i = 0; i < table->count; i++) {
         const uint8_t* off = table->base + 4 + 2 * i;
         const uint8_t* next = table->base + (off[0] | off[1] << 8);
@@ -89,7 +90,23 @@ static SecondReason emitGlyph(Reader* r, const GtFont* font, int g, unsigned cha
     return emit(r, item);
 }
 
-static unsigned retailCharacter(const char* region, int g) {
+/* A disc with a known change of language can replace letters at retail
+ * codes. An unpatched text image can still supply a comparison font. */
+static const GtFont* retailFont(const GtSecondSource* src, const char* region) {
+    int running = !strcmp(region, gtImageRegion(src->runningImage));
+    const GtImage* image = running ? src->runningImage : src->otherImage;
+    const char* language = gtImageLanguage(image);
+    const char* original = !strcmp(region, "US") ? "en" : "ja";
+    if (image && !strcmp(region, gtImageRegion(image)) &&
+        (gtImageRelease(image) || !language || !*language || !strcmp(language, original)))
+        return running ? &src->running : src->otherFont;
+    if (gtImageRelease(src->textImage) && !strcmp(region, gtImageRegion(src->textImage))) return src->textFont;
+    return NULL;
+}
+
+static unsigned retailCharacter(const char* region, const GtFont* font, const GtFont* base, int g) {
+    if (!base || (font != base && (g >= base->count || memcmp(font->bits + g * 22, base->bits + g * 22, 22))))
+        return 0;
     int count;
     const uint16_t* unicode = gtFontUnicode(region, &count);
     return unicode && g < count ? unicode[g] : 0;
@@ -106,11 +123,7 @@ static SecondReason letter(Reader* r, const Language* lang, const uint8_t* s, in
     }
     int g = gtFontDecode(font, s, length);
     if (g < 0) return SECOND_BAD_LETTER;
-    /* A translation can replace the picture at a retail code. */
-    const GtFont* base = lang->base;
-    unsigned cp = 0;
-    if (font == base || (base && g < base->count && !memcmp(font->bits + g * 22, base->bits + g * 22, 22)))
-        cp = retailCharacter(gtImageRegion(lang->image), g);
+    unsigned cp = retailCharacter(gtImageRegion(lang->image), font, lang->base, g);
     return emitGlyph(r, font, g, cp);
 }
 
@@ -151,7 +164,7 @@ static SecondReason readBank(Reader* r, int bank, int index) {
         Bank* b = bankOf(r, lang, bank);
         if (!b) return SECOND_BAD_CODE;
         int length;
-        const uint8_t* text = entry(&b->table, index, &length);
+        const uint8_t* text = entry(lang->image, &b->table, index, &length);
         if (text != NULL) return readText(r, lang, (Input){.s = text, .left = length});
         if (lang->image == r->running.image) return SECOND_BAD_CODE;
         lang = &r->running;
@@ -354,7 +367,11 @@ static SecondReason packLetter(Reader* r, Input* in, unsigned cp, int g) {
         font = !*name || !SDL_strcasecmp(name, region) ? r->running.font : r->otherFont;
     }
     if (!font || g < 0 || g >= font->count) return SECOND_BAD_LETTER;
-    if (!cp) cp = own ? map[g] : retailCharacter(font == r->otherFont ? gameTextOtherRegion() : region, g);
+    if (!cp) {
+        if (own) cp = map[g];
+        else if (font == r->otherFont) cp = retailCharacter(gameTextOtherRegion(), font, r->otherBase, g);
+        else cp = retailCharacter(region, font, r->running.base, g);
+    }
     if (!in->left) return emitGlyph(r, font, g, cp);
     /* A foreign glyph has no byte code here. Never invent a snapshot id. */
     if (font != r->running.font) return SECOND_BAD_CODE;
@@ -438,9 +455,13 @@ int gameTextSecondLine(const char* source, int disc, int room, int line, const S
     GtSecondSource src;
     out->reason = gtSecondSource(source, disc, room, &src);
     if (out->reason != SECOND_OK) return 0;
-    Reader r = {.source = {.image = src.image, .font = src.font, .base = src.base},
-                .running = {.image = src.retail, .font = src.running, .base = src.running},
-                .pack = src.pack, .otherFont = src.otherFont, .disc = disc, .values = values};
+    const char* region = gtImageRegion(src.runningImage);
+    const GtFont* runningBase = retailFont(&src, region);
+    const GtFont* otherBase = retailFont(&src, gameTextOtherRegion());
+    Reader r = {.source = {.image = src.image, .font = src.font,
+                           .base = !strcmp(gtImageRegion(src.image), region) ? runningBase : otherBase},
+                .running = {.image = src.runningImage, .font = &src.running, .base = runningBase},
+                .pack = src.pack, .otherFont = src.otherFont, .otherBase = otherBase, .disc = disc, .values = values};
     if (src.pack) {
         char key[64];
         snprintf(key, sizeof key, "field/%d/%d/%d", disc, room, line);
@@ -448,7 +469,7 @@ int gameTextSecondLine(const char* source, int disc, int room, int line, const S
         out->reason = text ? readText(&r, &r.running, (Input){.text = text}) : SECOND_NO_LINE;
     } else {
         int length;
-        const uint8_t* text = entry(&src.table, line, &length);
+        const uint8_t* text = entry(src.image, &src.table, line, &length);
         out->reason = text ? readText(&r, &r.source, (Input){.s = text, .left = length}) : SECOND_NO_LINE;
     }
     release(&r.source);

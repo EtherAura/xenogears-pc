@@ -1143,6 +1143,13 @@ std::vector<Spec>& table() {
         .describe({N_("The party runs in fields without a button held, on foot or in a Gear. Hold the run button (Cancel) "
                       "to walk, and to make the shorter jump. Rooms where the game allows no running stay as they are, "
                       "and online play uses the original. Off: the original, hold the button to run.")});
+    add("party_change_anywhere", N_("Party change (experimental)"), [](int) { return pcGameplayPartyChangeAnywhereSetting(); },
+        [](int, int v) { pcGameplaySetPartyChangeAnywhere(v); }, 0).inSimple()
+        .foundBy("members, swap")
+        .describe({N_("On foot in a field, hold L2 alone for half a second to open Party Change. It opens only when "
+                      "you're free to act and the room allows you to swap members. Save first. Some rooms or story "
+                      "moments with a fixed party may not be recognised yet. Always off during online play. Off keeps "
+                      "the original controls.")});
     add("pad_background", N_("Background input"), [](int) { return padBackgroundInput(); },
         [](int, int v) { padSetBackgroundInput(v); }, 0)
         .titled(N_("Controller works when the window is not focused"))
@@ -2278,7 +2285,9 @@ Match matchOf(const Entry* e, const char* label) {
     if (!terms.empty() && (begins(e->lowHidden, allTerms, true) || begins(e->lowWish, allTerms, true))) return NAME_MATCH;
     Match match = NAME_MATCH;
     for (const std::string& term : terms) {
-        if (e->lowName.find(term) != std::string::npos || begins(e->lowKeys, term) || begins(e->lowValues, term) ||
+        // "xp" is the EXP rows' shortcut. A hit inside "experimental" would take it over.
+        const bool named = term == "xp" ? begins(e->lowName, term) : e->lowName.find(term) != std::string::npos;
+        if (named || begins(e->lowKeys, term) || begins(e->lowValues, term) ||
             (terms.size() > 1 && begins(e->lowHidden, term)))
             continue;
         if (e->lowText.find(term) == std::string::npos) return NO_MATCH;
@@ -4435,6 +4444,7 @@ constexpr PresetValue faithfulValues[] = {
     {"cutscene_sound_captions", 0, nullptr},
     {"cutscene_lyrics", 0, nullptr},
     {"auto_run", 0, nullptr},
+    {"party_change_anywhere", 0, nullptr},
     {"vibration", RUMBLE_GAME, nullptr},
     {"original_bug_fixes", 0, nullptr},
     {"uninterrupted_combos", 0, nullptr},
@@ -4583,6 +4593,7 @@ constexpr PresetValue enhancedValues[] = {
     {"cutscene_lyrics", 0, nullptr},
     {"cutscene_invented_language", 0, nullptr},
     {"auto_run", 0, nullptr},
+    {"party_change_anywhere", 0, nullptr},
     {"pad_background", 0, nullptr},
     {"pad_stick_dpad", 1, nullptr},
     {"pad_stick_deadzone", 50, nullptr},

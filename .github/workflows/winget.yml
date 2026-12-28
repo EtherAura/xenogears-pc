@@ -1,0 +1,220 @@
+# Offer each published Windows setup to WinGet through the owner's winget-pkgs fork.
+# Without the submission key the job does nothing. A manual dry run can still preview the manifests.
+name: WinGet
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing release tag (vYYYY.MM.N or vYYYY.MM.DD.R)"
+        required: true
+        type: string
+      dry_run:
+        description: "Check the setup and show the manifests without submitting them"
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: winget
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  winget:
+    runs-on: windows-2025
+    environment: release
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Validate the tag
+        id: tag
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          # The release version's rules, as packaging/release_version.py defines them (a check in the
+          # development repository runs this step on that file's table of versions): vYYYY.MM.N through
+          # November 2026's counter 40, then vYYYY.MM.DD.R (a real day, R 0 through 99) from 1 December
+          # 2026; at most 15 characters after the v. Only matched digits reach the arithmetic.
+          valid=0
+          if (( ${#TAG} <= 16 )) && [[ "$TAG" =~ ^v(20[0-9][0-9])\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]*)$ ]]; then
+            y=$((10#${BASH_REMATCH[1]})) m=$((10#${BASH_REMATCH[2]})) n=$((10#${BASH_REMATCH[3]}))
+            if (( y < 2026 || (y == 2026 && (m < 11 || (m == 11 && n <= 40))) )); then valid=1; fi
+          elif [[ "$TAG" =~ ^v(20[0-9][0-9])\.(0[1-9]|1[0-2])\.(0[1-9]|[12][0-9]|3[01])\.(0|[1-9][0-9]?)$ ]]; then
+            y=$((10#${BASH_REMATCH[1]})) m=$((10#${BASH_REMATCH[2]})) d=$((10#${BASH_REMATCH[3]}))
+            days=(0 31 28 31 30 31 30 31 31 30 31 30 31)
+            if (( y % 4 == 0 )); then days[2]=29; fi
+            if (( d <= days[m] && (y > 2026 || (y == 2026 && m == 12)) )); then valid=1; fi
+          fi
+          if (( valid == 0 )); then
+            echo "::error::not a release tag (vYYYY.MM.N, then vYYYY.MM.DD.R): $(printf '%q' "$TAG")"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Check for the submission key
+        id: key
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_PAT }}
+          EVENT: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          present=no
+          if [[ -n "$GH_TOKEN" ]]; then present=yes; fi
+          dry_run=no
+          if [[ "$EVENT" == workflow_dispatch && "${DRY_RUN,,}" != false ]]; then dry_run=yes; fi
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$dry_run" >> "$GITHUB_OUTPUT"
+          if [[ "$present" == no && "$dry_run" == no ]]; then
+            echo "::notice::No WinGet submission key is configured. Skipping this release."
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key.outputs.present == 'yes' || steps.key.outputs.dry_run == 'yes'
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+
+      - name: Verify the Windows setup and write the WinGet manifests
+        id: manifests
+        if: steps.key.outputs.present == 'yes' || steps.key.outputs.dry_run == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          if [[ ! -f packaging/winget_manifest.py ]]; then
+            echo "::error::This tag predates the WinGet manifest writer. Choose a newer release."
+            exit 1
+          fi
+          dir="$RUNNER_TEMP/winget"
+          mkdir "$dir"
+          setup="xenogears-pc-$VERSION-windows-x64-setup.exe"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$dir" --pattern "$setup" --pattern "$setup.sha256"
+          (cd "$dir" && sha256sum --strict -c "$setup.sha256")
+          folder="$dir/manifests/e/EtherAura/XenogearsPC/$VERSION"
+          python -I packaging/winget_manifest.py --tag "$TAG" --sha256 "$dir/$setup.sha256" --out-dir "$folder"
+          cat "$folder"/*.yaml
+          printf 'folder=%s\n' "$folder" >> "$GITHUB_OUTPUT"
+
+      - name: Check for a listed version or an open pull request
+        id: listing
+        if: steps.key.outputs.present == 'yes' && steps.key.outputs.dry_run == 'no'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          python -I -c '
+          import json, os, re, subprocess, sys
+
+          repo = "microsoft/winget-pkgs"
+          package = "manifests/e/EtherAura/XenogearsPC"
+          version = package + "/" + os.environ["VERSION"]
+
+          def get(endpoint, *args, allow_missing=False):
+              result = subprocess.run(["gh", "api", "--include", "--method", "GET", endpoint, *args],
+                                      capture_output=True, text=True, encoding="utf-8")
+              headers, separator, body = result.stdout.partition("\n\n")
+              status = re.fullmatch(r"HTTP/\d+(?:\.\d+)? (\d{3})(?: .*)?", headers.partition("\n")[0])
+              if not separator or not status:
+                  sys.exit("::error::Missing HTTP response for " + endpoint)
+              try:
+                  data = json.loads(body)
+              except ValueError:
+                  sys.exit("::error::Unreadable response for " + endpoint)
+              # Only a failed contents request with an actual HTTP 404 can mean absent.
+              if (allow_missing and status[1] == "404" and result.returncode == 1
+                      and isinstance(data, dict) and data.get("message") == "Not Found"):
+                  return None
+              if status[1] != "200" or result.returncode or data is None:
+                  sys.exit("::error::Could not check " + endpoint + " (HTTP " + status[1] + ")")
+              return data
+
+          def listed(path):
+              entries = get("repos/" + repo + "/contents/" + path, allow_missing=True)
+              if entries is None:
+                  return False
+              if not isinstance(entries, list) or not all(
+                      isinstance(e, dict) and isinstance(e.get("name"), str) and e["name"] for e in entries):
+                  sys.exit("::error::Invalid directory listing for " + path)
+              return True
+
+          if listed(version):
+              print("::notice::Already listed at https://github.com/" + repo + "/tree/master/" + version)
+              sys.exit(0)
+
+          query = "repo:" + repo + " is:pr is:open in:title \"EtherAura.XenogearsPC\""
+          search = get("search/issues", "-f", "q=" + query)
+          if (not isinstance(search, dict) or search.get("incomplete_results") is not False
+                  or type(search.get("total_count")) is not int or search["total_count"] < 0
+                  or not isinstance(search.get("items"), list)
+                  or bool(search["items"]) != bool(search["total_count"])):
+              sys.exit("::error::Could not confirm the open pull requests for EtherAura.XenogearsPC.")
+          if search["items"]:
+              pr = search["items"][0]
+              if (not isinstance(pr, dict) or "EtherAura.XenogearsPC" not in pr.get("title", "")
+                      or not re.fullmatch(r"https://github\.com/microsoft/winget-pkgs/pull/[1-9]\d*", pr.get("html_url", ""))):
+                  sys.exit("::error::Unexpected pull request in the search results.")
+              print("::notice::A WinGet pull request is already open at " + pr["html_url"])
+              sys.exit(0)
+
+          kind = "New version" if listed(package) else "New package"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print("kind=" + kind, file=output)
+              print("submit=yes", file=output)
+          '
+
+      - name: Update the winget-pkgs fork
+        id: sync
+        if: steps.listing.outputs.submit == 'yes'
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_PAT }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY_OWNER/winget-pkgs/merge-upstream"
+          failed=no
+          reply=$(gh api --include --method POST "$endpoint" -f branch=master) || failed=yes
+          status=unknown
+          if [[ "$reply" =~ ^HTTP/[0-9.]+[[:blank:]]([0-9]{3})[[:space:]] ]]; then
+            status=${BASH_REMATCH[1]}
+          fi
+          if [[ "$failed" == yes || "$status" != 200 ]]; then
+            case "$status" in
+              404) echo "::error::The repository owner has no winget-pkgs fork." ;;
+              409) echo "::error::The winget-pkgs fork has diverged from upstream." ;;
+              422) echo "::error::The submission key needs the workflow scope to update the fork." ;;
+              *) echo "::error::Could not update the winget-pkgs fork." ;;
+            esac
+            exit 1
+          fi
+
+      - name: Download and verify WinGet Create
+        id: download
+        if: steps.listing.outputs.submit == 'yes'
+        run: |
+          cd "$RUNNER_TEMP/winget"
+          curl --fail --location --output wingetcreate.exe https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe
+          if [[ $(wc -c < wingetcreate.exe) -ne 39764496 ]]; then
+            echo "::error::The size of wingetcreate.exe does not match the release."
+            exit 1
+          fi
+          echo '63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413  wingetcreate.exe' | sha256sum --strict -c -
+
+      - name: Submit the WinGet pull request
+        id: submit
+        if: steps.listing.outputs.submit == 'yes'
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_PAT }}
+          KIND: ${{ steps.listing.outputs.kind }}
+          VERSION: ${{ steps.tag.outputs.version }}
+          FOLDER: ${{ steps.manifests.outputs.folder }}
+        run: |
+          cd "$RUNNER_TEMP/winget"
+          ./wingetcreate.exe submit --prtitle "$KIND: EtherAura.XenogearsPC version $VERSION" --no-open "$FOLDER"

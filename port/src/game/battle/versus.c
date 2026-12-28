@@ -2032,7 +2032,14 @@ static s32 chooseEnemyItem(u8 entity, const u8* inventory) {
         consumed = item > 0 && item <= ARENA_ROSTER_ITEMS && battleEffectBF.m12_counts[slot] < inventory[item - 1];
         pcArenaLog("  player %d used item %d with slot %d, target %d", choosingPort + 1, item, entity, abilitySelectedTarget);
     }
-    battleEffectBF = saved;
+    if (selected) {
+        /* Only the lists go back. m0_flags stays as executeItem left it: a revive notes its target there, and the
+         * turn's end needs the note to give that fighter its turns again (applyBattleEffectBF7, which then clears it). */
+        __builtin_memcpy(battleEffectBF.m12_counts, saved.m12_counts, sizeof saved.m12_counts);
+        __builtin_memcpy(battleEffectBF.m42_ids, saved.m42_ids, sizeof saved.m42_ids);
+    } else {
+        battleEffectBF = saved;
+    }
     if (consumed) {
         if (pcArenaRosterMixed() && !pcArenaRosterNoParty(choosingPort)) pcVersusMixedUseItem(choosingPort, item);
         else pcArenaRosterUseItem(choosingPort, item);

@@ -683,12 +683,13 @@ void gp0SceneDepth(int on, float z);
 /* What the scene's polygons spanned since its walk started. all: the nearest
  * and farthest view depth a vertex carried (figures too; 0 when none did), on
  * the screen or not. picture: the same of the polygons in the picture given
- * before the walk, and the scenery's own depths and corners (scene_span.h;
- * wide target pixels, nothing without a wide frame). */
+ * before the walk, and the scenery's own depths and corners (scene_span.h).
+ * wide: the scene's frame is a wide one, and the picture and the corners are
+ * in the wide target's pixels; else they are in VRAM's. */
 typedef struct {
     float nearest, farthest;
 } SceneDepths;
-void gp0ScenePicture(SceneArea picture);
+void gp0ScenePicture(SceneArea picture, int wide);
 void gp0SceneSpan(SceneDepths* all, SceneSpan* picture);
 /* How far below the eye the scene's half transparent water lies (scene_reflections.h; view units), 0 when none was
  * drawn. */
@@ -936,8 +937,8 @@ const WidePacket* widePacket(const void* packet);
 /* The packet is part of what stands or moves in a field's scene and not of its
  * scenery: a Gear, its cloth, a shadow, a particle (interpolation.c, whose
  * calls name every such packet, smooth motion on or off). Only the span of a
- * scene's picture asks (gp0.c scenePolygon), so only a wide field frame is
- * marked. */
+ * scene's picture asks (gp0.c scenePolygon). Only a wide field frame is
+ * marked: in any other, all but the sprites count as scenery there. */
 void wideFigurePrim(void* prim);
 void widePacketsDone(void);
 

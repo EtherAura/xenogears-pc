@@ -1000,7 +1000,7 @@ bool shaderLookFrame() {
     ImGui::End();
     if (dir != 0 && !lib.presets.empty()) {
         sfx::play(sfx::MOVE);
-        step(dir, -1, false);
+        step(dir, lib.browseGroup, false); // as the Shader preset row's arrows
     }
     if (leave) sfx::play(sfx::BACK);
     return !leave;

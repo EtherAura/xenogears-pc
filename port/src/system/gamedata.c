@@ -225,16 +225,41 @@ static uint64_t fnv1a64(uint64_t h, const uint8_t* p, size_t n) {
     return h;
 }
 
+static uint8_t* readBoot(CdDisc* d, const char* exe, uint32_t limit, uint32_t* bytes, char* why, size_t size) {
+    int lba;
+    uint32_t length, got;
+    if (!isoFind(d, exe, &lba, &length)) {
+        fail(why, size, "Cannot find the game's executable %s on the disc.", exe);
+        return NULL;
+    }
+    if (length > limit || length > UINT32_MAX - (USER_SIZE - 1)) {
+        fail(why, size, "The disc's executable is too large.");
+        return NULL;
+    }
+    uint8_t* file = readUser(d, lba, length, &got);
+    if (file == NULL) {
+        fail(why, size, "Cannot read main from the disc (LBA %d, %u bytes).", lba, (unsigned)length);
+        return NULL;
+    }
+    *bytes = length;
+    return file;
+}
+
+uint8_t* portDataReadBoot(const char* image, const char* exe, uint32_t limit, uint32_t* bytes) {
+    CdDisc* d = discOpen(image);
+    if (d == NULL) return NULL;
+    uint8_t* file = readBoot(d, exe, limit, bytes, NULL, 0);
+    discClose(d);
+    return file;
+}
+
 /* Module i's file as the game loads it; malloc'd, NULL with *why on failure. */
 static uint8_t* readModule(CdDisc* d, const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs,
                            const PortModuleData* m, uint32_t* loaded, char* why, size_t size) {
     int lba;
     uint32_t bytes, got;
     if (m->dir < 0) {
-        if (!isoFind(d, info->exe, &lba, &bytes)) {
-            fail(why, size, "Cannot find the game's executable %s on the disc.", info->exe);
-            return NULL;
-        }
+        return readBoot(d, info->exe, UINT32_MAX, loaded, why, size);
     } else {
         unsigned first = m->dir < DIR_COUNT ? (unsigned)(dirs[2 * m->dir] | dirs[2 * m->dir + 1] << 8) : 0xFFFF;
         unsigned entry = first - 1 + (unsigned)m->file - 1;

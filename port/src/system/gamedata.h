@@ -23,6 +23,10 @@ int portDataLoad(const char* image, char* why, size_t size);
 /* The same checks without filling anything: 1 if the port can play the image. */
 int portDataCheck(const char* image, char* why, size_t size);
 
+/* The verified image's boot file (CdImageInfo.exe), including its header.
+ * The caller frees it. NULL if missing, unreadable or larger than limit. */
+uint8_t* portDataReadBoot(const char* image, const char* exe, uint32_t limit, uint32_t* bytes);
+
 /* A module the last loaded image changes (xg-mrj.4.9). */
 typedef struct {
     const char* name; /* the module (config/<ver>/disc.yaml) */

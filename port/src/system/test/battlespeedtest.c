@@ -14,6 +14,8 @@
  *     chosen factor with N-1 of N pictures withheld, 1x while the battle
  *     waits for the player and for the first frames of a new name, and when
  *     the battle frames stop; the control steps 1, 2, 4 and only in a battle;
+ *   - a soft reset forgets a pending roll, a retry and a name still at 1x;
+ *   - on the world map, a load cancels an old Select tap and a save keeps it;
  *   - hw.c's event queue from a state (xg-89ft.88): the handlers are known
  *     before main (HW_EVENT_HANDLER), and an entry naming another function
  *     (a crafted or converted state's) is dropped, the rest a heap still.
@@ -41,6 +43,8 @@ static void testDelay(Uint64 duration) {
 #include "../libapi.c"
 #include "../battlespeed.c"
 #include "../fieldspeed.c"
+#include "../selectchord.c"
+#include "../reset.c"
 #include "../gameplay.h"
 #include "pc_gameplay.h"
 static int checks;
@@ -71,9 +75,18 @@ void slowdownSafePoint(void) {
 }
 int slowdownLogVBlank(int64_t* vblank) { (void)vblank; return 0; }
 int netplayActive(void) { return 0; }
-int pcWideGetMode(void) { return PC_WIDE_BATTLE; }
+int pcWideGetMode(void) { return battleSpeedInBattle() ? PC_WIDE_BATTLE : PC_WIDE_WORLDMAP; }
 static uint32_t cdQueued;
 uint32_t spuCdQueued(void) { return cdQueued; }
+
+/* reset.c's hooks outside the clock and the speed controls. */
+void regionalMovieEnd(void) {}
+void portClearModuleBss(const char* name) { (void)name; }
+void portResetModule(const char* name) { (void)name; }
+void memorySoftReset(void) {}
+void etcSoftReset(void) {}
+int pcWideSetMode(int kind) { (void)kind; return pcWideGetMode(); }
+void portStartPrepare(void) {}
 
 /* The SPU: how far its samples went (spu.c runs to floor(hwAudioTime * rate)). */
 static double spuAudio;
@@ -317,6 +330,61 @@ static int vblanks(int n) {
     return n;
 }
 
+static unsigned selectSample(unsigned live) {
+    hwWaitVSync();
+    return selectChordFilter(live);
+}
+
+/* Field speed owns Select on the world map. A load can come after the
+ * vblank's pad sample, before Select is released or partway through a tap. */
+static int selectAcrossLoad(void) {
+    vblanks(BATTLE_GAP + 1);
+    fieldSpeedSetChosen(1);
+    CHECK(stepClock && pcWideGetMode() == PC_WIDE_WORLDMAP && speedControlHoldsSelect());
+    CHECK(selectSample(0) == 0);
+    XgState snapshot = {0};
+    battleSpeedStateIo(&snapshot);
+
+    const struct {
+        const char* name;
+        int loads, released, heldAfter;
+    } cases[] = {
+        {"pending", 1, 0, 0},
+        {"two loads", 2, 0, 0},
+        {"tap in progress", 1, 1, 0},
+        {"still held", 1, 0, 3},
+    };
+    int failures = 0;
+    for (int i = 0; i < (int)SDL_arraysize(cases); i++) {
+        CHECK(selectSample(0x100) == 0);
+        if (cases[i].released) CHECK(selectSample(0) == 0x100);
+        for (int n = 0; n < cases[i].loads; n++) {
+            snapshot.loading = 1;
+            snapshot.at = 0;
+            battleSpeedStateIo(&snapshot);
+        }
+        /* heldAfterMenu supplies zeros. Even with live samples, the old
+         * press must stay hidden through its release. */
+        for (int v = 1; v <= cases[i].heldAfter + 7; v++) {
+            unsigned out = selectSample(v <= cases[i].heldAfter ? 0x100 : 0);
+            EXPECTF(out == 0, "%s, vblank %d got %#x", cases[i].name, v, out);
+        }
+    }
+
+    /* A fresh press gives all six samples, even across a save. */
+    for (int save = 0; save <= 1; save++) {
+        CHECK(selectSample(0x100) == 0);
+        if (save) {
+            memset(&snapshot, 0, sizeof snapshot);
+            battleSpeedStateIo(&snapshot);
+        }
+        for (int v = 1; v <= 6; v++) CHECK(selectSample(0) == 0x100);
+        CHECK(selectSample(0) == 0);
+    }
+    settingsUnset("field_speed");
+    return failures != 0;
+}
+
 /* Count the gaps since `from`, each 1/240 s of the audio clock to its
  * rounding. A short trace or an uneven gap fails the whole window. */
 static int evenTicks(int from, int report) {
@@ -398,6 +466,71 @@ static int previewIsolation(void) {
     CHECK(hwGameSpeed() == 1 && !battleSpeedHidden());
     settingsUnset("speedup_transitions");
     return 0;
+}
+
+/* A new boot takes many vblanks but no battle frames. */
+static int battleReset(void) {
+    int failures = 0;
+    CHECK(stepClock && hwGameSpeed() == 1 && !battleSpeedInBattle());
+    battleSpeedSetChosen(4);
+
+    /* Reset during the music wait. A script (op 0x71) asks for the same config. */
+    pcGameplayRandomBattle(3);
+    portSoftReset();
+    vblanks(600);
+    pcGameplayBattleStart(3, 0);
+    battleSpeedBattleFrame(0, 0);
+    hwWaitVSync();
+    EXPECT(pcGameplayBattleClass() == GAMEPLAY_BATTLE_SCRIPTED);
+    EXPECT(hwGameSpeed() == 1 && !battleSpeedHidden());
+
+    /* Reset in bootGame before a scripted retry reaches battleMain. */
+    pcGameplayBattleStart(7, 0);
+    pcGameplayBattleRetryClass();
+    portSoftReset();
+    vblanks(600);
+    pcGameplayRandomBattle(3);
+    pcGameplayBattleStart(3, 0);
+    battleSpeedBattleFrame(0, 0);
+    hwWaitVSync();
+    EXPECT(pcGameplayBattleClass() == GAMEPLAY_BATTLE_RANDOM);
+    EXPECT(hwGameSpeed() == 4 && battleSpeedHidden());
+
+    /* Reset with the monster's name up (window 5 and label 0). */
+    pcGameplayRandomBattle(3);
+    pcGameplayBattleStart(3, 0);
+    battleSpeedBattleFrame(0, 6);
+    hwWaitVSync();
+    CHECK(hwGameSpeed() == 1 && !battleSpeedHidden());
+    portSoftReset();
+    EXPECT(!battleSpeedInBattle() && battleText == 0);
+    vblanks(600);
+    pcGameplayRandomBattle(3);
+    pcGameplayBattleStart(3, 0);
+    CHECK(pcGameplayBattleClass() == GAMEPLAY_BATTLE_RANDOM);
+    for (int i = 1; i <= 4; i++) {
+        battleSpeedBattleFrame(0, 0);
+        hwWaitVSync();
+        EXPECTF(hwGameSpeed() == 4 && battleSpeedHidden() == (i < 4),
+                "frame %d got %dx hidden %d", i, hwGameSpeed(), battleSpeedHidden());
+    }
+
+    /* The same name bits in the new battle still get exactly 45 frames. */
+    for (int i = 1; i <= 46; i++) {
+        battleSpeedBattleFrame(0, 6);
+        hwWaitVSync();
+        CHECK(hwGameSpeed() == (i <= 45 ? 1 : 4) && battleSpeedHidden() == (i > 45));
+    }
+
+    /* Reset on a hidden picture. The next vblank shows the kernel's first. */
+    double audio = hwAudioTime(hwNow());
+    portSoftReset();
+    CHECK(battleSpeedChosen() == 4 && hwAudioTime(hwNow()) == audio);
+    CHECK(battleSpeedHidden() && sinceShown == 1);
+    hwWaitVSync();
+    CHECK(hwGameSpeed() == 1 && !battleSpeedHidden() && !battleSpeedInBattle());
+    battleSpeedSetChosen(0);
+    return failures != 0;
 }
 
 /* Preempt the game thread just after the first safe point samples its
@@ -670,6 +803,8 @@ int main(void) {
 
     if (previewIsolation()) return 1;
     CHECK(catchUp() == 0);
+    if (selectAcrossLoad()) return 1;
+    if (battleReset()) return 1;
 
     /* The real clock: at 4x the game's time runs four times real time. */
     double was = hwNow();

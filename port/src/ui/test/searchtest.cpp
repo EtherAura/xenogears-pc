@@ -6998,6 +6998,7 @@ bool captionTextHidden; // As in a build without the caption tracks: Off can the
 struct ComboProbe {
     const char* id;
     std::string preview;
+    ImGuiID rowId = 0;
     ImVec2 center{};
     bool open = false;
     std::vector<std::pair<std::string, ImVec2>> items;
@@ -9768,8 +9769,8 @@ void checkArrangement() {
           "Metal sheen", "Water glints", "Reflections", "Particles", "Particle size (A)", "Footstep dust", "Particles by place"}},
         // (the running release's Control scheme: checkControlScheme)
         {CONTROLS, "Controller",
-         {"Control scheme", "Auto-run", "Controller profile (A)", "Button symbols", "Background input (A)",
-          "Left stick as D-pad", "Stick dead zone (A)"}},
+         {"Control scheme", "Auto-run", "Party change (experimental)", "Controller profile (A)", "Button symbols",
+          "Background input (A)", "Left stick as D-pad", "Stick dead zone (A)"}},
         {CONTROLS, "Vibration", {}},
         {CONTROLS, "Touch pad", {}},
         {CONTROLS, "Mouse", {}},
@@ -9872,6 +9873,12 @@ void checkArrangement() {
                 twice += std::string(sectionNames[entry.section]) + " > " + entry.group + " > " + entry.label + "; ";
         expect(twice.empty(), (which + "no two rows of a page have the same name").c_str());
         if (!twice.empty()) printf("  twice: %s\n", twice.c_str());
+
+        for (const char* term : {"Party change (experimental)", "party", "members", "swap", "L2"}) {
+            frame(SEARCH, term);
+            expect(matched(CONTROLS, "Controller", "Party change (experimental)"),
+                   (which + "Search finds Party change by " + term).c_str());
+        }
     }
     hiresSetGpuBudget(previousBudget);
     if (!ownBudget) settingsUnset("upscale_gpu_ms");
@@ -11006,7 +11013,10 @@ extern "C" bool __wrap__ZN4skin10beginComboEPKcS1_if(const char* id, const char*
         comboProbe->preview = preview;
         comboProbe->open = open;
         observingComboItems = open;
-        if (!open) comboProbe->center = GImGui->LastItemData.Rect.GetCenter();
+        if (!open) {
+            comboProbe->rowId = ImGui::GetItemID();
+            comboProbe->center = GImGui->LastItemData.Rect.GetCenter();
+        }
         return open;
     }
     if (appearanceCombos && strcmp(id, "##appearance") == 0) {
@@ -12380,6 +12390,136 @@ void checkShadersReopen() {
     expect(!error && !std::filesystem::exists(folder), "remove the shader folder");
 }
 
+// See the picture: with none of the folder's presets in use, the arrows start in the Subfolder row's subfolder.
+void checkShaderLook() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode", "menu_reopen", "present_shader_dir", "present_shader", "present_shader_params",
+                            "present_shader_preset_params", "present_shader_native", "present_shader_user_selection",
+                            "present_shader_next_key", "present_shader_prev_key"};
+    const std::string root = "build/ui-search-shaders-" + uniqueScratchSuffix();
+    const std::string folder = root + "/first", other = root + "/second";
+    const std::string crt = folder + "/crt", lcd = folder + "/lcd", ntsc = folder + "/ntsc", film = other + "/film";
+    std::error_code error;
+    bool created = true;
+    for (const std::string& subfolder : {crt, lcd, ntsc, film, other + "/tv"}) {
+        created = created && std::filesystem::create_directories(subfolder, error);
+        for (const char* name : {"/a.slangp", "/b.slangp"})
+            created = created && SDL_SaveFile((subfolder + name).c_str(), "", 0);
+    }
+    expect(created, "create two shader folders with subfolders");
+    const int available = compilerAvailable;
+    const char* path = shaderChainPath();
+    shaderChainEdit(0);
+    const int previousChain = path != shaderChainPath();
+    const std::string previousPath = shaderChainPath();
+    const auto use = [](const std::string& preset) {
+        shaderChainEdit(0);
+        shaderChainSetPath(preset.c_str());
+    };
+    const auto check = [](const std::string& wanted, const std::string& action) {
+        shaderChainEdit(0);
+        expect(wanted == shaderChainPath(), (action + " (in use: " + shaderChainPath() + ")").c_str());
+    };
+    settingsSet("menu_mode", "full");
+    settingsSetInt("menu_reopen", 0);
+    settingsUnset("present_shader_next_key");
+    settingsUnset("present_shader_prev_key");
+    settingsShaderPresetSelect(nullptr);
+    compilerAvailable = 1;
+    const std::string start = crt + "/a.slangp";
+    loadedPreset = start.c_str(); // As if it had loaded, so that the page opens at Recommended.
+
+    // The view over the Shaders page, Shader Off and Subfolder at lcd, the middle one of three: picked in its
+    // list, or left there by a preset that was in use.
+    const auto withLook = [&](bool picked, auto steps) {
+        settingsSet("present_shader_dir", folder.c_str());
+        use(start);
+        withMenuWindow([&](SDL_Window* window) {
+            ComboProbe subfolder{"##shader_group"};
+            comboProbe = &subfolder;
+            const ShadersPage page{window};
+            page.open();
+            expect(subfolder.preview == "crt", "Subfolder starts at the preset in use before See the picture");
+            if (picked) {
+                use("");
+                page.showRow("Subfolder");
+                page.confirm();
+                page.tap(SDL_SCANCODE_DOWN, SDLK_DOWN);
+                page.confirm();
+            } else {
+                use(lcd + "/b.slangp");
+                page.draw();
+                use("");
+                page.draw();
+            }
+            expect(subfolder.preview == "lcd", "Subfolder is at the middle subfolder with Shader Off");
+            check("", "no preset is in use before See the picture");
+            lookAtPicture();
+            page.draw();
+            const ImGuiWindow* bar = ImGui::FindWindowByName("##shaderlook");
+            expect(bar && bar->Active, "the picture is shown alone");
+            steps(page);
+            page.tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+            expect(bar && !bar->Active && page.shown(), "Esc goes back to Shaders from the picture");
+            comboProbe = nullptr;
+            opt::jump = {};
+            opt::opened(false);
+            resetSearchTestMenu();
+        });
+    };
+    const auto right = [](const ShadersPage& page) { page.tap(SDL_SCANCODE_RIGHT, SDLK_RIGHT); };
+    const auto left = [](const ShadersPage& page) { page.tap(SDL_SCANCODE_LEFT, SDLK_LEFT); };
+
+    for (bool picked : {true, false}) {
+        const std::string when = picked ? "See the picture, Subfolder picked: " : "See the picture, a preset turned Off: ";
+        withLook(picked, [&](const ShadersPage& page) {
+            right(page);
+            check(lcd + "/a.slangp", when + "right gives the subfolder's first preset");
+            right(page);
+            check(lcd + "/b.slangp", when + "right again gives the next one");
+            right(page);
+            check(ntsc + "/a.slangp", when + "right goes on into the next subfolder");
+        });
+        withLook(picked, [&](const ShadersPage& page) {
+            left(page);
+            check(lcd + "/b.slangp", when + "left gives the subfolder's last preset");
+            left(page);
+            check(lcd + "/a.slangp", when + "left again gives the previous one");
+            left(page);
+            check(crt + "/b.slangp", when + "left goes on into the previous subfolder");
+        });
+    }
+
+    withLook(true, [&](const ShadersPage& page) {
+        const auto hotkey = [](SDL_Keymod mod) {
+            expect(shaderPresetHotkey(SDL_SCANCODE_F5, mod) == 1, "a preset hotkey is taken over the picture");
+        };
+        hotkey(SDL_KMOD_LSHIFT);
+        check(crt + "/a.slangp", "Shift+F5 starts at the whole folder's first preset");
+        use("");
+        hotkey(SDL_KMOD_LCTRL);
+        check(ntsc + "/b.slangp", "Ctrl+F5 starts at the whole folder's last preset");
+
+        // The hotkey reads a folder set meanwhile: the Subfolder choice is then its first subfolder, not lcd's place.
+        settingsSet("present_shader_dir", other.c_str());
+        hotkey(SDL_KMOD_LSHIFT);
+        check(film + "/a.slangp", "Shift+F5 reads another folder over the picture");
+        use("");
+        right(page);
+        check(film + "/a.slangp", "right gives the first preset of the other folder's first subfolder");
+        use("");
+        left(page);
+        check(film + "/b.slangp", "left gives the last preset of the other folder's first subfolder");
+    });
+
+    loadedPreset = nullptr;
+    compilerAvailable = available;
+    use(previousPath);
+    shaderChainEdit(previousChain);
+    std::filesystem::remove_all(root, error);
+    expect(!error && !std::filesystem::exists(root), "remove the two shader folders");
+}
+
 #ifdef XG_UI_SEARCH_JUKEBOX
 void checkJukeboxPreview() {
     const KeepSettings keep{"volume"};
@@ -12685,6 +12825,109 @@ void checkMixedTeams(const std::string& scratch) {
     });
     cdSwapInit(previous.c_str());
     expect(SDL_RemovePath(disc.c_str()), "remove the Mixed teams fixture disc");
+}
+
+void checkArenaComboKeys() {
+    withMenuGamepad("Arena lists fixture", [](SDL_Window* window, SDL_Joystick* joystick) {
+        using namespace menu;
+        SDL_Gamepad* pad = SDL_OpenGamepad(SDL_GetJoystickID(joystick));
+        expect(pad != nullptr, "open the virtual gamepad for the arena lists");
+        if (!pad) return;
+        ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, &pad, 1);
+        const KeepSettings keep{"minigame"};
+        settingsSet("minigame", pcMinigameId(MINIGAME_RPS));
+        const auto page = opt::pg;
+        const ImGuiContext& g = *GImGui;
+        auto check = [&](ArenaPart part, const char* id, const std::string& first, const std::string& second) {
+            ComboProbe combo{id};
+            auto draw = [&] {
+                combo = {id};
+                comboProbe = &combo;
+                ImGuiWindow* pane = drawSliderPage([&] { arenaSection(part, [] {}); });
+                comboProbe = nullptr;
+                return pane;
+            };
+            draw();
+            ImGuiWindow* pane = draw();
+            const std::string before = combo.preview;
+            // Put the cursor on the closed row only. ImGui chooses the popup's initial item.
+            ImGui::SetNavID(combo.rowId, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+            ImGui::SetNavCursorVisible(true);
+            draw();
+            const bool found = g.NavCursorVisible && combo.rowId && g.NavWindow == pane && g.NavId == combo.rowId &&
+                               g.NavIdIsAlive && (before == first || before == second);
+            expect(found, (std::string("find arena list ") + id).c_str());
+            if (!found) return;
+            auto focused = [&](const std::string& item) {
+                return combo.open && !g.OpenPopupStack.empty() && g.NavWindow == g.OpenPopupStack.back().Window &&
+                       g.NavWindow && g.NavIdIsAlive && g.NavId == g.NavWindow->GetID(item.c_str());
+            };
+            for (bool gamepad : {false, true}) {
+                const std::string name = std::string(id) + (gamepad ? " with gamepad " : " with Enter ");
+                auto tap = [&](SDL_Scancode code, SDL_Keycode symbol, SDL_GamepadButton button) {
+                    for (bool down : {true, false}) {
+                        if (gamepad) {
+                            expect(SDL_SetJoystickVirtualButton(joystick, button, down), "set the arena gamepad button");
+                            SDL_UpdateJoysticks();
+                        } else pushKey(window, code, symbol, down);
+                        draw();
+                    }
+                    draw(); // Let navigation settle after release.
+                };
+                auto confirm = [&] { tap(SDL_SCANCODE_RETURN, SDLK_RETURN, SDL_GAMEPAD_BUTTON_SOUTH); };
+                auto up = [&] { tap(SDL_SCANCODE_UP, SDLK_UP, SDL_GAMEPAD_BUTTON_DPAD_UP); };
+                auto closed = [&](const std::string& item, const char* action) {
+                    if (combo.preview != item) printf("  preview: %s\n", combo.preview.c_str());
+                    expect(!combo.open && g.OpenPopupStack.empty() && combo.preview == item,
+                           (name + action + item).c_str());
+                };
+                auto pick = [&](const std::string& item) {
+                    if (combo.preview == item) return;
+                    confirm();
+                    if (!focused(item)) {
+                        if (item == first) up();
+                        else tap(SDL_SCANCODE_DOWN, SDLK_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+                    }
+                    confirm();
+                };
+                pick(first);
+                closed(first, "starts on ");
+                pick(second);
+                closed(second, "selects ");
+                confirm();
+                const ImGuiKey key = gamepad ? ImGuiKey_GamepadFaceDown : ImGuiKey_Enter;
+                expect(combo.open && combo.preview == second && !ImGui::IsKeyDown(key),
+                       (name + "reopens on release without changing " + second).c_str());
+                if (focused(first)) printf("  cursor: %s\n", first.c_str());
+                expect(focused(second), (name + "reopens with the cursor on " + second).c_str());
+                confirm();
+                closed(second, "confirm without moving keeps ");
+
+                pick(second); // Start from the same choice even if immediate confirmation changed it.
+                for (bool cancel : {true, false}) {
+                    confirm();
+                    up();
+                    expect(focused(first), (name + "moves up to " + first).c_str());
+                    if (cancel) tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, SDL_GAMEPAD_BUTTON_EAST);
+                    else confirm();
+                    closed(cancel ? second : first, cancel ? "cancel keeps " : "confirm changes to ");
+                }
+                pick(before);
+                closed(before, "restores ");
+            }
+        };
+        opt::openCategory(EXTRAS, "formation");
+        check(ArenaPart::Versus, "##enemy-team", "Preset formation", "Custom teams");
+        opt::openCategory(EXTRAS, "online-battling");
+        check(ArenaPart::Versus, "##netplay-role", "Host (player 1)", "Join (player 2)");
+        opt::clearSubmenu(EXTRAS);
+        check(ArenaPart::Battling, "##arena-play-mode", "Local play", "Online play");
+        check(ArenaPart::Minigames, "##minigame-play-mode", "Local play", "Online play");
+        ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
+        SDL_CloseGamepad(pad);
+        opt::opened(false);
+        opt::pg = page;
+    });
 }
 
 void checkBattleMusic() {
@@ -14798,6 +15041,7 @@ int main(int argc, char** argv) {
     if (!movieOnly) checkMinigameStart();
     if (!movieOnly) checkPracticeStart();
     if (!movieOnly) checkMixedTeams(scratch);
+    if (!movieOnly) checkArenaComboKeys();
     if (!movieOnly) checkBattleMusic();
 #ifdef XG_UI_SEARCH_JUKEBOX
     if (!movieOnly) checkJukeboxPreview();
@@ -14912,6 +15156,7 @@ int main(int argc, char** argv) {
         checkOtherVersionsStates();
         checkStatesReopen();
         checkShadersReopen();
+        checkShaderLook();
         checkPreviewPlace();
         checkPreviewKeys();
         checkPreviewValues();

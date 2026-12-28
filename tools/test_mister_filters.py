@@ -314,8 +314,8 @@ def recommended(look):
 def exported(original, values):
     """A saved preset's file as the menu's Export slang preset writes it: the form is exportedShaderText's
     (port/src/ui/shader_preset_action.h), which names this tool; a change there is a change here. `original` is the path
-    in the shader folder of what the preset was made from. The menu gives only the values that are not the original's
-    own (slangParamsText in port/src/gpu/slangp.c)."""
+    in the shader folder of what the preset was made from. The menu gives every parameter of the original, changed or
+    not; earlier versions gave only the values that are not the original's own."""
     head = (f'#reference "../{original}"\n' if original.endswith(".slangp")
             else f'shaders = "1"\nshader0 = "../{original}"\nfilter_linear0 = "false"\n')
     return head + "".join(f'{name} = "{value}"\n' for name, value in values.items())
@@ -381,6 +381,15 @@ class SavedPresets(unittest.TestCase):
                         for name in look_files(look)}
                 self.assertEqual(got, want)
 
+    def test_every_parameter_of_the_original(self):
+        # The menu writes the parameters in the shader's order, with those the table has no value for among them.
+        for setup in SETUPS:
+            with self.subTest(setup):
+                values = recommended(f"{setup}-soft")
+                every = {"FIRST_OF_ITS_OWN": "0", **dict(reversed(values.items())), "another": "-1.5", "tiny": "1e-07"}
+                self.assertEqual(self.written(exported(f"crt/{setup}.slangp", every)),
+                                 self.written(exported(f"crt/{setup}.slangp", values)))
+
     def test_a_changed_sharpness(self):
         across, down, mask = (f"{folder}/Living room-{kind}.txt" for folder, kind in (
             ("Filters", "horizontal"), ("Filters", "vertical"), ("Shadow_Masks", "mask")))
@@ -407,7 +416,7 @@ class SavedPresets(unittest.TestCase):
                 self.assertEqual(self.written(exported(original, values)), want)
 
     def test_a_file_changed_by_hand(self):
-        # A line added at the end, as the pages say, by an editor with line endings and a mark of its own.
+        # A line added at the end, as the tool's error says, by an editor with line endings and a mark of its own.
         values = recommended("crt-geom-soft")
         want = self.written(exported("crt/crt-geom.slangp", values))
         dotmask = values.pop("DOTMASK")
@@ -453,6 +462,7 @@ class SavedPresets(unittest.TestCase):
                 self.refused(message, "--preset", self.save(text), "--folder", self.out)
 
     def test_values_that_are_not_in_the_file(self):
+        # As in a file of an earlier version, which had only the values that are not the original's own.
         for setup, drives in Mapping.DRIVES.items():
             for look in (f"{setup}-{variant}" for variant in VARIANTS):
                 for name in drives:
@@ -463,10 +473,10 @@ class SavedPresets(unittest.TestCase):
                         with self.assertRaisesRegex(mister_filters.TableError,
                                                     rf"^Living room\.slangp: no {name} in the file"):
                             mister_filters.saved_files(path)
-        # All of them at once, and a preset saved with no change of its own has none.
+        # All of them at once: such a file of a preset saved with no change of its own has none.
         path = self.save(exported("crt/crt-geom.slangp", {}))
-        self.refused("no SHARPER, scanline_weight, DOTMASK in the file, .* add a line", "--preset", path, "--folder",
-                     self.out)
+        self.refused("no SHARPER, scanline_weight, DOTMASK in the file, .* export the preset again, or add a line",
+                     "--preset", path, "--folder", self.out)
 
     def test_files_and_folders_it_refuses(self):
         text = exported("crt/crt-geom.slangp", recommended("crt-geom-sharp"))

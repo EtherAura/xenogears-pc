@@ -145,6 +145,7 @@ static struct {
      * view, what those in its picture do (scene_span.h). */
     SceneDepths sceneDepths;
     SceneArea scenePicture;
+    int sceneWide; /* the scene's frame is a wide one: its wide draws are measured (sceneSpanPass) */
     SceneSpan sceneSpan;
     /* Complete face canvas for the current polygon, before raster clipping.
      * Upload history is bounded and can forget an otherwise unchanged face. */
@@ -1005,25 +1006,30 @@ static void sceneVertexZ(HiVertex* o, const PVertex* p) {
     if (gp.primMark > 0) o->z *= gp.primMark;
 }
 
-/* A whole polygon for the span of the scene's picture (scene_span.h): in the
- * wide pass alone, where the copy draws it, cut by the draw area as it is.
+/* A whole polygon for the span of the scene's picture (scene_span.h): in one
+ * pass alone (sceneSpanPass: the wide one, or VRAM's in a frame that has no
+ * other), where the copy draws it, cut by the draw area as it is.
  * Once for each and before its triangles are walked or recorded, so smooth
  * motion, which records those outside the view too, changes nothing.
  * given: the depth the GTE gave each vertex, for the span alone. The vertices'
  * own is cleared where the polygon is drawn without it (widePolygonSides). */
 static void scenePolygon(const PVertex* v, int count, uint32_t mode, uint32_t tex, const float* given) {
-    if (!gp.wide || !SCENE_Z_IS_DEPTH(gp.sceneZ) || gp.poseSkip) return;
+    if (!sceneSpanPass(gp.sceneWide, gp.wide) || !SCENE_Z_IS_DEPTH(gp.sceneZ) || gp.poseSkip) return;
     if ((mode & DRAW_TEXTURED) && ((tex >> 7) & 3) >= 2) return; /* no depth of its own (hiVertex) */
     int geometry = gp.pkt ? gp.pkt->geometry : 0;
     if (geometry == PC_GEOMETRY_HIDE && hiresPrecision()) return; /* not in the copy (triangle) */
     SceneVertex at[4];
-    int across = 0;
+    int across = 0, left = v[0].x, right = v[0].x;
     for (int k = 0; k < count; k++) {
         const PVertex* p = &v[k];
         if (geometry == PC_GEOMETRY_ONLY && !p->precise) return;
         if (given[k] > 0 && p->depth <= 0) across = 1;
+        if (p->x < left) left = p->x;
+        if (p->x > right) right = p->x;
         at[k] = (SceneVertex){p->precise ? p->preciseX : (float)p->x, p->precise ? p->preciseY : (float)p->y, given[k]};
     }
+    /* VRAM's draw keeps the depth: the polygons widePolygonSides would take it from, by its own measure. */
+    if (!gp.wide && wideExtends((mode & DRAW_TEXTURED) != 0) && left <= gp.clipX0 && right > gp.clipX1) across = 1;
     SceneArea drawn = {(float)gp.clipX0, (float)gp.clipY0, (float)gp.clipX1 + 1.0f, (float)gp.clipY1 + 1.0f};
     /* A sprite, or what wideFigurePrim was told of: a Gear is a model and no sprite. */
     int figure = gp.pkt != NULL && (gp.pkt->figure || (gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE));
@@ -1081,7 +1087,10 @@ void gp0SceneDepth(int on, float z) {
     gp.sceneZ = on ? z : SCENE_Z_NONE;
 }
 
-void gp0ScenePicture(SceneArea picture) { gp.scenePicture = picture; }
+void gp0ScenePicture(SceneArea picture, int wide) {
+    gp.scenePicture = picture;
+    gp.sceneWide = wide;
+}
 
 void gp0SceneSpan(SceneDepths* all, SceneSpan* picture) {
     *all = gp.sceneDepths;

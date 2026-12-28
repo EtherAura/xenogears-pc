@@ -362,8 +362,22 @@ file = "test_busywait.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_ps1addr.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_ps1state_asan.py"
+run = "tool-tests"
+needs = ["cc", "sdl3"]
+
+[[test]]
 file = "test_ps1time_fit.py"
 run = "tool-tests"
+
+[[test]]
+file = "test_ps1unpack.py"
+run = "tool-tests"
+needs = ["cc", "sdl3"]
 
 [[test]]
 file = "test_pc_link.py"
@@ -473,6 +487,10 @@ needs = ["cc"]
 
 [[test]]
 file = "test_android_http.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_android_java.py"
 run = "tool-tests"
 
 [[test]]
@@ -691,6 +709,12 @@ private = true
 
 [[test]]
 file = "test_arch_package.py"
+run = "tool-tests"
+needs = ["publisher"]
+private = true
+
+[[test]]
+file = "test_winget_package.py"
 run = "tool-tests"
 needs = ["publisher"]
 private = true

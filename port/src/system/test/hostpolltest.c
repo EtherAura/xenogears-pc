@@ -5,10 +5,18 @@
  * the vblank, with an earlier timer still delivered at its deadline. Also
  * the park of Speedup's catch-up (hwWaitVSyncSince) once per vblank. */
 #include "../hw.c"
+#include "../displaylock.h"
+#include "../settings.h"
 static int checks;
 #include "test/check.h"
+#include "test/env.h"
 
-/* hw.c's callees outside the clock: nothing of theirs is under test. */
+/* The display lock sees a menu session and notifies the renderer. */
+static int online, modeChanges;
+int netplayActive(void) { return online; }
+void gvkPresentModeChanged(void) { modeChanges++; }
+
+/* hw.c's other callees outside the clock. */
 int cpuTimingOn; /* (hw.c's weak data reference: PE links need a definition) */
 int16_t musicStatusFlag;
 void etcVBlank(void) {}
@@ -76,7 +84,10 @@ static int sampled(int before) {
 
 int main(void) {
     SDL_unsetenv_unsafe("XG_CLOCK");
+    CHECK(testSetEnv("XG_SETTINGS", "none") == 0);
+    CHECK(testSetEnv("XG_DISPLAY_HZ", "60") == 0);
     CHECK(SDL_Init(0));
+    settingsPin("display_lock", "0");
     CHECK(hwInit() && !stepClock);
 
     int ok = 0;
@@ -187,6 +198,36 @@ int main(void) {
     CHECK(hwVBlankIdle() == 0);
     CHECK(polls == before);
     armed = 0;
+
+    /* Catch the first lock at 59.826 Hz, with a full recheck interval left. */
+    settingsPin("display_lock", "1");
+    settingsPin("display_lock_tolerance", "0.20");
+    hwSetSteppedClock(0, hwNow());
+    for (int i = 0; i < 30 && !displayLockFifo(); i++) hwWaitVSync();
+    CHECK(fabs(1.0 / hwVSyncPeriod() - 59.826) < 0.001);
+    double lockedRate = 60.0 * hwVSyncPeriod();
+    CHECK(displayLockFifo() && modeChanges == 1);
+    CHECK(fabs(hwClockRate() - lockedRate) < 1e-12);
+
+    /* beginMenuBattle switches clocks before enterSession marks it online. */
+    CHECK(hwSetSteppedClock(1, 0) == 0);
+    CHECK(!displayLockFifo() && modeChanges == 2);
+    CHECK(hwClockRate() == 1);
+    online = 1;
+    uint32_t start = hwVSyncCount();
+    for (int i = 1; i <= 61; i++) {
+        CHECK(hwWaitVSync() == start + i);
+        CHECK(!displayLockFifo() && modeChanges == 2);
+        CHECK(hwClockRate() == 1);
+    }
+
+    /* Same video mode on return. The first real vblank must look again. */
+    online = 0;
+    CHECK(hwSetSteppedClock(0, hwNow()) == 1);
+    CHECK(!displayLockFifo() && modeChanges == 2 && hwClockRate() == 1);
+    CHECK(hwWaitVSync() == start + 62);
+    CHECK(displayLockFifo() && modeChanges == 3);
+    CHECK(fabs(hwClockRate() - lockedRate) < 1e-12);
 
     SDL_Quit();
     printf("Host presentation budget: %d checks passed (%d timers)\n", checks, fired);

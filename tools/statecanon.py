@@ -1286,7 +1286,8 @@ class Decoder:
 
     def link(self, p, end: int) -> int:
         """A primitive's or an ordering table's link, whose list ends with the word end. In a conversion it ends there
-        too where the link names nothing known (a primitive's leftover from a frame long drawn)."""
+        too where the link names nothing known (a primitive's leftover from a frame long drawn). ClearOTag's link
+        to pc:gpu/libgpu.c:terminator names a zero-word end packet. Keep the reader's address by identity as usual."""
         if p == "end":
             return end
         if self.w is not None and p is not None and "raw" in p:

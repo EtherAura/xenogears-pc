@@ -6,6 +6,99 @@ msgstr ""
 "Language: fr\n"
 "X-Language-Name: Français\n"
 
+#: port/src/cd/container.c
+msgid "the .chd is a GD-ROM, not a PlayStation CD"
+msgstr "le .chd est un GD-ROM, pas un CD PlayStation"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd holds no CD (a hard disk's or a DVD's image: make one with chdman "
+"createcd)"
+msgstr ""
+"le .chd ne contient pas de CD (c'est l'image d'un disque dur ou d'un DVD : "
+"créez-en une avec chdman createcd)"
+
+#: port/src/cd/container.c
+msgid "the .chd's hunks are not whole CD frames"
+msgstr "les hunks du .chd ne sont pas des frames de CD entières"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the .chd"
+msgstr "mémoire insuffisante pour ouvrir le .chd"
+
+#: port/src/cd/container.c
+msgid "the .chd's tracks run past its end"
+msgstr "les pistes du .chd dépassent sa fin"
+
+#: port/src/cd/container.c
+msgid "the .chd has no tracks"
+msgstr "le .chd n'a aucune piste"
+
+#: port/src/cd/container.c
+msgid "the .pbp cannot be read"
+msgstr "impossible de lire le .pbp"
+
+#: port/src/cd/container.c
+msgid "the .pbp holds no PlayStation disc"
+msgstr "le .pbp ne contient aucun disque PlayStation"
+
+#: port/src/cd/container.c
+msgid "the .pbp's list of discs cannot be read"
+msgstr "impossible de lire la liste des disques du .pbp"
+
+#: port/src/cd/container.c
+msgid "the .pbp lists no discs"
+msgstr "la liste des disques du .pbp est vide"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp holds no PlayStation disc (a PSP game, or a kind of .pbp the port "
+"does not read)"
+msgstr ""
+"le .pbp ne contient aucun disque PlayStation (c'est un jeu PSP, ou un type "
+"de .pbp que le portage ne lit pas)"
+
+#: port/src/cd/container.c
+msgid "the .pbp's disc is cut short"
+msgstr "le disque du .pbp est tronqué"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp's disc is encrypted (a PlayStation Store copy) or damaged: make a "
+".cue/.bin image of your disc instead"
+msgstr ""
+"le disque du .pbp est chiffré (une copie du PlayStation Store) ou endommagé "
+": créez plutôt une image .cue/.bin de votre disque"
+
+#: port/src/cd/container.c
+msgid "the .pbp's disc is larger than its index"
+msgstr "le disque du .pbp est plus grand que son index"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the .pbp"
+msgstr "mémoire insuffisante pour ouvrir le .pbp"
+
+#: port/src/cd/container.c
+msgid "the .pbp's block index cannot be read"
+msgstr "impossible de lire l'index des blocs du .pbp"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp's disc does not unpack (encrypted, as a PlayStation Store copy is, "
+"or damaged): make a .cue/.bin image of your disc instead"
+msgstr ""
+"impossible de décompresser le disque du .pbp (chiffré, comme une copie du "
+"PlayStation Store, ou endommagé) : créez plutôt une image .cue/.bin de "
+"votre disque"
+
+#: port/src/cd/container.c
+msgid "not a .chd or .pbp disc image"
+msgstr "ce n'est pas une image de disque .chd ou .pbp"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the disc image"
+msgstr "mémoire insuffisante pour ouvrir l'image de disque"
+
 #: port/src/extras/battle.cpp
 msgid "Attack: 3 AP"
 msgstr "Attaque : 3 AP"
@@ -11241,6 +11334,26 @@ msgstr ""
 "court. Les salles où le jeu interdit de courir restent telles quelles, et "
 "le jeu en ligne utilise le comportement d'origine. Désactivé : comme à "
 "l'origine, maintenez le bouton pour courir."
+
+#: port/src/ui/options.cpp
+msgid "Party change (experimental)"
+msgstr "Modifier l'équipe (expérimental)"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On foot in a field, hold L2 alone for half a second to open Party Change. "
+"It opens only when you're free to act and the room allows you to swap "
+"members. Save first. Some rooms or story moments with a fixed party may not "
+"be recognised yet. Always off during online play. Off keeps the original "
+"controls."
+msgstr ""
+"À pied dans une zone, maintenez uniquement L2 pendant une demi-seconde pour "
+"ouvrir « Modifier l'équipe ». Il faut pouvoir agir librement et être dans "
+"une salle où vous pouvez changer les membres de l'équipe. Sauvegardez "
+"d'abord. Certaines salles ou étapes de l'histoire où l'équipe est imposée "
+"risquent de ne pas encore être reconnues. Cette option est toujours "
+"désactivée pour le jeu en ligne. « Désactivé » conserve les commandes "
+"d'origine."
 
 #: port/src/ui/sections.cpp
 msgid "Controller profile"

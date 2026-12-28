@@ -1524,6 +1524,117 @@ static void loadDiscOne(void) {
     EXPECT(achievementsLoadGame(NULL, onWaitDone, &w) && waitAsync(&w) && w.result == ACHIEVEMENTS_OK);
 }
 
+/* Each poll delivers one batch of replies. Stop between login and set
+ * activation without relying on how quickly the worker answers. */
+static int waitForStatus(AchievementsStatusKind want) {
+    Uint64 start = SDL_GetTicks();
+    do {
+        AchievementsStatus st;
+        achievementsStatus(&st);
+        if (st.kind == want) return 1;
+        if (st.kind != ACHIEVEMENTS_STATUS_SIGNING_IN && st.kind != ACHIEVEMENTS_STATUS_LOADING_GAME) return 0;
+        achievementsPoll();
+        SDL_Delay(5);
+    } while (SDL_GetTicks() - start < 5000);
+    return 0;
+}
+
+static void startManagedClient(void) {
+    char host[64], why[256];
+    snprintf(host, sizeof host, "http://127.0.0.1:%d", S.port);
+    EXPECTF(achievementsInitForTest(host, fakeReadMem, why, sizeof why), "startup init failed %s", why);
+    EXPECT(achievementsActive() && achievementsSignIn("tester", "goodpass"));
+}
+
+static void testStateDuringStartup(void) {
+    PendingTest t;
+    beginPendingTest(&t);
+    startPendingClient();
+    loadDiscOne();
+    achievementsVBlank(0); /* arm 102 */
+    fakeRam[0x1004] = 7;
+    achievementsVBlank(1);
+    achievementsVBlank(2);
+    XgState saved = {0};
+    achievementsStateIo(&saved);
+    EXPECT(saved.hasChunk && saved.size > 0 && EV.unlockedCount == 0);
+    saved.mode = 2;
+    achievementsShutdown();
+
+    static const struct {
+        AchievementsStatusKind when;
+        enum { KEEP_HITS, NO_CHUNK, SIGN_OUT, SOFT_RESET, UNLOAD_GAME, CHANGE_DISC, STAND_STILL, RETRY } action;
+        const char* name;
+    } cases[] = {
+        {ACHIEVEMENTS_STATUS_SIGNING_IN, KEEP_HITS, "signing in"},
+        {ACHIEVEMENTS_STATUS_LOADING_GAME, KEEP_HITS, "loading set"},
+        {ACHIEVEMENTS_STATUS_READY, KEEP_HITS, "ready"},
+        {ACHIEVEMENTS_STATUS_LOADING_GAME, NO_CHUNK, "newer state without progress"},
+        {ACHIEVEMENTS_STATUS_SIGNING_IN, SIGN_OUT, "sign-out"},
+        {ACHIEVEMENTS_STATUS_LOADING_GAME, SOFT_RESET, "reset"},
+        {ACHIEVEMENTS_STATUS_SIGNING_IN, UNLOAD_GAME, "unload"},
+        {ACHIEVEMENTS_STATUS_SIGNING_IN, CHANGE_DISC, "disc change during login"},
+        {ACHIEVEMENTS_STATUS_LOADING_GAME, CHANGE_DISC, "disc change during set load"},
+        {ACHIEVEMENTS_STATUS_LOADING_GAME, STAND_STILL, "standing still at activation"},
+        {ACHIEVEMENTS_STATUS_LOADING_GAME, RETRY, "battle retry after activation"},
+    };
+    for (size_t i = 0; i < SDL_arraysize(cases); i++) {
+        int action = cases[i].action;
+        memset(&EV, 0, sizeof EV);
+        fakeRam[0x1004] = 0;
+        achievementsSetDiscHashForTest(FAKE_DISC1_HASH);
+        startManagedClient();
+        EXPECTF(waitForStatus(cases[i].when), "%s", cases[i].name);
+        achievementsStateIo(&saved);
+        achievementsStateLoaded();
+        if (action == NO_CHUNK) {
+            XgState empty = {.mode = 2};
+            achievementsStateIo(&empty);
+            achievementsStateLoaded();
+        } else if (action == SIGN_OUT) {
+            achievementsSignOut();
+            startManagedClient();
+        } else if (action == SOFT_RESET) {
+            achievementsReset();
+        } else if (action == UNLOAD_GAME) {
+            achievementsUnloadGame();
+        } else if (action == CHANGE_DISC) {
+            achievementsSetDiscHashForTest(FAKE_DISC2_HASH);
+            achievementsDiscChanged();
+        } else if (action == STAND_STILL) {
+            achievementsSetStandingStillForTest(1);
+        }
+
+        EXPECT(waitForStatus(ACHIEVEMENTS_STATUS_READY));
+        EXPECT(EV.unlockedCount == 0);
+        if (action == STAND_STILL) {
+            fakeRam[0x1004] = 7;
+            achievementsVBlank(0);
+            EXPECT(EV.unlockedCount == 0);
+            achievementsSetStandingStillForTest(0);
+        } else if (action == RETRY) {
+            achievementsBattleCheckpoint(1);
+            EXPECT(achievementsRestoreProgress(NULL, 0));
+            achievementsBattleRetry();
+        } else if (action != KEEP_HITS) {
+            achievementsVBlank(0); /* a fresh rule must arm and take all three hits */
+            fakeRam[0x1004] = 7;
+            achievementsVBlank(1);
+            achievementsVBlank(2);
+            EXPECTF(EV.unlockedCount == 0, "%s retained saved hits", cases[i].name);
+        }
+        fakeRam[0x1004] = 7;
+        achievementsVBlank(3);
+        EXPECTF(EV.unlockedCount == 1 && EV.unlockedIds[0] == 102, "%s", cases[i].name);
+        achievementsVBlank(4);
+        EXPECTF(EV.unlockedCount == 1, "%s", cases[i].name);
+        EXPECT(waitPendingCount(0));
+        achievementsSignOut();
+    }
+    free(saved.blob);
+    endPendingTest(&t);
+}
+
 static void trigger101(void) {
     achievementsVBlank(0); /* arm */
     fakeRam[0x1000] = 42;
@@ -1673,6 +1784,121 @@ static void testPendingAlreadyEarned(void) {
     endPendingTest(&t);
 }
 
+static void trigger103(void) {
+    achievementsVBlank(0);
+    fakeScratch[0x10] = 99;
+    achievementsVBlank(1);
+    EXPECT(EV.unlockedCount == 1 && EV.unlockedIds[0] == 103);
+}
+
+/* Fail the client's file operations even when the test can bypass file
+ * permissions. The test can still check the actual bytes in the directory. */
+static void beginBlockedRead(PendingTest* t, char* file, size_t size) {
+    beginPendingTest(t);
+    snprintf(file, size, "# achievements pending 1\n%s 101 %lld Tester\n", FAKE_DISC1_HASH,
+             (long long)time(NULL));
+    EXPECT(SDL_SaveFile(t->path, file, strlen(file)));
+    achievementsSetFileFailuresForTest(1, 0);
+}
+
+static void testPendingReadRecovery(int earnWhileBlocked) {
+    PendingTest t;
+    char file[128];
+    beginBlockedRead(&t, file, sizeof file);
+    SDL_LockMutex(S.lock);
+    S.expireAwardToken = 1; /* 401 leaves 103 pending without automatic retries. */
+    SDL_UnlockMutex(S.lock);
+    startPendingClient();
+    loadDiscOne();
+    EXPECT(achievementsPendingCount() == 0);
+    EXPECT(pendingFileEquals(t.path, file));
+
+    if (!earnWhileBlocked) achievementsSetFileFailuresForTest(0, 0);
+    trigger103();
+    EXPECT(waitAwardAttempts(1));
+    if (earnWhileBlocked) {
+        EXPECT(achievementsPendingCount() == 1);
+        EXPECT(pendingFileEquals(t.path, file));
+        achievementsSetFileFailuresForTest(0, 0);
+    }
+    EXPECTF(achievementsPendingCount() == 2, "read recovered %s earning 103", earnWhileBlocked ? "after" : "before");
+    achievementsShutdown();
+    SDL_LockMutex(S.lock);
+    EXPECT(S.awardAttempts == 1 && S.awardCount == 0);
+    S.expireAwardToken = 0;
+    SDL_UnlockMutex(S.lock);
+
+    setupPendingClient(&t);
+    startPendingClient();
+    achievementsFlushPending(); /* Neither replay should be queued twice. */
+    EXPECT(waitPendingCount(0));
+    loadDiscOne(); /* Drain any extra requests before checking the totals. */
+    SDL_LockMutex(S.lock);
+    EXPECTF(S.awardAttempts == 2 && S.awardCount == 2 &&
+                ((S.awardedIds[0] == 101 && S.awardedIds[1] == 103) ||
+                 (S.awardedIds[0] == 103 && S.awardedIds[1] == 101)),
+            "expected one replay each of 101 and 103, got %d awards", S.awardCount);
+    SDL_UnlockMutex(S.lock);
+    EXPECT(!SDL_GetPathInfo(t.path, NULL));
+    endPendingTest(&t);
+}
+
+static void testPendingBlockedConfirmation(int atGameLoad) {
+    PendingTest t;
+    char file[128];
+    beginBlockedRead(&t, file, sizeof file);
+    SDL_LockMutex(S.lock);
+    S.sessionUnlocked101 = atGameLoad;
+    SDL_UnlockMutex(S.lock);
+    startPendingClient();
+    loadDiscOne();
+    if (!atGameLoad) {
+        trigger101();
+        EXPECT(waitAwardCount(1));
+        EXPECT(waitPendingCount(0));
+    }
+    EXPECT(pendingFileEquals(t.path, file));
+    achievementsSetFileFailuresForTest(0, 0);
+    EXPECT(achievementsPendingCount() == 0);
+    achievementsShutdown();
+    EXPECT(!SDL_GetPathInfo(t.path, NULL));
+    endPendingTest(&t);
+}
+
+static void testPendingWriteRecovery(void) {
+    PendingTest t;
+    beginPendingTest(&t);
+    SDL_LockMutex(S.lock);
+    S.failAwards = 1;
+    SDL_UnlockMutex(S.lock);
+    startPendingClient();
+    loadDiscOne();
+    achievementsSetFileFailuresForTest(0, 1);
+    trigger101();
+    EXPECT(waitAwardAttempts(2)); /* 503 on the initial send and immediate retry */
+    EXPECT(!SDL_GetPathInfo(t.path, NULL));
+    achievementsSetFileFailuresForTest(0, 0);
+    achievementsShutdown(); /* No further unlock, poll or queue access. */
+    EXPECT(SDL_GetPathInfo(t.path, NULL));
+
+    SDL_LockMutex(S.lock);
+    EXPECT(S.awardCount == 0);
+    S.failAwards = 0;
+    SDL_UnlockMutex(S.lock);
+    setupPendingClient(&t);
+    startPendingClient();
+    expectReplayed101(&t);
+    endPendingTest(&t);
+}
+
+static void testPendingStorageRecovery(void) {
+    testPendingReadRecovery(0);
+    testPendingReadRecovery(1);
+    testPendingWriteRecovery();
+    testPendingBlockedConfirmation(0);
+    testPendingBlockedConfirmation(1);
+}
+
 #ifdef XG_PENDING_PROCESS_TEST
 /* These pending tests script responses on the real HTTP worker. The
  * loopback tests still go through the normal transport. */
@@ -1711,6 +1937,9 @@ int __wrap_httpSend(const HttpRequest* req, HttpAnswer* answer, char* why, size_
             /* A 401 keeps the row pending without an automatic retry. */
             answer->status = 401;
             json = "{\"Success\":false,\"Error\":\"Token expired\",\"Code\":\"expired_token\"}";
+        } else if (S.failAwards) {
+            answer->status = 503;
+            json = "{\"Success\":false,\"Error\":\"Temporarily offline\"}";
         } else {
             if (S.awardCount < (int)SDL_arraysize(S.awardedIds)) {
                 S.awardedIds[S.awardCount] = id;
@@ -1930,6 +2159,56 @@ static void testPendingPruning(void) {
     endPendingTest(&t);
 }
 
+static void testPendingRetryAfterReplacement(void) {
+    PendingTest t;
+    beginPendingTest(&t);
+    long long now = (long long)time(NULL);
+    char file[256];
+    snprintf(file, sizeof file, "# achievements pending 1\n%s 101 %lld Tester\n%s 102 %lld Tester\n",
+             FAKE_DISC1_HASH, now, FAKE_DISC1_HASH, now - 15LL * 86400);
+    EXPECT(SDL_SaveFile(t.path, file, strlen(file)));
+    S.expireAwardToken = 1;
+    achievementsSetFileFailuresForTest(0, 1);
+    startPendingClient();
+    loadDiscOne();
+    EXPECT(achievementsPendingCount() == 1); /* 102 expired, but its removal could not be saved. */
+    trigger103();
+    EXPECT(waitAwardAttempts(2));
+    EXPECT(pendingFileEquals(t.path, file));
+
+    /* Another window confirmed 101 and earned a fresh 102 before our retry. */
+    snprintf(file, sizeof file, "# achievements pending 1\n%s 102 %lld Tester\n", FAKE_DISC1_HASH, now);
+    EXPECT(SDL_SaveFile(t.path, file, strlen(file)));
+    achievementsSetFileFailuresForTest(0, 0);
+    achievementsShutdown();
+    EXPECT(pendingRows(t.path, 102, 103));
+    endPendingTest(&t);
+}
+
+static void testPendingConfirmationAtShutdown(void) {
+    PendingTest t;
+    beginPendingTest(&t);
+    startPendingClient();
+    loadDiscOne();
+    achievementsSetFileFailuresForTest(0, 1);
+    trigger101();
+
+    /* Let the worker answer, but leave that reply for shutdown to collect. */
+    Uint64 start = SDL_GetTicks();
+    int awards = 0;
+    while (!awards && SDL_GetTicks() - start < 5000) {
+        SDL_Delay(5);
+        SDL_LockMutex(S.lock);
+        awards = S.awardCount;
+        SDL_UnlockMutex(S.lock);
+    }
+    EXPECT(awards == 1);
+    achievementsSetFileFailuresForTest(0, 0);
+    achievementsShutdown();
+    EXPECT(!SDL_GetPathInfo(t.path, NULL));
+    endPendingTest(&t);
+}
+
 static void testScriptedPending(void) {
     scriptedWindow = 1;
     S.port = 12345;
@@ -1940,6 +2219,10 @@ static void testScriptedPending(void) {
         testPendingSaveFailure(1);
         testPendingSaveFailure(0);
         testPendingPruning();
+        testPendingRetryAfterReplacement();
+        testPendingConfirmationAtShutdown();
+        testPendingStorageRecovery();
+        testStateDuringStartup();
         SDL_DestroyMutex(S.lock);
     }
     memset(&S, 0, sizeof S);
@@ -2244,6 +2527,10 @@ int main(void) {
             testPendingOnRepeatLogin();
             testPendingOnGameReload();
             testPendingAlreadyEarned();
+#ifndef XG_PENDING_PROCESS_TEST
+            testPendingStorageRecovery();
+            testStateDuringStartup();
+#endif
             testCrossAccountRetryIsolation();
             testBadgeCache();
         }

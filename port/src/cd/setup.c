@@ -211,15 +211,23 @@ static int listedDescriptor(const char* item, size_t n) {
     return fd;
 }
 
+/* The container reader's own reason in `why`, the disc reader's "cd: FILE: ..." about the container `file` (without a
+ * "#N"): the text a catalog has. NULL when `why` is no such message. */
+static const char* containerReason(const char* file, const char* why) {
+    size_t n = strlen(file);
+    if (strncmp(why, "cd: ", 4) != 0 || strncmp(why + 4, file, n) != 0) return NULL;
+    return strncmp(why + 4 + n, ": ", 2) == 0 ? why + 4 + n + 2 : NULL;
+}
+
 /* `why`, the verifier's reason against the image at `path`, without the path the disc reader's own messages name.
  * "cd: PATH: ..." is a container's, which stands without it. Any other "cd: PATH ..." (no disc image, no whole number of
  * sectors) is a file's alone, told only of one with Xenogears' identity (CD_REFUSED_OTHER): a copy cut short, in
- * verify.c's words for one. So is a message cut within a long path (disc.c keeps 1023 bytes). */
+ * verify.c's words for one. (`why` has CD_ERROR_SIZE bytes for a path of any length: the path is whole in it.) */
 static const char* reasonWithoutPath(const char* path, const char* why) {
-    if (strncmp(why, "cd: ", 4) != 0) return why;
-    size_t n = strlen(path), told = strlen(why + 4);
-    if (strncmp(why + 4, path, told < n ? told : n) != 0) return why;
-    return told > n && !strncmp(why + 4 + n, ": ", 2) ? why + 4 + n + 2 : N_("The image is incomplete or malformed.");
+    const char* reason = containerReason(path, why);
+    if (reason != NULL) return reason;
+    if (strncmp(why, "cd: ", 4) != 0 || strncmp(why + 4, path, strlen(path)) != 0) return why;
+    return N_("The image is incomplete or malformed.");
 }
 
 /* Whether the image at `path` (each disc of a .pbp) is of no use to a game of `region`: *kind and `why` say why, as
@@ -308,7 +316,7 @@ static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count
     for (int i = 0; i < l.count && count < max; i++) {
         int container = isContainerName(l.names[i]);
         if (!container && (cues ? !hasExtension(l.names[i], "cue") : !isRawName(l.names[i]))) continue;
-        char path[4096], why[1024]; /* (the disc reader's message whole: it names the path) */
+        char path[4096], why[CD_ERROR_SIZE]; /* (the disc reader's message whole: it names the path) */
         joinPath(file, sizeof file, dir, l.names[i]);
         if (!isFile(file, NULL)) continue;
         int discs = container ? cdImageDiscs(file) : 1;
@@ -319,7 +327,8 @@ static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count
 #ifndef __ANDROID__
                 if (verify == cdVerifyImage && (container || (!cues && !hasExtension(l.names[i], "bin")))) {
                     int kind = container ? CD_REFUSED_OTHER : cdRefusedImageKind(path);
-                    const char* reason = container ? why : reasonWithoutPath(path, why);
+                    const char* reason = container ? containerReason(file, why) : reasonWithoutPath(path, why);
+                    if (reason == NULL) reason = why; /* (a message of the disc reader's own, as it is) */
                     if (kind == CD_REFUSED_OTHER)
                         fprintf(stderr, "disc setup: %s was left out: %s\n", path, l10nText(reason));
                     else explainKind(path, kind);

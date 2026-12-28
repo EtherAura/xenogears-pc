@@ -2684,6 +2684,7 @@ void controlsSection() {
         opt::specRow("jp_controls_us");
     }
     opt::specRow("auto_run");
+    opt::specRow("party_change_anywhere");
     if (row("Controller profile")) {
         const int profile = padProfilePort();
         const char* preview = profile < 0 ? tr(padProfileName(profile)) : padProfileName(profile);

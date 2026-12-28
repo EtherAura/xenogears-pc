@@ -169,6 +169,9 @@ enum {
 };
 int pcArenaMatchAvailable(const char** why); /* 0 with why (a sentence) where a match cannot start now */
 int pcArenaGameLoaded(void); /* 1: a game is being played (its party is what a match from the save starts with) */
+/* The loaded game's current party in order, empty places left out. Returns
+ * 1 with a checked record, or 0 with the reason (why may be NULL). */
+int pcArenaGameParty(XgPartyRecord* out, XgPartyWhy* why);
 /* A minigame whose field is Disc 1's alone (minigame.h pcMinigameDisc1): 1 when a match of it can start, with
  * that disc in the drive or its image at hand (it is put in for the match, and the kept game's disc comes back
  * with the kept game); 0 where neither is so: the match is not asked. Every other minigame: 1. */

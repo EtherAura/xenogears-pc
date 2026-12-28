@@ -636,20 +636,35 @@ static ExportShaderResult exportAs(const std::string& folder, std::string name, 
     return menu::exportSavedShader(folder, entry, written);
 }
 
-// A small collection: a preset in a subfolder, one at the top, and a shader by itself.
+// A small collection: a preset in a subfolder, two at the top, shaders by themselves, and two that do not load.
 static bool makeCollection(const std::string& folder) {
+    const std::string stages = "#pragma stage vertex\nvoid main() {}\n"
+                               "#pragma stage fragment\nvoid main() {}\n";
     const std::string shader = "#version 450\n"
                                "#pragma parameter MASK \"Mask\" 0.25 0.0 1.0 0.05\n"
                                "#pragma parameter GAMMA \"Gamma\" 1.5 1.0 3.0 0.05\n"
                                "#pragma parameter EDGE \"Edge\" 0.5 0.0 1.0 0.05\n"
-                               "#pragma parameter BLUR \"Blur\" 3.0 0.0 8.0 1.0\n"
-                               "#pragma stage vertex\nvoid main() {}\n"
-                               "#pragma stage fragment\nvoid main() {}\n";
+                               "#pragma parameter BLUR \"Blur\" 3.0 0.0 200.0 1.0\n" + stages;
+    const std::string odd = "#version 450\n"
+                            "#pragma parameter #HASH \"A comment's start\" 1 0 2 1\n"
+                            "#pragma parameter QU\"OTE \"A quote\" 1 0 2 1\n"
+                            "#pragma parameter A=B \"A value's start\" 1 0 2 1\n"
+                            "#pragma parameter ENDLESS \"No number\" inf 0 2 1\n"
+                            "#pragma parameter MASK \"Mask\" 0.25 0.0 1.0 0.05\n" + stages;
     return SDL_CreateDirectory((folder + "/crt/deep").c_str()) && writeText(folder + "/crt/deep/tube.slang", shader) &&
            writeText(folder + "/crt/tube.slangp", "shaders = 1\nshader0 = deep/tube.slang\nfilter_linear0 = true\n"
                                                   "scale_type0 = viewport\nscale0 = 0.5\nGAMMA = 2.0\nEDGE = 0.125\n") &&
            writeText(folder + "/Top = é.slangp", "shaders = 1\nshader0 = crt/deep/tube.slang\nEDGE = 0.75\n") &&
-           writeText(folder + "/bare.slang", shader);
+           writeText(folder + "/beyond.slangp", "shaders = 1\nshader0 = crt/deep/tube.slang\nMASK = 1.5\n") &&
+           writeText(folder + "/bare.slang", shader) && writeText(folder + "/odd.slang", odd) &&
+           writeText(folder + "/half.slangp", "shaders = 2\nshader0 = bare.slang\nshader1 = crt/gone.slang\n") &&
+           writeText(folder + "/other.slang", stages);
+}
+
+// The lines of the collection's parameters, in the shader's order.
+static std::string allLines(const std::string& mask, const std::string& gamma, const std::string& edge,
+                            const std::string& blur) {
+    return "MASK = \"" + mask + "\"\nGAMMA = \"" + gamma + "\"\nEDGE = \"" + edge + "\"\nBLUR = \"" + blur + "\"\n";
 }
 
 // The entry's file has the text, and from a folder of its own in another copy of the collection it loads as the
@@ -667,7 +682,8 @@ static int checkExported(const std::string& shaders, const std::string& other, c
     CHECK(slangLoad(&original, (other + "/" + file).c_str()));
     menu::eachParam(overrides.c_str(), [](const std::string& param, const std::string&, float value) {
         for (int i = 0; i < original.params; i++) {
-            if (param == original.param[i].name) original.param[i].value = value;
+            SlangParam& p = original.param[i];
+            if (param == p.name) p.value = std::clamp(value, p.min, p.max); // (as the picture's chain sets it)
         }
     });
     const SlangPass &got = exported.pass[0], &want = original.pass[0];
@@ -800,7 +816,7 @@ static int checkExportNames(const std::string& shaders, const std::string& saves
             files[i] = file;
         }
         for (int i = 0; i < NAMES; i++) {
-            const std::string want = "#reference \"../crt/tube.slangp\"\nBLUR = \"" + valueOf(i) + "\"\n";
+            const std::string want = "#reference \"../crt/tube.slangp\"\n" + allLines("0.25", "2", "0.125", valueOf(i));
             if (readText(exports + files[i]) != want) {
                 std::fprintf(stderr, "name \"%s\", round %d: another's text in its file\n", names[i].name.c_str(), round);
                 wrong++;
@@ -830,6 +846,41 @@ static int checkExportWriteFailed(const std::string& shaders, const std::string&
     return 0;
 }
 
+// An original that is there and does not load, one of them after its first shader's parameters were read: its own
+// values are not known, so the file has the entry's lines as they were saved.
+static int checkExportNotLoaded(const std::string& shaders) {
+    const std::string heads[][2] = {
+        {"half.slangp", "#reference \"../half.slangp\"\n"},
+        {"other.slang", "shaders = \"1\"\nshader0 = \"../other.slang\"\nfilter_linear0 = \"false\"\n"},
+    };
+    for (const auto& [file, head] : heads) {
+        std::string written;
+        CHECK(!slangLoad(&original, (shaders + "/" + file).c_str()));
+        CHECK(exportAs(shaders, "Not loaded", shaders + "/" + file, "MASK=4;GAMMA=2.250;EDGE=x;NOPE=1", written) ==
+              ExportShaderResult::Exported);
+        CHECK(readText(written) == head + "MASK = \"4\"\nGAMMA = \"2.250\"\nNOPE = \"1\"\n");
+        CHECK(exportAs(shaders, "Not loaded", shaders + "/" + file, "", written) == ExportShaderResult::Exported);
+        CHECK(readText(written) == head);
+    }
+    return 0;
+}
+
+// Parameters the format cannot hold stay out: the file's original gives their values, which no entry changes.
+static int checkExportOddParams(const std::string& shaders) {
+    const std::string file = shaders + "/odd.slang";
+    const std::string head = "shaders = \"1\"\nshader0 = \"../odd.slang\"\nfilter_linear0 = \"false\"\n";
+    std::string written;
+    CHECK(slangLoad(&original, file.c_str()) && original.params == 5);
+    slangFree(&original);
+    CHECK(exportAs(shaders, "Odd", file, "", written) == ExportShaderResult::Exported);
+    CHECK(readText(written) == head + "MASK = \"0.25\"\n");
+    CHECK(exportAs(shaders, "Odd", file, "MASK=1;ENDLESS=1;A=B=2", written) == ExportShaderResult::Exported);
+    CHECK(readText(written) == head + "ENDLESS = \"1\"\nMASK = \"1\"\n");
+    CHECK(exportAs(shaders, "Odd", file, "#HASH=2", written) == ExportShaderResult::NotHeld);
+    CHECK(exportAs(shaders, "Odd", file, "QU\"OTE=2", written) == ExportShaderResult::NotHeld);
+    return 0;
+}
+
 static int checkExport(const std::string& shaders, const std::string& other, const std::string& saves) {
     const std::string exports = menu::shaderExportFolder(), folder = saves + "/slang-presets";
     CHECK(menu::pathInFolder(saves, (exports + "x").c_str()) == "slang-presets/x");
@@ -850,22 +901,38 @@ static int checkExport(const std::string& shaders, const std::string& other, con
     CHECK(exportAs(shaders, "Look", shaders + "/bare.slang", "", written) == ExportShaderResult::WriteFailed);
     CHECK(written.empty() && readText(folder) == "fixture" && SDL_RemovePath(folder.c_str()));
 
-    // Items the port itself passes over (no number, no name) stay out.
-    CHECK(checkExported(shaders, other, "Look", "crt/tube.slangp", "MASK=0.123456791;GAMMA=2.25;EDGE;BLUR=x;EDGE=nan;=1",
-                        "#reference \"../crt/tube.slangp\"\nMASK = \"0.123456791\"\nGAMMA = \"2.25\"\n") == 0);
-    CHECK(exportedValues(0.123456791f, 2.25f, 0.125f, 3));
-    CHECK(checkExported(shaders, other, "At the top", "Top = é.slangp", "BLUR=0;MASK=1e-07",
-                        "#reference \"../Top = é.slangp\"\nBLUR = \"0\"\nMASK = \"1e-07\"\n") == 0);
-    CHECK(exportedValues(1e-07f, 1.5f, 0.75f, 0));
-    CHECK(checkExported(shaders, other, "As it came", "crt/./tube.slangp", "", "#reference \"../crt/tube.slangp\"\n") == 0);
+    // Every parameter of the original has its line, the ones the entry leaves alone with the original's own value.
+    const std::string tube = "#reference \"../crt/tube.slangp\"\n";
+    CHECK(checkExported(shaders, other, "As it came", "crt/./tube.slangp", "",
+                        tube + allLines("0.25", "2", "0.125", "3")) == 0);
     CHECK(exportedValues(0.25f, 2, 0.125f, 3));
-    const std::string pass = "\"\nfilter_linear0 = \"false\"\n";
+    CHECK(checkExported(shaders, other, "One change", "crt/tube.slangp", "EDGE=0.5",
+                        tube + allLines("0.25", "2", "0.5", "3")) == 0);
+    CHECK(exportedValues(0.25f, 2, 0.5f, 3));
+    // Items the port itself passes over (no number, no name, no such parameter) change nothing.
+    CHECK(checkExported(shaders, other, "Look", "crt/tube.slangp",
+                        "MASK=0.123456791;GAMMA=2.25;EDGE;BLUR=x;EDGE=nan;=1;NOPE=2; MASK=1",
+                        tube + allLines("0.12345679", "2.25", "0.125", "3")) == 0);
+    CHECK(exportedValues(0.123456791f, 2.25f, 0.125f, 3));
+    // A value beyond its range as the port sets it, the later of two; the original's own stays as the original has it.
+    CHECK(checkExported(shaders, other, "Out of range", "crt/tube.slangp", "MASK=4;GAMMA=-1e30;EDGE=0;EDGE=9",
+                        tube + allLines("1", "1", "1", "3")) == 0);
+    CHECK(exportedValues(1, 1, 1, 3));
+    CHECK(checkExported(shaders, other, "Beyond", "beyond.slangp", "GAMMA=1.1",
+                        "#reference \"../beyond.slangp\"\n" + allLines("1.5", "1.1", "0.5", "3")) == 0);
+    CHECK(exportedValues(1.5f, 1.1f, 0.5f, 3));
+    CHECK(checkExported(shaders, other, "At the top", "Top = é.slangp", "BLUR=0;MASK=1e-07",
+                        "#reference \"../Top = é.slangp\"\n" + allLines("1e-07", "1.5", "0.75", "0")) == 0);
+    CHECK(exportedValues(1e-07f, 1.5f, 0.75f, 0));
+    const std::string pass = "shaders = \"1\"\nshader0 = \"../", unset = "\"\nfilter_linear0 = \"false\"\n";
     CHECK(checkExported(shaders, other, "Bare", "bare.slang", "GAMMA=2.5",
-                        "shaders = \"1\"\nshader0 = \"../bare.slang" + pass + "GAMMA = \"2.5\"\n") == 0);
+                        pass + "bare.slang" + unset + allLines("0.25", "2.5", "0.5", "3")) == 0);
     CHECK(exportedValues(0.25f, 2.5f, 0.5f, 3));
     CHECK(checkExported(shaders, other, "Deep", "crt/deep/tube.slang", "EDGE=1;MASK=0",
-                        "shaders = \"1\"\nshader0 = \"../crt/deep/tube.slang" + pass + "EDGE = \"1\"\nMASK = \"0\"\n") == 0);
+                        pass + "crt/deep/tube.slang" + unset + allLines("0", "1.5", "1", "3")) == 0);
     CHECK(exportedValues(0, 1.5f, 1, 3));
+    CHECK(checkExportNotLoaded(shaders) == 0);
+    CHECK(checkExportOddParams(shaders) == 0);
 
     CHECK(checkExportRefusals(shaders, other, saves) == 0);
     CHECK(checkExportWriteFailed(shaders, saves) == 0);

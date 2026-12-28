@@ -77,10 +77,31 @@ void pcVersusApplySavedGears(const XgPartyRecord* party) {
 /* Every record passes its check. */
 int xgPartyGameCodes(uint8_t codes[XG_PARTY_CODE_TABLE]) {
     memset(codes, 0, XG_PARTY_CODE_TABLE);
+    codes[1] = 0x41;
     return 1;
 }
 int xgPartyCheck(const XgPartyRecord* r, const uint8_t* codes, XgPartyWhy* why) {
     (void)r; (void)codes; (void)why;
+    return XG_PARTY_OK;
+}
+
+/* Echo the ids handed to the packer. In this game member 5 has not joined. */
+int xgPartyPackGame(XgPartyRecord* out, const GameState* state, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
+                    XgPartyWhy* why) {
+    EXPECT(pcArenaGameLoaded());
+    EXPECT(state == &gameState);
+    EXPECT(codes != NULL && codes[1] == 0x41);
+    memset(out, 0, sizeof *out);
+    for (int k = 0; k < XG_PARTY_MEMBERS; k++) {
+        int id = members[k];
+        if (id == 5 || (id >= CHARACTERS && id != NOBODY)) {
+            int reason = id == 5 ? XG_PARTY_NOT_JOINED : XG_PARTY_BAD_MEMBERS;
+            if (why != NULL) *why = (XgPartyWhy){reason, k, "packer refused this member"};
+            return reason;
+        }
+        out->m4_members[k] = (u8)id;
+        out->m3_count += id != NOBODY;
+    }
     return XG_PARTY_OK;
 }
 
@@ -348,10 +369,23 @@ static void idsOnly(int kind, int fromSave, int loaded) {
     }
 }
 
+static void noGameParty(void) {
+    XgPartyRecord record;
+    XgPartyWhy why = {0};
+    DETAIL("no current party");
+    expected = gameState;
+    EXPECT(pcArenaGameParty(&record, &why) == 0);
+    EXPECT(why.reason == XG_PARTY_BAD_SAVE && why.member == -1 && why.text[0]);
+    EXPECT(pcArenaGameParty(&record, NULL) == 0);
+    EXPECT(sameState());
+}
+
 static void noGameLoaded(void) {
     caseName = "no game loaded yet"; /* no vblank in a field so far: it runs first */
     begin();
     keptGame.m231A_fieldID = FIELD;
+    gameState = keptGame;
+    noGameParty();
     for (int i = 0; i < COUNT(kinds); i++) idsOnly(kinds[i], 1, 0);
 }
 
@@ -361,7 +395,43 @@ static void atTheTitle(void) {
     play(FIELD);
     EXPECT(pcArenaGameLoaded() == 1);
     play(TITLE_FIELD);
+    noGameParty();
     for (int i = 0; i < COUNT(kinds); i++) idsOnly(kinds[i], 1, 0);
+}
+
+static void runningParty(void) {
+    const struct {
+        u8 slots[3], packed[3];
+    } parties[] = {
+        {{10, 0, 2}, {10, 0, 2}},
+        {{NOBODY, 10, 0}, {10, 0, NOBODY}},
+        {{10, NOBODY, 0}, {10, 0, NOBODY}},
+        {{10, 0, NOBODY}, {10, 0, NOBODY}},
+        {{NOBODY, 0, NOBODY}, {0, NOBODY, NOBODY}},
+    };
+    XgPartyRecord record;
+    caseName = "pack the running party";
+    begin();
+    play(FIELD);
+    for (int i = 0; i < COUNT(parties); i++) {
+        DETAIL("party %d", i);
+        memcpy(gameState.m1D34_currentParty, parties[i].slots, sizeof parties[i].slots);
+        expected = gameState;
+        EXPECT(pcArenaGameParty(&record, NULL) == 1);
+        EXPECT(!memcmp(record.m4_members, parties[i].packed, sizeof record.m4_members));
+        EXPECT(sameState());
+    }
+    const int refusedIds[] = {5, 11, 254};
+    for (int i = 0; i < COUNT(refusedIds); i++) {
+        XgPartyWhy why = {0};
+        DETAIL("id %d after an empty place", refusedIds[i]);
+        memcpy(gameState.m1D34_currentParty, (u8[3]){10, NOBODY, (u8)refusedIds[i]}, 3);
+        expected = gameState;
+        EXPECT(pcArenaGameParty(&record, &why) == 0);
+        EXPECT(why.reason == (refusedIds[i] == 5 ? XG_PARTY_NOT_JOINED : XG_PARTY_BAD_MEMBERS));
+        EXPECT(why.member == 1 && !strcmp(why.text, "packer refused this member"));
+        EXPECT(sameState());
+    }
 }
 
 static void newGamesParty(void) {
@@ -553,6 +623,7 @@ int main(void) {
     madeUp();
     noGameLoaded();
     atTheTitle();
+    runningParty();
     newGamesParty();
     keptGamesParty();
     recordsParty();

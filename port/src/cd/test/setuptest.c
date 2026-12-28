@@ -54,13 +54,44 @@ static const char* const reasons[REASONS] = {
     "This is a JP disc; this game build requires US images.",
 };
 
+/* What a .chd or .pbp is refused with by its reader (cd/container.c): its reasons with no value in them, as the player
+ * reads them in English. */
+enum {
+    GD_ROM, NO_CD, PART_FRAMES, NO_CHD_MEMORY, PAST_CHD_END, NO_TRACKS, NO_PBP, NO_PBP_DISC, NO_DISC_LIST, NO_DISCS,
+    PSP_GAME, PBP_CUT_SHORT, ENCRYPTED, PAST_INDEX, NO_PBP_MEMORY, NO_BLOCK_INDEX, NOT_UNPACKED, NO_CONTAINER,
+    NO_IMAGE_MEMORY, CONTAINER_REASONS
+};
+static const char* const containerReasons[CONTAINER_REASONS] = {
+    "the .chd is a GD-ROM, not a PlayStation CD",
+    "the .chd holds no CD (a hard disk's or a DVD's image: make one with chdman createcd)",
+    "the .chd's hunks are not whole CD frames",
+    "out of memory opening the .chd",
+    "the .chd's tracks run past its end",
+    "the .chd has no tracks",
+    "the .pbp cannot be read",
+    "the .pbp holds no PlayStation disc",
+    "the .pbp's list of discs cannot be read",
+    "the .pbp lists no discs",
+    "the .pbp holds no PlayStation disc (a PSP game, or a kind of .pbp the port does not read)",
+    "the .pbp's disc is cut short",
+    "the .pbp's disc is encrypted (a PlayStation Store copy) or damaged: make a .cue/.bin image of your disc instead",
+    "the .pbp's disc is larger than its index",
+    "out of memory opening the .pbp",
+    "the .pbp's block index cannot be read",
+    "the .pbp's disc does not unpack (encrypted, as a PlayStation Store copy is, or damaged): make a .cue/.bin image of "
+    "your disc instead",
+    "not a .chd or .pbp disc image",
+    "out of memory opening the disc image",
+};
+
 const char* l10nText(const char* english);
 const char* l10nText(const char* english) {
-    static char translated[REASONS][256];
+    static char translated[REASONS + CONTAINER_REASONS][256];
     if (strstr(english, "it is not Xenogears")) return FOREIGN_TRANSLATED;
-    for (int i = 0; translating && i < REASONS; i++) {
-        if (strcmp(english, reasons[i]) != 0) continue;
-        snprintf(translated[i], sizeof translated[i], "%s%s", REASON_TRANSLATED, reasons[i]);
+    for (int i = 0; translating && i < REASONS + CONTAINER_REASONS; i++) {
+        const char* reason = i < REASONS ? reasons[i] : containerReasons[i - REASONS];
+        if (strcmp(english, reason) != 0) continue;
+        snprintf(translated[i], sizeof translated[i], "%s%s", REASON_TRANSLATED, reason);
         return translated[i];
     }
     return english;
@@ -121,7 +152,7 @@ static int zeros(const char* path, size_t size) {
     int ok = fwrite(zero, 1, size, f) == size;
     return fclose(f) == 0 && ok;
 }
-/* A .pbp its reader refuses, `size` bytes long (container.c's layout): a header with DATA.PSAR at 0x28, the 12
+/* A .pbp its reader refuses, `size` bytes long (container.c's layout): a header with DATA.PSAR at 0x28, the
  * characters of `magic` there, and 0xFF all over the place of a disc's table of contents. */
 static int refusedPbp(const char* path, const char* magic, long size) {
     enum { PSAR = 0x28 };
@@ -130,9 +161,39 @@ static int refusedPbp(const char* path, const char* magic, long size) {
     memset(toc, 0xFF, sizeof toc);
     FILE* f = fopen(path, "wb");
     if (!f) return 0;
-    int ok = fwrite(head, sizeof head, 1, f) == 1 && fwrite(magic, 12, 1, f) == 1 &&
+    int ok = fwrite(head, sizeof head, 1, f) == 1 && fwrite(magic, strlen(magic), 1, f) == 1 &&
              fseek(f, PSAR + 0x800, SEEK_SET) == 0 && fwrite(toc, sizeof toc, 1, f) == 1 &&
              fseek(f, size - 1, SEEK_SET) == 0 && fwrite("", 1, 1, f) == 1;
+    return fclose(f) == 0 && ok;
+}
+/* `n` bytes written over a file's own from `at` on. */
+static int patch(const char* path, long at, const void* bytes, size_t n) {
+    FILE* f = fopen(path, "r+b");
+    if (!f) return 0;
+    int ok = fseek(f, at, SEEK_SET) == 0 && fwrite(bytes, n, 1, f) == 1;
+    return fclose(f) == 0 && ok;
+}
+/* A .chd of version 5 (its big-endian header, as libchdr's chd.h lays it out): one hunk of `hunk` bytes, not
+ * compressed and not stored, and one metadata entry `tag` that says `says` (none: NULL). */
+static int smallChd(const char* path, unsigned hunk, const char* tag, const char* says) {
+    enum { HEADER = 124, META = HEADER + 4 /* the map of one hunk */ };
+    uint8_t file[META + 16 + 128] = "MComprHD";
+    size_t n = tag ? strlen(says) + 1 : 0;
+    if (META + 16 + n > sizeof file) return 0;
+    const struct {
+        int at;
+        unsigned value;
+    } fields[] = {{8, HEADER}, {12, 5}, {36, hunk} /* the size of it all */, {44, HEADER} /* the map */,
+                  {52, tag ? META : 0}, {56, hunk}, {60, hunk} /* a unit */, {META + 4, (unsigned)n}};
+    for (size_t i = 0; i < SDL_arraysize(fields); i++)
+        for (int b = 0; b < 4; b++) file[fields[i].at + b] = (uint8_t)(fields[i].value >> (24 - 8 * b));
+    if (tag) {
+        memcpy(file + META, tag, 4);
+        memcpy(file + META + 16, says, n);
+    }
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    int ok = fwrite(file, sizeof file, 1, f) == 1;
     return fclose(f) == 0 && ok;
 }
 
@@ -636,8 +697,9 @@ static int crowdChecks(const char* root) {
 
 /* What the folder search says of images it leaves out (cdSetupSkipped): a Xenogears image is told as one however it is
  * damaged, and the reason for a CD_REFUSED_OTHER one never names its path, also a path longer than `why` (3 folders of
- * 200 characters) or than the disc reader's own message (6). Each image is `size` bytes of sectors of `bytes` (a raw
- * one's from `at` on), sector `clear` empty. The folders, root/copies/N/..., are removed afterwards. */
+ * 200 characters) or than 1023 bytes (6). Each image is `size` bytes of sectors of `bytes` (a raw one's from `at` on),
+ * sector `clear` empty. A .pbp cut short is beside them: its reader's reason, whole however long its path. The folders,
+ * root/copies/N/..., are removed afterwards. */
 static int leftOutCopyChecks(const char* root) {
 #define CUT "The image is incomplete or malformed."
     enum { NOT_LISTED = -1 };
@@ -677,6 +739,8 @@ static int leftOutCopyChecks(const char* root) {
                 memmove(image + s * copies[i].bytes, image + s * 2352 + copies[i].at, (size_t)copies[i].bytes);
             snprintf(path, sizeof path, "%s/%s", dir, copies[i].name); CHECK(save(path, copies[i].size));
         }
+        char pbp[4096];
+        snprintf(pbp, sizeof pbp, "%s/cut.pbp", dir); CHECK(refusedPbp(pbp, "PSISOIMG0000", 4096));
         const CdSetupSkip* skip = NULL;
         int more = -1;
         translating = 1; /* (what the search keeps is English in every language) */
@@ -705,6 +769,16 @@ static int leftOutCopyChecks(const char* root) {
             EXPECTF(times == listed, "%d folders down, %s: listed %d times", levels, copies[i].name, times);
             CHECK(SDL_RemovePath(path));
         }
+        int cut = 0;
+        for (int k = 0; k < skips; k++) {
+            if (strcmp(skip[k].path, pbp) != 0) continue;
+            cut++;
+            EXPECTF(skip[k].kind == CD_REFUSED_OTHER && !strcmp(skip[k].why, containerReasons[PBP_CUT_SHORT]),
+                    "%d folders down, cut.pbp: \"%s\"", levels, skip[k].why);
+        }
+        EXPECTF(cut == 1, "%d folders down, cut.pbp: listed %d times", levels, cut);
+        CHECK(SDL_RemovePath(pbp));
+        wanted++;
         EXPECTF(skips == wanted && more == 0, "%d folders down: %d listed, %d more", levels, skips, more);
         for (int i = 0; i < levels + 2; i++) { /* up to root/copies */
             CHECK(SDL_RemovePath(dir));
@@ -731,7 +805,7 @@ static int reasonChecks(const char* root) {
             EXPECTF(!strcmp(line, want), "translating %d: \"%s\"", translating, line);
         }
     }
-    static const char* const unknown[] = {"the .pbp holds no PlayStation disc", "100%s of %d%n, 5%", "%", ""};
+    static const char* const unknown[] = {"the .pbp holds 2 discs, not a disc 3", "100%s of %d%n, 5%", "%", ""};
     translating = 1;
     for (size_t i = 0; i < SDL_arraysize(unknown); i++) {
         cdSetupSkipLine("/games/xg/bad.pbp", CD_REFUSED_OTHER, unknown[i], line, sizeof line);
@@ -771,6 +845,116 @@ static int reasonChecks(const char* root) {
         }
 #endif
     }
+    translating = 0;
+    CHECK(SDL_RemovePath(path) && SDL_RemovePath(dir));
+    CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
+    return 0;
+}
+
+/* A refused .chd or .pbp for containerReasonChecks: the reason's own (containerReasons), or one with a value in it. */
+enum { BAD_CHD = CONTAINER_REASONS, NO_TRACK_FIELDS, OTHER_TRACK_TYPE, LONG_PREGAP };
+static int refusedContainer(const char* path, int which) {
+    enum { FRAME = 2448, STORE_SIZE = 0x28 + 0x100000 + 1 };
+#define TRACK(type, frames, pregap, stored) \
+    "TRACK:1 TYPE:" type " SUBTYPE:NONE FRAMES:" frames " PREGAP:" pregap " PGTYPE:" stored " PGSUB:NONE POSTGAP:0"
+    /* The lead-out at sector 80 (00:03:05), track 1 at 0 (00:02:00), and no more. */
+    static const uint8_t toc[0x3FC] = {0x41, 0, 0xA2, 0, 0, 0, 0, 0x00, 0x03, 0x05, 0x41, 0, 0x01, 0, 0, 0, 0, 0x00, 0x02};
+    memset(image, 0, 4096);
+    memcpy(image, "\0PBP", 4);
+    switch (which) {
+    case GD_ROM: return smallChd(path, 8 * FRAME, "CHGD", "TRACK:1");
+    case NO_CD: return smallChd(path, 4096, NULL, NULL);
+    case PART_FRAMES: return smallChd(path, 4096, "CHT2", TRACK("MODE2_RAW", "8", "0", "MODE2_RAW"));
+    case PAST_CHD_END: return smallChd(path, 8 * FRAME, "CHT2", TRACK("MODE2_RAW", "80", "0", "MODE2_RAW"));
+    case BAD_CHD: return smallChd(path, 0, NULL, NULL);
+    case NO_TRACK_FIELDS: return smallChd(path, 8 * FRAME, "CHT2", "TRACK:1 100%s");
+    case OTHER_TRACK_TYPE: return smallChd(path, 8 * FRAME, "CHT2", TRACK("MODE9", "8", "0", "MODE9"));
+    case LONG_PREGAP: return smallChd(path, 8 * FRAME, "CHT2", TRACK("AUDIO", "8", "9", "VAUDIO"));
+    case NO_PBP: return save(path, 16);
+    case NO_PBP_DISC: return save(path, 4096);
+    case NO_DISC_LIST:
+        put32(image + 0x24, 0x28);
+        memcpy(image + 0x28, "PSTITLEIMG000000", 16);
+        return save(path, 0x100);
+    case NO_DISCS: return refusedPbp(path, "PSTITLEIMG000000", 4096);
+    case PSP_GAME: return refusedPbp(path, "NPUMDIMG0000", 4096);
+    case PBP_CUT_SHORT: return refusedPbp(path, "PSISOIMG0000", 4096);
+    case ENCRYPTED: return refusedPbp(path, "PSISOIMG0000", STORE_SIZE);
+    case NOT_UNPACKED: return refusedPbp(path, "PSISOIMG0000", STORE_SIZE) && patch(path, 0x28 + 0x800, toc, sizeof toc);
+    }
+    return 0;
+#undef TRACK
+}
+
+/* `containerReasons` in the interface's language, as reasonChecks has `reasons`: in the setup screen's line for each,
+ * and from an image refused with it, root/unread/bad.chd or bad.pbp, through the folder search (which keeps the reason
+ * alone, in English) and in the text for images given as descriptors. A reason with a value in it is English there. No
+ * file made here gives the rest of them: no memory, a read that fails, or a check that an earlier one hides. */
+static int containerReasonChecks(const char* root) {
+    static const struct {
+        int which;
+        const char* why; /* NULL: containerReasons' */
+    } cases[] = {
+        {GD_ROM, NULL}, {NO_CD, NULL}, {PART_FRAMES, NULL}, {PAST_CHD_END, NULL}, {NO_PBP, NULL}, {NO_PBP_DISC, NULL},
+        {NO_DISC_LIST, NULL}, {NO_DISCS, NULL}, {PSP_GAME, NULL}, {PBP_CUT_SHORT, NULL}, {ENCRYPTED, NULL},
+        {NOT_UNPACKED, NULL}, {BAD_CHD, "the .chd cannot be read (invalid data)"},
+        {NO_TRACK_FIELDS, "the .chd's track 1 says nothing usable (TRACK:1 100%s)"},
+        {OTHER_TRACK_TYPE, "the .chd's track 1 is of type MODE9, which the port does not read"},
+        {LONG_PREGAP, "the .chd's track 1 keeps a pregap longer than itself"},
+    };
+    static CdSetupImage found[2];
+    char dir[1024], path[1100], line[1024], want[1024];
+    const CdSetupSkip* skip = NULL;
+    int more;
+    for (int i = 0; i < CONTAINER_REASONS; i++) {
+        EXPECTF(strlen(containerReasons[i]) < sizeof skip->why, "cut in the list, so not found: \"%s\"",
+                containerReasons[i]);
+        for (translating = 0; translating < 2; translating++) {
+            cdSetupSkipLine("C:\\xg\\Disc 1.pbp", CD_REFUSED_OTHER, containerReasons[i], line, sizeof line);
+            snprintf(want, sizeof want, "Disc 1.pbp: %s%s", translating ? REASON_TRANSLATED : "", containerReasons[i]);
+            EXPECTF(!strcmp(line, want), "translating %d: \"%s\"", translating, line);
+        }
+    }
+    snprintf(dir, sizeof dir, "%s/unread", root); CHECK(SDL_CreateDirectory(dir));
+    for (size_t i = 0; i < SDL_arraysize(cases); i++) {
+        const char *why = cases[i].why ? cases[i].why : containerReasons[cases[i].which];
+        const char *name = strstr(why, ".chd") ? "bad.chd" : "bad.pbp", *mark = cases[i].why ? "" : REASON_TRANSLATED;
+        snprintf(path, sizeof path, "%s/%s", dir, name);
+        CHECK(refusedContainer(path, cases[i].which));
+        translating = 1; /* (what the search keeps is English in every language) */
+        EXPECT(cdSetupFindImages(dir, found, 2) == 0);
+        int skips = cdSetupSkipped(&skip, &more);
+        CHECK(skips == 1 && more == 0 && !strcmp(skip->path, path) && skip->kind == CD_REFUSED_OTHER);
+        EXPECTF(!strcmp(skip->why, why), "%s: \"%s\", not \"%s\"", name, skip->why, why);
+        for (translating = 0; translating < 2; translating++) {
+            snprintf(want, sizeof want, "%s: %s%s", name, translating ? mark : "", why);
+            cdSetupSkipLine(skip->path, skip->kind, skip->why, line, sizeof line);
+            EXPECTF(!strcmp(line, want), "translating %d, searched: \"%s\"", translating, line);
+#ifdef __linux__
+            CHECK(leftOutOf(path, name, "US", line, sizeof line) == 1);
+            EXPECTF(!strcmp(line, want), "translating %d, given: \"%s\"", translating, line);
+#endif
+        }
+        CHECK(SDL_RemovePath(path));
+    }
+
+    /* Each disc of a .pbp of two is told by itself, "#2" the second: the disc reader's message has the file's path
+     * without it. The first is another game's, the second (its place in the file's list) no PSISOIMG0000. */
+    uint8_t at[4] = {0};
+    snprintf(path, sizeof path, "%s/two.pbp", dir); CHECK(pbpOfTwo(path));
+    FILE* f = fopen(path, "rb");
+    CHECK(f != NULL);
+    int have = fseek(f, 0x100 + 0x204, SEEK_SET) == 0 && fread(at, sizeof at, 1, f) == 1;
+    CHECK(fclose(f) == 0 && have);
+    CHECK(patch(path, 0x100 + (long)(at[0] | at[1] << 8 | at[2] << 16), "NPUMDIMG0000", 12));
+    translating = 1;
+    EXPECT(cdSetupFindImages(dir, found, 2) == 0);
+    CHECK(cdSetupSkipped(&skip, &more) == 2 && more == 0);
+    EXPECTF(!strcmp(skip[0].why, reasons[NO_IDENTITY]), "two.pbp: \"%s\"", skip[0].why);
+    EXPECTF(!strcmp(skip[1].why, containerReasons[PSP_GAME]), "two.pbp#2: \"%s\"", skip[1].why);
+    cdSetupSkipLine(skip[1].path, skip[1].kind, skip[1].why, line, sizeof line);
+    snprintf(want, sizeof want, "two.pbp#2: %s%s", REASON_TRANSLATED, containerReasons[PSP_GAME]);
+    EXPECTF(!strcmp(line, want), "\"%s\"", line);
     translating = 0;
     CHECK(SDL_RemovePath(path) && SDL_RemovePath(dir));
     CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
@@ -968,6 +1152,7 @@ int main(int argc, char** argv) {
     }
     CHECK(skips == 0 && more == 0 && besideIso == 0 && besideCue == 0);
     if (reasonChecks(root) != 0) return 1;
+    if (containerReasonChecks(root) != 0) return 1;
     if (leftOutCopyChecks(root) != 0) return 1;
 
     /* A .chd or .pbp its reader refused is listed as other, with the reader's reason, in a folder without sheets
@@ -1006,7 +1191,7 @@ int main(int argc, char** argv) {
     /* A file with a .pbp's magic that its reader refuses is listed with the reason too: an encrypted Store copy, a
      * disc cut short and a PSP game, each in a folder without sheets, root/refused/NAME/bad.pbp, and beside a cue
      * sheet, root/refused/NAME-cue/{good.cue + good.bin (a raw disc), bad.pbp}. Each folder is searched by itself
-     * (one file listed at a time). `why` holds the file's path: no folder has the words looked for in its name.
+     * (one file listed at a time).
      * (NAME-cue is two levels below root: the discovery near root/empty below must not find good.cue) */
     static const struct {
         const char *name, *magic;

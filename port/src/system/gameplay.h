@@ -30,6 +30,8 @@ const char* pcGameplayRewardKey(int reward);
 enum GameplayBattleClass { GAMEPLAY_BATTLE_SCRIPTED, GAMEPLAY_BATTLE_RANDOM };
 int pcGameplayBattleClass(void);
 void pcGameplaySetBattleClass(int cls); /* tests */
+/* reset.c: forget a roll or retry that never reached battleMain. */
+void pcGameplayBattleReset(void);
 
 /* Cheats (pc_gameplay.h PC_CHEAT_*): the stored setting (one-hit kills:
  * GAMEPLAY_ONE_HIT_*), its key, and the setter. */

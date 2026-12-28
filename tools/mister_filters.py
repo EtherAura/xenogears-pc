@@ -41,7 +41,8 @@ PAGES = {"README.md", "README.ja.md"}  # (written by hand)
 VALUE = re.compile(r'^(\w+) = "([^"]+)"$', re.M)  # a value in the text of a slang preset
 
 # A saved preset's file, in the form exportedShaderText writes (port/src/ui/shader_preset_action.h): what it was made
-# from, a preset or a shader by itself, then a line for each value that is not the original's own.
+# from, a preset or a shader by itself, then a line for each of its parameters. A file of an earlier version, or of an
+# original that did not load, has only the values that are not the original's own.
 ORIGINAL = re.compile(r'#reference "\.\./([^"\n]+\.slangp)"\n'
                       r'|shaders = "1"\nshader0 = "\.\./([^"\n]+\.slang)"\nfilter_linear0 = "false"\n', re.I)
 SAVED_VALUE = re.compile(r'([^\s#"=][^"=]*) = "([-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e[-+]?[0-9]+)?)"', re.I)
@@ -347,8 +348,9 @@ def saved_files(path: Path) -> dict[str, str]:
         if value is None or not isfinite(float(value[2])):
             raise PresetError(f'{path.name}: {line!r} is not name = "number"')
         values.append((value[1], value[2]))
-    look = look_of(path.name, setup, values, "the file, which its filters are made from. The menu leaves out a value "
-                   'that is the same in the original preset: add a line name = "number" for each')
+    look = look_of(path.name, setup, values, "the file, which its filters are made from. An earlier version of the port "
+                   "left out the values that are the same in the original preset: export the preset again, or add a line "
+                   'name = "number" for each')
     return look_files(path.stem, look)
 
 

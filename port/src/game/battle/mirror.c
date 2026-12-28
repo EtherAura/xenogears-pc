@@ -1257,10 +1257,25 @@ void pcVersusViewTick(void) {
 /* copyBattleVar1_m7C (battleTickMain, a turn's end): the party's bar shows
  * the numbers the turn changed now, not as the damage is dealt (its HP
  * marked changed); player 2's then too (all three made again, from the
- * numbers as they are). */
+ * numbers as they are).
+ * It also gives a revived fighter in slots 3-10 its turns back. The battle
+ * marks a fallen fighter as never ready, and applyBattleEffectBF7, which
+ * runs right after this, takes the mark off again only in the party's slots
+ * 0-2: the same is done here for player 2's party and a custom match's
+ * teams, with the fighter's own wait. That is the battle itself, not what is
+ * shown, so it comes before the HUD's test: both machines of an online match
+ * do the same. The flags stay for applyBattleEffectBF7 to clear, so the
+ * turn's second call finds none. */
 void pcVersusViewHpShown(void) {
     s32 k;
 
+    for (k = 3; k < 11; k++) {
+        if (isBattleSlotFilled.m0_isBattleSlotFilled[k] && bitmaskCharacterCheck(battleEffectBF.m0_flags, k) &&
+            (pcVersusMirrorSlot(k) || pcArenaRosterActive())) {
+            isBattleSlotFilled.m18_isEntityReadyForBattle[k] = 0;
+            isBattleSlotFilled.m3A_numTicksBeforeReady[k] = isBattleSlotFilled.m24_battleSlotStatusVar0[k];
+        }
+    }
     if (!mirrorOn || !p2HudReady) {
         return;
     }

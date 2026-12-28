@@ -6,6 +6,91 @@ msgstr ""
 "Language: zh-Hans\n"
 "X-Language-Name: 简体中文\n"
 
+#: port/src/cd/container.c
+msgid "the .chd is a GD-ROM, not a PlayStation CD"
+msgstr "此 .chd 是 GD-ROM，不是 PlayStation 的 CD"
+
+#: port/src/cd/container.c
+msgid ""
+"the .chd holds no CD (a hard disk's or a DVD's image: make one with chdman "
+"createcd)"
+msgstr "此 .chd 中没有 CD（这是硬盘或 DVD 的镜像：请用 chdman createcd 制作）"
+
+#: port/src/cd/container.c
+msgid "the .chd's hunks are not whole CD frames"
+msgstr "此 .chd 的数据块（hunk）不是由完整的 CD 帧组成"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the .chd"
+msgstr "内存不足，无法打开 .chd"
+
+#: port/src/cd/container.c
+msgid "the .chd's tracks run past its end"
+msgstr "此 .chd 的音轨超出了文件末尾"
+
+#: port/src/cd/container.c
+msgid "the .chd has no tracks"
+msgstr "此 .chd 中没有音轨"
+
+#: port/src/cd/container.c
+msgid "the .pbp cannot be read"
+msgstr "无法读取此 .pbp"
+
+#: port/src/cd/container.c
+msgid "the .pbp holds no PlayStation disc"
+msgstr "此 .pbp 中没有 PlayStation 光盘"
+
+#: port/src/cd/container.c
+msgid "the .pbp's list of discs cannot be read"
+msgstr "无法读取此 .pbp 的光盘列表"
+
+#: port/src/cd/container.c
+msgid "the .pbp lists no discs"
+msgstr "此 .pbp 的光盘列表是空的"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp holds no PlayStation disc (a PSP game, or a kind of .pbp the port "
+"does not read)"
+msgstr "此 .pbp 中没有 PlayStation 光盘（这是 PSP 游戏，或移植版无法读取的 .pbp 类型）"
+
+#: port/src/cd/container.c
+msgid "the .pbp's disc is cut short"
+msgstr "此 .pbp 中的光盘不完整，末尾缺失"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp's disc is encrypted (a PlayStation Store copy) or damaged: make a "
+".cue/.bin image of your disc instead"
+msgstr "此 .pbp 中的光盘已加密（来自 PlayStation Store）或已损坏：请改用自己的光盘制作 .cue/.bin 镜像"
+
+#: port/src/cd/container.c
+msgid "the .pbp's disc is larger than its index"
+msgstr "此 .pbp 中的光盘超出了其索引的范围"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the .pbp"
+msgstr "内存不足，无法打开 .pbp"
+
+#: port/src/cd/container.c
+msgid "the .pbp's block index cannot be read"
+msgstr "无法读取此 .pbp 的数据块索引"
+
+#: port/src/cd/container.c
+msgid ""
+"the .pbp's disc does not unpack (encrypted, as a PlayStation Store copy is, "
+"or damaged): make a .cue/.bin image of your disc instead"
+msgstr ""
+"无法解压此 .pbp 中的光盘（像 PlayStation Store 的版本那样已加密，或已损坏）：请改用自己的光盘制作 .cue/.bin 镜像"
+
+#: port/src/cd/container.c
+msgid "not a .chd or .pbp disc image"
+msgstr "不是 .chd 或 .pbp 光盘镜像"
+
+#: port/src/cd/container.c
+msgid "out of memory opening the disc image"
+msgstr "内存不足，无法打开光盘镜像"
+
 #: port/src/extras/battle.cpp
 msgid "Attack: 3 AP"
 msgstr "攻击：3 AP"
@@ -10392,6 +10477,21 @@ msgid ""
 "original. Off: the original, hold the button to run."
 msgstr ""
 "队伍在场景中无需按住按键即可奔跑，徒步或乘坐机甲时均可。按住奔跑键（取消键）则步行，并做较短的跳跃。游戏不允许奔跑的房间保持不变，在线游玩时使用原版方式。关闭：原版方式，按住按键奔跑。"
+
+#: port/src/ui/options.cpp
+msgid "Party change (experimental)"
+msgstr "更换队员（实验性）"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On foot in a field, hold L2 alone for half a second to open Party Change. "
+"It opens only when you're free to act and the room allows you to swap "
+"members. Save first. Some rooms or story moments with a fixed party may not "
+"be recognised yet. Always off during online play. Off keeps the original "
+"controls."
+msgstr ""
+"在场景中徒步时，只按住 L2 "
+"半秒即可打开“更换队员”菜单。只有在能自由行动且当前房间允许更换队伍成员时才能打开。请先保存游戏。有些房间或剧情阶段要求固定队伍，本功能可能还检测不到这些限制。在线游玩时，此功能始终关闭。关闭时沿用原版的操作方式。"
 
 #: port/src/ui/sections.cpp
 msgid "Controller profile"

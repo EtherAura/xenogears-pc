@@ -1072,14 +1072,17 @@ void versusFormation(bool practice, void (*resumeGame)()) {
 bool customEnemyTeams(bool& custom) {
     opt::row(N_("Enemy team"));
     if (skin::beginCombo("##enemy-team", tr(custom ? "Custom teams" : "Preset formation"))) {
-        if (skin::comboItem(tr("Preset formation"), !custom)) {
+        const bool wasCustom = custom;
+        if (skin::comboItem(tr("Preset formation"), !wasCustom)) {
             custom = false;
             sfx::play(sfx::CHOOSE);
         }
-        if (skin::comboItem(tr("Custom teams"), custom)) {
+        if (!wasCustom) ImGui::SetItemDefaultFocus();
+        if (skin::comboItem(tr("Custom teams"), wasCustom)) {
             custom = true;
             sfx::play(sfx::CHOOSE);
         }
+        if (wasCustom) ImGui::SetItemDefaultFocus();
         skin::endCombo();
     }
     hint("Choose an existing enemy formation or build custom teams.");
@@ -1528,8 +1531,11 @@ void onlineBlock(OnlineMatch mode) {
     }
     opt::row(N_("Connection"));
     if (skin::beginCombo("##netplay-role", tr(O.host ? "Host (player 1)" : "Join (player 2)"))) {
-        if (skin::comboItem(tr("Host (player 1)"), O.host)) O.host = true;
-        if (skin::comboItem(tr("Join (player 2)"), !O.host)) O.host = false;
+        const bool wasHost = O.host;
+        if (skin::comboItem(tr("Host (player 1)"), wasHost)) O.host = true;
+        if (wasHost) ImGui::SetItemDefaultFocus();
+        if (skin::comboItem(tr("Join (player 2)"), !wasHost)) O.host = false;
+        if (!wasHost) ImGui::SetItemDefaultFocus();
         skin::endCombo();
     }
     if (mode == OnlineMinigame && !O.host) {
@@ -1832,14 +1838,17 @@ void battleArena(void (*resumeGame)()) {
     static bool online = false;
     opt::row(N_("Play mode"));
     if (skin::beginCombo("##arena-play-mode", tr(online ? "Online play" : "Local play"))) {
-        if (skin::comboItem(tr("Local play"), !online) && online) {
+        const bool wasOnline = online;
+        if (skin::comboItem(tr("Local play"), !wasOnline) && wasOnline) {
             online = false;
             sfx::play(sfx::CHOOSE);
         }
-        if (skin::comboItem(tr("Online play"), online) && !online) {
+        if (!wasOnline) ImGui::SetItemDefaultFocus();
+        if (skin::comboItem(tr("Online play"), wasOnline) && !wasOnline) {
             online = true;
             sfx::play(sfx::CHOOSE);
         }
+        if (wasOnline) ImGui::SetItemDefaultFocus();
         skin::endCombo();
     }
     hint(online ? "Two-player Gear Battling online." : "Gear Battling on this device: against a player or the COM.");
@@ -1899,10 +1908,12 @@ void minigamesMenu(void (*resumeGame)()) {
                 onlinePlay = false;
                 sfx::play(sfx::CHOOSE);
             }
+            if (!online) ImGui::SetItemDefaultFocus();
             if (skin::comboItem(tr("Online play"), online) && !online) {
                 onlinePlay = true;
                 sfx::play(sfx::CHOOSE);
             }
+            if (online) ImGui::SetItemDefaultFocus();
             skin::endCombo();
         }
         online = onlinePlay;
