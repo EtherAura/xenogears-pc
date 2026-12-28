@@ -107,7 +107,7 @@ enum {
     PC_VERSUS_IN = 4,      /* in the battle */
 };
 int pcVersusPending(int* table, int* config);
-int pcVersusGears(void); /* the party in its Gears (the setting) */
+int pcVersusGears(void); /* the party starts in its Gears */
 void pcVersusTaken(void);
 /*   main (port/src/game/main/arena.c): the session and the checkpoint */
 int pcVersusSession(void);
@@ -287,6 +287,17 @@ int pcArenaBattlingSongChosen(void);
  *   platform: */
 int pcArenaMatchOn(void);       /* 1 a local match (the game kept), 2 an online session; 0 none */
 int pcArenaPractice(void);      /* the local match on is a one-player practice battle */
+/* A match can supply a single formation with its own stage and places.
+ * Its terms apply from the request through each rematch. */
+typedef struct {
+    unsigned char config[0x20];
+    int gears; /* members with a Gear start in it, where the formation allows */
+    int music; /* music ID, -1 for the battle theme */
+} PcArenaFight;
+int pcArenaMatchFight(PcArenaFight* out); /* 1 with a copy of the supplied formation, else 0 */
+int pcArenaMatchSolo(void); /* one player against the enemies' own scripts */
+enum { PC_GEAR_RIDE = 1, PC_GEAR_CALL = 2, PC_GEAR_EXIT = 4 };
+int pcArenaMatchGear(int actions); /* the match allows any of these actions */
 void pcArenaMatchRematch(void); /* both chose Rematch: the game's softReboot comes next (the same start) */
 void pcArenaMatchLeave(void);   /* a player chose Leave: the platform takes the game back at a vblank */
 /*   main (port/src/game/main/arena.c): the end's prompt, each player on their
@@ -311,6 +322,9 @@ int pcArenaPromptState(int* pick, int* ready, int* players);
 int pcArenaPromptWord(unsigned char* out, int size, const char* s);
 int pcArenaPromptLines(unsigned char* out, int size);
 int pcArenaPromptChars(void);
+/* A solo fight's result (battleRunningVar1) in the prompt's font. Returns
+ * the length written, or 0 with out untouched for any other match. */
+int pcArenaFightEnding(unsigned char* out, int size, int result);
 /*   battling (port/src/game/battling/arena.c): battlingMainTask, once a Gear
  *   has the wins needed (com: it is the COM's): 1 the winner's screen comes
  *   next, 0 none, the fight is over at once, as the game has it after the

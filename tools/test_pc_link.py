@@ -4,11 +4,13 @@ copy lists that fill the generated data from the player's disc, the layout
 probes, and the one-object-per-PS1-address check."""
 import contextlib
 import io
+import os
 import re
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import DEFAULT, patch
 
 import subprocess
@@ -55,7 +57,7 @@ class GameHostImports(unittest.TestCase):
         cmake_source = "/" + source.removeprefix("port/") if source.startswith("port/") else str(path)
         return f"CMakeFiles/game_{module}.dir{cmake_source}{suffix}"
 
-    def link(self, game, imports=(), host_imports=(), host_defs=(), game_defs=(), providers=()):
+    def link(self, game, imports=(), host_imports=(), host_defs=(), game_defs=(), providers=(), by_names=False):
         host = "CMakeFiles/platform.dir/src/system/native.c.o"
         host_undefined = {name: [host] for name in host_imports}
         game_undefined = {name: [game] for name in imports}
@@ -69,10 +71,38 @@ class GameHostImports(unittest.TestCase):
             objects.append(provider)
         self.nm.side_effect = lambda objs: symbols[tuple(objs)]
         out = self.root / "gen"
-        argv = ["pc_link.py", str(out), *objects, "--platform", host]
+        layer = ["--platform", host]
+        if by_names:
+            layer = ["--platform-names", str(self.root / "platform.names")]
+            pc_link.write_platform_names(self.root / "platform.names", [host])
+        argv = ["pc_link.py", str(out), *objects, *layer]
         with patch("sys.argv", argv), patch.object(pc_link, "GAME_FLAGS", ["-Iinclude"]), \
              contextlib.redirect_stdout(io.StringIO()):
             return pc_link.link()
+
+    def test_a_file_is_written_only_when_it_changes(self):
+        game = self.game_object("src/main/caller.c", ".o")
+        case = {"game_defs": ("mainEntry", "mainOther"), "host_defs": ("hostFunction",), "host_imports": ("mainEntry",)}
+        out = self.root / "gen"
+
+        def written(**more):
+            for path in out.glob("*"):
+                os.utime(path, ns=(1, 1))
+            self.assertEqual(self.link(game, **{**case, **more}), 0)
+            return {path.name for path in out.glob("*") if path.stat().st_mtime_ns != 1}
+
+        imports = ("func_81234560", "hostFunction")
+        everything = written(imports=imports)
+        self.assertLessEqual({"main.c", "main.exports", "stubs.c", "stubs.txt", "tails.txt", "modules.c", "report.txt"},
+                             everything)
+        self.assertNotIn("hostFunction", (out / "stubs.txt").read_text())
+        self.assertIn("mainEntry", (out / "main.exports").read_text())
+        self.assertEqual(written(imports=imports), set())
+        self.assertEqual(written(imports=imports, by_names=True), set())  # (the names from their file: the same link)
+        self.assertEqual(written(imports=(*imports, "func_81234564"), by_names=True),
+                         {"stubs.c", "stubs.txt", "report.txt"})
+        self.assertEqual(written(imports=(*imports, "func_81234564"), by_names=True,
+                                 host_imports=("mainEntry", "mainOther")), {"main.exports", "report.txt"})
 
     def test_rejects_game_imports_with_or_without_platform_definition(self):
         cases = [("getenv", "src/main/reader.c", ".o"),
@@ -196,6 +226,66 @@ class GameHostImports(unittest.TestCase):
         self.nm.assert_any_call(platform)
         self.assertEqual((out / "main.exports").read_bytes(),
                          b"xg_no_exports\nrequestedFunction\nxgDataCopies_main\n")
+
+
+class PlatformNames(unittest.TestCase):
+    """The platform layer's names, from its objects to the file the link reads."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.names = self.root / "platform.names"
+        self.cc = shutil.which("gcc") or shutil.which("cc")
+        if not self.cc:
+            self.skipTest("no C compiler")
+
+    def compile(self, name, text, *flags):
+        source, obj = self.root / f"{name}.c", self.root / f"{name}.o"
+        source.write_text(text)
+        subprocess.run([self.cc, "-O2", "-c", *flags, str(source), "-o", str(obj)], check=True)
+        return str(obj)
+
+    def read(self, objs):
+        pc_link.write_platform_names(self.names, objs)
+        return pc_link.read_platform_names(self.names)
+
+    def test_defined_and_only_used(self):
+        a = self.compile("a", "int shared; extern int gameData; int two(int); int one(void) { return two(gameData); }\n")
+        b = self.compile("b", "extern int shared; void gameCall(int); int two(int x) { gameCall(shared); return x; }\n"
+                              "static int inside; int *three(void) { return &inside; }\n")
+        defined, undefined = self.read([a, b])
+        self.assertLessEqual({"shared", "one", "two", "three"}, defined)
+        self.assertLessEqual({"gameData", "gameCall"}, undefined)
+        self.assertFalse(undefined & {"shared", "two"})  # (used by one object, defined by another)
+        self.assertNotIn("inside", defined | undefined)
+
+    def test_the_file_changes_with_the_names_alone(self):
+        self.read([self.compile("a", "int one(void) { return 1; }\n")])
+        os.utime(self.names, ns=(1, 1))
+        self.read([self.compile("a", "int one(void) { return 2; }\n")])
+        self.assertEqual(self.names.stat().st_mtime_ns, 1)
+        self.assertIn("one", self.read([self.compile("a", "int one(void) { return 2; } int two(void) { return 1; }\n")])[0])
+        self.assertNotEqual(self.names.stat().st_mtime_ns, 1)
+
+    def test_intermediate_code_alone(self):
+        if "Free Software Foundation" not in subprocess.run([self.cc, "--version"], capture_output=True, text=True).stdout:
+            self.skipTest("no GCC")
+        text = "extern int gameData; void gameCall(void); int one(void) { gameCall(); return gameData; }\n"
+        fat = self.read([self.compile("fat", text, "-flto", "-ffat-lto-objects")])
+        obj = self.compile("slim", text, "-flto", "-fno-fat-lto-objects")
+        try:
+            slim = self.read([obj])
+        except SystemExit as error:  # (this machine's nm has no plugin for it)
+            self.assertIn("XG_FAT_LTO=ON", str(error))
+        else:
+            self.assertEqual(slim, fat)
+
+    def test_intermediate_code_without_nm_s_plugin_is_refused(self):
+        obj = self.compile("a", "int one(void) { return 1; }\n")
+        listed = SimpleNamespace(stdout="0000000000000001 C __gnu_lto_slim\n")
+        with patch.object(pc_link.subprocess, "run", return_value=listed), \
+             self.assertRaisesRegex(SystemExit, r"a\.o: it holds GCC's intermediate code alone.*XG_FAT_LTO=ON"):
+            self.read([obj])
+        self.assertFalse(self.names.exists())
 
 
 class PlatformExports(unittest.TestCase):

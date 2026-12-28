@@ -1,6 +1,7 @@
 /* Versus battle statics (game/battle/versus.c): hostile saved planMode, drawAt, planLen, opDraws, and outcomeCount
  * stay within MAX_DRAWS and MAX_OUTCOMES. And an enemy fighter's item (chooseEnemyItem) gives the party's item list
- * back, takes one from the right inventory, and leaves a revive's note for the turn's end. */
+ * back, takes one from the right inventory, and leaves a revive's note for the turn's end. And an enemy script's target
+ * ops in a custom match (pcVersusRosterTargetOp) choose from the fighters the script's op allows. */
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -40,6 +41,7 @@ u8 startCharacterJumpToEnemyVar0;
 
 s32 rand(void) { return 17; }
 void pcArenaLog(const char* fmt, ...) { (void)fmt; }
+int pcArenaFightEnding(u8* out, int size, int result) { (void)out; (void)size; (void)result; return 0; }
 unsigned int hwVSyncCount(void) { return 0; }
 int pcArenaPromptState(int* pick, int* ready, int* players) { pick[0] = pick[1] = 0; ready[0] = ready[1] = 0; *players = 99; return 1; }
 int pcArenaPromptLines(unsigned char* out, int size) { if (size > 0) out[0] = 0; return 0; }
@@ -213,6 +215,208 @@ static void itemCases(void) {
     }
 }
 
+/* An enemy script's target ops in a custom match (pcVersusRosterTargetOp). Who is on which side, in which row and in
+ * a Gear is set here; the draw notes its range and gives the answer set. */
+#define SLOT(i) (1 << (i))
+#define ACTOR 5     /* the enemy whose script runs: slot 8 */
+#define EXEMPT 0x20 /* status 2: not to be picked */
+#define OLD 0x5A    /* what the script's variables hold before */
+static int rosterActive, rosterEnemyTeams, rosterSides[11];
+static struct { int calls, lo, hi, answer; } draw;
+
+int pcArenaRosterActive(void) { return rosterActive; }
+int pcArenaRosterEnemyTeams(void) { return rosterEnemyTeams; }
+int pcArenaRosterSide(int entity) { return rosterSides[entity]; }
+u16 characterIdToTargetBitmask(u8 a) { return (u16)SLOT(a); }
+u8 randomInRange(s32 min, s32 max) {
+    draw.calls++;
+    draw.lo = min;
+    draw.hi = max;
+    return (u8)draw.answer;
+}
+
+/* Side, row (the actor's is 2) and Gear of each slot. Slots 0-2 fight only in a mixed match. */
+static const struct { u8 side, row, gear; } fighters[11] = {
+    {0, 2, 0}, {0, 1, 1}, {0, 2, 1},
+    {0, 1, 0}, {0, 2, 0}, {0, 2, 1}, {0, 1, 1},
+    {1, 1, 0}, {1, 2, 0}, {1, 2, 1}, {1, 1, 1},
+};
+#define PARTY_SLOTS (SLOT(0) | SLOT(1) | SLOT(2))
+#define GEAR_SLOTS (SLOT(1) | SLOT(2) | SLOT(5) | SLOT(6) | SLOT(9) | SLOT(10))
+#define OPPONENTS (PARTY_SLOTS | SLOT(3) | SLOT(4) | SLOT(5) | SLOT(6))
+#define OWN_SIDE (SLOT(7) | SLOT(8) | SLOT(9) | SLOT(10))
+
+/* Each op and the slots it chooses from when all can fight. */
+enum { PICK, MASK, COUNT };
+static const struct { u8 op, kind; u16 slots; } targetOps[] = {
+    {0x40, PICK, SLOT(0) | SLOT(3) | SLOT(4)},           /* an opponent on foot */
+    {0x41, PICK, SLOT(0) | SLOT(4)},                     /* in the actor's row */
+    {0x42, PICK, SLOT(8)},                               /* one of its own side on foot, in its row */
+    {0x43, PICK, SLOT(3)},                               /* an opponent on foot in another row */
+    {0x44, PICK, SLOT(7)},                               /* one of its own side on foot, in another row */
+    {0x49, PICK, SLOT(2) | SLOT(5)},                     /* an opponent in a Gear, in its row */
+    {0x4A, PICK, SLOT(1) | SLOT(2) | SLOT(5) | SLOT(6)}, /* in any row */
+    {0x4B, PICK, SLOT(9) | SLOT(10)},                    /* one of its own side in a Gear */
+    {0x58, COUNT, OPPONENTS},
+    {0x59, COUNT, OWN_SIDE},
+    {0x65, MASK, OPPONENTS},
+    {0x66, MASK, OWN_SIDE},
+};
+#define TARGET_OPS ((int)(sizeof targetOps / sizeof targetOps[0]))
+
+/* All can fight. What the port does not read says the opposite: the status of the half (character or Gear) that is
+ * not fighting, and the Gear's own status 2. */
+static void scene(int mixed) {
+    int i;
+    rosterActive = 1;
+    rosterMixed = mixed;
+    rosterEnemyTeams = !mixed;
+    memset(battleVisualEntities, 0, sizeof battleVisualEntities);
+    memset(&battleEntities, 0, sizeof battleEntities);
+    for (i = 0; i < 11; i++) {
+        rosterSides[i] = fighters[i].side;
+        isBattleSlotFilled.m0_isBattleSlotFilled[i] = mixed || i >= 3;
+        battleVisualEntities[i].m0_positionSlot = fighters[i].row;
+        battleVisualEntities[i].m4_isGear = fighters[i].gear;
+        battleEntities.m0_entities[i].mA4_gear.m80_statusFlags2 = EXEMPT;
+        if (fighters[i].gear) battleEntities.m0_entities[i].m0_base.m7C_statusFlags[0] = 0xC002;
+        else battleEntities.m0_entities[i].mA4_gear.m7C_statusFlags = 0xC002;
+    }
+}
+
+static void setStatus(int i, u16 status) {
+    if (fighters[i].gear) battleEntities.m0_entities[i].mA4_gear.m7C_statusFlags = status;
+    else battleEntities.m0_entities[i].m0_base.m7C_statusFlags[0] = status;
+}
+
+static int runOp(u8 op, u8 var, u8 arg, int answer) {
+    const u8 script[4] = {op, var, arg, 0};
+    memset(monstersScriptsEntities, OLD, sizeof monstersScriptsEntities);
+    memset(&draw, 0, sizeof draw);
+    draw.answer = answer;
+    return pcVersusRosterTargetOp(script, ACTOR);
+}
+
+/* The script's variables are as they were, but for the one the op writes. */
+static int onlyWrote(int kind, int var, unsigned value) {
+    static sBattleScriptEntity expected[8];
+    memset(expected, OLD, sizeof expected);
+    if (kind == COUNT) expected[ACTOR].m30_s8Vars[var] = (u8)value;
+    else if (kind != -1) expected[ACTOR].m20_s16Vars[var] = (u16)value;
+    return memcmp(monstersScriptsEntities, expected, sizeof expected) == 0;
+}
+#define WROTE_NOTHING() (onlyWrote(-1, 0, 0) && draw.calls == 0)
+
+/* The op chooses from these slots and no others: a mask or a count of them, or one of them by one draw over them in
+ * slot order; with none left it writes 0 and draws nothing. */
+static int choosesFrom(int at, u8 arg, unsigned slots) {
+    const u8 op = targetOps[at].op;
+    const int kind = targetOps[at].kind;
+    const u8 var = kind == COUNT ? 15 : 7; /* the last one it can write */
+    int n = 0, k = 0, i;
+    for (i = 0; i < 11; i++) n += (slots >> i) & 1;
+    if (kind != PICK || n == 0) {
+        return runOp(op, var, arg, 0) == 1 && draw.calls == 0 && onlyWrote(kind, var, kind == COUNT ? (unsigned)n : slots);
+    }
+    for (i = 0; i < 11; i++) {
+        if (!((slots >> i) & 1)) continue;
+        if (runOp(op, var, arg, k++) != 1 || !onlyWrote(kind, var, SLOT(i))) return 0;
+        if (draw.calls != 1 || draw.lo != 0 || draw.hi != n - 1) return 0;
+    }
+    return 1;
+}
+
+static void from(const char* what, int slot, int at, u8 arg, unsigned slots) {
+    if (!rosterMixed) slots &= ~PARTY_SLOTS;
+    checks++;
+    if (choosesFrom(at, arg, slots)) return;
+    failures++;
+    fprintf(stderr, "op 0x%02X, op[2] %d, %s match, slot %d %s: not from slots 0x%03X\n", targetOps[at].op, arg,
+            rosterMixed ? "mixed" : "enemy", slot, what, slots);
+}
+
+static void targetCases(void) {
+    static const u16 down[] = {0x4000, 0x8000};
+    int mixed, at, i, k;
+
+    for (mixed = 0; mixed < 2; mixed++) {
+        for (at = 0; at < TARGET_OPS; at++) {
+            const u8 op = targetOps[at].op;
+            const int kind = targetOps[at].kind;
+            const unsigned all = targetOps[at].slots;
+            const u8 limit = kind == COUNT ? 16 : 8;
+
+            scene(mixed);
+            from("as the others", ACTOR + 3, at, 0, all);
+            /* a mask's op[2]: 1 those in Gears, 2 those on foot, anything else all */
+            from("as the others", ACTOR + 3, at, 1, kind == MASK ? all & GEAR_SLOTS : all);
+            from("as the others", ACTOR + 3, at, 2, kind == MASK ? all & ~GEAR_SLOTS : all);
+            from("as the others", ACTOR + 3, at, 3, all);
+            from("as the others", ACTOR + 3, at, 0xFF, all);
+
+            /* a variable the script does not have */
+            CHECK(runOp(op, limit, 0, 0) == 1 && WROTE_NOTHING());
+            CHECK(runOp(op, 0xFF, 0, 0) == 1 && WROTE_NOTHING());
+
+            for (i = 0; i < 11; i++) {
+                const unsigned rest = all & ~SLOT(i);
+
+                /* exempt: not picked with op[2] 0, picked with any other; in every count and mask */
+                scene(mixed);
+                battleEntities.m0_entities[i].m0_base.m84_statusFlags2[0] = EXEMPT;
+                from("exempt", i, at, 0, kind == PICK ? rest : all);
+                from("exempt", i, at, 1, kind == MASK ? all & GEAR_SLOTS : all);
+                from("exempt", i, at, 2, kind == MASK ? all & ~GEAR_SLOTS : all);
+
+                /* disabled: in every count and mask, never picked */
+                scene(mixed);
+                setStatus(i, 0x2);
+                from("disabled", i, at, 0, kind == PICK ? rest : all);
+                from("disabled", i, at, 3, kind == PICK ? rest : all);
+
+                /* down, hidden or absent: in none */
+                for (k = 0; k < 2; k++) {
+                    scene(mixed);
+                    setStatus(i, down[k]);
+                    from("down", i, at, 0, rest);
+                    from("down", i, at, 3, rest);
+                }
+                scene(mixed);
+                battleVisualEntities[i].m3_hidden = 1;
+                from("hidden", i, at, 0, rest);
+                from("hidden", i, at, 3, rest);
+                scene(mixed);
+                isBattleSlotFilled.m0_isBattleSlotFilled[i] = 0;
+                from("absent", i, at, 0, rest);
+                from("absent", i, at, 3, rest);
+            }
+
+            /* nobody left */
+            scene(mixed);
+            for (i = 0; i < 11; i++) setStatus(i, 0x8000);
+            from("down as all are", ACTOR + 3, at, 0, 0);
+            from("down as all are", ACTOR + 3, at, 1, 0);
+
+            /* a custom match of a party against enemies, and no custom match: the game's own op */
+            scene(mixed);
+            rosterMixed = rosterEnemyTeams = 0;
+            CHECK(runOp(op, 0, 0, 0) == 0 && WROTE_NOTHING());
+            scene(mixed);
+            rosterActive = 0;
+            CHECK(runOp(op, 0, 0, 0) == 0 && WROTE_NOTHING());
+        }
+
+        /* the ops that change the encounter do nothing in a custom match; the others are the game's */
+        scene(mixed);
+        for (i = 0x70; i <= 0x74; i++) CHECK(runOp((u8)i, 0, 0, 0) == 1 && WROTE_NOTHING());
+        CHECK(runOp(0x45, 0, 0, 0) == 0 && WROTE_NOTHING());
+        CHECK(runOp(0x75, 0, 0, 0) == 0 && WROTE_NOTHING());
+        rosterActive = 0;
+        for (i = 0x70; i <= 0x74; i++) CHECK(runOp((u8)i, 0, 0, 0) == 0 && WROTE_NOTHING());
+    }
+    rosterMixed = rosterEnemyTeams = 0;
+}
+
 int main(void) {
     static const s32 bad[] = {INT_MIN, -100, -1, MAX_DRAWS, MAX_DRAWS + 50, 10000, INT_MAX};
     u32 i;
@@ -247,6 +451,7 @@ int main(void) {
     CHECK(1);
 
     itemCases();
+    targetCases();
 
     printf("versusstatictest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

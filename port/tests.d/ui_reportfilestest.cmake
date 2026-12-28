@@ -3,6 +3,6 @@
 # folder that it gets as its argument.
 # test: planned
 # run: ui_reportfilestest {scratch}
-xg_port_test(ui_reportfilestest src/ui/test/reportfilestest.cpp src/ui/reportfiles.cpp CXX
+xg_port_test(ui_reportfilestest src/ui/test/reportfilestest.cpp src/ui/reportfiles.cpp src/ui/buildrev.cpp CXX
     PORT src/system/settings.c INCLUDES "${CMAKE_BINARY_DIR}/gen" "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
-add_dependencies(ui_reportfilestest ui_buildinfo)
+add_dependencies(ui_reportfilestest ui_buildrev)

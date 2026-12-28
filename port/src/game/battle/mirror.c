@@ -329,7 +329,7 @@ sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) {
 }
 
 static int gearEnabled(void) {
-    return pcVersusCallGearSetting() || pcVersusGears();
+    return pcArenaMatchGear(PC_GEAR_CALL) || pcVersusGears();
 }
 
 /* HUD_SLOT (src/battle/b_800728B8.c): the slot whose numbers the bar's code

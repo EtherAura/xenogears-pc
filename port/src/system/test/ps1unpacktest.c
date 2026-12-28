@@ -194,16 +194,134 @@ static int layouts(const Ps1StateBytes* plain, const uint8_t* exe) {
     return 0;
 }
 
+static int stoppedRuns(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    Ps1StateBytes empty = {calloc(1, plain->size), plain->size};
+    CHECK(empty.data);
+    const uint8_t large[] = {0x28, 0xB5, 0x2F, 0xFD, 0xA0, 1, 0, 0, 4}; /* 64 MB + 1 */
+    Ps1StateBytes extra = pack(ZLIB, (const uint8_t*)"x", 1, 4);
+    for (int game = 0; game <= 1; game++) {
+        const Ps1StateBytes* bytes = game ? plain : &empty;
+        Ps1StateBytes two = pieces(bytes, ZSTD, 2, 0);
+        append(&two, NULL, 64);
+        append(&two, large, sizeof large);
+        if (game) EXPECT(!found(&two, exe, "Zstandard", 0, 2, NULL));
+        else EXPECT(!refused(&two, exe, ps1TooLarge));
+
+        /* Only inspection has a program to tell it the run was enough. */
+        Ps1StateBytes original = two;
+        EXPECT(ps1StateUnpack(&two) == ps1TooLarge);
+        EXPECT(two.data == original.data && two.size == original.size);
+        free(two.data);
+
+        Ps1StateBytes many = pieces(bytes, ZLIB, 64, 4);
+        append(&many, extra.data, extra.size);
+        if (game) EXPECT(!found(&many, exe, "zlib", 4, 64, NULL));
+        else EXPECT(!refused(&many, exe, unknown));
+        free(many.data);
+    }
+    free(extra.data);
+    free(empty.data);
+    return failures;
+}
+
+static int gzipHeaders(const uint8_t* exe) {
+    int failures = 0;
+    uint8_t data[64] = {0};
+    uint8_t* p = data + 12;
+    Ps1StateBytes file = {data, sizeof data}, start = {p, sizeof data - 12};
+    p[0] = 0x1F;
+    p[1] = 0x8B;
+    EXPECT(!refused(&file, exe, unknown)); /* invalid method */
+    EXPECT(!refused(&start, exe, ps1Unreadable));
+    Ps1StateBytes shortFile = {data, 15};
+    EXPECT(!refused(&shortFile, exe, unknown));
+    p[2] = 8;
+    EXPECT(!refused(&shortFile, exe, ps1Cut));
+    p[3] = 0x20; /* reserved flag */
+    EXPECT(!refused(&file, exe, unknown));
+    p[3] = 2; /* wrong header CRC */
+    EXPECT(!refused(&file, exe, unknown));
+    p[3] = 4;
+    p[10] = 100; /* valid so far, but the extra field runs off the end */
+    EXPECT(!refused(&file, exe, ps1Cut));
+
+    Ps1StateBytes member = pack(GZIP, data, sizeof data, 200);
+    memcpy(member.data + 12, p, 2); /* stray magic before the real member */
+    member.size--;
+    EXPECT(!refused(&member, exe, ps1Cut));
+    member.size++;
+    member.data[member.size - 8] ^= 1;
+    EXPECT(!refused(&member, exe, ps1Unreadable));
+    free(member.data);
+    return failures;
+}
+
+static int plainHeaders(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    for (int kind = GZIP; kind <= ZSTD; kind++) {
+        /* The block extends into RAM, but ends well before the program. */
+        Ps1StateBytes header = pack(kind, plain->data, LEAD, 11);
+        memcpy(plain->data, header.data, LEAD);
+        EXPECTF(!found(plain, exe, "plain", 0, 0, NULL), "%s header", kinds[kind]);
+        memset(plain->data, 0, LEAD);
+        free(header.data);
+    }
+    return failures;
+}
+
+static void repeatFrame(Ps1StateBytes* file, uint8_t byte, size_t size) {
+    uint8_t header[9] = {0x28, 0xB5, 0x2F, 0xFD, 0xA0};
+    put32(header + 5, (uint32_t)size);
+    append(file, header, sizeof header);
+    while (size) {
+        uint32_t len = size > 131072 ? 131072 : (uint32_t)size;
+        uint8_t block[4];
+        put32(block, (len << 3) | 2 | (len == size));
+        block[3] = byte;
+        append(file, block, sizeof block);
+        size -= len;
+    }
+}
+
+/* All six frames start in the first 64 KB, so the last is already
+ * decoded when the join has either no room or one byte left. */
+static int fullRuns(const Ps1StateBytes* plain, const uint8_t* exe) {
+    int failures = 0;
+    size_t field = LEAD + (PS1_fieldMapNumber & (PS1_RAM_SIZE - 1));
+    Ps1StateBytes program = pack(ZSTD, plain->data + LEAD + LOAD, PROGRAM, 0);
+    Ps1StateBytes number = pack(ZSTD, plain->data + field, 4, 0);
+    /* Seeing the program in the join without a full RAM image must
+     * leave the original refusal alone. */
+    Ps1StateBytes partial = {0};
+    repeatFrame(&partial, 0, LEAD + LOAD);
+    append(&partial, program.data, program.size);
+    repeatFrame(&partial, 0, PS1_STATE_LIMIT + 1);
+    EXPECT(!refused(&partial, exe, ps1TooLarge));
+    free(partial.data);
+    for (size_t room = 0; room <= 1; room++) {
+        Ps1StateBytes file = {0};
+        repeatFrame(&file, 0, LEAD + LOAD);
+        append(&file, program.data, program.size);
+        repeatFrame(&file, 0, field - (LEAD + LOAD + PROGRAM));
+        append(&file, number.data, number.size);
+        repeatFrame(&file, 0, PS1_STATE_LIMIT - field - 4 - room);
+        repeatFrame(&file, 0, 2);
+        EXPECT(file.size < 65536);
+        EXPECTF(!found(&file, exe, "Zstandard", 0, 5, NULL), "%zu bytes left", room);
+        free(file.data);
+    }
+    free(number.data);
+    free(program.data);
+    return failures;
+}
+
 /* One 64 MB frame of repeated bytes. The deliberately wrong checksum
  * fails only after the decoder has written all the output. */
 static Ps1StateBytes badFrame(void) {
-    uint8_t header[] = {0x28, 0xB5, 0x2F, 0xFD, 0xA4, 0, 0, 0, 4};
     Ps1StateBytes file = {0};
-    append(&file, header, sizeof header);
-    for (int i = 0; i < 512; i++) {
-        uint8_t block[] = {2 + (i == 511), 0, 16, 'x'};
-        append(&file, block, sizeof block);
-    }
+    repeatFrame(&file, 'x', PS1_STATE_LIMIT);
+    file.data[4] |= 4;
     append(&file, NULL, 4);
     return file;
 }
@@ -328,6 +446,10 @@ int main(void) {
     memcpy(plain.data + LEAD + LOAD, exe + HEADER, PROGRAM);
     put32(plain.data + LEAD + (PS1_fieldMapNumber & (PS1_RAM_SIZE - 1)), 317);
     int failed = formats(&plain, exe) || layouts(&plain, exe) || limits(&plain, exe) || fixtures() || hostile(exe);
+    failed |= stoppedRuns(&plain, exe);
+    failed |= fullRuns(&plain, exe);
+    failed |= gzipHeaders(exe);
+    failed |= plainHeaders(&plain, exe);
     free(plain.data);
     if (failed) return 1;
     printf("ps1unpacktest: %d checks passed\n", checks);

@@ -475,6 +475,10 @@ def audit() -> int:
         # windows that object holds count for them.
         linked: dict[str, set[bytes] | None] = {}
         for cat, src, o, target in objs:
+            blob = o.read_bytes()
+            if b"\0__gnu_lto_slim\0" in blob:
+                raise ValueError(f"{o} holds GCC's intermediate code alone, which explains no bytes of the image: "
+                                 f"configure {folder} with -DXG_FAT_LTO=ON")
             for _, size, name in symbols(o, nm):
                 defined.setdefault((name, size), []).append((cat, src))
             keep = None
@@ -483,12 +487,11 @@ def audit() -> int:
                 if module not in linked:
                     mo = folder / "modules" / f"{module}.o"
                     if mo.exists():
-                        blob = mo.read_bytes()
-                        linked[module] = {blob[i:i + n] for i in hits(blob, wanted, n)}
+                        module_blob = mo.read_bytes()
+                        linked[module] = {module_blob[i:i + n] for i in hits(module_blob, wanted, n)}
                     else:
                         linked[module] = None
                 keep = linked[module]
-            blob = o.read_bytes()
             if freebsd and cat == "port":
                 for _, owner, table, _, _ in FREEBSD_TABLES:
                     if src == owner and table in blob:

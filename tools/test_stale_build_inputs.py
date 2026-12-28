@@ -77,16 +77,23 @@ class StaleBuildInputs(unittest.TestCase):
         port_cmake = (ROOT / "port/CMakeLists.txt").read_text()
         outputs = re.search(r"^set\(XG_GEN_DIR .*?^endforeach\(\)", port_cmake, re.M | re.S)[0]
         producer = re.search(
-            r"^add_custom_command\(\n    OUTPUT \$\{XG_GEN_OUTPUTS\}.*?^\)",
+            r"^set\(XG_PLATFORM_NAMES .*?^add_custom_command\(\n    OUTPUT \$\{XG_GEN_OUTPUTS\}.*?^\)",
             port_cmake, re.M | re.S,
         )[0]
         consumer = re.search(r"^add_library\(game_generated .*\)$", port_cmake, re.M)[0]
         reports = ("stubs.txt", "tails.txt", "unconverted.txt", "report.txt")
         self.write("tools/pc_macho.py", "")
         self.write("tools/pc_link.py", f"""\
+import subprocess
 import sys
 from pathlib import Path
 
+if sys.argv[1] == "platform-names":
+    names = Path(sys.argv[2])
+    listed = subprocess.run(["nm", "-j", *sys.argv[3:]], capture_output=True, text=True, check=True).stdout
+    if not names.exists() or names.read_text() != listed:
+        names.write_text(listed)
+    sys.exit(0)
 outdir = Path(sys.argv[7])
 outdir.mkdir(parents=True, exist_ok=True)
 for name in ("stubs.c", "modules.c"):
@@ -125,6 +132,19 @@ add_library(platform OBJECT platform.c)
                 self.assertTrue(path.is_file(), result.stdout)
                 repeat = self.run_tool(*build)
                 self.assertEqual(repeat.returncode, 0, repeat.stdout)
+                self.assertIn("no work to do", repeat.stdout)
+
+        # The platform layer's objects: a change within its functions runs no more than the reading of its names.
+        for change, code, runs in (("a function's code", "int fixture_platform(void) { return 1; }\n", False),
+                                   ("a new function", "int fixture_platform(void) { return 1; }\n"
+                                                      "int fixture_added(void) { return 2; }\n", True)):
+            with self.subTest(change=change):
+                self.write("port/platform.c", code)
+                result = self.run_tool(*build)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn("Reading the platform layer's names", result.stdout)
+                self.assertEqual("Generating stubs" in result.stdout, runs, result.stdout)
+                repeat = self.run_tool(*build)
                 self.assertIn("no work to do", repeat.stdout)
 
     def test_pc_link_regenerates_when_handwritten_metadata_changes(self):
@@ -177,9 +197,9 @@ add_custom_target(generate ALL DEPENDS marker.txt)
         producers = "\n".join(
             re.search(rf"^add_custom_target\({name}\n.*?^    VERBATIM\)", port_cmake,
                       re.M | re.S)[0]
-            for name in ("ui_buildinfo", "netplay_compat")
+            for name in ("ui_buildinfo", "ui_buildrev", "netplay_compat")
         )
-        for file in ("port/cmake/buildinfo.cmake", "tools/netplay_compat.py"):
+        for file in ("port/cmake/buildinfo.cmake", "port/cmake/buildrev.cmake", "tools/netplay_compat.py"):
             self.write(file, (ROOT / file).read_text())
         license_file = self.write("imgui/LICENSE.txt", "fixture license\n")
         self.write("port/COPYING", "fixture port license\n")
@@ -200,7 +220,7 @@ set(Python3_EXECUTABLE "{sys.executable}")
 file(GLOB sources CONFIGURE_DEPENDS "*.c")
 add_library(ui OBJECT ui.cpp)
 add_library(platform OBJECT platform.cxx)
-add_dependencies(ui ui_buildinfo)
+add_dependencies(ui ui_buildinfo ui_buildrev)
 add_dependencies(platform netplay_compat)
 set_property(TARGET ui platform PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_include_directories(ui PRIVATE "${{CMAKE_BINARY_DIR}}/gen")
@@ -208,7 +228,8 @@ target_include_directories(platform PRIVATE "${{CMAKE_BINARY_DIR}}/gen")
 add_library(xenogears_game SHARED ${{sources}} $<TARGET_OBJECTS:ui> $<TARGET_OBJECTS:platform>)
 set_target_properties(xenogears_game PROPERTIES OUTPUT_NAME xenogears-us)
 """)
-        ui_source = self.write("port/ui.cpp", '#include "ui_buildinfo.h"\nconst char *rev() { return XG_BUILD_REV; }\n')
+        ui_source = self.write("port/ui.cpp", '#include "ui_buildinfo.h"\n#include "ui_buildrev.h"\n'
+                               'const char *type() { return XG_BUILD_TYPE; }\nconst char *rev() { return XG_BUILD_REV; }\n')
         self.write("port/platform.cxx", '#include "netplay_compat.h"\n'
                    'unsigned long long compat() { return XG_NETPLAY_COMPAT; }\n')
         source = self.write("port/game.c", "int fixture(void) { return 0; }\n")
@@ -220,11 +241,12 @@ set_target_properties(xenogears_game PROPERTIES OUTPUT_NAME xenogears-us)
             self.assertEqual(result.returncode, 0, result.stdout)
 
         artifacts = [self.tree / build / name for name in
-                     ("gen/ui_buildinfo.h", "gen/netplay_compat.h", Path(lib).name)]
+                     ("gen/ui_buildinfo.h", "gen/ui_buildrev.h", "gen/netplay_compat.h", Path(lib).name)]
         before = [(path.read_bytes(), path.stat().st_mtime_ns) for path in artifacts]
         repeat = self.run_tool("ninja", "-C", build, "-v", "xenogears_game")
         self.assertEqual(repeat.returncode, 0, repeat.stdout)
         self.assertIn("buildinfo.cmake", repeat.stdout)
+        self.assertIn("buildrev.cmake", repeat.stdout)
         self.assertIn("netplay_compat.py", repeat.stdout)
         self.assertEqual(before, [(path.read_bytes(), path.stat().st_mtime_ns) for path in artifacts])
 
@@ -302,7 +324,7 @@ print("payload ok")
             accepts()
 
         rejects_manifest("-DVERSION=US", "-DVERSION", "malformed ui_buildinfo definition '-DVERSION'")
-        for name in ("ui_buildinfo", "netplay_compat"):
+        for name in ("ui_buildinfo", "ui_buildrev", "netplay_compat"):
             rejects_manifest(f"build CMakeFiles/{name} gen/{name}.h",
                              f"build gen/{name}.h CMakeFiles/{name}",
                              f"unrecognized Ninja {name} edge")
@@ -312,6 +334,12 @@ print("payload ok")
             path.write_bytes(original + b"// changed\n")
             rejects(producer, f"{producer} would change")
             path.write_bytes(original)
+        revision = artifacts[1].read_bytes()  # (as built from another commit)
+        stamp_of = artifacts[1].stat()
+        artifacts[1].write_bytes(revision.replace(b"XG_BUILD_REV \"", b"XG_BUILD_REV \"other-"))
+        rejects("ui_buildrev", "ui_buildrev would change")
+        artifacts[1].write_bytes(revision)
+        os.utime(artifacts[1], ns=(stamp_of.st_atime_ns, stamp_of.st_mtime_ns))
 
         added = self.write("port/added.c", "int added(void) { return 1; }\n")
         rejects("glob", "CMake glob inputs changed")
@@ -319,6 +347,7 @@ print("payload ok")
         for path, reason, diagnostic in ((source, "source", "Building C object"),
                                          (ui_source, "source with generator dependency", "Building CXX object"),
                                          (artifacts[0], "header newer than consumers", "Building CXX object"),
+                                         (artifacts[1], "revision newer than consumers", "Building CXX object"),
                                          (cmakelists, "configure", "Re-running CMake")):
             original = path.stat()
             newer = (self.tree / lib).stat().st_mtime_ns + 1_000_000_000

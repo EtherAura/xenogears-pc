@@ -10,6 +10,12 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# The headers a CMake script makes: the script, and what its command defines.
+SCRIPTS = {
+    "ui_buildinfo": ("port/cmake/buildinfo.cmake", {"OUT", "ROOT", "VERSION", "TYPE", "IMGUI_LICENSE", "SDL_LICENSE",
+                                                    "GLSLANG_LICENSE", "DAV1D_LICENSE", "LIBCXX_LICENSE"}),
+    "ui_buildrev": ("port/cmake/buildrev.cmake", {"OUT", "ROOT"}),
+}
 
 
 def run(args, build):
@@ -26,9 +32,9 @@ def stable_header(block, build, scratch, name, header):
         raise ValueError(f"unrecognized {name} command")
     args = args[4:]  # Use the probe's interpreters, not executables from the manifest.
     output = scratch / header.name
-    if name == "ui_buildinfo":
-        if (len(args) < 3 or args[-2] != "-P"
-                or Path(args[-1]).resolve() != ROOT / "port/cmake/buildinfo.cmake"):
+    if name in SCRIPTS:
+        script, expected = SCRIPTS[name]
+        if len(args) < 3 or args[-2] != "-P" or Path(args[-1]).resolve() != ROOT / script:
             raise ValueError(f"unrecognized {name} script")
         definitions = {}
         for arg in args[:-2]:
@@ -37,15 +43,12 @@ def stable_header(block, build, scratch, name, header):
                 if not sep:
                     raise ValueError(f"malformed {name} definition {arg!r}")
                 definitions[key] = value
-        expected = {"OUT", "ROOT", "VERSION", "TYPE", "IMGUI_LICENSE", "SDL_LICENSE",
-                    "GLSLANG_LICENSE", "DAV1D_LICENSE", "LIBCXX_LICENSE"}
         if (definitions.keys() != expected or len(args[:-2]) != len(expected)
                 or Path(definitions["OUT"]).resolve() != header
                 or Path(definitions["ROOT"]).resolve() != ROOT):
             raise ValueError(f"unrecognized {name} inputs")
         definitions["OUT"] = str(output)
-        run(["cmake", *(f"-D{k}={v}" for k, v in definitions.items()),
-             "-P", str(ROOT / "port/cmake/buildinfo.cmake")], build)
+        run(["cmake", *(f"-D{k}={v}" for k, v in definitions.items()), "-P", str(ROOT / script)], build)
     else:
         if (len(args) != 4 or Path(args[0]).resolve() != ROOT / "tools/netplay_compat.py"
                 or Path(args[1]).resolve() != header or args[2] not in ("US", "JP")
@@ -72,7 +75,7 @@ def probe_manifest(build, scratch):
         if count != 1:
             raise ValueError("unrecognized Ninja glob verification edge")
 
-    for name in ("ui_buildinfo", "netplay_compat"):
+    for name in (*SCRIPTS, "netplay_compat"):
         # Freeze only this producer's verified header. Keep its synthetic
         # order-only target, and leave every consumer and its inputs intact.
         target = f"CMakeFiles/{name}"
@@ -113,7 +116,7 @@ if __name__ == "__main__":
     if len(sys.argv) < 3:
         sys.exit("usage: tools/android_payload_current.py <library> <scratch-dir>")
     os.environ["LC_ALL"] = "C"
-    # buildinfo.cmake reads Git status. Disable its optional index refresh.
+    # buildrev.cmake reads Git status. Disable its optional index refresh.
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"
     try:
         with tempfile.TemporaryDirectory(prefix="xg-android-payload.", dir=Path(sys.argv[2]).resolve()) as tmp:

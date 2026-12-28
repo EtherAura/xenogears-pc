@@ -108,12 +108,26 @@ if(XG_SHARED_OBJECTS AND NOT XG_DIST)
     get_filename_component(xg_shared_root "${XG_ROOT}" REALPATH)
     get_filename_component(xg_shared_build "${CMAKE_BINARY_DIR}" REALPATH)
     file(RELATIVE_PATH XG_COMPILED_IN "${xg_shared_root}" "${xg_shared_build}")
+    # As spelled and resolved (a checkout reached through a symbolic link), and both where they are the same: the cache
+    # counts the options, and SHELL: keeps CMake from leaving a second one out.
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fdebug-prefix-map=${CMAKE_BINARY_DIR}=${XG_COMPILED_IN}>"
+        "$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:'-fdebug-prefix-map=${xg_shared_build}=${XG_COMPILED_IN}'>")
     foreach(folder IN ITEMS "${CMAKE_BINARY_DIR}" "${xg_shared_build}")
-        add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fdebug-prefix-map=${folder}=${XG_COMPILED_IN}>")
         if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
             add_link_options("-fdebug-prefix-map=${folder}=${XG_COMPILED_IN}")
         endif()
     endforeach()
+endif()
+
+# XG_LOCAL_JOBS: for a build whose compiles run on other machines (a distributed compiler), where Ninja gets far more
+# jobs than this machine has CPUs. At most this many of the steps that stay here, links, shaders and modules, run at
+# once.
+set(XG_LOCAL_JOBS "" CACHE STRING "Ninja: how many steps other than compiles run at once (empty: as many as its jobs)")
+set(XG_LOCAL_STEP) # what add_custom_command takes for such a step
+if(XG_LOCAL_JOBS)
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS "local_steps=${XG_LOCAL_JOBS}")
+    set(CMAKE_JOB_POOL_LINK local_steps)
+    set(XG_LOCAL_STEP JOB_POOL local_steps)
 endif()
 
 # XG_TEST_HOOKS: the test hooks, the environment switches only the tests ask for (class test in
@@ -644,8 +658,9 @@ xg_port_test(rumbletest src/system/test/rumbletest.c PORT src/system/rumble.c sr
 # quitNow made during the shutdown; its hooks recorded, no thread (quitInit is never called).
 xg_port_test(quittest src/system/test/quittest.c PORT src/system/quit.c LIBS SDL3::SDL3)
 # The soft reset (system/reset.c) clears main's BSS offline and restores data and BSS online.
-# Check hook order and event reuse across resets with libapi.c included and hw calls stubbed, and that a draw
-# left open does not keep the exact vertex positions (gte/precision.c) from ageing.
+# Check hook order and event reuse across resets with libapi.c included and hw calls stubbed, that a draw
+# left open does not keep the exact vertex positions (gte/precision.c) from ageing, and that a reset inside a
+# field frame switches the sprites' extra precision off.
 xg_port_test(resettest src/system/test/resettest.c PORT src/system/reset.c src/gte/precision.c)
 # The free camera's test switches (system/freecam.c whole, xg-xil4q): wrap() always returns, non-finite and
 # out-of-range XG_FREECAM/XG_WORLDCAM fields refused or held to the ranges, bad XG_FREECAM_SWEEP refused.
@@ -675,6 +690,9 @@ xg_port_test(arena_sessiontest src/system/test/arena_sessiontest.c GC PORT src/s
 xg_port_test(corestest src/system/test/corestest.c LIBS SDL3::SDL3)
 # The save states' captures copied by several threads at once (parcopy.c).
 xg_port_test(parcopytest src/system/test/parcopytest.c PORT src/system/parcopy.c LIBS SDL3::SDL3)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(parcopytest PRIVATE -Wl,--wrap=sched_getaffinity -Wl,--wrap=SDL_GetNumLogicalCPUCores)
+endif()
 # An XG_* int switch's long brought into an int's range (env.h's envIntClamp).
 xg_port_test(envparsetest src/system/test/envparsetest.c)
 # Boot mode parsing and the field fallback (system/options.c).
@@ -1727,12 +1745,15 @@ add_library(platform OBJECT ${XG_PLATFORM_SOURCES})
 target_compile_features(platform PRIVATE c_std_11)
 target_include_directories(platform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/include" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src")
-# XG_ROOT, the repository's folder, only in a development build (XG_DIST above).
-set(XG_ROOT_DEFINE "XG_ROOT=\"${XG_ROOT}\"")
-if(XG_DIST)
-    set(XG_ROOT_DEFINE "")
+# XG_ROOT, the repository's folder, only in a development build (XG_DIST above), and only for the two files that read
+# it: the others' objects are then the same in every checkout (XG_SHARED_OBJECTS).
+if(NOT XG_DIST)
+    set(xg_in_platform "$<STREQUAL:$<TARGET_PROPERTY:NAME>,platform>") # (the tests compile engine.c too, without it)
+    set(xg_in_plain "$<STREQUAL:$<TARGET_PROPERTY:NAME>,platform_plain>")
+    set_property(SOURCE src/main.c src/system/engine.c APPEND PROPERTY COMPILE_DEFINITIONS
+        "$<$<OR:${xg_in_platform},${xg_in_plain}>:XG_ROOT=\"${XG_ROOT}\">")
 endif()
-target_compile_definitions(platform PRIVATE PLATFORM_PC VERSION_${XG_VERSION} ${XG_ROOT_DEFINE}
+target_compile_definitions(platform PRIVATE PLATFORM_PC VERSION_${XG_VERSION}
     XG_ENGINE_ENHANCED=${XG_ENGINE_ENHANCED})
 if(XG_ENGINE_PART)
     # One engine of an executable with both: its entry's name (main.c) and the other engine in this same file (engine.c).
@@ -1916,7 +1937,7 @@ if(XG_UPDATER)
     target_compile_definitions(platform PRIVATE XG_UPDATER=1)
     target_compile_definitions(ui PRIVATE XG_UPDATER=1)
 endif()
-# The About section's build line, made again at each build (port/cmake/buildinfo.cmake);
+# What the About section says of the build (port/cmake/buildinfo.cmake), looked at again at each build;
 # an Android build ships the NDK's C++ runtime, whose licence About shows too.
 set(XG_LIBCXX_LICENSE "")
 if(ANDROID)
@@ -1932,12 +1953,20 @@ add_custom_target(ui_buildinfo
     BYPRODUCTS "${CMAKE_BINARY_DIR}/gen/ui_buildinfo.h"
     VERBATIM)
 add_dependencies(ui ui_buildinfo)
+# The commit it is made from and the day, apart from the rest: only src/ui/buildrev.cpp has them, so a commit
+# does not compile the menu's largest files again.
+add_custom_target(ui_buildrev
+    COMMAND ${CMAKE_COMMAND} -DOUT=${CMAKE_BINARY_DIR}/gen/ui_buildrev.h -DROOT=${XG_ROOT}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/buildrev.cmake"
+    BYPRODUCTS "${CMAKE_BINARY_DIR}/gen/ui_buildrev.h"
+    VERBATIM)
+add_dependencies(ui ui_buildrev)
 # A compile cache can spell an included file relative to the physical build
 # directory, even when Ninja knows it through a symlink. Target dependencies
 # order generation before compilation but don't invalidate a clean object.
 # Give each consumer a file dependency using the generator's own output path.
-set_property(SOURCE src/ui/diagnostics.cpp src/ui/sections.cpp src/ui/reportfiles.cpp
-    APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/gen/ui_buildinfo.h")
+set_property(SOURCE src/ui/sections.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/gen/ui_buildinfo.h")
+set_property(SOURCE src/ui/buildrev.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/gen/ui_buildrev.h")
 
 # The extras (port/src/extras/extras.cmake): their C joins the platform layer
 # (their asset readers in every build, XG_EXTRAS=OFF too), their C++ the
@@ -2151,13 +2180,24 @@ elseif(xg_link_from STREQUAL "disc")
 else()
     message(FATAL_ERROR "XG_LINK_FROM must be auto, disc or tables, not ${XG_LINK_FROM}")
 endif()
+# Of the platform layer, pc_link takes the names its objects define and use. They are in a file that is written only
+# when they change, so a change inside the layer's functions generates and links nothing of the game again.
+set(XG_PLATFORM_NAMES "${XG_GEN_DIR}/platform.names")
+add_custom_command(OUTPUT "${XG_PLATFORM_NAMES}"
+    COMMAND Python3::Interpreter "${XG_ROOT}/tools/pc_link.py" platform-names "${XG_PLATFORM_NAMES}"
+            $<TARGET_OBJECTS:platform>
+    DEPENDS $<TARGET_OBJECTS:platform> "${XG_ROOT}/tools/pc_link.py" "${XG_ROOT}/tools/pc_macho.py"
+    COMMENT "Reading the platform layer's names (tools/pc_link.py)"
+    COMMAND_EXPAND_LISTS
+    VERBATIM
+)
 add_custom_command(
     OUTPUT ${XG_GEN_OUTPUTS}
     COMMAND Python3::Interpreter "${XG_ROOT}/tools/pc_link.py" --ver ${XG_VERSION_LOWER}
             ${XG_MODULE_FORMAT} ${XG_LINK_INPUTS} --cc "${XG_PROBE_CC}" --game-root "${XG_GAME_ROOT}"
-            "${XG_GEN_DIR}" ${XG_ALL_OBJECTS} --platform $<TARGET_OBJECTS:platform>
+            "${XG_GEN_DIR}" ${XG_ALL_OBJECTS} --platform-names "${XG_PLATFORM_NAMES}"
     ${XG_LINK_TABLE_BYPRODUCTS}
-    DEPENDS ${XG_ALL_OBJECTS} $<TARGET_OBJECTS:platform> "${XG_ROOT}/tools/pc_link.py" "${XG_ROOT}/tools/pc_macho.py"
+    DEPENDS ${XG_ALL_OBJECTS} "${XG_PLATFORM_NAMES}" "${XG_ROOT}/tools/pc_link.py" "${XG_ROOT}/tools/pc_macho.py"
             ${XG_PCLINK_INPUTS} ${XG_LINK_TABLE_FILES}
     WORKING_DIRECTORY "${XG_ROOT}"
     COMMENT "Generating stubs, data and export lists (tools/pc_link.py)"
@@ -2404,15 +2444,22 @@ endif()
 # fixture includes options.cpp to inspect the index and, with the player
 # callbacks stubbed, jukebox.cpp to seed its library without a public test API.
 set(xg_searchtest_cpp "menu|options|sections|states")
+if(XG_EXTRAS)
+    string(APPEND xg_searchtest_cpp "|shell")
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND XG_EXTRAS)
     string(APPEND xg_searchtest_cpp "|jukebox")
 endif()
+# (The platform layer's objects: with XG_FAT_LTO below.)
 xg_port_test(ui_searchtest src/ui/test/searchtest.cpp src/ui/menu.cpp src/ui/sections.cpp src/ui/states.cpp
-    "$<FILTER:$<TARGET_OBJECTS:platform>,EXCLUDE,/src/main\\.c\\.(o|obj)$>"
     "$<FILTER:$<TARGET_OBJECTS:ui>,EXCLUDE,/(${xg_searchtest_cpp})\\.cpp\\.(o|obj)$>"
     ${XG_MODULE_OBJECTS} $<TARGET_OBJECTS:game_generated>
     CXX INCLUDES "${XG_IMGUI_DIR}" "${CMAKE_BINARY_DIR}/gen")
 target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_TEST $<TARGET_PROPERTY:ui,COMPILE_DEFINITIONS>)
+if(XG_EXTRAS)
+    target_sources(ui_searchtest PRIVATE src/extras/shell.cpp)
+    target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_EXTRAS)
+endif()
 target_include_directories(ui_searchtest PRIVATE $<TARGET_PROPERTY:ui,INCLUDE_DIRECTORIES>)
 target_link_libraries(ui_searchtest PRIVATE Vulkan::Headers $<TARGET_PROPERTY:${XG_GAME_TARGET},LINK_LIBRARIES>)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -2567,19 +2614,33 @@ endif()
 
 # Link-time optimisation of the platform layer (xg-htn.41.5; on by default:
 # frames and audio stay bit-identical, about 2-3% fewer instructions run): its
-# objects carry GCC's intermediate code as well and are optimised together
-# when the executable is linked. Fat objects, because tools/pc_link.py reads
-# them with nm. The game C is not: pc_link links each module with ld -r and
-# localises its symbols, which needs ordinary objects. -DXG_LTO=OFF builds
+# objects carry GCC's intermediate code and are optimised together when the
+# executable is linked. The game C is not: pc_link links each module with ld -r
+# and localises its symbols, which needs ordinary objects. -DXG_LTO=OFF builds
 # without it.
 option(XG_LTO "link-time optimisation of the platform layer" ON)
+# Fat objects: ordinary code beside the intermediate code. The executable takes none of it, but ui_searchtest links it,
+# tools/statecheck.py and tools/payloadcheck.py read it, and Clang's engine parts are made of it. A GCC build to play
+# and test does without (-DXG_FAT_LTO=OFF): the same executable, the largest files compiled in a third of the time, and
+# ui_searchtest links the layer compiled once more for it (platform_plain).
+option(XG_FAT_LTO "the platform layer's objects hold ordinary code too (the gates read it)" ON)
+set(xg_searchtest_platform platform)
 set(xg_lto_launcher)
 if(XG_LTO)
     include(CheckIPOSupported)
     check_ipo_supported(RESULT XG_IPO OUTPUT XG_IPO_WHY LANGUAGES C CXX)
     if(XG_IPO)
         set_property(TARGET platform ${XG_GAME_TARGET} PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
-        target_compile_options(platform PRIVATE -ffat-lto-objects)
+        if(XG_FAT_LTO OR XG_DIST OR NOT CMAKE_C_COMPILER_ID STREQUAL "GNU")
+            target_compile_options(platform PRIVATE -ffat-lto-objects)
+        else()
+            set(xg_searchtest_platform platform_plain)
+            add_library(platform_plain OBJECT EXCLUDE_FROM_ALL $<TARGET_PROPERTY:platform,SOURCES>)
+            foreach(property IN ITEMS COMPILE_DEFINITIONS COMPILE_FEATURES COMPILE_OPTIONS INCLUDE_DIRECTORIES LINK_LIBRARIES)
+                set_property(TARGET platform_plain PROPERTY ${property} "$<TARGET_PROPERTY:platform,${property}>")
+            endforeach()
+            add_dependencies(platform_plain platform) # (the headers made for it)
+        endif()
         # Read the job budget at link time. The same tree can serve both
         # a background build and an ordinary build. For XG_ENGINE=both
         # the expensive links are the custom engine_part commands below.
@@ -2595,6 +2656,8 @@ if(XG_LTO)
         message(STATUS "XG_LTO: no link-time optimisation here (${XG_IPO_WHY})")
     endif()
 endif()
+target_sources(ui_searchtest PRIVATE
+    "$<FILTER:$<TARGET_OBJECTS:${xg_searchtest_platform}>,EXCLUDE,/src/main\\.c\\.(o|obj)$>")
 # XG_MARCH=x86-64-v3 (or native): the platform layer and the menu built for
 # this machine's CPU, for local builds only. Empty (the default) keeps the
 # baseline x86-64 that distributed builds need. The game C keeps the default
@@ -2725,6 +2788,7 @@ if(XG_ENGINE_PART)
         BYPRODUCTS "${XG_PART_OBJECT}.map"
         DEPENDS platform ui game_generated $<TARGET_OBJECTS:platform> $<TARGET_OBJECTS:ui> ${XG_MODULE_OBJECTS}
                 $<TARGET_OBJECTS:game_generated> "${XG_ROOT}/tools/engine_part.py"
+        ${XG_LOCAL_STEP}
         COMMENT "Linking the ${XG_ENGINE_OWN} engine's part (engine-${XG_ENGINE_OWN}.o)"
         COMMAND_EXPAND_LISTS
         VERBATIM)

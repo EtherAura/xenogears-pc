@@ -1438,6 +1438,10 @@ def cmd_inventory(args) -> int:
             error = f"inventory: objdump failed for {path} (exit {p.returncode})"
             bad.append(f"{error}: {p.stderr.strip()}" if p.stderr else error)
             continue
+        if "__gnu_lto_slim" in p.stdout:
+            print(f"inventory: {path} holds GCC's intermediate code alone, whose statics objdump cannot list: "
+                  f"configure {build} with -DXG_FAT_LTO=ON")
+            return 1
         rel = str(path)[:-2]  # gpu/gp0.c
         for line in p.stdout.splitlines():
             f = line.split()

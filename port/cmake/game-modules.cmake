@@ -132,6 +132,7 @@ function(xg_link_module module)
         DEPENDS $<TARGET_OBJECTS:game_${module}> $<TARGET_OBJECTS:gen_${module}> "${XG_MODULE_METADATA}/${module}.exports"
                 "${XG_ROOT}/tools/pc_srcdata.py" "${XG_ROOT}/tools/pc_macho.py" "${XG_ROOT}/tools/payloadcheck.py" ${plan_input}
         WORKING_DIRECTORY "${XG_ROOT}"
+        ${XG_LOCAL_STEP}
         COMMENT "Linking module ${module}"
         COMMAND_EXPAND_LISTS
         VERBATIM

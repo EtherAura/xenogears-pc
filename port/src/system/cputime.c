@@ -15,8 +15,8 @@
  *   wall     the time between this vblank and the last (the host's clock)
  *   cpu      the game thread's CPU time (the operating system's count)
  *   gp0 ...  the parts the hooks time (cputime.h), each exclusive
- *   game     cpu less every part the hooks time except gpuwait: the game's own
- *            code, LIBGPU/LIBCD/the GTE, the rest
+ *   game     cpu less the hooks' time outside gpuwait and marked waits:
+ *            the game's own code, LIBGPU/LIBCD/the GTE, the rest
  *   state    save-state and rewind captures (savestate.c, rewind.c)
  *   spin     vsync_wait=spin: the busy wait for the next event (hw.c)
  *   load     pack images (texture, sprite pose, portrait, Cel) read and decoded
@@ -94,13 +94,19 @@ static void (*listener)(const CpuTimingFrame* frame); /* cpuTimingSetListener */
 static const char* const names[CPU_KINDS] = {"gp0",   "spans", "cache", "spu",  "present", "gpuwait", "state",
                                              "spin",  "load",  "bkeep", "bmem", "bdraw",   "bput"};
 
+typedef struct {
+    int kind, blocked;
+} TimedPart;
+
 static struct {
     int checked, lines, env;
     uint64_t acc[CPU_KINDS]; /* ns since the last vblank */
     uint64_t vkMax[CPU_VK_CALLS]; /* host time in one call, not GPU execution */
     uint64_t uploadMax, uploadBytes;
     uint64_t bytes[2];       /* the between's memory and VRAM bytes copied since the last vblank */
-    int stack[16], depth;
+    TimedPart stack[16];
+    int depth;
+    uint64_t onCpu;          /* parts' ns outside gpuwait and marked waits this frame */
     uint64_t since;          /* when the innermost running part last started or resumed */
     uint64_t lastWall, lastCpu, lastRunq;
     int lastDry, lastCut, lastStarved;
@@ -125,6 +131,7 @@ static int threadDeltaMs(uint64_t previous, uint64_t current, double* ms) {
     return valid;
 }
 
+#ifndef XG_CPUTIME_TEST /* cputimetest.c supplies deterministic thread counters */
 /* Nanoseconds the game thread has waited runnable for a CPU (Linux schedstat: its second
  * field), so 'idle' splits into waiting to run (other processes held the cores: runq) and
  * blocked (disk, locks, the device). 0 elsewhere. */
@@ -165,29 +172,39 @@ static uint64_t threadCpu(void) {
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 #endif
 }
+#endif
+
+/* Close the current interval at a part boundary, a wait boundary or a vblank.
+ * Only the innermost part runs. The thread clock can be too coarse for these
+ * intervals on Windows, so keep sampling it once per frame. */
+static TimedPart* accountPart(uint64_t at) {
+    uint64_t elapsed = at - t.since;
+    t.since = at;
+    if (!t.depth || t.depth > (int)(sizeof(t.stack) / sizeof(t.stack[0]))) return NULL;
+    TimedPart* part = &t.stack[t.depth - 1];
+    t.acc[part->kind] += elapsed;
+    if (!part->blocked && part->kind != CPU_GPUWAIT) t.onCpu += elapsed;
+    return part;
+}
 
 void cpuTimeBegin(int kind) {
-    uint64_t at = now();
-    if (t.depth > 0 && t.depth - 1 < (int)(sizeof(t.stack) / sizeof(t.stack[0]))) {
-        t.acc[t.stack[t.depth - 1]] += at - t.since; /* the outer part pauses */
-    }
+    accountPart(now()); /* the outer part pauses */
     if (t.depth < (int)(sizeof(t.stack) / sizeof(t.stack[0]))) {
-        t.stack[t.depth] = kind;
+        t.stack[t.depth] = (TimedPart){kind, 0};
     }
     t.depth++;
-    t.since = at;
 }
 
 void cpuTimeEnd(int kind) {
     (void)kind;
-    uint64_t at = now();
-    if (t.depth > 0) {
-        t.depth--;
-        if (t.depth < (int)(sizeof(t.stack) / sizeof(t.stack[0]))) {
-            t.acc[t.stack[t.depth]] += at - t.since;
-        }
-    }
-    t.since = at; /* the outer part resumes */
+    accountPart(now());
+    if (t.depth > 0) t.depth--; /* the outer part resumes */
+}
+
+void cpuTimeBlocked(int blocked) {
+    if (!cpuTimingOn || !t.depth) return;
+    TimedPart* part = accountPart(now());
+    if (part) part->blocked = blocked;
 }
 
 void cpuTimeBetween(int part, int on) {
@@ -244,6 +261,7 @@ void cpuTimeVkUpload(uint64_t startNs, uint64_t bytes) {
 
 static void resetFrame(void) {
     memset(t.acc, 0, sizeof(t.acc));
+    t.onCpu = 0;
     memset(t.bytes, 0, sizeof(t.bytes));
     memset(t.vkMax, 0, sizeof(t.vkMax));
     t.uploadMax = t.uploadBytes = 0;
@@ -302,25 +320,15 @@ void cpuTimingVBlank(uint32_t vblank) {
         return;
     }
     uint64_t wall = now(), cpu = threadCpu(), runq = threadRunq();
-    if (t.depth > 0) {
-        /* A part still running (a vblank inside it): its time so far is this
-         * frame's, the rest the next's. One nested deeper than the stack has no
-         * bucket. */
-        if (t.depth - 1 < (int)(sizeof(t.stack) / sizeof(t.stack[0]))) {
-            t.acc[t.stack[t.depth - 1]] += wall - t.since;
-        }
-        t.since = wall;
-    }
+    accountPart(wall); /* open parts and waits continue into the next frame */
     double ms[CPU_KINDS], wallMs = (double)(wall - t.lastWall) * 1e-6, cpuMs, runqMs;
     int haveCpu = threadDeltaMs(t.lastCpu, cpu, &cpuMs);
     threadDeltaMs(t.lastRunq, runq, &runqMs);
-    double onCpu = 0;
     for (int k = 0; k < CPU_KINDS; k++) {
         ms[k] = (double)t.acc[k] * 1e-6;
-        onCpu += k != CPU_GPUWAIT ? ms[k] : 0;
         note(k, ms[k]);
     }
-    double game = cpuMs - onCpu;
+    double game = cpuMs - (double)t.onCpu * 1e-6;
     double idle = haveCpu ? wallMs - cpuMs - ms[CPU_GPUWAIT] - runqMs : 0;
     game = game < 0 ? 0 : game;
     idle = idle < 0 ? 0 : idle;

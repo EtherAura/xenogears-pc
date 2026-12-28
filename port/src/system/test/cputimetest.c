@@ -1,10 +1,13 @@
-/* cputime.c on a deterministic clock and no device: the host Vulkan calls and the
+/* cputime.c on deterministic wall and thread clocks with no device: the host Vulkan calls and the
  * thread deltas, then the parts' accounting, every bucket to the nanosecond. */
 #define _GNU_SOURCE 1
 #include <SDL3/SDL.h>
-static int checks, reads;
-static Uint64 ticks;
+static int checks, reads, cpuReads;
+static Uint64 ticks, cpuTicks;
 static Uint64 testNow(void) { reads++; return ticks; }
+static Uint64 threadCpu(void) { cpuReads++; return cpuTicks; }
+static Uint64 threadRunq(void) { return 0; }
+#define XG_CPUTIME_TEST 1
 #define SDL_GetTicksNS testNow
 #include "../cputime.c"
 #include "test/check.h"
@@ -190,6 +193,72 @@ int main(void) {
     CHECK(frames == 8 && frame.wall == inMs(4100));
     CHECK(buckets((uint64_t[CPU_KINDS]){[CPU_STATE] = 200, [CPU_LOAD] = 3000}));
     CHECK(frame.bytes[0] == 0 && frame.bytes[1] == 0);
+
+    /* Six ms of game CPU, then eight waiting for a loader. */
+    int beforeCpu = cpuReads;
+    ticks += 6000000;
+    cpuTicks += 6000000;
+    cpuTimeBegin(CPU_LOAD);
+    cpuTimeBlocked(1);
+    ticks += 8000000;
+    cpuTimeBlocked(0);
+    cpuTimeEnd(CPU_LOAD);
+    CHECK(cpuReads == beforeCpu);
+    cpuTimingVBlank(16);
+    CHECK(frame.vblank == 16 && frame.wall == 14 && frame.cpu == 6 && frame.idle == 8);
+    CHECK(buckets((uint64_t[CPU_KINDS]){[CPU_LOAD] = 8000000}));
+    CHECK(frame.game == 6);
+
+    /* Same elapsed time, this time decoding on the game thread. */
+    ticks += 6000000;
+    cpuTicks += 6000000;
+    cpuTimeBegin(CPU_LOAD);
+    ticks += 8000000;
+    cpuTicks += 8000000;
+    cpuTimeEnd(CPU_LOAD);
+    CHECK(cpuReads == beforeCpu + 1);
+    cpuTimingVBlank(17);
+    CHECK(frame.vblank == 17 && frame.wall == 14 && frame.cpu == 14 && frame.idle == 0);
+    CHECK(buckets((uint64_t[CPU_KINDS]){[CPU_LOAD] = 8000000}));
+    CHECK(frame.game == 6);
+
+    /* A load inside GP0 waits across a vblank, then decodes. The GPU wait
+     * still has its own bucket and is excluded from idle. */
+    ticks += 2000000;
+    cpuTicks += 2000000;
+    cpuTimeBegin(CPU_GP0);
+    ticks += 1000000;
+    cpuTicks += 1000000;
+    cpuTimeBegin(CPU_LOAD);
+    cpuTimeBlocked(1);
+    ticks += 3000000;
+    cpuTimingVBlank(18);
+    CHECK(frame.cpu == 3 && frame.game == 2 && frame.idle == 3);
+    CHECK(buckets((uint64_t[CPU_KINDS]){[CPU_GP0] = 1000000, [CPU_LOAD] = 3000000}));
+    ticks += 2000000;
+    cpuTimeBlocked(0);
+    ticks += 1000000;
+    cpuTicks += 1000000;
+    cpuTimeEnd(CPU_LOAD);
+    cpuTimeBegin(CPU_GPUWAIT);
+    ticks += 4000000;
+    cpuTimeEnd(CPU_GPUWAIT);
+    cpuTimeEnd(CPU_GP0);
+    ticks += 3000000;
+    cpuTicks += 3000000;
+    cpuTimingVBlank(19);
+    CHECK(frame.cpu == 4 && frame.game == 3 && frame.idle == 2);
+    CHECK(buckets((uint64_t[CPU_KINDS]){[CPU_LOAD] = 3000000, [CPU_GPUWAIT] = 4000000}));
+
+    /* Timing stops with the part still open. Wait hooks read neither clock. */
+    cpuTimeBegin(CPU_LOAD);
+    cpuTimingRequest(0);
+    cpuTimingVBlank(20);
+    before = reads;
+    beforeCpu = cpuReads;
+    cpuTimeBlocked(1);
+    cpuTimeBlocked(0);
+    CHECK(!cpuTimingOn && reads == before && cpuReads == beforeCpu);
     printf("CPU timing, Vulkan host calls and part accounting: %d checks passed\n", checks);
     return 0;
 }

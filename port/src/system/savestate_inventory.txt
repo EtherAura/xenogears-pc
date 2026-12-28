@@ -475,7 +475,7 @@ system/cputime.c * host XG_CPU_TIMING
 system/displaylock.c * host the display lock
 system/gameplay.c dialogStepSkip derived set and cleared within one field frame (xg-hbc.11)
 system/gameplay.c dialogHideLines derived set and cleared around one window's text draw (xg-hbc.19.5)
-system/gameplay.c spritePrecise derived set and cleared within one field frame (xg-hbc.19.3)
+system/gameplay.c spritePrecise derived set at a field frame's start, cleared at its end or by the soft reset (xg-hbc.19.3)
 system/gameplay.c field60Checked host the field60 experiment setting, read once (xg-hbc.6)
 system/gameplay.c field60On host the field60 experiment setting, read once (xg-hbc.6)
 system/gameplay.c field60SlowChecked host the field60slow setting, read once (xg-hbc.19.3; Enhanced builds only)

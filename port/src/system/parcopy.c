@@ -10,6 +10,11 @@
  * lock is taken a hundred times for a whole capture.
  */
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#define _GNU_SOURCE 1
+#include <sched.h>
+#endif
+
 #include "parcopy.h"
 
 #include <SDL3/SDL.h>
@@ -70,15 +75,22 @@ static int SDLCALL helper(void* unused) {
     return 0;
 }
 
-/* The helpers, at the first large call (again at the first after
- * parCopyShutdown, which clears the pool): as many as the machine has cores
- * to spare, on the game thread's cores (hostThreadCreateFast: the game thread
- * waits for their pieces). None where a lock or a thread cannot be made: the
- * caller copies alone, as before, and no start is tried again until the next
- * parCopyShutdown. */
+/* hostThreadCreateFast puts the helpers on the game thread's cores, which
+ * may be restricted by the launcher or by coresPinGameThread. */
+static int copyCores(void) {
+#if defined(__linux__) && !defined(__ANDROID__)
+    cpu_set_t allowed;
+    if (sched_getaffinity(0, sizeof allowed, &allowed) == 0) return CPU_COUNT(&allowed);
+#endif
+    return SDL_GetNumLogicalCPUCores();
+}
+
+/* Start the helpers on the first large call, leaving one core for the
+ * caller. If no helper can start, the caller copies alone. Only
+ * parCopyShutdown clears the pool for another start. */
 static void start(void) {
     pool.tried = 1;
-    int want = SDL_GetNumLogicalCPUCores() - 1;
+    int want = copyCores() - 1;
     want = want > limit ? limit : want;
     if (want <= 0) return;
     pool.lock = SDL_CreateMutex();

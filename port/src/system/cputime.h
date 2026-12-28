@@ -19,7 +19,7 @@ enum {
     CPU_GPUWAIT, /* waiting for the device (vk.c fence waits: readbacks, frames) */
     CPU_STATE,   /* save-state and rewind captures (savestate.c, rewind.c) */
     CPU_SPIN,    /* vsync_wait=spin: the busy wait for the next event (hw.c spinUntil) */
-    CPU_LOAD,    /* pack images read and decoded on the game thread (texture, sprite pose, portrait, Cel) */
+    CPU_LOAD,    /* pack images read, decoded or waited for on the game thread */
     CPU_BKEEP,   /* the 60 Hz Battling's picture between (port/src/game/battling/between.c): the VRAM keep */
     CPU_BMEM,    /* ... its memory records (the sandbox's copies of the module, the heap, the scratchpad) */
     CPU_BDRAW,   /* ... the sandbox render and its draw (less the gp0 parts) */
@@ -31,6 +31,9 @@ extern int cpuTimingOn;
 
 void cpuTimeBegin(int kind);
 void cpuTimeEnd(int kind);
+/* Bracket a blocking call (1 before, 0 after). Its elapsed time stays in
+ * the current part, but costs no thread CPU when computing game time. */
+void cpuTimeBlocked(int blocked);
 /* Longest individual Vulkan calls on the game thread. These overlap
  * the exclusive parts above, so keep them out of CPU_KINDS. */
 enum { CPU_VK_COPY, CPU_VK_SUBMIT, CPU_VK_ALLOC, CPU_VK_REUSE, CPU_VK_SYNC, CPU_VK_IDLE, CPU_VK_CALLS };

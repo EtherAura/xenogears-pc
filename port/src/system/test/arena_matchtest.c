@@ -48,6 +48,7 @@ u8 battlingEntryWinsNeeded, battlingEntryComLevel;
 static struct {
     int restarts, returns; /* the game's restart into a match, and the return to the kept game */
     int rosterClears;
+    int savedGears;
     int swaps, reloads; /* cdSwapForReset (also where it fails), and the file tables read again */
 } did;
 
@@ -81,7 +82,8 @@ int pcGauntletState(void) { return 0; }
 int pcGauntletAutoSetting(void) { return 0; }
 int pcArenaRosterCallGear(void) { return 0; }
 int pcArenaRosterStartInGear(void) { return 0; }
-void pcVersusApplySavedGears(const XgPartyRecord* party) { (void)party; }
+int pcArenaRosterStage(void) { return 0; }
+void pcVersusApplySavedGears(const XgPartyRecord* party) { (void)party; did.savedGears++; }
 
 /* The drive: the disc in it, the other one (each a disc's number, 0 no Xenogears disc), and whether a swap works. */
 static int discIn, discOther, swapWorks;
@@ -104,11 +106,21 @@ int pcGauntletMenuIntroActive(void) { return 0; }
 int portStartVersus(int* table, int* config) { (void)table; (void)config; return 0; }
 void portStartKeepMusic(int music) { (void)music; }
 void ClearImage(RECT* rect, s32 r, s32 g, s32 b) { (void)rect; (void)r; (void)g; (void)b; }
+static int versusOptions;
+enum { SONG = 17, THEME = 29 };
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
-int settingsInt(const char* key, int def) { (void)key; return def; }
+int settingsInt(const char* key, int def) {
+    if (versusOptions && !strcmp(key, "arena_music")) return SONG + 1;
+    if (versusOptions && !strcmp(key, "arena_stage")) return pcArenaStageId(0) + 1;
+    if (versusOptions && !strcmp(key, "arena_com_level")) return 2;
+    return def;
+}
 int settingsBool(const char* key, int def) {
     if (!strcmp(key, "arena_p1_com") || !strcmp(key, "arena_player2_keyboard")) return 1;
     if (!strcmp(key, "arena_p2_com")) return com2;
+    if (versusOptions && (!strcmp(key, "arena_com_show") || !strcmp(key, "arena_opponent_hp") ||
+                          !strcmp(key, "arena_versus_gears") || !strcmp(key, "arena_versus_call_gear") ||
+                          !strcmp(key, "arena_versus_exit_gear"))) return 1;
     return def;
 }
 
@@ -223,12 +235,15 @@ static void ask(void) {
  * asks for its formation, which the field takes to start the battle (game/field/arena_field.c); no match can be asked
  * while one waits. */
 static void boot(void) {
-    int table, config;
+    int table = -1, config = -1;
     int battle = match->kind != ARENA_MATCH_BATTLING && match->kind != ARENA_MATCH_MINIGAME;
     EXPECT(pcArenaBootMode() == match->mode);
     EXPECT(pcArenaStartState() == 1);
     EXPECT(phaseIs(ARENA_PHASE_IN));
     EXPECT(pcVersusPending(&table, &config) == battle);
+    if (match->kind == ARENA_MATCH_VERSUS) {
+        EXPECT(table == match->table && config == match->config && !pcVersusMirrorAsked());
+    }
     pcVersusTaken();
 }
 
@@ -475,6 +490,154 @@ static void practiceMatch(void) {
     EXPECT(keyboardPort == 0);
 }
 
+/* The player's options stay set even when a fight overrides them. */
+static void checkSettings(void) {
+    EXPECT(pcVersusComSetting(0) && pcVersusComSetting(1) && pcArenaComShowSetting());
+    EXPECT(pcArenaComLevelSetting() == 2 && pcArenaPlayer2Keyboard() && pcVersusOpponentHpSetting());
+    EXPECT(pcVersusGearsSetting() && pcVersusCallGearSetting() && pcVersusExitGearSetting());
+    EXPECT(pcArenaMusicSetting() == SONG + 1 && pcArenaStageSetting() == pcArenaStageId(0) + 1);
+}
+
+static void noFight(void) {
+    PcArenaFight copy;
+    u8 party[3], places[3];
+    checkSettings();
+    EXPECT(!pcArenaMatchSolo() && !pcArenaMatchFight(&copy));
+    EXPECT(pcComShow() && pcArenaMusic(THEME) == SONG);
+    EXPECT(pcVersusStage(party, places) == pcArenaStageId(0));
+    EXPECT(pcArenaMatchGear(PC_GEAR_RIDE) && pcArenaMatchGear(PC_GEAR_CALL) && pcArenaMatchGear(PC_GEAR_EXIT));
+    EXPECT(!pcArenaMatchGear(0));
+    if (versus == PC_VERSUS_IN) EXPECT(pcVersusGears());
+}
+
+static void fightTerms(const PcArenaFight* expected) {
+    PcArenaFight copy = {0};
+    u8 party[3] = {7, 7, 7}, places[3] = {8, 8, 8};
+    checkSettings();
+    EXPECT(pcArenaMatchSolo() && !pcArenaPractice());
+    EXPECT(pcArenaMatchFight(&copy));
+    EXPECT(memcmp(copy.config, expected->config, sizeof copy.config) == 0);
+    EXPECT(copy.gears == expected->gears && copy.music == expected->music);
+    EXPECT(!pcComSide(0) && pcComSide(1) && !pcComShow());
+    EXPECT(pcArenaMusic(THEME) == (expected->music == -1 ? THEME : expected->music));
+    EXPECT(pcVersusStage(party, places) == -1 && party[0] == 7 && places[0] == 8);
+    EXPECT(pcArenaMatchGear(PC_GEAR_RIDE) == expected->gears);
+    EXPECT(pcArenaMatchGear(PC_GEAR_CALL | PC_GEAR_RIDE) == expected->gears);
+    EXPECT(!pcArenaMatchGear(PC_GEAR_CALL) && !pcArenaMatchGear(PC_GEAR_EXIT));
+    if (versus == PC_VERSUS_IN) EXPECT(pcVersusGears() == expected->gears);
+    pcArenaKeyboard(1);
+    EXPECT(keyboardPort == 0 && !pcArenaPad2Playing());
+    com2 = 0; /* even with a second human player selected */
+    EXPECT(pcComSide(1) && !pcArenaPad2Playing());
+    com2 = 1;
+}
+
+static void soloMatch(int gears, int music) {
+    static const Match solo = {"one enemy group", ARENA_MATCH_VERSUS, 0, 0, 1, 1};
+    XgPartyRecord record = {.m3_count = 1, .m4_members = {4, 255, 255}};
+    GameStateCharacter member = {.mA0_gearNum = 2};
+    PcArenaFight fight = {.gears = gears, .music = music};
+    memcpy(record.m10_characters[0], &member, sizeof member);
+    for (int i = 0; i < 0x20; i++) fight.config[i] = (u8)(i + 1);
+    memset(fight.config + 8, 0xFF, 8);
+    fight.config[15] = 0x80; /* only the last slot has an enemy */
+    PcArenaFight expected = fight;
+    begin("solo fight", &solo);
+    EXPECT(pcArenaMatchStartFight(&fight, &record));
+    EXPECT(phaseIs(ARENA_PHASE_PENDING) && did.restarts == 1);
+    /* Both inputs belong to the caller. Change them before the first boot. */
+    fight.config[0]++;
+    fight.gears = !gears;
+    fight.music = SONG;
+    record.m4_members[0] = 7;
+    fightTerms(&expected);
+    reach(1);
+    fightTerms(&expected);
+    reach(0);
+    kept = 1;
+    for (int i = 0; i < 2; i++) {
+        if (i) pcArenaMatchRematch();
+        pcArenaSoftReset();
+        boot();
+        reach(1);
+        staysOn();
+        EXPECT(pcArenaMatchOn() == 1);
+        EXPECT(!pcArenaMatchStartFight(&fight, &record));
+        EXPECT(!pcArenaMatchStartPractice(2, 3, &record));
+        fightTerms(&expected);
+        EXPECT(pcArenaApplyMatchParty() && gameState.m1D34_currentParty[0] == 4);
+        EXPECT(gameState.m26C_party[4].mA0_gearNum == (gears ? 2 : 0xFF));
+        EXPECT(did.savedGears == (i + 1) * gears);
+        online = 1;
+        noFight();
+        EXPECT(pcArenaMatchOn() == 2 && pcComSide(0) && pcComSide(1));
+        pcArenaKeyboard(1);
+        EXPECT(keyboardPort == 1);
+        online = 0;
+        fightTerms(&expected);
+        reach(0);
+    }
+    leaveMatch();
+    EXPECT(!pcArenaMatchOn() && keyboardPort == 0);
+    noFight();
+}
+
+static void afterFight(int practice) {
+    const Match* m = &matches[VERSUS];
+    XgPartyRecord record = {.m3_count = 1, .m4_members = {5, 255, 255}};
+    begin(practice ? "practice after solo" : "versus after solo", m);
+    EXPECT(practice ? pcArenaMatchStartPractice(m->table, m->config, &record)
+                    : pcArenaMatchStartSaved(m->kind, m->table, m->config, &record));
+    noFight();
+    kept = 1;
+    pcArenaSoftReset();
+    boot();
+    reach(1);
+    noFight();
+    EXPECT(pcArenaPractice() == practice);
+    EXPECT(pcComSide(0) == !practice && pcComSide(1) == !practice);
+    pcArenaKeyboard(1);
+    EXPECT(keyboardPort == !practice);
+    EXPECT(pcArenaApplyMatchParty() && gameState.m1D34_currentParty[0] == 5 && did.savedGears == 1);
+    reach(0);
+    leaveMatch();
+}
+
+static void soloCases(void) {
+    XgPartyRecord record = {.m4_members = {4, 255, 255}};
+    PcArenaFight fight = {0};
+    versusOptions = com2 = 1;
+    begin("refused solo fights", &matches[VERSUS]);
+    EXPECT(!pcArenaMatchStartFight(&fight, &record)); /* xgPartyCheck refuses a zero count */
+    record.m3_count = 1;
+    EXPECT(!pcArenaMatchStartFight(NULL, &record));
+    EXPECT(!pcArenaMatchStartFight(&fight, NULL));
+    fight.config[1] = 0x20;
+    EXPECT(!pcArenaMatchStartFight(&fight, &record));
+    fight.config[1] = 0;
+    fight.music = -2;
+    EXPECT(!pcArenaMatchStartFight(&fight, &record));
+    fight.music = ARENA_MUSIC_IDS;
+    EXPECT(!pcArenaMatchStartFight(&fight, &record));
+    fight.music = -1;
+    online = 1;
+    EXPECT(!pcArenaMatchStartFight(&fight, &record));
+    online = 0;
+    memset(fight.config + 8, 0x7F, 8);
+    EXPECT(!pcArenaMatchStartFight(&fight, &record));
+    memset(fight.config + 8, 0xFF, 8);
+    EXPECT(!pcArenaMatchStartFight(&fight, &record));
+    EXPECT(phaseIs(ARENA_PHASE_IDLE) && !did.restarts);
+    noFight();
+
+    soloMatch(0, -1);
+    afterFight(0);
+    soloMatch(1, 0);
+    afterFight(1);
+    soloMatch(1, ARENA_MUSIC_IDS - 1);
+    versusOptions = com2 = 0;
+}
+
 static void returned(const Match* m) {
     int clears = m->kind == ARENA_MATCH_ROSTER;
     begin("the return", m);
@@ -560,6 +723,7 @@ int main(void) {
     for (int i = 0; i < COUNT(versusBattles); i++) resetForgets(&matches[versusBattles[i]]);
     battlingRematch();
     practiceMatch();
+    soloCases();
     for (int i = 0; i < MATCHES; i++) returned(&matches[i]);
     for (int i = 0; i < MATCHES; i++) disc1(&matches[i]);
     for (int i = 0; i < MATCHES; i++) {

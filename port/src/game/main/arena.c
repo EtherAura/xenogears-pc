@@ -364,18 +364,29 @@ int pcArenaPromptWord(unsigned char* out, int size, const char* s) {
 }
 
 #if VERSION_JP
+#define LINE_WON "CLEAR"
+#define LINE_LOST "GAME OVER"
+#define LINE_ESCAPED "ESCAPE"
 #define LINE_REMATCH "RETRY"
 #define LINE_LEAVE "EXIT"
 #define LINE_READY "  READY"
 #define LINE_P1 "1P"
 #define LINE_P2 "2P"
 #else
+#define LINE_WON "You win"
+#define LINE_LOST "You lose"
+#define LINE_ESCAPED "You escaped"
 #define LINE_REMATCH "Rematch"
 #define LINE_LEAVE "Leave"
 #define LINE_READY "  OK"
 #define LINE_P1 "Player 1"
 #define LINE_P2 "Player 2"
 #endif
+
+int pcArenaFightEnding(unsigned char* out, int size, int result) {
+    if (!pcArenaMatchSolo()) return 0;
+    return pcArenaPromptWord(out, size, result == 0x81 ? LINE_LOST : (result & 0x40) ? LINE_ESCAPED : LINE_WON);
+}
 
 /* A line for each player who chooses, each after a new line (code 1): their
  * pick between the two in brackets, and OK once they are ready:

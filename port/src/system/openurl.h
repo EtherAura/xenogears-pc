@@ -15,11 +15,11 @@ extern "C" {
 /* An https:// address, anything after it already encoded; no other kind is opened. */
 int openWebAddress(const char* address);
 
-/* A folder by its whole path, as the system writes it. */
+/* A folder by its absolute path or one relative to the process's working directory. */
 int openFolder(const char* path);
 
-/* A folder's address (SDL_free it), "file:///home/player/my%20saves"; windows: path is one of Windows',
- * "C:\Games" or "\\server\share". NULL without memory. */
+/* Format an absolute path as a file URL (SDL_free it), e.g. "file:///home/player/my%20saves".
+ * With windows set, the path can be "C:\Games" or "\\server\share". NULL without memory. */
 char* openFolderAddress(const char* path, int windows);
 
 #ifdef __cplusplus

@@ -6,7 +6,9 @@
 #include <string.h>
 
 static bool testOpen(const char* address);
+static char* testDirectory(void);
 #define SDL_OpenURL testOpen
+#define SDL_GetCurrentDirectory testDirectory
 #include "../openurl.c"
 
 static int checks, failures;
@@ -16,6 +18,13 @@ static int checks, failures;
 static char asked[300]; /* the last address the system was asked for */
 static int calls;
 static bool works;
+static const char* cwd;
+
+static char* testDirectory(void) {
+    if (cwd != NULL) return SDL_strdup(cwd);
+    SDL_SetError("working directory unavailable");
+    return NULL;
+}
 
 static bool testOpen(const char* address) {
     calls++;
@@ -64,10 +73,45 @@ static void opened(void) {
     EXPECT(openWebAddress(form) == 1 && openFolder("/a b") == 1 && calls == 4);
 }
 
+static void expectFolderOpen(const char* path, int windows, const char* expected) {
+    int before = calls;
+    EXPECTF(openFolderFor(path, windows) == 1 && calls == before + 1, "%s", path);
+    EXPECTF(strcmp(asked, expected) == 0, "%s: %s", path, asked);
+}
+
+static void relativeFolders(void) {
+    EXPECT(testSetEnv("XG_HEADLESS", "0") == 0);
+    works = true;
+    cwd = "/games/";
+    expectFolderOpen("local saves/#2/", 0, "file:///games/local%20saves/%232/");
+    expectFolderOpen("./reports", 0, "file:///games/reports");
+    cwd = "C:/Games/";
+    expectFolderOpen("exports/My data", 1, "file:///C:/Games/exports/My%20data");
+    cwd = "D:\\\303\251t\303\251\\";
+    expectFolderOpen(".\\saves\\\303\251", 1, "file:///D:/\303\251t\303\251/saves/\303\251");
+
+    /* Absolute paths still open when the working directory is unavailable. */
+    cwd = NULL;
+    int before = calls;
+    EXPECT(openFolder("reports") == 0 && calls == before);
+    EXPECTF(strcmp(SDL_GetError(), "working directory unavailable") == 0, "%s", SDL_GetError());
+    expectFolderOpen("/a b", 0, "file:///a%20b");
+    expectFolderOpen("C:/a b", 1, "file:///C:/a%20b");
+    expectFolderOpen("D:\\a b", 1, "file:///D:/a%20b");
+    expectFolderOpen("\\\\server\\share\\a b", 1, "file://server/share/a%20b");
+    expectFolderOpen("//server/share/a b", 1, "file://server/share/a%20b");
+
+    EXPECT(testSetEnv("XG_HEADLESS", "1") == 0);
+    cwd = "/games/";
+    before = calls;
+    EXPECT(openFolderFor("./reports", 0) == 1 && calls == before);
+}
+
 int main(void) {
     EXPECT(testSetEnv("XG_HEADLESS", "0") == 0);
     folders();
     opened();
+    relativeFolders();
     printf("openurltest: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

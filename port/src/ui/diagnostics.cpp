@@ -57,6 +57,7 @@
 
 #include "imgui.h"
 #include "browse_path.h"
+#include "buildrev.h"
 #include "diagnostics.h"
 #include "hotkey.h"
 #include "l10n.h"
@@ -65,7 +66,6 @@
 #include "perflog.h"
 #include "skin.h"
 #include "ui.h"
-#include "ui_buildinfo.h"
 
 extern "C" {
 #include "cd/cd.h"
@@ -286,7 +286,7 @@ void reportPort(std::ostream& out) {
     out << "release=" << (version[0] != '\0' ? version : "development")
         << "\nrelease_kind=" << releaseKindName(releaseKind());
     if (releasePlatform()[0] != '\0') out << "\nrelease_platform=" << releasePlatform();
-    out << "\nbuild_revision=" << XG_BUILD_REV << "\nengine=" << engineName(engineThis())
+    out << "\nbuild_revision=" << buildRevision() << "\nengine=" << engineName(engineThis())
         << "\nplatform=" << SDL_GetPlatform() << "\nos=" << sysinfoOs()
         << "\nlogical_cpus=" << SDL_GetNumLogicalCPUCores() << "\nram_mib=" << SDL_GetSystemRAM()
         << "\nvulkan=" << sysinfoGpu() << "\ngpu_driver=" << sysinfoDriver()

@@ -56,6 +56,7 @@ function(xg_gpu_shader source name)
         COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -mfmt=c ${ARGN} -o "${out}" "${XG_GPU_DIR}/shaders/${source}"
         COMMAND Python3::Interpreter "${XG_ROOT}/tools/spv_header.py" "${out}" ${ident} "${XG_GPU_SHADER_OUT}/${name}.spv.h"
         DEPENDS "${XG_GPU_DIR}/shaders/${source}" ${XG_GPU_SHADER_HEADERS} "${XG_ROOT}/tools/spv_header.py"
+        ${XG_LOCAL_STEP}
         COMMENT "glslc ${name}"
         VERBATIM
     )

@@ -887,6 +887,15 @@ class InventoryTest(TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(output, "statevars: 1 statics in 1 files (1 saved), 0 unclassified\n")
 
+    def test_intermediate_code_alone_is_refused(self):
+        status, output = self.run_inventory({
+            "timer.c.o": (0, self.classified, ""),
+            "video/slim.c.o": (0, "0000000000000001       O *COM*\t0000000000000001 __gnu_lto_slim\n", ""),
+        })
+        self.assertNotEqual(status, 0)
+        self.assertIn("video/slim.c.o holds GCC's intermediate code alone", output)
+        self.assertIn("-DXG_FAT_LTO=ON", output)
+
     def test_unclassified_static(self):
         status, output = self.run_inventory({"other.c.o": (0, "0 l O .data 4 unknown\n", "")})
         self.assertNotEqual(status, 0)

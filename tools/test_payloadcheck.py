@@ -486,6 +486,16 @@ class AuditTests(unittest.TestCase):
         code,log = self.run_audit(exe)
         self.assertEqual(code,1); self.assertIn('library/libfixture.a/tables.obj (knownTable)',log)
 
+    def test_intermediate_code_alone_is_refused(self):
+        exe,_,_ = self.fixture(); self.rule()
+        if 'Free Software Foundation' not in subprocess.run(['gcc','--version'],capture_output=True,text=True).stdout:
+            self.skipTest('no GCC')
+        source = self.build/'slim.c'; source.write_text('int slim(void) { return 1; }')
+        obj = self.build/'CMakeFiles/platform.dir/src/slim.c.o'
+        subprocess.run(['gcc','-c','-flto','-fno-fat-lto-objects',str(source),'-o',str(obj)],check=True)
+        code,log = self.run_audit(exe)
+        self.assertEqual(code,2,log); self.assertIn('slim.c.o holds GCC',log); self.assertIn('-DXG_FAT_LTO=ON',log)
+
     def test_precise_library_allowance(self):
         exe,_,_ = self.fixture(); self.rule()
         code,log = self.run_audit(exe)

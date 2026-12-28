@@ -65,7 +65,7 @@ int pcArenaRosterActive(void) { return rosterActive; }
 int pcArenaRosterMixed(void) { return 0; }
 int pcArenaRosterCallGear(void) { return 0; }
 int pcArenaRosterStartInGear(void) { return 0; }
-int pcVersusCallGearSetting(void) { return 0; }
+int pcArenaMatchGear(int actions) { (void)actions; return 0; }
 int pcVersusGears(void) { return 0; }
 const u8* pcVersusPartyRecord(int side) { (void)side; return NULL; }
 int pcVersusStage(u8 party[3], u8 places[3]) { (void)party, (void)places; return -1; }

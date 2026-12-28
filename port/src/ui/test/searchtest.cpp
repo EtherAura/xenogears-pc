@@ -6,6 +6,10 @@
 #include "../motion.h"
 #include "../pointer.h"
 #include "../settings_paging.h"
+#ifdef XG_UI_SEARCH_EXTRAS
+#include "extras/bookmarks.h"
+#include "extras/viewer.h"
+#endif
 #ifdef XG_UI_SEARCH_JUKEBOX
 #include "extras/jukebox.cpp"
 #endif
@@ -6030,6 +6034,164 @@ void checkSearchFirstLetters() {
         opt::opened(false);
     });
 }
+
+#ifdef XG_UI_SEARCH_EXTRAS
+struct BookmarkPage {
+    SDL_Window* window;
+    extras::SearchTestBookmark field{};
+    bool confirm = false, cancel = false, stayedActive = false;
+    int backs = 0;
+
+    BookmarkPage(SDL_Window* window, const extras::Bookmarks& store, bool held = false) : window(window) {
+        // SDL_PushEvent doesn't change SDL_GetKeyboardState. Supply the snapshot taken at open.
+        bool keys[SDL_SCANCODE_COUNT]{};
+        keys[SDL_SCANCODE_C] = held;
+        extras::searchTestOpenBookmark(store, keys);
+        draw();
+        draw();
+        expect(onPage(), "Extras opens the bookmark page");
+    }
+    ~BookmarkPage() {
+        SDL_StopTextInput(window);
+        extras::searchTestCloseBookmark();
+    }
+    bool onPage() const { return field.id && !field.leaving; }
+    bool editing() const { return onPage() && ImGui::GetActiveID() == field.id; }
+    void draw() {
+        field = extras::searchTestBookmarkFrame(window);
+        applySearchTextInput(window);
+        stayedActive &= editing();
+        confirm |= ImGui::GetKeyData(ImGuiKey_GamepadFaceDown)->Down;
+        const auto* back = ImGui::GetKeyData(ImGuiKey_GamepadFaceRight);
+        cancel |= back->Down;
+        backs += back->DownDuration == 0.0f;
+    }
+    void drain() {
+        // ImGui can process text, a mapped button press and its release on separate frames.
+        for (int i = 0; i < 4 && !GImGui->InputEventsQueue.empty(); ++i) draw();
+        expect(GImGui->InputEventsQueue.empty(), "Extras drains the input queue");
+    }
+    void edit() {
+        ImGui::ActivateItemByID(field.id);
+        draw();
+        stayedActive = editing();
+        expect(stayedActive && SDL_TextInputActive(window) && !ImGui::GetIO().WantTextInput &&
+                   GImGui->WantTextInputNextFrame == 1,
+               "Extras bookmark accepts text before ImGui publishes WantTextInput");
+    }
+    void type(SDL_Scancode scancode, SDL_Keycode key, const char* letter) {
+        pushKey(window, scancode, key, true);
+        SDL_Event text{};
+        text.type = SDL_EVENT_TEXT_INPUT;
+        text.text.windowID = SDL_GetWindowID(window);
+        text.text.text = letter;
+        expect(SDL_PushEvent(&text), "queue the bookmark letter with its keydown");
+        draw();
+    }
+};
+
+void checkExtrasTypingKeys(const std::string& scratch) {
+    const KeepSettings keep{"jp_controls_us", "us_controls_jp"};
+    settingsSetInt("jp_controls_us", 0);
+    settingsSetInt("us_controls_jp", 1);
+    expect(!padJapaneseControls(), "Extras bookmark uses Cross to confirm and Circle for Back");
+    extras::Bookmarks store(scratch + "/bookmarks");
+    extras::Bookmark bookmark{"Name", "sample.cue", "US", "sample", 1, 1,
+                              {"maps", {{"image", "sample.cue"}, {"field", "1"}}}};
+    size_t index;
+    std::string why;
+    if (!store.put(bookmark, index, why)) {
+        expect(false, ("seed Extras bookmark: " + why).c_str());
+        return;
+    }
+
+    // The Extras home registers its categories in the same cache F1 uses for previews and help.
+    auto categorySections = menu::opt::categorySections;
+    auto lastCategories = menu::opt::lastCategories;
+    auto firstLetter = [&](SDL_Scancode scancode, SDL_Keycode key, const char* letter) {
+        withMenuWindow([&](SDL_Window* window) {
+            const std::string label = std::string("First ") + letter + " in Extras ";
+            auto check = [&](bool ok, const char* what) { expect(ok, (label + what).c_str()); };
+            BookmarkPage page(window, store);
+            page.edit();
+            page.type(scancode, key, letter);
+            pushKey(window, scancode, key, false);
+            page.draw();
+            page.drain();
+            check(page.onPage() && !strcmp(page.field.name, letter), "remains in the bookmark name");
+            check(page.stayedActive, "keeps the bookmark name active");
+            check(!page.confirm, "sends no confirm");
+            check(!page.cancel, "sends no cancel");
+        });
+    };
+    firstLetter(SDL_SCANCODE_C, SDLK_C, "c");
+    firstLetter(SDL_SCANCODE_X, SDLK_X, "x");
+
+    withMenuWindow([&](SDL_Window* window) {
+        BookmarkPage page(window, store, true);
+        pushKey(window, SDL_SCANCODE_C, SDLK_C, true, SDL_KMOD_NONE, true);
+        page.draw();
+        pushKey(window, SDL_SCANCODE_C, SDLK_C, false);
+        page.draw();
+        page.drain();
+        expect(page.onPage() && !page.cancel, "C held when Extras opens sends no Back");
+
+        page.edit();
+        page.draw();
+        expect(page.editing() && ImGui::GetIO().WantTextInput, "Extras bookmark edit is established");
+        page.type(SDL_SCANCODE_C, SDLK_C, "c");
+        page.drain();
+        expect(page.stayedActive && !strcmp(page.field.name, "c"), "held C types in the bookmark name");
+        for (bool down : {true, false}) {
+            pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, down);
+            page.draw();
+        }
+        page.drain();
+        expect(!page.editing() && !ImGui::GetIO().WantTextInput && !SDL_TextInputActive(window),
+               "Enter ends the Extras bookmark edit");
+        page.draw(); // A held key could now become Back even before its first repeat.
+        page.drain();
+        expect(page.onPage() && !page.cancel, "held C after Enter sends no Back in Extras");
+        pushKey(window, SDL_SCANCODE_C, SDLK_C, true, SDL_KMOD_NONE, true);
+        page.draw();
+        page.drain();
+        expect(page.onPage() && !page.cancel, "repeated C after Enter sends no Back in Extras");
+        pushKey(window, SDL_SCANCODE_C, SDLK_C, false);
+        page.draw();
+        page.drain();
+        expect(page.onPage() && !page.cancel, "releasing the typing C stays on the bookmark page");
+        for (bool down : {true, false}) {
+            pushKey(window, SDL_SCANCODE_C, SDLK_C, down);
+            page.draw();
+        }
+        page.drain();
+        expect(page.backs == 1 && !page.field.id && !page.field.leaving && menu::opt::inCategory(menu::EXTRAS),
+               "fresh C goes Back exactly once to the Extras bookmark list");
+        for (bool down : {true, false}) {
+            pushKey(window, SDL_SCANCODE_X, SDLK_X, down);
+            page.draw();
+        }
+        page.draw();
+        page.drain();
+        expect(page.confirm && page.onPage(), "X confirms outside editing and reopens the Extras bookmark");
+    });
+
+    withMenuGamepad("Extras bookmark fixture", [&](SDL_Window* window, SDL_Joystick* joystick) {
+        BookmarkPage page(window, store);
+        page.edit();
+        for (bool down : {true, false}) {
+            expect(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_EAST, down), "set Extras controller Back");
+            SDL_UpdateJoysticks();
+            page.draw();
+        }
+        page.drain();
+        expect(page.backs == 1 && page.onPage() && !page.editing() && !SDL_TextInputActive(window),
+               "controller Back cancels editing and stays on the Extras bookmark page");
+    });
+    menu::opt::categorySections = std::move(categorySections);
+    menu::opt::lastCategories = std::move(lastCategories);
+}
+#endif
 
 ImGuiID openResetQuestion(const StatesPage& page) {
     // The first Up can just reveal the cursor. Wrap from Save states to Quit, then Reset.
@@ -12267,18 +12429,25 @@ struct ShadersPage {
         expect(page ? shown() : draw() == menu::STATES,
                page ? "F1 opens the menu at Shaders again" : "F1 opens the menu on the commands again");
     }
-    // The Delete button of the first saved entry in Recommended's list.
-    void askDelete() const {
+    // Open Recommended's list and press what `label` names on the line of saved entry `entry`.
+    void pressSaved(int entry, const std::string& label) const {
         confirm();
         draw();
         expect(!GImGui->OpenPopupStack.empty(), "confirm opens the Recommended list");
         if (GImGui->OpenPopupStack.empty()) return;
-        const int entry = 0;
         const ImGuiID saved = GImGui->OpenPopupStack.back().Window->GetID("saved");
-        ImGui::ActivateItemByID(ImHashStr(tr("Delete"), 0, ImHashData(&entry, sizeof entry, saved)));
+        ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, ImHashData(&entry, sizeof entry, saved)));
         draw();
         draw();
+    }
+    // The Delete button of the first saved entry in Recommended's list.
+    void askDelete() const {
+        pressSaved(0, tr("Delete"));
         expect(modalOpen("##delete-slang-preset"), "Delete asks about the saved entry");
+    }
+    void chooseSaved(int entry, const char* name) const {
+        pressSaved(entry, std::string("##") + name);
+        expect(GImGui->OpenPopupStack.empty(), (std::string("choosing ") + name + " closes the Recommended list").c_str());
     }
     void nameNew() const {
         tap(SDL_SCANCODE_DOWN, SDLK_DOWN);
@@ -12388,6 +12557,99 @@ void checkShadersReopen() {
     shaderChainEdit(previousChain);
     std::filesystem::remove_all(folder, error);
     expect(!error && !std::filesystem::exists(folder), "remove the shader folder");
+}
+
+// The red line under Recommended: a saved entry was chosen whose file is not in the shader folder. It goes when
+// that entry leaves the list, when its file is in the folder and when another preset is chosen.
+void checkSavedFileMissing() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode", "menu_reopen", "present_shader_dir", "present_shader", "present_shader_params",
+                            "present_shader_preset_params", "present_shader_native", "present_shader_user_selection",
+                            "present_shader_user_preset_0", "present_shader_user_preset_1"};
+    const std::string root = "build/ui-search-shaders-" + uniqueScratchSuffix();
+    const std::string folder = root + "/first", other = root + "/second";
+    const std::string kept = folder + "/kept.slangp", lost = folder + "/lost.slangp", elsewhere = other + "/lost.slangp";
+    std::error_code error;
+    expect(std::filesystem::create_directories(folder, error) && std::filesystem::create_directories(other, error) &&
+               SDL_SaveFile(kept.c_str(), "", 0) && SDL_SaveFile(elsewhere.c_str(), "", 0),
+           "create two shader folders, a saved entry's file in each");
+    const int available = compilerAvailable;
+    const char* path = shaderChainPath();
+    shaderChainEdit(0);
+    const int previousChain = path != shaderChainPath();
+    const std::string previousPath = shaderChainPath();
+    settingsSet("menu_mode", "full");
+    settingsSetInt("menu_reopen", 0);
+    compilerAvailable = 1;
+
+    // Two entries, so that the row stays when one is taken out.
+    const auto entry = [](const char* name, const std::string& file) {
+        return std::string("1\t") + name + "\t" + file + "\t\t0";
+    };
+    const auto withPage = [&](const std::string& lostFile, auto check) {
+        settingsSet("present_shader_dir", folder.c_str());
+        settingsShaderPresetSelect(nullptr);
+        settingsSet("present_shader_user_preset_0", entry("Kept", kept).c_str());
+        settingsSet("present_shader_user_preset_1", entry("Lost", lostFile).c_str());
+        shaderChainEdit(0);
+        shaderChainSetPath("");
+        withMenuWindow([&](SDL_Window* window) {
+            const ShadersPage page{window};
+            page.open();
+            check(page);
+            opt::jump = {};
+            opt::opened(false);
+            resetSearchTestMenu();
+        });
+    };
+    const auto says = [](const ShadersPage& page) {
+        page.draw();
+        const std::string line = tr("The saved slang preset's file is missing from the shader folder.");
+        return packed(menuText(page.window)).find(packed(line)) != std::string::npos;
+    };
+    const auto chooseLost = [&](const ShadersPage& page) {
+        page.chooseSaved(1, "Lost");
+        expect(says(page), "choosing a saved entry whose file is not in the shader folder says so");
+    };
+
+    withPage(lost, [&](const ShadersPage& page) {
+        expect(!says(page), "no missing-file line before a saved entry is chosen");
+        chooseLost(page);
+        // Taken out as a delete does it: the entries after it move up.
+        settingsSet("present_shader_user_preset_0", entry("Lost", lost).c_str());
+        settingsUnset("present_shader_user_preset_1");
+        expect(says(page), "the missing-file line stays when another entry leaves the list");
+    });
+    withPage(lost, [&](const ShadersPage& page) {
+        chooseLost(page);
+        expect(SDL_SaveFile(lost.c_str(), "", 0), "write the missing file");
+        expect(!says(page), "the missing-file line goes when the file is back");
+        expect(SDL_RemovePath(lost.c_str()), "remove the file again");
+    });
+    withPage(elsewhere, [&](const ShadersPage& page) {
+        chooseLost(page);
+        settingsSet("present_shader_dir", other.c_str());
+        expect(!says(page), "the missing-file line goes when the shader folder is the one that holds the file");
+    });
+    withPage(lost, [&](const ShadersPage& page) {
+        chooseLost(page);
+        settingsUnset("present_shader_user_preset_1");
+        expect(!says(page), "the missing-file line goes when its entry leaves the list");
+    });
+    withPage(lost, [&](const ShadersPage& page) {
+        chooseLost(page);
+        page.chooseSaved(0, "Kept");
+        expect(!says(page), "the missing-file line goes when another entry is chosen");
+        shaderChainEdit(0); // (the page's last rows are the movies')
+        expect(kept == shaderChainPath(), "the other entry's file is the picture's shader");
+    });
+
+    compilerAvailable = available;
+    shaderChainEdit(0);
+    shaderChainSetPath(previousPath.c_str());
+    shaderChainEdit(previousChain);
+    std::filesystem::remove_all(root, error);
+    expect(!error && !std::filesystem::exists(root), "remove the two folders of saved entries' files");
 }
 
 // See the picture: with none of the folder's presets in use, the arrows start in the Subfolder row's subfolder.
@@ -15128,6 +15390,9 @@ int main(int argc, char** argv) {
         checkCategorySwitchResetsPane();
         checkSearchShortcuts();
         checkSearchFirstLetters();
+#ifdef XG_UI_SEARCH_EXTRAS
+        checkExtrasTypingKeys(scratch);
+#endif
         checkSearchHeldStart();
         checkSearchHeldR1();
         checkSearchHeadingReset();
@@ -15156,6 +15421,7 @@ int main(int argc, char** argv) {
         checkOtherVersionsStates();
         checkStatesReopen();
         checkShadersReopen();
+        checkSavedFileMissing();
         checkShaderLook();
         checkPreviewPlace();
         checkPreviewKeys();
@@ -15235,6 +15501,9 @@ int main(int argc, char** argv) {
     checkCategorySwitchResetsPane();
     checkSearchShortcuts();
     checkSearchFirstLetters();
+#ifdef XG_UI_SEARCH_EXTRAS
+    checkExtrasTypingKeys(scratch);
+#endif
     checkSearchHeldStart();
     checkSearchHeldR1();
     checkSearchHeadingReset();

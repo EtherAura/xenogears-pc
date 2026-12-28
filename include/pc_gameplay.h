@@ -17,8 +17,8 @@ int pcGameplayFieldFrameVBlanks(int native);
 int pcGameplayField60(void);
 int pcGameplayField60Slow(void);
 /* A 60 Hz field frame of a 20 or 15 fps room: the sprites' speed and gravity
- * keep more bits (engine/src/main/sprite_actor.c), set and cleared within one
- * field frame (engine/src/field/f_80072140.c). */
+ * keep more bits (engine/src/main/sprite_actor.c). Set at a field frame's start
+ * and cleared at its end (engine/src/field/f_80072140.c) or by the soft reset. */
 void pcGameplaySetSpritePrecise(int on);
 int pcGameplaySpritePrecise(void);
 /* The Enhanced engine's 60 Hz world map (worldmap60, XG_WORLDMAP60;

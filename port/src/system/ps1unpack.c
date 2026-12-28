@@ -14,6 +14,7 @@ static const char unknown[] = "This save state is packed in a way the port does 
 typedef struct {
     Ps1StateBytes bytes; /* size is charged even on failure */
     size_t used;         /* input through the trailer of this stream alone */
+    int badHeader;
 } Decoded;
 
 typedef struct {
@@ -32,6 +33,10 @@ static uint32_t rd32(const uint8_t* p) {
 
 static int gzipStart(const uint8_t* p, size_t n) {
     return n >= 2 && p[0] == 0x1F && p[1] == 0x8B;
+}
+
+static int gzipPrefix(const uint8_t* p, size_t n) {
+    return gzipStart(p, n) && (n < 3 || p[2] == 8) && (n < 4 || !(p[3] & 0xE0));
 }
 
 static int zlibStart(const uint8_t* p, size_t n) {
@@ -62,8 +67,8 @@ static const char* deflateBody(const uint8_t* p, size_t n, size_t limit, Decoded
 /* RFC 1952. Leave space for the trailer at every step. */
 static const char* gzipHeader(const uint8_t* p, size_t n, size_t* start) {
     if (n < 10 + 8) return ps1Cut;
+    if (!gzipPrefix(p, n)) return ps1Unreadable;
     unsigned flags = p[3];
-    if (p[0] != 0x1F || p[1] != 0x8B || p[2] != 8 || (flags & 0xE0)) return ps1Unreadable;
     size_t at = 10, end = n - 8;
     if (flags & 4) { /* extra */
         if (end - at < 2) return ps1Cut;
@@ -92,7 +97,11 @@ static const char* gzipHeader(const uint8_t* p, size_t n, size_t* start) {
 static const char* gzipMember(const uint8_t* p, size_t n, size_t limit, Decoded* out) {
     size_t start;
     const char* why = gzipHeader(p, n, &start);
-    if (why) return why;
+    if (why) {
+        /* A short header is still evidence unless a field already rules it out. */
+        out->badHeader = why == ps1Unreadable || !gzipPrefix(p, n);
+        return why;
+    }
     why = deflateBody(p + start, n - start, limit, out);
     if (why) return why;
     size_t at = start + out->used;
@@ -182,7 +191,7 @@ typedef struct {
     size_t start, end;
     Ps1StateBytes bytes;
     const char* why;
-    int continuation;
+    int stray, continuation;
 } Piece;
 
 typedef struct {
@@ -216,6 +225,7 @@ static Piece* unpackAt(Layer* layer, const Packing* format, size_t at, size_t li
     piece->why = format->decode(layer->file->data + at, layer->file->size - at, limit, &out);
     budget->left -= out.bytes.size;
     piece->end = at + out.used;
+    piece->stray = at && (out.badHeader || (format->starts == zlibStart && !out.used));
     if (!piece->why) {
         /* Keep only the actual output while looking for later streams. */
         uint8_t* data = realloc(out.bytes.data, out.bytes.size ? out.bytes.size : 1);
@@ -228,8 +238,11 @@ static Piece* unpackAt(Layer* layer, const Packing* format, size_t at, size_t li
 
 /* A state packed in pieces may have a size or padding between streams.
  * Follow the consumed input past the prefix, stopping at ordinary padding.
- * A single piece stays in the layer. Only a join needs a new allocation. */
-static const char* join(Layer* layer, Piece* first, Ps1StateBytes* joined, unsigned* count) {
+ * A single piece stays in the layer. Only a join needs a new allocation.
+ * The search can check an interrupted run for memory and keep the reason
+ * for stopping. Whole-file unpacking (stopped == NULL) needs every piece. */
+static const char* join(Layer* layer, Piece* first, Ps1StateBytes* joined, unsigned* count,
+                        const char** stopped) {
     Piece* pieces[MAX_STREAMS] = {first};
     const Ps1StateBytes* file = layer->file;
     const Packing* format = first->format;
@@ -239,23 +252,32 @@ static const char* join(Layer* layer, Piece* first, Ps1StateBytes* joined, unsig
     const char* blocked = NULL;
     for (size_t at = end; at < file->size && at - end <= GAP; at++) {
         if (!format->starts(file->data + at, file->size - at)) continue;
-        if (total == PS1_STATE_LIMIT) return ps1TooLarge;
+        if (total == PS1_STATE_LIMIT) {
+            blocked = ps1TooLarge;
+            break;
+        }
         Piece* next = unpackAt(layer, format, at, PS1_STATE_LIMIT - total);
-        if (!next) return unknown;
+        if (!next) {
+            blocked = unknown;
+            break;
+        }
         if (next->why) {
             if (next->why == ps1TooLarge) blocked = next->why;
             continue;
         }
+        if (next->bytes.size > PS1_STATE_LIMIT - total) {
+            blocked = ps1TooLarge;
+            break;
+        }
         blocked = NULL;
-        if (next->bytes.size > PS1_STATE_LIMIT - total) return ps1TooLarge;
         pieces[(*count)++] = next;
         next->continuation = 1;
         total += next->bytes.size;
         end = next->end;
         at = end - 1;
     }
-    if (blocked) return blocked;
-    if (*count == 1) return NULL;
+    if (*count == 1 || (blocked && !stopped)) return blocked;
+    if (stopped) *stopped = blocked;
     joined->data = malloc(total ? total : 1);
     if (!joined->data) return ps1Unreadable;
     for (unsigned i = 0; i < *count; i++) {
@@ -276,7 +298,7 @@ const char* ps1StateUnpack(Ps1StateBytes* file) {
     const char* why = first->why;
     Ps1StateBytes joined = {0};
     unsigned count;
-    if (!why) why = join(&layer, first, &joined, &count);
+    if (!why) why = join(&layer, first, &joined, &count, NULL);
     if (!why) {
         free(file->data);
         if (count == 1) {
@@ -288,45 +310,66 @@ const char* ps1StateUnpack(Ps1StateBytes* file) {
     return why;
 }
 
-/* Stored blocks can expose enough consecutive program bytes for a vote
- * even though block headers interrupt the rest of RAM. Don't let that
- * apparent plain copy bypass the trailer checks or the nesting limit.
- * Only walk block lengths up to the apparent start of RAM here, never
- * inflate a third layer. A stray magic number alone proves nothing. */
-static int insideStoredData(const Ps1StateBytes* file, size_t offset) {
-    for (size_t i = 0; i < offset && i < PREFIX; i++) {
-        const uint8_t* p = file->data + i;
-        size_t n = file->size - i;
-        if (zstdStart(p, n)) {
-            ZSTD_FrameHeader header;
-            if (ZSTD_getFrameHeader(&header, p, n) != 0) continue;
-            size_t at = header.headerSize;
-            while (at < offset - i && at + 3 <= n) {
-                unsigned block = rd16(p + at) | (unsigned)p[at + 2] << 16;
-                unsigned type = (block >> 1) & 3;
-                if (type == 3 || (block >> 3) > header.blockSizeMax) break;
-                at += 3 + (type == 1 ? 1 : block >> 3);
-                if (at > offset - i && type == 0) return 1; /* raw */
-                if (block & 1) break;
+/* Walk lengths only, never inflate a third layer. If this piece ends
+ * before the program, give the caller the position past its trailer. */
+static int storedPiece(const uint8_t* p, size_t n, size_t program, size_t* used) {
+    if (zstdStart(p, n)) {
+        ZSTD_FrameHeader header;
+        if (ZSTD_getFrameHeader(&header, p, n) != 0) return 0;
+        size_t at = header.headerSize;
+        while (at <= program && at + 3 <= n) {
+            unsigned block = rd16(p + at) | (unsigned)p[at + 2] << 16;
+            unsigned type = (block >> 1) & 3;
+            unsigned len = block >> 3;
+            if (type == 3 || len > header.blockSizeMax) break;
+            at += 3 + (type == 1 ? 1 : len);
+            if (at > program && type == 0 && len) return 1; /* raw */
+            if (block & 1) {
+                *used = at + (header.checksumFlag ? 4 : 0);
+                break;
             }
-            continue;
         }
-        size_t at = 2;
-        if (gzipStart(p, n)) {
-            if (gzipHeader(p, n, &at)) continue;
-        } else {
-            /* Even a bad FCHECK or a dictionary we cannot use may leave
-             * the program visible after the header. */
-            if (p[0] != 0x78) continue;
-            if (p[1] & 0x20) at += 4;
+        return 0;
+    }
+    size_t at = 2, trailer = 4;
+    if (gzipStart(p, n)) {
+        if (gzipHeader(p, n, &at)) return 0;
+        trailer = 8;
+    } else {
+        /* Even a bad FCHECK or a dictionary we cannot use may leave
+         * the program visible after the header. */
+        if (n < 2 || p[0] != 0x78) return 0;
+        if (p[1] & 0x20) at += 4;
+    }
+    while (at <= program && at + 5 <= n && (p[at] & 6) == 0) {
+        unsigned len = rd16(p + at + 1);
+        if (len + rd16(p + at + 3) != 65535) break;
+        int last = p[at] & 1;
+        at += 5 + len;
+        if (at > program && len) return 1;
+        if (last) {
+            *used = at + trailer;
+            break;
         }
-        while (at < offset - i && at + 5 <= n && (p[at] & 6) == 0) {
-            unsigned len = rd16(p + at + 1);
-            if (len + rd16(p + at + 3) != 65535) break;
-            int last = p[at] & 1;
-            at += 5 + len;
-            if (at > offset - i) return 1;
-            if (last) break;
+    }
+    return 0;
+}
+
+/* A stored block must reach the visible program to disqualify plain RAM.
+ * The program may be in a later piece beyond the header search window.
+ * Follow only the same signature within a gap of a complete piece. */
+static int insideStoredData(const Ps1StateBytes* file, size_t offset, uint32_t loadAddress) {
+    size_t program = offset + (loadAddress & (PS1_RAM_SIZE - 1));
+    for (size_t i = 0; i < offset && i < PREFIX; i++) {
+        size_t through = i;
+        for (size_t at = i; at <= through && at < program;) {
+            size_t used = 0;
+            if (file->data[at] == file->data[i] &&
+                storedPiece(file->data + at, file->size - at, program - at, &used)) return 1;
+            if (used) {
+                at += used;
+                through = at + GAP;
+            } else at++;
         }
     }
     return 0;
@@ -351,7 +394,7 @@ static int probe(Search* search, const Ps1StateBytes* bytes) {
                                           search->programSize, search->loadAddress);
     if (memory.ram) {
         size_t offset = (size_t)(memory.ram - bytes->data);
-        if (insideStoredData(bytes, offset)) return 0;
+        if (insideStoredData(bytes, offset, search->loadAddress)) return 0;
         search->reason = ps1StateFacts(memory.ram, PS1_RAM_SIZE, search->out);
         if (!search->reason) {
             memcpy(search->out->packing, search->path, sizeof search->path);
@@ -388,8 +431,7 @@ static int streams(Search* search, const Ps1StateBytes* file, unsigned depth) {
         Piece* piece = unpackAt(&layer, format, at, PS1_STATE_LIMIT);
         if (!piece) break;
         if (piece->why) {
-            if (!search->damaged && (!at || piece->end > at || format->starts != zlibStart))
-                search->damaged = piece->why;
+            if (!search->damaged && !piece->stray) search->damaged = piece->why;
             at++;
             continue;
         }
@@ -404,17 +446,25 @@ static int streams(Search* search, const Ps1StateBytes* file, unsigned depth) {
         if (first->why || first->continuation) continue;
         Ps1StateBytes joined = {0};
         unsigned count;
-        const char* why = join(&layer, first, &joined, &count);
+        const char* stopped = NULL;
+        const char* why = join(&layer, first, &joined, &count, &stopped);
         if (why) {
             search->damaged = why;
             continue;
         }
         if (count == 1) continue;
+        const char* reason = search->reason;
         *how = (Ps1Packing){first->format->name, first->start, count};
         done = probe(search, &joined);
         if (!done && !depth) done = streams(search, &joined, 1);
         free(joined.data);
         if (done) goto finish;
+        if (stopped) {
+            /* A partial run can look cut short. Keep the original refusal
+             * unless the extra probe identified the memory. */
+            search->reason = reason;
+            search->damaged = stopped;
+        }
     }
 
     if (!depth) {

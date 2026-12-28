@@ -928,7 +928,7 @@ void pcBattleEnemyInfo(void) {
     s32 i;
     s32 j;
 
-    versus = pcVersusSession() == PC_VERSUS_IN;
+    versus = pcVersusSession() == PC_VERSUS_IN && !pcArenaMatchSolo();
     if (!versus) {
         turnOrderPicture(); /* whatever the window's option says */
     }

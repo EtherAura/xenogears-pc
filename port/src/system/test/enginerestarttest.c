@@ -2,7 +2,32 @@
  * the arguments and the variables of the new process, for a change of engine, the setup screen again, the other
  * release's setup screen and an update. Each is really started: this test once more, which writes down what it was
  * given and ends. */
+#if defined(PLATFORM_PC) && defined(__linux__) && !defined(__ANDROID__)
+#define _GNU_SOURCE 1
+#include <sched.h>
+
+/* Exercise coresPlace with a simulated calling thread, independent of the host's CPUs. */
+static cpu_set_t currentMask, spawnMask;
+static int setAffinity(pid_t thread, size_t size, const cpu_set_t* mask) {
+    if (thread != 0 || size != sizeof currentMask) return -1;
+    currentMask = *mask;
+    return 0;
+}
+#define sched_setaffinity setAffinity
+#include "../cores.c"
+#undef sched_setaffinity
+#undef _POSIX_C_SOURCE /* engine.c sets its own after the GNU CPU macros above */
+
+/* Record what a child inherits at creation, even when simulating a failed start. */
+static int failSpawn;
+static SDL_Process* spawn(SDL_PropertiesID props) {
+    spawnMask = currentMask;
+    return failSpawn ? NULL : SDL_CreateProcessWithProperties(props);
+}
+#define SDL_CreateProcessWithProperties spawn
+#endif
 #include "../engine.c"
+#undef SDL_CreateProcessWithProperties
 
 static int checks, failures;
 #include "test/check.h"
@@ -149,6 +174,41 @@ int main(int argc, char** argv) {
     /* An update's start. */
     launch(ARGS("--menu", "--extras", "My Disc.cue"));
     GIVEN(self, "--extras|My Disc.cue| original - -");
+
+#if defined(PLATFORM_PC) && defined(__linux__) && !defined(__ANDROID__)
+    /* The pin and the launch mask both include CPUs above 63. */
+    cpu_set_t game, restricted, original;
+    CPU_ZERO(&game);
+    CPU_SET(2, &game);
+    CPU_SET(67, &game);
+    CPU_ZERO(&restricted);
+    CPU_SET(9, &restricted);
+    CPU_SET(73, &restricted);
+    CPU_OR(&original, &game, &restricted);
+    startMask = original;
+    currentMask = fastMask = game;
+    pinnedToFast = 1;
+    launch(ARGS("My Disc.cue"));
+    CHECK(engineRestart(ENGINE_ENHANCED) == 1);
+    EXPECT(CPU_EQUAL(&currentMask, &game));
+    GIVEN(asked, "My Disc.cue| enhanced - -");
+    EXPECT(CPU_EQUAL(&spawnMask, &original));
+    EXPECT(CPU_EQUAL(&currentMask, &game));
+
+    failSpawn = 1;
+    CPU_ZERO(&spawnMask);
+    EXPECT(engineStartAfter(asked) == 0);
+    EXPECT(CPU_EQUAL(&spawnMask, &original));
+    EXPECT(CPU_EQUAL(&currentMask, &game));
+
+    /* With no game pin, leave the launcher's own restriction alone. */
+    failSpawn = 0;
+    pinnedToFast = 0;
+    currentMask = restricted;
+    GIVEN(asked, "My Disc.cue| enhanced - -");
+    EXPECT(CPU_EQUAL(&spawnMask, &restricted));
+    EXPECT(CPU_EQUAL(&currentMask, &restricted));
+#endif
 
     if (failures == 0) printf("enginerestarttest: %d checks passed\n", checks);
     return failures != 0;

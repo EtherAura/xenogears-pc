@@ -1306,7 +1306,7 @@ int pcVersusPartyGearTextureSlot(int slot) {
 }
 
 int pcVersusPartyExitEnabled(void) {
-    return partyGearRulesActive() && (pcArenaRosterActive() ? pcArenaRosterExitGear() : pcVersusExitGearSetting());
+    return partyGearRulesActive() && (pcArenaRosterActive() ? pcArenaRosterExitGear() : pcArenaMatchGear(PC_GEAR_EXIT));
 }
 
 static int partyGearSlot(int slot) {
@@ -1320,7 +1320,7 @@ int pcVersusPartyCanExitGear(int slot) {
 static int partyCanCallGear(int slot) {
     sBattleEntity* entity = &battleEntities.m0_entities[slot];
     return !(battleConfigs[requestedBattleConfig * 0x20 + 1] & 0x40) &&
-           (pcArenaRosterActive() ? pcArenaRosterCallGear() : pcVersusCallGearSetting()) &&
+           (pcArenaRosterActive() ? pcArenaRosterCallGear() : pcArenaMatchGear(PC_GEAR_CALL)) &&
            entity->m0_base.mA0_gearNum < 20 && entity->mA4_gear.m60_hp > 0;
 }
 
@@ -2261,29 +2261,32 @@ int pcVersusChooseMonsterTurn(u8 entity, s32 status) {
 /* battleMain, before it copies its config: a versus battle's checkpoint and
  * formation (as battleDebugSelector loads a table). */
 void pcVersusBattleSetup(void) {
+    PcArenaFight fight;
     s32 i;
     s32 c;
-    s32 dir;
-    s32 sub;
-    s32 file;
-    s32 size;
-    u8* buf;
 
     if (!pcVersusCheckpoint()) {
         pcVersusMirrorSetup(); /* not a versus battle: no mirror match either */
         return;
     }
-    getCurrentDirectory(&dir, &sub);
-    setCurrentDirectory(0x20, 3);
-    file = pcVersusTable() + 7;
-    size = getFileSizeAligned(file);
-    buf = allocateBattleHeap(size, 1);
-    readFile(file, buf, 0, 0x80);
-    waitReadCompletion(0);
-    __builtin_memcpy(battleConfigs, buf, 0x200);
-    freeHeap(buf);
-    setCurrentDirectory(dir, sub);
-    requestedBattleConfig = pcVersusConfig();
+    if (pcArenaMatchFight(&fight)) {
+        __builtin_memset(battleConfigs, 0, 0x200);
+        __builtin_memcpy(battleConfigs, fight.config, sizeof fight.config);
+        requestedBattleConfig = 0;
+    } else {
+        s32 dir, sub;
+        getCurrentDirectory(&dir, &sub);
+        setCurrentDirectory(0x20, 3);
+        s32 file = pcVersusTable() + 7;
+        s32 size = getFileSizeAligned(file);
+        u8* buf = allocateBattleHeap(size, 1);
+        readFile(file, buf, 0, 0x80);
+        waitReadCompletion(0);
+        __builtin_memcpy(battleConfigs, buf, 0x200);
+        freeHeap(buf);
+        setCurrentDirectory(dir, sub);
+        requestedBattleConfig = pcVersusConfig();
+    }
     if (pcArenaApplyMatchParty()) {
         /* A story formation can force a substitute Gear party. */
         battleConfigs[requestedBattleConfig * 0x20 + 1] &= ~0x10;
@@ -2394,7 +2397,7 @@ void pcVersusRosterSpaceTeams(void) {
     if (pcVersusSession() != PC_VERSUS_IN) return;
     slots = battleMechaInitData->m4_slotPositions;
     if (!pcArenaRosterActive()) {
-        if (!pcVersusGears() && !pcVersusCallGearSetting()) return;
+        if (!pcArenaMatchGear(PC_GEAR_RIDE | PC_GEAR_CALL)) return;
         const u8* config = battleConfigs + requestedBattleConfig * 0x20;
         if (pcVersusMirror() && config[2] == 71) {
             /* The Ethos transport has no native Gear positions. Keep the
@@ -2450,9 +2453,13 @@ void pcVersusRosterSpaceTeams(void) {
 
 /* Retail story scripts can force a turn on a fixed slot or modify the
  * encounter's commands and layout. A custom match keeps the agreed setup.
- * PC selectors mean the opposing team in an enemy match. */
+ * PC selectors mean the opposing team in an enemy match. An op that picks one
+ * fighter leaves out the disabled, and with op[2] 0 the exempt; a count or a
+ * mask takes both. */
 int pcVersusRosterTargetOp(const u8* op, int actor) {
     s32 other;
+    s32 out = 0xC002; /* the status that leaves a fighter out */
+    s32 exempt = 0;   /* the second status that does */
     s32 gear = 0;
     s32 rowMode = 0;
     s32 all = 0;
@@ -2476,12 +2483,14 @@ int pcVersusRosterTargetOp(const u8* op, int actor) {
     case 0x4B: other = 0; gear = 1; break;
     case 0x58: case 0x59:
         other = op[0] == 0x58; gear = -1; countOnly = 1; break;
-    case 0x65: case 0x66:
-        other = op[0] == 0x65; gear = -1; all = 1; break;
+    case 0x65: case 0x66: /* op[2]: 1 in Gears only, 2 on foot only, else all */
+        other = op[0] == 0x65; gear = op[2] == 1 ? 1 : op[2] == 2 ? 0 : -1; all = 1; break;
     default:
         return 0;
     }
     if (op[1] >= (countOnly ? 16 : 8)) return 1;
+    if (countOnly || all) out = 0xC000;
+    else if (op[2] == 0) exempt = 0x20;
     for (i = pcArenaRosterMixed() ? 0 : 3; i < 11; i++) {
         s32 own = pcArenaRosterSide(actor + 3) == pcArenaRosterSide(i);
         s32 sameRow = battleVisualEntities[actor + 3].m0_positionSlot == battleVisualEntities[i].m0_positionSlot;
@@ -2491,7 +2500,8 @@ int pcVersusRosterTargetOp(const u8* op, int actor) {
         if (own == other || (gear >= 0 && gear != inGear) ||
             (rowMode != 0 && sameRow != (rowMode > 0)) ||
             !isBattleSlotFilled.m0_isBattleSlotFilled[i] ||
-            battleVisualEntities[i].m3_hidden || (status & 0xC002)) continue;
+            battleVisualEntities[i].m3_hidden || (status & out) ||
+            (battleEntities.m0_entities[i].m0_base.m84_statusFlags2[0] & exempt)) continue;
         pool[n++] = characterIdToTargetBitmask(i);
         mask |= pool[n - 1];
     }
@@ -2626,7 +2636,9 @@ void pcVersusBattleOver(void) {
     r = performAttackSub3_var0.m2_battleRunningVar1;
     lastResult = r;
     end = pcVersusEnding(r);
-    word(line, end.line);
+    if (!pcArenaFightEnding(line, sizeof line, r)) {
+        word(line, end.line);
+    }
     line[LABEL - 1] = 0;
     pcArenaLog("versus battle over: window 0 %s", battleVar1 != NULL && !battleVar1->mB0_isDialogWindowInitialized[WINDOW] &&
                                                      !battleVar1->mB8_isDialogWindowInitialized2[WINDOW] ? "free" : "busy");

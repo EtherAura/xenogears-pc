@@ -1078,9 +1078,16 @@ static void jobInstall(Entry* e, Job* j, int gameThread) {
     else if (j->found) { invalid(j->path,j->key); if (j->indexed==BEETLE_KIND) { ++bstats.invalid; ++beetleGeneration; } }
     else ++stats.misses;
 }
+/* The game thread can block on a loader both before checking the queue
+ * and when collecting the finished jobs. */
+static void lockJobsForLoad(void) {
+    cpuTimeBlocked(1);
+    SDL_LockMutex(jobLock);
+    cpuTimeBlocked(0);
+}
 static void poll(void) {
     if (!SDL_GetAtomicInt(&jobsReady)) return;
-    SDL_LockMutex(jobLock); Job* done=jobsDone; jobsDone=NULL; SDL_SetAtomicInt(&jobsReady,0); SDL_UnlockMutex(jobLock);
+    lockJobsForLoad(); Job* done=jobsDone; jobsDone=NULL; SDL_SetAtomicInt(&jobsReady,0); SDL_UnlockMutex(jobLock);
     while (done) {
         Job* j=done; done=j->next;
         Entry* e=&entries[j->slot];
@@ -1118,7 +1125,7 @@ static void pageWait(Entry* e) {
     Job* found=NULL;
     uint64_t t0=SDL_GetTicksNS(), deadline=t0+(roomWaitLimitNs-roomWaitNs);
     CPU_TIME_BEGIN(CPU_LOAD);
-    SDL_LockMutex(jobLock);
+    lockJobsForLoad();
     for (Job** at=&pagesTodo; *at; at=&(*at)->next)
         if ((*at)->slot==(int)(e-entries) && (*at)->serial==e->serial) { found=*at; *at=found->next; break; }
     if (found) {
@@ -1134,7 +1141,9 @@ static void pageWait(Entry* e) {
             for (Job* j=jobsDone; j; j=j->next) back|=j->slot==(int)(e-entries) && j->serial==e->serial;
             uint64_t now=SDL_GetTicksNS();
             if (back || now>=deadline) break;
+            cpuTimeBlocked(1);
             SDL_WaitConditionTimeout(jobFinished,jobLock,(Sint32)((deadline-now)/1000000u+1));
+            cpuTimeBlocked(0);
         }
         SDL_UnlockMutex(jobLock);
         poll();

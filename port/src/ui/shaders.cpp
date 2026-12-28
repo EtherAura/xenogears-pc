@@ -111,7 +111,7 @@ struct Library {
     int browseFor = -2;              // the index it last followed
 };
 Library lib;
-bool savedFileMissing;
+std::string missingEntry; // the saved entry chosen last whose file was not in the shader folder ("": none)
 
 // What Export slang preset did last, said while the saved entry stays chosen and as it was.
 struct ExportNote {
@@ -123,7 +123,7 @@ ExportNote exportNote;
 
 void clearSavedSelection() {
     settingsShaderPresetSelect(nullptr);
-    savedFileMissing = false;
+    missingEntry.clear();
     exportNote.entry.clear();
 }
 
@@ -583,10 +583,7 @@ void savedShaderDeleteDialog(const std::string& requested) {
         bool deletingSelection = settingsShaderPresetSelected(name.c_str());
         result = deleteSavedShader(name.c_str());
         if (result == DeleteShaderResult::Deleted) {
-            if (deletingSelection) {
-                savedFileMissing = false;
-                exportNote.entry.clear();
-            }
+            if (deletingSelection) exportNote.entry.clear();
             ImGui::CloseCurrentPopup();
         }
     }
@@ -598,6 +595,22 @@ void savedShaderDeleteDialog(const std::string& requested) {
         ImGui::PopStyleColor();
     }
     ImGui::EndPopup();
+}
+
+// The line of missingEntry, until the entry leaves the list, its file is in the folder or another preset is chosen.
+// The file is looked for only while the line stands.
+void missingEntryLine(const std::string& folder, const std::vector<SettingsShaderPreset>& entries) {
+    if (missingEntry.empty()) return;
+    const bool missing = std::any_of(entries.begin(), entries.end(), [&](const SettingsShaderPreset& entry) {
+        return missingEntry == entry.name && !savedShaderExists(folder, entry.file);
+    });
+    if (!missing) {
+        missingEntry.clear();
+        return;
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
+    textLines(N_("The saved slang preset's file is missing from the shader folder."));
+    ImGui::PopStyleColor();
 }
 
 void recommendedRow(bool available) {
@@ -679,11 +692,11 @@ void recommendedRow(bool available) {
             if (skin::comboItemName(entry.name, i, entrySelected) && available) {
                 SavedShaderResult result = chooseSavedShader(folder, entry);
                 if (result != SavedShaderResult::Missing) {
-                    savedFileMissing = false;
+                    missingEntry.clear();
                     inUse = -1;
                     selected = result == SavedShaderResult::Loaded && savedShaderInUse(folder, entry) ? &entry : nullptr;
                 } else {
-                    savedFileMissing = true;
+                    missingEntry = entry.name;
                 }
             }
             if (entrySelected) ImGui::SetItemDefaultFocus();
@@ -698,11 +711,7 @@ void recommendedRow(bool available) {
     }
     savedShaderControls(available && pictureShaderInUse(), folder, selected);
     savedShaderDeleteDialog(deleteName);
-    if (savedFileMissing) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
-        textLines(N_("The saved slang preset's file is missing from the shader folder."));
-        ImGui::PopStyleColor();
-    }
+    missingEntryLine(folder, saved.entries);
     if (inUse >= 0) hint("%s", tr(recommendedShader(inUse).about));
     if (inUse >= 0 && !recommendedAsSet(inUse)) {
         hint("Its parameters or picture differ from the recommended ones: Use its settings puts them back.");

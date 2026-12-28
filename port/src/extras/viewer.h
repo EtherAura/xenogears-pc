@@ -42,12 +42,27 @@
 #include "verbs.h"
 
 typedef struct XgDisc XgDisc; // disc.h
+#ifdef XG_UI_SEARCH_TEST
+struct SDL_Window;
+#endif
 
 namespace menu { class OptionHelp; }
 
 namespace extras {
 struct Bookmark;
 class View;
+
+#ifdef XG_UI_SEARCH_TEST
+class Bookmarks;
+struct SearchTestBookmark {
+    ImGuiID id;
+    const char* name;
+    bool leaving;
+};
+void searchTestOpenBookmark(Bookmarks store, const bool* keys);
+SearchTestBookmark searchTestBookmarkFrame(SDL_Window* window);
+void searchTestCloseBookmark();
+#endif
 
 // The part of the window a viewer draws in this frame (ImGui coordinates:
 // window pixels).

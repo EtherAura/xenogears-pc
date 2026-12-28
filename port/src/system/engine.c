@@ -74,6 +74,7 @@
 
 #include "engine.h"
 #include "android.h"
+#include "cores.h"
 #include "net.h"
 #include "settings.h"
 #include "system.h"
@@ -421,7 +422,11 @@ int engineStartAfter(const char* exe) {
         SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
         SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_INHERITED);
         SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_INHERITED);
+        /* Linux preserves the caller's affinity across exec. Pass on the launch mask,
+         * then restore the game thread's pin even if the start failed. */
+        hostLibraryThreadsAnywhere(1);
         SDL_Process* proc = SDL_CreateProcessWithProperties(props);
+        hostLibraryThreadsAnywhere(0);
         if (proc != NULL) {
             SDL_DestroyProcess(proc); /* it runs on; this process ends */
             ok = 1;

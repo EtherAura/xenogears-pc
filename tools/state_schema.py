@@ -64,7 +64,7 @@ Exit status in all modes
   2  Usage error."""
 from __future__ import annotations  # (deferred: the build runs this with the system's Python, 3.11 here)
 
-import argparse, bisect, contextlib, functools, gzip, io, json, os, re, shlex, shutil, struct, subprocess, sys
+import argparse, bisect, contextlib, functools, gc, gzip, io, json, os, re, shlex, shutil, struct, subprocess, sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -90,8 +90,7 @@ KEEP_ATTRS = {
 PARAM_TAGS = ("DW_TAG_formal_parameter", "DW_TAG_unspecified_parameters")
 # tools/engine_part.py's, in a part's section names (the Japanese release's parts: an image with both releases)
 PART_TAGS = {"original": "o", "enhanced": "e", "original-jp": "jo", "enhanced-jp": "je"}
-TAG_RE = re.compile(r"^0x([0-9a-f]+):(\s+)(DW_TAG_\w+|NULL)")
-ATTR_RE = re.compile(r"^\s+(DW_AT_\w+)\s+\((.*)\)\s*$")
+NUMBER_RE = re.compile(r"0x([0-9a-f]+)(?: \"(.*)\")?$")
 FIELD_TAG = re.compile(r"^m([0-9A-Fa-f]+)(?:_|$)")  # m1C_actor, and m15D8 (no name yet)
 ADDR_NAME = re.compile(r"^[DF]_([0-9A-Fa-f]{8})$")  # splat labels carry their retail address
 
@@ -641,7 +640,7 @@ def parse_value(v: str):
     """An attribute's value: a string, a reference (offset), a number, an address location, a flag."""
     if v.startswith('"'):
         return v[1:v.rindex('"')]
-    m = re.match(r"0x([0-9a-f]+)(?: \"(.*)\")?$", v)
+    m = NUMBER_RE.match(v)
     if m:
         return int(m.group(1), 16)
     # (an object at an offset into a block of merged globals: AArch64's clang merges a file's statics)
@@ -707,6 +706,16 @@ def place_names(name: str, build: str) -> str:
     return PLACE_NAME.sub(lambda p: f"({p.group(1)} at {dist_path(p.group(2), build)}", name) if " at /" in name else name
 
 
+def dump_entries(out):
+    """llvm-dwarfdump --debug-info's entries, each a string: "0000002a:   DW_TAG_member" (its offset, two blanks for each
+    level), then a line for each attribute, "                DW_AT_name\t(\"m1C_position\")"."""
+    rest = ""
+    while text := out.read(1 << 20):
+        *whole, rest = (rest + text).split("\n0x")
+        yield from whole
+    yield rest
+
+
 def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS, comp_dir: str | None = None) -> dict:
     """offset -> {tag, attrs, children, parent}; only the tags (keep) and attributes a schema needs, and only
     the compile units of this repository (the game C, the port) and of the build (the generated sources, gen/,
@@ -714,78 +723,86 @@ def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS, comp_dir: str 
     compile units compiled in that folder (one engine's of an image with both: --part)."""
     dies: dict[int, dict] = {}
     indexed = []  # (compile unit, entry) for retained DW_OP_addrx locations only
-    stack: list[tuple[int, int]] = []  # (depth, offset)
-    cur = None
+    stack: list[tuple[int, int, int | None]] = []  # (depth, offset or -1 if left out, the nearest kept: it or one above)
     skip_cu = False
     cu_off, cu_ours = None, True  # (comp_dir: the unit being read, and whether its folder was the one asked for)
     root, gen = str(ROOT), str(build)
+
+    @functools.lru_cache(maxsize=None)  # (a few hundred files, each named by thousands of entries)
+    def decl_file(value: str):
+        v = parse_value(value)
+        if not isinstance(v, str) or not v:
+            return v
+        if not v.startswith("/") and "../" in v:
+            # a build whose objects a compile cache shares (port/CMakeLists.txt XG_SHARED_OBJECTS): a
+            # declaration's file is from the repository through the build folder
+            v = str(ROOT / v)
+        if not v.startswith("/"):
+            # a build to hand out names its files from the repository (-ffile-prefix-map, port/CMakeLists.txt
+            # XG_DIST: "port/src/system/hw.c"): read as a development build's absolute names are, below
+            # (every test there looks for "/port/src/" and the like)
+            return "/" + v
+        # by its real path: a tree reached through a symbolic link (a worktree parked on another disk)
+        # names its files by the link, and ROOT and the build are resolved
+        return real_path(v)
+
     proc = subprocess.Popen([dwarfdump(), "--debug-info", str(exe)], stdout=subprocess.PIPE, text=True, bufsize=1 << 20)
-    for line in proc.stdout:
-        m = TAG_RE.match(line) if line.startswith("0x") else None  # (an entry's line; its attributes are indented)
-        if m:
-            depth = (len(m.group(2)) - 1) // 2
-            tag = m.group(3)
-            while stack and stack[-1][0] >= depth:
-                stack.pop()
-            if tag == "NULL":
-                cur = None
-                continue
-            off = int(m.group(1), 16)
-            if not cu_ours and not skip_cu and cu_off is not None:  # the unit's attributes are read: not this part's
-                skip_cu = True
-                dies.pop(cu_off, None)
-            if tag == "DW_TAG_compile_unit":
-                skip_cu = False
-                stack.clear()
-                cu_off, cu_ours = off, comp_dir is None
-            if skip_cu or tag not in keep or (tag in PARAM_TAGS and not (
-                    stack and dies.get(stack[-1][1], {}).get("tag") in ("DW_TAG_subprogram", "DW_TAG_subroutine_type"))):
-                # (a parameter only as a function's or a function type's own child: an inlined call's are not)
-                cur = None
-                stack.append((depth, -1))
-                continue
-            parent = next((o for d, o in reversed(stack) if o >= 0), None)
-            cur = {"tag": tag, "attrs": {}, "children": [], "parent": parent}
-            dies[off] = cur
-            if parent is not None and parent in dies:
-                dies[parent]["children"].append(off)
-            stack.append((depth, off))
+    for entry in dump_entries(proc.stdout):
+        # (3.6 million for one engine, 20 million lines: only the kept ones' are looked at, and without regular expressions)
+        head, _, attributes = entry.partition("\n")
+        offset, _, name = head.partition(":")
+        tag = name.strip()
+        if not tag.startswith("DW_TAG_"):  # (NULL, a list's end, or a unit's header)
             continue
-        if cur is None:
+        off = int(offset, 16)
+        if not cu_ours and not skip_cu and cu_off is not None:  # the unit's attributes are read: not this part's
+            skip_cu = True
+            dies.pop(cu_off, None)
+        unit = tag == "DW_TAG_compile_unit"
+        if unit:
+            skip_cu = False
+            stack.clear()
+            cu_off, cu_ours = off, comp_dir is None
+        if skip_cu:
             continue
-        a = ATTR_RE.match(line)
-        if a and a.group(1) in KEEP_ATTRS:
-            v = parse_value(a.group(2))
-            if a.group(1) in ("DW_AT_decl_file", "DW_AT_name") and isinstance(v, str) and not v.startswith("/") \
-                    and "../" in v and (a.group(1) == "DW_AT_decl_file" or cur["tag"] == "DW_TAG_compile_unit"):
-                # a build whose objects a compile cache shares (port/CMakeLists.txt XG_SHARED_OBJECTS): a unit's
-                # name is from the build folder, a declaration's file from the repository through that folder
-                v = str((build if a.group(1) == "DW_AT_name" else ROOT) / v)
-            if a.group(1) == "DW_AT_location" and isinstance(v, tuple) and v[0] == "addrx":
+        depth = (len(name) - len(name.lstrip()) - 1) // 2
+        while stack and stack[-1][0] >= depth:
+            stack.pop()
+        _, above, parent = stack[-1] if stack else (0, -1, None)
+        if tag not in keep or (tag in PARAM_TAGS and (
+                above < 0 or dies[above]["tag"] not in ("DW_TAG_subprogram", "DW_TAG_subroutine_type"))):
+            # (a parameter only as a function's or a function type's own child: an inlined call's are not)
+            stack.append((depth, -1, parent))
+            continue
+        attrs: dict = {}
+        dies[off] = {"tag": tag, "attrs": attrs, "children": [], "parent": parent}
+        if parent is not None:
+            dies[parent]["children"].append(off)
+        stack.append((depth, off, off))
+        for line in attributes.split("\n"):
+            attr, _, value = line.partition("\t")
+            attr = attr.lstrip()
+            if attr not in KEEP_ATTRS or not value.endswith(")"):  # (a list of places goes on in lines of its own)
+                continue
+            if attr == "DW_AT_decl_file":
+                attrs[attr] = decl_file(value[1:-1])
+                continue
+            v = parse_value(value[1:-1])
+            if attr == "DW_AT_location" and isinstance(v, tuple) and v[0] == "addrx":
                 indexed.append((cu_off, off))
-            elif a.group(1) == "DW_AT_decl_file" and isinstance(v, str) and v and not v.startswith("/"):
-                # a build to hand out names its files from the repository (-ffile-prefix-map, port/CMakeLists.txt
-                # XG_DIST: "port/src/system/hw.c"): read as a development build's absolute names are, below
-                # (every test there looks for "/port/src/" and the like)
-                v = "/" + v
-            elif a.group(1) in ("DW_AT_decl_file", "DW_AT_name") and isinstance(v, str) and v.startswith("/") and \
-                    (a.group(1) == "DW_AT_decl_file" or cur["tag"] == "DW_TAG_compile_unit"):
-                # by its real path: a tree reached through a symbolic link (a worktree parked on another disk)
-                # names its files by the link, and ROOT and the build are resolved
-                v = real_path(v)
-            elif a.group(1) == "DW_AT_name" and isinstance(v, str):
-                v = place_names(v, gen)
-            cur["attrs"][a.group(1)] = v
-            if cur["tag"] == "DW_TAG_compile_unit" and a.group(1) == "DW_AT_comp_dir" and comp_dir is not None:
+            elif attr == "DW_AT_name" and isinstance(v, str):
+                if unit and not v.startswith("/") and "../" in v:
+                    v = str(build / v)  # (XG_SHARED_OBJECTS, as decl_file: a unit's name is from the build folder)
+                v = real_path(v) if unit and v.startswith("/") else place_names(v, gen)
+            attrs[attr] = v
+            if unit and attr == "DW_AT_comp_dir" and comp_dir is not None:
                 cu_ours = (real_path(v) if isinstance(v, str) and v.startswith("/") else v) == comp_dir
-            if cur["tag"] == "DW_TAG_compile_unit" and a.group(1) == "DW_AT_name":
-                name = cur["attrs"]["DW_AT_name"]
-                # LTO's partitions ("<artificial>") hold the definitions of what was optimised across files
-                if root not in name and gen not in name and name != "<artificial>" and \
-                        not name.startswith(("src/", "port/", "engine/", "gen/", "build/")):
-                    skip_cu = True
-                    del dies[next(o for o, d in reversed(list(dies.items())) if d is cur)]
-                    cur = None
+            # LTO's partitions ("<artificial>") hold the definitions of what was optimised across files
+            if unit and attr == "DW_AT_name" and root not in v and gen not in v and v != "<artificial>" and \
+                    not v.startswith(("src/", "port/", "engine/", "gen/", "build/")):
+                skip_cu = True
+                del dies[off]
+                break
     if not cu_ours and not skip_cu and cu_off is not None:  # (the last unit, with no entry after its own)
         dies.pop(cu_off, None)
     status = proc.wait()
@@ -2565,4 +2582,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    gc.disable()  # (millions of entries that stay, and no cycles among them: looking for some took a third of the time)
     sys.exit(main())

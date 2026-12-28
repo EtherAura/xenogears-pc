@@ -15,10 +15,10 @@
 #include <utility>
 #include <vector>
 
+#include "buildrev.h"
 #include "diagnostics.h"
 #include "options.h"
 #include "reportfiles.h"
-#include "ui_buildinfo.h"
 
 extern "C" {
 #include "cd/cd.h"
@@ -105,7 +105,7 @@ ReportCrash reportCrash() {
 
 ReportFacts reportFacts(const std::string& crashLog, std::string& crashId) {
     ReportFacts f;
-    f.commit = "development build " XG_BUILD_REV;
+    f.commit = std::string("development build ") + buildRevision();
     if (releaseVersion()[0] != '\0') {
         f.commit = std::string(releaseVersion()) + " (" + releaseKindName(releaseKind());
         if (releasePlatform()[0] != '\0') f.commit += std::string(", ") + releasePlatform();

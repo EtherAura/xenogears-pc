@@ -17,10 +17,12 @@ static int failures;
 #define RIGHT 0x2000
 
 static int matchOn = 1;   /* a local match */
+static int solo;
 static int pad2 = 0;      /* a second controller */
 static int held[2];
 
 int pcArenaMatchOn(void) { return matchOn; }
+int pcArenaMatchSolo(void) { return solo; }
 s32 isControllerConnected(s32 port) { return port == 0 || pad2; }
 s32 pcPadHeldRemappedPort(s32 port) { return held[port]; }
 unsigned int hwVSyncCount(void) { return 0; }
@@ -67,9 +69,39 @@ static void widths(const unsigned char* text) {
     }
 }
 
+static void ending(int result, const char* expected) {
+    unsigned char line[PC_PROMPT_CHARS + 1] = {0};
+    unsigned char cut[] = "-----";
+    memset(line, 0xFF, PC_PROMPT_CHARS);
+    CHECK(pcArenaFightEnding(line, sizeof line, result) == (int)strlen(expected));
+    CHECK(strcmp(plain(line), expected) == 0);
+    widths(line);
+    CHECK(pcArenaFightEnding(cut, 4, result) == 3 && cut[3] == 0 && cut[4] == '-');
+    CHECK(strncmp(plain(cut), expected, 3) == 0);
+}
+
+static void fightEndings(void) {
+    solo = 1;
+#if VERSION_JP
+    ending(0x01, "CLEAR");
+    ending(0x21, "CLEAR");
+    ending(0x81, "GAME OVER");
+    ending(0x40, "ESCAPE");
+    ending(0x41, "ESCAPE");
+#else
+    ending(0x01, "You win");
+    ending(0x21, "You win");
+    ending(0x81, "You lose");
+    ending(0x40, "You escaped");
+    ending(0x41, "You escaped");
+#endif
+    solo = 0;
+}
+
 int main(void) {
     unsigned char text[128];
     unsigned char word[8];
+    unsigned char line[] = "unchanged";
     int pick[2], ready[2], players;
 
     CHECK(pcArenaPromptChars() <= PC_PROMPT_CHARS);
@@ -81,6 +113,7 @@ int main(void) {
 #endif
     CHECK(pcArenaPromptWord(word, sizeof word, "~") == 0 && word[0] == 0);
     CHECK(pcArenaPromptWord(word, 3, "1111") == 2 && word[2] == 0);
+    fightEndings();
 
     /* Player 1 alone (no second pad): one line; a direction changes the pick, confirm decides. */
     CHECK(!pcArenaPromptActive());
@@ -116,6 +149,8 @@ int main(void) {
     pad2 = 1;
     pcArenaPromptBegin(0);
     CHECK(pcArenaPromptState(pick, ready, &players) == 1 && players == 2);
+    CHECK(pcArenaFightEnding(line, sizeof line, 0x01) == 0);
+    CHECK(memcmp(line, "unchanged", sizeof line) == 0);
     wait();
     CHECK(step(CONFIRM, 0) == PC_PROMPT_WAIT);
     pcArenaPromptLines(text, sizeof text);

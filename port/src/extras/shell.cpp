@@ -848,7 +848,10 @@ bool buttonHeld(int b, bool typing, const PadMenuInput& input, SDL_Scancode exce
 void feedButtons(bool quiet) {
     ImGuiIO& io = ImGui::GetIO();
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-    bool typing = io.WantTextInput;
+    // A newly active field requests text before NewFrame publishes WantTextInput.
+    const bool typing = io.WantTextInput || GImGui->WantTextInputNextFrame == 1;
+    // A key held past the edit must wait for a fresh press to become a button.
+    if (typing) std::fill_n(keyHeld, SDL_SCANCODE_COUNT, false);
     const PadMenuInput input = padMenuInput(false);
     float tx = 0.0f, ty = 0.0f;
     int recentre = 0;
@@ -872,6 +875,13 @@ void feedButtons(bool quiet) {
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickRight, sx > 0, sx > 0 ? sx : 0.0f);
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickUp, sy < 0, sy < 0 ? -sy : 0.0f);
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickDown, sy > 0, sy > 0 ? sy : 0.0f);
+}
+
+void openButtons(const bool* keys, int count) {
+    for (int i = 0; i < count && i < SDL_SCANCODE_COUNT; i++) {
+        keyHeld[i] = keys[i];
+    }
+    feedButtons(true); // what opened the extras is no press in them
 }
 
 // ---- touch scrolling ----------------------------------------------------------------------------
@@ -998,7 +1008,7 @@ void pump() {
             else ImGui_ImplSDL3_ProcessEvent(&e);
             break;
         case SDL_EVENT_KEY_DOWN:
-            keyHeld[e.key.scancode] = true;
+            if (!e.key.repeat) keyHeld[e.key.scancode] = true;
             if (e.key.scancode == SDL_SCANCODE_F1) {
                 st.leaving |= !e.key.repeat;
                 break;
@@ -1107,10 +1117,10 @@ void pump() {
 // ---- look ---------------------------------------------------------------------------------------
 
 // Window pixels per game pixel, following Menu size and Font size (skin.h menuUnitFor).
-void updateScale() {
+void updateScale(SDL_Window* window) {
     int pw = 0, ph = 0, lw = 0, lh = 0;
-    SDL_GetWindowSizeInPixels(presentWindow(), &pw, &ph);
-    SDL_GetWindowSize(presentWindow(), &lw, &lh);
+    SDL_GetWindowSizeInPixels(window, &pw, &ph);
+    SDL_GetWindowSize(window, &lw, &lh);
     st.pixelsPerUnit = lw > 0 ? (float)pw / (float)lw : 1.0f;
     float s = skin::menuUnitFor(pw, ph);
     int fs = skin::fontScalePercent();
@@ -1184,6 +1194,10 @@ ImVec2 at(ImVec2 o, float x, float y) {
     return ImVec2(o.x + x * st.unit, o.y + y * st.unit);
 }
 
+#ifdef XG_UI_SEARCH_TEST
+SearchTestBookmark testBookmark;
+#endif
+
 void drawBookmark(size_t index) {
     auto& store = bookmarks();
     const Bookmark b = store.items()[index]; // editing can replace the store's vector
@@ -1206,6 +1220,10 @@ void drawBookmark(size_t index) {
     menu::opt::row(N_("Name"));
     ImGui::SetNextItemWidth(-1);
     ImGui::InputText("##bookmark-name", name, sizeof name);
+#ifdef XG_UI_SEARCH_TEST
+    testBookmark.id = ImGui::GetItemID();
+    testBookmark.name = name;
+#endif
     std::string why;
     menu::opt::row(N_("Rename"));
     if (ImGui::Button(tr("Apply"))) {
@@ -1738,17 +1756,20 @@ void sounds() {
     st.lastNav = g.NavId;
 }
 
-void frame() {
+void frame(SDL_Window* window) {
     extrasJukeboxTick();
-    updateScale();
+    updateScale(window);
     viewsBeginFrame();
-    ImGui_ImplVulkan_NewFrame();
+#ifdef XG_UI_SEARCH_TEST
+    if (ImGui::GetIO().BackendRendererUserData != nullptr)
+#endif
+        ImGui_ImplVulkan_NewFrame();
     st.mouseEnabled = !st.fromMenu || skin::menuMouse();
     const bool mousePrompt = st.mouseAsk || st.mouseAskOpen;
     const bool mouseOn = st.mouseEnabled || mousePrompt;
     uiPointer::newFrame(mouseOn, !st.fromMenu || mousePrompt || skin::menuPointerVisible(mouseOn));
     int pw = 0, ph = 0;
-    SDL_GetWindowSizeInPixels(presentWindow(), &pw, &ph);
+    SDL_GetWindowSizeInPixels(window, &pw, &ph);
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2((float)pw, (float)ph);
     io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
@@ -1857,11 +1878,8 @@ bool run(bool fromMenu, const char* initialTarget = nullptr) {
     {
         int n = 0;
         const bool* keys = SDL_GetKeyboardState(&n);
-        for (int i = 0; i < n && i < SDL_SCANCODE_COUNT; i++) {
-            keyHeld[i] = keys[i];
-        }
+        openButtons(keys, n);
     }
-    feedButtons(true); // what opened the extras is no press in them
     uint64_t next = SDL_GetTicksNS();
     bool viaPad = false;
     while (!st.leaving || (viaPad = gamepadHeld())) {
@@ -1872,7 +1890,7 @@ bool run(bool fromMenu, const char* initialTarget = nullptr) {
             dispatchBookmark();
             runScript();
         }
-        frame();
+        frame(presentWindow());
         gpuPresentMenu(st.shot);
         xgTapFrame(hwVSyncPeriod()); // a recording's sound: this frame's time (audiotap.h)
         st.shot = nullptr;
@@ -1925,6 +1943,36 @@ bool run(bool fromMenu, const char* initialTarget = nullptr) {
 } // namespace
 
 // ---- viewer.h ------------------------------------------------------------------------------------
+
+#ifdef XG_UI_SEARCH_TEST
+// The fixture supplies the SDL/ImGui context, the opening keyboard snapshot and one bookmark.
+void searchTestOpenBookmark(Bookmarks store, const bool* keys) {
+    st.ctx = ImGui::GetCurrentContext();
+    st.menuUnit = skin::unit();
+    st.open = st.mouseEnabled = st.homeFocus = true;
+    st.bookmarks = std::make_unique<Bookmarks>(std::move(store));
+    menu::opt::openCategory(menu::EXTRAS, bookmarksGroup);
+    st.homeBookmark = st.bookmarks->items().front().key();
+    resetViewerNav();
+    openButtons(keys, SDL_SCANCODE_COUNT);
+}
+
+SearchTestBookmark searchTestBookmarkFrame(SDL_Window* window) {
+    testBookmark = {};
+    pump();
+    frame(window);
+    ++st.frames;
+    testBookmark.leaving = st.leaving;
+    return testBookmark;
+}
+
+void searchTestCloseBookmark() {
+    releaseButtons();
+    menu::opt::clearSubmenu(menu::EXTRAS);
+    skin::setUnit(st.menuUnit);
+    st = {};
+}
+#endif
 
 ViewerRegistration::ViewerRegistration(const Viewer& v) {
     registry().push_back(&v);

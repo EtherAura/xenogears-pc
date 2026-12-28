@@ -3,6 +3,8 @@
 
     python tools/pc_link.py OUTDIR OBJ...      # every module's game objects (CMakeFiles/game_<module>.dir/...)
     python tools/pc_link.py --ver jp --export kernelMain OUTDIR OBJ...
+    python tools/pc_link.py platform-names FILE OBJ...              # what the platform layer's objects define and use
+    python tools/pc_link.py --platform-names FILE OUTDIR OBJ...     # ... which the link takes from there
 
 The game C references symbols that no C file defines on the PC: SDK and BIOS
 functions, hand-written assembly, other overlays' functions, and data that lives
@@ -65,6 +67,8 @@ This writes:
                     retail initial value the same way when it is not zero.
   OUTDIR/report.txt counts by kind, and the one-object-per-address check (the
                     game C's own data placed by the PS1 build, build/<ver>/*.elf).
+
+Each file, FILE too, is written only when its contents change: a build makes nothing again from the others.
 
 Data layouts come from the PS1 build's data assembly, which tools/configure.py
 generates from the player's disc; the copies' offsets and the check hash from
@@ -786,20 +790,41 @@ def elf_data_sections(obj: str) -> dict[tuple[str, int], int]:
             if bind and 0 < shndx < 0xFF00}  # no undefined or reserved indices
 
 
+def write_changed(path: Path, text: str) -> None:
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
+MACHO = bytes.fromhex("cffaedfe0c000001")
+
+
+def object_symbols(obj: str) -> tuple[bytes, str]:
+    """An object's first bytes, and its symbols as nm lists them."""
+    with open(obj, "rb") as f:
+        head = f.read(8)
+    if head == MACHO and sys.platform != "darwin":
+        tool = ["llvm-nm"]
+    elif sys.platform.startswith("freebsd"):  # its nm prefers the addressless bitcode symbols in fat LTO objects
+        tool = ["/usr/bin/nm", "--no-llvm-bc"]
+    else:
+        tool = ["nm"]
+    out = subprocess.run([*tool, obj], capture_output=True, text=True, check=True).stdout
+    if re.search(r" C __gnu_lto_slim$", out, re.M):  # (nm shows this name alone where it has no plugin to read more)
+        raise SystemExit(f"pc_link: nm cannot read {obj}: it holds GCC's intermediate code alone, and nm has no plugin "
+                         "for that (build with -DXG_FAT_LTO=ON)")
+    return head, out
+
+
 def nm(objs: list[str]) -> tuple[set[str], dict[str, list[str]], set[str], DataObjects, dict[str, list[str]]]:
     """(defined names, undefined name -> objects referencing it, common names, defined data name ->
     where it is (DataObjects, including the section index for ELF); and
     every name any of the objects references, those the others define included)."""
     defined, undefined, common, data = set(), {}, set(), {}
-    # FreeBSD nm prefers the addressless bitcode symbols in fat LTO objects.
-    nm_command = ["/usr/bin/nm", "--no-llvm-bc"] if sys.platform.startswith("freebsd") else ["nm"]
-    for o in objs:
-        with open(o, "rb") as obj:
-            head = obj.read(8)
-        macho = head == bytes.fromhex("cffaedfe0c000001")
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        listed = list(pool.map(object_symbols, objs))
+    for o, (head, out) in zip(objs, listed):
+        macho = head == MACHO
         sections = None
-        nm_tool = ["llvm-nm"] if macho and sys.platform != "darwin" else nm_command
-        out = subprocess.run([*nm_tool, o], capture_output=True, text=True, check=True).stdout
         for line in out.splitlines():
             parts = line.split()
             if macho:
@@ -823,6 +848,23 @@ def nm(objs: list[str]) -> tuple[set[str], dict[str, list[str]], set[str], DataO
                         else:
                             data[name] = (o, parts[1], value)
     return defined, {k: v for k, v in undefined.items() if k not in defined}, common, data, undefined
+
+
+def write_platform_names(path: Path, objs: list[str]) -> None:
+    """What of the platform layer the link needs: "D <name>" for a name the objects define, "U <name>" for one they only
+    use."""
+    defined, undefined, _, _, _ = nm(objs)
+    write_changed(path, "".join(f"{kind} {name}\n" for kind, names in (("D", defined), ("U", undefined))
+                                for name in sorted(names)))
+
+
+def read_platform_names(path: Path) -> tuple[set[str], set[str]]:
+    """(defined, only used) from such a file."""
+    names: dict[str, set[str]] = {"D": set(), "U": set()}
+    for line in path.read_text().splitlines():
+        kind, name = line.split(" ")
+        names[kind].add(name)
+    return names["D"], names["U"]
 
 
 def source_of(obj: str) -> Path:
@@ -1689,8 +1731,10 @@ def link() -> int:
                     help="the tree whose src/ the objects came from and whose include/ the probes use: "
                          "the repository (the Original engine) or engine/ (the Enhanced engine's fork, "
                          "tools/fork_engine.py)")
-    ap.add_argument("--platform", nargs="*", default=[],
-                    help="the platform layer's objects: what they define is not stubbed, what they use is exported")
+    layer = ap.add_mutually_exclusive_group()
+    layer.add_argument("--platform", nargs="*", default=[],
+                       help="the platform layer's objects: what they define is not stubbed, what they use is exported")
+    layer.add_argument("--platform-names", type=Path, help="take their names from this file (platform-names) instead")
     ap.add_argument("--facts", type=Path,
                     help="take the link facts from this file (--write-facts) instead of disc/<ver>/")
     ap.add_argument("--write-facts", type=Path, help="write the link facts used to this file")
@@ -1764,7 +1808,10 @@ def link() -> int:
     for mod in modules:
         for n in defined[mod]:
             definers.setdefault(n, set()).add(mod)
-    platform_defined, platform_undefined, _, _, _ = nm(args.platform) if args.platform else (set(), {}, set(), {}, {})
+    if args.platform_names:
+        platform_defined, platform_undefined = read_platform_names(args.platform_names)
+    else:
+        platform_defined, platform_undefined = nm(args.platform)[:2] if args.platform else (set(), set())
 
     def is_function(name: str) -> bool:
         info = syms_all.get(name)
@@ -2460,21 +2507,24 @@ def link() -> int:
                 and old.name not in ("stubs.c", "modules.c")):
             old.unlink()
     for mod in modules:
-        (args.outdir / f"{mod}.c").write_text("\n".join(out_by_module.get(mod, ["/* nothing */"])) + "\n")
+        write_changed(args.outdir / f"{mod}.c", "\n".join(out_by_module.get(mod, ["/* nothing */"])) + "\n")
         # objcopy --keep-global-symbols rejects an empty list: a name nothing defines keeps it valid.
-        (args.outdir / f"{mod}.exports").write_text("xg_no_exports\n" + "".join(f"{n}\n" for n in sorted(exports[mod])))
-    (args.outdir / "stubs.c").write_text("\n".join(out_stubs) + "\n")
-    (args.outdir / "modules.c").write_text("\n".join(out_modules) + "\n")
-    (args.outdir / "unconverted.txt").write_text("\n".join(unconverted) + ("\n" if unconverted else ""))
+        write_changed(args.outdir / f"{mod}.exports",
+                      "xg_no_exports\n" + "".join(f"{n}\n" for n in sorted(exports[mod])))
+    write_changed(args.outdir / "stubs.c", "\n".join(out_stubs) + "\n")
+    write_changed(args.outdir / "modules.c", "\n".join(out_modules) + "\n")
+    write_changed(args.outdir / "unconverted.txt", "\n".join(unconverted) + ("\n" if unconverted else ""))
     engine = {ROOT: "original", ROOT / "engine": "enhanced"}.get(args.game_root.resolve(), args.game_root.name)
-    (args.outdir / "tails.txt").write_text(
+    write_changed(
+        args.outdir / "tails.txt",
         f"# xenogears-pc-link-tails region={args.ver} engine={engine}\n"
         "# Objects of a declared size whose PS1 data runs on past it, to the next object the PC has\n"
         "# (tools/pc_link.py): the PC copies the declared size, so a read past it gets other memory on\n"
         "# the PC and these bytes on the PS1. tools/tailcheck.py reviews them (tools/tailcheck_allow.txt).\n"
         "#     <module> <name> <address> declared <size> extent <bytes to the next object> <data|bss>\n"
         + "".join(f"{t}\n" for t in tails))
-    (args.outdir / "stubs.txt").write_text(
+    write_changed(
+        args.outdir / "stubs.txt",
         f"# xenogears-pc-link-stubs region={args.ver} engine={engine}\n"
         "# Functions the game C calls (or its data points at) that no module and no platform code defines\n"
         "# (tools/pc_link.py): gen/stubs.c gives each a stub that reports itself once and returns 0.\n"
@@ -2492,7 +2542,7 @@ def link() -> int:
                f"declared shorter than their PS1 data (tails.txt, tools/tailcheck.py): {len(tails)}"]
     summary += [f"  apart on purpose: {' and '.join(' '.join(x) for x in sorted(pair))}: {SEPARATE[pair]}"
                 for pair in sorted(separate, key=sorted)]
-    (args.outdir / "report.txt").write_text("\n".join(summary + numeric_refs) + "\n")
+    write_changed(args.outdir / "report.txt", "\n".join(summary + numeric_refs) + "\n")
     if args.write_facts:
         args.write_facts.write_text(facts_json(args.ver, boot_name(files), facts_used))
     if args.write_ps1_objects:
@@ -2504,6 +2554,11 @@ def link() -> int:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["platform-names"]:
+        if len(sys.argv) < 3:
+            raise SystemExit("usage: tools/pc_link.py platform-names FILE OBJ...")
+        write_platform_names(Path(sys.argv[2]), sys.argv[3:])
+        return 0
     try:
         return link()
     except AsmLayoutError as e:  # a question the layout file cannot answer, before anything is written

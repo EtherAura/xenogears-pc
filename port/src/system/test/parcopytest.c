@@ -3,6 +3,11 @@
  * copies which piece; a small call stays on the caller alone, before the
  * helpers start and while they run; a shutdown before any call, or twice in
  * a row, does nothing more; the helpers come back after a shutdown. */
+#if defined(__linux__) && !defined(__ANDROID__)
+#define _GNU_SOURCE 1
+#include <sched.h>
+#endif
+
 #include <SDL3/SDL.h>
 #include <limits.h>
 #include <stdio.h>
@@ -62,8 +67,56 @@ static int copyAndCheck(const size_t* sizes, int count, int* pieces) {
     return 0;
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+/* Pass through to the host except during the affinity cases. Even a test
+ * confined to one CPU can then exercise every mask without changing it. */
+static int maskCpus, sdlCpus;
+
+int __real_sched_getaffinity(pid_t pid, size_t size, cpu_set_t* mask);
+int __wrap_sched_getaffinity(pid_t pid, size_t size, cpu_set_t* mask) {
+    if (!maskCpus) return __real_sched_getaffinity(pid, size, mask);
+    if (maskCpus < 0 || pid != 0 || size < sizeof(*mask)) return -1;
+    CPU_ZERO(mask);
+    for (int i = 0; i < maskCpus; i++) CPU_SET(2 * i + 1, mask);
+    return 0;
+}
+
+int SDLCALL __real_SDL_GetNumLogicalCPUCores(void);
+int SDLCALL __wrap_SDL_GetNumLogicalCPUCores(void) {
+    return sdlCpus ? sdlCpus : __real_SDL_GetNumLogicalCPUCores();
+}
+
+static int checkAffinity(void) {
+    const struct { int allowed, sdl, limit, want; } cases[] = {
+        {1, 24, PARCOPY_HELPERS, 0},
+        {2, 24, PARCOPY_HELPERS, 1},
+        {8, 24, PARCOPY_HELPERS, PARCOPY_HELPERS},
+        {8, 24, 1, 1},
+        {-1, 2, PARCOPY_HELPERS, 1}, /* failed query falls back to SDL */
+    };
+    const size_t bytes = 1u << 20;
+    int pieces, failures = 0;
+    for (size_t i = 0; i < SDL_arraysize(cases); i++) {
+        parCopyShutdown();
+        maskCpus = cases[i].allowed;
+        sdlCpus = cases[i].sdl;
+        parCopyLimit(cases[i].limit);
+        CHECK(copyAndCheck(&bytes, 1, &pieces) == 0);
+        EXPECTF(parCopyHelpers() == cases[i].want, "%d allowed, SDL %d, limit %d: got %d helpers, expected %d",
+                maskCpus, sdlCpus, cases[i].limit, parCopyHelpers(), cases[i].want);
+    }
+    parCopyShutdown();
+    maskCpus = sdlCpus = 0;
+    return failures != 0;
+}
+#endif
+
 int main(void) {
     int cores = SDL_GetNumLogicalCPUCores();
+#if defined(__linux__) && !defined(__ANDROID__)
+    cpu_set_t allowed;
+    if (sched_getaffinity(0, sizeof allowed, &allowed) == 0) cores = CPU_COUNT(&allowed);
+#endif
     int pieces, byCaller, byHelpers;
     int spare = cores - 1 > 0 ? cores - 1 : 0;
 #define WANT(n) ((n) < spare ? (n) : spare)
@@ -190,7 +243,12 @@ int main(void) {
     parCopyLast(&byCaller, &byHelpers);
     if (parCopyHelpers() > 0) CHECK(byCaller + byHelpers == pieces);
     parCopyShutdown();
+    CHECK(parCopyHelpers() == 0);
 #undef WANT
+
+#if defined(__linux__) && !defined(__ANDROID__)
+    CHECK(checkAffinity() == 0);
+#endif
 
     /* The default back, as the rest of the port expects it. */
     parCopyLimit(PARCOPY_HELPERS);

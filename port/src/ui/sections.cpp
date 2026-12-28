@@ -32,6 +32,7 @@ extern "C" void pcFirstPersonNavigationSet(int on);
 #include "wrapped.h"
 #include "imgui_internal.h" // FocusItem: the browser's cursor on its first entry
 #include "browse_path.h"
+#include "buildrev.h"
 #include "diagnostics.h"
 #include "hotkey.h"
 #include "menu.h"
@@ -4446,7 +4447,7 @@ void aboutRows() {
         const char* game = tr("US version (SLUS-00664)");
 #endif
         wrappedText(tr("Xenogears PC port, %s"), game);
-        wrappedText(tr("Build %s, %s, %s"), XG_BUILD_REV, XG_BUILD_DAY, XG_BUILD_TYPE);
+        wrappedText(tr("Build %s, %s, %s"), buildRevision(), buildDay(), XG_BUILD_TYPE);
         // How this copy was installed (system/release.h): what an update of it would replace.
         static const char* const kindTitle[] = {
             N_("a development build"), N_("Linux tarball"),  N_("Windows zip"),  N_("Windows installer"),
@@ -4998,17 +4999,40 @@ void chooseSetupImage(int i, bool wizard) {
 
 } // namespace
 
+std::string nameWithFolders(const std::string& name, const std::string& path, int folders);
+
+// "US Disc 1: Disc 1.cue", the found image `i` in a list of them that names each by `nameOf`. While another image of
+// its release and disc there reads the same, the folders above it follow, as many as tell the two apart.
+std::string foundLabel(const std::vector<int>& list, int i, const char* (*nameOf)(const CdSetupImage&)) {
+    const CdSetupImage& f = setup.found[i];
+    const std::string own = nameOf(f);
+    std::string name = own;
+    auto taken = [&](int folders) {
+        return std::any_of(list.begin(), list.end(), [&](int j) {
+            const CdSetupImage& g = setup.found[j];
+            if (g.info.disc != f.info.disc || strcmp(g.info.region, f.info.region) != 0) return false;
+            if (!strcmp(g.path, f.path)) return false; // the image itself: no folder would ever tell it apart
+            const std::string its = nameOf(g);
+            return name == its || (its == own && name == nameWithFolders(its, g.path, folders));
+        });
+    };
+    for (int folders = 0; taken(folders);) name = nameWithFolders(own, f.path, ++folders);
+    char label[2 * sizeof f.path + 128]; // the name can be a file's and the whole path: neither is cut
+    snprintf(label, sizeof label, tr("%s Disc %d: %s"), f.info.region, f.info.disc, name.c_str());
+    return label;
+}
+
 // "US Disc 1", with the edition's mod or file name when two choices of a release would otherwise read alike.
 std::string startingLabel(const std::vector<int>& choices, int i) {
     const CdSetupImage& f = setup.found[i];
     int same = 0;
     for (int j : choices) same += setup.found[j].info.disc == f.info.disc && !strcmp(setup.found[j].info.region, f.info.region);
-    char label[700];
     if (same > 1)
-        snprintf(label, sizeof label, tr("%s Disc %d: %s"), f.info.region, f.info.disc,
-                 f.info.mod != nullptr ? f.info.mod : setupFileName(f.path));
-    else
-        snprintf(label, sizeof label, tr("%s Disc %d"), f.info.region, f.info.disc);
+        return foundLabel(choices, i, [](const CdSetupImage& g) {
+            return g.info.mod != nullptr ? g.info.mod : setupFileName(g.path);
+        });
+    char label[80];
+    snprintf(label, sizeof label, tr("%s Disc %d"), f.info.region, f.info.disc);
     return label;
 }
 
@@ -5572,13 +5596,17 @@ void setupDiscs() {
         row("Found");
         const bool ownOnly = setup.region[0] && engineOtherRelease() == nullptr;
         if (setup.foundCount == 0) ImGui::TextDisabled(tr(NC_("found images", "None")));
-        for (int i = 0; i < setup.foundCount; i++) {
+        std::vector<int> all;
+        for (int i = 0; i < setup.foundCount; i++) all.push_back(i);
+        for (int i : all) {
             const CdSetupImage& f = setup.found[i];
-            const char* name = strrchr(f.path, '/');
-            char label[600];
-            snprintf(label, sizeof label, "%s Disc %d: %s##found%d", f.info.region, f.info.disc, name ? name + 1 : f.path, i);
+            const std::string label = foundLabel(all, i, [](const CdSetupImage& g) {
+                const char* name = strrchr(g.path, '/');
+                return name != nullptr ? name + 1 : g.path;
+            });
             ImGui::BeginDisabled(ownOnly && strcmp(f.info.region, setup.region) != 0);
-            if (skin::selectable(label, !strcmp(f.path, setup.first) || !strcmp(f.path, setup.other)))
+            // By its name, whole: a file name can have a "##" in it.
+            if (skin::selectableName(label.c_str(), i, !strcmp(f.path, setup.first) || !strcmp(f.path, setup.other)))
                 chooseSetupImage(i, false);
             ImGui::EndDisabled();
         }

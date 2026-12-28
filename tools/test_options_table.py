@@ -147,6 +147,10 @@ Checks:
                 Starting disc, clicked in Found or verified in Starting image has the BIOS beside it saved
                 without a question; a saved none stays. One chosen in Starting disc with no other disc
                 in the folder keeps its saved disc2; another edition's is saved empty.
+                Disc names (synthetic paths): images that would read alike in Starting disc or in Found have
+                as much of their folders as tells them apart in that list, or the whole path; any other
+                keeps its name, whole with a ## in it. A copy of an edition is in Starting disc once, and the
+                other release's discs come last there, with its executable only.
                 The other release chosen (synthetic paths): its disc chosen in Starting disc closes the
                 setup and saves its discs, the BIOS found, and the discs left behind as that release's other
                 ones: the unpatched one found for a mod's, else none, in place of a saved path that is gone or
@@ -2161,7 +2165,12 @@ fx.TEMPLATES["mode"] = (
     "@SECTION_DATA@", SECTION_DATA.group(0) if SECTION_DATA else "#error no sectionNames")
 fx.SOURCES["mode"] = [OPTIONS, SECTIONS, UI / "gametext.cpp"]
 
-WIZARD_FX = fx.COMMON + r"""
+# discFormat, when a case sets it, is a catalog's translation of the disc lists' label.
+WIZARD_FX = fx.COMMON.replace("const char* l10nText(const char* english) { return english; }",
+                              r"""static const char* discFormat;
+const char* l10nText(const char* english) {
+    return discFormat && !strcmp(english, "%s Disc %d: %s") ? discFormat : english;
+}""") + r"""
 static const char* clickCombo;
 static const char* clickItem;
 static const char* activeCombo;
@@ -2212,6 +2221,9 @@ static std::vector<std::string> chosenImages;
 static const char* chosenText;
 static int choosePlace = -1, foundPlace;
 static const char* firstInput;
+// Their "list" step logs the entries of Starting disc and of Found as the player reads them. "copy" in a path makes it
+// an image of one edition, by whatever path; the others have none the fixture could tell a copy by.
+static bool listImages;
 // The Preset row's cases ("presets"): the entry of the open list the cursor is on, the Preset row's help and the lines
 // of the question are logged.
 static bool presetsCase;
@@ -2233,23 +2245,33 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
     if (reportWizard) wizardDraw += std::string(id) + "|";
     bool observe = reportChoices && (!strcmp(id, "##upscale") || !strcmp(id, "##fullscreen"));
     if (observe) printf("preview\t%s\t%s\n", id, preview);
+    if (listImages && !strcmp(id, "##starting-disc")) printf("starting_value\t%s\n", preview);
     if (!observe && (!clickCombo || strcmp(clickCombo, id))) return false;
     activeCombo = id;
     return true;
 }
 bool comboItem(const char* label, bool selected) {
     lastItem = label;
+    if (listImages && !strcmp(activeCombo, "##starting-disc")) printf("starting_item\t%d\t%s\n", selected, label);
     if (reportChoices && selected) printf("selected\t%s\t%s\n", activeCombo, label);
     if (choosePlace >= 0 && !strcmp(activeCombo, "##starting-disc")) return choosePlace-- == 0;
     return clickCombo && !strcmp(clickCombo, activeCombo) && !strcmp(clickItem, label);
 }
 void endCombo() { activeCombo = nullptr; }
-bool selectable(const char* label, bool, ImGuiSelectableFlags, ImVec2) {
-    const char* const item = strstr(label, "##found");
-    if (!chooseFound || !item || atoi(item + strlen("##found")) != foundPlace) return false;
+static bool foundItem(const std::string& shown, int index, bool selected) {
+    if (listImages) printf("found_item\t%d\t%d\t%d\t%s\n", index, !disabledDepth, selected, shown.c_str());
+    if (!chooseFound || index != foundPlace) return false;
     chooseFound = false;
     if (chosenCase) printf("chosen_enabled\t%d\n", !disabledDepth);
     return !disabledDepth;
+}
+bool selectableName(const char* name, int index, bool selected) {
+    return menu::opt::pg.rowLabel == "Found" && foundItem(name, index, selected);
+}
+// Found drawn by labels instead: ImGui shows one as far as its first "##".
+bool selectable(const char* label, bool selected, ImGuiSelectableFlags, ImVec2) {
+    const char* const item = strstr(label, "##found");
+    return item && foundItem(std::string(label, strstr(label, "##")), atoi(item + strlen("##found")), selected);
 }
 }
 
@@ -2417,6 +2439,10 @@ static CdImageInfo chosenInfo(const std::string& path) {
     info.mod = path.find("mod") != std::string::npos ? fixtureMods[info.disc - 1] : nullptr;
     return info;
 }
+GtImage* gtImageOpen(const char* path, char*, size_t) {
+    return chosenCase && strstr(path, "copy") ? reinterpret_cast<GtImage*>(&windowToken) : nullptr;
+}
+uint64_t gtImageIdentity(GtImage* image) { return image != nullptr ? 1 : 0; }
 // The switch to the other release, answered in its cases alone (0, and nothing set, in the others): the executable, the
 // text categories' names, and each release's layout setting as pad.c reads and saves it.
 const char* engineOtherRelease(void) { return chosenOther ? "fixture" : nullptr; }
@@ -2871,7 +2897,8 @@ int main(int argc, char** argv) {
         if (!strcmp(argv[1], "chosen") && argc >= 6) {
             // The setup opened without a disc in the drive, its pages the wizard's ("wizard") or the pre-game menu's
             // ("menu"), the one BIOS image there is, optionally "--single", the disc images up to "--", then steps
-            // of two arguments. Each draws the page once, except the setup-folder command. A final "status" reports
+            // of two arguments. Each draws the page once, except the setup-folder command, and "list", which draws both
+            // pages for their lists, its argument the label's translation ("": none). A final "status" reports
             // the open setup without pressing Start. A switch ends the steps with the folder handed to the other
             // release's setup and how often the menu was closed.
             using namespace menu;
@@ -2888,6 +2915,17 @@ int main(int argc, char** argv) {
             }
             discSetupOpened(fixtureRegion, true, false);
             for (i++; i + 1 < argc && !setup.releaseSwitch; i += 2) {
+                if (!strcmp(argv[i], "list")) {
+                    listImages = true;
+                    discFormat = argv[i + 1][0] ? argv[i + 1] : nullptr;
+                    clickCombo = "##starting-disc";
+                    clickItem = ""; // open, nothing clicked
+                    wizardFrame(0, nullptr);
+                    clickCombo = clickItem = nullptr;
+                    setupDiscs();
+                    listImages = false;
+                    continue;
+                }
                 const bool command = !strcmp(argv[i], "setup-folder");
                 const bool verify = !strcmp(argv[i], "verify");
                 const bool search = !strcmp(argv[i], "search");
@@ -4162,6 +4200,7 @@ def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, ver: str, chec
     setup_without_bios_checks(exe, work, ver, check)
     wizard_other_disc_checks(exe, work, ver, check)
     wizard_chosen_disc_checks(exe, work, ver, check)
+    setup_disc_name_checks(exe, work, ver, check)
     wizard_release_switch_checks(exe, work, ver, check)
     setup_release_checks(exe, work, ver, check)
     wizard_typed_folder_checks(exe, work, ver, check)
@@ -4513,6 +4552,90 @@ def wizard_chosen_disc_checks(exe: Path, work: Path, ver: str, check) -> None:
         check({key: stored.get(key) for key in expected} == expected,
               f"Setup chosen disc ({name}): Start saves " + ", ".join(f"{key}={value}" for key, value in after.items()),
               repr(stored))
+
+
+def setup_disc_name_checks(exe: Path, work: Path, ver: str, check) -> None:
+    """Setup: the entries of Starting disc and of Found as the player reads them. Two images of a release's disc that
+    would read alike in a list have as much of their folders as tells them apart there; any other keeps its name. The
+    paths are synthetic (nothing is read)."""
+    own, other = ("US", "JP") if ver == "us" else ("JP", "US")
+    folder = "/games/xeno"
+    first, second, patched = f"{folder}/A/Disc 1.cue", f"{folder}/B/Disc 1.cue", f"{folder}/C/Patched.cue"
+    copy_a, copy_b = f"{folder}/A-copy/Disc 1.cue", f"{folder}/B-copy/Disc 1.cue"
+    own1, new1 = f"{folder}/{own}/Disc 1.cue", f"{folder}/{other}/Disc 1.cue"
+    new_a, new_b = f"{folder}/{other}/A/Disc 1.cue", f"{folder}/{other}/B/Disc 1.cue"
+    one, two = f"{folder}/mod/One.cue", f"{folder}/mod/Two.cue"
+    deep = "/".join([folder, *["x" * 200] * 19, "mod"])
+    alone, alone_other = f"{own} Disc 1", f"{other} Disc 1"
+
+    def named(*names: str, disc: str = alone) -> list[str]:
+        return [f"{disc}: {name}" for name in names]
+
+    # The images there are, in the search's order; the entries of Starting disc and of Found; whether this is a build
+    # with one release; the label's translation.
+    for name, images, starting, found, single, words in (
+        ("1: one file name in two folders", [first, second], named("Disc 1.cue (A)", "Disc 1.cue (B)"),
+         named("Disc 1.cue (A)", "Disc 1.cue (B)"), False, ""),
+        ("1: one file name in two folders of one name", [f"{folder}/x/A/Disc 1.cue", f"{folder}/y/A/Disc 1.cue"],
+         named("Disc 1.cue (x/A)", "Disc 1.cue (y/A)"), named("Disc 1.cue (x/A)", "Disc 1.cue (y/A)"), False, ""),
+        ("1: one file name in two folders, and another name", [first, second, patched],
+         named("Disc 1.cue (A)", "Disc 1.cue (B)", "Patched.cue"),
+         named("Disc 1.cue (A)", "Disc 1.cue (B)", "Patched.cue"), False, ""),
+        ("1: one file name, one of them a mod's", [first, f"{folder}/B-mod/Disc 1.cue"],
+         named("Disc 1.cue", "Fixture mod"), named("Disc 1.cue (A)", "Disc 1.cue (B-mod)"), False, ""),
+        ("1: one file name, the images copies of one edition", [copy_a, copy_b, patched],
+         named("Disc 1.cue", "Patched.cue"), named("Disc 1.cue (A-copy)", "Disc 1.cue (B-copy)", "Patched.cue"), False, ""),
+        ("1: one file name, two of the other release's discs", [new_a, new_b, own1],
+         [alone, *named("Disc 1.cue (A)", "Disc 1.cue (B)", disc=alone_other)],
+         [*named("Disc 1.cue (A)", "Disc 1.cue (B)", disc=alone_other), *named("Disc 1.cue")], False, ""),
+        ("2: one mod in two folders", [f"{folder}/mod/A/One.cue", f"{folder}/mod/B/Two.cue"],
+         named("Fixture mod (A)", "Fixture mod (B)"), named("One.cue", "Two.cue"), False, ""),
+        ("2: one mod twice in one folder", [one, two], named(f"Fixture mod ({one})", f"Fixture mod ({two})"),
+         named("One.cue", "Two.cue"), False, ""),
+        ("2: one mod twice in one folder far down", [f"{deep}/One.cue", f"{deep}/Two.cue"],
+         named(f"Fixture mod ({deep}/One.cue)", f"Fixture mod ({deep}/Two.cue)"), named("One.cue", "Two.cue"), False, ""),
+        ("3: ## in a file name", [f"{folder}/Xeno ##1.cue"], [alone], named("Xeno ##1.cue"), False, ""),
+        ("3: the label translated", [first, patched], [f"Disque 1 {own} - Disc 1.cue", f"Disque 1 {own} - Patched.cue"],
+         [f"Disque 1 {own} - Disc 1.cue", f"Disque 1 {own} - Patched.cue"], False, "Disque %2$d %1$s - %3$s"),
+        ("4: one image", [first], [alone], named("Disc 1.cue"), False, ""),
+        ("4: two file names", [first, patched], named("Disc 1.cue", "Patched.cue"), named("Disc 1.cue", "Patched.cue"),
+         False, ""),
+        ("4: a mod's file and another", [patched, one], named("Patched.cue", "Fixture mod"),
+         named("Patched.cue", "One.cue"), False, ""),
+        ("4: one file name, Disc 1 and Disc 2", [f"{folder}/Disc 1/Xeno.cue", f"{folder}/Disc 2/Xeno.cue"],
+         [alone, f"{own} Disc 2"], [*named("Xeno.cue"), *named("Xeno.cue", disc=f"{own} Disc 2")], False, ""),
+        ("4: one path twice", [first, first], named("Disc 1.cue", "Disc 1.cue"), named("Disc 1.cue", "Disc 1.cue"),
+         False, ""),
+        ("5: a copy of an edition", [f"{folder}/copy/One.cue", f"{folder}/copy/Two.cue"], [alone],
+         named("One.cue", "Two.cue"), False, ""),
+        ("5: a copy of an edition, and another", [f"{folder}/copy/One.cue", f"{folder}/copy/Two.cue", patched],
+         named("One.cue", "Patched.cue"), named("One.cue", "Two.cue", "Patched.cue"), False, ""),
+        ("6: the other release's disc, both releases", [new1, own1], [alone, alone_other],
+         [*named("Disc 1.cue", disc=alone_other), *named("Disc 1.cue")], False, ""),
+        ("6: the other release's disc, single release", [new1, own1], [alone],
+         [*named("Disc 1.cue", disc=alone_other), *named("Disc 1.cue")], True, ""),
+    ):
+        ini = work / "setup-names.ini"
+        ini.write_text("menu_mode=simple\nbios=none\n", encoding="utf-8")
+        p = fx.run([exe, "chosen", own, "wizard", "-", *(["--single"] if single else []), *images, "--", "enter", folder,
+                    "list", words, "status"], 120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"setup disc names ({name}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        items = [line[1:] for line in lines if line[0] == "starting_item"]
+        rows = [line[1:] for line in lines if line[0] == "found_item"]
+        check([item[1] for item in items] == starting and [row[3] for row in rows] == found,
+              f"Setup disc names ({name}): Starting disc and Found read as expected", repr((items, rows)))
+        # The closed list shows its chosen entry. Found marks the starting pair, and greys the other release's images
+        # where only its own can start.
+        shown = [line[1:] for line in lines if line[0] == "starting_value"]
+        check(shown == [[item[1]] for item in items if item[0] == "1"],
+              f"Setup disc names ({name}): the closed Starting disc reads as its entry", repr((shown, items)))
+        pair = next(line[1:] for line in lines if line[0] == "chosen_step")
+        flags = [[str(i), str(int(not single or f"/{other}/" not in path)), str(int(path in pair))]
+                 for i, path in enumerate(images)]
+        check([row[:3] for row in rows] == flags, f"Setup disc names ({name}): Found's chosen and disabled entries",
+              repr((rows, pair)))
 
 
 def wizard_release_switch_checks(exe: Path, work: Path, ver: str, check) -> None:

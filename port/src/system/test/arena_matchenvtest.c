@@ -5,7 +5,8 @@
  * can next start, and never again. The switch is read once per process, so each request is a child run of this
  * program: the child counts what was asked for, the parent reads the child's stderr (the refusals, and with
  * XG_ARENA_LOG the match's own lines). The game's restart, the settings and the roster's start are stand-ins: no
- * match is played, and there is no card, disc or socket.
+ * match is played, and there is no card, disc or socket. Each accepted fight is asked for again in a fresh child
+ * with the word from the log. Both children check the formation and the running game's party.
  * A side's <save> is a save's word, which goes to the cards (one made-up save), or ready-made heroes,
  * hero.<level>.<id>[.<id>[.<id>]], which never do: the maker is the real one (card/heroes.c), on made-up tables. */
 #include <SDL3/SDL.h>
@@ -44,6 +45,7 @@ GameState gameState;
 int pcWideView;
 static uint32_t vblank;
 static int canStart = 1;
+static int gameMode = 1; /* a field past the title */
 static int starts;  /* a match's restarts */
 static int rosters; /* the roster's starts, and the last one's review */
 static ArenaLoadoutReview review;
@@ -53,7 +55,7 @@ int pcArenaSession(void) { return PC_ARENA_IDLE; }
 int pcVersusSession(void) { return PC_VERSUS_IDLE; }
 int pcGauntletMenuIntroActive(void) { return 0; }
 int portStartVersus(int* table, int* config) { (void)table; (void)config; return 0; }
-int portGameMode(void) { return 1; } /* a field, not the title's: a game is loaded */
+int portGameMode(void) { return gameMode; }
 int pcPhotoDrawing(void) { return 0; }
 int netplayActive(void) { return 0; }
 int pcWideGetMode(void) { return 0; }
@@ -97,9 +99,14 @@ const uint8_t* cardGameSaveBlock(const CardGameSave* save) {
     return block;
 }
 int xgPartyReadItems(const uint8_t* block, uint8_t counts[XG_PARTY_ITEMS]) { (void)block; (void)counts; return 0; }
+static int gamePacks;
 int xgPartyPackGame(XgPartyRecord* out, const GameState* state, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
                     XgPartyWhy* why) {
-    (void)state;
+    if (state == &gameState) gamePacks++;
+    if (codes == NULL) {
+        if (why) *why = (XgPartyWhy){XG_PARTY_NO_CODES, -1, "no codes for the party"};
+        return XG_PARTY_NO_CODES;
+    }
     return xgPartyPack(out, NULL, members, codes, why);
 }
 int xgPartyPack(XgPartyRecord* out, const uint8_t* block, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
@@ -299,6 +306,8 @@ static int checkMixed(void) {
 
 /* ---- the cases ---- */
 
+enum { ON_FOOT = 1, IN_GEARS };
+
 typedef struct {
     const char* name;
     const char* request;      /* after the vblank's colon; NULL: write makes it */
@@ -316,6 +325,8 @@ typedef struct {
     int cards;                /* how often the cards are read */
     int disc;                 /* what the disc gives */
     const char* noSide;       /* the one line on stderr when a side's word is refused, but for `made`; NULL none */
+    int fight;                /* ON_FOOT or IN_GEARS for a fight that starts */
+    int noGame;
 } Case;
 
 #define STR_(x) #x
@@ -329,6 +340,12 @@ typedef struct {
 #define NEW "0,2,255 (a new game's)"
 #define BAD_WORD(word) .refused = "arena: XG_ARENA_MATCH: the party '" word "' is not current, new or one to three"
 #define BAD_MATCH .refused = "arena: XG_ARENA_MATCH: no such match: "
+/* Made-up config bytes, byte i is i * 7. */
+#define FORMATION "00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9"
+#define FIGHT(mode, suffix)                                                                                           \
+    .kind = ARENA_MATCH_VERSUS, .fight = mode, .asked = " (a game loaded): fight," FORMATION suffix ", party " CURRENT "\n"
+#define BAD_FIGHT .refused = "arena: XG_ARENA_MATCH: expected <vblank>:fight,<64 hex digits>[,gears]"
+#define BAD_FORMATION .refused = "arena: XG_ARENA_MATCH: the fight needs an enemy and no story event"
 #define PARTY(one, two, n)                                                                                             \
     .kind = ARENA_MATCH_PARTY, .stage = n,                                                                             \
     .asked = ": party vs party table " STR(VERSUS_MIRROR_TABLE) " config " STR(VERSUS_MIRROR_CONFIG)                   \
@@ -381,6 +398,24 @@ static const Case cases[] = {
     {"practice, new", "practice,3,4,new", PRACTICE(NEW)},
     {"practice, waiting", "practice,3,4,new", PRACTICE(NEW), .waits = 1},
     {"practice, ids", "practice,3,4,4.2.0", PRACTICE("4,2,0 (from a save)")},
+    /* a fight with the running game's party */
+    {"fight", "fight," FORMATION, FIGHT(ON_FOOT, "")},
+    {"fight, gears", "fight," FORMATION ",gears", FIGHT(IN_GEARS, ",gears")},
+    {"fight, upper case, waiting", "fight,00070E151C232A31383F464D545B626970777E858C939AA1A8AFB6BDC4CBD2D9,gears",
+     FIGHT(IN_GEARS, ",gears"), .waits = 1},
+    {"fight, 63 digits", "fight,00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d", BAD_FIGHT},
+    {"fight, 65 digits", "fight," FORMATION "0", BAD_FIGHT},
+    {"fight, not hex", "fight,00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2dg", BAD_FIGHT},
+    {"fight, gear", "fight," FORMATION ",gear", BAD_FIGHT},
+    {"fight, trailing comma", "fight," FORMATION ",", BAD_FIGHT},
+    {"fight, more after gears", "fight," FORMATION ",gears,", BAD_FIGHT},
+    {"fight, a stage", "fight," FORMATION ",arena=23", BAD_FIGHT},
+    {"fight, stage before gears", "fight," FORMATION ",arena=23,gears", BAD_FIGHT},
+    {"fight, another word", "fight," FORMATION " gears", .refused = "arena: XG_ARENA_MATCH: unexpected text"},
+    {"fight, no enemy", "fight,00070e151c232a317fff7fff7fff7fff70777e858c939aa1a8afb6bdc4cbd2d9", BAD_FORMATION},
+    {"fight, event", "fight,00270e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9", BAD_FORMATION},
+    {"fight, no game", "fight," FORMATION, .noGame = 1, .refused = "arena: XG_ARENA_MATCH: no game loaded"},
+    {"fight, party refused", "fight," FORMATION, .disc = NO_CODES, .refused = "arena: XG_ARENA_MATCH: no codes for the party"},
     /* the parties */
     {"no word", "versus,3,4", VERSUS(CURRENT)},
     {"current", "versus,3,4,current", VERSUS(CURRENT)},
@@ -473,9 +508,12 @@ static const Case cases[] = {
 /* The vblank a case's request is made at. */
 static unsigned madeAt(const Case* c) { return AT + (c->waits ? AFTER : 0); }
 
-static int child(const Case* c) {
+static int child(const Case* c, const char* replay) {
     static char request[REQUEST_MAX], value[REQUEST_MAX + 16];
-    if (c->write != NULL) {
+    if (replay != NULL) {
+        CHECK(c->fight);
+        add(request, "%s", replay);
+    } else if (c->write != NULL) {
         c->write(request);
     } else {
         add(request, "%s", c->request);
@@ -484,6 +522,7 @@ static int child(const Case* c) {
     snprintf(value, sizeof value, "%d:%s", AT, request);
     CHECK(SDL_setenv_unsafe("XG_ARENA_MATCH", value, 1) == 0);
     CHECK(SDL_setenv_unsafe("XG_ARENA_LOG", "1", 1) == 0);
+    if (c->noGame) gameMode = 0;
     gameState.m1D34_currentParty[0] = 5;
     gameState.m1D34_currentParty[1] = 3;
     gameState.m1D34_currentParty[2] = 255;
@@ -494,11 +533,20 @@ static int child(const Case* c) {
     for (vblank = 1; vblank < madeAt(c); vblank++) {
         pcArenaVBlank();
         CHECK(starts == 0 && rosters == 0);
+        CHECK(gamePacks == 0);
     }
     canStart = 1;
     pcArenaVBlank();
     CHECK(starts == (c->kind != 0));
     CHECK(pcArenaMatchKind() == c->kind);
+    if (c->fight) {
+        PcArenaFight fight;
+        CHECK(pcArenaMatchSolo() && pcArenaMatchFight(&fight));
+        CHECK(fight.music == -1 && fight.gears == (c->fight == IN_GEARS));
+        for (size_t i = 0; i < sizeof fight.config; i++) CHECK(fight.config[i] == i * 7);
+        CHECK(gamePacks == 1 && checked[1].m3_count == 2);
+        CHECK(memcmp(checked[1].m4_members, gameState.m1D34_currentParty, XG_PARTY_MEMBERS) == 0);
+    }
     CHECK(rosters == (c->roster != NULL));
     if (c->roster != NULL) {
         CHECK(review.ready == 3);
@@ -538,10 +586,10 @@ static int count(const char* text, const char* what) {
 }
 
 /* The child's output (stdout and stderr together, SDL_free it) and its exit code, -1 when it did not run. */
-static char* runChild(const char* self, int index, int* code) {
+static char* runChild(const char* self, int index, const char* replay, int* code) {
     char number[16];
     snprintf(number, sizeof number, "%d", index);
-    const char* args[] = {self, number, NULL};
+    const char* args[] = {self, number, replay, NULL};
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
@@ -558,14 +606,17 @@ static char* runChild(const char* self, int index, int* code) {
 static void runCase(const char* self, int index) {
     const Case* c = &cases[index];
     int before = failures, code;
-    char* output = runChild(self, index, &code);
+    char* output = runChild(self, index, NULL, &code);
     const char* text = output != NULL ? output : "";
     caseName = c->name;
     EXPECTF(output != NULL && code == 0, "exit %d (%s)", code, output != NULL ? "its checks" : SDL_GetError());
 
     /* one line for a refusal, none for a match */
     EXPECT(count(text, "arena: XG_ARENA_MATCH") == (c->refused != NULL));
-    if (c->refused != NULL) EXPECT(count(text, c->refused) == 1);
+    if (c->refused != NULL) {
+        EXPECT(count(text, c->refused) == 1);
+        EXPECT(strstr(text, "arena: XG_ARENA_MATCH: ") == text && count(text, "\n") == 1);
+    }
 
     /* the heroes made, and a side refused: its line, and nothing else but theirs */
     int made = 0;
@@ -584,17 +635,30 @@ static void runCase(const char* self, int index) {
     if (c->kind != 0) EXPECT(count(text, at) == 1 && count(text, c->asked) == 1);
     const char* stage = strstr(text, "arena: match stage: ");
     EXPECT((stage != NULL ? atoi(stage + strlen("arena: match stage: ")) : 0) == c->stage);
+    if (c->fight) {
+        const char* word = strstr(text, "fight,");
+        const char* end = word ? strstr(word, ", party ") : NULL;
+        EXPECT(end != NULL && !strstr(text, "match music:"));
+        if (end != NULL) {
+            char request[REQUEST_MAX];
+            snprintf(request, sizeof request, "%.*s", (int)(end - word), word);
+            char* replay = runChild(self, index, request, &code);
+            EXPECTF(replay && code == 0 && strcmp(replay, text) == 0, "replayed %s: %s", request,
+                    replay ? replay : SDL_GetError());
+            SDL_free(replay);
+        }
+    }
 
     if (failures != before) fprintf(stderr, "arena_matchenvtest: '%s' printed:\n%s", c->name, text);
     SDL_free(output);
 }
 
 int main(int argc, char** argv) {
-    if (argc == 2) {
+    if (argc == 2 || argc == 3) {
         int index = atoi(argv[1]);
         CHECK(index >= 0 && index < CASES);
         caseName = cases[index].name;
-        return child(&cases[index]);
+        return child(&cases[index], argv[2]);
     }
     CHECK(argc == 1);
     for (int i = 0; i < CASES; i++) runCase(argv[0], i);

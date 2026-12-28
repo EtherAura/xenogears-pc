@@ -5,6 +5,8 @@ u8 getMechaBitfieldForAnim_battle(sLoadedMechas* mecha, u8 selector, u16* mask);
 u16 mechaAnimSelfIndex = 6;
 u16 mechaPlayAnimationVar0_battle;
 
+int pcArenaMatchGear(int actions) { (void)actions; return 0; }
+
 static int checks;
 static int failures;
 #include "test/check.h"

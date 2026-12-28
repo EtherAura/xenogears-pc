@@ -62,6 +62,7 @@ foreach(shader view.vert view.frag)
         COMMAND ${CMAKE_COMMAND} -E make_directory "${XG_EXTRAS_SHADER_OUT}"
         COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -mfmt=c -o "${out}" "${XG_EXTRAS_DIR}/shaders/${shader}"
         DEPENDS "${XG_EXTRAS_DIR}/shaders/${shader}"
+        ${XG_LOCAL_STEP}
         COMMENT "glslc extras ${shader}"
         VERBATIM
     )

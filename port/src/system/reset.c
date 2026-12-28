@@ -11,7 +11,9 @@
  * pcWideSetMode restores the kernel screen before portStartPrepare,
  * pcArenaSoftReset and transitionSpeedReset. pcGameplayBattleReset drops a
  * pending roll or retry and battleSpeedReset ends the battle's name holds.
- * precisionStateLoaded clears the exact vertex positions and any open draw.
+ * precisionStateLoaded clears the exact vertex positions and any open draw,
+ * and pcGameplaySetSpritePrecise(0) the sprites' extra precision a field
+ * frame may have left on. retailMemForget and achievementsReset come last.
  * The hardware (VRAM, SPU RAM, the drive, the clock) carries on, as it does
  * on the PS1.
  */
@@ -33,6 +35,7 @@ void transitionSpeedReset(void) __attribute__((weak)); /* fieldspeed.c: Speedup 
 void pcGameplayBattleReset(void) __attribute__((weak)); /* gameplay.c: the pending battle's class */
 void battleSpeedReset(void) __attribute__((weak)); /* battlespeed.c: the last battle frame and its names */
 void precisionStateLoaded(void) __attribute__((weak)); /* gte/precision.c: the exact vertex positions, emptied */
+void pcGameplaySetSpritePrecise(int on) __attribute__((weak)); /* gameplay.c: the sprites' extra precision */
 
 void portSoftReset(void) {
     regionalMovieEnd();
@@ -64,6 +67,9 @@ void portSoftReset(void) {
     }
     if (precisionStateLoaded != NULL) {
         precisionStateLoaded(); /* a reset inside the field's draw never reaches the end that closes it */
+    }
+    if (pcGameplaySetSpritePrecise != NULL) {
+        pcGameplaySetSpritePrecise(0); /* a reset inside a field frame never reaches the end that switches it off */
     }
     if (retailMemForget != NULL) {
         retailMemForget();

@@ -96,8 +96,13 @@ static void spyFxCapture(void* data) { (void)data; spyFxHits++; }
 static s32 spyFxBounds(void* data, const void* args, s32 n) { (void)data, (void)args, (void)n; spyFxHits++; return 1; }
 static s32 spyFxModel(void* data, s32 op, s32 arg) { (void)data, (void)op, (void)arg; spyFxHits++; return 1; }
 static int rippleUpdates, rippleDraws, renderLineCalls;
+static struct {
+    int session, solo, story, opponent, knownOnly, beaten;
+    int padReads, ports, readouts;
+} info = {.story = 1};
 int pcArenaRosterSide(int e) { return e < 3 ? 0 : 1; }
-int pcVersusSession(void) { return 0; }
+int pcVersusSession(void) { return info.session; }
+int pcArenaMatchSolo(void) { return info.solo; }
 int pcComSide(int s) { (void)s; return 1; }
 int pcComLevel(void) { return 1; }
 int pcComShow(void) { return 0; }
@@ -149,12 +154,12 @@ void fxScreenRipple_update(TaskHeader* t) { (void)t; rippleUpdates++; }
 void fxScreenRipple_draw(TaskHeader* t) { (void)t; rippleDraws++; }
 s32 StoreImage(RECT* r, u32* p) { (void)r, (void)p; return 0; }
 void LoadImage(RECT* r, void* p) { (void)r, (void)p; }
-int pcGameplayEnemyInfo(void) { return 1; }
-int pcGameplayEnemyInfoKnown(void) { return 0; }
+int pcGameplayEnemyInfo(void) { return info.story; }
+int pcGameplayEnemyInfoKnown(void) { return info.knownOnly; }
 int pcGameplaySelectTap(int prev, int held, int* chord) { (void)prev, (void)held, (void)chord; return 0; }
-s32 pcPadHeldRemapped(void) { return 0; }
-s32 pcPadHeldRemappedPort(s32 p) { (void)p; return 0; }
-int pcVersusOpponentHpSetting(void) { return 0; }
+s32 pcPadHeldRemapped(void) { info.padReads++; return 0; }
+s32 pcPadHeldRemappedPort(s32 p) { info.ports |= 1 << p; return 0; }
+int pcVersusOpponentHpSetting(void) { return info.opponent; }
 int pcVersusPerspective(void) { return 0; }
 int pcVersusInfoFirst(void) { return 3; }
 int pcVersusInfoName(int s) { return s; }
@@ -169,7 +174,11 @@ u8* getDialogParamPointer(u8* buf, s32 idx) { (void)idx; return buf; }
 s32 renderString(u8* text, u16* img, s16 units, s32 flag) { (void)text, (void)img, (void)units, (void)flag; renderLineCalls++; return 24; }
 void setStatusEffectMessage(u8 type, u16 flag) { (void)type, (void)flag; }
 void setGearStatusEffectMessage(u8 type, u16 mask) { (void)type, (void)mask; }
-s32 battleSetupStringInPolyFT4Large(s32 c, POLY_FT4 (*p)[2], s16 x, s16 y) { (void)c, (void)p, (void)x, (void)y; return 0; }
+s32 battleSetupStringInPolyFT4Large(s32 c, POLY_FT4 (*p)[2], s16 x, s16 y) {
+    (void)p, (void)x, (void)y;
+    if (c == 0x71) info.readouts++; /* one slash per HP or EP readout */
+    return 0;
+}
 s32 battleSetupStringInPolyFT4Small(s32 c, POLY_FT4 (*p)[2], s16 x, s16 y) { (void)c, (void)p, (void)x, (void)y; return 0; }
 void battleSetupTextPoly(POLY_FT4* p) { (void)p; }
 void tintFT4(POLY_FT4* p, s32 a, s32 b, u8 c) { (void)p, (void)a, (void)b, (void)c; }
@@ -193,6 +202,47 @@ void AddPrim(void* ot, void* p) { (void)ot, (void)p; }
 
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); failures++; } } while (0)
+
+int pcBestiaryKnown(int set, int type) {
+    CHECK(set == 12 && type == 5);
+    return info.beaten;
+}
+
+/* The same enemy has EP and a different name index in the versus view. */
+static void enemyWindow(void) {
+    info.session = PC_VERSUS_IN;
+    info.solo = info.knownOnly = 1;
+    currentBattleConfig[0] = 12;
+    battleMonsterMapping[3] = 6;
+    battleEntities.m0_entities[3].m0_base.m52_MaxMP = 20;
+    shown = 1;
+    g_playTimeInVsync += 10;
+    info.padReads = info.ports = info.readouts = 0;
+    info.story = 0;
+    info.opponent = 1;
+    pcBattleEnemyInfo();
+    CHECK(!info.padReads && !info.ports && lastDrawn != g_playTimeInVsync);
+
+    info.story = 1;
+    info.opponent = 0;
+    pcBattleEnemyInfo();
+    CHECK(info.padReads == 1 && !info.ports && lastDrawn == g_playTimeInVsync);
+    CHECK(texts[0].nameId == 6 && !info.readouts && epWidth == -1);
+    info.beaten = 1;
+    pcBattleEnemyInfo();
+    CHECK(info.readouts == 1 && epWidth == -1);
+
+    info.solo = info.beaten = 0;
+    info.padReads = info.readouts = 0;
+    g_playTimeInVsync += 10;
+    pcBattleEnemyInfo();
+    CHECK(!info.padReads && !info.ports && lastDrawn != g_playTimeInVsync);
+    info.story = 0;
+    info.opponent = 1;
+    pcBattleEnemyInfo();
+    CHECK(!info.padReads && info.ports == 3 && lastDrawn == g_playTimeInVsync);
+    CHECK(texts[0].nameId == 3 && info.readouts == 2 && epWidth == 24);
+}
 
 /* A point through a matrix as the GTE takes it, in the open. */
 static void through(const MATRIX* m, const double in[3], double out[3]) {
@@ -454,6 +504,7 @@ int main(void) {
     lastDrawn = INT_MIN;
     pcBattleEnemyInfo();
     CHECK(lastDrawn == g_playTimeInVsync);
+    enemyWindow();
 
     printf("battlestatictest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

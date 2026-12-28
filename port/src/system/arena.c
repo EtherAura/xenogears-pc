@@ -57,10 +57,13 @@
  * rewind) are off meanwhile (savestate.c stateAvailable). For online matches
  * netplay.c owns the kept game and the negotiated start.
  * XG_ARENA_MATCH=<vblank>:battling[,<mode>[,<level>]] | <vblank>:versus,<table>,<config>[,current|new|a.b.c]
- * | <vblank>:practice,<table>,<config>[,current|new|a.b.c]
+ * | <vblank>:practice,<table>,<config>[,current|new|a.b.c] | <vblank>:fight,<64 hex digits>[,gears]
  * | <vblank>:mirror[,current|new|a.b.c] | <vblank>:party,<save>,<save> asks for
  * a match at that vblank (headless runs). Practice is a local versus battle
- * with one player, idle enemies and no damage or costs. Battling's
+ * with one player, idle enemies and no damage or costs. A fight takes the
+ * running game's party against the enemies as they act in the story. The
+ * digits give the 32 config bytes in order, including the stage. Append
+ * ,gears to start in Gears where the formation allows. Battling's
  * <mode> is 1 PLAYER1 VS COM, 2 PLAYER1 VS PLAYER2, 3 COM VS COM (0, the
  * default: its main menu), <level> the COM level 0..2. A party vs party
  * <save> is <card>.<number>[.<id>[.<id>[.<id>]]]: card 1 or 2, the save's
@@ -205,8 +208,13 @@ static int pending;
 static int envRead;
 static int keyboardOn; /* the keyboard is on port 2 now */
 static int keyboardPlace; /* something runs that the keyboard can be player 2's in, chosen or not (pcArenaKeyboard) */
+typedef struct {
+    int onePlayer;
+    int solo;
+    const PcArenaFight* fight;
+} MatchTerms;
 static int matchOnline(void);
-static int practiceControls(void);
+static MatchTerms matchTerms(void);
 static int minigamePlayer2(void);
 
 static int versusPending;
@@ -401,7 +409,9 @@ void pcArenaSetComShow(int on) {
 int pcGauntletState(void); /* gauntlet.c (include/pc_gameplay.h) */
 
 int pcComSide(int side) {
-    if (side < 0 || side > 1 || practiceControls()) return 0;
+    if (side < 0 || side > 1) return 0;
+    MatchTerms terms = matchTerms();
+    if (terms.onePlayer) return side == 1 && terms.solo;
     if (pcVersusSession() == PC_VERSUS_IN) return pcVersusComSetting(side);
     return side == 0 && pcGauntletState() == PC_GAUNTLET_RUNNING && pcGauntletAutoSetting();
 }
@@ -411,11 +421,12 @@ int pcComLevel(void) {
 }
 
 int pcComShow(void) {
-    return pcArenaComShowSetting();
+    return matchTerms().solo ? 0 : pcArenaComShowSetting();
 }
 
 int pcArenaMusic(int def) {
-    int v = pcArenaMusicSetting();
+    const PcArenaFight* fight = matchTerms().fight;
+    int v = fight != NULL ? fight->music + 1 : pcArenaMusicSetting();
     int id = v > 0 ? v - 1 : def;
     pcArenaLog("battle music: %d%s", id, v > 0 ? " (chosen)" : " (the game's)");
     return id;
@@ -537,10 +548,18 @@ void pcVersusSetExitGear(int on) {
     settingsSave();
 }
 
+int pcArenaMatchGear(int actions) {
+    const PcArenaFight* fight = matchTerms().fight;
+    if (fight != NULL) return (actions & PC_GEAR_RIDE) && fight->gears;
+    return ((actions & PC_GEAR_RIDE) && pcVersusGearsSetting()) ||
+           ((actions & PC_GEAR_CALL) && pcVersusCallGearSetting()) ||
+           ((actions & PC_GEAR_EXIT) && pcVersusExitGearSetting());
+}
+
 /* pcVersusBattleSetup (port/src/game/battle/versus.c): a versus battle's
  * party in its Gears. */
 int pcVersusGears(void) {
-    return pcVersusSession() == PC_VERSUS_IN && pcVersusGearsSetting();
+    return pcVersusSession() == PC_VERSUS_IN && pcArenaMatchGear(PC_GEAR_RIDE);
 }
 
 /* ---- what each player sees (xg-htn.35.143) ----
@@ -581,7 +600,7 @@ void pcVersusSetOpponentHp(int on) {
  * field without a session (arena_field.c). A minigame match is played in such a field: while one for two players
  * is on, 0 leaves the keyboard player 2's. */
 void pcArenaKeyboard(int arena) {
-    keyboardPlace = !practiceControls() && (arena || minigamePlayer2());
+    keyboardPlace = !matchTerms().onePlayer && (arena || minigamePlayer2());
     int on = keyboardPlace && pcArenaKeyboardOffered() && pcArenaPlayer2Keyboard();
     if (on != keyboardOn && padSetKeyboardPort != NULL) {
         keyboardOn = on;
@@ -704,6 +723,8 @@ static struct {
     int fromSave;     /* versus: the members as the kept game has them */
     int hasRecord;    /* versus: an explicitly selected memory-card party */
     int practice;     /* local versus: one player against idle enemies, including rematches */
+    int solo;         /* local versus: one player against the formation's own enemies */
+    PcArenaFight fight;
     int armed;        /* 1: the next kernel boot starts the match; 2: this boot did */
     int rematch;      /* Battling: the game set its entry bytes for the rematch */
     int seen;         /* the match's mode reached since the start (Battling; the versus battle) */
@@ -733,9 +754,22 @@ int pcArenaPractice(void) {
     return M.practice && M.phase == MATCH_ON && !matchOnline();
 }
 
-/* The keyboard can be placed before pcArenaStartState marks the match on. */
-static int practiceControls(void) {
-    return M.practice && (M.phase == MATCH_ASKED || M.phase == MATCH_ON) && !matchOnline();
+/* Controls may be assigned before pcArenaStartState marks the match on.
+ * Online sessions always use their agreed settings. */
+static MatchTerms matchTerms(void) {
+    if ((M.phase != MATCH_ASKED && M.phase != MATCH_ON) || matchOnline()) return (MatchTerms){0};
+    return (MatchTerms){M.practice || M.solo, M.solo, M.solo ? &M.fight : NULL};
+}
+
+int pcArenaMatchFight(PcArenaFight* out) {
+    const PcArenaFight* fight = matchTerms().fight;
+    if (fight == NULL || out == NULL) return 0;
+    *out = *fight;
+    return 1;
+}
+
+int pcArenaMatchSolo(void) {
+    return matchTerms().solo;
 }
 
 /* A local minigame match is on, its second side a player's. */
@@ -751,7 +785,7 @@ static int minigamePlayer2(void) {
 int pcBattlingPad2Playing(void) __attribute__((weak));
 
 int pcArenaPad2Playing(void) {
-    if (practiceControls()) return 0;
+    if (matchTerms().onePlayer) return 0;
     if (pcVersusSession() != PC_VERSUS_IDLE && !pcVersusComSetting(1)) {
         return 1;
     }
@@ -914,7 +948,7 @@ int pcArenaMinigameReady(int game) {
 }
 
 static int matchStart(int kind, int table, int config, const int party[3], int fromSave, int stage,
-                      const XgPartyRecord* record, int practice) {
+                      const XgPartyRecord* record, int practice, const PcArenaFight* fight) {
     if (!pcArenaMatchAvailable(NULL) || (kind != ARENA_MATCH_BATTLING && kind != ARENA_MATCH_VERSUS &&
                                          kind != ARENA_MATCH_MIRROR && kind != ARENA_MATCH_PARTY && kind != ARENA_MATCH_ROSTER &&
                                          kind != ARENA_MATCH_MINIGAME)) {
@@ -949,6 +983,8 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
     }
     M.kind = kind;
     M.practice = practice;
+    M.solo = fight != NULL;
+    M.fight = fight != NULL ? *fight : (PcArenaFight){0};
     M.hasRecord = record != NULL;
     if (M.hasRecord) M.records[0] = *record;
     M.table = table;
@@ -971,6 +1007,17 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
                    "player 2 %d,%d,%d (their records)",
                    M.askedAt, portGameMode(), gameSeen ? "loaded" : "not loaded", table, config, M.party[0], M.party[1],
                    M.party[2], M.records[1].m4_members[0], M.records[1].m4_members[1], M.records[1].m4_members[2]);
+    } else if (fight != NULL) {
+        const char* digits = "0123456789abcdef";
+        char hex[2 * sizeof fight->config + 1] = {0};
+        for (size_t i = 0; i < sizeof fight->config; i++) {
+            hex[2 * i] = digits[fight->config[i] >> 4];
+            hex[2 * i + 1] = digits[fight->config[i] & 15];
+        }
+        pcArenaLog("match asked at vblank %u in mode %d (a game %s): fight,%s%s, party %d,%d,%d (from a save)",
+                   M.askedAt, portGameMode(), gameSeen ? "loaded" : "not loaded", hex, fight->gears ? ",gears" : "",
+                   M.party[0], M.party[1], M.party[2]);
+        if (fight->music != -1) pcArenaLog("match music: %d", fight->music);
     } else if (kind != ARENA_MATCH_BATTLING) {
         pcArenaLog("match asked at vblank %u in mode %d (a game %s): %s table %d config %d, party %d,%d,%d%s",
                    M.askedAt, portGameMode(), gameSeen ? "loaded" : "not loaded",
@@ -989,28 +1036,40 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
 /* A mirror match's or party vs party's stage: the setting's (arena_stage), as
  * the menu shows it when the match is asked; kept for its rematches. */
 int pcArenaMatchStart(int kind, int table, int config, const int party[3], int fromSave) {
-    return kind != ARENA_MATCH_PARTY && matchStart(kind, table, config, party, fromSave, pcArenaStageSetting(), NULL, 0);
+    return kind != ARENA_MATCH_PARTY &&
+           matchStart(kind, table, config, party, fromSave, pcArenaStageSetting(), NULL, 0, NULL);
 }
 
 static void recordMembers(const XgPartyRecord* record, int party[3]) {
     for (int i = 0; i < 3; i++) party[i] = record->m4_members[i];
 }
 
-static int matchStartSaved(int kind, int table, int config, const XgPartyRecord* record, int practice) {
+static int matchStartSaved(int kind, int table, int config, const XgPartyRecord* record, int practice,
+                           const PcArenaFight* fight) {
     uint8_t codes[XG_PARTY_CODE_TABLE];
     int party[3];
     if (kind != ARENA_MATCH_MIRROR && kind != ARENA_MATCH_VERSUS && kind != ARENA_MATCH_ROSTER) return 0;
     if (record == NULL || !xgPartyGameCodes(codes) || xgPartyCheck(record, codes, NULL) != XG_PARTY_OK) return 0;
     recordMembers(record, party);
-    return matchStart(kind, table, config, party, 0, pcArenaStageSetting(), record, practice);
+    return matchStart(kind, table, config, party, 0, pcArenaStageSetting(), record, practice, fight);
 }
 
 int pcArenaMatchStartSaved(int kind, int table, int config, const XgPartyRecord* record) {
-    return matchStartSaved(kind, table, config, record, 0);
+    return matchStartSaved(kind, table, config, record, 0, NULL);
 }
 
 int pcArenaMatchStartPractice(int table, int config, const XgPartyRecord* record) {
-    return matchStartSaved(ARENA_MATCH_VERSUS, table, config, record, 1);
+    return matchStartSaved(ARENA_MATCH_VERSUS, table, config, record, 1, NULL);
+}
+
+int pcArenaMatchStartFight(const PcArenaFight* fight, const XgPartyRecord* party) {
+    if (fight == NULL || (fight->config[1] & 0x20) || fight->music < -1 || fight->music >= ARENA_MUSIC_IDS) return 0;
+    for (int i = 8; i < 16; i++) {
+        if ((fight->config[i] & 0x7F) != 0x7F) {
+            return matchStartSaved(ARENA_MATCH_VERSUS, 0, 0, party, 0, fight);
+        }
+    }
+    return 0;
 }
 
 /* The FNV-1a of a record's bytes, for the log: the same on every machine. */
@@ -1040,7 +1099,7 @@ static int matchStartParty(const XgPartyRecord* p1, const XgPartyRecord* p2, int
     M.records[1] = *p2;
     pcArenaLog("party vs party: player 1's record fnv1a %08x, player 2's %08x", (unsigned)recordHash(p1),
                (unsigned)recordHash(p2));
-    return matchStart(ARENA_MATCH_PARTY, 0, 0, party, 0, stage, NULL, 0);
+    return matchStart(ARENA_MATCH_PARTY, 0, 0, party, 0, stage, NULL, 0, NULL);
 }
 
 int pcArenaMatchStartParty(const XgPartyRecord* p1, const XgPartyRecord* p2, const char** why) {
@@ -1048,6 +1107,7 @@ int pcArenaMatchStartParty(const XgPartyRecord* p1, const XgPartyRecord* p2, con
 }
 
 int pcVersusStage(unsigned char party[3], unsigned char places[3]) {
+    if (matchTerms().fight != NULL) return -1;
     /* a local match's own (as asked); else the setting (XG_VERSUS=mirror, and
      * online, where the session pins it to the host's) */
     int local = M.phase == MATCH_ON && (M.kind == ARENA_MATCH_MIRROR || M.kind == ARENA_MATCH_PARTY);
@@ -1292,7 +1352,7 @@ int pcArenaApplyMatchParty(void) {
     }
     int allowGears = kind == ARENA_MATCH_ROSTER
                          ? pcArenaRosterCallGear() || pcArenaRosterStartInGear()
-                         : pcVersusCallGearSetting() || pcVersusGearsSetting();
+                         : pcArenaMatchGear(PC_GEAR_CALL | PC_GEAR_RIDE);
     partyFromRecord(record, allowGears);
     return 1;
 }
@@ -1729,6 +1789,9 @@ static void envMatch(void) {
         } else if (s[end] != '\0' && !isspace((unsigned char)s[end])) { /* more than what holds: never a part of it */
             fprintf(stderr, "arena: XG_ARENA_MATCH: the request is longer than %d characters\n", (int)sizeof what - 1);
             what[0] = '\0';
+        } else if (s[end] != '\0' && strncmp(what, "fight,", 6) == 0) {
+            fprintf(stderr, "arena: XG_ARENA_MATCH: unexpected text after the fight request\n");
+            what[0] = '\0';
         }
     }
     if (what[0] == '\0' || hwVSyncCount() < at || !pcArenaMatchAvailable(NULL)) return;
@@ -1736,7 +1799,8 @@ static void envMatch(void) {
      * list's), else the setting's */
     int stage = pcArenaStageSetting();
     int practice = strncmp(what, "practice,", 9) == 0;
-    char* field = practice ? NULL : strstr(what, ",arena=");
+    int isFight = strncmp(what, "fight,", 6) == 0;
+    char* field = practice || isFight ? NULL : strstr(what, ",arena=");
     if (field != NULL) {
         int n = atoi(field + 7);
         char* rest = strchr(field + 1, ',');
@@ -1786,6 +1850,27 @@ static void envMatch(void) {
         if (!pcArenaMatchStart(ARENA_MATCH_BATTLING, mode, level, NULL, 0)) {
             fprintf(stderr, "arena: XG_ARENA_MATCH: battling,<mode 0..3>,<COM level 0..2>\n");
         }
+    } else if (isFight) {
+        PcArenaFight fight = {.music = -1};
+        const char* hex = what + 6;
+        size_t digits = strspn(hex, "0123456789abcdefABCDEF");
+        const char* tail = hex + digits;
+        if (digits != 2 * sizeof fight.config || (*tail && strcmp(tail, ",gears") != 0)) {
+            fprintf(stderr, "arena: XG_ARENA_MATCH: expected <vblank>:fight,<64 hex digits>[,gears]\n");
+        } else {
+            XgPartyRecord party;
+            XgPartyWhy why;
+            for (size_t i = 0; i < sizeof fight.config; i++) {
+                char byte[] = {hex[2 * i], hex[2 * i + 1], '\0'};
+                fight.config[i] = (unsigned char)strtoul(byte, NULL, 16);
+            }
+            fight.gears = *tail != '\0';
+            if (!pcArenaGameParty(&party, &why)) {
+                fprintf(stderr, "arena: XG_ARENA_MATCH: %s\n", why.text);
+            } else if (!pcArenaMatchStartFight(&fight, &party)) {
+                fprintf(stderr, "arena: XG_ARENA_MATCH: the fight needs an enemy and no story event\n");
+            }
+        }
     } else if (strncmp(what, "party,", 6) == 0) {
         static XgPartyRecord envSides[2];
         XgPartyRecord* sides = envSides;
@@ -1815,7 +1900,7 @@ static void envMatch(void) {
         }
         if (!end) {
             fprintf(stderr, "arena: XG_ARENA_MATCH: expected <vblank>:battling, <vblank>:versus,T,C[,party], "
-                            "<vblank>:practice,T,C[,party], "
+                            "<vblank>:practice,T,C[,party], <vblank>:fight,<64 hex digits>[,gears], "
                             "<vblank>:mirror[,party][,arena=N] or <vblank>:party,<save>,<save>[,arena=N]\n");
         } else {
             const char* how = what[end] == ',' ? what + end + 1 : "current"; /* all that follows the comma */
@@ -1823,7 +1908,7 @@ static void envMatch(void) {
             if (!envPartyWord(how, party)) {
                 fprintf(stderr, "arena: XG_ARENA_MATCH: the party '%.40s' is not current, new or one to three character "
                                 "ids, a[.b[.c]]\n", how);
-            } else if (!matchStart(kind, t, c, party, fromSave, stage, NULL, practice)) {
+            } else if (!matchStart(kind, t, c, party, fromSave, stage, NULL, practice, NULL)) {
                 fprintf(stderr, "arena: XG_ARENA_MATCH: no such match: versus or practice,<table 0..252>,<config 0..15> or mirror, "
                                 "with characters 0..10, none of them twice\n");
             }

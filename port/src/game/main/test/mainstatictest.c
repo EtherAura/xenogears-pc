@@ -46,6 +46,7 @@ void* allocateHeap(s32 size, s32 mode) { (void)size, (void)mode; return fakeHeap
 void pcGlyphClearRAM(const void* addr, int size, unsigned planes) { (void)addr, (void)size, (void)planes; }
 void pcArenaKeyboard(int on) { (void)on; }
 int pcArenaMatchOn(void) { return 1; }
+int pcArenaMatchSolo(void) { return 0; }
 int pcVersusMirrorAsked(void) { return 0; }
 s32 isControllerConnected(s32 port) { (void)port; return 1; }
 s32 pcPadHeldRemappedPort(s32 port) { (void)port; return 0; }

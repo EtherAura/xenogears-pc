@@ -4,19 +4,23 @@
  * Offline, portSoftReset clears only main's BSS (its data keeps what the game
  * wrote, as on the PS1). Online (netplayActive() returns 1) it restores main's
  * data and BSS, so a previous fight cannot seed the next. The order is
- * regionalMovieEnd, main's reset, etcSoftReset, apiSoftReset,
+ * regionalMovieEnd, main's reset, memorySoftReset, etcSoftReset, apiSoftReset,
  * pcWideSetMode(PC_WIDE_KERNEL), portStartPrepare, pcArenaSoftReset (which
- * may swap back to disc 1 after the start's swap), transitionSpeedReset.
+ * may swap back to disc 1 after the start's swap), transitionSpeedReset,
+ * pcGameplayBattleReset, battleSpeedReset, precisionStateLoaded,
+ * pcGameplaySetSpritePrecise(0), retailMemForget.
  *
  * The other hooks record their calls. LIBAPI runs against stub hw calls
  * through eight boots and a reset with a pending interrupt. The table of exact
  * vertex positions is the real one (gte/precision.c): a reset inside a draw
- * empties it and lets it age again. */
+ * empties it and lets it age again. The sprites' extra precision is a stand-in
+ * that keeps its value: a reset inside a field frame switches it off. */
 #include "../libapi.c"
 
 #include <stdio.h>
 #include <string.h>
 #include "gte_pc.h"
+#include "pc_gameplay.h"
 #include "pc_wide.h"
 
 static int checks;
@@ -74,7 +78,14 @@ void portStartPrepare(void) { note("start"); }
 int netplayActive(void) { return online; }
 void pcArenaSoftReset(void) { note("arena"); }
 void transitionSpeedReset(void) { note("transition"); }
+void pcGameplayBattleReset(void) { note("battle"); }
+void battleSpeedReset(void) { note("battlespeed"); }
 void retailMemForget(void) { note("retail"); }
+static int spritePrecise; /* as gameplay.c keeps it */
+void pcGameplaySetSpritePrecise(int on) {
+    noteName("sprites", on ? "on" : "off");
+    spritePrecise = on != 0;
+}
 
 static void runReset(int netplay) {
     record[0] = '\0';
@@ -225,6 +236,29 @@ static void testOpenDrawReset(int netplay) {
     EXPECTF(hasVertex(&packets[lost]), "%s: vertex %d, the table's vertices gone stale", kind, lost);
 }
 
+/* The field switches the sprites' extra precision on at a frame's start and
+ * off at its end, with its vblank wait between. A reset taken at that wait
+ * never comes back to switch it off. */
+static void testSpritePreciseReset(int netplay) {
+    const char* kind = netplay ? "online" : "offline";
+
+    /* Off stays off */
+    pcGameplaySetSpritePrecise(0);
+    runReset(netplay);
+    EXPECTF(!spritePrecise, "%s: off before the reset", kind);
+
+    pcGameplaySetSpritePrecise(1);
+    EXPECTF(spritePrecise, "%s", kind);
+    runReset(netplay);
+    EXPECTF(!spritePrecise, "%s: on before the reset", kind);
+
+    /* The next game's field switches it on again, and a second reset off */
+    pcGameplaySetSpritePrecise(1);
+    EXPECTF(spritePrecise, "%s: on again after the reset", kind);
+    runReset(netplay);
+    EXPECTF(!spritePrecise, "%s: on before the second reset", kind);
+}
+
 int main(void) {
     int orderFailures = 0;
 
@@ -242,12 +276,14 @@ int main(void) {
 
     /* The hooks' order, both ways */
     runReset(0);
-    if (strcmp(record, "movie bss:main memory etc kernel start arena transition retail") != 0) {
+    if (strcmp(record, "movie bss:main memory etc kernel start arena transition battle battlespeed "
+                       "sprites:off retail") != 0) {
         fprintf(stderr, "resettest: offline order \"%s\"\n", record);
         orderFailures++;
     }
     runReset(1);
-    if (strcmp(record, "movie reset:main memory etc kernel start arena transition retail") != 0) {
+    if (strcmp(record, "movie reset:main memory etc kernel start arena transition battle battlespeed "
+                       "sprites:off retail") != 0) {
         fprintf(stderr, "resettest: online order \"%s\"\n", record);
         orderFailures++;
     }
@@ -258,6 +294,8 @@ int main(void) {
     testPendingReset();
     testOpenDrawReset(0);
     testOpenDrawReset(1);
+    testSpritePreciseReset(0);
+    testSpritePreciseReset(1);
 
     if (failures != 0 || orderFailures != 0) {
         fprintf(stderr, "resettest: %d of %d checks failed\n", failures + orderFailures, checks);

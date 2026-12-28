@@ -43,6 +43,7 @@ int pcMinigameMatch(int* terms) {
 int pcMinigameEndAsked(void) { return 0; }
 void minigameMarkClear(void) {}
 int pcArenaMatchOn(void) { return 1; }
+int pcArenaMatchSolo(void) { return 0; }
 s32 isControllerConnected(s32 port) { (void)port; return 1; }
 s32 pcPadHeldRemappedPort(s32 port) { (void)port; return 0; }
 unsigned int hwVSyncCount(void) { return 0; }
