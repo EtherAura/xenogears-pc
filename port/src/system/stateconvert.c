@@ -4703,13 +4703,32 @@ static int64_t guardCounter(const Ctx* c, const char* tag) {
 #define TEXT_BYTES STATE_TAG(TEXT_PART, "bytes")
 #define TEXT_VARIABLE "arenaBytes"
 
+/* Platform tables filled identically from the start of every process and handed to the game's windows (not saved in a
+ * state, and kept writable so states from older releases match their variable in the schema). */
+static const struct {
+    const char* part;
+    const char* variable;
+} fixedWindowTables[] = {
+    {"pad", "strings"}, /* pad.c pcPadDialogText: two-byte button-picture texts */
+};
+
 /* What a part's chunk saves of the platform's variables, and a chunk of another size than its variable's type
  * (which the walk could not read): where that type holds an address, nothing of it stays. */
 static void guardParts(Ctx* c, Guard* g) {
-    g->saved = malloc((size_t)(c->nac + 1) * sizeof *g->saved);
+    size_t fixedCount = sizeof fixedWindowTables / sizeof fixedWindowTables[0];
+    g->saved = malloc(((size_t)c->nac + 1 + fixedCount) * sizeof *g->saved);
     if (!g->saved) {
         fail(c, "out of memory");
         return;
+    }
+    for (size_t i = 0; i < fixedCount; i++) {
+        const char* file = stateSchemaPartFile(c->a.s, fixedWindowTables[i].part);
+        int32_t vi = file ? stateSchemaPlatformVar(c->a.s, file, fixedWindowTables[i].variable) : ST_NONE;
+        const StVar* v = stateSchemaVarAt(c->a.s, vi);
+        if (v && v->size > 0) {
+            g->saved[g->nsaved][0] = v->addr;
+            g->saved[g->nsaved++][1] = v->addr + (uint64_t)v->size;
+        }
     }
     int64_t arena = c->stackless ? guardCounter(c, "wide.wd.arena") : -1;
     int idle = arena >= 0 && guardCounter(c, "gp0.gp.count") == 0;

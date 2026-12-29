@@ -2200,6 +2200,78 @@ static void textPointerChecks(void) {
     stateSchemaFree(b);
 }
 
+/* Platform tables filled identically from the start of every process and handed to the game's windows (pad.c
+ * pcPadDialogText's button-picture texts): not saved in a state, carried whenever a pointer falls inside them. */
+static void buttonTextPointerChecks(void) {
+    enum { STRINGS = 0x9200, SIZE = 192, NO_PART = 0, WITH_PART = 1 };
+    static const struct {
+        int hasPart, at, stays;
+        const char* what;
+    } rows[] = {
+        {WITH_PART, 0, 1, "a pointer to the first button text"},
+        {WITH_PART, 60 * 3, 1, "a pointer to a keyboard button text"},
+        {WITH_PART, 60 * 3 + 2, 1, "a pointer to a button text's terminator"},
+        {WITH_PART, SIZE - 1, 1, "a pointer to the last byte of the button texts"},
+        {WITH_PART, -1, 0, "a pointer before the button texts"},
+        {WITH_PART, SIZE, 0, "a pointer behind the button texts"},
+        {NO_PART, 0, 0, "a pointer to button texts without the pad part"},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        char* json = insertAfter(schemaText(0, 0), "\"types\": {",
+                                 "\"padrow\": {\"k\": \"arr\", \"of\": \"60\", \"n\": 3, \"size\": 3}, "
+                                 "\"padstrings\": {\"k\": \"arr\", \"of\": \"padrow\", \"n\": 64, \"size\": 192}, ");
+        if (json) json = insertAfter(json, "\"variables\": [",
+                                     "{\"name\": \"before\", \"addr\": 37372, \"size\": 4,"
+                                     " \"platform\": \"system/pad.c\", \"tid\": \"20\"},"
+                                     "{\"name\": \"strings\", \"addr\": 37376, \"size\": 192,"
+                                     " \"platform\": \"system/pad.c\", \"tid\": \"padstrings\"},"
+                                     "{\"name\": \"behind\", \"addr\": 37568, \"size\": 4,"
+                                     " \"platform\": \"system/pad.c\", \"tid\": \"20\"},");
+        if (json && rows[i].hasPart) json = insertAfter(json, "\"parts\": {", "\"pad\": \"system/pad.c\", ");
+        char err[300] = {0};
+        StateSchema* a = json ? stateSchemaParse(json, strlen(json), err, sizeof err) : NULL;
+        StateSchema* b = json ? stateSchemaParseAt(json, strlen(json), SHIFT, err, sizeof err) : NULL;
+        free(json);
+        check(a && b, "the button texts' layouts");
+        if (!a || !b) {
+            printf("  %s\n", err);
+            stateSchemaFree(a);
+            stateSchemaFree(b);
+            continue;
+        }
+        uint8_t data[0x100] = {0};
+        Bytes src = {0}, live = {0}, want = {0};
+        chunk(&live, "mem.main.data", data, sizeof data);
+        put32(data + 48, 5);
+        put64(data + 40, (uint64_t)(STRINGS + rows[i].at));
+        chunk(&src, "mem.main.data", data, sizeof data);
+        put64(data + 40, rows[i].stays ? (uint64_t)(STRINGS + rows[i].at) + SHIFT : 0);
+        chunk(&want, "mem.main.data", data, sizeof data);
+        uint8_t* body = NULL;
+        size_t size = 0;
+        StateConvertResult r = {0};
+        int ok = stateConvertTemplate(live.p, live.n, b, src.p, src.n, &body, &size, err, sizeof err);
+        if (ok) {
+            StateConvertSide wa = {src.p, src.n, a, {0}}, wb = {body, size, b, {0}};
+            ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+        }
+        char what[200];
+        snprintf(what, sizeof what, "%s: %s", rows[i].what, rows[i].stays ? "moves with them" : "taken out");
+        check(ok && r.size == want.n && !memcmp(r.body, want.p, want.n) &&
+                  warningCount(r.decodeWarnings, r.decodeWarningCount, "pointer to what is not the game's (not carried)") ==
+                      !rows[i].stays,
+              what);
+        if (!ok) printf("  %s\n", err);
+        stateConvertResultFree(&r);
+        free(body);
+        free(src.p);
+        free(live.p);
+        free(want.p);
+        stateSchemaFree(a);
+        stateSchemaFree(b);
+    }
+}
+
 /* ---- real states ---------------------------------------------------------------------------------- */
 
 static uint8_t* readFile(const char* path, size_t* size) {
@@ -2875,6 +2947,7 @@ int main(int argc, char** argv) {
     bssGapChecks();
     repeatedChunkChecks();
     textPointerChecks();
+    buttonTextPointerChecks();
     securityHardeningChecks();
     if (failures) {
         printf("stateconverttest: %d checks failed\n", failures);

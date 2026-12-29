@@ -655,7 +655,7 @@ system/pad.c scriptKeyCount host devices, bindings, scripts (re-positioned on lo
 system/pad.c scriptKeyPos host devices, bindings, scripts (re-positioned on load)
 system/pad.c scriptKeys host devices, bindings, scripts (re-positioned on load)
 system/pad.c selectedProfile host devices, bindings, scripts (re-positioned on load)
-system/pad.c strings host devices, bindings, scripts (re-positioned on load)
+system/pad.c strings host two-byte button-picture texts, filled identically from process start (stateconvert.c guardParts carries pointers into them)
 system/pad.c camIn host the free camera's stick and keys this frame
 system/pad.c waitForCamera host live camera controls awaiting release after a menu or load
 system/pad.c heldCamIn host the sample kept for a photo

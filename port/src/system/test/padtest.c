@@ -2546,6 +2546,10 @@ int main(int argc, char** argv) {
         CHECK(pcPadPromptGlyph(0) == PAD_GLYPH_KEY_CIRCLE && pcPadPromptGlyph(1) == PAD_GLYPH_KEY_CROSS);
         CHECK(pcPadPromptGlyph(4) == PAD_GLYPH_L1 && pcPadDialogSlot(0) < 0);
         CHECK(pcPadDialogText(0)[0] == 0xff && pcPadDialogText(0)[1] == 0x80 + PAD_GLYPH_KEY_CIRCLE);
+        const unsigned char* base = pcPadDialogText(0) - PAD_GLYPH_KEY_CIRCLE * 3;
+        for (int g = 0; g < PAD_GLYPH_COUNT; g++) {
+            CHECK(base[g * 3] == 0xff && base[g * 3 + 1] == 0x80 + g && base[g * 3 + 2] == 0);
+        }
         CHECK(pcPadKeyLabel(PAD_GLYPH_KEY_CIRCLE) == 'V' && pcPadKeyLabel(PAD_GLYPH_KEY_TRIANGLE) == 'S');
         CHECK(pcPadKeyLabel(PAD_GLYPH_KEY_SQUARE) == 'Z' && pcPadKeyLabel(PAD_GLYPH_A) == 0);
         padSetKey(5, 0, SDL_SCANCODE_KP_ENTER);
