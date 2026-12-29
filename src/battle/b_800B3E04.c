@@ -1289,6 +1289,11 @@ void battleSpriteEffect_27(SpriteActorCore* actor, u8* args) {
     s32 lo;
     s32 hi;
 
+#if defined(PLATFORM_PC) && VERSION_JP
+    if (sub == NULL) { /* a sprite that borrows another's sub-sprites: the console then writes to low RAM, not to the picture */
+        return;
+    }
+#endif
     for (i = 0; i != n; i++) {
         lo = sub->mC_clut & 0x3F;
         hi = (sub->mC_clut >> 6) & 0x1FF;

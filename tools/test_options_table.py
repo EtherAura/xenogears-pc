@@ -502,7 +502,8 @@ bool selectable(const char* label, bool selected, ImGuiSelectableFlags, ImVec2) 
     return clickCameraHeading;
 }
 #endif
-bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, ImGuiSliderFlags, int, bool) {
+bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, ImGuiSliderFlags, int, bool,
+               const char*) {
     const bool isCeiling = audioProbe && !baseLatencyProbe && !volumeProbe && strcmp(id, "##latency_max") == 0;
     const bool isBase = baseLatencyProbe && strcmp(id, "##latency") == 0;
     const bool isVolume = volumeProbe && strcmp(id, "##volume") == 0;
@@ -698,6 +699,8 @@ void overrideNote(const char*) {}
 bool packFor(int, int) { return true; }
 std::string packFolder(const char*) { return {}; }
 std::string packFieldFolder(const char*) { return {}; }
+// (Of menu.cpp, not linked either: its own text, for a stub returns 0 here too, and Second language names its keys.)
+@CONTROL_KEYS@
 #ifdef MODE_PROBE
 void textLines(const char* text) {
     if (reportPanes) printf("pane_text\t%s\n", text);
@@ -2190,10 +2193,14 @@ int main(int argc, char** argv) {
     return 0;
 }
 """
-# Data of skin.cpp's (not linked) a table names, as skin.cpp has it.
+# Data of skin.cpp's (not linked) a table names, as skin.cpp has it, and menu.cpp's function that names a control.
 SKIN_DATA = re.search(r"^const char\* const menuPointerNames\[MENU_POINTER_COUNT\] = \{.*\};$",
                       (UI / "skin.cpp").read_text(encoding="utf-8"), re.M)
-fx.TEMPLATES["table"] = TABLE_FX.replace("@SKIN_DATA@", SKIN_DATA.group(0) if SKIN_DATA else "#error no menuPointerNames")
+CONTROL_KEYS = re.search(r"^std::string controlKeysText\(.*?^\}$",
+                         (UI / "menu.cpp").read_text(encoding="utf-8"), re.M | re.S)
+fx.TEMPLATES["table"] = TABLE_FX.replace(
+    "@SKIN_DATA@", SKIN_DATA.group(0) if SKIN_DATA else "#error no menuPointerNames").replace(
+    "@CONTROL_KEYS@", CONTROL_KEYS.group(0) if CONTROL_KEYS else "#error no controlKeysText")
 fx.SOURCES["table"] = [OPTIONS, SECTIONS]
 SECTION_DATA = re.search(r"^const char\* const sectionNames\[SECTION_COUNT\] = \{[^}]*\};",
                          (UI / "menu.cpp").read_text(encoding="utf-8"), re.M)
