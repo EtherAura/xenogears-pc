@@ -495,7 +495,15 @@ void render_BA8_27C8_1E68(void) {
         battleRenderPolyArray(battleVar0->m27C8_selectionCursor[0], battleVar1->m100_countOf27C8, battleVar1->mA7_27C8OddOrEven);
     }
     if (battleVar1->m9D_render1E68) {
+#if VERSION_JP
+        if (pcBattleMenuGlyphs2Count != 0) {
+            battleRenderPolyArray(pcBattleMenuGlyphs2[0], pcBattleMenuGlyphs2Count, battleVar1->mA6_1E68OddOrEven);
+        } else {
+            battleRenderPolyArray(battleVar0->m1E68_menuGlyphs2[0], battleVar1->mFC_countOF1E68, battleVar1->mA6_1E68OddOrEven);
+        }
+#else
         battleRenderPolyArray(battleVar0->m1E68_menuGlyphs2[0], battleVar1->mFC_countOF1E68, battleVar1->mA6_1E68OddOrEven);
+#endif
     }
 }
 

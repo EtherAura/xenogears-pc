@@ -330,7 +330,10 @@ void* allocateHeap(s32 size, s32 mode) {
     }
     avail = (u32)((uptr)blk->m0_next - (uptr)blk - 2 * HEAP_HEADER);
     diff = avail - size;
-    if (diff == 4 || diff == 0) {
+    /* What stays over must hold a block's header: 16 bytes here, 8 on the PS1, whose sizes go in steps of 4 (so
+     * its "5 or more" is 8 or more). A block shortened at a file's offset (shrinkAllocation) can leave 8 or 12
+     * over here, and a header written there would overwrite the next block's: such a block is taken whole. */
+    if (diff >= 0 && diff < HEAP_HEADER) {
         none = 0;
         if (mode == 1) {
             exact = blk;
@@ -347,7 +350,7 @@ void* allocateHeap(s32 size, s32 mode) {
         pcFreshBlock(blk + 1);
         return blk + 1;
     }
-    if (diff >= 5) {
+    if (diff >= HEAP_HEADER) {
         none = 0;
         switch (mode) {
         case 2:

@@ -22,20 +22,7 @@ typedef struct MenuShop {
     /* 0x0000 */ POLY_FT4 m0_polys[9][2];       /* m46A5 / m46A6 (func_801D0220: one glyph per entry) */
     /* 0x02D0 */ POLY_FT4 m2D0_polys[9][2];     /* m46A9 / m46A8 */
 #if VERSION_JP
-#ifdef PLATFORM_PC
-    /* An intentional PC divergence for the Japanese build: with pictures
-     * from another source (port/src/system/gametext_picture.c) each of the
-     * four shop title glyphs (setupShopBuyTitle, setupGearShopTitle) can be
-     * a word sprite of up to 64 pieces. Retail JP sizes the array for its
-     * own glyphs (12); the PC keeps them all. m46AB_textLength stays u8
-     * (holds up to 255 pieces without wrapping, and widening an offset-tagged
-     * byte would pull m46AC_C80OddOrEven into its high byte when loading old
-     * JP shop save states). Both allocations (sh_801C5040.c, gs_801C511C.c)
-     * take sizeof. */
-    POLY_FT4 m5A0_textPolys[4 * 64][2];
-#else
     /* 0x05A0 */ POLY_FT4 m5A0_textPolys[12][2];
-#endif
 #else
     /* 0x05A0 */ POLY_FT4 m5A0_textPolys[22][2]; /* m46AB / m46AA */
 #endif

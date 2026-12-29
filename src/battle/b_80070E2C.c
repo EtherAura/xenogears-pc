@@ -308,6 +308,11 @@ void battleMain(void) {
     bzero(battleVar0, sizeof(sBattleVar0));
     bzero(battleVar1, 0x10C);
     bzero(battleVar2, 0x2F8);
+#if VERSION_JP
+#ifdef PLATFORM_PC
+    pcBattleMenuGlyphs2Count = 0;
+#endif
+#endif
 #ifdef PLATFORM_PC
     pcChained = battleInitVar0 != 0;
 #endif

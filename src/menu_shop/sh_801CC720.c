@@ -17,6 +17,18 @@
 
 extern u16 shopMenu2Bitmask[];
 extern MenuContext* gMenuContext;
+#if VERSION_JP
+#ifdef PLATFORM_PC
+/* An intentional PC divergence for the Japanese build: with pictures from
+ * another source (port/src/system/gametext_picture.c) the shop title's
+ * four glyphs can expand past retail JP's MenuShop.m5A0_textPolys[12][2].
+ * Kept in menu_shop's BSS with its own u8 length (bounded at 255, never
+ * wrapping) so MenuShop's heap layout and m46AB_textLength stay compatible
+ * with earlier Japanese shop save states. */
+static POLY_FT4 pcShopTextPolys[4 * 64][2];
+static u8 pcShopTextLength;
+#endif
+#endif
 s32 renderString(u8* text, u16* image, s16 width, s32 odd);
 u8* getDialogParamPointer(u8* buf, s32 idx);
 extern u8 shopInitMenuLabelConfig[];
@@ -337,6 +349,11 @@ void shopMenuEntryPoint(void) {
     initMenuContext348(1);
     initMenuContext1E20(1);
     initMenuContext450Shop(1);
+#if VERSION_JP
+#ifdef PLATFORM_PC
+    pcShopTextLength = 0;
+#endif
+#endif
     gMenuContext->m350_mainMenu->m1180_backgroundRect.x = 0x2C0;
     gMenuContext->m350_mainMenu->m1180_backgroundRect.y = 0x100;
     gMenuContext->m350_mainMenu->m1180_backgroundRect.w = 0x140;
@@ -422,8 +439,22 @@ void drawShopMenu(void) {
                         &gMenuContext->m450_shop->m3A40_lines[0][i * 2 + gMenuContext->m308_oddOrEven]);
             }
         }
+#if VERSION_JP
+#ifdef PLATFORM_PC
+        if (pcShopTextLength != 0) {
+            drawMultiPolys(pcShopTextLength, pcShopTextPolys[0], gMenuContext->m450_shop->m46AA_textOddOrEven);
+        } else {
+            drawMultiPolys(gMenuContext->m450_shop->m46AB_textLength, gMenuContext->m450_shop->m5A0_textPolys[0],
+                          gMenuContext->m450_shop->m46AA_textOddOrEven);
+        }
+#else
         drawMultiPolys(gMenuContext->m450_shop->m46AB_textLength, gMenuContext->m450_shop->m5A0_textPolys[0],
                       gMenuContext->m450_shop->m46AA_textOddOrEven);
+#endif
+#else
+        drawMultiPolys(gMenuContext->m450_shop->m46AB_textLength, gMenuContext->m450_shop->m5A0_textPolys[0],
+                      gMenuContext->m450_shop->m46AA_textOddOrEven);
+#endif
         drawMultiPolys(gMenuContext->m450_shop->m46A9_2D0Length, gMenuContext->m450_shop->m2D0_polys[0],
                       gMenuContext->m450_shop->m46A8_2D0OddOrEven);
         drawMultiPolys(gMenuContext->m450_shop->m46A5_0Length, gMenuContext->m450_shop->m0_polys[0],
@@ -523,6 +554,34 @@ void showShopPartyMembers(void) {
 void setupShopBuyTitle(void) {
     s32 i;
 
+#if VERSION_JP
+#ifdef PLATFORM_PC
+    {
+        s32 total = 0;
+        for (i = 0; i < 4; i++) {
+            if (total >= 255 || total > 4 * 64 - 64) {
+                break;
+            }
+            total += setupStringInPolyFT4(gMenuContext->m2DC_font, shopBuyTitleGlyphs[i], &pcShopTextPolys[total],
+                                          gMenuContext->m308_oddOrEven, shopBuyTitleX[i], shopBuyTitleY[i], 0x1000);
+            if (total > 255) {
+                total = 255;
+                break;
+            }
+        }
+        if (total <= 12) {
+            for (i = 0; i < total; i++) {
+                gMenuContext->m450_shop->m5A0_textPolys[i][gMenuContext->m308_oddOrEven] =
+                    pcShopTextPolys[i][gMenuContext->m308_oddOrEven];
+            }
+            gMenuContext->m450_shop->m46AB_textLength = (u8)total;
+            pcShopTextLength = 0;
+        } else {
+            gMenuContext->m450_shop->m46AB_textLength = 0;
+            pcShopTextLength = (u8)total;
+        }
+    }
+#else
     gMenuContext->m450_shop->m46AB_textLength = 0;
     for (i = 0; i < 4; i++) {
         gMenuContext->m450_shop->m46AB_textLength +=
@@ -530,12 +589,50 @@ void setupShopBuyTitle(void) {
                           &gMenuContext->m450_shop->m5A0_textPolys[gMenuContext->m450_shop->m46AB_textLength],
                           gMenuContext->m308_oddOrEven, shopBuyTitleX[i], shopBuyTitleY[i], 0x1000);
     }
+#endif
+#else
+    gMenuContext->m450_shop->m46AB_textLength = 0;
+    for (i = 0; i < 4; i++) {
+        gMenuContext->m450_shop->m46AB_textLength +=
+            setupStringInPolyFT4(gMenuContext->m2DC_font, shopBuyTitleGlyphs[i],
+                          &gMenuContext->m450_shop->m5A0_textPolys[gMenuContext->m450_shop->m46AB_textLength],
+                          gMenuContext->m308_oddOrEven, shopBuyTitleX[i], shopBuyTitleY[i], 0x1000);
+    }
+#endif
     gMenuContext->m450_shop->m46AA_textOddOrEven = gMenuContext->m308_oddOrEven;
 }
 
 void setupShopSellTitle(void) {
     s32 i;
 
+#if VERSION_JP
+#ifdef PLATFORM_PC
+    {
+        s32 total = 0;
+        for (i = 0; i < 2; i++) {
+            if (total >= 255 || total > 4 * 64 - 64) {
+                break;
+            }
+            total += setupStringInPolyFT4(gMenuContext->m2DC_font, shopSellTitleGlyphs[i], &pcShopTextPolys[total],
+                                          gMenuContext->m308_oddOrEven, shopSellTitleX[i], shopSellTitleY[i], 0x1000);
+            if (total > 255) {
+                total = 255;
+                break;
+            }
+        }
+        if (total <= 12) {
+            for (i = 0; i < total; i++) {
+                gMenuContext->m450_shop->m5A0_textPolys[i][gMenuContext->m308_oddOrEven] =
+                    pcShopTextPolys[i][gMenuContext->m308_oddOrEven];
+            }
+            gMenuContext->m450_shop->m46AB_textLength = (u8)total;
+            pcShopTextLength = 0;
+        } else {
+            gMenuContext->m450_shop->m46AB_textLength = 0;
+            pcShopTextLength = (u8)total;
+        }
+    }
+#else
     gMenuContext->m450_shop->m46AB_textLength = 0;
     for (i = 0; i < 2; i++) {
         gMenuContext->m450_shop->m46AB_textLength += setupStringInPolyFT4(
@@ -543,6 +640,16 @@ void setupShopSellTitle(void) {
             gMenuContext->m450_shop->m5A0_textPolys[gMenuContext->m450_shop->m46AB_textLength],
             gMenuContext->m308_oddOrEven, shopSellTitleX[i], shopSellTitleY[i], 0x1000);
     }
+#endif
+#else
+    gMenuContext->m450_shop->m46AB_textLength = 0;
+    for (i = 0; i < 2; i++) {
+        gMenuContext->m450_shop->m46AB_textLength += setupStringInPolyFT4(
+            gMenuContext->m2DC_font, shopSellTitleGlyphs[i],
+            gMenuContext->m450_shop->m5A0_textPolys[gMenuContext->m450_shop->m46AB_textLength],
+            gMenuContext->m308_oddOrEven, shopSellTitleX[i], shopSellTitleY[i], 0x1000);
+    }
+#endif
     gMenuContext->m450_shop->m46AA_textOddOrEven = gMenuContext->m308_oddOrEven;
 }
 
@@ -1951,6 +2058,11 @@ void clearShopScreen(u8 arg0, u8 arg1) {
     gMenuContext->m450_shop->m46B5_44B0Enabled = 0;
     gMenuContext->m450_shop->m46B2_numbersEnabled = 0;
     gMenuContext->m450_shop->m46AB_textLength = 0;
+#if VERSION_JP
+#ifdef PLATFORM_PC
+    pcShopTextLength = 0;
+#endif
+#endif
     gMenuContext->m450_shop->m46A9_2D0Length = 0;
     gMenuContext->m450_shop->m46A5_0Length = 0;
     for (i = 0; i < 9; i++) {

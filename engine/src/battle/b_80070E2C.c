@@ -274,6 +274,9 @@ void battleMain(void) {
     bzero(battleVar0, sizeof(sBattleVar0));
     bzero(battleVar1, 0x10C);
     bzero(battleVar2, 0x2F8);
+#if VERSION_JP
+    pcBattleMenuGlyphs2Count = 0;
+#endif
     pcChained = battleInitVar0 != 0;
     battleDebugDisplay = 0;
     newBattleInputButton2 = 0xFF;
