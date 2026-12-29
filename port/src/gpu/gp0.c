@@ -789,6 +789,8 @@ static VRect vramWrites(VRect box) {
     return box.x0 <= box.x1 && box.y0 <= box.y1 ? box : (VRect){VRAM_W, VRAM_H, -1, -1};
 }
 
+static int readsThisFrame(uint32_t tex, uint32_t uvMin, uint32_t uvMax);
+
 /* Decode before this primitive is marked rendered. Self-feedback keeps
  * the ordered VRAM/twin path, rather than freezing its evolving source. */
 static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi, VRect box, const ReadSet* reads,
@@ -804,9 +806,21 @@ static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi
     if ((tex & 0xff9fu) == 0x8180u) return;
     if (!(mode & DRAW_TEXTURED) || !gvkHiScale() || gp.poseSkip) return;
     int kind = gp.pkt && gp.pkt->classified ? gp.pkt->texClass : PC_TEX_3D;
+    uint32_t preBits = texturePreModeBits(kind);
+    if (preBits) {
+        int activeWideTex = gp.wide ? gp.wideTex : gp.replayed ? gp.wideUv.wideTex : 0;
+        if ((mode & (DRAW_FILL | DRAW_RESOLVED)) != 0u ||
+            (((tex >> 7) & 3u) >= 2u && (activeWideTex != 0u || (gp.sceneOn && readsThisFrame(tex, lo, hi))))) {
+            preBits = 0;
+        }
+    }
+    int prePix = (int)((preBits >> DRAW_MOD_PIX_SHIFT) & 3u);
+    int preBlur = (int)((preBits >> DRAW_MOD_BLUR_SHIFT) & 3u);
     gp.filter = gp.pkt && gp.pkt->interfaceArt ? textureInterfaceFilter() : textureFilter(kind);
+    int anisoLinear = (gp.filter == TEXTURE_FILTER_LINEAR || preBlur == PRE_BLUR_BILINEAR) ? TEXTURE_FILTER_ANISOTROPIC_LINEAR : 0;
     int anisotropy = footprint2 > 0 ? gp.anisotropy : 0;
-    if (gp.filter > TEXTURE_FILTER_LINEAR || gp.wideTex) anisotropy = 0;
+    if (gp.filter > TEXTURE_FILTER_LINEAR || gp.wideTex || prePix != PRE_PIXELATE_OFF || preBlur >= PRE_BLUR_SOFT)
+        anisotropy = 0;
     if (anisotropy && ((tex >> 7) & 3u) >= 2u) {
         for (int i = 0; i < reads->n; ++i)
             if (hiresHasDetail(reads->r[i])) anisotropy = 0;
@@ -817,7 +831,7 @@ static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi
     int portrait=PC_TEX_IS_PORTRAIT(kind);
     int spriteCel=textureUseSpriteCel(kind) && textureSpriteCelEnabled();
     int usePack = (portrait && portraitPackClassEnabled(kind)) || (textureUsePack(kind) && texturePackActive());
-    if ((!anisotropy && !gp.filter && !hudScale && !celScale && !spriteCel && !usePack && !glyphs) || (gp.wide && gp.wideTex)) return;
+    if ((!anisotropy && !gp.filter && !preBlur && !hudScale && !celScale && !spriteCel && !usePack && !glyphs) || (gp.wide && gp.wideTex)) return;
     if (!gp.wide || anisotropy) {
         const VRect w = vramWrites(box);
         for (int i = 0; i < reads->n; ++i) {
@@ -839,22 +853,24 @@ static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi
     if (patch.w < 1 || patch.h < 1 || patch.w > 256 || patch.h > 256) return;
     int nativeAnisotropy = anisotropy && footprint2 >= 1.0f && lo != hi;
     int nativeMips = nativeAnisotropy && !usePack && !celScale;
-    if (!nativeAnisotropy && !gp.filter && !hudScale && !celScale && !spriteCel && !usePack && !glyphs) return;
+    if (!nativeAnisotropy && !gp.filter && !preBlur && !hudScale && !celScale && !spriteCel && !usePack && !glyphs) return;
     TextureRequest source = gp.glyphSource.w ? gp.glyphSource : portrait && gp.portraitSource.w ? gp.portraitSource :
         kind == PC_TEX_3D && !nativeMips ? textureRequestSnapStable(patch) : textureRequestSnap(patch);
     const DecodedTexture* d = textureCacheGet(source);
     /* Above 2x the shader cuts edges at the copy's actual resolution.
-     * Keep native texels (including 1x packs), rather than enlarging the
-     * cached Scale2x blocks. Authored higher-resolution images stay intact. */
-    int sampleFilter = gp.filter == TEXTURE_FILTER_EDGE && gvkHiScale() > 2 ? TEXTURE_FILTER_NEAREST : gp.filter;
+     * Also bypass CPU Scale2x whenever pre-shader Pixelate or Blur is active
+     * so live and smooth-motion replay sample the exact same base texels.
+     * PS1 colour alone keeps Edge intact. */
+    int sampleFilter = gp.filter == TEXTURE_FILTER_EDGE &&
+        (gvkHiScale() > 2 || prePix != PRE_PIXELATE_OFF || preBlur != PRE_BLUR_NEAREST)
+        ? TEXTURE_FILTER_NEAREST : gp.filter;
     /* a portrait category set to Texture pack (portrait_set=texture-pack) takes the texture pack's way */
     if (portrait && !textureUsePack(kind)) gp.sampled = portraitPackClassSample(d,patch,kind,&gp.sample);
     else if (textureUsePack(kind)) {
         gp.sampled = texturePackSample(d, patch, sampleFilter, &gp.sample);
         if (gp.sampled && anisotropy && footprint2 * gp.sample.scale * gp.sample.scale >= 1.0f &&
             texturePackMipRequest(&gp.sample, patch, d, &gp.packMips)) {
-            gp.filter = TEXTURE_FILTER_ANISOTROPIC | TEXTURE_FILTER_ANISOTROPIC_PACK | anisotropy |
-                (gp.filter == TEXTURE_FILTER_LINEAR ? TEXTURE_FILTER_ANISOTROPIC_LINEAR : 0);
+            gp.filter = TEXTURE_FILTER_ANISOTROPIC | TEXTURE_FILTER_ANISOTROPIC_PACK | anisotropy | anisoLinear;
         }
     }
     else if(spriteCel) {
@@ -862,7 +878,7 @@ static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi
         /* A sprite the library does not cover draws exactly as Original: the
          * native path, not the enhanced copy (the compass dial lost its
          * one-texel crosshair there). */
-        if(!gp.sampled && !gp.filter && !hudScale && !celScale && !glyphs && !(textureUsePack(kind) && texturePackActive())) return;
+        if(!gp.sampled && !gp.filter && !preBlur && !hudScale && !celScale && !glyphs && !(textureUsePack(kind) && texturePackActive())) return;
     }
     if(!gp.sampled && celScale) {
         gp.sampled=textureCelSample(d,gp.glyphSource.w ? gp.glyphSource : patch,celScale,&gp.sample);
@@ -885,12 +901,12 @@ static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi
         const DecodedTexture* exact = nativeMips ? d : textureCacheGet(textureRequestSnap(patch));
         if (textureMipmapSample(exact, patch, &gp.sample)) {
             gp.sampled = 1;
-            gp.filter = TEXTURE_FILTER_ANISOTROPIC | anisotropy |
-                (gp.filter == TEXTURE_FILTER_LINEAR ? TEXTURE_FILTER_ANISOTROPIC_LINEAR : 0);
+            gp.filter = TEXTURE_FILTER_ANISOTROPIC | anisotropy | anisoLinear;
             return;
         }
     }
-    if (!gp.sampled && gp.filter) gp.sampled = textureSampleGet(d,patch,sampleFilter,&gp.sample);
+    if (!gp.sampled && (gp.filter || preBlur))
+        gp.sampled = textureSampleGet(d, patch, gp.filter ? sampleFilter : TEXTURE_FILTER_NEAREST, &gp.sample);
 }
 
 /* Menu tiles can have an interface filter without an artwork class. They
@@ -971,10 +987,33 @@ static void hiVertex(HiVertex* o, float x, float y, float u, float v, float r, f
     o->b = b;
     /* Only classified, textured scene sprites can be emissive. The shader
      * still checks that the texel actually takes the additive blend. */
+    int classified = gp.pkt && gp.pkt->classified;
+    int kind = classified ? gp.pkt->texClass : PC_TEX_3D;
     if ((mode & (DRAW_TEXTURED | DRAW_SEMI | DRAW_FADE)) == (DRAW_TEXTURED | DRAW_SEMI) &&
-        gp.pkt && gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE && gpuHdrActive()) {
+        classified && PC_TEX_IS_SPRITE(gp.pkt->texClass) && gpuHdrActive()) {
         mode |= DRAW_HDR_EMISSION;
     }
+    int activeWideTex = gp.wide ? gp.wideTex : gp.replayed ? gp.wideUv.wideTex : 0;
+    int is15Tex = (mode & DRAW_TEXTURED) != 0u && ((tex >> 7) & 3u) >= 2u;
+    int redrawn = is15Tex && gp.sceneZ != SCENE_Z_NONE;
+    int own15 = 0;
+    uint32_t preBits = (mode & (DRAW_FILL | DRAW_RESOLVED | DRAW_MOD_MASK)) == 0u ? texturePreModeBits(kind) : 0u;
+    if (preBits != 0u && (mode & DRAW_TEXTURED) == 0u) {
+        /* Untextured primitives never take pixelate/blur sampling bits; only
+         * classified or 3D surface draws with explicit PS1 colour carry PS1
+         * colour (and its matching pixelate grid alignment). */
+        if ((!classified && (mode & DRAW_SURFACE) == 0u) || ((preBits >> DRAW_MOD_PS1_SHIFT) & 3u) == 0u)
+            preBits = 0u;
+        else
+            preBits &= (3u << DRAW_MOD_PIX_SHIFT) | (3u << DRAW_MOD_PS1_SHIFT);
+    }
+    if ((redrawn || (preBits != 0u && is15Tex && activeWideTex == 0)) && gp.sceneOn) {
+        own15 = readsThisFrame(tex, uvMin, uvMax);
+    }
+    if (preBits != 0u && !(is15Tex && (activeWideTex != 0 || own15))) {
+        mode |= preBits;
+    }
+    if (mode & DRAW_MOD_MASK) mode &= ~DRAW_CACHED;
     o->mode = mode;
     o->tex = tex;
     o->texWindow = gp.texWindow;
@@ -986,7 +1025,7 @@ static void hiVertex(HiVertex* o, float x, float y, float u, float v, float r, f
      * the wide pass did: from the wide target where the texture is a capture
      * with margins (an effect sampling beside the frame, where VRAM has no
      * pixels, finds the margin's), the edges in its own coordinates. */
-    o->wideTex = gp.wide ? gp.wideTex : gp.replayed ? gp.wideUv.wideTex : 0;
+    o->wideTex = activeWideTex;
     o->wideEdge = gp.wide ? ((uint32_t)gp.wd.edgeX0 & 0xFFFFu) | (uint32_t)gp.wd.edgeX1 << 16
                 : gp.replayed ? ((uint32_t)(gp.wd.edgeX0 - gp.wd.shift) & 0xFFFFu) | (uint32_t)(gp.wd.edgeX1 - gp.wd.shift) << 16 : 0;
     o->rasterShift = !gp.wide && gp.replayed
@@ -997,8 +1036,7 @@ static void hiVertex(HiVertex* o, float x, float y, float u, float v, float r, f
      * picture, redrawn before the effects run (a heat shimmer's tiles, as in
      * Lahan burning), or staged off screen by an earlier redraw of this
      * scene: it keeps the depth of what is under it (xg-rgcf.5.21). */
-    int redrawn = (mode & DRAW_TEXTURED) && ((tex >> 7) & 3) >= 2 && gp.sceneZ != SCENE_Z_NONE;
-    int own = redrawn && gp.sceneOn && readsThisFrame(tex, uvMin, uvMax);
+    int own = redrawn && own15;
     if (own) { /* where it writes is this frame's picture too */
         int px = (int)floorf(x), py = (int)floorf(y);
         if (!gp.scratchOn) {
@@ -1014,7 +1052,7 @@ static void hiVertex(HiVertex* o, float x, float y, float u, float v, float r, f
     }
     o->z = !gp.sceneOn ? SCENE_Z_NONE : redrawn ? (own ? SCENE_Z_NONE : SCENE_Z_SHARP) : gp.sceneZ;
     /* A sprite's pixels are marked as a figure's (negative depth). */
-    if (SCENE_Z_IS_DEPTH(o->z) && gp.pkt != NULL && gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE) o->z = -o->z;
+    if (SCENE_Z_IS_DEPTH(o->z) && gp.pkt != NULL && gp.pkt->classified && PC_TEX_IS_SPRITE(gp.pkt->texClass)) o->z = -o->z;
 }
 
 /* The vertex's own view depth in place of its slot's, where the GTE gave one (not to a backdrop, pcSceneBackdrop). */
@@ -1054,7 +1092,7 @@ static void scenePolygon(const PVertex* v, int count, uint32_t mode, uint32_t te
     if (!gp.wide && wideExtends((mode & DRAW_TEXTURED) != 0) && left <= gp.clipX0 && right > gp.clipX1) across = 1;
     SceneArea drawn = {(float)gp.clipX0, (float)gp.clipY0, (float)gp.clipX1 + 1.0f, (float)gp.clipY1 + 1.0f};
     /* A sprite, or what wideFigurePrim was told of: a Gear is a model and no sprite. */
-    int figure = gp.pkt != NULL && (gp.pkt->figure || (gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE));
+    int figure = gp.pkt != NULL && (gp.pkt->figure || (gp.pkt->classified && PC_TEX_IS_SPRITE(gp.pkt->texClass)));
     /* Not one the port alone blends (pcFadePrim): the game draws that opaque. */
     int blended = (mode & (DRAW_SEMI | DRAW_FADE)) == DRAW_SEMI;
     sceneSpanPolygon(&gp.sceneSpan, sceneAreaWithin(gp.scenePicture, drawn), at, count, gp.sceneZ, figure, across, blended);
@@ -3950,10 +3988,20 @@ static int spritePose(PoseGroup* g, uint32_t mode, const PVertex* colour) {
     hiVertex(&o[2], (float)bl[0], (float)bl[1], 0, (float)s->h, colour->r, colour->g, colour->b, mode, tex, lo, hi);
     o[3] = o[1]; o[4] = o[2];
     hiVertex(&o[5], (float)br[0], (float)br[1], (float)s->w, (float)s->h, colour->r, colour->g, colour->b, mode, tex, lo, hi);
-    TextureSample sample = {NULL, s->revision, 0, 0, s->w, s->h, s->scale, s->indices, 1};
+    const DecodedTexture* live = (s->palette && s->paletteSize > 0) ? textureCacheGet(r->cell) : NULL;
+    uint32_t palScratch[256];
+    const uint32_t* palPtr = NULL;
+    int palSize = 0;
+    if (s->palette && s->paletteSize > 0 && s->paletteSize <= 256) {
+        palSize = s->paletteSize;
+        TextureClutPolicy pol = live ? textureClutPolicy(live) : (TextureClutPolicy){0};
+        palPtr = textureApplyClutPolicy(s->palette, palSize, pol, palScratch);
+    }
+    TextureSample sample = {NULL, s->revision, 0, 0, s->w, s->h, s->scale, s->indices, 1, 0, palPtr, palSize};
     TextureSample keep = gp.sample;
     int sampled = gp.sampled, filter = gp.filter;
-    gp.sample = sample; gp.sampled = 1; gp.filter = textureFilter(PC_TEX_SPRITE);
+    int poseKind = gp.pkt && gp.pkt->classified ? gp.pkt->texClass : PC_TEX_SPRITE;
+    gp.sample = sample; gp.sampled = 1; gp.filter = textureFilter(poseKind);
     hiEmit(o, 6);
     gp.sample = keep; gp.sampled = sampled; gp.filter = filter;
     if (interpolationRecording(gp.wide) && !interpolationCaptureSample()) {
@@ -4322,7 +4370,7 @@ static void polygon(void) {
     /* One copy per spark, before the quad splits. Exclude the arena's own
      * additive textures, character fades and the native replay of a wide draw. */
     if (gp.sceneOn && !gp.replayed && quad && textured && semi && (semiMode & 1) && !(mode & DRAW_FADE) &&
-        gp.pkt && gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE && sceneIsBattle()) {
+        gp.pkt && gp.pkt->classified && PC_TEX_IS_SPRITE(gp.pkt->texClass) && sceneIsBattle()) {
         SceneVertex at[4];
         int ox = gp.offX + gp.wideShift, oy = gp.offY + gp.wideShiftY;
         SceneArea clip = {gp.clipX0 - ox, gp.clipY0 - oy, gp.clipX1 + 1 - ox, gp.clipY1 + 1 - oy};
@@ -4357,22 +4405,22 @@ static void polygon(void) {
         widePolygonSides(v, n, textured, mode, tpage, clut, 0, given);
     }
     gp.poseSkip = 0;
-    if (quad && textured && gp.pkt && gp.pkt->poseGroup && gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE &&
-        gvkHiScale() && textureUseSpriteCel(PC_TEX_SPRITE) && textureSpriteCelEnabled())
+    if (quad && textured && gp.pkt && gp.pkt->poseGroup && gp.pkt->classified && PC_TEX_IS_SPRITE(gp.pkt->texClass) &&
+        gvkHiScale() && textureUseSpriteCel(gp.pkt->texClass) && textureSpriteCelEnabled())
         gp.poseSkip = spritePose(widePoseGroup(gp.pkt->poseGroup), mode, &v[0]);
     /* Use whole authored cells for registered sprites. Other flat pixel
      * art clamps to the native walk's texels over the whole polygon. */
     gp.flatUvValid = 0;
     int kind = gp.pkt && gp.pkt->classified ? gp.pkt->texClass : PC_TEX_3D;
     if (textured && gvkHiScale() && !projectedSurface(kind) && !PC_TEX_IS_PORTRAIT(kind)) {
-        if (quad && !gp.poseSkip && !gp.texWindow && kind == PC_TEX_SPRITE && setupSpriteCell(v, addr[0], tpage, clut)) {
+        if (quad && !gp.poseSkip && !gp.texWindow && PC_TEX_IS_SPRITE(kind) && setupSpriteCell(v, addr[0], tpage, clut)) {
             gp.flatUvValid = 1;
         } else if (!gp.wide && gp.replayed && gp.wideUv.flatSaved) {
             gp.flatUvValid = gp.wideUv.flatValid; gp.flatUvMin = gp.wideUv.flatMin; gp.flatUvMax = gp.wideUv.flatMax;
         } else {
             gp.flatUvValid = flatSpanTexels(v, !firstInvalid, quad && !secondInvalid, 1, &gp.flatUvMin, &gp.flatUvMax);
-            if (gp.flatUvValid && quad && !gp.poseSkip && !gp.texWindow && kind == PC_TEX_SPRITE &&
-                textureUseSpriteCel(PC_TEX_SPRITE) && textureSpriteCelEnabled()) spriteCellFromCorners(v, tpage, clut);
+            if (gp.flatUvValid && quad && !gp.poseSkip && !gp.texWindow && PC_TEX_IS_SPRITE(kind) &&
+                textureUseSpriteCel(kind) && textureSpriteCelEnabled()) spriteCellFromCorners(v, tpage, clut);
             if (gp.wide) {
                 gp.wideUv.flatSaved = 1; gp.wideUv.flatValid = gp.flatUvValid;
                 gp.wideUv.flatMin = gp.flatUvMin; gp.wideUv.flatMax = gp.flatUvMax;

@@ -8471,6 +8471,30 @@ msgstr "Cel 4x"
 msgid "Cel 8x"
 msgstr "Cel 8x"
 
+#: port/src/ui/options.cpp
+msgid "1x (PS1)"
+msgstr "1x (PS1)"
+
+#: port/src/ui/options.cpp
+msgid "2x (Hi-Bit)"
+msgstr "2x (Hi-Bit)"
+
+#: port/src/ui/options.cpp
+msgid "Nearest (Crisp)"
+msgstr "Plus proche (Net)"
+
+#: port/src/ui/options.cpp
+msgid "Bilinear"
+msgstr "Bilinéaire"
+
+#: port/src/ui/options.cpp
+msgid "Soft blur"
+msgstr "Flou doux"
+
+#: port/src/ui/options.cpp
+msgid "Soft blur (strong)"
+msgstr "Flou doux (fort)"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto (GPU limit)"
 msgstr "Auto (limite GPU)"
@@ -8690,6 +8714,10 @@ msgstr "Couleur"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Subtle"
 msgstr "Subtil"
+
+#: port/src/ui/options.cpp
+msgid "Authentic (RGB555 + dither)"
+msgstr "Authentique (RGB555 + tramage)"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Medium"
@@ -10452,6 +10480,184 @@ msgstr ""
 "Avec Texte -> Texte amélioré : les bords des lettres se fondent dans "
 "l'image et leur contour rejoint le corps de la lettre en douceur. Net garde "
 "les bords francs des glyphes 8x."
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: Pixelate"
+msgstr "Décors et modèles 3D: Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: Blur"
+msgstr "Décors et modèles 3D: Flou"
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: PS1 colour"
+msgstr "Décors et modèles 3D: Couleurs PS1"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: Pixelate"
+msgstr "Sprites de zone: Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: Blur"
+msgstr "Sprites de zone: Flou"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: PS1 colour"
+msgstr "Sprites de zone: Couleurs PS1"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: Pixelate"
+msgstr "Sprites de combat: Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: Blur"
+msgstr "Sprites de combat: Flou"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: PS1 colour"
+msgstr "Sprites de combat: Couleurs PS1"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: Pixelate"
+msgstr "Portraits de dialogue: Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: Blur"
+msgstr "Portraits de dialogue: Flou"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: PS1 colour"
+msgstr "Portraits de dialogue: Couleurs PS1"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: Pixelate"
+msgstr "Portraits de menu: Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: Blur"
+msgstr "Portraits de menu: Flou"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: PS1 colour"
+msgstr "Portraits de menu: Couleurs PS1"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: Pixelate"
+msgstr "Portraits de combat: Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: Blur"
+msgstr "Portraits de combat: Flou"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: PS1 colour"
+msgstr "Portraits de combat: Couleurs PS1"
+
+#: port/src/ui/options.cpp
+msgid "HUD: Pixelate"
+msgstr "HUD: Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid "HUD: Blur"
+msgstr "HUD: Flou"
+
+#: port/src/ui/options.cpp
+msgid "HUD: PS1 colour"
+msgstr "HUD: Couleurs PS1"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: Pixelate"
+msgstr "HUD de combat: Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: Blur"
+msgstr "HUD de combat: Flou"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: PS1 colour"
+msgstr "HUD de combat: Couleurs PS1"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: Pixelate"
+msgstr "Icônes de combat: Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: Blur"
+msgstr "Icônes de combat: Flou"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: PS1 colour"
+msgstr "Icônes de combat: Couleurs PS1"
+
+#: port/src/ui/options.cpp
+msgid "Text: Pixelate"
+msgstr "Texte: Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid "Text: Blur"
+msgstr "Texte: Flou"
+
+#: port/src/ui/options.cpp
+msgid "Text: PS1 colour"
+msgstr "Texte: Couleurs PS1"
+
+#: port/src/ui/options.cpp
+msgid "Pixelate"
+msgstr "Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Snaps this element's artwork to a retro pixel grid locked to the display "
+"pixel grid."
+msgstr "Aligne le rendu de cet élément sur une grille rétro de pixels calée sur la grille d'affichage."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Applies live on the GPU before Display > Shaders, above 1x scale or with "
+"Steady 3D (subpixel)."
+msgstr "S'applique en direct sur le GPU avant Affichage > Shaders, au-delà de l'échelle 1x ou avec 3D stable (sous-pixel)."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Nearest (Crisp) adds no blur; Bilinear and Soft blur soften standalone at "
+"full detail or combined with Pixelate."
+msgstr "Plus proche (Net) n'ajoute aucun flou ; Bilinéaire et Flou doux adoucissent en plein détail ou avec Pixelliser."
+
+#: port/src/ui/options.cpp
+msgid "Runs before Display > Shaders so CRT presets stack cleanly on top."
+msgstr "S'exécute avant Affichage > Shaders afin que les préréglages CRT s'empilent proprement par-dessus."
+
+#: port/src/ui/options.cpp
+msgid "PS1 colour"
+msgstr "Couleurs PS1"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Off keeps full colour; Subtle mixes half with PS1 15-bit RGB555; Authentic "
+"applies full RGB555 with 4x4 dither on shaded draws."
+msgstr "Désactivé garde les couleurs pleines ; Subtil mélange à moitié avec le RGB555 15 bits PS1 ; Authentique applique le RGB555 complet avec tramage 4x4 sur les surfaces ombrées."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Matches the element's active Pixelate grid and runs before Display > "
+"Shaders."
+msgstr "Suit la grille Pixelliser active de cet élément et s'exécute avant Affichage > Shaders."
+
+#: port/src/ui/options.cpp
+msgid "3D edge snap"
+msgstr "Alignement des bords 3D"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Snaps diagonal 3D polygon edges to the 3D pixelation grid when 3D Pixelate "
+"uses Nearest (Crisp)."
+msgstr "Aligne les bords diagonaux des polygones 3D sur la grille de pixellisation 3D lorsque Pixelliser 3D utilise Plus proche (Net)."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Lowers 3D scene rasterisation to the active grid (up to the display copy "
+"scale) and turns off 3D smooth edges / MSAA while active."
+msgstr "Abaisse la rastérisation de scène 3D à la grille active (jusqu'à l'échelle de copie) et désactive Bords lisses (MSAA) pour la 3D tant qu'actif."
 
 #: port/src/ui/sections.cpp
 msgid "Shaders"
@@ -18484,6 +18690,76 @@ msgstr ""
 "tirés d'un pack de portraits."
 
 #: port/src/ui/sections.cpp
+msgid "Pre-shader look"
+msgstr "Rendu pré-shader"
+
+#: port/src/ui/sections.cpp
+msgid "3D environments & models"
+msgstr "Décors et modèles 3D"
+
+#: port/src/ui/sections.cpp
+msgid "Battle sprites"
+msgstr "Sprites de combat"
+
+#: port/src/ui/sections.cpp
+msgid "All elements"
+msgstr "Tous les éléments"
+
+#: port/src/ui/sections.cpp
+msgid "All pixelation"
+msgstr "Toute la pixellisation"
+
+#: port/src/ui/sections.cpp
+msgid "Sets the pixelation grid for every visual element at once."
+msgstr "Définit la grille de pixellisation pour tous les éléments visuels à la fois."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Individual elements can still be customised independently in their own "
+"sections."
+msgstr "Chaque élément peut toujours être ajusté séparément dans sa propre section."
+
+#: port/src/ui/sections.cpp
+msgid "Inactive at 1x Resolution without Steady 3D (subpixel)."
+msgstr "Inactif en résolution 1x sans 3D stable (sous-pixel)."
+
+#: port/src/ui/sections.cpp
+msgid "All blur"
+msgstr "Tout le flou"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Nearest (Crisp) adds no blur; Bilinear and Soft blur soften every visual "
+"element at once."
+msgstr "Plus proche (Net) n'ajoute aucun flou ; Bilinéaire et Flou doux adoucissent tous les éléments visuels à la fois."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Works standalone at full detail or combined with Pixelate, before Display > "
+"Shaders."
+msgstr "Fonctionne seul en plein détail ou combiné à Pixelliser, avant Affichage > Shaders."
+
+#: port/src/ui/sections.cpp
+msgid "All PS1 colour"
+msgstr "Toutes les couleurs PS1"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Sets PS1 15-bit RGB555 colour and 4x4 ordered dithering for every visual "
+"element at once (Subtle is a half mix)."
+msgstr "Définit les couleurs PS1 RGB555 15 bits et le tramage ordonné 4x4 pour tous les éléments à la fois (Subtil mélange à 50 %)."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Runs upstream of Display > Shaders so CRT presets stack cleanly on top."
+msgstr "S'exécute en amont d'Affichage > Shaders afin que les préréglages CRT s'appliquent proprement par-dessus."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Active when 3D environments & models uses Pixelate with Nearest (Crisp)."
+msgstr "Actif lorsque Décors et modèles 3D utilise Pixelliser avec Plus proche (Net)."
+
+#: port/src/ui/sections.cpp
 msgid "The faces in the menu: the game's own, smoothed, or from a portrait pack."
 msgstr ""
 "Les visages dans le menu : ceux du jeu, lissés ou tirés d'un pack de "
@@ -19127,3 +19403,4 @@ msgstr "Cadre et légende"
 msgctxt "photo"
 msgid "Caption"
 msgstr "Légende"
+

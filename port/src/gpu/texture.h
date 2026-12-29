@@ -68,7 +68,78 @@ typedef struct {
     float a[3], b[3];
     const uint8_t* indices;   /* w*scale x h*scale palette indices */
     uint64_t revision;        /* unique per loaded image (the GPU keeps it by this) */
+    const uint32_t* palette;  /* interned RGBA8 palette override (NULL = live PS1 CLUT) */
+    int paletteSize;          /* 0 = live PS1 CLUT; 16..256 = owned palette entry count */
 } SpritePose;
+/* Live PS1 CLUT behaviour applied on top of an owned 256-colour sprite palette:
+ * - allClear: every entry 1..N-1 is 0 (transparent sprite)
+ * - flashRgba: coherent uniform hit-flash (at least 4 non-zero entries, or all
+ *   for tiny palettes, within +-2 in RGB and sharing the same STP bit)
+ * - uniformStp: non-flash multicolour CLUT where every non-zero entry sets STP=1 */
+typedef struct {
+    uint32_t flashRgba; /* non-zero packed RGBA8 when live CLUT is a coherent uniform flash */
+    int uniformStp;     /* non-zero when every non-zero live CLUT entry has STP=1 */
+    int allClear;       /* non-zero when every live CLUT entry 1..N-1 is 0 (transparent) */
+} TextureClutPolicy;
+static inline TextureClutPolicy textureClutPolicyWords(const uint16_t* words, int count) {
+    TextureClutPolicy pol = {0, 0, 0};
+    if (!words || count <= 1) return pol;
+    int seen = 0, stpOn = 0, stpOff = 0;
+    int minR = 31, maxR = 0, minG = 31, maxG = 0, minB = 31, maxB = 0;
+    uint16_t rep = 0;
+    for (int i = 1; i < count; ++i) {
+        uint16_t w = words[i];
+        if (!w) continue;
+        if (!seen) rep = w;
+        if (w & 0x8000u) ++stpOn;
+        else ++stpOff;
+        int r = w & 31, g = (w >> 5) & 31, b = (w >> 10) & 31;
+        if (r < minR) minR = r;
+        if (r > maxR) maxR = r;
+        if (g < minG) minG = g;
+        if (g > maxG) maxG = g;
+        if (b < minB) minB = b;
+        if (b > maxB) maxB = b;
+        ++seen;
+    }
+    if (seen == 0) {
+        pol.allClear = 1;
+        return pol;
+    }
+    int minFlash = count - 1 < 4 ? count - 1 : 4;
+    if (seen >= minFlash && (maxR - minR) <= 2 && (maxG - minG) <= 2 && (maxB - minB) <= 2 &&
+        (stpOn == 0 || stpOff == 0)) {
+        uint32_t r = (uint32_t)(rep & 31), g = (uint32_t)((rep >> 5) & 31), b = (uint32_t)((rep >> 10) & 31);
+        uint32_t r8 = (r << 3) | (r >> 2), g8 = (g << 3) | (g >> 2), b8 = (b << 3) | (b >> 2);
+        uint32_t a8 = stpOn ? 128u : 255u;
+        pol.flashRgba = r8 | (g8 << 8) | (b8 << 16) | (a8 << 24);
+        return pol;
+    }
+    if (stpOff == 0 && stpOn > 0) pol.uniformStp = 1;
+    return pol;
+}
+static inline TextureClutPolicy textureClutPolicy(const DecodedTexture* d) {
+    TextureClutPolicy p = {0, 0, 0};
+    return (d && d->paletteSize > 1) ? textureClutPolicyWords(d->palette, d->paletteSize) : p;
+}
+static inline const uint32_t* textureApplyClutPolicy(const uint32_t* base, int size, TextureClutPolicy pol, uint32_t scratch[256]) {
+    if (!base || size <= 0 || size > 256) return base;
+    if (pol.allClear) {
+        for (int i = 0; i < size; ++i) scratch[i] = 0;
+        return scratch;
+    }
+    if (pol.flashRgba) {
+        scratch[0] = 0;
+        for (int i = 1; i < size; ++i) scratch[i] = pol.flashRgba;
+        return scratch;
+    }
+    if (pol.uniformStp) {
+        scratch[0] = 0;
+        for (int i = 1; i < size; ++i) scratch[i] = (base[i] & 0x00ffffffu) | (128u << 24);
+        return scratch;
+    }
+    return base;
+}
 /* The pose with this key (gp0.c spritePoseKey), or NULL; cached, missing ones too. */
 const SpritePose* texturePoseGet(uint64_t key);
 /* Progress through a transition on the actor's own clock. startWeight
@@ -119,6 +190,8 @@ typedef struct TextureSample {
     const uint8_t* indices;
     int keep;
     int window;
+    const uint32_t* palette;  /* optional canonical RGBA8 palette override for indices (NULL = live CLUT) */
+    int paletteSize;          /* 0 = live CLUT, 1..256 entries */
 } TextureSample;
 int textureSampleGet(const DecodedTexture* texture, TextureRequest patch, int filter, TextureSample* out);
 /* Internal sample encoding passed to the display-copy draw. The low four
@@ -188,6 +261,8 @@ typedef struct {
     const uint8_t* indices; /* an index map, coloured with the drawing's CLUT */
     int w, h, scale;        /* native texels and the multiplier */
     uint64_t revision;      /* unique per loaded image */
+    const uint32_t* palette; /* optional interned RGBA8 palette override for indices (NULL = live CLUT) */
+    int paletteSize;         /* 0 = live CLUT, 16..256 entries */
 } TexturePackImage;
 int texturePackFind(int library, uint64_t texel, uint64_t palette, int w, int h, int limit, TexturePackImage* out);
 int texturePackGpuKeeps(void); /* texturePackSetGpu's choice: samples are kept on the GPU by revision */

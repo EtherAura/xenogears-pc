@@ -89,6 +89,7 @@ typedef struct {
      * lit and blurred by `fx`: a picture between does the same at that
      * point. */
     int sceneBlur, sceneLight, sceneFilm; /* sceneFilm: the matte and the grain (xg-rgcf.5.41) */
+    int preMod; /* any recorded draw carries DRAW_MOD_MASK bits */
     uint32_t sceneEnd;
     SceneParams fx;
 } InterpFrame;

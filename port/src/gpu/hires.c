@@ -367,7 +367,23 @@ const char* hiresSceneScaleStatus(void) {
 
 int hiresSceneScaleNow(void) {
     int scale = hiresSceneScale(), copy = hiresScaleNow();
+    int pre = texturePre3dRasterScale();
+    if (pre && (!scale || pre < scale)) scale = pre;
     return scale && scale < copy && !hiresSceneScaleStatus() ? scale : copy;
+}
+
+void hiresPreRasterWillChange(void) {
+    gvkBarrier(); /* finish queued draws on the old 3D raster grid / AA state */
+}
+
+void hiresPreModifierChanged(int rasterChanged) {
+    if (rasterChanged) {
+        if (interpolationEnabled()) interpolationReset();
+        else hiresPrecisionTable();
+        hiresGpuTimePause(); /* samples at the previous raster density are stale */
+    } else if (interpolationEnabled()) {
+        interpolationReset();
+    }
 }
 
 int hiresSceneMsaa(void) { load(); return hr.sceneMsaa; }
@@ -420,11 +436,15 @@ void hiresSetSceneMsaaExact(int on) {
  * are smoothed there instead, unless scene_msaa_exact asks for the samples. */
 int hiresSceneEdgesNow(void) {
     load();
+    int pre = texturePre3dRasterScale();
+    if (pre && pre < hiresScaleNow()) return 0;
     return !hr.sceneMsaaExact && hiresSceneMsaa() && !hiresSceneMsaaStatus() && gvkSceneEdges();
 }
 
 /* The samples the scene's draws take: none while its edges are smoothed instead. */
 int hiresSceneMsaaNow(void) {
+    int pre = texturePre3dRasterScale();
+    if (pre && pre < hiresScaleNow()) return 0;
     return hiresSceneMsaaStatus() || hiresSceneEdgesNow() ? 0 : hiresSceneMsaa();
 }
 
@@ -525,7 +545,7 @@ int hiresPrecision(void) { load(); return hr.precision; }
  * projection table to identify projected geometry. */
 void hiresPrecisionTable(void) {
     load();
-    gtePrecisionEnable(hr.precision || ((hr.sceneScale || hr.sceneMsaa || hr.anisotropy) && hr.upscale != 1) ||
+    gtePrecisionEnable(hr.precision || ((hr.sceneScale || hr.sceneMsaa || hr.anisotropy || texturePre3dRasterScale()) && hr.upscale != 1) ||
                        interpolationEnabled() || sceneWantsCopy());
 }
 int hiresPerspective(void) { load(); return hr.perspective; }

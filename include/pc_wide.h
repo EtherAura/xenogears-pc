@@ -227,7 +227,9 @@ void pcWidePrimTex2D(void* prim, int dx, unsigned int flags, int texDx, int texD
 #define PC_TEX_BATTLE_TEXT 8
 #define PC_TEX_MENU_PORTRAIT 9
 #define PC_TEX_MENU_THUMB_PORTRAIT 10
-#define PC_TEX_CLASSES 11
+#define PC_TEX_BATTLE_SPRITE 11
+#define PC_TEX_CLASSES 12
+#define PC_TEX_IS_SPRITE(kind) ((kind) == PC_TEX_SPRITE || (kind) == PC_TEX_BATTLE_SPRITE)
 #define PC_TEX_IS_TEXT(kind) ((kind) == PC_TEX_TEXT || (kind) == PC_TEX_BATTLE_TEXT)
 #define PC_TEX_IS_PORTRAIT(kind) ((kind) == PC_TEX_PORTRAIT || (kind) == PC_TEX_BATTLE_PORTRAIT || (kind) == PC_TEX_MENU_PORTRAIT || (kind) == PC_TEX_MENU_THUMB_PORTRAIT)
 #define PC_TEX_PORTRAIT_SIZE(kind) (((kind) == PC_TEX_BATTLE_PORTRAIT || (kind) == PC_TEX_MENU_THUMB_PORTRAIT) ? 24 : (kind) == PC_TEX_MENU_PORTRAIT ? 48 : 64)

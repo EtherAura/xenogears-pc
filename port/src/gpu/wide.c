@@ -1789,6 +1789,7 @@ void pcTextureClass(void* prim, int kind) {
     if (wd.kind == PC_WIDE_BATTLE) {
         if (kind == PC_TEX_HUD) kind = PC_TEX_BATTLE_HUD;
         if (kind == PC_TEX_TEXT) kind = PC_TEX_BATTLE_TEXT;
+        if (kind == PC_TEX_SPRITE) kind = PC_TEX_BATTLE_SPRITE;
     }
     WidePacket* p = packetSlot(prim);
     if (p) { p->texClass = kind; p->classified = 1; }

@@ -122,6 +122,13 @@ const uint DRAW_FRINGE = 0x1000u;
 const uint DRAW_HDR_EMISSION = 0x10000u;
 const uint DRAW_NATIVE_TEXEL = 0x100000u;
 const uint DRAW_SPRITE_SEAM = 0x200000u;
+#ifdef XG_PRE_LOOK
+const uint DRAW_MOD_PIX_SHIFT = 24u;
+const uint DRAW_MOD_BLUR_SHIFT = 26u;
+const uint DRAW_MOD_PS1_SHIFT = 28u;
+const uint DRAW_MOD_MASK = 0x3F000000u;
+const uint DRAW_MOD_SOURCE_INDEXED = 0x2000u;
+#endif
 
 const uint MASK = 0x1000000u; // the hi-res pixel's mask (STP) bit
 // Display-only coverage, independent of the PS1 mask bit. Original faces
@@ -594,8 +601,266 @@ uint anisotropicPixel(vec2 at, vec2 dx, vec2 dy, ivec2 lo, ivec2 hi, uint sampli
     return pack8(ivec3(clamp(floor(sum.rgb * (255.0 / sum.a) + 0.5), 0.0, 255.0))) | stp;
 }
 
+#ifdef XG_PRE_LOOK
+// PS1-native & Hi-Bit pixel-art cell reduction for one virtual pixel cell
+// `vcell` on virtual grid `grid` (1, 2, 4, or `scale` virtual pixels per 1x
+// native PS1 texel).
+// - Full-RGBA 3D textures & portraits: pure linear-light area average so
+//   stone/grass/wood and 512x512 faces match real PS1 1x downsampling with
+//   zero black-crushed outlines or hollow-eyed artefacts.
+// - Indexed cel sprites: opaque-only linear-light area average blended gently
+//   with the dominant color cluster so eyes and hair stay crisp without
+//   adding harsh black borders around warm skin edges.
+// - 8:1 crisp uses a 16-tap orthogonal+diagonal Latin pattern; blurred 8:1
+//   and 4:1 cells use consistent 8-tap / 4-tap Knight-move Latin squares.
+vec3 inkCell(ivec2 vcell, int grid, int scale, ivec2 lo, ivec2 hi, bool allowCelWindow,
+             bool blurCell, out float cov, out uint stpBit) {
+    if (grid >= scale) {
+        uint c = samplePixel(vcell, lo, hi, scale, allowCelWindow);
+        uint a = c >> 24;
+        cov = a != 0u ? 1.0 : 0.0;
+        stpBit = a == 128u ? MASK : 0u;
+        return a != 0u ? vec3(rgb8(c)) : vec3(0.0);
+    }
+    bool isSprite = (vMode & DRAW_MOD_SOURCE_INDEXED) != 0u;
+    float cellStep = float(scale) / float(grid);
+    // Keep the tap pattern numeric through the loop. Adreno 830 otherwise
+    // takes the ordinary box for 8:1 cells and misses every even texel.
+    int use8 = int(scale == 8) * int(grid == 1);
+    int useKnight = use8 * int(blurCell);
+    int use4 = int(scale == 8) * int(grid == 2) * int(blurCell);
+    int taps = cellStep <= 2.0 ? 2 : 4;
+    // Both special blurred patterns start with 16 taps, then use 8 or 4.
+    int totalTaps = filterLimit(taps * taps - 8 * useKnight - 12 * use4);
+    vec2 base = vec2(vcell) * cellStep;
+    float stepTex = cellStep / float(taps);
+
+    int opaqueCount = 0;
+    int stpCount = 0;
+    vec3 sumLin = vec3(0.0);
+    vec3 seedA = vec3(0.0), sumLinA = vec3(0.0);
+    vec3 seedB = vec3(0.0), sumLinB = vec3(0.0);
+    int countA = 0, countB = 0;
+
+    for (int i = 0; i < totalTaps; ++i) {
+        int tx = i % taps;
+        int ty = i / taps;
+        ivec2 box = ivec2(floor(base + (vec2(tx, ty) + 0.5) * stepTex));
+        ivec2 latin = vcell * 8 + ivec2(tx * 2 + (ty & 1), ty * 2 + ((tx + (ty >> 1)) & 1));
+        ivec2 knight = vcell * 8 + ivec2(i, (i * 3) & 7);
+        ivec2 four = vcell * 4 + ivec2(i, ((i & 1) * 2 + 1 - (i >> 1) + 4) & 3);
+        ivec2 sp = box + use8 * (latin - box) + useKnight * (knight - latin) + use4 * (four - box);
+        uint c = samplePixel(sp, lo, hi, scale, allowCelWindow);
+        uint a = c >> 24;
+        if (a != 0u) {
+            vec3 rgb = vec3(rgb8(c));
+            vec3 lin = rgb * rgb;
+            opaqueCount++;
+            sumLin += lin;
+            if (a == 128u) stpCount++;
+            if (isSprite) {
+                if (countA == 0) {
+                    seedA = rgb; sumLinA = lin; countA = 1;
+                } else {
+                    vec3 daV = abs(rgb - seedA);
+                    float da = daV.r + daV.g + daV.b;
+                    if (da <= 96.0) {
+                        sumLinA += lin; countA++;
+                    } else if (countB == 0) {
+                        seedB = rgb; sumLinB = lin; countB = 1;
+                    } else {
+                        vec3 dbV = abs(rgb - seedB);
+                        float db = dbV.r + dbV.g + dbV.b;
+                        if (da <= db) {
+                            sumLinA += lin; countA++;
+                        } else {
+                            sumLinB += lin; countB++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    cov = float(opaqueCount) / float(max(totalTaps, 1));
+    stpBit = (opaqueCount > 0 && stpCount * 2 >= opaqueCount) ? MASK : 0u;
+    if (opaqueCount == 0) return vec3(0.0);
+
+    vec3 cLinAvg = sqrt(sumLin / float(opaqueCount));
+    if (!isSprite) return cLinAvg;
+    vec3 cDom = countA >= countB
+        ? sqrt(sumLinA / float(max(countA, 1)))
+        : sqrt(sumLinB / float(max(countB, 1)));
+    return mix(cLinAvg, cDom, grid == 1 ? 0.40 : 0.45);
+}
+
+// Composable pre-shader pixelate + bilinear / soft-blur sampler (upstream of
+// present_shader / CRT chains). Single inkCell() call site avoids unrolling
+// samplePixel() across drivers.
+uint preShaderSample(vec2 at, ivec2 lo, ivec2 hi, int scale, uint modPix, uint modBlur, out bool clear) {
+#ifdef XG_ANDROID_HIRES
+    // Adreno 830 drops the entire draw with a separate Gaussian loop.
+    // Share the coverage calculation. At grid == scale, inkCell reads one texel.
+    bool fullBlur = int(modPix == 0u) * int(modBlur >= 2u) * int(scale > 1) != 0;
+#else
+    // Keep desktop rounding unchanged for full-resolution blur.
+    if (int(modPix == 0u) * int(modBlur >= 2u) * int(scale > 1) != 0) {
+        uint nearest = samplePixel(ivec2(floor(at * float(scale) + boundaryNudge(scale))), lo, hi, scale, true);
+        int side = modBlur == 2u ? 4 : 5;
+        float sigma = (modBlur == 2u ? 0.85 : 1.50) * max(1.0, float(scale) / 4.0);
+        float halfSpan = 1.6 * sigma;
+        float stepTex = (2.0 * halfSpan) / float(side - 1);
+        float inv2s2 = 0.5 / (sigma * sigma);
+        vec2 center = at * float(scale);
+        vec3 rgbSum = vec3(0.0);
+        float covSum = 0.0, wSum = 0.0;
+        uint stpFallback = 0u;
+        float bestStpW = -1.0;
+        int total = filterLimit(side * side);
+        for (int i = 0; i < total; ++i) {
+            int ix = i % side, iy = i / side;
+            vec2 off = vec2(-halfSpan + float(ix) * stepTex, -halfSpan + float(iy) * stepTex);
+            float w = exp(-dot(off, off) * inv2s2);
+            uint tap = samplePixel(ivec2(floor(center + off)), lo, hi, scale, true);
+            uint a = tap >> 24;
+            wSum += w;
+            if (a != 0u) {
+                rgbSum += vec3(rgb8(tap)) * w;
+                covSum += w;
+                if (w > bestStpW) {
+                    bestStpW = w;
+                    stpFallback = a == 128u ? MASK : 0u;
+                }
+            }
+        }
+        float finalCov = covSum / max(wSum, 1e-6);
+        clear = finalCov < 1.0 / 64.0;
+        uint cov8 = uint(clamp(floor(finalCov * 255.0 + 0.5), 0.0, 255.0));
+        textCover = cov8 >= 255u ? 1.0 : float(max(cov8, 1u)) / 255.0;
+        ivec3 col = covSum > 0.0 ? ivec3(clamp(floor(rgbSum / covSum + 0.5), 0.0, 255.0)) : ivec3(0);
+        uint stpOut = (nearest >> 24) != 0u ? ((nearest >> 24) == 128u ? MASK : 0u) : stpFallback;
+        return pack8(col) | stpOut;
+    }
+#endif
+
+    int targetGrid = modPix == 1u ? 1 : (modPix == 2u ? 2 : (modPix == 3u ? 4 : scale));
+    int grid = min(scale, targetGrid);
+    ivec2 vmin = lo * grid;
+    ivec2 vmax = hi * grid + (grid - 1);
+    vec2 vpos = at * float(grid);
+
+#ifdef XG_ANDROID_HIRES
+    int side = modBlur == 2u ? 4 : 5;
+    int outer = fullBlur ? 4 : (modBlur == 0u ? 1 : (modBlur == 1u ? 2 : 3));
+    int outerTotal = filterLimit(outer == 4 ? side * side : outer == 1 ? 1 : (outer == 2 ? 4 : 6));
+    float halfSpan = 0.0, stepTex = 0.0;
+#else
+    int outer = modBlur == 0u ? 1 : (modBlur == 1u ? 2 : 3);
+    int outerTotal = filterLimit(outer == 1 ? 1 : (outer == 2 ? 4 : 6));
+#endif
+    bool blurCell = outer > 1;
+    ivec2 base;
+    vec2 f = vec2(0.0);
+    float inv2s2 = 0.0;
+#ifdef XG_ANDROID_HIRES
+    if (outer == 4) {
+        float sigma = (modBlur == 2u ? 0.85 : 1.50) * max(1.0, float(scale) / 4.0);
+        halfSpan = 1.6 * sigma;
+        stepTex = (2.0 * halfSpan) / float(side - 1);
+        inv2s2 = 0.5 / (sigma * sigma);
+        base = ivec2(0);
+    } else
+#endif
+    if (outer == 1) {
+        base = ivec2(floor(vpos + boundaryNudge(grid)));
+    } else if (outer == 2) {
+        vec2 p = vpos - 0.5;
+        base = ivec2(floor(p));
+        f = fract(p);
+    } else {
+        base = ivec2(floor(vpos));
+        f = vpos - (vec2(base) + 0.5);
+        float sigma = modBlur == 2u ? 0.72 : 1.15;
+        inv2s2 = 0.5 / (sigma * sigma);
+    }
+
+    vec3 rgbSum = vec3(0.0);
+    float covSum = 0.0, wSum = 0.0;
+    uint stpOut = 0u;
+    float bestStpW = -1.0;
+
+    for (int k = 0; k < outerTotal; ++k) {
+        int ox = 0, oy = 0;
+        float w = 1.0;
+        if (outer == 2) {
+            ox = k & 1;
+            oy = k >> 1;
+            w = (ox == 0 ? 1.0 - f.x : f.x) * (oy == 0 ? 1.0 - f.y : f.y);
+        } else if (outer == 3) {
+            if (k == 1) ox = -1;
+            else if (k == 2) ox = 1;
+            else if (k == 3) oy = -1;
+            else if (k == 4) oy = 1;
+            else if (k == 5) { ox = f.x >= 0.0 ? 1 : -1; oy = f.y >= 0.0 ? 1 : -1; }
+            vec2 d = vec2(float(ox), float(oy)) - f;
+            w = exp(-dot(d, d) * inv2s2);
+        }
+        ivec2 vc = clamp(base + ivec2(ox, oy), vmin, vmax);
+#ifdef XG_ANDROID_HIRES
+        if (outer == 4) {
+            vec2 off = vec2(-halfSpan) + vec2(k % side, k / side) * stepTex;
+            w = exp(-dot(off, off) * inv2s2);
+            // samplePixel applies the source window before clamping.
+            vc = ivec2(floor(vpos + off));
+        }
+#endif
+        float cov = 0.0;
+        uint stp = 0u;
+        vec3 col = inkCell(vc, grid, scale, lo, hi, true, blurCell, cov, stp);
+        wSum += w;
+        covSum += cov * w;
+        rgbSum += col * (cov * w);
+        // Preserve STP from the strongest contributing covered cell (never a clear cell).
+        if (cov > 0.0 && w > bestStpW) {
+            bestStpW = w;
+            stpOut = stp;
+        }
+    }
+
+#ifdef XG_ANDROID_HIRES
+    if (outer == 4) {
+        uint nearest = samplePixel(ivec2(floor(vpos + boundaryNudge(scale))), lo, hi, scale, true);
+        if ((nearest >> 24) != 0u) stpOut = (nearest >> 24) == 128u ? MASK : 0u;
+    }
+#endif
+    float finalCov = covSum / max(wSum, 1e-6);
+    if (modBlur == 0u) {
+        float thresh = grid < scale ? 0.42 : 0.5;
+        clear = finalCov < thresh;
+        textCover = 1.0;
+    } else {
+        clear = finalCov < 1.0 / 64.0;
+        uint cov8 = uint(clamp(floor(finalCov * 255.0 + 0.5), 0.0, 255.0));
+        textCover = cov8 >= 255u ? 1.0 : float(max(cov8, 1u)) / 255.0;
+    }
+    ivec3 col = covSum > 0.0 ? ivec3(clamp(floor(rgbSum / covSum + 0.5), 0.0, 255.0)) : ivec3(0);
+    return pack8(col) | stpOut;
+}
+#endif
+
+#ifdef XG_PRE_LOOK
+uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, uint modPix, uint modBlur, out bool clear) {
+    int scale = int((vSample.w >> 8) & 127u);
+    // Precedence: explicit Pixelate or Blur replaces Edge/Smooth text sampling
+    // (including when the pixelation grid matches source scale), whereas PS1
+    // colour alone leaves the underlying appearance filter intact.
+    if (modPix != 0u || modBlur != 0u) {
+        return preShaderSample(at, lo, hi, scale, modPix, modBlur, clear);
+    }
+#else
 uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, out bool clear) {
     int scale = int((vSample.w >> 8) & 127u);
+#endif
     if ((vSample.w & 255u) == 3u && scale == 1) {
         ivec2 size = hi - lo + 1;
         vec2 pos = clamp(at - vec2(lo), vec2(0.0), vec2(size) - 0.00001);
@@ -686,14 +951,55 @@ const bool nativeTrueColor = false;
 #endif
 layout(constant_id = 3) const bool nativeSamplesOnly = false;
 
+#ifdef XG_PRE_LOOK
+// Exact inverse of expand5((v<<3)|(v>>2)) for all 32 native 5-bit levels
+// while nearest-rounding 8-bit pack values to 0..31.
+ivec3 quant5(ivec3 c) {
+    return (clamp(c, ivec3(0), ivec3(255)) * 31 + 127) / 255;
+}
+
+// Per-class PS1 RGB555 + authentic shaded-only 4x4 ordered dither aligned to
+// the active virtual pixel grid (modPix: 0 Off -> 1x grid, 1 1x, 2 2x, 3 4x).
+// Matches real PS1 GPU hardware: Gouraud/modulated draws with DRAW_DITHER get
+// Sony 4x4 Bayer dither -> RGB555; unshaded portraits/HUD/raw sprites quantize
+// cleanly to 15-bit RGB555 without artificial checkerboard noise.
+ivec3 applyPs1Color5(ivec3 c, ivec2 pp, ivec2 q, int n, uint modPix, bool useDither) {
+    if (!useDither) return quant5(c);
+    ivec2 dp;
+    if (modPix == 2u) dp = floorDiv(pp * 2, n) + pc.ditherOrigin * 2;
+    else if (modPix == 3u) dp = floorDiv(pp * 4, n) + pc.ditherOrigin * 4;
+    else dp = q + pc.ditherOrigin;
+    int d = dither[(dp.y & 3) * 4 + (dp.x & 3)];
+    return clamp((c + d) >> 3, ivec3(0), ivec3(31));
+}
+#endif
+
 // The copy's new word at pixel pp (inside the 1x pixel q) over dst: colour
 // in the push constant's mode, the mask bit and the display coverage.
 uint hiPixel(uint dst, ivec2 pp, ivec2 q, uint mode, bool resolved, uint fill, bool raw, bool semi, uint semiMode,
              bool dithered, ivec3 front8, ivec3 front5, uint maskOut, uint emission) {
     int colorMode = nativeTrueColor ? 0 : pc.color;
+#ifdef XG_PRE_LOOK
+    uint modPix = (mode >> DRAW_MOD_PIX_SHIFT) & 3u;
+    uint modBlur = (mode >> DRAW_MOD_BLUR_SHIFT) & 3u;
+    uint modPs1 = (mode >> DRAW_MOD_PS1_SHIFT) & 3u;
+    bool hasTexMod = (mode & DRAW_TEXTURED) != 0u && (modPix != 0u || modBlur != 0u);
+#endif
     uint color;
     if (resolved || (mode & DRAW_FILL) != 0u) {
         color = fill;
+#ifdef XG_PRE_LOOK
+    } else if (modPs1 == 2u) {
+        ivec3 f5 = applyPs1Color5(front8, pp, q, HI_SCALE, modPix, dithered);
+        color = pack8(expand5(semi ? ivec3(blend5(semiMode, rgb8(dst) >> 3, f5)) : f5));
+    } else if (modPs1 == 1u) {
+        ivec3 f5 = applyPs1Color5(front8, pp, q, HI_SCALE, modPix, dithered);
+        ivec3 f = (front8 + expand5(f5) + 1) >> 1;
+        color = pack8(semi ? blend8(semiMode, rgb8(dst), f) : f);
+    } else if (hasTexMod && (raw || colorMode == 0)) {
+        ivec3 f = (!raw && dithered) ? ditherAverage(front8) : min(front8, ivec3(255));
+        color = pack8(semi ? blend8(semiMode, rgb8(dst), f) : f);
+#endif
     } else if (raw) {
         color = pack8(semi ? blend8(semiMode, rgb8(dst), front8) : min(front8, ivec3(255)));
     } else if (colorMode == 0 && dithered) {
@@ -783,8 +1089,14 @@ void main() {
     // position. Other pixel art keeps its native-block sampling phase.
     float shift = (vMode & DRAW_PRECISE) != 0u ? 0.0 : (0.5 - 0.5 * float(n)) / step;
     vec2 uvDx = dFdx(vUV), uvDy = dFdy(vUV);
+#ifdef XG_PRE_LOOK
+    vec3 colorDx = dFdx(vColor), colorDy = dFdy(vColor);
+    vec2 uvAt = vUV + shift * (uvDx + uvDy) + 0.5;
+    vec3 colorAt = vColor + shift * (colorDx + colorDy);
+#else
     vec2 uvAt = vUV + shift * (uvDx + uvDy) + 0.5;
     vec3 colorAt = vColor + shift * (dFdx(vColor) + dFdy(vColor));
+#endif
 #ifdef WIDE
     // An immutable capture's 1x wide replay can carry exact Gouraud spans.
     // Use the same integer colour sample as draw.frag on those pixels.
@@ -887,6 +1199,35 @@ void main() {
 #endif
     bool semi = (mode & DRAW_SEMI) != 0u;
     bool dithered = (mode & DRAW_DITHER) != 0u;
+#ifdef XG_PRE_LOOK
+    // Screen-grid pixel lock for crisp Pixelate + Nearest: snap sampled UV and
+    // Gouraud colour to the centre of each virtual pixel block (320x216 at 1x,
+    // 640x432 at 2x, 1280x864 at 4x) so sprites, 3D textures and portraits
+    // share one exact PS1-native pixel grid with uniform block widths.
+    if ((mode & DRAW_MOD_MASK) != 0u) {
+        uint modPixMain = (mode >> DRAW_MOD_PIX_SHIFT) & 3u;
+        uint modBlurMain = (mode >> DRAW_MOD_BLUR_SHIFT) & 3u;
+        if (modPixMain != 0u && modBlurMain == 0u && n > 1 && !replayed && !resolved && (mode & DRAW_FILL) == 0u) {
+            int targetGrid = modPixMain == 1u ? 1 : (modPixMain == 2u ? 2 : 4);
+            if (targetGrid < n) {
+                float cellPx = float(n) / float(targetGrid);
+                if (step < cellPx - 0.01) {
+                    vec2 fragPos = vec2(p) + 0.5 * vec2(extent);
+                    vec2 blockCenter = (floor(fragPos / cellPx) + 0.5) * cellPx;
+                    vec2 snapDelta = (blockCenter - fragPos) / step;
+                    if ((mode & DRAW_TEXTURED) != 0u) {
+                        ivec2 sLo = ivec2(int(vUVMin << 16) >> 16, int(vUVMin) >> 16);
+                        ivec2 sHi = ivec2(int(vUVMax << 16) >> 16, int(vUVMax) >> 16);
+                        uvAt = clamp(uvAt + snapDelta.x * uvDx + snapDelta.y * uvDy,
+                                     vec2(sLo), vec2(sHi) + 0.9999);
+                    }
+                    colorAt = clamp(colorAt + snapDelta.x * colorDx + snapDelta.y * colorDy,
+                                    vec3(0.0), vec3(255.0));
+                }
+            }
+        }
+    }
+#endif
     int colorMode = nativeTrueColor ? 0 : pc.color;
     bool raw = colorMode == 3; // 8-bit fronts everywhere
     uint maskOut = (mode & DRAW_SET_MASK) != 0u ? MASK : 0u;
@@ -977,7 +1318,12 @@ void main() {
                 // The display-copy sample stores filter + 1 in its low byte.
                 word = anisotropicPixel(uvAt, uvDx, uvDy, lo, hi, (sampleFlags & 255u) - 1u, clear);
             } else if (sampleFlags != 0u) {
+#ifdef XG_PRE_LOOK
+                word = filteredPixel(uvAt, lo, hi, (mode >> DRAW_MOD_PIX_SHIFT) & 3u,
+                                     (mode >> DRAW_MOD_BLUR_SHIFT) & 3u, clear);
+#else
                 word = filteredPixel(uvAt,lo,hi,clear);
+#endif
             } else if ((tpage & ~0x60u) == 0x8180u) {
                 uint c = promptTexel(clut,uint(uv.x),uint(uv.y));
                 clear = c == 0u;
@@ -1039,6 +1385,21 @@ void main() {
                 ivec3 m = (mode & DRAW_RAW) != 0u ? ivec3(128) : c8;
                 ivec3 t8 = rgb8(word);
                 ivec3 t5 = t8 >> 3;
+#ifdef XG_PRE_LOOK
+                if ((mode & DRAW_MOD_MASK) != 0u) {
+                    bool authPs1Dither = ((mode >> DRAW_MOD_PS1_SHIFT) & 3u) == 2u && dithered;
+                    ivec3 t5r = quant5(t8);
+#ifdef XG_ANDROID_HIRES
+                    factor8 = authPs1Dither ? (t5r << 3) : t8;
+                    shade8 = m;
+#else
+                    front8 = authPs1Dither ? ((t5r * m) >> 4) : (t8 * m) >> 7;
+#endif
+                    if (!dithered && !raw) {
+                        front5 = (t5 * m) >> 7;
+                    }
+                } else
+#endif
                 if (dithered || raw) {
 #ifdef XG_ANDROID_HIRES
                     factor8 = colorMode == 0 || raw ? t8 : t5 << 3;
@@ -1052,7 +1413,20 @@ void main() {
 #if defined(INTERLOCK) || defined(TILE_IMAGE) || defined(DIRECT)
             }
 #endif
-        } else if (dithered || raw) {
+        }
+#ifdef XG_PRE_LOOK
+        else if ((mode & DRAW_MOD_MASK) != 0u) {
+#ifdef XG_ANDROID_HIRES
+            factor8 = c8;
+#else
+            front8 = c8;
+#endif
+            if (!dithered && !raw) {
+                front5 = c8 >> 3;
+            }
+        }
+#endif
+        else if (dithered || raw) {
 #ifdef XG_ANDROID_HIRES
             factor8 = c8;
 #else
@@ -1084,10 +1458,27 @@ void main() {
         if(textCover<1.0)flags|=uint(clamp(floor(textCover*255.0+0.5),1.0,254.0))<<ORD_COVER_SHIFT;
         // Collect the footprint on the display grid, where each pixel has
         // its own destination colour, mask, dither phase and depth.
+#ifdef XG_PRE_LOOK
+        uint modPix = (mode >> DRAW_MOD_PIX_SHIFT) & 3u;
+        uint modBlur = (mode >> DRAW_MOD_BLUR_SHIFT) & 3u;
+        uint modPs1 = (mode >> DRAW_MOD_PS1_SHIFT) & 3u;
+        bool hasTexMod = (mode & DRAW_TEXTURED) != 0u && (modPix != 0u || modBlur != 0u);
+#endif
         for (int by = 0; by < extent.y; by++) for (int bx = 0; bx < extent.x; bx++) {
             ivec2 pp = p + ivec2(bx, by);
             uint pixelFlags = flags;
             if(resolved || (mode&DRAW_FILL)!=0u)front=fill;
+#ifdef XG_PRE_LOOK
+            else if(modPs1==2u){
+                ivec3 f5=applyPs1Color5(front8,pp,q,n,modPix,dithered);
+                front=uint(f5.r)|uint(f5.g)<<5|uint(f5.b)<<10;pixelFlags|=ORD_QUANT5;
+            }
+            else if(modPs1==1u){
+                ivec3 f5=applyPs1Color5(front8,pp,q,n,modPix,dithered);
+                front=pack8((front8+expand5(f5)+1)>>1);
+            }
+            else if(hasTexMod && (raw || pc.color==0))front=pack8((!raw && dithered)?ditherAverage(front8):min(front8,ivec3(255)));
+#endif
             else if(raw)front=pack8(front8);
             else if(pc.color==0&&dithered)front=pack8(ditherAverage(front8));
             else if(pc.color==0){front=pack8(expand5(front5));pixelFlags|=ORD_QUARTER5;}
@@ -1146,7 +1537,11 @@ void main() {
 #ifdef COARSE
     // Display-grid dither varies within the footprint. Carry the input
     // channels untouched so the copy back can quantize each output pixel.
+#ifdef XG_PRE_LOOK
+    if (dithered && pc.color == 2 && ((mode >> DRAW_MOD_PS1_SHIFT) & 3u) == 0u) {
+#else
     if (dithered && pc.color == 2) {
+#endif
         uint covered = (mode & (DRAW_SURFACE | DRAW_FRINGE)) != 0u ? COVERED : 0u;
         outPixel = pack8(front8) | maskOut | covered | 0x4000000u;
     } else
@@ -1174,7 +1569,12 @@ void main() {
     uint coverageMask = uint(gl_SampleMaskIn[0]) & allSamples;
     opaque = opaque && coverageMask == allSamples;
 #endif
+#ifdef XG_PRE_LOOK
+    bool sameOpaque = (nativeTrueColor || pc.color == 0 || raw || !dithered || resolved || (mode & DRAW_FILL) != 0u) &&
+                      (((mode >> DRAW_MOD_PS1_SHIFT) & 3u) == 0u || resolved || (mode & DRAW_FILL) != 0u);
+#else
     bool sameOpaque = nativeTrueColor || pc.color == 0 || raw || !dithered || resolved || (mode & DRAW_FILL) != 0u;
+#endif
     uint wideOpaqueWord = write && writeWide && opaque ?
         hiPixel(0u, wp, wq, mode, resolved, fill, raw, false, semiMode,
                 dithered, front8, front5, maskOut, emission) : 0u;

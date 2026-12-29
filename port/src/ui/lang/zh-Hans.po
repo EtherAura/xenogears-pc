@@ -7896,6 +7896,30 @@ msgstr "赛璐珞 4x"
 msgid "Cel 8x"
 msgstr "赛璐珞 8x"
 
+#: port/src/ui/options.cpp
+msgid "1x (PS1)"
+msgstr "1x（PS1）"
+
+#: port/src/ui/options.cpp
+msgid "2x (Hi-Bit)"
+msgstr "2x（高像素）"
+
+#: port/src/ui/options.cpp
+msgid "Nearest (Crisp)"
+msgstr "邻近（清晰）"
+
+#: port/src/ui/options.cpp
+msgid "Bilinear"
+msgstr "双线性"
+
+#: port/src/ui/options.cpp
+msgid "Soft blur"
+msgstr "柔和模糊"
+
+#: port/src/ui/options.cpp
+msgid "Soft blur (strong)"
+msgstr "柔和模糊（强）"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto (GPU limit)"
 msgstr "自动（GPU 上限）"
@@ -8113,6 +8137,10 @@ msgstr "色彩"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Subtle"
 msgstr "轻微"
+
+#: port/src/ui/options.cpp
+msgid "Authentic (RGB555 + dither)"
+msgstr "原机效果（RGB555 + 抖动）"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Medium"
@@ -9718,6 +9746,184 @@ msgid ""
 "their outline meets the face softly. Hard keeps the crisp edges of the 8x "
 "glyphs."
 msgstr "配合“文字 -> 增强文字”使用：字的边缘融入画面，描边与字面柔和相接。“硬边”则保留 8x 字形的锐利边缘。"
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: Pixelate"
+msgstr "3D 场景与模型：像素化"
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: Blur"
+msgstr "3D 场景与模型：模糊"
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: PS1 colour"
+msgstr "3D 场景与模型：PS1 色彩"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: Pixelate"
+msgstr "场景精灵：像素化"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: Blur"
+msgstr "场景精灵：模糊"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: PS1 colour"
+msgstr "场景精灵：PS1 色彩"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: Pixelate"
+msgstr "战斗精灵：像素化"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: Blur"
+msgstr "战斗精灵：模糊"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: PS1 colour"
+msgstr "战斗精灵：PS1 色彩"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: Pixelate"
+msgstr "对话头像：像素化"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: Blur"
+msgstr "对话头像：模糊"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: PS1 colour"
+msgstr "对话头像：PS1 色彩"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: Pixelate"
+msgstr "菜单头像：像素化"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: Blur"
+msgstr "菜单头像：模糊"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: PS1 colour"
+msgstr "菜单头像：PS1 色彩"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: Pixelate"
+msgstr "战斗头像：像素化"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: Blur"
+msgstr "战斗头像：模糊"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: PS1 colour"
+msgstr "战斗头像：PS1 色彩"
+
+#: port/src/ui/options.cpp
+msgid "HUD: Pixelate"
+msgstr "HUD：像素化"
+
+#: port/src/ui/options.cpp
+msgid "HUD: Blur"
+msgstr "HUD：模糊"
+
+#: port/src/ui/options.cpp
+msgid "HUD: PS1 colour"
+msgstr "HUD：PS1 色彩"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: Pixelate"
+msgstr "战斗 HUD：像素化"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: Blur"
+msgstr "战斗 HUD：模糊"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: PS1 colour"
+msgstr "战斗 HUD：PS1 色彩"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: Pixelate"
+msgstr "战斗图标：像素化"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: Blur"
+msgstr "战斗图标：模糊"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: PS1 colour"
+msgstr "战斗图标：PS1 色彩"
+
+#: port/src/ui/options.cpp
+msgid "Text: Pixelate"
+msgstr "文字：像素化"
+
+#: port/src/ui/options.cpp
+msgid "Text: Blur"
+msgstr "文字：模糊"
+
+#: port/src/ui/options.cpp
+msgid "Text: PS1 colour"
+msgstr "文字：PS1 色彩"
+
+#: port/src/ui/options.cpp
+msgid "Pixelate"
+msgstr "像素化"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Snaps this element's artwork to a retro pixel grid locked to the display "
+"pixel grid."
+msgstr "将该元素的画面贴合到与显示网格同步的复古像素网格。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Applies live on the GPU before Display > Shaders, above 1x scale or with "
+"Steady 3D (subpixel)."
+msgstr "在高于 1x 倍率或开启“稳定 3D（亚像素）”时，于“显示 > 着色器”之前在 GPU 上实时生效。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Nearest (Crisp) adds no blur; Bilinear and Soft blur soften standalone at "
+"full detail or combined with Pixelate."
+msgstr "邻近（清晰）不添加模糊；双线性与柔和模糊可在完整细节单独使用，也可与像素化组合使用。"
+
+#: port/src/ui/options.cpp
+msgid "Runs before Display > Shaders so CRT presets stack cleanly on top."
+msgstr "在“显示 > 着色器”之前运行，使 CRT 预设可清晰叠加其上。"
+
+#: port/src/ui/options.cpp
+msgid "PS1 colour"
+msgstr "PS1 色彩"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Off keeps full colour; Subtle mixes half with PS1 15-bit RGB555; Authentic "
+"applies full RGB555 with 4x4 dither on shaded draws."
+msgstr "“关闭”保留全彩；“轻微”与 PS1 15 位 RGB555 半混合；“原机效果”应用完整 RGB555 并在着色表面加入 4x4 抖动。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Matches the element's active Pixelate grid and runs before Display > "
+"Shaders."
+msgstr "匹配该元素当前的像素化网格，并在“显示 > 着色器”之前运行。"
+
+#: port/src/ui/options.cpp
+msgid "3D edge snap"
+msgstr "3D 边缘贴合"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Snaps diagonal 3D polygon edges to the 3D pixelation grid when 3D Pixelate "
+"uses Nearest (Crisp)."
+msgstr "当 3D 像素化使用邻近（清晰）时，将斜向 3D 多边形边缘贴合到 3D 像素化网格。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Lowers 3D scene rasterisation to the active grid (up to the display copy "
+"scale) and turns off 3D smooth edges / MSAA while active."
+msgstr "启用时将 3D 场景渲染精度降至当前网格（不超过显示副本倍率），并关闭 3D 的“平滑边缘（MSAA）”。"
 
 #: port/src/ui/sections.cpp
 msgid "Shaders"
@@ -16762,6 +16968,76 @@ msgid ""
 msgstr "战斗中和结算画面中的头像：使用游戏原有、平滑处理或头像包中的图像。"
 
 #: port/src/ui/sections.cpp
+msgid "Pre-shader look"
+msgstr "着色器前质感"
+
+#: port/src/ui/sections.cpp
+msgid "3D environments & models"
+msgstr "3D 场景与模型"
+
+#: port/src/ui/sections.cpp
+msgid "Battle sprites"
+msgstr "战斗精灵"
+
+#: port/src/ui/sections.cpp
+msgid "All elements"
+msgstr "全部元素"
+
+#: port/src/ui/sections.cpp
+msgid "All pixelation"
+msgstr "全部像素化"
+
+#: port/src/ui/sections.cpp
+msgid "Sets the pixelation grid for every visual element at once."
+msgstr "一次性为所有视觉元素设置像素化网格。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Individual elements can still be customised independently in their own "
+"sections."
+msgstr "各个元素仍可在各自的分组中单独调整。"
+
+#: port/src/ui/sections.cpp
+msgid "Inactive at 1x Resolution without Steady 3D (subpixel)."
+msgstr "1x 分辨率且未开启“稳定 3D（亚像素）”时不生效。"
+
+#: port/src/ui/sections.cpp
+msgid "All blur"
+msgstr "全部模糊"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Nearest (Crisp) adds no blur; Bilinear and Soft blur soften every visual "
+"element at once."
+msgstr "邻近（清晰）不添加模糊；双线性与柔和模糊可一次性柔和所有视觉元素。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Works standalone at full detail or combined with Pixelate, before Display > "
+"Shaders."
+msgstr "可在完整细节单独使用或与像素化组合，并于“显示 > 着色器”之前运行。"
+
+#: port/src/ui/sections.cpp
+msgid "All PS1 colour"
+msgstr "全部 PS1 色彩"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Sets PS1 15-bit RGB555 colour and 4x4 ordered dithering for every visual "
+"element at once (Subtle is a half mix)."
+msgstr "一次性为所有视觉元素设置 PS1 15 位 RGB555 色彩与 4x4 有序抖动（轻微为半混合）。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Runs upstream of Display > Shaders so CRT presets stack cleanly on top."
+msgstr "位于显示 > 着色器之前，使 CRT 预设能清晰地叠加在上方。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Active when 3D environments & models uses Pixelate with Nearest (Crisp)."
+msgstr "当“3D 场景与模型”开启像素化且使用邻近（清晰）时生效。"
+
+#: port/src/ui/sections.cpp
 msgid "The faces in the menu: the game's own, smoothed, or from a portrait pack."
 msgstr "菜单中的头像：使用游戏原有、平滑处理或头像包中的图像。"
 
@@ -17331,3 +17607,4 @@ msgstr "边框和文字"
 msgctxt "photo"
 msgid "Caption"
 msgstr "文字"
+

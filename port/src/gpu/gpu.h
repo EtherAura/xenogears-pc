@@ -609,6 +609,44 @@ int texturePackActive(void); /* the texture pack or a Beetle PSX HW pack is in u
 int texturePackBeetleEnabled(void);
 int textureUseGlyphs(int kind);
 
+/* Pre-shader per-class visual modifiers (upstream of present_shader / CRT
+ * shader chains; port/src/gpu/texture_filter.c, shaders/hires.frag). */
+enum {
+    PRE_PIXELATE_OFF = 0,
+    PRE_PIXELATE_1X  = 1,
+    PRE_PIXELATE_2X  = 2,
+    PRE_PIXELATE_4X  = 3,
+    PRE_PIXELATE_COUNT = 4
+};
+enum {
+    PRE_BLUR_NEAREST     = 0,
+    PRE_BLUR_BILINEAR    = 1,
+    PRE_BLUR_SOFT        = 2,
+    PRE_BLUR_SOFT_STRONG = 3,
+    PRE_BLUR_COUNT       = 4
+};
+enum {
+    PRE_PS1_COLOR_OFF       = 0,
+    PRE_PS1_COLOR_SUBTLE    = 1,
+    PRE_PS1_COLOR_AUTHENTIC = 2,
+    PRE_PS1_COLOR_COUNT     = 3
+};
+int texturePrePixelate(int kind);
+void textureSetPrePixelate(int kind, int mode);
+int texturePreBlur(int kind);
+void textureSetPreBlur(int kind, int mode);
+int texturePrePs1Color(int kind);
+void textureSetPrePs1Color(int kind, int mode);
+int texturePreEdgeSnap3d(void);
+void textureSetPreEdgeSnap3d(int on);
+void textureSetAllPrePixelate(int mode);
+void textureSetAllPreBlur(int mode);
+void textureSetAllPrePs1Color(int mode);
+uint32_t texturePreModeBits(int kind);
+int texturePreAnyActive(void);
+int texturePreEverActive(void);
+int texturePre3dRasterScale(void);
+
 /* User-owned packs, scoped to the compiled disc version. Counters describe
  * actual lookups/loads since reload, not a directory-wide inventory. */
 typedef struct {

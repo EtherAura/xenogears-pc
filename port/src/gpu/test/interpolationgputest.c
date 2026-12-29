@@ -1,6 +1,7 @@
 /* Replay immutable field snapshots into private GPU images. Verify endpoints,
  * a real midpoint, native/hi-res isolation, texture ownership and resets. */
 #include <SDL3/SDL.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +22,7 @@
 #include "glyph_fixture.h"
 #include "test/env.h"
 #include "system/savestate.h"
+#include "system/settings.h"
 
 static int checks;
 #include "test/check.h"
@@ -486,7 +488,7 @@ static int filters(void) {
 }
 static int replacements(void) {
     base += 1000; display.y = 0; flip = 0;
-    hiresSetUpscale(2); CHECK(gvkHiConfigure(2, HIRES_COLOR_DITHER_1X) == 2);
+    hiresSetUpscale(2); hiresSetColor(HIRES_COLOR_DITHER_1X); CHECK(gvkHiConfigure(2, HIRES_COLOR_DITHER_1X) == 2);
     uint16_t indices[4 * 16], palette[16] = {0, 31, 31 << 5};
     for (int i = 0; i < 64; i++) indices[i] = 0x1111;
     RECT image = {704, 0, 4, 16}, clut = {960, 480, 16, 1};
@@ -513,6 +515,301 @@ static int replacements(void) {
     int before, after; double alpha;
     CHECK(interpolationPicture(&display, base + 113, &before, &after, &alpha) && alpha == 0.5);
     texturePackSetRoot("none"); interpolationSetEnabled(0); return 0;
+}
+static int preWriteText(const char* path, const char* text) {
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    size_t n = strlen(text);
+    return fwrite(text, 1, n, f) == n && fclose(f) == 0;
+}
+static int preMoverOwner;
+static void preDrawQuad(int moveX, int texClass, int tp, int clut, int u0, int v0) {
+    DRAWENV env; SetDefDrawEnv(&env, 0, 0, 320, 224); PutDrawEnv(&env);
+    pcInterpolationFrameBegin(8, 0, 0, 320, 224);
+    RECT r = {0, 0, 320, 224}; ClearImage(&r, 0, 0, 0);
+    /* Second tiny moving face ensures interpFramesMove() is true so replay renders into INTERP_FRAMES. */
+    SetPolyF4(&quad); setRGB0(&quad, 200, 0, 0);
+    quad.x0 = quad.x2 = (int16_t)moveX; quad.x1 = quad.x3 = (int16_t)(moveX + 8);
+    quad.y0 = quad.y1 = 10; quad.y2 = quad.y3 = 18;
+    pcInterpolationObject(&preMoverOwner, &quad); pcInterpolationModel(&quad); pcInterpolationPrim(&quad);
+    DrawPrim(&quad); pcInterpolationObject(NULL, NULL);
+    SetPolyFT4(&textured); SetShadeTex(&textured, 1);
+    textured.x0 = textured.x2 = 40; textured.x1 = textured.x3 = 60;
+    textured.y0 = textured.y1 = 40; textured.y2 = textured.y3 = 60;
+    textured.u0 = textured.u2 = (uint8_t)u0; textured.u1 = textured.u3 = (uint8_t)(u0 + 15);
+    textured.v0 = textured.v1 = (uint8_t)v0; textured.v2 = textured.v3 = (uint8_t)(v0 + 15);
+    textured.tpage = (uint16_t)tp; textured.clut = (uint16_t)clut;
+    pcTextureClass(&textured, texClass);
+    pcInterpolationObject(&owner, &textured); pcInterpolationModel(&textured); pcInterpolationPrim(&textured);
+    DrawPrim(&textured); pcInterpolationObject(NULL, NULL);
+    pcInterpolationFrameEnd(); interpolationPacketsDone();
+}
+/* Pre-shader Pixelate/Blur live-vs-replay parity:
+ *   1. <=256-colour 4x RGBA pack (packed into INTERP_SAMPLE_PALETTE in replay)
+ *      must NOT be mistaken for an indexed sprite -> exact live == replay.
+ *   2. Owned-palette 4x cel sprite pack (sample.indices != NULL) carries
+ *      DRAW_MOD_SOURCE_INDEXED in both live and replay -> exact live == replay.
+ *   3. Native 15-bit texture under Pixelate + Blur -> exact live == replay.
+ *   4. Edge appearance at 2x with Pixelate or Blur skips CPU Scale2x in both
+ *      live and replay (native diamond + 1x pack), while PS1 colour alone keeps Edge. */
+static int preShaderReplay(void) {
+    base += 1000; display.y = 0; flip = 0; texturePage = -1; textureClut = 0; textureWindow = (RECT){0};
+    hiresSetUpscale(4); hiresSetColor(HIRES_COLOR_RAW); CHECK(gvkHiConfigure(4, HIRES_COLOR_RAW) == 4);
+    interpolationSetEnabled(1);
+
+    /* 1. 4x RGBA pack with 2 colours (12 white + 4 black texels per 1x cell). */
+    uint16_t idx4[4 * 16], pal16[16] = {0, 31, 31 << 5, 31 << 10, 0x7fff};
+    for (int i = 0; i < 64; ++i) idx4[i] = 0x1111;
+    RECT imgRect = {704, 0, 4, 16}, clutRect = {960, 480, 16, 1};
+    LoadImage(&imgRect, (u32*)idx4); LoadImage(&clutRect, (u32*)pal16);
+    int tp4 = GetTPage(0, 0, 704, 0), clut4 = GetClut(960, 480);
+    TextureRequest req4 = {tp4, clut4, 0, 0, 0, 16, 16, 0, 0};
+    const DecodedTexture* orig4 = textureCacheGet(req4); CHECK(orig4);
+    DecodedTexture key4 = *orig4;
+    char rgbaRoot[1200]; snprintf(rgbaRoot, sizeof(rgbaRoot), "%s/pre-rgba", directory);
+    CHECK(packDir(rgbaRoot));
+    static uint8_t rgba64[64 * 64 * 4];
+    for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) {
+        uint8_t v = (y & 3) == 0 ? 0 : 255;
+        uint8_t* p = rgba64 + (y * 64 + x) * 4;
+        p[0] = p[1] = p[2] = v; p[3] = 255;
+    }
+    CHECK(packPng(rgbaRoot, &key4, 0, 64, 64, rgba64));
+    texturePackSetRoot(rgbaRoot);
+    CHECK(textureSetAppearance(PC_TEX_3D, 5));
+
+    static uint32_t live4[80 * 80], replay4[80 * 80];
+    unsigned vb = 100;
+    const int pixModes[3] = {PRE_PIXELATE_1X, PRE_PIXELATE_2X, PRE_PIXELATE_4X};
+    const int blurModes[3] = {PRE_BLUR_NEAREST, PRE_BLUR_BILINEAR, PRE_BLUR_SOFT};
+    for (int pi = 0; pi < 3; ++pi) for (int bi = 0; bi < 3; ++bi) {
+        textureSetAllPrePixelate(PRE_PIXELATE_OFF); textureSetAllPreBlur(PRE_BLUR_NEAREST);
+        textureSetAllPrePs1Color(PRE_PS1_COLOR_OFF);
+        textureSetPrePixelate(PC_TEX_3D, pixModes[pi]);
+        textureSetPreBlur(PC_TEX_3D, blurModes[bi]);
+        pcInterpolationScene();
+        preDrawQuad(140, PC_TEX_3D, tp4, clut4, 0, 0);
+        preDrawQuad(140, PC_TEX_3D, tp4, clut4, 0, 0);
+        CHECK(shot(vb));
+        preDrawQuad(150, PC_TEX_3D, tp4, clut4, 0, 0);
+        CHECK(shot(vb + 2));
+        CHECK(gvkHiRead(0, live4, 40 * 4, 40 * 4, 80, 80));
+        int before, after; double alpha;
+        const InterpFrame* f = interpolationPicture(&display, base + vb + 3, &before, &after, &alpha);
+        CHECK(f && alpha == 0.5 && f->drawCount >= 2);
+        const HiVertex* v = &f->vertices[f->draws[1].first];
+        CHECK((v->sample[3] & INTERP_SAMPLE_PALETTE) != 0u);
+        CHECK((v->mode & DRAW_MOD_SOURCE_INDEXED) == 0u);
+        uint64_t prevReplays = vk.interpolatedPictures;
+        CHECK(shot(vb + 3));
+        CHECK(vk.interpolatedPictures == prevReplays + 1);
+        CHECK(gvkInterpolationRead(replay4, 40 * 4, 40 * 4, 80, 80));
+        for (int i = 0; i < 80 * 80; ++i) {
+            if ((live4[i] & 0xffffffu) != (replay4[i] & 0xffffffu)) {
+                fprintf(stderr, "pre-rgba mismatch pi=%d bi=%d at %d,%d: live=%06x replay=%06x\n",
+                        pi, bi, i % 80, i / 80, live4[i] & 0xffffffu, replay4[i] & 0xffffffu);
+                CHECK(0);
+            }
+        }
+        if (pixModes[pi] == PRE_PIXELATE_1X && blurModes[bi] == PRE_BLUR_NEAREST) {
+            uint32_t center = live4[40 * 80 + 40] & 0xffffffu;
+            if (center != 0xdddddd) { fprintf(stderr, "rgba center=%06x\n", center); CHECK(0); } /* linear-light sqrt(12/16)*255 = 221, not sprite 235 */
+        }
+        vb += 6;
+    }
+
+    /* 2. Owned-palette 4x cel sprite pack (12 white + 4 black indices per 1x cell). */
+    for (int i = 0; i < 64; ++i) idx4[i] = 0x2211;
+    RECT sprRect = {704, 16, 4, 16};
+    LoadImage(&sprRect, (u32*)idx4);
+    TextureRequest sreq = {tp4, clut4, 0, 0, 16, 16, 16, 0, 0};
+    const DecodedTexture* sorig = textureCacheGet(sreq); CHECK(sorig);
+    DecodedTexture skey = *sorig;
+    char sprRoot[1200]; snprintf(sprRoot, sizeof(sprRoot), "%s/pre-spr", directory);
+    CHECK(packDir(sprRoot));
+    char partsPath[1400], palPath[1400];
+    snprintf(partsPath, sizeof(partsPath), "%s/parts.tsv", sprRoot);
+    snprintf(palPath, sizeof(palPath), "%s/palettes.tsv", sprRoot);
+    char partsBuf[256]; snprintf(partsBuf, sizeof(partsBuf), "hero %016" PRIx64 " 16 16 4\n", skey.texelKey);
+    CHECK(preWriteText(partsPath, partsBuf));
+    char palBuf[2600]; int ppos = snprintf(palBuf, sizeof(palBuf), "hero ffffff 000000");
+    for (int i = 3; i <= 255; ++i) ppos += snprintf(palBuf + ppos, sizeof(palBuf) - (size_t)ppos, " 102030");
+    ppos += snprintf(palBuf + ppos, sizeof(palBuf) - (size_t)ppos, "\n");
+    CHECK(preWriteText(palPath, palBuf));
+    for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) {
+        uint8_t idx = (y & 3) == 0 ? 2 : 1;
+        uint8_t* p = rgba64 + (y * 64 + x) * 4;
+        p[0] = p[1] = p[2] = idx; p[3] = 255;
+    }
+    CHECK(packPng(sprRoot, &skey, 1, 64, 64, rgba64));
+    settingsSet("sprite_packs", sprRoot);
+    texturePackReload();
+    CHECK(textureSetAppearance(PC_TEX_SPRITE, 9)); /* Cel 8x */
+    for (int pi = 0; pi < 3; ++pi) for (int bi = 0; bi < 3; ++bi) {
+        textureSetAllPrePixelate(PRE_PIXELATE_OFF); textureSetAllPreBlur(PRE_BLUR_NEAREST);
+        textureSetAllPrePs1Color(PRE_PS1_COLOR_OFF);
+        textureSetPrePixelate(PC_TEX_SPRITE, pixModes[pi]);
+        textureSetPreBlur(PC_TEX_SPRITE, blurModes[bi]);
+        pcInterpolationScene();
+        preDrawQuad(140, PC_TEX_SPRITE, tp4, clut4, 0, 16);
+        preDrawQuad(140, PC_TEX_SPRITE, tp4, clut4, 0, 16);
+        CHECK(shot(vb));
+        preDrawQuad(150, PC_TEX_SPRITE, tp4, clut4, 0, 16);
+        CHECK(shot(vb + 2));
+        CHECK(gvkHiRead(0, live4, 40 * 4, 40 * 4, 80, 80));
+        int before, after; double alpha;
+        const InterpFrame* f = interpolationPicture(&display, base + vb + 3, &before, &after, &alpha);
+        CHECK(f && alpha == 0.5 && f->drawCount >= 2);
+        const HiVertex* v = &f->vertices[f->draws[1].first];
+        CHECK((v->mode & DRAW_MOD_SOURCE_INDEXED) != 0u);
+        uint64_t prevReplays = vk.interpolatedPictures;
+        CHECK(shot(vb + 3));
+        CHECK(vk.interpolatedPictures == prevReplays + 1);
+        CHECK(gvkInterpolationRead(replay4, 40 * 4, 40 * 4, 80, 80));
+        for (int i = 0; i < 80 * 80; ++i) {
+            if ((live4[i] & 0xffffffu) != (replay4[i] & 0xffffffu)) {
+                fprintf(stderr, "pre-rgba mismatch pi=%d bi=%d at %d,%d: live=%06x replay=%06x\n",
+                        pi, bi, i % 80, i / 80, live4[i] & 0xffffffu, replay4[i] & 0xffffffu);
+                CHECK(0);
+            }
+        }
+        if (pixModes[pi] == PRE_PIXELATE_1X && blurModes[bi] == PRE_BLUR_NEAREST) {
+            uint32_t center = live4[40 * 80 + 40] & 0xffffffu;
+            if (center != 0xebebeb) { fprintf(stderr, "spr center=%06x\n", center); CHECK(0); } /* sprite cluster blend = 235 */
+        }
+        vb += 6;
+    }
+
+    /* 3. Native 15-bit texture under Pixelate + Blur at 4x. */
+    uint16_t nat15[16 * 16];
+    for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x)
+        nat15[y * 16 + x] = ((x + y) & 1) ? 31 : (31 << 5);
+    RECT natRect = {640, 0, 16, 16};
+    LoadImage(&natRect, (u32*)nat15);
+    int tp15 = GetTPage(2, 0, 640, 0);
+    texturePackSetRoot("none");
+    CHECK(textureSetAppearance(PC_TEX_3D, 0));
+    for (int pi = 0; pi < 3; ++pi) for (int bi = 0; bi < 3; ++bi) {
+        textureSetAllPrePixelate(PRE_PIXELATE_OFF); textureSetAllPreBlur(PRE_BLUR_NEAREST);
+        textureSetAllPrePs1Color(PRE_PS1_COLOR_OFF);
+        textureSetPrePixelate(PC_TEX_3D, pixModes[pi]);
+        textureSetPreBlur(PC_TEX_3D, blurModes[bi]);
+        pcInterpolationScene();
+        preDrawQuad(140, PC_TEX_3D, tp15, 0, 0, 0);
+        preDrawQuad(140, PC_TEX_3D, tp15, 0, 0, 0);
+        CHECK(shot(vb));
+        preDrawQuad(150, PC_TEX_3D, tp15, 0, 0, 0);
+        CHECK(shot(vb + 2));
+        CHECK(gvkHiRead(0, live4, 40 * 4, 40 * 4, 80, 80));
+        uint64_t prevReplays = vk.interpolatedPictures;
+        CHECK(shot(vb + 3));
+        CHECK(vk.interpolatedPictures == prevReplays + 1);
+        CHECK(gvkInterpolationRead(replay4, 40 * 4, 40 * 4, 80, 80));
+        for (int i = 0; i < 80 * 80; ++i) {
+            if ((live4[i] & 0xffffffu) != (replay4[i] & 0xffffffu)) {
+                fprintf(stderr, "pre-rgba mismatch pi=%d bi=%d at %d,%d: live=%06x replay=%06x\n",
+                        pi, bi, i % 80, i / 80, live4[i] & 0xffffffu, replay4[i] & 0xffffffu);
+                CHECK(0);
+            }
+        }
+        vb += 6;
+    }
+
+    /* 4. Edge appearance at 2x with Pixelate or Blur: no CPU Scale2x in either path.
+     *    PS1 colour alone keeps Edge intact. */
+    hiresSetUpscale(2); hiresSetColor(HIRES_COLOR_DITHER_1X); CHECK(gvkHiConfigure(2, HIRES_COLOR_DITHER_1X) == 2);
+    for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x)
+        nat15[16 * y + x] = abs(2 * x - 15) + abs(2 * y - 15) <= 12 ? 31 : 31 << 5;
+    LoadImage(&natRect, (u32*)nat15);
+    textureSetFilter(PC_TEX_3D, TEXTURE_FILTER_EDGE);
+    const int edgeCases[5][3] = {
+        {PRE_PIXELATE_1X, PRE_BLUR_NEAREST, PRE_PS1_COLOR_OFF},
+        {PRE_PIXELATE_2X, PRE_BLUR_NEAREST, PRE_PS1_COLOR_OFF},
+        {PRE_PIXELATE_OFF, PRE_BLUR_BILINEAR, PRE_PS1_COLOR_OFF},
+        {PRE_PIXELATE_OFF, PRE_BLUR_SOFT, PRE_PS1_COLOR_OFF},
+        {PRE_PIXELATE_OFF, PRE_BLUR_NEAREST, PRE_PS1_COLOR_AUTHENTIC},
+    };
+    uint32_t live2[40 * 40], replay2[40 * 40], plain2[40 * 40];
+    textureSetAllPrePixelate(PRE_PIXELATE_OFF); textureSetAllPreBlur(PRE_BLUR_NEAREST);
+    textureSetAllPrePs1Color(PRE_PS1_COLOR_OFF);
+    textureSetFilter(PC_TEX_3D, TEXTURE_FILTER_NEAREST);
+    preDrawQuad(40, PC_TEX_3D, tp15, 0, 0, 0);
+    CHECK(gvkHiRead(0, plain2, 40 * 2, 40 * 2, 40, 40));
+    textureSetFilter(PC_TEX_3D, TEXTURE_FILTER_EDGE);
+    for (int c = 0; c < 5; ++c) {
+        textureSetPrePixelate(PC_TEX_3D, edgeCases[c][0]);
+        textureSetPreBlur(PC_TEX_3D, edgeCases[c][1]);
+        textureSetPrePs1Color(PC_TEX_3D, edgeCases[c][2]);
+        pcInterpolationScene();
+        preDrawQuad(140, PC_TEX_3D, tp15, 0, 0, 0);
+        preDrawQuad(140, PC_TEX_3D, tp15, 0, 0, 0);
+        CHECK(shot(vb));
+        preDrawQuad(150, PC_TEX_3D, tp15, 0, 0, 0);
+        CHECK(shot(vb + 2));
+        CHECK(gvkHiRead(0, live2, 40 * 2, 40 * 2, 40, 40));
+        uint64_t prevReplays = vk.interpolatedPictures;
+        CHECK(shot(vb + 3));
+        CHECK(vk.interpolatedPictures == prevReplays + 1);
+        CHECK(gvkInterpolationRead(replay2, 40 * 2, 40 * 2, 40, 40));
+        for (int i = 0; i < 40 * 40; ++i) CHECK((live2[i] & 0xffffffu) == (replay2[i] & 0xffffffu));
+        if (c == 4) {
+            /* PS1 colour alone retains Edge smoothing (differs from plain Nearest). */
+            int edgeDiff = 0;
+            for (int i = 0; i < 40 * 40; ++i) if ((live2[i] & 0xffffffu) != (plain2[i] & 0xffffffu)) ++edgeDiff;
+            CHECK(edgeDiff > 0);
+        }
+        vb += 6;
+    }
+    /* Also verify 1x pack with Edge + Pixelate / Blur skips CPU Scale2x in both paths. */
+    char pack1Root[1200]; snprintf(pack1Root, sizeof(pack1Root), "%s/pre-pack1", directory);
+    CHECK(packDir(pack1Root));
+    uint8_t pack1Rgba[16 * 16 * 4];
+    for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) {
+        int in = abs(2 * x - 15) + abs(2 * y - 15) <= 12;
+        uint8_t* p = pack1Rgba + (y * 16 + x) * 4;
+        p[0] = in ? 255 : 0; p[1] = in ? 0 : 255; p[2] = 0; p[3] = 255;
+    }
+    TextureRequest p1req = {tp15, 0, 0, 0, 0, 16, 16, 0, 0};
+    const DecodedTexture* p1orig = textureCacheGet(p1req); CHECK(p1orig);
+    DecodedTexture p1key = *p1orig;
+    CHECK(packPng(pack1Root, &p1key, 0, 16, 16, pack1Rgba));
+    texturePackSetRoot(pack1Root);
+    settingsSet("texture_style_3d", "pack+edge");
+    textureAppearanceReload();
+    CHECK(textureUsePack(PC_TEX_3D) && textureFilter(PC_TEX_3D) == TEXTURE_FILTER_EDGE);
+    for (int c = 0; c < 2; ++c) {
+        textureSetPrePixelate(PC_TEX_3D, c == 0 ? PRE_PIXELATE_1X : PRE_PIXELATE_OFF);
+        textureSetPreBlur(PC_TEX_3D, c == 0 ? PRE_BLUR_NEAREST : PRE_BLUR_BILINEAR);
+        textureSetPrePs1Color(PC_TEX_3D, PRE_PS1_COLOR_OFF);
+        pcInterpolationScene();
+        preDrawQuad(140, PC_TEX_3D, tp15, 0, 0, 0);
+        preDrawQuad(140, PC_TEX_3D, tp15, 0, 0, 0);
+        CHECK(shot(vb));
+        preDrawQuad(150, PC_TEX_3D, tp15, 0, 0, 0);
+        CHECK(shot(vb + 2));
+        CHECK(gvkHiRead(0, live2, 40 * 2, 40 * 2, 40, 40));
+        uint64_t prevReplays = vk.interpolatedPictures;
+        CHECK(shot(vb + 3));
+        CHECK(vk.interpolatedPictures == prevReplays + 1);
+        CHECK(gvkInterpolationRead(replay2, 40 * 2, 40 * 2, 40, 40));
+        for (int i = 0; i < 40 * 40; ++i) CHECK((live2[i] & 0xffffffu) == (replay2[i] & 0xffffffu));
+        vb += 6;
+    }
+
+    textureSetAllPrePixelate(PRE_PIXELATE_OFF);
+    textureSetAllPreBlur(PRE_BLUR_NEAREST);
+    textureSetAllPrePs1Color(PRE_PS1_COLOR_OFF);
+    textureSetPreEdgeSnap3d(0);
+    texturePackSetRoot("none");
+    settingsSet("sprite_packs", "none");
+    settingsSet("texture_style_3d", "");
+    settingsSet("texture_style_sprite", "");
+    settingsSet("texture_style_text", "");
+    textureAppearanceReload();
+    texturePackReload();
+    textureSetFilter(PC_TEX_3D, TEXTURE_FILTER_NEAREST);
+    interpolationSetEnabled(0);
+    return 0;
 }
 static int presets(void) {
     if (!shaderChainAvailable()) return 0;
@@ -2278,6 +2575,7 @@ int main(int argc, char** argv) {
     if (!failed) failed = placements();
     if (!failed) failed = filters();
     if (!failed) failed = replacements();
+    if (!failed) failed = preShaderReplay();
     if (!failed) failed = presets();
     if (!failed) failed = captions();
     if (!failed) failed = textureAliases();

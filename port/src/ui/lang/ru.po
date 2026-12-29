@@ -8329,6 +8329,30 @@ msgstr "Cel 4x"
 msgid "Cel 8x"
 msgstr "Cel 8x"
 
+#: port/src/ui/options.cpp
+msgid "1x (PS1)"
+msgstr "1x (PS1)"
+
+#: port/src/ui/options.cpp
+msgid "2x (Hi-Bit)"
+msgstr "2x (Hi-Bit)"
+
+#: port/src/ui/options.cpp
+msgid "Nearest (Crisp)"
+msgstr "Ближайший (Чёткий)"
+
+#: port/src/ui/options.cpp
+msgid "Bilinear"
+msgstr "Билинейная"
+
+#: port/src/ui/options.cpp
+msgid "Soft blur"
+msgstr "Мягкое размытие"
+
+#: port/src/ui/options.cpp
+msgid "Soft blur (strong)"
+msgstr "Мягкое размытие (сильное)"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto (GPU limit)"
 msgstr "Авто (лимит GPU)"
@@ -8548,6 +8572,10 @@ msgstr "Цвет"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Subtle"
 msgstr "Слабо"
+
+#: port/src/ui/options.cpp
+msgid "Authentic (RGB555 + dither)"
+msgstr "Аутентичный (RGB555 + дизеринг)"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Medium"
@@ -10281,6 +10309,184 @@ msgstr ""
 "При «Текст -> Улучшенный текст»: края букв сливаются с изображением, а "
 "контур мягко переходит в саму букву. «Резкие» сохраняют чёткие края глифов "
 "8x."
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: Pixelate"
+msgstr "3D-окружение и модели: Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: Blur"
+msgstr "3D-окружение и модели: Размытие"
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: PS1 colour"
+msgstr "3D-окружение и модели: Цвет PS1"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: Pixelate"
+msgstr "Спрайты локаций: Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: Blur"
+msgstr "Спрайты локаций: Размытие"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: PS1 colour"
+msgstr "Спрайты локаций: Цвет PS1"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: Pixelate"
+msgstr "Спрайты боя: Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: Blur"
+msgstr "Спрайты боя: Размытие"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: PS1 colour"
+msgstr "Спрайты боя: Цвет PS1"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: Pixelate"
+msgstr "Портреты в диалогах: Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: Blur"
+msgstr "Портреты в диалогах: Размытие"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: PS1 colour"
+msgstr "Портреты в диалогах: Цвет PS1"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: Pixelate"
+msgstr "Портреты в меню: Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: Blur"
+msgstr "Портреты в меню: Размытие"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: PS1 colour"
+msgstr "Портреты в меню: Цвет PS1"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: Pixelate"
+msgstr "Портреты в бою: Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: Blur"
+msgstr "Портреты в бою: Размытие"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: PS1 colour"
+msgstr "Портреты в бою: Цвет PS1"
+
+#: port/src/ui/options.cpp
+msgid "HUD: Pixelate"
+msgstr "HUD: Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid "HUD: Blur"
+msgstr "HUD: Размытие"
+
+#: port/src/ui/options.cpp
+msgid "HUD: PS1 colour"
+msgstr "HUD: Цвет PS1"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: Pixelate"
+msgstr "HUD боя: Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: Blur"
+msgstr "HUD боя: Размытие"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: PS1 colour"
+msgstr "HUD боя: Цвет PS1"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: Pixelate"
+msgstr "Значки боя: Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: Blur"
+msgstr "Значки боя: Размытие"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: PS1 colour"
+msgstr "Значки боя: Цвет PS1"
+
+#: port/src/ui/options.cpp
+msgid "Text: Pixelate"
+msgstr "Текст: Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid "Text: Blur"
+msgstr "Текст: Размытие"
+
+#: port/src/ui/options.cpp
+msgid "Text: PS1 colour"
+msgstr "Текст: Цвет PS1"
+
+#: port/src/ui/options.cpp
+msgid "Pixelate"
+msgstr "Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Snaps this element's artwork to a retro pixel grid locked to the display "
+"pixel grid."
+msgstr "Привязывает графику этого элемента к ретро-сетке пикселей, совмещённой с сеткой экрана."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Applies live on the GPU before Display > Shaders, above 1x scale or with "
+"Steady 3D (subpixel)."
+msgstr "Применяется на лету на GPU до Экран > Шейдеры при масштабе выше 1x или параметре «Ровное 3D (субпиксель)»."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Nearest (Crisp) adds no blur; Bilinear and Soft blur soften standalone at "
+"full detail or combined with Pixelate."
+msgstr "«Ближайший (Чёткий)» не добавляет размытия; «Билинейная» и «Мягкое размытие» смягчают отдельно при полной детализации или вместе с параметром «Пикселизация»."
+
+#: port/src/ui/options.cpp
+msgid "Runs before Display > Shaders so CRT presets stack cleanly on top."
+msgstr "Выполняется до Экран > Шейдеры, поэтому пресеты CRT накладываются сверху чисто."
+
+#: port/src/ui/options.cpp
+msgid "PS1 colour"
+msgstr "Цвет PS1"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Off keeps full colour; Subtle mixes half with PS1 15-bit RGB555; Authentic "
+"applies full RGB555 with 4x4 dither on shaded draws."
+msgstr "«Выкл.» оставляет полный цвет; «Слабо» смешивает пополам с 15-бит RGB555 PS1; «Аутентичный» применяет полный RGB555 с дизерингом 4x4 на затенённых гранях."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Matches the element's active Pixelate grid and runs before Display > "
+"Shaders."
+msgstr "Совпадает с активной сеткой пикселизации этого элемента и выполняется до Экран > Шейдеры."
+
+#: port/src/ui/options.cpp
+msgid "3D edge snap"
+msgstr "Привязка граней 3D"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Snaps diagonal 3D polygon edges to the 3D pixelation grid when 3D Pixelate "
+"uses Nearest (Crisp)."
+msgstr "Привязывает диагональные края 3D-полигонов к сетке пикселизации 3D, когда для 3D выбран Ближайший (Чёткий)."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Lowers 3D scene rasterisation to the active grid (up to the display copy "
+"scale) and turns off 3D smooth edges / MSAA while active."
+msgstr "Снижает растеризацию 3D-сцены до активной сетки (не выше масштаба копии) и отключает «Сглаживание (MSAA)» для 3D, пока активно."
 
 #: port/src/ui/sections.cpp
 msgid "Shaders"
@@ -18180,6 +18386,76 @@ msgstr ""
 "пакета портретов."
 
 #: port/src/ui/sections.cpp
+msgid "Pre-shader look"
+msgstr "Стиль до шейдеров"
+
+#: port/src/ui/sections.cpp
+msgid "3D environments & models"
+msgstr "3D-окружение и модели"
+
+#: port/src/ui/sections.cpp
+msgid "Battle sprites"
+msgstr "Спрайты боя"
+
+#: port/src/ui/sections.cpp
+msgid "All elements"
+msgstr "Все элементы"
+
+#: port/src/ui/sections.cpp
+msgid "All pixelation"
+msgstr "Вся пикселизация"
+
+#: port/src/ui/sections.cpp
+msgid "Sets the pixelation grid for every visual element at once."
+msgstr "Задаёт сетку пикселизации сразу для всех элементов изображения."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Individual elements can still be customised independently in their own "
+"sections."
+msgstr "Отдельные элементы по-прежнему можно настроить независимо в их собственных разделах."
+
+#: port/src/ui/sections.cpp
+msgid "Inactive at 1x Resolution without Steady 3D (subpixel)."
+msgstr "Неактивно при разрешении 1x без параметра «Ровное 3D (субпиксель)»."
+
+#: port/src/ui/sections.cpp
+msgid "All blur"
+msgstr "Всё размытие"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Nearest (Crisp) adds no blur; Bilinear and Soft blur soften every visual "
+"element at once."
+msgstr "«Ближайший (Чёткий)» не добавляет размытия; «Билинейная» и «Мягкое размытие» смягчают все элементы сразу."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Works standalone at full detail or combined with Pixelate, before Display > "
+"Shaders."
+msgstr "Работает отдельно при полной детализации или вместе с параметром «Пикселизация», до Экран > Шейдеры."
+
+#: port/src/ui/sections.cpp
+msgid "All PS1 colour"
+msgstr "Весь цвет PS1"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Sets PS1 15-bit RGB555 colour and 4x4 ordered dithering for every visual "
+"element at once (Subtle is a half mix)."
+msgstr "Задаёт 15-битный цвет RGB555 PS1 и упорядоченный дизеринг 4x4 для всех элементов сразу («Слабо» — 50% смесь)."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Runs upstream of Display > Shaders so CRT presets stack cleanly on top."
+msgstr "Выполняется до Экран > Шейдеры, чтобы пресеты CRT чисто накладывались поверх."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Active when 3D environments & models uses Pixelate with Nearest (Crisp)."
+msgstr "Активно, когда в разделе «3D-окружение и модели» включена Пикселизация с режимом «Ближайший (Чёткий)»."
+
+#: port/src/ui/sections.cpp
 msgid "The faces in the menu: the game's own, smoothed, or from a portrait pack."
 msgstr "Портреты в меню: оригинальные, сглаженные или из пакета портретов."
 
@@ -18819,3 +19095,4 @@ msgstr "Рамка и подпись"
 msgctxt "photo"
 msgid "Caption"
 msgstr "Подпись"
+

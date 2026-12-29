@@ -76,7 +76,7 @@ static void interpolationPassClip(VkCommandBuffer cmd, VkDescriptorSet set, VkPi
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
     ri.renderArea.extent = (VkExtent2D){(uint32_t)w, (uint32_t)h}; ri.layerCount = 1;
     vkCmdBeginRendering(cmd, &ri);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hiPipelineFor(pipeline));
     VkDescriptorSet sets[2] = {set, vk.effectSet};
     if (interpolationDepthSet != VK_NULL_HANDLE) sets[1] = interpolationDepthSet;
     /* The utility shader declares its source in set 1 even for a native
@@ -1021,6 +1021,8 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
          * can take the same ordered lists as a live batch. Captures with
          * evolving sources still need the per-operation replay below. */
         int orderedReplay = vk.orderedEnabled && !f->capture && !f->frozen;
+        int prevPreDraw = vk.hiPreDraw;
+        vk.hiPreDraw = f->preMod;
         unsigned coarseTriangles = 0, aaTriangles = 0;
         uint32_t operation = 0, first = 0;
         while (first < (uint32_t)count || operation < f->opCount) {
@@ -1084,6 +1086,7 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                         interpolationBarrier(cmd);first=parallel;continue;
                     }
                     if(!interpolationWideReplay(cmd,ctx->interpolationSet[INTERP_FRAMES+1],&c,canvasW,canvasH,first,v,f)) {
+                        vk.hiPreDraw = prevPreDraw;
                         interpolationBarrier(cmd);vk.needBarrier=1;interpolationReport("native","replay-run-capacity",vblank,alpha);return 0;
                     }
                     vkCmdBindVertexBuffers(cmd,0,1,&ctx->vertices.buffer,&offset);
@@ -1129,6 +1132,7 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                 if (msaa && !aaPipeline) {
                     /* Let the next live draws and their new snapshots agree
                      * on the fallback if this sample count failed to set up. */
+                    vk.hiPreDraw = prevPreDraw;
                     vk.needBarrier = 1;
                     interpolationReport("native", "scene-msaa-unavailable", vblank, alpha);
                     interpolationReset();
@@ -1199,6 +1203,7 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                 }
             }
         }
+        vk.hiPreDraw = prevPreDraw;
         vk.needBarrier = 1;
         vk.intermediatePictures++;
         if (vk.env.interpolationLog) {

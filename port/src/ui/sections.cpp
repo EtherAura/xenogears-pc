@@ -1393,6 +1393,81 @@ void displaySection() {
         opt::specRow("text_smooth", textureAppearance(PC_TEX_TEXT) != 6);
     }
 
+    // ---- per-element pixelate, blur and PS1 colour modifiers (upstream of Shaders)
+    opt::group(N_("Pre-shader look"), opt::NO_MAIN);
+    {
+        static const struct {
+            const char* heading;
+            const char* pixKey;
+            const char* blurKey;
+            const char* ps1Key;
+            int kind;
+        } preClasses[] = {
+            {N_("3D environments & models"), "pre_pixelate_3d", "pre_blur_3d", "pre_ps1_color_3d", PC_TEX_3D},
+            {N_("Field sprites"), "pre_pixelate_sprite", "pre_blur_sprite", "pre_ps1_color_sprite", PC_TEX_SPRITE},
+            {N_("Battle sprites"), "pre_pixelate_battle_sprite", "pre_blur_battle_sprite", "pre_ps1_color_battle_sprite", PC_TEX_BATTLE_SPRITE},
+            {N_("Dialogue portraits"), "pre_pixelate_portrait", "pre_blur_portrait", "pre_ps1_color_portrait", PC_TEX_PORTRAIT},
+            {N_("Menu portraits"), "pre_pixelate_menu_portrait", "pre_blur_menu_portrait", "pre_ps1_color_menu_portrait", PC_TEX_MENU_PORTRAIT},
+            {N_("Battle portraits"), "pre_pixelate_battle_portrait", "pre_blur_battle_portrait", "pre_ps1_color_battle_portrait", PC_TEX_BATTLE_PORTRAIT},
+            {N_("HUD"), "pre_pixelate_hud", "pre_blur_hud", "pre_ps1_color_hud", PC_TEX_HUD},
+            {N_("Battle HUD"), "pre_pixelate_battle_hud", "pre_blur_battle_hud", "pre_ps1_color_battle_hud", PC_TEX_BATTLE_HUD},
+            {N_("Battle icons"), "pre_pixelate_icon", "pre_blur_icon", "pre_ps1_color_icon", PC_TEX_ICON},
+            {N_("Text"), "pre_pixelate_text", "pre_blur_text", "pre_ps1_color_text", PC_TEX_TEXT},
+        };
+        auto uniformValue = [&](int (*get)(int)) {
+            int first = get(preClasses[0].kind);
+            for (const auto& c : preClasses)
+                if (get(c.kind) != first) return -1;
+            return first;
+        };
+
+        const bool noCopy = !hiresHasCopy();
+        opt::part(N_("All elements"));
+        if (opt::row(N_("All pixelation"), nullptr, opt::SIMPLE)) {
+            int cur = uniformValue(texturePrePixelate);
+            const char* const* names = opt::namesOf("pre_pixelate_3d", nullptr);
+            int next = opt::listChoice("##pre_all_pix", names, PRE_PIXELATE_COUNT, cur);
+            if (next != cur && next >= 0) textureSetAllPrePixelate(next);
+            hint("Sets the pixelation grid for every visual element at once.");
+            hint("Individual elements can still be customised independently in their own sections.");
+            if (noCopy) hint("Inactive at 1x Resolution without Steady 3D (subpixel).");
+        }
+        if (opt::row(N_("All blur"), nullptr, opt::SIMPLE)) {
+            int cur = uniformValue(texturePreBlur);
+            const char* const* names = opt::namesOf("pre_blur_3d", nullptr);
+            int next = opt::listChoice("##pre_all_blur", names, PRE_BLUR_COUNT, cur);
+            if (next != cur && next >= 0) textureSetAllPreBlur(next);
+            hint("Nearest (Crisp) adds no blur; Bilinear and Soft blur soften every visual element at once.");
+            hint("Works standalone at full detail or combined with Pixelate, before Display > Shaders.");
+            if (noCopy) hint("Inactive at 1x Resolution without Steady 3D (subpixel).");
+        }
+        if (opt::row(N_("All PS1 colour"), nullptr, opt::SIMPLE)) {
+            int cur = uniformValue(texturePrePs1Color);
+            const char* const* names = opt::namesOf("pre_ps1_color_3d", nullptr);
+            int next = opt::listChoice("##pre_all_ps1", names, PRE_PS1_COLOR_COUNT, cur);
+            if (next != cur && next >= 0) textureSetAllPrePs1Color(next);
+            hint("Sets PS1 15-bit RGB555 colour and 4x4 ordered dithering for every visual element at once (Subtle is a half mix).");
+            hint("Runs upstream of Display > Shaders so CRT presets stack cleanly on top.");
+            if (noCopy) hint("Inactive at 1x Resolution without Steady 3D (subpixel).");
+        }
+        const bool snapInactive = noCopy || hiresSceneScaleStatus() != nullptr ||
+                                  texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_OFF ||
+                                  texturePreBlur(PC_TEX_3D) != PRE_BLUR_NEAREST;
+        if (opt::specRow("pre_3d_edge_snap", snapInactive)) {
+            if (const char* status = hiresSceneScaleStatus()) hint("%s", tr(status));
+            else if (noCopy) hint("Inactive at 1x Resolution without Steady 3D (subpixel).");
+            else if (texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_OFF || texturePreBlur(PC_TEX_3D) != PRE_BLUR_NEAREST)
+                hint("Active when 3D environments & models uses Pixelate with Nearest (Crisp).");
+        }
+
+        for (const auto& c : preClasses) {
+            opt::part(c.heading);
+            opt::specRow(c.pixKey, noCopy);
+            opt::specRow(c.blurKey, noCopy);
+            opt::specRow(c.ps1Key, noCopy);
+        }
+    }
+
     // ---- a shader over the picture
     opt::group(N_("Shaders"));
     if (opt::previewing()) opt::mainValue(shaderInUseName(), "present_shader");

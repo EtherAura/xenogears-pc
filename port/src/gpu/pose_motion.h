@@ -57,11 +57,11 @@ static int motionNearby(const SpritePose* a, const SpritePose* b, int w, int ink
  * motion search. A brief hit flash can change the palette, not the ink. */
 static int motionRelated(const SpritePose* a, const SpritePose* b) {
     int inkA = 0, inkB = 0, overlap = 0;
-    int coloursA[16] = {0}, coloursB[16] = {0};
+    int coloursA[256] = {0}, coloursB[256] = {0};
     int w = a->w > b->w ? a->w : b->w, h = a->h > b->h ? a->h : b->h;
     for (int y = -h; y < 0; ++y) for (int x = 1-w; x < w; x += 2) {
         int l = motionInk(a, x, y), r = motionInk(b, x, y);
-        if ((l | r) >= 16) return 0;
+        if ((l | r) >= 256) return 0;
         if (l) { ++inkA; ++coloursA[l]; }
         if (r) { ++inkB; ++coloursB[r]; }
         overlap += l && r;
@@ -69,7 +69,7 @@ static int motionRelated(const SpritePose* a, const SpritePose* b) {
     /* Sixty percent of the mean ink area still covers the wide, crouched
      * and standing drawings of a large enemy's breathing cycle. */
     int common = 0;
-    for (int i = 1; i < 16; ++i)
+    for (int i = 1; i < 256; ++i)
         common += coloursA[i] < coloursB[i] ? coloursA[i] : coloursB[i];
     if (!overlap || !common) return 0;
     if (10 * overlap >= 3 * (inkA + inkB)) return 1;
@@ -83,6 +83,9 @@ static int motionRelated(const SpritePose* a, const SpritePose* b) {
  * An authored in-between, including one with just a changed anchor, wins. */
 static int motionRepeated(const SpritePose* t, const SpritePose* b) {
     if (t->w != b->w || t->h != b->h || t->scale != b->scale ||
+        t->paletteSize != b->paletteSize ||
+        (t->paletteSize && t->palette != b->palette &&
+         (!t->palette || !b->palette || memcmp(t->palette, b->palette, (size_t)t->paletteSize * sizeof(uint32_t)) != 0)) ||
         memcmp(t->a, b->a, sizeof t->a) || memcmp(t->b, b->b, sizeof t->b)) return 0;
     int different = 0, visible = 0;
     for (int i = 0; i < b->w * b->h * MOTION_SCALE * MOTION_SCALE; i++) {

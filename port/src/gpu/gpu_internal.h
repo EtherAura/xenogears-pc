@@ -187,6 +187,19 @@ typedef struct {
  * the live draw kept this face within the texels its native walk sampled. Never reaches a shader. */
 #define DRAW_WALK_TEXELS 0x400000u
 #define DRAW_REFLECT 0x800000u /* a field surface identified by its texture (scene_reflections.h) */
+/* Pre-shader per-class visual modifiers (hires.frag, bits 24..29, leaving
+ * bits 30..31 free for FUSED's WIDE_ONLY/TWIN flags):
+ *   bits 24..25: pixelation grid (0 Off, 1 1x, 2 2x, 3 4x)
+ *   bits 26..27: blur/filter (0 Nearest/Ink-Snap, 1 Bilinear, 2 Soft, 3 Soft Strong)
+ *   bits 28..29: PS1 colour finish (0 Off, 1 Subtle, 2 Authentic RGB555 + 4x4 Dither) */
+#define DRAW_MOD_PIX_SHIFT 24
+#define DRAW_MOD_BLUR_SHIFT 26
+#define DRAW_MOD_PS1_SHIFT 28
+#define DRAW_MOD_MASK 0x3F000000u
+/* Display copy only (HiVertex): pre-shader look source was indexed (shares bit 13
+ * with 1x-only DRAW_CACHED, which is cleared on HiVertex and ignored by base
+ * hires.frag shaders so falling back to a base pipeline is always safe). */
+#define DRAW_MOD_SOURCE_INDEXED 0x2000u
 
 typedef struct {
     int x, y, w, h; /* VRAM area shown */
@@ -687,6 +700,8 @@ void sceneWalkEnd(void);
  * projected vertices for their view depths (hiresPrecisionTable sets it). */
 int sceneWantsCopy(void);
 void hiresPrecisionTable(void);
+void hiresPreRasterWillChange(void);
+void hiresPreModifierChanged(int rasterChanged);
 /* The room's up in view space, of the scene being drawn; NULL: it came without a view. */
 const float* sceneUp(void);
 /* The field number for reflection texture matching, or -1 when disabled or outside a field. */

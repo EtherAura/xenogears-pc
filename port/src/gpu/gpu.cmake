@@ -60,8 +60,30 @@ function(xg_gpu_shader source name)
         COMMENT "glslc ${name}"
         VERBATIM
     )
-    set(XG_GPU_SHADER_INCS ${XG_GPU_SHADER_INCS} "${out}" "${XG_GPU_SHADER_OUT}/${name}.spv.h" PARENT_SCOPE)
-    set(XG_GPU_SHADER_NAMES ${XG_GPU_SHADER_NAMES} ${name} PARENT_SCOPE)
+    set(_incs ${XG_GPU_SHADER_INCS} "${out}" "${XG_GPU_SHADER_OUT}/${name}.spv.h")
+    set(_names ${XG_GPU_SHADER_NAMES} ${name})
+    # Every optimised hires.frag variant also has a _pre counterpart built with
+    # -DXG_PRE_LOOK so base pipelines use the release shader unchanged while all
+    # pre-shader look options are off. Skip the four unoptimised fallback variants (*_o0.frag).
+    if(source STREQUAL "hires.frag" AND NOT name MATCHES "_o0\\.frag$")
+        string(REGEX REPLACE "\\.frag$" "_pre.frag" pre_name "${name}")
+        set(pre_out "${XG_GPU_SHADER_OUT}/${pre_name}.spv.inc")
+        string(REPLACE "." "_" pre_ident "${pre_name}")
+        add_custom_command(
+            OUTPUT "${pre_out}" "${XG_GPU_SHADER_OUT}/${pre_name}.spv.h"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${XG_GPU_SHADER_OUT}"
+            COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -mfmt=c ${ARGN} -DXG_PRE_LOOK -o "${pre_out}" "${XG_GPU_DIR}/shaders/${source}"
+            COMMAND Python3::Interpreter "${XG_ROOT}/tools/spv_header.py" "${pre_out}" ${pre_ident} "${XG_GPU_SHADER_OUT}/${pre_name}.spv.h"
+            DEPENDS "${XG_GPU_DIR}/shaders/${source}" ${XG_GPU_SHADER_HEADERS} "${XG_ROOT}/tools/spv_header.py"
+            ${XG_LOCAL_STEP}
+            COMMENT "glslc ${pre_name}"
+            VERBATIM
+        )
+        list(APPEND _incs "${pre_out}" "${XG_GPU_SHADER_OUT}/${pre_name}.spv.h")
+        list(APPEND _names ${pre_name})
+    endif()
+    set(XG_GPU_SHADER_INCS ${_incs} PARENT_SCOPE)
+    set(XG_GPU_SHADER_NAMES ${_names} PARENT_SCOPE)
 endfunction()
 
 xg_gpu_shader(draw.vert draw.vert)

@@ -92,6 +92,58 @@ static uint64_t storeKeep(uint64_t id, const uint8_t* pixels, int pw, int ph, in
     return id;
 }
 
+static uint64_t ownedPaletteId(uint64_t rev, const uint32_t* pal, int size) {
+    uint64_t h = rev ^ UINT64_C(0x50414c3235364f57);
+    h = (h ^ (uint64_t)size) * UINT64_C(0x100000001b3);
+    for (int i = 0; i < size; ++i) h = (h ^ pal[i]) * UINT64_C(0x100000001b3);
+    return h ? h : 1;
+}
+
+/* Expand an owned-palette index map to RGBA8 so Extras/Photo consumers never
+ * read out of bounds on a 16-colour live CLUT. Applies uniform STP / flash
+ * policy from the view's live VRAM CLUT when present. */
+static uint64_t storeKeepOwned(uint64_t rev, const uint8_t* indices, int pw, int ph,
+                               const uint32_t* palette, int paletteSize,
+                               const uint16_t* vram, uint16_t clut, int liveSize) {
+    if (!rev || !indices || !palette || paletteSize <= 0 || paletteSize > 256) return 0;
+    uint32_t scratch[256];
+    const uint32_t* active = palette;
+    if (vram && liveSize > 1) {
+        uint16_t live[256];
+        int at = ((clut >> 6) & (XG_VRAM_H - 1)) * XG_VRAM_W + (clut & 63) * 16;
+        int n = liveSize < 256 ? liveSize : 256;
+        for (int i = 0; i < n; ++i) live[i] = vram[(at + i) % (XG_VRAM_W * XG_VRAM_H)];
+        TextureClutPolicy pol = textureClutPolicyWords(live, n);
+        active = textureApplyClutPolicy(palette, paletteSize, pol, scratch);
+    }
+    uint64_t id = ownedPaletteId(rev, active, paletteSize);
+    Stored* s = storeFind(id);
+    if (!s) {
+        size_t count = (size_t)pw * ph;
+        size_t bytes = count * 4;
+        storeMakeRoom(bytes, 1);
+        uint8_t* rgba = malloc(bytes);
+        if (!rgba) return 0;
+        for (size_t i = 0; i < count; ++i) {
+            uint8_t idx = indices[i];
+            uint32_t c = idx < (unsigned)paletteSize ? active[idx] : 0;
+            rgba[i * 4 + 0] = (uint8_t)(c & 255u);
+            rgba[i * 4 + 1] = (uint8_t)((c >> 8) & 255u);
+            rgba[i * 4 + 2] = (uint8_t)((c >> 16) & 255u);
+            rgba[i * 4 + 3] = (uint8_t)((c >> 24) & 255u);
+        }
+        unsigned h = (unsigned)((id ^ (id >> 31)) * UINT64_C(0x9E3779B97F4A7C15) >> 52) & (STORE_SLOTS - 1);
+        while (store[h].id) h = (h + 1) & (STORE_SLOTS - 1);
+        s = &store[h];
+        s->id = id;
+        s->image = (XgReplaceImage){rgba, pw, ph, 0};
+        s->bytes = bytes;
+        storeBytes += bytes;
+    }
+    s->touched = storeClock;
+    return id;
+}
+
 /* Asked for again: 1 while it is held. */
 static int storeTouch(uint64_t id) {
     Stored* s = id ? storeFind(id) : NULL;
@@ -295,10 +347,13 @@ static int find(XgReplacer* r, int library, TextureRequest q, int paletteSize, X
     int found = texturePackFind(library, key, palette, q.w, q.h, paletteSize, &image);
     if (found <= 0) return found;
     int indexed = image.indices != NULL;
-    uint64_t id = storeKeep(image.revision, indexed ? image.indices : image.rgba, image.w * image.scale,
-                            image.h * image.scale, indexed);
+    int owned = indexed && image.palette != NULL && image.paletteSize > 0;
+    uint64_t id = owned ? storeKeepOwned(image.revision, image.indices, image.w * image.scale, image.h * image.scale,
+                                         image.palette, image.paletteSize, r->vram, q.clut, paletteSize)
+                        : storeKeep(image.revision, indexed ? image.indices : image.rgba, image.w * image.scale,
+                                    image.h * image.scale, indexed);
     if (!id) return 0;
-    o->kind = indexed ? XG_REPLACE_INDEXED : XG_REPLACE_RGBA;
+    o->kind = (indexed && !owned) ? XG_REPLACE_INDEXED : XG_REPLACE_RGBA;
     o->scale = (uint8_t)image.scale;
     o->u = (int16_t)q.u; o->v = (int16_t)q.v; o->w = (int16_t)q.w; o->h = (int16_t)q.h;
     o->id = id;
@@ -436,10 +491,14 @@ static int pose(XgReplacer* r, const XgPrim* prims, const int* part, int n, XgRe
     if (log < 0) log = envLevel("XG_TEXTURE_LOG") != 0;
     if (log) fprintf(stderr, "extras: sprite pose: %d parts key %016llx %s\n", n, (unsigned long long)h, s ? "drawn" : "not in the library");
     if (!s) return 0;
-    uint64_t id = storeKeep(s->revision, s->indices, s->w * s->scale, s->h * s->scale, 1);
+    int owned = s->palette != NULL && s->paletteSize > 0;
+    int liveSize = ((rp->tpage >> 7) & 3) == 1 ? 256 : 16;
+    uint64_t id = owned ? storeKeepOwned(s->revision, s->indices, s->w * s->scale, s->h * s->scale,
+                                         s->palette, s->paletteSize, r->vram, rp->clut, liveSize)
+                        : storeKeep(s->revision, s->indices, s->w * s->scale, s->h * s->scale, 1);
     if (!id) return 0;
     memset(o, 0, sizeof(*o));
-    o->kind = XG_REPLACE_INDEXED;
+    o->kind = owned ? XG_REPLACE_RGBA : XG_REPLACE_INDEXED;
     o->pose = 1;
     o->scale = (uint8_t)s->scale;
     o->w = (int16_t)s->w; o->h = (int16_t)s->h;

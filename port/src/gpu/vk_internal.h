@@ -318,7 +318,7 @@ typedef struct {
     unsigned passes; /* passes in this recording when retaining command storage */
     /* Decoded texture snapshots share the span arena, never overwritten
      * while this context has queued draws or a fence in flight. */
-    struct { uint64_t revision; int u,v,w,h,scale; uint32_t base; } samples[256];
+    struct { uint64_t revision, palHash; int u,v,w,h,scale,palSize; int64_t kept; uint32_t base; } samples[256];
     int sampleCount;
     int recording;
     int submitted;
@@ -877,6 +877,7 @@ typedef struct {
     int safeLevel, safeNoCache;
     /* XG_VK_FAIL's steps (VK_FAIL_*), read once at gvkInit: their refusal acted out. */
     unsigned failTest;
+    int hiPreDraw;      /* current hi-res draw/replay pass needs preShaderLook=true pipelines */
 } GvkState;
 extern GvkState vk; /* vk.c */
 
@@ -915,6 +916,7 @@ enum {
 typedef struct {
     unsigned step;
     int optional;
+    int warming;
     VkResult refused;
 } Making;
 Making makingBegin(unsigned step, int optional); /* returns what was being made before, for makingEnd */
@@ -1024,8 +1026,15 @@ VkShaderModule shaderModule(const uint32_t* code, size_t size);
 VkShaderModule shaderModuleFor(const uint32_t* code, size_t size, int optional);
 VkPipeline createHiPipelineDepth(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int vertices,
                                  int depth);
+VkPipeline createHiPipelineDepthPre(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize,
+                                    const uint32_t* preFs, size_t preFsSize, int vertices, int depth);
 VkPipeline createHiPipelineNative(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int vertices,
                                   int depth);
+VkPipeline createHiPipelineNativePre(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize,
+                                     const uint32_t* preFs, size_t preFsSize, int vertices, int depth);
+VkPipeline hiPipelineFor(VkPipeline pipeline);
+void hiPipelineForget(VkPipeline pipeline);
+int gvkHiPreShaderCount(void);
 void writeMovieSet(FrameCtx* f);
 /* Barriers. */
 void fullBarrier(VkCommandBuffer cmd);

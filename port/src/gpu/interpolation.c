@@ -664,6 +664,12 @@ static int storePackTexture(InterpFrame* f, Texture* t, const TextureSample* sam
     if (!sample->indices) return 1;
 
     uint32_t words[257] = {(uint32_t)slot};
+    if (sample->palette && sample->paletteSize > 0 && sample->paletteSize <= 256) {
+        for (int i = 0; i < sample->paletteSize; ++i) words[1 + i] = sample->palette[i];
+        t->material ^= hashContent((const uint8_t*)sample->palette, (size_t)sample->paletteSize * sizeof(uint32_t));
+        t->format |= INTERP_SAMPLE_INDEXED | INTERP_SAMPLE_PALETTE | (uint32_t)(sample->paletteSize - 1) << 24;
+        return interpFrameWords(f, words, 1 + (uint32_t)sample->paletteSize, &t->offset);
+    }
     uint16_t used[256] = {0};
     for (int i = 0; i < palette->paletteSize; ++i) {
         uint16_t c = palette->palette[i];
@@ -756,7 +762,8 @@ static void textureAnisotropic(InterpFrame* f, HiVertex* v, int count, const Tex
                                 .w = box[2] - box[0], .h = box[3] - box[1]};
         const MipTexture* mip = pack ? packMip(f, sample, patch, decoded) : nativeMip(f, patch);
         unsigned sampling = TEXTURE_FILTER_ANISOTROPIC | taps |
-            (filter == TEXTURE_FILTER_LINEAR ? TEXTURE_FILTER_ANISOTROPIC_LINEAR : 0) |
+            ((filter == TEXTURE_FILTER_LINEAR ||
+              ((v[first].mode >> DRAW_MOD_BLUR_SHIFT) & 3u) == PRE_BLUR_BILINEAR) ? TEXTURE_FILTER_ANISOTROPIC_LINEAR : 0) |
             (pack ? TEXTURE_FILTER_ANISOTROPIC_PACK : 0);
         for (int k = first; k < first + 3; ++k) {
             v[k].sample[3] = (v[k].sample[3] & ~255u) | (sampling + 1) | INTERP_SAMPLE_MIPS;
@@ -806,8 +813,12 @@ static int texture(InterpFrame* f, HiVertex* v, int count, int kind, uint64_t* m
             TextureRequest stable = textureRequestSnapStable(patch);
             if (memcmp(&stable, &native, sizeof(stable))) enhanced = textureCacheGet(stable);
         }
+        int prePix = (int)((v[0].mode >> DRAW_MOD_PIX_SHIFT) & 3u);
+        int preBlur = (int)((v[0].mode >> DRAW_MOD_BLUR_SHIFT) & 3u);
+        int sampleFilter = filter == TEXTURE_FILTER_EDGE && (prePix != PRE_PIXELATE_OFF || preBlur != PRE_BLUR_NEAREST)
+            ? TEXTURE_FILTER_NEAREST : filter;
         int sampled = PC_TEX_IS_PORTRAIT(kind) && !textureUsePack(kind) ? portraitPackClassSample(enhanced,patch,kind,&sample) :
-            (textureUsePack(kind)?texturePackSample(enhanced,patch,filter,&sample):textureUseSpriteCel(kind)?textureSpriteCelSample(enhanced,patch,filter,&sample):0);
+            (textureUsePack(kind)?texturePackSample(enhanced,patch,sampleFilter,&sample):textureUseSpriteCel(kind)?textureSpriteCelSample(enhanced,patch,sampleFilter,&sample):0);
         pack = sampled && textureUsePack(kind);
         packPalette = enhanced;
         int hudScale=textureHudScale(kind);
@@ -829,6 +840,7 @@ static int texture(InterpFrame* f, HiVertex* v, int count, int kind, uint64_t* m
                 enhanced->request.w,enhanced->request.h,1,NULL,0};
         }
         aniso = (pack || !sampled) && footprints && kind == PC_TEX_3D && filter <= TEXTURE_FILTER_LINEAR &&
+            texturePrePixelate(kind) == PRE_PIXELATE_OFF && texturePreBlur(kind) < PRE_BLUR_SOFT &&
             (footprints[0].footprint2 > 0 || (count == 6 && footprints[1].footprint2 > 0));
         /* Replay evaluates Scale2x from the shared original texels. Keeping
          * a separate enlarged, edge-clamped image for every face duplicates
@@ -845,7 +857,10 @@ sampled:
     int resident = pack && kind == PC_TEX_3D && sample.keep && pixels >= 256u * 1024u;
     TextureRequest request = d->request;
     request.u = sample.u; request.v = sample.v; request.w = sample.w; request.h = sample.h;
-    uint64_t revision = sample.revision ^ (sample.indices ? (resident ? packPalette : d)->paletteKey : 0);
+    uint64_t palKey = (sample.palette && sample.paletteSize > 0)
+        ? hashContent((const uint8_t*)sample.palette, (size_t)sample.paletteSize * sizeof(uint32_t))
+        : (resident ? packPalette : d)->paletteKey;
+    uint64_t revision = sample.revision ^ (sample.indices ? palKey : 0);
     Texture* t = NULL;
     uint64_t requestKey = hashContent((const uint8_t*)&request, sizeof(request)) ^ (uint64_t)sample.scale;
     uint64_t key = requestKey ^ revision;
@@ -888,10 +903,12 @@ sampled:
                 if (!next) { interpolationReject("texture-capacity"); return 0; }
                 ip.rgba = next; ip.rgbaCapacity = pixels * 4;
             }
+            int hasPal = sample.palette && sample.paletteSize > 0;
+            unsigned palLim = (unsigned)(hasPal ? sample.paletteSize : d->paletteSize);
             for (size_t i = 0; i < pixels; i++) {
                 unsigned index = sample.indices[i];
-                if (index >= (unsigned)d->paletteSize) { interpolationReject("replacement-index"); return 0; }
-                uint32_t w = interpColor15(d->palette[index]);
+                if (index >= palLim) { interpolationReject("replacement-index"); return 0; }
+                uint32_t w = hasPal ? sample.palette[index] : interpColor15(d->palette[index]);
                 for (int k = 0; k < 4; k++) ip.rgba[i * 4 + k] = (uint8_t)(w >> (8 * k));
             }
             sample.rgba = ip.rgba;
@@ -937,7 +954,9 @@ sampled:
         v[i].sample[0] = t->offset;
         v[i].sample[1] = ((uint32_t)t->request.u & 65535) | (uint32_t)t->request.v << 16;
         v[i].sample[2] = (uint32_t)t->request.w | (uint32_t)t->request.h << 16;
-        v[i].sample[3] = t->format | (uint32_t)(filter + 1) | (uint32_t)t->scale << 8 | (sample.window ? 0x8000u : 0u);
+        v[i].sample[3] = t->format | (uint32_t)(filter + 1) | (uint32_t)t->scale << 8 |
+                         (sample.window ? 0x8000u : 0u);
+        if (sample.indices && (v[i].mode & DRAW_MOD_MASK)) v[i].mode |= DRAW_MOD_SOURCE_INDEXED;
     }
     if (aniso) textureAnisotropic(f, v, count, &sample, packPalette, filter, pack, footprints);
     return 1;
@@ -1085,6 +1104,11 @@ void interpolationDrawPolygons(const HiVertex* vertices, int count, int kind,
         interpFrameReject(f, "unsupported-texture"); return;
     }
     if (outside ? interpFrameEdgeDraw(f, v, count, object, face, material) : interpFrameDraw(f, v, count, object, face, material)) {
+        if (!f->preMod) {
+            for (int i = 0; i < count; i += 3) {
+                if (v[i].mode & DRAW_MOD_MASK) { f->preMod = 1; break; }
+            }
+        }
         f->draws[f->drawCount - 1].kind = ip.packet ? ip.packet->kind : PC_INTERP_MODEL;
         f->draws[f->drawCount - 1].collapse = ip.packet && ip.packet->collapse;
         if (ip.packet && ip.packet->gear) {

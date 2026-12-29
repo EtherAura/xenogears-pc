@@ -188,6 +188,7 @@ void interpFrameClear(InterpFrame* f) {
     f->sceneBlur = 0;
     f->sceneLight = 0;
     f->sceneFilm = 0;
+    f->preMod = 0;
     f->sceneEnd = 0;
 }
 

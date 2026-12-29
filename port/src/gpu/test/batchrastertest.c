@@ -31,6 +31,7 @@ void wideSceneClip(const WideDraw* wd, int* x0, int* y0, int* x1, int* y1) {}
 void gvkWideTouch(int x1) {}
 void gpuDrawIssued(void) {}
 int gpuHdrActive(void) { return 0; }
+uint32_t texturePreModeBits(int kind) { return (void)kind, 0; }
 void hiresMarkDetail(VRect r) {}
 void gvkHiDrawCaptured(const HiVertex* v, int n, int wide) {}
 void gvkHiDrawTexture(const HiVertex* v, int n, int wide, const TextureSample* sample, int filter) {}

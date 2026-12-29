@@ -1,5 +1,8 @@
 /* Replacements through real GP0 packets, uploads, captures and frame arenas. */
 #include <SDL3/SDL.h>
+#ifdef __ANDROID__
+#define SDL_MAIN_HANDLED
+#endif
 #include <SDL3/SDL_main.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -468,25 +468,25 @@ void checkCategoryHeader() {
         bool prevDim = false, nextDim = false;
         float titleRight = 0, countLeft = 0;
         bool ok = searchTestCategoryHeader(&title, &count, &prev, &next, &prevDim, &nextDim, &titleRight, &countLeft);
-        expect(ok && count == "1/9" && prevDim && !nextDim,
-               ("Display Picture shows 1/9 with dim < and live > (got '" + count + "')").c_str());
+        expect(ok && count == "1/10" && prevDim && !nextDim,
+               ("Display Picture shows 1/10 with dim < and live > (got '" + count + "')").c_str());
 
-        // Stepping before 1/9 with L2 key (1) or clicking < plays sfx::BUZZ and stays at 1/9.
+        // Stepping before 1/10 with L2 key (1) or clicking < plays sfx::BUZZ and stays at 1/10.
         unsigned beforePlays = sfx::plays();
         press(SDL_SCANCODE_1, SDLK_1);
         expect(sfx::plays() == beforePlays + 1 && sfx::last() == sfx::BUZZ &&
                    opt::submenuTitle(DISPLAY) && strcmp(opt::submenuTitle(DISPLAY), tr("display\004Picture")) == 0,
-               "stepping past 1/9 with L2 plays BUZZ and stays on Picture");
+               "stepping past 1/10 with L2 plays BUZZ and stays on Picture");
         if (ok) {
             beforePlays = sfx::plays();
             clickAt(window, prev, draw);
             expect(sfx::plays() == beforePlays + 1 && sfx::last() == sfx::BUZZ,
-                   "clicking dim < at 1/9 plays BUZZ");
+                   "clicking dim < at 1/10 plays BUZZ");
             int step = 1;
             for (const char* category : {"Second screen", "HDR", "Quality"}) {
                 clickAt(window, next, draw);
                 draw();
-                const std::string wanted = std::to_string(++step) + "/9";
+                const std::string wanted = std::to_string(++step) + "/10";
                 ok = searchTestCategoryHeader(&title, &count, &prev, &next, &prevDim, &nextDim, &titleRight, &countLeft);
                 expect(ok && count == wanted && !prevDim && !nextDim &&
                            opt::submenuTitle(DISPLAY) && strcmp(opt::submenuTitle(DISPLAY), tr(category)) == 0,
@@ -497,31 +497,31 @@ void checkCategoryHeader() {
                    ("legend inside a category shows section (" + searchTestLegendText() + ")").c_str());
         }
 
-        // At 9/9 (Performance): > is dim and stepping past it plays BUZZ.
+        // At 10/10 (Performance): > is dim and stepping past it plays BUZZ.
         opt::openCategory(DISPLAY, "Performance");
         draw();
         draw();
         ok = searchTestCategoryHeader(&title, &count, &prev, &next, &prevDim, &nextDim, &titleRight, &countLeft);
-        expect(ok && count == "9/9" && !prevDim && nextDim,
-               ("Display Performance shows 9/9 with dim > (got '" + count + "')").c_str());
+        expect(ok && count == "10/10" && !prevDim && nextDim,
+               ("Display Performance shows 10/10 with dim > (got '" + count + "')").c_str());
         beforePlays = sfx::plays();
         press(SDL_SCANCODE_3, SDLK_3);
         expect(sfx::plays() == beforePlays + 1 && sfx::last() == sfx::BUZZ,
-               "stepping past 9/9 with R2 plays BUZZ");
+               "stepping past 10/10 with R2 plays BUZZ");
         if (ok) {
             beforePlays = sfx::plays();
             clickAt(window, next, draw);
             expect(sfx::plays() == beforePlays + 1 && sfx::last() == sfx::BUZZ,
-                   "clicking dim > at 9/9 plays BUZZ");
+                   "clicking dim > at 10/10 plays BUZZ");
         }
 
-        // Simple hides Performance, so Display has 8 categories (Quality is 4/8).
+        // Simple hides Performance, so Display has 9 categories (Quality is 4/9).
         settingsSet("menu_mode", "simple");
         opt::openCategory(DISPLAY, "Quality");
         draw();
         draw();
         ok = searchTestCategoryHeader(&title, &count, &prev, &next, &prevDim, &nextDim, &titleRight, &countLeft);
-        expect(ok && count == "4/8", ("Simple mode Display Quality shows 4/8 (got '" + count + "')").c_str());
+        expect(ok && count == "4/9", ("Simple mode Display Quality shows 4/9 (got '" + count + "')").c_str());
 
         // 4:3 window (960x720) with a long section and category name in EN, DE, RU: title shortens before the count.
         settingsSet("menu_mode", "advanced");
@@ -664,6 +664,8 @@ void checkCategoryEscapeRestoresTile() {
         expect(pane != nullptr, "the Display category grid has a navigation pane");
         if (pane) {
             for (int i = 0; i < 3; ++i) press(SDL_SCANCODE_DOWN, SDLK_DOWN);
+            for (int i = 0; i < 40; ++i) draw();
+            press(SDL_SCANCODE_RIGHT, SDLK_RIGHT); // Movies (row 3, col 1; Shaders is disabled without a GPU)
             for (int i = 0; i < 40; ++i) draw();
             const ImGuiID tileId = g.NavId;
             const auto category = opt::focusedCategory[DISPLAY];
@@ -10612,6 +10614,7 @@ void checkArrangement() {
           "Anisotropic filtering", "Colour (A)", "Filter", "Steady 3D (subpixel)", "Straight textures (perspective)",
           "Restore thin surfaces (A)", "Close surface gaps (A)", "Pause blur (A)"}},
         {DISPLAY, "Textures and art", {}},
+        {DISPLAY, "Pre-shader look", {}},
         {DISPLAY, "Shaders", {}},
         {DISPLAY, "Movies", {"Movie filter", "Movie shader"}},
         {DISPLAY, "TV colour", {}},
@@ -13090,7 +13093,7 @@ void checkPreviewLists() {
         opt::findSpec("aspect")->setText("16:9");
         opt::findSpec("upscale")->set(0, 5);
         list.draw();
-        const std::string others = "|Textures and art=Original|Shaders=Off|Movies=Same as the filter|TV colour=Off|Performance=Defaults";
+        const std::string others = "|Textures and art=Original|Pre-shader look=Defaults|Shaders=Off|Movies=Same as the filter|TV colour=Off|Performance=Defaults";
         expect(shows(DISPLAY, "2|Picture=16:9 wide*|Second screen=Off|HDR=Off|Quality=5x*" + others),
                "Display with its shape and sharpness changed");
         const std::string all = std::to_string(before + 2), active = opt::activePreset() ? opt::activePreset() : "Custom";
@@ -16740,6 +16743,83 @@ void checkHeroLevelSlider() {
     });
 }
 
+void checkPreShaderLook() {
+    using namespace menu;
+    // Display > Pre-shader look exposes All elements + all 10 independent visual element classes,
+    // defaults everything off (including pre_3d_edge_snap), gives every repeated row a scoped
+    // title for preset/reset confirmations, supports Search jumps, and round-trips preset + undo.
+    const char* keys[] = {
+        "pre_pixelate_3d", "pre_blur_3d", "pre_ps1_color_3d",
+        "pre_pixelate_sprite", "pre_blur_sprite", "pre_ps1_color_sprite",
+        "pre_pixelate_battle_sprite", "pre_blur_battle_sprite", "pre_ps1_color_battle_sprite",
+        "pre_pixelate_portrait", "pre_blur_portrait", "pre_ps1_color_portrait",
+        "pre_pixelate_menu_portrait", "pre_blur_menu_portrait", "pre_ps1_color_menu_portrait",
+        "pre_pixelate_battle_portrait", "pre_blur_battle_portrait", "pre_ps1_color_battle_portrait",
+        "pre_pixelate_hud", "pre_blur_hud", "pre_ps1_color_hud",
+        "pre_pixelate_battle_hud", "pre_blur_battle_hud", "pre_ps1_color_battle_hud",
+        "pre_pixelate_icon", "pre_blur_icon", "pre_ps1_color_icon",
+        "pre_pixelate_text", "pre_blur_text", "pre_ps1_color_text",
+        "pre_3d_edge_snap",
+    };
+    std::set<std::string> scopedTitles;
+    for (const char* k : keys) {
+        const opt::Spec* sp = opt::findSpec(k);
+        expect(sp != nullptr, (std::string("Pre-shader look registers ") + k).c_str());
+        if (sp && strcmp(k, "pre_3d_edge_snap") != 0) {
+            expect(sp->title != nullptr && sp->title[0] != '\0',
+                   (std::string("Pre-shader look row has distinct confirmation title: ") + k).c_str());
+            if (sp->title) scopedTitles.insert(sp->title);
+        }
+    }
+    expect(scopedTitles.size() == 30, "all 30 per-element Pixelate/Blur/PS1 colour rows have unique confirmation titles");
+    expect(texturePreEdgeSnap3d() == 0, "pre_3d_edge_snap defaults to Off (0)");
+
+    opt::opened(false);
+    frame(SEARCH, "pixelate");
+    expect(opt::entryOf("pre_pixelate_3d") != nullptr && opt::entryOf("pre_pixelate_battle_sprite") != nullptr &&
+               opt::entryOf("pre_pixelate_portrait") != nullptr && opt::entryOf("pre_3d_edge_snap") != nullptr,
+           "Pre-shader look rows are indexed under Display > Pre-shader look");
+    // Search jump to Battle sprites Pixelate opens Display > Pre-shader look.
+    const opt::Entry* batEntry = opt::entryOf("pre_pixelate_battle_sprite");
+    expect(batEntry != nullptr && batEntry->section == DISPLAY &&
+               batEntry->group == "Pre-shader look",
+           "Battle sprites Pixelate indexes under Display > Pre-shader look");
+
+    textureSetPrePixelate(PC_TEX_3D, PRE_PIXELATE_1X);
+    textureSetPreBlur(PC_TEX_SPRITE, PRE_BLUR_SOFT);
+    textureSetPrePs1Color(PC_TEX_BATTLE_SPRITE, PRE_PS1_COLOR_AUTHENTIC);
+    textureSetPreEdgeSnap3d(1);
+    expect(opt::changed("pre_pixelate_3d") && opt::changed("pre_blur_sprite") &&
+               opt::changed("pre_ps1_color_battle_sprite") && opt::changed("pre_3d_edge_snap"),
+           "Pre-shader modifiers report changed state independently per class");
+
+    // Full built-in presets (Faithful and Enhanced) clear pre-shader settings cleanly, and Undo puts them back.
+    opt::undo = {};
+    expect(opt::applyPresetNamed("Enhanced (Normal Mode)"), "Enhanced (Normal Mode) preset applies over custom Pre-shader look");
+    expect(texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_OFF && texturePreBlur(PC_TEX_SPRITE) == PRE_BLUR_NEAREST &&
+               texturePrePs1Color(PC_TEX_BATTLE_SPRITE) == PRE_PS1_COLOR_OFF && texturePreEdgeSnap3d() == 0,
+           "Enhanced preset clears custom Pre-shader look modifiers and edge snap");
+    expect(opt::undoLast() > 0, "Undo restores previous Pre-shader look state after Enhanced preset");
+    expect(texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_1X && texturePreBlur(PC_TEX_SPRITE) == PRE_BLUR_SOFT &&
+               texturePrePs1Color(PC_TEX_BATTLE_SPRITE) == PRE_PS1_COLOR_AUTHENTIC && texturePreEdgeSnap3d() == 1,
+           "Undo restored every custom Pre-shader look modifier");
+    opt::undo = {};
+    expect(opt::applyPresetNamed("Faithful"), "Faithful preset applies over custom Pre-shader look");
+    expect(texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_OFF && texturePreBlur(PC_TEX_SPRITE) == PRE_BLUR_NEAREST &&
+               texturePrePs1Color(PC_TEX_BATTLE_SPRITE) == PRE_PS1_COLOR_OFF && texturePreEdgeSnap3d() == 0,
+           "Faithful preset clears custom Pre-shader look modifiers and edge snap");
+    expect(opt::undoLast() > 0, "Undo restores previous Pre-shader look state after Faithful preset");
+    expect(texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_1X && texturePreBlur(PC_TEX_SPRITE) == PRE_BLUR_SOFT &&
+               texturePrePs1Color(PC_TEX_BATTLE_SPRITE) == PRE_PS1_COLOR_AUTHENTIC && texturePreEdgeSnap3d() == 1,
+           "Undo restored every custom Pre-shader look modifier after Faithful");
+
+    for (const char* k : keys) opt::reset(k);
+    opt::undo = {};
+    expect(!opt::changed("pre_pixelate_3d") && !opt::changed("pre_blur_sprite") &&
+               !opt::changed("pre_ps1_color_battle_sprite") && !opt::changed("pre_3d_edge_snap"),
+           "Pre-shader modifiers reset back to defaults");
+}
+
 int main(int argc, char** argv) {
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_SETTINGS", "none", true);
     // Earlier menu frames can read and cache the input setting before the callback test.
@@ -16915,6 +16995,7 @@ int main(int argc, char** argv) {
         checkPresetQuestions();
         checkSetupVoices();
         checkChangedList();
+        checkPreShaderLook();
     }
 #else
     (void)argc;
@@ -17016,6 +17097,7 @@ int main(int argc, char** argv) {
     checkPresetQuestions();
     checkSetupVoices();
     checkChangedList();
+    checkPreShaderLook();
 #endif
 
     ImGui::DestroyContext();

@@ -11,21 +11,51 @@
 static const char* const keys[PC_TEX_CLASSES]={
     "texture_filter_3d","texture_filter_sprite","texture_filter_hud","texture_filter_text",
     "texture_filter_portrait","texture_filter_battle_portrait","texture_filter_icon",
-    "texture_filter_battle_hud",NULL,"texture_filter_menu_portrait"
+    "texture_filter_battle_hud",NULL,"texture_filter_menu_portrait",NULL,NULL
 };
 static const char* const choiceKeys[PC_TEX_CLASSES]={
     "texture_style_3d","texture_style_sprite","texture_style_hud","texture_style_text",
-    NULL,NULL,"texture_style_icon","texture_style_battle_hud",NULL,NULL
+    NULL,NULL,"texture_style_icon","texture_style_battle_hud",NULL,NULL,NULL,NULL
 };
 static const char* const names[]={"nearest","linear","edge"};
 static const char* const choices[]={"original","linear","edge","upscale2x","upscale4x","pack","glyphs","cel2x","cel4x","cel8x"};
 static const char* const labels[PC_TEX_CLASSES]={
-    "3D textures","Sprites","HUD","Text","Dialogue portraits","Battle portraits","Battle icons","Battle HUD",NULL,"Menu portraits"
+    "3D textures","Sprites","HUD","Text","Dialogue portraits","Battle portraits","Battle icons","Battle HUD",
+    NULL,"Menu portraits",NULL,"Battle sprites"
 };
+static const char* const preSlugs[PC_TEX_CLASSES]={
+    "3d","sprite","hud","text","portrait","battle_portrait","icon","battle_hud",NULL,"menu_portrait",NULL,"battle_sprite"
+};
+static const char* const preLabels[PC_TEX_CLASSES]={
+    "3D environments & models","Field sprites","HUD","Text","Dialogue portraits","Battle portraits",
+    "Battle icons","Battle HUD",NULL,"Menu portraits",NULL,"Battle sprites"
+};
+static const char* const pixelateNames[PRE_PIXELATE_COUNT]={"off","1x","2x","4x"};
+static const char* const blurNames[PRE_BLUR_COUNT]={"nearest","bilinear","soft","soft_strong"};
+static const char* const ps1ColorNames[PRE_PS1_COLOR_COUNT]={"off","subtle","authentic"};
+static const char preEdgeSnapKey[]="pre_3d_edge_snap";
 static const char* const hudKeys[]={"hud_upscale","battle_hud_upscale"};
 static const char interfaceKey[] = "texture_filter_interface";
 static int loaded,filters[PC_TEX_CLASSES],appearance[PC_TEX_CLASSES],hudUpscale[2];
 static int interfaceFilter;
+static int prePixelate[PC_TEX_CLASSES],preBlur[PC_TEX_CLASSES],prePs1Color[PC_TEX_CLASSES];
+static int preEdgeSnap3d=0;
+static int preAnyActive=0, preEverActive=0;
+/* Smooth motion / scene raster refresh (weak so standalone CPU tests link without them). */
+extern void hiresPreRasterWillChange(void) __attribute__((weak));
+extern void hiresPreModifierChanged(int rasterChanged) __attribute__((weak));
+static void recomputePreAnyActive(void) {
+    int any = 0;
+    for (int k = 0; k < PC_TEX_CLASSES; ++k) {
+        if (preSlugs[k] && (prePixelate[k] || preBlur[k] || prePs1Color[k])) { any = 1; break; }
+    }
+    __atomic_store_n(&preAnyActive, any, __ATOMIC_RELEASE);
+    if (any) __atomic_store_n(&preEverActive, 1, __ATOMIC_RELEASE);
+}
+static int pre3dRasterOf(int pix3d, int blur3d, int edgeSnap) {
+    if (!edgeSnap || blur3d != PRE_BLUR_NEAREST) return 0;
+    return pix3d == PRE_PIXELATE_1X ? 1 : pix3d == PRE_PIXELATE_2X ? 2 : pix3d == PRE_PIXELATE_4X ? 4 : 0;
+}
 /* A legacy category frozen with more than one enhancement keeps all of them
  * (xg-j85.9): the pack ahead of its upscale or glyphs, its filter, and for
  * text a battle upscale other than the field one. Written after the choice,
@@ -52,19 +82,44 @@ static void parseStyle(int k,const char* s) {
     appearance[k]=a;mixPack[k]=pack;mixFilter[k]=filter;if(k==PC_TEX_TEXT)battleTextScale=battle;
 }
 static int packChosen(void);
-static int filterClass(int k) {return k==PC_TEX_BATTLE_TEXT?PC_TEX_TEXT:k==PC_TEX_MENU_THUMB_PORTRAIT?PC_TEX_MENU_PORTRAIT:k;}
+static int filterClass(int k) {
+    return k==PC_TEX_BATTLE_TEXT?PC_TEX_TEXT:
+           k==PC_TEX_MENU_THUMB_PORTRAIT?PC_TEX_MENU_PORTRAIT:
+           k==PC_TEX_BATTLE_SPRITE?PC_TEX_SPRITE:k;
+}
+static int preClass(int k) {
+    return k==PC_TEX_BATTLE_TEXT?PC_TEX_TEXT:
+           k==PC_TEX_MENU_THUMB_PORTRAIT?PC_TEX_MENU_PORTRAIT:k;
+}
 static int textUsesGlyphs(void) {return textureUseGlyphs(PC_TEX_TEXT);}
+static int readChoice(const char* key,const char* const* list,int count) {
+    const char* value=settingsGet(key);
+    for(int i=0;value && i<count;i++) if(!SDL_strcasecmp(value,list[i])) return i;
+    return 0;
+}
 static int readFilter(const char* key) {
-    const char* value = settingsGet(key);
-    for (int f = 0; value && f < TEXTURE_FILTER_COUNT; f++) {
-        if (!SDL_strcasecmp(value, names[f])) return f;
-    }
-    return TEXTURE_FILTER_NEAREST;
+    return readChoice(key, names, TEXTURE_FILTER_COUNT);
 }
 
 static void readSettings(void) {
     for(int k=0;k<PC_TEX_CLASSES;k++) {
         appearance[k]=-1;clearMix(k);
+        prePixelate[k]=PRE_PIXELATE_OFF;preBlur[k]=PRE_BLUR_NEAREST;prePs1Color[k]=PRE_PS1_COLOR_OFF;
+        if(preSlugs[k]) {
+            char key[64],about[400];
+            snprintf(key,sizeof(key),"pre_pixelate_%s",preSlugs[k]);
+            snprintf(about,sizeof(about),"%s pre-shader pixelation grid: off (full, default), 1x (PS1), 2x (hi-bit) or 4x; upstream of shader presets",preLabels[k]);
+            settingsDescribe(key,about);
+            prePixelate[k]=readChoice(key,pixelateNames,PRE_PIXELATE_COUNT);
+            snprintf(key,sizeof(key),"pre_blur_%s",preSlugs[k]);
+            snprintf(about,sizeof(about),"%s pre-shader blur/filter: nearest (crisp/ink-snap, default), bilinear, soft or soft_strong; combines with pixelate or full resolution",preLabels[k]);
+            settingsDescribe(key,about);
+            preBlur[k]=readChoice(key,blurNames,PRE_BLUR_COUNT);
+            snprintf(key,sizeof(key),"pre_ps1_color_%s",preSlugs[k]);
+            snprintf(about,sizeof(about),"%s pre-shader PS1 colour finish: off (default), subtle or authentic (RGB555 + 4x4 ordered dither)",preLabels[k]);
+            settingsDescribe(key,about);
+            prePs1Color[k]=readChoice(key,ps1ColorNames,PRE_PS1_COLOR_COUNT);
+        }
         if(!keys[k])continue;
         char about[400];
         snprintf(about,sizeof(about),"%s filter%s%s: nearest (default), linear (transparent edges) or edge (resolution-aware "
@@ -83,6 +138,9 @@ static void readSettings(void) {
             parseStyle(k,settingsGet(choiceKeys[k]));
         }
     }
+    settingsDescribe(preEdgeSnapKey,"Snap 3D polygon edges to the 3D pixelation grid when 3D pixelate is active with Nearest (Ink-Snap): 0 off (default), 1 on");
+    preEdgeSnap3d=settingsBool(preEdgeSnapKey,0)!=0;
+    recomputePreAnyActive();
     for(int i=0;i<2;i++) {
         settingsDescribe(hudKeys[i],"Legacy faithful HUD upscale: 0 original (default), 2 or 4");
         int n=settingsInt(hudKeys[i],0);hudUpscale[i]=n==2 || n==4?n:0;
@@ -92,13 +150,32 @@ static void readSettings(void) {
 }
 
 static void load(void) {
-    if(loaded)return;
-    loaded=1;
+    if(__atomic_load_n(&loaded, __ATOMIC_ACQUIRE))return;
     textureGlyphPolicy(textUsesGlyphs);
     readSettings();
+    __atomic_store_n(&loaded, 1, __ATOMIC_RELEASE);
 }
 
-void textureAppearanceReload(void) {load();readSettings();}
+void textureAppearanceReload(void) {
+    load();
+    int oldPix[PC_TEX_CLASSES], oldBlur[PC_TEX_CLASSES], oldPs1[PC_TEX_CLASSES];
+    memcpy(oldPix, prePixelate, sizeof(oldPix));
+    memcpy(oldBlur, preBlur, sizeof(oldBlur));
+    memcpy(oldPs1, prePs1Color, sizeof(oldPs1));
+    int oldEdge = preEdgeSnap3d;
+    int oldRaster = pre3dRasterOf(oldPix[PC_TEX_3D], oldBlur[PC_TEX_3D], oldEdge);
+    int nextPix3d = readChoice("pre_pixelate_3d", pixelateNames, PRE_PIXELATE_COUNT);
+    int nextBlur3d = readChoice("pre_blur_3d", blurNames, PRE_BLUR_COUNT);
+    int nextEdge = settingsBool(preEdgeSnapKey, 0) != 0;
+    int rasterChanged = oldRaster != pre3dRasterOf(nextPix3d, nextBlur3d, nextEdge);
+    if (rasterChanged && hiresPreRasterWillChange) hiresPreRasterWillChange();
+    readSettings();
+    int changed = oldEdge != preEdgeSnap3d ||
+                  memcmp(oldPix, prePixelate, sizeof(oldPix)) != 0 ||
+                  memcmp(oldBlur, preBlur, sizeof(oldBlur)) != 0 ||
+                  memcmp(oldPs1, prePs1Color, sizeof(oldPs1)) != 0;
+    if (changed && hiresPreModifierChanged) hiresPreModifierChanged(rasterChanged);
+}
 
 int textureInterfaceFilter(void) { load(); return interfaceFilter; }
 
@@ -205,4 +282,147 @@ int textureUseSpriteCel(int kind) {
 int textureUseGlyphs(int kind) {
     load();int k=filterClass(kind);
     return k==PC_TEX_TEXT && (appearance[k]<0?textureGlyphsEnabled():appearance[k]==6);
+}
+
+int texturePrePixelate(int kind) {
+    load(); int k = preClass(kind);
+    return k >= 0 && k < PC_TEX_CLASSES && preSlugs[k] ? prePixelate[k] : PRE_PIXELATE_OFF;
+}
+void textureSetPrePixelate(int kind, int mode) {
+    load(); int k = preClass(kind);
+    if (k < 0 || k >= PC_TEX_CLASSES || !preSlugs[k] || mode < 0 || mode >= PRE_PIXELATE_COUNT) return;
+    if (prePixelate[k] == mode) return;
+    int oldRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], preBlur[PC_TEX_3D], preEdgeSnap3d);
+    int newRaster = k == PC_TEX_3D ? pre3dRasterOf(mode, preBlur[PC_TEX_3D], preEdgeSnap3d) : oldRaster;
+    int rasterChanged = oldRaster != newRaster;
+    if (rasterChanged && hiresPreRasterWillChange) hiresPreRasterWillChange();
+    prePixelate[k] = mode;
+    recomputePreAnyActive();
+    char key[64]; snprintf(key, sizeof(key), "pre_pixelate_%s", preSlugs[k]);
+    settingsSet(key, pixelateNames[mode]);
+    settingsSave();
+    if (hiresPreModifierChanged) hiresPreModifierChanged(rasterChanged);
+}
+int texturePreBlur(int kind) {
+    load(); int k = preClass(kind);
+    return k >= 0 && k < PC_TEX_CLASSES && preSlugs[k] ? preBlur[k] : PRE_BLUR_NEAREST;
+}
+void textureSetPreBlur(int kind, int mode) {
+    load(); int k = preClass(kind);
+    if (k < 0 || k >= PC_TEX_CLASSES || !preSlugs[k] || mode < 0 || mode >= PRE_BLUR_COUNT) return;
+    if (preBlur[k] == mode) return;
+    int oldRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], preBlur[PC_TEX_3D], preEdgeSnap3d);
+    int newRaster = k == PC_TEX_3D ? pre3dRasterOf(prePixelate[PC_TEX_3D], mode, preEdgeSnap3d) : oldRaster;
+    int rasterChanged = oldRaster != newRaster;
+    if (rasterChanged && hiresPreRasterWillChange) hiresPreRasterWillChange();
+    preBlur[k] = mode;
+    recomputePreAnyActive();
+    char key[64]; snprintf(key, sizeof(key), "pre_blur_%s", preSlugs[k]);
+    settingsSet(key, blurNames[mode]);
+    settingsSave();
+    if (hiresPreModifierChanged) hiresPreModifierChanged(rasterChanged);
+}
+int texturePrePs1Color(int kind) {
+    load(); int k = preClass(kind);
+    return k >= 0 && k < PC_TEX_CLASSES && preSlugs[k] ? prePs1Color[k] : PRE_PS1_COLOR_OFF;
+}
+void textureSetPrePs1Color(int kind, int mode) {
+    load(); int k = preClass(kind);
+    if (k < 0 || k >= PC_TEX_CLASSES || !preSlugs[k] || mode < 0 || mode >= PRE_PS1_COLOR_COUNT) return;
+    if (prePs1Color[k] == mode) return;
+    prePs1Color[k] = mode;
+    recomputePreAnyActive();
+    char key[64]; snprintf(key, sizeof(key), "pre_ps1_color_%s", preSlugs[k]);
+    settingsSet(key, ps1ColorNames[mode]);
+    settingsSave();
+    if (hiresPreModifierChanged) hiresPreModifierChanged(0);
+}
+int texturePreEdgeSnap3d(void) { load(); return preEdgeSnap3d; }
+void textureSetPreEdgeSnap3d(int on) {
+    load(); int v = on != 0;
+    if (preEdgeSnap3d == v) return;
+    int oldRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], preBlur[PC_TEX_3D], preEdgeSnap3d);
+    int newRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], preBlur[PC_TEX_3D], v);
+    int rasterChanged = oldRaster != newRaster;
+    if (rasterChanged && hiresPreRasterWillChange) hiresPreRasterWillChange();
+    preEdgeSnap3d = v;
+    settingsSetInt(preEdgeSnapKey, v);
+    settingsSave();
+    if (hiresPreModifierChanged) hiresPreModifierChanged(rasterChanged);
+}
+void textureSetAllPrePixelate(int mode) {
+    load();
+    if (mode < 0 || mode >= PRE_PIXELATE_COUNT) return;
+    int any = 0;
+    for (int k = 0; k < PC_TEX_CLASSES; ++k) if (preSlugs[k] && prePixelate[k] != mode) { any = 1; break; }
+    if (!any) return;
+    int oldRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], preBlur[PC_TEX_3D], preEdgeSnap3d);
+    int newRaster = pre3dRasterOf(mode, preBlur[PC_TEX_3D], preEdgeSnap3d);
+    int rasterChanged = oldRaster != newRaster;
+    if (rasterChanged && hiresPreRasterWillChange) hiresPreRasterWillChange();
+    for (int k = 0; k < PC_TEX_CLASSES; ++k) {
+        if (!preSlugs[k]) continue;
+        prePixelate[k] = mode;
+        char key[64]; snprintf(key, sizeof(key), "pre_pixelate_%s", preSlugs[k]);
+        settingsSet(key, pixelateNames[mode]);
+    }
+    recomputePreAnyActive();
+    settingsSave();
+    if (hiresPreModifierChanged) hiresPreModifierChanged(rasterChanged);
+}
+void textureSetAllPreBlur(int mode) {
+    load();
+    if (mode < 0 || mode >= PRE_BLUR_COUNT) return;
+    int any = 0;
+    for (int k = 0; k < PC_TEX_CLASSES; ++k) if (preSlugs[k] && preBlur[k] != mode) { any = 1; break; }
+    if (!any) return;
+    int oldRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], preBlur[PC_TEX_3D], preEdgeSnap3d);
+    int newRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], mode, preEdgeSnap3d);
+    int rasterChanged = oldRaster != newRaster;
+    if (rasterChanged && hiresPreRasterWillChange) hiresPreRasterWillChange();
+    for (int k = 0; k < PC_TEX_CLASSES; ++k) {
+        if (!preSlugs[k]) continue;
+        preBlur[k] = mode;
+        char key[64]; snprintf(key, sizeof(key), "pre_blur_%s", preSlugs[k]);
+        settingsSet(key, blurNames[mode]);
+    }
+    recomputePreAnyActive();
+    settingsSave();
+    if (hiresPreModifierChanged) hiresPreModifierChanged(rasterChanged);
+}
+void textureSetAllPrePs1Color(int mode) {
+    load();
+    if (mode < 0 || mode >= PRE_PS1_COLOR_COUNT) return;
+    int any = 0;
+    for (int k = 0; k < PC_TEX_CLASSES; ++k) if (preSlugs[k] && prePs1Color[k] != mode) { any = 1; break; }
+    if (!any) return;
+    for (int k = 0; k < PC_TEX_CLASSES; ++k) {
+        if (!preSlugs[k]) continue;
+        prePs1Color[k] = mode;
+        char key[64]; snprintf(key, sizeof(key), "pre_ps1_color_%s", preSlugs[k]);
+        settingsSet(key, ps1ColorNames[mode]);
+    }
+    recomputePreAnyActive();
+    settingsSave();
+    if (hiresPreModifierChanged) hiresPreModifierChanged(0);
+}
+int texturePreAnyActive(void) {
+    if (!__atomic_load_n(&loaded, __ATOMIC_ACQUIRE)) load();
+    return __atomic_load_n(&preAnyActive, __ATOMIC_ACQUIRE);
+}
+int texturePreEverActive(void) {
+    return __atomic_load_n(&preEverActive, __ATOMIC_ACQUIRE);
+}
+uint32_t texturePreModeBits(int kind) {
+    if (!__atomic_load_n(&loaded, __ATOMIC_ACQUIRE)) load();
+    if (!__atomic_load_n(&preAnyActive, __ATOMIC_ACQUIRE)) return 0;
+    int k = preClass(kind);
+    if (k < 0 || k >= PC_TEX_CLASSES || !preSlugs[k]) return 0;
+    return ((uint32_t)prePixelate[k] << DRAW_MOD_PIX_SHIFT) |
+           ((uint32_t)preBlur[k] << DRAW_MOD_BLUR_SHIFT) |
+           ((uint32_t)prePs1Color[k] << DRAW_MOD_PS1_SHIFT);
+}
+int texturePre3dRasterScale(void) {
+    if (!loaded) load();
+    return pre3dRasterOf(prePixelate[PC_TEX_3D], preBlur[PC_TEX_3D], preEdgeSnap3d);
 }

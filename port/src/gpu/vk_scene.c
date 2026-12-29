@@ -21,20 +21,36 @@
 #define hiresWideCoarseDepthVertSpv xgSpv_hires_wide_coarse_depth_vert
 #include "hires_depth.frag.spv.h"
 #define hiresDepthFragSpv xgSpv_hires_depth_frag
+#include "hires_depth_pre.frag.spv.h"
+#define hiresDepthPreFragSpv xgSpv_hires_depth_pre_frag
 #include "hires_depth_interlock.frag.spv.h"
 #define hiresDepthInterlockFragSpv xgSpv_hires_depth_interlock_frag
+#include "hires_depth_interlock_pre.frag.spv.h"
+#define hiresDepthInterlockPreFragSpv xgSpv_hires_depth_interlock_pre_frag
 #include "hires_wide_depth.frag.spv.h"
 #define hiresWideDepthFragSpv xgSpv_hires_wide_depth_frag
+#include "hires_wide_depth_pre.frag.spv.h"
+#define hiresWideDepthPreFragSpv xgSpv_hires_wide_depth_pre_frag
 #include "hires_wide_depth_interlock.frag.spv.h"
 #define hiresWideDepthInterlockFragSpv xgSpv_hires_wide_depth_interlock_frag
+#include "hires_wide_depth_interlock_pre.frag.spv.h"
+#define hiresWideDepthInterlockPreFragSpv xgSpv_hires_wide_depth_interlock_pre_frag
 #include "hires_coarse_depth.frag.spv.h"
 #define hiresCoarseDepthFragSpv xgSpv_hires_coarse_depth_frag
+#include "hires_coarse_depth_pre.frag.spv.h"
+#define hiresCoarseDepthPreFragSpv xgSpv_hires_coarse_depth_pre_frag
 #include "hires_coarse_depth_interlock.frag.spv.h"
 #define hiresCoarseDepthInterlockFragSpv xgSpv_hires_coarse_depth_interlock_frag
+#include "hires_coarse_depth_interlock_pre.frag.spv.h"
+#define hiresCoarseDepthInterlockPreFragSpv xgSpv_hires_coarse_depth_interlock_pre_frag
 #include "hires_wide_coarse_depth.frag.spv.h"
 #define hiresWideCoarseDepthFragSpv xgSpv_hires_wide_coarse_depth_frag
+#include "hires_wide_coarse_depth_pre.frag.spv.h"
+#define hiresWideCoarseDepthPreFragSpv xgSpv_hires_wide_coarse_depth_pre_frag
 #include "hires_wide_coarse_depth_interlock.frag.spv.h"
 #define hiresWideCoarseDepthInterlockFragSpv xgSpv_hires_wide_coarse_depth_interlock_frag
+#include "hires_wide_coarse_depth_interlock_pre.frag.spv.h"
+#define hiresWideCoarseDepthInterlockPreFragSpv xgSpv_hires_wide_coarse_depth_interlock_pre_frag
 #include "dof.comp.spv.h"
 #define dofCompSpv xgSpv_dof_comp
 #include "dof_composite.comp.spv.h"
@@ -115,11 +131,11 @@ static int sceneHdrFlag(void) {
 void sceneDestroy(void) {
     if (vk.device == VK_NULL_HANDLE) return;
     for (int w = 0; w < 2; w++) for (int c = 0; c < 2; c++) for (int u = 0; u < 2; u++) {
-        if (vk.scene.draw[w][c][u]) vkDestroyPipeline(vk.device, vk.scene.draw[w][c][u], NULL);
+        if (vk.scene.draw[w][c][u]) { hiPipelineForget(vk.scene.draw[w][c][u]); vkDestroyPipeline(vk.device, vk.scene.draw[w][c][u], NULL); }
         vk.scene.draw[w][c][u] = VK_NULL_HANDLE;
     }
     for (int w = 0; w < 2; w++) {
-        if (vk.scene.drawNative[w]) vkDestroyPipeline(vk.device, vk.scene.drawNative[w], NULL);
+        if (vk.scene.drawNative[w]) { hiPipelineForget(vk.scene.drawNative[w]); vkDestroyPipeline(vk.device, vk.scene.drawNative[w], NULL); }
         vk.scene.drawNative[w] = VK_NULL_HANDLE;
     }
     if (vk.scene.dof) vkDestroyPipeline(vk.device, vk.scene.dof, NULL);
@@ -491,19 +507,27 @@ typedef struct {
 static VkPipeline sceneCompileOneDraw(int w, int c, int u) {
     int lock = !u && vk.interlock;
     if (c) {
-        if (w) return createHiPipelineDepth(hiresWideCoarseDepthVertSpv, sizeof(hiresWideCoarseDepthVertSpv),
-                                            lock ? hiresWideCoarseDepthInterlockFragSpv : hiresWideCoarseDepthFragSpv,
-                                            lock ? sizeof(hiresWideCoarseDepthInterlockFragSpv) : sizeof(hiresWideCoarseDepthFragSpv), 4, 1);
-        return createHiPipelineDepth(hiresCoarseDepthVertSpv, sizeof(hiresCoarseDepthVertSpv),
-                                     lock ? hiresCoarseDepthInterlockFragSpv : hiresCoarseDepthFragSpv,
-                                     lock ? sizeof(hiresCoarseDepthInterlockFragSpv) : sizeof(hiresCoarseDepthFragSpv), 3, 1);
+        if (w) return createHiPipelineDepthPre(hiresWideCoarseDepthVertSpv, sizeof(hiresWideCoarseDepthVertSpv),
+                                               lock ? hiresWideCoarseDepthInterlockFragSpv : hiresWideCoarseDepthFragSpv,
+                                               lock ? sizeof(hiresWideCoarseDepthInterlockFragSpv) : sizeof(hiresWideCoarseDepthFragSpv),
+                                               lock ? hiresWideCoarseDepthInterlockPreFragSpv : hiresWideCoarseDepthPreFragSpv,
+                                               lock ? sizeof(hiresWideCoarseDepthInterlockPreFragSpv) : sizeof(hiresWideCoarseDepthPreFragSpv), 4, 1);
+        return createHiPipelineDepthPre(hiresCoarseDepthVertSpv, sizeof(hiresCoarseDepthVertSpv),
+                                        lock ? hiresCoarseDepthInterlockFragSpv : hiresCoarseDepthFragSpv,
+                                        lock ? sizeof(hiresCoarseDepthInterlockFragSpv) : sizeof(hiresCoarseDepthFragSpv),
+                                        lock ? hiresCoarseDepthInterlockPreFragSpv : hiresCoarseDepthPreFragSpv,
+                                        lock ? sizeof(hiresCoarseDepthInterlockPreFragSpv) : sizeof(hiresCoarseDepthPreFragSpv), 3, 1);
     }
-    if (w) return createHiPipelineDepth(hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
-                                        lock ? hiresWideDepthInterlockFragSpv : hiresWideDepthFragSpv,
-                                        lock ? sizeof(hiresWideDepthInterlockFragSpv) : sizeof(hiresWideDepthFragSpv), 4, 1);
-    return createHiPipelineDepth(hiresDepthVertSpv, sizeof(hiresDepthVertSpv),
-                                 lock ? hiresDepthInterlockFragSpv : hiresDepthFragSpv,
-                                 lock ? sizeof(hiresDepthInterlockFragSpv) : sizeof(hiresDepthFragSpv), 3, 1);
+    if (w) return createHiPipelineDepthPre(hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
+                                           lock ? hiresWideDepthInterlockFragSpv : hiresWideDepthFragSpv,
+                                           lock ? sizeof(hiresWideDepthInterlockFragSpv) : sizeof(hiresWideDepthFragSpv),
+                                           lock ? hiresWideDepthInterlockPreFragSpv : hiresWideDepthPreFragSpv,
+                                           lock ? sizeof(hiresWideDepthInterlockPreFragSpv) : sizeof(hiresWideDepthPreFragSpv), 4, 1);
+    return createHiPipelineDepthPre(hiresDepthVertSpv, sizeof(hiresDepthVertSpv),
+                                    lock ? hiresDepthInterlockFragSpv : hiresDepthFragSpv,
+                                    lock ? sizeof(hiresDepthInterlockFragSpv) : sizeof(hiresDepthFragSpv),
+                                    lock ? hiresDepthInterlockPreFragSpv : hiresDepthPreFragSpv,
+                                    lock ? sizeof(hiresDepthInterlockPreFragSpv) : sizeof(hiresDepthPreFragSpv), 3, 1);
 }
 
 static int SDLCALL sceneDrawWorker(void* arg) {
@@ -559,7 +583,7 @@ int sceneCoarseEnsure(void) {
         vk.scene.draw[1][1][0] && vk.scene.draw[1][1][1]) return 1;
     for (int w = 0; w < 2; ++w)
         for (int u = 0; u < 2; ++u) {
-            if (vk.scene.draw[w][1][u]) vkDestroyPipeline(vk.device, vk.scene.draw[w][1][u], NULL);
+            if (vk.scene.draw[w][1][u]) { hiPipelineForget(vk.scene.draw[w][1][u]); vkDestroyPipeline(vk.device, vk.scene.draw[w][1][u], NULL); }
             vk.scene.draw[w][1][u] = VK_NULL_HANDLE;
         }
     vk.scene.coarseFailed = 1;
@@ -602,11 +626,13 @@ static void sceneCompile(ScenePipelines* p) {
     VkResult drawRefused = sceneRunDrawPool(&drawPool, parallel);
     if (drawRefused == VK_SUCCESS && !vk.interlock && !closingDevice()) {
         Making optBefore = makingBegin(VK_FAIL_SCENE, 1);
-        p->drawNative[0] = createHiPipelineNative(hiresDepthVertSpv, sizeof(hiresDepthVertSpv), hiresDepthFragSpv,
-                                                  sizeof(hiresDepthFragSpv), 3, 1);
+        p->drawNative[0] = createHiPipelineNativePre(hiresDepthVertSpv, sizeof(hiresDepthVertSpv), hiresDepthFragSpv,
+                                                     sizeof(hiresDepthFragSpv), hiresDepthPreFragSpv,
+                                                     sizeof(hiresDepthPreFragSpv), 3, 1);
         if (!closingDevice())
-            p->drawNative[1] = createHiPipelineNative(hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
-                                                      hiresWideDepthFragSpv, sizeof(hiresWideDepthFragSpv), 4, 1);
+            p->drawNative[1] = createHiPipelineNativePre(hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
+                                                         hiresWideDepthFragSpv, sizeof(hiresWideDepthFragSpv),
+                                                         hiresWideDepthPreFragSpv, sizeof(hiresWideDepthPreFragSpv), 4, 1);
         makingEnd(optBefore);
     }
     if (tDof) SDL_WaitThread(tDof, NULL);

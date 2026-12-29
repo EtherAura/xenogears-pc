@@ -7946,6 +7946,30 @@ msgstr "セル画 4 倍"
 msgid "Cel 8x"
 msgstr "セル画 8 倍"
 
+#: port/src/ui/options.cpp
+msgid "1x (PS1)"
+msgstr "1 倍(PS1)"
+
+#: port/src/ui/options.cpp
+msgid "2x (Hi-Bit)"
+msgstr "2 倍(ハイビット)"
+
+#: port/src/ui/options.cpp
+msgid "Nearest (Crisp)"
+msgstr "ニアレスト(くっきり)"
+
+#: port/src/ui/options.cpp
+msgid "Bilinear"
+msgstr "バイリニア"
+
+#: port/src/ui/options.cpp
+msgid "Soft blur"
+msgstr "ソフトぼかし"
+
+#: port/src/ui/options.cpp
+msgid "Soft blur (strong)"
+msgstr "ソフトぼかし(強)"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto (GPU limit)"
 msgstr "自動(GPU 上限)"
@@ -8164,6 +8188,10 @@ msgstr "色"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Subtle"
 msgstr "弱"
+
+#: port/src/ui/options.cpp
+msgid "Authentic (RGB555 + dither)"
+msgstr "実機風(RGB555 + ディザ)"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Medium"
@@ -9781,6 +9809,184 @@ msgid ""
 msgstr ""
 "「文字」→「くっきり文字」のとき: 文字の縁が絵になじみ、ふちどりと文字の面がやわらかくつながります。「ハード」は 8 "
 "倍の文字グリフのくっきりした縁のままです。"
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: Pixelate"
+msgstr "3D 背景・モデル：ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: Blur"
+msgstr "3D 背景・モデル：ぼかし"
+
+#: port/src/ui/options.cpp
+msgid "3D environments & models: PS1 colour"
+msgstr "3D 背景・モデル：PS1 カラー"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: Pixelate"
+msgstr "フィールドのスプライト：ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: Blur"
+msgstr "フィールドのスプライト：ぼかし"
+
+#: port/src/ui/options.cpp
+msgid "Field sprites: PS1 colour"
+msgstr "フィールドのスプライト：PS1 カラー"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: Pixelate"
+msgstr "バトルのスプライト：ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: Blur"
+msgstr "バトルのスプライト：ぼかし"
+
+#: port/src/ui/options.cpp
+msgid "Battle sprites: PS1 colour"
+msgstr "バトルのスプライト：PS1 カラー"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: Pixelate"
+msgstr "会話の顔グラフィック：ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: Blur"
+msgstr "会話の顔グラフィック：ぼかし"
+
+#: port/src/ui/options.cpp
+msgid "Dialogue portraits: PS1 colour"
+msgstr "会話の顔グラフィック：PS1 カラー"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: Pixelate"
+msgstr "メニューの顔グラフィック：ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: Blur"
+msgstr "メニューの顔グラフィック：ぼかし"
+
+#: port/src/ui/options.cpp
+msgid "Menu portraits: PS1 colour"
+msgstr "メニューの顔グラフィック：PS1 カラー"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: Pixelate"
+msgstr "バトルの顔グラフィック：ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: Blur"
+msgstr "バトルの顔グラフィック：ぼかし"
+
+#: port/src/ui/options.cpp
+msgid "Battle portraits: PS1 colour"
+msgstr "バトルの顔グラフィック：PS1 カラー"
+
+#: port/src/ui/options.cpp
+msgid "HUD: Pixelate"
+msgstr "HUD：ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid "HUD: Blur"
+msgstr "HUD：ぼかし"
+
+#: port/src/ui/options.cpp
+msgid "HUD: PS1 colour"
+msgstr "HUD：PS1 カラー"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: Pixelate"
+msgstr "バトルの HUD：ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: Blur"
+msgstr "バトルの HUD：ぼかし"
+
+#: port/src/ui/options.cpp
+msgid "Battle HUD: PS1 colour"
+msgstr "バトルの HUD：PS1 カラー"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: Pixelate"
+msgstr "バトルのアイコン：ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: Blur"
+msgstr "バトルのアイコン：ぼかし"
+
+#: port/src/ui/options.cpp
+msgid "Battle icons: PS1 colour"
+msgstr "バトルのアイコン：PS1 カラー"
+
+#: port/src/ui/options.cpp
+msgid "Text: Pixelate"
+msgstr "文字：ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid "Text: Blur"
+msgstr "文字：ぼかし"
+
+#: port/src/ui/options.cpp
+msgid "Text: PS1 colour"
+msgstr "文字：PS1 カラー"
+
+#: port/src/ui/options.cpp
+msgid "Pixelate"
+msgstr "ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Snaps this element's artwork to a retro pixel grid locked to the display "
+"pixel grid."
+msgstr "この要素のグラフィックを表示のドット格子に合わせたレトロなピクセル格子に合わせます。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Applies live on the GPU before Display > Shaders, above 1x scale or with "
+"Steady 3D (subpixel)."
+msgstr "倍率が 1 倍より大きい時、または「3D の揺れを抑える(サブピクセル)」がオンの時に、「画面 > シェーダー」より前でGPU上で即時適用されます。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Nearest (Crisp) adds no blur; Bilinear and Soft blur soften standalone at "
+"full detail or combined with Pixelate."
+msgstr "ニアレスト(くっきり)はぼかしません。バイリニアとソフトぼかしは元の精細さ単体でもピクセル化と併用でも滑らかにします。"
+
+#: port/src/ui/options.cpp
+msgid "Runs before Display > Shaders so CRT presets stack cleanly on top."
+msgstr "「画面 > シェーダー」より前で処理されるため、CRTプリセットをきれいに重ねられます。"
+
+#: port/src/ui/options.cpp
+msgid "PS1 colour"
+msgstr "PS1 カラー"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Off keeps full colour; Subtle mixes half with PS1 15-bit RGB555; Authentic "
+"applies full RGB555 with 4x4 dither on shaded draws."
+msgstr "「オフ」はフルカラー維持、「弱」はPS1 15ビットRGB555を半分混合、「実機風」は陰影描画に4x4ディザ付きの完全RGB555を適用します。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Matches the element's active Pixelate grid and runs before Display > "
+"Shaders."
+msgstr "この要素のピクセル化格子に合わせて「画面 > シェーダー」より前で処理されます。"
+
+#: port/src/ui/options.cpp
+msgid "3D edge snap"
+msgstr "3D エッジスナップ"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Snaps diagonal 3D polygon edges to the 3D pixelation grid when 3D Pixelate "
+"uses Nearest (Crisp)."
+msgstr "3Dのピクセル化がニアレスト(くっきり)の時、斜めの3Dポリゴン辺を3Dのピクセル化格子に合わせます。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Lowers 3D scene rasterisation to the active grid (up to the display copy "
+"scale) and turns off 3D smooth edges / MSAA while active."
+msgstr "有効時は3Dシーンの描画格子を現在のピクセル化格子(表示コピー倍率まで)に下げ、3Dの「りんかくをなめらかに(MSAA)」を無効にします。"
 
 #: port/src/ui/sections.cpp
 msgid "Shaders"
@@ -16982,6 +17188,76 @@ msgid ""
 msgstr "バトルとリザルト画面の顔グラフィック: ゲーム本来のもの、なめらか処理、または顔グラフィックパック。"
 
 #: port/src/ui/sections.cpp
+msgid "Pre-shader look"
+msgstr "シェーダー前の質感"
+
+#: port/src/ui/sections.cpp
+msgid "3D environments & models"
+msgstr "3D 背景・モデル"
+
+#: port/src/ui/sections.cpp
+msgid "Battle sprites"
+msgstr "バトルのスプライト"
+
+#: port/src/ui/sections.cpp
+msgid "All elements"
+msgstr "すべての要素"
+
+#: port/src/ui/sections.cpp
+msgid "All pixelation"
+msgstr "一括ピクセル化"
+
+#: port/src/ui/sections.cpp
+msgid "Sets the pixelation grid for every visual element at once."
+msgstr "すべての表示要素のピクセル化格子をまとめて設定します。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Individual elements can still be customised independently in their own "
+"sections."
+msgstr "各要素はそれぞれの項目で個別に調整することもできます。"
+
+#: port/src/ui/sections.cpp
+msgid "Inactive at 1x Resolution without Steady 3D (subpixel)."
+msgstr "解像度が 1 倍で「3D の揺れを抑える(サブピクセル)」がオフの時は動作しません。"
+
+#: port/src/ui/sections.cpp
+msgid "All blur"
+msgstr "一括ぼかし"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Nearest (Crisp) adds no blur; Bilinear and Soft blur soften every visual "
+"element at once."
+msgstr "ニアレスト(くっきり)はぼかしません。バイリニアとソフトぼかしは全要素をまとめて滑らかにします。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Works standalone at full detail or combined with Pixelate, before Display > "
+"Shaders."
+msgstr "「画面 > シェーダー」より前で、元の精細さ単体でもピクセル化と併用でも動作します。"
+
+#: port/src/ui/sections.cpp
+msgid "All PS1 colour"
+msgstr "一括 PS1 カラー"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Sets PS1 15-bit RGB555 colour and 4x4 ordered dithering for every visual "
+"element at once (Subtle is a half mix)."
+msgstr "全表示要素のPS1 15ビットRGB555色と4x4ディザをまとめて設定します(「弱」は半分混合)。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Runs upstream of Display > Shaders so CRT presets stack cleanly on top."
+msgstr "画面 > シェーダーより前段で処理されるため、CRT プリセットをきれいに重ねられます。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Active when 3D environments & models uses Pixelate with Nearest (Crisp)."
+msgstr "「3D 背景・モデル」でピクセル化とニアレスト(くっきり)を使う時に有効です。"
+
+#: port/src/ui/sections.cpp
 msgid "The faces in the menu: the game's own, smoothed, or from a portrait pack."
 msgstr "メニューの顔グラフィック: ゲーム本来のもの、なめらか処理、または顔グラフィックパック。"
 
@@ -17558,3 +17834,4 @@ msgstr "フレームと文字"
 msgctxt "photo"
 msgid "Caption"
 msgstr "文字"
+

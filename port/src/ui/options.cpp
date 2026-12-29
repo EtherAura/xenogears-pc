@@ -233,6 +233,9 @@ const char* const offOn[] = {N_("Off"), N_("On")};
 const char* const appearanceNames[] = {N_("Original"), N_("Linear"),        N_("Edge"),   N_("Upscaled 2x"),
                                        N_("Upscaled 4x"), N_("Texture pack"), N_("Enhanced text"), N_("Cel 2x"),
                                        N_("Cel 4x"),   N_("Cel 8x")};
+const char* const prePixelateNames[4] = {N_("Off"), N_("1x (PS1)"), N_("2x (Hi-Bit)"), N_("4x")};
+const char* const preBlurNames[4] = {N_("Nearest (Crisp)"), N_("Bilinear"), N_("Soft blur"), N_("Soft blur (strong)")};
+const char* const prePs1ColorNames[3] = {N_("Off"), N_("Subtle"), N_("Authentic (RGB555 + dither)")};
 const char* const upscaleNames[] = {N_("Auto (GPU limit)"), N_("1x (PS1 resolution)"), N_("2x"), N_("3x"),
                                     N_("4x"), N_("5x"), N_("6x"), N_("7x"), N_("8x"), N_("9x"), N_("10x"),
                                     N_("11x"), N_("12x"), N_("Fit to display")};
@@ -800,6 +803,80 @@ std::vector<Spec>& table() {
         [](int, int v) { textureSetGlyphSmooth(v); }, 1, textEdges)
         .describe({N_("With Text -> Enhanced text: the letters' edges blend into the picture and their outline meets the "
                       "face softly. Hard keeps the crisp edges of the 8x glyphs.")});
+    // Per-class pre-shader look modifiers (Display > Pre-shader look; upstream of Shaders).
+    static const struct {
+        const char* pixKey;
+        const char* blurKey;
+        const char* ps1Key;
+        const char* pixTitle;
+        const char* blurTitle;
+        const char* ps1Title;
+        const char* words;
+        int kind;
+    } preClasses[] = {
+        {"pre_pixelate_3d", "pre_blur_3d", "pre_ps1_color_3d",
+         N_("3D environments & models: Pixelate"), N_("3D environments & models: Blur"), N_("3D environments & models: PS1 colour"),
+         "3d, environment, scenery, gear, model, pixelate, blur, dither", PC_TEX_3D},
+        {"pre_pixelate_sprite", "pre_blur_sprite", "pre_ps1_color_sprite",
+         N_("Field sprites: Pixelate"), N_("Field sprites: Blur"), N_("Field sprites: PS1 colour"),
+         "field, sprite, character, npc, pixelate, blur, dither", PC_TEX_SPRITE},
+        {"pre_pixelate_battle_sprite", "pre_blur_battle_sprite", "pre_ps1_color_battle_sprite",
+         N_("Battle sprites: Pixelate"), N_("Battle sprites: Blur"), N_("Battle sprites: PS1 colour"),
+         "battle, sprite, enemy, pixelate, blur, dither", PC_TEX_BATTLE_SPRITE},
+        {"pre_pixelate_portrait", "pre_blur_portrait", "pre_ps1_color_portrait",
+         N_("Dialogue portraits: Pixelate"), N_("Dialogue portraits: Blur"), N_("Dialogue portraits: PS1 colour"),
+         "dialogue, portrait, face, pixelate, blur, dither", PC_TEX_PORTRAIT},
+        {"pre_pixelate_menu_portrait", "pre_blur_menu_portrait", "pre_ps1_color_menu_portrait",
+         N_("Menu portraits: Pixelate"), N_("Menu portraits: Blur"), N_("Menu portraits: PS1 colour"),
+         "menu, portrait, face, pixelate, blur, dither", PC_TEX_MENU_PORTRAIT},
+        {"pre_pixelate_battle_portrait", "pre_blur_battle_portrait", "pre_ps1_color_battle_portrait",
+         N_("Battle portraits: Pixelate"), N_("Battle portraits: Blur"), N_("Battle portraits: PS1 colour"),
+         "battle, portrait, face, pixelate, blur, dither", PC_TEX_BATTLE_PORTRAIT},
+        {"pre_pixelate_hud", "pre_blur_hud", "pre_ps1_color_hud",
+         N_("HUD: Pixelate"), N_("HUD: Blur"), N_("HUD: PS1 colour"),
+         "hud, ui, frame, window, pixelate, blur, dither", PC_TEX_HUD},
+        {"pre_pixelate_battle_hud", "pre_blur_battle_hud", "pre_ps1_color_battle_hud",
+         N_("Battle HUD: Pixelate"), N_("Battle HUD: Blur"), N_("Battle HUD: PS1 colour"),
+         "battle, hud, ui, gauge, pixelate, blur, dither", PC_TEX_BATTLE_HUD},
+        {"pre_pixelate_icon", "pre_blur_icon", "pre_ps1_color_icon",
+         N_("Battle icons: Pixelate"), N_("Battle icons: Blur"), N_("Battle icons: PS1 colour"),
+         "battle, icon, cursor, pixelate, blur, dither", PC_TEX_ICON},
+        {"pre_pixelate_text", "pre_blur_text", "pre_ps1_color_text",
+         N_("Text: Pixelate"), N_("Text: Blur"), N_("Text: PS1 colour"),
+         "font, letters, dialogue, pixelate, blur, dither", PC_TEX_TEXT},
+    };
+    for (const auto& c : preClasses) {
+        add(c.pixKey, N_("Pixelate"), [](int kind) { return texturePrePixelate(kind); },
+            [](int kind, int v) { textureSetPrePixelate(kind, v); }, PRE_PIXELATE_OFF, prePixelateNames, PRE_PIXELATE_COUNT)
+            .titled(c.pixTitle)
+            .inSimple()
+            .foundBy(c.words)
+            .describe({N_("Snaps this element's artwork to a retro pixel grid locked to the display pixel grid."),
+                       N_("Applies live on the GPU before Display > Shaders, above 1x scale or with Steady 3D (subpixel).")})
+            .arg = c.kind;
+        add(c.blurKey, N_("Blur"), [](int kind) { return texturePreBlur(kind); },
+            [](int kind, int v) { textureSetPreBlur(kind, v); }, PRE_BLUR_NEAREST, preBlurNames, PRE_BLUR_COUNT)
+            .titled(c.blurTitle)
+            .inSimple()
+            .foundBy(c.words)
+            .describe({N_("Nearest (Crisp) adds no blur; Bilinear and Soft blur soften standalone at full detail or combined with Pixelate."),
+                       N_("Runs before Display > Shaders so CRT presets stack cleanly on top.")})
+            .arg = c.kind;
+        add(c.ps1Key, N_("PS1 colour"), [](int kind) { return texturePrePs1Color(kind); },
+            [](int kind, int v) { textureSetPrePs1Color(kind, v); }, PRE_PS1_COLOR_OFF, prePs1ColorNames, PRE_PS1_COLOR_COUNT)
+            .titled(c.ps1Title)
+            .inSimple()
+            .foundBy(c.words)
+            .describe({N_("Off keeps full colour; Subtle mixes half with PS1 15-bit RGB555; Authentic applies full RGB555 with 4x4 dither on shaded draws."),
+                       N_("Matches the element's active Pixelate grid and runs before Display > Shaders.")})
+            .arg = c.kind;
+    }
+    add("pre_3d_edge_snap", N_("3D edge snap"), [](int) { return texturePreEdgeSnap3d(); },
+        [](int, int v) { textureSetPreEdgeSnap3d(v); }, 0)
+        .inSimple()
+        .foundBy("pixelate, 3d, polygon, edge, jagged, ps1, grid")
+        .describe({N_("Snaps diagonal 3D polygon edges to the 3D pixelation grid when 3D Pixelate uses Nearest (Crisp)."),
+                   N_("Lowers 3D scene rasterisation to the active grid (up to the display copy scale) and turns off 3D smooth edges / MSAA while active.")});
     addText("present_shader", N_("Shader"),
             [] {
                 shaderChainEdit(0);
@@ -4480,6 +4557,37 @@ constexpr PresetValue faithfulValues[] = {
     {"portrait_set", 0, "original"},
     {"menu_portrait_set", 0, "original"},
     {"battle_portrait_set", 0, "original"},
+    {"pre_pixelate_3d", 0, nullptr},
+    {"pre_blur_3d", 0, nullptr},
+    {"pre_ps1_color_3d", 0, nullptr},
+    {"pre_pixelate_sprite", 0, nullptr},
+    {"pre_blur_sprite", 0, nullptr},
+    {"pre_ps1_color_sprite", 0, nullptr},
+    {"pre_pixelate_battle_sprite", 0, nullptr},
+    {"pre_blur_battle_sprite", 0, nullptr},
+    {"pre_ps1_color_battle_sprite", 0, nullptr},
+    {"pre_pixelate_portrait", 0, nullptr},
+    {"pre_blur_portrait", 0, nullptr},
+    {"pre_ps1_color_portrait", 0, nullptr},
+    {"pre_pixelate_menu_portrait", 0, nullptr},
+    {"pre_blur_menu_portrait", 0, nullptr},
+    {"pre_ps1_color_menu_portrait", 0, nullptr},
+    {"pre_pixelate_battle_portrait", 0, nullptr},
+    {"pre_blur_battle_portrait", 0, nullptr},
+    {"pre_ps1_color_battle_portrait", 0, nullptr},
+    {"pre_pixelate_hud", 0, nullptr},
+    {"pre_blur_hud", 0, nullptr},
+    {"pre_ps1_color_hud", 0, nullptr},
+    {"pre_pixelate_battle_hud", 0, nullptr},
+    {"pre_blur_battle_hud", 0, nullptr},
+    {"pre_ps1_color_battle_hud", 0, nullptr},
+    {"pre_pixelate_icon", 0, nullptr},
+    {"pre_blur_icon", 0, nullptr},
+    {"pre_ps1_color_icon", 0, nullptr},
+    {"pre_pixelate_text", 0, nullptr},
+    {"pre_blur_text", 0, nullptr},
+    {"pre_ps1_color_text", 0, nullptr},
+    {"pre_3d_edge_snap", 0, nullptr},
     // The disc's movies: on by default, an installed pack's movies play instead (moviepack.c).
     {"movie_replacements", 0, nullptr},
     {"depth_of_field", 0, nullptr},
@@ -4667,6 +4775,37 @@ constexpr PresetValue enhancedValues[] = {
     {"portrait_set", 0, "original"},
     {"menu_portrait_set", 0, "original"},
     {"battle_portrait_set", 0, "original"},
+    {"pre_pixelate_3d", 0, nullptr},
+    {"pre_blur_3d", 0, nullptr},
+    {"pre_ps1_color_3d", 0, nullptr},
+    {"pre_pixelate_sprite", 0, nullptr},
+    {"pre_blur_sprite", 0, nullptr},
+    {"pre_ps1_color_sprite", 0, nullptr},
+    {"pre_pixelate_battle_sprite", 0, nullptr},
+    {"pre_blur_battle_sprite", 0, nullptr},
+    {"pre_ps1_color_battle_sprite", 0, nullptr},
+    {"pre_pixelate_portrait", 0, nullptr},
+    {"pre_blur_portrait", 0, nullptr},
+    {"pre_ps1_color_portrait", 0, nullptr},
+    {"pre_pixelate_menu_portrait", 0, nullptr},
+    {"pre_blur_menu_portrait", 0, nullptr},
+    {"pre_ps1_color_menu_portrait", 0, nullptr},
+    {"pre_pixelate_battle_portrait", 0, nullptr},
+    {"pre_blur_battle_portrait", 0, nullptr},
+    {"pre_ps1_color_battle_portrait", 0, nullptr},
+    {"pre_pixelate_hud", 0, nullptr},
+    {"pre_blur_hud", 0, nullptr},
+    {"pre_ps1_color_hud", 0, nullptr},
+    {"pre_pixelate_battle_hud", 0, nullptr},
+    {"pre_blur_battle_hud", 0, nullptr},
+    {"pre_ps1_color_battle_hud", 0, nullptr},
+    {"pre_pixelate_icon", 0, nullptr},
+    {"pre_blur_icon", 0, nullptr},
+    {"pre_ps1_color_icon", 0, nullptr},
+    {"pre_pixelate_text", 0, nullptr},
+    {"pre_blur_text", 0, nullptr},
+    {"pre_ps1_color_text", 0, nullptr},
+    {"pre_3d_edge_snap", 0, nullptr},
     {"text_smooth", 0, nullptr},
     {"present_shader", 0, ""},
     {"present_movie_shader", 0, "builtin:movie-smooth.slangp"},

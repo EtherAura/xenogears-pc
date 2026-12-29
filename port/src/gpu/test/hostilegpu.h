@@ -439,6 +439,14 @@ int textureUsePack(int kind) { return (void)kind, 0; }
 int textureUseGlyphs(int kind) { return (void)kind, 0; }
 int textureUseSpriteCel(int kind) { return (void)kind, 0; }
 int textureCelScale(int kind) { return (void)kind, 0; }
+int texturePrePixelate(int kind) { return (void)kind, 0; }
+int texturePreBlur(int kind) { return (void)kind, 0; }
+int texturePrePs1Color(int kind) { return (void)kind, 0; }
+int texturePreEdgeSnap3d(void) { return 0; }
+uint32_t texturePreModeBits(int kind) { return (void)kind, 0; }
+int texturePreAnyActive(void) { return 0; }
+int texturePreEverActive(void) { return 0; }
+int texturePre3dRasterScale(void) { return 0; }
 int textureReplacementsShown(void) { return 0; }
 int textureSampleGet(const DecodedTexture* t, TextureRequest r, int filter, TextureSample* out) {
     return (void)r, (void)filter, (void)out, t == NULL;

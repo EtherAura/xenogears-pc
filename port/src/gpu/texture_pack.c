@@ -93,9 +93,40 @@ static char spriteDir[PATH_BYTES+40]; /* Sprites -> Cel 8x: index maps per sampl
 #define SPRITE_CEL_SCALE 8 /* the packs' cel scale, for the cache budget estimate (the decoder accepts any) */
 typedef struct { uint64_t texel; int part, w, h, limit; } SpriteCel;
 typedef struct { int disc, field, npc, part; } SpriteNpc;
-static SpriteCel* spriteCels; static int spriteCelCount;
+static SpriteCel* spriteCels; static int spriteCelCount; static int* spriteCelByKey;
 static SpriteNpc* spriteNpcs; static int spriteNpcCount;
 static char (*spritePartNames)[SPRITE_PART_NAME]; static int spritePartCount;
+typedef struct { uint32_t* colors; uint64_t hash; uint16_t size; } OwnedPalette;
+static OwnedPalette* ownedPalettes; static int ownedPaletteCount, ownedPaletteCap;
+static const uint32_t** partPalettes; static uint16_t* partPaletteSize; static int partPaletteCount;
+static uint64_t ownedPaletteHash(const uint32_t* c, int size) {
+    uint64_t h = UINT64_C(0xcbf29ce484222325) ^ (uint64_t)size;
+    for (int i = 0; i < size; ++i) h = (h ^ c[i]) * UINT64_C(0x100000001b3);
+    return h;
+}
+static const uint32_t* ownedPaletteIntern(const uint32_t* colors, int size) {
+    if (!colors || size < 16 || size > 256) return NULL;
+    uint64_t h = ownedPaletteHash(colors, size);
+    for (int i = 0; i < ownedPaletteCount; ++i)
+        if (ownedPalettes[i].size == (uint16_t)size && ownedPalettes[i].hash == h &&
+            !memcmp(ownedPalettes[i].colors, colors, (size_t)size * sizeof(uint32_t)))
+            return ownedPalettes[i].colors;
+    if (ownedPaletteCount == ownedPaletteCap) {
+        int more = ownedPaletteCap ? ownedPaletteCap * 2 : 16;
+        OwnedPalette* grown = realloc(ownedPalettes, (size_t)more * sizeof(*grown));
+        if (!grown) return NULL;
+        ownedPalettes = grown; ownedPaletteCap = more;
+    }
+    uint32_t* copy = malloc((size_t)size * sizeof(uint32_t));
+    if (!copy) return NULL;
+    memcpy(copy, colors, (size_t)size * sizeof(uint32_t));
+    ownedPalettes[ownedPaletteCount++] = (OwnedPalette){copy, h, (uint16_t)size};
+    return copy;
+}
+static void ownedPalettesFree(void) {
+    for (int i = 0; i < ownedPaletteCount; ++i) free(ownedPalettes[i].colors);
+    free(ownedPalettes); ownedPalettes = NULL; ownedPaletteCount = ownedPaletteCap = 0;
+}
 static char spriteRoot[PATH_BYTES]; /* the folder holding pack.ini and the version directory */
 static size_t preloadPending;       /* bytes of queued preloads not installed yet (estimated at SPRITE_CEL_SCALE) */
 static int spritePreloadOn=1, spriteReportArmed;
@@ -275,6 +306,32 @@ static int packReadLine(PackReader* r, char* line, size_t size) {
     line[n]=0;
     return 1;
 }
+/* Strict line reader for palette records: reports truncation and embedded NUL bytes. */
+static int packReadLineStrict(PackReader* r, char* line, size_t size, int* truncated, int* hasNul) {
+    size_t n=0;
+    if (truncated) *truncated=0;
+    if (hasNul) *hasNul=0;
+    for (;;) {
+        if (r->next==r->end) {
+            size_t bytes=fread(r->data,1,sizeof(r->data),r->file);
+            if (!bytes) {
+                if (!n || ferror(r->file)) return 0;
+                break;
+            }
+            r->next=r->end ? r->data : packTextStart(r->data,bytes);
+            r->end=r->data+bytes;
+            continue;
+        }
+        char c=*r->next++;
+        if (r->skipLF) { r->skipLF=0; if (c=='\n') continue; }
+        if (c=='\r' || c=='\n') { r->skipLF=c=='\r'; break; }
+        if (c=='\0') { if (hasNul) *hasNul=1; continue; }
+        if (n+1<size) line[n++]=c;
+        else if (truncated) *truncated=1;
+    }
+    line[n]=0;
+    return 1;
+}
 static void metadata(void) {
     char path[sizeof(dir)+32], data[8193];
     snprintf(path,sizeof(path),"%s/pack.ini",dir);
@@ -341,7 +398,7 @@ static struct { uint64_t key; uint8_t valid, found, a, b, c, e; } probeMemo[CELL
 #define POSE_HASH 8192
 #define POSE_BYTES (512u * 1024u * 1024u)     /* default; the sprite pack's pack.ini cache_mb */
 #define POSE_THREADS 4                        /* at most; a quarter of the logical cores (a Lahan room's 1900 poses in ~25 vblanks) */
-typedef struct { int status; SpritePose pose; uint8_t* indices; } PoseRead; /* status 1 loaded, 0 no .pose, -1 invalid */
+typedef struct { int status; SpritePose pose; uint8_t* indices; uint32_t* ownPalette; } PoseRead; /* status 1 loaded, 0 no .pose, -1 invalid */
 /* Each directed pair owns one motion field, or two when there is a real
  * middle drawing. Only materialise fractions the game has actually drawn. */
 typedef struct PosePhase {
@@ -464,40 +521,153 @@ static int poseCornersValid(const SpritePose* p) {
         if (!(p->a[i]>=-POSE_CORNER && p->a[i]<=POSE_CORNER && p->b[i]>=-POSE_CORNER && p->b[i]<=POSE_CORNER)) return 0;   /* a NaN too */
     return 1;
 }
+/* Parse 15..255 six-digit hex RGB entries for indices 1..N (index 0 stays transparent). */
+static int parseHexPalette(const char* s, uint32_t out[256], int* outSize) {
+    out[0] = 0;
+    int n = 0;
+    for (;;) {
+        while (*s && isspace((unsigned char)*s)) ++s;
+        if (!*s) break;
+        if (n >= 255) return 0;
+        if (*s == '#') ++s;
+        uint32_t rgb = 0;
+        for (int k = 0; k < 6; ++k) {
+            unsigned char c = (unsigned char)s[k];
+            uint32_t d;
+            if (c >= '0' && c <= '9') d = (uint32_t)(c - '0');
+            else if (c >= 'a' && c <= 'f') d = (uint32_t)(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') d = (uint32_t)(c - 'A' + 10);
+            else return 0;
+            rgb = (rgb << 4) | d;
+        }
+        s += 6;
+        if (*s && !isspace((unsigned char)*s)) return 0;
+        uint32_t r = (rgb >> 16) & 255u, g = (rgb >> 8) & 255u, b = rgb & 255u;
+        out[++n] = r | (g << 8) | (b << 16) | (255u << 24);
+    }
+    if (n < 15) return 0;
+    *outSize = n + 1;
+    return 1;
+}
+static int celKeyOrder(const void* x, const void* y) {
+    uint64_t a = spriteCels[*(const int*)x].texel, b = spriteCels[*(const int*)y].texel;
+    return a < b ? -1 : a > b;
+}
+/* Resolve an owned cel palette across all parts owning `texel`. Require full
+ * agreement when multiple actors share a cel key; reject ambiguous overrides. */
+static const uint32_t* spriteCelPalette(uint64_t texel, int* outSize) {
+    if (outSize) *outSize = 0;
+    if (!spriteCelByKey || !spriteCelCount || !partPalettes) return NULL;
+    int lo = 0, hi = spriteCelCount;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (spriteCels[spriteCelByKey[mid]].texel < texel) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo >= spriteCelCount || spriteCels[spriteCelByKey[lo]].texel != texel) return NULL;
+    const uint32_t* found = NULL;
+    int foundSz = 0, missing = 0;
+    for (int i = lo; i < spriteCelCount && spriteCels[spriteCelByKey[i]].texel == texel; ++i) {
+        int p = spriteCels[spriteCelByKey[i]].part;
+        const uint32_t* pal = (p >= 0 && p < SPRITE_PARTS && partPaletteSize[p]) ? partPalettes[p] : NULL;
+        int sz = pal ? (int)partPaletteSize[p] : 0;
+        if (!pal) { missing = 1; continue; }
+        if (!found) { found = pal; foundSz = sz; }
+        else if (found != pal || foundSz != sz) return NULL; /* conflicting owners */
+    }
+    if (!found || missing) return NULL;
+    if (outSize) *outSize = foundSz;
+    return found;
+}
+static const uint32_t* spritePosePartPalette(uint64_t key, int* outSize) {
+    if (outSize) *outSize = 0;
+    if (!spritePoseByKey || !spritePoseCount || !partPalettes) return NULL;
+    int lo = 0, hi = spritePoseCount;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (spritePoses[spritePoseByKey[mid]].key < key) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo >= spritePoseCount || spritePoses[spritePoseByKey[lo]].key != key) return NULL;
+    const uint32_t* found = NULL;
+    int foundSz = 0, missing = 0;
+    for (int i = lo; i < spritePoseCount && spritePoses[spritePoseByKey[i]].key == key; ++i) {
+        int p = spritePoses[spritePoseByKey[i]].part;
+        const uint32_t* pal = (p >= 0 && p < SPRITE_PARTS && partPaletteSize[p]) ? partPalettes[p] : NULL;
+        int sz = pal ? (int)partPaletteSize[p] : 0;
+        if (!pal) { missing = 1; continue; }
+        if (!found) { found = pal; foundSz = sz; }
+        else if (found != pal || foundSz != sz) return NULL;
+    }
+    if (!found || missing) return NULL;
+    if (outSize) *outSize = foundSz;
+    return found;
+}
 /* One pose's files (any thread: spriteDir is fixed while the loaders run). */
 static void poseRead(uint64_t key, PoseRead* r) {
     memset(r,0,sizeof(*r));
-    char path[sizeof(spriteDir)+64], line[160], name[17];
+    char path[sizeof(spriteDir)+64], line[4096], name[17];
     snprintf(name,sizeof(name),"%016" PRIx64,key);
     snprintf(path,sizeof(path),"%s/poses/%s.pose",spriteDir,name);
     PackReader in;
     if (!packReaderOpen(&in,path)) return;
-    SpritePose p={0}; int got=0;
-    while (packReadLine(&in,line,sizeof(line))) {
+    SpritePose p={0}; int got=0, badPal=0, seenPal=0, lineNo=0;
+    uint32_t palBuf[256]; int palSz=0;
+    int truncated=0, hasNul=0;
+    while (packReadLineStrict(&in,line,sizeof(line),&truncated,&hasNul)) {
+        ++lineNo;
+        if (truncated || hasNul) {
+            fprintf(stderr,"sprite pose: %s:%d: %s line\n",path,lineNo,hasNul?"NUL byte in":"truncated");
+            badPal=1; break;
+        }
         if (sscanf(line,"size %d %d",&p.w,&p.h)==2) got|=1;
         else if (sscanf(line,"quad %f %f %f %f %f %f",&p.a[0],&p.b[0],&p.a[1],&p.b[1],&p.a[2],&p.b[2])==6) got|=2;
+        else if (!strncmp(line,"palette",7) && (line[7]==' ' || line[7]=='\t')) {
+            if (seenPal || !parseHexPalette(line+8,palBuf,&palSz)) {
+                fprintf(stderr,"sprite pose: %s:%d: %s palette\n",path,lineNo,seenPal?"duplicate":"invalid");
+                badPal=1;
+            }
+            seenPal=1;
+        }
     }
     fclose(in.file);
     r->status=-1;
-    if (got!=3 || p.w<1 || p.h<1 || p.w>256 || p.h>256 || !poseCornersValid(&p)) { fprintf(stderr,"sprite pose: invalid %s\n",path); return; }
+    if (got!=3 || badPal || p.w<1 || p.h<1 || p.w>256 || p.h>256 || !poseCornersValid(&p)) { fprintf(stderr,"sprite pose: invalid %s\n",path); return; }
+    if (seenPal && palSz > 0) {
+        r->ownPalette = malloc((size_t)palSz * sizeof(uint32_t));
+        if (!r->ownPalette) return;
+        memcpy(r->ownPalette, palBuf, (size_t)palSz * sizeof(uint32_t));
+        p.paletteSize = palSz;
+    } else {
+        int partSz = 0;
+        const uint32_t* partPal = spritePosePartPalette(key, &partSz);
+        if (partPal && partSz > 0) { p.palette = partPal; p.paletteSize = partSz; }
+    }
     SDL_PathInfo info;
     int found=packPngFile(path,sizeof(path),spriteDir,"/poses/",name,".indices",&info);
     SDL_Surface* image=found>0?texturePackDecodePng(path,&info,p.w,p.h,&p.scale):NULL;
-    if (!image) { fprintf(stderr,"sprite pose: %s %s\n",found?"invalid":"missing",path); return; }
+    if (!image) { free(r->ownPalette); r->ownPalette=NULL; fprintf(stderr,"sprite pose: %s %s\n",found?"invalid":"missing",path); return; }
     size_t count=(size_t)image->w*image->h;
     uint8_t* idx=malloc(count); int ok=idx!=NULL;
+    int maxIdx = p.paletteSize > 0 ? p.paletteSize : 16;
     for (int y=0;ok && y<image->h;++y) for (int x=0;x<image->w;++x) {
         uint8_t* q=(uint8_t*)image->pixels+(size_t)y*image->pitch+x*4;
-        if (q[0]!=q[1] || q[0]!=q[2] || q[3]!=255 || q[0]>=16) { ok=0; break; }
+        if (q[0]!=q[1] || q[0]!=q[2] || q[3]!=255 || q[0]>=maxIdx) { ok=0; break; }
         idx[(size_t)y*image->w+x]=q[0];
     }
     SDL_DestroySurface(image);
-    if (!ok) { free(idx); fprintf(stderr,"sprite pose: invalid indices in %s\n",path); return; }
+    if (!ok) { free(idx); free(r->ownPalette); r->ownPalette=NULL; fprintf(stderr,"sprite pose: invalid indices in %s\n",path); return; }
     p.indices=idx; r->pose=p; r->indices=idx; r->status=1;
 }
 static void poseInstall(PoseSlot* s, PoseRead* r) {
     s->job=NULL;
-    if (r->status!=1) { s->state=2; return; }
+    if (r->status!=1) { free(r->ownPalette); r->ownPalette=NULL; s->state=2; return; }
+    if (r->ownPalette) {
+        const uint32_t* interned = ownedPaletteIntern(r->ownPalette, r->pose.paletteSize);
+        free(r->ownPalette); r->ownPalette=NULL;
+        if (!interned) { free(r->indices); r->indices=NULL; s->state=2; return; }
+        r->pose.palette = interned;
+    }
     s->pose=r->pose; s->pose.revision=newRevision(); r->indices=NULL;
     s->bytes=(size_t)s->pose.w*s->pose.h*s->pose.scale*s->pose.scale;
     poseBytes+=s->bytes; s->state=1; ++stats.poseLoads;
@@ -525,7 +695,7 @@ static void posesStop(void) {
     SDL_LockMutex(poseLock); poseQuit=1; SDL_BroadcastCondition(poseWake); SDL_UnlockMutex(poseLock);
     for (int i=0;i<POSE_THREADS;++i) if (poseThreads[i]) { SDL_WaitThread(poseThreads[i],NULL); poseThreads[i]=NULL; }
     poseQuit=0;
-    for (PoseJob* l[2]={poseTodo,poseDone}, **p=l; p<l+2; ++p) while (*p) { PoseJob* j=*p; *p=j->next; free(j->r.indices); free(j); }
+    for (PoseJob* l[2]={poseTodo,poseDone}, **p=l; p<l+2; ++p) while (*p) { PoseJob* j=*p; *p=j->next; free(j->r.indices); free(j->r.ownPalette); free(j); }
     poseTodo=poseDone=NULL; poseTodoTail=&poseTodo; SDL_SetAtomicInt(&poseReady,0); posePendingBytes=0;
 }
 /* The finished decodes, installed (game thread). */
@@ -537,7 +707,7 @@ static void posePoll(void) {
         posePendingBytes-=j->estimate<=posePendingBytes?j->estimate:posePendingBytes;
         PoseSlot* s=&poses[j->slot];
         if (s->state==3 && s->job==j && s->serial==j->serial) { poseInstall(s,&j->r); if (s->state==1) ++stats.poseLoader; }
-        free(j->r.indices); free(j);
+        free(j->r.indices); free(j->r.ownPalette); free(j);
     }
 }
 /* The pose loaders, started with the first poses queued; the number running. */
@@ -1089,7 +1259,9 @@ static int enqueue(Entry* e, const char* path, size_t estimate, int page) {
     }
     if (!running) return 0;
     Job* j=calloc(1,sizeof(*j)); if (!j) return 0;
-    j->slot=(int)(e-entries); j->serial=e->serial; j->key=e->texel; j->w=e->w; j->h=e->h; j->indexed=e->indexed; j->limit=e->limit;
+    int decLimit = e->limit;
+    if (e->indexed == 4) { int ps = 0; if (spriteCelPalette(e->texel, &ps) && ps > 0) decLimit = ps; }
+    j->slot=(int)(e-entries); j->serial=e->serial; j->key=e->texel; j->w=e->w; j->h=e->h; j->indexed=e->indexed; j->limit=decLimit;
     j->estimate=estimate; j->page=page; preloadPending+=estimate;
     snprintf(j->path,sizeof(j->path),"%s",path);
     SDL_LockMutex(jobLock);
@@ -1284,7 +1456,9 @@ static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, in
     Decoded dec; int found=0;
     uint64_t t0=cpuTimingOn||here?SDL_GetTicksNS():0;
     CPU_TIME_BEGIN(CPU_LOAD);
-    int decoded=decodeImage(path,w,h,indexed,limit,&dec,&found);
+    int decLimit = limit;
+    if (indexed == 4) { int ps = 0; if (spriteCelPalette(texel, &ps) && ps > 0) decLimit = ps; }
+    int decoded=decodeImage(path,w,h,indexed,decLimit,&dec,&found);
     CPU_TIME_END(CPU_LOAD);
     uint64_t ns=t0?SDL_GetTicksNS()-t0:0;
     if (here && !pageSyncAlways && !title) roomWaited(ns);   /* counted as a room wait (and its load time) */
@@ -1311,10 +1485,13 @@ static int spritePartIndex(const char* name, int add) {
     return spritePartCount++;
 }
 static void spriteIndexFree(void) {
-    free(spriteCels); free(spriteNpcs); free(spritePartNames); free(spritePoses); free(spritePoseByKey);
-    spriteCels=NULL; spriteNpcs=NULL; spritePartNames=NULL; spritePoses=NULL; spritePoseByKey=NULL;
+    free(spriteCels); free(spriteCelByKey); free(spriteNpcs); free(spritePartNames); free(spritePoses); free(spritePoseByKey);
+    free(partPalettes); free(partPaletteSize);
+    spriteCels=NULL; spriteCelByKey=NULL; spriteNpcs=NULL; spritePartNames=NULL; spritePoses=NULL; spritePoseByKey=NULL;
+    partPalettes=NULL; partPaletteSize=NULL; partPaletteCount=0;
     spriteCelCount=spriteNpcCount=spritePartCount=spritePoseCount=0;
     memset(partPoseFirst,0,sizeof(partPoseFirst)); memset(partPoseCount,0,sizeof(partPoseCount)); memset(partPoseRoom,0,sizeof(partPoseRoom));
+    ownedPalettesFree();
 }
 static int poseKeyOrder(const void* x, const void* y) {
     uint64_t a=spritePoses[*(const int*)x].key, b=spritePoses[*(const int*)y].key;
@@ -1378,7 +1555,57 @@ static void spriteIndexRead(void) {
         spriteCels[spriteCelCount++]=(SpriteCel){(uint64_t)key,part,w,h,depth==4?16:256};
     }
     if (in.file) fclose(in.file);
+    if (spriteCelCount) {
+        spriteCelByKey = malloc((size_t)spriteCelCount * sizeof(*spriteCelByKey));
+        if (spriteCelByKey) {
+            for (int i = 0; i < spriteCelCount; ++i) spriteCelByKey[i] = i;
+            qsort(spriteCelByKey, (size_t)spriteCelCount, sizeof(*spriteCelByKey), celKeyOrder);
+        }
+    }
     bad+=spritePosesRead();
+    snprintf(path,sizeof(path),"%s/palettes.tsv",spriteRoot);
+    if (packReaderOpen(&in,path)) {
+        char pline[4096];
+        int lineNo = 0, truncated = 0, hasNul = 0;
+        while (packReadLineStrict(&in,pline,sizeof(pline),&truncated,&hasNul)) {
+            ++lineNo;
+            if (truncated || hasNul) {
+                fprintf(stderr,"sprite packs: %s:%d: %s line ignored\n",path,lineNo,hasNul?"NUL byte in":"truncated");
+                ++bad; continue;
+            }
+            const char* s = pline;
+            while (*s && isspace((unsigned char)*s)) ++s;
+            if (*s == '#' || !*s) continue;
+            int nlen = 0;
+            if (sscanf(s,"%47s%n",name,&nlen)!=1 || !nlen) {
+                fprintf(stderr,"sprite packs: %s:%d: malformed part name\n",path,lineNo);
+                ++bad; continue;
+            }
+            int part=spritePartIndex(name,0);
+            if (part<0) continue;
+            uint32_t pal[256]; int palSz = 0;
+            if (!parseHexPalette(s+nlen,pal,&palSz)) {
+                fprintf(stderr,"sprite packs: %s:%d: invalid palette for %s\n",path,lineNo,name);
+                ++bad; continue;
+            }
+            if (!partPalettes) {
+                partPalettes = calloc(SPRITE_PARTS, sizeof(*partPalettes));
+                partPaletteSize = calloc(SPRITE_PARTS, sizeof(*partPaletteSize));
+                if (!partPalettes || !partPaletteSize) { free(partPalettes); free(partPaletteSize); partPalettes=NULL; partPaletteSize=NULL; break; }
+            }
+            const uint32_t* interned = ownedPaletteIntern(pal, palSz);
+            if (!interned) continue;
+            if (partPaletteSize[part] && (partPalettes[part] != interned || partPaletteSize[part] != (uint16_t)palSz)) {
+                fprintf(stderr,"sprite packs: %s:%d: conflicting duplicate palette for %s\n",path,lineNo,name);
+                partPalettes[part] = NULL; partPaletteSize[part] = 0;
+                ++bad; continue;
+            }
+            if (!partPaletteSize[part]) ++partPaletteCount;
+            partPalettes[part] = interned;
+            partPaletteSize[part] = (uint16_t)palSz;
+        }
+        fclose(in.file);
+    }
     snprintf(path,sizeof(path),"%s/npcs.tsv",spriteRoot);
     cap=0;
     if (packReaderOpen(&in,path)) {
@@ -1396,8 +1623,8 @@ static void spriteIndexRead(void) {
         }
         fclose(in.file);
     }
-    if (bad) fprintf(stderr,"sprite packs: %d lines of parts.tsv/npcs.tsv/poses.tsv ignored\n",bad);
-    if (!spriteNpcCount && !spritePoseCount) spriteIndexFree();   /* nothing a field could ask for */
+    if (bad) fprintf(stderr,"sprite packs: %d lines of parts.tsv/npcs.tsv/poses.tsv/palettes.tsv ignored\n",bad);
+    if (!spriteNpcCount && !spritePoseCount && !partPaletteCount) spriteIndexFree();   /* nothing a field or owned cel could ask for */
 }
 /* The cel's entry as its first draw would make it (lookup(d,4): the texel key, palette 0, the cell's
  * rectangle, the sheet's colours), queued for the loader thread. */
@@ -2012,6 +2239,11 @@ int texturePackFind(int library, uint64_t texel, uint64_t palette, int w, int h,
     if (!entryLoaded(e)) return 0;
     out->rgba=isIndexMap(e->indexed)?NULL:e->rgba; out->indices=isIndexMap(e->indexed)?e->indices:NULL;
     out->w=e->w; out->h=e->h; out->scale=e->scale; out->revision=e->loaded;
+    out->palette=NULL; out->paletteSize=0;
+    if (library==TEXTURE_FIND_CEL && out->indices) {
+        int ps=0; const uint32_t* pal=spriteCelPalette(texel,&ps);
+        if (pal && ps>0) { out->palette=pal; out->paletteSize=ps; }
+    }
     return 1;
 }
 int textureSpriteCelKnown(uint64_t key) { return textureSpriteCelEnabled() && cellKnown(key); }
@@ -2040,7 +2272,7 @@ const SpritePose* texturePoseGet(uint64_t key) {
     poseRead(key,&r);
     CPU_TIME_END(CPU_LOAD);
     if (cpuTimingOn && r.status) loadTimed(2,SDL_GetTicksNS()-t0);
-    poseInstall(s,&r); free(r.indices);
+    poseInstall(s,&r); free(r.indices); free(r.ownPalette);
     if (s->state!=1) return NULL;
     ++stats.poseSync; s->used=now;
     if (spriteLogOn()) fprintf(stderr,"sprite pose: %016" PRIx64 " decoded on the game thread (%s)\n",key,fresh?"not queued":"queued, not decoded yet");
@@ -2087,6 +2319,7 @@ const SpritePose* texturePoseFromCells(const PoseGroup* g) {
     if (!pixels) return NULL;
     /* sprite.c prepends each packet to the ordering table. Paint the
      * last submitted part first so the frontmost parts stay in front. */
+    const uint32_t* commonPal=NULL; int commonPalSize=0, sawOwned=0, sawLive=0;
     for (int i=g->n-1; i>=0; --i) {
         TextureRequest r=g->part[i].cell;
         if (!r.w) continue;
@@ -2096,9 +2329,20 @@ const SpritePose* texturePoseFromCells(const PoseGroup* g) {
             TexturePackImage image;
             if (texturePackFind(TEXTURE_FIND_CEL,keys[i],0,r.w,r.h,16,&image)!=1 ||
                 !image.indices || image.scale!=MOTION_SCALE) { free(pixels); return NULL; }
+            if (image.palette && image.paletteSize>0) {
+                if (sawLive || (sawOwned && (commonPal!=image.palette || commonPalSize!=image.paletteSize))) {
+                    free(pixels); return NULL;
+                }
+                commonPal=image.palette; commonPalSize=image.paletteSize; sawOwned=1;
+            } else {
+                if (sawOwned) { free(pixels); return NULL; }
+                sawLive=1;
+            }
             data=image.indices;
             scale=MOTION_SCALE;
         } else {
+            if (sawOwned) { free(pixels); return NULL; }
+            sawLive=1;
             const DecodedTexture* d=textureCacheGet(r);
             if (!d || d->paletteSize!=16 || !d->texels) { free(pixels); return NULL; }
             data=d->texels;
@@ -2114,7 +2358,7 @@ const SpritePose* texturePoseFromCells(const PoseGroup* g) {
             }
         }
     }
-    s->pose=(SpritePose){w,h,MOTION_SCALE,{left,right,left},{top,top,bottom},pixels,newRevision()};
+    s->pose=(SpritePose){w,h,MOTION_SCALE,{left,right,left},{top,top,bottom},pixels,newRevision(),commonPal,commonPalSize};
     s->bytes+=area; poseBytes+=area;
     if (poseBytes>posePeak) posePeak=poseBytes;
     s->used=poseNow();
@@ -2172,7 +2416,8 @@ const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, un
         motionTrack(flow->grid,a,b,w,h);
         s->flow[leg]=flow;
     }
-    motionDraw(f->pixels,w,h,flow->grid,t<0.5f?a:b,t);
+    const SpritePose* src = t<0.5f?a:b;
+    motionDraw(f->pixels,w,h,flow->grid,src,t);
     /* The middle drawing already names its foot in B's frame. The caller
      * supplies A's travel separately for each actor and facing. */
     const SpritePose* end=&dest->pose;
@@ -2184,7 +2429,7 @@ const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, un
         y+=weight*(mid->b[2]-y);
     }
     x-=sx*w*0.5f; y+=sy*(MOTION_PAD-h);
-    f->pose=(SpritePose){w,h,MOTION_SCALE,{x,x+sx*w,x},{y,y,y+sy*h},f->pixels,newRevision()};
+    f->pose=(SpritePose){w,h,MOTION_SCALE,{x,x+sx*w,x},{y,y,y+sy*h},f->pixels,newRevision(),src->palette,src->paletteSize};
     f->step=step; f->ticks=ticks;
     f->next=flow->phases; flow->phases=f;
     s->bytes+=bytes; poseBytes+=bytes; motionBytes+=bytes;
@@ -2324,20 +2569,27 @@ int textureSpriteCelSample(const DecodedTexture* d, TextureRequest patch, int fi
 }
 static int sampleEntry(const DecodedTexture* d, Entry* e, TextureRequest patch, int filter, TextureSample* out) {
     int idx=isIndexMap(e->indexed);
+    int celPalSize = 0;
+    const uint32_t* rawCelPal = (idx && e->indexed == 4) ? spriteCelPalette(e->texel, &celPalSize) : NULL;
+    static uint32_t celPalScratch[256];
+    TextureClutPolicy pol = rawCelPal ? textureClutPolicy(d) : (TextureClutPolicy){0};
+    const uint32_t* celPal = rawCelPal ? textureApplyClutPolicy(rawCelPal, celPalSize, pol, celPalScratch) : NULL;
+    uint64_t celPolicyKey = rawCelPal ? (UINT64_C(0xC001CA0100000000) ^ e->texel ^
+        ((uint64_t)pol.flashRgba << 3) ^ ((uint64_t)pol.uniformStp << 1) ^ (uint64_t)pol.allClear) : 0;
     if (gpuKeeps && !(filter==TEXTURE_FILTER_EDGE && e->scale==1)) {
         /* the whole image, kept on the GPU once uploaded; an index map is
-         * coloured there with the live CLUT (no crops, no recolouring) */
+         * coloured there with the live CLUT (or its owned palette override) */
         ++stats.draws;
         if (idx)
-            *out=(TextureSample){NULL,e->loaded,d->request.u,d->request.v,e->w,e->h,e->scale,e->indices,1};
+            *out=(TextureSample){NULL,e->loaded,d->request.u,d->request.v,e->w,e->h,e->scale,e->indices,1,0,celPal,celPal?celPalSize:0};
         else
-            *out=(TextureSample){e->rgba,e->loaded,d->request.u,d->request.v,e->w,e->h,e->scale,NULL,1};
+            *out=(TextureSample){e->rgba,e->loaded,d->request.u,d->request.v,e->w,e->h,e->scale,NULL,1,0,NULL,0};
         return 1;
     }
     size_t full=(size_t)e->w*e->h*e->scale*e->scale;
     if (full>CROP_FROM && (size_t)patch.w*patch.h*2<=(size_t)e->w*e->h &&
         !(filter==TEXTURE_FILTER_EDGE && e->scale==1)) {
-        uint64_t palette=idx?d->paletteKey:0;
+        uint64_t palette=idx?(celPal?celPolicyKey:d->paletteKey):0;
         Crop* c=NULL; Crop* victim=&crops[0];
         for (int i=0;i<CROP_SLOTS;++i) {
             Crop* k=&crops[i];
@@ -2364,9 +2616,15 @@ static int sampleEntry(const DecodedTexture* d, Entry* e, TextureRequest patch, 
                 uint8_t* dst=c->rgba+(size_t)y*cw*4;
                 if (!idx) { memcpy(dst,e->rgba+at*4,(size_t)cw*4); continue; }
                 for (int x=0;x<cw;++x,dst+=4) {
-                    uint16_t word=d->palette[e->indices[at+x]];
-                    for (int k=0;k<3;++k) { int v=(word>>(k*5))&31; dst[k]=(uint8_t)((v<<3)|(v>>2)); }
-                    dst[3]=word==0?0:word&0x8000?128:255;
+                    if (celPal) {
+                        uint8_t ci=e->indices[at+x];
+                        uint32_t w=ci<celPalSize?celPal[ci]:0;
+                        dst[0]=(uint8_t)w; dst[1]=(uint8_t)(w>>8); dst[2]=(uint8_t)(w>>16); dst[3]=(uint8_t)(w>>24);
+                    } else {
+                        uint16_t word=d->palette[e->indices[at+x]];
+                        for (int k=0;k<3;++k) { int v=(word>>(k*5))&31; dst[k]=(uint8_t)((v<<3)|(v>>2)); }
+                        dst[3]=word==0?0:word&0x8000?128:255;
+                    }
                 }
             }
             c->loaded=e->loaded; c->palette=palette; c->u=patch.u; c->v=patch.v; c->w=patch.w; c->h=patch.h;
@@ -2374,19 +2632,26 @@ static int sampleEntry(const DecodedTexture* d, Entry* e, TextureRequest patch, 
         }
         c->touched=++cropClock;
         ++stats.draws;
-        *out=(TextureSample){c->rgba,c->revision,c->u,c->v,c->w,c->h,e->scale,NULL,0};
+        *out=(TextureSample){c->rgba,c->revision,c->u,c->v,c->w,c->h,e->scale,NULL,0,0,NULL,0};
         return 1;
     }
     if (idx && !entryRgba(e)) return 0;
-    if (idx && (e->livePalette!=d->paletteKey || e->revision==0 || !e->livePalette)) {
+    uint64_t livePalKey = celPal ? celPolicyKey : d->paletteKey;
+    if (idx && (e->livePalette!=livePalKey || e->revision==0 || !e->livePalette)) {
         size_t count=(size_t)e->w*e->h*e->scale*e->scale;
         for (size_t i=0;i<count;++i) {
-            uint16_t word=d->palette[e->indices[i]];
             uint8_t* p=e->rgba+i*4;
-            for (int k=0;k<3;++k) { int c=(word>>(k*5))&31; p[k]=(uint8_t)((c<<3)|(c>>2)); }
-            p[3]=word==0?0:word&0x8000?128:255;
+            if (celPal) {
+                uint8_t ci=e->indices[i];
+                uint32_t w=ci<celPalSize?celPal[ci]:0;
+                p[0]=(uint8_t)w; p[1]=(uint8_t)(w>>8); p[2]=(uint8_t)(w>>16); p[3]=(uint8_t)(w>>24);
+            } else {
+                uint16_t word=d->palette[e->indices[i]];
+                for (int k=0;k<3;++k) { int c=(word>>(k*5))&31; p[k]=(uint8_t)((c<<3)|(c>>2)); }
+                p[3]=word==0?0:word&0x8000?128:255;
+            }
         }
-        e->livePalette=d->paletteKey; e->revision=newRevision(); ++stats.recolours;
+        e->livePalette=livePalKey; e->revision=newRevision(); ++stats.recolours;
     }
     if (filter==TEXTURE_FILTER_EDGE && e->scale==1) {
         DecodedTexture replacement=*d; replacement.rgba=e->rgba; replacement.revision=e->revision;
@@ -2395,6 +2660,6 @@ static int sampleEntry(const DecodedTexture* d, Entry* e, TextureRequest patch, 
         return ok;
     }
     ++stats.draws;
-    *out=(TextureSample){e->rgba,e->revision,d->request.u,d->request.v,e->w,e->h,e->scale,NULL,0};
+    *out=(TextureSample){e->rgba,e->revision,d->request.u,d->request.v,e->w,e->h,e->scale,NULL,0,0,NULL,0};
     return 1;
 }
