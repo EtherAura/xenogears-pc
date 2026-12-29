@@ -4,9 +4,11 @@
 /* Internals shared by the files of port/src/gpu. */
 
 #include <stdint.h>
+#include <stdio.h>
 
 #include "gpu.h"
 #include "autores.h"
+#include "displayread.h"
 #include "scene_cover.h"
 #include "scene_range.h"
 #include "scene_span.h"
@@ -262,7 +264,12 @@ void gvkPresent(const GpuDisplay* d, uint32_t vblank);
  * the menu drawn over it (port/src/ui); shot: also write it as <shot>.png in
  * the present dump directory (dumpPresentNamed). */
 void gvkPresentMenu(const GpuDisplay* d, uint32_t vblank, const char* shot);
+void gvkMenuPicture(const DisplayPicture* picture); /* the next gvkPresentMenu shows it for the game's (displayread.h) */
+int gvkMenuPictureMissed(void);                     /* 1: it could not, and showed the game's own */
 int gvkCaptureMenu15(const GpuDisplay* d, uint16_t* pixels, int w, int h);
+int gvkCaptureGame15(const GpuDisplay* d, uint16_t* pixels, int w, int h);
+/* gpuPictureTake's work (gpu.h). vblank: the picture's, as gvkPresent has it. */
+uint8_t* gvkPictureTake(const GpuDisplay* d, uint32_t vblank, int times, int* w, int* h);
 /* The wide target (wide.c): triangles drawn into it, after the current
  * batch's VRAM draws (coordinates in the target; texels from VRAM, or from
  * the target itself where GpuVertex.wideTex says so). */
@@ -452,6 +459,7 @@ void gvkHiMovieZoom(VRect src, VRect dst, double zoom, double centreY, int displ
 /* Read hi-res pixels (x, y, w, h in the copy's pixels) of the copy of VRAM
  * (wide 0) or of the wide target (1), waiting; 0 if it cannot. */
 int gvkHiRead(int wide, uint32_t* dst, int x, int y, int w, int h);
+void gvkHiReadTrim(void); /* give back what reading a whole picture took */
 /* How wide the copy of the wide target is now (1x columns). */
 int gvkHiWideWidth(void);
 int gvkHiWideHeight(void);
@@ -470,6 +478,8 @@ typedef struct {
     int timingActive, pending, pendingFor, failedAt, bare;
 } HiresPolicy;
 HiresPolicy hiresPolicy(void);
+int hiresLimit(int n, int side, uint64_t heap, int cols, int allocated, int interlock, int fixed, int failedAt);
+int hiresPhotoActive(void); /* drawing a larger picture off screen */
 /* At each vblank, after the present pass (target: the window's size). */
 void hiresVBlank(const GpuDisplay* d, int targetW, int targetH);
 int hiresStartupScale(void); /* fixed scale after device limits, or 0 until the window determines it */
@@ -769,6 +779,10 @@ int presentTvColor(float* block);
  * one is showing, goes to bits (at most cap words; the caller places it and
  * sets osdBase); returns its size in words, else 0. */
 int presentConstants(const GpuDisplay* d, int w, int h, PresentConstants* pc, uint32_t* bits, int cap);
+/* For a file: fit the whole target to the limits, then cut off the bars.
+ * Returns the visible size and moves the constants to its top left. */
+int presentPictureLayout(const GpuDisplay* d, int w, int h, int times, int maxW, int maxH,
+                         int maxPixels, PresentConstants* pc, int size[2]);
 /* Once per vblank (the note's timer). */
 void presentVBlank(void);
 
@@ -836,6 +850,8 @@ typedef struct WidePacket {
     unsigned interfaceArt : 1;
     unsigned figure : 1; /* not the room's scenery (wideFigurePrim) */
     unsigned backdrop : 1; /* part of the scene's flat backdrop (pcSceneBackdrop) */
+    unsigned turnBox : 1; /* pcTurnBoxPrim: flat rectangle in the turn order column */
+    unsigned turnLeft : 2, turnTop : 2, turnRight : 2, turnBottom : 2; /* thirds of a pixel */
     int geometry;   /* PC_GEOMETRY_*; independent of aspect and wide flags */
     int geometryAbr; /* 0 inherit, 1..4 private untextured blend mode */
     int poseGroup;   /* 1 + the actor's part group (pcSpritePosePart), else 0 */
@@ -959,11 +975,14 @@ void gpuDrawIssued(void);
 void gpuHostWrite(void);
 /* What the display shows now (the last PutDispEnv and SetDispMask). */
 const GpuDisplay* gpuDisplay(void);
+uint32_t gpuPictureVBlank(void); /* the same clock as the presentation dumps */
 int gpuCapturing(void);
 
 /* ---- dump.c ------------------------------------------------------------- */
 
 int pngWrite(const char* path, int w, int h, const uint8_t* rgb);
+/* The same writer on a file already opened exclusively. The caller closes it. */
+int pngWriteFile(FILE* f, const char* path, int w, int h, const uint8_t* rgb);
 void dumpInit(void);
 void dumpVBlank(const GpuDisplay* d, uint32_t vblank);
 /* VRAM into the dump directory as vram_<vblank>.png/.bin. */

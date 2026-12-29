@@ -13,6 +13,7 @@
 #include "worldmap/worldmap.h"
 #include "pc_gameplay.h"
 #include "pc_interpolation.h"
+#include "pc_photo.h"
 #include "pc_scene.h"
 #include "pc_camera.h"
 #include "pc_speedup.h"
@@ -426,11 +427,13 @@ void worldmapMainLoop(void) {
     sWorldmapRenderingStruct* rs;
 
 #ifdef PLATFORM_PC
+    s32 decide;
     if (pcResumeAt() == PC_SAFE_WORLDMAP) {
         pcResumeDone(); /* every frame's state is the module's: nothing to take back */
         goto frameTop;
     }
     if (PC_SAFE_MODE(pcResumeAt()) == PC_SAFE_MODE(PC_SAFE_WORLDMAP) && pcResumeMenu()) {
+        decide = 1;
         goto worldmapMenu; /* a menu loop's safe point: the frame's menu call goes on */
     }
 #endif
@@ -463,6 +466,7 @@ void worldmapMainLoop(void) {
             VSync(0);
         }
         CdSync(1, worldmapStreamingCDSyncStatus);
+        PC_ONLY(pcPhotoPoint(PC_PHOTO_WORLDMAP));
         rs = &worldmapRenderingStructs[0];
         if (pCurrentWorldmapRenderingStruct == rs) {
             rs++;
@@ -477,13 +481,22 @@ void worldmapMainLoop(void) {
                                   rs->m0_DrawEnv.clip.w, rs->m0_DrawEnv.clip.h);
 #endif
         clearShapeTransfertTableEntry(worldmapOddOrEven);
+        PC_ONLY(pcPhotoWorldSprites());
         uploadCharacterSprites();
         callAllWorlmapObjects();
         DrawSync(0);
         VSync(2);
+#ifdef PLATFORM_PC
+        decide = !pcPhotoDrawing();
+        if (decide) checkSoftReboot();
+#else
         checkSoftReboot();
+#endif
         PutDispEnv(&pCurrentWorldmapRenderingStruct->m5C_DispEnv);
         PutDrawEnv(&pCurrentWorldmapRenderingStruct->m0_DrawEnv);
+#ifdef PLATFORM_PC
+        if (decide) {
+#endif
         if (gearSwitchDisabled == 0 && worldmapGearTogglePressed != 0 && worldmapFadeRunning == 0 && worldmapExitVar2 == 0 && worldmapExitVar0 == -1 &&
             worldmapExitVar1 == worldmapExitVar0 && continueWorldmapLoop != 0 && worldmapEncounterTriggered == 0) {
             worldmapGearTogglePressed = 0;
@@ -589,13 +602,24 @@ void worldmapMainLoop(void) {
         } else {
             worldmapExitVar2 = 0;
         }
+#ifdef PLATFORM_PC
+        }
+#endif
         shapeTransfert();
+#ifdef PLATFORM_PC
+        if (decide) {
+#endif
         updateWorldmapTexAnims1();
         updateWorldmapTexAnims2();
+#ifdef PLATFORM_PC
+        }
+#endif
         SetGeomOffset(0xA0, worldmapGeometryOffsetY);
 #ifdef PLATFORM_PC
+        if (pcPhotoDrawing()) TermPrim(&pCurrentWorldmapRenderingStruct->m70_OT[0]);
         pcDrawSceneOTag(&pCurrentWorldmapRenderingStruct->m70_OT[0x3FF], &pCurrentWorldmapRenderingStruct->m70_OT[0]);
         pcInterpolationFrameEnd();
+        pcPhotoDrawn(&worldmapRenderingStructs[!worldmapOddOrEven].m5C_DispEnv);
 #else
         DrawOTag(&pCurrentWorldmapRenderingStruct->m70_OT[0x3FF]);
 #endif
@@ -620,6 +644,9 @@ s32 worldmap_taskGround_init(s32 index) {
 
 s32 worldmap_taskGround_update(s32 index) {
     SVECTOR unused; /* retail frame keeps 8 unused bytes */
+#ifdef PLATFORM_PC
+    PcPhotoWorld photo;
+#endif
 
     if (worldmapMatrixMode == 0) {
 #ifdef PLATFORM_PC
@@ -634,6 +661,7 @@ s32 worldmap_taskGround_update(s32 index) {
     } else {
         setupWorldmapMatrix2(&worldmapCameraVector);
     }
+    PC_ONLY(pcPhotoWorldBegin(&photo));
     updateWorldmapParticleEmitters();
     drawWorlmapPolyFT4Array1();
     worldmapDrawSpriteActors();
@@ -652,6 +680,11 @@ s32 worldmap_taskGround_update(s32 index) {
     drawWorldmapSkyCloudBand();
     drawWorldmapSkyGradient();
     drawWorldmapClouds();
+#ifdef PLATFORM_PC
+    if (pcPhotoDrawing()) {
+        pcPhotoWorldEnd(&photo);
+    } else
+#endif
     if (gameState.m1842_disableWorldmapMinimap == 0) {
         worldmapRenderMinimap();
     }

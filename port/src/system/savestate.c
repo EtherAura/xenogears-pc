@@ -40,6 +40,7 @@
 #endif
 
 #include "common.h"
+#include "field/field.h"
 #include "main/game_state.h"
 #include "../card/card.h"
 #include "../cd/cd.h"
@@ -49,6 +50,8 @@
 #include "cputime.h"
 #include "gamedata.h"
 #include "gamestack.h"
+#include "gametext.h"
+#include "matchwait.h"
 #include "release.h"
 #include "statecodec.h"
 #include "statefile.h"
@@ -84,9 +87,11 @@ unsigned char* portHeapEnd(void);
 int portSavedModuleOnHeap(void);
 int portModuleTouched(int index) __attribute__((weak));
 void portModuleTouchAll(void) __attribute__((weak));
+#pragma weak matchWaitFrame /* matchwait.h (this file's tests have no matches) */
 int32_t portOverlayCd(void);
 void cardImageStateIo(XgState* s);
 extern u8 g_playTimeHours, g_playTimeMinutes, g_playTimeSeconds;
+extern u8 kernelAndFieldStatesSynced; /* src/field: 1 while gameState holds the next/loaded field before initField */
 extern s16 musicStatusFlag; /* the sound driver's (src/main/sound.c): 0 before initSoundSystem and after its shutdown */
 
 extern unsigned char pcScratchpad[]; /* system/memory.c: the PS1 scratchpad (include/common.h PSX_SCRATCH) */
@@ -696,7 +701,8 @@ typedef struct {
 static const Part parts[] = {
     {"hw", hwStateIo},           {"api", apiStateIo},         {"etc", etcStateIo},
     {"libc", libcStateIo},       {"pad", padStateIo},         {"memory", memoryStateIo},
-    {"gameplay", gameplayStateIo}, {"gauntlet", gauntletStateIo}, {"gameid", gameIdStateIo}, {"arena", arenaStateIo},
+    {"gameplay", gameplayStateIo}, {"gauntlet", gauntletStateIo}, {"bosslevel", bossLevelStateIo},
+    {"gameid", gameIdStateIo},   {"arena", arenaStateIo},
     {"options", optionsStateIo}, {"gte", gteStateIo},         {"libgte", libgteStateIo},
     {"card", cardStateIo},       {"cardimage", cardImageStateIo}, {"spu", spuStateIo},
     {"spucore", spuCoreStateIo}, {"spucd", spuCdStateIo},     {"drive", driveStateIo},
@@ -977,6 +983,28 @@ void stateFillHeader(StateHeader* h, size_t bodySize, const uint8_t* body) {
     h->bodyHash = body != NULL ? stateHash(body, bodySize, 0) : 0;
 }
 
+void stateFillAbout(StateAbout* about) {
+    /* Even outside the field, its id still says which room or world map
+     * the game left. The field copies its variables back on leaving,
+     * kernelAndFieldStatesSynced stays 1 after Continue or a field change
+     * until initFieldData copies m1930_fieldVarsBackup into fieldVars, and
+     * portResetGameMode(1) zeroes fieldVars, kernelAndFieldStatesSynced and
+     * rawFieldScriptData until initFieldData finishes that copy. */
+    int mode;
+    stateMadeIn(1, gameState.m231A_fieldID, &mode, &about->room);
+    about->step = portGameMode() == 1 && rawFieldScriptData != NULL && kernelAndFieldStatesSynced != 1
+                      ? fieldVars[0]
+                      : gameState.m1930_fieldVarsBackup[0];
+    unsigned mask = gameState.m1D30_partyMemberBitField & gameState.m1D32_partyFrameMask & 0x7FFu;
+    for (int i = 0; i < 3; i++) {
+        unsigned member = gameState.m1D34_currentParty[i];
+        int level = member < 11 && ((mask >> member) & 1u) ? gameState.m26C_party[member].m62_Level : 0;
+        int present = level >= 1 && level <= 99;
+        about->party[i] = present ? (int)member : -1;
+        about->level[i] = present ? level : 0;
+    }
+}
+
 static uint8_t expand5(unsigned v) {
     return (uint8_t)(v << 3 | v >> 2);
 }
@@ -1124,7 +1152,7 @@ static void loadedHooks(uint64_t dumpFrames) {
     mouseStateLoaded();
     mouseBattleStateLoaded();
     rumbleGameStateLoaded();
-    wideRoomClear();
+    if (!photoActive()) wideRoomClear(); /* a photo keeps the same room, even as it fades out */
     spuOutputStateLoaded(dumpFrames);
     gpuStateLoaded();
     dumpStateLoaded();
@@ -1479,27 +1507,38 @@ int statePhotoTake(void) {
     photoCopy.body = stateCapture(&size, 0);
     if (!photoCopy.body) return 0;
     stateFillHeader(&photoCopy.header, size, photoCopy.body);
+    gameTextNotesKeep();
     return 1;
 }
 
 void statePhotoPutBack(void) {
     restore(&photoCopy.header, photoCopy.body, 0);
+    gameTextNotesBack();
 }
 
 void statePhotoDrop(void) {
     free(photoCopy.body);
     photoCopy.body = NULL;
+    rewindPhotoEnd();
 }
 
 /* Show a note after two seconds of waiting for a safe point. */
 #define SAFE_WAIT 120
+
+int netplayWaiting(void) __attribute__((weak)); /* netplay.c, absent from standalone tools */
+int portDebugMenuActive(void) __attribute__((weak)); /* options.c, absent from standalone tools */
+void portDebugMenuClear(void) __attribute__((weak)); /* options.c, absent from standalone tools */
+
+static int sessionBusy(void) {
+    return (netplayActive && netplayActive()) || (netplayWaiting && netplayWaiting());
+}
 
 int stateAvailable(const char** why) {
     if (req.kind == REQ_PHOTO) {
         if (why) *why = "Save states are off";
         return 0;
     }
-    if (netplayActive != NULL && netplayActive()) {
+    if (sessionBusy()) {
         /* Both players' games must stay the same: neither side jumps alone. */
         if (why) *why = "Save states are off during an online session";
         return 0;
@@ -1508,6 +1547,10 @@ int stateAvailable(const char** why) {
         /* The game the match came from waits in memory; a state of the match loaded later would have
          * no game to go back to, a state of before it would leave the match without it. */
         if (why) *why = "Save states are off while your game is suspended for an extra mode";
+        return 0;
+    }
+    if (portDebugMenuActive != NULL && portDebugMenuActive()) {
+        if (why) *why = "Save states are off in the Debug menu";
         return 0;
     }
 #if defined(__x86_64__) || defined(__aarch64__)
@@ -1531,6 +1574,10 @@ int stateBusy(void) {
 
 int stateRestartAvailable(const char** why) {
     if (why) *why = NULL;
+    if (sessionBusy()) {
+        if (why) *why = "Not in an online session's window.";
+        return 0;
+    }
     if (stateKept()) {
         if (why) *why = "Return to your game before starting another extra mode.";
         return 0;
@@ -1829,6 +1876,26 @@ void stateRequestDropSave(int slot) {
     }
 }
 
+void stateSoftReset(void) {
+    /* A waiting host still plays locally. Once both sides agree, REQ_RESTART
+     * protects the handoff until the match starts. */
+    if ((netplayActive && netplayActive()) || req.kind == REQ_LOAD || req.kind == REQ_RESTART ||
+        req.kind == REQ_RETURN || req.kind == REQ_PHOTO) {
+        return;
+    }
+    if (req.kind == REQ_SAVE || req.kind == REQ_ANCHOR || req.kind == REQ_REWIND) {
+        if (req.kind == REQ_SAVE) {
+            stateLog("%s dropped: the game restarted", pendingWhat());
+        }
+        req.kind = REQ_NONE;
+        req.safe = 0;
+        req.exact = 0;
+        req.notifyPending = 0;
+    }
+    rewindReset(); /* the history is the timeline left behind */
+    stateAnchorDrop();
+}
+
 /* ---- the park and the serve ----------------------------------------------------------- */
 
 static int parkAllowed(void);
@@ -1879,10 +1946,14 @@ static int parkAllowed(void) {
     }
     /* A photo gives its own notice, including for a busy card. */
     int quiet = req.kind == REQ_REWIND || req.kind == REQ_ANCHOR || req.kind == REQ_PHOTO;
-    if (envText("XG_SLOWDOWN") != NULL || portOverlayCd() || (netplayActive != NULL && netplayActive())) {
+    /* While connecting, only the session's own restart may take the
+     * game. A local request made just before the connection gives way. */
+    int online = (netplayActive && netplayActive()) ||
+                 (req.kind != REQ_RESTART && req.kind != REQ_RETURN && netplayWaiting && netplayWaiting());
+    if (envText("XG_SLOWDOWN") != NULL || portOverlayCd() || online) {
         if (!quiet) {
             stateLog("Save states are off during the slowdown replay, XG_OVERLAY_CD and online sessions");
-            if (netplayActive != NULL && netplayActive()) {
+            if (online) {
                 presentNotice(N_("Save states are off during an online session"));
             } else {
                 presentNoticeWhy(N_("Not during the slowdown replay or with XG_OVERLAY_CD"), N_("Save states are off"));
@@ -1917,8 +1988,11 @@ static int parkAllowed(void) {
 
 int statePhotoPark(void) {
     /* Keep the wish outside req until its own park. A held rewind may
-     * already be due even before the next stateVBlankPoint sees it. */
-    if (req.kind != REQ_NONE || rewindWanted(hwVSyncCount()) == REWIND_BACK) return STATE_PHOTO_BUSY;
+     * already be due even before the next stateVBlankPoint sees it,
+     * only while save states and rewind are available. */
+    if (req.kind != REQ_NONE || (stateAvailable(NULL) && rewindWanted(hwVSyncCount()) == REWIND_BACK)) {
+        return STATE_PHOTO_BUSY;
+    }
     req.kind = REQ_PHOTO;
     if (!parkAllowed()) {
         req.kind = REQ_NONE;
@@ -1930,6 +2004,7 @@ int statePhotoPark(void) {
 
 void stateSafePark(void) {
     if (req.kind == REQ_PHOTO) return;
+    if (matchWaitFrame) matchWaitFrame();
     safeAuditSafePoint();
     int due = stateAnchorSafePoint();
     if (req.kind == REQ_SAVE && req.safe) {
@@ -2294,6 +2369,9 @@ static void serveLoad(void) {
         free(now);
     }
     stackless = 0;
+    if (portDebugMenuClear != NULL) {
+        portDebugMenuClear();
+    }
     restore(&h, body, how == LOADS_CONVERTED);
     free(body);
     if (stackless) {

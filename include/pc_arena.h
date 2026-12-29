@@ -35,6 +35,7 @@ int pcArenaRosterMixed(void);
 int pcVersusRosterOpponentHud(void);
 int pcArenaRosterFirstEnemy(void);
 void pcVersusRosterSpaceTeams(void);
+void pcVersusGearPools(void); /* startBattleLoader: movement tracks for every Gear of a match */
 void pcVersusPartySelection(int player); /* 0 outside the party's command loop */
 int pcVersusPrivateSelection(void);
 int pcArenaRosterMultiplier(int slot, int stat);

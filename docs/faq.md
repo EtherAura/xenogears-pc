@@ -34,7 +34,7 @@ If setup has trouble finding a disc, check that the `.cue` names the `.bin` besi
 
 Press `F1` in the game. On a controller, press the Guide button or click both sticks together; on Android, tap the menu button on the touch pad. The game pauses while the menu is open. A preview pane beside the section list shows what each section holds, with settings you have changed shown in purple. On desktop, the mouse starts off in the menu and your first click or scroll asks once whether to turn it on (**F1 → Controls → Mouse → Mouse in F1 menu** changes it later).
 
-To set many things at once, open **F1 → Presets**; **Undo** puts the last preset or reset back. To find one setting, open **F1 → Search** (or press `Ctrl+F`): it searches names and descriptions, and lists common wishes before you type. **Only changed** lists every setting you have changed, and pressing `Start` on a controller (or `Delete` on a keyboard) resets a setting to its default. **F1 → System → This menu → Settings mode** switches between **Simple** (the settings most players change) and **Advanced** (all of them).
+To set many things at once, open **F1 → Presets**; **Undo** puts the last preset or reset back. To find one setting, open **F1 → Search** (or press `Ctrl+F`): it searches names and descriptions, and lists common wishes before you type. **Only changed** lists every setting you have changed, and pressing `Start` on a controller (or `Delete` on a keyboard) resets a setting to its default. **F1 → System → This menu → Settings mode** switches between **Simple** (the settings most players change) and **Advanced** (all of them). **F1 → Hotkeys** lists the menu keys and the in-game shortcuts that are currently active.
 
 ## Windows or my virus scanner warns about the setup. Is it safe?
 
@@ -86,7 +86,7 @@ The port’s code was written with AI assistance (Claude). The decompilation is 
 
 ## What can I play with a friend?
 
-The story is single-player. **F1 → Extras → Battle modes** has local and online Gear Battling and versus battles. The second player can control enemies or bring a party from their own save, depending on the mode. For online play, one player hosts and the other joins. [Battle arena](extras.md#battle-arena)
+The story is single-player. **F1 → Extras → Battle modes** has local and online Gear Battling and versus battles. The second player can control enemies or bring a party of their own, depending on the mode. For online play, one player hosts and the other joins. [Battle arena](extras.md#battle-arena)
 
 ## Does the port support achievements?
 

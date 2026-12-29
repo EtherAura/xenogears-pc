@@ -3794,6 +3794,18 @@ msgstr "資料"
 msgid "Tools"
 msgstr "ツール"
 
+#: port/src/extras/shell.cpp
+msgid "Debug menu"
+msgstr "デバッグメニュー"
+
+#: port/src/extras/shell.cpp
+msgid "Choose a game mode. This ends the current game without saving."
+msgstr "ゲームモードを選びます。セーブせずに今のゲームを終了します。"
+
+#: port/src/extras/shell.cpp
+msgid "Open the debug menu? This ends the current game without saving."
+msgstr "デバッグメニューを開きますか? セーブせずに今のゲームを終了します。"
+
 #: port/src/extras/shell.cpp port/src/extras/sprites.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Enhanced"
 msgstr "強化"
@@ -5295,8 +5307,14 @@ msgid "Back to your game..."
 msgstr "元のゲームにもどっています..."
 
 #: port/src/ui/arena.cpp
-msgid "Practice battle: it goes on until you escape or leave."
-msgstr "練習バトルは、逃げるか対戦から抜けるまで続きます。"
+msgid ""
+"Practice ends when you escape or leave the match. Escape always works, "
+"except inside a Gear with Allow dismounting on (Special replaces Escape: "
+"dismount first or leave here)."
+msgstr ""
+"練習バトルは、逃げるか対戦から抜けると終わります。必ず逃げられますが、「ギア"
+"から降りられる」がオンでギアに乗っている間は Escape の代わりに Special が出"
+"るため、先に降りるかここから抜けてください。"
 
 #: port/src/ui/arena.cpp
 msgid "A fight from the Bestiary: at its end choose Rematch or Leave."
@@ -5372,8 +5390,13 @@ msgid "Character party"
 msgstr "キャラクターのパーティ"
 
 #: port/src/ui/arena.cpp
-msgid "Player 1 chooses their own save."
-msgstr "プレイヤー 1 は自分のセーブを選びます。"
+msgid "Player 1 chooses their own party."
+msgstr "プレイヤー 1 は自分のパーティを選びます。"
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Party items: %d types, %d total"
+msgstr "パーティのアイテム: %d 種類、合計 %d 個"
 
 #: port/src/ui/arena.cpp
 #, c-format
@@ -5733,16 +5756,18 @@ msgid "Party vs party"
 msgstr "パーティ対パーティ"
 
 #: port/src/ui/arena.cpp
-msgid "Each player controls a party from a memory-card save."
-msgstr "各プレイヤーがメモリーカードのセーブのパーティを操ります。"
+msgid ""
+"Each player controls a party of their own, from a memory card save or of "
+"ready-made heroes."
+msgstr "各プレイヤーが自分のパーティを操ります。メモリーカードのセーブか、「すぐ戦えるキャラクター」を使います。"
 
 #: port/src/ui/arena.cpp
 msgid "Mixed teams"
 msgstr "混成チーム"
 
 #: port/src/ui/arena.cpp
-msgid "Fight on foot with saved characters and enemies on either team."
-msgstr "セーブのキャラクターと敵をどちらのチームにも入れて、生身で戦います。"
+msgid "Fight on foot with characters and enemies on either team."
+msgstr "キャラクターと敵をどちらのチームにも入れて、生身で戦います。"
 
 #: port/src/ui/arena.cpp
 msgid "Battling was left (EXIT in its menu)."
@@ -5822,8 +5847,8 @@ msgid "Both players need to approve the same valid custom loadout."
 msgstr "二人が同じ有効なカスタム編成を承認する必要があります。"
 
 #: port/src/ui/arena.cpp
-msgid "Select Party vs party and choose a save, then join again."
-msgstr "パーティ対パーティでセーブを選んでから、もう一度参加してください。"
+msgid "Select Party vs party and choose a party, then join again."
+msgstr "パーティ対パーティでパーティを選んでから、もう一度参加してください。"
 
 #: port/src/ui/arena.cpp
 msgid "The host's battle stage is not one of this game's."
@@ -6028,13 +6053,13 @@ msgstr "オンでは参加時にプレイヤー 2 が敵の編成を選びます
 
 #: port/src/ui/arena.cpp
 msgid ""
-"Both players bring a party from their own save. Edited saves are accepted "
-"within the game's ranges."
-msgstr "各自のセーブからパーティを選びます。ゲームの範囲内であれば編集したセーブも使えます。"
+"Both players bring a party of their own, from a save or of ready-made "
+"heroes. Edited saves are accepted within the game's ranges."
+msgstr "それぞれが自分のパーティを、セーブか「すぐ戦えるキャラクター」から選びます。ゲームの範囲内であれば編集したセーブも使えます。"
 
 #: port/src/ui/arena.cpp
-msgid "Choose your save if you want to play a character party."
-msgstr "キャラクターのパーティで戦う場合は、自分のセーブを選んでください。"
+msgid "Choose a party if you want to play with characters."
+msgstr "キャラクターで戦う場合は、パーティを選んでください。"
 
 #: port/src/ui/arena.cpp
 msgid "Optional inventory for your team in enemy vs enemy."
@@ -6065,8 +6090,8 @@ msgid "Enter the host's address and port."
 msgstr "ホストのアドレスとポートを入力してください。"
 
 #: port/src/ui/arena.cpp
-msgid "Choose a party from a memory-card save."
-msgstr "メモリーカードのセーブからパーティを選んでください。"
+msgid "Choose a party: a memory card save or ready-made heroes."
+msgstr "パーティを選んでください。メモリーカードのセーブか、「すぐ戦えるキャラクター」を使えます。"
 
 #: port/src/ui/arena.cpp
 msgid "Build a valid loadout to review it."
@@ -6098,13 +6123,14 @@ msgid "Two-player Gear Battling online."
 msgstr "オンラインで、ギアのバトリングの 2 人対戦を行います。"
 
 #: port/src/ui/arena.cpp
-msgid "Both players bring a party from their own save."
-msgstr "それぞれが自分のセーブからパーティを選びます。"
+msgid ""
+"Both players bring a party of their own, from a save or of ready-made "
+"heroes."
+msgstr "それぞれが自分のパーティを、セーブか「すぐ戦えるキャラクター」から選びます。"
 
 #: port/src/ui/arena.cpp
-msgid ""
-"Each player brings saved characters and can add enemies to their team."
-msgstr "各プレイヤーがセーブのキャラクターを連れてきて、自分のチームに敵を加えられます。"
+msgid "Each player brings characters and can add enemies to their team."
+msgstr "各プレイヤーがキャラクターを連れてきて、自分のチームに敵を加えられます。"
 
 #: port/src/ui/arena.cpp
 msgid "Local play"
@@ -6279,6 +6305,14 @@ msgid ""
 msgstr "%s の次のレベルまでの経験値がゲームの範囲外です(1 以上)。"
 
 #: port/src/ui/arena_saves.cpp
+msgid "Each side follows the other: player 1's level counts for both."
+msgstr "互いに相手に合わせているので、どちらもプレイヤー 1 のレベルになります。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "The other side has no party yet: the level set by hand counts."
+msgstr "相手のパーティがまだないので、手動で設定したレベルになります。"
+
+#: port/src/ui/arena_saves.cpp
 #, c-format
 msgid "Slot %d, No.%02d: %s"
 msgstr "スロット %d、No.%02d: %s"
@@ -6293,6 +6327,20 @@ msgid "Choose a save"
 msgstr "セーブを選択"
 
 #: port/src/ui/arena_saves.cpp
+msgid "Ready-made heroes"
+msgstr "すぐ戦えるキャラクター"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Choose a party"
+msgstr "パーティを選択"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"Any characters at any level, with equipment and a Gear that fit. No memory "
+"card save is needed."
+msgstr "好きなキャラクターを好きなレベルで使えます。レベルに合った装備とギアが付きます。メモリーカードのセーブはいりません。"
+
+#: port/src/ui/arena_saves.cpp
 #, c-format
 msgid "%s: level %d, HP %d/%d"
 msgstr "%s: レベル %d、HP %d/%d"
@@ -6305,6 +6353,295 @@ msgstr "メンバーを 1 人から 3 人選んでください。最初のメン
 #, c-format
 msgid "In this order: %s."
 msgstr "この順番: %s。"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s: level %d, HP %d, EP %d"
+msgstr "%s: レベル %d、HP %d、EP %d"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s is already in the party."
+msgstr "%s はすでにパーティにいます。"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "Adds %s to the party."
+msgstr "%s をパーティに入れます。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Choose one to three characters; the first leads."
+msgstr "キャラクターを 1 人から 3 人選んでください。最初のキャラクターが先頭です。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "The party is full. Take somebody out to choose another."
+msgstr "パーティはいっぱいです。ほかのキャラクターを選ぶには、だれかを外してください。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Weapon"
+msgstr "武器"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Rounds"
+msgstr "弾"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Ether rounds R"
+msgstr "エーテル弾 R"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Ether rounds L"
+msgstr "エーテル弾 L"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Shotgun rounds"
+msgstr "ショットガンの弾"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Accessory 1"
+msgstr "アクセサリー 1"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Accessory 2"
+msgstr "アクセサリー 2"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Accessory 3"
+msgstr "アクセサリー 3"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Frame"
+msgstr "フレーム"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Engine"
+msgstr "エンジン"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Armor"
+msgstr "装甲"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear weapon"
+msgstr "ギアの武器"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear rounds"
+msgstr "ギアの弾"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear shotgun rounds"
+msgstr "ギアのショットガンの弾"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear part 1"
+msgstr "ギアのパーツ 1"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear part 2"
+msgstr "ギアのパーツ 2"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear part 3"
+msgstr "ギアのパーツ 3"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s, changed"
+msgstr "%s、変更済み"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Hand gun"
+msgstr "ハンドガン"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "equipment"
+msgid "Power"
+msgstr "威力"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Output"
+msgstr "出力"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Fuel"
+msgstr "燃料"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Bonus"
+msgstr "ボーナス"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "Fitting (%s)"
+msgstr "レベルに合わせる（%s）"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Fitting"
+msgstr "レベルに合わせる"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s: level %d and equipment"
+msgstr "%s: レベル %d と装備"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s: level and equipment"
+msgstr "%s: レベルと装備"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"Everything fits the level until you change it. What you change stays when "
+"you set another level."
+msgstr "装備はレベルに合わせて決まります。自分で選んだ装備はレベルを変えてもそのままです。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "As the party"
+msgstr "パーティと同じ"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "As the party (%d)"
+msgstr "パーティと同じ（%d）"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid ""
+"A level for %s alone. At the left end of the slider it is the party's."
+msgstr "%s だけのレベルです。スライダーの左端では、パーティのレベルになります。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Back to fitting equipment"
+msgstr "レベルに合う装備に戻す"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "Everything %s wears fits the level again."
+msgstr "%s の装備が、すべてレベルに合ったものに戻ります。"
+
+#: port/src/ui/heropage.cpp
+msgid "Change equipment"
+msgstr "装備を変える"
+
+#: port/src/ui/heropage.cpp
+msgid ""
+"The game's own menu opens with these heroes, and everything they can use is "
+"in the bag. What you change on its Equip and Gear pages stays with them. "
+"Your game waits as it is."
+msgstr ""
+"このキャラクターたちでゲーム本来のメニューが開きます。装備できる物はすべてそろっています。Equip と Gear のページで変えた装備はそのまま残ります。プレイ中のゲームは一時停止したままで、変更の影響を受けません。"
+
+#: port/src/ui/heropage.cpp
+msgid "Change Gear frames, engines and armor"
+msgstr "ギアのフレーム・エンジン・装甲を変える"
+
+#: port/src/ui/heropage.cpp
+msgid ""
+"The game's Gear shop opens with these heroes' Gears. It sells everything "
+"that fits them, and you have more gold than you can spend. The Gears' "
+"weapons and parts are under Change equipment."
+msgstr ""
+"このキャラクターたちのギアで、ゲームのギアショップが開きます。合う物は全部売っていて、ゴールドは使い切れないほどあります。ギアの武器とパーツは「装備を変える」で変えられます。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Level"
+msgstr "レベル"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Set by hand"
+msgstr "手動で設定"
+
+#: port/src/ui/arena_saves.cpp
+msgid "As the other side"
+msgstr "相手に合わせる"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Fits the boss"
+msgstr "ボスに合わせる"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "level %d"
+msgstr "レベル %d"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Same level for all"
+msgstr "全員を同じレベルに"
+
+#: port/src/ui/arena_saves.cpp
+msgid "when player 2 joins"
+msgstr "プレイヤー 2 の参加時に決定"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"The party's level; each hero can have their own. Their numbers are the "
+"average of the game's own growth, not evened out."
+msgstr "パーティのレベルです。キャラクターごとに変えることもできます。能力値はゲーム本来の成長の平均で、そろえてはいません。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "As the other side: the other party's average level."
+msgstr "相手に合わせる: 相手のパーティの平均レベルになります。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Fits the boss: a party's level at that point of the story."
+msgstr "ボスに合わせる: ストーリーのその時点でのパーティのレベルになります。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "As in the story"
+msgstr "ストーリーどおり"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Stronger"
+msgstr "もっと強い"
+
+#: port/src/ui/arena_saves.cpp
+msgid "The best there is"
+msgstr "最強"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Equipment"
+msgstr "装備"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"What the shops of the story sell by a hero's level, what they sell a few "
+"chapters later, or the best of everything, even what no shop sells. The "
+"Gears and the items follow it too."
+msgstr ""
+"キャラクターのレベルまでにストーリーの店で買える装備、数章先の店の装備、または店で買えない物も含めていちばん強い装備です。ギアとアイテムもこれに合わせます。"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "hero items"
+msgid "None"
+msgstr "なし"
+
+#: port/src/ui/arena_saves.cpp
+msgid "A few"
+msgstr "少し"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Plenty"
+msgstr "たくさん"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Items"
+msgstr "アイテム"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"What the party carries: three or nine each of the best healing and battle "
+"items a party of its highest level could buy."
+msgstr ""
+"パーティが持っていくアイテムです。パーティでいちばん高いレベルで買える、いちばんいい回復アイテムと戦闘用アイテムを、3 個ずつか 9 個ずつ持ちます。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "The heroes could not be read from the disc."
+msgstr "ディスクからキャラクターのデータを読めませんでした。"
 
 #: port/src/ui/arena_saves.cpp
 msgid "No saves of this game on the memory cards (F1 > Memory cards)."
@@ -6323,27 +6660,35 @@ msgstr "メンバー"
 msgid "That party could not be used (reason %d)."
 msgstr "そのパーティは使えませんでした(理由 %d)。"
 
-#: port/src/ui/arena_saves.cpp
-msgid "Player 2's save"
-msgstr "プレイヤー 2 のセーブ"
-
-#: port/src/ui/arena_saves.cpp
-msgid "Player 1's save"
-msgstr "プレイヤー 1 のセーブ"
+#: port/src/ui/arena_save_label.h
+msgid "Player 2's party"
+msgstr "プレイヤー 2 のパーティ"
 
 #: port/src/ui/arena_save_label.h
-msgid "Side 1's save (COM)"
-msgstr "サイド 1 のセーブ (COM)"
+msgid "Party"
+msgstr "パーティ"
 
 #: port/src/ui/arena_save_label.h
-msgid "Side 2's save (COM)"
-msgstr "サイド 2 のセーブ (COM)"
+msgid "Player 1's party"
+msgstr "プレイヤー 1 のパーティ"
+
+#: port/src/ui/arena_save_label.h
+msgid "Side 1's party (COM)"
+msgstr "サイド 1 のパーティ (COM)"
+
+#: port/src/ui/arena_save_label.h
+msgid "Side 2's party (COM)"
+msgstr "サイド 2 のパーティ (COM)"
 
 #: port/src/ui/arena_saves.cpp
 msgid ""
 "Choose a save: the members come as it has them (levels, equipment, "
 "abilities), with its items."
 msgstr "セーブを選んでください。メンバーはそのセーブのとおり(レベル、装備、技)で、そのアイテムを持って戦います。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Ready-made heroes need no save."
+msgstr "「すぐ戦えるキャラクター」にはセーブがいりません。"
 
 #: port/src/ui/arena_saves.cpp
 #, c-format
@@ -6655,6 +7000,74 @@ msgstr "言語の一覧に登録しました。"
 msgid "Game text language"
 msgstr "ゲーム内の言語"
 
+#: port/src/ui/options.cpp
+msgid "Second language"
+msgstr "第 2 言語"
+
+#: port/src/ui/gametext.cpp
+msgid "The game already shows dialogue in this language."
+msgstr "ゲームの会話はすでにこの言語で表示されています。"
+
+#: port/src/ui/gametext.cpp
+msgid "The game already uses the text images."
+msgstr "テキストイメージはすでにゲームで使っています。"
+
+#: port/src/ui/gametext.cpp
+#, c-format
+msgid "%s is missing. Your choice is saved."
+msgstr "%s が見つかりません。設定はそのまま残ります。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"There is no second language on this device yet: add the other release's "
+"disc image or a text pack."
+msgstr "この端末にはまだ第 2 言語がありません。もう一方の地域版のディスクイメージかテキストパックを追加してください。"
+
+#: port/src/ui/gametext.cpp
+#, c-format
+msgid ""
+"While somebody speaks, in a room or in a battle, or a place's name shows on "
+"the world map, hold %s: the window shows the same line in this language. "
+"Let go, and the game's own is back. The game waits meanwhile, and long "
+"lines turn their pages by themselves."
+msgstr "部屋やバトルで誰かが話しているときや、ワールドマップに地名が出ているときに %s を押し続けると、同じセリフや地名がこの言語で表示されます。押している間はゲームが止まり、長いセリフは自動でページが進みます。離すと元の言語に戻ります。"
+
+#: port/src/ui/gametext.cpp
+#, c-format
+msgid ""
+"Press %s to swap the two languages. The game saves the change. Press again "
+"to swap back."
+msgstr "%s を押すと、2 つの言語が入れ替わり、設定が保存されます。もう一度押すと元に戻ります。"
+
+#: port/src/ui/gametext.cpp
+msgid "It needs the other release's disc image, a text image or a text pack."
+msgstr "もう一方の地域版のディスクイメージ、テキストイメージ、テキストパックのいずれかが必要です。"
+
+#: port/src/ui/sections.cpp
+msgid "swap the two languages (Second language on)"
+msgstr "2 つの言語を入れ替える（第 2 言語がオンのとき）"
+
+#: port/src/system/secondtext.c
+#, c-format
+msgid "Game text: %s"
+msgstr "ゲーム内の言語：%s"
+
+#: port/src/system/secondtext.c
+msgid "Language settings are locked"
+msgstr "言語の設定は変更できません"
+
+#: port/src/system/secondtext.c
+msgid "This room is not the same in the other release"
+msgstr "この部屋はもう一方の地域版と異なります"
+
+#: port/src/system/secondtext.c
+msgid "This line is not in the second language"
+msgstr "このテキストは第 2 言語にはありません"
+
+#: port/src/ui/sections.cpp
+msgid "held, while somebody speaks: the line in the second language"
+msgstr "会話中に押し続けると、セリフを第 2 言語で表示"
+
 #: port/src/ui/gametext.cpp port/src/ui/gauntlet.cpp port/src/ui/sections.cpp port/src/ui/states.cpp
 msgid "Custom"
 msgstr "カスタム"
@@ -6932,8 +7345,64 @@ msgstr "記録: %s"
 
 #: port/src/ui/gauntlet.cpp
 msgid ""
-"Fight the bosses through the selected save's story progress using its party."
-msgstr "選んだセーブのパーティで、その時点までのボスと戦います。"
+"Fight the story's bosses one after another, with the party of a save or "
+"with ready-made heroes."
+msgstr "セーブのパーティか「すぐ戦えるキャラクター」で、ストーリーのボスと次々に戦います。"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Fight up to"
+msgstr "どこまで戦うか"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Every boss"
+msgstr "すべてのボス"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"The bosses of the story up to and including this chapter. A few whose place "
+"in the story is not known are left out."
+msgstr "選んだ章の最後までに登場するボスと戦います。登場時期がわからない一部のボスは除きます。"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"Rico, and Id and Grahf in their first fights, are far too strong for the "
+"story's party: the heroes meet these three at a higher level."
+msgstr "リコと、最初に戦うときのイドとグラーフは、ストーリーのその時点のパーティには強すぎます。この三人とは、もっと高いレベルで戦います。"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Fights: %d"
+msgstr "戦闘回数：%d 回"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "level %d to %d"
+msgstr "レベル %d から %d"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Level of the heroes: %d"
+msgstr "キャラクターのレベル: %d"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Ready-made heroes, level %d, items: %s"
+msgstr "すぐ戦えるキャラクター、レベル %d、アイテム：%s"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Ready-made heroes, level fits the boss, items: %s"
+msgstr "すぐ戦えるキャラクター、ボスに合わせたレベル、アイテム：%s"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s, equipment: %s"
+msgstr "%s、装備：%s"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s, changed by hand"
+msgstr "%s、手動で変更"
 
 #: port/src/ui/gauntlet.cpp
 msgid "Starting or leaving the gauntlet..."
@@ -7047,6 +7516,40 @@ msgid ""
 msgstr ""
 "戦いの間: 「全快」は HP、EP、ギアの HP と燃料を回復、「なし」は戦いの後のまま、25%% か 50%% "
 "はそれぞれの最大値の割合、「復活のみ」は戦闘不能のメンバーだけを HP 10%% で起こします。使ったアイテムは挑戦の間は使ったままです。"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"When the heroes' level changes from one fight to the next, they keep their "
+"share of HP, EP, Gear HP and fuel, and as many items of each kind as they "
+"have left. The items may be better ones."
+msgstr ""
+"次の戦いでキャラクターのレベルが変わっても、HP、EP、ギアの HP "
+"と燃料は最大値に対する割合のまま、アイテムは種類ごとに残りの数のままです。アイテムは、もっといいものに替わることがあります。"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Follow the party's level"
+msgstr "パーティのレベルに合わせる"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s, bosses follow the party's level"
+msgstr "%s、ボスをパーティのレベルに合わせる"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"The heroes' level already fits every boss, so the bosses stay as in the "
+"story."
+msgstr "キャラクターのレベルがすでにボスに合わせてあるので、ボスはストーリーどおりです。"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"Follow the party's level: every boss gets stronger or weaker with your "
+"party, so that it is as hard as in the story. With ready-made heroes only "
+"their level counts, so better equipment still helps. A save's party counts "
+"with everything it wears."
+msgstr ""
+"パーティのレベルに合わせる: "
+"どのボスもあなたのパーティに合わせて強くも弱くもなり、ストーリーと同じ手ごたえになります。すぐ戦えるキャラクターではレベルだけで決まるので、よい装備はそのまま有利になります。セーブのパーティは、身につけた装備も含めた強さで決まります。"
 
 #: port/src/ui/gauntlet.cpp
 msgid "The last run was cleared."
@@ -8105,6 +8608,53 @@ msgstr "ファーストパーソン視点"
 msgid "First-person navigation"
 msgstr "ファーストパーソン視点で移動"
 
+#: port/src/ui/options.cpp port/src/ui/photo.cpp
+msgid "Photo mode"
+msgstr "フォトモード"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Tap Photo in the touch pad's top row, or press Select + Circle together on "
+"a gamepad: the game stands still, text windows and menus go, and the camera "
+"is yours. Pictures go to the gallery. In the Original engine the camera "
+"turns only as the game's own does. Not in movies, menus and online play. "
+"While it is on, Select does its own job as you let it go."
+msgstr ""
+"タッチパッドの上段の Photo をタップするか、ゲームパッドで Select と ○ "
+"を同時に押します。ゲームが一時停止し、文字ウィンドウとメニューが消え、カメラを操作できます。写真はギャラリーに保存されます。オリジナルエンジンではゲーム本来の範囲でのみカメラを回せます。ムービーやメニュー、オンライン対戦では使えません。オンの間、Select は離したときに本来の働きをします。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Press P, or Select + Circle together on a gamepad: the game stands still, "
+"text windows and menus go, and the camera is yours. The confirm button "
+"saves the picture in your pictures folder, the cancel button goes back to "
+"the same moment. In the Original engine the camera turns only as the game's "
+"own does. Not in movies, menus and online play. While it is on, Select does "
+"its own job as you let it go."
+msgstr ""
+"P を押すか、ゲームパッドで Select と ○ "
+"を同時に押します。ゲームが一時停止し、文字ウィンドウとメニューが消え、カメラを操作できます。決定ボタンでピクチャフォルダに写真を保存し、キャンセルボタンで一時停止したところから再開します。オリジナルエンジンではゲーム本来の範囲でのみカメラを回せます。ムービーやメニュー、オンライン対戦では使えません。オンの間、Select は離したときに本来の働きをします。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Photo size"
+msgstr "写真のサイズ"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Screen size"
+msgstr "画面と同じ"
+
+#: port/src/ui/options.cpp
+msgid "Twice as large"
+msgstr "画面の 2 倍"
+
+#: port/src/ui/options.cpp
+msgid "Four times as large"
+msgstr "画面の 4 倍"
+
+#: port/src/ui/options.cpp
+msgid "How large photo mode saves a picture. The larger ones are drawn finer, not only enlarged, up to 12 times the PlayStation's resolution; with Resolution at 1x the pixels stay the PlayStation's. With a TV shader a picture always has screen size."
+msgstr "フォトモードで保存する写真の大きさです。大きい写真は、初代 PlayStation の解像度の最大 12 倍まで細かく描きます。「解像度」が 1 倍のときは初代 PlayStation の画素のままです。テレビシェーダーを使うと、写真は常に画面と同じ大きさになります。"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Invert horizontal"
 msgstr "左右を反転"
@@ -8242,6 +8792,29 @@ msgstr "エンカウント"
 msgid "Deathblow learning"
 msgstr "必殺技の習得"
 
+#: port/src/ui/options.cpp
+msgid "Deathblow hints"
+msgstr "必殺技のヒント"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On the Skills page, hints replace the progress bar. The percentage stays. A "
+"hidden Deathblow shows ?????? in place of its name."
+msgstr ""
+"修得技画面(Skills)では、バーの代わりにヒントを表示します。パーセント表示はそ"
+"のままです。まだ名前が出ない必殺技は「??????」と表示します。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"The hints cycle through the button strings you still need and how many more "
+"times to use each. They also show the required level (LV) if yours is too "
+"low. Only attacks on foot count. Longer strings also train the shorter ones "
+"in them."
+msgstr ""
+"練習が必要なボタンの組み合わせと残り回数を順に表示します。レベルが足りないと"
+"きは必要なレベル(LV)も表示します。生身での攻撃だけが練習になります。長い組み"
+"合わせを出すと、その中の短い組み合わせの練習にもなります。"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Always"
 msgstr "常に"
@@ -8253,6 +8826,43 @@ msgstr "倒した敵の HP だけ"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Enemy info"
 msgstr "敵の情報"
+
+#: port/src/ui/options.cpp
+msgid "Turn order"
+msgstr "行動順"
+
+#: port/src/ui/options.cpp
+msgid ""
+"With After Select, tap Select to show or hide the order. With Always, it "
+"stays on for the whole battle. The column on the right starts with whoever "
+"acts now."
+msgstr ""
+"「Select を押した時」では、Select "
+"で行動順を表示したり消したりできます。「常に」ではバトル中ずっと表示します。画面右の列の一番上が今の番のキャラクターです。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Darker pictures, shown only in the first five places, are estimates because "
+"the game sets part of each wait at random only when a turn ends. The list "
+"ends once everyone still fighting has appeared. It never shows what an "
+"enemy will do. Off in versus battles and online."
+msgstr ""
+"待ち時間の一部はターンが終わって初めてランダムに決まるため、暗い絵は予想で、5 "
+"番目までしか表示しません。戦っている全員が一度ずつ出たところで一覧は終わります。敵が何をするかは表示しません。対戦バトルとオンラインでは使えません。"
+
+#: port/src/ui/options.cpp
+msgid "Turns shown"
+msgstr "表示するターン数"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Show up to this many turns. A fast fighter can appear twice before everyone "
+"has appeared once."
+msgstr "表示するターン数の上限です。速いキャラクターは、全員が一度ずつ出る前に二度出ることがあります。"
+
+#: port/src/ui/options.cpp
+msgid "After Select"
+msgstr "Select を押した時"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Retry lost battles"
@@ -9908,12 +10518,27 @@ msgid "In a battle"
 msgstr "バトル中"
 
 #: port/src/ui/place_names.cpp
+#, c-format
+msgid "%s, in a battle"
+msgstr "%s、バトル中"
+
+#: port/src/ui/place_names.cpp
 msgid "In the menu"
 msgstr "メニュー画面"
 
 #: port/src/ui/place_names.cpp
+#, c-format
+msgid "%s, in the menu"
+msgstr "%s、メニュー画面"
+
+#: port/src/ui/place_names.cpp
 msgid "During a movie"
 msgstr "ムービー中"
+
+#: port/src/ui/place_names.cpp
+#, c-format
+msgid "%s, during a movie"
+msgstr "%s、ムービー中"
 
 #: port/src/ui/sections.cpp
 msgid "Now: none, the game's own."
@@ -10268,6 +10893,45 @@ msgid ""
 "Hear instruments and sound effects across a front soundstage on stereo "
 "headphones. Movie audio keeps its original mix."
 msgstr "ステレオヘッドホンで、音楽や効果音が前方のいろいろな方向から聞こえます。ムービーの音声は元のミックスで再生されます。"
+
+#: port/src/ui/options.cpp
+msgctxt "music"
+msgid "The game's"
+msgstr "ゲーム本来"
+
+#: port/src/ui/options.cpp
+msgid "Keep the area's song"
+msgstr "エリアの曲を続ける"
+
+#: port/src/ui/options.cpp
+msgid "Random battle music"
+msgstr "ランダムバトルの音楽"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Keep the area's song: a random battle starts without a change of music, and "
+"the song goes on after it. Where an area has only wind, cave or factory "
+"sounds, and in a few other places, the battle song plays. Bosses and story "
+"battles always keep their music. The game's: the battle song in every "
+"random battle, as on the PlayStation."
+msgstr ""
+"エリアの曲を続ける: ランダムバトルが始まっても音楽が変わらず、終わったあとも"
+"そのまま続きます。風やどうくつ、工場などの音しかないエリアと、ほかの一部の場"
+"所では、バトルの曲が流れます。ボス戦とストーリーのバトルの音楽は変わりません"
+"。ゲーム本来: PlayStation と同じく、ランダムバトルではいつもバトルの曲が流れ"
+"ます。"
+
+#~ msgid ""
+#~ "Keep the area's song: a random battle starts without a change of music, and "
+#~ "the song goes on after it. Where an area has only wind, cave or factory "
+#~ "sounds, the battle song plays. Bosses and story battles always keep their "
+#~ "music. The game's: the battle song in every random battle, as on the "
+#~ "PlayStation."
+#~ msgstr ""
+#~ "エリアの曲を続ける: ランダムバトルが始まっても音楽が変わらず、終わったあとも"
+#~ "そのまま続きます。風やどうくつ、工場などの音しかないエリアでは、バトルの曲が"
+#~ "流れます。ボス戦とストーリーのバトルの音楽は変わりません。ゲーム本来: PlaySt"
+#~ "ation と同じく、ランダムバトルではいつもバトルの曲が流れます。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10631,19 +11295,43 @@ msgstr ""
 "行ずつ移動します。"
 
 #: port/src/ui/options.cpp
+msgid "Comfort buttons"
+msgstr "便利ボタン"
+
+#: port/src/ui/options.cpp
+msgid ""
+"In the game's own menu, Square does more. On the Item page it puts the "
+"items in order: by kind, and pressed again by name. The order goes into "
+"your save as if you had moved the items yourself."
+msgstr ""
+"ゲーム本来のメニューで □ の働きが増えます。アイテム画面ではアイテムを種類順"
+"に並べ、もう一度押すと名前順に並べます。並び順は、自分で動かしたときと同じよ"
+"うにセーブデータに残ります。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On the Equip screens it gives the member or the Gear shown the strongest "
+"weapon you have, by attack power. Accessories, and guns with their "
+"ammunition, stay your choice."
+msgstr ""
+"装備画面では、表示中のメンバーまたはギアに、持っている中で攻撃力がいちばん高"
+"い武器を装備します。アクセサリーと、ガンとその弾は、これまでどおり自分で選び"
+"ます。"
+
+#: port/src/ui/options.cpp
 msgid "Party change (experimental)"
 msgstr "パーティ変更(試験機能)"
 
 #: port/src/ui/options.cpp
 msgid ""
-"On foot in a field, hold L2 alone for half a second to open Party Change. "
-"It opens only when you're free to act and the room allows you to swap "
-"members. Save first. Some rooms or story moments with a fixed party may not "
-"be recognised yet. Always off during online play. Off keeps the original "
-"controls."
+"Save first. On foot in a field, hold L2 alone for half a second to swap "
+"party members. For now this works only on certain visits to Margie's cabin "
+"on the Yggdrasil, the guest lounge in Shevat palace and the area around the "
+"rendezvous in Krelian's laboratory. More rooms will follow. Always off "
+"online."
 msgstr ""
-"フィールドで生身のときに L2 だけを 0.5 "
-"秒間押し続けると、パーティ変更画面が開きます。自由に行動でき、メンバーを入れ替えられる部屋でのみ開けます。パーティが固定される部屋やストーリー上の場面をまだ判別できないことがあるので、先にセーブしてください。オンライン対戦では常にオフです。オフで原作どおりの操作になります。"
+"先にセーブしてください。フィールドで生身のときに L2 だけを 0.5 "
+"秒間押し続けると、パーティを変更できます。今のところ、ユグドラシルのマルーの部屋、シェバト宮殿の客間、カレルレンのラボの合流地点付近で、ストーリーの特定の時期にのみ使えます。今後、使える場所を増やす予定です。オンライン対戦では常にオフです。"
 
 #: port/src/ui/sections.cpp
 msgid "Controller profile"
@@ -11002,6 +11690,14 @@ msgstr "フィールドとワールドマップ: フィールド速度を 1 倍�
 
 #: port/src/ui/sections.cpp
 msgid ""
+"in the game's own menu: sort the items, take the strongest weapon (Controls "
+"> Comfort buttons on)"
+msgstr ""
+"ゲーム本来のメニュー: アイテムを並べ替え、いちばん強い武器を装備(操作 > 便利"
+"ボタンがオンのとき)"
+
+#: port/src/ui/sections.cpp
+msgid ""
 "the dialogue backlog: the text shown so far (Language & text > Dialogue "
 "backlog on)"
 msgstr "会話ログ: これまでに出た文章(言語とテキスト > 会話ログがオンのとき)"
@@ -11324,8 +12020,8 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Select, pressed and released on its own, opens and closes a window in the "
-"lower right of the battle with each enemy's name, HP and active statuses, "
+"Select, pressed and released on its own, opens and closes a window at the "
+"bottom center of the battle with each enemy's name, HP and active statuses, "
 "named as the game names them; while you choose a target, only the enemy "
 "under the cursor. Hidden enemies are not listed; weaknesses stay hidden. HP "
 "once beaten: an enemy's HP appears only once you have defeated that kind of "
@@ -11334,7 +12030,7 @@ msgid ""
 "with L1, R1, L2 or R2 is another control (Select + R2: battle speed)."
 msgstr ""
 "Select "
-"だけを押してはなすと戦闘画面の右下にウィンドウを開閉し、各敵の名前、HP、効いている状態をゲームの呼び方で表示します。ターゲットを選んでいる間はカーソル下の敵だけです。隠れている敵は出さず、弱点は表示しません。「倒した敵の HP だけ」では、その種類の敵を一度倒してからでないと HP を表示しません。おまけのモンスター一覧の記録(設定と一緒に保存され、ゲームをまたいで残ります。あるゲームで倒したボスは次のゲームで HP が見えます)に従います。Select と L1、R1、L2、R2 の同時押しは別の操作です(Select + R2: 戦闘速度)。"
+"だけを押してはなすと戦闘画面の下部中央にウィンドウを開閉し、各敵の名前、HP、効いている状態をゲームの呼び方で表示します。ターゲットを選んでいる間はカーソル下の敵だけです。隠れている敵は出さず、弱点は表示しません。「倒した敵の HP だけ」では、その種類の敵を一度倒してからでないと HP を表示しません。おまけのモンスター一覧の記録(設定と一緒に保存され、ゲームをまたいで残ります。あるゲームで倒したボスは次のゲームで HP が見えます)に従います。Select と L1、R1、L2、R2 の同時押しは別の操作です(Select + R2: 戦闘速度)。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -12328,6 +13024,12 @@ msgstr "スロット %d"
 #, c-format
 msgid "Disc %d  %s"
 msgstr "ディスク %d  %s"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgctxt "save state"
+msgid "%s %d"
+msgstr "%s Lv.%d"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Second screen"
@@ -13789,6 +14491,10 @@ msgid "Save states are off while your game is suspended for an extra mode"
 msgstr "おまけモードのために元のゲームを止めているあいだは、ステートセーブを使えません"
 
 #: port/src/ui/states.cpp
+msgid "Save states are off in the Debug menu"
+msgstr "デバッグメニューではステートセーブを使えません"
+
+#: port/src/ui/states.cpp
 msgid "Save states need the game on its own stack (not in this build)"
 msgstr "ステートセーブには、ゲームが専用のスタックで動く必要があります(このビルドにはありません)"
 
@@ -14375,6 +15081,14 @@ msgstr "この部屋では使えません"
 msgid "Needs player control of the field camera"
 msgstr "フィールドのカメラを操作できるときだけです"
 
+#: port/src/system/gameplay.c
+msgid "Party change isn't possible here"
+msgstr "ここではパーティを変更できません"
+
+#: port/src/system/netplay_launch.c
+msgid "This match needs your party. Choose one, then open the lobby again."
+msgstr "この対戦にはあなたのパーティが必要です。パーティを選んでから、もう一度ロビーを開いてください。"
+
 #: port/src/system/pad.c
 msgid "Only when the game asks for a disc"
 msgstr "ゲームがディスクを求めたときだけです"
@@ -14414,6 +15128,35 @@ msgstr "オンライン対戦中は写真をとれません"
 #: port/src/system/photo.c
 msgid "Not enough memory for a photo"
 msgstr "写真をとるためのメモリが足りません"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved to the gallery"
+msgstr "写真をギャラリーに保存しました"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved to the gallery (%d x %d)"
+msgstr "写真をギャラリーに保存しました (%d x %d)"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved: %s"
+msgstr "写真を保存しました: %s"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved (%d x %d): %s"
+msgstr "写真を保存しました (%d x %d): %s"
+
+#: port/src/system/picturefile.c
+msgid ""
+"The gallery did not take the picture; it is in the game's own folder"
+msgstr "ギャラリーに保存できなかったため、写真はゲームのフォルダに入れました"
+
+#: port/src/system/picturefile.c
+msgid "The picture could not be saved"
+msgstr "写真を保存できませんでした"
+
+#: port/src/system/picturefile.c
+msgid "Two pictures are still being saved"
+msgstr "まだ 2 枚の写真を保存中です"
 
 #: port/src/system/rewind.c
 msgid "Rewind reached its oldest moment"
@@ -16070,6 +16813,16 @@ msgid ""
 "your last save is lost."
 msgstr "今すぐゲームを再起動しますか? 最初からやり直します。最後にセーブしてからの進み具合は失われます。"
 
+#: port/src/ui/menu.cpp
+msgid ""
+"Leave the heroes' equipment menu now? Pending equipment changes are "
+"discarded, and your paused game resumes."
+msgstr "装備メニューを今すぐ閉じますか? ここで変えた装備は残らず、一時停止中のゲームを再開します。"
+
+#: port/src/ui/menu.cpp
+msgid "Discard changes"
+msgstr "変更を取り消す"
+
 #: port/src/ui/sections.cpp
 msgid "Run the setup again..."
 msgstr "セットアップをやり直す..."
@@ -16203,9 +16956,10 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid ""
 "The Original engine is running: Battle camera works, Free camera on the "
-"world map only, and the other rows of View need the Enhanced engine."
+"world map only, and Photo mode within the game's camera limits. The other "
+"rows of View need the Enhanced engine."
 msgstr ""
-"オリジナルエンジンで動いています。戦闘カメラが使え、自由カメラはワールドマップだけで使えます。「視点」のほかの設定には強化エンジンが必要です。"
+"オリジナルエンジンで動いています。戦闘カメラが使え、自由カメラはワールドマップだけで使えます。フォトモードではゲーム本来の範囲でカメラを操作できます。「視点」のほかの設定には強化エンジンが必要です。"
 
 #: port/src/ui/options.cpp
 msgid "The Original engine with every extra off."
@@ -16357,9 +17111,9 @@ msgstr ""
 
 #: port/src/ui/arena.cpp
 msgid ""
-"This player brings no saved party: that side is the enemies added for it, "
-"with the items chosen for it."
-msgstr "このプレイヤーはセーブしたパーティを使いません。そのチームに追加した敵と、選んだアイテムだけで戦います。"
+"This player brings no party: that side is the enemies added for it, with "
+"the items chosen for it."
+msgstr "このプレイヤーはパーティを使いません。そのチームに追加した敵と、選んだアイテムだけで戦います。"
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -16529,6 +17283,10 @@ msgid "first-person look (Camera > View > First-person look on)"
 msgstr "ファーストパーソン視点(カメラ > 視点 > ファーストパーソン視点 がオン)"
 
 #: port/src/ui/sections.cpp
+msgid "photo mode (Camera > Photo mode on)"
+msgstr "フォトモード(カメラ > フォトモードがオンのとき)"
+
+#: port/src/ui/sections.cpp
 msgid ""
 "turn, tilt, zoom and return to the game's view (Camera > View > Free camera "
 "or Battle camera)"
@@ -16597,6 +17355,90 @@ msgstr "前と次のカテゴリー"
 msgid "the whole description of what the cursor is on, as a page"
 msgstr "カーソルのある項目の説明をすべて 1 ページで表示"
 
+#: port/src/ui/photo_look.cpp
+msgid "Without effects"
+msgstr "エフェクトなし"
+
+#: port/src/ui/photo_look.cpp
+msgid "Soft background"
+msgstr "背景をぼかす"
+
+#: port/src/ui/photo_look.cpp
+msgid "Miniature"
+msgstr "ミニチュア風"
+
+#: port/src/ui/photo_look.cpp
+msgid "Light and shadow"
+msgstr "光と影"
+
+#: port/src/ui/photo_look.cpp
+msgid "Film"
+msgstr "フィルム"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "Lighting"
+msgstr "ライティング"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "Glow"
+msgstr "光のにじみ"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "Light shafts"
+msgstr "光の筋"
+
+#: port/src/ui/photo_look.cpp
+msgid "Colour tone"
+msgstr "色合い"
+
+#: port/src/ui/photo_look.cpp
+msgid "Film grain"
+msgstr "フィルム粒子"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Pixels"
+msgstr "ドット"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Soft"
+msgstr "やわらかい"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Smooth"
+msgstr "なめらか"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Rounded"
+msgstr "丸み"
+
+#: port/src/ui/photo_look.cpp
+msgid "As in your settings"
+msgstr "設定どおり"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "TV colour"
+msgstr "テレビの色"
+
+#: port/src/ui/photo_look.cpp
+msgid "TV shader"
+msgstr "テレビシェーダー"
+
+#: port/src/ui/photo_look.cpp
+msgid "As set"
+msgstr "設定どおり"
+
+#: port/src/ui/photo_look.cpp
+msgid "Changed"
+msgstr "変更あり"
+
 #: port/src/ui/sections.cpp
 msgid "toggle Battle speed and Field speed together"
 msgstr "「戦闘速度」と「フィールド速度」をまとめて切り替え"
@@ -16606,3 +17448,113 @@ msgstr "「戦闘速度」と「フィールド速度」をまとめて切り替
 #~ "log is on. Saved locally."
 #~ msgstr ""
 #~ "Shift+F2。現在の動作設定を記録します。オーバーレイまたはログを有効にしている場合は、直近の計測値も記録します。端末内に保存します。"
+
+#: port/src/ui/photo.cpp
+msgid "This place cannot be seen from another side."
+msgstr "ここは別の方向から見ることができません。"
+
+#: port/src/ui/photo.cpp
+msgid "Everybody"
+msgstr "全員"
+
+#: port/src/ui/photo.cpp
+msgid "Without the party"
+msgstr "パーティ以外"
+
+#: port/src/ui/photo.cpp
+msgid "Distance"
+msgstr "距離"
+
+#: port/src/ui/photo_pose.cpp
+msgid "Figure"
+msgstr "被写体"
+
+#: port/src/ui/photo_pose.cpp
+#, c-format
+msgid "%d of %d"
+msgstr "%d / %d"
+
+#: port/src/ui/photo_pose.cpp
+msgid "Pose"
+msgstr "ポーズ"
+
+#: port/src/ui/photo_pose.cpp
+msgid "As it was"
+msgstr "そのまま"
+
+#: port/src/ui/photo_pose.cpp
+msgid "Mirrored"
+msgstr "反転"
+
+#: port/src/ui/photo.cpp
+msgid "Take the picture"
+msgstr "写真をとる"
+
+#: port/src/ui/photo.cpp
+msgid "Hide this"
+msgstr "非表示"
+
+#: port/src/ui/photo.cpp
+msgid "Saving..."
+msgstr "保存中..."
+
+#: port/src/ui/photo.cpp
+msgid "One moment"
+msgstr "少々お待ちください"
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "None"
+msgstr "なし"
+
+#: port/src/ui/photo_frame.cpp
+msgid "White border"
+msgstr "白いふち"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Black bars"
+msgstr "黒帯"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Game window"
+msgstr "ゲームのウィンドウ"
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "%s, %s"
+msgstr "%s、%s"
+
+#: port/src/ui/photo_frame.cpp
+msgid "no name here"
+msgstr "名前なし"
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "Frame"
+msgstr "フレーム"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Play time"
+msgstr "プレイ時間"
+
+#: port/src/ui/photo_frame.cpp
+msgid "My own line"
+msgstr "自分のひとこと"
+
+#: port/src/ui/photo_frame.cpp
+msgid "A keyboard is needed; a phone shows its own."
+msgstr "キーボードが必要です。スマートフォンでは画面に表示されます。"
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "Keep"
+msgstr "決定"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Frame and caption"
+msgstr "フレームと文字"
+
+#: port/src/ui/photo.cpp
+msgctxt "photo"
+msgid "Caption"
+msgstr "文字"

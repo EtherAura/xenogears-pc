@@ -214,6 +214,12 @@ void clearSubmenu(int section);  // reset section back to root (e.g. on section 
 // Open a category of a category page again by its id (its group's heading, N_() text), as choosing it
 // does but with the caller placing the cursor (the Extras home, back from a viewer opened in it).
 void openCategory(int section, const char* id);
+// The submenu open in a section now, and the section with it open again, as openCategory does (heropage.cpp).
+struct OpenSubmenu {
+    std::string id, label; // "": the section's root
+};
+OpenSubmenu openedSubmenu(int section);
+void openSubmenu(int section, const OpenSubmenu& submenu);
 bool takeSubmenuEnter();         // true once after entering a submenu (menu.cpp scrolls & focuses)
 // Content of a page that is not a setting's row: its table closed; true when
 // it is to be drawn (never in the Search page's results, nor while indexing,

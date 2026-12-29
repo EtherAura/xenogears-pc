@@ -30,10 +30,10 @@ def hooks(enhanced):
         "pcBattleDrawScene(battleCameraEye, battleCameraAt);",
     ]
     yield CAMERA, "pcBattleDrawScene", [
-        "if (pcBattleCameraView(&eye, &at, &view))", "pcBattleCameraKeep(m);",
-        "hwClockHold(1);", "lookAtNoDivide(m, &view, &at, &battleCameraUp);", "hwClockHold(0);",
+        "if (pcBattleCameraView(&eye, &at, &view, &target))", "pcBattleCameraKeep(m);",
+        "hwClockHold(1);", "lookAtNoDivide(m, &view, &target, &battleCameraUp);", "hwClockHold(0);",
         *(f"m->t[{i}] += battleSceneRenderingMatrixOffset.v{axis};" for i, axis in enumerate("xyz")),
-        "eye = view;",
+        "eye = view;", "at = target;",
         *(["currentRenderingMatrix = *m;", "pcBattle60DrawnEye = eye;", "pcBattle60DrawnAt = at;"]
           if enhanced else []),
         "battleDrawEnv(m, 0, 0, battleBssBlock.m8C54_currentOT, battleBssBlock.m8C84_oddOrEven, &eye, &at, 0x1000);",

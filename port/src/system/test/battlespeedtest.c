@@ -56,6 +56,9 @@ int16_t musicStatusFlag;
 void etcVBlank(void) {}
 int pcPhotoDrawing(void) { return 0; }
 int photoActive(void) { return 0; }
+static int waitOwner;
+int photoHoldsSelect(void) { return waitOwner == 1; }
+unsigned secondTextSwapButton(void) { return waitOwner == 2 ? 0x110u : 0u; }
 void padInit(void) {}
 void padVBlank(void) {
     if (fakeNs) {
@@ -765,12 +768,33 @@ int main(void) {
     frames(4, 0, 0, &fourx, &shown);
     CHECK(hwGameSpeed() == 4);
 
+    /* The speed chord must never reach the enemy or turn display as a lone Select tap. */
+    for (waitOwner = 0; waitOwner <= 2; ++waitOwner) {
+        int previous = 0, combined = 0, taps = 0;
+        /* R2 can go down and up between battle frames. */
+        const unsigned sequence[] = {0, 0x100, 0x102, 0x100, 0, 0, 0, 0, 0, 0, 0, 0};
+        battleSpeedSetChosen(1);
+        for (int t = 0; t < (int)SDL_arraysize(sequence); ++t) {
+            battleSpeedPad(sequence[t]);
+            int delivered = selectChordFilter(sequence[t]);
+            if (!(t & 1)) continue; /* the battle reads every other vblank */
+            taps += pcGameplaySelectTap(previous, delivered, &combined);
+            previous = delivered;
+        }
+        CHECK(battleSpeedChosen() == 2);
+        CHECK(taps == 0);
+    }
+    waitOwner = 0;
+    battleSpeedSetChosen(4);
+
     /* battle_speed_button: a button, a chord in either order, none; a name it
      * does not know is the default chord. */
-    CHECK(parseButton(NULL) == 0x0102 && parseButton("") == 0x0102);
-    CHECK(parseButton("select+r2") == 0x0102 && parseButton("R2+Select") == 0x0102);
-    CHECK(parseButton("r2") == 0x0002 && parseButton("l1+r1") == 0x000C && parseButton(" select + l2 ") == 0x0101);
-    CHECK(parseButton("none") == 0 && parseButton("triangle") == 0x0102 && parseButton("select+") == 0x0102);
+    CHECK(parseButton(NULL, DEFAULT_CHORD) == 0x0102 && parseButton("", DEFAULT_CHORD) == 0x0102);
+    CHECK(parseButton("select+r2", DEFAULT_CHORD) == 0x0102 && parseButton("R2+Select", DEFAULT_CHORD) == 0x0102);
+    CHECK(parseButton("r2", DEFAULT_CHORD) == 0x0002 && parseButton("l1+r1", DEFAULT_CHORD) == 0x000C &&
+          parseButton(" select + l2 ", DEFAULT_CHORD) == 0x0101);
+    CHECK(parseButton("none", DEFAULT_CHORD) == 0 && parseButton("triangle", DEFAULT_CHORD) == 0x0102 &&
+          parseButton("select+", DEFAULT_CHORD) == 0x0102);
     settingsSet("battle_speed_button", "r1");
     battleSpeedPad(0x0102); /* the default chord no longer acts */
     CHECK(battleSpeedChosen() == 4);
@@ -794,7 +818,7 @@ int main(void) {
           !pcGameplaySelectTap(0x0102, 0x0002, &chord) && !pcGameplaySelectTap(0x0002, 0, &chord));
     CHECK(!pcGameplaySelectTap(0, 0x0101, &chord) && !pcGameplaySelectTap(0x0101, 0, &chord)); /* rewind's */
     CHECK(!pcGameplaySelectTap(0, 0x0100, &chord) && pcGameplaySelectTap(0x0100, 0, &chord)); /* lone again */
-    CHECK(!pcGameplaySelectTap(0, 0x0140, &chord) && pcGameplaySelectTap(0x0140, 0x0040, &chord)); /* a face button is no chord */
+    CHECK(!pcGameplaySelectTap(0, 0x0140, &chord) && !pcGameplaySelectTap(0x0140, 0x0040, &chord)); /* face */
 
     /* Off again: 1x at the next vblank. */
     battleSpeedSetChosen(0);

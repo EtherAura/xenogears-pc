@@ -813,10 +813,17 @@ void setUnit(float unit) {
 }
 
 void box(ImDrawList* dl, ImVec2 a, ImVec2 b) {
-    float g = st.unit;
+    box(dl, a, b, st.unit);
+}
+
+void box(ImDrawList* dl, ImVec2 a, ImVec2 b, float g) {
     // The background: a 0x68 grey at half over the picture
     // (setupMenuContext364); dark windows: DARK_FILL instead.
     dl->AddRectFilled(a, b, darkWindows() ? DARK_FILL : IM_COL32(0x68, 0x68, 0x68, 128));
+    border(dl, a, b, g);
+}
+
+void border(ImDrawList* dl, ImVec2 a, ImVec2 b, float g) {
     ImFontAtlasRect r;
     if (!st.native || st.frameRect == ImFontAtlasRectId_Invalid || !atlas()->GetCustomRect(st.frameRect, &r)) {
         dl->AddRect(a, b, IM_COL32(200, 200, 230, 200), 0, 0, g);
@@ -1167,25 +1174,27 @@ bool consumeRowTap() {
 }
 
 bool sliderInt(const char* label, int* value, int min, int max, const char* format, ImGuiSliderFlags flags, int step,
-               bool snap) {
+               bool snap, const char* widest) {
     if (st.words != nullptr) {
-        char text[64];
+        char text[128];
         ImFormatString(text, IM_COUNTOF(text), format, *value);
         if (rowValue(text, text + strlen(text))) st.words->format = format;
         return false;
     }
     ImGuiWindow* win = ImGui::GetCurrentWindow();
-    if (!win->SkipItems && st.rowFit != nullptr) {
+    if (!win->SkipItems && st.rowAvail > 0.0f) {
         ImGuiContext& g = *GImGui;
-        const bool hasNarrowWidth = (g.NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) != 0 &&
-                                    g.NextItemData.Width > 0.0f && g.NextItemData.Width < st.rowAvail - 1.0f;
-        if (!hasNarrowWidth) {
-            char loText[64], hiText[64], curText[64];
+        const bool hasWidth = (g.NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) != 0;
+        if (!hasWidth) ImGui::SetNextItemWidth(valueWidth());
+        const bool hasNarrowWidth = hasWidth && g.NextItemData.Width > 0.0f && g.NextItemData.Width < st.rowAvail - 1.0f;
+        if (st.rowFit != nullptr && !hasNarrowWidth) {
+            char loText[128], hiText[128], curText[128];
             ImFormatString(loText, IM_COUNTOF(loText), format, min);
             ImFormatString(hiText, IM_COUNTOF(hiText), format, max);
             ImFormatString(curText, IM_COUNTOF(curText), format, *value);
-            const float textW = std::max({ImGui::CalcTextSize(loText).x, ImGui::CalcTextSize(hiText).x,
-                                          ImGui::CalcTextSize(curText).x});
+            float textW = std::max({ImGui::CalcTextSize(loText).x, ImGui::CalcTextSize(hiText).x,
+                                    ImGui::CalcTextSize(curText).x});
+            if (widest != nullptr) textW = std::max(textW, ImGui::CalcTextSize(widest).x);
             const float need = std::max(ceilf(textW) + 24.0f * st.unit, 96.0f * st.unit);
             if (need > valueWidth()) {
                 st.rowFit(need);

@@ -1218,11 +1218,19 @@ int main(void) {
     hiresSetColor(HIRES_COLOR_TRUE);
     hiresSetUpscale(N);
     CHECK(gvkHiConfigure(N, HIRES_COLOR_TRUE) == N);
-    CHECK(vk.scene.lightPair && vk.scene.lightDustPair && vk.scene.lightClearPair && vk.scene.dofPair);
-    CHECK(vk.scene.lightWater && vk.scene.lightWaterPair);
-    CHECK(vk.scene.lightLampComposite && vk.scene.lightLampPair && vk.scene.lightLampDustPair &&
-          vk.scene.lightLampClearPair);
-    CHECK(vk.scene.lightWaterLamp && vk.scene.lightWaterLampPair);
+    if (vk.noLightPair) {
+        /* Each view is lit by a draw of its own; the blur, the particles and the film stay paired. */
+        CHECK(!vk.scene.lightPair && !vk.scene.lightDustPair && !vk.scene.lightClearPair && !vk.scene.lightWaterPair);
+        CHECK(!vk.scene.lightLampPair && !vk.scene.lightLampDustPair && !vk.scene.lightLampClearPair && !vk.scene.lightWaterLampPair);
+        CHECK(vk.scene.lightWater && vk.scene.lightLampComposite && vk.scene.lightWaterLamp);
+        CHECK(vk.scene.dofPair && vk.scene.particlePair && vk.scene.filmPair);
+    } else {
+        CHECK(vk.scene.lightPair && vk.scene.lightDustPair && vk.scene.lightClearPair && vk.scene.dofPair);
+        CHECK(vk.scene.lightWater && vk.scene.lightWaterPair);
+        CHECK((vk.scene.lightLampPair == VK_NULL_HANDLE) == vk.lampPairOnce);
+        CHECK(vk.scene.lightLampComposite && vk.scene.lightLampDustPair && vk.scene.lightLampClearPair);
+        CHECK(vk.scene.lightWaterLamp && vk.scene.lightWaterLampPair);
+    }
     for (int k = 0; k < LAMP_PASS_COUNT; ++k) CHECK(vk.scene.lamp[k] != VK_NULL_HANDLE);
     CHECK(vk.scene.lightFogPlace && vk.scene.lightFogPartialPlace && vk.scene.particlePlace &&
           vk.scene.particleDrawPlace && vk.scene.particlePairPlace);

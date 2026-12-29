@@ -29,6 +29,10 @@
 #include <string.h>
 
 enum { HEAP_HEADER = 16, ARENA_HEADER = 32, MAX_STEPS = 72, FN_ID = 512, KEY_MAX = 600 };
+/* What the heap's places and sizes are multiples of. allocateHeap rounds to 16, but shrinkAllocation cuts a loaded
+ * file (a Gear's attack, a model) where the part the game still needs ends, at a multiple of 4 as the file has it:
+ * what the game makes behind the cut lies between two multiples of 8, and only the memory's ends never do. */
+#define HEAP_STEP 4
 /* A part of more elements than this is a damaged state's: statecanon would list them for hours (a block
  * whose size reads as 2^60); here the conversion fails instead. */
 #define MAX_ELEMENTS (INT64_C(1) << 24)
@@ -2774,7 +2778,7 @@ static int heapBlocks(Ctx* c) {
     }
     for (int32_t it = 0; it < (1 << 18); it++) {
         int64_t o = diffU(data, HEAP_HEADER, arena.lo);
-        if (!(0 <= o && o <= heap->n - HEAP_HEADER) || (o & 7) != 0) break;
+        if (!(0 <= o && o <= heap->n - HEAP_HEADER) || o % HEAP_STEP != 0) break;
         if (n == cap) {
             ABlock* more = realloc(b, (size_t)cap * 2 * sizeof *b);
             if (!more) {
@@ -2798,7 +2802,7 @@ static int heapBlocks(Ctx* c) {
             break;
         }
         k->size = diffU(nxt, HEAP_HEADER, data);
-        if (k->size < 0 || (k->size & 7) != 0 || o + HEAP_HEADER + k->size > heap->n - HEAP_HEADER) { /* (the next one's header too) */
+        if (k->size < 0 || k->size % HEAP_STEP != 0 || o + HEAP_HEADER + k->size > heap->n - HEAP_HEADER) { /* (the next one's header too) */
             free(b);
             fail(c, "a memory block past its memory's end, or out of order");
             return 0;
@@ -3552,7 +3556,8 @@ static LPart* layoutParts(Ctx* c, const ABlock* rec, int64_t* total) {
 }
 
 /* decode_heap_layout: each block in order from the same start, live ones sized by the reader's types
- * (whole grains, as allocateHeap rounds), free ones as they were. */
+ * (whole grains, as allocateHeap rounds, and what a cut left over them, for the places behind it), free ones as
+ * they were. */
 static void decodeHeapLayout(Ctx* c) {
     StRange arena = stateSchemaRegion(c->b.s, "heapArena");
     if (!arena.name) {
@@ -3579,7 +3584,7 @@ static void decodeHeapLayout(Ctx* c) {
             int64_t o;
             l->parts = layoutParts(c, rec, &o);
             l->nparts = rec->nparts;
-            l->size = o != rec->size ? align16(o) : o;
+            l->size = o != rec->size ? align16(o) + rec->size % 8 : o;
         }
         data += (uint64_t)(l->size + HEAP_HEADER);
     }
@@ -4660,11 +4665,11 @@ static void guardChains(Ctx* c) {
     }
     const AHeap* h = &c->heap;
     if (h->present && !c->failed) {
-        if (h->n == 0 || !h->b[h->n - 1].end || (h->first & 7) != 0) {
+        if (h->n == 0 || !h->b[h->n - 1].end || (h->first & 7) != 0 || ((h->b[h->n - 1].data - h->lo) & 7) != 0) {
             fail(c, "its memory blocks do not fit this version's memory");
         }
         for (int32_t i = 0; !c->failed && i < h->n; i++) {
-            if (((h->b[i].data - h->lo) & 7) != 0) fail(c, "a memory block is not aligned");
+            if ((h->b[i].data - h->lo) % HEAP_STEP != 0) fail(c, "a memory block is not aligned");
         }
         if (!c->failed) {
             const ABlock* end = &h->b[h->n - 1];

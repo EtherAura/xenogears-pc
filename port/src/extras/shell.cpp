@@ -3,10 +3,9 @@
 // framework, status messages and XG_EXTRAS_SCRIPT.
 //
 // ImGui: a context of the extras' own, with Vulkan and SDL backends of its
-// own, sharing the settings menu's font atlas when the menu opened them (the
-// game's font and the skin's pictures live there: port/src/ui/skin.h keeps
-// one set); with --extras, which never opens the menu, its own atlas, which
-// skin::init fills. The menu's context is current again whenever the extras
+// own. Whichever opens first (F1 or --extras) owns the shared font atlas:
+// the game's font and the skin's pictures live there (port/src/ui/skin.h
+// keeps one set). The menu's context is current again whenever the extras
 // are not running code of their own.
 //
 // XG_EXTRAS_SCRIPT=file: the extras driven from a script, for headless runs.
@@ -57,6 +56,7 @@
 #include "imgui_internal.h"
 #include "picker.h"
 #include "shell.h"
+#include "ui/heropage.h"
 #include "ui/hotkey.h"
 #include "ui/sfx.h"
 #include "ui/menu.h"
@@ -64,6 +64,7 @@
 #include "ui/options.h"
 #include "ui/pointer.h"
 #include "ui/skin.h"
+#include "ui/texture_list.h"
 #include "view.h"
 #include "replace.h"
 extern "C" {
@@ -89,10 +90,14 @@ extern "C" {
 #include "sandbox.h"
 #include "system/hw.h"
 #include "system/pad.h"
+#include "system/savestate.h"
 #include "system/settings.h"
+#include "system/start.h"
+#include "system/stateimage.h"
 #include "system/touch.h"
 #include "ui/ui.h"
 void quitNow(void); // port/src/system/quit.c
+int quitRequested(void);
 }
 
 #define IMAGE_COUNT 8
@@ -129,7 +134,7 @@ struct HomeEntry {
     const Viewer* viewer; // null: coming
 };
 
-enum class HomeGroup { Battle, Minigames, Media, Reference, Tools };
+enum class HomeGroup { Battle, Minigames, Media, Reference, Tools, DebugMenu };
 
 HomeGroup homeGroup(const HomeEntry& entry) {
     if (!strcmp(entry.id, "minigames")) return HomeGroup::Minigames;
@@ -142,6 +147,7 @@ HomeGroup homeGroup(const HomeEntry& entry) {
 }
 
 const char* const bookmarksGroup = N_("Bookmarks"); // the home's category of bookmarks, after the groups
+const char* const debugMenuHint = N_("Choose a game mode. This ends the current game without saving.");
 
 const char* homeGroupName(HomeGroup group) {
     switch (group) {
@@ -150,6 +156,7 @@ const char* homeGroupName(HomeGroup group) {
     case HomeGroup::Media: return N_("Media");
     case HomeGroup::Reference: return N_("Reference");
     case HomeGroup::Tools: return N_("Tools");
+    case HomeGroup::DebugMenu: return N_("Debug menu");
     }
     return "";
 }
@@ -191,6 +198,8 @@ struct State {
     float unit = 0.0f;
     int fontScale = 0;
     float pixelsPerUnit;
+    float imePixelsPerUnit;
+    decltype(ImGuiPlatformIO::Platform_SetImeDataFn) sdlSetImeData;
     float menuUnit;
     float scriptStickX = 0, scriptStickY = 0;
     bool scriptStick = false;
@@ -220,6 +229,7 @@ struct State {
     std::vector<PaneNav> paneNav;
     std::vector<PaneFrame> paneFrames;
     bool intoGame;    // left into the game (leaveIntoGame)
+    bool debugAsk;    // confirm before discarding a running game
     ViewerNavigation navigation;
     std::unique_ptr<Bookmarks> bookmarks;
     std::unique_ptr<View> bookmarkPicture;
@@ -423,7 +433,38 @@ void closeToHome() {
     st.navReset = false;
 }
 
+// As for Back from Minigames. Search may have opened the question
+// directly, without a previous cursor position in this window.
+void focusDebugMenu() {
+    menu::opt::openCategory(menu::EXTRAS, homeGroupName(HomeGroup::DebugMenu));
+    menu::opt::popSubmenu(menu::EXTRAS);
+    st.homeFocus = true;
+    st.navReset = false;
+}
+
+// A home action, also reachable by Search. Only F1 over a game needs a
+// confirmation and a reset. The startup menu must accept its disc first.
+void startDebugMenu() {
+    const bool running = st.fromMenu && menu::lookAvailable();
+    if (st.fromMenu && !running && !menu::setupStart()) {
+        st.leaving = true; // let setup show what is missing
+        return;
+    }
+    if (!portRequestDebugMenu()) return;
+    if (running) portRequestSoftReset();
+    leaveIntoGame();
+}
+
 bool openViewer(const char* id) {
+    if (!strcmp(id, "debug-menu")) {
+        if (netplayBusy()) error("Not in an online session's window.");
+        else if (!cdSwapPath(0)) error("No disc image.");
+        else if (stateKept()) error("Return to your game before starting another extra mode.");
+        else if (stateBusy()) error("Please wait for the current save, load or mode change.");
+        else if (st.fromMenu && menu::lookAvailable()) st.debugAsk = true;
+        else startDebugMenu();
+        return false; // no viewer to return to
+    }
     if (strcmp(id, "online-play") == 0) id = "versus-battle"; // older script and startup entries
     ViewerTarget target = visualTarget({id, {}});
     for (const Viewer* v : registry()) {
@@ -1151,8 +1192,34 @@ void updateScale(SDL_Window* window) {
     style.ScrollbarSize = 0; // endPane draws the native track on the frame's left edge
 }
 
+// The SDL backend keeps a copy for focus changes. Give it window coordinates.
+void setImeData(ImGuiContext* ctx, ImGuiViewport* viewport, ImGuiPlatformImeData* data) {
+    ImGuiPlatformImeData d = *data;
+    const float scale = st.pixelsPerUnit > 0 ? st.pixelsPerUnit : 1.0f;
+    d.InputPos.x /= scale;
+    d.InputPos.y /= scale;
+    d.InputLineHeight /= scale;
+    st.imePixelsPerUnit = st.pixelsPerUnit;
+    st.sdlSetImeData(ctx, viewport, &d);
+}
+
+void installIme() {
+    auto& callback = st.ctx->PlatformIO.Platform_SetImeDataFn;
+    st.sdlSetImeData = callback;
+    callback = setImeData;
+}
+
+void restoreIme() {
+    // Release the backend's input window, even if the same field reopens.
+    st.ctx->PlatformIO.Platform_SetImeDataFn = st.sdlSetImeData;
+    st.ctx->PlatformImeData = {};
+    st.sdlSetImeData(st.ctx, ImGui::GetMainViewport(), &st.ctx->PlatformImeData);
+    st.sdlSetImeData = nullptr;
+}
+
 bool begin() {
     if (st.ready) {
+        installIme();
         return true;
     }
     if (presentWindow() == nullptr || !st.haveDevice) {
@@ -1170,6 +1237,7 @@ bool begin() {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     skin::init(); // with a shared atlas the menu did it already (it then returns at once)
     ImGui_ImplSDL3_InitForVulkan(presentWindow());
+    installIme();
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0); // feedButtons reads them
     ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_3, loadVk, &st.dev);
     ImGui_ImplVulkan_InitInfo info = {};
@@ -1311,6 +1379,11 @@ void drawHomeRows() {
         menu::hint("%s", tr(entry.blurb));
         if (entry.viewer == nullptr) menu::hint("Coming in a later phase.");
     }
+    // A direct action on the home page. Its one row supplies the help text.
+    if (!netplayBusy()) {
+        menu::opt::group(homeGroupName(HomeGroup::DebugMenu));
+        menu::opt::row(debugMenuHint);
+    }
     const auto& items = bookmarks().items();
     if (!items.empty()) menu::opt::group(bookmarksGroup);
     size_t page = items.size();
@@ -1332,6 +1405,12 @@ void drawHomeRows() {
     if (categoryOpen(homeGroupName(HomeGroup::Minigames))) { // its row was chosen just now (endPage plays the sound)
         menu::opt::popSubmenu(menu::EXTRAS);
         if (openViewer(homeGroupPage(HomeGroup::Minigames))) st.homeCategory = homeGroupName(HomeGroup::Minigames);
+    } else if (categoryOpen(homeGroupName(HomeGroup::DebugMenu))) {
+        // No page transition. Refocusing the home pane on the next frame
+        // would dismiss the confirmation as soon as it opened.
+        menu::opt::clearSubmenu(menu::EXTRAS);
+        menu::opt::takeSubmenuEnter();
+        openViewer("debug-menu");
     } else if (chosen) {
         sound(2);
         if (openViewer(chosen)) {
@@ -1353,8 +1432,9 @@ void drawHome(const Area& area) {
         int step = (int)(ImGui::IsKeyPressed(ImGuiKey_GamepadR2) || (ctrl && ImGui::IsKeyPressed(ImGuiKey_DownArrow))) -
                    (int)(ImGui::IsKeyPressed(ImGuiKey_GamepadL2) || (ctrl && ImGui::IsKeyPressed(ImGuiKey_UpArrow)));
         if (step != 0 && menu::opt::stepCategory(menu::EXTRAS, step)) {
-            // past the group that is its page, which has no list to show
-            if (categoryOpen(homeGroupName(HomeGroup::Minigames)) && !menu::opt::stepCategory(menu::EXTRAS, step))
+            // Skip home actions when paging between lists.
+            if ((categoryOpen(homeGroupName(HomeGroup::Minigames)) || categoryOpen(homeGroupName(HomeGroup::DebugMenu))) &&
+                !menu::opt::stepCategory(menu::EXTRAS, step))
                 menu::opt::stepCategory(menu::EXTRAS, -step);
             sound(1);
             closeBookmarkPage();
@@ -1663,7 +1743,7 @@ void drawShell() {
         st.lookToggle = false;
     }
     // Left with nowhere to go (the cursor did not move): the viewer's back,
-    // as Left at a row's left end goes back in the settings menu. Not in a
+    // on a fresh press and not on a row that takes Left itself (below). Not in a
     // visual library page: its list is at the left, and Left there took a
     // gamepad out of the gallery to the library's index (xg-htn.35.93);
     // Back and the header's Library leave such a page.
@@ -1676,7 +1756,7 @@ void drawShell() {
         st.leftFrom = 0;
     }
     if (!librarySection() && g.NavId != 0 && g.NavCursorVisible && !popupOpen() && !ImGui::IsAnyItemActive() && !io.WantTextInput &&
-        (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft)))) {
+        (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) || (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false)))) {
         st.leftFrom = g.NavId;
     }
 
@@ -1721,6 +1801,8 @@ void drawShell() {
         drawHome({areaMin, areaMax, u});
     }
     moveBetweenPanes();
+    // A slider, also at its left end, and an open folded row take Left: they call the cursor's move off.
+    if (!g.NavMoveSubmitted) st.leftFrom = 0;
     if (viewerShortcuts() &&
         (ImGui::IsKeyPressed(ImGuiKey_H, false) ||
          (pad && !visualUsesTriangle() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)))) {
@@ -1739,6 +1821,14 @@ void drawShell() {
         wrappedText(tr("Mouse and touch: tap or click a row or footer action, drag to move a picture or scroll a list, wheel to zoom. Drag the red track to scroll a list."));
         if (ImGui::Button(tr("Close"))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
+    }
+    const char* debugQuestion = "##debug-menu-ask";
+    if (st.debugAsk || ImGui::IsPopupOpen(debugQuestion)) {
+        if (menu::askBox(debugQuestion, &st.debugAsk,
+                         tr("Open the debug menu? This ends the current game without saving."), tr("Open"), pad))
+            startDebugMenu();
+        else if (!ImGui::IsPopupOpen(debugQuestion))
+            focusDebugMenu();
     }
     int mouseChoice = menu::drawMouseAskPopup(st.mouseAsk, st.mouseAskOpen, pad, false);
     if (mouseChoice == 1) {
@@ -1797,6 +1887,10 @@ void frame(SDL_Window* window) {
     ImGuiWindow* nav = ImGui::GetCurrentContext()->NavWindow;
     skin::endFrame(nav != nullptr && !nav->Active ? nav->ID : 0);
     ImGui::Render();
+    // ImGui only submits a changed pixel caret. A density change alone also moves it in SDL.
+    auto& ime = st.ctx->PlatformImeData;
+    if (ime.WantVisible && st.imePixelsPerUnit != st.pixelsPerUnit)
+        setImeData(st.ctx, ImGui::GetMainViewport(), &ime);
     if (touchShown()) {
         ImDrawData* data = ImGui::GetDrawData();
         if (data != nullptr) {
@@ -1837,6 +1931,7 @@ void openShell(SDL_Window* window, bool fromMenu, const char* initialTarget) {
     }
     st.open = true;
     st.leaving = st.quitAfter = false;
+    st.debugAsk = false;
     st.escapeFree = false;
     st.helpRequested = false;
     st.mouseAsk = st.mouseAskOpen = false;
@@ -1851,6 +1946,7 @@ void openShell(SDL_Window* window, bool fromMenu, const char* initialTarget) {
     st.homeHelp = {};
     st.homeFocus = true;
     resetViewerNav();
+    if (fromMenu && menu::takeDebugMenuReturn()) focusDebugMenu();
     if (!fromMenu) {
         hwPause(1); // no game: no clock either (the sandbox's safe points stay still)
     }
@@ -1874,6 +1970,7 @@ void openShell(SDL_Window* window, bool fromMenu, const char* initialTarget) {
     } else if (initialTarget != nullptr && initialTarget[0] != '\0') {
         openViewer(initialTarget);
     }
+    menu::heroPageOpened();
     ImGui::SetNavCursorVisible(true);
     {
         int n = 0;
@@ -1894,7 +1991,8 @@ void closeShell(SDL_Window* window) {
     touchCancelAll();
     releaseButtons();
     st.scriptStick = false;
-    SDL_StopTextInput(window);
+    restoreIme();
+    if (SDL_TextInputActive(window)) SDL_StopTextInput(window);
     SDL_CaptureMouse(false);
     SDL_SetCursor(SDL_GetDefaultCursor());
     settingsSave();
@@ -1922,6 +2020,7 @@ bool run(bool fromMenu, const char* initialTarget = nullptr) {
     bool viaPad = false;
     while (!st.leaving || (viaPad = gamepadHeld())) {
         pump();
+        if (quitRequested()) break; // a card save must finish before quitting
         if (netplayMenuPoll()) leaveIntoGame();
         if (!st.leaving) {
             st.navigation.dispatch(navigationHost);
@@ -1958,20 +2057,24 @@ bool run(bool fromMenu, const char* initialTarget = nullptr) {
 // ---- viewer.h ------------------------------------------------------------------------------------
 
 #ifdef XG_UI_SEARCH_TEST
-// The fixture supplies the SDL/ImGui context, the opening keyboard snapshot and one bookmark.
+// Hidden windows supply a keyboard snapshot. The focused fixture has already opened the shell.
 void searchTestOpenBookmark(Bookmarks store, const bool* keys) {
-    st.ctx = ImGui::GetCurrentContext();
-    st.menuUnit = skin::unit();
-    st.open = st.mouseEnabled = st.homeFocus = true;
+    if (!st.open) {
+        st.ctx = ImGui::GetCurrentContext();
+        installIme();
+        st.menuUnit = skin::unit();
+        st.open = st.mouseEnabled = st.homeFocus = true;
+    }
     st.bookmarks = std::make_unique<Bookmarks>(std::move(store));
     menu::opt::openCategory(menu::EXTRAS, bookmarksGroup);
     st.homeBookmark = st.bookmarks->items().front().key();
     resetViewerNav();
-    openButtons(keys, SDL_SCANCODE_COUNT);
+    if (keys) openButtons(keys, SDL_SCANCODE_COUNT);
 }
 
 void searchTestCloseBookmark() {
     releaseButtons();
+    restoreIme();
     menu::opt::clearSubmenu(menu::EXTRAS);
     skin::setUnit(st.menuUnit);
     st = {};
@@ -1979,6 +2082,7 @@ void searchTestCloseBookmark() {
 
 void searchTestOpenExtras(SDL_Window* window, const char* target) {
     st.ctx = ImGui::GetCurrentContext();
+    installIme();
     openShell(window, true, target);
 }
 
@@ -2656,6 +2760,7 @@ extern "C" int extrasSearchPages(const ExtrasSearchPage** out) {
         if (e.viewer == nullptr) continue;
         pages.push_back({e.id, homeGroupName(homeGroup(e)), e.name, e.blurb, searchKeywords(e.id)});
     }
+    if (!netplayBusy()) pages.push_back({"debug-menu", "", homeGroupName(HomeGroup::DebugMenu), debugMenuHint, nullptr});
     if (out != nullptr) *out = pages.empty() ? nullptr : pages.data();
     return (int)pages.size();
 }
@@ -2726,6 +2831,7 @@ extern "C" void extrasVulkanShutdown(void) {
         }
         st.bookmarkPicture.reset(); st.pictureKey.clear();
         viewsShutdown();
+        menu::refreshTextureList(st.ctx);
         ImGui_ImplVulkan_Shutdown();
         st.ready = false;
     }

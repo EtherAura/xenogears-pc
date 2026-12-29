@@ -70,7 +70,8 @@
 int cdBootDiscNumber(void);                      /* cd/cd.h */
 uint64_t spuOutputDumpFrames(void);              /* spu/output.c */
 void spuOutputPause(int on);                     /* spu/output.h */
-int padRewindComboHeld(void) __attribute__((weak)); /* pad.c */
+int padRewindComboHeld(void) __attribute__((weak));  /* pad.c */
+int portDebugMenuActive(void) __attribute__((weak)); /* options.c */
 
 #define BLOCK 64
 #define PAGE 4096
@@ -159,6 +160,7 @@ static struct {
     uint64_t listNs, compareNs;   /* of it: the listing, the lanes' compare (the game thread waits) */
     double lastMs, worstMs;
     int active; /* going back now */
+    int waitRelease; /* rewind was held while unavailable */
 } run;
 
 /* A capture whose device pixels (VRAM drawn since its last readback, the
@@ -1119,6 +1121,7 @@ void rewindReset(void) {
     }
     img.valid = 0;
     run.haveCapture = 0;
+    run.waitRelease = 0;
 }
 
 /* ---- capturing ------------------------------------------------------------------------ */
@@ -1421,6 +1424,19 @@ static struct {
     int frames, read;
 } hold; /* XG_REWIND_HOLD */
 
+static int liveHeld(void) {
+    const bool* keys = SDL_GetKeyboardState(NULL);
+    if (keys != NULL && keys[rewindKey()]) {
+        return 1;
+    }
+    return padRewindComboHeld != NULL && padRewindComboHeld();
+}
+
+void rewindPhotoEnd(void) {
+    /* Rewind reads the devices directly, outside padStateIo's wait for release. */
+    run.waitRelease = cfg.on && liveHeld();
+}
+
 static int held(void) {
     if (!hold.read) {
         hold.read = 1;
@@ -1434,11 +1450,9 @@ static int held(void) {
         hold.frames -= run.active; /* counted in displayed frames */
         return 1;
     }
-    const bool* keys = SDL_GetKeyboardState(NULL);
-    if (keys != NULL && keys[rewindKey()]) {
-        return 1;
-    }
-    return padRewindComboHeld != NULL && padRewindComboHeld();
+    int down = liveHeld();
+    if (!down) run.waitRelease = 0;
+    return down && !run.waitRelease;
 }
 
 /* ---- the harness --------------------------------------------------------------------- */
@@ -1469,6 +1483,10 @@ static void harnessParse(void) {
 
 /* ---- the park point -------------------------------------------------------------------- */
 
+int rewindWaitsForSelect(void) {
+    return rewindEnabled() && stateAvailable(NULL);
+}
+
 int rewindEnabled(void) {
     loadSettings();
     return cfg.on;
@@ -1498,12 +1516,35 @@ static void offForMemory(void) {
     presentNoticeInTurn(0, N_("Out of memory"), N_("Rewind is off"));
 }
 
+/* A notice, text marked N_(), also in the log. */
+static void note(const char* text) {
+    fprintf(stderr, "rewind: %s\n", text);
+    presentNoticeText(text, NULL);
+}
+
 int rewindWanted(uint32_t vblank) {
     loadSettings();
     if (cfg.on && SDL_GetAtomicInt(&outOfMemory)) {
         offForMemory();
     }
-    if (!cfg.on || !stateAvailable(NULL)) {
+    if (!cfg.on) {
+        run.waitRelease = 0;
+        return 0;
+    }
+    const char* why = NULL;
+    if (!stateAvailable(&why)) {
+        /* The host can play while waiting for a guest. A hold begun
+         * then must not rewind that game when the wait ends. Show the
+         * notice only when the Debug menu itself is the reason states are
+         * off (not online, waiting, kept extra modes or Photo mode, where
+         * Select+L2 is used for camera zoom and battle overlays). */
+        int down = liveHeld();
+        if (down && !run.waitRelease && why != NULL &&
+            portDebugMenuActive != NULL && portDebugMenuActive() &&
+            strcmp(why, "Save states are off in the Debug menu") == 0) {
+            note(why);
+        }
+        run.waitRelease = down;
         return 0;
     }
     if (!harness.parsed) {
@@ -1519,12 +1560,6 @@ int rewindWanted(uint32_t vblank) {
         return REWIND_CAPTURE;
     }
     return 0;
-}
-
-/* A notice, text marked N_(), also in the log. */
-static void note(const char* text) {
-    fprintf(stderr, "rewind: %s\n", text);
-    presentNoticeText(text, NULL);
 }
 
 void rewindServe(int what) {

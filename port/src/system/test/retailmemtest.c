@@ -27,6 +27,8 @@ static int failures;
 extern unsigned char pcScratchpad[]; /* memory.c */
 void portModulesInit(void);
 void portResetModule(const char* name);
+static int inPhoto;
+int photoActive(void) { return inPhoto; }
 
 /* ---- the "game": on the PS1 a Node is 0x18 bytes */
 
@@ -571,6 +573,13 @@ static void heap(void) {
     pcHeapFreed(plain); /* the bytes stay, whatever the memory holds here now */
     blocks[1].words[2] = 1;
     EXPECT(valueAt(second + 8, 4) == 4321 && valueAt(0x80040290, 4) == RETAIL_UNKNOWN_POINTER);
+    /* A photo puts back the same moment before drawing and on exit.
+     * The next achievement check must still see the last value read. */
+    inPhoto = 1;
+    retailMemForget();
+    retailMemForget();
+    inPhoto = 0;
+    EXPECT(valueAt(second + 8, 4) == 4321 && valueAt(first + 0x1C, 4) == 1234);
     /* retailMemForget with pcHeapChanges() unchanged clears retained heap value while live blocks stay readable. */
     retailMemForget();
     EXPECT(valueAt(second + 8, 4) == 0 && valueAt(first + 0x1C, 4) == 1234);

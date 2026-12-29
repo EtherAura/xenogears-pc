@@ -844,4 +844,37 @@ int androidStateImportTake(char* outPath, size_t pathSize, char* outMsg, size_t 
     return 2;
 }
 
+/* ---- a saved picture into the phone's gallery (picturefile.c) ----------------------------
+ *
+ * The game writes the PNG file into the app's cache folder and hands it to the activity, which copies
+ * it into the gallery on a thread of its own (PictureSave.java) and keeps the answers until they are
+ * taken. */
+
+static const char* pictureFolder;
+
+/* On the thread's own stack: SDL asks the activity the first time, then has the text. */
+static void pictureFolderNow(void) {
+    pictureFolder = SDL_GetAndroidCachePath();
+}
+
+const char* androidPictureFolder(void) {
+    gameStackOnHost(pictureFolderNow);
+    return pictureFolder;
+}
+
+int androidPictureSave(const char* path) {
+    return androidActivityActionText("savePicture", path);
+}
+
+int androidPictureTake(void) {
+    char text[1200];
+    androidActivityText("takePictureResult", text, sizeof text); /* PictureSave.take */
+    if (text[0] == '\0') return 0;
+    int ok = strncmp(text, "ok|", 3) == 0;
+    const char* rest = strchr(text, '|'); /* the entry's name, or why not */
+    fprintf(stderr, "android: %s: %s\n", ok ? "picture in the gallery" : "the gallery did not take a picture",
+            rest != NULL ? rest + 1 : text);
+    return ok ? 1 : -1;
+}
+
 #endif

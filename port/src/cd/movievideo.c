@@ -79,9 +79,13 @@ int movieVideoMode(void) {
     return MOVIE_VIDEO_LANGUAGE;
 }
 
-void movieVideoSetMode(int mode) {
+void movieVideoStageMode(int mode) {
     describe();
     settingsSet("movie_video", mode == MOVIE_VIDEO_ORIGINAL ? "original" : mode == MOVIE_VIDEO_IMAGE ? "image" : "language");
+}
+
+void movieVideoSetMode(int mode) {
+    movieVideoStageMode(mode);
     settingsSave();
 }
 

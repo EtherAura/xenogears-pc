@@ -209,7 +209,7 @@ KNOWN: dict[str, str] = {}
 # Tests that open a Vulkan device (xenogears: the extras' scripted checks).
 GPU = {
     "celgputest",
-    "scenepairgputest", "framesharetest",
+    "scenepairgputest", "framesharetest", "widefiltertest",
     "orderedgputest", "cpueffecttest", "highrefreshtest", "autoresolutiontest", "interpolationgputest", "distortion-replay", "transitiontest",
     "distortiontest", "driverfiltergputest", "geometrytest", "glyphgputest", "gputest",
     "moviepacktest", "pipelinecachegputest", "presentfiltertest", "presenttest", "promptgputest", "scene_effects_offtest", "scene_lamptest", "slangtest", "texturefiltertest",
@@ -1002,6 +1002,9 @@ class Runner:
         self.run("pad_profiletest-ini", b / "pad_profiletest", d, "ini", target="pad_profiletest")
         d = self.scratch("pad_camera", "pad_profiletest-camera")
         self.run("pad_profiletest-camera", b / "pad_profiletest", d, "camera", target="pad_profiletest")
+        for mode in ("stick", "script-stick"):
+            name = f"pad_profiletest-{mode}"
+            self.run(name, b / "pad_profiletest", self.scratch(name, name), mode, target="pad_profiletest")
         d = self.scratch("pad_field_camera", "pad_profiletest-field-camera")
         self.run("pad_profiletest-field-camera", b / "pad_profiletest", d, "field-camera", target="pad_profiletest")
         d = self.scratch("pad_mouse_wheel", "pad_profiletest-mouse-wheel")
@@ -1125,6 +1128,7 @@ class Runner:
         # The game's text from other sources (xg-htn.35.22); with disc 1 images, a pack's round trip
         # (the JP one after the US one: every JP glyph has its character).
         us1, jp1 = disc("USA", 1), disc("Japan", 1)
+        self.run("sjistest", b / "sjistest", *([jp1] if jp1.exists() else []))
         self.run("gametexttest", b / "gametexttest", self.scratch("gametext", "gametexttest"),
                  *([us1] if us1.exists() else []), *([jp1] if us1.exists() and jp1.exists() else []))
 

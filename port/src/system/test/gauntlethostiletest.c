@@ -1,6 +1,6 @@
 /* Boss gauntlet state (system/gauntlet.c, included whole) from a hostile state (system/test/statehostile.h): the
- * run's state, fight count, index, retries, recovery, names, keys and battle configs. GC drops the launch and scan
- * code whose callees are missing. */
+ * run's state, fight count, index, retries, recovery, names, keys, battle configs and levels. GC drops the launch and
+ * scan code whose callees are missing. */
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +30,7 @@ int pcGameplayHardMode(void) { return 0; }
 int pcGameplayEnemyMultiplier(int stat) { (void)stat; return 100; }
 int pcGameplayCheatSetting(int cheat) { (void)cheat; return 0; }
 void stateRequestReturn(void) {}
+int xgHeroStoryLevel(int progress) { return progress + 1; }
 
 static int jsonSafe(const char* text, size_t size) {
     if (memchr(text, '\0', size) == NULL) return 0;
@@ -58,6 +59,7 @@ static void exercise(int doRecord) {
         for (int k = 0; k < 3; k++) {
             EXPECT(R.fights[i].party[k] < CARD_SAVE_MEMBERS || R.fights[i].party[k] == 0xFF);
         }
+        EXPECT(R.fights[i].storyLevel <= 99);
         EXPECT(jsonSafe(R.fights[i].key, sizeof R.fights[i].key));
         EXPECT(memchr(R.fights[i].name, '\0', sizeof R.fights[i].name) != NULL);
     }
@@ -73,6 +75,9 @@ static void exercise(int doRecord) {
         (void)strlen(pcGauntletFightName(i));
         (void)pcGauntletFightMusic(i);
     }
+    const XgHeroLoadout* heroes;
+    EXPECT(pcGauntletBossLevel(party, &gear, &heroes) == (R.current < R.count && R.state == PC_GAUNTLET_RUNNING ?
+                                                          R.fights[R.current].storyLevel : 0));
     pcGauntletNext();
     pcGauntletRetried();
     if (doRecord && R.state != PC_GAUNTLET_IDLE) {
@@ -187,6 +192,12 @@ int main(void) {
     forged.fights[0].party[2] = 11;
     loadForged("party-oob", &forged, 0);
     EXPECT(R.fights[0].party[0] == 0 && R.fights[0].party[1] == 0xFF && R.fights[0].party[2] == 0xFF);
+
+    forged = base;
+    forged.fights[0].storyLevel = 99;
+    forged.fights[1].storyLevel = 100;
+    loadForged("level-high", &forged, 0);
+    EXPECT(R.fights[0].storyLevel == 99 && R.fights[1].storyLevel == 0);
 
     forged = base;
     snprintf(forged.name, sizeof forged.name, "bad\",\"fights\":999,\"x\":\"\n");

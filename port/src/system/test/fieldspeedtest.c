@@ -21,7 +21,7 @@
  *   - Select as the port's chord button there (selectchord.c, linked
  *     whole): a chord with a shoulder button is kept from the game, a lone
  *     Select reaches it as it is let go, and with the option off, on other
- *     screens, online or with Start held the buttons go through as they are;
+ *     screens, online or during soft reset the buttons go through as they are;
  *   - Speedup transitions (xg-htn.35.157): the main menu's way in and out
  *     and a room change, as the game marks them (include/pc_speedup.h), at
  *     HW_GAME_SPEED_MAX with the setting on, whatever the screen's kind; the
@@ -932,15 +932,14 @@ int main(int argc, char** argv) {
         /* Together (rewind's Select+L2 as well), and an L1 joining later. */
         CHECK(selectChordFilter(SEL | L2) == 0 && selectChordFilter(SEL | L2 | L1) == 0 && selectChordFilter(L1) == 0);
         CHECK(selectChordFilter(0) == 0 && selectChordFilter(0) == 0);
-        /* Another button with Select: the game's; Select comes as it is let go. */
-        CHECK(selectChordFilter(SEL | CROSS) == CROSS && selectChordFilter(CROSS) == (CROSS | SEL));
-        for (int i = 1; i < SELECT_TAP; i++) CHECK(selectChordFilter(0) == SEL);
+        /* Cross stays the game's and spends Select. */
+        CHECK(selectChordFilter(SEL | CROSS) == CROSS && selectChordFilter(CROSS) == CROSS);
         CHECK(selectChordFilter(0) == 0);
         /* Pressed again while handed over: kept again. */
         CHECK(selectChordFilter(SEL) == 0 && selectChordFilter(0) == SEL && selectChordFilter(SEL) == 0);
         CHECK(selectChordFilter(SEL | R2) == 0 && selectChordFilter(0) == 0);
         /* Start: the soft reset's buttons go through as they are. */
-        CHECK(selectChordFilter(SEL) == 0 && selectChordFilter(SEL | START) == (SEL | START));
+        CHECK(selectChordFilter(SEL) == 0 && selectChordFilter(SEL | START) == START);
         CHECK(selectChordFilter(SEL | START | L1 | R1) == (SEL | START | L1 | R1) && selectChordFilter(0) == 0);
         CHECK(selectChordFilter(0) == 0);
         /* Online, and on a menu over the screen: as they are. */

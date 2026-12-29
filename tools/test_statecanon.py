@@ -544,6 +544,29 @@ def heap_capacity_checks(d: Path, schema, check) -> None:
     check(body[after:] == sentinel, "exact-fit heap: the following chunk's bytes")
 
 
+def cut_heap_checks(d: Path, schema, check) -> None:
+    """A loaded file the game cut at a multiple of 4 only (shrinkAllocation): the blocks made behind it keep their
+    places between two multiples of 8, whether its own block stays as it was or its two Targets grow (8 bytes to 16)."""
+    targets = {"t": {"name": "Target"}, "v": [{"+0": 1, "+4": 2}, {"+0": 3, "+4": 4}]}
+    file, behind = bytes(range(20)), bytes(range(100, 116))
+    live = {"u": 10, "pin": 0, "ty": 0x20}
+    new = {"field missing in the state (left zero)": 2}  # each Target's m8_next
+    for what, parts, own, second, warn in (("as it was", [{"x": bytes(16).hex()}, {"x": file.hex()}], 32, 68, {}),
+                                           ("grown", [targets, {"x": file.hex()}], 48, 100, new)):
+        blocks = [{**live, "size": 36, "parts": parts}, {**live, "size": 16, "parts": [{"x": behind.hex()}]},
+                  {"free": 12, "pin": 0, "ty": 0x21}, {"end": True, "next": {"hb": 3}, "bits": 1 << 21}]
+        tmpl, size = d / "cut-template.xgs", second + 60
+        tmpl.write_bytes(state_bytes([("mem.heap", bytes(size))]))
+        body, dec = cn.decode({"records": [], "heap": {"first": 16, "blocks": blocks}, "raw": []}, schema, tmpl)
+        (_, at, n), = cn.sc.chunks(body)
+        heap, lo = body[at:at + n], schema.regions["heapArena"][0]
+        check(n == size and heap[own:own + 20] == file, f"a cut block {what}: the file's bytes")
+        check(second % 8 == 4 and heap[second:second + 16] == behind, f"a cut block {what}: the block behind it")
+        nexts = [struct.unpack_from("<Q", heap, x - 16)[0] - lo for x in (16, second, second + 32, second + 60)]
+        check(nexts == [second, second + 32, second + 60, second + 60], f"a cut block {what}: the chain is {nexts}")
+        check(dict(dec.warn) == warn, f"a cut block {what}: {dict(dec.warn)}")
+
+
 def write_state_checks(d: Path, check) -> None:
     """The game tries a trusted state's exact moment first. A conversion must drop the template's moment."""
     sc = cn.sc
@@ -895,6 +918,7 @@ def main() -> int:
         part_checks(a, check)
         counted_int_checks(a, check)
         heap_capacity_checks(d, a, check)
+        cut_heap_checks(d, a, check)
         sig_checks(states, a, b, doc, check)
         doc2 = json.loads(json.dumps(doc))
         body, dec = cn.decode(doc2, a, states[0])

@@ -18,6 +18,11 @@
 #include "rumble.h"
 #include "savestate_internal.h"
 #include "system.h"
+#include "uihooks.h"
+
+/* The picture writer normally reports at a vblank. A held moment has
+ * none. Unit tests also link this loop without the writer. */
+extern const char* pictureResult(void) __attribute__((weak));
 
 static enum { IDLE, WANTED, TAKING, DRAWING, SHOWING, ABANDONED } phase;
 static PhotoStep (*step)(int kind);
@@ -25,7 +30,7 @@ static int frameKind;
 static DISPENV display;
 static HwClockDepth depth;
 static uint64_t wantedAt, drawAt, nextStep;
-static int polls, pictures, scripted;
+static int polls, pictures, scripted, screen;
 
 /* On the host stack with the game parked. Put back after the load
  * hooks: loading the pads ends first-person look, a field counts as newly
@@ -39,6 +44,7 @@ static int polls, pictures, scripted;
 static void hold(int put) {
     static void (*const holds[])(int) = {
         freecamHold,
+        battlecamHold,
         padCameraHold,
         sceneHold,
         hiresHold,
@@ -67,7 +73,7 @@ static void refuse(const char* note) {
 }
 
 static int wanted(void) {
-    if (netplayActive()) {
+    if (netplayBusy()) {
         refuse(N_("No photo in online play"));
     } else if (envText("XG_SLOWDOWN") || SDL_GetTicksNS() - wantedAt >= 1000000000ull) {
         refuse(N_("No photo here"));
@@ -146,6 +152,20 @@ static void timing(const char* what, uint64_t since) {
     if (stateLogOn()) stateLog("photo: %s %.3f ms", what, (SDL_GetTicksNS() - since) * 1e-6);
 }
 
+/* A larger photo takes the same route through the game as a change of
+ * view. Only the screen draws ask for input and reach the window. */
+static struct {
+    int times, n, dof, light;
+} large;
+
+int photoTaking(void) { return large.times != 0; }
+
+int photoEnlarge(int times) {
+    if (phase != SHOWING || photoTaking()) return 0;
+    large.times = times;
+    return 1;
+}
+
 /* Remain on the host stack while the picture stays the same. Only a
  * redraw needs another trip through the game's stack. */
 static PhotoStep show(void) {
@@ -165,10 +185,50 @@ static PhotoStep show(void) {
         else nextStep = now;
         if (quitRequested()) return PHOTO_END;
         if (scripted) return pictures < scripted ? PHOTO_REDRAW : PHOTO_END;
-        PhotoStep action = step ? step(frameKind) : PHOTO_END;
+        if (screen && pictureResult) {
+            const char* result = pictureResult();
+            if (result) presentShowNote(result);
+        }
+        PhotoStep action = screen ? (PhotoStep)uiPhotoFrame() : step ? step(frameKind) : PHOTO_END;
         if (action != PHOTO_SAME || quitRequested()) return action;
         gpuPresentMenu(NULL);
+        if (photoTaking()) return PHOTO_REDRAW; /* the panel now says One moment */
     }
+}
+
+static int nextDraw(void) {
+    if (phase != SHOWING || quitRequested()) {
+        if (large.n) {
+            if (!quitRequested()) photoCapture(0);
+            hiresPhoto(0);
+        }
+        large.times = large.n = 0;
+        return 0;
+    }
+    if (large.n) {
+        gpuSelectDrawn(&display);
+        /* The wide copy can run out of room during the draw itself. */
+        int lost = hiresScaleNow() != large.n || (large.dof && sceneDofStatus()) ||
+                   (large.light && sceneLightingStatus());
+        if (lost && large.n > 1) {
+            large.n = hiresPhotoSmaller();
+            return 1;
+        }
+        photoCapture(lost ? 0 : large.times);
+        hiresPhoto(0);
+        large.n = 0;
+        return 1; /* put back once more, now for the screen */
+    }
+    large.times = 0;
+    int draw = show() == PHOTO_REDRAW;
+    if (photoTaking() && !quitRequested()) {
+        large.dof = !sceneDofStatus();
+        large.light = !sceneLightingStatus();
+        large.n = hiresPhoto(large.times);
+        return 1;
+    }
+    large.times = 0;
+    return draw;
 }
 
 void photoServe(void) {
@@ -180,6 +240,7 @@ void photoServe(void) {
         spuOutputPause(1);
         rumbleStopAll(); /* the normal vblank starts the restored motors again */
         pictures = 0;
+        photoWishes(scripted);
         uint64_t start = SDL_GetTicksNS();
         if (!statePhotoTake()) {
             spuOutputPause(0);
@@ -189,9 +250,19 @@ void photoServe(void) {
         }
         hold(0);
         timing("copy", start);
+        screen = !scripted && !step;
+        if (screen && !uiPhotoBegin(frameKind)) {
+            phase = ABANDONED;
+            draw = 0;
+        }
     } else {
         timing("draw", drawAt);
-        draw = phase == SHOWING && !quitRequested() && show() == PHOTO_REDRAW;
+        draw = nextDraw();
+    }
+    if (quitRequested()) draw = 0;
+    if (!draw) { /* the last put-back: the game goes on with the player's own picture */
+        sceneTryLevel(NULL, -1);
+        presentTry(-1, -1, -1);
     }
 
     uint64_t start = SDL_GetTicksNS();
@@ -199,7 +270,7 @@ void photoServe(void) {
     hold(1);
     hwClockRestore(depth);
     timing("put back", start);
-    if (draw && !quitRequested()) {
+    if (draw) {
         polls = 0;
         drawAt = SDL_GetTicksNS();
         phase = DRAWING;
@@ -207,6 +278,8 @@ void photoServe(void) {
     }
 
     /* padStateIo has set heldAfterMenu on this last restore. */
+    if (screen) uiPhotoEnd();
+    screen = 0;
     statePhotoDrop();
     if (pictures) gpuHoldDrawn();
     spuOutputPause(0);

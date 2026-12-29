@@ -27,8 +27,11 @@ static int bothReleases;
 static int settingsAbandoned;
 static int windowCalls;
 static int noWindow, noVulkan; /* the "window" command: what this PC lacks */
+static const char* gpuOperation; /* a window, but the GPU cannot start */
+static int gpuAttempts, gpuDialogs;
 static int playlistLaunch;
 static int setupLaunch; /* the "setup" command: the setup screen opens and starts, the other engine chosen on it */
+static int setupPrepared;
 static const char* dataPath;
 
 /* No real settings store or window. The drive, resolver and swap code are
@@ -39,7 +42,7 @@ const char* settingsGet(const char* key) {
     if (!strcmp(key, "disc")) return savedDisc;
     if (!strcmp(key, "setup_request_seen")) return requestSeen;
     /* The interface language as settings.ini's ui_language would give it. */
-    if (!strcmp(key, "ui_language")) return SDL_getenv("XG_UI_LANGUAGE");
+    if (!strcmp(key, "ui_language")) return gpuOperation ? "ja" : SDL_getenv("XG_UI_LANGUAGE");
     return NULL;
 }
 int settingsBool(const char* key, int def) {
@@ -65,7 +68,12 @@ bool SDLCALL __wrap_SDL_Vulkan_LoadLibrary(const char* path) { (void)path; retur
 bool SDLCALL __wrap_SDL_ShowSimpleMessageBox(SDL_MessageBoxFlags flags, const char* title, const char* message,
                                              SDL_Window* window) {
     if (flags & (SDL_MESSAGEBOX_ERROR | SDL_MESSAGEBOX_WARNING | SDL_MESSAGEBOX_INFORMATION)) abort();
-    (void)title; (void)window;
+    (void)title;
+    if (gpuOperation) {
+        if (window != (SDL_Window*)&windowCalls || !strstr(message, gpuOperation) || !strstr(message, "拒否")) abort();
+        ++gpuDialogs;
+        return true;
+    }
     printf("message box: %s\n", message);
     return true;
 }
@@ -78,8 +86,18 @@ int portDataLoad(const char* path, char* why, size_t size) {
     dataPath = selected;
     return 1;
 }
-int gpuInit(SDL_Window* window) { (void)window; return 1; }
+int gpuInit(SDL_Window* window) {
+    if (!gpuOperation) return 1;
+    if (window != (SDL_Window*)&windowCalls) abort();
+    ++gpuAttempts;
+    return 0;
+}
 void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const char*)) {
+    if (gpuOperation) {
+        const char* format = "Vulkan could not start: the driver refused %s.";
+        snprintf(out, size, translate ? translate(format) : format, gpuOperation);
+        return;
+    }
     snprintf(out, size, translate != NULL ? "translated reason" : "English reason");
 }
 void presentNotice(const char* fmt, ...) { (void)fmt; }
@@ -177,10 +195,14 @@ void uiVulkanReady(const UiVulkan* dev) { (void)dev; }
 void uiRecord(void* cmd, int w, int h, int format, const int* movieRect) {
     (void)cmd; (void)w; (void)h; (void)format; (void)movieRect;
 }
+void uiRecordPicture(void* cmd, int w, int h, int format) {
+    (void)cmd; (void)w; (void)h; (void)format;
+}
 int uiIsOpen(void) { return 0; }
 void uiVulkanShutdown(void) {}
 int uiDiscSetup(const char* region, int flags, char* chosen, unsigned long size) {
     (void)chosen; (void)size;
+    if (gpuOperation) abort();
     if (setupLaunch) {
         printf("setup screen %s %d\nfirst %s\nother %s\n", region, flags, cdSwapPath(0), cdSwapPath(1));
         return 1;
@@ -199,7 +221,11 @@ const char* kromPath(void) { return playlistLaunch ? NULL : "synthetic BIOS"; }
 void stateRememberBoot(void) {}
 int statePendingConsume(StatePendingLoad* out) { (void)out; return 0; }
 void gpuPrepareSceneMsaa(void) {}
-void portStartPrepare(void) { abort(); }
+/* Start on the setup screen prepares the game once. A failed GPU must never get here. */
+void portStartPrepare(void) {
+    if (gpuOperation || !setupLaunch || setupPrepared) abort();
+    setupPrepared = 1;
+}
 void portSoftReset(void) { abort(); }
 void texturePackPrepare(void) {}
 int texturePackLibraries(void) { return 0; }
@@ -211,7 +237,10 @@ void achievementsStartup(void) {}
 void coresPinGameThread(void) {}
 void hwGameStart(void) {}
 void kernelMain(void) { abort(); }
-void gameStackRun(void (*entry)(void)) { (void)entry; }
+void gameStackRun(void (*entry)(void)) {
+    (void)entry;
+    if (gpuOperation || setupPrepared != setupLaunch) abort();
+}
 
 double hwNow(void) { return 0; }
 void hwScheduleAt(double at, HwEvent fn, void* arg) { (void)at; fn(arg); }
@@ -258,6 +287,14 @@ static int start(int argc, char** argv) {
     argv[4] = argv[0];
     int result = desktop(argv[2], "0", argc - 4, argv + 4);
     if (windowCalls) printf("%s startup %d, drive %d\n", activeRelease, windowCalls, driveNumber());
+    /* Repeat the first-start fixtures in the chosen release with a failed GPU. With no image
+     * main needs it for setup, with the image just found and saved it needs it for the game. */
+    if (argc == 5 && !savedDisc && !setupRequest[0]) {
+        savedDisc = dataPath;
+        gpuOperation = savedDisc ? "SDL_Vulkan_CreateSurface" : "vkCreateInstance";
+        int status = desktop(activeRelease, "0", 1, argv + 4);
+        if (status != 3 || gpuAttempts != 1 || gpuDialogs != 1) abort();
+    }
     return result;
 }
 

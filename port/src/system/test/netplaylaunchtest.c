@@ -101,6 +101,7 @@ typedef struct {
     int mode;        /* ... on these terms (NP_MODE_*) */
     int bothReady;   /* npFrame: both players approve */
     int cancelFrame; /* the npFrame call that finds the lobby closed (0: none) */
+    int failFrame;   /* the npFrame call that hears the other player leave (0: none) */
     int cancelIdle;  /* the npIdle call during which it closes (0: none) */
     int leaveIdle;   /* the npIdle call that hears the other player leave (0: none) */
     int held;        /* npHost and npFrame hold the lobby's worker (p-s) */
@@ -215,6 +216,7 @@ int npFrame(NpSession* s, uint32_t n, unsigned local, uint64_t hash, unsigned* p
         SDL_SetAtomicInt(&R.cancelled, 1);
         return over(s, NP_END_ERROR, CLOSED);
     }
+    if (seen.frames == script.failFrame) return over(s, NP_END_LEFT, LEFT);
     if (script.held && (seen.frames > HELD_FRAMES || !hold(s))) return over(s, NP_END_ERROR, CLOSED);
     *port1 = script.bothReady || script.ready1;
     *port2 = script.bothReady || script.ready2;
@@ -926,8 +928,9 @@ static int finalAgreement(int host) {
     CHECK(step() == ENDED);
     CHECK(shows(NETPLAY_ROSTER_READY) == 0);
     CHECK(!strcmp(shown.start.roster, want.code) && shown.start.hasParty == 1);
+    CHECK(netplayRosterLobbyBusy());
     netplayRosterLobbyStop();
-    CHECK(look() == NETPLAY_ROSTER_IDLE);
+    CHECK(!netplayRosterLobbyBusy() && look() == NETPLAY_ROSTER_IDLE);
     CHECK(seen.frames == both + 2 && seen.byes == 0 && seen.closes == 1);
     return 0;
 }
@@ -973,6 +976,40 @@ static int stoppedInFinalReview(int confirmed) {
     return saidBye(CLOSED);
 }
 
+/* A failed lobby stops counting as busy before Stop while keeping its failure
+ * detail for the Online page, and either Stop or a fresh Start cleans it up. */
+static int failedBeforeStop(int unused) {
+    (void)unused;
+    CHECK(begin(1, 0) == 0);
+    CHECK(look() == NETPLAY_ROSTER_WAITING && netplayRosterLobbyBusy());
+    CHECK(step() == HELD && seen.answer == NP_RECORD_PENDING);
+    CHECK(shows(NETPLAY_ROSTER_REVIEW) == 0 && netplayRosterLobbyBusy());
+    confirmShown();
+    CHECK(step() == HELD && seen.answer == 0);
+    CHECK(netplayRosterLobbyBusy());
+    script.failFrame = seen.frames + 1;
+    CHECK(step() == ENDED);
+    CHECK(!netplayRosterLobbyBusy());
+    CHECK(look() == NETPLAY_ROSTER_FAILED && !strcmp(shown.detail, LEFT));
+    netplayRosterLobbyStop();
+    CHECK(!netplayRosterLobbyBusy() && look() == NETPLAY_ROSTER_IDLE);
+
+    /* Start directly after a failed lobby stops the old worker and starts fresh. */
+    script.failFrame = 0;
+    CHECK(begin(1, 0) == 0 && netplayRosterLobbyBusy());
+    CHECK(step() == HELD && seen.answer == NP_RECORD_PENDING);
+    CHECK(shows(NETPLAY_ROSTER_REVIEW) == 0);
+    confirmShown();
+    CHECK(step() == HELD && seen.answer == 0);
+    script.failFrame = seen.frames + 1;
+    CHECK(step() == ENDED && !netplayRosterLobbyBusy());
+    CHECK(look() == NETPLAY_ROSTER_FAILED && !strcmp(shown.detail, LEFT));
+    script.failFrame = 0;
+    CHECK(netplayRosterLobbyStart(&menu) == 1 && reach() == HELD);
+    CHECK(netplayRosterLobbyBusy() && startsFresh() == 0);
+    return 0;
+}
+
 /* One case with the stubs' holds on. A failed check leaves its worker held: it is stopped here, and what the two
  * threads had still to say to each other forgotten, before the next case. */
 static int onWorker(const char* name, int (*body)(int), int arg) {
@@ -1006,6 +1043,7 @@ static int workerCases(void) {
     failed += onWorker("s, mixed: ", stoppedInReview, 1);
     failed += onWorker("s, final review: ", stoppedInFinalReview, 0);
     failed += onWorker("s, final review, confirmed: ", stoppedInFinalReview, 1);
+    failed += onWorker("failed, before Stop: ", failedBeforeStop, 0);
     SDL_DestroySemaphore(reached);
     SDL_DestroySemaphore(goOn);
     return failed;

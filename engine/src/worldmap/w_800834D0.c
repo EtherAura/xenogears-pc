@@ -8,6 +8,7 @@
 #include "common.h"
 #include "psyq.h"
 #include "pc_camera.h"
+#include "pc_photo.h"
 #include "pc_interpolation.h"
 #include "pc_scene.h"
 #include "gte.h"
@@ -765,7 +766,8 @@ void renderWorldmapModels(void) {
     sp->mA0_origin.vx = sp->mA0_origin.vy = sp->mA0_origin.vz = 0;
     for (i = 0; i < worldmapNumModels; i++) {
         /* The hull and its three submodels surround the bridge camera. */
-        if (pcFirstPersonActive() && worldMapGearMode >= 4 && i < 4) continue;
+        if (pcFirstPersonActive() && worldMapGearMode >= 4 && i < 4 &&
+            (!pcPhotoDrawing() || pcPhotoWorldFirstPersonHide(7))) continue;
         if (worldmapModels[i].m0_hidden == 0) {
             sp->mF0_matrix = worldmapModels[i].m20_rotationMatrix;
             sp->mF0_matrix.t[0] = worldmapModels[i].m8_position.vx;
@@ -1102,6 +1104,7 @@ static void pcWm60SpriteStep(SpriteActorCore* actor) {
 
 static int firstPersonDrawSprite(s32 index) {
     if (!pcFirstPersonActive() || worldMapGearMode >= 4 || index < 1 || index > 6) return 1;
+    if (pcPhotoDrawing()) return !pcPhotoWorldFirstPersonHide(index);
     s32 leader = gameState.m22B1_isOnGear[0] ? 4 : 1;
     if (index == leader) return 0;
     /* Followers sometimes share the leader's point at a field exit. Height

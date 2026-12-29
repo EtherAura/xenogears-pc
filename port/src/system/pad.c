@@ -30,6 +30,9 @@
  *                for it (field_speed_key, field_speed_button; selectchord.h)
  *            H   with Dialogue backlog on: the text shown so far (backlog.c;
  *                the pad's Select+Square too)
+ *            T   with Second language on: hold for one line (R2 too).
+ *                Ctrl+T or Select+Triangle swaps the languages (secondtext.c)
+ *            P   with Photo mode on: stop for a photo (the pad's Select+Circle too)
  * Display:   F3  aspect: 4:3, 1:1 (square pixels), 16:9, 16:10, 21:9, 32:9
  *            F4  scale: fit, integer, stretch
  *            Shift+F4  resolution: exact 1x, or back to the upscaled
@@ -38,7 +41,7 @@
  *            F6  wide fill, for a 4:3 picture in a wide frame (movies, screens
  *                that stay 4:3): bars, zoom (scaled to the frame's width,
  *                top and bottom cut), blur
- *            F11 or Alt+Enter  fullscreen (that Return is not Start)
+ *            F11 or Alt+Enter  fullscreen (either Enter key is kept from the game)
  *            Each is kept in settings.ini and noted in the window's corner
  *            (port/src/gpu/present.c).
  * Gamepad:   by position (south Cross, east Circle, west Square, north
@@ -55,12 +58,17 @@
  *            buttons L1/R1 (mouse.c; mouse_game=0 turns it off).
  *
  * XG_PAD_SCRIPT=file: scripted input for headless runs, replacing live input
- * on port 1 and disconnecting port 2. Each line is "<vsync> <buttons>": from that vblank on,
- * port 1 holds those buttons (hex, the game's active-high bit order:
+ * on port 1 and disconnecting port 2. A line "<vsync> <buttons>" makes
+ * port 1 hold those buttons from that vblank on (hex, the game's active-high bit order:
  * 0x0800 Start, 0x0040 Cross, 0x1000 Up...). A line
  * "<vsync> key <name>" presses a hotkey at that vblank (an SDL key name,
- * "Alt+" or "Shift+" allowed: "900 key F3", "1200 key Alt+Return").
+ * "Alt+", "Ctrl+" or "Shift+" allowed: "900 key F3", "1200 key Alt+Return").
  * '#' starts a comment even immediately after a button mask or key name.
+ * On either port "<vsync> stick <x> <y>" holds a left stick alongside the
+ * buttons until the next stick line (-1..1, right and down positive, default
+ * dead zone). Stick lines alone make a script. A load or rewind selects the
+ * line at the restored vblank. Broken lines and the replay pad's stick
+ * lines are ignored.
  *
  * XG_PAD_SCRIPT2=file: the same for port 2 (the second player: Battling's
  * PLAYER1 VS PLAYER2, the Battle arena, port/src/system/arena.h); with it
@@ -106,6 +114,7 @@
 
 #include "cd/cd.h"
 #include "common.h"
+#include "game/menu/shortcut.h"
 #include "gamestack.h"
 #include "gpu/gpu.h"
 #include "keyname.h"
@@ -131,6 +140,11 @@ extern int pcPerfectWorks(int feature) __attribute__((weak));
 extern int perfectWorksJapaneseControlsData(void) __attribute__((weak));
 /* arena.c (weak, as above): pad 2 has a player of its own now */
 extern int pcArenaPad2Playing(void) __attribute__((weak));
+extern int pcArenaPadsHeld(void) __attribute__((weak));
+extern int pcArenaMatchOn(void) __attribute__((weak));
+extern int pcArenaSession(void) __attribute__((weak));
+extern int pcVersusSession(void) __attribute__((weak));
+extern int pcGameplayStickWalk(void) __attribute__((weak));
 /* freecam.c (weak, as above): the free camera works on the world map with either engine */
 extern int pcFreeCameraEnabled(void) __attribute__((weak));
 extern int pcBattleCameraShown(void) __attribute__((weak));
@@ -155,6 +169,7 @@ extern void secondScreenAfterEvents(void) __attribute__((weak));
 #define BTN_RIGHT 0x2000
 #define BTN_DOWN 0x4000
 #define BTN_LEFT 0x8000
+#define BTN_DIRECTIONS (BTN_UP | BTN_RIGHT | BTN_DOWN | BTN_LEFT)
 
 #define TRIGGER_THRESHOLD 8192
 
@@ -162,6 +177,8 @@ static u8* padBuffer[2];
 static s32 padLength[2];
 static SDL_JoystickID promptPad;
 static int padStarted;
+static u16 heldForFight[2]; /* buttons down at the end of a fight's intro, until released */
+static u16 heldForShortcuts; /* the local player's hold, before the online exchange */
 static FILE* padLog;     /* pad_log / XG_PAD_LOG (none: NULL) */
 static int padLogChecked;
 static u16 padLogLast = 0xFFFF;
@@ -183,12 +200,30 @@ static SDL_Gamepad* gamepads[2];
 static u16 gamepadHeld[2]; /* each pad's controller's buttons at the last vblank (0xFFFF: just connected) */
 static int sessionWindowOpen;
 static enum { PAD_HERE, PAD_IN_SESSION, PAD_WAIT_RELEASE } padOwner;
-static int returnTaken; /* Return went down as Alt+Enter: not Start until released */
+static int returnTaken; /* One bit per Enter key used for fullscreen, until that key comes up. */
 static int heldAfterMenu; /* the settings menu closed: real input reads released until let go */
+
+typedef struct {
+    float x, y;
+    u16 directions, other; /* separate even when a button presses the same direction */
+} StickSample;
+
+/* Written at vblank and read on the same game thread. A game frame can
+ * see the union of several vblanks. Never combine their stick positions. */
+static struct {
+    StickSample samples[8];
+    int wait;
+} stickHistory[2];
+
+static void holdAfterMenu(void) {
+    heldAfterMenu = 1;
+    memset(stickHistory, 0, sizeof(stickHistory));
+}
 
 typedef struct {
     int64_t vsync;
     u16 buttons;
+    float x, y;
 } ScriptStep;
 
 typedef struct {
@@ -201,6 +236,23 @@ static Script script;       /* XG_PAD_SCRIPT, on this run's vblanks */
 static Script replayScript; /* XG_SLOWDOWN_PAD, on the replayed log's vblanks */
 static Script script2;      /* XG_PAD_SCRIPT2: port 2, on this run's vblanks */
 static int keyboardPort;    /* the port the keyboard plays on (padSetKeyboardPort) */
+
+static int replayPadActive(int64_t* logNow) {
+    return replayScript.count > 0 && slowdownLogVBlank(logNow);
+}
+
+int pcPadStick(int port, unsigned directions, float* x, float* y) {
+    int64_t logNow;
+    if (port < 0 || port > 1 || !directions || !x || !y || netplayActive() || replayPadActive(&logNow)) return 0;
+    for (size_t i = 0; i < SDL_arraysize(stickHistory[port].samples); i++) {
+        const StickSample* s = &stickHistory[port].samples[i];
+        if (s->directions != directions || s->other) continue;
+        *x = s->x;
+        *y = s->y;
+        return 1;
+    }
+    return 0;
+}
 
 /* XG_PAD_SCRIPT's hotkeys. */
 static struct {
@@ -368,6 +420,7 @@ static void loadProfile(int port) {
     }
     profileKey(profile, "stick_dpad", key, sizeof(key));
     profile->stickDpad = settingsBool(key, bind.gamepad.stickDpad);
+    if (!profile->stickDpad) memset(&stickHistory[port], 0, sizeof(stickHistory[port]));
     profileKey(profile, "stick_deadzone", key, sizeof(key));
     profile->deadzone = clampDeadzone(settingsInt(key, bind.gamepad.deadzone));
 }
@@ -1014,14 +1067,14 @@ static void removeGamepad(SDL_JoystickID id) {
     }
 }
 
-static u16 readGamepad(SDL_Gamepad* pad, const GamepadBindings* profile);
+static u16 readGamepad(SDL_Gamepad* pad, const GamepadBindings* profile, StickSample* stick);
 
 /* The controller played last takes pad 1 (the header): each pad's buttons now, in gamepadHeld; quiet: what is
  * pressed is not the game's (the menu just closed), so it moves nothing. */
-static void followPlayedPad(int quiet) {
+static void followPlayedPad(int quiet, StickSample sticks[2]) {
     u16 pressed[2];
     for (int i = 0; i < 2; i++) {
-        u16 now = gamepads[i] != NULL ? readGamepad(gamepads[i], &profiles[i]) : 0;
+        u16 now = gamepads[i] != NULL ? readGamepad(gamepads[i], &profiles[i], &sticks[i]) : 0;
         pressed[i] = now & ~gamepadHeld[i];
         gamepadHeld[i] = now;
     }
@@ -1039,6 +1092,12 @@ static void followPlayedPad(int quiet) {
     u16 held = gamepadHeld[0];
     gamepadHeld[0] = gamepadHeld[1];
     gamepadHeld[1] = held;
+    StickSample stick = sticks[0];
+    sticks[0] = sticks[1];
+    sticks[1] = stick;
+    int wait = stickHistory[0].wait;
+    stickHistory[0].wait = stickHistory[1].wait;
+    stickHistory[1].wait = wait;
     if (selectedProfile >= 0) {
         selectedProfile ^= 1; /* the settings menu's profile stays its controller's */
     }
@@ -1057,7 +1116,7 @@ SDL_JoystickID* padMenuGamepads(int* count) {
     if (padOwner == PAD_WAIT_RELEASE) {
         padOwner = PAD_HERE;
         for (int i = 0; i < 2; i++) {
-            if (gamepads[i] && readGamepad(gamepads[i], &profiles[i])) padOwner = PAD_WAIT_RELEASE;
+            if (gamepads[i] && readGamepad(gamepads[i], &profiles[i], NULL)) padOwner = PAD_WAIT_RELEASE;
         }
     }
     if (padOwner == PAD_HERE) return SDL_GetGamepads(count);
@@ -1102,13 +1161,60 @@ extern void battleSpeedPad(unsigned buttons) __attribute__((weak));
 /* selectchord.c: a live Select chord of the port's is kept from the game
  * (weak, as battlespeed.c's). */
 extern unsigned selectChordFilter(unsigned live) __attribute__((weak));
+/* photo_mode.c: Photo mode's key (P) and pad chord (Select+Circle). */
+extern int photoKey(int scancode, int mod) __attribute__((weak));
+extern unsigned photoPad(unsigned buttons) __attribute__((weak));
+extern void selectChordTaken(void) __attribute__((weak));
+/* A request for one of the game's menu pages (game/menu/shortcut.c). */
+extern unsigned menuShortcutPress(void) __attribute__((weak));
+extern void menuShortcutClear(void) __attribute__((weak));
 /* backlog.c: the dialogue backlog's key (H) and pad chord (Select+Square). */
 extern int backlogKey(int scancode, int mod) __attribute__((weak));
 extern void backlogPad(unsigned buttons) __attribute__((weak));
+/* secondtext.c: hold T or R2 for one line, Ctrl+T or Select+Triangle to swap languages. */
+extern int secondTextKey(int scancode, int mod) __attribute__((weak));
+extern unsigned secondTextPad(unsigned buttons) __attribute__((weak));
+extern unsigned secondTextSwapPad(unsigned buttons) __attribute__((weak));
+extern void secondTextWatch(void) __attribute__((weak));
 /* statepad.c: save states' chords (Select+R1 saves, Select+L1 loads). */
 extern void statePad(unsigned buttons) __attribute__((weak));
 
 static int keyBound(SDL_Scancode key);
+
+static int enterBit(SDL_Scancode key) {
+    return key == SDL_SCANCODE_RETURN ? 1 : key == SDL_SCANCODE_KP_ENTER ? 2 : 0;
+}
+
+static void displayKey(SDL_Scancode key, SDL_Keymod mod) {
+    switch (key) {
+    case SDL_SCANCODE_F3:
+        presentCycleAspect();
+        break;
+    case SDL_SCANCODE_F4:
+        if (mod & SDL_KMOD_SHIFT) {
+            if (!photoActive()) hiresToggleUpscale(); /* the resolution: exact 1x or upscaled (not while held) */
+        } else {
+            presentCycleScale();
+        }
+        break;
+    case SDL_SCANCODE_F5:
+        presentCycleFilter();
+        break;
+    case SDL_SCANCODE_F6:
+        presentCycleFill();
+        break;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER:
+        if (mod & SDL_KMOD_ALT) {
+            returnTaken |= enterBit(key);
+            presentToggleFullscreen();
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 static void keyDown(SDL_Scancode key, SDL_Keymod mod) {
 #if XG_ENGINE_ENHANCED
     if (key == SDL_SCANCODE_V && !replayScript.count &&
@@ -1134,6 +1240,11 @@ static void keyDown(SDL_Scancode key, SDL_Keymod mod) {
         !keyBound(key) && backlogKey((int)key, (int)mod)) {
         return; /* the dialogue backlog (backlog.c), with it on */
     }
+    if (secondTextKey != NULL && key != SDL_SCANCODE_F1 && key != SDL_SCANCODE_AC_BACK &&
+        !uiIsOpen() && !keyBound(key) && secondTextKey((int)key, (int)mod)) {
+        return; /* the second language: one line, or swap the two languages */
+    }
+    if (photoKey != NULL && !keyBound(key) && photoKey((int)key, (int)mod)) return;
     switch (key) {
     case SDL_SCANCODE_F1:
     case SDL_SCANCODE_AC_BACK: /* Android's Back (main.c traps it): the menu, as F1 */
@@ -1152,22 +1263,6 @@ static void keyDown(SDL_Scancode key, SDL_Keymod mod) {
         }
         break;
     }
-    case SDL_SCANCODE_F3:
-        presentCycleAspect();
-        break;
-    case SDL_SCANCODE_F4:
-        if (mod & SDL_KMOD_SHIFT) {
-            hiresToggleUpscale(); /* the resolution: exact 1x or upscaled */
-        } else {
-            presentCycleScale();
-        }
-        break;
-    case SDL_SCANCODE_F5:
-        presentCycleFilter();
-        break;
-    case SDL_SCANCODE_F6:
-        presentCycleFill();
-        break;
     case SDL_SCANCODE_F7:
         /* Save states (savestate.h): F7 save (Shift: undo the last save over a
          * slot), F8 load (Shift: undo the last load), F9 / Shift+F9 the next /
@@ -1192,20 +1287,16 @@ static void keyDown(SDL_Scancode key, SDL_Keymod mod) {
     case SDL_SCANCODE_F11:
         presentToggleFullscreen();
         break;
-    case SDL_SCANCODE_RETURN:
-    case SDL_SCANCODE_KP_ENTER:
-        if (mod & SDL_KMOD_ALT) {
-            returnTaken |= key == SDL_SCANCODE_RETURN;
-            presentToggleFullscreen();
-        }
-        break;
     default:
+        displayKey(key, mod);
         break;
     }
 }
 
 /* The hotkeys' functions for the touch pad's row (touch.c): as the key. */
 void padHotkey(int scancode, int mod) {
+    /* Photo is its own button even if the player bound P to the game. */
+    if (photoKey != NULL && photoKey(scancode, mod)) return;
     keyDown((SDL_Scancode)scancode, (SDL_Keymod)mod);
 }
 
@@ -1313,8 +1404,8 @@ void padPumpEvents(void) {
         if (mouseInterrupted) mouseEvent(&e);
         if (padDeviceEvent(&e)) continue;
         touchInputSeen(&e); /* a key or a controller hides an automatic touch pad */
-        if (e.type == SDL_EVENT_KEY_UP && e.key.scancode == SDL_SCANCODE_RETURN) {
-            returnTaken = 0; /* The menu takes the release if Alt came up first. */
+        if (e.type == SDL_EVENT_KEY_UP) {
+            returnTaken &= ~enterBit(e.key.scancode); /* The menu takes the release if Alt came up first. */
         }
         if (held) {
             /* Only the photo takes input. Leave shutdown to the host
@@ -1324,6 +1415,11 @@ void padPumpEvents(void) {
                  e.window.windowID == SDL_GetWindowID(presentWindow()))) {
                 quitRequest();
                 return;
+            }
+            if (uiIsOpen() && !uiEvent(&e) && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+                /* Only display controls in a held moment. Never queue a
+                 * save or load, toggle play speed, or fire a bound hotkey. */
+                displayKey(e.key.scancode, e.key.mod);
             }
             if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST) presentWindowEvent(&e);
             continue;
@@ -1368,7 +1464,7 @@ void padPumpEvents(void) {
 #endif
 }
 
-/* "<vsync> key [Alt+]<name>" */
+/* "<vsync> key [Alt+|Ctrl+|Shift+]<name>" */
 static int scriptKey(const char* line) {
     unsigned long vsync;
     char name[40];
@@ -1382,6 +1478,9 @@ static int scriptKey(const char* line) {
     if (SDL_strncasecmp(n, "Alt+", 4) == 0) {
         mod = SDL_KMOD_LALT;
         n += 4;
+    } else if (SDL_strncasecmp(n, "Ctrl+", 5) == 0) {
+        mod = SDL_KMOD_LCTRL;
+        n += 5;
     } else if (SDL_strncasecmp(n, "Shift+", 6) == 0) {
         mod = SDL_KMOD_LSHIFT;
         n += 6;
@@ -1434,9 +1533,22 @@ static void loadScript(Script* sc, const char* path, int keys) {
         }
         const char* mask = line + maskOffset;
         char* end;
-        unsigned long buttons = strtoul(mask, &end, 16);
-        if (end == mask) {
-            continue;
+        /* Each row carries both controls forward. readScript can then
+         * find both on the restored clock, including two rows at one tick. */
+        ScriptStep step = sc->count ? sc->steps[sc->count - 1] : (ScriptStep){0};
+        if (strncmp(mask, "stick", 5) == 0) {
+            if (sc == &replayScript || !isspace((unsigned char)mask[-1]) ||
+                !isspace((unsigned char)mask[5]) || vsync > UINT32_MAX) continue;
+            const char* x = mask + 5;
+            step.x = strtof(x, &end);
+            if (end == x || !isspace((unsigned char)*end)) continue;
+            const char* y = end;
+            step.y = strtof(y, &end);
+            if (end == y || !(step.x >= -1 && step.x <= 1 && step.y >= -1 && step.y <= 1)) continue;
+        } else {
+            unsigned long buttons = strtoul(mask, &end, 16);
+            if (end == mask) continue;
+            step.buttons = (u16)buttons;
         }
         while (isspace((unsigned char)*end)) {
             end++;
@@ -1448,9 +1560,8 @@ static void loadScript(Script* sc, const char* path, int keys) {
             cap = cap ? cap * 2 : 64;
             sc->steps = realloc(sc->steps, (size_t)cap * sizeof(*sc->steps));
         }
-        sc->steps[sc->count].vsync = (int64_t)vsync;
-        sc->steps[sc->count].buttons = (u16)buttons;
-        sc->count++;
+        step.vsync = (int64_t)vsync;
+        sc->steps[sc->count++] = step;
     }
     fclose(f);
     fprintf(stderr, "pad: %d scripted steps from %s\n", sc->count, path);
@@ -1495,7 +1606,7 @@ int padRegionalControls(int japaneseGame) {
 void padSetRegionalControls(int japaneseGame, int on) {
     settingsSetInt(japaneseGame ? "us_controls_jp" : "jp_controls_us", !!on);
     settingsSave();
-    heldAfterMenu = 1;
+    holdAfterMenu();
 }
 
 /* Whether this build's buttons are swapped to the other region's layout. A Perfect Works Build disc patched
@@ -1520,7 +1631,7 @@ void padSetDiscControlsFollowed(int on) {
                                       "with them (1, default) or with yours, jp_controls_us (0)");
     settingsSetInt("disc_controls", !!on);
     settingsSave();
-    heldAfterMenu = 1;
+    holdAfterMenu();
 }
 
 static int regionalSwap(void) {
@@ -1541,7 +1652,19 @@ int padJapaneseControls(void) {
 
 const char* padConfirmButton(void) { return padJapaneseControls() ? "circle" : "cross"; }
 const char* padCancelButton(void) { return padJapaneseControls() ? "cross" : "circle"; }
-int pcPadMenuSquare(void) { return padJapaneseControls() ? 6 : 7; }
+/* Port 1's last press of Square came with Select held. The game's menu reads that press only after the backlog
+ * has closed, with both let go: so it stands until the next press. */
+static struct {
+    unsigned last;
+    int withSelect;
+} menuSquare;
+int pcPadMenuSquare(void) {
+    return menuSquare.withSelect ? -1 : padJapaneseControls() ? 6 : 7;
+}
+static void watchSquare(unsigned buttons) {
+    if (buttons & ~menuSquare.last & BTN_SQUARE) menuSquare.withSelect = (buttons & BTN_SELECT) != 0;
+    menuSquare.last = buttons;
+}
 
 unsigned pcPadRegionalButtons(unsigned buttons) {
     /* Retail US swaps both pairs: Circle/Cross and Triangle/Square. */
@@ -1603,7 +1726,7 @@ Uint16 padKeyboardButtons(const bool* keys) {
     for (int i = 0; i < PAD_BUTTONS; i++) {
         for (int k = 0; k < PAD_KEYS; k++) {
             SDL_Scancode key = bind.keys[i][k];
-            if (key != SDL_SCANCODE_UNKNOWN && keys[key] && !(key == SDL_SCANCODE_RETURN && returnTaken)) {
+            if (key != SDL_SCANCODE_UNKNOWN && keys[key] && !(returnTaken & enterBit(key))) {
                 buttons |= buttonInfo[i].bit;
             }
         }
@@ -1677,16 +1800,18 @@ void padCameraMouse(float* dx, float* dy) {
     *dx *= (camSet.invertX ? -1 : 1) * camSet.turn / 100.0f;
     *dy *= (camSet.invertY ? -1 : 1) * camSet.tilt / 100.0f;
 }
+static float cameraAxis(float v, float dead) {
+    return v > dead || v < -dead ? (v - (v > 0 ? dead : -dead)) / (1 - dead) : 0;
+}
+
 /* A right stick (x right, y down, -1..1) past its dead zone, added to the camera's input;
  * camera_invert_x and camera_invert_y flip its turn and tilt (not L2's zoom). */
 static void cameraStick(float x, float y, float dead, int zoomHeld, float* turn, float* tilt, float* zoom) {
-    if (x > dead || x < -dead) {
-        float v = (x - (x > 0 ? dead : -dead)) / (1 - dead);
-        *turn += camSet.invertX ? -v : v;
-    }
-    if (y > dead || y < -dead) {
-        float v = (y - (y > 0 ? dead : -dead)) / (1 - dead);
-        if (zoomHeld) *zoom += v; else *tilt -= camSet.invertY ? -v : v;
+    x = cameraAxis(x, dead);
+    y = cameraAxis(y, dead);
+    if (x) *turn += camSet.invertX ? -x : x;
+    if (y) {
+        if (zoomHeld) *zoom += y; else *tilt -= camSet.invertY ? -y : y;
     }
 }
 static float clampUnit(float v) { return v < -1 ? -1 : v > 1 ? 1 : v; }
@@ -1739,9 +1864,40 @@ static const struct CameraLine* cameraScriptAt(int64_t vsync) {
     return at;
 }
 static int battleCameraShown(void) { return pcBattleCameraShown != NULL && pcBattleCameraShown(); }
-static int sampleCamera(int live, u16 held) {
+/* The camera keys have their own meaning in the photo screen. In the
+ * game a key bound to a button stays the button's. */
+static void cameraKeys(const bool* keys, int photo, float* turn, float* tilt, float* zoom) {
+#define CAMKEY(sc) (keys[sc] && (photo || !keyBound(sc)))
+    *turn += CAMKEY(SDL_SCANCODE_L) - CAMKEY(SDL_SCANCODE_J);
+    *tilt += CAMKEY(SDL_SCANCODE_I) - CAMKEY(SDL_SCANCODE_K);
+    *zoom += CAMKEY(SDL_SCANCODE_O) - CAMKEY(SDL_SCANCODE_U);
+#undef CAMKEY
+}
+
+PadPhotoCamera padPhotoCamera(const PadMenuInput* pad, const bool* keys, bool zoomHeld) {
+    loadCameraSettings();
+    PadPhotoCamera move = {0};
+    float dead = camSet.deadzone / 100.0f;
+    cameraKeys(keys, 1, &move.turn, &move.tilt, &move.zoom);
+    cameraStick(pad->rightX, pad->rightY, dead, zoomHeld, &move.turn, &move.tilt, &move.zoom);
+    move.turn = clampUnit(move.turn) * (camSet.turn / 100.0f);
+    move.tilt = clampUnit(move.tilt) * (camSet.tilt / 100.0f);
+    move.zoom = clampUnit(move.zoom);
+    move.right = clampUnit(cameraAxis(pad->leftX, dead) + keys[SDL_SCANCODE_D] - keys[SDL_SCANCODE_A]);
+    move.up = clampUnit(-cameraAxis(pad->leftY, dead) + keys[SDL_SCANCODE_W] - keys[SDL_SCANCODE_S]);
+    return move;
+}
+
+static int sampleCamera(int live, u16 held, int intro) {
+    /* The camera can still be held after both ports' buttons are up. */
+    static int waitForCamera;
+    if (heldAfterMenu || intro) waitForCamera = 1;
+    if (intro) {
+        memset(&camIn, 0, sizeof camIn);
+        return 0;
+    }
     float turn = 0, tilt = 0, zoom = 0;
-    int rc = live && camIn.pressed;
+    int rc = live && !waitForCamera && camIn.pressed;
     camIn.pressed = 0;
     float scriptTurn = 0, scriptTilt = 0, scriptZoom = 0;
     loadCameraScript();
@@ -1759,27 +1915,36 @@ static int sampleCamera(int live, u16 held) {
 #if XG_ENGINE_ENHANCED
     if (pcFirstPersonActive() && !battleCameraShown()) zoomHeld = 0;
 #endif
-    if (live) {
+    if (live || waitForCamera) {
         const bool* k = SDL_GetKeyboardState(NULL);
-        if (k != NULL) {
-            #define CAMKEY(sc) (k[sc] && !keyBound(sc))
-            turn += CAMKEY(SDL_SCANCODE_L) - CAMKEY(SDL_SCANCODE_J);
-            tilt += CAMKEY(SDL_SCANCODE_I) - CAMKEY(SDL_SCANCODE_K);
-            zoom += CAMKEY(SDL_SCANCODE_O) - CAMKEY(SDL_SCANCODE_U);
-            rc |= CAMKEY(SDL_SCANCODE_HOME);
-            #undef CAMKEY
-        }
+        int recenter = k != NULL && k[SDL_SCANCODE_HOME] && !keyBound(SDL_SCANCODE_HOME);
+        float x = 0, y = 0, tx, ty;
+        float dead = camSet.deadzone / 100.0f, touchDead = 0.12f;
         if (gamepads[0] != NULL) {
-            float x = SDL_GetGamepadAxis(gamepads[0], SDL_GAMEPAD_AXIS_RIGHTX) / 32767.0f;
-            float y = SDL_GetGamepadAxis(gamepads[0], SDL_GAMEPAD_AXIS_RIGHTY) / 32767.0f;
-            cameraStick(x, y, camSet.deadzone / 100.0f, zoomHeld, &turn, &tilt, &zoom);
-            rc |= SDL_GetGamepadButton(gamepads[0], SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+            x = SDL_GetGamepadAxis(gamepads[0], SDL_GAMEPAD_AXIS_RIGHTX) / 32767.0f;
+            y = SDL_GetGamepadAxis(gamepads[0], SDL_GAMEPAD_AXIS_RIGHTY) / 32767.0f;
+            recenter |= SDL_GetGamepadButton(gamepads[0], SDL_GAMEPAD_BUTTON_RIGHT_STICK);
         }
-        float tx, ty;
         int back;
-        if (touchCamera(&tx, &ty, &back)) { /* the touch pad's right stick and its button (touch.c) */
-            cameraStick(tx, ty, 0.12f, zoomHeld, &turn, &tilt, &zoom);
-            rc |= back;
+        int touch = touchCamera(&tx, &ty, &back);
+        if (touch) recenter |= back;
+        if (waitForCamera) {
+            /* Allow a little stick drift on release only. Opposite keys
+             * must both come up, even when their movements cancel. */
+            float release = SDL_max(dead, 0.02f);
+            waitForCamera = recenter || cameraAxis(x, release) || cameraAxis(y, release) ||
+                            (touch && (cameraAxis(tx, touchDead) || cameraAxis(ty, touchDead)));
+            static const SDL_Scancode keys[] = {
+                SDL_SCANCODE_J, SDL_SCANCODE_L, SDL_SCANCODE_I, SDL_SCANCODE_K, SDL_SCANCODE_U, SDL_SCANCODE_O
+            };
+            for (size_t i = 0; k != NULL && i < SDL_arraysize(keys); i++) {
+                if (k[keys[i]] && !keyBound(keys[i])) waitForCamera = 1;
+            }
+        } else {
+            if (k != NULL) cameraKeys(k, 0, &turn, &tilt, &zoom);
+            if (gamepads[0] != NULL) cameraStick(x, y, dead, zoomHeld, &turn, &tilt, &zoom);
+            if (touch) cameraStick(tx, ty, touchDead, zoomHeld, &turn, &tilt, &zoom);
+            rc |= recenter;
         }
     }
     /* the player's input at the chosen speeds, the script's as it was recorded */
@@ -1815,7 +1980,16 @@ void padFirstPerson(void) {
 #endif
 }
 
-static u16 readScript(Script* sc, int64_t now) {
+static u16 stickButtons(float x, float y, float threshold) {
+    u16 buttons = 0;
+    if (x < -threshold) buttons |= BTN_LEFT;
+    else if (x > threshold) buttons |= BTN_RIGHT;
+    if (y < -threshold) buttons |= BTN_UP;
+    else if (y > threshold) buttons |= BTN_DOWN;
+    return buttons;
+}
+
+static u16 readScript(Script* sc, int64_t now, StickSample* stick) {
     /* A replay offset correction can move the log clock behind the current row. */
     while (sc->pos > 0 && sc->steps[sc->pos].vsync > now) {
         sc->pos--;
@@ -1824,12 +1998,15 @@ static u16 readScript(Script* sc, int64_t now) {
         sc->pos++;
     }
     if (sc->count == 0 || sc->steps[sc->pos].vsync > now) {
+        *stick = (StickSample){0};
         return 0;
     }
-    return sc->steps[sc->pos].buttons;
+    const ScriptStep* step = &sc->steps[sc->pos];
+    *stick = (StickSample){step->x, step->y, stickButtons(step->x, step->y, 0.5f), step->buttons & BTN_DIRECTIONS};
+    return step->buttons | stick->directions;
 }
 
-static u16 readGamepad(SDL_Gamepad* pad, const GamepadBindings* profile) {
+static u16 readGamepad(SDL_Gamepad* pad, const GamepadBindings* profile, StickSample* stick) {
     u16 buttons = 0;
 
     loadBindings();
@@ -1843,42 +2020,44 @@ static u16 readGamepad(SDL_Gamepad* pad, const GamepadBindings* profile) {
             buttons |= buttonInfo[i].bit;
         }
     }
-    if (!profile->stickDpad) {
-        return buttons;
+    StickSample s = {.other = buttons & BTN_DIRECTIONS};
+    if (profile->stickDpad) {
+        /* The same power of two on both sides keeps the exact axis comparisons. */
+        s.x = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX) / 32768.0f;
+        s.y = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY) / 32768.0f;
+        s.directions = stickButtons(s.x, s.y, stickThreshold(profile) / 32768.0f);
     }
-    Sint16 x = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
-    Sint16 y = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
-    int threshold = stickThreshold(profile);
-    if (x < -threshold) {
-        buttons |= BTN_LEFT;
-    } else if (x > threshold) {
-        buttons |= BTN_RIGHT;
-    }
-    if (y < -threshold) {
-        buttons |= BTN_UP;
-    } else if (y > threshold) {
-        buttons |= BTN_DOWN;
-    }
-    return buttons;
+    if (stick) *stick = s;
+    return buttons | s.directions;
 }
 
 int padGamepadHeld(SDL_JoystickID device, int button) {
     if (button < 0 || button >= PAD_BUTTONS) return 0;
     int port = gamepadPort(device);
-    return port >= 0 && (readGamepad(gamepads[port], &profiles[port]) & buttonInfo[button].bit) != 0;
+    return port >= 0 && (readGamepad(gamepads[port], &profiles[port], NULL) & buttonInfo[button].bit) != 0;
 }
 
-PadMenuInput padMenuInput(bool checkRelease) {
+static PadMenuInput menuInput(bool checkRelease, bool photo) {
     PadMenuInput input = {0};
     int count = 0;
     SDL_JoystickID* ids = padMenuGamepads(&count);
     u16 buttons = 0;
-    int rightX = 0, rightY = 0;
+    int rightX = 0, rightY = 0, leftX = 0, leftY = 0;
     for (int index = 0; index < count; ++index) {
         SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[index]);
         if (!pad) continue;
         int port = gamepadPort(ids[index]);
-        if (port >= 0) buttons |= readGamepad(pad, &profiles[port]);
+        if (port >= 0) {
+            GamepadBindings profile = profiles[port];
+            if (photo) profile.stickDpad = 0;
+            buttons |= readGamepad(pad, &profile, NULL);
+        }
+        if (photo) {
+            int x = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
+            int y = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
+            if (SDL_abs(x) > SDL_abs(leftX)) leftX = x;
+            if (SDL_abs(y) > SDL_abs(leftY)) leftY = y;
+        }
         int axisX = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX);
         int axisY = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
         if (SDL_abs(axisX) > SDL_abs(rightX)) rightX = axisX;
@@ -1895,19 +2074,28 @@ PadMenuInput padMenuInput(bool checkRelease) {
         input.down[button] = (buttons & buttonInfo[button].bit) != 0;
     /* SDL ignores background events but polling can still see a held stick.
      * Keep tracking buttons so a held one is no new press on return. */
-    if ((rightX || rightY) && SDL_GetKeyboardFocus() == NULL &&
+    if ((rightX || rightY || leftX || leftY) && SDL_GetKeyboardFocus() == NULL &&
         !SDL_GetHintBoolean(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, false) && SDL_WasInit(SDL_INIT_VIDEO)) {
         int windows = 0;
         SDL_free(SDL_GetWindows(&windows));
         if (windows > 0) return input;
     }
+    input.leftX = leftX / 32767.0f;
+    input.leftY = leftY / 32767.0f;
     input.rightX = rightX / 32767.0f;
     input.rightY = rightY / 32767.0f;
     return input;
 }
 
-static void fillBuffer(int port, int connected, u16 buttons) {
+PadMenuInput padMenuInput(bool checkRelease) { return menuInput(checkRelease, false); }
+PadMenuInput padPhotoInput(bool checkRelease) { return menuInput(checkRelease, true); }
+
+static void fillBuffer(int port, int connected, u16 buttons, int intro) {
     u8* p = padBuffer[port];
+    /* Online, mask the exchanged words, never one machine's local input. */
+    heldForFight[port] = intro ? buttons : heldForFight[port] & buttons;
+    if (intro || (heldForFight[port] & BTN_DIRECTIONS)) memset(&stickHistory[port], 0, sizeof(stickHistory[port]));
+    buttons &= ~heldForFight[port];
 
     if (p == NULL || padLength[port] < 4) {
         return;
@@ -1960,6 +2148,33 @@ PcPartyChangeInput pcPadTakePartyChangeInput(void) {
     return input;
 }
 
+int menuShortcutScripted(void) {
+    return script.count > 0 || script2.count > 0 || replayScript.count > 0 || scriptKeyCount > 0 || cameraScriptCount > 0;
+}
+
+/* Only fill the gaps between the axes, after choosing the played pad.
+ * Keep these extra bits out of the menu, shortcuts and gamepadHeld. */
+static u16 roundStick(StickSample* s, double threshold) {
+    double x = s->x, y = s->y;
+    if (s->directions || x * x + y * y <= threshold * threshold) return 0;
+    s->directions = touchDirectionBits(s->x, s->y);
+    return s->directions;
+}
+
+static u16 stickWord(int port, StickSample stick, u16 buttons, u16 extra) {
+    StickSample* samples = stickHistory[port].samples;
+    if (stickHistory[port].wait) {
+        /* A round-only push can outlast the ordinary buttons. Keep waiting
+         * even if it moves across an axis, without holding the camera. */
+        stickHistory[port].wait = stick.directions != 0;
+        memset(samples, 0, sizeof(stickHistory[port].samples)); /* a waiting controller can change ports */
+        return buttons & ~(stick.directions & ~stick.other);
+    }
+    memmove(samples + 1, samples, sizeof(stickHistory[port].samples) - sizeof(*samples));
+    samples[0] = stick;
+    return buttons | extra;
+}
+
 void padVBlank(void) {
     padLogOpen();
     padPumpEvents();
@@ -1971,82 +2186,131 @@ void padVBlank(void) {
      * the menu, this game's wait (netplay.c), where F1 (a scripted one too,
      * taken just above) opens the menu. */
     netplayPace();
+    if (padStarted && secondTextWatch != NULL) secondTextWatch(); /* the windows as they are now, before uiVBlank asks */
     if (uiVBlank()) {
-        heldAfterMenu = 1; /* the menu was open: this vblank waited for it to close */
+        holdAfterMenu(); /* the menu was open: this vblank waited for it to close */
+        /* Consume Select before the forced zero below looks like a release. */
+        if (selectChordTaken != NULL) selectChordTaken();
     }
     if (!padStarted) {
         return;
     }
     int64_t logNow;
     u16 port1, port2 = 0, live1 = 0, live2 = 0;
+    u16 logMouse = 0, logKbd = 0, logPad = 0;
+    StickSample sticks[2] = {0};
+    int replaying = replayPadActive(&logNow);
     int scripted = 1;
-    if (replayScript.count > 0 && slowdownLogVBlank(&logNow)) {
-        port1 = readScript(&replayScript, logNow); /* the reference run's pad, on its clock */
+    if (replaying) {
+        port1 = readScript(&replayScript, logNow, &sticks[0]); /* the reference run's pad, on its clock */
     } else if (script.count > 0) {
-        port1 = readScript(&script, hwVSyncCount());
+        port1 = readScript(&script, hwVSyncCount(), &sticks[0]);
     } else {
         scripted = 0;
         port1 = 0;
-        live1 = mouseVBlank() | touchVBlank();
-        if (keyboardPort) {
-            live2 = readKeyboard();
-        } else {
-            live1 |= readKeyboard();
-        }
-    }
-    u16 logMouse = live1, logKbd = 0, logPad = 0;
-    if (!scripted) {
+        logMouse = mouseVBlank();
+        u16 touch = touchVBlank();
         logKbd = readKeyboard();
-        followPlayedPad(heldAfterMenu); /* reads both pads' controllers (gamepadHeld) */
-    }
-    if (!scripted && gamepads[0] != NULL) {
+        live1 = logMouse | (keyboardPort ? 0 : logKbd);
+        live2 = keyboardPort ? logKbd : 0;
+        followPlayedPad(heldAfterMenu, sticks); /* reads both pads' controllers (gamepadHeld) */
+        sticks[0].other |= live1 & BTN_DIRECTIONS;
+        sticks[1].other |= live2 & BTN_DIRECTIONS;
+        logMouse |= touch;
         logPad = gamepadHeld[0];
-        live1 |= logPad;
-    }
-    if (padLog != NULL && (u16)(port1 | live1) != padLogLast) {
-        padLogLast = (u16)(port1 | live1);
-        fprintf(padLog, "vb %u %04x kbd=%04x pad=%04x mouse=%04x\n", hwVSyncCount(), padLogLast, logKbd, logPad,
-                (unsigned)(logMouse & ~logKbd));
-        fflush(padLog);
-    }
-    if (!scripted && gamepads[1] != NULL) {
+        live1 |= touch | logPad;
         live2 |= gamepadHeld[1];
     }
     int connected2 = !scripted && (gamepads[1] != NULL || keyboardPort);
     if (script2.count > 0) {
-        port2 = readScript(&script2, hwVSyncCount());
+        port2 = readScript(&script2, hwVSyncCount(), &sticks[1]);
         connected2 = 1;
         live2 = 0;
     }
-    int cameraInUse = sampleCamera(!scripted && !heldAfterMenu, (u16)live1);
+    u16 extra1 = 0, extra2 = 0;
+    int blocked = replaying || netplayActive();
+    if (!blocked && pcGameplayStickWalk && pcGameplayStickWalk() &&
+        !(pcVersusSession && pcVersusSession()) && !(pcArenaSession && pcArenaSession()) &&
+        !(pcArenaMatchOn && pcArenaMatchOn())) {
+        extra1 = roundStick(&sticks[0], scripted ? 0.5f : stickThreshold(&profiles[0]) / 32768.0f);
+        extra2 = roundStick(&sticks[1], script2.count ? 0.5f : stickThreshold(&profiles[1]) / 32768.0f);
+        if (!scripted) logPad |= extra1;
+    }
+    if (!scripted) {
+        TouchStick t = touchStick();
+        sticks[0].other |= t.dpad;
+        if (t.directions && sticks[0].directions) {
+            sticks[0].other |= t.directions; /* two sticks, no single angle */
+        } else if (t.directions) {
+            sticks[0] = (StickSample){t.x, t.y, t.directions, sticks[0].other};
+        }
+    }
+    if (padLog != NULL && (u16)(port1 | live1 | extra1) != padLogLast) {
+        padLogLast = (u16)(port1 | live1 | extra1);
+        fprintf(padLog, "vb %u %04x kbd=%04x pad=%04x mouse=%04x\n", hwVSyncCount(), padLogLast, logKbd, logPad,
+                (unsigned)(logMouse & ~logKbd));
+        fflush(padLog);
+    }
+    int intro = pcArenaPadsHeld && pcArenaPadsHeld();
+    int cameraInUse = sampleCamera(!scripted && !heldAfterMenu, live1 & ~heldForShortcuts, intro);
     if (heldAfterMenu) {
         /* What closed the menu (Return, Start, a stick click...) is not the game's. */
+        stickHistory[0].wait = !scripted;
+        stickHistory[1].wait = !script2.count;
         heldAfterMenu = (live1 | live2) != 0;
         live1 = live2 = 0;
     }
-    padPartyChangeSample(port1 | live1, cameraInUse);
+    /* An old Select must not turn the first Circle of the fight into a
+     * photo. Cancel a pending tap before the forced release as well. */
+    heldForShortcuts = intro ? live1 : heldForShortcuts & live1;
+    live1 &= ~heldForShortcuts;
+    if (intro && selectChordTaken != NULL) selectChordTaken();
+    /* What a control of the port's takes of the pad, until it is let go: neither the other controls' nor the
+     * game's. First a photo's Select+Circle (photo_mode.c); a script's buttons only go to the game. */
+    unsigned taken = !scripted && photoPad != NULL ? photoPad(live1) : 0;
+    if (!scripted && secondTextSwapPad != NULL) taken |= secondTextSwapPad(live1 & ~taken);
+    unsigned controls = (unsigned)(port1 | live1) & ~taken;
+    /* Swapping languages must not turn Select+Triangle+L2 into L2 alone.
+     * Even a swap rebound to a single button owns that button. */
+    padPartyChangeSample(intro ? 0 : port1 | live1, cameraInUse);
+    partyInput.chorded |= taken;
     if (battleSpeedPad != NULL) {
-        battleSpeedPad((unsigned)(port1 | live1)); /* the speed controls' chords (battlespeed.c) */
+        battleSpeedPad(controls); /* the speed controls' chords (battlespeed.c) */
     }
     if (backlogPad != NULL) {
-        backlogPad((unsigned)(port1 | live1)); /* the dialogue backlog's (backlog.c) */
+        backlogPad(controls); /* the dialogue backlog's (backlog.c) */
+    }
+    watchSquare((unsigned)(port1 | live1));
+    if (secondTextPad != NULL) {
+        /* the second language's (secondtext.c): a press it takes stops the game, and is not the game's */
+        taken |= secondTextPad(controls);
     }
     if (statePad != NULL) {
-        statePad((unsigned)(port1 | live1)); /* save states' (statepad.c) */
+        statePad((unsigned)(port1 | live1) & ~taken); /* save states' (statepad.c) */
     }
     if (!scripted && selectChordFilter != NULL) {
         live1 = (u16)selectChordFilter(live1); /* ... and Select in one is not the game's (selectchord.h) */
+        if ((taken & BTN_SELECT) && selectChordTaken != NULL) selectChordTaken();
+    }
+    if (!scripted && menuShortcutPress != NULL) live1 |= (u16)menuShortcutPress();
+    live1 &= (u16)~taken;
+    live1 |= heldForShortcuts; /* fillBuffer masks the game's own words after exchange */
+    if (blocked) {
+        memset(stickHistory, 0, sizeof(stickHistory));
+    } else {
+        live1 = stickWord(0, sticks[0], live1, extra1);
+        live2 = stickWord(1, sticks[1], live2, extra2);
     }
     if (netplayActive()) {
         /* netplay: this side's input out, both players' in (netplay.c), each in the game's
          * layout already: this player's button convention (jp_controls_us) applied here */
         unsigned a, b;
         netplayFrame(pcPadRegionalButtons(port1 | live1 | port2 | live2), &a, &b);
-        fillBuffer(0, 1, (u16)a);
-        fillBuffer(1, 1, (u16)b);
+        fillBuffer(0, 1, (u16)a, intro);
+        fillBuffer(1, 1, (u16)b, intro);
     } else if (!slowdownBiosMissed()) { /* a replay: the PS1's BIOS pad handler skipped this vblank */
-        fillBuffer(0, 1, port1 | live1);
-        fillBuffer(1, connected2, port2 | live2);
+        fillBuffer(0, 1, port1 | live1, intro);
+        fillBuffer(1, connected2, port2 | live2, intro);
     }
     updateRumble(0);
     updateRumble(1);
@@ -2096,7 +2360,7 @@ void SendPAD(void* buf1, s32 len1, void* buf2, s32 len2) {
  * the rewind starts; a scripted run reads none). */
 int padRewindComboHeld(void) {
     for (int i = 0; i < 2; i++) {
-        if (gamepads[i] != NULL && (readGamepad(gamepads[i], &profiles[i]) & (BTN_SELECT | BTN_L2)) ==
+        if (gamepads[i] != NULL && (readGamepad(gamepads[i], &profiles[i], NULL) & (BTN_SELECT | BTN_L2)) ==
                                        (BTN_SELECT | BTN_L2)) {
             return 1;
         }
@@ -2112,8 +2376,11 @@ void padStateIo(XgState* s) {
     XG_STATE_VAR(s, padLength);
     XG_STATE_VAR(s, actuator);
     XG_STATE_VAR(s, padStarted);
+    XG_STATE_VAR(s, heldForFight);
     if (xgStateLoading(s)) {
         pcPadTakePartyChangeInput(); /* live input from before the load */
+        memset(&menuSquare, 0, sizeof(menuSquare)); /* the restored queue carries its own Select presses */
+        if (menuShortcutClear != NULL) menuShortcutClear();
         for (int i = 0; i < 2; i++) { /* (4 bytes are a pad's answer, 3 what the motors are set by: rumble.c) */
             if (padBuffer[i] != NULL && !xgStatePoints(s, padBuffer[i], 4)) {
                 xgStateStrange("padBuffer");
@@ -2134,6 +2401,6 @@ void padStateIo(XgState* s) {
         while (scriptKeyPos < scriptKeyCount && scriptKeys[scriptKeyPos].vsync <= hwVSyncCount()) {
             scriptKeyPos++;
         }
-        heldAfterMenu = 1;
+        holdAfterMenu();
     }
 }

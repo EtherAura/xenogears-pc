@@ -100,8 +100,8 @@ static void extrasRecordOverlay(void* cmd, int w, int h, int format, const int* 
     extrasRecord(cmd, w, h, format);
 }
 static void addOverlays(void) {
-    static const GpuOverlay menu = {uiVulkanReady, uiRecord, uiIsOpen, uiVulkanShutdown};
-    static const GpuOverlay extras = {extrasVulkanReady, extrasRecordOverlay, extrasIsOpen, extrasVulkanShutdown};
+    static const GpuOverlay menu = {uiVulkanReady, uiRecord, uiIsOpen, uiVulkanShutdown, uiRecordPicture};
+    static const GpuOverlay extras = {extrasVulkanReady, extrasRecordOverlay, extrasIsOpen, extrasVulkanShutdown, NULL};
     gpuOverlayAdd(&menu);
     if (extrasVulkanReady != NULL) {
         gpuOverlayAdd(&extras);
@@ -832,7 +832,7 @@ int main(int argc, char** argv) {
             return mainEnd(0);
         }
     }
-    if (extras || ps1) portStartPrepare();
+    if (extras || setup || ps1) portStartPrepare(); /* the pre-game settings also open Extras */
     startNotesPost(!netplay && !extras && state == NULL && !ps1);
     uiAchievementsInit();
     achievementsStartup();

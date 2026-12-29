@@ -3,6 +3,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include <SDL3/SDL.h>
 static int devicePaused, resumes;
+static int inPhoto;
+int photoActive(void) { return inPhoto; }
 static float playbackRatio;
 static SDL_Semaphore* underrunReady;
 static Uint64 fakeTicks;
@@ -482,6 +484,16 @@ int main(void) {
     spuOutputPause(1);
     CHECK(SDL_GetAudioStreamQueued(stream) == 300 * 4);
     CHECK(SDL_GetAudioStreamData(stream, played, 100 * 4) == 100 * 4); /* 100 of the tail played */
+    /* Photo mode restores the same frame before each picture and on exit.
+     * The remaining 200 frames of the fade still belong to this pause. */
+    inPhoto = 1;
+    uint64_t atPhoto = dumped;
+    spuOutputStateLoaded(atPhoto);
+    spuOutputPush(steady, 17);
+    CHECK(dumped == atPhoto && !pendingFrames);
+    spuOutputStateLoaded(atPhoto);
+    CHECK(!devicePaused && SDL_GetAudioStreamQueued(stream) == 200 * 4);
+    inPhoto = 0;
     spuOutputPause(0);
     CHECK(!devicePaused && !SDL_GetAtomicInt(&prefilling) && !SDL_GetAtomicInt(&paused) && fadeIn == FADE_IN_FRAMES && resumes == pausedEarly);
     CHECK(SDL_GetAudioStreamQueued(stream) == 1024 * 4); /* tail + silence: the full reserve */
@@ -513,6 +525,56 @@ int main(void) {
     CHECK(played[299 * 2] == 0);
     for (int i = 300; i < 1024; i++) CHECK(played[i * 2] == 0);
     CHECK(played[1024 * 2] == 0 && played[(1024 + FADE_IN_FRAMES) * 2] == 10000);
+
+    /* A match starts: the sound fades out, what the SPU makes meanwhile is
+     * dropped (the dump has it), and after silence the first frame plays as
+     * it is, behind a full reserve. */
+    static const int16_t silence[512 * 2];
+    spuOutputStateLoaded(600);
+    spuOutputPush(steady, 512); spuOutputPush(steady, 512); spuOutputPush(steady, 17);
+    spuOutputHold(1);
+    CHECK(!pendingFrames && SDL_GetAudioStreamData(stream, played, 1041 * 4) == 1041 * 4);
+    for (int i = 442; i < 1041; i++) CHECK(played[i * 2] <= played[i * 2 - 2]);
+    CHECK(played[442 * 2] > 5000 && played[1040 * 2] == 0);
+    int cutsBefore = cuts;
+    for (int i = 0; i < 40; i++) spuOutputPush(steady, 512);
+    spuOutputPush(silence, 512);
+    CHECK(!pendingFrames && !SDL_GetAudioStreamQueued(stream) && cuts == cutsBefore);
+    CHECK(dumped == 600 + 1041 + 41 * 512);
+    spuOutputHold(0);
+    CHECK(!SDL_GetAtomicInt(&paused) && devicePaused && SDL_GetAtomicInt(&prefilling) && !fadeIn);
+    spuOutputPush(steady, 512);
+    CHECK(devicePaused);
+    spuOutputPush(steady, 512);
+    CHECK(!devicePaused && SDL_GetAudioStreamData(stream, played, 1024 * 4) == 1024 * 4);
+    CHECK(played[0] == 10000 && played[1023 * 2 + 1] == 10000);
+    /* Over in the middle of a sound, or before any came: it fades in. */
+    for (int loud = 0; loud < 2; loud++) {
+        spuOutputHold(1);
+        if (loud) {
+            spuOutputPush(silence, 512);
+            spuOutputPush(steady, 512);
+        }
+        spuOutputHold(0);
+        CHECK(!SDL_GetAtomicInt(&paused) && fadeIn == FADE_IN_FRAMES);
+    }
+    /* Asked for in the menu: heard once neither the menu nor the match's
+     * start keeps the game quiet, whichever ends last. */
+    for (int menuLast = 0; menuLast < 2; menuLast++) {
+        spuOutputPause(1);
+        spuOutputHold(1);
+        if (menuLast) spuOutputHold(0);
+        else spuOutputPause(0);
+        CHECK(SDL_GetAtomicInt(&paused));
+        if (!menuLast) {
+            spuOutputPush(steady, 512);
+            CHECK(!pendingFrames && !SDL_GetAudioStreamQueued(stream));
+            spuOutputHold(0);
+        } else {
+            spuOutputPause(0);
+        }
+        CHECK(!SDL_GetAtomicInt(&paused) && SDL_GetAtomicInt(&prefilling) && fadeIn == FADE_IN_FRAMES);
+    }
 
     /* An underrun: the device asked for 300 frames more than the stream had
      * (SDL pads them with silence). The next 300 frames are that late and

@@ -8,6 +8,7 @@
 #include "common.h"
 #include "psyq.h"
 #include "pc_interpolation.h"
+#include "pc_photo.h"
 #include "gte.h"
 #include "main/game_state.h"
 #include "main/dialog.h"
@@ -1272,11 +1273,15 @@ s32 worldmap_taskScene_init(s32 index) {
 
 /* per-frame render/update task of a world map mode (ground, sky, clouds, sprites) */
 s32 worldmap_taskScene_update(s32 index) {
+#ifdef PLATFORM_PC
+    PcPhotoWorld photo;
+#endif
     if (worldmapMatrixMode == 0) {
         setupWorldmapMatrix1(&worldmapCameraVector.m0_eye);
     } else {
         setupWorldmapMatrix2(&worldmapCameraVector);
     }
+    PC_ONLY(pcPhotoWorldBegin(&photo));
     updateWorldmapParticleEmitters();
     drawWorlmapPolyFT4Array1();
     drawWorldmapBillboards();
@@ -1293,6 +1298,7 @@ s32 worldmap_taskScene_update(s32 index) {
     drawWorldmapSkyCloudBand();
     drawWorldmapSkyGradient();
     drawWorldmapClouds();
+    PC_ONLY(pcPhotoWorldEnd(&photo));
     return 1;
 }
 
@@ -1642,11 +1648,15 @@ s32 worldmap_taskSceneNoParticles_init(s32 index) {
 
 /* per-frame render task (variant of worldmap_taskScene_update without two calls) */
 s32 worldmap_taskSceneNoParticles_update(s32 index) {
+#ifdef PLATFORM_PC
+    PcPhotoWorld photo;
+#endif
     if (worldmapMatrixMode == 0) {
         setupWorldmapMatrix1(&worldmapCameraVector.m0_eye);
     } else {
         setupWorldmapMatrix2(&worldmapCameraVector);
     }
+    PC_ONLY(pcPhotoWorldBegin(&photo));
     drawWorldmapBillboards();
     renderWorldmapModels();
     setWorldmapGridUpdateMask(&worldmapGridInputPosition);
@@ -1661,6 +1671,7 @@ s32 worldmap_taskSceneNoParticles_update(s32 index) {
     drawWorldmapSkyCloudBand();
     drawWorldmapSkyGradient();
     drawWorldmapClouds();
+    PC_ONLY(pcPhotoWorldEnd(&photo));
     return 1;
 }
 
@@ -1926,11 +1937,15 @@ s32 worldmap_taskSceneNoBillboards_init(s32 index) {
 
 /* per-frame render task (variant without drawWorldmapBillboards) */
 s32 worldmap_taskSceneNoBillboards_update(s32 index) {
+#ifdef PLATFORM_PC
+    PcPhotoWorld photo;
+#endif
     if (worldmapMatrixMode == 0) {
         setupWorldmapMatrix1(&worldmapCameraVector.m0_eye);
     } else {
         setupWorldmapMatrix2(&worldmapCameraVector);
     }
+    PC_ONLY(pcPhotoWorldBegin(&photo));
     updateWorldmapParticleEmitters();
     drawWorlmapPolyFT4Array1();
     renderWorldmapModels();
@@ -1946,6 +1961,7 @@ s32 worldmap_taskSceneNoBillboards_update(s32 index) {
     drawWorldmapSkyCloudBand();
     drawWorldmapSkyGradient();
     drawWorldmapClouds();
+    PC_ONLY(pcPhotoWorldEnd(&photo));
     return 1;
 }
 

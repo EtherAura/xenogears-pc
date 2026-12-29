@@ -770,6 +770,25 @@ static void observeTexture(uint32_t tex,uint32_t lo,uint32_t hi) {
     }
 }
 
+static int savedClipX0, savedClipX1, savedClipY0, savedClipY1;
+
+/* What of VRAM a primitive writes: its box in the drawing area (outside:
+ * nothing). A primitive of the wide pass is moved back first from its place
+ * in the wide target, whose columns right of the 4:3 frame, and rows below
+ * it, are those of the textures and palettes beside it in VRAM (xg-n2q3k). */
+static VRect vramWrites(VRect box) {
+    VRect area = {gp.clipX0, gp.clipY0, gp.clipX1, gp.clipY1};
+    if (gp.wide) {
+        area = (VRect){savedClipX0, savedClipY0, savedClipX1, savedClipY1};
+        box = (VRect){box.x0 - gp.wideShift, box.y0 - gp.wideShiftY, box.x1 - gp.wideShift, box.y1 - gp.wideShiftY};
+    }
+    if (box.x0 < area.x0) box.x0 = area.x0;
+    if (box.y0 < area.y0) box.y0 = area.y0;
+    if (box.x1 > area.x1) box.x1 = area.x1;
+    if (box.y1 > area.y1) box.y1 = area.y1;
+    return box.x0 <= box.x1 && box.y0 <= box.y1 ? box : (VRect){VRAM_W, VRAM_H, -1, -1};
+}
+
 /* Decode before this primitive is marked rendered. Self-feedback keeps
  * the ordered VRAM/twin path, rather than freezing its evolving source. */
 static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi, VRect box, const ReadSet* reads,
@@ -799,12 +818,15 @@ static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi
     int spriteCel=textureUseSpriteCel(kind) && textureSpriteCelEnabled();
     int usePack = (portrait && portraitPackClassEnabled(kind)) || (textureUsePack(kind) && texturePackActive());
     if ((!anisotropy && !gp.filter && !hudScale && !celScale && !spriteCel && !usePack && !glyphs) || (gp.wide && gp.wideTex)) return;
-    if (!gp.wide || anisotropy) for (int i = 0; i < reads->n; ++i) {
-        VRect r = reads->r[i];
-        if (r.x0 <= box.x1 && r.x1 >= box.x0 && r.y0 <= box.y1 && r.y1 >= box.y0) {
-            if (!gp.wide) return;
-            anisotropy = 0;
-            break;
+    if (!gp.wide || anisotropy) {
+        const VRect w = vramWrites(box);
+        for (int i = 0; i < reads->n; ++i) {
+            VRect r = reads->r[i];
+            if (r.x0 <= w.x1 && r.x1 >= w.x0 && r.y0 <= w.y1 && r.y1 >= w.y0) {
+                if (!gp.wide) return;
+                anisotropy = 0;
+                break;
+            }
         }
     }
     int u = (int16_t)lo, v = (int16_t)(lo >> 16);
@@ -1638,6 +1660,8 @@ static unsigned visibleSeams(const HiVertex vertices[3], unsigned perimeter) {
     return perimeter;
 }
 
+static int probeSolid = -1;
+
 static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uint32_t mode, uint32_t tex,
                        uint32_t uvMin, uint32_t uvMax, unsigned perimeter) {
     if (gp.poseSkip) return; /* its actor's pose is drawn instead */
@@ -1645,7 +1669,6 @@ static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uin
     HiVertex o[3];
     /* Opaque geometry separates actual cracks from texture cutout borders
      * in a magenta-clear sweep. Only the display copy changes. */
-    static int probeSolid = -1;
     if (probeSolid < 0) {
         probeSolid = envFlag("XG_GEOMETRY_PROBE_SOLID");
     }
@@ -4104,7 +4127,40 @@ static const Reflector* reflectorOf(const PVertex* v, int n, uint32_t tpage, uin
     return NULL;
 }
 
+/* One of turnorder.c's rectangles. Both triangles have the very same
+ * hiSliver bounds, colour, depth (w = 1) and scissor. Account for that
+ * box once and send the six vertices together, in the original order.
+ * Keep the normal polygon path for scene depth, replay and probes. */
+static void turnBox(void) {
+    if (!gvkHiScale() || !hiresPrecision()) return;
+    /* preciseSnap of the three possible fractions, exact even after translation. */
+    static const float third[4] = {0, 85.0f / 256, 171.0f / 256};
+    const WidePacket* p = gp.pkt;
+    int dx = gp.offX + gp.wideShift, dy = gp.offY + gp.wideShiftY;
+    float x0 = (s16)gp.cmd[1] + dx + third[p->turnLeft];
+    float y0 = (s16)(gp.cmd[1] >> 16) + dy + third[p->turnTop];
+    float x1 = (s16)gp.cmd[4] + dx + third[p->turnRight];
+    float y1 = (s16)(gp.cmd[4] >> 16) + dy + third[p->turnBottom];
+    VRect box = {(int)x0 - 1, (int)y0 - 1, (int)x1 + 1, (int)y1 + 1};
+    if (!batchAddHi(box, &(ReadSet){0})) return;
+    HiVertex v[6];
+    uint32_t mode = (gp.setMask ? DRAW_SET_MASK : 0) | (gp.checkMask ? DRAW_CHECK_MASK : 0);
+    uint32_t rgb = gp.cmd[0];
+    hiVertex(v, x0, y0, 0, 0, rgb & 255, (rgb >> 8) & 255, (rgb >> 16) & 255, mode, 0, 0, 0);
+    v[1] = v[0]; v[1].x = x1;
+    v[2] = v[0]; v[2].y = y1;
+    v[3] = v[1];
+    v[4] = v[2];
+    v[5] = v[1]; v[5].y = y1;
+    gvkHiDrawFace(v, 6, gp.wide, NULL, 0, NULL);
+}
+
 static void polygon(void) {
+    if (gp.pkt && gp.pkt->turnBox && (gp.cmd[0] >> 24) == 0x28 && gp.pkt->geometry == PC_GEOMETRY_ONLY &&
+        !gp.sceneOn && !interpolationCapturing() && !probeSolid && gvkOrderedWrites()) {
+        turnBox();
+        return;
+    }
     gp.portraitSource = (TextureRequest){0};
     gp.glyphSource = (TextureRequest){0};
     uint32_t op = gp.cmd[0] >> 24;
@@ -4984,7 +5040,7 @@ static int wideExtends(int textured) {
     return !textured || (f & PC_WIDE_EXTEND);
 }
 
-static int savedClipX0, savedClipX1, savedClipY0, savedClipY1, savedShift, savedShiftY;
+static int savedShift, savedShiftY;
 
 /* Switch to the wide target for one command, if its draw area is a frame
  * buffer of a wide frame. */

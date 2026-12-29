@@ -3961,6 +3961,18 @@ msgstr "Referência"
 msgid "Tools"
 msgstr "Ferramentas"
 
+#: port/src/extras/shell.cpp
+msgid "Debug menu"
+msgstr "Menu de depuração"
+
+#: port/src/extras/shell.cpp
+msgid "Choose a game mode. This ends the current game without saving."
+msgstr "Escolha um modo de jogo. O jogo atual será encerrado sem salvar."
+
+#: port/src/extras/shell.cpp
+msgid "Open the debug menu? This ends the current game without saving."
+msgstr "Abrir o menu de depuração? O jogo atual será encerrado sem salvar."
+
 #: port/src/extras/shell.cpp port/src/extras/sprites.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Enhanced"
 msgstr "Aprimorado"
@@ -5530,8 +5542,14 @@ msgid "Back to your game..."
 msgstr "Voltando ao seu jogo..."
 
 #: port/src/ui/arena.cpp
-msgid "Practice battle: it goes on until you escape or leave."
-msgstr "A batalha de treino continua até você fugir ou sair da partida."
+msgid ""
+"Practice ends when you escape or leave the match. Escape always works, "
+"except inside a Gear with Allow dismounting on (Special replaces Escape: "
+"dismount first or leave here)."
+msgstr ""
+"A batalha de treino termina quando você foge ou sai da partida. A fuga "
+"sempre dá certo, exceto dentro de um Gear com Permitir desembarque "
+"ativado (Special substitui Escape: desembarque primeiro ou saia aqui)."
 
 #: port/src/ui/arena.cpp
 msgid "A fight from the Bestiary: at its end choose Rematch or Leave."
@@ -5610,8 +5628,13 @@ msgid "Character party"
 msgstr "Grupo de personagens"
 
 #: port/src/ui/arena.cpp
-msgid "Player 1 chooses their own save."
-msgstr "O Jogador 1 escolhe seu próprio jogo salvo."
+msgid "Player 1 chooses their own party."
+msgstr "O Jogador 1 escolhe seu próprio grupo."
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Party items: %d types, %d total"
+msgstr "Itens do grupo: %d tipos, %d no total"
 
 #: port/src/ui/arena.cpp
 #, c-format
@@ -5985,18 +6008,20 @@ msgid "Party vs party"
 msgstr "Grupo contra grupo"
 
 #: port/src/ui/arena.cpp
-msgid "Each player controls a party from a memory-card save."
+msgid ""
+"Each player controls a party of their own, from a memory card save or of "
+"ready-made heroes."
 msgstr ""
-"Cada jogador controla um grupo de um jogo salvo do cartão de memória."
+"Cada jogador controla seu próprio grupo, de um jogo salvo do cartão de "
+"memória ou de heróis prontos."
 
 #: port/src/ui/arena.cpp
 msgid "Mixed teams"
 msgstr "Equipes mistas"
 
 #: port/src/ui/arena.cpp
-msgid "Fight on foot with saved characters and enemies on either team."
-msgstr ""
-"Lute a pé com personagens salvos e inimigos em qualquer uma das equipes."
+msgid "Fight on foot with characters and enemies on either team."
+msgstr "Lute a pé com personagens e inimigos em qualquer uma das equipes."
 
 #: port/src/ui/arena.cpp
 msgid "Battling was left (EXIT in its menu)."
@@ -6084,9 +6109,9 @@ msgstr ""
 "Os dois jogadores precisam aprovar a mesma seleção personalizada válida."
 
 #: port/src/ui/arena.cpp
-msgid "Select Party vs party and choose a save, then join again."
+msgid "Select Party vs party and choose a party, then join again."
 msgstr ""
-"Selecione Grupo contra grupo e escolha um jogo salvo; depois entre de novo."
+"Selecione Grupo contra grupo e escolha um grupo; depois entre de novo."
 
 #: port/src/ui/arena.cpp
 msgid "The host's battle stage is not one of this game's."
@@ -6316,15 +6341,15 @@ msgstr ""
 
 #: port/src/ui/arena.cpp
 msgid ""
-"Both players bring a party from their own save. Edited saves are accepted "
-"within the game's ranges."
+"Both players bring a party of their own, from a save or of ready-made "
+"heroes. Edited saves are accepted within the game's ranges."
 msgstr ""
-"Os dois jogadores trazem um grupo de seu próprio jogo salvo. Jogos salvos "
-"editados são aceitos dentro dos limites do jogo."
+"Os dois jogadores trazem seu próprio grupo, de um jogo salvo ou de heróis "
+"prontos. Jogos salvos editados são aceitos dentro dos limites do jogo."
 
 #: port/src/ui/arena.cpp
-msgid "Choose your save if you want to play a character party."
-msgstr "Escolha seu jogo salvo se quiser jogar com um grupo de personagens."
+msgid "Choose a party if you want to play with characters."
+msgstr "Escolha um grupo se quiser jogar com personagens."
 
 #: port/src/ui/arena.cpp
 msgid "Optional inventory for your team in enemy vs enemy."
@@ -6355,8 +6380,9 @@ msgid "Enter the host's address and port."
 msgstr "Digite o endereço e a porta do anfitrião."
 
 #: port/src/ui/arena.cpp
-msgid "Choose a party from a memory-card save."
-msgstr "Escolha um grupo de um jogo salvo do cartão de memória."
+msgid "Choose a party: a memory card save or ready-made heroes."
+msgstr ""
+"Escolha um grupo: um jogo salvo do cartão de memória ou heróis prontos."
 
 #: port/src/ui/arena.cpp
 msgid "Build a valid loadout to review it."
@@ -6394,14 +6420,17 @@ msgid "Two-player Gear Battling online."
 msgstr "Battling de Gears para dois jogadores online."
 
 #: port/src/ui/arena.cpp
-msgid "Both players bring a party from their own save."
-msgstr "Os dois jogadores trazem um grupo de seu próprio jogo salvo."
+msgid ""
+"Both players bring a party of their own, from a save or of ready-made "
+"heroes."
+msgstr ""
+"Os dois jogadores trazem seu próprio grupo, de um jogo salvo ou de heróis "
+"prontos."
 
 #: port/src/ui/arena.cpp
-msgid ""
-"Each player brings saved characters and can add enemies to their team."
+msgid "Each player brings characters and can add enemies to their team."
 msgstr ""
-"Cada jogador traz personagens salvos e pode adicionar inimigos à sua equipe."
+"Cada jogador traz personagens e pode adicionar inimigos à sua equipe."
 
 #: port/src/ui/arena.cpp
 msgid "Local play"
@@ -6592,6 +6621,14 @@ msgstr ""
 "ou mais)."
 
 #: port/src/ui/arena_saves.cpp
+msgid "Each side follows the other: player 1's level counts for both."
+msgstr "Cada lado segue o outro: para os dois vale o nível do Jogador 1."
+
+#: port/src/ui/arena_saves.cpp
+msgid "The other side has no party yet: the level set by hand counts."
+msgstr "O outro lado ainda não tem grupo: vale o nível definido à mão."
+
+#: port/src/ui/arena_saves.cpp
 #, c-format
 msgid "Slot %d, No.%02d: %s"
 msgstr "Slot %d, nº %02d: %s"
@@ -6606,6 +6643,22 @@ msgid "Choose a save"
 msgstr "Escolha um jogo salvo"
 
 #: port/src/ui/arena_saves.cpp
+msgid "Ready-made heroes"
+msgstr "Heróis prontos"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Choose a party"
+msgstr "Escolha um grupo"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"Any characters at any level, with equipment and a Gear that fit. No memory "
+"card save is needed."
+msgstr ""
+"Escolha os personagens e o nível de cada um. Eles recebem equipamento e um "
+"Gear adequados. Não é preciso um jogo salvo no cartão de memória."
+
+#: port/src/ui/arena_saves.cpp
 #, c-format
 msgid "%s: level %d, HP %d/%d"
 msgstr "%s: nível %d, HP %d/%d"
@@ -6618,6 +6671,308 @@ msgstr "Escolha de um a três membros dele; o primeiro é o líder."
 #, c-format
 msgid "In this order: %s."
 msgstr "Nesta ordem: %s."
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s: level %d, HP %d, EP %d"
+msgstr "%s: nível %d, HP %d, EP %d"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s is already in the party."
+msgstr "%s já está no grupo."
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "Adds %s to the party."
+msgstr "Adiciona %s ao grupo."
+
+#: port/src/ui/arena_saves.cpp
+msgid "Choose one to three characters; the first leads."
+msgstr "Escolha de um a três personagens; o primeiro é o líder."
+
+#: port/src/ui/arena_saves.cpp
+msgid "The party is full. Take somebody out to choose another."
+msgstr "O grupo está cheio. Tire alguém para escolher outro."
+
+#: port/src/ui/arena_saves.cpp
+msgid "Weapon"
+msgstr "Arma"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Rounds"
+msgstr "Munição"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Ether rounds R"
+msgstr "Munição de Ether R"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Ether rounds L"
+msgstr "Munição de Ether L"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Shotgun rounds"
+msgstr "Cartuchos de escopeta"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Accessory 1"
+msgstr "Acessório 1"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Accessory 2"
+msgstr "Acessório 2"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Accessory 3"
+msgstr "Acessório 3"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Frame"
+msgstr "Chassi"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Engine"
+msgstr "Motor"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Armor"
+msgstr "Blindagem"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear weapon"
+msgstr "Arma do Gear"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear rounds"
+msgstr "Munição do Gear"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear shotgun rounds"
+msgstr "Cartuchos de escopeta do Gear"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear part 1"
+msgstr "Peça de Gear 1"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear part 2"
+msgstr "Peça de Gear 2"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear part 3"
+msgstr "Peça de Gear 3"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s, changed"
+msgstr "%s, alterado"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Hand gun"
+msgstr "Pistola"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "equipment"
+msgid "Power"
+msgstr "Poder"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Output"
+msgstr "Potência"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Fuel"
+msgstr "Combustível"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Bonus"
+msgstr "Bônus"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "Fitting (%s)"
+msgstr "Conforme o nível (%s)"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Fitting"
+msgstr "Conforme o nível"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s: level %d and equipment"
+msgstr "%s: nível %d e equipamento"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s: level and equipment"
+msgstr "%s: nível e equipamento"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"Everything fits the level until you change it. What you change stays when "
+"you set another level."
+msgstr ""
+"O equipamento se ajusta ao nível. O que você escolher será mantido mesmo se "
+"mudar de nível."
+
+#: port/src/ui/arena_saves.cpp
+msgid "As the party"
+msgstr "Como o grupo"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "As the party (%d)"
+msgstr "Como o grupo (%d)"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid ""
+"A level for %s alone. At the left end of the slider it is the party's."
+msgstr ""
+"Um nível só para %s. Com o controle deslizante todo à esquerda, vale o do "
+"grupo."
+
+#: port/src/ui/arena_saves.cpp
+msgid "Back to fitting equipment"
+msgstr "Restaurar equipamento do nível"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "Everything %s wears fits the level again."
+msgstr "Tudo o que %s usa volta a se ajustar ao nível."
+
+#: port/src/ui/heropage.cpp
+msgid "Change equipment"
+msgstr "Trocar o equipamento"
+
+#: port/src/ui/heropage.cpp
+msgid ""
+"The game's own menu opens with these heroes, and everything they can use is "
+"in the bag. What you change on its Equip and Gear pages stays with them. "
+"Your game waits as it is."
+msgstr ""
+"O menu do próprio jogo abre com esses heróis e com tudo o que eles podem "
+"usar no inventário. O que você trocar nas páginas Equip e Gear fica com "
+"eles. Seu jogo espera sem alterações."
+
+#: port/src/ui/heropage.cpp
+msgid "Change Gear frames, engines and armor"
+msgstr "Trocar chassis, motores e blindagens dos Gears"
+
+#: port/src/ui/heropage.cpp
+msgid ""
+"The game's Gear shop opens with these heroes' Gears. It sells everything "
+"that fits them, and you have more gold than you can spend. The Gears' "
+"weapons and parts are under Change equipment."
+msgstr ""
+"A loja de Gears do jogo abre com os Gears desses heróis. Ela vende tudo o "
+"que serve neles, e você tem mais ouro do que consegue gastar. As armas e as "
+"peças dos Gears ficam em Trocar o equipamento."
+
+#: port/src/ui/arena_saves.cpp
+msgid "Level"
+msgstr "Nível"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Set by hand"
+msgstr "À mão"
+
+#: port/src/ui/arena_saves.cpp
+msgid "As the other side"
+msgstr "Como o outro lado"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Fits the boss"
+msgstr "Conforme o chefe"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "level %d"
+msgstr "nível %d"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Same level for all"
+msgstr "Um nível para todos"
+
+#: port/src/ui/arena_saves.cpp
+msgid "when player 2 joins"
+msgstr "quando o Jogador 2 entrar"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"The party's level; each hero can have their own. Their numbers are the "
+"average of the game's own growth, not evened out."
+msgstr ""
+"O nível do grupo; cada herói pode ter o seu. Os valores são a média do "
+"crescimento do próprio jogo, sem equilibrar uns com os outros."
+
+#: port/src/ui/arena_saves.cpp
+msgid "As the other side: the other party's average level."
+msgstr "Como o outro lado: o nível médio do outro grupo."
+
+#: port/src/ui/arena_saves.cpp
+msgid "Fits the boss: a party's level at that point of the story."
+msgstr "Conforme o chefe: o nível de um grupo nesse ponto da história."
+
+#: port/src/ui/arena_saves.cpp
+msgid "As in the story"
+msgstr "Como na história"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Stronger"
+msgstr "Mais forte"
+
+#: port/src/ui/arena_saves.cpp
+msgid "The best there is"
+msgstr "O melhor que existe"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Equipment"
+msgstr "Equipamento"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"What the shops of the story sell by a hero's level, what they sell a few "
+"chapters later, or the best of everything, even what no shop sells. The "
+"Gears and the items follow it too."
+msgstr ""
+"O que as lojas da história vendem até o nível de um herói, o que vendem "
+"alguns capítulos depois ou o melhor de tudo, até o que nenhuma loja vende. "
+"Os Gears e os itens também dependem disso."
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "hero items"
+msgid "None"
+msgstr "Nenhum"
+
+#: port/src/ui/arena_saves.cpp
+msgid "A few"
+msgstr "Alguns"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Plenty"
+msgstr "Muitos"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Items"
+msgstr "Itens"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"What the party carries: three or nine each of the best healing and battle "
+"items a party of its highest level could buy."
+msgstr ""
+"O que o grupo leva: três ou nove de cada um dos melhores itens de cura e de "
+"batalha que um grupo do seu nível mais alto poderia comprar."
+
+#: port/src/ui/arena_saves.cpp
+msgid "The heroes could not be read from the disc."
+msgstr "Não foi possível ler os heróis do disco."
 
 #: port/src/ui/arena_saves.cpp
 msgid "No saves of this game on the memory cards (F1 > Memory cards)."
@@ -6638,21 +6993,25 @@ msgstr "um membro"
 msgid "That party could not be used (reason %d)."
 msgstr "Não foi possível usar esse grupo (motivo %d)."
 
-#: port/src/ui/arena_saves.cpp
-msgid "Player 2's save"
-msgstr "Jogo salvo do Jogador 2"
-
-#: port/src/ui/arena_saves.cpp
-msgid "Player 1's save"
-msgstr "Jogo salvo do Jogador 1"
+#: port/src/ui/arena_save_label.h
+msgid "Player 2's party"
+msgstr "Grupo do Jogador 2"
 
 #: port/src/ui/arena_save_label.h
-msgid "Side 1's save (COM)"
-msgstr "Jogo salvo do lado 1 (COM)"
+msgid "Party"
+msgstr "Grupo"
 
 #: port/src/ui/arena_save_label.h
-msgid "Side 2's save (COM)"
-msgstr "Jogo salvo do lado 2 (COM)"
+msgid "Player 1's party"
+msgstr "Grupo do Jogador 1"
+
+#: port/src/ui/arena_save_label.h
+msgid "Side 1's party (COM)"
+msgstr "Grupo do lado 1 (COM)"
+
+#: port/src/ui/arena_save_label.h
+msgid "Side 2's party (COM)"
+msgstr "Grupo do lado 2 (COM)"
 
 #: port/src/ui/arena_saves.cpp
 msgid ""
@@ -6661,6 +7020,10 @@ msgid ""
 msgstr ""
 "Escolha um jogo salvo: os membros vêm como estão nele (níveis, "
 "equipamentos, habilidades), com os itens dele."
+
+#: port/src/ui/arena_saves.cpp
+msgid "Ready-made heroes need no save."
+msgstr "Os heróis prontos não precisam de jogo salvo."
 
 #: port/src/ui/arena_saves.cpp
 #, c-format
@@ -6998,6 +7361,84 @@ msgstr "Salvo em Idioma."
 msgid "Game text language"
 msgstr "Idioma do texto do jogo"
 
+#: port/src/ui/options.cpp
+msgid "Second language"
+msgstr "Segundo idioma"
+
+#: port/src/ui/gametext.cpp
+msgid "The game already shows dialogue in this language."
+msgstr "O jogo já mostra os diálogos neste idioma."
+
+#: port/src/ui/gametext.cpp
+msgid "The game already uses the text images."
+msgstr "O jogo já usa as imagens de texto."
+
+#: port/src/ui/gametext.cpp
+#, c-format
+msgid "%s is missing. Your choice is saved."
+msgstr "Não foi possível encontrar %s. Sua escolha continua salva."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"There is no second language on this device yet: add the other release's "
+"disc image or a text pack."
+msgstr ""
+"Ainda não há um segundo idioma neste dispositivo. Adicione uma imagem de "
+"disco da outra versão ou um pacote de texto."
+
+#: port/src/ui/gametext.cpp
+#, c-format
+msgid ""
+"While somebody speaks, in a room or in a battle, or a place's name shows on "
+"the world map, hold %s: the window shows the same line in this language. "
+"Let go, and the game's own is back. The game waits meanwhile, and long "
+"lines turn their pages by themselves."
+msgstr ""
+"Quando alguém falar em uma sala ou em uma batalha, ou aparecer o nome de um "
+"lugar no mapa-múndi, segure %s para ver o mesmo texto neste idioma na "
+"janela. Solte para voltar ao idioma do jogo. O jogo fica em pausa e as "
+"páginas das falas longas passam sozinhas."
+
+#: port/src/ui/gametext.cpp
+#, c-format
+msgid ""
+"Press %s to swap the two languages. The game saves the change. Press again "
+"to swap back."
+msgstr ""
+"Pressione %s para trocar os dois idiomas. O jogo salva a alteração. "
+"Pressione de novo para desfazer a troca."
+
+#: port/src/ui/gametext.cpp
+msgid "It needs the other release's disc image, a text image or a text pack."
+msgstr ""
+"É preciso ter uma imagem de disco da outra versão, uma imagem de texto ou "
+"um pacote de texto."
+
+#: port/src/ui/sections.cpp
+msgid "swap the two languages (Second language on)"
+msgstr "trocar os dois idiomas (Segundo idioma ativado)"
+
+#: port/src/system/secondtext.c
+#, c-format
+msgid "Game text: %s"
+msgstr "Texto do jogo: %s"
+
+#: port/src/system/secondtext.c
+msgid "Language settings are locked"
+msgstr "As configurações de idioma estão bloqueadas"
+
+#: port/src/system/secondtext.c
+msgid "This room is not the same in the other release"
+msgstr "Esta sala é diferente na outra versão"
+
+#: port/src/system/secondtext.c
+msgid "This line is not in the second language"
+msgstr "Esta fala não está disponível no segundo idioma"
+
+#: port/src/ui/sections.cpp
+msgid "held, while somebody speaks: the line in the second language"
+msgstr "segure enquanto alguém fala para ler a fala no segundo idioma"
+
 #: port/src/ui/gametext.cpp port/src/ui/gauntlet.cpp port/src/ui/sections.cpp port/src/ui/states.cpp
 msgid "Custom"
 msgstr "Personalizado"
@@ -7300,10 +7741,71 @@ msgstr "Registros: %s"
 
 #: port/src/ui/gauntlet.cpp
 msgid ""
-"Fight the bosses through the selected save's story progress using its party."
+"Fight the story's bosses one after another, with the party of a save or "
+"with ready-made heroes."
 msgstr ""
-"Enfrente os chefes até o progresso da história do jogo salvo selecionado, "
-"usando o grupo dele."
+"Enfrente os chefes da história um atrás do outro com o grupo de um jogo "
+"salvo ou com heróis prontos."
+
+#: port/src/ui/gauntlet.cpp
+msgid "Fight up to"
+msgstr "Lutar até"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Every boss"
+msgstr "Todos os chefes"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"The bosses of the story up to and including this chapter. A few whose place "
+"in the story is not known are left out."
+msgstr ""
+"Os chefes da história até o fim deste capítulo. Alguns ficam de fora porque "
+"não se sabe quando aparecem na história."
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"Rico, and Id and Grahf in their first fights, are far too strong for the "
+"story's party: the heroes meet these three at a higher level."
+msgstr ""
+"Rico, e também Id e Grahf na primeira luta de cada um, são fortes demais "
+"para o grupo da história: os heróis enfrentam esses três em um nível mais "
+"alto."
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Fights: %d"
+msgstr "Lutas: %d"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "level %d to %d"
+msgstr "nível %d a %d"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Level of the heroes: %d"
+msgstr "Nível dos heróis: %d"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Ready-made heroes, level %d, items: %s"
+msgstr "Heróis prontos, nível %d, itens: %s"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Ready-made heroes, level fits the boss, items: %s"
+msgstr "Heróis prontos, nível conforme o chefe, itens: %s"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s, equipment: %s"
+msgstr "%s, equipamento: %s"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s, changed by hand"
+msgstr "%s, com alterações manuais"
 
 #: port/src/ui/gauntlet.cpp
 msgid "Starting or leaving the gauntlet..."
@@ -7427,6 +7929,46 @@ msgstr ""
 "os mantém como a luta os deixou; 25%% ou 50%% de cada máximo; Só reviver "
 "traz de volta um membro nocauteado com 10%% do HP. Os itens usados "
 "continuam gastos durante a tentativa."
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"When the heroes' level changes from one fight to the next, they keep their "
+"share of HP, EP, Gear HP and fuel, and as many items of each kind as they "
+"have left. The items may be better ones."
+msgstr ""
+"Quando o nível dos heróis muda de uma luta para a outra, eles mantêm a "
+"mesma proporção de HP, EP, HP dos Gears e combustível, e de cada tipo de "
+"item a quantidade que restou. Os itens podem ser melhores."
+
+#: port/src/ui/gauntlet.cpp
+msgid "Follow the party's level"
+msgstr "Conforme o nível do grupo"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s, bosses follow the party's level"
+msgstr "%s, chefes conforme o nível do grupo"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"The heroes' level already fits every boss, so the bosses stay as in the "
+"story."
+msgstr ""
+"O nível dos heróis já se ajusta a cada chefe, então os chefes continuam "
+"como na história."
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"Follow the party's level: every boss gets stronger or weaker with your "
+"party, so that it is as hard as in the story. With ready-made heroes only "
+"their level counts, so better equipment still helps. A save's party counts "
+"with everything it wears."
+msgstr ""
+"Conforme o nível do grupo: cada chefe fica mais forte ou mais fraco com o "
+"seu grupo, para ser tão difícil quanto na história. Com os heróis prontos "
+"só conta o nível deles, então um equipamento melhor continua ajudando. Se "
+"o grupo vier de um jogo salvo, tudo o que estiver equipado também entra no "
+"cálculo."
 
 #: port/src/ui/gauntlet.cpp
 msgid "The last run was cleared."
@@ -8522,6 +9064,61 @@ msgstr "Visão em 1ª pessoa"
 msgid "First-person navigation"
 msgstr "Navegação em primeira pessoa"
 
+#: port/src/ui/options.cpp port/src/ui/photo.cpp
+msgid "Photo mode"
+msgstr "Modo foto"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Tap Photo in the touch pad's top row, or press Select + Circle together on "
+"a gamepad: the game stands still, text windows and menus go, and the camera "
+"is yours. Pictures go to the gallery. In the Original engine the camera "
+"turns only as the game's own does. Not in movies, menus and online play. "
+"While it is on, Select does its own job as you let it go."
+msgstr ""
+"Toque em Photo na fileira superior do controle de toque ou aperte Select + "
+"Círculo juntos em um controle. O jogo pausa, as janelas de texto e os menus "
+"desaparecem e você controla a câmera. As fotos vão para a galeria. No motor "
+"Original, a câmera só gira dentro dos limites do jogo. Indisponível em "
+"vídeos, menus e partidas online. Enquanto está ativado, Select cumpre sua "
+"própria função quando você o solta."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Press P, or Select + Circle together on a gamepad: the game stands still, "
+"text windows and menus go, and the camera is yours. The confirm button "
+"saves the picture in your pictures folder, the cancel button goes back to "
+"the same moment. In the Original engine the camera turns only as the game's "
+"own does. Not in movies, menus and online play. While it is on, Select does "
+"its own job as you let it go."
+msgstr ""
+"Pressione P, ou Select + Círculo juntos em um controle. O jogo pausa, as "
+"janelas de texto e os menus desaparecem e você controla a câmera. O botão "
+"de confirmação salva a foto na pasta Imagens. O botão de cancelamento "
+"retoma o jogo no mesmo instante. No motor Original, a câmera só gira dentro "
+"dos limites do jogo. Indisponível em vídeos, menus e partidas online. "
+"Enquanto está ativado, Select cumpre sua própria função quando você o solta."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Photo size"
+msgstr "Tamanho da foto"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Screen size"
+msgstr "Tamanho da tela"
+
+#: port/src/ui/options.cpp
+msgid "Twice as large"
+msgstr "O dobro"
+
+#: port/src/ui/options.cpp
+msgid "Four times as large"
+msgstr "O quádruplo"
+
+#: port/src/ui/options.cpp
+msgid "How large photo mode saves a picture. The larger ones are drawn finer, not only enlarged, up to 12 times the PlayStation's resolution; with Resolution at 1x the pixels stay the PlayStation's. With a TV shader a picture always has screen size."
+msgstr "Tamanho das imagens salvas no modo foto. Fotos maiores são desenhadas com mais detalhes, até 12 vezes a resolução do PlayStation. Com Resolução em 1x, os pixels do PlayStation são mantidos. Com um shader de TV, as fotos sempre têm o tamanho da tela."
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Invert horizontal"
 msgstr "Inverter horizontal"
@@ -8659,6 +9256,31 @@ msgstr "Encontros aleatórios"
 msgid "Deathblow learning"
 msgstr "Aprender Deathblows"
 
+#: port/src/ui/options.cpp
+msgid "Deathblow hints"
+msgstr "Dicas de Deathblows"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On the Skills page, hints replace the progress bar. The percentage stays. A "
+"hidden Deathblow shows ?????? in place of its name."
+msgstr ""
+"Na página Skills, as dicas substituem a barra de progresso. A porcentagem "
+"continua visível. Se o nome do Deathblow estiver oculto, você verá ?????? no "
+"lugar dele."
+
+#: port/src/ui/options.cpp
+msgid ""
+"The hints cycle through the button strings you still need and how many more "
+"times to use each. They also show the required level (LV) if yours is too "
+"low. Only attacks on foot count. Longer strings also train the shorter ones "
+"in them."
+msgstr ""
+"As dicas mostram uma sequência de botões por vez e quantas vezes você ainda "
+"precisa usar cada uma. Se o seu nível for baixo demais, o nível necessário "
+"(LV) também aparece. Só contam os ataques a pé. As sequências longas também "
+"treinam as mais curtas que elas contêm."
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Always"
 msgstr "Sempre"
@@ -8670,6 +9292,49 @@ msgstr "HP após derrotar"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Enemy info"
 msgstr "Informações de inimigos"
+
+#: port/src/ui/options.cpp
+msgid "Turn order"
+msgstr "Ordem dos turnos"
+
+#: port/src/ui/options.cpp
+msgid ""
+"With After Select, tap Select to show or hide the order. With Always, it "
+"stays on for the whole battle. The column on the right starts with whoever "
+"acts now."
+msgstr ""
+"Com \"Ao pressionar Select\", use Select para mostrar ou ocultar a ordem. "
+"Com \"Sempre\", a ordem fica visível durante toda a batalha. A coluna à "
+"direita começa por quem está agindo agora."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Darker pictures, shown only in the first five places, are estimates because "
+"the game sets part of each wait at random only when a turn ends. The list "
+"ends once everyone still fighting has appeared. It never shows what an "
+"enemy will do. Off in versus battles and online."
+msgstr ""
+"As imagens mais escuras, exibidas apenas nas cinco primeiras posições, são "
+"estimativas porque o jogo só sorteia parte do tempo de espera no fim do "
+"turno. A lista termina assim que todos os que ainda estão lutando aparecem. "
+"Nunca mostra o que os inimigos vão fazer. Indisponível em batalhas versus e "
+"online."
+
+#: port/src/ui/options.cpp
+msgid "Turns shown"
+msgstr "Turnos exibidos"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Show up to this many turns. A fast fighter can appear twice before everyone "
+"has appeared once."
+msgstr ""
+"Exibe no máximo este número de turnos. Um lutador rápido pode aparecer duas "
+"vezes antes de todos aparecerem uma vez."
+
+#: port/src/ui/options.cpp
+msgid "After Select"
+msgstr "Ao pressionar Select"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Retry lost battles"
@@ -10525,12 +11190,27 @@ msgid "In a battle"
 msgstr "Em uma batalha"
 
 #: port/src/ui/place_names.cpp
+#, c-format
+msgid "%s, in a battle"
+msgstr "%s, em uma batalha"
+
+#: port/src/ui/place_names.cpp
 msgid "In the menu"
 msgstr "No menu"
 
 #: port/src/ui/place_names.cpp
+#, c-format
+msgid "%s, in the menu"
+msgstr "%s, no menu"
+
+#: port/src/ui/place_names.cpp
 msgid "During a movie"
 msgstr "Durante um vídeo"
+
+#: port/src/ui/place_names.cpp
+#, c-format
+msgid "%s, during a movie"
+msgstr "%s, durante um vídeo"
 
 #: port/src/ui/sections.cpp
 msgid "Now: none, the game's own."
@@ -10913,6 +11593,46 @@ msgstr ""
 "Ouça os instrumentos e os efeitos sonoros distribuídos em um palco sonoro "
 "frontal em fones de ouvido estéreo. O áudio dos vídeos mantém a mixagem "
 "original."
+
+#: port/src/ui/options.cpp
+msgctxt "music"
+msgid "The game's"
+msgstr "A do jogo"
+
+#: port/src/ui/options.cpp
+msgid "Keep the area's song"
+msgstr "Manter a música da área"
+
+#: port/src/ui/options.cpp
+msgid "Random battle music"
+msgstr "Música de batalhas aleatórias"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Keep the area's song: a random battle starts without a change of music, and "
+"the song goes on after it. Where an area has only wind, cave or factory "
+"sounds, and in a few other places, the battle song plays. Bosses and story "
+"battles always keep their music. The game's: the battle song in every "
+"random battle, as on the PlayStation."
+msgstr ""
+"Manter a música da área: uma batalha aleatória começa sem trocar de música, "
+"e a música continua depois dela. Onde a área só tem sons de vento, caverna "
+"ou fábrica, e em alguns outros lugares, toca a música de batalha. Chefes e "
+"batalhas da história sempre mantêm a própria música. A do jogo: a música de "
+"batalha em toda batalha aleatória, como no PlayStation."
+
+#~ msgid ""
+#~ "Keep the area's song: a random battle starts without a change of music, and "
+#~ "the song goes on after it. Where an area has only wind, cave or factory "
+#~ "sounds, the battle song plays. Bosses and story battles always keep their "
+#~ "music. The game's: the battle song in every random battle, as on the "
+#~ "PlayStation."
+#~ msgstr ""
+#~ "Manter a música da área: uma batalha aleatória começa sem trocar de música, "
+#~ "e a música continua depois dela. Onde a área só tem sons de vento, caverna "
+#~ "ou fábrica, toca a música de batalha. Chefes e batalhas da história sempre "
+#~ "mantêm a própria música. A do jogo: a música de batalha em toda batalha "
+#~ "aleatória, como no PlayStation."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11297,23 +12017,46 @@ msgstr ""
 "percorre a lista uma linha por vez, como no original."
 
 #: port/src/ui/options.cpp
+msgid "Comfort buttons"
+msgstr "Botões de conveniência"
+
+#: port/src/ui/options.cpp
+msgid ""
+"In the game's own menu, Square does more. On the Item page it puts the "
+"items in order: by kind, and pressed again by name. The order goes into "
+"your save as if you had moved the items yourself."
+msgstr ""
+"No menu do próprio jogo, Quadrado faz mais. Na página de itens, ele os "
+"organiza: por tipo e, ao pressionar de novo, por nome. A ordem fica no seu "
+"jogo salvo como se você mesmo tivesse movido os itens."
+
+#: port/src/ui/options.cpp
+msgid ""
+"On the Equip screens it gives the member or the Gear shown the strongest "
+"weapon you have, by attack power. Accessories, and guns with their "
+"ammunition, stay your choice."
+msgstr ""
+"Nas telas de equipamento, ele dá ao membro ou ao Gear exibido a arma mais "
+"forte que você tem, pelo poder de ataque. Os acessórios, e as armas de fogo "
+"com a munição delas, continuam sendo escolha sua."
+
+#: port/src/ui/options.cpp
 msgid "Party change (experimental)"
 msgstr "Alterar grupo (experimental)"
 
 #: port/src/ui/options.cpp
 msgid ""
-"On foot in a field, hold L2 alone for half a second to open Party Change. "
-"It opens only when you're free to act and the room allows you to swap "
-"members. Save first. Some rooms or story moments with a fixed party may not "
-"be recognised yet. Always off during online play. Off keeps the original "
-"controls."
+"Save first. On foot in a field, hold L2 alone for half a second to swap "
+"party members. For now this works only on certain visits to Margie's cabin "
+"on the Yggdrasil, the guest lounge in Shevat palace and the area around the "
+"rendezvous in Krelian's laboratory. More rooms will follow. Always off "
+"online."
 msgstr ""
-"Quando estiver a pé em um campo, segure apenas L2 por meio segundo para "
-"abrir “Alterar grupo”. Só é possível abrir o menu quando você pode agir "
-"livremente e a sala permite trocar os membros do grupo. Salve o jogo antes. "
-"Algumas salas ou momentos da história em que o grupo é fixo podem ainda não "
-"ser reconhecidos. No jogo online, a opção fica sempre desativada. "
-"“Desativado” mantém os controles originais."
+"Salve o jogo antes. Quando estiver a pé em um campo, segure apenas L2 por "
+"meio segundo para trocar os membros do grupo. Por enquanto, só funciona em "
+"algumas visitas à cabine de Margie no Yggdrasil, à sala de hóspedes do "
+"palácio de Shevat e aos arredores do ponto de encontro no laboratório de "
+"Krelian. Mais salas serão adicionadas. Sempre desativado no jogo online."
 
 #: port/src/ui/sections.cpp
 msgid "Controller profile"
@@ -11729,6 +12472,14 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
+"in the game's own menu: sort the items, take the strongest weapon (Controls "
+"> Comfort buttons on)"
+msgstr ""
+"no menu do próprio jogo: organizar os itens, equipar a arma mais forte "
+"(Controles > Botões de conveniência: Ativado)"
+
+#: port/src/ui/sections.cpp
+msgid ""
 "the dialogue backlog: the text shown so far (Language & text > Dialogue "
 "backlog on)"
 msgstr ""
@@ -12101,8 +12852,8 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Select, pressed and released on its own, opens and closes a window in the "
-"lower right of the battle with each enemy's name, HP and active statuses, "
+"Select, pressed and released on its own, opens and closes a window at the "
+"bottom center of the battle with each enemy's name, HP and active statuses, "
 "named as the game names them; while you choose a target, only the enemy "
 "under the cursor. Hidden enemies are not listed; weaknesses stay hidden. HP "
 "once beaten: an enemy's HP appears only once you have defeated that kind of "
@@ -12110,8 +12861,8 @@ msgid ""
 "across games: a boss beaten in one game shows its HP in the next). Select "
 "with L1, R1, L2 or R2 is another control (Select + R2: battle speed)."
 msgstr ""
-"Select, pressionado e solto sozinho, abre e fecha uma janela no canto "
-"inferior direito da batalha com o nome, o HP e os status ativos de cada "
+"Select, pressionado e solto sozinho, abre e fecha uma janela no centro da "
+"parte inferior da batalha com o nome, o HP e os status ativos de cada "
 "inimigo, com os nomes que o jogo lhes dá; enquanto você escolhe um alvo, só "
 "o inimigo sob o cursor. Inimigos ocultos não são listados; as fraquezas "
 "continuam ocultas. HP após derrotar: o HP de um inimigo só aparece depois "
@@ -13210,6 +13961,12 @@ msgstr "Slot %d"
 #, c-format
 msgid "Disc %d  %s"
 msgstr "Disco %d  %s"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgctxt "save state"
+msgid "%s %d"
+msgstr "%s Nv. %d"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Second screen"
@@ -14798,6 +15555,10 @@ msgstr ""
 "modo extra"
 
 #: port/src/ui/states.cpp
+msgid "Save states are off in the Debug menu"
+msgstr "Os estados salvos ficam desativados no menu de depuração"
+
+#: port/src/ui/states.cpp
 msgid "Save states need the game on its own stack (not in this build)"
 msgstr ""
 "Os estados salvos exigem o jogo na sua própria pilha (não nesta build)"
@@ -15433,6 +16194,15 @@ msgstr "Indisponível nesta sala"
 msgid "Needs player control of the field camera"
 msgstr "É preciso controlar a câmera do campo"
 
+#: port/src/system/gameplay.c
+msgid "Party change isn't possible here"
+msgstr "Não é possível alterar o grupo aqui"
+
+#: port/src/system/netplay_launch.c
+msgid "This match needs your party. Choose one, then open the lobby again."
+msgstr ""
+"Esta partida precisa do seu grupo. Escolha um e abra a sala de novo."
+
 #: port/src/system/pad.c
 msgid "Only when the game asks for a disc"
 msgstr "Só quando o jogo pede um disco"
@@ -15472,6 +16242,35 @@ msgstr "Não é possível tirar fotos em partidas online"
 #: port/src/system/photo.c
 msgid "Not enough memory for a photo"
 msgstr "Memória insuficiente para uma foto"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved to the gallery"
+msgstr "Imagem salva na galeria"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved to the gallery (%d x %d)"
+msgstr "Imagem salva na galeria (%d x %d)"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved: %s"
+msgstr "Imagem salva: %s"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved (%d x %d): %s"
+msgstr "Imagem salva (%d x %d): %s"
+
+#: port/src/system/picturefile.c
+msgid ""
+"The gallery did not take the picture; it is in the game's own folder"
+msgstr "A galeria não aceitou a imagem; ela está na pasta do próprio jogo"
+
+#: port/src/system/picturefile.c
+msgid "The picture could not be saved"
+msgstr "Não foi possível salvar a imagem"
+
+#: port/src/system/picturefile.c
+msgid "Two pictures are still being saved"
+msgstr "Duas imagens ainda estão sendo salvas"
 
 #: port/src/system/rewind.c
 msgid "Rewind reached its oldest moment"
@@ -17271,6 +18070,18 @@ msgstr ""
 "Reiniciar o jogo agora? Ele recomeça do início, e o progresso desde o "
 "último salvamento se perde."
 
+#: port/src/ui/menu.cpp
+msgid ""
+"Leave the heroes' equipment menu now? Pending equipment changes are "
+"discarded, and your paused game resumes."
+msgstr ""
+"Sair do menu de equipamento dos heróis agora? As alterações de equipamento "
+"pendentes são descartadas e seu jogo pausado continua."
+
+#: port/src/ui/menu.cpp
+msgid "Discard changes"
+msgstr "Descartar alterações"
+
 #: port/src/ui/sections.cpp
 msgid "Run the setup again..."
 msgstr "Refazer a configuração inicial..."
@@ -17430,11 +18241,12 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid ""
 "The Original engine is running: Battle camera works, Free camera on the "
-"world map only, and the other rows of View need the Enhanced engine."
+"world map only, and Photo mode within the game's camera limits. The other "
+"rows of View need the Enhanced engine."
 msgstr ""
 "O motor Original está rodando. A câmera de batalha funciona e a câmera "
-"livre só funciona no mapa-múndi. As outras opções de Visão precisam do "
-"motor Aprimorado."
+"livre só funciona no mapa-múndi. O modo foto respeita os limites da câmera "
+"do jogo. As outras opções de Visão precisam do motor Aprimorado."
 
 #: port/src/ui/options.cpp
 msgid "The Original engine with every extra off."
@@ -17610,11 +18422,11 @@ msgstr ""
 
 #: port/src/ui/arena.cpp
 msgid ""
-"This player brings no saved party: that side is the enemies added for it, "
-"with the items chosen for it."
+"This player brings no party: that side is the enemies added for it, with "
+"the items chosen for it."
 msgstr ""
-"Este jogador não traz um grupo salvo: o lado dele são os inimigos "
-"adicionados para ele, com os itens escolhidos para ele."
+"Este jogador não traz um grupo: o lado dele são os inimigos adicionados "
+"para ele, com os itens escolhidos para ele."
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -17815,6 +18627,10 @@ msgid "first-person look (Camera > View > First-person look on)"
 msgstr "visão em primeira pessoa (Câmera > Visão > Visão em 1ª pessoa: Ativado)"
 
 #: port/src/ui/sections.cpp
+msgid "photo mode (Camera > Photo mode on)"
+msgstr "modo foto (Câmera > Modo foto ativado)"
+
+#: port/src/ui/sections.cpp
 msgid ""
 "turn, tilt, zoom and return to the game's view (Camera > View > Free camera "
 "or Battle camera)"
@@ -17890,6 +18706,90 @@ msgstr "a categoria anterior e a próxima"
 msgid "the whole description of what the cursor is on, as a page"
 msgstr "a descrição completa daquilo em que o cursor está, em uma página"
 
+#: port/src/ui/photo_look.cpp
+msgid "Without effects"
+msgstr "Sem efeitos"
+
+#: port/src/ui/photo_look.cpp
+msgid "Soft background"
+msgstr "Fundo desfocado"
+
+#: port/src/ui/photo_look.cpp
+msgid "Miniature"
+msgstr "Miniatura"
+
+#: port/src/ui/photo_look.cpp
+msgid "Light and shadow"
+msgstr "Luz e sombra"
+
+#: port/src/ui/photo_look.cpp
+msgid "Film"
+msgstr "Filme"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "Lighting"
+msgstr "Iluminação"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "Glow"
+msgstr "Resplendor"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "Light shafts"
+msgstr "Raios de luz"
+
+#: port/src/ui/photo_look.cpp
+msgid "Colour tone"
+msgstr "Tonalidade"
+
+#: port/src/ui/photo_look.cpp
+msgid "Film grain"
+msgstr "Granulação"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Pixels"
+msgstr "Pixels"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Soft"
+msgstr "Suave"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Smooth"
+msgstr "Liso"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Rounded"
+msgstr "Arredondado"
+
+#: port/src/ui/photo_look.cpp
+msgid "As in your settings"
+msgstr "Como configurado"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "TV colour"
+msgstr "Cor de TV"
+
+#: port/src/ui/photo_look.cpp
+msgid "TV shader"
+msgstr "Shader de TV"
+
+#: port/src/ui/photo_look.cpp
+msgid "As set"
+msgstr "Como configurado"
+
+#: port/src/ui/photo_look.cpp
+msgid "Changed"
+msgstr "Alterada"
+
 #: port/src/ui/sections.cpp
 msgid "toggle Battle speed and Field speed together"
 msgstr "alternar Velocidade de batalha e Velocidade de campo juntas"
@@ -17900,3 +18800,113 @@ msgstr "alternar Velocidade de batalha e Velocidade de campo juntas"
 #~ msgstr ""
 #~ "Shift+F2. Inclui as configurações em uso e, se o painel ou o registro "
 #~ "estiver ativado, os tempos recentes. Salvo localmente."
+
+#: port/src/ui/photo.cpp
+msgid "This place cannot be seen from another side."
+msgstr "Não é possível ver este lugar de outro ângulo."
+
+#: port/src/ui/photo.cpp
+msgid "Everybody"
+msgstr "Todos"
+
+#: port/src/ui/photo.cpp
+msgid "Without the party"
+msgstr "Sem o grupo"
+
+#: port/src/ui/photo.cpp
+msgid "Distance"
+msgstr "Distância"
+
+#: port/src/ui/photo_pose.cpp
+msgid "Figure"
+msgstr "Figura"
+
+#: port/src/ui/photo_pose.cpp
+#, c-format
+msgid "%d of %d"
+msgstr "%d de %d"
+
+#: port/src/ui/photo_pose.cpp
+msgid "Pose"
+msgstr "Pose"
+
+#: port/src/ui/photo_pose.cpp
+msgid "As it was"
+msgstr "Como estava"
+
+#: port/src/ui/photo_pose.cpp
+msgid "Mirrored"
+msgstr "Espelhada"
+
+#: port/src/ui/photo.cpp
+msgid "Take the picture"
+msgstr "Tirar a foto"
+
+#: port/src/ui/photo.cpp
+msgid "Hide this"
+msgstr "Ocultar"
+
+#: port/src/ui/photo.cpp
+msgid "Saving..."
+msgstr "Salvando..."
+
+#: port/src/ui/photo.cpp
+msgid "One moment"
+msgstr "Um momento"
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "None"
+msgstr "Nenhuma"
+
+#: port/src/ui/photo_frame.cpp
+msgid "White border"
+msgstr "Borda branca"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Black bars"
+msgstr "Barras pretas"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Game window"
+msgstr "Janela do jogo"
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "%s, %s"
+msgstr "%s, %s"
+
+#: port/src/ui/photo_frame.cpp
+msgid "no name here"
+msgstr "aqui sem nome"
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "Frame"
+msgstr "Moldura"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Play time"
+msgstr "Tempo de jogo"
+
+#: port/src/ui/photo_frame.cpp
+msgid "My own line"
+msgstr "Minha linha"
+
+#: port/src/ui/photo_frame.cpp
+msgid "A keyboard is needed; a phone shows its own."
+msgstr "É preciso um teclado; um celular mostra o seu."
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "Keep"
+msgstr "Aceitar"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Frame and caption"
+msgstr "Moldura e legenda"
+
+#: port/src/ui/photo.cpp
+msgctxt "photo"
+msgid "Caption"
+msgstr "Legenda"

@@ -1,4 +1,5 @@
-/* Equipment and supplies for a ready-made party. The price limits and the
+/* Equipment and supplies for a ready-made party. A hero has what a party of
+ * that level can have bought: the best the story's shops sell by then. The
  * choices between purchases are the port's. The effects of wearing them
  * follow setupStatusMenuForCharacter1 in src/menu/m_801E3088.c. */
 #ifdef PLATFORM_PC
@@ -17,35 +18,43 @@ enum { ATTACK_RING = 0x8000, ETHER_RING = 0x1000 };
 /* The battle inventory takes these weapon ids as boxes of rounds (party.c). */
 enum { FIRST_ROUND = 0x32, LAST_ROUND = 0x48 };
 
-static int limitAt(int level) {
-    static const struct {
-        int level, price;
-    } limits[] = {
-        {1, 80}, {8, 150}, {18, 600}, {28, 1500}, {36, 2200},
-        {43, 3000}, {50, 4500}, {58, 7000}, {66, 15000}, {75, 35000},
-    };
-    int price = 0;
-    for (size_t i = 0; i < sizeof(limits) / sizeof(limits[0]) && level >= limits[i].level; i++) {
-        price = limits[i].price;
+/* The level of a party when the story first opens a shop: which rooms open it
+ * comes from their scripts (field opcode EX 0x59), the levels from played
+ * games. No room opens 16, 17, 20-25, 29 and 33. Shop 17 sells the rounds of
+ * a gun found at about 48; when the whole world is open (75) a hero has the
+ * best of all the others. */
+static const uint8_t openAt[XG_HERO_SHOPS] = {
+    75, 1,  8,  8,  18, 18, 25, 25, 20, 20, /* Lahan, Dazil 2-3, Bledavik 4-5, Nisan 6-7, the Yggdrasil 8-9 */
+    32, 32, 32, 32, 40, 40, 75, 48, 54, 54, /* Nortune 10-13, Thames 14-15, Shevat 18-19 */
+    75, 75, 75, 75, 75, 75, 64, 70, 70, 75, /* Solaris 26, the Yggdrasil 27-28 */
+    68, 68, 73, 75, 18, 64, 75, 75, 75, 75, /* the Anima Relics 30-31, Zeboim 32, Bledavik 34, Solaris 35 */
+};
+
+static void stock(uint8_t* sold, int count, const uint8_t ids[30], int level) {
+    for (int i = 0; i < 30; i++) {
+        int id = ids[i];
+        if (id && id < count && (!sold[id] || level < sold[id])) sold[id] = level;
     }
-    return price;
 }
 
-/* Each shop has three lists of 30 ids and two spare bytes. Keep just the
- * union of the shops' stock, excluding empty places and ids past a table. */
+/* Each shop has three lists of 30 ids and two spare bytes. Keep the first
+ * level at which anybody sells a thing, leaving out empty places and ids past
+ * a table. */
 void xgHeroStock(XgHeroTables* t, const uint8_t shops[XG_HERO_SHOPS][92]) {
     memset(t->soldWeapons, 0, sizeof(t->soldWeapons));
     memset(t->soldAccessories, 0, sizeof(t->soldAccessories));
     memset(t->soldItems, 0, sizeof(t->soldItems));
     for (int s = 0; s < XG_HERO_SHOPS; s++) {
-        for (int i = 0; i < 30; i++) {
-            int w = shops[s][i], a = shops[s][30 + i], u = shops[s][60 + i];
-            if (w && w < XG_HERO_WEAPONS) t->soldWeapons[w] = 1;
-            if (a && a < XG_HERO_ACCESSORIES) t->soldAccessories[a] = 1;
-            if (u && u < XG_HERO_ITEMS) t->soldItems[u] = 1;
-        }
+        stock(t->soldWeapons, XG_HERO_WEAPONS, shops[s], openAt[s]);
+        stock(t->soldAccessories, XG_HERO_ACCESSORIES, shops[s] + 30, openAt[s]);
+        stock(t->soldItems, XG_HERO_ITEMS, shops[s] + 60, openAt[s]);
     }
     t->haveEquipment = 1;
+}
+
+/* What can only be found counts for the best there is. The callers ask for a price: a thing without one is not to be had. */
+static int onSale(const uint8_t* sold, int id, int level) {
+    return level == XG_HERO_EVERYTHING || (sold[id] && sold[id] <= level);
 }
 
 static MenuWeaponStats weapon(const XgHeroTables* t, unsigned id) {
@@ -115,7 +124,7 @@ static int accessoryValue(MenuAccessoryStats a) {
     return a.mE_exclusiveGroup == RING ? (uint8_t)a.mC_flags : a.m8_defence;
 }
 
-static int chooseAccessory(const XgHeroTables* t, const GameStateCharacter* c, int group, int ringFlag, int limit) {
+static int chooseAccessory(const XgHeroTables* t, const GameStateCharacter* c, int level, int group, int ringFlag) {
     unsigned mask = 1u << c->m56_battleCommandLoadout;
     int own = 0;
     for (int i = 0; i < 3; i++) {
@@ -130,8 +139,8 @@ static int chooseAccessory(const XgHeroTables* t, const GameStateCharacter* c, i
     int best = 0, score = -1;
     for (int id = 1; id < XG_HERO_ACCESSORIES; id++) {
         MenuAccessoryStats a = accessory(t, id);
-        if (a.mE_exclusiveGroup != group || !(a.m0_equipMask & mask) || a.m2_price > limit) continue;
-        if (id != own && (!t->soldAccessories[id] || !a.m2_price)) continue;
+        if (a.mE_exclusiveGroup != group || !(a.m0_equipMask & mask)) continue;
+        if (id != own && (!a.m2_price || !onSale(t->soldAccessories, id, level))) continue;
         if (group == RING && !(a.mC_flags & ringFlag)) continue;
         if (accessoryValue(a) > score) {
             best = id;
@@ -147,49 +156,58 @@ static int chooseAccessory(const XgHeroTables* t, const GameStateCharacter* c, i
     return best;
 }
 
-static int chooseWeapon(const XgHeroTables* t, int member, int own, int limit) {
+static int chooseWeapon(const XgHeroTables* t, int member, int own, int level) {
     unsigned mask = 1u << member;
     int best = 0, power = -1;
     for (int id = 1; id < FIRST_ROUND; id++) {
         MenuWeaponStats w = weapon(t, id);
-        if (!(w.m0_equipMask & mask) || w.m4_price > limit) continue;
-        if (id != own && (!t->soldWeapons[id] || !w.m4_price)) continue;
+        if (!(w.m0_equipMask & mask)) continue;
+        if (id != own && (!w.m4_price || !onSale(t->soldWeapons, id, level))) continue;
         if (w.mC_power > power) {
             best = id;
             power = w.mC_power;
         }
     }
-    if (!best && own < FIRST_ROUND && (weapon(t, own).m0_equipMask & mask)) return own;
     return best;
 }
 
-/* Rank rounds by power within one gun's slot type. There can be fewer
- * strengths than ranks. Keep the lowest id at each strength. */
-typedef struct {
-    int id, sold;
-} Rounds;
-
-static Rounds chooseRounds(const XgHeroTables* t, int type, int own, int level, int limit) {
-    Rounds result = {0};
-    uint8_t byPower[256] = {0};
+/* The strongest rounds of one gun's slot type, the lower id on a tie. */
+static int chooseRounds(const XgHeroTables* t, int type, int own, int level) {
+    int best = 0, power = -1;
     for (int id = FIRST_ROUND; id <= LAST_ROUND; id++) {
         MenuWeaponStats w = weapon(t, id);
         if (w.m6_slotType[0] != type || !(w.m0_equipMask & (1u << BILLY))) continue;
-        if (t->soldWeapons[id] && w.m4_price) result.sold = 1;
-        else if (id != own) continue;
-        if (id == own) result.id = id; /* fallback even above the limit */
-        if (w.m4_price <= limit && !byPower[w.mC_power]) byPower[w.mC_power] = id;
+        if (id != own && (!w.m4_price || !onSale(t->soldWeapons, id, level))) continue;
+        if (w.mC_power > power) {
+            best = id;
+            power = w.mC_power;
+        }
     }
-    int rank = level < 20 ? 1 : level < 35 ? 2 : level < 50 ? 3 : 256;
-    for (int power = 0; power < 256; power++) {
-        if (!byPower[power]) continue;
-        result.id = byPower[power];
-        if (--rank == 0) break;
-    }
-    return result;
+    return best;
 }
 
-static int equipBilly(GameStateCharacter* c, const XgHeroTables* t, int limit) {
+/* The weakest rounds that any shop sells for a gun of this type, 0 for none. */
+static int weakestRounds(const XgHeroTables* t, int type) {
+    int best = 0, power = 256;
+    for (int id = FIRST_ROUND; id <= LAST_ROUND; id++) {
+        MenuWeaponStats w = weapon(t, id);
+        if (w.m6_slotType[0] != type || !(w.m0_equipMask & (1u << BILLY)) || !w.m4_price || !t->soldWeapons[id]) continue;
+        if (w.mC_power < power) {
+            best = id;
+            power = w.mC_power;
+        }
+    }
+    return best;
+}
+
+int xgHeroGunRounds(const XgHeroTables* t, int gun, int level) {
+    int type = weapon(t, gun).m6_slotType[0];
+    int own = t->game[offsetof(GameState, m26C_party[BILLY].m6F_equipment[0])];
+    int rounds = chooseRounds(t, type, own, level);
+    return rounds ? rounds : weakestRounds(t, type);
+}
+
+static int equipBilly(GameStateCharacter* c, const XgHeroTables* t, int level) {
     /* The two Ether pistols, their rounds and the shotgun stay as given.
      * Bound these too, even though the battle checks only the rounds it spends. */
     for (int i = 1; i <= 3; i++) {
@@ -200,48 +218,102 @@ static int equipBilly(GameStateCharacter* c, const XgHeroTables* t, int limit) {
         if (id && (id < FIRST_ROUND || id >= XG_HERO_WEAPONS)) return 0;
     }
 
-    /* Handguns are found. A shop selling rounds for one establishes that
-     * type exists, even when the gun itself never appears in stock. */
-    int own = c->m6A_weaponModifier[0], gun = 0, loaded = 0, price = -1;
+    /* Handguns are found, not sold. One counts from the level at which a shop
+     * sells rounds for it, and the one that hits hardest wins. */
+    int own = c->m6A_weaponModifier[0], gun = 0, loaded = 0, power = -1;
     for (int id = 1; id < FIRST_ROUND; id++) {
         MenuWeaponStats w = weapon(t, id);
         int type = w.m6_slotType[0];
-        if (type < 1 || type > 4 || !(w.m0_equipMask & (1u << BILLY))) continue;
-        if (id != own && (!w.m4_price || w.m4_price > limit)) continue;
-        Rounds rounds = chooseRounds(t, type, c->m6F_equipment[0], c->m62_Level, limit);
-        if (!rounds.id || (id != own && !rounds.sold)) continue;
-        int cost = w.m4_price <= limit ? w.m4_price : 0;
-        if (cost > price) {
+        if (type < 1 || type > 4 || !(w.m0_equipMask & (1u << BILLY)) || (id != own && !w.m4_price)) continue;
+        int rounds = chooseRounds(t, type, c->m6F_equipment[0], level);
+        if (!rounds || (id != own && !onSale(t->soldWeapons, rounds, level))) continue;
+        if (weapon(t, rounds).mC_power > power) {
             gun = id;
-            loaded = rounds.id;
-            price = cost;
+            loaded = rounds;
+            power = weapon(t, rounds).mC_power;
         }
     }
     c->m6A_weaponModifier[0] = gun;
     c->m6F_equipment[0] = loaded;
     int shotgun = c->m6A_weaponModifier[3];
-    int type = weapon(t, shotgun).m6_slotType[0];
-    c->m6F_equipment[3] = chooseRounds(t, type, c->m6F_equipment[3], c->m62_Level, limit).id;
+    c->m6F_equipment[3] = chooseRounds(t, weapon(t, shotgun).m6_slotType[0], c->m6F_equipment[3], level);
     return 1;
 }
 
-int xgHeroEquip(GameStateCharacter* c, const XgHeroTables* t, int preferEther) {
-    int limit = limitAt(c->m62_Level);
+static int usesWeapon(int member) {
+    return member == ELLY || member == BART || member == CITAN_SWORD || member == BILLY;
+}
+
+int xgHeroEquip(GameStateCharacter* c, const XgHeroTables* t, int level, int preferEther) {
     int member = c->m56_battleCommandLoadout;
     /* All three choices look at the starting slots, in their original order. */
-    uint8_t slots[3] = {chooseAccessory(t, c, CLOTHES, 0, limit),
-                        chooseAccessory(t, c, HAT, 0, limit),
-                        chooseAccessory(t, c, RING, preferEther ? ETHER_RING : ATTACK_RING, limit)};
+    uint8_t slots[3] = {chooseAccessory(t, c, level, CLOTHES, 0), chooseAccessory(t, c, level, HAT, 0),
+                        chooseAccessory(t, c, level, RING, preferEther ? ETHER_RING : ATTACK_RING)};
     memcpy(c->m74_accessorySlots, slots, sizeof(slots));
     if (member == BILLY) {
-        if (!equipBilly(c, t, limit)) return 0;
-    } else if (member == ELLY || member == BART || member == CITAN_SWORD) {
-        c->m6A_weaponModifier[0] = chooseWeapon(t, member, c->m6A_weaponModifier[0], limit);
+        if (!equipBilly(c, t, level)) return 0;
+    } else if (usesWeapon(member)) {
+        c->m6A_weaponModifier[0] = chooseWeapon(t, member, c->m6A_weaponModifier[0], level);
     } else {
         c->m6A_weaponModifier[0] = 0;
     }
     xgHeroWear(c, t);
     return 1;
+}
+
+/* ---- what may be chosen by hand ---- */
+
+int xgHeroOffer(const XgHeroTables* t, const GameStateCharacter* start, int place, int owner, int id, int* value) {
+    int member = start->m56_battleCommandLoadout;
+    if (member > 10 || place < 0 || place >= XG_HERO_GEAR) return XG_HERO_FORBIDDEN;
+    unsigned mask = 1u << member;
+    int own = 0, sold, price;
+    *value = 0;
+    if (place >= XG_HERO_CLOTHES) {
+        static const int groups[] = {CLOTHES, HAT, RING};
+        if (id == 0) return XG_HERO_REAL;
+        if ((unsigned)id >= XG_HERO_ACCESSORIES) return XG_HERO_FORBIDDEN;
+        MenuAccessoryStats a = accessory(t, id);
+        if (!(a.m0_equipMask & mask)) return XG_HERO_FORBIDDEN;
+        if (a.mE_exclusiveGroup != groups[place - XG_HERO_CLOTHES]) return XG_HERO_STALE;
+        for (int i = 0; i < 3; i++) {
+            if (start->m74_accessorySlots[i] == id) own = 1;
+        }
+        price = a.m2_price;
+        sold = t->soldAccessories[id];
+        *value = accessoryValue(a);
+    } else {
+        if (id <= 0 || id > LAST_ROUND) return XG_HERO_FORBIDDEN;
+        MenuWeaponStats w = weapon(t, id);
+        if (!(w.m0_equipMask & mask)) return XG_HERO_FORBIDDEN;
+        price = w.m4_price;
+        sold = t->soldWeapons[id];
+        *value = w.mC_power;
+        if (place == XG_HERO_WEAPON) {
+            int type = w.m6_slotType[0];
+            if (!usesWeapon(member) || id >= FIRST_ROUND || type > 4) return XG_HERO_STALE;
+            own = id == start->m6A_weaponModifier[0];
+            if (member == BILLY) {
+                if (type == 0) return XG_HERO_STALE;
+                sold = weakestRounds(t, type); /* the shops sell the rounds, not the gun */
+                if (!sold && !chooseRounds(t, type, start->m6F_equipment[0], 0)) return XG_HERO_STALE;
+                *value = price;
+            }
+        } else {
+            if (member != BILLY || id < FIRST_ROUND) return XG_HERO_STALE;
+            int slot = place - XG_HERO_ROUNDS;
+            int gun = slot == 0 ? owner : start->m6A_weaponModifier[slot];
+            if (gun <= 0 || gun >= FIRST_ROUND || weapon(t, gun).m6_slotType[0] != w.m6_slotType[0]) return XG_HERO_STALE;
+            own = id == start->m6F_equipment[slot];
+        }
+    }
+    if (own || (sold && price)) return XG_HERO_REAL;
+    return price ? XG_HERO_UNSOLD : XG_HERO_STALE;
+}
+
+int xgHeroSameKind(const XgHeroTables* t, int id, int other) {
+    int kind = accessory(t, id).mE_exclusiveGroup;
+    return id && other && kind != RING && kind == accessory(t, other).mE_exclusiveGroup;
 }
 
 /* ---- shared supplies ---- */
@@ -251,12 +323,12 @@ enum {
     FIRST_ELEMENT = 28, LAST_ELEMENT = 31
 };
 
-static int dearest(const XgHeroTables* t, int first, int last, int limit) {
+static int dearest(const XgHeroTables* t, int first, int last, int level) {
     int best = 0, price = 0;
     for (int id = first; id <= last; id++) {
         MenuUsableItem item;
         memcpy(&item, t->items[id], sizeof(item));
-        if (t->soldItems[id] && item.m2_price > price && item.m2_price <= limit) {
+        if (onSale(t->soldItems, id, level) && item.m2_price > price) {
             best = id;
             price = item.m2_price;
         }
@@ -264,15 +336,20 @@ static int dearest(const XgHeroTables* t, int first, int last, int limit) {
     return best;
 }
 
+int xgHeroSupplyKind(int id) {
+    if (id >= AQUASOL && id <= ALPHASOL) return 0;
+    if (id >= ROSESOL && id <= SIGMASOL) return 1;
+    if (id == ZETASOL) return 2;
+    if (id == PHYSIMENTSOL) return 3;
+    return id >= FIRST_ELEMENT && id <= LAST_ELEMENT ? 4 + id - FIRST_ELEMENT : -1;
+}
+
 void xgHeroSupply(XgPartyRecord* out, const XgHeroTables* t, int level, XgHeroItems items) {
     if (items == XG_HERO_ITEMS_NONE) return;
     int count = items == XG_HERO_ITEMS_PLENTY ? 9 : 3;
-    int limit = limitAt(level);
-    uint8_t kinds[8] = {dearest(t, AQUASOL, ALPHASOL, limit), dearest(t, ROSESOL, SIGMASOL, limit),
-                        dearest(t, ZETASOL, ZETASOL, limit), dearest(t, PHYSIMENTSOL, PHYSIMENTSOL, limit)};
-    if (limit >= 1200) {
-        for (int id = FIRST_ELEMENT; id <= LAST_ELEMENT; id++) kinds[4 + id - FIRST_ELEMENT] = dearest(t, id, id, limit);
-    }
+    uint8_t kinds[8] = {dearest(t, AQUASOL, ALPHASOL, level), dearest(t, ROSESOL, SIGMASOL, level),
+                        dearest(t, ZETASOL, ZETASOL, level), dearest(t, PHYSIMENTSOL, PHYSIMENTSOL, level)};
+    for (int id = FIRST_ELEMENT; id <= LAST_ELEMENT; id++) kinds[4 + id - FIRST_ELEMENT] = dearest(t, id, id, level);
     int n = 0;
     for (size_t i = 0; i < sizeof(kinds); i++) {
         if (!kinds[i]) continue;

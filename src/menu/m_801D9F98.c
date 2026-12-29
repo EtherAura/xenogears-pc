@@ -9,6 +9,7 @@
 #include "main/game_state.h"
 #include "main/dialog.h"
 #ifdef PLATFORM_PC
+#include "pc_comfort.h"
 #include "pc_gametext.h"
 #endif
 #include "pc_gameplay.h"
@@ -256,6 +257,7 @@ void setupItemMenuSelection(s32 sel, s32 page) {
 #else
             renderString(getDialogParamPointer(gMenuContext->m42C_itemMenu->m1180_descriptions, *id), image, 0x39, 0);
 #endif
+        PC_ONLY(pcComfortItemHint(image));
         rect.x = 0x140;
         rect.y = 0x4E;
         rect.w = 0x3C;
@@ -315,6 +317,7 @@ void setupItemMenuSelection(s32 sel, s32 page) {
     } else {
         countField33C_C(8, gMenuContext->m33C_drawFlags->m38_drawListMenuLabels);
         gMenuContext->m42C_itemMenu->m1194_showSelected = 0;
+        PC_ONLY(pcComfortItemHint(NULL));
     }
 }
 
@@ -404,6 +407,7 @@ void setItemMenuShadeMode(u8 mode) {
     for (i = 0; i < 8; i++) {
         setMenuPolyShadeMode(&(gMenuContext->m10E0_listMenuLabels + i)->m0_polys[gMenuContext->m10E0_listMenuLabels[i].m7D_oddOrEven], mode);
     }
+    PC_ONLY(pcComfortHintShade(mode));
 }
 
 extern u8 partyCardsAllocated;

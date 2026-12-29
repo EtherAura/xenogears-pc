@@ -27,10 +27,14 @@
 #include "minigame_mark.h"
 #include "motion.h"
 #include "options.h"
+#include "photo_control.h"
+#include "photo_frame.h"
+#include "photo_panel.h"
 #include "pointer.h"
 #include "sfx.h"
 #include "skin.h"
 #include "settings_paging.h"
+#include "texture_list.h"
 #include "textwrap.h"
 #include "titlecard.h"
 #include "wrapped.h"
@@ -42,18 +46,20 @@ extern "C" {
 #include "cd/setup.h"
 #include "spu/output.h"
 #include "system/achievements.h"
-#include "system/arena.h"
 #include "system/engine.h"
 #include "system/env.h"
 #include "system/gauntlet.h"
 #include "system/gauntlet_clock.h"
+#include "system/heromenu.h"
 #include "system/keyname.h"
+#include "system/matchwait.h"
 #include "system/minigame.h"
 #include "system/mouse.h"
 #include "system/netplay.h"
 #include "system/pad.h"
 #include "system/rumble.h"
 #include "system/savestate.h"
+#include "system/secondtext.h"
 #include "system/settings.h"
 #include "system/startnotes.h"
 #include "system/sysinfo.h"
@@ -121,6 +127,8 @@ struct State {
     bool want;       // asked to open (F1, Guide, L3+R3)
     bool wantBacklog; // asked to open as the dialogue backlog (H, Select+Square: system/backlog.h)
     bool backlog;    // open as the dialogue backlog (backlog.cpp), not the settings
+    bool wantSecond; // asked to open as the line on the screen in the second language (T, R2: system/secondtext.h)
+    bool second;     // open as it (secondtext.cpp): the game's picture as it is, one line of it covered
     bool ask;        // open as a question: the update check's (updates.cpp; ui.h uiAskUpdates),
     bool askDisc;    // the missing disc's (sections.cpp drawDiscQuestion; cd.h cdSwapTakeMissing),
     bool askState;   // a foreign/other-engine save state's (states.cpp drawStatePrompt; savestate.h), or
@@ -143,7 +151,9 @@ struct State {
     int initialEntry = -1; // initial arc entry to focus (-1: st.section)
     bool preGameSettings; // true while browsing full Settings from the pre-game / setup screen
     bool extrasFailed;    // the Extras hub could not initialize this time
+    bool wantExtras;      // Cancel in the kernel menu: open the hub at the next vblank
     std::string extrasTarget; // viewer target when opened from Search ("jukebox", "gallery", ...)
+    std::string extrasNext;   // the same, for the next opening of the menu (openExtrasNext)
     bool startupMenu;    // opened via UI_SETUP_STARTUP (menu_on_startup / --menu)
     bool wizard;         // first-launch step-by-step setup wizard (when !startupMenu)
     bool helpWanted, backWanted; // the legend's help and back, clicked
@@ -175,6 +185,9 @@ struct State {
     PadMenuInput padInput;
     bool padQuiet;      // opened with gamepad buttons held: no gamepad navigation until all are let go
     bool bindClosed;    // Bind consumed a press, or bindings were put back, since the last button sample
+    bool photo;         // the game held for a picture (system/photo.c owns the loop)
+    bool photoCursor, photoRefresh;
+    PhotoStep photoStep;
     bool look;          // the picture alone (lookAtPicture): shaders.cpp's bar, no panel, no dim
     bool naming;        // a name's own spelling (showNameEntry): name_entry.cpp's screen, no panel
     bool reading;       // the full page of the help (readingFrame) in the panel's place
@@ -227,6 +240,7 @@ State st;
 // What the screen is open as (the log; report.cpp crashQuestionWanted looks for the crash question's lines).
 const char* openedAs() {
     return st.backlog  ? "dialogue backlog"
+           : st.second ? "second language's line"
            : !st.ask   ? "settings menu"
            : st.askState ? "save state question"
            : st.askDisc  ? "disc question"
@@ -244,6 +258,8 @@ bool canOpenExtras() {
 std::vector<ImDrawList*> projectedLists;
 // The touch pad over the open menu (frame()), outside the menu's motion.
 ImDrawList* touchPadList;
+// A saved picture's frame and caption (uiRecordPicture).
+ImDrawList* pictureList;
 
 // ---- XG_UI_SCRIPT ------------------------------------------------------------------
 
@@ -616,6 +632,8 @@ const NavButton navButtons[] = {
     {"l1", ImGuiKey_GamepadL1},         {"r1", ImGuiKey_GamepadR1},           {"l2", ImGuiKey_GamepadL2},
     {"r2", ImGuiKey_GamepadR2},         {"start", ImGuiKey_GamepadStart},
     {"select", ImGuiKey_GamepadBack, SDL_SCANCODE_RSHIFT}, // (its own key in the game; a modifier here)
+    // photo mode only
+    {"r3", ImGuiKey_GamepadR3}, {"triangle", ImGuiKey_GamepadFaceUp}, {"square", ImGuiKey_GamepadFaceLeft},
 };
 #define NAV_BUTTONS (int)IM_COUNTOF(navButtons)
 
@@ -640,10 +658,10 @@ static ImDrawList* noticeList;
 // where that is half the size and hard to read; the notice may be wider there,
 // so that most reasons still take one line. While the touch pad shows it ends
 // at the window's middle: the pad's menu button, which one of them names, is
-// right of that. Sizes in game pixels at the menu's whole-pixel unit. Return
-// the bottom of the whole frame, including its glow, so a title below it stays
-// still while the notice opens and closes.
-int drawNotice(ImDrawList* dl, int w, int h, const PresentNotice& n) {
+// right of that. It begins right of `left`. Sizes in game pixels at the menu's
+// whole-pixel unit. Return the bottom of the whole frame, including its glow,
+// so a title below it stays still while the notice opens and closes.
+int drawNotice(ImDrawList* dl, int w, int h, const PresentNotice& n, float left = 0) {
     ImFont* font = skin::dialogueFont();
     if (font == nullptr || n.text[0] == '\0') return n.below;
     const double frameNs = 1e9 / 60;
@@ -654,7 +672,8 @@ int drawNotice(ImDrawList* dl, int w, int h, const PresentNotice& n) {
     skin::setUnit(u);
     const bool compact = u < 3;
     float size = 14 * u, whySize = compact ? size : 14 * floorf(u * 3 / 4);
-    float wrap = std::max(32 * u, std::min((compact ? 336 : 264) * u, (touchShown() ? w / 2 : w - 16 * u) - 40 * u));
+    float wrap = std::max(32 * u, std::min((compact ? 336 : 264) * u,
+                                           (touchShown() && !st.photo ? w / 2 : w - 16 * u) - left - 40 * u));
     ImVec2 text = font->CalcTextSizeA(size, FLT_MAX, wrap, n.text);
     ImVec2 why = n.why[0] ? font->CalcTextSizeA(whySize, FLT_MAX, wrap, n.why) : ImVec2(0, 0);
     float gap = n.why[0] ? 2 * u : 0;
@@ -662,7 +681,7 @@ int drawNotice(ImDrawList* dl, int w, int h, const PresentNotice& n) {
     float boxW = ceilf((std::max(text.x, why.x) + 24 * u) / u) * u;
     float boxH = ceilf((text.y + gap + why.y + 14 * u) / u) * u;
     // Below the performance overlay's panel when it shows (present.c draws it in that corner).
-    ImVec2 min(16 * u, std::max(16 * u, ceilf((n.below + 16 * u) / u) * u));
+    ImVec2 min(ceilf((left + 16 * u) / u) * u, std::max(16 * u, ceilf((n.below + 16 * u) / u) * u));
     float whole = std::max(boxW, boxH), k;
     bool contents = false;
     int64_t closing = int64_t(n.nowNs - n.endNs);
@@ -729,18 +748,25 @@ bool keyboardOwn(SDL_Scancode k) {
 }
 
 // Is the PS1 button held: one of its keys (not while text is typed, nor
-// `except`), its gamepad input on any gamepad, or for the D-pad the left stick
-// when it drives the D-pad, or the touch pad's control for it (touch.c).
-bool buttonHeld(int b, bool typing, SDL_Scancode except = SDL_SCANCODE_UNKNOWN) {
+// `except`; menu navigation leaves out keys ImGui owns itself), its gamepad
+// input on any gamepad, or for the D-pad the left stick when it drives the
+// D-pad, or the touch pad's control for it (touch.c).
+bool buttonHeld(int b, bool typing, SDL_Scancode except = SDL_SCANCODE_UNKNOWN, bool menuNav = true) {
     if (b < 0) {
         return false;
     }
-    if (touchButtonHeld(padButtonName(b))) {
+    if (!st.photo && touchButtonHeld(padButtonName(b))) {
         return true;
     }
     for (int slot = 0; slot < PAD_KEYS && !typing; slot++) {
         SDL_Scancode k = ::padKey(b, slot);
-        if (k != except && k != SDL_SCANCODE_UNKNOWN && !keyboardOwn(k) && keyHeld[k]) {
+        // Photo mode reserves the letters for its own controls even if
+        // they were bound in the game (in particular S, normally Triangle).
+        if (st.photo && (k == SDL_SCANCODE_W || k == SDL_SCANCODE_A || k == SDL_SCANCODE_S || k == SDL_SCANCODE_D ||
+                         k == SDL_SCANCODE_J || k == SDL_SCANCODE_L || k == SDL_SCANCODE_I || k == SDL_SCANCODE_K ||
+                         k == SDL_SCANCODE_U || k == SDL_SCANCODE_O || k == SDL_SCANCODE_P || k == SDL_SCANCODE_H ||
+                         k == SDL_SCANCODE_C)) continue;
+        if (k != except && k != SDL_SCANCODE_UNKNOWN && (!menuNav || !keyboardOwn(k)) && keyHeld[k]) {
             return true;
         }
     }
@@ -759,7 +785,7 @@ void feedButtons(bool quiet) {
     // Release the keyboard's buttons until a fresh keydown. Otherwise a key
     // still held when typing ends would press its button on the new row.
     if (typing) std::fill_n(keyHeld, SDL_SCANCODE_COUNT, false);
-    st.padInput = padMenuInput(st.padQuiet);
+    st.padInput = st.photo ? padPhotoInput(st.padQuiet) : padMenuInput(st.padQuiet);
     // Bind owns presses through the sample that sees the new mapping. Record
     // held buttons in navDown, but only send releases, so a held direction
     // cannot start repeating when the popup closes.
@@ -773,6 +799,8 @@ void feedButtons(bool quiet) {
     const bool swapped = lastConfirm != nullptr && strcmp(confirm, lastConfirm) != 0;
     lastConfirm = confirm;
     for (int i = 0; i < NAV_BUTTONS; i++) {
+        if (!st.photo && (navButtons[i].key == ImGuiKey_GamepadR3 || navButtons[i].key == ImGuiKey_GamepadFaceUp ||
+                          navButtons[i].key == ImGuiKey_GamepadFaceLeft)) continue;
         bool down = buttonHeld(padButton(navButtons[i].button), typing, navButtons[i].except);
         menu::feedNavButton(io, navButtons[i].key, down, navDown[i], quiet, swapped || binding);
     }
@@ -1068,7 +1096,10 @@ bool begin() {
         return false;
     }
     IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
+    // --extras can start the game before F1 has ever opened. On Cancel
+    // from the debug menu, reuse the atlas that already holds the skin.
+    ImFont* font = skin::dialogueFont();
+    ImGui::CreateContext(font ? font->OwnerAtlas : nullptr);
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = NULL; // a fixed layout: nothing to keep
     io.LogFilename = NULL;
@@ -2007,8 +2038,8 @@ ImRect drawPreview(const Arc& arc, const Layout& L, ImDrawList* dl, Name name) {
     } else if (at == arc.sections) {
         helpText = tr("Back to the game.");
     } else {
-        helpText = tr(at == arc.sections + 1 ? N_("Start the game again from the beginning. Asks first.")
-                                             : N_("Leave the game. Asks first."));
+        helpText = tr(at == arc.entries - 2 ? N_("Start the game again from the beginning. Asks first.")
+                                            : N_("Leave the game. Asks first."));
     }
     const float left = previewLeft(arc, L, name);
     if (!menuPreview() || L.sheet.Max.x - left < 120 * u) return ImRect();
@@ -2330,6 +2361,8 @@ void helpBox(bool shown, const ImRect& help, float u, float rightStick, bool pad
     sfx::play(sfx::CHOOSE);
 }
 
+} // namespace
+
 // A question as the game's message box asks it (*ask: open it now), with `choice` and Cancel:
 // true when the choice is taken.
 bool askBox(const char* id, bool* ask, const char* question, const char* choice, bool pad) {
@@ -2351,6 +2384,8 @@ bool askBox(const char* id, bool* ask, const char* question, const char* choice,
     ImGui::EndPopup();
     return chosen;
 }
+
+namespace {
 
 // The question before the engine restarts (menu.h askEngineRestart). It waits for another box to close: a
 // preset's, whose Apply asked for it.
@@ -2392,7 +2427,7 @@ void mouseBox(bool pad) {
 }
 
 bool canAskMouse() {
-    return !st.backlog && !st.ask && !st.look && !st.naming && !st.reading && !st.leaving && !st.closing &&
+    return !st.photo && !st.backlog && !st.second && !st.ask && !st.look && !st.naming && !st.reading && !st.leaving && !st.closing &&
            !st.mouseAsk && !st.mouseAskOpen && !st.resetAsk && !st.quitAsk && !st.engineAsk && !popupOpen() &&
            !skin::menuMouse() && settingsGet("menu_mouse") == nullptr;
 }
@@ -2600,7 +2635,7 @@ void drawWizardScreen() {
 // and resettable rows; the Extras section opens the extras where they can open.
 void drawSettingsScreen() {
     const float u = skin::unit();
-    Arc arc = screenArc(SECTION_COUNT, st.preGameSettings ? 1 : 3);
+    Arc arc = screenArc(SECTION_COUNT, st.preGameSettings ? 1 : netplayBusy() ? 2 : 3);
     auto leavePage = [] {
         opt::clearSubmenu(st.section);
         st.arcWheel = 0;
@@ -2652,13 +2687,13 @@ void drawSettingsScreen() {
             if (i < arc.sections) return tr(sectionNames[arc.order[i]]);
             if (st.preGameSettings) return tr("Back to start"); // i == sections
             if (i == arc.sections) return tr("Back");
-            if (i == arc.sections + 1) return tr("Restart game");
+            if (i == arc.entries - 2) return tr("Restart game");
             return tr("Quit");
         };
         auto command = [&](int i) {
             if (st.preGameSettings || i == arc.sections) {
                 leaveOrReturn(); // Back to start, Back
-            } else if (i == arc.sections + 1) {
+            } else if (i == arc.entries - 2) {
                 st.resetAsk = true; // Restart game: confirm first
             } else {
                 st.quitAsk = true; // Quit: confirm first
@@ -2727,10 +2762,15 @@ void drawSettingsScreen() {
     }
     helpBox(help.GetWidth() > 0, help, u, showPane ? rightStick : 0.0f, pad, title, section); // (on the arc the stick scrolls that)
     // Restart game and Quit, chosen on the commands' arc: each asks once, as the game's message box does
-    // (both lose progress since the last save).
+    // (while the heroes' equipment menu is active, Restart game drops pending changes and resumes the paused game).
+    const bool heroMenu = pcHeroMenuActive() != 0;
     if (askBox("##reset-ask", &st.resetAsk,
-               tr("Restart the game now? It starts over from the beginning, and progress since your last save is lost."),
-               tr("Restart game"), pad)) {
+               heroMenu
+                   ? tr("Leave the heroes' equipment menu now? Pending equipment changes are discarded, and your paused "
+                        "game resumes.")
+                   : tr("Restart the game now? It starts over from the beginning, and progress since your last save "
+                        "is lost."),
+               heroMenu ? tr("Discard changes") : tr("Restart game"), pad)) {
         st.resetWanted = true;
         st.closing = true;
     }
@@ -2854,12 +2894,12 @@ void frame(SDL_Window* window) {
     updateScale(window);
     ImGuiIO& io = ImGui::GetIO();
     const bool mousePrompt = st.mouseAsk || st.mouseAskOpen;
-    const bool mouseEnabled = skin::menuMouse() || mousePrompt;
+    const bool mouseEnabled = st.photo || skin::menuMouse() || mousePrompt;
 #ifdef XG_UI_SEARCH_TEST
     if (io.BackendRendererUserData != nullptr)
 #endif
         ImGui_ImplVulkan_NewFrame();
-    uiPointer::newFrame(mouseEnabled, mousePrompt || skin::menuPointerVisible(mouseEnabled));
+    uiPointer::newFrame(mouseEnabled, mousePrompt || (!st.second && skin::menuPointerVisible(mouseEnabled)));
     {
         // ImGui in window pixels: each game pixel a whole block of them
         // (uiEvent brings the mouse into pixels too).
@@ -2869,7 +2909,7 @@ void frame(SDL_Window* window) {
         ImGui::GetIO().DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
         menu::setFrameTiming(io, (float)hwVSyncPeriod());
     }
-    feedButtons(st.frames == st.openedAt);
+    feedButtons(!st.photo && st.frames == st.openedAt);
     if (st.padQuiet) {
         st.padQuiet = st.padInput.held;
     }
@@ -2882,7 +2922,7 @@ void frame(SDL_Window* window) {
     } else {
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     }
-    if (st.look || st.naming || st.reading) {
+    if (st.photo || st.look || st.naming || st.reading) {
         // The picture alone, the name entry or the full page of the help: its bar (its screen) reads the keys
         // and buttons itself, and the panel's cursor stays where it was (no Esc or confirm reaches it).
         io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad);
@@ -2907,7 +2947,7 @@ void frame(SDL_Window* window) {
     menuMotion::View view = st.leaving ? menuMotion::leaving(st.centre, skin::unit(), st.motionFrame)
                                        : menuMotion::opening(st.centre, skin::unit(), st.motionFrame);
     if ((!mouseEnabled && st.emulatedMouse) ||
-        (!st.setup && !st.backlog && !st.ask && ImGui::IsMousePosValid(&st.mouse))) {
+        (!st.setup && !st.backlog && !st.second && !st.ask && ImGui::IsMousePosValid(&st.mouse))) {
         // Touch and scripted positions still follow the menu's animation.
         ImVec2 mouse = st.mouse;
         if (moving && ImGui::IsMousePosValid(&mouse)) {
@@ -2917,7 +2957,7 @@ void frame(SDL_Window* window) {
         io.AddMousePosEvent(mouse.x, mouse.y);
     }
     ImGuiWindow* pagePane = smooth.w;
-    const bool pageFocus = st.opened && (!st.setup || st.preGameSettings) && !st.backlog && !st.ask && !st.look &&
+    const bool pageFocus = st.opened && (!st.setup || st.preGameSettings) && !st.backlog && !st.second && !st.ask && !st.look &&
                            !st.naming && !st.reading &&
                            settingsPageKeys() && settingsPagingAllowed() && GImGui->NavWindow == pagePane;
     settingsPaging.reserve(pageFocus ? pagePane : nullptr);
@@ -2928,8 +2968,14 @@ void frame(SDL_Window* window) {
     ImGui::NewFrame();
     cancelScrollClick();
     skin::beginFrame();
-    if (st.backlog) {
+    if (st.photo) {
+        PadPhotoCamera axes = padPhotoCamera(&st.padInput, keyHeld, ImGui::IsKeyDown(ImGuiKey_GamepadL2));
+        if (st.photoRefresh) photoPanelRedraw();
+        st.photoStep = photo::frame(axes, SDL_GetTicksNS());
+    } else if (st.backlog) {
         if (drawBacklog()) st.closing = true;
+    } else if (st.second) {
+        if (drawSecondText()) st.closing = true;
     } else if (st.ask && st.askState) {
         if (drawStatePrompt()) st.closing = true;
     } else if (st.ask && st.askDisc) {
@@ -2958,7 +3004,7 @@ void frame(SDL_Window* window) {
     } else {
         drawFrame();
     }
-    sounds();
+    if (!st.photo && !st.second) sounds();
     skin::endFrame(st.listWindow);
     ImGui::Render();
     if (st.imeOwned) imeUpdate();
@@ -2977,7 +3023,7 @@ void frame(SDL_Window* window) {
     // The touch pad over everything, where it is over the game: still while
     // the menu comes in and goes (touch.c takes its fingers, uiEvent).
     // Changing its rows previews it whether it shows or not (sections.cpp).
-    if (touchShown() && !st.askState) {
+    if (!st.photo && touchShown() && !st.askState) {
         if (touchPadList == nullptr) touchPadList = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
         ImDrawList* pad = touchPadList;
         pad->_ResetForNewFrame();
@@ -2996,7 +3042,19 @@ void frame(SDL_Window* window) {
         list->_ResetForNewFrame();
         list->PushTexture(io.Fonts->TexRef);
         list->PushClipRect(ImVec2(0, 0), io.DisplaySize, false);
-        drawNotice(list, int(io.DisplaySize.x), int(io.DisplaySize.y), notice);
+        // Photo mode's panel stands in that corner while the photo has its caption, and so does the field for a line
+        // of one's own. The notice goes beside it where a file's whole path has room, else below it, above the caption.
+        float left = 0;
+        const float unit = float(skin::unitFor(int(io.DisplaySize.x), int(io.DisplaySize.y))), glow = 8 * skin::unit();
+        for (const char* name : {"##photo", "##photo-line"}) {
+            const ImGuiWindow* window = st.photo ? ImGui::FindWindowByName(name) : nullptr;
+            if (!window || !window->Active || window->Pos.y >= 88 * unit) continue;
+            const float end = window->Pos.x + window->Size.x + glow, bottom = window->Pos.y + window->Size.y + glow;
+            const float beside = io.DisplaySize.x - end, below = std::min(photo::captionTop(), io.DisplaySize.y) - bottom;
+            if (beside < 310 * unit && below >= 80 * unit) notice.below = std::max(notice.below, int(bottom));
+            else if (beside >= 160 * unit) left = end;
+        }
+        drawNotice(list, int(io.DisplaySize.x), int(io.DisplaySize.y), notice, left);
         list->PopClipRect();
         list->PopTexture();
         data->AddDrawList(list);
@@ -3051,7 +3109,12 @@ void lifecycle(const SDL_Event* e) {
     default:
         break;
     }
-    if (st.suspendWanted || e->type == SDL_EVENT_WINDOW_FOCUS_LOST) cancelMenuTouch();
+    if (st.suspendWanted || e->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+        cancelMenuTouch();
+        if (st.photo) std::fill_n(keyHeld, SDL_SCANCODE_COUNT, false);
+        st.wantSecond = false; // its key's release may go elsewhere
+        if (st.second) st.closing = true;
+    }
 }
 
 // The scripted foreground (XG_UI_SCRIPT "background <ms>").
@@ -3094,7 +3157,7 @@ void suspend(PauseMemory* menu) {
         spuOutputPause(1);
     }
     rumbleStopAll(); // no pad vibrating while away
-    while (st.suspendWanted) {
+    while (st.suspendWanted && !quitRequested()) {
         padPumpEvents(); // the window's events, quitting too
         scriptedResume();
         if (st.suspendWanted) (menu ? *menu : background).tick();
@@ -3147,8 +3210,16 @@ bool initializeOpen() {
     // Where it was left (menu_reopen): the section, and with its pane open the pane as it was,
     // its scroll and its cursor (ImGui still has them: nothing ran while the menu was closed).
     // Not into the Extras, which would start at once: the cursor on their entry.
-    const bool resume = !st.setup && !st.backlog && !st.ask && st.left.valid && menuReopen();
-    if (resume) {
+    const bool here = !st.photo && !st.setup && !st.backlog && !st.second && !st.ask;
+    const bool page = here && !st.extrasNext.empty(); // openExtrasNext
+    const bool resume = here && !page && st.left.valid && menuReopen();
+    if (page || (here && st.wantExtras)) {
+        st.section = EXTRAS;
+        st.opened = true;
+        st.focusSections = false;
+        if (page) st.extrasTarget = std::move(st.extrasNext);
+        st.extrasNext.clear();
+    } else if (resume) {
         st.section = st.left.section;
         st.arcTop = st.left.arcTop;
         st.opened = st.left.opened && st.section != EXTRAS;
@@ -3162,7 +3233,7 @@ bool initializeOpen() {
     if (!skin::menuMouse()) st.mouse = ImVec2(-FLT_MAX, -FLT_MAX);
     st.lastNav = 0;
     st.openedAt = st.frames;
-    if (!st.setup && !st.backlog && !st.ask) startNotesMenuOpened(); // the player knows how now
+    if (!st.photo && !st.setup && !st.backlog && !st.second && !st.ask) startNotesMenuOpened(); // the player knows how now
     return resume;
 }
 
@@ -3205,7 +3276,7 @@ void finishClose() {
     cancelMenuTouch();
     st.open = false;
     st.arcWheel = 0;
-    if (!st.setup && !st.backlog && !st.ask) {
+    if (!st.photo && !st.setup && !st.backlog && !st.second && !st.ask) {
         st.left = {true, st.section, st.opened || opt::inSubmenu(st.section), st.arcTop};
     }
 }
@@ -3219,10 +3290,33 @@ static void closeCursor(void) {
     else SDL_HideCursor();
 }
 
+void closeInput(bool cursorWasVisible) {
+    runScript(false, st.frames, true);
+    releaseButtons();
+    // Nothing of the menu's left on the window: text input, mouse capture, its cursor shape.
+    stopTextInput(presentWindow());
+    SDL_CaptureMouse(false);
+    closeCursorVisible = cursorWasVisible;
+    gameStackForJava(closeCursor);
+    ImGui::GetIO().ConfigFlags &= ~(ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange);
+}
+
+void resumeScript() {
+    for (int i = 0; i < st.releaseCount; i++) {
+        // What the script pressed to open the menu is let go in it (no vblanks now).
+        if (st.releases[i].onVBlank) {
+            // (The second language stays while its key is held: as many frames as the script had vblanks left.)
+            const unsigned long left = st.second && st.releases[i].at > hwVSyncCount() ? st.releases[i].at - hwVSyncCount() : 0;
+            st.releases[i].onVBlank = false;
+            st.releases[i].at = st.frames + std::max(2ul, left);
+        }
+    }
+}
+
 void run() {
     uint64_t motionStart = SDL_GetTicksNS();
     const uint64_t periodNs = (uint64_t)(hwVSyncPeriod() * 1e9);
-    const bool turns = !st.setup && !st.backlog && !st.ask;
+    const bool turns = !st.setup && !st.backlog && !st.second && !st.ask;
     const bool cursorWasVisible = SDL_CursorVisible();
     if (!skin::native() && skin::init()) {
         st.unit = 0; // the game's look now (a disc came after a first opening without one): its style
@@ -3241,7 +3335,9 @@ void run() {
     const bool resume = initializeOpen();
     if (turns) st.motionFrame = 0; // a second press can arrive before the first redraw
     sfx::opened();
-    if (st.backlog) {
+    if (st.second) {
+        // No sound: the line changes, no window comes.
+    } else if (st.backlog) {
         backlogOpened();
     } else if (st.ask && st.askState) {
         statePromptOpened();
@@ -3258,30 +3354,20 @@ void run() {
     } else if (!st.setup) {
         sfx::play(sfx::OPEN); // as a sub-menu's box starts turning in (processLoadSaveMenuSub1)
     }
-    for (int i = 0; i < st.releaseCount; i++) {
-        // What the script pressed to open the menu is let go in it (no vblanks now).
-        if (st.releases[i].onVBlank) {
-            st.releases[i].onVBlank = false;
-            st.releases[i].at = st.frames + 2;
-        }
-    }
+    resumeScript();
     // ImGui's keys are as they were (uiEvent passes it the releases made while
     // closed), so a key held from the game is no press in the menu.
-    ImGui::SetNavCursorVisible(!st.backlog);
-    if (!st.backlog) sectionsOpened(resume && st.opened);
+    ImGui::SetNavCursorVisible(!st.backlog && !st.second);
+    if (!st.backlog && !st.second) sectionsOpened(resume && st.opened);
     uint64_t next = SDL_GetTicksNS();
     while (true) {
-        if (netplayMenuPoll()) break;
+        if (quitRequested() || netplayMenuPoll()) break;
         padPumpEvents(); // the window's events: ImGui's through uiEvent, the hotkeys, quitting
         runScript(false, st.frames);
         if (st.closing && !st.leaving) {
-            int matchKind = 0;
-            if (pcArenaMatchPhase(&matchKind) == ARENA_PHASE_PENDING && matchKind != ARENA_MATCH_BATTLING) {
-                // Keep the approval screen visible while the versus battle boots.
-                break;
-            }
+            if (matchWaitHeld()) break; // a match was asked for: the page stays on the window until its first picture
             // As a sub-menu starts turning away (processLoadSaveMenuSub1Alt2).
-            if (!st.ask) sfx::play(st.setup || st.backlog ? sfx::BACK : sfx::CLOSE); // the question: its choice sounded
+            if (!st.ask && !st.second) sfx::play(st.setup || st.backlog ? sfx::BACK : sfx::CLOSE); // the question: its choice sounded
             if (!beginLeaving(turns)) break;
             motionStart = SDL_GetTicksNS();
         }
@@ -3292,7 +3378,7 @@ void run() {
         if (turns) st.motionFrame = menuMotion::frameAt(SDL_GetTicksNS() - motionStart, periodNs, st.leaving);
         if (st.leaving && st.motionFrame == menuMotion::LEAVING_FRAMES) break;
         frame(presentWindow());
-        if (!st.closing && !st.backlog && !st.ask && st.opened && st.section == EXTRAS && canOpenExtras()) {
+        if (!st.closing && !st.backlog && !st.second && !st.ask && st.opened && st.section == EXTRAS && canOpenExtras()) {
             // Switch contexts after Render, before presenting the settings pane.
             st.rendered = false;
             std::string target = std::move(st.extrasTarget);
@@ -3327,15 +3413,8 @@ void run() {
             next = now;
         }
     }
-    runScript(false, st.frames, true);
-    releaseButtons();
-    // Nothing of the menu's left on the window: text input, mouse capture, its cursor shape.
-    stopTextInput(presentWindow());
+    closeInput(cursorWasVisible);
     achievementsMenuClosed();
-    SDL_CaptureMouse(false);
-    closeCursorVisible = cursorWasVisible;
-    gameStackForJava(closeCursor);
-    ImGui::GetIO().ConfigFlags &= ~(ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange);
     finishClose();
     if (settingsSave()) {
         st.saveWarned = false;
@@ -3344,6 +3423,7 @@ void run() {
         presentNoticeInTurn(0, N_("The file cannot be written"), N_("Settings not saved"));
     }
     if (extrasJukeboxEnd) extrasJukeboxEnd();
+    if (st.second) secondTextEnd();
     memory.resume();
     spuOutputPause(0);
     hwPause(0);
@@ -3964,7 +4044,7 @@ void lookAtPicture() {
 }
 
 void showNameEntry() {
-    st.naming = st.open && !st.backlog && !st.ask;
+    st.naming = st.open && !st.backlog && !st.second && !st.ask;
 }
 
 const char* menuButtonLegend(const char* button) {
@@ -3993,19 +4073,64 @@ ImGuiID descScrollActiveId() {
 }
 
 bool lookAvailable() {
-    return st.open && !st.setup && !st.preGameSettings && !st.backlog && !st.ask;
+    return st.open && !st.setup && !st.preGameSettings && !st.backlog && !st.second && !st.ask;
+}
+
+bool takeDebugMenuReturn() {
+    const bool returning = st.wantExtras;
+    st.wantExtras = false;
+    return returning;
+}
+
+void openExtrasNext(const char* target) {
+    st.extrasNext = target;
+    st.want = true;
 }
 
 void askEngineRestart(int engine, EngineAsk by) {
-    if (!lookAvailable() || netplayActive() || engine < 0 || engine == engineThis() || engineExecutable(engine) == nullptr)
+    if (!lookAvailable() || netplayBusy() || engine < 0 || engine == engineThis() || engineExecutable(engine) == nullptr)
         return;
     st.engineAsk = true;
     st.engineAskFor = engine;
     st.engineAskBy = by;
 }
 
+bool keyIsHeld(int scancode) {
+    return scancode > SDL_SCANCODE_UNKNOWN && scancode < SDL_SCANCODE_COUNT && keyHeld[scancode];
+}
+
 bool padHeld(const char* button) {
-    return buttonHeld(padButton(button), ImGui::GetIO().WantTextInput);
+    const bool typing = ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().WantTextInput;
+    return buttonHeld(padButton(button), typing, SDL_SCANCODE_UNKNOWN, false);
+}
+
+bool padKeyBound(SDL_Scancode key) {
+    if (key == SDL_SCANCODE_UNKNOWN) return false;
+    for (int b = 0; b < PAD_BUTTONS; b++)
+        for (int slot = 0; slot < PAD_KEYS; slot++)
+            if (::padKey(b, slot) == key) return true;
+    return false;
+}
+
+std::string controlKeysText(const char* keySetting, const char* buttonSetting, const char* defaultKey,
+                            unsigned defaultButton, bool yieldToGame) {
+    GameControl c = gameControlParse(settingsGet(keySetting), settingsGet(buttonSetting), defaultKey, defaultButton);
+    if (yieldToGame &&
+        (c.key == SDL_SCANCODE_F1 || c.key == SDL_SCANCODE_AC_BACK || padKeyBound((SDL_Scancode)c.key))) {
+        c.key = 0;
+    }
+    std::string keys;
+    if (c.key) keys = hotkeyLabel({(SDL_Scancode)c.key, c.mods}).text;
+    if (c.key && c.button) keys += ", ";
+    bool first = true;
+    for (const auto& b : gameControlButtons) {
+        if (!(c.button & b.bit)) continue;
+        if (!first) keys += "+";
+        first = false;
+        keys += (char)SDL_toupper(b.name[0]);
+        keys += b.name + 1;
+    }
+    return keys;
 }
 
 bool enteredSection() {
@@ -4153,6 +4278,62 @@ void wrappedPath(const char* path) {
 
 // ---- ui.h ----------------------------------------------------------------------------------
 
+// The clock, audio and the saved game belong to photo.c. Leave the
+// settings menu's page, opening animation and save-on-close out of this.
+extern "C" int uiPhotoBegin(int kind) {
+    if (st.open || !presentWindow() || !begin() || !st.vkReady) return 0;
+    st.photo = true;
+    st.rendered = false;
+    st.photoCursor = SDL_CursorVisible();
+    st.photoRefresh = false;
+    if (!skin::native() && skin::init()) st.unit = 0;
+    initializeOpen();
+    updateScale(presentWindow());
+    resumeScript();
+    sfx::opened();
+    ImGui::SetNavCursorVisible(false);
+    feedButtons(true); // what opened the photo is no press in it
+    photo::begin(kind, SDL_GetTicksNS());
+    return 1;
+}
+
+extern "C" int uiPhotoFrame(void) {
+    runScript(false, st.frames);
+    if (st.closing || !presentWindow() || !st.vkReady) return PHOTO_END;
+    if (st.suspendWanted) {
+        PauseMemory memory;
+        suspend(&memory);
+        memory.resume();
+        if (quitRequested() || st.closing || !presentWindow() || !st.vkReady) return PHOTO_END;
+        st.photoRefresh = true;
+    }
+    frame(presentWindow());
+    st.frames++;
+    // Keep this draw list for the next presentation, including a new
+    // picture drawn by the game. Script shots name this frame exactly.
+    if (st.shot) {
+        gpuPresentMenu(st.shot);
+        st.shot = nullptr;
+    }
+    st.photoRefresh = false;
+    return st.photoStep;
+}
+
+extern "C" void uiPhotoEnd(void) {
+    if (!st.photo) return;
+    st.rendered = false;
+    st.shot = nullptr;
+    closeInput(st.photoCursor);
+    finishClose();
+    // A window close or an abandoned picture can leave a press queued
+    // without a frame to consume it. The next screen starts with a clean slate.
+    ImGui::ClearActiveID();
+    ImGui::GetIO().ClearEventsQueue();
+    ImGui::GetIO().ClearInputKeys();
+    ImGui::GetIO().ClearInputMouse();
+    st.photo = false;
+}
+
 extern "C" void uiRequestToggle(void) {
     if (st.open && capturing()) {
         return; /* binding a gamepad button: Guide or L3+R3 are not a request */
@@ -4172,6 +4353,18 @@ extern "C" void uiRequestBacklog(void) {
     st.wantBacklog = true;
 }
 
+extern "C" void uiRequestSecondText(void) {
+    if (!st.open) st.wantSecond = true;
+}
+
+extern "C" int uiTextSwapBlocked(void) {
+    return st.open || st.want || st.wantBacklog || st.wantSecond;
+}
+
+extern "C" void portRequestExtras(void) {
+    st.want = st.wantExtras = true;
+}
+
 extern "C" int uiIsOpen(void) {
     return st.open;
 }
@@ -4189,7 +4382,7 @@ extern "C" int uiEvent(const SDL_Event* e) {
         l10nLocaleChanged();
         return 1;
     }
-    noteInput(e, st.open ? skin::menuMouse() : mouseGameEnabled() != 0);
+    noteInput(e, st.open ? (st.photo || skin::menuMouse()) : mouseGameEnabled() != 0);
     lifecycle(e);
     const bool keyEvent = (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) &&
                           e->key.scancode < SDL_SCANCODE_COUNT;
@@ -4237,7 +4430,7 @@ extern "C" int uiEvent(const SDL_Event* e) {
     }
     // F1 can share this batch with a display hotkey. Keep it out of the game
     // and keep repeats of any swallowed key out of the next menu.
-    const bool closing = st.closing && !st.setup && !st.backlog && !st.ask;
+    const bool closing = st.closing && !st.setup && !st.backlog && !st.second && !st.ask;
     if (closing && keyEvent && e->key.down) {
         consumedKeyHeld[e->key.scancode] = true;
         return 1;
@@ -4249,11 +4442,11 @@ extern "C" int uiEvent(const SDL_Event* e) {
         if (!capturing()) st.bindClosed = true;
         return 1;
     }
-    if (keyEvent && e->key.repeat && consumedKeyHeld[e->key.scancode]) return 1;
+    if (keyEvent && e->key.repeat && (st.photo || consumedKeyHeld[e->key.scancode])) return 1;
     // The touch pad drawn over the menu (frame()): a finger on one of its
     // controls is the pad's, with its mouse, and moves about as a controller
     // does (buttonHeld); the other touches tap and drag the menu.
-    if (!st.askState && touchMenuEvent(e)) {
+    if (!st.photo && !st.askState && touchMenuEvent(e)) {
         return 1;
     }
     switch (e->type) {
@@ -4281,6 +4474,11 @@ extern "C" int uiEvent(const SDL_Event* e) {
             ((e->key.scancode >= SDL_SCANCODE_F2 && e->key.scancode <= SDL_SCANCODE_F12) ||
              ((e->key.scancode == SDL_SCANCODE_RETURN || e->key.scancode == SDL_SCANCODE_KP_ENTER) &&
               (e->key.mod & SDL_KMOD_ALT)))) {
+            if (st.photo && e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat &&
+                ((e->key.scancode >= SDL_SCANCODE_F3 && e->key.scancode <= SDL_SCANCODE_F6 &&
+                  !(e->key.scancode == SDL_SCANCODE_F4 && (e->key.mod & SDL_KMOD_SHIFT))) ||
+                 e->key.scancode == SDL_SCANCODE_RETURN || e->key.scancode == SDL_SCANCODE_KP_ENTER))
+                st.photoRefresh = true;
             return 0;
         }
         feedMenuKey(e);
@@ -4295,7 +4493,7 @@ extern "C" int uiEvent(const SDL_Event* e) {
             ImGui::GetIO().AddMousePosEvent(st.mouse.x, st.mouse.y);
             return 1;
         }
-        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse, skin::menuMouse() || st.mouseAskOpen);
+        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse, st.photo || skin::menuMouse() || st.mouseAskOpen);
         return 1;
     case SDL_EVENT_MOUSE_WHEEL:
         if (!uiPointer::emulated(e->wheel.which) && (e->wheel.x != 0.0f || e->wheel.y != 0.0f) && canAskMouse()) {
@@ -4305,17 +4503,17 @@ extern "C" int uiEvent(const SDL_Event* e) {
             ImGui::GetIO().AddMousePosEvent(st.mouse.x, st.mouse.y);
             return 1;
         }
-        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse, skin::menuMouse() || st.mouseAskOpen);
+        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse, st.photo || skin::menuMouse() || st.mouseAskOpen);
         return 1;
     case SDL_EVENT_MOUSE_MOTION:
         uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse,
-                                skin::menuMouse() || st.mouseAsk || st.mouseAskOpen);
+                                st.photo || skin::menuMouse() || st.mouseAsk || st.mouseAskOpen);
         return 1;
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse, skin::menuMouse() || st.mouseAskOpen);
+        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse, st.photo || skin::menuMouse() || st.mouseAskOpen);
         return 1;
     case SDL_EVENT_FINGER_MOTION: {
-        if (st.touch.scrollbar && e->tfinger.fingerID == st.touch.finger) return 1;
+        if (st.photo || (st.touch.scrollbar && e->tfinger.fingerID == st.touch.finger)) return 1;
         // A finger dragged up or down scrolls what it is on, as a wheel
         // (SDL makes the finger a mouse too: taps are clicks).
         int w = 0, h = 0;
@@ -4403,24 +4601,37 @@ extern "C" int uiVBlank(void) {
     }
     // The game waits for the other disc and none was found (cd/swap.c): the question, once a
     // wait. Not in a run nobody watches, nor online (the other player's game would wait too).
-    if (!st.want && !st.wantBacklog && cdSwapTakeMissing() && cdSetupInteractive() && !netplayActive() && begin()) {
+    if (!st.want && !st.wantBacklog && !st.wantSecond && cdSwapTakeMissing() && cdSetupInteractive() && !netplayActive() && begin()) {
         st.ask = st.askDisc = true;
         run();
         st.ask = st.askDisc = false;
         st.want = false;
         return 1;
     }
-    if (!st.want && !st.wantBacklog) {
+    if (!st.want && !st.wantBacklog && !st.wantSecond) {
         return 0;
     }
     bool backlog = st.wantBacklog && !st.want; // F1 wins
-    st.want = st.wantBacklog = false;
+    bool second = !st.want && !st.wantBacklog;
+    if (second && !secondTextSettled()) return 0; // the press waits for the screen
+    st.want = st.wantBacklog = st.wantSecond = false;
     if (!begin()) {
         return 0;
     }
+    if (second) {
+        st.padInput = padMenuInput(false); // padHeld's: read only while something is open
+        hwPause(1); // reading the screen and the discs takes its time, and none of the game's
+        spuOutputPause(1);
+        if (!secondTextBegin()) {
+            spuOutputPause(0);
+            hwPause(0);
+            return 0;
+        }
+    }
     st.backlog = backlog;
+    st.second = second;
     run();
-    st.backlog = false;
+    st.backlog = st.second = false;
     return 1;
 }
 
@@ -4727,15 +4938,50 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
     ensurePipeline((VkFormat)format);
     // The game's picture darkened as its own menu darkens it: 0x80 of 0xFF
     // off each channel of its 5-bit colours (16 of 31: 132 of 255 in 8 bits).
-    if (st.open && !st.look) dim::record((VkCommandBuffer)cmd, w, h, (VkFormat)format, 132.0f / 255.0f);
+    if (st.open && !st.photo && !st.look && !st.second) dim::record((VkCommandBuffer)cmd, w, h, (VkFormat)format, 132.0f / 255.0f);
     // Drawn to the target's size whatever the window's is now.
     dd->FramebufferScale = ImVec2(w / dd->DisplaySize.x, h / dd->DisplaySize.y);
     ImGui_ImplVulkan_RenderDrawData(dd, (VkCommandBuffer)cmd);
 }
 
+// photoTake draws the picture inside a frame of the panel, a larger one after it. Neither takes part in that
+// frame: a list and draw data of its own, and the letters of its size uploaded here.
+extern "C" void uiRecordPicture(void* cmd, int w, int h, int format) {
+    if (!st.photo || !st.vkReady || !photo::frameShown()) return;
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    if (pictureList == nullptr) pictureList = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
+    ImDrawList* list = pictureList;
+    // New letters can move them all to a larger texture, which a list follows only inside a frame: then once more,
+    // with every letter there.
+    for (int pass = 0; pass < 2; pass++) {
+        const ImTextureData* letters = atlas->TexData;
+        list->_ResetForNewFrame();
+        list->PushTexture(atlas->TexRef);
+        list->PushClipRect(ImVec2(0, 0), ImVec2(float(w), float(h)), false);
+        list->AddCallback(ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest, nullptr);
+        photo::framePicture(list, ImVec2(float(w), float(h)));
+        list->PopClipRect();
+        list->PopTexture();
+        if (atlas->TexData == letters) break;
+    }
+    for (ImTextureData* tex : atlas->TexList)
+        if (tex->Status == ImTextureStatus_WantCreate || tex->Status == ImTextureStatus_WantUpdates)
+            ImGui_ImplVulkan_UpdateTexture(tex);
+    ensurePipeline((VkFormat)format);
+    ImDrawData data;
+    data.Valid = true;
+    data.DisplaySize = ImVec2(float(w), float(h));
+    data.FramebufferScale = ImVec2(1, 1);
+    data.OwnerViewport = ImGui::GetMainViewport();
+    data.AddDrawList(list);
+    ImGui_ImplVulkan_RenderDrawData(&data, (VkCommandBuffer)cmd);
+}
+
 extern "C" void uiVulkanShutdown(void) {
     for (ImDrawList* list : projectedLists) IM_DELETE(list);
     projectedLists.clear();
+    if (pictureList != nullptr) IM_DELETE(pictureList);
+    pictureList = nullptr;
     if (touchPadList != nullptr) IM_DELETE(touchPadList); // registered with the context's shared data
     touchPadList = nullptr;
     if (noticeList != nullptr) IM_DELETE(noticeList);
@@ -4744,6 +4990,7 @@ extern "C" void uiVulkanShutdown(void) {
     presentNoticeDrawer(0);
     dim::shutdown();
     if (st.vkReady) {
+        menu::refreshTextureList(ImGui::GetCurrentContext());
         ImGui_ImplVulkan_Shutdown();
         st.vkReady = false;
     }

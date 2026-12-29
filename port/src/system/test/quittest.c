@@ -30,6 +30,8 @@ static int checks, failures;
 
 static char record[512]; /* "state rewind parcopy ..." in call order */
 static int nestedSeen;   /* the quitNow inside gpuShutdown returned with the record unchanged */
+static int writing;
+int cardSaveActive(void) { return writing; }
 static int exiting;      /* the exiting path has begun: the atexit handler checks it */
 static const char* log;  /* a file the run writes, as a log or dump of it: its last line is still in its stream */
 static int logWhole;     /* what gpuShutdown found in it: 1 all of it, -1 not */
@@ -223,6 +225,10 @@ int engineStartAfter(const char* exe) {
 
 static void atExit(void) {
     static const char want[] = HOOKS " gpu rumble start:x";
+    if (writing) {
+        fprintf(stderr, "quittest: exited in the middle of a memory card save\n");
+        _exit(1);
+    }
     if (the != NULL) {
         if (quitMs == 0) return; /* the case never began: main's own status stands */
         work(HANDLERS);
@@ -366,6 +372,16 @@ int main(int argc, char** argv) {
     CHECK(nestedSeen == 0);
     CHECK(quitRequested() == 0); /* quitShutdown is not a quit request */
     record[0] = '\0';
+
+    /* A close in the middle of a card save waits, even if the write
+     * takes longer than the normal quit grace. */
+    writing = 1;
+    quitNow();
+    quitPoll(0);
+    CHECK(quitRequested() && record[0] == '\0');
+    CHECK(!quitStuckStep(1000) && !quitStuckStep(1000 + 2 * GRACE_MS));
+    writing = 0;
+    CHECK(!quitStuckStep(1001 + 2 * GRACE_MS));
 
     /* 1 (second half): a request is seen, and stays seen */
     quitRequest();

@@ -4,6 +4,7 @@
 #include "ui/options.h"
 #include "ui/sfx.h"
 #include "ui/skin.h"
+#include "ui/test/arena_noheroes.h"
 
 #include "imgui.h"
 
@@ -148,8 +149,9 @@ void play(Sound) {}
 namespace skin {
 const ImVec4 textWarning(1, 1, 0, 1);
 
-bool beginCombo(const char*, const char*, ImGuiComboFlags, float) {
-    comboIndex = 0;
+bool beginCombo(const char* id, const char*, ImGuiComboFlags, float) {
+    // In a party's list the ready-made heroes come before the saves.
+    comboIndex = std::strcmp(id, "##arenasavelist") == 0 ? -1 : 0;
     return chooseSave >= 0;
 }
 
@@ -248,13 +250,13 @@ int main() {
     endFrame();
 
     beginFrame();
-    expect(menu::gauntletSavePicker() == nullptr, "gauntlet first show starts unselected");
+    expect(menu::gauntletPartyPicker().save == nullptr, "gauntlet first show starts unselected");
     expect(scans == 5, "gauntlet first show scans once");
     endFrame();
 
     beginFrame();
     chooseSave = 0;
-    const uint8_t* block = menu::gauntletSavePicker();
+    const uint8_t* block = menu::gauntletPartyPicker().save;
     expect(chooseSave < 0 && block != nullptr && std::memcmp(block, blocks[second], CARD_BLOCK) == 0,
            "gauntlet returns the selected save's copied bytes");
     expect(scans == 5, "a contiguous gauntlet frame does not scan");
@@ -263,7 +265,7 @@ int main() {
     blocks[second][CARD_BLOCK - 1] = 0x44;
     skipPickerFrame();
     beginFrame();
-    expect(menu::gauntletSavePicker() == nullptr, "reopening gauntlet clears an in-place replacement");
+    expect(menu::gauntletPartyPicker().save == nullptr, "reopening gauntlet clears an in-place replacement");
     expect(scans == 6, "reopening gauntlet scans once");
     endFrame();
 

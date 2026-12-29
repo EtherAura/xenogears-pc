@@ -6,9 +6,11 @@
 
 #include "battle/battle.h"
 #include "main/sprite.h"
+#include "pc_arena.h"
 #include "pc_gameplay.h"
 #include "env.h"
 #include "gameplay.h"
+#include "l10n.h"
 #include "savestate.h"
 #include "settings.h"
 
@@ -21,9 +23,13 @@ static int clampRate(long percent) {
 }
 
 int pcGameplayMenuComfort(void) {
-    static int menuComfort = -1;
-    if (menuComfort < 0) menuComfort = envInt("XG_MENU_COMFORT", 0) != 0;
-    return menuComfort;
+    return settingsBool("menu_comfort", 0);
+}
+
+void pcGameplaySetMenuComfort(int enabled) {
+    settingsDescribe("menu_comfort", "Square in the game's own menu puts the items in order and takes the strongest weapon");
+    settingsSetInt("menu_comfort", enabled != 0);
+    settingsSave();
 }
 
 int pcGameplayOriginalBugFixes(void) {
@@ -90,6 +96,12 @@ int pcGameplayAutoRun(void) {
     return pcGameplayAutoRunSetting() && !(netplayActive != NULL && netplayActive());
 }
 
+int pcGameplayStickWalk(void) {
+    if (netplayActive != NULL && netplayActive()) return 0;
+    long mode = envInt("XG_STICK_WALK", 0);
+    return mode == 1 || mode == 2 ? (int)mode : 0;
+}
+
 void pcGameplaySetAutoRun(int enabled) {
     settingsDescribe("auto_run", "auto_run: 1: on the field the party, on foot or in a Gear, runs without the run "
                                  "button and walks while it is held; 0 (default): the original, hold it to run");
@@ -126,10 +138,18 @@ int pcGameplayPartyChangeAnywhere(void) {
     return pcGameplayPartyChangeAnywhereSetting() && !(netplayActive != NULL && netplayActive());
 }
 
+/* The settings tests also link this file without the display. */
+void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
+
+void pcGameplayPartyChangeUnavailable(void) {
+    if (presentNotice) presentNotice(N_("Party change isn't possible here"));
+}
+
 void pcGameplaySetPartyChangeAnywhere(int enabled) {
     settingsDescribe("party_change_anywhere",
-                     "party_change_anywhere=1 (experimental). Hold L2 alone for half a second on foot to open "
-                     "Party Change. Some rooms or story moments with a fixed party may not be recognised yet. "
+                     "party_change_anywhere=1 (experimental). Save first. On foot in a field, hold L2 alone for half a second "
+                     "to swap party members. Only on certain visits to Margie's cabin on the Yggdrasil, the guest "
+                     "lounge in Shevat palace and the area around the rendezvous in Krelian's laboratory. "
                      "Default 0, always off online.");
     settingsSetInt("party_change_anywhere", enabled != 0);
     settingsSave();
@@ -219,15 +239,67 @@ void pcGameplayRandomBattle(int config) {
 
 /* A random battle's music (port/src/game/main/battlemusic.c). Off online, as
  * auto-run is: the two sides do not agree on it. */
-int pcGameplayBattleMusic(void) {
-    return envInt("XG_BATTLE_MUSIC", 0) == 1 && !(netplayActive != NULL && netplayActive());
+int pcGameplayBattleMusicSetting(void) {
+    return settingsInt("battle_music", 0) == 1;
 }
 
-/* Who acts next in battle (port/src/game/main/turnorder.c). Off online, as above. */
+int pcGameplayBattleMusic(void) {
+    return pcGameplayBattleMusicSetting() && !(netplayActive != NULL && netplayActive());
+}
+
+void pcGameplaySetBattleMusic(int choice) {
+    settingsDescribe("battle_music", "Random battle music: 0 the game's, 1 keep the area's song");
+    settingsSetInt("battle_music", choice == 1);
+    settingsSave();
+}
+
+/* Solo arena battles use the same session as versus. Some tests link neither half of the arena. */
+int pcVersusSession(void) __attribute__((weak));
+int pcArenaMatchSolo(void) __attribute__((weak));
+int pcArenaPractice(void) __attribute__((weak));
+
+static int turnOrderMode(int mode) {
+    return mode == GAMEPLAY_TURN_ORDER_SELECT || mode == GAMEPLAY_TURN_ORDER_ALWAYS ? mode : GAMEPLAY_TURN_ORDER_OFF;
+}
+
+int pcGameplayTurnOrderMode(void) {
+    return turnOrderMode(settingsInt("turn_order", GAMEPLAY_TURN_ORDER_OFF));
+}
+
+void pcGameplaySetTurnOrder(int mode) {
+    settingsDescribe("turn_order", "Show who acts next in battle (0 off, 1 after Select, 2 always). "
+                                   "Always off in versus battles and online.");
+    settingsSetInt("turn_order", turnOrderMode(mode));
+    settingsSave();
+}
+
+static int turnOrderCount(int count) {
+    return count >= 3 && count <= 8 ? count : 8;
+}
+
+int pcGameplayTurnOrderCount(void) {
+    int count = settingsInt("turn_order_count", 8);
+    /* A one-run override can ask for a shorter column than the menu offers. */
+    if ((count == 1 || count == 2) && settingsOverride("turn_order_count") != NULL) return count;
+    return turnOrderCount(count);
+}
+
+void pcGameplaySetTurnOrderCount(int count) {
+    settingsDescribe("turn_order_count", "Most turns to show in battle (3 to 8, default 8).");
+    settingsSetInt("turn_order_count", turnOrderCount(count));
+    settingsSave();
+}
+
 int pcGameplayTurnOrder(void) {
-    static int turnOrder = -1;
-    if (turnOrder < 0) turnOrder = envInt("XG_TURN_ORDER", 0) == 1;
-    return turnOrder && !(netplayActive != NULL && netplayActive());
+    if (pcGameplayTurnOrderMode() == GAMEPLAY_TURN_ORDER_OFF) return 0;
+    if (netplayActive != NULL && netplayActive()) return 0;
+    if (pcVersusSession != NULL && pcVersusSession() == PC_VERSUS_IN &&
+        !(pcArenaMatchSolo != NULL && pcArenaMatchSolo()) && !(pcArenaPractice != NULL && pcArenaPractice())) return 0;
+    return pcGameplayTurnOrderCount();
+}
+
+int pcGameplayTurnOrderAlways(void) {
+    return pcGameplayTurnOrderMode() == GAMEPLAY_TURN_ORDER_ALWAYS;
 }
 
 /* A retried battle (port/src/game/main/retry.c) starts like a chained one
@@ -256,10 +328,18 @@ extern int hwInWorld(void) __attribute__((weak)); /* tests link without hw.c */
 /* battlespeed.c: a scripted battle's own speed starts over (weak: the
  * gameplay tests link this file without it). */
 extern void battleSpeedBattleStart(void) __attribute__((weak));
+/* boss_level.c: a gauntlet's bosses at the party's level (weak: tests link this file without it). */
+extern void pcBossLevelBattle(void) __attribute__((weak));
+extern void pcBossLevelLoaded(void* entity, int slot) __attribute__((weak));
+extern void pcBossLevelCopied(int dest, int source) __attribute__((weak));
+extern int pcBossLevelOn(int slot) __attribute__((weak));
+extern int pcBossLevelValue(int slot, int stat, int gear, int value) __attribute__((weak));
+extern int pcBossLevelScript(int slot, int field, int* value, int read) __attribute__((weak));
 
 void pcGameplayBattleStart(int config, int chained) {
     if (hwInWorld != NULL && hwInWorld()) return; /* a preview must leave the paused battle and its roll alone */
     enemyScriptForget();
+    if (pcBossLevelBattle != NULL) pcBossLevelBattle();
     if (battleSpeedBattleStart != NULL) battleSpeedBattleStart();
     if (retryKeepsClass) {
         retryKeepsClass = 0;
@@ -359,10 +439,18 @@ int pcGameplayDeathblowLearning(void) {
     return percentSetting("deathblow_learning", 0, 1000);
 }
 
+int pcGameplayDeathblowCoachSetting(void) {
+    return settingsInt("deathblow_hints", 0) == 1;
+}
+
 int pcGameplayDeathblowCoach(void) {
-    static int coach = -1;
-    if (coach < 0) coach = envInt("XG_DEATHBLOW_COACH", 0) == 1;
-    return coach && pcGameplayDeathblowLearning() != 0;
+    return pcGameplayDeathblowCoachSetting() && pcGameplayDeathblowLearning() != 0;
+}
+
+void pcGameplaySetDeathblowCoach(int enabled) {
+    settingsDescribe("deathblow_hints", "The Skills page shows the button strings and the level a Deathblow still needs");
+    settingsSetInt("deathblow_hints", enabled != 0);
+    settingsSave();
 }
 
 void pcGameplaySetDeathblowLearning(int percent) {
@@ -453,17 +541,17 @@ int pcGameplayEnemyInfoKnown(void) {
 }
 
 /* The enemy info window's Select (port/src/game/battle/enemyinfo.c): a lone
- * Select toggles it, on its release. A shoulder button (L1, R1, L2, R2) held
- * when Select goes down, or going down while it is held, makes a chord
- * (battle speed's Select+R2, rewind's Select+L2) that toggles nothing.
+ * Select toggles it, on its release. As in selectChordFilter, a shoulder
+ * or Start held already, or any new press with Select, makes a chord.
  * previous, held: the pad's buttons at the last battle frame and now (the
  * game's active-high bits); *chord carries the chord from call to call. */
 int pcGameplaySelectTap(int previous, int held, int* chord) {
     int pressed = held & ~previous;
     int released = previous & ~held;
     if (pressed & 0x100) {
-        *chord = (held & 0x000F) != 0;
-    } else if ((held & 0x100) && (pressed & 0x000F)) {
+        *chord = (held & 0x080F) != 0;
+    }
+    if ((held & 0x100) && (pressed & ~0x100)) {
         *chord = 1;
     }
     return (released & 0x100) && !*chord;
@@ -568,6 +656,14 @@ static int statLimit(int field, int value) {
     return 255;
 }
 
+/* The party's level first, the difficulty on top of it, the field's limit last: at 50% a boss whose level asks for more
+ * HP than fit still has half of what it asks for. */
+static int enemyStat(int slot, int field, int value, int percent) {
+    int level = value;
+    if (pcBossLevelValue != NULL) level = pcBossLevelValue(slot, scriptStats[field], field >= SCRIPT_GEAR_ATTACK, value);
+    return percent == 10000 && level == value ? value : scaled(level, percent, 1, statLimit(field, value));
+}
+
 extern int pcArenaRosterMultiplier(int slot, int stat) __attribute__((weak));
 
 static void enemyStats(void* entity, int set, int type, int slot, ScriptStat* snapshot) {
@@ -578,11 +674,12 @@ static void enemyStats(void* entity, int set, int type, int slot, ScriptStat* sn
         e->m0_base.m5A_agility, e->mA4_gear.m3F_attackMultiplier, e->mA4_gear.m70_defence, e->mA4_gear.m72_etherDefence
     };
     int after[SCRIPT_STATS];
+    if (snapshot != NULL && pcBossLevelLoaded != NULL) pcBossLevelLoaded(entity, slot);
     for (int i = 0; i < SCRIPT_STATS; i++) {
         int stat = scriptStats[i];
         int selected = slot >= 0 && pcArenaRosterMultiplier != NULL ? pcArenaRosterMultiplier(slot, stat) : 0;
         int percent = selected ? selected * 100 : hardPercent(set, type, stat) * pcGameplayEnemyMultiplier(stat);
-        after[i] = percent == 10000 ? before[i] : scaled(before[i], percent, 1, statLimit(i, before[i]));
+        after[i] = enemyStat(slot, i, before[i], percent);
         if (snapshot != NULL) snapshot[i] = (ScriptStat){percent, before[i], after[i]};
     }
     e->m0_base.m4E_MaxHP = after[SCRIPT_CHAR_MAX];
@@ -612,12 +709,14 @@ void pcGameplayEnemyLoaded(void* entity, int slot, int set, int type) {
 void pcGameplayEnemyCopied(int dest, int source) {
     if (dest != source && dest >= 3 && dest < 11 && source >= 3 && source < 11)
         memcpy(enemyScriptStats[dest - 3], enemyScriptStats[source - 3], sizeof enemyScriptStats[0]);
+    if (pcBossLevelCopied != NULL) pcBossLevelCopied(dest, source);
 }
 
 int pcGameplayEnemyScriptValue(int slot, int kind, int field, int value, int read) {
     int mapped = -1;
     if (slot < 3 || slot >= 11) return value;
     if (kind == 0) { /* accessBattleEntityByteStat fields */
+        if (pcBossLevelScript != NULL && pcBossLevelScript(slot, field, &value, read)) return value;
         switch (field) {
         case 3: mapped = SCRIPT_GEAR_ATTACK; break;
         case 4: mapped = SCRIPT_ATTACK; break;
@@ -638,25 +737,23 @@ int pcGameplayEnemyScriptValue(int slot, int kind, int field, int value, int rea
     }
     if (mapped < 0) return value;
     ScriptStat* stat = &enemyScriptStats[slot - 3][mapped];
-    if (stat->percent == 0 || stat->percent == 10000) return value;
+    int leveled = pcBossLevelOn != NULL && pcBossLevelOn(slot);
+    if (stat->percent == 0 || (stat->percent == 10000 && !leveled)) return value;
     if (read) {
         if (value <= 0) return value;
         if (value == stat->modified) return stat->original;
-        if (mapped == SCRIPT_CHAR_HP || mapped == SCRIPT_GEAR_HP) {
-            ScriptStat* max = stat - 1;
-            if (max->original > 0 && max->modified > 0) {
-                uint64_t result = ((uint64_t)value * (unsigned)max->original + (unsigned)max->modified / 2) /
-                                  (unsigned)max->modified;
-                return result < 1 ? 1 : result > INT32_MAX ? INT32_MAX : (int)result;
-            }
+        /* HP go by the maximum's ratio, what the party's level changed by its own. */
+        const ScriptStat* by = mapped == SCRIPT_CHAR_HP || mapped == SCRIPT_GEAR_HP ? stat - 1 : leveled ? stat : NULL;
+        if (by != NULL && by->original > 0 && by->modified > 0) {
+            uint64_t result = ((uint64_t)value * (unsigned)by->original + (unsigned)by->modified / 2) / (unsigned)by->modified;
+            return result < 1 ? 1 : result > INT32_MAX ? INT32_MAX : (int)result;
         }
         uint64_t result = ((uint64_t)value * 10000 + (unsigned)stat->percent / 2) / (unsigned)stat->percent;
         return result < 1 ? 1 : result > INT32_MAX ? INT32_MAX : (int)result;
     }
     stat->original = value;
     /* Zero/death and one-HP story transitions stay exact. */
-    stat->modified = mapped <= SCRIPT_GEAR_HP && value <= 1 ? value :
-        scaled(value, stat->percent, 1, statLimit(mapped, value));
+    stat->modified = mapped <= SCRIPT_GEAR_HP && value <= 1 ? value : enemyStat(slot, mapped, value, stat->percent);
     return stat->modified;
 }
 

@@ -17,6 +17,7 @@
 #include "pc_arena.h"
 
 extern u8 menuReturnState0;
+void deinitDebugFont(void);
 #endif
 
 /* debugMenuNames[7] ("Normal Menu", "Member Change", ...), in .data */
@@ -361,6 +362,12 @@ void drawMenuDebug(void) {
     ctx->m1D4_currentDrawContext = (ctx->m1D4_currentDrawContext == &ctx->m6C_drawContexts[0]) ? &ctx->m6C_drawContexts[1] : &ctx->m6C_drawContexts[0];
     ctx->m308_oddOrEven = ctx->m308_oddOrEven == 0;
     ClearOTagR(ctx->m1D4_currentDrawContext->m70_ot, 0x10);
+#ifdef PLATFORM_PC
+    if (*pRunningOnDTL != -1 && gMenuContext->m1E94_showMcbLog) {
+        dumpHeapBlocks(3, gMenuContext->m1E95_mcbLogPage, 0xF, 0x80AC);
+    }
+    printDebugTextOnScreen(ctx->m1D4_currentDrawContext->m70_ot);
+#else
     if (*pRunningOnDTL != -1) {
         if (gMenuContext->m1E94_showMcbLog) {
             dumpHeapBlocks(3, gMenuContext->m1E95_mcbLogPage, 0xF, 0x80AC);
@@ -369,6 +376,7 @@ void drawMenuDebug(void) {
             printDebugTextOnScreen(gMenuContext->m1D4_currentDrawContext->m70_ot);
         }
     }
+#endif
     DrawSync(0);
     VSync(0);
     PutDrawEnv(&gMenuContext->m1D4_currentDrawContext->m0_drawEnv);
@@ -393,6 +401,10 @@ void processDebugMenuForMenuList(void) {
     }
 #endif
     if (useDebugMenuList != 0) {
+#ifdef PLATFORM_PC
+        /* The kernel frees its font on leaving the mode list. */
+        initDebugFont(8, 16, 304, 208, 500, 0, 0x3C0, 0x100, 0x3C0, 0x1FF, 0);
+#endif
         do {
             logToScreen("\n\n     Menu=(%d)%s\n", menu, debugMenuNames[menu]);
             if (menu < 4) {
@@ -449,6 +461,10 @@ void processDebugMenuForMenuList(void) {
             }
             drawMenuDebug();
         } while (stay);
+#ifdef PLATFORM_PC
+        DrawSync(0);
+        deinitDebugFont();
+#endif
         menuToEnter = menu;
         g_menuOpenArg = sub;
         gMenuContext->m6C_drawContexts[0].m0_drawEnv.isbg = 0;

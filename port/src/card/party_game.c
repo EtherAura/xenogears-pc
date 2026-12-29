@@ -3,10 +3,9 @@
  * (system/gametext_disc.c): the kernel text, 01/07, LZSS, an offset bundle
  * (u32 n, n u32 offsets) whose member at printDialogTextVar[27] (the 28th
  * offset: setupPrintDialogTextVar skips the count) is the table the game's
- * decodeCharacterCodes reads (savecheck.h cardSaveKernelBank finds it). Not in
- * the unit tests: they bring their own. xgPartyImageCodes reads it from a
- * given image instead (an online session's process, before the game has opened
- * its disc: netplay.c). */
+ * decodeCharacterCodes reads (savecheck.h cardSaveKernelBank finds it).
+ * xgPartyImageCodes reads it from a given image instead, for the disc test
+ * and for an online session before the game has opened its disc (netplay.c). */
 
 #include <stdlib.h>
 #include <string.h>

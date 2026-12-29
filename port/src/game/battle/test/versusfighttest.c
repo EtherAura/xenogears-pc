@@ -1,6 +1,7 @@
 /* The battle's side of a match with its own formation. The table, party and
  * file system are stand-ins. Only the usual versus start should read a file.
- * At the end, read the result sent to the dialogue window above Rematch / Leave. */
+ * At the end, read the result sent to the dialogue window above Rematch / Leave.
+ * And the movement tracks the match's Gears share, for each kind of match. */
 #include <setjmp.h>
 #include <string.h>
 
@@ -15,16 +16,18 @@ u8 requestedBattleConfig;
 
 static int checks, failures;
 static const PcArenaFight* supplied;
-static int parties, mirrors;
+static int parties, mirrors, practice;
+static int session = PC_VERSUS_IN, twoParties, roster;
 
 int pcVersusCheckpoint(void) { return 1; }
-int pcVersusSession(void) { return PC_VERSUS_IN; }
+int pcVersusSession(void) { return session; }
+int pcVersusMirror(void) { return twoParties; }
 int pcVersusTable(void) { return 12; }
 int pcVersusConfig(void) { return 5; }
 void pcVersusMirrorSetup(void) { mirrors++; }
 void pcArenaLog(const char* fmt, ...) { (void)fmt; }
 int pcArenaRosterConfig(u8* config) { (void)config; return 0; }
-int pcArenaRosterActive(void) { return 0; }
+int pcArenaRosterActive(void) { return roster; }
 int pcArenaRosterMixed(void) { return 0; }
 int pcArenaRosterEnemyTeams(void) { return 0; }
 int pcArenaRosterStartInGear(void) { return 0; }
@@ -120,6 +123,7 @@ static void setup(const PcArenaFight* fight, int rides) {
         memcpy(expected, table, sizeof table);
     }
     expected[config * 0x20 + 1] &= ~0x10; /* the checked party replaces any forced one */
+    if (practice) expected[config * 0x20 + 1] &= ~0x80;
     pcVersusBattleSetup();
     EXPECT(requestedBattleConfig == config);
     EXPECT(memcmp(battleConfigs, expected, sizeof expected) == 0);
@@ -151,7 +155,7 @@ static char displayed[LABEL];
 #endif
 
 int pcArenaMatchOn(void) { return 1; }
-int pcArenaPractice(void) { return 0; }
+int pcArenaPractice(void) { return practice; }
 int pcComSide(int side) { return supplied != NULL && side == 1; }
 s32 isControllerConnected(s32 port) { (void)port; return 1; }
 s32 pcPadHeldRemappedPort(s32 port) { (void)port; return 0; }
@@ -212,6 +216,79 @@ static void ending(const PcArenaFight* fight) {
     closeWindow();
 }
 
+/* The movement tracks and trail pieces a battle's Gears share, on a stage that gives `tracks` and `trails`. */
+struct sBattleMechaInitData* battleEnvMechaInitData;
+
+static void pools(int tracks, int trails, int wantTracks, int wantTrails) {
+    sBattleMechaInitData stage = {.m348_trackPoolSize = tracks, .m34A_trailPoolSize = trails};
+    battleEnvMechaInitData = &stage;
+    pcVersusGearPools();
+    EXPECT(stage.m348_trackPoolSize == wantTracks && stage.m34A_trailPoolSize == wantTrails);
+    pcVersusGearPools(); /* the same stage again: no more than that */
+    EXPECT(stage.m348_trackPoolSize == wantTracks && stage.m34A_trailPoolSize == wantTrails);
+}
+
+/* Gear animation 0x4A places the root at the slot's X and Z, keeping its height. */
+static void gearHome(void) {
+    sBattleVisualEntity slot = {.mA_X = 450, .mC_Z = (u16)-37};
+    s32 root[3] = {0, -20, 0};
+
+    pcVersusGearHome(root, &slot);
+    EXPECT(root[0] == 450 && root[1] == -20 && root[2] == -37);
+    slot.mA_X = (u16)-100;
+    slot.mC_Z = 250;
+    pcVersusGearHome(root, &slot);
+    EXPECT(root[0] == -100 && root[1] == -20 && root[2] == 250);
+
+    session = PC_VERSUS_IDLE; /* Story and gauntlet keep the unsigned load. */
+    pcVersusGearHome(root, &slot);
+    EXPECT(root[0] == (u16)-100 && root[1] == -20 && root[2] == 250);
+    session = PC_VERSUS_IN;
+}
+
+/* Player 2's Gears stand up after the loader chose the targets: who found none on foot finds one now, the
+ * others keep theirs. */
+sBattleVar2* battleVar2;
+sBattleVisualEntity battleVisualEntities[11];
+u8 getEntityToFace(u8 entity) { return entity < 3 ? 4 : 1; }
+s32 getDirectionBetween2BattleEntities(u8 a, u8 b) { return a == 2 && b == 4; }
+
+static void firstTargets(void) {
+    static sBattleVar2 menus;
+    static const u8 want[6] = {3, 3, 4, 0, 0, 1};
+
+    battleVar2 = &menus;
+    for (int i = 0; i < 6; i++) {
+        menus.m0_entityMenus[i].m3C_currentTarget = i == 2 || i == 5 ? 0xFF : want[i];
+        battleVisualEntities[i].m6_direction = 9;
+    }
+    findMissingTargets();
+    for (int i = 0; i < 6; i++) {
+        EXPECT(menus.m0_entityMenus[i].m3C_currentTarget == want[i]);
+        EXPECT(battleVisualEntities[i].m6_direction == (i == 2 ? 1 : i == 5 ? 0 : 9));
+    }
+}
+
+static void gearPools(void) {
+    supplied = NULL;
+    pools(96, 0, 256, 32); /* one party against enemies: a Gear stage's share, on a stage for fights on foot too */
+    pools(256, 32, 256, 32);
+    pools(256, 256, 256, 256);
+    twoParties = 1; /* Mirror match, Party vs party */
+    pools(96, 0, 512, 64);
+    pools(256, 32, 512, 64);
+    pools(256, 256, 512, 256);
+    pools(1024, 32, 1024, 64);
+    twoParties = 0;
+    roster = 1; /* custom and mixed teams */
+    pools(96, 0, 512, 64);
+    roster = 0;
+    session = PC_VERSUS_IDLE; /* the story's own battle: the stage's */
+    pools(96, 0, 96, 0);
+    pools(256, 32, 256, 32);
+    session = PC_VERSUS_IN;
+}
+
 int main(void) {
     PcArenaFight fight = {0};
     for (int i = 0; i < 0x200; i++) table[i] = (u8)(i * 7);
@@ -224,9 +301,18 @@ int main(void) {
     setup(&fight, 1);
     fight.config[1] |= 0x40;
     setup(&fight, 0);
+    fight.config[1] |= 0x80;
+    setup(&fight, 0); /* Bestiary Fight keeps its escape restriction. */
+    table[5 * 0x20 + 1] |= 0x80;
+    practice = 1;
     setup(NULL, 1);
+    practice = 0;
+    setup(NULL, 1); /* The same Enemy battle still forbids escape. */
     ending(&fight);
     ending(NULL);
+    gearHome();
+    firstTargets();
+    gearPools();
     printf("versusfighttest: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

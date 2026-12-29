@@ -2,6 +2,10 @@
 #define PC_CARD_H
 
 #ifdef PLATFORM_PC
+/* Save menu: hold a slot from before the old file goes until the new
+ * one has its name (or the write failed). -1 releases it. */
+void pcCardSaving(int slot);
+
 /* The range check of memory-card saves (port/src/card/savecheck.h): a field
  * the game would use to index past its tables refuses the save, and the log
  * names the field. */

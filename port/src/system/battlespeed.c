@@ -332,22 +332,16 @@ int battleSpeedStep(void) {
     return 1;
 }
 
-enum { MOD_SHIFT = 1, MOD_CTRL = 2, MOD_ALT = 4 };
-typedef struct {
-    SDL_Scancode key;
-    int mods;
-    unsigned button; /* the pad bits of the chord (pad.c's active-high order), 0 for none */
-} SpeedControl;
 static struct {
     unsigned revision;
     int valid;
-    SpeedControl battle; /* battle_speed_key, battle_speed_button: in a battle */
-    SpeedControl field;  /* field_speed_key, field_speed_button: on the field and the world map (fieldspeed.c) */
-    SpeedControl toggle; /* speed_key: both saved speeds */
+    GameControl battle; /* battle_speed_key, battle_speed_button: in a battle */
+    GameControl field;  /* field_speed_key, field_speed_button: on the field and the world map (fieldspeed.c) */
+    GameControl toggle; /* speed_key: both saved speeds */
 } control;
 
 /* "Tab", "Shift+Tab", "none" (as port/src/ui/diagnostics.cpp's hotkeys). */
-static void parseKey(SpeedControl* c, const char* s, const char* fallback) {
+static void parseKey(GameControl* c, const char* s, const char* fallback) {
     char buf[64];
     SDL_strlcpy(buf, s != NULL && s[0] != '\0' ? s : fallback, sizeof buf);
     char* name = buf;
@@ -356,16 +350,18 @@ static void parseKey(SpeedControl* c, const char* s, const char* fallback) {
         char* plus = strchr(name, '+');
         if (plus == NULL || plus[1] == '\0') break;
         *plus = '\0';
-        if (!SDL_strcasecmp(name, "shift")) c->mods |= MOD_SHIFT;
-        else if (!SDL_strcasecmp(name, "ctrl") || !SDL_strcasecmp(name, "control")) c->mods |= MOD_CTRL;
-        else if (!SDL_strcasecmp(name, "alt")) c->mods |= MOD_ALT;
+        if (!SDL_strcasecmp(name, "shift")) c->mods |= CONTROL_SHIFT;
+        else if (!SDL_strcasecmp(name, "ctrl") || !SDL_strcasecmp(name, "control")) c->mods |= CONTROL_CTRL;
+        else if (!SDL_strcasecmp(name, "alt")) c->mods |= CONTROL_ALT;
+        else {
+            *plus = '+'; /* part of a key name such as Keypad +/-, or a bad prefix */
+            break;
+        }
         name = plus + 1;
     }
     c->key = SDL_strcasecmp(name, "none") == 0 ? SDL_SCANCODE_UNKNOWN : SDL_GetScancodeFromName(name);
-    if (c->key == SDL_SCANCODE_UNKNOWN && SDL_strcasecmp(name, "none") != 0) {
-        c->key = SDL_GetScancodeFromName(fallback);
-        c->mods = 0;
-    }
+    if (c->key == SDL_SCANCODE_UNKNOWN && SDL_strcasecmp(name, "none") != 0 && s != fallback)
+        parseKey(c, fallback, fallback); /* the default itself can have modifiers */
 }
 
 /* The pad's control: a button or a chord ("select+r2", either order) of the
@@ -376,13 +372,9 @@ static void parseKey(SpeedControl* c, const char* s, const char* fallback) {
  * chord of it from the game. */
 #define DEFAULT_CHORD 0x0102u /* Select + R2 */
 #define PAD_SELECT 0x0100u
-static unsigned parseButton(const char* s) {
-    static const struct {
-        const char* name;
-        unsigned bit;
-    } names[] = {{"l2", 0x0001}, {"r2", 0x0002}, {"l1", 0x0004}, {"r1", 0x0008}, {"select", PAD_SELECT}};
+static unsigned parseButton(const char* s, unsigned fallback) {
     char buf[64];
-    if (s == NULL || s[0] == '\0') return DEFAULT_CHORD;
+    if (s == NULL || s[0] == '\0' || strlen(s) >= sizeof buf) return fallback;
     if (!SDL_strcasecmp(s, "none")) return 0;
     SDL_strlcpy(buf, s, sizeof buf);
     unsigned chord = 0;
@@ -392,13 +384,22 @@ static unsigned parseButton(const char* s) {
         while (*name == ' ') name++;
         for (char* end = name + strlen(name); end > name && end[-1] == ' ';) *--end = '\0';
         size_t i = 0;
-        for (; i < sizeof names / sizeof names[0] && SDL_strcasecmp(name, names[i].name) != 0; i++) {
+        for (; i < SDL_arraysize(gameControlButtons) && SDL_strcasecmp(name, gameControlButtons[i].name) != 0; i++) {
         }
-        if (i == sizeof names / sizeof names[0]) return DEFAULT_CHORD;
-        chord |= names[i].bit;
+        /* Triangle is a game button. Only the language swap takes it. */
+        if (i == SDL_arraysize(gameControlButtons) ||
+            (gameControlButtons[i].bit == CONTROL_TRIANGLE && !(fallback & CONTROL_TRIANGLE))) return fallback;
+        chord |= gameControlButtons[i].bit;
         name = plus != NULL ? plus + 1 : NULL;
     }
     return chord;
+}
+
+GameControl gameControlParse(const char* key, const char* button, const char* defaultKey, unsigned defaultButton) {
+    GameControl c;
+    parseKey(&c, key, defaultKey);
+    c.button = parseButton(button, defaultButton);
+    return c;
 }
 
 static void loadControl(void) {
@@ -412,22 +413,22 @@ static void loadControl(void) {
         settingsDescribe("speed_key", "speed_key: toggle Battle speed and Field speed (default Space; "
                                       "Shift+, Ctrl+, Alt+ or none)");
         parseKey(&control.toggle, settingsGet("speed_key"), "Space");
-        parseKey(&control.battle, settingsGet("battle_speed_key"), "Tab");
-        control.battle.button = parseButton(settingsGet("battle_speed_button"));
-        parseKey(&control.field, settingsGet("field_speed_key"), "Tab");
-        control.field.button = parseButton(settingsGet("field_speed_button"));
+        control.battle = gameControlParse(settingsGet("battle_speed_key"), settingsGet("battle_speed_button"),
+                                          "Tab", DEFAULT_CHORD);
+        control.field = gameControlParse(settingsGet("field_speed_key"), settingsGet("field_speed_button"),
+                                         "Tab", DEFAULT_CHORD);
         control.revision = settingsRevision();
         control.valid = 1;
     }
 }
 
-static int keyIs(const SpeedControl* c, int scancode, int mods) {
-    return c->key != SDL_SCANCODE_UNKNOWN && scancode == (int)c->key && mods == c->mods;
+static int keyMods(int mod) {
+    return (mod & SDL_KMOD_SHIFT ? CONTROL_SHIFT : 0) | (mod & SDL_KMOD_CTRL ? CONTROL_CTRL : 0) |
+           (mod & SDL_KMOD_ALT ? CONTROL_ALT : 0);
 }
 
-static int keyMods(int mod) {
-    return (mod & SDL_KMOD_SHIFT ? MOD_SHIFT : 0) | (mod & SDL_KMOD_CTRL ? MOD_CTRL : 0) |
-           (mod & SDL_KMOD_ALT ? MOD_ALT : 0);
+int gameControlKey(const GameControl* c, int scancode, int mod) {
+    return c->key != SDL_SCANCODE_UNKNOWN && scancode == c->key && keyMods(mod) == c->mods;
 }
 
 static int enabledFactor(const char* key) {
@@ -436,7 +437,7 @@ static int enabledFactor(const char* key) {
 
 int gameSpeedToggleKey(int scancode, int mod) {
     loadControl();
-    if ((mod & SDL_KMOD_GUI) || !keyIs(&control.toggle, scancode, keyMods(mod)) ||
+    if ((mod & SDL_KMOD_GUI) || !gameControlKey(&control.toggle, scancode, mod) ||
         fieldSpeedStoreChosen == NULL) {
         return 0;
     }
@@ -484,11 +485,10 @@ int gameSpeedToggleKey(int scancode, int mod) {
 
 int battleSpeedKey(int scancode, int mod) {
     loadControl();
-    int mods = keyMods(mod);
-    if (keyIs(&control.battle, scancode, mods) && battleSpeedStep()) {
+    if (gameControlKey(&control.battle, scancode, mod) && battleSpeedStep()) {
         return 1;
     }
-    return fieldSpeedStep != NULL && keyIs(&control.field, scancode, mods) && fieldSpeedStep();
+    return fieldSpeedStep != NULL && gameControlKey(&control.field, scancode, mod) && fieldSpeedStep();
 }
 
 /* pad.c, each vblank: port 1's buttons (live or scripted, before the game's
@@ -511,6 +511,13 @@ void battleSpeedPad(unsigned buttons) {
     if (fieldSpeedStep != NULL && chordDown(control.field.button, buttons, down)) {
         fieldSpeedStep();
     }
+}
+
+/* A press can begin and end between two reads of the battle display. */
+int battleSpeedWaitsForSelect(void) {
+    if (!battleSpeedInBattle() || netplayActive()) return 0;
+    loadControl();
+    return (control.battle.button & PAD_SELECT) && battleSpeedChosen() > 0;
 }
 
 int speedControlHoldsSelect(void) {

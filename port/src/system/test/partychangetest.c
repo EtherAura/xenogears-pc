@@ -51,7 +51,7 @@ s32 g_totalActors = 2, g_playerControlledActor = 1;
 FieldBss_800B2184 op9DVar1;
 u8 g_menuDisabled, renderCharsDisabled, fieldTransitionCompleted = 1;
 s32 g_menuIdToOpen = EMPTY, g_menuOpenCount, playerCanRun = 1;
-s16 fieldRandomBattleVar;
+s16 fieldRandomBattleVar, windowOpenBF;
 s32 bootModeReady = -1, fieldExecuteVar3 = -1, fieldChangePrevented = -1;
 s32 fieldTransitionInProgress, iRam800adb70, fieldMapNumber;
 s32 playMusicAuthorized = -1, musicVar2, battlingModeReady = -1;
@@ -324,6 +324,41 @@ static int eligibility(void) {
     DENY(gauntlet, 1);
     DENY(gauntlet, 2);
     DENY(mini, 0);
+    DENY(fieldMapNumber, 172); /* a scripted departure, even with available members */
+    DENY(fieldVars[0], 180);
+    fieldMapNumber = 301;
+    fieldVars[0] = 187;
+    CHECK(pcFieldPartyChangeAvailable());
+    DENY(fieldVars[0], 164);
+    gameState.m1D34_currentParty[2] = currentParty[2] = EMPTY;
+    CHECK(!pcFieldPartyChangeAvailable());
+    gameState.m1D34_currentParty[2] = currentParty[2] = openingParty[2];
+    DENY(fieldVars[0x400 / 2], 1);
+    fieldVars[0] = 340;
+    CHECK(!pcFieldPartyChangeAvailable());
+    fieldVars[0x402 / 2] = 1;
+    CHECK(pcFieldPartyChangeAvailable());
+    DENY(fieldVars[0], 354);
+    fieldVars[0x402 / 2] = 0;
+    fieldVars[0x1CA / 2] = 0x140;
+    CHECK(pcFieldPartyChangeAvailable());
+    DENY(fieldVars[0x1CA / 2], 0x40);
+    DENY(fieldVars[0x1CA / 2], 0x100);
+    fieldVars[0x1CA / 2] = 0;
+    fieldVars[0] = 234;
+    fieldVars[0x14C / 2] = 110;
+    gameState.m2318_partyFrameLock = 1;
+    gameState.m1D32_partyFrameMask &= ~(1 << 8);
+    for (fieldMapNumber = 596; fieldMapNumber <= 606; fieldMapNumber++) {
+        CHECK(pcFieldPartyChangeAvailable());
+        DENY(fieldVars[0], 233);
+        DENY(fieldVars[0x14C / 2], 105);
+        DENY(gameState.m2318_partyFrameLock, 0);
+        DENY(gameState.m1D32_partyFrameMask, 0xFFFF);
+    }
+    CHECK(!pcFieldPartyChangeAvailable()); /* 607 */
+    gameState.m1D32_partyFrameMask = 0xFFFF;
+    prepareMenu();
     DENY(fieldMapNumber, 0x4000);
     DENY(fieldMapNumber, 0x8000);
     for (int i = 0; i < 3; i++) {
@@ -492,10 +527,11 @@ void OP_WAIT(void);
 void DISABLE_DIALOG_ACTIVATION(void);
 void OP_5C(void);
 void OP_EXTENDED_OPCODE(void);
+void OP_SET_DIALOG_PORTRAIT(void);
 void OPX_21(void);
 void OP_FF(void);
 s32 executeFieldScript(s32 maxCycles);
-void (*fieldScriptOpcodes_EX[227])(void) = { [0x21] = OPX_21 };
+void (*fieldScriptOpcodes_EX[227])(void) = { [0x0D] = OP_SET_DIALOG_PORTRAIT, [0x21] = OPX_21 };
 void (*fieldScriptOpcodes[256])(void) = {
     [0] = OP_STOP, [0x16] = OP_INIT_ENTITY_PC, [0x18] = OP_SET_BOUNDING_VOLUME, [0x1F] = OP_1F,
     [0x20] = OP_SET_CURRENT_ACTOR_FLAGS, [0x22] = OP_MAKE_VISIBLE_ACTIVE, [0x26] = OP_WAIT,
@@ -568,6 +604,10 @@ static void prepareRoom(void) {
     pCurrentFieldScriptFile = file.code;
     memcpy(file.code, entrance, sizeof entrance);
     g_totalActors = file.count = ACTORS;
+    fieldMapNumber = 466;
+    fieldVars[0] = 181;
+    file.entries[0][3] = 15; /* director returns immediately */
+    pcFieldPartyScriptSize(0x84 + sizeof file.entries + sizeof file.code);
     fieldSceneState.m290_actorArray = room.actors;
     fieldSceneState.m2D4_numWalkMesh = 4;
     fieldSceneState.m164_cameraRotationBetweenEyeAndAt.vy = 0x327;
@@ -786,6 +826,7 @@ static int shortcutAfterRelease(void) {
     const u16 starts[][2] = {
         { R2, R2 | L2 }, { L2, L2 | R2 }, { L2, L2 | UP }, { L2, L2 | CROSS },
         { SELECT, SELECT | L2 }, { L2, L2 | SELECT },
+        { L2, SELECT | 0x10 | L2 }, /* one sample with the language swap */
     };
     for (size_t i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
         CHECK(fieldFrame(99, 0, 0) == EMPTY);
@@ -904,6 +945,61 @@ static int shortcut(void) {
         CHECK(fieldFrame(31, L2, L2) == EMPTY);
         CHECK(fieldFrame(61, L2, L2) == EMPTY);
     }
+    return 0;
+}
+
+static int notices;
+void presentNotice(const char* text, ...) {
+    EXPECT(!strcmp(text, "Party change isn't possible here"));
+    notices++;
+}
+
+static int shortcutNotice(void) {
+    prepareMenu();
+    pcFieldPartyChangeReset();
+    testSetEnv("XG_PARTY_CHANGE_ANYWHERE", "1");
+    fieldMapNumber = 0xC000 | 628; /* a Gear field with the leader on foot */
+    CHECK(!pcFieldPartyChangeAvailable() && !notices);
+    CHECK(fieldFrame(99, 0, 0) == EMPTY);
+    padPartyChangeSample(L2, 0); /* pressed at 100, before the next field frame */
+    CHECK(fieldFrame(101, L2, 0) == EMPTY);
+    CHECK(fieldFrame(129, L2, L2) == EMPTY && notices == 0);
+    CHECK(fieldFrame(130, L2, L2) == EMPTY && notices == 1);
+    CHECK(fieldFrame(210, L2, L2) == EMPTY && notices == 1);
+    CHECK(fieldFrame(212, 0, L2) == EMPTY);
+    CHECK(fieldFrame(214, L2, 0) == EMPTY);
+    CHECK(fieldFrame(244, L2, L2) == EMPTY && notices == 2);
+    CHECK(!pcFieldPartyChangeReturn());
+
+    enum { OFF, ONLINE, SCENE, DIALOGUE, MENU, GEAR, GEAR_ACTOR, CHORD, CASES };
+    for (int i = 0; i < CASES; i++) {
+        CHECK(fieldFrame(250, 0, 0) == EMPTY);
+        if (i == OFF) testSetEnv("XG_PARTY_CHANGE_ANYWHERE", "0");
+        online = i == ONLINE;
+        CHECK(fieldFrame(252, L2, L2) == EMPTY);
+        /* A loss of control on the last frame must spend the press too. */
+        playerCanRun = i != SCENE;
+        windowOpenBF = i == DIALOGUE;
+        g_menuIdToOpen = i == MENU ? 5 : EMPTY;
+        gameState.m22B1_isOnGear[0] = i == GEAR;
+        if (i == GEAR_ACTOR) room.scripts[1].m0_fieldScriptFlags ^= 0x600;
+        unsigned buttons = i == CHORD ? L2 | R2 : L2;
+        CHECK(fieldFrame(282, buttons, buttons) == (i == MENU ? 5 : EMPTY));
+        playerCanRun = 1;
+        windowOpenBF = gameState.m22B1_isOnGear[0] = 0;
+        room.scripts[1].m0_fieldScriptFlags = openingPlayer.m0_fieldScriptFlags;
+        g_menuIdToOpen = EMPTY;
+        CHECK(fieldFrame(314, L2, L2) == EMPTY && notices == 2);
+        online = 0;
+        testSetEnv("XG_PARTY_CHANGE_ANYWHERE", "1");
+    }
+
+    prepareMenu();
+    CHECK(fieldFrame(320, 0, 0) == EMPTY);
+    CHECK(fieldFrame(322, L2, L2) == EMPTY);
+    CHECK(fieldFrame(352, L2, L2) == 1 && pcFieldPartyChangeReturn());
+    g_menuIdToOpen = EMPTY;
+    CHECK(fieldFrame(354, 0, L2) == EMPTY && notices == 2);
     return 0;
 }
 
@@ -1173,6 +1269,9 @@ static int borrowedSprites(void) {
     CHECK(!prepareBorrower(active, sizeof active));
     gameState.m2318_partyFrameLock = (1 << 10) | (1 << 6);
     CHECK(!pcFieldPartyChangeMask() && !pcFieldPartyChangeRequest());
+    room.scripts[0].m0_fieldScriptFlags |= 1;
+    room.scripts[0].m4_flags |= 0x100000;
+    CHECK(!pcFieldPartyChangeMask()); /* bank 2 is still bound */
     /* OP_5C can hide a Gear away from its field while keeping its sprite. */
     fieldVars[0x30 / 2] = fieldMapNumber ^ 1;
     CHECK(!prepareBorrower(gear, sizeof gear));
@@ -1188,6 +1287,21 @@ static int borrowedSprites(void) {
 static int roomCandidates(void) {
     prepareMenu();
     CHECK(pcFieldPartyChangeMask() == RESERVE);
+    fieldMapNumber = 301;
+    file.code[file.entries[5][0] + 1] = 7;
+    gameState.m1D30_partyMemberBitField |= 1 << 7;
+    CHECK(pcFieldPartyChangeMask() == 1); /* character 7 has a separate NPC */
+    gameState.m1D30_partyMemberBitField = ACTIVE | RESERVE;
+    prepareMenu();
+    room.scripts[4].m0_fieldScriptFlags &= ~1;
+    CHECK(pcFieldPartyChangeMask() == (1 << 2)); /* a script reactivated the reserve actor */
+    room.scripts[4].m0_fieldScriptFlags |= 1;
+    file.code[15] = 0xFF; /* a non-empty director script 3 */
+    CHECK(!pcFieldPartyChangeMask());
+    file.code[15] = 0;
+    file.entries[0][3] = sizeof file.code;
+    CHECK(!pcFieldPartyChangeMask());
+    file.entries[0][3] = 15;
     gameState.m2318_partyFrameLock = 1 << 2;
     CHECK(pcFieldPartyChangeMask() == (1 << 0));
     gameState.m2318_partyFrameLock = 0;
@@ -1214,13 +1328,22 @@ static int roomCandidates(void) {
     file.entries[4][0] = sizeof file.code - 3;
     memcpy(file.code + file.entries[4][0], (u8[]){ 0x16, 0, 0x80 }, 3); /* no STOP before padding */
     CHECK(!pcFieldPartyChangeRequest() && g_menuIdToOpen == EMPTY);
+    /* The last real byte may be STOP, the first padding byte may not. */
+    file.entries[4][0] = sizeof file.code - 4;
+    memcpy(file.code + file.entries[4][0], (u8[]){ 0x16, 0, 0x80, 0 }, 4);
+    CHECK(pcFieldPartyChangeMask() == 1);
+    pcFieldPartyScriptSize(0); /* old state, alignment unknown */
+    CHECK(!pcFieldPartyChangeMask());
+    pcFieldPartyScriptSize(getAllocationSize((HeapBlock*)file.mask)); /* includes spare space */
+    CHECK(!pcFieldPartyChangeMask());
+    pcFieldPartyScriptSize(0x84 + sizeof file.entries + sizeof file.code);
     file.entries[4][0] = 0xFFFF;
     CHECK(!pcFieldPartyChangeRequest() && g_menuIdToOpen == EMPTY);
 
     /* Replay all admitted setup instructions in the game VM. The player
      * keeps running, so its own entry can contain a wait. */
     prepareMenu();
-    const u8 tail[] = { 0x1F, 0x53, 0x20, 0x6C, 0x80, 0x22, 0x2A, 0xFF, 0 };
+    const u8 tail[] = { 0xFE, 0x0D, 2, 0x80, 0x1F, 0x53, 0x20, 0x6C, 0x80, 0x22, 0x2A, 0xFF, 0 };
     int pc = file.entries[5][0] + 8; /* after the binding and bounding volume */
     memcpy(file.code + pc, tail, sizeof tail);
     file.code[file.entries[1][0] + 3] = 0x26;
@@ -1231,6 +1354,7 @@ static int roomCandidates(void) {
     openFieldMenu();
     CHECK(!swapped(0, -1));
     CHECK(room.scripts[5].mCC_scriptPC == pc + sizeof tail - 1);
+    CHECK(room.scripts[5].m80_dialogPortrait == 2);
     CHECK((room.scripts[5].m4_flags & 0x3F) == 0x2B);
     CHECK((room.scripts[5].m0_fieldScriptFlags & 0x802003C) == 0x8020034);
     CHECK(room.scripts[5].mE8_currentAnimationId == 0xFF);
@@ -1443,6 +1567,25 @@ static int menus(void) {
     partyMenuWriter(1, 1);
     CHECK(!scriptedSlot(0)); /* no counter to hide a stale request from the reader */
 
+    /* One more field frame before the menu opens, even with no new pad
+     * sample. A story change withdraws only the shortcut request. */
+    testSetEnv("XG_PARTY_CHANGE_ANYWHERE", "1");
+    prepareMenu();
+    CHECK(pcFieldPartyChangeRequest());
+    pcFieldPartyChangeTick();
+    CHECK(pcFieldPartyChangeIsFreePlay());
+    fieldVars[0] = 182;
+    pcFieldPartyChangeTick();
+    CHECK(g_menuIdToOpen == EMPTY && !pcFieldPartyChangeReturn());
+    prepareMenu();
+    CHECK(pcFieldPartyChangeRequest());
+    g_menuOpenCount = 1;
+    fieldVars[0] = 182;
+    pcFieldPartyChangeTick();
+    CHECK(g_menuIdToOpen == 1 && !pcFieldPartyChangeReturn());
+    g_menuOpenCount = 0;
+    g_menuIdToOpen = EMPTY;
+
     /* A script takes over a pending request, and a normal menu still
      * gets its director script as well as the old files and sounds. */
     testSetEnv("XG_PARTY_CHANGE_ANYWHERE", "1");
@@ -1499,7 +1642,7 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
         CHECK(!partyMenuStateStart(argv[1]));
         int failed = eligibility() || roster() || controls(30) || controls(60) || shortcut() || shortcutAfterRelease() ||
-                     shortcutMapping() || shortcutState() || menus();
+                     shortcutNotice() || shortcutMapping() || shortcutState() || menus();
         partyMenuStateEnd();
         if (failed) return 1;
 #endif

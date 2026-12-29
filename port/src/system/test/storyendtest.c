@@ -4,8 +4,9 @@
 #include "test/check.h"
 
 static int checks, failures;
-static int replay, online, entrance, syncs;
+static int replay, debug, online, entrance, syncs;
 int portSceneReplayActive(void) { return replay; }
+int portDebugMenuActive(void) { return debug; }
 int netplayActive(void) { return online; }
 
 GameState gameState;
@@ -184,13 +185,14 @@ static void excluded(void) {
     EXPECT(storyEndRoom(2, 717));
     EXPECT(!storyEndRoom(2, 41));
     for (int done = 0; done <= 1; done++) {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             replay = i == 0;
             online = i == 1;
             kept.body = i == 2 ? &marker : NULL;
+            debug = i == 3;
             storyEndMovie(2, 41, 0);
             EXPECT(!storyEndReached());
-            replay = online = 0;
+            replay = debug = online = 0;
             kept.body = NULL;
             EXPECT(storyEndReached() == done);
         }

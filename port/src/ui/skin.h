@@ -115,6 +115,8 @@ void beginFrame();
 // A game window around [min, max] (its inside): the border pieces reach 8
 // game pixels out of it, the grey background is inside.
 void box(ImDrawList* dl, ImVec2 min, ImVec2 max);
+void box(ImDrawList* dl, ImVec2 min, ImVec2 max, float unit);    // at a unit of its own
+void border(ImDrawList* dl, ImVec2 min, ImVec2 max, float unit); // without the grey inside
 
 // The game window around the current ImGui window (a popup, a list): its
 // inside is the window, the border's glow reaches out of it. Call right
@@ -149,8 +151,9 @@ void inputInt(const char* id, int* value, int min, int max, int step, int fastSt
 
 // Left and Right adjust a focused slider directly. Keep ImGui's dragging and text input.
 // snap: a step lands on the next multiple of `step` in its direction, clamping at min/max.
+// widest: if the format changes with the value, the widest text it can show, so the row fits it steadily.
 bool sliderInt(const char* label, int* value, int min, int max, const char* format = "%d",
-               ImGuiSliderFlags flags = 0, int step = 1, bool snap = false);
+               ImGuiSliderFlags flags = 0, int step = 1, bool snap = false, const char* widest = nullptr);
 bool sliderFloat(const char* label, float* value, float min, float max, const char* format, float step);
 
 // Touch-activated slider tracking (menu.cpp cancelScrollClick / cancelMenuTouch):

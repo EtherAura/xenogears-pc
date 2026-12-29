@@ -337,13 +337,14 @@ typedef struct {
     .kind = ARENA_MATCH_MIRROR, .stage = n,                                                                            \
     .asked = ": mirror match table " STR(VERSUS_MIRROR_TABLE) " config " STR(VERSUS_MIRROR_CONFIG) ", party " party
 #define CURRENT "5,3,255 (from a save)" /* the stand-in game's party */
+#define PACKED "5,3,255 (its record)"   /* the same as a fight takes it */
 #define NEW "0,2,255 (a new game's)"
 #define BAD_WORD(word) .refused = "arena: XG_ARENA_MATCH: the party '" word "' is not current, new or one to three"
 #define BAD_MATCH .refused = "arena: XG_ARENA_MATCH: no such match: "
 /* Made-up config bytes, byte i is i * 7. */
 #define FORMATION "00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9"
 #define FIGHT(mode, suffix)                                                                                           \
-    .kind = ARENA_MATCH_VERSUS, .fight = mode, .asked = " (a game loaded): fight," FORMATION suffix ", party " CURRENT "\n"
+    .kind = ARENA_MATCH_VERSUS, .fight = mode, .asked = " (a game loaded): fight," FORMATION suffix ", party " PACKED "\n"
 #define BAD_FIGHT .refused = "arena: XG_ARENA_MATCH: expected <vblank>:fight,<64 hex digits>[,gears]"
 #define BAD_FORMATION .refused = "arena: XG_ARENA_MATCH: the fight needs an enemy and no story event"
 #define PARTY(one, two, n)                                                                                             \

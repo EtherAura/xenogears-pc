@@ -71,7 +71,7 @@ It starts off, and closing that window turns it off again.
 
 The game drawn at 1x to 12x its resolution, or Auto (from the window's
 height). The game itself still works with its 1x picture.
-F1 > Display > Quality > Resolution (Shift+F4 toggles 1x).
+F1 > Display > Quality > Resolution (Shift+F4 toggles 1x; ignored in Photo mode).
 
 ![True colour, 15-bit, 15-bit fine and Raw 8-bit](img/display-colour.png)
 

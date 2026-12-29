@@ -1542,6 +1542,25 @@ static void makeSeeds(void) {
             free(br.p);
         }
 
+        /* a cut block, Pairs behind it (G at bias 0, C at WRITER_BIAS) */
+        for (int moved = 0; moved < 2; moved++) {
+            uint64_t bias = moved ? WRITER_BIAS : 0;
+            const int heads[] = {BLOCK, CUT_PAIRS, CUT_REST};
+            progSound(&st, RANGED);
+            progCut(&st, 0, 0);
+            for (int i = 0; i < 3; i++) progPut(st.heap + heads[i] - 16, progGet(st.heap + heads[i] - 16) + bias, 8);
+            progPut(st.heap + CUT_PAIRS + 8, HEAP + CUT_PAIRS + 16 + bias, 8);
+            progPut(st.heap + CUT_PAIRS + 24, DATA + COUNTER + bias, 8);
+            progPut(st.data + PTR, HEAP + CUT_PAIRS + bias, 8);
+            progPut(st.data + FIRST, HEAP + BLOCK + bias, 8);
+            progPut(st.sound + 8, SOUND + 32 + 48 + bias, 8);
+            Bytes cut = {0};
+            bytesAdd(&cut, st.body, st.n);
+            if (!moved) bytesAdd(seedNew('G'), cut.p, cut.n);
+            else seedConvert(PROGRAM_PAIR, program, &cut);
+            free(cut.p);
+        }
+
         progSound(&st, PAIR);
         uint8_t* sp = progChunk(&st, "mem.stack.sp", 8);
         progPut(sp, 0, 8);

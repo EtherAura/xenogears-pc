@@ -4,6 +4,7 @@
 #include "ui/options.h"
 #include "ui/sfx.h"
 #include "ui/skin.h"
+#include "ui/test/arena_noheroes.h"
 
 #include "imgui_internal.h"
 
@@ -152,7 +153,7 @@ namespace skin {
 const ImVec4 textWarning(1, 1, 0, 1);
 
 bool beginCombo(const char*, const char*, ImGuiComboFlags, float) {
-    comboIndex = 0;
+    comboIndex = -1; // the ready-made heroes come before the saves
     return action.save >= 0;
 }
 

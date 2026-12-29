@@ -20,6 +20,7 @@
 #include "pc_retail_heap.h"
 #ifdef PLATFORM_PC
 #include "pc_perfectworks.h"
+#include "pc_photo.h"
 #include "pc_pwbattle.h"
 #include "pc_game.h"
 #endif
@@ -688,6 +689,9 @@ void renderMechasBattle(MATRIX* pMatrix, MATRIX* pArgs, OTag* ot, s32 oddOrEven)
         }
     }
     refreshAttachedMechaTransforms_battle(battleMechas);
+#ifdef PLATFORM_PC
+    pcPhotoBattleFigures();
+#endif
     SetColorMatrix(battle800d2fc0);
     if (battleMechaVar5 != 0) {
         for (i = 0; i < BATTLE_DRAW_MECHA_END; i++) {
@@ -1007,7 +1011,11 @@ void initMechaAnimation_battle(sLoadedMechas* arg0, sLoadedMechas* arg1, sMechaI
             arg0->m2A_animQueue[arg0->m2A_animQueue[1] + 4] = animationId;
         } else {
             if (animationId < 0x50) {
+#ifdef PLATFORM_PC
+                arg0->m10_bytecode0 = pcGearProgram(arg0, arg1, animationId); /* the table's, or what stands in for one it lacks (gearprogram.c) */
+#else
                 arg0->m10_bytecode0 = arg1->m8_bytecodeTable[animationId];
+#endif
             } else {
 #ifdef PLATFORM_PC
                 /* An id past the extra file's programs (the debug selector's
@@ -2205,8 +2213,12 @@ skip:
             } else {
                 u8 id = getMechaBitfieldForAnim_battle(pMecha, hi, (u16*)&op);
 
+#ifdef PLATFORM_PC
+                pcVersusGearHome(pMecha->m4_bones->m5C_translation, &battleVisualEntities[id]);
+#else
                 pMecha->m4_bones->m5C_translation[0] = battleVisualEntities[id].mA_X;
                 pMecha->m4_bones->m5C_translation[2] = battleVisualEntities[id].mC_Z;
+#endif
             }
             break;
         case 0x4B:

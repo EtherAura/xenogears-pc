@@ -1971,20 +1971,34 @@ static int stillMoverAt(int x) {
     return 1;
 }
 
-/* Every pixel but those of the mover's rows. */
-static int stillSame(const uint8_t* want, const char* config, const char* stage, const char* which) {
+/* Whether this device rounds one scene apart on the two framebuffers' rows. NVIDIA's does (measured on an RTX 3070 Ti): in
+ * up to 106 pixels of a picture by one step, and in one, on the edge between two faces of the ground, it takes the other
+ * face. Everywhere else the two framebuffers' pictures are equal to the bit. */
+enum { STILL_APART = 110, STILL_APART_EDGE = 1 };
+static int stillRoundsApart(void) {
+    VkPhysicalDeviceProperties device;
+    vkGetPhysicalDeviceProperties(vk.physical, &device);
+    return device.vendorID == 0x10DE;
+}
+
+/* Every pixel but those of the mover's rows. `apart`: the pictures of two framebuffers, on a device that rounds them
+ * apart: up to STILL_APART pixels by one step and STILL_APART_EDGE by more. */
+static int stillSame(const uint8_t* want, const char* config, const char* stage, const char* which, int apart) {
     PresentConstants pc; presentConstants(&display, pictureW, pictureH, &pc, NULL, 0);
     const WideView* view = wideCurrentView();
     int top = view->wide ? view->top : 0;
     int skip0 = pc.dest[1] + (top + STILL_MOVER_Y - 2) * pc.dest[3] / pc.disp[3];
     int skip1 = pc.dest[1] + (top + STILL_MOVER_Y + STILL_MOVER_H + 2) * pc.dest[3] / pc.disp[3];
-    int bad = 0, most = 0, x0 = pictureW, y0 = pictureH, x1 = -1, y1 = -1;
+    int bad = 0, far = 0, farX = 0, farY = 0, most = 0, x0 = pictureW, y0 = pictureH, x1 = -1, y1 = -1;
     for (int y = 0; y < pictureH; y++) {
         if (y >= skip0 && y <= skip1) continue;
         for (int x = 0; x < pictureW; x++) {
             const uint8_t *a = want + ((size_t)y * pictureW + x) * 3, *b = picture + ((size_t)y * pictureW + x) * 3;
             if (!memcmp(a, b, 3)) continue;
-            for (int c = 0; c < 3; c++) if (abs(a[c] - b[c]) > most) most = abs(a[c] - b[c]);
+            int step = 0;
+            for (int c = 0; c < 3; c++) step = SDL_max(step, abs(a[c] - b[c]));
+            most = SDL_max(most, step);
+            if (step > 1 && !far++) { farX = x; farY = y; }
             bad++;
             if (x < x0) x0 = x;
             if (x > x1) x1 = x;
@@ -1992,9 +2006,26 @@ static int stillSame(const uint8_t* want, const char* config, const char* stage,
             if (y > y1) y1 = y;
         }
     }
-    if (bad) printf("still scene, %s, %s: the picture %s differs in %d pixels (%d,%d..%d,%d) by up to %d\n",
-                    config, stage, which, bad, x0, y0, x1, y1, most);
-    return !bad;
+    int few = apart && bad <= STILL_APART && far <= STILL_APART_EDGE;
+    if (bad) printf("still scene, %s, %s: the picture %s differs in %d pixels (%d,%d..%d,%d) by up to %d%s\n",
+                    config, stage, which, bad, x0, y0, x1, y1, most, few ? ", as this device rounds" : "");
+    if (far) printf("still scene, %s, %s: %d of them by more than one step, the first at %d,%d\n", config, stage, far, farX, farY);
+    return !bad || few;
+}
+
+/* A picture of the framebuffer at display row `row`: to the bit that framebuffer's first one since *have was 0, for which
+ * `want` has room for two pictures. The two framebuffers' first ones are each other's too. */
+static void stillCompare(uint8_t* want, int* have, int row, const char* config, const char* stage, const char* which) {
+    size_t bytes = (size_t)pictureW * pictureH * 3;
+    int side = row != 0;
+    if (*have & 1 << side) {
+        stillWrong += !stillSame(want + side * bytes, config, stage, which, 0);
+        return;
+    }
+    memcpy(want + side * bytes, picture, bytes);
+    *have |= 1 << side;
+    if (*have == 3) stillWrong += !stillSame(want + !side * bytes, config, stage, side ? "of the lower framebuffer beside the upper one's"
+                                             : "of the upper framebuffer beside the lower one's", stillRoundsApart());
 }
 
 /* The game's own pictures, as the 60 Hz modes show them (smoothing stands
@@ -2009,8 +2040,7 @@ static int stillLivePictures(uint8_t* want, int* have, const char* config, const
         CHECK(freshShot(stillVblank));
         CHECK(!interpolationCapturing() && !interpolationPicture(&display, base + stillVblank, &before, &after, &alpha));
         CHECK(stillMoverAt(stillMover));
-        if (!*have) { memcpy(want, picture, (size_t)pictureW * pictureH * 3); *have = 1; }
-        stillWrong += !stillSame(want, config, stage, display.y ? "of the lower framebuffer" : "of the upper framebuffer");
+        stillCompare(want, have, display.y, config, stage, display.y ? "of the lower framebuffer" : "of the upper framebuffer");
     }
     CHECK(vk.interpolatedPictures == replayed);
     return 0;
@@ -2024,16 +2054,16 @@ static int stillShow(void) {
     return 0;
 }
 
-/* Three ticks and the frame between after each. The first tick fills an empty
- * reference; every other picture must equal it (stillWrong counts those that
- * do not, so one run names every stage). */
+/* Three ticks and the frame between after each. The first tick of each
+ * framebuffer fills an empty reference; every other picture must equal it
+ * (stillWrong counts those that do not, so one run names every stage). */
 static int stillPictures(uint8_t* want, int* have, const char* config, const char* stage) {
     if (stillLive) return stillLivePictures(want, have, config, stage);
     /* A preset or a moved canvas may have reset the pair, and two frames make
      * one: its first endpoint can repeat the native picture shown before it. */
     for (int i = 0; i < 3; i++, stillVblank += 2) { stillDraw(); CHECK(shot(stillVblank)); }
     for (int i = 0; i < 3; i++, stillVblank += 2) {
-        int before, after, shown = stillMover; double alpha;
+        int before, after, shown = stillMover, row = display.y; double alpha; /* a tick shows the frame drawn before it */
         stillDraw();
         CHECK(freshShot(stillVblank));
         CHECK(interpolationPicture(&display, base + stillVblank, &before, &after, &alpha) && alpha == 0);
@@ -2041,12 +2071,11 @@ static int stillPictures(uint8_t* want, int* have, const char* config, const cha
         /* The device can round one scene differently on the two framebuffers' rows: the frame
          * between is then the picture of the tick it follows. */
         if (stillSeed) *have = 0;
-        if (!*have) { memcpy(want, picture, (size_t)pictureW * pictureH * 3); *have = 1; }
-        stillWrong += !stillSame(want, config, stage, "on a tick");
+        stillCompare(want, have, row, config, stage, "on a tick");
         CHECK(freshShot(stillVblank + 1));
         CHECK(interpolationPicture(&display, base + stillVblank + 1, &before, &after, &alpha) && alpha == .5);
         CHECK(stillMoverAt((STILL_MOVER_FROM + STILL_MOVER_TO) / 2)); /* replayed, not an endpoint */
-        stillWrong += !stillSame(want, config, stage, "between ticks");
+        stillCompare(want, have, row, config, stage, "between ticks");
     }
     return 0;
 }
@@ -2073,7 +2102,7 @@ static int stillFreeCamera(SDL_Window* window) {
         hiresSetSceneScale(0); hiresSetSceneMsaaExact(1); hiresSetSceneMsaa(4);
         CHECK(hiresSceneMsaaNow() == (hiresSceneMsaaSupported(4) ? 4 : 0));
         interpolationSetEnabled(0);
-        uint8_t *want[STILL_VIEWS] = {0}, *filtered = malloc((size_t)pictureW * pictureH * 3); CHECK(filtered);
+        uint8_t *want[STILL_VIEWS] = {0}, *filtered = malloc((size_t)pictureW * pictureH * 3 * 2); CHECK(filtered);
         int have[STILL_VIEWS] = {0}, tinted = 0;
         char config[STILL_VIEWS][80];
         CHECK(!effects || sceneMakeNow(1));
@@ -2105,7 +2134,7 @@ static int stillFreeCamera(SDL_Window* window) {
             for (stillView = first; stillView <= STILL_VIEWS; stillView++) {
                 int v = stillView - 1;
                 if (!stage) {
-                    want[v] = malloc((size_t)pictureW * pictureH * 3); CHECK(want[v]);
+                    want[v] = malloc((size_t)pictureW * pictureH * 3 * 2); CHECK(want[v]);
                     snprintf(config[v], sizeof(config[v]), "%dx, free camera %s, live%s", n, stillViews[v].name,
                              effects ? ", scene effects" : "");
                 }
@@ -2138,7 +2167,7 @@ static int stillScene(SDL_Window* window) {
     RECT page = {640, 0, 64, 64}, sheet = {704, 0, 8, 17}, clut = {960, 480, 16, 1};
     LoadImage(&page, (u32*)texels); LoadImage(&sheet, (u32*)cell); LoadImage(&clut, (u32*)palette);
     CHECK(!resizeWindow(window, 1708, 960)); /* the expanded 16:9 view at 4x */
-    size_t bytes = (size_t)pictureW * pictureH * 3;
+    size_t bytes = (size_t)pictureW * pictureH * 3 * 2; /* one of each framebuffer */
     uint8_t *want = malloc(bytes), *filtered = malloc(bytes); CHECK(want && filtered);
     const char* fill = getenv("XG_TEST_HI_HEAP_PERCENT");
     char* savedFill = SDL_strdup(fill ? fill : "-1");

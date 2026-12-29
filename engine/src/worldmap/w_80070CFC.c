@@ -13,6 +13,7 @@
 #include "worldmap/worldmap.h"
 #include "pc_gameplay.h"
 #include "pc_interpolation.h"
+#include "pc_photo.h"
 #include "pc_camera.h"
 #include "pc_speedup.h"
 #include "pc_game.h"
@@ -95,12 +96,16 @@ extern VECTOR worldmapRadarPosition3;
  * rebuilds the game's matrix, so it keeps the eye-level one here
  * (pcWmEyeMatrix), and that frame focuses where the view's centre is. */
 static MATRIX pcWmEyeMatrix;
-static s32 pcWmEyeFrame; /* this frame's scene was drawn from eye level */
+static s32 pcWmEyeFrame; /* 0 for the game, centre for eye level, target depth for a photo */
+void pcWmPhotoDepth(void) {
+    pcWmEyeMatrix = worldmapMainMatrix2;
+    pcWmEyeFrame = pcPhotoWorldFocus();
+}
 static void pcWorldmapSceneDepth(OTag* ot) {
     MATRIX* m = pcWmEyeFrame ? &pcWmEyeMatrix : &worldmapMainMatrix2;
     SVECTOR* at = &worldmapCameraVector.m8_target;
     s32 cx, cy, h;
-    s32 focus = pcWmEyeFrame ? PC_SCENE_FOCUS_CENTRE
+    s32 focus = pcWmEyeFrame ? pcWmEyeFrame
                              : ((m->m[2][0] * at->vx + m->m[2][1] * at->vy + m->m[2][2] * at->vz) >> 12) + m->t[2];
     pcWmEyeFrame = 0;
     /* The port's GTE reads, not the PS1's: no time on the stepped clock. */
@@ -1127,6 +1132,7 @@ void worldmapMainLoop(void) {
                 VSync(0);
             }
             CdSync(1, worldmapStreamingCDSyncStatus);
+            PC_ONLY(pcPhotoPoint(PC_PHOTO_WORLDMAP));
         }
         rs = &worldmapRenderingStructs[0];
         if (pCurrentWorldmapRenderingStruct == rs) {
@@ -1140,6 +1146,7 @@ void worldmapMainLoop(void) {
         pcInterpolationFrameBegin(PC_INTERP_WORLDMAP, rs->m0_DrawEnv.clip.x, rs->m0_DrawEnv.clip.y,
                                   rs->m0_DrawEnv.clip.w, rs->m0_DrawEnv.clip.h);
         clearShapeTransfertTableEntry(worldmapOddOrEven);
+        PC_ONLY(pcPhotoWorldSprites());
         uploadCharacterSprites();
         if (pcFirstPersonWanted()) {
             s32 leader = firstPersonWorldLeader();
@@ -1170,7 +1177,8 @@ void worldmapMainLoop(void) {
          * input and state; what blocks or leaves the map first waits the
          * frame between's vblank (pcWm60Settle), as the Original's frame took
          * two. */
-        decide = tick;
+        decide = !pcPhotoDrawing();
+        if (!tick) decide = 0;
         if (decide) checkSoftReboot();
         PutDispEnv(&pCurrentWorldmapRenderingStruct->m5C_DispEnv);
         PutDrawEnv(&pCurrentWorldmapRenderingStruct->m0_DrawEnv);
@@ -1290,8 +1298,10 @@ void worldmapMainLoop(void) {
         pcWorldmapSceneDepth(pCurrentWorldmapRenderingStruct->m70_OT); /* Enhanced (xg-rgcf.5.3): before the next offset */
         /* At 60 Hz the frame between projects halfway in the geometry offset's ease (the minimap's slide) */
         SetGeomOffset(0xA0, pcWm60Active && tick && !pcWm60CameraLive && !pcWm60CutTick && pcWm60Frame != 0 ? pcWm60Mid(pcWm60GeomStart, worldmapGeometryOffsetY, 0x40) : worldmapGeometryOffsetY);
+        if (pcPhotoDrawing()) TermPrim(&pCurrentWorldmapRenderingStruct->m70_OT[0]);
         pcDrawSceneOTag(&pCurrentWorldmapRenderingStruct->m70_OT[0x3FF], &pCurrentWorldmapRenderingStruct->m70_OT[0]);
         pcInterpolationFrameEnd();
+        pcPhotoDrawn(&worldmapRenderingStructs[!worldmapOddOrEven].m5C_DispEnv);
         if (continueWorldmapLoop == 0) {
             pcWm60Settle(); /* leaving: nothing moves on, and the Original's frame took two vblanks */
         }
@@ -1341,6 +1351,7 @@ void pcWm60ParticlesAfter(void);
 
 s32 worldmap_taskGround_update(s32 index) {
     SVECTOR unused; /* retail frame keeps 8 unused bytes */
+    PcPhotoWorld photo;
     void portWorldmapSweepRender(s32 frame, s32 tick);
     s32 offTick = pcWm60OffTick();
     s32 leader = pcFirstPersonActive() ? firstPersonWorldLeader() : -1;
@@ -1379,6 +1390,7 @@ s32 worldmap_taskGround_update(s32 index) {
     } else {
         worldmapGroundMatrix();
     }
+    PC_ONLY(pcPhotoWorldBegin(&photo));
     portWorldmapSweepRender(pcWm60Frame, !offTick); /* XG_SWEEP_LOG: the picture's values */
     if (!offTick) {
         if (pcWm60On()) pcWm60ParticlesBefore();
@@ -1405,12 +1417,16 @@ s32 worldmap_taskGround_update(s32 index) {
     drawWorldmapSkyCloudBand();
     drawWorldmapSkyGradient();
     drawWorldmapClouds();
+    pcWmEyeFrame = leader >= 0 ? PC_SCENE_FOCUS_CENTRE : 0;
+    if (pcPhotoDrawing()) {
+        pcWmPhotoDepth();
+        pcPhotoWorldEnd(&photo);
+    } else
     if (gameState.m1842_disableWorldmapMinimap == 0) {
         worldmapRenderMinimap();
     }
-    pcWmEyeFrame = leader >= 0;
     if (leader >= 0) {
-        pcWmEyeMatrix = worldmapMainMatrix2; /* Enhanced: the eye-level view, for the scene effects */
+        if (!pcPhotoDrawing()) pcWmEyeMatrix = worldmapMainMatrix2;
         worldmapRotation = gameRotation;
         worldmapCameraVector = gameCamera;
         worldmapGroundMatrix();

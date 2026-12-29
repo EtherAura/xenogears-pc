@@ -92,12 +92,14 @@ int cdReadImageIndex(CdDisc* disc, int textSource, CdImageInfo* info, uint8_t ta
     return 1;
 }
 
+static const char *lastSetKey, *lastSetValue;
+static int saveCalls;
 const char* settingsGet(const char* key) {
     return !strcmp(key, "movie_video") ? "image" : !strcmp(key, "movie_image1") ? "another image" : NULL;
 }
-void settingsSet(const char* key, const char* value) { (void)key, (void)value; }
+void settingsSet(const char* key, const char* value) { lastSetKey = key, lastSetValue = value; }
 void settingsDescribe(const char* key, const char* comment) { (void)key, (void)comment; }
-int settingsSave(void) { return 1; }
+int settingsSave(void) { saveCalls++; return 1; }
 int cdDiscIsJapanese(void) { return 0; }
 int regionalSubtitlesEnabled(void) { return 0; }
 int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size) {
@@ -223,6 +225,11 @@ int main(void) {
     enum { NUMBERS = sizeof numbers / sizeof numbers[0], FIELDS = sizeof(MovieVideo) / sizeof(int32_t) };
     sound();
     whole();
+    saveCalls = 0;
+    movieVideoStageMode(MOVIE_VIDEO_ORIGINAL);
+    EXPECT(saveCalls == 0 && !strcmp(lastSetKey, "movie_video") && !strcmp(lastSetValue, "original"));
+    movieVideoSetMode(MOVIE_VIDEO_LANGUAGE);
+    EXPECT(saveCalls == 1 && !strcmp(lastSetKey, "movie_video") && !strcmp(lastSetValue, "language"));
     for (situation = 0; situation < SITUATIONS; situation++) {
         seed = 0;
         play();

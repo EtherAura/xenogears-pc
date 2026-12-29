@@ -35,6 +35,9 @@
  * ring, so it can be put back faded), and the first frames after the pause
  * fade in, so neither end clicks. A pause shorter than that queue resumes
  * with the device still playing the faded tail: it is not paused under it.
+ * While a match starts (system/matchwait.h) the SPU goes on, many times faster
+ * than it would be heard: that output is dropped here (spuOutputHold), and what
+ * follows it plays from its first frame, faded in only if it was sounding.
  *
  * A device underrun means the queue was shorter than a stall: the target
  * then grows (audio_latency_max caps it) so the next stall of that size is
@@ -65,6 +68,7 @@
 #include "output.h"
 #include "spu.h"
 #include "system/cores.h"
+#include "system/photo.h"
 #include "system/settings.h"
 #include "../system/savestate.h"
 #include "../system/env.h"
@@ -83,6 +87,7 @@ extern double hwClockRate(void) __attribute__((weak));
 #define RING_FRAMES 32768 /* the last frames put into the stream (0.74 s) */
 #define FADE_IN_FRAMES 441 /* 10 ms */
 #define OUTPUT_FRAMES 128 /* batch busy-wait safe points: less than 3 ms */
+#define HELD_SILENCE 16 /* a held frame no louder than this (-66 dB) is silence */
 
 static SDL_AudioStream* stream;
 static FILE* dump;
@@ -103,7 +108,9 @@ static int cuts;      /* the lossy paths: a queue over the limit dropped, or an 
 static int16_t ring[RING_FRAMES][2];
 static uint32_t ringPos; /* frames ever put into the stream, mod RING_FRAMES */
 static int fadeIn;       /* frames of the fade-in still to come */
-static SDL_AtomicInt paused; /* the game's thread sets it; the device's callback (onDeviceGet) reads it too */
+enum { PAUSE_MENU = 1, PAUSE_HOLD = 2 }; /* spuOutputPause, spuOutputHold */
+static SDL_AtomicInt paused; /* PAUSE_*: the game's thread sets it; the device's callback (onDeviceGet) reads it too */
+static int heldSounding;     /* the last frame a hold dropped was no silence */
 static int16_t pending[OUTPUT_FRAMES][2];
 static uint32_t pendingFrames;
 static SDL_AtomicInt prefilling; /* the same */
@@ -263,20 +270,23 @@ static void putFrames(const int16_t* frames, uint32_t count) {
     }
 }
 
-void spuOutputPause(int on) {
-    if (on == SDL_GetAtomicInt(&paused)) {
+static void pauseFor(int why, int on) {
+    int before = SDL_GetAtomicInt(&paused);
+    int now = on ? before | why : before & ~why;
+    if (!before == !now) {
+        SDL_SetAtomicInt(&paused, now); /* quiet already, or for the other's sake still */
         return;
     }
     if (on) flushPending();
     else if (stream != NULL) refreshDevice(false);
-    SDL_SetAtomicInt(&paused, on);
+    SDL_SetAtomicInt(&paused, now);
     skippedWhileDry = 0;
     SDL_SetAtomicInt(&owed, 0); /* the pause's fades replace any skip */
     if (stream == NULL) {
         return;
     }
     if (!on) {
-        fadeIn = FADE_IN_FRAMES;
+        fadeIn = why == PAUSE_HOLD && !heldSounding ? 0 : FADE_IN_FRAMES; /* (a note after silence starts by itself) */
         int queued = SDL_GetAtomicInt(&prefilling) ? 0 : SDL_GetAudioStreamQueued(stream) / (int)(sizeof(int16_t) * 2);
         if (queued <= 0) {
             prefillOutput(); /* the tail has played: the device is silent */
@@ -321,6 +331,15 @@ void spuOutputPause(int on) {
         SDL_PutAudioStreamData(stream, tail, queued * (int)(sizeof(int16_t) * 2));
     }
     SDL_UnlockAudioStream(stream);
+}
+
+void spuOutputPause(int on) {
+    pauseFor(PAUSE_MENU, on);
+}
+
+void spuOutputHold(int on) {
+    if (on) heldSounding = 1; /* (until it dropped a frame) */
+    pauseFor(PAUSE_HOLD, on);
 }
 
 /* Lossy cuts so far: a queue over the limit dropped, or an arrival trimmed (XG_CPU_TIMING). */
@@ -474,6 +493,7 @@ void spuOutputClockGap(void) {
 }
 
 void spuOutputPush(const int16_t* frames, uint32_t count) {
+    if (photoActive()) return; /* a disposable draw adds nothing to the fade or the dump */
     if (stream == NULL) openOutput();
     if (dump != NULL) {
         /* Native PCM remains independent of host batching and playback. */
@@ -496,6 +516,11 @@ void spuOutputPush(const int16_t* frames, uint32_t count) {
                     (unsigned long long)SDL_GetTicks(), (unsigned long long)producedFrames,
                     (unsigned long long)requested, (unsigned long long)missing);
         }
+    }
+    if (SDL_GetAtomicInt(&paused) & PAUSE_HOLD) {
+        const int16_t* last = frames + 2 * (count - 1);
+        heldSounding = SDL_abs(last[0]) > HELD_SILENCE || SDL_abs(last[1]) > HELD_SILENCE;
+        return;
     }
     payOwed(&frames, &count);
     /* Poll on the game thread, once per arrival that can submit a batch.
@@ -556,6 +581,7 @@ uint64_t spuOutputDumpFrames(void) {
  * that never did have the same dump from there on (a later timeline is cut
  * off; after a restart the gap before it reads as silence). */
 void spuOutputStateLoaded(uint64_t dumpFrames) {
+    if (photoActive()) return; /* the same moment: let the pause's fade play out */
     if (stream == NULL) {
         openOutput();
     }

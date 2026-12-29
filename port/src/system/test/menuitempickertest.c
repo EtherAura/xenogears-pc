@@ -6,6 +6,8 @@
 #include "main/game_state.h"
 #include "main/memory.h"
 #include "menu/menu.h"
+#include "pc_coach.h"
+#include "pc_comfort.h"
 #include "pc_gameplay.h"
 #include "pc_gametext.h"
 #include "pc_pad.h"
@@ -314,22 +316,37 @@ u8* getUsableItemName(s32 id) {
     }
     return emptyText;
 }
+static int learningRate = 100;
+static int promptSwap;
+static s16 hiddenRenderWidth;
+static RECT hiddenUploadRect;
+static int hiddenUploads;
+static RECT itemHintUploadRect;
+static int itemHintUploads;
+static int hintPicture;
+
 s32 pcGameTextCompare(const u8* a, const u8* b) { return a[0] - b[0]; }
 int pcGameplayMenuComfort(void) { return menuComfort; }
-int pcGameplayDeathblowCoach(void) { return coach; }
-/* This member earns three points at 100%. The rate and carry are
+int pcGameplayDeathblowLearning(void) { return learningRate; }
+int pcGameplayDeathblowCoach(void) { return coach && learningRate != 0; }
+/* This member earns three points at 100%, scaled by learningRate. The carry is
  * exercised against real attacks by gameplay_coachtest. */
 int pcGameplayDeathblowUses(unsigned loadout, unsigned combo, unsigned progress, unsigned step, unsigned need) {
     if (loadout != 4 || combo >= 7 || step != 3) abort();
-    return need <= progress ? 0 : (need - progress + step - 1) / step;
+    if (!learningRate) return -1;
+    if (need <= progress) return 0;
+    unsigned gain = step * (unsigned)learningRate;
+    return (int)(((need - progress) * 100 - 1) / gain + 1);
 }
 int pcPadMenuSquare(void) { return menuSquare; }
+int pcPadPromptSlot(int slot) { return promptSwap ? slot ^ 1 : slot; }
 u8* getDeathblowName(s32 bank, s32 idx) { return emptyText; }
 u8* getWeaponName(s32 id) { weaponName[0] = id; return weaponName; }
 u8* getAccessoryName(s32 id) { accessoryName[0] = id; return accessoryName; }
 u8* getGearWeaponName(s32 id) { gearWeaponName[0] = id; return gearWeaponName; }
 u8* getGearAccessoryName(s32 id) { gearAccessoryName[0] = id; return gearAccessoryName; }
 s32 setupStringInPolyFT4(struct Font* font, s32 glyph, void* polys, s32 oddOrEven, s16 x, s16 y, u16 scale) {
+    if (polys) ((POLY_FT4*)polys)[oddOrEven].u0 = (u8)glyph;
     if (drawingSkills) {
         POLY_FT4* p = (POLY_FT4*)polys + oddOrEven;
         if (oddOrEven != menu.m308_oddOrEven || font != menu.m2DC_font || scale != 0x1000) abort();
@@ -361,7 +378,13 @@ void pcTextureTextPrim(void* ot, void* prim) {
         if (prim == &page->m680_values[i].m0_polys[buffer]) skillDraw.values |= 1u << i;
     }
 }
+static int hintQuads = -1; /* counted while the hint for Square is drawn */
 void pcTextureHudPrim(void* ot, void* prim) {
+    if (hintQuads >= 0) {
+        if (hintQuads == 0) hintPicture = ((POLY_FT4*)prim)->u0;
+        hintQuads++;
+        return;
+    }
     MenuContext_438* page = menu.m438_skillMenu;
     if (prim == &page->mD00_characterName.m0_polys[page->mD00_characterName.m7D_oddOrEven]) return;
     for (int i = 0; i < SKILL_ROWS; i++) {
@@ -408,6 +431,11 @@ s32 renderString(u8* text, u16* image, s16 width, s32 odd) {
                                            .id = text[0], .half = odd });
         return text[0];
     }
+#if VERSION_JP
+    if (!strcmp((const char*)text, "\x52\x52\x52\x52\x52\x52")) { hiddenRenderWidth = width; return 48; } /* a deathblow's name still hidden */
+#else
+    if (!strcmp((const char*)text, "\x60\x60\x60\x60\x60\x60")) { hiddenRenderWidth = width; return 48; }
+#endif
     /* Carry the submitted item ID and decoded quantity in the label widths. */
     if (inputs == quantityScript && (text == taggedItemName || odd == 1)) {
         return text[0];
@@ -416,6 +444,14 @@ s32 renderString(u8* text, u16* image, s16 width, s32 odd) {
 }
 void LoadImage(RECT* rect, void* data) {
     if (equipCalls) recordEquipCall((struct EquipCall){ .kind = EQUIP_UPLOAD, .image = data, .rect = *rect });
+    if (hiddenRenderWidth >= 0 && rect->x >= 0x180 && rect->y >= 0x80) {
+        hiddenUploadRect = *rect;
+        hiddenUploads++;
+    }
+    if (rect->x == 0x140 && rect->y >= 0x4E && rect->y < 0x80) {
+        itemHintUploadRect = *rect;
+        itemHintUploads++;
+    }
 }
 s32 DrawSync(s32 mode) {
     if (equipCalls) recordEquipCall((struct EquipCall){ .kind = EQUIP_SYNC, .syncMode = mode });
@@ -1127,6 +1163,11 @@ static int runSkillsSwitch(void) {
         skillComboGlyphs[row * COMBO_WIDTH] = row + 1;
     }
 
+    scenario = "Skills with no coach rows or pending slot (older state)";
+    coach = 1;
+    CHECK(pcCoachSkillDraw() == 0);
+    coach = 0;
+
     scenario = "Skills before switch (slot 0, ID 3)";
     setupSkillMenuPage(0);
     if (checkSkillRows(&skills, 0)) {
@@ -1370,17 +1411,21 @@ static void drawSkillsAt(int time, int buffer) {
     drawingSkills = 0;
 }
 
-static int checkCoachEntry(int row, const u8* glyphs, int count) {
-    int x = 0xD4;
+/* The buttons sit on the row's own line, the small letters and digits three pixels lower. */
+static int checkCoachEntryAt(int row, int x, const u8* glyphs, int count) {
     CHECK(skillDraw.count[row] == count);
     for (int i = 0; i < count; i++) {
         const POLY_FT4* p = skillDraw.glyphs[row][i];
         if (i && glyphs[i] < 10 && glyphs[i - 1] >= 10) x += 4;
         CHECK(p->u0 == glyphs[i]);
-        CHECK(p->x0 == x && p->y0 == 0x1F + 13 * row);
+        CHECK(p->x0 == x && p->y0 == 0x1F + 13 * row + (glyphs[i] < 0x20 ? 3 : 0));
         x += glyphs[i] < 10 ? 8 : 12;
     }
     return 0;
+}
+
+static int checkCoachEntry(int row, const u8* glyphs, int count) {
+    return checkCoachEntryAt(row, 0xD4, glyphs, count);
 }
 
 static int runSkillsCoach(void) {
@@ -1392,8 +1437,8 @@ static int runSkillsCoach(void) {
     u8* levels = (u8*)&requirements[TARGET_ID] + 0x100;
     GameStateCharacter* member = &gameState.m26C_party[TARGET_ID];
     const unsigned percentages = (1u << 1) | (1u << 4) | (1u << 5) | (1u << 6);
-    const unsigned unchanged = (1u << 4) | (1u << 6);
-    const int start = 37;
+    const unsigned unchanged = (1u << 4) | (1u << 6), hidden = 1u << 2;
+    const int start = 237;
 
     memset(&gameState, 0, sizeof(gameState));
     drawFlags = (MenuContext_33C){ .m30_partyMemberId = { CONTROL_ID, 0xFF, TARGET_ID } };
@@ -1430,16 +1475,30 @@ static int runSkillsCoach(void) {
     CHECK(skillDraw.names == (percentages | 1) && skillDraw.values == skillDraw.names);
     CHECK(skillDraw.bars == percentages && skillDraw.learned == 1 && !skillDraw.builds);
 
-    scenario = "Skills with no coach rows yet (older state)";
+    scenario = "Skills coach switched on with the page open";
     coach = 1;
     drawSkillsAt(start, 0);
-    CHECK(skillDraw.values == (percentages | 1) && skillDraw.bars == percentages && !skillDraw.builds);
+    CHECK(skillDraw.values == (percentages | 1) && skillDraw.bars == unchanged && skillDraw.builds == 14);
+    if (checkCoachEntry(1, (u8[]){0xFA, 1, 0}, 3)) return 1;
 
-    scenario = "Skills coach, two percentages replaced and one hidden row without a name";
+    scenario = "Skills coach, two bars replaced and one hidden row under question marks";
+    hiddenRenderWidth = -1;
+    hiddenUploads = 0;
     setupSkillMenuPage(TARGET_SLOT);
-    CHECK(!memcmp(&original, &skills, sizeof(skills)));
+    CHECK(hiddenUploads > 0 && ((hiddenRenderWidth | 1) + 3) == 24);
+    CHECK(hiddenUploadRect.x == 0x180 && hiddenUploadRect.y == 0x80 + 13 && hiddenUploadRect.w == 24);
+    hiddenRenderWidth = -1;
+    MenuContext_438 coached = skills;
+    coached.m0_names[2] = original.m0_names[2]; /* Only that label, which the game leaves unused. */
+    CHECK(!memcmp(&original, &coached, sizeof(skills)));
+    menu.m308_oddOrEven = 1;
+    setupSkillMenuPage(TARGET_SLOT);
+    const MenuContext_4E0* name = &skills.m0_names[2];
+    CHECK(name->m7E_stringWidth == 48 && name->m7D_oddOrEven == 1 && !skills.m2596_enabled[2]);
+    CHECK(name->m0_polys[1].x0 == 0x5C && name->m0_polys[1].x3 == 0x5C + 48);
+    CHECK(name->m0_polys[1].y0 == 0x1F + 13 * 2 && name->m0_polys[1].y3 == 0x1F + 13 * 3);
     drawSkillsAt(start, 1);
-    CHECK(skillDraw.names == (percentages | 1) && skillDraw.values == (unchanged | 1));
+    CHECK(skillDraw.names == (percentages | 1 | hidden) && skillDraw.values == (percentages | 1));
     CHECK(skillDraw.learned == 1 && skillDraw.bars == unchanged);
     CHECK(skillDraw.builds == 14 && !skillDraw.count[0] && !skillDraw.count[3]);
     if (checkCoachEntry(1, (u8[]){0xFA, 1, 0}, 3) ||
@@ -1489,18 +1548,50 @@ static int runSkillsCoach(void) {
     drawSkillsAt(start + 184, 0);
     CHECK(!skillDraw.count[1] && !skillDraw.count[2] && (skillDraw.bars & 2));
 
+    scenario = "Skills coach, a row too wide for its percentage starts further left";
+    member->m90_deathblowProgress[3] = 5000;
+    needs[1][3] = 5300; /* Four buttons and three digits. */
+    needs[1][5] = 0;
+    setupSkillMenuPage(TARGET_SLOT);
+    drawSkillsAt(start + 185, 1);
+    CHECK((skillDraw.values & 2) && !(skillDraw.bars & 2));
+    if (checkCoachEntryAt(1, 0x110 - 76, (u8[]){0xFA, 0xFA, 0xFA, 0xFA, 1, 0, 0}, 7)) return 1;
+    member->m90_deathblowProgress[3] = 0;
+    needs[1][3] = 0;
+    needs[1][5] = 6;
+
     scenario = "Skills coach, the last six need the game flag";
     for (int i = 7; i < SKILL_ROWS; i++) CHECK(!skillDraw.count[i]);
     gameState.m22B6_gameFlags = 0x4000;
     setupSkillMenuPage(TARGET_SLOT);
-    drawSkillsAt(start + 185, 1);
+    drawSkillsAt(start + 186, 1);
     CHECK(skillDraw.names == (percentages | 1 | 0x1F80));
-    CHECK(!(skillDraw.bars & 0x1F80) && !(skillDraw.values & 0x1F80));
+    CHECK(!(skillDraw.bars & 0x1F80) && (skillDraw.values & 0x1F80) == 0x1F80);
     for (int i = 7; i < SKILL_ROWS; i++) {
         if (checkCoachEntry(i, (u8[]){0xFA, 1, 0}, 3)) return 1;
     }
+
+    scenario = "Skills coach follows learning rate changes with the page open";
+    learningRate = 400;
+    drawSkillsAt(start + 187, 0);
+    for (int i = 7; i < SKILL_ROWS; i++) {
+        if (checkCoachEntry(i, (u8[]){0xFA, 3}, 2)) return 1;
+    }
+    drawSkillsAt(start + 188, 1);
+    for (int i = 7; i < SKILL_ROWS; i++) {
+        if (checkCoachEntry(i, (u8[]){0xFA, 3}, 2)) return 1;
+    }
+    learningRate = 0;
+    drawSkillsAt(start + 189, 0);
+    CHECK(skillDraw.bars == (percentages | 0x1F80) && skillDraw.values == skillDraw.names);
+    learningRate = 200;
+    drawSkillsAt(start + 190, 1);
+    for (int i = 7; i < SKILL_ROWS; i++) {
+        if (checkCoachEntry(i, (u8[]){0xFA, 5}, 2)) return 1;
+    }
+    learningRate = 100;
     coach = 0;
-    drawSkillsAt(start + 186, 0);
+    drawSkillsAt(start + 191, 0);
     CHECK(skillDraw.bars == (percentages | 0x1F80) && skillDraw.values == skillDraw.names);
     return 0;
 }
@@ -1786,6 +1877,64 @@ static void setupItemListSwap(const char* name, const u8* script, size_t frames,
     drawFlags = (MenuContext_33C){ 0 };
     swapMenu = (MenuContext_42C){ 0 };
     menu = (MenuContext){ .m330_itemData = &swapData, .m33C_drawFlags = &drawFlags, .m42C_itemMenu = &swapMenu };
+}
+
+static int drawnHint(s32 page) {
+    hintQuads = 0;
+    hintPicture = 0;
+    pcComfortHintDraw(page);
+    int quads = hintQuads;
+    hintQuads = -1;
+    return quads;
+}
+
+/* What Square does stands on the Item page (its button and one line), on an empty slot too, while
+ * Comfort buttons are on; the item's own lines are the same with it and without it. */
+static int runItemHint(void) {
+    enum {
+        ITEM_CURSOR = 0, EMPTY_CURSOR = 1,
+#if VERSION_JP
+        OWN_SQUARE_PIC = 0xFA, OTHER_SQUARE_PIC = 0xFB,
+#else
+        OWN_SQUARE_PIC = 0xFB, OTHER_SQUARE_PIC = 0xFA,
+#endif
+    };
+    u8 ids[sizeof(gameState.m2026_inventory0Ids)] = { FIRST_LIST_ID }, counts[sizeof(ids)] = { 7 };
+    MenuContext_42C without;
+    setupItemListSwap("Item page's hint", NULL, 0, ids, counts);
+    menuSquare = 7;
+    promptSwap = 0;
+    setupItemMenuSelection(ITEM_CURSOR, 0);
+    without = *menu.m42C_itemMenu;
+    CHECK(!drawnHint(PC_COMFORT_ITEM));
+    /* Switching Comfort buttons on with the page open draws the hint without moving the cursor,
+     * and uploads it outside the description row (y=0x4E). */
+    itemHintUploads = 0;
+    menuComfort = 1;
+    CHECK(drawnHint(PC_COMFORT_ITEM) == 2 && hintPicture == OWN_SQUARE_PIC);
+    CHECK(itemHintUploads == 1 && itemHintUploadRect.y != 0x4E);
+    CHECK(menu.m42C_itemMenu->m1194_showSelected && !memcmp(&without, menu.m42C_itemMenu, sizeof(without)));
+    /* Switching the button scheme updates the pictured button on both buffers without moving. */
+    promptSwap = 1;
+    menu.m308_oddOrEven = 0;
+    CHECK(drawnHint(PC_COMFORT_ITEM) == 2 && hintPicture == OTHER_SQUARE_PIC);
+    menu.m308_oddOrEven = 1;
+    CHECK(drawnHint(PC_COMFORT_ITEM) == 2 && hintPicture == OTHER_SQUARE_PIC);
+    promptSwap = 0;
+    menu.m308_oddOrEven = 0;
+    CHECK(drawnHint(PC_COMFORT_ITEM) == 2 && hintPicture == OWN_SQUARE_PIC);
+    setupItemMenuSelection(ITEM_CURSOR, 0);
+    CHECK(menu.m42C_itemMenu->m1194_showSelected && !memcmp(&without, menu.m42C_itemMenu, sizeof(without)));
+    CHECK(drawnHint(PC_COMFORT_ITEM) == 2 && !drawnHint(PC_COMFORT_EQUIP));
+    setupItemMenuSelection(EMPTY_CURSOR, 0);
+    CHECK(!menu.m42C_itemMenu->m1194_showSelected && drawnHint(PC_COMFORT_ITEM) == 2);
+    menuComfort = 0;
+    CHECK(!drawnHint(PC_COMFORT_ITEM));
+    setupItemMenuSelection(EMPTY_CURSOR, 0);
+    menuComfort = 1;
+    CHECK(drawnHint(PC_COMFORT_ITEM) == 2 && hintPicture == OWN_SQUARE_PIC);
+    menuComfort = 0;
+    return 0;
 }
 
 static int runItemListSwap(void) {
@@ -2176,7 +2325,7 @@ int main(void) {
         runSkillsSwitch() || runSkillsLoop() || runSkillsThreshold() || runSkillsPercent() || runSkillsProgress() ||
         runSkillsSparseGlyphs() || runSkillsCoach() || runGoldDigits() || runItemList() || runItemListBackward() ||
         runItemListPageJumps() || runItemListSwap() || runItemListSwapCancel() ||
-        runItemSort(6) || runItemSort(7) ||
+        runItemSort(6) || runItemSort(7) || runItemHint() ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },
                           (const u8[]){ 7, 42, 0 }, (const u8[]){ 1, 1, 0 }) ||
         runItemQuantities("Item quantities across a hole", (const u8[]){ 29, 0, 20 },

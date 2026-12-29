@@ -17,22 +17,27 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "system/photo.h"
 #include "system/settings.h"
 #include "system/touch.h"
 #include "test/env.h"
 
+static int secondChosen, lineOpen, secondRequests;
+int secondTextReady(void) { return secondChosen && lineOpen; }
+void uiRequestSecondText(void) { secondRequests++; }
 static int features, toggles;
 int padCameraFeatures(void) { return features; }
 void padFirstPerson(void) { toggles++; }
-static int menuOpen, menuToggles, hotkeyPresses;
+static int menuOpen, menuToggles, hotkeyPresses, lastKey, lastMod;
 static int extrasOpen, extrasCloses;
 int uiIsOpen(void) { return menuOpen; }
 void uiRequestToggle(void) { menuToggles++; }
 int extrasIsOpen(void) { return extrasOpen; }
 void extrasRequestClose(void) { extrasCloses++; }
+void photoWant(void) { abort(); } /* the touch pad asks padHotkey */
 void padHotkey(int scancode, int mod) {
-    (void)scancode;
-    (void)mod;
+    lastKey = scancode;
+    lastMod = mod;
     hotkeyPresses++;
 }
 
@@ -109,7 +114,8 @@ static int menuMouse(Uint32 type, SDL_MouseID which, float x, float y, int held)
 
 static int isRound(int kind) {
     return (kind >= TOUCH_CROSS && kind <= TOUCH_TRIANGLE) || kind == TOUCH_MENU || kind == TOUCH_HOTKEYS ||
-           kind == TOUCH_STICK_LEFT || kind == TOUCH_STICK_RIGHT || kind == TOUCH_VIEW || kind == TOUCH_RECENTRE;
+           kind == TOUCH_STICK_LEFT || kind == TOUCH_STICK_RIGHT || kind == TOUCH_VIEW || kind == TOUCH_RECENTRE ||
+           kind == TOUCH_SECOND_TEXT;
 }
 
 /* Whether two controls' figures share a point. */
@@ -290,6 +296,7 @@ static void layoutChecks(float w, float h) {
     TouchControl cs[32];
     int n = touchControls(cs, 32, w, h);
     EXPECT(n >= 13 && n <= 32);
+    EXPECT((find(cs, n, TOUCH_SECOND_TEXT) != NULL) == secondTextReady());
     for (int i = 0; i < n; i++) {
         const TouchControl* c = &cs[i];
         EXPECTF(c->x - c->w / 2 >= 0 && c->x + c->w / 2 <= w && c->y - c->h / 2 >= 0 && c->y + c->h / 2 <= h,
@@ -297,6 +304,39 @@ static void layoutChecks(float w, float h) {
         for (int k = i + 1; k < n; k++)
             EXPECTF(!overlap(c, &cs[k]), "kinds %d and %d", c->kind, cs[k].kind);
     }
+}
+
+/* The hotkeys keep their numbers and their names. Only visible buttons
+ * count towards the width, so each row stays centred between L1 and R1. */
+static int photoRow(float w, float h, int on) {
+    static const char* const labels[] = {"Save", "Load", "Slot", "Disc", "Aspect", "Scale", "Filter", "Fill", "Photo"};
+    TouchControl cs[32];
+    int n = touchControls(cs, 32, w, h), seen = 0;
+    float first = 0, last = 0;
+    for (int i = 0; i < n; i++) {
+        const TouchControl* c = &cs[i];
+        if (c->kind != TOUCH_HOTKEY) continue;
+        CHECK(c->hotkey == seen && seen < (int)SDL_arraysize(labels));
+        CHECK(SDL_strcmp(touchHotkeyLabel(c->hotkey), labels[seen]) == 0);
+        if (!seen) first = c->x;
+        last = c->x;
+        seen++;
+        if (seen == (int)SDL_arraysize(labels) && w == W && h == H) {
+            int before = hotkeyPresses;
+            finger(SDL_EVENT_FINGER_DOWN, 0, c->x, c->y);
+            CHECK(hotkeyPresses == before);
+            finger(SDL_EVENT_FINGER_UP, 0, c->x, c->y);
+            CHECK(hotkeyPresses == before + 1 && lastKey == SDL_SCANCODE_P && lastMod == 0);
+            menuOpen = 1;
+            CHECK(menuFinger(SDL_EVENT_FINGER_DOWN, 0, c->x, c->y));
+            CHECK(menuFinger(SDL_EVENT_FINGER_UP, 0, c->x, c->y));
+            menuOpen = 0;
+            CHECK(hotkeyPresses == before + 1);
+        }
+    }
+    CHECK(seen == (int)SDL_arraysize(labels) - !on);
+    CHECK(fabsf(first + last - w) < 0.01f);
+    return 0;
 }
 
 static void settingChecks(void) {
@@ -348,6 +388,7 @@ static void settingChecks(void) {
 
 int main(void) {
     CHECK(testSetEnv("XG_SETTINGS", "none") == 0);
+    CHECK(testSetEnv("XG_PHOTO_MODE", "") == 0);
     /* settingsGet ignores empty overrides. Update SDL's environment as well as the CRT's. */
     CHECK(testSetEnv("XG_TOUCH_PAD", "") == 0);
     CHECK(testSetEnv("XG_TOUCH_PAD_LAYOUT", "") == 0);
@@ -370,6 +411,45 @@ int main(void) {
     touchSetOpacityPercent(50);
     EXPECT(touchMode() == 1 && touchShown());
     EXPECT(touchLayout() == 0);
+
+    /* Only for a line in another language. The finger belongs to the
+     * window until it lifts, with no PS1 button or further vblank needed. */
+    for (int layout = 0; layout < 2; layout++) {
+        touchSetLayout(layout);
+        float x = 0, y = 0;
+        for (int flags = 3; flags >= 0; flags--) {
+            secondChosen = flags & 1;
+            lineOpen = flags & 2;
+            TouchControl buttons[32];
+            int count = touchControls(buttons, 32, W, H);
+            const TouchControl* swap = find(buttons, count, TOUCH_SECOND_TEXT);
+            CHECK((swap != NULL) == (flags == 3));
+            int before = secondRequests;
+            if (!swap) {
+                /* Off, or nobody speaks: a finger in its place finds nothing there. */
+                finger(SDL_EVENT_FINGER_DOWN, 0, x, y);
+                EXPECT(secondRequests == before && !touchSecondTextHeld() && touchVBlank() == 0);
+                finger(SDL_EVENT_FINGER_UP, 0, x, y);
+                continue;
+            }
+            x = swap->x, y = swap->y;
+            finger(SDL_EVENT_FINGER_DOWN, 0, x, y);
+            EXPECT(secondRequests == before + 1 && touchSecondTextHeld() && touchVBlank() == 0);
+            menuOpen = 1;
+            count = touchControls(buttons, 32, W, H);
+            swap = find(buttons, count, TOUCH_SECOND_TEXT);
+            EXPECT(swap && swap->pressed);
+            EXPECT(menuFinger(SDL_EVENT_FINGER_MOTION, 0, x - 100, y) && touchSecondTextHeld());
+            EXPECT(menuFinger(SDL_EVENT_FINGER_UP, 0, x, y) && !touchSecondTextHeld());
+            count = touchControls(buttons, 32, W, H);
+            EXPECT(!find(buttons, count, TOUCH_SECOND_TEXT));
+            menuOpen = 0;
+            finger(SDL_EVENT_FINGER_DOWN, 0, x, y);
+            finger(SDL_EVENT_FINGER_CANCELED, 0, x, y);
+            EXPECT(!touchSecondTextHeld() && secondRequests == before + 2);
+        }
+    }
+    secondChosen = lineOpen = 1; /* on in all that follows */
 
     /* ---- the layouts, on phones, tablets and a square ---- */
     static const float screens[][2] = {{2400, 1080}, {1920, 1080}, {1280, 800}, {1024, 768},
@@ -437,8 +517,12 @@ int main(void) {
     EXPECT(touchVBlank() == 0);
     finger(SDL_EVENT_FINGER_DOWN, 0, lx + reach, ly);
     EXPECT(touchVBlank() == B_RIGHT);
+    EXPECT(touchStick().directions == B_RIGHT && !touchStick().dpad);
+    EXPECT(fabsf(touchStick().x - 1) < 0.001f && fabsf(touchStick().y) < 0.001f);
     finger(SDL_EVENT_FINGER_MOTION, 0, lx + reach * 0.7f, ly - reach * 0.7f);
+    EXPECT(touchButtonHeld("up") && touchStick().directions == B_RIGHT); /* only the vblank samples */
     EXPECT(touchVBlank() == (B_RIGHT | B_UP));
+    EXPECT(fabsf(touchStick().x - 0.7f) < 0.001f && fabsf(touchStick().y + 0.7f) < 0.001f);
     finger(SDL_EVENT_FINGER_MOTION, 0, lx, ly - reach);
     EXPECT(touchVBlank() == B_UP);
     finger(SDL_EVENT_FINGER_MOTION, 0, lx - reach * 0.7f, ly + reach * 0.7f);
@@ -466,6 +550,11 @@ int main(void) {
     finger(SDL_EVENT_FINGER_DOWN, 0, dpad->x, dpad->y + dpad->h * 0.4f);
     finger(SDL_EVENT_FINGER_DOWN, 1, cross->x, cross->y);
     EXPECT(touchVBlank() == (B_DOWN | B_CROSS));
+    EXPECT(touchStick().dpad == B_DOWN && !touchStick().directions && !touchStick().x && !touchStick().y);
+    finger(SDL_EVENT_FINGER_DOWN, 2, lx, ly + reach);
+    EXPECT(touchVBlank() == (B_DOWN | B_CROSS));
+    EXPECT(touchStick().dpad == B_DOWN && touchStick().directions == B_DOWN);
+    finger(SDL_EVENT_FINGER_UP, 2, lx, ly + reach);
     finger(SDL_EVENT_FINGER_UP, 0, dpad->x, dpad->y + dpad->h * 0.4f);
     EXPECT(touchVBlank() == B_CROSS);
     finger(SDL_EVENT_FINGER_UP, 1, cross->x, cross->y);
@@ -715,13 +804,20 @@ int main(void) {
         n = touchControls(cs, 32, W, H);
         EXPECT(find(cs, n, TOUCH_HOTKEY) != NULL);
     }
-    for (int layout = 0; layout < 2; layout++) {
-        touchSetLayout(layout);
-        for (unsigned s = 0; s < sizeof screens / sizeof screens[0]; s++) {
-            snprintf(context, sizeof context, "row open, layout %d on %.0f x %.0f", layout, screens[s][0], screens[s][1]);
-            layoutChecks(screens[s][0], screens[s][1]);
+    CHECK(!photoModeOn());
+    for (int on = 0; on <= 1; on++) {
+        photoModeSet(on);
+        for (int layout = 0; layout < 2; layout++) {
+            touchSetLayout(layout);
+            for (unsigned s = 0; s < SDL_arraysize(screens); s++) {
+                snprintf(context, sizeof context, "row open, photo %d, layout %d on %.0f x %.0f", on, layout,
+                         screens[s][0], screens[s][1]);
+                layoutChecks(screens[s][0], screens[s][1]);
+                CHECK(!photoRow(screens[s][0], screens[s][1], on));
+            }
         }
     }
+    photoModeSet(0);
     context[0] = '\0';
 
     /* ---- display cutouts: a camera hole at the middle of a short edge (as the Pixel 10 Pro XL's
@@ -762,6 +858,88 @@ int main(void) {
         }
     }
     context[0] = '\0';
+    /* ---- hotkey row open under display cutouts (left, right, top, both sides) ---- */
+    {
+        static const float rowScreens[][2] = {{1024, 768}, {2400, 1080}, {2340, 1080}};
+        static const int rowSizes[] = {75, 100, 150};
+        static const char* const rowHoles[] = {
+            "0.010,0.46,0.034,0.08", "0.956,0.46,0.034,0.08", "0.44,0,0.12,0.06",
+            "0.010,0.46,0.034,0.08;0.956,0.46,0.034,0.08",
+            "0,0.13,0.10,0.09", "0.90,0.13,0.10,0.09",
+        };
+        static const float rowBoxes[][2][4] = {
+            {{0.010f, 0.46f, 0.044f, 0.54f}}, {{0.956f, 0.46f, 0.990f, 0.54f}},
+            {{0.44f, 0.0f, 0.56f, 0.06f}},
+            {{0.010f, 0.46f, 0.044f, 0.54f}, {0.956f, 0.46f, 0.990f, 0.54f}},
+            {{0.0f, 0.13f, 0.10f, 0.22f}}, {{0.90f, 0.13f, 1.00f, 0.22f}},
+        };
+        testSetEnv("XG_TOUCH_CUTOUT", "");
+        SDL_Event changed;
+        SDL_zero(changed);
+        changed.type = SDL_EVENT_WINDOW_SAFE_AREA_CHANGED;
+        touchInputSeen(&changed);
+        touchVBlank();
+        touchSetLayout(0);
+        touchSetSizePercent(100);
+        n = touchControls(cs, 32, W, H);
+        const TouchControl* toggle = find(cs, n, TOUCH_HOTKEYS);
+        CHECK(toggle != NULL);
+        finger(SDL_EVENT_FINGER_DOWN, 0, toggle->x, toggle->y);
+        finger(SDL_EVENT_FINGER_UP, 0, toggle->x, toggle->y);
+        for (unsigned k = 0; k < SDL_arraysize(rowHoles); k++) {
+            testSetEnv("XG_TOUCH_CUTOUT", rowHoles[k]);
+            touchInputSeen(&changed);
+            touchVBlank();
+            for (int photo = 0; photo <= 1; photo++) {
+                photoModeSet(photo);
+                for (int layout = 0; layout < 2; layout++) {
+                    touchSetLayout(layout);
+                    for (unsigned z = 0; z < SDL_arraysize(rowSizes); z++) {
+                        touchSetSizePercent(rowSizes[z]);
+                        for (unsigned sc = 0; sc < SDL_arraysize(rowScreens); sc++) {
+                            float sw = rowScreens[sc][0], sh = rowScreens[sc][1];
+                            snprintf(context, sizeof context,
+                                     "row open cutout %s, photo %d layout %d size %d on %.0f x %.0f", rowHoles[k], photo,
+                                     layout, rowSizes[z], sw, sh);
+                            layoutChecks(sw, sh);
+                            n = touchControls(cs, 32, sw, sh);
+                            int hotCount = 0;
+                            float rowY = -1, prevRight = -1;
+                            for (int i = 0; i < n; i++) {
+                                for (int b = 0; b < 2 && rowBoxes[k][b][2] > 0; b++) {
+                                    const float* c = rowBoxes[k][b];
+                                    EXPECTF(!onRect(&cs[i], c[0] * sw, c[1] * sh, c[2] * sw, c[3] * sh),
+                                            "kind %d at %.0f,%.0f on the cutout", cs[i].kind, cs[i].x, cs[i].y);
+                                }
+                                if (cs[i].kind == TOUCH_HOTKEY) {
+                                    if (rowY < 0) rowY = cs[i].y;
+                                    EXPECTF(fabsf(cs[i].y - rowY) < 0.01f, "hotkey %d misaligned y", cs[i].hotkey);
+                                    EXPECTF(cs[i].x - cs[i].w / 2 > prevRight, "hotkey %d overlapped previous",
+                                            cs[i].hotkey);
+                                    prevRight = cs[i].x + cs[i].w / 2;
+                                    hotCount++;
+                                }
+                            }
+                            EXPECT(hotCount == 8 + photo);
+                        }
+                    }
+                }
+            }
+        }
+        photoModeSet(0);
+        testSetEnv("XG_TOUCH_CUTOUT", "");
+        touchInputSeen(&changed);
+        touchVBlank();
+        touchSetLayout(0);
+        touchSetSizePercent(100);
+        n = touchControls(cs, 32, W, H);
+        toggle = find(cs, n, TOUCH_HOTKEYS);
+        CHECK(toggle != NULL);
+        finger(SDL_EVENT_FINGER_DOWN, 0, toggle->x, toggle->y);
+        finger(SDL_EVENT_FINGER_UP, 0, toggle->x, toggle->y);
+    }
+    context[0] = '\0';
+
     /* the Pixel's hole, a little lower, on the stick layout's D-pad arm: it moves (so the checks above
      * are not met by chance) and clears it */
     {

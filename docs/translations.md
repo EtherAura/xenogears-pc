@@ -16,7 +16,7 @@ patched with Perfect Works Build plays too: see
 ## Choose a translation
 
 In downloads newer than v2026.11.39, the first page of the first-launch setup,
-**Discs and languages**, has every language choice: **Game text language**,
+**Discs and languages**, lets you choose **Game text language**,
 **Movie language** and its subtitle settings, and **Battle voices**. **Starting
 disc** is the disc a new game starts on; loading a save from the other disc
 puts that disc in by itself. Put a translation's discs,
@@ -139,6 +139,39 @@ narration, battle command and status labels with Japanese discs too. These
 results use a development build newer than v2026.11.39 (Original engine,
 Linux x86-64).
 
+## Two languages at once
+
+Open **F1 → Language & text → Language** and choose **Second language**
+under **Game text language**. It starts off. You can use the other release's
+disc image, a text pack or a patched copy of your disc saved under **Text
+images**. The game and the second language share one pair of text images,
+so you can choose them here only when the game is using none.
+
+While someone speaks in a room or in battle, or a place name appears on
+the world map, hold R2, T on the keyboard or the A/ア button on the touch
+pad. The same line or place name appears in the same window in your second
+language. The game waits and long lines turn their pages automatically; Left and
+Right turn them by hand.
+Let go to return to the game's language. If the line is missing or the
+room differs between releases, the original stays on screen. This feature
+is unavailable in online matches.
+
+To **swap the two languages**, hold Select and press Triangle, or press
+Ctrl+T. You can do this between lines too. A note shows the new language.
+The game saves both choices in F1. Press again to swap back. Dialogue
+changes by the next line. Reopen the game menu or start a new battle to
+see the new labels. On **Custom**, only the kinds of text that share the
+dialogue's source change. Swapping is also unavailable during an online
+session.
+
+To change the controls in `settings.ini`, use `text_second_key` and
+`text_second_button` for one line, or `text_swap_key` and `text_swap_button`
+to swap the languages. For a key, use a name like `T` or `Ctrl+T`. For a
+button, use `l1`, `r1`, `l2`, `r2` or `select`, or join them with `+`.
+The swap also accepts `triangle` and defaults to `select+triangle`.
+Set any of these controls to `none` to disable it. Choose a shortcut you
+don't already use for another action.
+
 ## Playing a patched disc directly
 
 You can also start the game from the patched discs themselves: choose them
@@ -166,10 +199,13 @@ picture. This happens the first time those discs are used, so a choice you
 make afterwards stays. Starting from other discs again restores your earlier
 choices.
 
-Online play works with a translation either way. Each player sees their own
-text, and players with different translations play together. A mod that
-changes the game itself, such as Perfect Works, plays online only against the
-same disc image.
+During an online session, conversations come from each player's own disc
+so that both players can answer questions at the same time. All other
+text stays in the chosen language.
+You can use a disc with a translation patched in. If the two discs have
+different dialogue timing, use the same image on both sides. A mod that
+changes the game itself, such as Perfect Works, requires the same image.
+After the match your chosen text and both language shortcuts work again.
 
 ## Perfect Works Build
 

@@ -11,6 +11,9 @@
 #include "pollhost.h"
 #include "main/game_state.h"
 #include "pc_gameplay.h"
+#ifdef PLATFORM_PC
+#include "pc_heromenu.h"
+#endif
 #include "main/dialog.h"
 #include "pc_perfectworks.h"
 #include "pc_pwrules.h"
@@ -1378,6 +1381,12 @@ s32 runGearShopBuyMenu(u8 group, u8 isPart) {
         gMenuContext->m1E60_shopItemKinds[i] = group * 3 + gMenuContext->m338_currentSelectedSubMenuEntry;
     }
     numEntries = gearShopStockCounts[group * 3 + gMenuContext->m338_currentSelectedSubMenuEntry];
+#ifdef PLATFORM_PC
+    if (pcHeroMenuOpen()) {
+        numEntries = pcHeroShopList(gearShopGearId, gMenuContext->m338_currentSelectedSubMenuEntry, gMenuContext->m1E30_shopItemIds,
+                                    gMenuContext->m1E60_shopItemKinds);
+    }
+#endif
     gMenuContext->m350_mainMenu->m1192_dimmed = 1;
     allocMenuPointerGlyph(0);
     while (running) {

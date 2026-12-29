@@ -185,11 +185,22 @@ unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...)
     if (!heldRewind.enabled) notReached("presentNoticeInTurn");
     return 0;
 }
+static int refusedNoticeAccept, refusedNoticeCalls;
+static char refusedNoticeText[128];
+static const char* refusedWhy;
 void presentNoticeText(const char* text, const char* why) {
     (void)why;
+    if (refusedNoticeAccept) {
+        refusedNoticeCalls++;
+        snprintf(refusedNoticeText, sizeof refusedNoticeText, "%s", text != NULL ? text : "");
+        return;
+    }
     if (!heldRewind.enabled) notReached("presentNoticeText");
     if (!strcmp(text, "Rewind reached its oldest moment")) heldRewind.oldestNotices++;
 }
+static int rewindCombo, waitingForGuest, stubDebugMenu;
+int padRewindComboHeld(void) { return rewindCombo; }
+int portDebugMenuActive(void) { return stubDebugMenu; }
 SDL_Scancode padKey(int button, int slot) {
     (void)button;
     (void)slot;
@@ -201,8 +212,12 @@ void padPumpEvents(void) {
     heldRewind.pumps++;
 }
 int stateAvailable(const char** why) {
-    (void)why;
-    if (!dueCaptureEnabled && !heldRewind.enabled) notReached("stateAvailable");
+    if (!dueCaptureEnabled && !heldRewind.enabled && refusedWhy == NULL) notReached("stateAvailable");
+    if (waitingForGuest || refusedWhy != NULL) {
+        if (why) *why = refusedWhy;
+        return 0;
+    }
+    if (why) *why = NULL;
     return 1;
 }
 int stateListChunks(const StateChunkRef** chunks, int* count, int late) {
@@ -1021,6 +1036,7 @@ static int checkIntervalResetAndDisable(void) {
     }
     rewindSetOn(0);
     CHECK(!cfg.on && !packing.active && !packing.hasDelta && !packing.step.packed);
+    CHECK(!rewindWaitsForSelect());
     CHECK(!pend.active && !run.haveCapture && ring.count == 0 && ring.bytes == 0);
     CHECK(!img.valid && !img.count && !img.bytes && !img.c && !img.refs);
 
@@ -1215,6 +1231,7 @@ static int checkScriptVblankRange(void) {
     captureChunks = &chunk;
     captureCount = 1;
     dueCaptureEnabled = 1;
+    CHECK(rewindWaitsForSelect());
     for (int i = 0; i < 2; i++) {
         chunk.data = payloads[i];
         captureVblank = i;
@@ -1506,10 +1523,39 @@ static int checkCadenceAfterHeldRelease(void) {
 
     harness.parsed = 1; /* Keep XG_REWIND_AT inactive. */
     hold.read = 1;
+    dueCaptureEnabled = 1;
+    /* A guest never connects. A chord pressed while states were
+     * unavailable must not rewind the host on the first available frame. */
+    waitingForGuest = rewindCombo = 1;
+    CHECK(rewindWanted(108) == 0);
+    waitingForGuest = 0;
+    CHECK(rewindWanted(109) == 0);
+    rewindCombo = 0;
+    CHECK(rewindWanted(109) == 0);
+    rewindCombo = 1;
+    CHECK(rewindWanted(109) == REWIND_BACK);
+    waitingForGuest = 1;
+    CHECK(rewindWanted(109) == 0);
+    rewindCombo = 0;
+    CHECK(rewindWanted(109) == 0);
+    waitingForGuest = 0;
+    rewindCombo = 1;
+    CHECK(rewindWanted(109) == REWIND_BACK); /* released during the wait, pressed on return */
+    /* Close Photo mode with Select and the zoom trigger still down.
+     * Only a fresh press may start going back through that same history. */
+    rewindPhotoEnd();
+    CHECK(rewindWanted(108) == 0);
+    CHECK(rewindWanted(109) == 0);
+    rewindCombo = 0;
+    CHECK(rewindWanted(109) == 0);
+    rewindCombo = 1;
+    CHECK(rewindWanted(109) == REWIND_BACK);
+    rewindCombo = 0;
+    CHECK(ring.count == 1 && run.lastCapture == 108);
+
     hold.at = 109;
     hold.frames = 2;
     heldRewind.enabled = 1;
-    dueCaptureEnabled = 1;
     captureVblank = 109;
     int request = rewindWanted(hwVSyncCount());
     CHECK(request == REWIND_BACK);
@@ -1602,6 +1648,82 @@ static int checkWrappedRingGrowth(void) {
     memset(&ring, 0, sizeof(ring));
     cfg.seconds = seconds;
     cfg.interval = interval;
+    return 0;
+}
+
+static int checkRefusedNotice(void) {
+    static const char debugMsg[] = "Save states are off in the Debug menu";
+    static const char onlineMsg[] = "Save states are off during an online session";
+    static const char keptMsg[] = "Save states are off while your game is suspended for an extra mode";
+    rewindReset();
+    cfg.loaded = 1;
+    cfg.on = 1;
+    harness.parsed = 1;
+    hold.read = 1;
+    dueCaptureEnabled = 1;
+    refusedNoticeAccept = 1;
+    refusedNoticeCalls = 0;
+    refusedNoticeText[0] = '\0';
+
+    /* Online, waiting for a guest, and kept extra modes must NOT show a rewind
+     * notice (Select+L2 is used there for zoom/overlays), while still setting
+     * waitRelease so a hold begun while off does not rewind on return. */
+    const char* const silentReasons[] = {onlineMsg, onlineMsg, keptMsg, keptMsg};
+    const int silentDebug[] = {0, 0, 0, 1};
+    for (int i = 0; i < 4; i++) {
+        stubDebugMenu = silentDebug[i];
+        refusedWhy = silentReasons[i];
+        rewindCombo = 1;
+        CHECK(rewindWanted(90 + (uint32_t)i) == 0 && refusedNoticeCalls == 0);
+        CHECK(run.waitRelease == 1);
+        rewindCombo = 0;
+        CHECK(rewindWanted(95 + (uint32_t)i) == 0 && refusedNoticeCalls == 0);
+        CHECK(run.waitRelease == 0);
+    }
+
+    /* Debug menu: idle shows no notice, and Select is not held back for rewind. */
+    stubDebugMenu = 1;
+    refusedWhy = debugMsg;
+    rewindCombo = 0;
+    CHECK(!rewindWaitsForSelect());
+    CHECK(rewindWanted(100) == 0 && refusedNoticeCalls == 0);
+
+    /* Holding Rewind in the Debug menu notifies once per press, not on every frame. */
+    rewindCombo = 1;
+    CHECK(rewindWanted(101) == 0 && refusedNoticeCalls == 1 && !strcmp(refusedNoticeText, debugMsg));
+    CHECK(run.waitRelease == 1);
+    CHECK(rewindWanted(102) == 0 && refusedNoticeCalls == 1);
+
+    /* Release and press again notifies once more. */
+    rewindCombo = 0;
+    CHECK(rewindWanted(103) == 0 && refusedNoticeCalls == 1);
+    rewindCombo = 1;
+    CHECK(rewindWanted(104) == 0 && refusedNoticeCalls == 2);
+
+    /* Photo mode closing while Rewind is still held does not double-notify. */
+    rewindPhotoEnd();
+    CHECK(rewindWanted(105) == 0 && refusedNoticeCalls == 2);
+    rewindCombo = 0;
+    CHECK(rewindWanted(106) == 0 && refusedNoticeCalls == 2);
+    rewindCombo = 1;
+    CHECK(rewindWanted(107) == 0 && refusedNoticeCalls == 3);
+
+    /* Turning rewind off suppresses notices. */
+    cfg.on = 0;
+    CHECK(rewindWanted(108) == 0 && refusedNoticeCalls == 3);
+    cfg.on = 1;
+    rewindCombo = 0;
+
+    /* Once states are available again, rewind captures normally. */
+    stubDebugMenu = 0;
+    refusedWhy = NULL;
+    refusedNoticeAccept = 0;
+    CHECK(rewindWaitsForSelect());
+    CHECK(rewindWanted(109) == REWIND_CAPTURE);
+    dueCaptureEnabled = 0;
+    memset(&hold, 0, sizeof(hold));
+    memset(&harness, 0, sizeof(harness));
+    rewindReset();
     return 0;
 }
 
@@ -1703,6 +1825,7 @@ int main(int argc, char** argv) {
     if (checkHeldRewindDamagedStep()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkCaptureAtDueVblank()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkCadenceAfterHeldRelease()) return 1;
+    if (checkRefusedNotice()) return 1;
     rewindReset();
     /* Shutdown may encounter a just-started job and is idempotent before
      * SDL_Quit; the registered exit handler will run once more afterward. */

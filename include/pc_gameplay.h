@@ -4,7 +4,8 @@
 #ifdef PLATFORM_PC
 #include <common.h>
 
-/* Square sorts the Item page (XG_MENU_COMFORT, off by default). */
+/* Comfort buttons (menu_comfort, off by default): Square sorts the Item page and takes the strongest
+ * weapon on the Equipment page. */
 int pcGameplayMenuComfort(void);
 /* The caller owns the fractional countdown tick in its overlay, so reset
  * and extras sandboxes keep independent encounter clocks. No random draws. */
@@ -55,7 +56,7 @@ int pcGameplayEnemyScriptValue(int slot, int kind, int field, int value, int rea
  * (chained: requested by battle event op 0x24). */
 void pcGameplayRandomBattle(int config);
 void pcGameplayBattleStart(int config, int chained);
-/* A random battle's music (XG_BATTLE_MUSIC): 0 the game's, 1 the area's song
+/* A random battle's music (battle_music): 0 the game's, 1 the area's song
  * goes on; always 0 online. pcFieldBattleMusic (port/src/game/main/battlemusic.c)
  * gives the song for a room's random battle that would play id: the loaded
  * one when it is a song that can be heard and the second resident sample bank
@@ -71,10 +72,11 @@ int pcFieldBattleMusic(int id);
 int pcWorldBattleMusicKeep(void);
 int pcWorldMusicKept(void);
 void pcWorldMusicRaise(void);
-/* Who acts next in battle (XG_TURN_ORDER, include/pc_turnorder.h): 1 on, 0 off
- * and always online. pcGameplayTurnBegan, asked once a picture with the slot
- * of the one who acts (-1 between turns), is 1 in a turn's first picture. */
+/* Turn order: how many places to show (0 when off, online or in versus).
+ * Always is 1 for mode 2, which shows the column without a press of Select. */
 int pcGameplayTurnOrder(void);
+int pcGameplayTurnOrderAlways(void);
+/* Once a picture with the slot of the one who acts (-1 between turns), 1 in a turn's first picture. */
 int pcGameplayTurnBegan(int acting);
 /* What a score is, by its own name (port/src/game/main/songkind.c). */
 enum {
@@ -95,6 +97,7 @@ unsigned int pcGameplayGold(unsigned int amount);
  * progress, the setting's share of increment with a carried remainder. */
 unsigned int pcGameplayDeathblowPractice(unsigned int character, unsigned int combo, unsigned int progress,
                                          unsigned int increment);
+int pcGameplayDeathblowLearning(void);
 /* Attacks left at the current rate and carry, or -1 if practice cannot
  * reach need. Asking leaves the next attack's carry alone. */
 int pcGameplayDeathblowUses(unsigned int loadout, unsigned int combo, unsigned int progress,
@@ -178,6 +181,8 @@ int pcCheatShielded(int entity);
  * pcFieldRunHeld whether the character runs this frame. */
 int pcGameplayAutoRun(void);
 int pcFieldRunHeld(void);
+/* XG_STICK_WALK (0 off, 1 and 2 enable the round dead zone). Off online. */
+int pcGameplayStickWalk(void);
 /* Open equipment lists show eight rows. first and last are the first
  * visible line and its maximum, independent of the cursor row. */
 int pcGameplayEquipPagesSetting(void);
@@ -186,15 +191,18 @@ int pcGameplayEquipPages(void);
 s32 pcListPage(s32 first, s32 last, s32 button);
 /* The optional on-foot Party Change shortcut is always off online. */
 int pcGameplayPartyChangeAnywhere(void);
+void pcGameplayPartyChangeUnavailable(void);
 /* Raw port 1 before Select filtering, over all vblanks of a native field frame.
  * buttons is their union, released the buttons let go within the frame, and
- * chorded the buttons held alongside another button or camera input at least once. */
+ * chorded the buttons claimed by a shortcut or held alongside another
+ * button or camera input at least once. */
 typedef struct {
     unsigned short first, last, buttons, released, chorded;
     unsigned int elapsed; /* vblanks since the last button change in this frame, capped at INT_MAX */
     int sampled, cameraInUse;
 } PcPartyChangeInput;
 PcPartyChangeInput pcPadTakePartyChangeInput(void);
+void pcFieldPartyScriptSize(int bytes);
 void pcFieldPartyChangeReset(void);
 void pcFieldPartyChangeTick(void);
 /* True while the shortcut still owns the Party Change request. */

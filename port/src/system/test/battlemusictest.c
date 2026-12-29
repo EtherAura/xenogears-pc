@@ -1,4 +1,4 @@
-/* A random battle that keeps the area's song (XG_BATTLE_MUSIC): what a score
+/* A random battle that keeps the area's song (battle_music): what a score
  * is by its name (port/src/game/main/songkind.c), when a room's or the world
  * map's song goes on, and the copy the world map leaves (battlemusic.c), with
  * small scores made here in the game's own sound driver. */
@@ -7,16 +7,18 @@
 #include "common.h"
 #include "main/sound.h"
 #include "pc_gameplay.h"
+#include "system/gameplay.h"
+#include "system/settings.h"
 #include "test/env.h"
 
 static int checks;
 #include "test/check.h"
 
-/* gameplay.c asks (weak there): an online session holds the switch off. */
+/* gameplay.c asks (weak there): an online session holds the setting off. */
 static int online;
 int netplayActive(void) { return online; }
 
-static int switchCases(void) {
+static int settingCases(void) {
     static const struct {
         const char* text;
         int mode;
@@ -25,11 +27,13 @@ static int switchCases(void) {
     CHECK(pcGameplayBattleMusic() == 0); /* unset */
     for (unsigned c = 0; c < sizeof(cases) / sizeof(*cases); c++) {
         testSetEnv("XG_BATTLE_MUSIC", cases[c].text);
+        CHECK(pcGameplayBattleMusicSetting() == cases[c].mode);
         CHECK(pcGameplayBattleMusic() == cases[c].mode);
     }
     testSetEnv("XG_BATTLE_MUSIC", "1");
     online = 1;
     CHECK(pcGameplayBattleMusic() == 0);
+    CHECK(pcGameplayBattleMusicSetting() == 1); /* the menu shows the player's choice */
     online = 0;
     CHECK(pcGameplayBattleMusic() == 1);
     return 0;
@@ -637,8 +641,18 @@ static int worldBackCases(void) {
 }
 #endif
 
+/* The row's choice. Last: a stored choice takes the place of XG_BATTLE_MUSIC, which the cases above set. */
+static int storedCases(void) {
+    testSetEnv("XG_BATTLE_MUSIC", "0");
+    pcGameplaySetBattleMusic(1);
+    CHECK(pcGameplayBattleMusic() == 1 && settingsInt("battle_music", 0) == 1);
+    pcGameplaySetBattleMusic(2); /* no such choice: the game's */
+    CHECK(pcGameplayBattleMusic() == 0 && settingsInt("battle_music", 1) == 0);
+    return 0;
+}
+
 int main(void) {
-    CHECK(switchCases() == 0);
+    CHECK(settingCases() == 0);
 #ifndef _WIN32
     CHECK(kindCases() == 0);
     CHECK(musicCases() == 0);
@@ -648,6 +662,7 @@ int main(void) {
     CHECK(worldRaiseCases() == 0);
     CHECK(worldBackCases() == 0);
 #endif
+    CHECK(storedCases() == 0);
     printf("battlemusic: %d checks passed\n", checks);
     return 0;
 }

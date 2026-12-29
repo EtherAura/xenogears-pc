@@ -2386,7 +2386,12 @@ void setupGearTurnState(u8 idx) {
     if (e->m0_base.mA0_gearNum == 3) {
         chance = 0;
     }
+#ifdef PLATFORM_PC
+    /* A ready-made party can have this Gear before the event that allows the infinity level: no chance then either. */
+    if (e->m0_base.mA0_gearNum == 15 && (gameState.m22B6_gameFlags & 0x4000)) {
+#else
     if (e->m0_base.mA0_gearNum == 15) {
+#endif
         chance = 99;
     }
     if (chance >= 100) {
@@ -2523,7 +2528,12 @@ void loadBillyAmmo(u8 id, u8 slot) {
 
 s32 tryToEscape(u8 entity) { /* the callers pass the current entity; unused */
     pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index = 0;
+#ifdef PLATFORM_PC
+    /* Keep the usual draw even when practice guarantees an escape. */
+    if (rand() % 100 < 50 || pcArenaPractice()) {
+#else
     if (rand() % 100 < 50) {
+#endif
         transferCharStatsBackToField();
         return 1;
     }

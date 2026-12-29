@@ -240,6 +240,26 @@ static void figureRoom(void) {
     gpuShutdown();
 }
 
+/* A fine turn portrait has the same treatment as a HUD quad shifted right.
+ * Its cached fractions, like GTE corners, belong to this draw alone. */
+static void turnPortrait(void) {
+    OTag box = 0;
+    situation = MARGINS;
+    play();
+    widePacketsDone();
+    pcWideSetMode(PC_WIDE_BATTLE);
+    pcTurnBoxPrim(&box, 0, 1, 2, 0);
+    const WidePacket* p = widePacket(&box);
+    EXPECT(p && p->dx == pcWideView && !p->flags && p->classified && p->texClass == PC_TEX_BATTLE_HUD);
+    EXPECT(p && p->geometry == PC_GEOMETRY_ONLY && p->turnBox);
+    EXPECT(p && !p->turnLeft && p->turnTop == 1 && p->turnRight == 2 && !p->turnBottom);
+    hostileTake(wideStateIo);
+    EXPECT(hostileLoad(wideStateIo, 0));
+    p = widePacket(&box);
+    EXPECT(p && p->geometry == PC_GEOMETRY_ONLY && !p->turnBox);
+    gpuShutdown();
+}
+
 int main(void) {
     for (situation = 0; situation < SITUATIONS; situation++) {
         play();
@@ -267,6 +287,7 @@ int main(void) {
         gpuShutdown();
     }
     figureRoom();
+    turnPortrait();
     printf("widehostiletest: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

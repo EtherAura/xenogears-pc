@@ -14,10 +14,15 @@
 #include "main/memory.h"
 #include "battle/battle.h"
 #include "battle_fx_screen_ripple/battle_fx_screen_ripple.h"
+#include "pc_modelportrait.h"
+#include "pc_perfectworks.h"
+#include "pc_pwbattle.h"
+#include "pc_turnorder.h"
 
 u8 pcScratchpad[0x400];
 GameState gameState;
 BattleBss_800CCCE8 battleEntities;
+BattleBss_800C48E8 performAttackSub3_var0;
 BattleBss_800D2DCC isBattleSlotFilled;
 sBattleVisualEntity battleVisualEntities[11];
 sApStruct apConfigArray[11];
@@ -29,9 +34,11 @@ BattleBss_800CCCE8* pBattleEntities = &battleEntities;
 static sBattleVar0 var0;
 static sBattleVar1 var1;
 static sBattleVar2 var2;
+static sBattleRenderStruct2 render2;
 sBattleVar0* battleVar0 = &var0;
 sBattleVar1* battleVar1 = &var1;
 sBattleVar2* battleVar2 = &var2;
+sBattleRenderStruct2* pBattleRenderStruct2 = &render2;
 u8 targetsPerPriority[12];
 u8 abilitySelectedTarget;
 u16 abilityTargetBitmask;
@@ -43,6 +50,7 @@ u16 party1C_InitialValues[16];
 u8 battlePartyCharacterIds[3];
 u8 previousNewBattleInputButton[2];
 u8 currentBattleMode;
+s32* pcTurnSelectVisible(void) { static s32 visible; return &visible; }
 u8 currentBattleConfig[0x20];
 u8* battleAttackNameStrings;
 u8* currentBattleSpecificStrings;
@@ -53,6 +61,7 @@ u16 updateTargetSelectionMarkerSub0_var0;
 void* battleFont;
 s32 g_playTimeInVsync;
 sBattleDialogWindow* battleDialogWindows[7];
+sBattleDialogWindow2* battleDialogWindows2[7];
 sBattleTextImage itemLabelsIds[10];
 u16 fontPalettes[16];
 BattleSlotTicks battleSlotStatusVar0;
@@ -97,7 +106,7 @@ static s32 spyFxBounds(void* data, const void* args, s32 n) { (void)data, (void)
 static s32 spyFxModel(void* data, s32 op, s32 arg) { (void)data, (void)op, (void)arg; spyFxHits++; return 1; }
 static int rippleUpdates, rippleDraws, renderLineCalls;
 static struct {
-    int session, solo, story, opponent, knownOnly, beaten;
+    int session, solo, practice, story, opponent, knownOnly, beaten;
     int padReads, ports, readouts;
 } info = {.story = 1};
 /* The custom match a case plays: its first enemy's slot and player 2's first
@@ -112,6 +121,7 @@ static struct {
     int battle[8], battleCount;        /* the battle's strings: indices in order, calls */
     int party, partyCount;             /* gameState's: characters (bits), calls */
     int partyRendered;                 /* those rendered: characters (bits) */
+    int outside;                       /* calls with an empty slot's number */
 } names;
 #define PARTY_MARK 0x80 /* pcVersusGameText's first byte here: this and the character */
 static u8 teamNames[11];
@@ -120,8 +130,14 @@ static struct {
     int slashes;                /* one per HP or EP readout */
     POLY_FT4 (*slash[16])[2];   /* which, in order */
     int slashX[16];             /* and where: further left the longer the maximum */
-    int height;
+    int x, y, w, height;        /* the window's inner edges */
+    int lines, lineX[24], lineY[24]; /* names, "EP" and statuses, in order */
+    int moved;                  /* what goes to an edge of a wide picture */
+    int whole;                  /* what a wide picture never stretches */
 } drawn;
+static int textWidth = 24;        /* every rendered line's */
+static int namedStatuses;         /* the bits of a fighter's first status word that have a name */
+static int enemyRing, mirrorPad2; /* player 2's command rings */
 /* The tints asked for since a case began, and the last one's colour. */
 static struct {
     int calls, color;
@@ -129,6 +145,7 @@ static struct {
 int pcArenaRosterSide(int e) { return e < custom.second ? 0 : 1; }
 int pcVersusSession(void) { return info.session; }
 int pcArenaMatchSolo(void) { return info.solo; }
+int pcArenaPractice(void) { return info.practice; }
 int pcComSide(int s) { (void)s; return 1; }
 int pcComLevel(void) { return 1; }
 int pcComShow(void) { return 0; }
@@ -164,6 +181,8 @@ void pcSceneBattleReach(unsigned fighter, float middle, float nearest, float far
 int pcInterpolationBuilding(void) { return 0; }
 int interpolationEnabled(void) { return 0; }
 int pcGameplayBattle60(void) { return 0; }
+static int photoDrawing;
+int pcPhotoDrawing(void) { return photoDrawing; }
 const char* portOption(const char* name) { (void)name; return NULL; }
 int portSweepEnabled(void) { return 0; }
 void portSweepLog(const char* tag, const s32* v, s32 n) { (void)tag, (void)v, (void)n; }
@@ -182,8 +201,38 @@ s32 StoreImage(RECT* r, u32* p) { (void)r, (void)p; return 0; }
 void LoadImage(RECT* r, void* p) { (void)r, (void)p; }
 int pcGameplayEnemyInfo(void) { return info.story; }
 int pcGameplayEnemyInfoKnown(void) { return info.knownOnly; }
-int pcGameplaySelectTap(int prev, int held, int* chord) { (void)prev, (void)held, (void)chord; return 0; }
-s32 pcPadHeldRemapped(void) { info.padReads++; return 0; }
+u8 makeBattleTimeProgress;
+u8 bBattleTickMode1;
+u8 battleTickMain_var2;
+s16 spriteCallback2Var4;
+int ps1timeFrameRateOn(void) { return 0; }
+static struct {
+    int limit, always, reads, drawn, readied, logs, holds, empty;
+    u16 held;
+    PcTurnPicture last;
+} turnOrder;
+int pcGameplayTurnOrder(void) { turnOrder.reads++; return turnOrder.limit; }
+int pcGameplayTurnOrderAlways(void) { return turnOrder.always; }
+void pcTurnOrderLog(const PcTurnClock* c) { (void)c; turnOrder.logs++; }
+s32 pcTurnOrderDraw(const PcTurnPicture* p, OTag* o, s32 odd) {
+    (void)o, (void)odd;
+    turnOrder.last = *p;
+    if (p->hidden) {
+        turnOrder.readied++;
+        return 0;
+    }
+    turnOrder.drawn++;
+    return p->shown && !turnOrder.empty;
+}
+void pcTurnHold(PcTurnClock* c, u16* s) { turnOrder.holds++; if (turnOrder.held) c->entry = 7, *s = turnOrder.held; }
+s32 pcTurnNextWait(s32 agility, s32 penalty, s32 party) { (void)penalty, (void)party; return agility; }
+static int boosterFixes;
+int pcPerfectWorks(int f) { return f == PW_BOOSTER && boosterFixes; }
+int pcPerfectWorksFixes(void) { return boosterFixes; }
+s32 pwbAtbHasted(s32 s) { return boosterFixes && (battleEntities.m0_entities[s].m0_base.m84_statusFlags2[0] & 0x8000); }
+static s32 padHeld;
+int pcGameplaySelectTap(int prev, int held, int* chord) { (void)chord; return (prev & ~held & 0x100) != 0; }
+s32 pcPadHeldRemapped(void) { info.padReads++; return padHeld; }
 s32 pcPadHeldRemappedPort(s32 p) { info.ports |= 1 << p; return 0; }
 int pcVersusOpponentHpSetting(void) { return info.opponent; }
 int pcVersusPerspective(void) { return 0; }
@@ -193,7 +242,34 @@ int pcArenaRosterActive(void) { return custom.active; }
 int pcArenaRosterMixed(void) { return custom.mixed; }
 int pcArenaRosterEnemyTeams(void) { return custom.teams; }
 int pcArenaRosterFirstEnemy(void) { return custom.first; }
+const u8* pcArenaRosterPortrait(int slot, const u16** palette) { (void)slot, (void)palette; return NULL; }
+static int snapshots;
+enum { PAGE = 5, CLUT = 448 << 6 }; /* where the sprite below has its texture (320, 0) and its colours (0, 448) */
+void gpuReadVramPart(u16* dst, int x, int y, int w, int h) {
+    if (x <= 320 && x + w > 324 && y == 0 && h > 0) {
+        snapshots++;
+        dst[320 + 3] = 0x21; /* u = 12, 13: colours 1 and 2 */
+        dst[320 + 4] = 1;    /* u = 16, 17: colour 1 and clear */
+    }
+    if (x == 0 && w > 2 && y <= 448 && y + h > 448) {
+        dst[448 * 1024 + 1] = 0x4210;
+        dst[448 * 1024 + 2] = 0x001F; /* the other colour */
+    }
+}
+static struct {
+    const sLoadedMechas* asked;
+    s32 ready;
+} models;
+s32 pcModelPortrait(const sLoadedMechas* m, const u16 (*vram)[1024], u16* palette, u8* pixels, u16* cells) {
+    models.asked = m;
+    palette[7] = vram[448][1];
+    pixels[30] = 7;
+    if (cells != NULL) cells[90] = 0x8007;
+    return models.ready;
+}
 int pcVersusHudSide(void) { return custom.hudSide; }
+int pcVersusEnemyRing(void) { return enemyRing; }
+int pcVersusMirrorPad2(void) { return mirrorPad2; }
 int pcVersusRosterOpponentHud(void) { return custom.opponentHud; }
 u8* pcVersusEnemyText(int s, int k) {
     names.asked |= 1 << s;
@@ -204,21 +280,25 @@ u8* pcVersusEnemyText(int s, int k) {
 void pcVersusWord(u8* out, const char* s) { (void)s; out[0] = 0; }
 u8* getDialogParamPointer(u8* buf, s32 idx) {
     if (buf == currentBattleSpecificStrings) { /* a name, not a status */
+        if (idx >= 0x80) names.outside++; /* an empty slot's number */
         if (names.battleCount < 8) names.battle[names.battleCount] = idx;
         names.battleCount++;
     }
     return buf;
 }
 s32 renderString(u8* text, u16* img, s16 units, s32 flag) {
-    (void)img, (void)units, (void)flag;
+    (void)units, (void)flag;
+    img[0] = 2; /* a pixel of outline at its left upper corner: one rectangle */
     for (int s = 0; s < 11; s++) {
         if (text == &teamNames[s]) names.rendered |= 1 << s, names.renderedCount++;
     }
     if (text[0] & PARTY_MARK) names.partyRendered |= 1 << (text[0] & ~PARTY_MARK);
     renderLineCalls++;
-    return 24;
+    return textWidth;
 }
-void setStatusEffectMessage(u8 type, u16 flag) { (void)type, (void)flag; }
+void setStatusEffectMessage(u8 type, u16 flag) {
+    if (type == 0 && (flag & namedStatuses)) pBattleEntities->m5FC7_battleTickMain_var1 = flag;
+}
 void setGearStatusEffectMessage(u8 type, u16 mask) { (void)type, (void)mask; }
 s32 battleSetupStringInPolyFT4Large(s32 c, POLY_FT4 (*p)[2], s16 x, s16 y) {
     (void)y;
@@ -234,9 +314,23 @@ void battleSetupTextPoly(POLY_FT4* p) { (void)p; }
 void tintFT4(POLY_FT4* p, s32 a, s32 b, u8 c) { (void)p, (void)a, (void)b; tinted.calls++, tinted.color = c; }
 void battleRenderPolyArray(POLY_FT4* p, s32 n, s32 odd) { (void)p, (void)n, (void)odd; }
 void setupBattleDialogWindow(u8 idx) { (void)idx; }
-void drawBattleDialogWindow(u8 idx, u16 x, u16 y, u16 w, u16 h) { (void)idx, (void)x, (void)y, (void)w; drawn.height = h; }
-void pcTextureTextPrim(void* ot, void* p) { (void)ot, (void)p; }
-void pcWidePrim(void* p, int dx, unsigned int flags) { (void)p, (void)dx, (void)flags; }
+void drawBattleDialogWindow(u8 idx, u16 x, u16 y, u16 w, u16 h) {
+    (void)idx;
+    drawn.x = (s16)x;
+    drawn.y = y;
+    drawn.w = w;
+    drawn.height = h;
+}
+void pcTextureTextPrim(void* ot, void* p) {
+    (void)ot;
+    if (drawn.lines < 24) drawn.lineX[drawn.lines] = ((TILE*)p)->x0, drawn.lineY[drawn.lines] = ((TILE*)p)->y0;
+    drawn.lines++;
+}
+void pcWidePrim(void* p, int dx, unsigned int flags) {
+    (void)p;
+    drawn.moved += dx != 0;
+    drawn.whole += flags == PC_WIDE_NOEXTEND;
+}
 void pcTextureClass(void* p, int cls) { (void)p, (void)cls; }
 void AddPrim(void* ot, void* p) { (void)ot, (void)p; }
 
@@ -294,6 +388,15 @@ static void enemyWindow(void) {
     CHECK(info.readouts == 1 && epWidth == -1);
 
     info.solo = info.beaten = 0;
+    info.practice = 1; /* the player's own setting, including HP once beaten */
+    info.padReads = info.readouts = 0;
+    g_playTimeInVsync += 10;
+    pcBattleEnemyInfo();
+    CHECK(info.padReads == 1 && !info.ports && !info.readouts && lastDrawn == g_playTimeInVsync);
+    info.beaten = 1;
+    pcBattleEnemyInfo();
+    CHECK(info.readouts == 1);
+    info.practice = info.beaten = 0;
     info.padReads = info.readouts = 0;
     g_playTimeInVsync += 10;
     pcBattleEnemyInfo();
@@ -303,6 +406,409 @@ static void enemyWindow(void) {
     pcBattleEnemyInfo();
     CHECK(!info.padReads && info.ports == 3 && lastDrawn == g_playTimeInVsync);
     CHECK(texts[0].nameId == 3 && info.readouts == 2 && epWidth == 24);
+}
+
+/* One press of Select, over three pictures. */
+static void tapSelect(void) {
+    pcBattleEnemyInfo();
+    padHeld = 0x100;
+    pcBattleEnemyInfo();
+    padHeld = 0;
+    pcBattleEnemyInfo();
+}
+
+/* The window alone, then each combination of Enemy info and the two
+ * ways to show the column. Holding Select toggles just once. */
+static void selectToggles(void) {
+    u8 mode = currentBattleMode;
+
+    currentBattleMode = 1;
+    for (int on = 1; on <= 5; on++) {
+        info.story = on & 1;
+        turnOrder.limit = on > 1 ? 8 : 0;
+        turnOrder.always = on >= 4;
+        shown = 0;
+        for (int press = 0; press <= 4; press++) {
+            int window = info.story && (press & 1);
+            int column = turnOrder.limit && (turnOrder.always || (press & 1));
+            if (press) tapSelect();
+            turnOrder.drawn = turnOrder.readied = 0;
+            g_playTimeInVsync += 10;
+            pcBattleEnemyInfo();
+            CHECK(shown == (press & 1)); /* old states store the Select toggle alone */
+            CHECK(pcBattleSelectShown() == (window || column));
+            CHECK(turnOrder.drawn == column);
+            CHECK(turnOrder.readied == (turnOrder.limit && !column)); /* closed: only the pictures get ready */
+            CHECK((lastDrawn == g_playTimeInVsync) == window);
+        }
+    }
+    /* States made while the toggle also carried the visible bit. */
+    for (int saved = 2; saved <= 3; saved++) {
+        shown = saved;
+        pcBattleEnemyInfo();
+        CHECK(shown == (saved & 1) && pcBattleSelectShown());
+        tapSelect();
+        CHECK(shown == !(saved & 1));
+    }
+    turnOrder.always = turnOrder.readied = 0; /* closed, and before the first turn: nothing yet */
+    shown = 0;
+    makeBattleTimeProgress = 1;
+    pcBattleEnemyInfo();
+    CHECK(!turnOrder.readied);
+    makeBattleTimeProgress = 0;
+    turnOrder.always = 1;
+    /* Always alone, including the first picture of an opening list. */
+    var1.mB8_isDialogWindowInitialized2[2] = 1;
+    pcBattleEnemyInfo();
+    CHECK(!pcBattleSelectShown());
+    var1.mB8_isDialogWindowInitialized2[2] = 0;
+    var1.mC9_dialog = 1;
+    pcBattleEnemyInfo();
+    CHECK(!pcBattleSelectShown());
+    var1.mC9_dialog = 0;
+    pcBattleEnemyInfo();
+    CHECK(pcBattleSelectShown());
+    drawBattleMode1Disabled = 1;
+    CHECK(!pcBattleSelectShown());
+    drawBattleMode1Disabled = 0;
+    currentBattleMode = 2;
+    CHECK(!pcBattleSelectShown());
+    currentBattleMode = 1;
+    info.story = turnOrder.limit = turnOrder.always = 0;
+    shown = 0;
+    tapSelect();
+    CHECK(!pcBattleSelectShown()); /* both off: Select is the game's alone */
+    currentBattleMode = mode;
+}
+
+/* Two sprites in a single read, then a replacement and a new battle with the window off. */
+static void orderPortraits(void) {
+    SubSprite part = {.m4_texcoordX = 12, .m6_width = 1, .m7_height = 1, .mA_tpage = PAGE, .mC_clut = CLUT};
+    SpriteObject object = {.m30_subSprites = &part};
+    SpriteVramData vram = {0};
+    SpriteActorCore sprite = {.m20_object = &object, .m24_vramData = &vram, .m3C_x0_type = 1};
+    PcTurnPortrait pictures[PC_TURN_SLOTS] = {0};
+    SpriteActorCore** actors = battleBssBlock.m8C8C_spriteActorCores;
+    SpriteActorCore* saved3 = actors[3];
+    SpriteActorCore* saved4 = actors[4];
+    u8 filled = isBattleSlotFilled.m0_isBattleSlotFilled[4];
+
+    isBattleSlotFilled.m0_isBattleSlotFilled[4] = 1;
+    actors[3] = actors[4] = &sprite;
+    sprite.m40_draw.bits.x2_subSpriteCount = 1;
+    CHECK((turnOrder.last.fresh & 0x18) == 0x18 && !snapshots);
+    CHECK(turnOrder.last.capture(0x18, pictures) == 0x18 && snapshots == 1);
+    CHECK(pictures[3].pixels[25] == 1 && pictures[3].palette[1] == 0x4210 && pictures[4].pixels[25] == 1);
+    part.m6_width = 2; /* the stored portrait faces left */
+    CHECK(turnOrder.last.capture(8, pictures) == 8 && snapshots == 2);
+    CHECK(pictures[3].palette[pictures[3].pixels[10 * 24 + 1]] == 0x001F);
+    CHECK(pictures[3].palette[pictures[3].pixels[10 * 24 + 22]] == 0x4210);
+    sprite.mAC_x3 = 1; /* a frame with its own mirror bit */
+    CHECK(turnOrder.last.capture(8, pictures) == 8 && snapshots == 3);
+    CHECK(pictures[3].palette[pictures[3].pixels[10 * 24 + 1]] == 0x4210);
+    CHECK(pictures[3].palette[pictures[3].pixels[10 * 24 + 22]] == 0x001F);
+    part.m6_width = 0;
+    CHECK(!captureRosterPortraits(0x18, NULL) && snapshots == 3); /* the team's boxes keep ready pictures */
+    pictures[3].pixels = NULL;
+    CHECK(turnOrder.last.capture(8, pictures) == 8 && snapshots == 4 && !pictures[3].pixels);
+    pcBattleEnemyInfo();
+    CHECK(!(turnOrder.last.fresh & 0x18));
+    memset(rosterSpritePortrait, 0, sizeof rosterSpritePortrait); /* a fresh battle overlay */
+    pcBattleEnemyInfo();
+    CHECK((turnOrder.last.fresh & 0x18) == 0x18);
+    /* Half-empty source: the arena keeps the original rectangle, the order
+     * fits its ink to the square and keeps the outer pixel transparent. */
+    sprite.mAC_x3 = 0;
+    part.m6_width = 2;
+    part.m4_texcoordX = 16;
+    CHECK(captureRosterPortraits(8, NULL) == 8);
+    CHECK(rosterSpritePortrait[0].pixels[6 * 24 + 1] && !rosterSpritePortrait[0].pixels[6 * 24 + 22]);
+    CHECK(turnOrder.last.capture(8, pictures) == 8);
+    for (int i = 0; i < 24 * 24; i++) {
+        int edge = i % 24 == 0 || i % 24 == 23 || i / 24 == 0 || i / 24 == 23;
+        CHECK(pictures[3].pixels[i] == !edge);
+    }
+    /* A thin tail as long as the body should not halve the picture. */
+    u16 flat[24 * 24] = {0};
+    for (int y = 8; y < 16; y++) {
+        for (int x = 2; x < 12; x++) flat[y * 24 + x] = 1;
+    }
+    for (int x = 12; x < 23; x++) flat[12 * 24 + x] = 2;
+    frameOrderSprite(flat);
+    CHECK(flat[5 * 24 + 2] == 1 && flat[17 * 24 + 19] == 1);
+    CHECK(flat[11 * 24 + 22] == 2 && !flat[11 * 24 + 23]);
+    isBattleSlotFilled.m0_isBattleSlotFilled[4] = filled;
+    actors[3] = saved3;
+    actors[4] = saved4;
+}
+
+/* The finer picture's cells come with the small one, for one slot a call: a sprite's whole outline looking the same
+ * way, forty cells long, in the middle. */
+static void finerPortraits(void) {
+    enum { FINE = PC_TURN_FINE };
+    static u16 cells[FINE * FINE];
+    SubSprite part = {.m4_texcoordX = 12, .m6_width = 2, .m7_height = 1, .mA_tpage = PAGE, .mC_clut = CLUT};
+    SpriteObject object = {.m30_subSprites = &part};
+    SpriteVramData vram = {0};
+    SpriteActorCore sprite = {.m20_object = &object, .m24_vramData = &vram, .m3C_x0_type = 1};
+    sLoadedMechas gear = {0};
+    PcTurnPortrait pictures[PC_TURN_SLOTS] = {0};
+    SpriteActorCore** actors = battleBssBlock.m8C8C_spriteActorCores;
+    SpriteActorCore* saved3 = actors[3];
+    SpriteActorCore* saved4 = actors[4];
+    u8 filled = isBattleSlotFilled.m0_isBattleSlotFilled[4];
+    u8 small[24 * 24];
+    s32 i;
+
+    isBattleSlotFilled.m0_isBattleSlotFilled[4] = 1;
+    actors[3] = actors[4] = &sprite;
+    sprite.m40_draw.bits.x2_subSpriteCount = 1;
+    memset(rosterSpritePortrait, 0, sizeof rosterSpritePortrait);
+    CHECK(captureRosterPortraits(8, pictures) == 8);
+    memcpy(small, pictures[3].pixels, sizeof small);
+    pictures[3].cells = pictures[4].cells = cells;
+    CHECK(captureRosterPortraits(0x10, pictures) == 0x18 && pictures[3].cells == cells && !pictures[4].cells);
+    CHECK(!memcmp(small, pictures[3].pixels, sizeof small) && pictures[4].pixels);
+    for (i = 0; i < FINE * FINE; i++) {
+        s32 x = i % FINE, y = i / FINE;
+        s32 inside = x >= 4 && x < FINE - 4 && y >= FINE / 2 - 10 && y < FINE / 2 + 10; /* twice as wide as high */
+
+        CHECK(cells[i] == (!inside ? 0 : x < FINE / 2 ? 0x801F : 0xC210)); /* the second colour on the side it looks to */
+    }
+    part.m4_texcoordX = 16; /* its left half in ink: only that counts */
+    CHECK(captureRosterPortraits(0, pictures) == 8 && pictures[3].cells == cells);
+    for (i = 0; i < FINE * FINE; i++) {
+        s32 x = i % FINE, y = i / FINE;
+
+        CHECK(cells[i] == (x >= 4 && x < FINE - 4 && y >= 4 && y < FINE - 4 ? 0xC210 : 0));
+    }
+    part.m6_width = 8; /* an eighth of it: no larger than a pixel of the drawn one for a cell, so it has no holes */
+    CHECK(captureRosterPortraits(0, pictures) == 8 && pictures[3].cells == cells);
+    for (i = 0; i < FINE * FINE; i++) {
+        s32 x = i % FINE - FINE / 2, y = i / FINE - FINE / 2;
+
+        CHECK((x >= -11 && x < 11 && y >= -11 && y < 11) == (cells[i] != 0));
+    }
+    part.m4_texcoordX = 11; /* half-covered cells along its edges are no paler, only the middle ones mix */
+    part.m6_width = 3;
+    CHECK(captureRosterPortraits(0, pictures) == 8 && pictures[3].cells == cells);
+    for (i = 0; i < FINE * FINE; i++) {
+        s32 x = i % FINE;
+
+        CHECK(!cells[i] || cells[i] == (x < FINE / 2 ? 0x801F : 0xC210) || x == FINE / 2 - 1 || x == FINE / 2);
+    }
+    part.m4_texcoordX = 12;
+    part.m6_width = 2;
+    pictures[3].cells = NULL;
+    pictures[4].cells = cells;
+    CHECK(captureRosterPortraits(0, pictures) == 0x10 && pictures[4].cells == cells);
+    pictures[3].cells = cells;
+    part.m6_width = 0; /* empty: it was tried */
+    CHECK(captureRosterPortraits(0, pictures) == 8 && !pictures[3].cells);
+    CHECK(captureRosterPortraits(0, pictures) == 0x10 && !pictures[4].cells);
+    CHECK(!captureRosterPortraits(0, pictures));
+
+    battleMechas[4] = &gear; /* a sprite's small one and a model's, the finer one is the model's */
+    part.m6_width = 2;
+    models.ready = 1;
+    pictures[4].cells = cells;
+    CHECK(captureRosterPortraits(8, pictures) == 0x18 && pictures[4].cells == cells && cells[90] == 0x8007);
+    battleMechas[4] = NULL;
+    memset(rosterSpritePortrait, 0, sizeof rosterSpritePortrait);
+    isBattleSlotFilled.m0_isBattleSlotFilled[4] = filled;
+    actors[3] = saved3;
+    actors[4] = saved4;
+}
+
+/* An enemy that is a 3D model has its picture from there, one a call. A team's boxes never ask for one. */
+static void modelPortraits(void) {
+    sLoadedMechas gears[2] = {0};
+    PcTurnPortrait pictures[PC_TURN_SLOTS] = {0};
+    SpriteActorCore* saved = battleBssBlock.m8C8C_spriteActorCores[3];
+    u8 filled = isBattleSlotFilled.m0_isBattleSlotFilled[4];
+    int reads = snapshots;
+
+    isBattleSlotFilled.m0_isBattleSlotFilled[4] = 1;
+    battleBssBlock.m8C8C_spriteActorCores[3] = NULL;
+    battleMechas[3] = &gears[0];
+    battleMechas[4] = &gears[1];
+    CHECK(!captureRosterPortraits(8, NULL) && !models.asked && snapshots == reads);
+    models.ready = 1;
+    CHECK(captureRosterPortraits(0x18, pictures) == 8 && models.asked == &gears[0] && snapshots == reads + 1);
+    CHECK(pictures[3].pixels[30] == 7 && pictures[3].palette[7] == 0x4210 && pictures[3].size == PC_TURN_PICTURE);
+    CHECK(!pictures[4].pixels && !rosterSpritePortrait[1].tried && !rosterSpritePortrait[0].ready);
+    CHECK(captureRosterPortraits(0x10, pictures) == 0x10 && models.asked == &gears[1] && pictures[4].pixels[30] == 7);
+    models.ready = 0; /* nothing to draw: it was tried, there is no picture */
+    pictures[3].pixels = NULL;
+    CHECK(captureRosterPortraits(8, pictures) == 8 && !pictures[3].pixels);
+    battleMechas[3] = battleMechas[4] = NULL;
+    battleBssBlock.m8C8C_spriteActorCores[3] = saved;
+    isBattleSlotFilled.m0_isBattleSlotFilled[4] = filled;
+}
+
+static int inOrder(s32 slot) {
+    PcTurnClock clock;
+
+    pcTurnClockRead(&clock);
+    return pcTurnShown(&clock) >> slot & 1;
+}
+
+/* Who stands in the order: whoever takes turns and can be seen, with a name or without one. */
+static void whoIsInOrder(void) {
+    PcTurnClock clock;
+    sBattleEntity* e = &battleEntities.m0_entities[4];
+    u8* hidden = &battleVisualEntities[4].m3_hidden;
+    const sBattleEntity saved = *e;
+    const u8 filled = isBattleSlotFilled.m0_isBattleSlotFilled[4];
+    sMechaBone root = {0};
+    sLoadedMechas model = {.m4_bones = &root, .m60_groundY = -1072};
+
+    memset(e, 0, sizeof *e);
+    e->m0_base.m4C_HP = 450;
+    e->m0_base.m34_monsterFlags = 0x400; /* no name: the window leaves it out */
+    isBattleSlotFilled.m0_isBattleSlotFilled[4] = 1;
+    CHECK(inOrder(4) && !pcEnemyInfoListed(e, 4, 0x7F8, 1, 0, -1));
+    boosterFixes = 1;
+    e->m0_base.m84_statusFlags2[0] = 0x8000; /* Speed UP ends on the next turn */
+    e->m15C_statusTimers[4] = 1;
+    pcTurnClockRead(&clock);
+    CHECK(clock.speed[4] == 2 && clock.hasteTurns[4] == 1);
+    boosterFixes = 0;
+    e->m0_base.m84_statusFlags2[0] = e->m15C_statusTimers[4] = 0;
+    *hidden = 0x80; /* still to come on */
+    CHECK(!inOrder(4));
+    *hidden = 1; /* nobody can aim at it: a sprite stands there, a model as long as it is drawn and hasn't flown off */
+    CHECK(inOrder(4));
+    battleMechas[4] = &model;
+    root.m5C_translation[1] = -1056;
+    CHECK(!inOrder(4));
+    model.m34_visible = 1;
+    CHECK(inOrder(4));
+    root.m5C_translation[1] = -2937;
+    CHECK(!inOrder(4));
+    *hidden = model.m34_visible = 0;
+    CHECK(inOrder(4));
+    battleMechas[4] = NULL;
+    isEntityReadyForBattle[4] = 0xFF; /* it has left the battle, HP and all */
+    CHECK(!inOrder(4));
+    isEntityReadyForBattle[4] = 0;
+    e->m0_base.m4C_HP = 0; /* a helper, or fallen */
+    CHECK(!inOrder(4));
+    battleTickMain_var2 = 4; /* but it is its turn */
+    CHECK(inOrder(4));
+    battleTickMain_var2 = 0;
+    e->m0_base.m4C_HP = 450;
+    e->m0_base.m7C_statusFlags[0] = 0x80; /* its clock stands */
+    CHECK(!inOrder(4));
+    e->m0_base.m7C_statusFlags[0] = 0;
+    CHECK(inOrder(4));
+    isBattleSlotFilled.m0_isBattleSlotFilled[4] = 0;
+    CHECK(!inOrder(4));
+    isBattleSlotFilled.m0_isBattleSlotFilled[4] = filled;
+    *e = saved;
+}
+
+/* Who acts next (pcGameplayTurnOrder) on the same Select: apart from the window, never in a versus battle, and not
+ * behind a list or a dialogue. */
+static void whoActsNext(void) {
+    sBattleEntity* e = battleEntities.m0_entities;
+    sBattleEntity member = e[1];
+    s32 filled = isBattleSlotFilled.m0_isBattleSlotFilled[1];
+
+    memset(&names, 0, sizeof names);
+    battleMonsterMapping[5] = 0x80; /* nobody stands there */
+    info.session = PC_VERSUS_IN;
+    info.solo = 1; /* the boss gauntlet */
+    info.story = info.opponent = 0;
+    memset(&turnOrder, 0, sizeof turnOrder);
+    shown = 1;
+    info.padReads = 0;
+    pcBattleEnemyInfo();
+    CHECK(turnOrder.reads && !info.padReads && !turnOrder.logs && !turnOrder.drawn); /* both off: as ever */
+
+    turnOrder.limit = 1;
+    isBattleSlotFilled.m0_isBattleSlotFilled[1] = 1;
+    e[1].m0_base.m4C_HP = 5;
+    e[1].m0_base.m7C_statusFlags[0] = e[1].m0_base.m7C_statusFlags[2] = 0;
+    e[1].m15A_flags = 0;
+    g_playTimeInVsync += 10;
+    pcBattleEnemyInfo();
+    CHECK(info.padReads == 1 && turnOrder.logs == 1 && turnOrder.drawn == 1 && lastDrawn != g_playTimeInVsync);
+    CHECK((turnOrder.last.shown & 0xA) == 0xA && turnOrder.last.clock.who[3] == battleMonsterMapping[3]);
+    CHECK(turnOrder.last.limit == 1 && turnOrder.last.after == &var0.m8908_drMode[0]);
+    CHECK(turnOrder.last.portraits[1] == &var0.m818_portraits[1][var1.m83_portraitsOddOrEven]);
+    performAttackSub3_var0.m2_battleRunningVar1 = 0x40; /* escaping: the battle still draws, nobody acts */
+    pcBattleEnemyInfo();
+    CHECK(turnOrder.logs == 1 && turnOrder.drawn == 1);
+    performAttackSub3_var0.m2_battleRunningVar1 = 0;
+    e[1].m0_base.m7C_statusFlags[0] = 0x80; /* a clock that stands */
+    e[3].m0_base.m34_monsterFlags |= 0x400; /* the game has no name for it, and yet it stands there */
+    pcBattleEnemyInfo();
+    CHECK(turnOrder.drawn == 2 && (turnOrder.last.shown & 0xA) == 8);
+    e[3].m0_base.m34_monsterFlags &= ~0x400;
+
+    info.story = 1; /* and the window with it, as wide as it can be: only the column moves it from the middle */
+    info.knownOnly = 0;
+    textWidth = 140;
+    e[3].mA4_gear.m60_hp = e[3].mA4_gear.m64_maxHp = 12000;
+    e[3].m15A_flags |= 0x80;
+    turnOrder.held = 0x15; /* the turn's order, as it was when it began */
+    pcBattleEnemyInfo();
+    CHECK(turnOrder.drawn == 3 && lastDrawn == g_playTimeInVsync);
+    CHECK(turnOrder.last.shown == 0x15 && turnOrder.last.clock.entry == 7);
+    turnOrder.held = 0;
+    CHECK(drawn.w == 252 && drawn.x + drawn.w == 280);
+    turnOrder.limit = 8;
+    var1.mAD_drawGearHud = 1;
+    updateTargetSelectionMarkerSub0_var0 = 8;
+    pcBattleEnemyInfo();
+    CHECK(drawn.x + drawn.w == 280);
+    CHECK(turnOrder.last.limit == 8 && turnOrder.last.gearHud && turnOrder.last.marked == 8);
+    var1.mAD_drawGearHud = updateTargetSelectionMarkerSub0_var0 = 0;
+    var1.mB7_openMenuType = 1;
+    pcBattleEnemyInfo();
+    CHECK(2 * drawn.x + drawn.w == 320); /* no column behind a list */
+    var1.mB7_openMenuType = 0;
+    turnOrder.empty = 1; /* everyone hidden or unable to take a turn */
+    pcBattleEnemyInfo();
+    CHECK(2 * drawn.x + drawn.w == 320);
+    turnOrder.empty = 0;
+    e[3].m15A_flags &= ~0x80;
+    textWidth = 24;
+    info.story = 0;
+    var1.mB0_isDialogWindowInitialized[1] = 1;
+    pcBattleEnemyInfo();
+    var1.mB0_isDialogWindowInitialized[1] = 0;
+    shown = 0;
+    pcBattleEnemyInfo();
+    shown = 1;
+    CHECK(turnOrder.drawn == 5 && turnOrder.logs == 8);
+    fakeSandbox = 1; /* the battle viewer */
+    pcBattleEnemyInfo();
+    fakeSandbox = 0;
+    CHECK(turnOrder.drawn == 5 && turnOrder.logs == 8);
+    whoIsInOrder();
+    orderPortraits();
+    modelPortraits();
+    finerPortraits();
+
+    info.solo = 0; /* a versus battle */
+    info.opponent = 1;
+    pcBattleEnemyInfo();
+    CHECK(turnOrder.drawn == 7 && turnOrder.logs == 10 && turnOrder.holds == 10); /* in every picture, shown or not */
+    info.practice = 1;
+    info.opponent = 0;
+    e[1].m0_base.m7C_statusFlags[0] = 0;
+    pcBattleEnemyInfo();
+    CHECK(turnOrder.drawn == 8 && (turnOrder.last.shown & 2) && !(turnOrder.last.shown & ~7));
+    info.practice = 0;
+    info.solo = 1;
+    info.opponent = 0;
+    selectToggles();
+    shown = 1;
+    CHECK(!names.outside);
+    e[1] = member;
+    isBattleSlotFilled.m0_isBattleSlotFilled[1] = filled;
 }
 
 /* The window's next frame (after 1 vsync) or its first in another battle
@@ -435,17 +941,20 @@ static int rowsDrawn(int count, int epRows) {
 /* A list too tall for the window loses EP lines from the last row up, and a
  * whole row only when no EP line is left. */
 static void enemyRows(void) {
-    rowsFrame(1, 5, 2, 0); /* just fits */
+    rowsFrame(1, 5, 2, 0);
     CHECK(rowsDrawn(5, 0x3));
-    CHECK(drawn.height == 110);
+    CHECK(drawn.height == 68);
     rowsFrame(1, 5, 3, 0);
-    CHECK(rowsDrawn(5, 0x3));
-    CHECK(drawn.height == 110);
+    CHECK(rowsDrawn(5, 0x7));
+    CHECK(drawn.height == 68);
     rowsFrame(1, 5, 5, 0);
-    CHECK(rowsDrawn(5, 0x3));
-    CHECK(drawn.height == 110);
+    CHECK(rowsDrawn(5, 0x1F));
+    CHECK(drawn.height == 96);
     rowsFrame(1, 4, 4, 0);
-    CHECK(rowsDrawn(4, 0x7));
+    CHECK(rowsDrawn(4, 0xF));
+    CHECK(drawn.height == 68);
+    rowsFrame(1, 8, 8, 0);
+    CHECK(rowsDrawn(8, 0x1F));
     CHECK(drawn.height == 110);
 
     /* The one marked target, the fifth, keeps its EP. */
@@ -454,10 +963,214 @@ static void enemyRows(void) {
     CHECK(drawn.height == 40);
     CHECK(names.battleCount == 1 && names.battle[0] == 7);
 
-    /* A story battle has no EP line to drop: the eighth enemy goes. */
+    /* A story battle has no EP line to drop: where two columns don't fit, the eighth enemy goes. */
+    rowsFrame(0, 8, 8, 0);
+    CHECK(rowsDrawn(8, 0));
+    CHECK(drawn.height == 68);
+    textWidth = 52;
     rowsFrame(0, 8, 8, 0);
     CHECK(rowsDrawn(7, 0));
     CHECK(drawn.height == 110);
+    textWidth = 24;
+}
+
+/* Whether the window stands in the middle of the picture with its bottom edge there, all of it in one place. */
+static int inTheMiddle(int bottom) {
+    return drawn.x + drawn.w / 2 == 160 && drawn.y + drawn.height == bottom && !drawn.moved && drawn.whole == 1;
+}
+
+/* The same picture once more, with what the case has changed since rowsFrame. */
+static void again(void) {
+    memset(&drawn, 0, sizeof drawn);
+    nameFrame(1);
+}
+
+/* Fighter s has these of its named statuses (bits). */
+static void giveStatuses(int s, int bits) {
+    battleEntities.m0_entities[s].m0_base.m7C_statusFlags[0] = bits;
+}
+
+/* In the middle of every picture, in slot order down the first column and then the second. */
+static void windowPlace(void) {
+    static const int views[] = {0, 56, 120}; /* 4:3, 16:9, 21:9 */
+
+    for (int v = 0; v < 3; v++) {
+        pcWideView = views[v];
+        rowsFrame(0, 5, 0, 1 << 6); /* one marked target */
+        CHECK(inTheMiddle(0xBC) && drawn.w == 104 && drawn.height == 26 && rowsDrawn(1, 0));
+        for (int n = 1; n <= 5; n++) {
+            int high = (n + 1) / 2;
+            rowsFrame(0, n, 0, 0);
+            CHECK(inTheMiddle(0xBC) && drawn.height == 12 + 14 * high && drawn.w == (high < n ? 208 : 104));
+            CHECK(rowsDrawn(n, 0) && drawn.lines == n);
+            for (int i = 0; i < n; i++) {
+                int second = i >= high;
+                CHECK(drawn.lineX[i] == drawn.x + 8 + 104 * second);
+                CHECK(drawn.lineY[i] == drawn.y + 6 + 14 * (i - high * second));
+                CHECK(drawn.slashX[i] == drawn.lineX[i] + 24 + 8 + 24 + 4);
+            }
+        }
+    }
+
+    /* Two columns only where both fit in the middle: beside the column of who acts next, and without it. */
+    pcWideView = 0;
+    turnOrder.held = 8;
+    for (int beside = 1; beside >= 0; beside--) {
+        turnOrder.limit = beside * 8;
+        for (textWidth = 30; textWidth <= 60; textWidth++) {
+            int one = textWidth + 8 + 56 + 16, two = 2 * one;
+            int fits = two <= (beside ? 240 : 260);
+            rowsFrame(0, 4, 0, 0);
+            CHECK(inTheMiddle(0xBC) && drawn.w == (fits ? two : one) && drawn.height == (fits ? 40 : 68));
+        }
+    }
+    turnOrder.limit = turnOrder.held = 0;
+    textWidth = 24;
+}
+
+/* Each enemy's statuses stand under its name. Where not all fit, whoever has the most loses the last one, and nobody
+ * a name. */
+static void statusLines(void) {
+    namedStatuses = 0x1F;
+    rowsFrame(0, 2, 0, 0);
+    giveStatuses(3, 0x3);
+    again();
+    CHECK(inTheMiddle(0xBC) && drawn.lines == 4 && drawn.height == 50);
+    CHECK(drawn.lineX[1] == drawn.lineX[0] + 8 && drawn.lineY[1] == drawn.lineY[0] + 14);
+    CHECK(drawn.lineX[2] == drawn.lineX[1] && drawn.lineY[2] == drawn.lineY[1] + 12);
+    CHECK(drawn.lineX[3] == drawn.lineX[0] + 104 && drawn.lineY[3] == drawn.lineY[0]);
+    CHECK(renderLineCalls == 2);
+
+    /* A status wider than its row makes the window wider. */
+    textWidth = 100;
+    rowsFrame(0, 1, 0, 0);
+    texts[0].nameWidth = 24;
+    giveStatuses(3, 0x1);
+    again();
+    CHECK(inTheMiddle(0xBC) && drawn.w == 16 + 8 + 100);
+    textWidth = 24;
+
+    /* Four each at most, and of these twelve one each goes. */
+    rowsFrame(0, 5, 0, 0);
+    for (int s = 3; s < 6; s++) giveStatuses(s, 0x1F);
+    again();
+    CHECK(rowsDrawn(5, 0) && inTheMiddle(0xBC));
+    CHECK(drawn.lines == 5 + 9 && drawn.height == 12 + 2 * (14 + 3 * 12));
+    namedStatuses = 0;
+}
+
+/* What the game shows itself keeps its place. */
+static void besideTheGame(void) {
+    static sBattleDialogWindow up;
+    static sBattleDialogWindow2 opening;
+    static const struct {
+        int slot, x, y, w, h;
+        int bottom; /* where the window ends then, 0 when it isn't drawn */
+    } windows[] = {
+        {4, 0x20, 0xC8, 0xF4, 0x12, 0xBC}, /* the message line */
+        {4, 0x20, 0xA1, 0xF4, 0x39, 0x95}, /* with more rows, in versus */
+        {0, 0x98, 0xA8, 0x8C, 0x28, 0x9C}, /* Billy's ammunition */
+        {0, 0x64, 0x4C, 0x78, 0x2C, 0xBC}, /* the question after a lost battle */
+        {5, 8, 0x2A, 0x70, 0x12, 0xBC},    /* the name label */
+        {0, 0x20, 0x58, 0x118, 0x78, 0},   /* items */
+        {0, 0x1C, 0xA0, 0xAC, 0x38, 0},    /* ether, its first window and its second */
+        {1, 0x20, 0x2C, 0x118, 0x70, 0},
+        {0, 0x16, 0x5C, 0x122, 0x4C, 0},   /* deathblows */
+        {0, 0x74, 0xA0, 0xAC, 0x38, 0},    /* a Gear's */
+    };
+    u8 mode = currentBattleMode;
+
+    currentBattleMode = 1;
+    for (int n = 0; n < (int)(sizeof windows / sizeof *windows); n++) {
+        int slot = windows[n].slot;
+        opening = (sBattleDialogWindow2){windows[n].x, windows[n].y, windows[n].w, windows[n].h, 0, 0, slot};
+        up.m5A4_oddOrEven = n & 1;
+        memset(up.m3C0_polyG4, 0, sizeof up.m3C0_polyG4);
+        setXYWH(&up.m3C0_polyG4[n & 1], windows[n].x, windows[n].y, windows[n].w, windows[n].h);
+        battleDialogWindows[slot] = &up;
+        battleDialogWindows2[slot] = &opening;
+        for (int growing = 0; growing < 2; growing++) {
+            (growing ? var1.mB8_isDialogWindowInitialized2 : var1.mB0_isDialogWindowInitialized)[slot] = 1;
+            rowsFrame(0, 1, 0, 0);
+            CHECK(windows[n].bottom ? inTheMiddle(windows[n].bottom) : !drawn.height && !drawn.lines);
+            CHECK(!pcBattleSelectShown() == !windows[n].bottom);
+            var1.mB0_isDialogWindowInitialized[slot] = var1.mB8_isDialogWindowInitialized2[slot] = 0;
+        }
+        battleDialogWindows[slot] = NULL;
+        battleDialogWindows2[slot] = NULL;
+    }
+    currentBattleMode = mode;
+
+    /* The Deathblows a combo can still end in, one line each, the first below the window. */
+    for (int listed = 0; listed <= 3; listed++) {
+        render2.m5D70_count[0x10] = listed;
+        var1.mA8_drawComboInput = 1;
+        rowsFrame(0, 1, 0, 0);
+        CHECK(inTheMiddle(listed < 2 ? 0xBC : 0xBC - 16 * (listed - 1)));
+        var1.mA8_drawComboInput = 0;
+        rowsFrame(0, 1, 0, 0);
+        CHECK(inTheMiddle(0xBC));
+    }
+
+    /* A Gear's attack level in the lower left corner: beside it, else above it, and above that list with it. */
+    var1.mC7_drawGearFuel = 1;
+    turnOrder.held = 8;
+    turnOrder.limit = 8;
+    rowsFrame(0, 1, 0, 0);
+    CHECK(inTheMiddle(0xBC));
+    textWidth = 100;
+    rowsFrame(0, 1, 0, 0);
+    CHECK(drawn.w == 180 && drawn.x == 100 && drawn.y + drawn.height == 0xBC);
+    textWidth++;
+    rowsFrame(0, 1, 0, 0);
+    CHECK(inTheMiddle(0xA0));
+    var1.mA8_drawComboInput = 1;
+    rowsFrame(0, 1, 0, 0);
+    CHECK(inTheMiddle(0x9C));
+    var1.mA8_drawComboInput = 0;
+    pcWideView = 56;
+    rowsFrame(0, 1, 0, 0);
+    CHECK(inTheMiddle(0xBC));
+    textWidth = 60;
+    rowsFrame(0, 2, 0, 0); /* side by side the two would stand above it, and so higher */
+    CHECK(inTheMiddle(0xBC) && drawn.w == 140 && drawn.height == 40);
+    var1.mC7_drawGearFuel = 0;
+    rowsFrame(0, 2, 0, 0);
+    CHECK(inTheMiddle(0xBC) && drawn.w == 280 && drawn.height == 26);
+    pcWideView = 0;
+    turnOrder.limit = turnOrder.held = 0;
+    textWidth = 24;
+
+    /* The command ring, at the picture's left edge: below it where the window reaches under it. */
+    namedStatuses = 0xF;
+    var1.mCB_drawCommandRing = 1;
+    for (int ring = 0; ring < 5; ring++) {
+        /* the game's, player 2's lower one, two in a wide picture (at its edge or not), and a combo's black one */
+        static const int height[] = {76, 64, 88, 76, 88};
+        mirrorPad2 = ring == 1;
+        pcWideView = ring == 2 || ring == 3 ? 56 : 0;
+        enemyRing = ring == 3;
+        var2.m2E0_isBattleMenuDisabled = ring == 4;
+        rowsFrame(1, 5, 5, 0);
+        giveStatuses(4, 0xF);
+        updateTargetSelectionMarkerSub0_var0 = 1 << 4;
+        again();
+        updateTargetSelectionMarkerSub0_var0 = 0;
+        CHECK(inTheMiddle(0xBC) && rowsDrawn(1, 1) && drawn.height == height[ring]);
+    }
+    mirrorPad2 = enemyRing = pcWideView = var1.mCB_drawCommandRing = var2.m2E0_isBattleMenuDisabled = 0;
+
+    /* Four boxes of this screen's team stand in two lines at 4:3, in one in a wide picture. */
+    for (pcWideView = 0; pcWideView <= 56; pcWideView += 56) {
+        rowsFrame(1, 8, 8, 0);
+        custom = (struct CustomMatch){.active = 1, .teams = 1, .first = 3, .second = 7};
+        for (int s = 7; s < 11; s++) giveStatuses(s, s == 7 ? 3 : 1);
+        again();
+        CHECK(rowsDrawn(4, 0xF));
+        CHECK(inTheMiddle(0xBC) && drawn.height == (pcWideView ? 104 : 92));
+    }
+    pcWideView = namedStatuses = 0;
+    custom = (struct CustomMatch){.first = 3, .second = 3};
 }
 
 /* A party in slots 0 to 2 against a custom team in the first slots from 3, seen
@@ -539,8 +1252,9 @@ static void partyListed(void) {
     battleEntities.m0_entities[1].mA4_gear.m60_hp = battleEntities.m0_entities[1].mA4_gear.m64_maxHp = 12000;
     partyFrame(10);
     CHECK(partyNamed(0x7));
-    CHECK(rowsDrawn(3, 0x5)); /* HP, EP, the Gear's HP, HP, EP */
-    CHECK(drawn.slashX[0] == drawn.slashX[3] && drawn.slashX[2] == drawn.slashX[0] - 2 * HP_CELL);
+    CHECK(rowsDrawn(3, 0x5)); /* HP, EP, the Gear's HP, and beside them HP, EP */
+    CHECK(drawn.slashX[2] == drawn.slashX[0] - 2 * HP_CELL);
+    CHECK(drawn.slashX[3] == drawn.slashX[0] + WIN_COLUMN_GAP + 32 + WIN_GAP + 7 * HP_CELL);
 
     /* The one marked member. */
     partyMatch(5, 2);
@@ -610,6 +1324,7 @@ static int gearTint(int hp) {
 /* The team display's HP is red (2) up to an eighth of the maximum and yellow
  * (1) up to a quarter, by the HP it prints: a Gear's own, not its pilot's. */
 static void rosterHpTint(void) {
+    Readout hp;
     sBattleEntity* e = &battleEntities.m0_entities[3];
     const sBattleEntity saved = *e;
 
@@ -631,12 +1346,44 @@ static void rosterHpTint(void) {
     e->m0_base.m4C_HP = 1;
     CHECK(gearTint(8000) == -1);
 
+    e->mA4_gear.m60_hp = 104000;
+    e->mA4_gear.m64_maxHp = 160000;
+    entityHp(e, &hp);
+    CHECK(hp.hpCount == 6 && hp.maxCount == 6 &&
+          !memcmp(hp.digits, (u8[]){1, 0, 4, 0, 0, 0, 1, 6, 0, 0, 0, 0}, 12));
+    hpDigits(0xFFFFFFFFu, 0xFFFFFFFFu, &hp);
+    CHECK(hp.hpCount == 10 && hp.maxCount == 10 && hp.digits[0] == 4 && hp.digits[19] == 5);
+
     *e = saved;
 }
 
 /* A point through a matrix as the GTE takes it, in the open. */
 static void through(const MATRIX* m, const double in[3], double out[3]) {
     for (int r = 0; r < 3; r++) out[r] = m->t[r] + (m->m[r][0] * in[0] + m->m[r][1] * in[1] + m->m[r][2] * in[2]) / 4096.0;
+}
+
+/* gearpose.c: a Gear that Photo mode turned is drawn with the game's own
+ * matrices. The half steps start from the pose before the turn. */
+static void photoTurnTest(void) {
+    sLoadedMechas m;
+    sMechaBone bone;
+    memset(&m, 0, sizeof m);
+    memset(&bone, 0, sizeof bone);
+    m.m4_bones = &bone;
+    bone.mA_numBones = 1;
+    pcGearPoseField(1);
+    for (int i = 0; i < 4; i++) {
+        int turned = i & 1;
+        photoDrawing = i >> 1;
+        m.m4A_flags = turned ? PC_PHOTO_GEAR_TURNED : 0;
+        memset(slots, 0, sizeof slots);
+        pcGearPoseFrame();
+        pcGearPoseBefore(&m, 1);
+        CHECK((slots[0].kept == gearPoseFrame) == !(photoDrawing && turned));
+    }
+    photoDrawing = 0;
+    pcGearPoseField(0);
+    memset(slots, 0, sizeof slots);
 }
 
 /* gearpose.c gearReach: the depths of a drawn model's nearest and farthest
@@ -771,6 +1518,7 @@ int main(void) {
         CHECK(slots[0].built == 0);
     }
     reachTest();
+    photoTurnTest();
 
     /* widetest.c: hostile loaded=1 with count > WIDETEST_MAX or < 0. */
     loaded = 1;
@@ -895,8 +1643,12 @@ int main(void) {
     pcBattleEnemyInfo();
     CHECK(lastDrawn == g_playTimeInVsync);
     enemyWindow();
+    whoActsNext();
     enemyNames();
     enemyRows();
+    windowPlace();
+    statusLines();
+    besideTheGame();
     partyListed();
     rosterHpTint();
 

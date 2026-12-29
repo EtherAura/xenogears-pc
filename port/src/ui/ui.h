@@ -171,12 +171,13 @@ void uiAskUpdates(void);
 /* The menu as one of the GPU layer's overlays (gpu.h GpuOverlay; main.c adds
  * it): the device it draws with (given once it exists), its part of the
  * present pass (cmd a VkCommandBuffer inside the pass's rendering, w x h the
- * target, format its VkFormat; nothing while the menu is closed), and its
- * end, before the device goes. */
+ * target, format its VkFormat; nothing while the menu is closed), its end,
+ * before the device goes, and a saved picture's frame and caption (photo mode). */
 typedef GpuOverlayDevice UiVulkan;
 void uiVulkanReady(const UiVulkan* dev);
 void uiRecord(void* cmd, int w, int h, int format, const int* movieRect);
 void uiVulkanShutdown(void);
+void uiRecordPicture(void* cmd, int w, int h, int format);
 /* port/src/main.c, before the game starts: where the touch pad can show, what
  * its first picture needs (the menu's look, ImGui's device objects, the
  * overlay's pipeline, the font atlas) made now, not in that picture's vblank. */

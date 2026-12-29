@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "wrapped.h"
 #include "imgui_internal.h" // RegisterUserTexture: the slots' pictures
 #include "l10n.h"
+#include "member_names.h"
 #include "menu.h"
 #include "options.h"
 #include "place_names.h"
@@ -34,7 +36,16 @@ extern "C" {
 #endif
 }
 
+// The extras read chapter titles from the disc. Builds without them still show the party.
+extern "C" const char* xgStoryName(int progress) __attribute__((weak));
+
 namespace menu {
+
+#ifdef XG_UI_SEARCH_TEST
+auto stateStoryName = xgStoryName;
+#else
+constexpr auto stateStoryName = xgStoryName;
+#endif
 
 const char* statesDeviceKindName(uint32_t kind) {
     static const char* const names[STATE_DEVICE_COUNT] = {
@@ -158,10 +169,38 @@ void statesOpenDesktopDialog(int slot, const char* suggested) {
 
 // Where a state was made (place_names.h). The label of a state that is not trusted is free text from its file and
 // never shown: safePlace's words stand in for it.
-std::string statesPlace(const XgStateInfo& info) {
+std::string statesPlace(const XgStateInfo& info, bool withAbout = false) {
     const bool trusted = info.ownMac != 0 || info.deviceAccepted != 0;
     return placeOfState(info.mode, info.room,
-                        trusted && info.label[0] != '\0' ? info.label : placeSafeLabel(info.safePlace).c_str());
+                        trusted && info.label[0] != '\0' ? info.label : placeSafeLabel(info.safePlace).c_str(),
+                        withAbout ? info.aboutRoom : -1, withAbout ? info.aboutWorld : 0);
+}
+
+// Only the description and the slot's box have room for the chapter and party.
+// The optional file supplies numbers alone. Check each before using it.
+std::string stateDescription(const XgStateInfo& info) {
+    std::string text = formatStateText(tr("Disc %d  %s"), info.disc, statesPlace(info, true).c_str());
+    if (info.mode < 1 || info.mode > 6 || info.step < 0 || info.step > 65534) return text;
+    if (info.mode == 1 ? placeIsTitleScreen(info.room)
+                       : info.mode != 3 && !info.aboutWorld && placeIsTitleScreen(info.aboutRoom)) {
+        return text;
+    }
+
+    const char* chapter = stateStoryName != nullptr ? stateStoryName(info.step) : nullptr;
+    std::string about = chapter != nullptr ? chapter : "";
+    std::string party;
+    for (int i = 0; i < 3; ++i) {
+        const int id = info.party[i], level = info.level[i];
+        if (id < 0 || id >= (int)std::size(memberNames) || level < 1 || level > 99) continue;
+        if (!party.empty()) party += ", ";
+        party += formatStateText(tr(NC_("save state", "%s %d")), tr(memberNames[id]), level);
+    }
+    if (!party.empty()) {
+        if (!about.empty()) about += "  ·  ";
+        about += party;
+    }
+    if (!about.empty()) text += "\n" + about;
+    return text;
 }
 
 void statesUploadPromptThumb(const StatePrompt& prompt) {
@@ -382,7 +421,7 @@ void picture(const Slot& s, ImVec2 at, float w, float h) {
     }
 }
 
-// A slot in words, a line each: its name and when it was saved, where, the play time and whose it is.
+// A slot in words: its name and when it was saved, where, chapter and party, play time and whose it is.
 std::string details(int i, bool newest) {
     const Slot& s = S.slot[i];
     char line[256];
@@ -395,8 +434,7 @@ std::string details(int i, bool newest) {
     stateDateText(s.info.savedAt, date, sizeof date);
     out += std::string(": ") + date;
     if (newest) out += std::string(" (") + tr("Newest") + ")";
-    snprintf(line, sizeof line, tr("Disc %d  %s"), s.info.disc, statesPlace(s.info).c_str());
-    out += std::string("\n") + line;
+    out += "\n" + stateDescription(s.info);
     uint32_t t = s.info.playTime;
     if (t < 36000000u) {
         snprintf(line, sizeof line, tr("Play time %u:%02u:%02u"), t / 3600, t / 60 % 60, t % 60);
@@ -540,6 +578,7 @@ bool beginModal(const char* name) {
 [[maybe_unused]] const char* const offReasons[] = {
     N_("Save states are off during an online session"),
     N_("Save states are off while your game is suspended for an extra mode"),
+    N_("Save states are off in the Debug menu"),
     N_("Save states need the game on its own stack (not in this build)"),
     N_("Save states are not available on this platform yet")};
 [[maybe_unused]] const char* const restartReasons[] = {

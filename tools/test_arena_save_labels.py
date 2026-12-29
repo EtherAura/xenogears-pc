@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the local Party vs party save labels without running the game."""
+"""Check the party pickers' row labels without running the game."""
 
 from pathlib import Path
 import re
@@ -27,23 +27,23 @@ class ArenaSaveLabels(unittest.TestCase):
 int main() {
     for (bool first : {false, true}) {
         for (bool second : {false, true}) {
-            std::puts(arenaSaveLabel(1, first));
-            std::puts(arenaSaveLabel(2, second));
+            std::puts(arenaPartyLabel(1, first));
+            std::puts(arenaPartyLabel(2, second));
         }
     }
-    std::puts(arenaSaveLabel(0, false));
-    std::puts(arenaSaveLabel(0, true));
+    std::puts(arenaPartyLabel(0, false));
+    std::puts(arenaPartyLabel(0, true));
 }
 ''',
                 text=True, check=True,
             )
             labels = subprocess.check_output([str(binary)], text=True).splitlines()
         self.assertEqual(labels, [
-            "Player 1's save", "Player 2's save",
-            "Player 1's save", "Side 2's save (COM)",
-            "Side 1's save (COM)", "Player 2's save",
-            "Side 1's save (COM)", "Side 2's save (COM)",
-            "Memory card save", "Memory card save",
+            "Player 1's party", "Player 2's party",
+            "Player 1's party", "Side 2's party (COM)",
+            "Side 1's party (COM)", "Player 2's party",
+            "Side 1's party (COM)", "Side 2's party (COM)",
+            "Party", "Party",
         ])
 
     def test_local_party_picker_wiring(self):
@@ -51,9 +51,16 @@ int main() {
         party_block = re.search(r"\bvoid partyBlock\([^\n]*\) \{(.*?)\n\}", arena, re.S)
         self.assertIsNotNone(party_block)
         self.assertRegex(party_block[1], r"for \(int p = 0; p < 2; p\+\+\)")
-        self.assertRegex(party_block[1], r"arenaSavesPanel\(p \+ 1, &record\[p\], pcVersusComSetting\(p\) != 0\)")
+        self.assertRegex(party_block[1], r"arenaSavesPanel\(p \+ 1, &record\[p\], pcVersusComSetting\(p\) != 0, true\)")
         picker = (UI / "arena_saves.cpp").read_text(encoding="utf-8")
-        self.assertIn("opt::row(arenaSaveLabel(player, com));", picker)
+        self.assertIn("opt::row(arenaPartyLabel(player, com));", picker)
+
+    def test_item_pickers_list_saves_only(self):
+        picker = (UI / "arena_saves.cpp").read_text(encoding="utf-8")
+        self.assertEqual(picker.count('opt::row(N_("Memory card save"));'), 2)
+        saves_only = re.search(r"\bconst uint8_t\* saveBlockPicker\([^\n]*\) \{(.*?)\n\}", picker, re.S)
+        self.assertIsNotNone(saves_only)
+        self.assertNotIn("Ready-made heroes", saves_only[1])
 
 
 if __name__ == "__main__":

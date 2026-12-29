@@ -9,6 +9,7 @@
 
 #include <stddef.h>
 
+#include "card/heroes.h"
 #include "card/party.h"
 #include "arena_roster.h"
 
@@ -24,6 +25,11 @@ extern "C" {
 int netplayArgs(int* argc, char*** argv);
 int netplayConnect(const char* disc);
 int netplayActive(void);
+/* A menu connection still needs the game thread to run the next poll.
+ * This includes the roster lobby and the handoff to the match's boot. */
+int netplayWaiting(void);
+int netplayRosterLobbyBusy(void);
+static inline int netplayBusy(void) { return netplayActive() || netplayWaiting(); }
 /* 1 (and a note) in a session: `what` would change this side's game alone
  * (options.c starts, gauntlet.c, arena.c, the cards). */
 int netplayRefuses(const char* what);
@@ -56,10 +62,12 @@ typedef struct {
     int minigameAs;    /* ... this side's own character there, its id plus one (0: none named) */
     int minigameAs2;   /* host: the second side's character where the COM plays it, likewise */
     int party[3];      /* host: the party (character ids, 255 none) */
-    int partyVsParty;  /* host: party vs party (each player's party from their own save) */
+    int partyVsParty;  /* host: party vs party (each player brings their own) */
     int hasParty;      /* a checked save record is attached */
     char roster[ARENA_LOADOUT_CODE]; /* both players approve the same roster before launching */
     XgPartyRecord record; /* ... (checked) */
+    int heroesFollow;      /* host, party vs party: the record is of ready-made heroes "As the other side" ... */
+    XgHeroLoadout heroes;  /* ... these: made again at the joiner's level once its party is here */
     XgPartyRecord secondRecord; /* Player 2's saved party after a mixed roster review */
     int mixedRoster;
     uint8_t rosterHostItems[ARENA_ROSTER_ITEMS]; /* host inventory for enemy-only proposals */

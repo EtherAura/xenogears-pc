@@ -72,3 +72,7 @@ src/movie/mv_800737EC.c | loadDebugBattleMusic | while ((s16)waitForMusic(0) != 
 # vramKeepChanged hands out the next run of changed kept tiles from an
 # index it advances, 0 once the 2048 tiles are passed: a drain, not a wait.
 port/src/game/battling/between.c | pcBattling60WaitDone | while (vramKeepChanged(&index, &x, &y, &w, &h, sb->run)) | drains the changed kept tiles (the index advances; 0 after the last tile)
+
+# A fighter's finer picture for the turn order (port/src/game/main/turnpicture.c):
+# each round covers the row's first bare cell, which is always one it may paint.
+port/src/game/main/turnpicture.c | cover | while (bare[y]) | every round clears at least the row's first bare cell (48 at most)

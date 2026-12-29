@@ -477,9 +477,17 @@ static size_t checkEnded(const char* name, const uint32_t* in, size_t inN, const
 }
 
 int main(void) {
-    /* Some phone drivers refuse every lighting pass if the main module gets too large. */
-    size_t lightWords = sizeof xgSpv_light_comp / sizeof xgSpv_light_comp[0];
-    CHECK(lightWords < 80000, "light.comp: %zu words, expected fewer than 80000", lightWords);
+    /* Some phone drivers refuse every pipeline of a lighting module that gets too large, however little of it the
+     * pipeline keeps: one took 75146 words with 45490 ids and refused 78981 with 48775 (gpu.cmake splits them). */
+    int lighting = 0;
+    for (size_t s = 0; s < sizeof shaders / sizeof shaders[0]; s++) {
+        const Shader* sh = &shaders[s];
+        if (strncmp(sh->name, "light", 5) != 0) continue;
+        lighting++;
+        CHECK(sh->count < 70000, "%s: %zu words, expected fewer than 70000", sh->name, sh->count);
+        CHECK(sh->words[3] < 42000, "%s: %u ids, expected fewer than 42000", sh->name, sh->words[3]);
+    }
+    CHECK(lighting >= 6, "%d lighting modules, expected 6 or more", lighting);
     madeUp();
     validate = haveSpirvVal();
     madeUpEnded();

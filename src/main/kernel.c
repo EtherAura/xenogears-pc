@@ -20,6 +20,7 @@
 #include "pc_host.h"
 #ifdef PLATFORM_PC
 #include "pc_arena.h"
+#include "pc_heromenu.h"
 #endif
 
 /* Noah: sBootMode (table gameModes, indexed by bootMode bootMode). */
@@ -357,7 +358,7 @@ void kernelMain(void) {
 #endif
 #if !VERSION_JP
 #ifdef PLATFORM_PC
-    if (!arenaIntro && pcGauntletBootMode() < 0 && !portBypassBootSplash()) {
+    if (!arenaIntro && pcGauntletBootMode() < 0 && pcHeroMenuBootMode() < 0 && !portBypassBootSplash()) {
 #endif
     showBootLogo();
     postBootLogoNop();
@@ -497,8 +498,16 @@ static scratch64 bootContext[BOOT_CONTEXT_WORDS];
 
 /* The menu mode's menus have their safe points in it; another mode's menus
  * get theirs from the loop that opens them (include/pc_state.h). */
-static void menuModeHost(BootModeEntry* mode) {
-    pcMenuHost(mode == &gameModes[PC_SAFE_MODE(PC_SAFE_MENU)] ? PC_SAFE_MODE(PC_SAFE_MENU) : -1);
+static void runGameMode(BootModeEntry* mode) {
+    /* A state restores gameModes. Keep enterMenu in it across versions and
+     * choose the ready-made heroes' menu here, even after an older load. */
+    if (mode == &gameModes[PC_SAFE_MODE(PC_SAFE_MENU)]) {
+        pcMenuHost(PC_SAFE_MODE(PC_SAFE_MENU));
+        pcMenuMode();
+    } else {
+        pcMenuHost(-1);
+        mode->m0_entryPoint();
+    }
 }
 static s32 bootContextReady;
 static s32 bootErrNo;
@@ -526,8 +535,7 @@ void bootGame(s32 errNo) {
          * saved, and nothing here sets the mode up again. */
         mode = &gameModes[PC_SAFE_MODE(pcResumeAt())];
         pcWideSetMode((s32)(mode - gameModes));
-        menuModeHost(mode);
-        mode->m0_entryPoint();
+        runGameMode(mode);
         bootGame(0);
     }
     ResetGraph(1);
@@ -574,8 +582,7 @@ void bootGame(s32 errNo) {
      * what ran before at that depth (a rewind capture's park among them)
      * in the slots they never write (port/src/system/gamestack.h). */
     gameStackScrub();
-    menuModeHost(mode);
-    mode->m0_entryPoint();
+    runGameMode(mode);
     bootGame(0);
 }
 
@@ -862,6 +869,9 @@ void printKernelMenu(void) {
 /* kernelBootMenu */
 void kernelBootMenu(void) {
     OTag* ot;
+#ifdef PLATFORM_PC
+    int fromExtras = portTakeDebugMenu();
+#endif
 
     setupKernelMenuDraw();
     kernelMenuRunning = 1;
@@ -874,6 +884,13 @@ void kernelBootMenu(void) {
             ot = &gKernelDisplayContext->m70_ot;
             TermPrim(ot);
             printDebugTextOnScreen(ot);
+#ifdef PLATFORM_PC
+            /* Cancel at the next vblank, leaving this menu behind the hub.
+             * A simultaneous confirm must not start a mode on the way out. */
+            if (fromExtras && kernelMenuRunning && (newPadButtonForDialogs & 0x40)) {
+                portRequestExtras();
+            } else
+#endif
             printKernelMenu();
             AddPrim(ot, &gKernelDisplayContext->m74_cursor);
             DrawSync(0);

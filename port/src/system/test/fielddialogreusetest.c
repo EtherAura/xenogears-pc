@@ -152,6 +152,20 @@ s32 RotTransPers(SVECTOR* v, s32* sxy, s32* depth, s32* flag) { abort(); }
 u16 GetClut(s32 x, s32 y) { abort(); }
 u8* pcGameTextString(u8* bundle, s32 index) { abort(); }
 
+static struct {
+    int calls;
+    const void* window;
+    const u8* text;
+    s32 table, line;
+} windowLineNote;
+void pcGameTextWindowLine(const void* window, const u8* text, s32 table, s32 line) {
+    windowLineNote.calls++;
+    windowLineNote.window = window;
+    windowLineNote.text = text;
+    windowLineNote.table = table;
+    windowLineNote.line = line;
+}
+
 int main(void) {
     enum { startPC = 4, slot = 0 };
     u8 script[startPC + 2] = { [startPC] = 0xF4, [startPC + 1] = 0 };
@@ -272,6 +286,8 @@ int main(void) {
     CHECK(window->m37C_cursor.m0_state == -1);
     CHECK(window->m494_hasPortrait == 0);
     CHECK(window->mA8_dialogPointer == (u8*)bundle + 6);
+    CHECK(windowLineNote.calls == 1 && windowLineNote.window == text &&
+          windowLineNote.text == (u8*)bundle + 6 && windowLineNote.table == 0 && windowLineNote.line == 0);
     CHECK(text->m6E_selectedLineForMultiChoice == 0xFF);
     CHECK(text->m6B_stopReason == 0);
     CHECK(text->m8C_queue == NULL);
@@ -288,6 +304,14 @@ int main(void) {
     CHECK(findDialogWindowForCurrentActor(&foundSlot) == 0);
     CHECK(foundSlot == slot);
     CHECK(callCount == 0);
+
+    /* Shared raw offsets (like US 619.54/.55/.56): createDialogWindow records the exact script index. */
+    u16 sharedBundle[] = { 2, 0, 10, 10, 10, 0 };
+    rawFieldDialogBundle = (u8*)sharedBundle;
+    CHECK(createDialogWindow(24, 32, 2, 2, width, height, newOwner, newDisplay, 3, 0, 0) == 0);
+    CHECK(gDialogWindows[2].mA8_dialogPointer == (u8*)sharedBundle + 10);
+    CHECK(windowLineNote.calls == 2 && windowLineNote.window == &gDialogWindows[2].m18_text &&
+          windowLineNote.text == (u8*)sharedBundle + 10 && windowLineNote.table == 0 && windowLineNote.line == 2);
     printf("field dialog reuse: %d checks passed\n", checks);
     return 0;
 }

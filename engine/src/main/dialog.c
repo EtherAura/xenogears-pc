@@ -485,6 +485,12 @@ u8** pcDialogTextBanks(void) {
     return printDialogTextVar;
 }
 
+/* An inserted item or name takes time to print too. A menu label is drawn in one pass. */
+static u8* dialogInsert(DialogWindow18* w, u8* table, s32 index) {
+    if (w != &renderStringWindow && pcGameTextDiscDialogue()) return table + *(u16*)(table + index * 2 + 4);
+    return getDialogParamPointer(table, index);
+}
+
 /* Noah: updateDialogTextImage. Advance to the next line when the current one
  * is full, then print up to m69_charsThisStep characters of the string,
  * handling control codes (0 end, 1 newline, 2 wait for button, 3 close,
@@ -580,25 +586,25 @@ void updateDialogTextImage(DialogWindow18* p) {
                 id = p->m1C_currentStringToPrint[3];
                 p->m1C_currentStringToPrint += 3;
                 count++;
-                dialogSpecialCase9AndA_2(p, getDialogParamPointer(printDialogTextVar[c], id));
+                dialogSpecialCase9AndA_2(p, dialogInsert(p, printDialogTextVar[c], id));
                 break;
             case 4:
                 p->m1C_currentStringToPrint++;
                 switch (p->m80_stringRef & 0xFF00) {
                 case 0:
-                    dialogSpecialCase9AndA_2(p, getDialogParamPointer(printDialogTextVar[0x58 / 4], p->m80_stringRef & 0xFF));
+                    dialogSpecialCase9AndA_2(p, dialogInsert(p, printDialogTextVar[0x58 / 4], p->m80_stringRef & 0xFF));
                     break;
                 case 0x100:
-                    dialogSpecialCase9AndA_2(p, getDialogParamPointer(printDialogTextVar[0x5C / 4], p->m80_stringRef & 0xFF));
+                    dialogSpecialCase9AndA_2(p, dialogInsert(p, printDialogTextVar[0x5C / 4], p->m80_stringRef & 0xFF));
                     break;
                 case 0x200:
-                    dialogSpecialCase9AndA_2(p, getDialogParamPointer(printDialogTextVar[0x44 / 4], p->m80_stringRef & 0xFF));
+                    dialogSpecialCase9AndA_2(p, dialogInsert(p, printDialogTextVar[0x44 / 4], p->m80_stringRef & 0xFF));
                     break;
                 case 0x300:
-                    dialogSpecialCase9AndA_2(p, getDialogParamPointer(printDialogTextVar[0xCC / 4], p->m80_stringRef & 0xFF));
+                    dialogSpecialCase9AndA_2(p, dialogInsert(p, printDialogTextVar[0xCC / 4], p->m80_stringRef & 0xFF));
                     break;
                 case 0x400:
-                    dialogSpecialCase9AndA_2(p, getDialogParamPointer(printDialogTextVar[0xC8 / 4], p->m80_stringRef & 0xFF));
+                    dialogSpecialCase9AndA_2(p, dialogInsert(p, printDialogTextVar[0xC8 / 4], p->m80_stringRef & 0xFF));
                     break;
                 }
                 break;
@@ -607,9 +613,11 @@ void updateDialogTextImage(DialogWindow18* p) {
                 p->m1C_currentStringToPrint += 2;
                 member = c;
                 if (member >= 0x80 && (member = gameState.m1D34_currentParty[member - 0x80]) == 0xFF) {
-                    dialogSpecialCase9AndA_2(p, getDialogParamPointer(printDialogTextVar[0x68 / 4], 0));
+                    dialogSpecialCase9AndA_2(p, dialogInsert(p, printDialogTextVar[0x68 / 4], 0));
                 } else {
-                    dialogSpecialCase9AndA_2(p, pcGameTextPartyName(member, gameState.m0_names[member]));
+                    u8* name = gameState.m0_names[member];
+                    if (p == &renderStringWindow || !pcGameTextDiscDialogue()) name = pcGameTextPartyName(member, name);
+                    dialogSpecialCase9AndA_2(p, name);
                 }
                 count++;
                 break;
@@ -617,19 +625,19 @@ void updateDialogTextImage(DialogWindow18* p) {
                 count++;
                 c = p->m1C_currentStringToPrint[2];
                 p->m1C_currentStringToPrint += 2;
-                dialogSpecialCase9AndA_2(p, getDialogParamPointer(printDialogTextVar[0x5C / 4], c));
+                dialogSpecialCase9AndA_2(p, dialogInsert(p, printDialogTextVar[0x5C / 4], c));
                 break;
             case 7:
                 count++;
                 c = p->m1C_currentStringToPrint[2];
                 p->m1C_currentStringToPrint += 2;
-                dialogSpecialCase9AndA_2(p, getDialogParamPointer(printDialogTextVar[0x60 / 4], c));
+                dialogSpecialCase9AndA_2(p, dialogInsert(p, printDialogTextVar[0x60 / 4], c));
                 break;
             case 8:
                 count++;
                 c = p->m1C_currentStringToPrint[2];
                 p->m1C_currentStringToPrint += 2;
-                dialogSpecialCase9AndA_2(p, getDialogParamPointer(printDialogTextVar[0x64 / 4], c));
+                dialogSpecialCase9AndA_2(p, dialogInsert(p, printDialogTextVar[0x64 / 4], c));
                 break;
             case 9:
                 c = p->m1C_currentStringToPrint[2];
@@ -676,7 +684,7 @@ void updateDialogTextImage(DialogWindow18* p) {
                 {
                     int slot = pcPadDialogSlot(dpadButtonMapping[c]);
                     dialogSpecialCase9AndA_2(p, slot < 0 ? pcPadDialogText(dpadButtonMapping[c]) :
-                        getDialogParamPointer(printDialogTextVar[0xC4 / 4], slot));
+                        dialogInsert(p, printDialogTextVar[0xC4 / 4], slot));
                 }
                 break;
             }

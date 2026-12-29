@@ -2,7 +2,7 @@
  * release's disc image, through the text system's read-only reader
  * (system/gametext_disc.c: never the drive's state), as party_game.c reads
  * the code table:
- *   - shops, item data and the new game's GameState in directory 0x10
+ *   - shops, items, Gear parts and the new game's GameState in directory 0x10
  *   - the result screen's level data in directory 0x12.
  * Both discs of a release hold the same tables. */
 
@@ -49,11 +49,22 @@ static void readTables(GtImage* im) {
     free(bundle);
     if (!tables.ready) return;
     uint8_t shops[XG_HERO_SHOPS][92];
+    uint8_t gearShops[XG_HERO_GEAR_SHOPS][100];
     tables.ready = readMember(im, ITEM_DATA, 1, tables.items, sizeof(tables.items)) &&
                    readMember(im, ITEM_DATA, 2, tables.weapons, sizeof(tables.weapons)) &&
                    readMember(im, ITEM_DATA, 3, tables.accessories, sizeof(tables.accessories)) &&
-                   readMember(im, SHOPS, 7, shops, sizeof(shops));
-    if (tables.ready) xgHeroStock(&tables, shops);
+                   readMember(im, ITEM_DATA, 17, tables.frames, sizeof(tables.frames)) &&
+                   readMember(im, ITEM_DATA, 18, tables.armors, sizeof(tables.armors)) &&
+                   readMember(im, ITEM_DATA, 19, tables.engines, sizeof(tables.engines)) &&
+                   readMember(im, ITEM_DATA, 20, tables.gearParts, sizeof(tables.gearParts)) &&
+                   readMember(im, ITEM_DATA, 43, tables.gearWeapons, sizeof(tables.gearWeapons)) &&
+                   readMember(im, SHOPS, 7, shops, sizeof(shops)) &&
+                   readMember(im, SHOPS, 8, gearShops, sizeof(gearShops));
+    if (tables.ready) {
+        xgHeroStock(&tables, shops);
+        xgHeroGearStock(&tables, gearShops);
+        xgHeroReadNames(&tables, im);
+    }
 }
 
 const XgHeroTables* xgHeroGameTables(void) {

@@ -28,11 +28,13 @@
  */
 
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "common.h"
+#include "pc_card.h"
 #include "system/system.h"
 
 #include "card.h"
@@ -297,6 +299,7 @@ static int parseDevice(const char* path, const char** name) {
 /* ---- LIBCARD ---- */
 
 void InitCARD(s32 padEnable) {
+    pcCardSaving(-1); /* a new kernel cannot finish a previous menu's save */
     hwSafePoint();
     cardImagesInit();
     fast = envFlag("XG_CARD_FAST");
@@ -349,8 +352,20 @@ static void closeAll(void) {
     }
 }
 
+/* Even between BIOS calls the save menu still owes the card its new
+ * directory entry. The quit watchdog reads this from another thread. */
+static atomic_int savingSlot = -1;
+
+void pcCardSaving(int slot) {
+    savingSlot = slot;
+}
+
+int cardSaveActive(void) {
+    return savingSlot >= 0;
+}
+
 int cardBusy(int slot) {
-    if (accesses[slot].state != ACC_IDLE) {
+    if (savingSlot == slot || accesses[slot].state != ACC_IDLE) {
         return 1;
     }
     for (int i = 2; i < MAX_FILES; i++) {

@@ -75,6 +75,7 @@ void rewindReset(void);                 /* a load or a reset: the history is ano
 int rewindWanted(uint32_t vblank);      /* at a park point: REWIND_CAPTURE, REWIND_BACK or 0 */
 void rewindServe(int what);             /* on the host side of that park */
 void rewindSettle(void);                /* a capture still owed device pixels: completed now */
+void rewindPhotoEnd(void);              /* ignore a rewind held on leaving a photo until released */
 enum { REWIND_CAPTURE = 1, REWIND_BACK = 2 };
 
 #ifdef __cplusplus

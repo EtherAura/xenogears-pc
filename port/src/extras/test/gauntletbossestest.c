@@ -499,6 +499,106 @@ static int checkWorldCount(int n) {
     return 0;
 }
 
+/* The last battles (rooms 717 to 719, which name no progress) come after everything, not beside the earlier visit of
+ * the rooms before them. */
+static int checkLastBattles(void) {
+    synthetic = 1;
+    reallocFailAt = -1;
+    testFieldCount = testBeastCount = 0;
+    testWorldCount = 0;
+    const int rooms[][2] = {{660, 320}, {713, 300}, {717, -1}, {719, -1}};
+    for (int i = 0; i < 4; i++) {
+        char name[8];
+        snprintf(name, sizeof name, "Boss %d", i);
+        addScripted(addField(2, rooms[i][0], rooms[i][1]), i, 80 + i, 0x80, 1, 0x7F);
+        addBeast(2, 80 + i, 1, name, 500, 400 + i);
+    }
+    XgGauntletScan* s = xgGauntletScanBegin();
+    CHECK(s != NULL);
+    PcGauntletBoss* list = NULL;
+    int count = xgGauntletScanResult(s, &list);
+    xgGauntletScanFree(s);
+    synthetic = 0;
+    testWorldCount = 1;
+    CHECK(count == 4);
+    const int order[][2] = {{713, 300}, {660, 320}, {717, 350}, {719, 350}};
+    for (int i = 0; i < 4; i++) EXPECTF(list[i].field == order[i][0] && list[i].story == order[i][1], "%d at %d", list[i].field, list[i].story);
+    free(list);
+    return 0;
+}
+
+/* The three bosses that are far too strong for their place name the progress of a party that is a match for them; they
+ * stay where they are, and the others of their rooms name none. */
+static int checkStrongBosses(void) {
+    static const struct {
+        int field, story, config, match;
+    } fights[] = {{160, 72, 14, 187}, {160, 72, 13, 0},     {161, 72, 14, 0}, {199, 99, 3, 0},
+                  {199, 99, 7, 187},  {270, 138, 15, 233}, {383, 166, 15, 0}};
+    enum { COUNT = sizeof fights / sizeof fights[0] };
+    synthetic = 1;
+    reallocFailAt = -1;
+    testFieldCount = testBeastCount = 0;
+    testWorldCount = 0;
+    TestField* f = NULL;
+    for (int i = 0; i < COUNT; i++) {
+        char name[8];
+        snprintf(name, sizeof name, "Boss %d", i);
+        if (i == 0 || fights[i].field != fights[i - 1].field) f = addField(1, fights[i].field, fights[i].story);
+        addScripted(f, fights[i].config, 80 + i, 0x80, 1, 0x7F);
+        addBeast(1, 80 + i, 1, name, 500, 400 + i);
+    }
+    XgGauntletScan* s = xgGauntletScanBegin();
+    CHECK(s != NULL);
+    PcGauntletBoss* list = NULL;
+    int count = xgGauntletScanResult(s, &list), found = 0;
+    xgGauntletScanFree(s);
+    synthetic = 0;
+    testWorldCount = 1;
+    CHECK(count == COUNT);
+    for (int i = 0; i < count; i++) {
+        for (int k = 0; k < COUNT; k++) {
+            if (list[i].field != fights[k].field || list[i].config != fights[k].config) continue;
+            found++;
+            EXPECTF(list[i].match == fights[k].match, "field %d battle %d: %d", list[i].field, list[i].config, list[i].match);
+            EXPECTF(list[i].story == fights[k].story, "field %d battle %d at %d", list[i].field, list[i].config, list[i].story);
+        }
+    }
+    CHECK(found == COUNT);
+    free(list);
+    return 0;
+}
+
+/* A Gear slot makes no Gear battle where nobody can call a Gear (m1 0x40), unless the battle has an event (0x20) or puts
+ * the party in Gears itself (0x10). */
+static int checkOnFoot(void) {
+    static const struct {
+        int flags, gear;
+    } cases[TEST_PLACES] = {{0xC0, 0}, {0xE0, 1}, {0xD0, 1}, {0xA0, 1}};
+    synthetic = 1;
+    reallocFailAt = -1;
+    testFieldCount = testBeastCount = 0;
+    testWorldCount = 0;
+    TestField* f = addField(1, 622, 262);
+    for (int i = 0; i < TEST_PLACES; i++) {
+        char name[8];
+        snprintf(name, sizeof name, "Boss %d", i);
+        addScripted(f, i, 90 + i, cases[i].flags, 0x81, 2);
+        addBeast(1, 90 + i, 1, name, 900, 500 + 2 * i);
+        addBeast(1, 90 + i, 2, "Small", 90, 501 + 2 * i);
+    }
+    XgGauntletScan* s = xgGauntletScanBegin();
+    CHECK(s != NULL);
+    PcGauntletBoss* list = NULL;
+    int count = xgGauntletScanResult(s, &list);
+    xgGauntletScanFree(s);
+    synthetic = 0;
+    testWorldCount = 1;
+    CHECK(count == TEST_PLACES);
+    for (int i = 0; i < count; i++) EXPECTF(list[i].gear == cases[i].gear, "%d with %02X", list[i].gear, cases[i].flags);
+    free(list);
+    return 0;
+}
+
 int main(void) {
     if (checkRandomGrowFails() || checkFirstGrowFails()) return 1;
     if (checkNoDisc() || checkScan()) return 1;
@@ -506,7 +606,8 @@ int main(void) {
                  checkGear() || checkFallbackName() || checkStoryOrder();
     free(bosses);
     if (failed) return 1;
-    if (checkWorldCount(64) || checkWorldCount(65) || checkWorldCount(1024) || failures) return 1;
+    if (checkWorldCount(64) || checkWorldCount(65) || checkWorldCount(1024)) return 1;
+    if (checkLastBattles() || checkStrongBosses() || checkOnFoot() || failures) return 1;
     printf("gauntletbossestest: %d checks passed\n", checks);
     return 0;
 }

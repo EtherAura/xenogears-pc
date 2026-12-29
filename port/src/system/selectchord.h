@@ -10,26 +10,28 @@
  * map it turns the minimap on or off, so there a chord must not reach the
  * game as a Select press.
  *
- * While a chord can start on this screen (battlespeed.h
- * speedControlHoldsSelect: Field speed on, on the field or the world map;
- * statepad.h statePadHoldsSelect: save states' buttons on, on any screen), a
- * live Select going down is kept from the game until it is known: a shoulder
- * button held as it goes down, or going down while it is held, makes it a
- * chord, and neither Select nor that button reaches the game (the button
- * until it is let go). Let go on its own, Select is handed to the game then,
- * as a press of SELECT_TAP vblanks, so the area map and the minimap still
- * answer it, as the player lets go rather than as they press. With Start
- * held nothing is kept (the game's soft reset is Start+Select+L1+R1).
+ * While a control waits for Select, any new button pressed with it spends
+ * the press, including one pressed at the same time. A shoulder or Start
+ * held first also counts. Movement or run held before Select stays the
+ * game's and allows a lone tap. This follows the battle enemy window's
+ * rule (gameplay.c pcGameplaySelectTap). A lone tap reaches the game on
+ * release for SELECT_TAP vblanks. With no control waiting, or with the
+ * complete Start+Select+L1+R1 soft reset, the live buttons pass through.
  *
- * The rule for what makes a chord is the battle enemy window's
- * (gameplay.c pcGameplaySelectTap). Off, nothing is kept and the game sees
- * the buttons as they are, so a run without the option is the PS1's.
+ * Field speed, the backlog, save states and second-line controls also keep
+ * newly pressed shoulders and Square until release. Photo mode and language
+ * swap take their own pairs in pad.c and leave other buttons to the game.
  */
 
 /* pad.c, each vblank: port 1's live buttons (pad.c's active-high bits,
  * before the game's own remapping; never a script's), and what the game is
  * handed of them. */
 unsigned selectChordFilter(unsigned live);
+
+/* The Select that is down now has done something of the port's (a photo,
+ * a language swap or one line in the second language): letting it go
+ * hands the game nothing. */
+void selectChordTaken(void);
 
 /* battleSpeedStateIo on load, including rewind. Cancel any remaining tap
  * samples and keep a pending Select hidden until release without a tap. */

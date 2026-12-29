@@ -28,6 +28,10 @@
 // copies one in from a folder picked in the menu (Packs > Copy in a pack:
 // PackCopy), or over USB from a computer.
 //
+// A picture of the game that the player saves goes into the phone's gallery:
+// the game writes it into the cache folder, then calls savePicture and
+// takePictureResult (PictureSave).
+//
 // The game's menu calls chooseDiscFolder, discFolder, copyPack, packCopyStatus,
 // cancelPackCopy, chooseBiosFile, useFolderBios, useNoBios, biosAskOff,
 // takeBios, biosName, chooseDiscImage, takeDisc, keepDisc and reportProblem
@@ -144,6 +148,7 @@ public class XgActivity extends SDLActivity {
     private static final String BIOS_NONE = "none";
     private static final long BIOS_SIZE = 524288L;
     private PackCopy packCopy;
+    private PictureSave pictureSave;
     // The BIOS image as the player knows it ("" for none), and the game's answer to take
     // (takeBios): "ok|FD|NAME", "error|notbios|NAME", "error|open|NAME", "error|nofolder|FOLDER",
     // "error|nopicker|", "cancel|", or "" while nothing is owed.
@@ -176,6 +181,7 @@ public class XgActivity extends SDLActivity {
         }
         super.onCreate(savedInstanceState);
         cleanStateShareCaches();
+        PictureSave.clean(getCacheDir(), System.currentTimeMillis());
         readDevExtras();
         requestGameRefreshRate();
         readUpdateAllowed();
@@ -728,6 +734,25 @@ public class XgActivity extends SDLActivity {
             packCopy = new PackCopy(this, getExternalFilesDir(null));
         }
         return packCopy;
+    }
+
+    // ---- the game's pictures (port/src/system/picturefile.c, android.c) ----------------
+
+    private synchronized PictureSave pictureSave() {
+        if (pictureSave == null) {
+            pictureSave = new PictureSave(getContentResolver(), getCacheDir());
+        }
+        return pictureSave;
+    }
+
+    /** A PNG file of the game's in the cache folder into the gallery (answered by takePictureResult). */
+    public void savePicture(String path) {
+        pictureSave().save(path);
+    }
+
+    /** The answers to savePicture in their order, each once ("" while there is none). */
+    public String takePictureResult() {
+        return pictureSave().take();
     }
 
     // ---- the game's menu (port/src/system/android.c) ---------------------------------

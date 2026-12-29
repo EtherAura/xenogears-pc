@@ -1492,6 +1492,7 @@ extern sBattleResultChar* battleResultCharWindows[3];
  * Party Versus needs two more attached models for each of the three guests. */
 #define BATTLE_MECHA_COUNT 38
 int pcVersusGearPartSlot(int owner, int part);
+void pcVersusGearHome(s32* translation, const sBattleVisualEntity* visual);
 extern sLoadedMechas* battleMechas[BATTLE_MECHA_COUNT] PORT_ALIAS;
 extern u16 currentJumpAnimationBitMask;
 

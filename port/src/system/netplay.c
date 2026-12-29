@@ -133,9 +133,10 @@
  * nothing is written). The battle voice language stays local to each player.
  * Sessions use the game's own cutscene audio, with no memory cards
  * (card1/card2 none) or free camera (its heading is game state, its stick is
- * not in the pads). Each player keeps their own text: a translation chosen
- * under F1 > Language & text, or a disc with a translation patched in, plays against
- * the release and any other translation (user xg-mrj.4.10). Only a
+ * not in the pads). Only conversations the game waits for use the running
+ * disc (gametext.c). Other text keeps each player's language.
+ * A disc with a translation patched in can still connect to the release and
+ * any other translation (user xg-mrj.4.10). Only a
  * mod known to change how the game plays (cd/verify.c modPlays: Perfect Works)
  * needs the very same disc on the other side (discHash); any other difference
  * that parts the two games is a desync, as ever. Save states
@@ -231,6 +232,7 @@
 #include "gauntlet.h"
 #include "gameplay.h"
 #include "hw.h"
+#include "matchwait.h"
 #include "net.h"
 #include "netplay.h"
 #include "netplay_core.h"
@@ -258,7 +260,11 @@ u32 portRandSeed(void);  /* libc.c */
 void srand(u32 seed);
 /* spu/output.c: a stall taken out of the clock (weak: the protocol's test links no sound output). */
 extern void spuOutputClockGap(void) __attribute__((weak));
+extern void pcHeroMenuVBlank(void) __attribute__((weak)); /* heromenu.h (weak: this file's tests link without it) */
 void crashLogHide(const char* text) __attribute__((weak)); /* crashlog.h (weak: this file's tests link without it) */
+#pragma weak matchWaitBegin /* (the same tests show no picture) */
+#pragma weak matchWaitBooted
+#pragma weak matchWaitEnd
 extern BattlingGear battlingGear1;
 extern BattlingGear battlingGear2;
 void softReboot(void); /* src/main/kernel.c: the game's soft reset */
@@ -311,6 +317,8 @@ static struct {
     char save[64];
     int hasParty;
     XgPartyRecord party;
+    int heroesFollow;     /* host: `party` is of ready-made heroes who take the joiner's level ... */
+    XgHeroLoadout heroes; /* ... these */
     XgPartyRecord secondParty;
     char roster[ARENA_LOADOUT_CODE];
     uint8_t codes[XG_PARTY_CODE_TABLE];
@@ -563,6 +571,7 @@ static void stop(int end) {
     else statusEnd(&N.np);
     npBye(&N.np, end);
     N.active = 0;
+    if (matchWaitEnd) matchWaitEnd();
     pcVersusSetPerspective(0);
     uiNetplayNotice(text, end != END_LEAVE || N.status || fromMenu);
     if (fromMenu) {
@@ -888,6 +897,31 @@ static int checkParty(NpSession* s, const uint8_t* record, int bytes, int* membe
     return reason;
 }
 
+/* The host's check where its ready-made heroes are "As the other side": they are made again at the average level of
+ * the party that joins, before the answer that carries them. (Only the host's can be: the joiner's own party goes out
+ * with its first packets, and another order would be another protocol.) Heroes that cannot be made keep the level set
+ * by hand: the record from the menu. */
+static int checkPartyAndFollow(NpSession* s, const uint8_t* record, int bytes, int* member) {
+    int reason = checkParty(s, record, bytes, member);
+    if (reason != XG_PARTY_OK) return reason;
+    XgPartyRecord theirs, mine;
+    XgPartyWhy why;
+    XgHeroLoadout heroes = N.heroes;
+    const XgHeroTables* tables = xgHeroGameTables(); /* (read when the menu made the record: nothing reads a disc here) */
+    memcpy(&theirs, record, sizeof theirs);
+    heroes.party.level = xgHeroAverageLevel(&theirs);
+    xgHeroRefitParty(tables, &heroes);
+    if (xgHeroMakeLoadout(&mine, tables, &heroes, N.haveCodes ? N.codes : NULL, &why) != XG_PARTY_OK) {
+        say("the heroes keep the level set by hand: %s", why.text);
+        return XG_PARTY_OK;
+    }
+    N.party = mine;
+    npSetParty(s, (const uint8_t*)&N.party, (int)sizeof N.party);
+    say("this side's heroes take the other party's level: %d, record fnv1a64 %016llx", heroes.party.level,
+        (unsigned long long)s->partyHash);
+    return XG_PARTY_OK;
+}
+
 /* XG_NETPLAY_PARTY: a record's bytes in hex (the menu's, netplay_launch.c). */
 static int partyFromHex(const char* hex, XgPartyRecord* out) {
     uint8_t* b = (uint8_t*)out;
@@ -958,6 +992,14 @@ void npTestSetCodes(const uint8_t* codes) {
 int npTestCheckParty(NpSession* s, const uint8_t* record, int bytes, int* member, int checkedIds[3]) {
     int reason = checkParty(s, record, bytes, member);
     for (int i = 0; i < 3; i++) checkedIds[i] = N.checkedIds[i];
+    return reason;
+}
+
+int npTestCheckFollowing(NpSession* s, const XgHeroLoadout* heroes, const uint8_t* record, int bytes, int* member,
+                         XgPartyRecord* mine) {
+    N.heroes = *heroes;
+    int reason = checkPartyAndFollow(s, record, bytes, member);
+    *mine = N.party;
     return reason;
 }
 
@@ -1062,7 +1104,9 @@ static int prepareConnection(const char* disc, const char* approved) {
     s->hasPick = N.hasPick;
     s->pickTable = N.pickTable;
     s->pickConfig = N.pickConfig;
-    s->partyCheck = N.roster[0] ? checkRosterAgreement : checkParty;
+    s->partyCheck = N.roster[0]                      ? checkRosterAgreement
+                    : N.host && N.heroesFollow != 0 ? checkPartyAndFollow
+                                                    : checkParty;
     N.haveCodes = xgPartyImageCodes(disc, N.codes);
     if (!ownParty(&cardsRead)) return 0;
     if (N.host && N.terms.mode == NP_MODE_MINIGAME && !minigameListed(&N.terms)) {
@@ -1192,7 +1236,7 @@ static void enterSession(void) {
         N.sidesHash = npFnv(npFnv(NP_FNV0, &N.sides[0], sizeof N.sides[0]), &N.sides[1], sizeof N.sides[1]);
         pcArenaSessionParties(&N.sides[0], &N.sides[1]);
         say("party vs party: player 1 %d,%d,%d (record fnv1a64 %016llx), player 2 %d,%d,%d (%016llx); the other "
-            "player's party is from their own save, not verified (only its ranges checked)",
+            "player's party is as their game sent it, not verified (only its ranges checked)",
             N.sides[0].m4_members[0], N.sides[0].m4_members[1], N.sides[0].m4_members[2],
             (unsigned long long)npPartyHash((const uint8_t*)&N.sides[0], (int)sizeof N.sides[0]),
             N.sides[1].m4_members[0], N.sides[1].m4_members[1], N.sides[1].m4_members[2],
@@ -1361,6 +1405,8 @@ int netplayMenuConnect(const NetplayStart* o) {
     N.pickConfig = o->config;
     N.hasParty = o->hasParty;
     if (o->hasParty) N.party = o->record;
+    N.heroesFollow = o->host && o->partyVsParty && o->hasParty && o->heroesFollow;
+    N.heroes = o->heroes;
     if (o->mixedRoster) N.secondParty = o->secondRecord;
     if (prepareConnection(cdSwapPath(0), o->roster)) {
         SDL_SetAtomicInt(&cancelled, 0);
@@ -1383,6 +1429,10 @@ static void beginMenuBattle(void) {
     hadPreviousStart = portSessionStart(&previousStart);
     enterSession();
     startingMenuBattle = 0;
+    if (N.np.terms.mode != NP_MODE_BATTLING && matchWaitBegin && matchWaitBooted) {
+        matchWaitBegin(); /* the page stays until the match's first picture (not Battling's: it starts with the logo) */
+        matchWaitBooted();
+    }
     extern void kernelMain(void);
     kernelMain();
 }
@@ -1446,10 +1496,16 @@ int netplayActive(void) {
     return N.active;
 }
 
+int netplayRosterLobbyBusy(void) __attribute__((weak)); /* netplay_launch.c, absent from protocol tests */
+
+int netplayWaiting(void) {
+    return (fromMenu && !N.active) || (netplayRosterLobbyBusy && netplayRosterLobbyBusy());
+}
+
 /* What would change this side's game alone (the extras' starts, a gauntlet,
  * the arena, a memory card): refused in a session, with a note. */
 int netplayRefuses(const char* what) {
-    if (!N.active) return 0;
+    if (!netplayBusy()) return 0;
     say("%s: not during an online session", what);
     uiNetplayNotice("Unavailable during an online session.", 0);
     return 1;
@@ -1564,6 +1620,7 @@ void netplayPace(void) {
     }
     pcArenaVBlank(); /* the Battle arena's matches (system/arena.c) */
     pcGauntletVBlank();
+    if (pcHeroMenuVBlank != NULL) pcHeroMenuVBlank();
     if (!N.active) {
         if (N.after) paceToRealTime(); /* a command-line session's game after it */
         netplayMenuPoll();

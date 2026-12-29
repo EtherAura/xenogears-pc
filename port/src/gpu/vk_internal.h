@@ -560,7 +560,7 @@ typedef struct {
         VkPipeline lightWaterLamp, lightWaterLampPair;
         /* Particles by place (PARTICLE_PLACE, xg-rgcf.5.35): light_places.comp measures snow in the fog
          * passes (18, 25), places the particles (20) and draws them (21). The paired draw (21) uses
-         * light_pair.comp. The main module omits the place code. */
+         * light_pair.comp. The main module omits the place code, and the composite (light_composite.comp). */
         VkPipeline lightFogPlace, lightFogPartialPlace, particlePlace, particleDrawPlace, particlePairPlace;
         /* The passes that take the most time, each a pipeline made for
          * that pass alone (light.comp ONLY_PASS; sceneCompile's list);
@@ -598,6 +598,7 @@ typedef struct {
     unsigned sceneBlockUsers;
     int mesaUhd770;
     int intelMesa;
+    int noLightPair; /* lighting for two views in one draw comes out wrong here: a draw each (lightPairOff) */
     VkDeviceMemory targetBlock; /* VRAM, scratch, wide and dummy32, when shared */
     VkDeviceMemory frameBlock; /* frame buffers and readback, when shared */
     FrameCtx frames[FRAMES];
@@ -837,6 +838,7 @@ typedef struct {
     PFN_vkCmdEndRendering tileEnd;
     int tileMaxScale;
     int noAnisotropy; /* PowerVR DXT-48-1536: avoid mid-frame native mip spills and flicker */
+    int lampPairOnce; /* lamps: one copy of the math for both views, and the same code for a single one (lampPairDefault) */
     VkPipeline tileDraw, tileWideDraw, tileHiDraw, tileHiWideDraw;
     VkPipeline tileUnit[2][2]; /* 1x tile shaders, indexed by depth and wide target */
     VkPipeline tileHiNative[2][2], tileUnitNative[2][2]; /* depth, wide: nativeSamplesOnly=true */

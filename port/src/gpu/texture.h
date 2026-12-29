@@ -165,6 +165,9 @@ struct SDL_Surface* texturePackReadPng(const char* path, int w, int h, int* scal
 void texturePackSetGpu(int on);
 int texturePackEnabled(void);
 int texturePackChosen(void); /* enabled, and the user's own pack (texture_pack), not the default library */
+/* Since the last call, did a draw fall back to the game's own picture
+ * because a pack page was still decoding? Game thread only. */
+int texturePackDrewLoading(void);
 int texturePackSample(const DecodedTexture* texture, TextureRequest patch, int filter, TextureSample* out);
 /* Optional per-draw side-wing variant (0 normal, 1 wideL, 2 wideR): set by gp0SetPacket
  * so texturePackSample prefers <texel>-<pal>.wideL.png / .wideR.png when present. */

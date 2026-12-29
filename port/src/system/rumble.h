@@ -31,7 +31,8 @@ void rumbleStopAll(void);                    /* pause, the settings menu, StopPA
 void rumbleForget(struct SDL_Gamepad* pad);  /* pad.c: that pad is being closed */
 int rumbleSupported(int port);               /* that port's pad has rumble motors */
 /* A short pulse on that pad at the current mode and strength (the settings
- * menu's test, while the game waits); 0: no motors there or vibration off. */
+ * menu's test, while the game waits). Returns 0 if the window lacks focus,
+ * vibration is off or the pad has no motors. */
 int rumbleTest(struct SDL_Gamepad* pad);
 int rumblePadHasMotors(struct SDL_Gamepad* pad);
 

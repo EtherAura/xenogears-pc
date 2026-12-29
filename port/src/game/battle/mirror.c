@@ -845,6 +845,8 @@ void pcVersusBattleLoaded(void) {
     buildNames();
     currentBattleSpecificStrings = mirrorStrings;
     if (partyOn) {
+        s32 gearStart = pcVersusMirror() && pcVersusGears();
+
         /* player 2's items, rounds and their table: its record's (Billy's guns
          * are in its rows: swapRows) */
         __builtin_memcpy(p2Items[0], p2Record + PC_PARTY_ITEM_COUNTS, sizeof(p2Items[0]));
@@ -854,8 +856,24 @@ void pcVersusBattleLoaded(void) {
         __builtin_memcpy(p2Ammo, p2Record + PC_PARTY_AMMO_TABLE, sizeof(p2Ammo));
         /* the battle's turn order made again with player 2's members in it:
          * each one's first wait from its own speed (the party's formula:
-         * PARTY_SPEED), as the loader makes every side's */
+         * PARTY_SPEED), as the loader makes every side's; with Start in Gear,
+         * count the members pcVersusDeployMirrorGears() will board as in Gear
+         * for that opening wait, then put them back on foot until it boards them */
+        if (gearStart) {
+            for (k = 0; k < 3; k++) {
+                e = 3 + k;
+                if (mirrorChar[k] < 11 && battleEntities.m0_entities[e].m0_base.mA0_gearNum < 20 &&
+                    battleEntities.m0_entities[e].mA4_gear.m60_hp > 0) {
+                    battleEntities.m0_entities[e].m15A_flags |= 0x80;
+                }
+            }
+        }
         batteLoaderPhase2_1();
+        if (gearStart) {
+            for (k = 0; k < 3; k++) {
+                battleEntities.m0_entities[3 + k].m15A_flags &= 0x7F;
+            }
+        }
         for (k = 0; k < 6; k++) {
             if (k < 3 ? battleCharacters[k] != 0x7F : mirrorChar[k - 3] != 0x7F) {
                 partyLog(k);

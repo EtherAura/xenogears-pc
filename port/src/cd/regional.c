@@ -531,11 +531,14 @@ int regionalSubtitlesEnabled(void) {
     if (n == 5) return REGIONAL_PACK_SUBTITLES;
     return n > 2 ? n - 2 : n;
 }
-void regionalSetSubtitles(int track) {
+void regionalStageSubtitles(int track) {
     describe();
     if (settingIn("cutscene_subtitles", 0, 4) > 2 && !settingsGet("cutscene_sound_captions"))
         settingsSetInt("cutscene_sound_captions", 2);
     settingsSetInt("cutscene_subtitles", track >= 0 && track <= REGIONAL_PACK_SUBTITLES ? subtitleSetting(track) : 0);
+}
+void regionalSetSubtitles(int track) {
+    regionalStageSubtitles(track);
     settingsSave();
 }
 int regionalSoundCaptions(void) {
@@ -581,8 +584,11 @@ const char* regionalCaptionLanguage(void) {
     const char* v=settingsGet("cutscene_caption_language");
     return v && *v ? v : "auto";
 }
+void regionalStageCaptionLanguage(const char* code) {
+    describe(); settingsSet("cutscene_caption_language",code && *code ? code : "auto");
+}
 void regionalSetCaptionLanguage(const char* code) {
-    describe(); settingsSet("cutscene_caption_language",code && *code ? code : "auto"); settingsSave();
+    regionalStageCaptionLanguage(code); settingsSave();
 }
 /* A sound caption or a song's line (the tables' English text) in the
  * language: its line at the phrase's index, the English where it has none. */

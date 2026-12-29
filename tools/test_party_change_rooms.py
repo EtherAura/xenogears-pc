@@ -22,11 +22,19 @@ SETUP = {
     0x20: b"\x20\x40\x80",
     0x22: b"\x22",
     0x2A: b"\x2a",
+    0xFE0D: b"\xfe\x0d\x02\x80",
     0xFF: b"\xff",
 }
-# Keep the pre-review list fixed. Measure its share independently on the same
-# entries as the production predicate, including when only one disc is present.
-ORIGINAL = {0x18, 0x1F, 0x20, 0x22, 0x2A, 0xFF}
+# Retail measurements, independently for each image. Require both the entry
+# count and coverage across rooms. A script-safe entry alone does not prove
+# the story or current actors allow a swap.
+# (rooms with party entries, total entries, accepted entries, rooms with any, rooms with all)
+FLOORS = {
+    ("us", 1): (700, 5208, 4066, 496, 370),
+    ("us", 2): (193, 1516, 1115, 125, 95),
+    ("jp", 1): (700, 5208, 4066, 496, 370),
+    ("jp", 2): (193, 1516, 1115, 125, 95),
+}
 
 
 def build_checker(folder: Path):
@@ -44,9 +52,10 @@ def refusal(check, code: bytes, pc: int = 0) -> int | None:
     return refused.value
 
 
-def walk(reader, code: bytes, pc: int, allowed) -> int | None:
+def walk(reader, code: bytes, pc: int) -> int | None:
     """Independent walk using the gallery's lengths. Only an in-bounds STOP succeeds."""
     size = min(len(code), 0x10000)
+    binding = code[pc + 1:pc + 3]
     for cycle in range(0x401):
         if not 0 <= pc < size:
             return -1
@@ -61,56 +70,84 @@ def walk(reader, code: bytes, pc: int, allowed) -> int | None:
                 return op
         elif op == 0:
             return None
-        elif op not in allowed or (op == 0x20 and not code[pc + 2] & 0x80):
+        elif op == 0xFE0D:
+            if code[pc + 2:pc + length] != binding:
+                return op
+        elif op not in SETUP or (op == 0x20 and not code[pc + 2] & 0x80):
             return op
         pc += length
     return -1
 
 
-def survey(check, reader, fields):
+def survey(check, reader, fields, disc=None):
     """Count actors, including separate actors sharing the same routine."""
+    # The shortcut needs more than wide coverage. Every story site must
+    # have the expected distinct bindings and an empty director return.
+    sites = {301: 11} if disc else {}
+    if disc == 1:
+        sites.update({466: 11, 596: 8})
+        sites.update(dict.fromkeys(range(597, 607), 9))
     rooms = party = any_safe = all_safe = 0
-    before, after = Counter(), Counter()
+    results = Counter()
     for field, code, actors, routines in fields:
         rooms += 1
+        members = set()
         entries = accepted = 0
         for actor in range(actors):
             pc, = struct.unpack_from("<H", routines, actor * 64)
             if pc >= len(code) or code[pc] != 0x16:
                 continue
             entries += 1
-            before[walk(reader, code, pc, ORIGINAL)] += 1
             reason = refusal(check, code, pc)
-            expected = walk(reader, code, pc, SETUP)
+            expected = walk(reader, code, pc)
             assert reason == expected, (field, actor, "first refusal", reason, "expected", expected)
-            after[reason] += 1
-            accepted += reason is None
+            results[reason] += 1
+            if reason is None:
+                members.add(code[pc + 1])
+                accepted += 1
+        if field in sites:
+            director, = struct.unpack_from("<H", routines, 6)
+            assert director < len(code) and code[director] == 0, (field, "director script 3", director)
+            assert len(members) == entries == sites.pop(field), (field, "party bindings", members)
         party += entries > 0
         any_safe += accepted > 0
         all_safe += entries > 0 and entries == accepted
-    # The denominator is identical. No rounding of a disc's measured share.
-    assert after[None] >= before[None], (after[None], "below baseline", before[None])
-    return rooms, party, any_safe, all_safe, before, after
+    assert not sites, ("missing party change rooms", sites)
+    return rooms, party, any_safe, all_safe, results
+
+
+def check_floor(disc, result):
+    _, party, some, all_safe, entries = result
+    measured = party, sum(entries.values()), entries[None], some, all_safe
+    floor = FLOORS[disc]
+    assert measured[:2] == floor[:2], (disc, "unexpected survey size", measured, floor)
+    assert all(got >= minimum for got, minimum in zip(measured[2:], floor[2:])), (disc, "below floor", measured, floor)
 
 
 def invented(check, reader):
     def expect(code, reason=None, pc=0):
         actual = refusal(check, code, pc)
         assert actual == reason, (code[:12].hex(), pc, "first refusal", actual, "expected", reason)
-        assert walk(reader, code, pc, SETUP) == reason
+        assert walk(reader, code, pc) == reason
 
     for character in range(11):
-        expect(bytes([0x16, character, 0x80]) + STOP)
+        bind = bytes([0x16, character, 0x80])
+        portrait = bytes([0xFE, 0x0D, character, 0x80])
+        expect(bind + STOP)
+        expect(bind + portrait + STOP)
+        expect(bind + portrait * 2 + STOP)
+    for operand in (b"\x03\x80", b"\x02\x00", b"\x02\x81", b"\xfd\x80"):
+        expect(BIND + b"\xfe\x0d" + operand + STOP, 0xFE0D)
     for insn in (BIND, STOP, *SETUP.values()):
         assert reader.xgFieldOpLength(insn, len(insn), 0) == len(insn), insn.hex()
     for op, insn in SETUP.items():
-        assert insn[0] == op
+        assert int.from_bytes(insn[:2] if insn[0] == 0xFE else insn[:1], "big") == op
         expect(BIND + insn + STOP)
         # An opcode byte among the operands is data. The first refusal must
         # be exactly at the next instruction, even for a one-byte setup.
         expect(BIND + insn + b"\xfe\x21\x02\x80" + STOP, 0xFE21)
         for end in range(1, len(insn)):
-            expect(BIND + insn[:end], op)
+            expect(BIND + insn[:end], insn[0] if end == 1 else op)
     expect(BIND + b"".join(SETUP.values()) + STOP)
     expect(BIND + b"\x26\x01\x80" + STOP, 0x26)  # WAIT
     expect(BIND + b"\x01\xff\xff" + STOP, 0x01)  # out of bounds
@@ -164,12 +201,12 @@ def main():
                 if not image.exists():
                     print(f"{image.stem}: not in bin/, its scripts are not read")
                     continue
-                rooms, party, some, all_safe, before, after = survey(check, reader, scripts(image))
-                assert rooms and party, f"{image.stem}: no party actors found"
+                result = survey(check, reader, scripts(image), n)
+                rooms, party, some, all_safe, entries = result
+                check_floor((region, n), result)
                 print(f"{image.stem}: {rooms} rooms, {party} with party actors, "
                       f"{some} with a safe entry, {all_safe} with all party entries safe")
-                print("  original:", counts(before))
-                print("  current: ", counts(after))
+                print(" ", counts(entries))
 
 
 if __name__ == "__main__":

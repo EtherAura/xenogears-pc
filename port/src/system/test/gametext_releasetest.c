@@ -4,6 +4,7 @@
  * Also the player's text and movie choices, which a translation's discs replace and other discs give back
  * (gameTextFollowDisc), and the folders of the packs made of a disc's text (gameTextExportPack). gametext.c is included
  * whole; its images are made up here, no disc, and so are the writers of a pack's files. */
+#define settingsSave countedSettingsSave
 #define gtPictureExport madePictures
 #define gameTextExportImage madeExportImage
 #define gameTextExport madeExport
@@ -29,6 +30,7 @@
 #undef gameTextExport
 #undef gameTextExportImage
 #undef gtPictureExport
+#undef settingsSave
 
 #include "cd/movievideo.h"
 
@@ -60,12 +62,25 @@ static const char* setting(const char* key) {
     return v != NULL ? v : "";
 }
 
-/* The movies' captions and video (cd/regional.c, cd/movievideo.c): their settings alone. */
+static int saves;
+static char firstSavedVideo[32], firstSavedReturn[80], firstSavedDisc[80];
+int countedSettingsSave(void) {
+    if (saves++ == 0) {
+        snprintf(firstSavedVideo, sizeof firstSavedVideo, "%s", setting("movie_video"));
+        snprintf(firstSavedReturn, sizeof firstSavedReturn, "%s", setting("text_swap_return"));
+        snprintf(firstSavedDisc, sizeof firstSavedDisc, "%s", setting("disc_language"));
+    }
+    return 1;
+}
+
+/* The movies' captions and video (cd/regional.c, cd/movievideo.c): their settings alone, saving as the real ones do. */
 int regionalCaptionsAvailable(void) { return 1; }
 int regionalSubtitlesEnabled(void) { return settingsInt("cutscene_subtitles", 0); }
-void regionalSetSubtitles(int track) { settingsSetInt("cutscene_subtitles", track); }
+void regionalStageSubtitles(int track) { settingsSetInt("cutscene_subtitles", track); }
+void regionalSetSubtitles(int track) { regionalStageSubtitles(track); countedSettingsSave(); }
 const char* regionalCaptionLanguage(void) { return setting("cutscene_caption_language"); }
-void regionalSetCaptionLanguage(const char* code) { settingsSet("cutscene_caption_language", code); }
+void regionalStageCaptionLanguage(const char* code) { settingsSet("cutscene_caption_language", code); }
+void regionalSetCaptionLanguage(const char* code) { regionalStageCaptionLanguage(code); countedSettingsSave(); }
 static const char* const videoNames[] = {
     [MOVIE_VIDEO_LANGUAGE] = "language", [MOVIE_VIDEO_ORIGINAL] = "original", [MOVIE_VIDEO_IMAGE] = "image"};
 int movieVideoMode(void) {
@@ -73,7 +88,8 @@ int movieVideoMode(void) {
     while (mode > MOVIE_VIDEO_LANGUAGE && strcmp(setting("movie_video"), videoNames[mode])) mode--;
     return mode;
 }
-void movieVideoSetMode(int mode) { settingsSet("movie_video", videoNames[mode]); }
+void movieVideoStageMode(int mode) { settingsSet("movie_video", videoNames[mode]); }
+void movieVideoSetMode(int mode) { movieVideoStageMode(mode); countedSettingsSave(); }
 
 /* ---- the other release's discs ------------------------------------------------------------ */
 
@@ -271,11 +287,19 @@ static const Choices followed = {"followed", {"disc", "disc", "disc", "disc", "0
 
 static void giveBack(const Choices* c) {
     choose(c);
+    saves = 0;
     start("A translation", "de");
+    EXPECTF(saves == 1 && !strcmp(firstSavedDisc, "A translation"), "%s follow: wrote %d times, disc \"%s\"", c->name,
+            saves, firstSavedDisc);
     expectChoices(c->name, &followed);
+    saves = 0;
     start("A translation", "de"); /* followed already: the choices of before the first start stay kept */
+    EXPECTF(saves == 0, "%s follow again: wrote %d times", c->name, saves);
     expectChoices(c->name, &followed);
+    saves = 0;
     start(NULL, NULL);
+    EXPECTF(saves == 1 && !firstSavedDisc[0] && !strcmp(firstSavedVideo, c->value[6]),
+            "%s restore: wrote %d times, disc \"%s\", video \"%s\"", c->name, saves, firstSavedDisc, firstSavedVideo);
     expectChoices(c->name, c);
     expectNothingKept(c->name);
 }
@@ -300,6 +324,82 @@ static void choicesComeBack(void) {
          {"other", "other", "other", "other", "1", "1", "language", OTHER_TRACK, "auto"}},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) giveBack(&cases[i]);
+}
+
+static void swapTwice(const Choices* original, const Choices* swapped, const char* second) {
+    choose(original);
+    settingsSet("text_second", second);
+    start(NULL, NULL);
+    saves = 0;
+    EXPECT(gameTextSwapLanguage(settingsGet("text_second")));
+    EXPECTF(saves == 1 && !strcmp(firstSavedReturn, setting("text_swap_return")) &&
+                !strcmp(firstSavedVideo, swapped->value[6]),
+            "%s swap: wrote %d times, return \"%s\", video \"%s\"", original->name, saves, firstSavedReturn,
+            firstSavedVideo);
+    expectChoices(swapped->name, swapped);
+    EXPECT(!strcmp(setting("text_second"), original->value[GT_DIALOGUE]));
+    start(NULL, NULL); /* second press after starting the game again */
+    saves = 0;
+    EXPECT(gameTextSwapLanguage(settingsGet("text_second")));
+    EXPECTF(saves == 1 && !firstSavedReturn[0] && !strcmp(firstSavedVideo, original->value[6]),
+            "%s back: wrote %d times, return \"%s\", video \"%s\"", original->name, saves, firstSavedReturn,
+            firstSavedVideo);
+    expectChoices(original->name, original);
+    EXPECT(!strcmp(setting("text_second"), second) && !settingsGet("text_swap_return"));
+}
+
+static void swaps(void) {
+    const Choices disc = {"disc", {"disc", "disc", "disc", "disc", "0", "0", "language", "0", "auto"}};
+    const Choices otherText = {"other", {"other", "other", "other", "other", "1", "1", "language", OTHER_TRACK, "auto"}};
+    const Choices video = {"own video", {"disc", "disc", "disc", "disc", "0", "1", "original", "0", "auto"}};
+    const Choices mixed = {"mixed", {"disc", "other", "disc", "other", "1", "1", "language", OTHER_TRACK, "auto"}};
+    const Choices packs = {"packs", {"pack:mine", "pack:theirs", "image", "pack:mine", "0", "1", "image", "0", "de"}};
+    const Choices changed = {"new pack", {"pack:theirs", "pack:theirs", "image", "pack:theirs", "0", "1", "image", "0", "de"}};
+    swapTwice(&disc, &otherText, "other");
+    swapTwice(&otherText, &disc, "disc");
+    swapTwice(&video, &otherText, "other");
+    swapTwice(&mixed, &otherText, "other"); /* the first swap looks like a whole language */
+    swapTwice(&packs, &changed, "pack:theirs");
+
+    /* An edit between presses takes precedence over the saved mask. */
+    choose(&mixed);
+    start(NULL, NULL);
+    settingsSet("text_second", "other");
+    EXPECT(gameTextSwapLanguage(settingsGet("text_second")));
+    gameTextSetSource(GT_NAMES, GT_SOURCE_IMAGE, NULL);
+    EXPECT(gameTextSwapLanguage(settingsGet("text_second")));
+    EXPECT(gameTextSourceIs(GT_NAMES, "image") && gameTextSourceIs(GT_BATTLE, "disc"));
+    settingsUnset("text_swap_return");
+
+    /* Refuse the whole change before writing any choice, including the second one. */
+    choose(&disc);
+    start(NULL, NULL);
+    settingsSet("text_second", "other");
+    for (int i = 0; i < CHOICES - 1; i++) {
+        settingsPin(choiceKeys[i], disc.value[i]);
+        EXPECT(!gameTextSwapLanguage(settingsGet("text_second")));
+        settingsUnpinAll();
+        expectChoices(choiceKeys[i], &disc);
+        EXPECT(!strcmp(setting("text_second"), "other") && !settingsGet("text_swap_return"));
+    }
+    settingsPin("text_second", "other");
+    EXPECT(!gameTextSwapLanguage(settingsGet("text_second")));
+    settingsUnpinAll();
+    expectChoices("pinned second", &disc);
+    for (int i = 0; i < CHOICES; i++) settingsUnset(choiceKeys[i]);
+    start(NULL, NULL);
+    EXPECT(gameTextSwapLanguage(settingsGet("text_second")));
+    EXPECT(gameTextSwapLanguage(settingsGet("text_second")));
+    for (int i = 0; i < CHOICES; i++) EXPECT(!settingsGet(choiceKeys[i]));
+    EXPECT(gameTextLanguage() == GT_SOURCE_DISC && !strcmp(setting("text_second"), "other"));
+
+    /* Setting a whole language writes its text, movie video and subtitles together once. */
+    choose(&video);
+    start(NULL, NULL);
+    saves = 0;
+    gameTextSetLanguage(GT_SOURCE_OTHER, NULL);
+    EXPECTF(saves == 1 && !strcmp(firstSavedVideo, "language"), "set language: wrote %d times, video \"%s\"", saves,
+            firstSavedVideo);
 }
 
 /* Four packs of the longest id a category keeps, each another's. */
@@ -534,6 +634,29 @@ static int packsKept(void) {
     return 0;
 }
 
+/* A running disc that needs proportional print still has its own image. The
+ * external image must remain available to read and to swap back to. */
+static void proportionalDisc(void) {
+    running = packImages[0].path;
+    retail.image[0] = &packImages[0];
+    retail.tried[0] = 1;
+    discAtelier = 1;
+    start("French", "fr");
+    settingsSet("text_image1", packImages[1].path);
+    gameTextImageChanged();
+    gameTextSetLanguage(GT_SOURCE_IMAGE, NULL);
+    settingsSet("text_second", "disc");
+    EXPECT(gameTextSwapLanguage(setting("text_second")));
+    EXPECT(gameTextSourceIs(GT_DIALOGUE, "disc") && !gameTextSourceIs(GT_DIALOGUE, "image"));
+    EXPECT(sourceImage(sourceOf(GT_DIALOGUE), 1) == &packImages[0]);
+    start("French", "fr");
+    EXPECT(!strcmp(setting("text_second"), "image") && sourceImage(SRC_IMAGE, 1) == &packImages[1]);
+    EXPECT(gameTextSwapLanguage(setting("text_second")));
+    EXPECT(gameTextSourceIs(GT_DIALOGUE, "image") && !strcmp(setting("text_second"), "disc"));
+    gameTextSetLanguage(GT_SOURCE_OTHER, NULL);
+    EXPECT(sourceImage(SRC_IMAGE, 1) == &packImages[1]);
+}
+
 int main(void) {
     CHECK(SDL_setenv_unsafe("XG_SETTINGS", "none", 1) == 0);
     staysOpen(); /* first: it counts from an image's first question */
@@ -542,7 +665,9 @@ int main(void) {
     choicesComeBack();
     longestPacksComeBack();
     olderChoicesComeBack();
+    swaps();
     CHECK(packsKept() == 0);
+    proportionalDisc();
     if (failures) {
         fprintf(stderr, "gametext_releasetest: %d of %d checks failed\n", failures, checks);
         return 1;

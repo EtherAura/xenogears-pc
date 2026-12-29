@@ -62,7 +62,7 @@ int extrasMain(void);
  * Returns 0 for Back, 1 to resume the game, or -1 if opening failed. */
 typedef struct {
     const char* id;       /* target passed to extrasOpenFromMenuAt ("jukebox", "gallery", ...) */
-    const char* group;    /* N_() HomeGroup name ("Battle modes", "Minigames", "Media", "Reference", "Tools") */
+    const char* group;    /* N_() HomeGroup name, or "" for an action directly on the home page */
     const char* name;     /* N_() display label */
     const char* blurb;    /* N_() description */
     const char* keywords; /* comma-separated hidden English search terms (nullable) */

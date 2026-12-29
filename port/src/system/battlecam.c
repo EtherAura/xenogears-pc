@@ -7,9 +7,11 @@
 #include "battle_loader/battle_loader.h"
 #include "battlecam_limits.h"
 #include "camera_motion.h"
+#include "engine.h"
 #include "hw.h"
 #include "pad.h"
 #include "pc_camera.h"
+#include "pc_photo.h"
 #include "pc_wide.h"
 #include "photo.h"
 #include "settings.h"
@@ -34,6 +36,12 @@ typedef struct {
 } BattleCamera;
 
 static BattleCamera camera = {.zoom = 1};
+static BattleCamera heldCamera;
+
+void battlecamHold(int put) {
+    if (put) camera = heldCamera;
+    else heldCamera = camera;
+}
 
 static void describe(void) {
     static int described;
@@ -117,7 +125,9 @@ static int farJackals(const sBattleConfig* battle) {
 void pcBattleCameraStep(int mode, int arena) {
     if (hwWorldCurrent()) return;
     if (photoActive()) {
-        camera.motion = (CameraMotion){0};
+        /* The last frame's matrix may have been the player's, even if this
+         * one needs no replacement. Leave the stick and its motion alone. */
+        camera.kept = camera.drawn = 0;
         return;
     }
     if (!pcBattleCameraMode()) {
@@ -193,7 +203,7 @@ void pcBattleCameraStep(int mode, int arena) {
 
 static s16 coordinate(double v) { return (s16)lround(clamp(v, INT16_MIN, INT16_MAX)); }
 
-int pcBattleCameraView(const SVECTOR* eye, const SVECTOR* at, SVECTOR* out) {
+static int playerView(const SVECTOR* eye, const SVECTOR* at, SVECTOR* out) {
     if (!camera.blend || (!camera.drawnTurn && !camera.tilt && camera.zoom == 1) ||
         hwWorldCurrent() || !pcBattleCameraMode()) return 0;
     double x = eye->vx - at->vx, y = eye->vy - at->vy, z = eye->vz - at->vz;
@@ -215,6 +225,44 @@ int pcBattleCameraView(const SVECTOR* eye, const SVECTOR* at, SVECTOR* out) {
     return 1;
 }
 
+int pcBattleCameraView(const SVECTOR* eye, const SVECTOR* at, SVECTOR* outEye, SVECTOR* outAt) {
+    SVECTOR view = *eye, target = *at;
+    int changed = playerView(eye, at, &view);
+    if (pcPhotoDrawing() && !hwWorldCurrent()) {
+        photoAllow(engineThis() == ENGINE_ENHANCED, 0, 0);
+        if (photoFree()) {
+            /* Start at the actual (whole-unit) view, including a stick turn
+             * partway through a blend or a halfway frame of a Gear attack. */
+            double e[3] = {view.vx, view.vy, view.vz}, a[3] = {at->vx, at->vy, at->vz};
+            if (photoLook(e, a, e, a)) {
+                SVECTOR moved = {coordinate(e[0]), coordinate(e[1]), coordinate(e[2]), eye->pad};
+                SVECTOR aim = {coordinate(a[0]), coordinate(a[1]), coordinate(a[2]), at->pad};
+                if (moved.vx != aim.vx || moved.vy != aim.vy || moved.vz != aim.vz) {
+                    view = moved;
+                    target = aim;
+                    changed = 1;
+                }
+            }
+        }
+    }
+    if (!changed) return 0;
+    *outEye = view;
+    *outAt = target;
+    return 1;
+}
+
+/* A photo turn selects the facing from the combined angle once. With no
+ * turn, keep the player's normal draw-time flip, including its hysteresis. */
+static int photoTurns(void) {
+    return pcPhotoDrawing() && photoFree() && photoView()->turn != 0;
+}
+
+int pcBattleCameraPhotoTurn(void) {
+    if (!photoTurns()) return 0;
+    double stick = camera.blend && pcBattleCameraMode() ? camera.drawnTurn / DEG : 0;
+    return (int)lround((stick + photoView()->turn) * (4096.0 / 360));
+}
+
 void pcBattleCameraKeep(const MATRIX* game) {
     camera.gameMatrix = *game;
     camera.kept = 1;
@@ -233,7 +281,7 @@ const MATRIX* pcBattleCameraDrawn(void) {
     return camera.drawn && !hwWorldCurrent() ? &camera.drawnMatrix : NULL;
 }
 
-int pcBattleCameraMirrored(void) { return camera.kept && camera.mirrored; }
+int pcBattleCameraMirrored(void) { return camera.kept && camera.mirrored && !photoTurns(); }
 
 /* Gear sound volume comes from the closest shadow corner. Project just the
  * depth with the game's camera, leaving the drawing matrix and GTE alone.

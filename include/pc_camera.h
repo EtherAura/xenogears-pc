@@ -14,7 +14,9 @@ int pcBattleCameraShown(void);
 u16 pcBattleCameraButtons(u16 pressed);
 void pcBattleCameraReset(void);
 void pcBattleCameraStep(int mode, int arena);
-int pcBattleCameraView(const SVECTOR* eye, const SVECTOR* at, SVECTOR* out);
+/* 1 replaces both points for drawing. 0 leaves the outputs untouched. */
+int pcBattleCameraView(const SVECTOR* eye, const SVECTOR* at, SVECTOR* outEye, SVECTOR* outAt);
+int pcBattleCameraPhotoTurn(void); /* both turns together, in 4096ths, for the photo's sprites */
 /* Keep the game's matrix just before drawing with the player's. End exchanges
  * the drawn matrix for the kept one before scripts run. Drawn still has the
  * player's matrix for post-processing until the next Step. */
@@ -35,6 +37,7 @@ int pcFirstPersonToggle(void); /* returns whether the shortcut was handled */
 void pcFirstPersonEnd(void);
 int pcFirstPersonWanted(void);
 int pcFirstPersonActive(void);
+int pcFirstPersonFixedRoom(int field);
 void pcFirstPersonMouse(float dx, float dy);
 int pcFirstPersonView(VECTOR* eye, VECTOR* at, s16* spriteHeading, int playerControl);
 /* The field's drawn view at the eye's and target's full precision (lookAtDivided's math without

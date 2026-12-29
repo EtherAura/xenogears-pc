@@ -35,8 +35,9 @@ static struct {
 /* A vblank's part of it (padVBlank), whatever the pads hold. */
 static void vblank(void) {
     if (padStarted) {
-        fillBuffer(0, 1, (u16)hostileRandom());
-        fillBuffer(1, (int)hostileBelow(2), (u16)hostileRandom());
+        const int intro = (int)hostileBelow(2); /* in a fight's opening that is still hidden */
+        fillBuffer(0, 1, (u16)hostileRandom(), intro);
+        fillBuffer(1, (int)hostileBelow(2), (u16)hostileRandom(), intro);
     }
     updateRumble(0);
     updateRumble(1);

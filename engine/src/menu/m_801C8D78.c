@@ -7,6 +7,7 @@
  */
 #include "common.h"
 #include "pc_coach.h"
+#include "pc_comfort.h"
 #include "pc_retail_heap.h"
 #include "menu/menu.h"
 #include "main/game_state.h"
@@ -1322,6 +1323,7 @@ u8 saveGameToMemoryCard(u8 arg0) {
                     }
                     strcpy(path, drive);
                     strcat(path, gMenuContext->m32C_memoryCardContext->m0_files[gMenuContext->m32C_memoryCardContext->m4FAE_tileFiles[saveCursorToSlot[gMenuContext->m32C_memoryCardContext->m4F7C_cursor]]].m18_name);
+                    PC_ONLY(pcCardSaving(port));
                     func_800405B4(path);
 #if !VERSION_JP
                     saveSlot = (gMenuContext->m32C_memoryCardContext->mB94_fileHeaders + gMenuContext->m32C_memoryCardContext->m4FAE_tileFiles[saveCursorToSlot[gMenuContext->m32C_memoryCardContext->m4F7C_cursor]])->m100_summary.m23_slot;
@@ -1338,6 +1340,7 @@ u8 saveGameToMemoryCard(u8 arg0) {
                     ok = 0;
                     gMenuContext->m32C_memoryCardContext->m4F80_previousCursor = 0xFF;
                 }
+                PC_ONLY(if (ok) pcCardSaving(port));
             }
             if (ok == 0) {
                 goto done;
@@ -1469,6 +1472,7 @@ u8 saveGameToMemoryCard(u8 arg0) {
                 }
             }
         end:
+            PC_ONLY(pcCardSaving(-1));
             processLoadSaveMenuSub7();
             updateMemoryCardProgressBox(2);
             if (fd != 0) {
@@ -2839,6 +2843,7 @@ void drawItemMenuList(void) {
             transformAndAddPrim(1, gMenuContext->m42C_itemMenu->m1080_selectedCount.m50_vertex, gMenuContext->m42C_itemMenu->m1080_selectedCount.m0_polys, gMenuContext->m42C_itemMenu->m1080_selectedCount.m7D_oddOrEven);
             transformAndAddPrim(1, gMenuContext->m42C_itemMenu->m1100_description.m50_vertex, gMenuContext->m42C_itemMenu->m1100_description.m0_polys, gMenuContext->m42C_itemMenu->m1100_description.m7D_oddOrEven);
         }
+        PC_ONLY(pcComfortHintDraw(PC_COMFORT_ITEM));
     }
 }
 
@@ -2881,6 +2886,7 @@ void drawEquipMenuLists(void) {
                 transformAndAddPrim(1, gMenuContext->m434_equipMenu->m880_description[i].m50_vertex, gMenuContext->m434_equipMenu->m880_description[i].m0_polys, gMenuContext->m434_equipMenu->m880_description[i].m7D_oddOrEven);
             }
         }
+        PC_ONLY(pcComfortHintDraw(PC_COMFORT_EQUIP));
     }
 }
 
@@ -2893,7 +2899,6 @@ void drawSkillMenu(void) {
         for (i = 0; i < 13; i++) {
             if (gMenuContext->m438_skillMenu->m2596_enabled[i] != 0) {
                 MENU_TEXT_PRIM(&gMenuContext->m1D4_currentDrawContext->m70_ot[4], &gMenuContext->m438_skillMenu->m0_names[i].m0_polys[gMenuContext->m438_skillMenu->m0_names[i].m7D_oddOrEven]);
-                PC_ONLY(if (coached & (1u << i)) continue);
                 /* retail bug: the value label is drawn with the name label's m7D */
                 MENU_TEXT_PRIM(&gMenuContext->m1D4_currentDrawContext->m70_ot[4], &gMenuContext->m438_skillMenu->m680_values[i].m0_polys[gMenuContext->m438_skillMenu->m0_names[i].m7D_oddOrEven]);
             }

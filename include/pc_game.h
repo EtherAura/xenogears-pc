@@ -38,6 +38,8 @@ void battleFxViewInitActor(struct SpriteActorCore* actor);
  * (retryprompt.c). */
 void pcBattleArrangeAttackPrompts(void);
 void pcBattleEnemyInfo(void);
+/* What that Select shows is on screen (only read while the window or who acts next is on). */
+s32 pcBattleSelectShown(void);
 void pcBattleSelectorFont(void);
 void pcBattleSpeedFrame(void);
 s32 pcBattleRetryShown(void);
@@ -46,6 +48,9 @@ s32 pcBattleRetryShown(void);
 s32 pcComboSkipJump(struct SpriteActorCore* actor);
 s32 pcComboSkipCall(struct SpriteActorCore* actor, const u8* op, const u8* target);
 s32 pcComboSkipSound(struct SpriteActorCore* actor, const u8* op);
+/* A Gear's program by its number (gearprogram.c): the one in owner's model, or
+ * what stands in for one it lacks (NULL: the Gear stays as it is). */
+u16* pcGearProgram(const struct sLoadedMechas* gear, const struct sLoadedMechas* owner, s32 id);
 /* The models viewer (modelsview.c): a battle Gear's rig was made. */
 void modelsBattleRigCreated(s32 slot);
 /* The sweeps (sweep.c, widetest.c; XG_SWEEP): a battle frame's log line, its

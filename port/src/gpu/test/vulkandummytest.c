@@ -25,6 +25,87 @@ static int checks;
 #define CHECK_DETAIL SDL_GetError()
 #include "test/check.h"
 
+#ifdef XG_TEST_WINDOW_VULKAN
+/* Keep the loader and device that just worked headless. Only SDL's window support is simulated:
+ * either its surface extension is unavailable (a headless instance still works), or the call to
+ * make the surface fails. Neither case needs a working offscreen surface. */
+static SDL_Window* stubWindow;
+static SDL_FunctionPointer loader;
+static int missingExtension, extensionCalls, surfaceCalls, failures;
+
+SDL_WindowFlags SDLCALL __real_SDL_GetWindowFlags(SDL_Window* window);
+SDL_FunctionPointer SDLCALL __real_SDL_Vulkan_GetVkGetInstanceProcAddr(void);
+const char* const* SDLCALL __real_SDL_Vulkan_GetInstanceExtensions(Uint32* count);
+bool SDLCALL __real_SDL_Vulkan_CreateSurface(SDL_Window*, VkInstance, const VkAllocationCallbacks*, VkSurfaceKHR*);
+
+SDL_WindowFlags SDLCALL __wrap_SDL_GetWindowFlags(SDL_Window* window) {
+    SDL_WindowFlags flags = __real_SDL_GetWindowFlags(window);
+    return stubWindow && window == stubWindow ? flags | SDL_WINDOW_VULKAN : flags;
+}
+
+SDL_FunctionPointer SDLCALL __wrap_SDL_Vulkan_GetVkGetInstanceProcAddr(void) {
+    return stubWindow ? loader : __real_SDL_Vulkan_GetVkGetInstanceProcAddr();
+}
+
+const char* const* SDLCALL __wrap_SDL_Vulkan_GetInstanceExtensions(Uint32* count) {
+    static const char* const extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, "VK_TEST_missing_surface"};
+    if (!stubWindow) return __real_SDL_Vulkan_GetInstanceExtensions(count);
+    ++extensionCalls;
+    *count = missingExtension ? 2 : 1;
+    return extensions;
+}
+
+bool SDLCALL __wrap_SDL_Vulkan_CreateSurface(SDL_Window* window, VkInstance instance,
+                                            const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface) {
+    if (!stubWindow) return __real_SDL_Vulkan_CreateSurface(window, instance, allocator, surface);
+    ++surfaceCalls;
+    EXPECT(window == stubWindow && instance != VK_NULL_HANDLE);
+    return SDL_SetError("test surface failure");
+}
+
+static const char* translate(const char* text) {
+    return !strcmp(text, "Vulkan could not start: the driver refused %s.") ? "translated %s" : text;
+}
+
+static void failedStart(int missing, const char* operation) {
+    missingExtension = missing;
+    extensionCalls = surfaceCalls = 0;
+    int started = gpuInit(stubWindow);
+    EXPECTF(!started, "%s failed but startup succeeded", operation);
+    EXPECT(extensionCalls == 1 && surfaceCalls == !missing);
+    EXPECT(vk.device == VK_NULL_HANDLE && vk.instance == VK_NULL_HANDLE);
+    char message[1400], expected[128];
+    gpuFailureMessage(message, sizeof message, translate);
+    snprintf(expected, sizeof expected, "translated %s\n\n", operation);
+    EXPECTF(!strncmp(message, expected, strlen(expected)), "%s: %s", operation, message);
+    if (started) gpuShutdown();
+}
+
+static int windowStartup(SDL_Window* window) {
+    stubWindow = window;
+    loader = (SDL_FunctionPointer)vkGetInstanceProcAddr;
+    CHECK(SDL_ShowWindow(window));
+    CHECK((SDL_GetWindowFlags(window) & (SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN)) == SDL_WINDOW_VULKAN);
+    failedStart(0, "SDL_Vulkan_CreateSurface");
+    failedStart(1, "vkCreateInstance");
+    CHECK(failures == 0);
+
+    /* Even with this driver, neither kind of deliberate headless start needs a window extension. */
+    extensionCalls = surfaceCalls = 0;
+    CHECK(testSetEnv("XG_HEADLESS", "1") == 0);
+    CHECK(gpuInit(window));
+    CHECK(vk.surface == VK_NULL_HANDLE && !vk.surfaceLost && !vk.swapchain);
+    gpuShutdown();
+    CHECK(testSetEnv("XG_HEADLESS", "0") == 0);
+    CHECK(gpuInit(NULL));
+    CHECK(vk.surface == VK_NULL_HANDLE && !vk.surfaceLost && !vk.swapchain);
+    gpuShutdown();
+    CHECK(!extensionCalls && !surfaceCalls);
+    stubWindow = NULL;
+    return 0;
+}
+#endif
+
 static int withoutVulkan(void) {
     CHECK(testSetEnv("SDL_VIDEO_DRIVER", "dummy") == 0);
     CHECK(SDL_Init(SDL_INIT_VIDEO));
@@ -46,6 +127,9 @@ static int withoutVulkan(void) {
     CHECK(!windowSurface(&surface) && surface == VK_NULL_HANDLE);
 
     gpuShutdown();
+#ifdef XG_TEST_WINDOW_VULKAN
+    CHECK(windowStartup(window) == 0);
+#endif
     SDL_DestroyWindow(window);
     SDL_Quit();
     return 0;

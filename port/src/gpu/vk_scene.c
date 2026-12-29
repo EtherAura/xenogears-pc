@@ -41,8 +41,11 @@
 #include "dof_pair.comp.spv.h"
 #include "light.comp.spv.h"
 #define lightCompSpv xgSpv_light_comp
+#include "light_composite.comp.spv.h"
 #include "light_places.comp.spv.h"
 #include "light_pair.comp.spv.h"
+#include "light_pair_twice.comp.spv.h"
+#include "light_one_view.comp.spv.h"
 #include "light_lamps.comp.spv.h"
 #include "scene_cover.comp.spv.h"
 #include "scene_cover_native.comp.spv.h"
@@ -381,11 +384,28 @@ static int SDLCALL sceneCompileLightB(void* arg) {
         ci.stage.module = shaderModule(lightCompSpv, sizeof(lightCompSpv));
         ci.layout = vk.scene.lightLayout;
         for (int32_t pass = 16; pass < LIGHT_PASS_COUNT && !closingDevice(); pass++) {
-            if (!lightWantSpecialize(pass)) continue;
+            if (pass == LIGHT_COMPOSITE || !lightWantSpecialize(pass)) continue;
             int water = pass == LIGHT_WATER || pass == LIGHT_WATER + 1;
             p->lightOnly[pass] = water ? sceneWaterPipeline(ci, pass) : scenePassPipeline(ci, pass);
         }
+        vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+    }
+    if (!closingDevice()) {
+        ci.stage.module = shaderModule(xgSpv_light_composite_comp, sizeof(xgSpv_light_composite_comp));
+        ci.layout = vk.scene.lightLayout;
+        p->lightOnly[LIGHT_COMPOSITE] = scenePassPipeline(ci, LIGHT_COMPOSITE);
+        /* A driver can refuse a specialization alone. This module always runs the
+         * composite, so it can take the old general pipeline's place for pass 19. */
+        if (!p->lightOnly[LIGHT_COMPOSITE] && !closingDevice())
+            p->lightOnly[LIGHT_COMPOSITE] = computePipeline(&ci);
         if (!closingDevice()) p->lightWater = sceneWaterPipeline(ci, LIGHT_COMPOSITE);
+        if (vk.lampPairOnce && !closingDevice()) {
+            /* The Adreno 619's compiler gets this module's lamps wrong in every pixel
+             * a halo reaches. The paired composite's code gives the right picture for
+             * one view too. */
+            vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+            ci.stage.module = shaderModule(xgSpv_light_one_view_comp, sizeof(xgSpv_light_one_view_comp));
+        }
         if (!closingDevice()) p->lightLampComposite = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_FALSE, VK_TRUE);
         if (!closingDevice()) p->lightWaterLamp = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_TRUE, VK_TRUE);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
@@ -410,10 +430,14 @@ static int SDLCALL sceneCompilePairA(void* arg) {
         if (!closingDevice()) p->filmPair = scenePassPipeline(ci, LIGHT_FILM);
         if (!closingDevice()) p->particlePair = scenePassPipeline(ci, 21);
         if (!closingDevice()) p->particlePairPlace = scenePlacePipeline(ci, 21);
-        if (!closingDevice()) p->lightClearPair = sceneSpecialize(ci, 1, VK_TRUE); /* CLEAR_PAIR */
-        if (!closingDevice()) p->lightDustPair = scenePassPipeline(ci, LIGHT_COMPOSITE);
-        if (!closingDevice()) p->lightPair = computePipeline(&ci);
-        if (!closingDevice()) p->lightWaterPair = sceneWaterPipeline(ci, LIGHT_COMPOSITE);
+        if (!closingDevice() && !vk.noLightPair) p->lightClearPair = sceneSpecialize(ci, 1, VK_TRUE); /* CLEAR_PAIR */
+        if (!closingDevice() && !vk.noLightPair) p->lightDustPair = scenePassPipeline(ci, LIGHT_COMPOSITE);
+        if (!closingDevice() && !vk.noLightPair) p->lightWaterPair = sceneWaterPipeline(ci, LIGHT_COMPOSITE);
+        vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+    }
+    if (!closingDevice() && !vk.noLightPair) {
+        ci.stage.module = shaderModule(xgSpv_light_pair_twice_comp, sizeof(xgSpv_light_pair_twice_comp));
+        p->lightPair = computePipeline(&ci);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
     job->refused = makingRefused();
@@ -424,6 +448,7 @@ static int SDLCALL sceneCompilePairA(void* arg) {
 static int SDLCALL sceneCompilePairB(void* arg) {
     SceneCompileJob* job = arg;
     ScenePipelines* p = job->p;
+    if (vk.noLightPair) return 0; /* paired lighting is all it makes */
     Making before = makingBegin(VK_FAIL_SCENE, 1);
     VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -433,8 +458,12 @@ static int SDLCALL sceneCompilePairB(void* arg) {
         ci.stage.module = shaderModule(xgSpv_light_pair_comp, sizeof(xgSpv_light_pair_comp));
         if (!closingDevice()) p->lightLampClearPair = sceneLightSpec(ci, -1, VK_TRUE, VK_FALSE, VK_TRUE);
         if (!closingDevice()) p->lightLampDustPair = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_FALSE, VK_TRUE);
-        if (!closingDevice()) p->lightLampPair = sceneLightSpec(ci, -1, VK_FALSE, VK_FALSE, VK_TRUE);
         if (!closingDevice()) p->lightWaterLampPair = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_TRUE, VK_TRUE);
+        vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+    }
+    if (!closingDevice() && !vk.lampPairOnce) {
+        ci.stage.module = shaderModule(xgSpv_light_pair_twice_comp, sizeof(xgSpv_light_pair_twice_comp));
+        p->lightLampPair = sceneLightSpec(ci, -1, VK_FALSE, VK_FALSE, VK_TRUE);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
     job->refused = makingRefused();
@@ -585,11 +614,12 @@ static void sceneCompile(ScenePipelines* p) {
     if (tLightB) SDL_WaitThread(tLightB, NULL);
     if (tPairA) SDL_WaitThread(tPairA, NULL);
     if (tPairB) SDL_WaitThread(tPairB, NULL);
-    /* Only compile the general light pipeline if a main pass lacks its own. */
+    /* Only compile the general light pipeline if a main pass lacks its own. It has no composite: without
+     * the composite's own pipeline there is no lighting (sceneFinish). */
     int lightMissing = 0;
     for (int32_t pass = 0; pass < LIGHT_PASS_COUNT; pass++)
         if (!p->lightOnly[pass]) { lightMissing = 1; break; }
-    if (lightMissing && !closingDevice()) {
+    if (lightMissing && p->lightOnly[LIGHT_COMPOSITE] && !closingDevice()) {
         Making before = makingBegin(VK_FAIL_SCENE, 1);
         VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -654,7 +684,7 @@ static int sceneFinish(const ScenePipelines* p) {
         for (int k = 0; k < DOF_PASS_COUNT; k++)
             if (k != 5 && !vk.scene.dofOnly[k]) { dofOk = 0; break; }
     }
-    int lightOk = vk.scene.light != VK_NULL_HANDLE;
+    int lightOk = vk.scene.light != VK_NULL_HANDLE && vk.scene.lightOnly[LIGHT_COMPOSITE] != VK_NULL_HANDLE;
     if (!lightOk) {
         lightOk = 1;
         for (int k = 0; k < LIGHT_PASS_COUNT; k++)
@@ -1643,7 +1673,7 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
     /* Dust is culled per 8x8 group. Translating by a whole number of
      * groups gives the same puff candidates in both views. At 8x keep
      * the original rounding except on the verified RADV devices. */
-    VkPipeline pair = lamps ? vk.scene.lightLampPair : vk.scene.lightPair;
+    VkPipeline pair = !lamps ? vk.scene.lightPair : vk.lampPairOnce ? vk.scene.lightLampDustPair : vk.scene.lightLampPair;
     VkPipeline dustPair = lamps ? vk.scene.lightLampDustPair : vk.scene.lightDustPair;
     VkPipeline clearPair = lamps ? vk.scene.lightLampClearPair : vk.scene.lightClearPair;
     int aligned = (layerX * n) % 8 == 0 && (layerY * n) % 8 == 0;

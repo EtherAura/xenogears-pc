@@ -9,6 +9,7 @@
 #include "arena.h"
 #include "cd/cd.h"
 #include "hw.h"
+#include "l10n.h" /* N_: the lobby's reason */
 #include "net.h"
 #include "netplay.h"
 #include "netplay_core.h"
@@ -138,7 +139,7 @@ static int rosterLobbyCheck(NpSession* session, const uint8_t* data, int bytes, 
     memset(&party, 0, sizeof party);
     if (loadout.side[0].count == 0) {
         if (!R.start.hasParty) {
-            copy(R.detail, sizeof R.detail, "Choose your save before hosting a match with a character party.");
+            copy(R.detail, sizeof R.detail, N_("This match needs your party. Choose one, then open the lobby again."));
             R.phase = NETPLAY_ROSTER_FAILED;
             SDL_UnlockMutex(R.lock);
             return XG_PARTY_BAD_MEMBERS;
@@ -266,6 +267,14 @@ static int rosterLobbyRun(void* unused) {
     }
     SDL_UnlockMutex(R.lock);
     return 0;
+}
+
+int netplayRosterLobbyBusy(void) {
+    if (R.worker == NULL) return 0;
+    SDL_LockMutex(R.lock);
+    const int busy = R.phase != NETPLAY_ROSTER_FAILED;
+    SDL_UnlockMutex(R.lock);
+    return busy;
 }
 
 void netplayRosterLobbyStop(void) {

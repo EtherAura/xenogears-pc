@@ -19,7 +19,7 @@
  * the compass) and m10C_camera2Tan (the pad's walking directions), so those follow the view.
  *
  * The player's camera settings (pad.c: camera_invert_x/y, camera_turn_speed, camera_tilt_speed,
- * camera_stick_deadzone) reach it through padCameraInput: TURN_SPEED and TILT_SPEED below are
+ * camera_stick_deadzone) reach it through padCameraInput: TURN_SPEED and TILT_SPEED in pad.h are
  * their 100%.
  *
  * XG_FREECAM=pitch,zoom[,turn] (tests) turns it on regardless of the setting and starts it at
@@ -76,9 +76,6 @@ extern FieldBss_800B2184 op9DVar1;
 extern u8 renderCharsDisabled;
 extern s32 fieldMapNumber;
 
-#define TURN_SPEED (2.2)    /* radians a second at full stick */
-#define TILT_SPEED (1.1)
-#define ZOOM_SPEED (0.9)    /* zoom factor change a second */
 #define PITCH_MIN_DEG 8.0
 #define PITCH_MAX_DEG 75.0
 #define PITCH_MIN (PITCH_MIN_DEG * M_PI / 180)
@@ -297,8 +294,8 @@ static int sweepPose(uint32_t now, double* heading, double* pitch, double* zoom,
 
 /* The room review found no free camera in the sampled shots of these fields;
  * the wide review also identified flat paintings, cockpits and map screens.
- * This restriction applies only at eye level. */
-static int firstPersonFixedRoom(int field) {
+ * Keep the game's view here at eye level and in a photo. */
+int pcFirstPersonFixedRoom(int field) {
     static const short rooms[] = {4, 12, 14, 16, 23, 25, 26, 27, 28, 39, 81, 305, 306, 307, 514, 609, 677};
     for (unsigned i = 0; i < sizeof(rooms) / sizeof(rooms[0]); i++)
         if (rooms[i] == field) return 1;
@@ -417,7 +414,7 @@ int pcFirstPersonView(VECTOR* eye, VECTOR* at, s16* spriteHeading, int playerCon
     int toggle = look.toggle;
     look.toggle = 0;
     if (toggle && look.active) { pcFirstPersonEnd(); return 0; }
-    if (toggle && firstPersonFixedRoom(field)) {
+    if (toggle && pcFirstPersonFixedRoom(field)) {
         if (!pcPhotoDrawing()) presentNoticeWhy(N_("Not in this room"), N_("No first-person view now"));
         return 0;
     }

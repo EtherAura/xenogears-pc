@@ -198,6 +198,10 @@ file = "test_event_poll_stack.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_photo_hooks.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_tool_tests.py"
 run = "tool-tests"
 
@@ -634,6 +638,14 @@ needs = ["schema-build"]
 targets = ["stateconverttest"]
 in = "{schema_build}"
 timeout = 1800
+
+[[test]]
+file = "test_debug_menu.py"
+run = "tool-tests"
+args = ["{build}", "{scratch}/run"]
+needs = ["build", "disc", "gpu"]
+targets = ["xenogears"]
+timeout = 180
 
 [[test]]
 file = "test_first_person.py"

@@ -184,6 +184,9 @@ src/menu_gear_shop/gs_801D1304.c | setupGearShopOwnedCount | counts | FP: read o
 src/menu_gear_shop/gs_801D1304.c | setupGearShopOwnedCount | n | FP: read only under found, which is set together with it
 src/menu_gear_shop/gs_801D1304.c | showGearShopBuyItemInfo | price | FP: kinds are 0-4, all cases
 src/menu_name_entry/ne_801C5040.c | updateMenuInput | time | FP: read only while paused, which is set together with it
+src/menu_party/pt_801C5018.c | runPartyChangeMenu | prevRow | FP: read only while selected, which is set together with it
+src/menu_party/pt_801C5018.c | runPartyChangeMenu | prevSide | FP: read only while selected, which is set together with it
+src/menu_party/pt_801C5018.c | runPartyChangeMenu | prevScroll | FP: read only while selected, which is set together with it
 src/menu_party/pt_801C5018.c | updateMenuInput | time | FP: read only while paused, which is set together with it
 src/menu_shop/sh_801C5040.c | loadShopData | bundle | FP: case 0 implies arg0 < 16, the test that sets it
 src/menu_shop/sh_801C5040.c | loadShopData | raw | FP: set and freed under the same arg0 < 16 test

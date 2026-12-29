@@ -54,30 +54,54 @@ void stateLog(const char* fmt, ...) {
     vsnprintf(lastLog, sizeof lastLog, fmt, args);
     va_end(args);
 }
-int stateLogOn(void) { abort(); }
-int stateAddressesMove(void) { abort(); }
+static StateAbout current = {.room = 25, .step = 12, .party = {0, -1, 10}, .level = {5, 0, 7}};
+static const uint8_t* exactBody; /* checkAbout: the game has reached a movie */
+int stateLogOn(void) {
+    if (!exactBody) abort();
+    return 0;
+}
+int stateAddressesMove(void) {
+    if (!exactBody) abort();
+    return 0;
+}
+void stateFillAbout(StateAbout* about) { *about = current; }
 /* stateWrite's header and picture: what writeSave below fills, and no thumbnail (a file may have none). */
 void stateFillHeader(StateHeader* h, size_t size, const uint8_t* body) {
     memset(h, 0, sizeof *h);
     memcpy(h->region, "US", 3);
     h->bodySize = size;
     h->bodyHash = stateHash(body, size, 0);
+    if (exactBody) {
+        h->mode = 6;
+        h->place = -1;
+        h->vblank = 720;
+        snprintf(h->label, sizeof h->label, "Movie");
+        memcpy(h->buildId, stateBuildId(), sizeof h->buildId);
+    }
 }
 uint8_t* stateThumbnail(void) { return NULL; }
-/* captureOutOfMemory: stateWriteExact's capture fails as out of memory; any other capture is a fault. */
+/* stateWriteExact's capture fails as out of memory or takes the fixture's moment. */
 static int captureOutOfMemory;
+enum { BODY_SIZE = 512 };
+static uint8_t* bodyCopy(const uint8_t* body);
 uint8_t* stateCapture(size_t* size, uint32_t flags) {
     if (captureOutOfMemory) {
         return NULL;
     }
-    abort();
+    if (!exactBody || flags != 0) abort();
+    *size = BODY_SIZE;
+    return bodyCopy(exactBody);
 }
 int engineThis(void) { return ENGINE_ORIGINAL; }
 const char* engineExecutable(int e) {
     (void)e;
     return NULL;
 }
-int statePortableMake(const uint8_t* body, size_t size, StatePortable* out, char* why, size_t whySize) { abort(); }
+int statePortableMake(const uint8_t* body, size_t size, StatePortable* out, char* why, size_t whySize) {
+    if (!exactBody || size != BODY_SIZE) abort();
+    *out = (StatePortable){.schemaHash = 1, .safePoint = 2};
+    return 1;
+}
 int statePortableExport(const StateFileImage* src, const char* destPath, char* why, size_t whySize) {
     if (src == NULL || destPath == NULL) {
         snprintf(why, whySize, "bad export");
@@ -141,8 +165,6 @@ static int failures;
         failures++; \
     } \
 } while (0)
-
-enum { BODY_SIZE = 512 };
 
 static int writeSaveWithMetadata(const char* path, const uint8_t* body, StateHeader h) {
     char why[256];
@@ -221,6 +243,8 @@ static void checkSlotInfoCleared(int slot) {
     CHECK(info.thumb == NULL);
     CHECK(info.thumbW == 0);
     CHECK(info.thumbH == 0);
+    CHECK(info.aboutRoom == -1 && !info.aboutWorld && info.step == -1);
+    for (int i = 0; i < 3; i++) CHECK(info.party[i] == -1 && info.level[i] == 0);
 }
 
 static void checkMissingAndEmptySlotInfo(int slot, const char* path) {
@@ -450,6 +474,8 @@ static void checkSlotPlaces(int slot, const char* path) {
             CHECK(info.mode == made[i].mode);
             CHECK(info.room == made[i].room);
             CHECK(strcmp(info.label, made[i].label) == 0);
+            CHECK(info.aboutRoom == -1 && !info.aboutWorld && info.step == -1);
+            for (int k = 0; k < 3; k++) CHECK(info.party[k] == -1 && info.level[k] == 0);
             stateInfoFree(&info);
 
             char prefix[128];
@@ -507,6 +533,17 @@ static void checkExactSlotPlace(int slot, const char* path, int sameBuild) {
         CHECK(info.room == (sameBuild ? moments[i].room : 15));
         CHECK(strcmp(info.label, sameBuild ? moments[i].label : "Field 15") == 0);
         CHECK(strcmp(info.safePlace, "Field 15") == 0); /* (the shared file's name: the safe point is what it has) */
+        stateInfoFree(&info);
+
+        /* Even on another build, the facts describe the picture. The header
+         * fields still refer to the moment that build loads. */
+        StateAbout pictured = current;
+        pictured.room = 650;
+        CHECK(stateAboutWrite(stateDir(), path, &pictured));
+        CHECK(stateSlotInfo(slot, &info) && info.exact == sameBuild);
+        CHECK(info.step == pictured.step && info.aboutRoom == 650 && !info.aboutWorld);
+        CHECK(info.mode == (sameBuild ? moments[i].mode : 1) && info.room == (sameBuild ? moments[i].room : 15));
+        CHECK(strcmp(info.label, sameBuild ? moments[i].label : "Field 15") == 0);
         stateInfoFree(&info);
         CHECK(SDL_RemovePath(path));
     }
@@ -688,6 +725,83 @@ static uint8_t* bodyCopy(const uint8_t* body) {
         memcpy(copy, body, BODY_SIZE);
     }
     return copy;
+}
+
+static void checkFacts(int slot, const char* path, const StateAbout* expected) {
+    XgStateInfo info;
+    usablePath = path;
+    CHECK(stateSlotInfo(slot, &info) && info.usable && info.ownMac);
+    usablePath = NULL;
+    CHECK(info.step == expected->step);
+    CHECK(info.aboutRoom == expected->room && info.aboutWorld == (expected->room == -1));
+    CHECK(!memcmp(info.party, expected->party, sizeof info.party));
+    CHECK(!memcmp(info.level, expected->level, sizeof info.level));
+    stateInfoFree(&info);
+}
+
+/* The real writes, including a save between safe points, with only the game's inputs supplied here. */
+static void checkAbout(const char* dir, const char* slot, const char* kept, const char* undo) {
+    const uint8_t ordinary[BODY_SIZE] = {31}, anchor[BODY_SIZE] = {32}, moment[BODY_SIZE] = {33};
+    const StateAbout before = current;
+    const StateAbout movie = {.room = -1, .step = 34, .party = {1, 2, -1}, .level = {11, 13, 0}};
+    char folder[120];
+    snprintf(folder, sizeof folder, "%s/about", dir);
+
+    /* A file blocks the directory even when the test can write anywhere. */
+    CHECK(SDL_SaveFile(folder, "x", 1));
+    lastNotice[0] = lastNoticeWhy[0] = '\0';
+    stateWrite(slot, "slot 4", bodyCopy(ordinary), BODY_SIZE, 1, 0, 4);
+    CHECK(!strcmp(lastNotice, "Saved to slot 4") && !lastNoticeWhy[0]);
+    CHECK(bodyIs(slot, ordinary) && fileIs(folder, "x", 1));
+    usablePath = slot;
+    XgStateInfo info;
+    CHECK(stateSlotInfo(4, &info) && info.usable && info.ownMac);
+    CHECK(info.step == -1 && info.aboutRoom == -1 && !info.aboutWorld);
+    for (int i = 0; i < 3; i++) CHECK(info.party[i] == -1 && info.level[i] == 0);
+    stateInfoFree(&info);
+    usablePath = NULL;
+    CHECK(SDL_RemovePath(folder) && SDL_RemovePath(slot));
+
+    stateWrite(slot, "slot 4", bodyCopy(ordinary), BODY_SIZE, 0, 0, 4);
+    stateWriteFinish(1);
+    checkFacts(4, slot, &before);
+    CHECK(SDL_CopyFile(slot, undo));
+    checkFacts(STATE_UNDO, undo, &before);
+    CHECK(SDL_RemovePath(undo));
+
+    StateHeader safe;
+    stateFillHeader(&safe, BODY_SIZE, anchor);
+    memcpy(safe.buildId, stateBuildId(), sizeof safe.buildId);
+    safe.mode = 1;
+    safe.place = 15;
+    safe.vblank = 600;
+    snprintf(safe.label, sizeof safe.label, "Field 15");
+    current = movie;
+    exactBody = moment;
+    stateWriteExact(slot, 4, 1, &safe, bodyCopy(anchor), BODY_SIZE, 0);
+    exactBody = NULL;
+    current = before;
+    CHECK(stateReplacedSlot() == 4);
+    checkFacts(4, slot, &movie);
+    checkFacts(STATE_REPLACED, kept, &before);
+    usablePath = slot;
+    CHECK(stateSlotInfo(4, &info) && info.exact && info.earlier == 2);
+    CHECK(info.mode == 6 && info.room == -1 && !strcmp(info.label, "Movie"));
+    stateInfoFree(&info);
+    usablePath = NULL;
+
+    CHECK(stateUndoSave() == 4);
+    checkFacts(4, slot, &before);
+    checkFacts(STATE_REPLACED, kept, &movie);
+    CHECK(stateUndoSave() == -4);
+    checkFacts(4, slot, &movie);
+    checkFacts(STATE_REPLACED, kept, &before);
+    dropSavePath = slot;
+    CHECK(stateDeleteSlot(4));
+    dropSavePath = NULL;
+    checkSlotInfoCleared(4);
+    checkFacts(STATE_REPLACED, kept, &before);
+    CHECK(SDL_RemovePath(kept));
 }
 
 /* Which slots' kept states (slot<n>.replaced.xgs) exist, slot n at bit n. */
@@ -1244,6 +1358,7 @@ int main(void) {
     checkDeleteFailure(4, slotD);
     checkDeleteFailure(STATE_UNDO, undo);
     checkDeleteFailure(STATE_REPLACED, keptD); /* (no other state is kept here) */
+    checkAbout(dir, slotD, keptD, undo);
     checkSaveOverSlot(dir, slotB, newB, keptB, keptA, oldB, nextB);
     checkSaveOverSlotWriteFailure(dir, slotB, newB, keptB, partB, nextB, oldB, nextD);
     checkMissingAndEmptySlotInfo(4, slotD);
@@ -1282,6 +1397,10 @@ cleanup:
             CHECK(SDL_RemovePath(files[i]));
         }
     }
+    stateAboutSweep(dir);
+    char folder[120];
+    snprintf(folder, sizeof folder, "%s/about", dir);
+    CHECK(SDL_RemovePath(folder));
     CHECK(SDL_RemovePath(dir));
     if (!failures) {
         puts("stateslotstest: ok");

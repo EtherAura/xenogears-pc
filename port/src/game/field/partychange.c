@@ -18,6 +18,7 @@ extern u8 renderCharsDisabled;
 extern s32 playerCanRun;
 extern s32 g_playerControlledActor;
 extern s16 fieldRandomBattleVar;
+extern s16 windowOpenBF;
 extern FieldBss_800B2184 op9DVar1;
 extern s32 bootModeReady;
 extern s32 fieldExecuteVar3;
@@ -66,12 +67,21 @@ static struct {
     PcPartyChangeHold hold;
 } fieldPartyChange;
 
-int pcFieldPartyChangeAvailable(void) {
+/* The script section includes the actor directory. The heap adds alignment
+ * padding after the loader's spare 16 bytes. Neither may supply a STOP.
+ * A separate field module variable is zero in states from older builds. */
+static s32 partyScriptSize;
+
+void pcFieldPartyScriptSize(int bytes) {
+    partyScriptSize = bytes;
+}
+
+static int hasPartyControl(int expectedMenu) {
     int table, config;
 
     /* fieldEntryPoint's menu gates and arena_field.c's playerFree. The
      * loading test includes the drive, song, animation and async party read. */
-    if (!pcGameplayPartyChangeAnywhere() || g_menuDisabled || g_menuIdToOpen != 0xFF || g_menuOpenCount ||
+    if (!pcGameplayPartyChangeAnywhere() || g_menuDisabled || g_menuIdToOpen != expectedMenu || g_menuOpenCount ||
         playerCanRun != 1 || fieldRandomBattleVar || renderCharsDisabled || op9DVar1.m48_noUpdatesToPartyMembers ||
         op9DVar1.m4B_partyFollowDisabled || op9DVar1.m1CA_playerIsntPartyLeader) {
         return 0;
@@ -91,7 +101,27 @@ int pcFieldPartyChangeAvailable(void) {
         pcGauntletState() || pcMinigameMatch(NULL) >= 0 || pcArenaPending() || pcVersusPending(&table, &config)) {
         return 0;
     }
-    return pcFieldPartyChangeMask() != 0;
+    return 1;
+}
+
+/* Keep the original phase numbers in older field states. */
+enum { IDLE, TIMING, SPENT, TIMING_NOTICE };
+
+static int partyChangePhase(int expectedMenu) {
+    if (!hasPartyControl(expectedMenu)) return SPENT;
+    if (pcFieldPartyChangeMask()) return TIMING;
+
+    /* Even a Gear field can have a leader on foot. Check the leader,
+     * and keep quiet if a dialogue opened after the player update. */
+    if (windowOpenBF || gameState.m22B1_isOnGear[0] || partyFieldActorIds[0] != g_playerControlledActor ||
+        (D_800AFB10[g_playerControlledActor].m4C_scriptEntity->m0_fieldScriptFlags & 0x600) != 0x400) {
+        return SPENT;
+    }
+    return TIMING_NOTICE;
+}
+
+int pcFieldPartyChangeAvailable(void) {
+    return partyChangePhase(0xFF) == TIMING;
 }
 
 int pcFieldPartyChangeRequest(void) {
@@ -139,9 +169,38 @@ static u32 borrowedPartySlot(s32 i) {
 
     if (!actor || !(entity->m5A_spriteFlags & 1)) return 0;
     slot = actor->m126_spriteSource;
-    if (slot >= 3 || (currentParty[slot] != 0xFF && partyFieldActorIds[slot] == i)) return 0;
-    if ((actor->m0_fieldScriptFlags & 1) && (actor->m4_flags & 0x100000)) return 0;
+    if (slot >= 3) return 0;
+    /* OPX_21 uses bank 2 for a real borrower, even if its script later
+     * hides or stops it. Only a missing character gets the bank 1 dummy. */
+    if (actor->m130_x1C == 2) return 1u << slot;
+    if (currentParty[slot] != 0xFF && partyFieldActorIds[slot] == i) return 0;
+    /* OP_5C keeps bit 0x400 even if the Gear is later hidden. */
+    if (slot == 0 && actor->m130_x1C == 1 &&
+        (actor->m0_fieldScriptFlags & 0x401) == 1 && (actor->m4_flags & 0x100000)) return 0;
     return 1u << slot;
+}
+
+/* OP_REMOVE_FROM_CURRENT_PARTY need not change either mask. Admit only
+ * visits where the field scripts themselves offer a repeatable choice. */
+static int storyAllowsPartyChange(const u8* opening) {
+    int progress = fieldVars[0];
+
+    /* 466, actor 12: only progress 181 keeps the attendant. */
+    if (fieldMapNumber == 466) return progress == 181;
+    /* 301, actor 12: the choice at 05A6 requires three members. Stay
+     * past actor 14's early story scene, with normal party updates.
+     * After 339 wait for a repeat talk or both scene flags (03A5, 042C). */
+    if (fieldMapNumber == 301) {
+        if (opening[2] == 0xFF || fieldVars[0x400 / 2] || progress < 165 || progress > 353) return 0;
+        return progress <= 339 || fieldVars[0x402 / 2] == 1 || (fieldVars[0x1CA / 2] & 0x140) == 0x140;
+    }
+    /* 593 sets progress 234. 596 locks Fei and masks character 8. Only
+     * phase 110 removes the separate NPCs for reserve members. Actors
+     * 596:27 and 603:15 offer the menu again. The connecting rooms do
+     * not change the party or progress. */
+    return fieldMapNumber >= 596 && fieldMapNumber <= 606 && progress == 234 &&
+           fieldVars[0x14C / 2] == 110 && (gameState.m2318_partyFrameLock & 1) &&
+           !(gameState.m1D32_partyFrameMask & (1 << 8));
 }
 
 /* Inspect the field once for all possible swaps. Each choice and the final
@@ -152,17 +211,25 @@ static int readPartyRoom(PartyRoom* room, const u8* opening) {
 
     /* Gear fields load Gear bundles even for a dismounted player (kernel.c). */
     if (opening[0] == 0xFF || !D_800AFB10 || !rawFieldScriptData || !pCurrentFieldScriptFile ||
-        partyFieldActorIds[0] != g_playerControlledActor || (fieldMapNumber & 0xC000)) {
+        partyFieldActorIds[0] != g_playerControlledActor || (fieldMapNumber & 0xC000) ||
+        !storyAllowsPartyChange(opening)) {
         return 0;
     }
-    /* The loader reserves 0x10 extra bytes. Exclude them and the maximum
-     * alignment padding so zero-filled space cannot supply a STOP. */
-    size = getAllocationSize((HeapBlock*)rawFieldScriptData) - 0x10 - (HEAP_GRAIN - 1);
+    size = getAllocationSize((HeapBlock*)rawFieldScriptData) - 0x10;
+    if (partyScriptSize < 0 || partyScriptSize > size) return 0;
+    /* Old states lack the section size. Stay inside the smallest possible
+     * script until the next room load supplies it. */
+    size = partyScriptSize ? partyScriptSize : size - (HEAP_GRAIN - 1);
     if (size <= 0x84 || g_totalActors <= 0 || g_totalActors > (size - 0x84) / 0x40 ||
         rawFieldScriptData->m80_numActors != g_totalActors) return 0;
     offset = 0x84 + g_totalActors * 0x40;
     if (pCurrentFieldScriptFile != (u8*)rawFieldScriptData + offset) return 0;
     size -= offset;
+
+    /* The shortcut stays in this room. Do not skip a real menu-return
+     * routine or run one intended for a different kind of menu. */
+    pc = getScriptEntryPoint(0, 3);
+    if (pc >= size || pCurrentFieldScriptFile[pc] != 0) return 0;
 
     /* initMenuGlobals hides unavailable members and applyPartyChangeAndExit
      * packs the survivors even without a swap. Require a synced, packed party. */
@@ -195,7 +262,9 @@ static int readPartyRoom(PartyRoom* room, const u8* opening) {
         /* Survivors keep their running scripts. Only joiners run entry zero. */
         slot = findCharacterInParty(id);
         if (slot < 0) {
-            if (!pcPartyEntrySafe(pCurrentFieldScriptFile, size, pc, NULL)) continue;
+            const sFieldScriptEntity* actor = D_800AFB10[i].m4C_scriptEntity;
+            if (!(actor->m0_fieldScriptFlags & 1) || !(actor->m4_flags & 0x100000) ||
+                !pcPartyEntrySafe(pCurrentFieldScriptFile, size, pc, NULL)) continue;
         } else if (partyFieldActorIds[slot] != i) {
             continue;
         }
@@ -222,6 +291,9 @@ static int planPartySwap(PartySwap* swap, const PartyRoom* room, const u8* party
         swap->actor[slot] = room->actor[id];
         swap->oldSlot[slot] = findCharacterInParty(id);
     }
+    /* Actor 13 in 301 spawns a separate NPC for character 7 only at
+     * room load. Leave that membership alone until the next reload. */
+    if (fieldMapNumber == 301 && ((room->active ^ swap->members) & (1u << 7))) return 0;
     return !((room->active ^ swap->members) & gameState.m2318_partyFrameLock);
 }
 
@@ -427,7 +499,6 @@ int pcFieldPartyChangeSwap(void) {
     return 1;
 }
 
-enum { IDLE, TIMING, SPENT };
 enum { L2 = 1, HALF_SECOND = 30 }; /* play time counts 60 vblanks per second */
 
 int pcFieldPartyChangeHold(PcPartyChangeHold* hold, unsigned int buttons, int otherInput) {
@@ -441,14 +512,21 @@ int pcFieldPartyChangeHold(PcPartyChangeHold* hold, unsigned int buttons, int ot
          * then require L2 alone in both. Triangle has the next menu. */
         if (buttons != L2 || (hold->phase != IDLE && padButtonForScripts != L2) ||
             !(inputAllowedMask & inputAllowedMask2 & L2) || g_updateAllEntitiesSub2Var0 ||
-            (g_padButtonForField & 0x10) || otherInput || !pcFieldPartyChangeAvailable()) {
+            (g_padButtonForField & 0x10) || otherInput) {
+            hold->phase = SPENT;
+            return 0;
+        }
+        /* A hold can't turn into a different action when a lock changes. */
+        int phase = partyChangePhase(0xFF);
+        if (phase == SPENT || (hold->phase != IDLE && hold->phase != phase)) {
             hold->phase = SPENT;
         } else if (hold->phase == IDLE) {
             hold->since = now;
-            hold->phase = TIMING;
+            hold->phase = phase;
         } else if (now - hold->since >= HALF_SECOND) {
             hold->phase = SPENT;
-            return 1;
+            if (phase == TIMING) return 1;
+            pcGameplayPartyChangeUnavailable();
         }
     }
     return 0;
@@ -480,6 +558,13 @@ void pcFieldPartyChangeTick(void) {
     int otherInput;
     u16 buttons;
 
+    /* The field opens menus only on even frames. A script or transition
+     * can take over on the intervening update. Withdraw only our request. */
+    if (pcFieldPartyChangeIsFreePlay() &&
+        (!isOpeningParty(gameState.m1D34_currentParty) || partyChangePhase(1) != TIMING)) {
+        fieldPartyChange.requested = 0;
+        g_menuIdToOpen = 0xFF;
+    }
     if (!pcGameplayPartyChangeAnywhere()) {
         *hold = (PcPartyChangeHold){0};
         return;
@@ -498,7 +583,7 @@ void pcFieldPartyChangeTick(void) {
     otherInput = starting ? (input.chorded & input.last) : input.cameraInUse;
     if (pcFieldPartyChangeHold(hold, buttons, otherInput)) {
         pcFieldPartyChangeRequest();
-    } else if (starting && hold->phase == TIMING) {
+    } else if (starting && (hold->phase == TIMING || hold->phase == TIMING_NOTICE)) {
         /* Count from the press, even in a four-vblank field frame. */
         hold->since -= input.elapsed;
     }

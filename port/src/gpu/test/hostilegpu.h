@@ -21,6 +21,7 @@
 #include "gpu/interpolation.h"
 #include "gpu/interpolation_gear.h"
 #include "gpu/portrait_pack.h"
+#include "gpu/shaderchain.h"
 #include "gpu/texture.h"
 #include "gpu/tvcolor.h"
 #include "gte_pc.h"
@@ -237,6 +238,17 @@ int gvkCaptureMenu15(const GpuDisplay* d, uint16_t* pixels, int w, int h) {
     presentConstants(d, w, h, &pc, NULL, 0);
     return pixels != NULL;
 }
+int gvkCaptureGame15(const GpuDisplay* d, uint16_t* pixels, int w, int h) {
+    (void)d, (void)w, (void)h;
+    return pixels != NULL;
+}
+uint8_t* gvkPictureTake(const GpuDisplay* d, uint32_t vblank, int times, int* w, int* h) {
+    PresentConstants pc;
+    (void)vblank;
+    presentConstants(d, 320 * times, 240 * times, &pc, NULL, 0);
+    *w = *h = 0;
+    return NULL;
+}
 void gvkPresentStats(GvkPresentStats* out) {
     memset(out, 0, sizeof *out);
     out->acquireName = out->presentName = out->mode = "none";
@@ -266,6 +278,7 @@ void dumpImage15(const char* path, const uint16_t* px, int w, int h, int bin) { 
 /* ---- the rest of the port, off or absent ------------------------------------------------------------------------- */
 
 int presentLogging(void) { return 0; }
+void shaderChainBypass(int on) { (void)on; }
 int diagnosticsOverlayText(char* out, int size) { return snprintf(out, (size_t)size, "a line\nand another\n") > 0; }
 const char* l10nText(const char* english) { return english; }
 void tvColorMatrices(const TvColorParams* p, float out[TV_COLOR_WORDS]) { (void)p, memset(out, 0, TV_COLOR_WORDS * sizeof out[0]); }

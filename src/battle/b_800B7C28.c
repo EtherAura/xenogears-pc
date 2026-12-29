@@ -17,6 +17,7 @@
 #ifdef PLATFORM_PC
 #include "battle_loader/battle_loader.h"
 #include "pc_camera.h"
+#include "pc_photo.h"
 #include "pc_gameplay.h"
 #include "pc_host.h"
 #endif
@@ -478,6 +479,7 @@ void startBattleLoader(s32 arg0) {
         break;
     }
     waitReadCompletion(0);
+    PC_ONLY(pcVersusGearPools()); /* a versus battle: movement tracks for every Gear (versus.c) */
     mechaInitForBattle();
     battleBssBlock.mB70_renderStructs[0].m0_drawEnv.isbg = loadBattleEnvironment(battleLoadDataVar2, battleLoadDataVar1, battleLoadDataVar0_raw, &battleBssBlock.m8CE4_matrix800CCB94, &battleBssBlock.m8D04_matrix800CCBB4, &battleRenderStructs[0].m0_drawEnv.r0);
     setupBattleDrawEnvs(&battleRenderStructs[0].m0_drawEnv.r0, &battleBssBlock.mB70_renderStructs[1].m0_drawEnv.r0);
@@ -1528,6 +1530,7 @@ void battleSpriteRender(TaskHeader* arg0) {
         actor = arg0->m4_data;
 #ifdef PLATFORM_PC
         if (battlePreviewHide(actor)) return;
+        if (pcPhotoBattleHide(actor)) return;
 #endif
         v.vx = actor->m0_position.vx >> 16;
         v.vy = actor->m0_position.vy >> 16;
@@ -1915,17 +1918,18 @@ void lookAtNoDivide(MATRIX* m, SVECTOR* eye, SVECTOR* at, SVECTOR* up) {
  * scripts. Keep the original matrix (shake included) for battleRender. */
 static void pcBattleDrawScene(SVECTOR eye, SVECTOR at) {
     MATRIX* m = &battleCameraBlock.m20_renderingMatrix;
-    SVECTOR view;
+    SVECTOR view, target;
 
-    if (pcBattleCameraView(&eye, &at, &view)) {
+    if (pcBattleCameraView(&eye, &at, &view, &target)) {
         pcBattleCameraKeep(m);
         hwClockHold(1); /* no time on the stepped clock for the extra matrix */
-        lookAtNoDivide(m, &view, &at, &battleCameraUp);
+        lookAtNoDivide(m, &view, &target, &battleCameraUp);
         hwClockHold(0);
         m->t[0] += battleSceneRenderingMatrixOffset.vx;
         m->t[1] += battleSceneRenderingMatrixOffset.vy;
         m->t[2] += battleSceneRenderingMatrixOffset.vz;
         eye = view;
+        at = target;
     }
     if (renderBattleSceneDisabled == 0) {
         battleDrawEnv(m, 0, 0, battleBssBlock.m8C54_currentOT, battleBssBlock.m8C84_oddOrEven, &eye, &at, 0x1000);
@@ -2602,6 +2606,9 @@ void drawSpinningEnemySelectionCursor(TaskHeader* arg0) {
     sBattleSpinningEnemySelectionCursor* cursor;
     s32 s;
 
+#ifdef PLATFORM_PC
+    if (pcPhotoDrawing()) return;
+#endif
     cursor = arg0->m4_data;
     TransMatrix(&m, &cursor->m3C_translation);
     createRotationMatrix(&cursor->m4C_rotation, &m);

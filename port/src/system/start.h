@@ -47,6 +47,14 @@ int portStartVersus(int* table, int* config);
  * script plays none. */
 void portStartKeepMusic(int music);
 int portRequestStart(const PortStartRequest* request);
+/* Extras > Debug menu: mode 0 on the next boot, without a scene to replay. */
+int portRequestDebugMenu(void);
+int portDebugMenuPending(void);
+/* Remains active after entering the Extras debug menu, until the next reset, load or title/card return. */
+int portDebugMenuActive(void);
+void portDebugMenuClear(void);
+void portDebugMenuCardLoaded(void);
+void portDebugMenuOnMode(int prevMode, int mode);
 void portRequestSoftReset(void);
 /* Remains active across the replay's field changes, until the next reset. */
 int portSceneReplayActive(void);

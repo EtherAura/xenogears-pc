@@ -724,6 +724,15 @@ static int checkRecord(NpSession* s, const uint8_t* r, int bytes, int* member) {
     return 0;
 }
 
+/* The same, and only now this side's own record, made from the joiner's. */
+static uint8_t partyFollowing[RECORD];
+static int checkAndFollow(NpSession* s, const uint8_t* r, int bytes, int* member) {
+    int reason = checkRecord(s, r, bytes, member);
+    if (reason != 0) return reason;
+    for (int i = 0; i < RECORD; i++) partyFollowing[i] = (uint8_t)(r[i] ^ 0x5A);
+    return !npSetParty(s, partyFollowing, RECORD);
+}
+
 static void put64le(uint8_t* p, uint64_t v) {
     for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i));
 }
@@ -862,6 +871,20 @@ static int party(void) {
     CHECK(pair(&H, &J));
     CHECK(H.connected && J.connected && H.endedAt == -1 && J.endedAt == -1);
     CHECK(memcmp(H.s.peerParty, partyB, RECORD) == 0 && memcmp(J.s.peerParty, partyA, RECORD) == 0);
+
+    /* the host's record set by its check, once the joiner's is here: the
+     * joiner gets that one, with lost datagrams too */
+    for (unsigned drop = 0; drop <= 3; drop += 3) {
+        partySide(&H, 1, partyA);
+        partySide(&J, 0, partyB);
+        H.s.partyCheck = checkAndFollow;
+        H.s.testDrop = J.s.testDrop = drop;
+        CHECK(pair(&H, &J));
+        CHECK(H.connected && J.connected && H.endedAt == -1 && J.endedAt == -1);
+        CHECK(memcmp(partyFollowing, partyA, RECORD) != 0 && memcmp(H.s.party, partyFollowing, RECORD) == 0);
+        CHECK(memcmp(J.s.peerParty, partyFollowing, RECORD) == 0 && memcmp(H.s.peerParty, partyB, RECORD) == 0);
+        CHECK(J.s.peerPartyHash == npPartyHash(partyFollowing, RECORD));
+    }
 
     /* the joiner's party refused (the check's reason and place, on both
      * sides); the host waits on and takes the next player */

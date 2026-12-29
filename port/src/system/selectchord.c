@@ -9,10 +9,15 @@
 
 #include <stddef.h>
 
-/* battlespeed.c, backlog.c and statepad.c (weak: tests link this file without them). */
+/* Chord owners are weak so tests can link this file without them. */
 extern int speedControlHoldsSelect(void) __attribute__((weak));
 extern int backlogHoldsSelect(void) __attribute__((weak));
 extern int statePadHoldsSelect(void) __attribute__((weak));
+extern int secondTextHoldsSelect(void) __attribute__((weak));
+extern unsigned secondTextSwapButton(void) __attribute__((weak));
+extern int photoHoldsSelect(void) __attribute__((weak));
+extern int battleSpeedWaitsForSelect(void) __attribute__((weak));
+extern int rewindWaitsForSelect(void) __attribute__((weak));
 
 #define PAD_L2 0x0001u
 #define PAD_R2 0x0002u
@@ -21,9 +26,10 @@ extern int statePadHoldsSelect(void) __attribute__((weak));
 #define PAD_SQUARE 0x0080u
 #define PAD_SELECT 0x0100u
 #define PAD_START 0x0800u
-/* What Select makes a chord with: the shoulders (the speed controls, rewind,
- * save states) and Square (the dialogue backlog). */
-#define PARTNERS (PAD_L1 | PAD_R1 | PAD_L2 | PAD_R2 | PAD_SQUARE)
+#define SOFT_RESET (PAD_START | PAD_SELECT | PAD_L1 | PAD_R1)
+#define SHOULDERS (PAD_L1 | PAD_R1 | PAD_L2 | PAD_R2)
+/* Buttons kept from the game as well as Select, when holding(). */
+#define PARTNERS (SHOULDERS | PAD_SQUARE)
 /* A Select let go on its own: the vblanks the game is handed it. The field
  * reads the pad once a frame of its own, two to four vblanks. */
 #define SELECT_TAP 6
@@ -36,38 +42,56 @@ static struct {
     int tap;       /* vblanks left of a lone Select handed to the game after its release */
 } hold;
 
+void selectChordTaken(void) {
+    hold.tap = 0;
+    if (hold.pending) hold.chord = 1;
+}
+
 void selectChordStateLoaded(void) {
     /* Keep held buttons hidden and preserve their edges. Treat the old
      * Select as a chord so even heldAfterMenu's first zero starts no tap. */
-    hold.tap = 0;
-    if (hold.pending) hold.chord = 1;
+    selectChordTaken();
 }
 
 static int holding(void) {
     return (speedControlHoldsSelect != NULL && speedControlHoldsSelect()) ||
            (backlogHoldsSelect != NULL && backlogHoldsSelect()) ||
-           (statePadHoldsSelect != NULL && statePadHoldsSelect());
+           (statePadHoldsSelect != NULL && statePadHoldsSelect()) ||
+           (secondTextHoldsSelect != NULL && secondTextHoldsSelect());
+}
+
+/* These controls only need us to defer Select. Do not hide any other
+ * game button here. Photo and swap claim their own pairs in pad.c. */
+static int waiting(void) {
+    return (battleSpeedWaitsForSelect != NULL && battleSpeedWaitsForSelect()) ||
+           (rewindWaitsForSelect != NULL && rewindWaitsForSelect()) ||
+           (photoHoldsSelect != NULL && photoHoldsSelect()) || /* Circle: a photo (photo_mode.c) */
+           (secondTextSwapButton != NULL && (secondTextSwapButton() & PAD_SELECT)); /* Triangle: swap languages */
 }
 
 unsigned selectChordFilter(unsigned live) {
-    unsigned pressed = live & ~hold.last;
+    unsigned pressed = live & ~hold.last, partners = holding() ? PARTNERS : 0;
     hold.last = live;
-    if ((live & PAD_START) || !holding()) {
+    /* A real soft reset goes through. Never complete one with a delayed tap. */
+    if ((live & PAD_START) && !(live & PAD_SELECT)) selectChordTaken();
+    if ((live & SOFT_RESET) == SOFT_RESET || (!partners && !waiting())) {
         hold.kept = 0;
         hold.pending = hold.chord = hold.tap = 0;
         return live;
     }
     if (pressed & PAD_SELECT) {
         hold.pending = 1;
-        hold.chord = (live & PARTNERS) != 0; /* one held already: the game has seen it, keeps seeing it */
+        /* A shoulder can complete a chord in either order, even when
+         * only Photo mode or language swap is waiting for Select. */
+        hold.chord = (live & (partners | SHOULDERS | PAD_START)) != 0;
         hold.tap = 0;
     }
     if (hold.pending) {
         if (live & PAD_SELECT) {
-            if (pressed & PARTNERS) {
-                hold.chord = 1;
-                hold.kept |= pressed & PARTNERS;
-            }
+            /* Every new press spends Select. Only the controls that own
+             * the other button may keep that button from the game. */
+            if (pressed & ~PAD_SELECT) hold.chord = 1;
+            hold.kept |= pressed & partners;
         } else {
             hold.pending = 0;
             hold.tap = hold.chord ? 0 : SELECT_TAP;

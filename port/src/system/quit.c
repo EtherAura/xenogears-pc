@@ -70,9 +70,11 @@ extern void* __dso_handle;
 void rewindShutdown(void) __attribute__((weak));
 void parCopyShutdown(void) __attribute__((weak)); /* system/parcopy.h: the captures' copy helpers */
 void stateWriteQuit(void) __attribute__((weak)); /* stateslots.c: a save's file still being written */
+void pictureWriteQuit(void) __attribute__((weak)); /* picturefile.c: a picture's file still being written */
 void workersShutdown(void) __attribute__((weak)); /* workers.c: the helper threads, before SDL_Quit */
 void backupShutdown(void) __attribute__((weak)); /* backup.c: the saves backup or restore, before settingsSave */
 unsigned backupProgress(void) __attribute__((weak));
+int cardSaveActive(void) __attribute__((weak)); /* card/bu.c */
 void updateShutdown(void) __attribute__((weak));  /* update/update_check.c (XG_UPDATER): its check's thread */
 void achievementsShutdown(void) __attribute__((weak)); /* achievements.c: its HTTP worker thread */
 extern int settingsSave(void) __attribute__((weak)); /* settings.c, absent from standalone tests */
@@ -89,6 +91,7 @@ static volatile sig_atomic_t quitting;  /* the shutdown has come to the settings
 static atomic_int endsNext;             /* the shutdown has begun and the process ends after it: for the watchdog */
 static uint64_t lastPump;
 static const char backupStep[] = "saves backup";
+static const char cardStep[] = "memory card save";
 static const char gpuStep[] = "GPU shutdown";
 static _Atomic(const char*) step = "the game thread reaching a safe point"; /* for the watchdog's message */
 
@@ -146,6 +149,7 @@ const char* quitStuckStep(uint64_t nowMs) {
     int active = requested != 0 || endsNext;
     const char* current = step;
     if (!active && current != backupStep) return NULL;
+    if (active && cardSaveActive && cardSaveActive()) current = cardStep;
     unsigned progress = current == backupStep && backupProgress ? backupProgress() : 0;
     const char* gpuStage = current == gpuStep && gpuShutdownStage ? gpuShutdownStage() : NULL;
     if (current != watched || progress != lastProgress || gpuStage != watchedGpuStage) {
@@ -155,7 +159,7 @@ const char* quitStuckStep(uint64_t nowMs) {
         since = nowMs;
         return NULL;
     }
-    return nowMs - since > (current == backupStep ? BACKUP_GRACE_MS : QUIT_GRACE_MS) ? watched : NULL;
+    return nowMs - since > (current == backupStep || current == cardStep ? BACKUP_GRACE_MS : QUIT_GRACE_MS) ? watched : NULL;
 }
 
 static int watchdog(void* arg) {
@@ -283,6 +287,8 @@ static void shutdownAll(int gpu, int ending) {
     step = "save state write";
     if (ending) endsNext = 1; /* (after the step: the watchdog's first look finds this one) */
     if (stateWriteQuit) stateWriteQuit();
+    step = "picture write";
+    if (pictureWriteQuit) pictureWriteQuit();
     step = "rewind shutdown";
     if (rewindShutdown) rewindShutdown();
     if (parCopyShutdown) parCopyShutdown();
@@ -342,6 +348,10 @@ void quitShutdown(int gpu) {
 void quitNow(void) {
     if (quitting) {
         return; /* a platform call made while shutting down */
+    }
+    if (cardSaveActive && cardSaveActive()) {
+        quitRequest(); /* quitPoll takes it again after the rename */
+        return;
     }
     shutdownAll(1, 1);
 #ifndef __ANDROID__

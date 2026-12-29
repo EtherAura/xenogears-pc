@@ -87,10 +87,29 @@ bool fieldLabel(const char* label) {
     return number[0] != '\0' && number[strspn(number, "0123456789")] == '\0';
 }
 
+// The description is unsigned. Only a room number or an explicit world map
+// flag can supply a place for a battle, menu or movie.
+std::string stateActivity(int room, int world, const char* activity, const char* format) {
+    std::string where;
+    if (world == 1 && room == -1) {
+        where = tr("World map");
+    } else if (world == 0 && room >= 0 && room <= 1023 && !placeIsTitleScreen(room)) {
+        const char* area = placeArea(room);
+        where = area != nullptr ? area : formatStateText(tr("Field %s"), std::to_string(room).c_str());
+    } else {
+        return tr(activity);
+    }
+    return formatStateText(tr(format), where.c_str());
+}
+
 } // namespace
 
 const char* placeAreaListed(int i) {
     return i >= 0 && i < areaCount ? areas[i] : nullptr;
+}
+
+bool placeIsTitleScreen(int room) {
+    return strcmp(extras::fieldLocation(room).area, "Title screen") == 0;
 }
 
 const char* placeAreaEnglish(int room) {
@@ -106,19 +125,20 @@ const char* placeArea(int room) {
     return area != nullptr ? tr(area) : nullptr;
 }
 
-std::string placeOfState(int mode, int room, const char* label) {
+std::string placeOfState(int mode, int room, const char* label, int aboutRoom, int aboutWorld) {
     const char* place = nullptr;
     switch (mode) { // the game's modes (system/system.h portGameMode)
     case 1:
         place = placeArea(room);
         // The label has the game's field id as it is, with flags above the room (0xC000 more in a Gear).
-        if (place == nullptr && room >= 0 && fieldLabel(label)) return "Field " + std::to_string(room);
+        if (place == nullptr && room >= 0 && fieldLabel(label))
+            return placeSafeLabel(("Field " + std::to_string(room)).c_str()); // in the menu's language
         break;
-    case 2: place = tr("In a battle"); break;
+    case 2: return stateActivity(aboutRoom, aboutWorld, N_("In a battle"), N_("%s, in a battle"));
     case 3: place = tr("World map"); break;
     case 4: place = tr("Gear arena"); break;
-    case 5: place = tr("In the menu"); break;
-    case 6: place = tr("During a movie"); break;
+    case 5: return stateActivity(aboutRoom, aboutWorld, N_("In the menu"), N_("%s, in the menu"));
+    case 6: return stateActivity(aboutRoom, aboutWorld, N_("During a movie"), N_("%s, during a movie"));
     default: break;
     }
     if (place == nullptr) place = label;
@@ -127,11 +147,7 @@ std::string placeOfState(int mode, int room, const char* label) {
 
 std::string placeSafeLabel(const char* safePlace) {
     if (safePlace == nullptr || safePlace[0] == '\0') return tr("Unknown");
-    if (strncmp(safePlace, "Field ", 6) == 0) {
-        char buf[64];
-        snprintf(buf, sizeof buf, tr("Field %s"), safePlace + 6);
-        return buf;
-    }
+    if (strncmp(safePlace, "Field ", 6) == 0) return formatStateText(tr("Field %s"), safePlace + 6);
     return tr(safePlace);
 }
 

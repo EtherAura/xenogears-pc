@@ -22,6 +22,8 @@
 #   path    a file or folder
 # A name ending in <what> is a family: XG_<key> is every settings key's
 # override, XG_ANDROID_NAME_<fd> every descriptor's name.
+# XG_TURN_ORDER sets the mode (0 off, 1 after Select, 2 always).
+# XG_TURN_ORDER_COUNT sets the limit for this run (1 to 8, including 1 and 2 outside the menu).
 
 XG_<key>                          player    text   a settings.ini key's value for this run (settings.h): XG_ASPECT=16:9 for aspect; a change made during the run wins
 XG_ABIS                           tool      text   test_android_alignment_flow.py: the ABIs the flow's fixture script sees
@@ -30,7 +32,7 @@ XG_ANDROID_CRASHED                handoff   text   the Android app: its processe
 XG_ANDROID_ENGINES                handoff   text   the Android app: the engines whose game libraries it carries (their names)
 XG_ANDROID_ENGINE_ASKED           handoff   text   the Android loader: the engine it was asked for (original, enhanced) when it loaded the other
 XG_ANDROID_FILES                  handoff   path   the Android app's files folder, where the packs are
-XG_ANDROID_IMAGES                 handoff   text   the Android loader: the descriptors of the disc images the app opened, comma separated (41,43), for the reasons shown when the game can use none of them
+XG_ANDROID_IMAGES                 handoff   text   the Android loader: the descriptors of the disc images the app opened, comma separated (41,43), for left-out image reasons and finding the other release's discs beside a /proc/ image
 XG_ANDROID_KEYSTORE               tool      path   build_android.sh: the keystore that signs the APK (with its alias and passwords, XG_ANDROID_KEY_*)
 XG_ANDROID_KEYSTORE_PASSWORD      tool      text   build_android.sh: the keystore's password
 XG_ANDROID_KEY_ALIAS              tool      text   build_android.sh: the signing key's alias
@@ -41,13 +43,12 @@ XG_ANDROID_SYMBOLS                tool      path   android_symbolize.py: more fo
 XG_APP_VERSION                    handoff   text   the Android app's versionName: a release's version, for the update check and save states
 XG_APT_KEY_PASSPHRASE             tool      text   the APT repository's signing key's passphrase (packaging/apt_repo.py; never an argument)
 XG_ARENA                          developer text   1: the Battle arena asked for from the start (headless runs); 2,<match type>,<gear>,<gear>,<wins>: an event fight, the Gear select skipped
-XG_ARENA_LOG                      developer flag   a line on stderr per Battle arena step (system/arena.c pcArenaLog)
+XG_ARENA_LOG                      developer flag   a line on stderr per Battle arena step (system/arena.c pcArenaLog) and at the start of each turn with Turn order on (include/pc_turnorder.h)
 XG_ARENA_MATCH                    developer text   <vblank>:<match> an arena match (system/arena.c), including <vblank>:fight,<64 hex digits>[,gears] with the running game's party, <vblank>:practice,<table>,<config>[,current|new|a.b.c] and <vblank>:party,<save>,<save>, a <save> <card>.<number>[.<id>...] or hero.<level>.<id>[.<id>[.<id>]] (ready-made heroes, no save)
 XG_AUDIO_DUMP                     developer path   the mixed audio written to this file (raw signed 16-bit stereo)
 XG_BATCH_EXACT                    developer flag   the GPU's exact batching (on unless 0)
 XG_BATCH_LOG                      developer flag   the exact batching's summary at exit
 XG_BATTLE_HUDLOG                  developer flag   with XG_SWEEP_LOG: an H line per battle frame (the HUD's parts)
-XG_BATTLE_MUSIC                   developer int    1: a random battle in a room keeps the area's song, where it has one; anything else: the game's battle song
 XG_BATTLE_POKE                    developer text   <vblank>[,<who>]: a battle poke at the first battle frame at or after that vblank (sweeps)
 XG_BATTLE_SPEED_LOG               developer path   battle speed's decisions written to this file
 XG_BATTLE_UI_SOURCE               tool      path   test_battle_ui_metadata.py: the battle UI source to read
@@ -79,7 +80,6 @@ XG_DARWIN_CC                      tool      path   darwin_link.py: a clang that 
 XG_DARWIN_LD                      tool      path   darwin_link.py: the ld64 linker
 XG_DARWIN_LD_DIR                  tool      path   build_ld64.sh: where ld64 is built
 XG_DATA_DIR                       player    path   the save folder (settings, memory cards, save states, caches) instead of the usual one or a portable copy's (settings.h userFolder)
-XG_DEATHBLOW_COACH                developer int    1 shows the remaining button strings and level on the Skills page (default 0)
 XG_DEPS_CACHE                     tool      path   deps.py: the toolchain sources' cache
 XG_DIALOG_HISTORY                 developer flag   the extras' observer keeps the dialogue history (on unless 0)
 XG_DISPLAY_HZ                     developer number the display's refresh in Hz, instead of asking SDL
@@ -150,6 +150,7 @@ XG_GPU_TRACE                      developer path   the ordering tables, primitiv
 XG_GPU_TRACE_VBLANKS              developer flag   XG_GPU_TRACE also marks each vblank
 XG_GRADLE                         tool      path   build_android.sh: the Gradle to run
 XG_HEADLESS                       developer flag   no window, no dialogs and no gamepads (tests and tools)
+XG_HERO_MENU                      developer text   <vblank>:<level>.<id>[.<id>[.<id>]][:gears]: the ready-made heroes' menu opened with them at that vblank, or the Gear shop (headless tests)
 XG_HIRES_NARROW                   developer text   always: the 4:3 frame behind a wide picture is made and drawn like the picture, even when nothing reads it; skip: left out also on drivers where that was not compared (Windows), to measure it there; mark: magenta where it was left out
 XG_HIRES_STATS                    developer flag   with XG_GPU_TIMING, report submitted triangles, shared pairs and native sampling for each hi-res pass
 XG_HOST_STEP                      developer flag   records the host's display grid on the stepped clock (presentation dumps)
@@ -165,7 +166,6 @@ XG_LLVM_BIN                       tool      path   android_symbolize.py: the fol
 XG_LOAD_ADDRESS                   developer int    the Android loader: a fixed address for the game library (hexadecimal, 0x optional); unset or 0: the system's choice
 XG_LTO_CACHE                      tool      text   yield.sh: a test build's folder for what its links have optimised (relative: in the build)
 XG_MALIOC                         tool      path   check_mali_shaders.py: Arm's Mali Offline Compiler (malioc), before work/tools' copy
-XG_MENU_COMFORT                   developer int    1 enables Square on the Item page to sort by kind or name (default 0)
 XG_MENU_WIDE_LOG                  developer flag   the menu's parts on screen logged (wide-screen work)
 XG_MINIGAME_END                   developer text   <vblank>:<result>: in a minigame match, its script is told the game is over at the first frame of play at or after that vblank (1 player 1 wins, 2 the opponent, 3 a draw), for tests of a match's end (system/minigame.c)
 XG_MOUSE_LOG                      developer flag   the mouse's events and decisions on stderr
@@ -189,12 +189,17 @@ XG_ORDERED_TEST_FAIL              test      flag   the ordered pass's setup fail
 XG_OVERLAY_CD                     developer flag   overlay files read as the PS1 reads them; unset: on during the slowdown replay
 XG_PACK_DIR                       player    path   the text packs' folder (none: no packs)
 XG_PACK_MISSES                    developer path   texture pack misses appended to this file
-XG_PAD_SCRIPT                     developer path   scripted input for headless runs, replacing live input
-XG_PAD_SCRIPT2                    developer path   scripted input for the second pad
+XG_PAD_SCRIPT                     developer path   replaces live input, even with just <vblank> stick <x> <y> (-1..1, held alongside buttons until the next valid stick line, ignored by the replay pad)
+XG_PAD_SCRIPT2                    developer path   replaces pad 2 input, even with just <vblank> stick <x> <y> (-1..1, held alongside buttons until the next valid stick line, ignored by the replay pad)
 XG_PARTY                          developer text   a,b,c: the party at a development start (character ids 0-10, 255 an empty slot)
 XG_PERF_HINT_LOG                  developer flag   Android's performance hints logged
 XG_PERF_HINT_MS                   developer number Android's performance hints: the target work time in ms (default 4)
 XG_PHOTO_AT                       developer text   <vblank>:<pictures>: draw one moment repeatedly as photo_<n>.png, then resume
+XG_PHOTO_HIDE                     developer text   party or all: who is left out of XG_PHOTO_AT's pictures
+XG_PHOTO_POSE                     developer text   turn,pose[,mirrored] of everybody in XG_PHOTO_AT's pictures: eighths of a turn, the drawing's number
+XG_PHOTO_VIEW                     developer text   turn,tilt,distance[,right,up] of XG_PHOTO_AT's pictures: degrees, times the distance, shares of it
+XG_PICTURE_AT                     developer text   <vblank>[,1|2|4]: save the game picture without overlays at this vblank
+XG_PICTURE_DIR                    developer path   save game pictures in this folder instead of the pictures folder
 XG_PORT_TESTS_OUT                 tool      path   port_tests.py: its output folder
 XG_PRECISE_CAMERA                 developer flag   the field camera's precise look-at (on unless 0)
 XG_PRESENT_LOG                    developer flag   a line per vblank and every stall recovery of the presentation
@@ -269,6 +274,7 @@ XG_STATE_SCHEMA                   developer path   this build's state schema (no
 XG_STATE_SLOT_LOAD                developer text   [<vblank>:]<slot>: load the slot as F8 does
 XG_STATE_SLOT_SAVE                developer text   <vblank>:<slot>[,...]: save to the slot from that vblank
 XG_STATE_UNTYPED_SAMPLE           tool      text   gates.sh: the untyped state gate's sample (all: every case)
+XG_STICK_WALK                     developer int    1 or 2 enables a round left stick dead zone in the game (default 0, off online, in replays, versus and the arena)
 XG_STUB_ARTIFACT                  tool      path   test_mingw_archive_paths.py: the file its stub build makes
 XG_STUB_LOG                       tool      path   check_dav1d_mingw.py: its stub's log
 XG_STUB_PREFIX                    tool      path   check_dav1d_mingw.py: its stub's prefix
@@ -300,7 +306,6 @@ XG_TOOL_TESTS_OUT                 tool      path   tool_tests.py: its output fol
 XG_TOUCH_CUTOUT                   developer text   the touch controls' cutouts as fractions of the window (x,y,w,h;...)
 XG_TOUCH_SCRIPT                   developer path   scripted touches: lines <vblank> down|move|up <finger> <x> <y>
 XG_TRANSITION_FEEDBACK_ONLY       test      flag   transitiontest: only the feedback tests
-XG_TURN_ORDER                     developer int    1: who acts next in battle, a line at the start of every turn (with XG_ARENA_LOG=1; include/pc_turnorder.h); anything else: off
 XG_UI_DEBUG                       developer flag   ImGui's own log of navigation, focus and input on stdout
 XG_UI_SCRIPT                      developer path   the menu driven from a script (headless runs)
 XG_UI_SOUND_DUMP                  developer path   the menu's sounds as rendered, written to this folder (raw s16 stereo 44.1 kHz)
@@ -334,12 +339,14 @@ XG_VK_FIFO_WINDOW                 developer flag   allow buffered presentation a
 XG_VK_FRAME_BLOCK                 developer flag   group native targets in one allocation and frame buffers and readback in another (default on for Mesa UHD 770 device 0x4680 on Linux, off at safe starts and on the tile image path)
 XG_VK_HIRES_O0                    developer flag   the hi-res copy's four plain fragment shaders unoptimised from the start (taken by themselves where a driver refuses the optimised ones, xg-10frl)
 XG_VK_HI_SHARED                   developer flag   share eligible hi-res draws and specialize native true-colour draws (with fragment interlock, Intel defaults to both and NVIDIA to specialization only)
+XG_VK_LAMP_PAIR_ONCE              developer flag   lamps light two views, and a single one, with one copy of the math (old Adreno drivers by default)
 XG_VK_MAILBOX_SPARE               developer flag   request a fourth SDR Wayland mailbox image when supported (on for proprietary NVIDIA on Linux at normal start)
 XG_VK_NATIVE_DIRECT               developer flag   overrides direct native VRAM and wide draws (on by default on Radeon)
 XG_VK_NO_COMPACT_HDR              developer flag   HDR presentation without the compact display strips (the full-size buffers, as before)
 XG_VK_NO_DEMOTE                   developer flag   the device taken as one without the demotion to a helper invocation: each shader's discard ends the invocation (vk_compat.c), as on a Vulkan 1.1 driver without VK_EXT_shader_demote_to_helper_invocation; with XG_VK_COMPAT=legacy, such a phone's whole way
 XG_VK_NO_DIRECT                   developer flag   keeps every eligible primitive on the ordered lists
 XG_VK_NO_INTERLOCK                developer flag   no fragment shader interlock
+XG_VK_NO_LIGHT_PAIR               developer flag   no paired lighting: each view is lit by a draw of its own (on for Adreno 830 by default, 0 for paired lighting there)
 XG_VK_NO_MEMORY_BUDGET            developer flag   no memory budget extension
 XG_VK_NO_SPARSE_WIDE              developer flag   the wide hi-res copy without sparse backing (one whole allocation, as before)
 XG_VK_NO_TILE_IMAGE               developer flag   no tile image extension

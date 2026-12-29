@@ -1,4 +1,6 @@
-/* The arena intro holds for two shatter draws or until the match returns. */
+/* The arena intro holds for two shatter draws or until the match returns. From the ask on nothing is shown, and the
+ * match's start runs as fast as the machine can (matchwait.c, the real one): the shatter is made of the menu's picture,
+ * or of the game's own for a rematch. */
 #include <stdio.h>
 
 #include "common.h"
@@ -16,12 +18,16 @@
 #include "../arena_roster.h"
 #include "../gauntlet.h"
 #include "../hw.h"
+#include "../matchwait.h"
+#include "../minigame.h"
 #include "../settings.h"
 #include "../start.h"
 #include "../stateimage.h"
+#include "spu/output.h"
 
 /* The reset, kernel and presenter ask these of arena.c. */
 void pcArenaSoftReset(void);
+void pcArenaPlayerReset(void);
 int pcArenaBootMode(void);
 int pcArenaStartState(void);
 int pcArenaBattleIntroHidden(void);
@@ -40,25 +46,43 @@ static int uploads, wideUploads;
 
 /* A local match can start, with no other session or start options. */
 int pcArenaSession(void) { return PC_ARENA_IDLE; }
-int pcVersusSession(void) { return PC_VERSUS_IDLE; }
+static int online, versus, loading, gauntlet;
+u8 battleInitVar0;
+int pcVersusSession(void) { return versus; }
+int transitionBattleActive(void) { return loading; }
+int pcGauntletStatus(int* current, int* count, int* retries, int* skipped, int* quitting) {
+    (void)current; (void)count; (void)retries; (void)skipped; (void)quitting;
+    return gauntlet;
+}
 int pcGauntletMenuIntroActive(void) { return 0; }
 int portStartVersus(int* table, int* config) { (void)table; (void)config; return 0; }
 int portGameMode(void) { return 1; }
 int pcWideGetMode(void) { return PC_WIDE_FIELD; }
 void portStartKeepMusic(int music) { (void)music; }
-int netplayActive(void) { return 0; }
+int netplayActive(void) { return online; }
 uint32_t hwVSyncCount(void) { return 0; }
+static int stepped, quiet;
+int hwSteppedClock(void) { return stepped; }
+double hwNow(void) { return 0; }
+int hwSetSteppedClock(int on, double now) {
+    int before = stepped;
+    (void)now;
+    stepped = on;
+    return before;
+}
+void spuOutputHold(int on) { quiet = on; }
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
 int settingsInt(const char* key, int def) { (void)key; return def; }
 int settingsBool(const char* key, int def) { (void)key; return def; }
 
 /* Boot and return are deferred by the real save-state dispatcher. */
 int stateBusy(void) { return 0; }
-int stateKept(void) { return 0; } /* the vblank here is after the return */
+static int kept; /* the vblanks here are after the start, or after the return */
+int stateKept(void) { return kept; }
 int stateRestartAvailable(const char** why) { (void)why; return 1; }
 void softReboot(void) {}
-void stateRequestRestart(int keep, void (*entry)(void)) { (void)keep; (void)entry; }
-void stateRequestReturn(void) { returns++; }
+void stateRequestRestart(int keep, void (*entry)(void)) { (void)entry; kept = keep; }
+void stateRequestReturn(void) { returns++; kept = 0; }
 
 /* The other matches pcArenaVBlank can start from the environment. */
 void pcArenaRosterClear(void) {}
@@ -94,7 +118,7 @@ int xgHeroMake(XgPartyRecord* out, const XgHeroTables* t, const XgHeroAsk* ask, 
 }
 
 /* A different pattern for each menu, varying across both rows and columns. */
-static int captureOK, captures, menuW, menuH;
+static int captureOK, captures, gameCaptures, menuW, menuH;
 static uint16_t menuPixel(int x, int y) {
     return 0x8000 | ((x + 97 * y + captures) & 0x7FFF);
 }
@@ -108,6 +132,13 @@ int gpuCaptureMenu15(uint16_t* pixels, int w, int h) {
         for (int x = 0; x < w; x++) pixels[y * w + x] = menuPixel(x, y);
     }
     return 1;
+}
+
+/* The game's picture has as many pixels as the shatter's texture. */
+int gpuCaptureGame15(uint16_t* pixels, int w, int h) {
+    gameCaptures++;
+    CHECK(w == 320 + 2 * pcWideView && h == 224);
+    return gpuCaptureMenu15(pixels, w, h);
 }
 
 /* The menu fills the whole view. VRAM gets just its middle 320 columns. */
@@ -186,10 +217,97 @@ static void menuIntro(int margin) {
     pcWideView = 0;
 }
 
+/* Nothing is shown, and it runs as fast as the machine can (or, with the match's first note heard, in real time). */
+static int waiting(int fast) {
+    return pcArenaBattleIntroHidden() && matchWaitHeld() && stepped == fast && quiet == fast;
+}
+
+static int shown(void) {
+    return !pcArenaBattleIntroHidden() && !matchWaitHeld() && !stepped && !quiet;
+}
+
+static void vblanks(int n) {
+    while (n-- > 0) pcArenaVBlank();
+}
+
+/* A versus battle's boot up to its shatter, which is made of the last picture taken. */
+static void bootVersus(void) {
+    CHECK(waiting(1) && pcArenaPadsHeld());
+    vblanks(2);
+    uploads = wideUploads = 0;
+    pcArenaSoftReset();
+    CHECK(pcArenaHoldBattleIntro() == 1);
+    CHECK(pcArenaBootMode() == 1);
+    CHECK(pcArenaStartState() == 1);
+    CHECK(pcArenaPadsHeld());
+    pcVersusTaken(); /* by the staging field */
+    CHECK(waiting(1));
+    vblanks(800);
+    CHECK(waiting(1));
+    matchWaitNote();
+    vblanks(1);
+    CHECK(waiting(0));
+    vblanks(50);
+    CHECK(pcArenaUploadMenuShatter() == pcWideView);
+    CHECK(uploads == 1 && wideUploads == 1);
+    pcArenaGlassShatterStarted();
+    CHECK(waiting(0));
+    versus = PC_VERSUS_IN;
+    loading = 1;
+    pcArenaGlassShatterStarted();
+    CHECK(shown() && pcArenaPadsHeld());
+    loading = 0;
+    CHECK(!pcArenaPadsHeld());
+    versus = PC_VERSUS_IDLE;
+}
+
+/* From the menu, then out of the game's own picture each time the match starts again. */
+static void versusWait(int margin) {
+    const int party[3] = {0, 255, 255};
+    int before = returns, menus = captures, games = gameCaptures;
+    pcWideView = margin;
+    captureOK = 1;
+    CHECK(shown());
+    CHECK(pcArenaMatchStart(ARENA_MATCH_VERSUS, 0, 0, party, 0));
+    pcArenaCaptureMenuPicture();
+    bootVersus();
+    vblanks(30);
+    pcArenaMatchRematch();
+    CHECK(gameCaptures == games + 1);
+    bootVersus();
+    pcArenaPlayerReset();
+    CHECK(gameCaptures == games + 2 && captures == menus + 3);
+    bootVersus();
+
+    /* Reset while the next one starts, it keeps the picture the window still shows; and the player leaves. */
+    pcArenaMatchRematch();
+    pcArenaSoftReset();
+    CHECK(pcArenaHoldBattleIntro() == 1 && waiting(1));
+    CHECK(gameCaptures == games + 3);
+    pcArenaPlayerReset();
+    CHECK(gameCaptures == games + 3 && waiting(1));
+    pcArenaSoftReset();
+    CHECK(pcArenaHoldBattleIntro() == 1 && waiting(1));
+    pcArenaMatchQuit();
+    CHECK(shown() && returns == before + 1);
+    vblanks(1);
+    CHECK(pcArenaMatchPhase(NULL) == ARENA_PHASE_IDLE);
+    pcWideView = 0;
+}
+
 static int noShatter(void) {
     int hidden = pcArenaBattleIntroHidden();
     int margin = pcArenaUploadMenuShatter();
     return !hidden && margin == -1 && uploads == 0 && wideUploads == 0;
+}
+
+/* Battling without a glass is shown with the second frame of its own. */
+static int shownAtFrames(void) {
+    int held = waiting(1) && pcArenaUploadMenuShatter() == -1;
+    matchWaitFrame();
+    held = held && waiting(1);
+    matchWaitFrame();
+    return held && shown() && noShatter();
 }
 
 static void leaveBattling(void) {
@@ -235,9 +353,10 @@ int main(void) {
     menuIntro(0);
     pcArenaMatchRematch();
     CHECK(bootBattling() == 1);
-    CHECK(noShatter());
-    CHECK(bootBattling() == 1); /* the player's own soft reset */
-    CHECK(noShatter());
+    CHECK(shownAtFrames());
+    pcArenaPlayerReset();
+    CHECK(bootBattling() == 1);
+    CHECK(shownAtFrames());
     leaveBattling();
 
     menuIntro(54);
@@ -246,12 +365,12 @@ int main(void) {
     /* A start without the menu must not use the previous match's picture. */
     askBattling(NO_CAPTURE);
     CHECK(bootBattling() == 1);
-    CHECK(noShatter());
+    CHECK(shownAtFrames());
     leaveBattling();
 
     askBattling(FAILED_CAPTURE);
     CHECK(bootBattling() == 1);
-    CHECK(noShatter());
+    CHECK(shownAtFrames());
     leaveBattling();
 
     /* Leave before Battling draws either buffer. */
@@ -262,6 +381,47 @@ int main(void) {
 
     CHECK(pcArenaHoldBattleIntro() == 0); /* ordinary boot */
     CHECK(noShatter());
+
+    versusWait(0);
+    versusWait(54);
+
+    /* A minigame's boot is as fast; its field loads and fades in as the story's does. */
+    CHECK(pcArenaMatchStart(ARENA_MATCH_MINIGAME, MINIGAME_CARDS, pcMinigameTerms(MINIGAME_CARDS, 2, 2), NULL, 1));
+    CHECK(waiting(1));
+    pcArenaSoftReset();
+    CHECK(waiting(1));
+    CHECK(pcArenaHoldBattleIntro() == 1);
+    CHECK(shown());
+    pcArenaMatchQuit();
+    vblanks(1);
+
+    /* A soft reset of the game itself takes no picture and waits for none. */
+    int games = gameCaptures;
+    pcArenaPlayerReset();
+    pcArenaSoftReset();
+    CHECK(gameCaptures == games && shown());
+    CHECK(pcArenaHoldBattleIntro() == 0 && shown());
+
+    /* A session without a menu, then the gap between two bosses. */
+    online = 1;
+    pcArenaSessionVersus(ARENA_MATCH_VERSUS, 0, 0, party, NULL);
+    CHECK(pcArenaPadsHeld());
+    versus = PC_VERSUS_IN;
+    CHECK(!pcArenaPadsHeld());
+    versus = PC_VERSUS_IDLE;
+    pcArenaSessionMinigame(MINIGAME_CARDS, 0);
+    CHECK(!pcArenaPadsHeld());
+    online = 0;
+    pcArenaSessionParties(NULL, NULL);
+    battleInitVar0 = 2;
+    CHECK(!pcArenaPadsHeld());
+    gauntlet = PC_GAUNTLET_RUNNING;
+    CHECK(pcArenaPadsHeld());
+    battleInitVar0 = 0;
+    loading = 1;
+    CHECK(pcArenaPadsHeld());
+    loading = 0;
+    CHECK(!pcArenaPadsHeld());
 
     return failures != 0;
 }

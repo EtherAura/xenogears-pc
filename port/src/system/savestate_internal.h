@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include "savestate.h"
+#include "stateabout.h"
 #include "statefile.h"
 
 /* system/netplay.c (weak: tests link the state files without it). */
@@ -35,6 +36,8 @@ int stateLogOn(void);
 /* A state's header for this build, the disc in the drive and the game now. body NULL: its hash is
  * left for later (the anchor's, hashed when a save writes it). */
 void stateFillHeader(StateHeader* h, size_t bodySize, const uint8_t* body);
+/* The description beside a state, taken with its picture while the game is parked. */
+void stateFillAbout(StateAbout* about);
 /* The display as the TV shows it (4:3), box-filtered to the thumbnail, from the VRAM the capture
  * just took: RGB888, malloc'd (NULL when out of memory). */
 uint8_t* stateThumbnail(void);
@@ -70,6 +73,8 @@ int stateVerified(const StateHeader* h, const uint8_t* body, char* why, size_t s
 int stateRequestFile(int load, const char* path, int safe);
 /* A pending save to the slot dropped (the slot was deleted). */
 void stateRequestDropSave(int slot);
+/* Drop a pending save/anchor/rewind request, the old anchor, and rewind history on soft reset. */
+void stateSoftReset(void);
 
 /* ---- stateusable.c ---- */
 

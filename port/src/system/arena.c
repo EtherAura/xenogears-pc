@@ -47,6 +47,8 @@
  *   - a minigame (xg-4zrl; minigame.h): its field at the entrance its terms
  *     name, the kept game's party to play it (minigame.c pcMinigameStartState);
  *     no boot logo and no shatter: the field fades in as the story's does.
+ * The player keeps the picture they came from until the match's first one,
+ * and what lies between runs as fast as the machine can (matchwait.h).
  * Each soft reset while the match runs (a Rematch, the player's own
  * Start+Select+L1+R1) starts it again the same way; for a rematch Battling
  * goes straight into the same two Gears in the same mode (its entry bytes,
@@ -122,7 +124,7 @@
  * card save's members, packed and checked), player 1's in slots 0-2 and
  * player 2's in 3-5. The two records are the match's only input from the
  * saves (online, the two the session exchanged: below): player 1's is
- * applied here at each canonical start (partyFromRecord: its members'
+ * applied here at each canonical start (pcArenaPartyFromRecord: its members'
  * records, abilities and names, HP and EP full, its items and rounds; its
  * Gear numbers and their saved parts when Gears are allowed (call Gear or
  * versus Gears: pcVersusApplySavedGears), else on foot (Gear 0xFF); nothing
@@ -163,9 +165,11 @@
 #include "card/party.h"
 #include "card/saves.h"
 #include "cd/cd.h"
+#include "fieldspeed.h"
 #include "gauntlet.h"
 #include "hw.h"
 #include "gpu/gpu.h"
+#include "matchwait.h"
 #include "minigame.h"
 #include "netplay.h"
 #include "pc_arena.h"
@@ -712,6 +716,14 @@ int netplayActive(void) __attribute__((weak));
 int netplayMenuStartingBattle(void) __attribute__((weak));
 void netplayLeave(void) __attribute__((weak));
 void netplaySoftReset(void) __attribute__((weak));
+#pragma weak gpuCaptureGame15 /* (tests that link this file alone have no picture) */
+/* matchwait.h (the same tests have no clock to run) */
+#pragma weak matchWaitBegin
+#pragma weak matchWaitBooted
+#pragma weak matchWaitFrames
+#pragma weak matchWaitVBlank
+#pragma weak matchWaitEnd
+#pragma weak matchWaitHeld
 void pcVersusApplySavedGears(const XgPartyRecord* party);
 
 static struct {
@@ -744,6 +756,7 @@ static int gameSeen;        /* a field past the title, the world map or a battle
 static int holdMenuIntro; /* shatter buffers left to draw before revealing the battle */
 enum { MENU_PICTURE_W = 512, MENU_PICTURE_H = 288 };
 static uint16_t menuPicture[MENU_PICTURE_W * MENU_PICTURE_H];
+static int menuPictureW = MENU_PICTURE_W, menuPictureH = MENU_PICTURE_H; /* ... of which it fills this much */
 static int haveMenuPicture;
 
 static int matchOnline(void) {
@@ -799,8 +812,31 @@ int pcArenaPad2Playing(void) {
     return portGameMode() == 4 && pcBattlingPad2Playing != NULL && pcBattlingPad2Playing();
 }
 
+static void menuPictureSize(int w, int h) {
+    menuPictureW = w;
+    menuPictureH = h;
+}
+
 void pcArenaCaptureMenuPicture(void) {
+    menuPictureSize(MENU_PICTURE_W, MENU_PICTURE_H);
     haveMenuPicture = gpuCaptureMenu15(menuPicture, MENU_PICTURE_W, MENU_PICTURE_H);
+}
+
+/* The glass: the retail shatter's texture, and at most this many columns more on each side of it. */
+enum { GLASS_W = 320, GLASS_H = 224, GLASS_MARGIN = 384 };
+
+static int glassMargin(void) {
+    return pcWideView < 0 || pcWideView > GLASS_MARGIN ? 0 : pcWideView;
+}
+
+/* The game's own picture, for a match that starts again out of it (a rematch, the player's reset): the glass's size,
+ * a pixel for a pixel (only a view more than twice as wide as the PS1's has more of them than fit). */
+static void captureGamePicture(void) {
+    enum { MOST_W = MENU_PICTURE_W * MENU_PICTURE_H / GLASS_H };
+    if (gpuCaptureGame15 == NULL) return;
+    int w = GLASS_W + 2 * glassMargin();
+    menuPictureSize(w < MOST_W ? w : MOST_W, GLASS_H);
+    haveMenuPicture = gpuCaptureGame15(menuPicture, menuPictureW, menuPictureH);
 }
 
 char* pcArenaWriteMenuPicture(void) {
@@ -828,33 +864,34 @@ static void readMenuPicture(void) {
     void* data = SDL_LoadFile(path, &size);
     if (data != NULL && size == sizeof menuPicture) {
         memcpy(menuPicture, data, size);
+        menuPictureSize(MENU_PICTURE_W, MENU_PICTURE_H);
         haveMenuPicture = 1;
     }
     SDL_free(data);
 }
 
-/* Upload the menu as the same texture the retail shatter would sample,
- * including the side columns when the battle uses widescreen. */
+/* Upload the menu (or the picture a rematch was chosen on) as the same
+ * texture the retail shatter would sample, including the side columns when
+ * the battle uses widescreen. */
 int pcArenaUploadMenuShatter(void) {
     if (!holdMenuIntro) return -1;
-    enum { W = 320, H = 224, MAX_MARGIN = 384 };
-    static uint16_t picture[(2 * W + 2 * MAX_MARGIN) * H];
-    int margin = pcWideView;
-    if (margin < 0 || margin > MAX_MARGIN) margin = 0;
-    int width = W + 2 * margin;
-    uint16_t* center = picture + width * H;
-    for (int y = 0; y < H; y++) {
-        const uint16_t* row = menuPicture + y * MENU_PICTURE_H / H * MENU_PICTURE_W;
+    static uint16_t picture[(2 * GLASS_W + 2 * GLASS_MARGIN) * GLASS_H];
+    int margin = glassMargin();
+    int width = GLASS_W + 2 * margin;
+    uint16_t* center = picture + width * GLASS_H;
+    for (int y = 0; y < GLASS_H; y++) {
+        const uint16_t* row = menuPicture + y * menuPictureH / GLASS_H * menuPictureW;
         for (int x = 0; x < width; x++) {
-            picture[y * width + x] = haveMenuPicture ? row[x * MENU_PICTURE_W / width] : 0x8000;
+            picture[y * width + x] = haveMenuPicture ? row[x * menuPictureW / width] : 0x8000;
         }
-        memcpy(center + y * W, picture + y * width + margin, W * sizeof *picture);
+        memcpy(center + y * GLASS_W, picture + y * width + margin, GLASS_W * sizeof *picture);
     }
-    RECT texture = {0x2C0, 0x100, W, H};
+    RECT texture = {0x2C0, 0x100, GLASS_W, GLASS_H};
     LoadImage(&texture, center);
     pcWideCaptureLoad(&texture, picture, margin, 0);
     DrawSync(0);
-    pcArenaLog("arena intro: glass shatter uses %s", haveMenuPicture ? "the menu" : "a blank backdrop");
+    pcArenaLog("arena intro: glass shatter uses %s", !haveMenuPicture ? "a blank backdrop"
+                                                     : menuPictureH == GLASS_H ? "the game's last picture" : "the menu");
     return margin;
 }
 
@@ -878,12 +915,30 @@ int pcArenaHoldBattleIntro(void) {
     holdMenuIntro = wantsIntro ? 2 : 0;
     if (holdMenuIntro && !haveMenuPicture && matchOnline()) readMenuPicture();
     if (holdMenuIntro) pcArenaLog("arena intro: holding the picture during %s setup", battling ? "Battling's" : "battle");
+    else if (battling && matchWaitFrames) matchWaitFrames();
+    else if (matchWaitEnd) matchWaitEnd(); /* a minigame's field fades in, Battling online opens on the boot logo */
     return wantsIntro || battling || minigame;
 }
 
 int pcArenaBattleIntroHidden(void) {
     if (netplayMenuStartingBattle && netplayMenuStartingBattle()) return 1;
+    if (matchWaitHeld && matchWaitHeld()) return 1; /* since the match was asked for */
     return holdMenuIntro && (M.armed || matchOnline() || pcGauntletMenuIntroActive());
+}
+
+/* The staging field can open an invisible menu. Keep both pads quiet
+ * through the shatter and loader too, up to the first battle frame. */
+int pcArenaPadsHeld(void) {
+    extern u8 battleInitVar0; /* the next fight in a chain, before its loader */
+    if (matchOnline()) {
+        if (!S.kind || S.kind == ARENA_MATCH_MINIGAME) return 0;
+        /* Either player may have joined without going through the menu. */
+        if (pcVersusSession() != PC_VERSUS_IN) return 1;
+    }
+    if (pcArenaBattleIntroHidden()) return 1;
+    if (transitionBattleActive() && pcVersusSession() != PC_VERSUS_IDLE) return 1;
+    return (transitionBattleActive() || battleInitVar0) &&
+           pcGauntletStatus(NULL, NULL, NULL, NULL, NULL) == PC_GAUNTLET_RUNNING;
 }
 
 void pcArenaGlassShatterStarted(void) {
@@ -891,6 +946,7 @@ void pcArenaGlassShatterStarted(void) {
     if (!holdMenuIntro) return;
     if (--holdMenuIntro == 0) {
         pcArenaLog("arena intro: showing the glass shatter at vblank %u", hwVSyncCount());
+        if (matchWaitEnd) matchWaitEnd();
     }
 }
 
@@ -999,6 +1055,8 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
     M.askedAt = hwVSyncCount();
     M.phase = MATCH_ASKED;
     __builtin_memcpy(&keptState, &gameState, sizeof keptState);
+    /* (a record: of a save or of ready-made heroes) */
+    const char* from = M.hasRecord ? "its record" : M.fromSave ? "from a save" : "a new game's";
     if (kind == ARENA_MATCH_MINIGAME) {
         pcArenaLog("match asked at vblank %u in mode %d (a game %s): minigame %s, terms %d", M.askedAt, portGameMode(),
                    gameSeen ? "loaded" : "not loaded", pcMinigameId(table), config);
@@ -1014,15 +1072,15 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
             hex[2 * i] = digits[fight->config[i] >> 4];
             hex[2 * i + 1] = digits[fight->config[i] & 15];
         }
-        pcArenaLog("match asked at vblank %u in mode %d (a game %s): fight,%s%s, party %d,%d,%d (from a save)",
+        pcArenaLog("match asked at vblank %u in mode %d (a game %s): fight,%s%s, party %d,%d,%d (%s)",
                    M.askedAt, portGameMode(), gameSeen ? "loaded" : "not loaded", hex, fight->gears ? ",gears" : "",
-                   M.party[0], M.party[1], M.party[2]);
+                   M.party[0], M.party[1], M.party[2], from);
         if (fight->music != -1) pcArenaLog("match music: %d", fight->music);
     } else if (kind != ARENA_MATCH_BATTLING) {
-        pcArenaLog("match asked at vblank %u in mode %d (a game %s): %s table %d config %d, party %d,%d,%d%s",
+        pcArenaLog("match asked at vblank %u in mode %d (a game %s): %s table %d config %d, party %d,%d,%d (%s)",
                    M.askedAt, portGameMode(), gameSeen ? "loaded" : "not loaded",
                    kind == ARENA_MATCH_MIRROR ? "mirror match" : practice ? "practice" : "versus battle", table,
-                   config, M.party[0], M.party[1], M.party[2], M.hasRecord || M.fromSave ? " (from a save)" : " (a new game's)");
+                   config, M.party[0], M.party[1], M.party[2], from);
     } else {
         pcArenaLog("match asked at vblank %u in mode %d, field %d (a game %s): Battling, story progress %d", M.askedAt,
                    portGameMode(), keptState.m231A_fieldID, gameSeen ? "loaded" : "not loaded",
@@ -1030,6 +1088,7 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
     }
     if (M.stage != 0) pcArenaLog("match stage: %d", M.stage - 1);
     stateRequestRestart(1, softReboot);
+    if (matchWaitBegin) matchWaitBegin();
     return 1;
 }
 
@@ -1189,6 +1248,7 @@ static void matchReturn(const char* why) {
     M.armed = 0;
     battlingModeAsked = 0;
     holdMenuIntro = 0;
+    if (matchWaitEnd) matchWaitEnd();
     pcArenaKeyboard(0);
     stateRequestReturn();
 }
@@ -1220,6 +1280,17 @@ static void sessionEntryBytes(int keep) {
     }
 }
 
+/* The match starts again, by the game's soft reset, out of the picture it is on (reset while it still starts, out of
+ * the one it already had). */
+static void matchAgain(void) {
+    if (!pcArenaBattleIntroHidden()) captureGamePicture();
+    if (matchWaitBegin) matchWaitBegin();
+}
+
+void pcArenaPlayerReset(void) {
+    if (M.phase == MATCH_ON || (matchOnline() && (S.kind || portStartVersus(NULL, NULL)))) matchAgain();
+}
+
 void pcArenaMatchRematch(void) {
     if (pcPhotoDrawing()) return;
     pcArenaLog("rematch at vblank %u", hwVSyncCount());
@@ -1229,6 +1300,7 @@ void pcArenaMatchRematch(void) {
     } else if (M.phase == MATCH_ON) {
         M.rematch = M.kind == ARENA_MATCH_BATTLING; /* Battling's entry bytes are the game's (battling/arena.c) */
     }
+    matchAgain();
 }
 
 void pcArenaMatchLeave(void) {
@@ -1249,6 +1321,7 @@ void pcArenaSoftReset(void) {
     if (M.phase == MATCH_ASKED || M.phase == MATCH_ON) {
         M.armed = 1;
         M.seen = 0;
+        if (matchWaitBegin) matchWaitBegin(); /* (on already, unless the game was long in stopping for it) */
         /* Battling and the card game play from either disc. A versus battle plays from disc 1 where its
          * image is at hand, and so do the other minigames, whose fields disc 2 keeps only as placeholders
          * (minigame.h pcMinigameDisc1: asked only with disc 1 at hand, pcArenaMinigameReady). */
@@ -1275,6 +1348,7 @@ void pcArenaSoftReset(void) {
         battlingEntryWinsNeeded = battlingEntryComLevel = 0;
     }
     sessionEntryKept = 0;
+    if (matchWaitBooted) matchWaitBooted();
 }
 
 int pcArenaBootMode(void) {
@@ -1301,9 +1375,28 @@ static void memberFromSave(int c) {
     }
 }
 
+/* What the story keeps beside its party, in the game's flags: that Citan or Emeralda has their second form (field
+ * opcode EX 0xD0). A record has no flags, but its party shows them. The menus read them: whose numbers count in
+ * Emeralda's Gear. */
+enum { SECOND_CITAN = 0x2000, SECOND_EMERALDA = 0x1000, STORY_FLAGS = 0x3000 };
+
+static u16 recordFlags(const XgPartyRecord* r) {
+    u16 flags = 0;
+    for (int k = 0; k < r->m3_count && k < XG_PARTY_MEMBERS; k++) {
+        if (r->m4_members[k] == 9) flags |= SECOND_CITAN;
+        if (r->m4_members[k] == 10) flags |= SECOND_EMERALDA;
+    }
+    return flags;
+}
+
+static void storyFlags(u16 flags) {
+    gameState.m22B6_gameFlags = (u16)((gameState.m22B6_gameFlags & ~STORY_FLAGS) | (flags & STORY_FLAGS));
+}
+
 /* Copy Player 1's battle data into the fresh game. Party vs party applies
  * Player 2's record separately in mirror.c. */
-static void partyFromRecord(const XgPartyRecord* r, int allowGears) {
+void pcArenaPartyFromRecord(const XgPartyRecord* r, int allowGears) {
+    storyFlags(recordFlags(r));
     memcpy(gameState.m1D34_currentParty, r->m4_members, XG_PARTY_MEMBERS);
     for (int k = 0; k < r->m3_count && k < XG_PARTY_MEMBERS; k++) {
         int c = r->m4_members[k];
@@ -1353,7 +1446,7 @@ int pcArenaApplyMatchParty(void) {
     int allowGears = kind == ARENA_MATCH_ROSTER
                          ? pcArenaRosterCallGear() || pcArenaRosterStartInGear()
                          : pcArenaMatchGear(PC_GEAR_CALL | PC_GEAR_RIDE);
-    partyFromRecord(record, allowGears);
+    pcArenaPartyFromRecord(record, allowGears);
     return 1;
 }
 
@@ -1921,6 +2014,7 @@ static void envMatch(void) {
 void pcArenaVBlank(void) {
     int mode = pcWideGetMode();
     int booted = portGameMode();
+    if (matchWaitVBlank) matchWaitVBlank();
     switch (M.phase) {
     case MATCH_IDLE:
         if (!stateKept() && ((booted == 1 && gameState.m231A_fieldID != TITLE_FIELD) || booted == 2 || booted == 3)) {
@@ -1933,6 +2027,7 @@ void pcArenaVBlank(void) {
             pcArenaLog("match not started: the game could not be kept");
             M.phase = MATCH_IDLE;
             M.armed = 0;
+            if (matchWaitEnd) matchWaitEnd();
         }
         break;
     case MATCH_ON:
@@ -1973,6 +2068,6 @@ void arenaStateIo(XgState* s) {
     XG_STATE_RANGE(s, versusTable, 0, 252);
     XG_STATE_RANGE(s, versusConfig, 0, 15);
     if (xgStateLoading(s)) {
-        pcArenaKeyboard(pcArenaSession() == PC_ARENA_IN);
+        pcArenaKeyboard(pcArenaSession() == PC_ARENA_IN || pcVersusSession() == PC_VERSUS_IN);
     }
 }

@@ -81,6 +81,7 @@ extern void presentNotice(const char* fmt, ...) __attribute__((weak));
 extern int cdDiscIsJapanese(void) __attribute__((weak));
 extern int cdDiscFingerprint(char out[33]) __attribute__((weak));
 extern int stateKept(void) __attribute__((weak));
+extern int photoActive(void) __attribute__((weak));
 extern int pcArenaPhase(void) __attribute__((weak));
 extern int pcVersusPhase(int* table, int* config) __attribute__((weak));
 extern int pcArenaMatchPhase(int* kind) __attribute__((weak));
@@ -88,6 +89,7 @@ extern int pcGauntletState(void) __attribute__((weak));
 extern int pcGauntletLaunchActive(void) __attribute__((weak));
 extern int netplayActive(void) __attribute__((weak));
 extern int portSceneReplayActive(void) __attribute__((weak));
+extern int portDebugMenuActive(void) __attribute__((weak));
 extern void uiAchievementsSessionEnded(void) __attribute__((weak));
 
 typedef struct HttpJob {
@@ -1190,6 +1192,7 @@ static int isStandingStill(void) {
     if (pcGauntletLaunchActive != NULL && pcGauntletLaunchActive()) return 1;
     if (netplayActive != NULL && netplayActive()) return 1;
     if (portSceneReplayActive != NULL && portSceneReplayActive()) return 1;
+    if (portDebugMenuActive != NULL && portDebugMenuActive()) return 1;
     return 0;
 }
 
@@ -2642,11 +2645,12 @@ void achievementsPoll(void) {
 
 void achievementsReset(void) {
     if (A.client == NULL) return;
-    if (isStandingStill() || A.wasStanding) return;
+    if (stateKept != NULL && stateKept()) return;
     clearSavedProgress();
     clearLoadedProgress();
     clearRetryProgress();
     rc_client_reset(A.client);
+    A.wasStanding = isStandingStill();
 }
 
 size_t achievementsProgressSize(void) {
@@ -2671,6 +2675,9 @@ int achievementsRestoreProgress(const uint8_t* data, size_t size) {
 /* ---- Save-state, rewind, and battle-retry hooks ---- */
 
 void achievementsStateIo(XgState* s) {
+    /* A photo has no gameplay ticks. Keep the live counters and any
+     * progress waiting for sign-in, even if the set loads while paused. */
+    if (photoActive != NULL && photoActive()) return;
     if (s == NULL || xgStateSaving == NULL || xgStateLoading == NULL || xgStateOptionalIo == NULL) return;
 
     if (xgStateSaving(s)) {
@@ -2730,6 +2737,7 @@ static void applyLoadedProgress(void) {
 }
 
 void achievementsStateLoaded(void) {
+    if (photoActive != NULL && photoActive()) return; /* still the same battle and retry checkpoint */
     clearRetryProgress();
     if (A.client != NULL && rc_client_is_game_loaded(A.client)) {
         applyLoadedProgress();

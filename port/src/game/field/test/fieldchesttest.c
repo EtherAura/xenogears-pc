@@ -3,6 +3,7 @@
 #include "field/field.h"
 #include "main/memory.h"
 #include "pc_gameplay.h"
+#include "../chest.h"
 #include "test/check.h"
 
 FieldScriptData* rawFieldScriptData;
@@ -43,6 +44,8 @@ int main(void) {
     entry = start;
     memcpy(p + start, script, sizeof script);
     size = sizeof room;
+    CHECK(pcFieldIsSpriteChest(0)); /* without an interaction in progress */
+    CHECK(!pcFieldIsSpriteChest(-1) && !pcFieldIsSpriteChest(1));
     actor.mCC_scriptPC = warning;
     CHECK(!pcFieldIsChestMessage());
     actor.mCC_scriptPC = message + 8;
@@ -55,16 +58,22 @@ int main(void) {
     actor.m8C_scriptSlots[0].m3_scriptIndex = 2;
     entry = 0xFFFF;
     CHECK(!pcFieldIsChestMessage());
+    CHECK(!pcFieldIsSpriteChest(0));
     entry = start;
     p[message + 4] = 0xA9; /* a choice in place of the wait */
     CHECK(!pcFieldIsChestMessage());
+    CHECK(!pcFieldIsSpriteChest(0));
     p[message + 4] = 0x9C;
     p[start + 10] = 10; /* another kind of count check */
     CHECK(!pcFieldIsChestMessage());
+    CHECK(!pcFieldIsSpriteChest(0));
     p[start + 10] = 99;
-    for (size = sizeof room.header; size <= (int)sizeof room.header + message + 4; size++)
+    for (size = sizeof room.header; size <= (int)sizeof room.header + message + 4; size++) {
         CHECK(!pcFieldIsChestMessage());
+        CHECK(!pcFieldIsSpriteChest(0));
+    }
     CHECK(pcFieldIsChestMessage());
+    CHECK(pcFieldIsSpriteChest(0));
     size = sizeof room;
     /* The grant may precede the message. */
     memmove(p + message + 3, p + message, 5);
@@ -73,6 +82,7 @@ int main(void) {
     p[message + 2] = 0x80;
     actor.mCC_scriptPC = message + 3;
     CHECK(pcFieldIsChestMessage());
+    CHECK(pcFieldIsSpriteChest(0));
     p[message] = 0x09;
     CHECK(!pcFieldIsChestMessage());
 
@@ -85,6 +95,7 @@ int main(void) {
     p[warning + 6 - 2] = success + 12;
     actor.mCC_scriptPC = message + 12;
     CHECK(pcFieldIsChestMessage());
+    CHECK(pcFieldIsSpriteChest(0));
     p[success + 6] = 3;
     CHECK(!pcFieldIsChestMessage());
 
@@ -104,6 +115,7 @@ int main(void) {
     CHECK(!pcFieldIsChestMessage());
     actor.mCC_scriptPC = 61;
     CHECK(pcFieldIsChestMessage());
+    CHECK(!pcFieldIsSpriteChest(0)); /* this one is a model */
     p[35] = 0x26;
     CHECK(!pcFieldIsChestMessage());
     printf("field chest messages: %d checks passed\n", checks);

@@ -1,8 +1,8 @@
 // PvP pages in F1 > Extras (port/src/system/arena.h; xg-htn.35.16): Battling's own
 // two-player bouts from wherever the game is, who plays on what, and where
 // the match is; the battle music; versus battles (a formation, or a mirror
-// match: a copy of the party, or party vs party: each player's party from a
-// save, arena_saves.cpp) and their party; and
+// match: a copy of the party, or party vs party: each player's own, from a
+// save or of ready-made heroes, arena_saves.cpp) and their party; and
 // Online: a session with a player elsewhere (port/src/system/netplay_launch.c),
 // in a window of its own. A match's end (Rematch or Leave) is the game's own,
 // in its own windows (port/src/game/main/arena.c, versus.c, battling/arena.c).
@@ -19,9 +19,11 @@
 #include <vector>
 
 #include "arena_saves.h"
+#include "heropage.h"
 #include "imgui.h"
 #include "imgui_internal.h" // NavActivateId: a choice made with the keyboard or a gamepad
 #include "l10n.h"
+#include "member_names.h"
 #include "menu.h"
 #include "options.h"
 #include "sfx.h"
@@ -59,7 +61,7 @@ bool arenaEnemyQuantity(ArenaEnemyTeam& team, int& quantity, int cap, const XgBe
     opt::row(N_("Quantity"));
     ImGui::SetNextItemWidth(-1);
     ImGui::BeginDisabled(cap == 0);
-    ImGui::SliderInt("##quantity", &quantity, 1, std::max(1, cap), "%d", ImGuiSliderFlags_AlwaysClamp);
+    skin::sliderInt("##quantity", &quantity, 1, std::max(1, cap), "%d", ImGuiSliderFlags_AlwaysClamp);
     ImGui::EndDisabled();
     hint("Number of copies to add. This team can have up to %d enemies.", cap);
     opt::plain();
@@ -289,10 +291,6 @@ void stagePicker() {
     hint("The party and player 2 stand where the game's own battles there put a party and its enemies.");
 }
 
-const char* const memberNames[11] = {N_("Fei"),  N_("Elly"),     N_("Citan"),   N_("Bart"),  N_("Billy"),
-                                     N_("Rico"), N_("Emeralda"), N_("Chu-Chu"), N_("Maria"), N_("Citan (sword)"),
-                                     N_("Emeralda (adult)")};
-
 struct FormationChoice {
     int selected = -1;
     char filter[48] = "";
@@ -306,7 +304,7 @@ struct {
 } formations;
 
 char rosterCode[ARENA_LOADOUT_CODE] = "";
-bool mixedEnemiesOnly[2]; // Mixed teams: a player who brings no save, only enemies (not both)
+bool mixedEnemiesOnly[2]; // Mixed teams: a player who brings no party, only enemies (not both)
 
 void allGearsOption() {
     opt::row(N_("Every Gear"));
@@ -356,7 +354,8 @@ void matchState(int phase, void (*resumeGame)()) {
     default:
         markBlock();
         if (pcArenaPractice()) {
-            hint("Practice battle: it goes on until you escape or leave.");
+            hint("Practice ends when you escape or leave the match. Escape always works, except inside a Gear with "
+                 "Allow dismounting on (Special replaces Escape: dismount first or leave here).");
         } else if (pcArenaMatchSolo()) {
             hint("A fight from the Bestiary: at its end choose Rematch or Leave.");
         } else {
@@ -396,7 +395,7 @@ void mirrorBlock(void (*resumeGame)()) {
 }
 
 // Party vs party (xg-htn.35.143): each player's party from a memory-card save
-// (arena_saves.cpp), player 1's against player 2's on one machine; the match
+// or of ready-made heroes (arena_saves.cpp), player 1's against player 2's on one machine; the match
 // as a mirror match's (system/arena.c pcArenaMatchStartParty,
 // port/src/game/battle/mirror.c).
 void partyBlock(void (*resumeGame)()) {
@@ -406,7 +405,7 @@ void partyBlock(void (*resumeGame)()) {
     for (int p = 0; p < 2; p++) {
         opt::plain();
         ImGui::Dummy(ImVec2(0, 4 * skin::unit()));
-        ok[p] = arenaSavesPanel(p + 1, &record[p], pcVersusComSetting(p) != 0);
+        ok[p] = arenaSavesPanel(p + 1, &record[p], pcVersusComSetting(p) != 0, true);
         if (!ok[p]) {
             haveLogged[p] = false;
             continue;
@@ -535,10 +534,10 @@ void showRosterReview(const char* code, const XgPartyRecord& record, const XgPar
         ImGui::SeparatorText(tr(side == 0 ? "Player 1" : "Player 2"));
         const ArenaEnemyTeam& team = loadout.side[side];
         const XgPartyRecord& saved = side == 0 ? record : second;
-        bool enemiesOnly = loadout.mixed && !saved.m3_count; // a mixed match's side that brought no save
+        bool enemiesOnly = loadout.mixed && !saved.m3_count; // a mixed match's side that brought no party
         if ((loadout.mixed || team.count == 0) && !enemiesOnly) {
             ImGui::TextUnformatted(tr("Character party"));
-            if (!saved.m3_count && !loadout.mixed) ImGui::TextUnformatted(tr("Player 1 chooses their own save."));
+            if (!saved.m3_count && !loadout.mixed) ImGui::TextUnformatted(tr("Player 1 chooses their own party."));
             XgPartyMember member;
             for (int i = 0; xgPartyMemberInfo(&saved, i, &member); i++) {
                 ImGui::BulletText(tr("%s (level %d)"), tr(memberNames[member.id]), member.level);
@@ -548,7 +547,7 @@ void showRosterReview(const char* code, const XgPartyRecord& record, const XgPar
                 types++;
                 count += saved.m2C8_itemCounts[i];
             }
-            if (types) ImGui::Text(tr("Save items: %d types, %d total"), types, count);
+            if (types) ImGui::Text(tr("Party items: %d types, %d total"), types, count);
         }
         for (int i = 0; i < team.count; i++) {
             const XgBeast* enemy = rosterEnemy(rosterCatalog.beasts, team.enemy[i]);
@@ -704,9 +703,9 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
         partyOk = arenaSavesPanel(0, &record);
         if (ownRecord) *ownRecord = record;
     } else if (mixed) {
-        // One player may bring no save: that side is then its enemies only, with items of its own
+        // One player may bring no party: that side is then its enemies only, with items of its own
         // (system/arena_roster.c pcArenaRosterCheckMixed; a local match's: online each player brings a
-        // save). Not both: two teams of enemies are the Custom teams page's.
+        // party). Not both: two teams of enemies are the Custom teams page's.
         for (int player = 0; player < 2; player++) {
             opt::row(player == 0 ? N_("Player 1: enemies only") : N_("Player 2: enemies only"));
             if (skin::checkbox(player == 0 ? "##p1-enemies-only" : "##p2-enemies-only", &mixedEnemiesOnly[player])) {
@@ -714,11 +713,12 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
                 if (mixedEnemiesOnly[player]) mixedEnemiesOnly[!player] = false;
                 changed = true;
             }
-            hint("This player brings no saved party: that side is the enemies added for it, with the items "
+            hint("This player brings no party: that side is the enemies added for it, with the items "
                  "chosen for it.");
         }
-        partyOk = mixedEnemiesOnly[0] || arenaSavesPanel(1, &record);
-        bool secondOk = mixedEnemiesOnly[1] || arenaSavesPanel(2, &second);
+        const bool bothParties = !mixedEnemiesOnly[0] && !mixedEnemiesOnly[1];
+        partyOk = mixedEnemiesOnly[0] || arenaSavesPanel(1, &record, false, bothParties);
+        bool secondOk = mixedEnemiesOnly[1] || arenaSavesPanel(2, &second, false, bothParties);
         partyOk = partyOk && secondOk;
     } else {
         partyOk = both || online || arenaSavesPanel(1, &record);
@@ -884,7 +884,7 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
     ImGui::EndDisabled();
 }
 
-const XgVersusFormation* formationPicker(FormationChoice& choice) {
+const XgVersusFormation* formationPicker(FormationChoice& choice, bool practice = false) {
     opt::row(N_("Enemy formation"));
     const char* path = cdSwapPath(0);
     if (formations.disc != (path ? path : "")) { // another disc in the drive: its tables
@@ -906,6 +906,13 @@ const XgVersusFormation* formationPicker(FormationChoice& choice) {
             formations.scanned = true;
         } else {
             ImGui::ProgressBar((float)xgVersusScanProgress(formations.scan), ImVec2(-1, 0), tr("Reading the battles"));
+            if (practice) {
+                // The picker is the first row. Give its progress bar the same navigation ID
+                // so focus stays here as the list appears, unless the player has moved on.
+                const ImRect bar(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+                const ImGuiID id = ImGui::GetID("##versuslist");
+                if (ImGui::ItemAdd(bar, id)) ImGui::RenderNavCursor(bar, id);
+            }
             return nullptr;
         }
     }
@@ -1059,7 +1066,7 @@ bool battleAsked(bool started, void (*resumeGame)()) {
 }
 
 void versusFormation(bool practice, void (*resumeGame)()) {
-    const XgVersusFormation* formation = formationPicker(formations.local);
+    const XgVersusFormation* formation = formationPicker(formations.local, practice);
     versusGearOptions();
     XgPartyRecord record;
     bool partyOk = arenaSavesPanel(1, &record);
@@ -1130,7 +1137,7 @@ void versusBlock(void (*resumeGame)()) {
         opt::endSubmenu();
     }
     if (opt::beginSubmenu("local-party", N_("Party vs party"), nullptr,
-                          N_("Each player controls a party from a memory-card save."))) {
+                          N_("Each player controls a party of their own, from a memory card save or of ready-made heroes."))) {
         comSideOptions();
         musicPicker();
         opponentHpOption();
@@ -1140,7 +1147,7 @@ void versusBlock(void (*resumeGame)()) {
         opt::endSubmenu();
     }
     if (opt::beginSubmenu("local-mixed", N_("Mixed teams"), nullptr,
-                          N_("Fight on foot with saved characters and enemies on either team."))) {
+                          N_("Fight on foot with characters and enemies on either team."))) {
         comSideOptions();
         musicPicker();
         rosterBlock(false, resumeGame, true);
@@ -1291,6 +1298,7 @@ struct {
     int delay = 3;
     bool joinerPicks = true;
     bool custom = false;     // the active session's mode
+    bool started = false;    // one was asked for since its page was drawn last
     XgPartyRecord record;    // this machine's party (the online browser's)
 } O;
 
@@ -1324,7 +1332,7 @@ void endText(const char* d, char* out, size_t size) {
         {"disc1", minigameDisc1},
         {"parked", N_("Return to your game before starting another extra mode.")},
         {"loadout", N_("Both players need to approve the same valid custom loadout.")},
-        {"noparty", N_("Select Party vs party and choose a save, then join again.")},
+        {"noparty", N_("Select Party vs party and choose a party, then join again.")},
         {"stage", N_("The host's battle stage is not one of this game's.")},
         {"address", N_("The address is not host:port, or that host is unknown.")},
         {"error", N_("The network could not be used (is the port in use?).")},
@@ -1396,7 +1404,7 @@ void focusLobbyActions(const char* first, const char* second = nullptr) {
 // shatters into it.
 void launchOnline(const NetplayStart& start) {
     nextOnlineMatch = start;
-    needsArenaPicture = launchAfterArenaPicture = true;
+    needsArenaPicture = launchAfterArenaPicture = O.started = true;
 }
 
 bool reviewOnlineRoster() {
@@ -1536,6 +1544,9 @@ void onlineBlock(OnlineMatch mode) {
         endText(netplaySessionDetail(), why, sizeof why);
         snprintf(line, sizeof line, tr("The last session: %s"), why);
         textLines(line);
+        // (one that was refused at once leaves a long page at its button, far below this line)
+        if (O.started) ImGui::SetScrollY(0.0f);
+        O.started = false;
     }
     opt::row(N_("Connection"));
     if (skin::beginCombo("##netplay-role", tr(O.host ? "Host (player 1)" : "Join (player 2)"))) {
@@ -1569,7 +1580,7 @@ void onlineBlock(OnlineMatch mode) {
         hint("Use a reachable UDP port. Play on the same network, over a VPN, or forward the port on the host's router.");
         opt::row(N_("Input delay"));
         ImGui::SetNextItemWidth(-1);
-        ImGui::SliderInt("##netplay-delay", &O.delay, 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp);
+        skin::sliderInt("##netplay-delay", &O.delay, 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp);
         hint("Vblanks between a press and what it does, the same on both screens: 2 on a home network, 3 to 6 over "
              "the internet.");
     } else {
@@ -1612,13 +1623,14 @@ void onlineBlock(OnlineMatch mode) {
             opponentHpOption();
             versusGearOptions();
         }
-        partyOk = arenaSavesPanel(0, &O.record);
-        hint("Both players bring a party from their own save. Edited saves are accepted within the game's ranges.");
+        partyOk = arenaSavesPanel(0, &O.record, false, O.host);
+        hint("Both players bring a party of their own, from a save or of ready-made heroes. Edited saves are accepted "
+             "within the game's ranges.");
         break;
     case OnlineCustom:
         if (O.host) {
             partyOk = arenaSavesPanel(0, &O.record);
-            hint("Choose your save if you want to play a character party.");
+            hint("Choose a party if you want to play with characters.");
             opt::plain();
             markBlock();
             hostItemSave = arenaHostItemSavePicker(ImGui::CollapsingHeader(tr("Use items from a save")));
@@ -1688,6 +1700,10 @@ void onlineBlock(OnlineMatch mode) {
         if (s.minigame) s.minigameAs = minigameAs[0];
         s.hasParty = (bringing || (custom && O.host)) && partyOk;
         if (s.hasParty) s.record = O.record;
+        if (const XgHeroLoadout* heroes = s.hasParty && s.partyVsParty ? arenaHostHeroes() : nullptr) {
+            s.heroesFollow = 1;
+            s.heroes = *heroes;
+        }
         s.mixedRoster = mixed;
         s.joinerPicks = s.versus && O.joinerPicks;
         s.pick = !O.host && formation;
@@ -1721,7 +1737,7 @@ void onlineBlock(OnlineMatch mode) {
     if (!discAtHand) hint("%s", tr(minigameDisc1));
     else if (O.code[0] == '\0') hint("Enter the session code.");
     else if (!O.host && strchr(O.address, ':') == nullptr) hint("Enter the host's address and port.");
-    else if (bringing && !partyOk) hint("Choose a party from a memory-card save.");
+    else if (bringing && !partyOk) hint("Choose a party: a memory card save or ready-made heroes.");
     else if ((mixed || (custom && !O.host)) && !rosterCode[0]) hint("Build a valid loadout to review it.");
     else if (!ready) hint("Choose an enemy formation or let Player 2 choose.");
     else if (mixed) hint("Each player chooses their own team. Both players review the matchup before confirming.");
@@ -1738,8 +1754,9 @@ void onlineMenu() {
     } modes[] = {
         {OnlineBattling, "online-battling", N_("Battling"), N_("Two-player Gear Battling online.")},
         {OnlineVersus, "online-formation", N_("Enemy battle"), N_("Fight preset enemy formations or build custom teams for two players.")},
-        {OnlineParty, "online-party", N_("Party vs party"), N_("Both players bring a party from their own save.")},
-        {OnlineMixed, "online-mixed", N_("Mixed teams"), N_("Each player brings saved characters and can add enemies to their team.")},
+        {OnlineParty, "online-party", N_("Party vs party"),
+         N_("Both players bring a party of their own, from a save or of ready-made heroes.")},
+        {OnlineMixed, "online-mixed", N_("Mixed teams"), N_("Each player brings characters and can add enemies to their team.")},
     };
     for (const auto& mode : modes) {
         if (opt::beginSubmenu(mode.id, mode.label, nullptr, mode.description)) {
@@ -2111,6 +2128,7 @@ void arenaSection(ArenaPart part, void (*resumeGame)()) {
     }
     opt::endPage();
     ImGui::PopID();
+    if (heroPageLeft()) resumeGame();
 }
 
 void arenaFallback(void (*resumeGame)()) {
@@ -2123,6 +2141,7 @@ void arenaFallback(void (*resumeGame)()) {
     }
     versusMenu(resumeGame);
     opt::endPage();
+    if (heroPageLeft()) resumeGame();
 }
 
 } // namespace menu

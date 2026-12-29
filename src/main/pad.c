@@ -11,6 +11,9 @@
 #include "psyq.h"
 #include "main/debug_font.h"
 #include "pollhost.h"
+#include "pc_gameplay.h"
+#include "pc_pad.h"
+#include "pc_state.h"
 
 typedef struct {
     /* 0x0 */ u8 m0_active;
@@ -308,6 +311,18 @@ s32 loadInputFromVSyncBuffer(void) {
     newPadButtonForDialogs2 = inputReplayDialogButtons2[idx];
     newPadButtonForField = inputReplayFieldButtons[idx];
     newPadButtonForField2 = inputReplayFieldButtons2[idx];
+#ifdef PLATFORM_PC
+    /* On a fresh load only the queued frame remembers Select. Keep the
+     * backlog's Square out of the Item and Equip shortcuts. */
+    if ((newPadButtonForScripts & 0x100) && (newPadButtonForDialogs & 0x90) &&
+        pcMenuSafeId(PC_SAFE_SUB_MENU) && pcGameplayMenuComfort()) {
+        u16 square = remapSlotButtonBits[pcPadPromptSlot(3)];
+#if !VERSION_JP
+        square = remapPadButtons(square);
+#endif
+        newPadButtonForDialogs &= ~square;
+    }
+#endif
 #if VERSION_JP
     func_80035650();
 #endif

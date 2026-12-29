@@ -2344,7 +2344,13 @@ void setupTurnRenderLoop(u8 entity) {
     }
     resetBattleVar2_2CC();
     clearEntityFlag15A_1(entity);
+#ifdef PLATFORM_PC
+    setCameraVisibleEntities(characterIdToTargetBitmask(entity) |
+        (battleVar2->m0_entityMenus[entity].m3C_currentTarget == 0xFF ? 0 :
+         characterIdToTargetBitmask(battleVar2->m0_entityMenus[entity].m3C_currentTarget)));
+#else
     setCameraVisibleEntities(characterIdToTargetBitmask(entity) | characterIdToTargetBitmask(battleVar2->m0_entityMenus[entity].m3C_currentTarget));
+#endif
     target = battleVar2->m0_entityMenus[entity].m3C_currentTarget;
     if ((u8)battleVar2->m0_entityMenus[entity].m3C_currentTarget == 0xFF) {
         target = 0;

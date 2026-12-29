@@ -101,14 +101,15 @@ int l10nLanguage(void) { return 0; }
 const char* l10nLanguageCode(int i) { return i ? "de" : "en"; }
 
 /* The settings: Japanese audio on, the captions of `track`, their sounds and songs. */
-static int track;
+static int track, saveCalls, lastSetInt;
+static const char *lastSetKey, *lastSetValue;
 const char* settingsGet(const char* key) {
     return !strcmp(key, "japanese_disc1") ? "jp1" : !strcmp(key, "japanese_disc2") ? "jp2" : NULL;
 }
-void settingsSet(const char* key, const char* value) { (void)key, (void)value; }
-void settingsSetInt(const char* key, int value) { (void)key, (void)value; }
+void settingsSet(const char* key, const char* value) { lastSetKey = key, lastSetValue = value; }
+void settingsSetInt(const char* key, int value) { lastSetKey = key, lastSetInt = value; }
 void settingsDescribe(const char* key, const char* comment) { (void)key, (void)comment; }
-int settingsSave(void) { return 1; }
+int settingsSave(void) { saveCalls++; return 1; }
 int settingsBool(const char* key, int def) { return !strcmp(key, "japanese_cutscene_audio") ? 1 : def; }
 int settingsInt(const char* key, int def) {
     return !strcmp(key, "cutscene_subtitles") ? track : !strcmp(key, "cutscene_sound_captions") ? 2
@@ -207,6 +208,15 @@ int main(void) {
     static const int32_t numbers[] = {INT_MIN, INT_MIN + 999, -1, 0, 1000, 0xFFFFFF, INT_MAX - 1000, INT_MAX};
     enum { NUMBERS = sizeof numbers / sizeof numbers[0], FIELDS = sizeof(RegionalMovie) / sizeof(int32_t) };
     sound();
+    saveCalls = 0;
+    regionalStageSubtitles(2);
+    EXPECT(saveCalls == 0 && !strcmp(lastSetKey, "cutscene_subtitles") && lastSetInt == 2);
+    regionalSetSubtitles(1);
+    EXPECT(saveCalls == 1 && !strcmp(lastSetKey, "cutscene_subtitles") && lastSetInt == 1);
+    regionalStageCaptionLanguage("de");
+    EXPECT(saveCalls == 1 && !strcmp(lastSetKey, "cutscene_caption_language") && !strcmp(lastSetValue, "de"));
+    regionalSetCaptionLanguage("en");
+    EXPECT(saveCalls == 2 && !strcmp(lastSetKey, "cutscene_caption_language") && !strcmp(lastSetValue, "en"));
     for (situation = 0; situation < SITUATIONS; situation++) {
         seed = 0;
         play();

@@ -104,9 +104,14 @@ layout(constant_id = 1) const bool CLEAR_PAIR = false;
 // The light water throws (WATER_SLOT): only in the pipelines of a scene that has it. Its code in all of them would cost
 // every picture registers.
 layout(constant_id = 2) const bool WATER_LIGHT = false;
-// PLACE_PASSES builds just the fog and particle passes (18, 25, 20, 21) with
-// particles by place. The main module builds them with NO_PARTICLE_PLACE.
-// PAIR_COMPOSITE keeps both ways of drawing the particles (21).
+// Several modules are built from this file, as some phone drivers refuse every
+// pass of one that grows too large (gpu.cmake): the main one leaves out the
+// composite (NO_COMPOSITE), which COMPOSITE_PASS builds alone, and particles
+// by place (NO_PARTICLE_PLACE); PLACE_PASSES builds just the fog and particle
+// passes (18, 25, 20, 21) with those. PAIR_COMPOSITE draws both copies of a
+// frame at once and keeps both ways of drawing the particles (21): PAIR_ONCE
+// leaves out the composite with two copies of the lighting math, and
+// PAIR_TWICE builds just that one.
 layout(constant_id = 3) const bool PARTICLE_PLACE = false;
 // Dedicated composite variants with lamp halos/shadows enabled (xg-rgcf.5.37, .38):
 // off by default so the ordinary composite pipelines stay untouched to the bit.
@@ -117,7 +122,10 @@ layout(set = 0, binding = 1, r32ui) uniform uimage2D depth;
 layout(set = 0, binding = 2, rgba16f) uniform image2D base;    // rgb: mean light, a: its brightness
 layout(set = 0, binding = 3, rgba16f) uniform image2D glow;    // the glow's source, then the glow
 layout(set = 0, binding = 4, rgba16f) uniform image2D geo;     // xyz: normal (view space), a: depth code
-#ifdef PAIR_COMPOSITE
+#if defined(PAIR_COMPOSITE) && defined(ONE_VIEW)
+#define otherColor color
+#define otherDepth depth
+#elif defined(PAIR_COMPOSITE)
 // The paired composite still needs tempA (the placed lights). The last
 // shaft pass has finished with quarterB, so use its slot for the other copy.
 layout(set = 0, binding = 11, r32ui) uniform uimage2D otherColor;
@@ -2312,13 +2320,16 @@ uint compositeWord(vec2 at, uint word, uint raw) {
 #ifndef NO_LAMPS
     if (USE_LAMPS && b >= 0) dark = max(dark, block[b + LAMP_SLOT].y);
 #endif
-    bool shadowed = code != 0.0 && b >= 0 && (all || dark > 0.0);
+    /* Keep the dispatch-uniform shadow enable out of a per-lane predicate
+     * across lightAt(): PowerVR DXT's compiler can corrupt a per-lane
+     * shadowed boolean across lightAt()'s divergent branch (xg-07p1x). */
+    bool hasShadow = b >= 0 && (all || dark > 0.0);
     bool lit = all || pc.strength.x > 0.0 || pc.strength.y > 0.0;
     bool figure = code < 0.0 && (pc.flags & CHARACTERS) != 0 && lit;
     bool surface = code > 0.0 && lit;
-    vec3 local = surface || figure || shadowed ? lightAt(at, uv, code, figure) : vec3(0.0);
+    vec3 local = surface || figure || (code != 0.0 && hasShadow) ? lightAt(at, uv, code, figure) : vec3(0.0);
     float top = surface ? local.x : 0.0, shade = surface ? local.y : 0.0;
-    float shadow = shadowed ? local.z : 0.0;
+    float shadow = hasShadow ? local.z : 0.0;
     vec3 pool = vec3(0.0);
     if (code != 0.0 && (all || pc.strength.z > 0.0)) {
         float z = abs(code);
@@ -2502,7 +2513,9 @@ uint compositeWord(vec2 at, uint word, uint raw) {
         uint emission = hdrEmission(2.0 * hdrPeak(max(shafts, glare)) * vignette);
         upper = (upper & ~HDR_MASK) | max(upper & HDR_MASK, emission);
     }
-    uvec3 o = uvec3(shown * 255.0 + 0.5);
+    // Right beside a lamp its halo is worth more than all the way to white. Without the clamp the channel went over
+    // into the next one's bits: a yellow or red patch in the middle of the light.
+    uvec3 o = uvec3(clamp(shown, 0.0, 1.0) * 255.0 + 0.5);
     return upper | o.r | o.g << 8 | o.b << 16;
 }
 
@@ -2530,8 +2543,15 @@ void composite(ivec2 l) {
     // it again when the two copies have different inputs.
     ivec2 other = l - pc.layer * pc.n;
     bool inset = all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, unpackPair(pc.taps)));
+#ifdef ONE_VIEW
+    // One view, drawn by the paired composite's code (light_one_view.comp).
+    // `inset` stays false: a single view's pc.taps is a tap count, so the
+    // second size unpacks to a height of 0.
+    at += vec2(pc.layer);
+#endif
     ivec2 otherP = unpackPair(pc.pass) + other;
     const uint flags = 0x03000000u; // mask and coverage belong to each copy
+#ifndef PAIR_TWICE
     if (ONLY_PASS == 19 || CLEAR_PAIR) {
         uint under = inset ? imageLoad(otherColor, otherP).r : 0u;
         uint z = inset ? imageLoad(otherDepth, other).r : 0u;
@@ -2552,6 +2572,8 @@ void composite(ivec2 l) {
         return;
     }
 #endif
+#endif
+#ifndef PAIR_ONCE
     uint lit = compositeWord(at, word, raw);
     uint outWord = compositeDither(lit, word, p);
     if (outWord != word) imageStore(color, p, uvec4(outWord));
@@ -2571,6 +2593,7 @@ void composite(ivec2 l) {
         if (over != under) imageStore(otherColor, otherP, uvec4(over));
     }
 #endif
+#endif // !PAIR_ONCE
 }
 #endif
 
@@ -3898,6 +3921,7 @@ void reflectScene(ivec2 t) {
 void main() {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
 #ifdef PAIR_COMPOSITE
+#ifndef PAIR_TWICE
     if (ONLY_PASS == 21) {
         if (t.x < pc.size.x && t.y < pc.size.y) particlesDraw(t);
         return;
@@ -3909,9 +3933,14 @@ void main() {
         }
         return;
     }
+#endif
     int b = int(pc.lens.w);
     if (b >= 0 && block[b + DUST_SLOT].x > 0.0) dustShare();
     t.x = pairColumn(t.x);
+    if (t.x < pc.size.x && t.y < pc.size.y) composite(t);
+#elif defined(COMPOSITE_PASS)
+    int b = int(pc.lens.w);
+    if (b >= 0 && block[b + DUST_SLOT].x > 0.0) dustShare();
     if (t.x < pc.size.x && t.y < pc.size.y) composite(t);
 #else
 #ifdef PLACE_PASSES
@@ -3960,6 +3989,7 @@ void main() {
         if (t.x < q.x && t.y < q.y) gather(t, base);
         return;
     }
+#ifndef NO_COMPOSITE
     if (pass == 19) {
         // (every invocation of the group: barriers; the same for the whole dispatch)
         int b = int(pc.lens.w);
@@ -3967,6 +3997,7 @@ void main() {
         if (t.x < pc.size.x && t.y < pc.size.y) composite(t);
         return;
     }
+#endif
 #endif
     if (pass == 18 || pass == 25) {
         fogColour(pass == 25);

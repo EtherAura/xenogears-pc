@@ -37,14 +37,8 @@ void closeArena() {
 }
 
 void drawGauntlet(const Area& area) {
-    if (beginPane("##gauntlet", area.min, area.max)) {
-        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 7 * area.unit);
-        const float left = ImGui::GetCursorScreenPos().x;
-        menu::gauntletSection(leaveIntoGame);
-        skin::pointerColumn(left);
-        ImGui::PopStyleVar();
-    }
-    endPane(false);
+    drawOptions(area, "##gauntlet", modeHelp, [] { menu::gauntletSection(leaveIntoGame); }, nullptr, focusMode);
+    focusMode = false;
 }
 
 const Viewer arena = {
@@ -64,7 +58,7 @@ const Viewer minigames = {
 };
 const Viewer gauntlet = {
     "boss-gauntlet", N_("Boss gauntlet"), N_("Fight story bosses back to back."), 4,
-    nullptr, nullptr, drawGauntlet, nullptr, {},
+    openArenaMode, nullptr, drawGauntlet, nullptr, {},
     nullptr, nullptr, nullptr, nullptr, nullptr, true, true,
 };
 

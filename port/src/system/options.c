@@ -84,11 +84,6 @@ static struct {
     PortSessionStart s;
 } session;
 
-void portSetSessionStart(const PortSessionStart* start) {
-    session.set = start != NULL;
-    if (start != NULL) session.s = *start;
-}
-
 int portSessionStart(PortSessionStart* out) {
     if (session.set && out != NULL) *out = session.s;
     return session.set;
@@ -169,6 +164,66 @@ static struct {
 int netplayRefuses(const char* what) __attribute__((weak)); /* system/netplay.c: not in an online session */
 int netplayActive(void) __attribute__((weak));              /* system/netplay.c: online match in progress */
 int slowdownLogVBlank(int64_t* vblank) __attribute__((weak)); /* system/slowdown.c: PS1 timing replay active */
+void pcArenaPlayerReset(void) __attribute__((weak));       /* system/arena.c: in a match, the match starts again */
+
+/* The kernel reads the mode both before and after portStartState. Keep it
+ * stable for this boot, give just this invocation of kernelBootMenu a way
+ * back, and remember that this run came from Extras > Debug menu until the
+ * next reset or normal save-state load. */
+static struct {
+    int pending; /* asked for: the next portStartPrepare enters mode 0 */
+    int boot;    /* this boot chose mode 0; cleared once kernelBootMenu takes it */
+    int active;  /* this run came from Extras > Debug menu */
+    int card;    /* pcCardSaveLoadOk passed a save; taken at the next mode entry */
+} debugMenu;
+
+int portRequestDebugMenu(void) {
+    if (netplayRefuses != NULL && netplayRefuses("the debug menu")) return 0;
+    if (session.set || start.pending) return 0;
+    debugMenu.pending = 1;
+    return 1;
+}
+
+int portDebugMenuPending(void) {
+    return debugMenu.pending && !start.pending;
+}
+
+int portTakeDebugMenu(void) {
+    if (!debugMenu.boot) return 0;
+    debugMenu.boot = 0;
+    return 1;
+}
+
+int portDebugMenuActive(void) {
+    return debugMenu.active;
+}
+
+void portDebugMenuClear(void) {
+    debugMenu.boot = 0;
+    debugMenu.active = 0;
+    debugMenu.card = 0;
+}
+
+void portDebugMenuCardLoaded(void) {
+    debugMenu.card = 1;
+}
+
+int stateKept(void) __attribute__((weak)); /* system/savestate.c: suspended game kept in memory */
+
+void portDebugMenuOnMode(int prevMode, int mode) {
+    int card = debugMenu.card;
+    debugMenu.card = 0;
+    if (!debugMenu.active) return;
+    if (stateKept != NULL && stateKept()) return;
+    /* Entering the title screen (mode 1, field 490: Game Over, opening movie,
+     * Debug menu > Field, or cancelling Load Game) or loading a card save from
+     * Debug menu > Menu > Load Game starts a normal run. */
+    int title = mode == 1 && (gameState.m231A_fieldID & 0x3FFF) == 490;
+    int cardLoad = card && prevMode == 5 && (mode == 1 || mode == 3);
+    if (title || cardLoad) {
+        portDebugMenuClear();
+    }
+}
 
 int portRequestStart(const PortStartRequest* request) {
     if (netplayRefuses != NULL && netplayRefuses("a start from the extras")) return 0; /* one side alone: apart */
@@ -192,14 +247,31 @@ int portRequestStart(const PortStartRequest* request) {
     return 1;
 }
 
+int cardSaveActive(void) __attribute__((weak)); /* card/bu.c, absent from standalone tools */
+
 int portStartPending(void) {
-    return start.pending;
+    return start.pending && !(cardSaveActive && cardSaveActive());
 }
 
 /* The F1 menu asked for the soft reset (Start+Select+L1+R1's, without the
  * chord): the game's next checkSoftReboot (kernel.c) does it at its own safe
  * point, never inside a callback, where a longjmp would strand the clock. */
 static int softResetPending;
+
+void portSetSessionStart(const PortSessionStart* match) {
+    session.set = match != NULL;
+    if (match != NULL) {
+        session.s = *match;
+        /* A local command confirmed just before the match must not
+         * choose this side's boot or reset it after the first frame. */
+        debugMenu.pending = 0;
+        debugMenu.boot = 0;
+        debugMenu.card = 0;
+        softResetPending = 0;
+        start.pending = 0;
+    }
+}
+
 /* Process-lifetime flag (host only, never stored in save states): once the
  * player triggers an offline soft reset (Start+Select+L1+R1 or F1 > Reset),
  * subsequent boots in this process skip the boot logo and opening splash until
@@ -216,30 +288,32 @@ void portNotePlayerSoftReset(void) {
     if (!keepOriginalBootSplash()) {
         bootSplashBypassed = 1;
     }
+    if (pcArenaPlayerReset != NULL) {
+        pcArenaPlayerReset();
+    }
 }
 
 int portBypassBootSplash(void) {
-    return !keepOriginalBootSplash() && bootSplashBypassed;
+    return debugMenu.boot || (!keepOriginalBootSplash() && bootSplashBypassed);
 }
 
 void portRequestSoftReset(void) {
+    if (netplayRefuses && netplayRefuses("a restart from the menu")) return;
     softResetPending = 1;
     fprintf(stderr, "options: soft reset requested from the menu\n");
 }
 
 int portSoftResetPending(void) {
-    return softResetPending;
+    return softResetPending && !(cardSaveActive && cardSaveActive());
 }
 
 /* hw.c's vblank wait, for the loops that never call checkSoftReboot (the
  * title's New Game / Continue / Sound menu): the request, once. */
 int portTakeSoftReset(void) {
-    int was = softResetPending;
+    if (!portSoftResetPending()) return 0;
     softResetPending = 0;
-    if (was) {
-        portNotePlayerSoftReset();
-    }
-    return was;
+    portNotePlayerSoftReset();
+    return 1;
 }
 
 int portSceneReplayActive(void) {
@@ -259,6 +333,16 @@ void ps1StartCancel(void) __attribute__((weak));
 
 void portStartPrepare(void) {
     softResetPending = 0; /* a soft reset served by checkSoftReboot is now done */
+    int debug = portDebugMenuPending();
+    debugMenu.pending = 0;
+    debugMenu.boot = debug;
+    debugMenu.card = 0;
+    /* Starting an extra mode over a suspended game (stateKept) must not clear
+     * debugMenu.active, or returning to a kept Debug-menu run would re-enable
+     * achievements, story completion and save states. */
+    if (stateKept == NULL || !stateKept()) {
+        debugMenu.active = debug;
+    }
     start.active = 0;
     if (!start.pending) {
         if (ps1StartPrepare != NULL) ps1StartPrepare();
@@ -277,8 +361,12 @@ int pcArenaBootMode(void) __attribute__((weak));
 int pcArenaStartState(void) __attribute__((weak));
 int pcGauntletBootMode(void) __attribute__((weak));
 int pcGauntletStartState(void) __attribute__((weak));
+/* system/heromenu.c: ready-made heroes in the game's own menu */
+int pcHeroMenuBootMode(void) __attribute__((weak));
+int pcHeroMenuStartState(void) __attribute__((weak));
 
 int portBootMode(void) {
+    if (debugMenu.boot) return 0;
     if (start.pending || start.active) {
         return 1;
     }
@@ -288,6 +376,9 @@ int portBootMode(void) {
     }
     if (pcGauntletBootMode != NULL && pcGauntletBootMode() >= 0) {
         return pcGauntletBootMode();
+    }
+    if (pcHeroMenuBootMode != NULL && pcHeroMenuBootMode() >= 0) {
+        return pcHeroMenuBootMode();
     }
     if (pcArenaBootMode != NULL && pcArenaBootMode() >= 0) {
         return pcArenaBootMode();
@@ -380,6 +471,7 @@ void portStartState(void) {
     start.music = 0;
     if ((ps1StartState != NULL && ps1StartState()) ||
         (pcGauntletStartState != NULL && pcGauntletStartState()) ||
+        (pcHeroMenuStartState != NULL && pcHeroMenuStartState()) ||
         (pcArenaStartState != NULL && pcArenaStartState())) {
         return; /* the extra mode has its own start */
     }

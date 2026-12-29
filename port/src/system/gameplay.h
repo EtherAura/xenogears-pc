@@ -62,8 +62,16 @@ int pcGameplayEnemyInfoMode(void);
 void pcGameplaySetEnemyInfoMode(int mode);
 int pcGameplayEnemyInfo(void);      /* the window at all (mode != off) */
 int pcGameplayEnemyInfoKnown(void); /* HP only once beaten (mode beaten) */
-/* A lone Select's release toggles the window; Select with a shoulder button
- * is a chord (*chord: its state between calls). */
+/* The menu keeps the player's choice even when pcGameplayTurnOrder is off online. */
+enum GameplayTurnOrderMode {
+    GAMEPLAY_TURN_ORDER_OFF, GAMEPLAY_TURN_ORDER_SELECT, GAMEPLAY_TURN_ORDER_ALWAYS
+};
+int pcGameplayTurnOrderMode(void);
+void pcGameplaySetTurnOrder(int mode);
+int pcGameplayTurnOrderCount(void);
+void pcGameplaySetTurnOrderCount(int count);
+/* Only a lone Select's release toggles the window. *chord remembers
+ * other buttons pressed with it until release. */
 int pcGameplaySelectTap(int previous, int held, int* chord);
 
 /* Dialogue: text_speed (1 original, 2..8, 0 instant), holding confirm for
@@ -92,6 +100,15 @@ void pcGameplaySetDisableBattleFlashes(int enabled);
 int pcGameplayAutoRunSetting(void);
 int pcGameplayAutoRun(void);
 void pcGameplaySetAutoRun(int enabled);
+/* Comfort buttons (default off). pc_gameplay.h has the getter. */
+void pcGameplaySetMenuComfort(int enabled);
+/* Random battle music: 0 the game's (default), 1 the area's song goes on. pc_gameplay.h has the
+ * effective choice, 0 online. */
+int pcGameplayBattleMusicSetting(void);
+void pcGameplaySetBattleMusic(int choice);
+/* Deathblow hints (default off). pc_gameplay.h has the effective choice, 0 while learning is at 0%. */
+int pcGameplayDeathblowCoachSetting(void);
+void pcGameplaySetDeathblowCoach(int enabled);
 /* Page through equipment (default off, always off online). */
 int pcGameplayEquipPagesSetting(void);
 int pcGameplayEquipPages(void);

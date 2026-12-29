@@ -208,7 +208,7 @@ static int worldmapRollCases(void) {
     return 0;
 }
 
-/* The roll's music in a room where every encounter asks for 0x1D and song 5 plays (XG_BATTLE_MUSIC), with the
+/* The roll's music in a room where every encounter asks for 0x1D and song 5 plays (battle_music), with the
  * second resident sample bank loaded or not. */
 static int fieldRollMusicCases(void) {
     static union {

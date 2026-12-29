@@ -23,6 +23,7 @@
 #include "gpu/gpu.h"
 #include "main/memory.h"
 #include "pc_retail_heap.h"
+#include "photo.h"
 #include "portmodules.h"
 #include "stateportable.h"
 #include "stateschema.h"
@@ -941,11 +942,14 @@ int retailMemName(uint32_t address, char* out, size_t size) {
 }
 
 void retailMemForget(void) {
+    /* Refresh the mappings on every restore. The same moment in Photo
+     * mode still has the last bytes seen at now unowned addresses. */
+    int keep = photoActive();
     mem.blockCount = -1;
     for (uint32_t i = 0; i < mem.watchCap; i++) {
         Watch* w = &mem.watches[i];
         if (w->n != 0) {
-            memset(w->last, 0, sizeof w->last);
+            if (!keep) memset(w->last, 0, sizeof w->last);
             if (w->served || w->pieces != 0) findPieces(w);
         }
     }

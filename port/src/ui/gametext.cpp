@@ -23,7 +23,10 @@ extern "C" {
 #include "cd/verify.h"
 #include "system/gamedata.h"
 #include "system/gametext.h"
+#include "system/netplay.h"
+#include "system/secondtext.h"
 #include "system/settings.h"
+#include "system/uihooks.h"
 }
 
 namespace menu {
@@ -192,6 +195,34 @@ std::string discTextName(const char* startingImage, const char* release) {
     return r->language[0] && r->mod[0] ? translationLanguage(r->language, r->mod) : release;
 }
 
+std::string labelled(std::string name, int mask) {
+    if (mask == 1) name += tr(" (Disc 1 only)");
+    if (mask == 2) name += tr(" (Disc 2 only)");
+    return name;
+}
+
+void useImages(const ImagePair& pair) {
+    settingsSet("text_image1", pair.paths[0].c_str());
+    settingsSet("text_image2", pair.paths[1].c_str());
+    imagePathsRead = false;
+    gameTextImageChanged();
+}
+
+std::string languageName(int source, const std::string& native, const char* other, const ImagePair& current) {
+    if (source == GT_SOURCE_DISC) return native;
+    if (source == GT_SOURCE_OTHER) return other;
+    if (source == GT_SOURCE_IMAGE) {
+        for (const auto& p : images) if (samePaths(p, current)) return p.name;
+        return current.name;
+    }
+    if (source == GT_SOURCE_PACK) {
+        const char* id = gameTextPack(GT_DIALOGUE);
+        for (const auto& p : packs) if (p.id == id) return p.name;
+        return id;
+    }
+    return tr("Custom");
+}
+
 // In the setup wizard (`startingImage`: the image the game will start from) the row has no keys, the other
 // release is offered when its discs are beside that image, and so are the translations `found` in the disc
 // folder and Another translation... (`*entering`).
@@ -206,18 +237,8 @@ void languageSelector(const char* startingImage = nullptr, const std::vector<Fou
     const char* other = us ? tr("Japanese") : tr("English");
     const int source = gameTextLanguage();
     auto current = currentPair();
-    std::string selected = tr("Custom");
-    if (source == GT_SOURCE_DISC) selected = native;
-    if (source == GT_SOURCE_OTHER) selected = other;
-    if (source == GT_SOURCE_IMAGE) {
-        if (!imagesRead && !opt::indexing()) readImages();
-        selected = current.name;
-        for (const auto& p : images) if (samePaths(p, current)) selected = p.name;
-    }
-    if (source == GT_SOURCE_PACK) {
-        selected = gameTextPack(GT_DIALOGUE);
-        for (const auto& p : packs) if (p.id == gameTextPack(GT_DIALOGUE)) selected = p.name;
-    }
+    if (source == GT_SOURCE_IMAGE && !imagesRead && !opt::indexing()) readImages();
+    std::string selected = languageName(source, nativeName, other, current);
     if (entering != nullptr && *entering) selected = tr("Another translation...");
     for (const char* name : {native, other}) opt::offers(name);
     for (const auto& p : images) opt::offers(p.name.c_str());
@@ -238,11 +259,6 @@ void languageSelector(const char* startingImage = nullptr, const std::vector<Fou
             return picked;
         };
         if (option(native, source == GT_SOURCE_DISC)) gameTextSetLanguage(GT_SOURCE_DISC, nullptr);
-        auto labelled = [](std::string name, int mask) {
-            if (mask == 1) name += tr(" (Disc 1 only)");
-            if (mask == 2) name += tr(" (Disc 2 only)");
-            return name;
-        };
         if (otherMask && option(labelled(other, otherMask).c_str(), source == GT_SOURCE_OTHER))
             gameTextSetLanguage(GT_SOURCE_OTHER, nullptr);
         ImGui::PushID("images");
@@ -252,12 +268,8 @@ void languageSelector(const char* startingImage = nullptr, const std::vector<Fou
             ImGui::PushID((int)i);
             bool active = samePaths(current, p);
             if (option(labelled(p.name, p.mask).c_str(), source == GT_SOURCE_IMAGE && active)) {
-                if (!active) {
-                    settingsSet("text_image1", p.paths[0].c_str());
-                    settingsSet("text_image2", p.paths[1].c_str());
-                    imagePathsRead = false;
-                }
-                gameTextImageChanged();
+                if (!active) useImages(p);
+                else gameTextImageChanged();
                 gameTextSetLanguage(GT_SOURCE_IMAGE, nullptr);
             }
             ImGui::PopID();
@@ -307,6 +319,102 @@ void languageSelector(const char* startingImage = nullptr, const std::vector<Fou
         hint("Movie subtitles use the translation of the Japanese dialogue, in the caption language.");
 }
 
+// Only in F1. The game's dialogue can be set separately from its menus.
+// There is just one pair of text images, shared by all the categories.
+void secondLanguageSelector() {
+    if (!opt::settingRow("text_second")) return;
+    const std::string saved = setting("text_second");
+    const bool imageFree = secondTextImageFree();
+    const bool same = !saved.empty() && gameTextSourceIs(GT_DIALOGUE, saved.c_str());
+    const bool inUse = saved == "image" && !imageFree;
+    static int otherMask, lastFrame = -2;
+    auto refresh = [&] {
+        readPacks();
+        readImages();
+        otherMask = gameTextOtherDiscs();
+        secondTextRefresh();
+        if (saved == "image" && imageFree) gameTextImageChanged(); // a missing file may be back
+    };
+    if (!opt::indexing()) {
+        int frame = ImGui::GetFrameCount();
+        if (!imagesRead || frame > lastFrame + 1) refresh();
+        lastFrame = frame;
+    }
+
+    const bool us = !strcmp(gameTextOtherRegion(), "JP");
+    const std::string disc = discTextName(nullptr, us ? tr("English") : tr("Japanese"));
+    const char* other = us ? tr("Japanese") : tr("English");
+    const auto current = currentPair();
+    std::string name = saved;
+    bool here = false;
+    if (saved == "disc") {
+        name = disc;
+        here = true;
+    } else if (saved == "other") {
+        name = other;
+        here = otherMask != 0;
+    } else if (saved == "image") {
+        name = current.name;
+        for (const auto& p : images) if (samePaths(p, current)) {
+            name = p.name;
+            here = p.mask != 0;
+        }
+    } else if (saved.compare(0, 5, "pack:") == 0) {
+        name = saved.substr(5);
+        for (const auto& p : packs) if (p.id == name) {
+            name = p.name;
+            here = true;
+            break;
+        }
+    }
+    const bool on = here && !same && !inUse;
+
+    const bool open = skin::beginCombo("##text_second", on ? name.c_str() : tr("Off"));
+    if (open && ImGui::IsWindowAppearing()) refresh();
+    int count = 0;
+    auto option = [&](const std::string& label, const std::string& value, const ImagePair* pair = nullptr) {
+        if (!value.empty() && gameTextSourceIs(GT_DIALOGUE, value.c_str())) return;
+        opt::offers(label.c_str());
+        int id = count++;
+        if (!open) return;
+        ImGui::PushID(id);
+        bool active = on ? saved == value && (!pair || samePaths(*pair, current)) : value.empty();
+        if (skin::comboItem(label.c_str(), active)) {
+            if (pair) useImages(*pair);
+            settingsSet("text_second", value.c_str());
+            settingsSave();
+        }
+        if (active) ImGui::SetItemDefaultFocus();
+        ImGui::PopID();
+    };
+    option(tr("Off"), "");
+    option(disc, "disc");
+    if (otherMask) option(labelled(other, otherMask), "other");
+    if (imageFree) {
+        for (const auto& p : images) if (p.mask) option(labelled(p.name, p.mask), "image", &p);
+    }
+    for (const auto& p : packs) option(p.name, "pack:" + p.id);
+    if (open) skin::endCombo();
+    if (same) hint("The game already shows dialogue in this language.");
+    else if (inUse) hint("The game already uses the text images.");
+    else if (!saved.empty() && !here) hint("%s is missing. Your choice is saved.", name.c_str());
+    if (count == 1 && !opt::indexing())
+        hint("There is no second language on this device yet: add the other release's disc image or a text pack.");
+    const auto secondKeys = controlKeysText("text_second_key", "text_second_button", "T", 0x0002, true);
+    const auto swapKeys = controlKeysText("text_swap_key", "text_swap_button", "Ctrl+T", CONTROL_SWAP, true);
+    if (!secondKeys.empty())
+        hint("While somebody speaks, in a room or in a battle, or a place's name shows on the world map, hold %s: "
+             "the window shows the same line in this language. Let go, and the game's own is back. The game waits "
+             "meanwhile, and long lines turn their pages by themselves.",
+             secondKeys.c_str());
+    if (!swapKeys.empty())
+        hint("Press %s to swap the two languages. The game saves the change. Press again to swap back.",
+             swapKeys.c_str());
+    hint("It needs the other release's disc image, a text image or a text pack.");
+    if (netplayActive()) hint("Not in an online session's window.");
+    overrideNote("text_second");
+}
+
 // A saved translation's movies against the release's: 1 subtitled (they
 // differ), 0 the same, -1 still being compared (cd/movievideo.h).
 int pairMovies(const ImagePair& pair) {
@@ -324,6 +432,18 @@ bool moviesFrom(const ImagePair& pair) {
 }
 
 } // namespace
+
+// Name the dialogue even on Custom. Leave the release names for
+// presentNoticeValue to translate: the bitmap font needs the English label.
+extern "C" void uiTextLanguageName(char* out, int size) {
+    const int source = gameTextSource(GT_DIALOGUE);
+    if (source == GT_SOURCE_IMAGE && !imagesRead) readImages();
+    if (source == GT_SOURCE_PACK && !packsRead) readPacks();
+    const bool us = !strcmp(gameTextOtherRegion(), "JP");
+    const auto native = discTextName(nullptr, us ? N_("English") : N_("Japanese"));
+    const auto name = languageName(source, native, us ? N_("Japanese") : N_("English"), currentPair());
+    snprintf(out, size, "%s", name.c_str());
+}
 
 // What the Subtitles row below shows, for the section list: no translation is opened but the one the movies come from.
 std::string subtitlesInUse() {
@@ -455,6 +575,7 @@ void captionLanguageRow(bool wizard) {
 void gameTextLanguageRow() {
     if (!packsRead && !opt::previewing()) readPacks();
     languageSelector();
+    secondLanguageSelector();
 }
 
 void gameTextLanguageRow(const char* startingImage, const std::vector<FoundTranslation>& found, bool* entering) {

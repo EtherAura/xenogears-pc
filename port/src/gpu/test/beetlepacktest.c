@@ -34,6 +34,15 @@ void gpuLog(const char* fmt, ...) {
 unsigned widePoseSerial(void) { return 0; }
 static uint32_t vblank;
 uint32_t hwVSyncCount(void) { return vblank; }
+static int photo;
+int pcPhotoDrawing(void) { return photo; }
+/* Each redraw and the return to play put the same VRAM back (gpuStateLoaded). */
+static void restorePicture(int taking) {
+    photo = taking;
+    textureCacheReset();
+    beetleTrackStateLoaded();
+    texturePackDrewLoading();
+}
 int gpuTextureField(void) { return -1; }
 
 /* libgpu.c's gpuLoad / gpuFill / gpuMove, reduced to what the tracker and the texture cache see. */
@@ -208,12 +217,36 @@ static int testPaletteHold(void) {
     texturePackReload();
     vblank = 300;
     CHECK(!texturePackSample(textureCacheGet(step), step, 0, &sample) && loaded());
+    /* The photo can use the finished page at once. Play still finishes
+     * its original step, with the same eight-vblank limit. */
+    restorePicture(1);
+    CHECK(texturePackSample(textureCacheGet(step), step, 0, &sample) && !memcmp(sample.rgba, BLUE, 4));
+    CHECK(!texturePackDrewLoading());
+    restorePicture(0);
     vblank = 306; /* the next draw can also take six vblanks */
     CHECK(!texturePackSample(textureCacheGet(step), step, 0, &sample));
     vblank = 308;
     CHECK(texturePackSample(textureCacheGet(step), step, 0, &sample));
     vblank = 309;
     CHECK(texturePackSample(textureCacheGet(step), step, 0, &sample));
+
+    /* A turn of the camera first meets a page beside a smaller, ready
+     * one. Even a partial replacement needs a redraw when the rest loads. */
+    CHECK(named(path, sizeof(path), "%x-%x.png", beetleCrc(hud, SDL_arraysize(hud)), beetleCrc(colors[2], 256)));
+    CHECK(png(path, 128, 144, GREEN, NULL, 0));
+    texturePackReload();
+    load(832, 0, 64, 144, hud);
+    TextureRequest both = step;
+    both.u = 124;
+    vblank = 400;
+    restorePicture(1);
+    CHECK(texturePackSample(textureCacheGet(both), both, 0, &sample));
+    CHECK(texturePackDrewLoading() && loaded());
+    restorePicture(1);
+    CHECK(texturePackSample(textureCacheGet(both), both, 0, &sample) && !texturePackDrewLoading());
+    CHECK(!memcmp(sample.rgba, BLUE, 4) && !memcmp(sample.rgba + 4 * 4 * sample.scale, GREEN, 4));
+    restorePicture(0);
+    CHECK(texturePackSample(textureCacheGet(step), step, 0, &sample)); /* no live hold began in the photo */
     return 0;
 }
 

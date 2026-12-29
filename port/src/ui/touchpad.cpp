@@ -180,8 +180,8 @@ ImU32 ink(const Pen& pen, float lit, float a = 1) {
 
 // How lit each control is: at once when held, fading when let go.
 float level(int kind, int slot, bool on) {
-    static float levels[TOUCH_KINDS][8];
-    float& v = levels[kind][slot & 7];
+    static float levels[TOUCH_KINDS][TOUCH_HOTKEY_SLOTS];
+    float& v = levels[kind][slot];
     float dt = std::min(0.05f, std::max(0.001f, ImGui::GetIO().DeltaTime));
     v = on ? 1.0f : std::max(0.0f, v - dt / 0.14f);
     return v * v * (3 - 2 * v);
@@ -200,6 +200,7 @@ const float* strokes(char c, float* width) {
                               1.9f, 0, 0.3f, 0, -2};
     static const float E[] = {3.6f, 0, 0.3f, 0, 0.3f, 6, 3.6f, 6, -1, 0.3f, 3, 3.0f, 3, -2};
     static const float F[] = {3.6f, 0, 0.3f, 0, 0.3f, 6, -1, 0.3f, 3, 2.9f, 3, -2};
+    static const float H[] = {0.3f, 0, 0.3f, 6, -1, 0.3f, 3, 3.7f, 3, -1, 3.7f, 0, 3.7f, 6, -2};
     static const float I[] = {0.3f, 0, 0.3f, 6, -2};
     static const float L[] = {0.3f, 0, 0.3f, 6, 3.6f, 6, -2};
     static const float O[] = {2, 0, 3.1f, 0.4f, 3.7f, 1.5f, 3.8f, 3, 3.7f, 4.5f, 3.1f, 5.6f, 2, 6, 0.9f, 5.6f,
@@ -233,6 +234,7 @@ const float* strokes(char c, float* width) {
     case 'D': return D;
     case 'E': return E;
     case 'F': return F;
+    case 'H': return H;
     case 'I': return I;
     case 'L': return L;
     case 'M': return M;
@@ -530,6 +532,17 @@ void touchpadDraw(ImDrawList* d, float w, float h) {
             }
             d->AddPolyline(pts, 24, ink(pen, lit), ImDrawFlags_Closed, pen.line * 1.15f);
             d->AddCircleFilled(o, e * 0.55f, ink(pen, lit));
+            break;
+        }
+        case TOUCH_SECOND_TEXT: {
+            // A and ア. Like the pad's other marks, the kana needs no menu font.
+            float lit = roundPlate(pen, c, on), u = c.w / 20;
+            ImU32 colour = ink(pen, lit);
+            lettering(d, ImVec2(o.x - 3.6f * u, o.y - 1.5f * u), 7.0f * u, colour, "A");
+            ImVec2 kana[] = {{o.x, o.y - 2 * u}, {o.x + 7 * u, o.y - 2 * u}, {o.x + 5 * u, o.y + u}};
+            d->AddPolyline(kana, 3, colour, 0, pen.line);
+            d->AddBezierQuadratic(ImVec2(o.x + 3 * u, o.y), ImVec2(o.x + 3 * u, o.y + 4 * u),
+                                  ImVec2(o.x, o.y + 6 * u), colour, pen.line);
             break;
         }
         case TOUCH_RECENTRE: {

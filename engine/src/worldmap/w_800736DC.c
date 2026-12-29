@@ -8,6 +8,7 @@
 #include "common.h"
 #include "psyq.h"
 #include "pc_interpolation.h"
+#include "pc_photo.h"
 #include "gte.h"
 #include "main/game_state.h"
 #include "main/dialog.h"
@@ -1239,6 +1240,7 @@ s32 pcWm60Half(s32 step);
 s32 pcWm60FrameIndex(void);
 void pcWm60RenderBegin(void);
 void pcWm60RenderEnd(void);
+void pcWmPhotoDepth(void);
 void pcWm60SceneTicked(void);
 void pcWm60CameraRun(void);
 void pcWm60Cut(void);
@@ -1263,6 +1265,7 @@ static void pcWm60SceneParticles(s32 offTick) {
 
 /* per-frame render/update task of a world map mode (ground, sky, clouds, sprites) */
 s32 worldmap_taskScene_update(s32 index) {
+    PcPhotoWorld photo;
     s32 offTick = pcWm60OffTick();
 
     pcWm60SceneBegin(offTick);
@@ -1271,6 +1274,7 @@ s32 worldmap_taskScene_update(s32 index) {
     } else {
         setupWorldmapMatrix2(&worldmapCameraVector);
     }
+    PC_ONLY(pcPhotoWorldBegin(&photo));
     portWorldmapSweepRender(pcWm60FrameIndex(), !offTick); /* XG_SWEEP_LOG: the picture's values */
     pcWm60SceneParticles(offTick);
     drawWorldmapBillboards();
@@ -1287,6 +1291,8 @@ s32 worldmap_taskScene_update(s32 index) {
     drawWorldmapSkyCloudBand();
     drawWorldmapSkyGradient();
     drawWorldmapClouds();
+    if (pcPhotoDrawing()) pcWmPhotoDepth();
+    PC_ONLY(pcPhotoWorldEnd(&photo));
     pcWm60RenderEnd();
     return 1;
 }
@@ -1685,6 +1691,7 @@ s32 worldmap_taskSceneNoParticles_init(s32 index) {
 
 /* per-frame render task (variant of worldmap_taskScene_update without two calls) */
 s32 worldmap_taskSceneNoParticles_update(s32 index) {
+    PcPhotoWorld photo;
     s32 offTick = pcWm60OffTick();
 
     pcWm60SceneBegin(offTick);
@@ -1693,6 +1700,7 @@ s32 worldmap_taskSceneNoParticles_update(s32 index) {
     } else {
         setupWorldmapMatrix2(&worldmapCameraVector);
     }
+    PC_ONLY(pcPhotoWorldBegin(&photo));
     portWorldmapSweepRender(pcWm60FrameIndex(), !offTick); /* XG_SWEEP_LOG: the picture's values */
     drawWorldmapBillboards();
     renderWorldmapModels();
@@ -1708,6 +1716,8 @@ s32 worldmap_taskSceneNoParticles_update(s32 index) {
     drawWorldmapSkyCloudBand();
     drawWorldmapSkyGradient();
     drawWorldmapClouds();
+    if (pcPhotoDrawing()) pcWmPhotoDepth();
+    PC_ONLY(pcPhotoWorldEnd(&photo));
     pcWm60RenderEnd();
     return 1;
 }
@@ -1974,6 +1984,7 @@ s32 worldmap_taskSceneNoBillboards_init(s32 index) {
 
 /* per-frame render task (variant without drawWorldmapBillboards) */
 s32 worldmap_taskSceneNoBillboards_update(s32 index) {
+    PcPhotoWorld photo;
     s32 offTick = pcWm60OffTick();
 
     pcWm60SceneBegin(offTick);
@@ -1982,6 +1993,7 @@ s32 worldmap_taskSceneNoBillboards_update(s32 index) {
     } else {
         setupWorldmapMatrix2(&worldmapCameraVector);
     }
+    PC_ONLY(pcPhotoWorldBegin(&photo));
     portWorldmapSweepRender(pcWm60FrameIndex(), !offTick); /* XG_SWEEP_LOG: the picture's values */
     pcWm60SceneParticles(offTick);
     renderWorldmapModels();
@@ -1997,6 +2009,8 @@ s32 worldmap_taskSceneNoBillboards_update(s32 index) {
     drawWorldmapSkyCloudBand();
     drawWorldmapSkyGradient();
     drawWorldmapClouds();
+    if (pcPhotoDrawing()) pcWmPhotoDepth();
+    PC_ONLY(pcPhotoWorldEnd(&photo));
     pcWm60RenderEnd();
     return 1;
 }

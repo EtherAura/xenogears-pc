@@ -113,7 +113,9 @@ static void outMatch(Out* o, int len, int dist) {
 
 static void deflateFixed(Out* o, const uint8_t* in, size_t n) {
     int32_t* head = malloc(sizeof(int32_t) << HASH_BITS);
-    int32_t* prev = n <= SIZE_MAX / sizeof(int32_t) ? malloc(sizeof(int32_t) * (n ? n : 1)) : NULL;
+    /* A link is followed only while it is in the window. Even a very
+     * large picture needs no more than this many links. */
+    int32_t* prev = malloc(sizeof(int32_t) * WINDOW);
     if (head == NULL || prev == NULL) {
         free(head);
         free(prev);
@@ -144,7 +146,7 @@ static void deflateFixed(Out* o, const uint8_t* in, size_t n) {
                         break;
                     }
                 }
-                cand = prev[cand];
+                cand = prev[cand % WINDOW];
             }
         }
         int step = best >= 3 ? best : 1;
@@ -156,7 +158,7 @@ static void deflateFixed(Out* o, const uint8_t* in, size_t n) {
         for (int k = 0; k < step; k++, i++) {
             if (i + 3 <= n) {
                 uint32_t hk = ((uint32_t)in[i] << 10 ^ (uint32_t)in[i + 1] << 5 ^ in[i + 2]) & ((1u << HASH_BITS) - 1);
-                prev[i] = head[hk];
+                prev[i % WINDOW] = head[hk];
                 head[hk] = (int32_t)i;
             }
         }
@@ -190,18 +192,11 @@ static void deflateStored(Out* o, const uint8_t* in, size_t n) {
     } while (i < n);
 }
 
-static int dumpStored(void) {
-    static int stored = -1;
-    if (stored < 0) {
-        stored = envFlag("XG_DUMP_STORED");
-    }
-    return stored;
-}
-
 static uint32_t crcTable[256];
 
 static uint32_t crc32Update(uint32_t crc, const uint8_t* p, size_t n) {
-    if (crcTable[1] == 0) {
+    static SDL_InitState ready;
+    if (SDL_ShouldInit(&ready)) {
         for (uint32_t i = 0; i < 256; i++) {
             uint32_t c = i;
             for (int k = 0; k < 8; k++) {
@@ -209,6 +204,7 @@ static uint32_t crc32Update(uint32_t crc, const uint8_t* p, size_t n) {
             }
             crcTable[i] = c;
         }
+        SDL_SetInitialized(&ready, true);
     }
     crc = ~crc;
     for (size_t i = 0; i < n; i++) {
@@ -238,9 +234,9 @@ static void chunk(FILE* f, const char* type, const uint8_t* data, size_t n) {
     fwrite(c, 1, 4, f);
 }
 
-/* 1 when written; 0, with a note and no file left, without the memory or
- * the disk for it. */
-int pngWrite(const char* path, int w, int h, const uint8_t* rgb) {
+/* A picture being saved already owns its temporary file. For a dump,
+ * open the path only after the whole image fits in memory. */
+int pngWriteFile(FILE* f, const char* path, int w, int h, const uint8_t* rgb) {
     if (w <= 0 || h <= 0 || (size_t)w > (SIZE_MAX / (size_t)h - 1) / 3) {
         gpuLog("gpu: %s: no picture of %d x %d", path, w, h);
         return 0;
@@ -263,7 +259,7 @@ int pngWrite(const char* path, int w, int h, const uint8_t* rgb) {
     Out z = {0};
     outByte(&z, 0x78);
     outByte(&z, 0x01);
-    if (dumpStored()) {
+    if (envFlag("XG_DUMP_STORED")) {
         deflateStored(&z, raw, rawLen);
     } else {
         deflateFixed(&z, raw, rawLen);
@@ -285,7 +281,8 @@ int pngWrite(const char* path, int w, int h, const uint8_t* rgb) {
         return 0;
     }
 
-    FILE* f = fopen(path, "wb");
+    int own = f == NULL;
+    if (own) f = fopen(path, "wb");
     if (f == NULL) {
         free(z.data);
         gpuLog("gpu: cannot write %s", path);
@@ -305,13 +302,17 @@ int pngWrite(const char* path, int w, int h, const uint8_t* rgb) {
     chunk(f, "IDAT", z.data, z.len);
     chunk(f, "IEND", NULL, 0);
     int ok = !ferror(f);
-    ok &= fclose(f) == 0;
+    if (own) ok &= fclose(f) == 0;
     free(z.data);
     if (!ok) {
-        remove(path); /* no half picture */
+        if (own) remove(path); /* no half picture */
         gpuLog("gpu: cannot write %s", path);
     }
     return ok;
+}
+
+int pngWrite(const char* path, int w, int h, const uint8_t* rgb) {
+    return pngWriteFile(NULL, path, w, h, rgb);
 }
 
 /* ---- the displayed picture ----------------------------------------------------------- */

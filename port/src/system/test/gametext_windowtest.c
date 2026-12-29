@@ -252,6 +252,12 @@ static int partyOverride(void) {
     expectSize("party override", NAMED, UNITS * 8, 1);
     CHECK(pcGameTextFitWidth(table, NAMED, UNITS * 3, 55) == UNITS * 8);
     CHECK(pcGameTextFitWidth(table, NAMED, UNITS * 3, 12) == 12);
+    online = 1;
+    /* Names inside dialogue use the saved name. Menus still use the player's choice. */
+    EXPECT(pcGameTextPartyName(0, saved) == displayed);
+    EXPECT(pcGameTextFitWidth(table, NAMED, UNITS * 3, 55) == UNITS * 3);
+    online = 0;
+    CHECK(pcGameTextPartyName(0, saved) == displayed);
     stateSave();
     gtNameSetCustom(fei, "Def");
     CHECK(pcGameTextPartyName(0, saved) != displayed);
@@ -365,8 +371,14 @@ static int battleWindows(void) {
     online = 1;
     CHECK(pcGameTextString(battle, 0) == NULL);
     CHECK(pcGameTextBattleWindow(battle, 0, 6, 63, &rows) == 6 && rows == 1);
-    CHECK(pcGameTextString(table, SHORT) != NULL);
+    /* The same printer waits for a field choice in an online minigame. */
+    EXPECT(pcGameTextString(table, SHORT) == NULL);
+    EXPECT(pcGameTextWindow(table, LONGER, 0) == -1 && pcGameTextWindow(table, LONGER, 1) == -1);
+    EXPECT(!pcGameTextWindowOverridesScript(table, LONGER));
     online = 0;
+    CHECK(pcGameTextString(table, SHORT) != NULL);
+    CHECK(pcGameTextWindowOverridesScript(table, LONGER));
+    expectSize("field after the match", LONGER, UNITS * 23, 2);
     CHECK(pcGameTextString(battle, 0) == line);
     cfg.source[GT_DIALOGUE] = GT_SOURCE_DISC;
     CHECK(pcGameTextString(battle, 0) == NULL);

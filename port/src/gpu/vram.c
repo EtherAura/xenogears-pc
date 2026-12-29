@@ -821,6 +821,16 @@ void gpuReadVram(uint16_t* dst) {
     }
 }
 
+/* One part, at its own place in a copy of the whole; the rest of dst stays as it was. A part without the screens
+ * doesn't wait for the picture the card is still drawing. */
+void gpuReadVramPart(uint16_t* dst, int x, int y, int w, int h) {
+    VRect part = {x, y, x + w - 1, y + h - 1};
+    vramSyncRect(part);
+    for (int row = y; row < y + h; row++) {
+        memcpy(&dst[row * VRAM_W + x], &vramShadow[row][x], (size_t)w * sizeof(dst[0]));
+    }
+}
+
 int vramWrap(int x, int y, int w, int h, VPiece out[4]) {
     int n = 0;
     x &= VRAM_W - 1;

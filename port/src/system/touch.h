@@ -2,8 +2,8 @@
  * The touch pad (system/touch.c; xg-mrj.3.8, xg-mrj.3.20): a PS1 pad drawn
  * over the game for a touchscreen, its presses ORed into port 1 as the
  * keyboard's are, with a menu button (F1) and a row of the hotkeys' functions
- * (F2-F9). It shows over the settings menu too, and moves about it as a
- * controller does (touch.c).
+ * (F2-F9 and, with Photo mode on, P). It shows over the settings menu too,
+ * and moves about it as a controller does (touch.c).
  *
  *   touch_pad=auto|on|off   (settings.ini; XG_TOUCH_PAD) auto: shown from a
  *                           touch until a key or a controller is used; the
@@ -39,6 +39,8 @@ extern "C" {
 
 union SDL_Event;
 
+enum { TOUCH_HOTKEY_SLOTS = 16 }; /* each button has its own light in touchpad.cpp */
+
 enum TouchControlKind {
     TOUCH_DPAD,     /* the four directions: pressed holds the directions' bits (1 up 2 right 4 down 8 left) */
     TOUCH_CROSS,
@@ -58,6 +60,7 @@ enum TouchControlKind {
     TOUCH_STICK_RIGHT, /* the camera: sx and sy the stick */
     TOUCH_VIEW,     /* the first-person view, entered and left: on while it shows */
     TOUCH_RECENTRE, /* the camera back to the game's view, while held */
+    TOUCH_SECOND_TEXT, /* hold to read the current line in the second language */
     TOUCH_KINDS
 };
 
@@ -80,7 +83,15 @@ int touchMenuEvent(const union SDL_Event* e);
 void touchCancelAll(void);
 /* ui/menu.cpp: a finger holds the PS1 button of that name (pad.h's: "up", "cross", "start"...). */
 int touchButtonHeld(const char* name);
+int touchSecondTextHeld(void); /* a finger still on the second language, even between game vblanks */
 unsigned short touchVBlank(void);         /* pad.c, each vblank of live input: the buttons held */
+/* The last touchVBlank, with the two sources of directions kept apart. */
+typedef struct {
+    float x, y;
+    unsigned short directions, dpad;
+} TouchStick;
+TouchStick touchStick(void);
+unsigned short touchDirectionBits(float x, float y); /* nearest of eight, outside the caller's dead zone */
 /* pad.c, each vblank of live input: the right stick (-1..1, right and down
  * positive, 0 while no finger is on it) and whether the camera is asked back
  * to the game's view. Returns 0 when there is nothing of either. */

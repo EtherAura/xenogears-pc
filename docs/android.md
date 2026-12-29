@@ -108,6 +108,21 @@ map also uses the right stick. The Enhanced engine
 supports the free camera in fields and adds an eye button when you enable
 **First-person look**. Tap the eye to enter or leave that view.
 
+Turn on **Photo mode** under **F1 → Camera → View** to add a **Photo**
+button to the touch pad's hotkeys row (tap the four-squares button at the
+top center to open it), or hold **Select** and press **Circle** on a controller. Tap it
+to pause the game, add a frame and caption, pose characters, or try a look.
+In the Enhanced engine, drag on the picture to turn the camera and try
+ready-made looks and picture effects. Pictures go to the gallery.
+
+Set a **Second language** under **F1 → Language & text → Language** to show
+an **A/ア** button on the right edge of the touch pad (between **R1** and
+**Circle**) whenever someone speaks or a place name appears on the world map.
+Hold it to read the line in that language; let go to return. On a controller,
+hold **R2** to read and release to return. To swap the two languages, hold
+**Select** and press **Triangle**
+([Two languages at once](translations.md#two-languages-at-once)).
+
 The pad stays over the settings menu too, and works there as a controller
 does: the D-pad moves, the game's confirm and cancel buttons choose and go
 back, and L1 and R1 change the section. On an option Select shows its whole

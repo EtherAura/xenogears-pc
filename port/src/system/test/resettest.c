@@ -1,9 +1,9 @@
 /* The soft reset (system/reset.c) without a game. Check which reset main
  * gets, the order of the hooks and the events left open by the card menu.
  *
- * Offline, portSoftReset clears only main's BSS (its data keeps what the game
- * wrote, as on the PS1). Online (netplayActive() returns 1) it restores main's
- * data and BSS, so a previous fight cannot seed the next. The order is
+ * An ordinary offline reset clears only main's BSS (its data keeps what the
+ * game wrote, as on the PS1). Online and for the debug menu it restores
+ * main's data and BSS. The order is
  * regionalMovieEnd, main's reset, memorySoftReset, etcSoftReset, apiSoftReset,
  * pcWideSetMode(PC_WIDE_KERNEL), portStartPrepare, pcArenaSoftReset (which
  * may swap back to disc 1 after the start's swap), transitionSpeedReset,
@@ -49,7 +49,7 @@ void hwScheduleAt(double at, HwEvent fn, void* arg) {
 }
 
 static char record[512]; /* "movie bss:main etc ..." in call order */
-static int online;       /* what netplayActive returns */
+static int online, debugPending;
 
 static void note(const char* what) {
     if (record[0] != '\0') strncat(record, " ", sizeof record - strlen(record) - 1);
@@ -76,11 +76,13 @@ void portStartPrepare(void) { note("start"); }
 
 /* reset.c's weak hooks, made strong */
 int netplayActive(void) { return online; }
+int portDebugMenuPending(void) { return debugPending; }
 void pcArenaSoftReset(void) { note("arena"); }
 void transitionSpeedReset(void) { note("transition"); }
 void pcGameplayBattleReset(void) { note("battle"); }
 void battleSpeedReset(void) { note("battlespeed"); }
 void retailMemForget(void) { note("retail"); }
+void stateSoftReset(void) { note("state"); }
 static int spritePrecise; /* as gameplay.c keeps it */
 void pcGameplaySetSpritePrecise(int on) {
     noteName("sprites", on ? "on" : "off");
@@ -268,6 +270,13 @@ int main(void) {
     EXPECTF(strstr(record, "reset:") == NULL, "offline record \"%s\"", record);
     printf("resettest: offline reset: %s\n", record);
 
+    /* Extras can interrupt a field menu with its debug picker switched off.
+     * The debug boot needs main's initial data as well as a clean BSS. */
+    debugPending = 1;
+    runReset(0);
+    EXPECTF(strstr(record, "reset:main") != NULL, "debug menu record \"%s\"", record);
+    debugPending = 0;
+
     /* Online: main's data and BSS restored, no separate BSS clear */
     runReset(1);
     EXPECTF(strstr(record, "reset:main") != NULL, "online record \"%s\"", record);
@@ -277,13 +286,13 @@ int main(void) {
     /* The hooks' order, both ways */
     runReset(0);
     if (strcmp(record, "movie bss:main memory etc kernel start arena transition battle battlespeed "
-                       "sprites:off retail") != 0) {
+                       "sprites:off retail state") != 0) {
         fprintf(stderr, "resettest: offline order \"%s\"\n", record);
         orderFailures++;
     }
     runReset(1);
     if (strcmp(record, "movie reset:main memory etc kernel start arena transition battle battlespeed "
-                       "sprites:off retail") != 0) {
+                       "sprites:off retail state") != 0) {
         fprintf(stderr, "resettest: online order \"%s\"\n", record);
         orderFailures++;
     }

@@ -1400,9 +1400,13 @@ void shaderChainVulkanShutdown(void) {
 /* The movies' chain is the built-in smoothing (present_movie_shader "Smooth"). */
 #define MOVIE_SMOOTH "builtin:movie-smooth.slangp"
 
+static int bypass;
+
+void shaderChainBypass(int on) { bypass = on; }
+
 int shaderChainUse(int movie) {
     cur = &chains[0];
-    if (movie && movieMode == 1) {
+    if (bypass || (movie && movieMode == 1)) {
         return 0;
     }
     /* The built-in smoothing gives way to the picture's own preset while one is
@@ -1424,8 +1428,16 @@ int shaderChainUseReplacement(void) {
     return shaderChainUse(1) && !(cur == &chains[1] && strcmp(sc.path, MOVIE_SMOOTH) == 0);
 }
 
+static int active(const Chain* chain) {
+    return chain->ready && chain->loaded && !chain->broken;
+}
+
 int shaderChainActive(void) {
-    return sc.ready && sc.loaded && !sc.broken;
+    return active(cur);
+}
+
+int shaderChainPictureActive(void) {
+    return !bypass && active(&chains[0]);
 }
 
 int shaderChainWantsNative(void) {
@@ -1468,13 +1480,15 @@ static void outputSize(int i, int srcW, int srcH, int* w, int* h) {
     *h = dims[1] < 1 ? 1 : dims[1] > imageLimit() ? imageLimit() : dims[1];
 }
 
-VkImageView shaderChainBegin(VkCommandBuffer cmd, int picW, int picH, int vpW, int vpH) {
+VkImageView shaderChainBegin(VkCommandBuffer cmd, int picW, int picH, int vpW, int vpH, int again) {
     if (!shaderChainActive()) {
         return VK_NULL_HANDLE;
     }
-    uint64_t now = SDL_GetTicksNS();
-    sc.frameDelta = sc.lastNs ? (uint32_t)((now - sc.lastNs) / 1000) : 0;
-    sc.lastNs = now;
+    if (!again) { /* Taking a picture does not advance the preset's clock. */
+        uint64_t now = SDL_GetTicksNS();
+        sc.frameDelta = sc.lastNs ? (uint32_t)((now - sc.lastNs) / 1000) : 0;
+        sc.lastNs = now;
+    }
     int resize = picW != sc.picW || picH != sc.picH || vpW != sc.vpW || vpH != sc.vpH;
     if (resize) {
         waitDevice(); /* nothing submitted may still use what is replaced */

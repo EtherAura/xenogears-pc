@@ -9,11 +9,16 @@ static int checks;
 #include "test/check.h"
 
 GameState gameState;
+s32 fieldMapNumber;
+u8 *rawFieldDialogBundle, *battleEventVarDialogueBundle, *worldmapFile1Buffer_1C;
+static int screen = PC_WIDE_FIELD;
+int pcWideGetMode(void) { return screen; }
 u8 dpadButtonMapping[8];
 u16 crossedBoxGlyph[12];
 u32* getTextBundle(void) { return NULL; }
 
-int cdBootDiscNumber(void) { return 1; }
+static int discInDrive = 1;
+int cdBootDiscNumber(void) { return discInDrive; }
 const char* cdSwapPath(int which) { (void)which; return NULL; }
 const char* regionalSourcePath(int disc) { (void)disc; return NULL; }
 void regionalSetPackCaptionReader(RegionalPackCaption reader) { (void)reader; }
@@ -22,7 +27,7 @@ int pcPadDialogSlot(int slot) { return slot == 5 ? 1 : -1; }
 
 enum { DISC, OTHER, IMAGE, IMAGES, OWN = IMAGES };
 enum { LEAD = 0xB8, GLYPHS = LEAD - 0x10 + 2, FONT_SECTORS = 3 };
-enum { FONT, KERNEL = FONT_SECTORS, NAMES, ROOM, DIFFERENT, EXAMPLES, BAD_OFFSETS, SHARED, ORDERED, SECTORS };
+enum { FONT, KERNEL = FONT_SECTORS, NAMES, ROOM, DIFFERENT, EXAMPLES, BAD_OFFSETS, SHARED, ORDERED, SPLIT, WORLD, EVENT, SECTORS };
 struct CdDisc {
     uint8_t data[SECTORS * USER_SIZE];
 };
@@ -187,9 +192,31 @@ static void makeExamples(int which) {
 }
 
 static int rowBits(int which, int code, int row) {
+    if (which == OTHER && code == 0x10) return 0; /* one blank glyph for the place without a name */
     if (which == IMAGE && code == 0x12) which = DISC; /* one unchanged picture */
     if (which == IMAGE && code == 0x14) which = OTHER;
     return (which + 1) * 0x1000 + (code - 0x10) * 16 + row;
+}
+
+/* A compressed world file with its table at +0x20, and a battle event
+ * bundle with one script/dialogue pair. The text image numbers the
+ * battle differently. The other release leaves one place blank. */
+static void makeTables(int which) {
+    GtImage* im = &images[which];
+    fileAt(im, 0x24, 44, WORLD);
+    uint8_t world[0x20 + 12] = {0};
+    put16(world + 0x1C, 0x20);
+    uint8_t places[] = {1, 0, 0, 0, 8, 0, 10, 0, 0x11 + which, 0, which == OTHER ? 0x10 : 0x14, 0};
+    memcpy(world + 0x20, places, sizeof places);
+    pack(discs[which].data + WORLD * USER_SIZE, world, sizeof world);
+
+    fileAt(im, 0x20, 2, EVENT);
+    uint8_t* bundle = discs[which].data + EVENT * USER_SIZE;
+    put16(bundle, 2);
+    put16(bundle + 4, 12);
+    put16(bundle + 8, 16);
+    uint8_t story[] = {which == IMAGE ? 0 : 1, 0, 0, 0, 8, 0, 10, 0, 0x15 + which, 0, 15, 9, 0, 0};
+    pack(bundle + 16, story, sizeof story);
 }
 
 static void makeImage(int which) {
@@ -202,6 +229,7 @@ static void makeImage(int which) {
     fileAt(im, 1, 7, KERNEL);
     fileAt(im, 0x10, 3, NAMES);
     makeKernel(which);
+    makeTables(which);
     makeExamples(which);
     uint8_t font[sizeof gameFont] = {0};
     put16(font + 2, 14);
@@ -224,6 +252,9 @@ static void makeImage(int which) {
     ordered[4] = 16;
     ordered[6] = 17;
     field(which, ORDERED, ordered, sizeof ordered);
+    ordered[16] = 2;
+    ordered[17] = 1;
+    field(which, SPLIT, ordered, sizeof ordered);
 }
 
 static int pictureWidth(const SecondItem* item, int which, int code, unsigned character, int width) {
@@ -392,6 +423,8 @@ static int makePacks(void) {
                    "@@ kernel/2/25/0\n<lt>\n"
                    "@@ kernel/1/27/0\n<at>\n"
                    "@@ kernel/1/50/1\n<gt>\n"));
+    CHECK(packText("ink", "world.txt", "@@ world/1/44/0\nAé\n@@ world/1/44/1\n<wait>\n"));
+    CHECK(packText("ink", "battle.txt", "@@ battle/event/1/2/1\n<g:8><num 0>\n"));
     CHECK(packText("test", "pack.ini", "release=" THIS_REGION "\nfont=" THIS_REGION "\n"));
     CHECK(packText("test", "field.txt", "@@ field/1/0/0\n<g:1><name 0>\n@@ field/1/1/0\n<g:2>\n"
                                        "@@ field/1/0/1\n<g:130><g:131><g:166><g:167>" NARROW "\n"));
@@ -404,8 +437,8 @@ static int makePacks(void) {
 static int packReadings(void) {
     SecondLine line;
     CHECK(makePacks() == 0);
-    /* readings() tried this id before it existed. Only a change of id retries it. */
-    CHECK(!gameTextSecondLine("pack:test", 1, 0, 0, NULL, &line) && line.reason == SECOND_NO_SOURCE);
+    /* readings() tried this id before it existed. Now it is there. */
+    CHECK(gameTextSecondLine("pack:test", 1, 0, 0, NULL, &line) && line.count == 3);
     CHECK(cfg.source[GT_DIALOGUE] == GT_SOURCE_OTHER);
     CHECK(gameTextSecondLine("pack:ink", 1, 0, 0, NULL, &line));
     CHECK(line.reason == SECOND_OK && line.count == 13);
@@ -483,11 +516,15 @@ static int packReadings(void) {
 
 static int sharedEnds(void) {
     SecondLine line;
-    /* Ordinary tables reject decreasing offsets. Even in order, the
-     * second entry's end code cannot finish the first. */
+    /* Ordinary tables reject decreasing offsets. In order, a text without
+     * an end code goes on in the next one. */
     CHECK(!gameTextSecondLine("disc", 1, SHARED - ROOM, 1, NULL, &line) && line.reason == SECOND_NO_LINE);
-    CHECK(!gameTextSecondLine("disc", 1, EXAMPLES - ROOM, BANK_WHOLE, NULL, &line) && line.reason == SECOND_BAD_CODE);
-    CHECK(!gameTextSecondLine("disc", 1, ORDERED - ROOM, 0, NULL, &line) && line.reason == SECOND_BAD_CODE);
+    CHECK(gameTextSecondLine("disc", 1, ORDERED - ROOM, 0, NULL, &line));
+    CHECK(line.count == 2 && glyph(line.items, DISC, 0x11) && glyph(line.items + 1, DISC, 0x13));
+    CHECK(gameTextSecondLine("disc", 1, SPLIT - ROOM, 0, NULL, &line));
+    CHECK(line.count == 1 && line.items[0].kind == SECOND_WAIT); /* the wait's own new line is there */
+    CHECK(gameTextSecondLine("disc", 1, SPLIT - ROOM, 1, NULL, &line));
+    CHECK(line.count == 1 && line.items[0].kind == SECOND_NEWLINE);
     CHECK(gameTextSecondLine("disc", 1, ORDERED - ROOM, 1, NULL, &line));
     CHECK(line.count == 1 && glyph(line.items, DISC, 0x13));
 
@@ -587,6 +624,23 @@ static int translations(void) {
     return 0;
 }
 
+/* The two text images may have different glyphs for the same code. */
+static int changingDisc(void) {
+    GtImage second = images[DISC], text = images[OTHER];
+    second.info.disc = text.info.disc = 2;
+    retail.image[1] = &second;
+    sources[SRC_IMAGE].image[1] = &text;
+    retail.tried[1] = sources[SRC_IMAGE].tried[1] = 1;
+    SecondLine line;
+    CHECK(gameTextSecondLine("image", 1, 0, 0, NULL, &line) && glyph(line.items, IMAGE, 0x13));
+    discInDrive = 2;
+    CHECK(gameTextSecondLine("image", 2, 0, 0, NULL, &line) && glyph(line.items, OTHER, 0x12));
+    discInDrive = 1;
+    CHECK(gameTextSecondLine("image", 1, 0, 0, NULL, &line) && glyph(line.items, IMAGE, 0x13));
+    retail.image[1] = sources[SRC_IMAGE].image[1] = NULL;
+    return 0;
+}
+
 static int absentDisc(void) {
     SecondLine line;
     /* Compare a text image of the other region with that region's font,
@@ -663,13 +717,15 @@ static int packLimits(void) {
  * any glyph snapshots. Start with a nonempty text already in the game. */
 struct XgState {
     size_t used, glyphBytes;
+    int loading;
     uint8_t bytes[8192];
 };
-int xgStateLoading(const XgState* s) { (void)s; return 0; }
+int xgStateLoading(const XgState* s) { return s->loading; }
 void xgStateIo(XgState* s, const char* tag, void* p, size_t n) {
     if (!strcmp(tag, "glyphs")) s->glyphBytes = n;
     if (n > sizeof s->bytes - s->used) abort();
-    memcpy(s->bytes + s->used, p, n);
+    if (s->loading) memcpy(p, s->bytes + s->used, n);
+    else memcpy(s->bytes + s->used, p, n);
     s->used += n;
 }
 size_t xgStateLen(XgState* s, const char* tag, size_t n) {
@@ -679,6 +735,227 @@ size_t xgStateLen(XgState* s, const char* tag, size_t n) {
 static void save(XgState* s) {
     gametextStateIo(s);
     gametextFontStateIo(s);
+}
+
+static int tableReadings(void) {
+    GtKey world = {GT_KIND_WORLD, 44, 0}, event = {GT_KIND_BATTLE_EVENT, 2, 2};
+    int bytes, table;
+    GtImage second = images[DISC];
+    second.info.disc = 2;
+    retail.image[1] = &second;
+    retail.tried[1] = 1;
+    worldmapFile1Buffer_1C = gtImageTable(&images[DISC], &world, &bytes);
+    battleEventVarDialogueBundle = gtImageTable(&images[DISC], &event, &bytes);
+    CHECK(worldmapFile1Buffer_1C && battleEventVarDialogueBundle);
+    screen = PC_WIDE_WORLDMAP;
+    SecondLine line;
+    CHECK(gameTextLineAt(worldmapFile1Buffer_1C + 10, &table) == 1 && table == SECOND_PLACE);
+    CHECK(gameTextLineAt(worldmapFile1Buffer_1C + 9, &table) == -1); /* inside a line */
+    CHECK(gameTextSecondTable("disc", SECOND_PLACE, 0, NULL, &line) && glyph(line.items, DISC, 0x11));
+    CHECK(gameTextSecondTable("other", SECOND_PLACE, 0, NULL, &line) && glyph(line.items, OTHER, 0x12));
+    CHECK(gameTextSecondTable("image", SECOND_PLACE, 0, NULL, &line) && glyph(line.items, IMAGE, 0x13));
+    CHECK(!gameTextSecondTable("other", SECOND_PLACE, 1, NULL, &line) && line.reason == SECOND_NO_LINE);
+    CHECK(!line.count && !line.items);
+    CHECK(gameTextSecondTable("pack:ink", SECOND_PLACE, 0, NULL, &line) && line.count == 2);
+    CHECK(picture(line.items, OWN, 0x10, 'A') && picture(line.items + 1, OWN, 0x11, 0xE9));
+    CHECK(!gameTextSecondTable("pack:ink", SECOND_PLACE, 1, NULL, &line) && line.reason == SECOND_NO_LINE);
+    CHECK(!gameTextSecondTable("other", SECOND_BATTLE, 0, NULL, &line));
+    screen = PC_WIDE_BATTLE;
+    CHECK(gameTextLineAt(battleEventVarDialogueBundle + 8, &table) == 0 && table == SECOND_BATTLE);
+    CHECK(gameTextSecondTable("disc", SECOND_BATTLE, 0, NULL, &line) && glyph(line.items, DISC, 0x15));
+    CHECK(gameTextSecondTable("other", SECOND_BATTLE, 0, NULL, &line) && glyph(line.items, OTHER, 0x16));
+    CHECK(!gameTextSecondTable("image", SECOND_BATTLE, 0, NULL, &line) && line.reason == SECOND_NO_LINE);
+    SecondValues v = {.m70_vars = {3}};
+    CHECK(gameTextSecondTable("other", SECOND_BATTLE, 1, &v, &line) && glyph(line.items, DISC, 0x13));
+    CHECK(gameTextSecondTable("pack:ink", SECOND_BATTLE, 1, &v, &line) && line.count == 2);
+    CHECK(picture(line.items, OWN, 0x18, 0) && glyph(line.items + 1, DISC, 0x13));
+    CHECK(!gameTextSecondTable("pack:ink", SECOND_BATTLE, 0, NULL, &line) && line.reason == SECOND_NO_LINE);
+    CHECK(!gameTextSecondTable("disc", SECOND_BATTLE, 2, NULL, &line));
+    CHECK(!gameTextSecondTable("disc", SECOND_PLACE, 0, NULL, &line));
+    /* Disc 2 shares these tables. Both the pack and the other release
+     * supply them just once, on Disc 1. */
+    discInDrive = 2;
+    const KnownTable* k = knownTable(battleEventVarDialogueBundle);
+    CHECK(k && k->disc == 2);
+    CHECK(gameTextSecondTable("other", SECOND_BATTLE, 0, NULL, &line) && glyph(line.items, OTHER, 0x16));
+    CHECK(gameTextSecondTable("pack:ink", SECOND_BATTLE, 1, &v, &line) && line.count == 2);
+    discInDrive = 1;
+    retail.image[1] = NULL;
+    screen = PC_WIDE_FIELD;
+    return 0;
+}
+
+static int printerNotes(void) {
+    int windows[9], age, table;
+    cfg.init = 1;
+    screen = PC_WIDE_BATTLE;
+    u8* story = pcGameTextString(battleEventVarDialogueBundle, 0);
+    CHECK(story != NULL);
+    CHECK(gameTextLineAt(story, &table) == 0 && table == SECOND_BATTLE);
+    screen = PC_WIDE_WORLDMAP;
+    u8* place = pcGameTextString(worldmapFile1Buffer_1C, 0);
+    CHECK(place != NULL);
+    CHECK(gameTextLineAt(place, &table) == 0 && table == SECOND_PLACE);
+    CHECK(gameTextLineAt(story, &table) == -1);
+    CHECK(!pcGameTextProportionalOn && !pcGameTextWrapOn);
+    for (int i = 0; i < 8; i++) pcGameTextBegin(windows + i, story);
+    for (int i = 0; i < 12; i++) pcGameTextBegin(windows, place);
+    CHECK(gameTextWindowStart(windows, &age) == place && age == 0);
+    CHECK(gameTextWindowStart(windows + 1, &age) == story && age == 7);
+    pcGameTextBegin(windows + 8, place);
+    CHECK(!gameTextWindowStart(windows + 1, NULL));
+    CHECK(gameTextWindowStart(windows, &age) == place && age == 1);
+    XgState state = {0};
+    gametextStateIo(&state);
+    CHECK(gameTextWindowStart(windows, NULL) == place);
+    /* Photo mode: its pictures load the moment again and again, and the game may start texts for them. */
+    gameTextNotesKeep();
+    const unsigned next = givenNext;
+    state.loading = 1;
+    for (int picture = 0; picture < 3; picture++) {
+        state.used = 0;
+        gametextStateIo(&state);
+        CHECK(!gameTextWindowStart(windows, NULL) && !gameTextWindowStart(windows + 8, NULL));
+        gameTextNotesBack();
+        CHECK(givenNext == next && gameTextWindowStart(windows, &age) == place && age == 1);
+        CHECK(gameTextWindowStart(windows + 8, &age) == place && age == 0);
+        CHECK(gameTextLineAt(place, &table) == 0);
+        for (int i = 0; i < 9; i++) pcGameTextBegin(windows + i, story);
+        screen = PC_WIDE_BATTLE;
+        for (int i = 0; i < GIVEN_LINES; i++) pcGameTextString(battleEventVarDialogueBundle, 0); /* place's note goes */
+        screen = PC_WIDE_WORLDMAP;
+        CHECK(gameTextLineAt(place, &table) == -1);
+    }
+    gameTextNotesBack();
+    /* Another load of this run: no window's note stays, and a given line's does where its text is the same. */
+    state.used = 0;
+    gametextStateIo(&state);
+    CHECK(!gameTextWindowStart(windows, NULL) && !gameTextWindowStart(windows + 8, NULL));
+    CHECK(gameTextLineAt(place, &table) == 0 && table == SECOND_PLACE);
+    CHECK(*place != 0 && gameTextStartAround(place, 0) == place && !gameTextStartAround(place, 1));
+    int end = textBytes(place, 64) - 1;
+    CHECK(end > 0 && gameTextStartAround(place + end, 1) == place);
+    CHECK(gameTextStartAround(place + end + 1, 0) != place);
+    screen = PC_WIDE_BATTLE;
+    CHECK(gameTextLineAt(story, &table) == 0 && table == SECOND_BATTLE);
+    CHECK(gameTextLineAt(place, &table) == -1);
+    ArenaText* text = (ArenaText*)arenaAt(story);
+    text->key ^= 1; /* a state with another text there */
+    CHECK(gameTextLineAt(story, &table) == -1);
+    text->key ^= 1;
+    u8* bundle = battleEventVarDialogueBundle;
+    int first = bundle[rd16(bundle + 4)];
+    bundle[rd16(bundle + 4)] ^= 1; /* another battle's lines at the same place */
+    CHECK(gameTextLineAt(story, &table) == -1);
+    bundle[rd16(bundle + 4)] = (u8)first;
+    CHECK(gameTextLineAt(story, &table) == 0);
+    CHECK(pcGameTextString(bundle, 0) == story && gameTextLineAt(story, &table) == 0);
+    /* A pack gives two lines the same words: they are one text, and only the note says which line it is. */
+    CHECK(packText("twin", "pack.ini", "release=" THIS_REGION "\nfont=" THIS_REGION "\n"));
+    CHECK(packText("twin", "world.txt", "@@ world/1/44/0\n<g:1>\n@@ world/1/44/1\n<g:1>\n"));
+    int category = knownTable(worldmapFile1Buffer_1C)->category, source = cfg.source[category];
+    cfg.source[category] = GT_SOURCE_PACK;
+    snprintf(cfg.pack[category], sizeof cfg.pack[category], "twin");
+    screen = PC_WIDE_WORLDMAP;
+    u8* twin = pcGameTextString(worldmapFile1Buffer_1C, 0);
+    CHECK(twin != NULL && gameTextLineAt(twin, &table) == 0);
+    state.loading = 0;
+    state.used = 0;
+    gametextStateIo(&state);
+    gameTextNotesKeep();
+    CHECK(pcGameTextString(worldmapFile1Buffer_1C, 1) == twin && gameTextLineAt(twin, &table) == 1);
+    state.loading = 1;
+    state.used = 0;
+    gametextStateIo(&state);
+    CHECK(gameTextLineAt(twin, &table) == -1); /* the first one is open again, the newest note is the second's */
+    gameTextNotesBack();
+    CHECK(gameTextLineAt(twin, &table) == 0);
+    cfg.source[category] = source;
+    screen = PC_WIDE_FIELD;
+    return 0;
+}
+
+static const u8 *blockStart, *blockEnd; /* a block of the game's heap */
+u8* pcHeapBlockEnd(const void* p) {
+    return blockStart != NULL && (const u8*)p >= blockStart && (const u8*)p < blockEnd ? (u8*)blockEnd : NULL;
+}
+
+/* The start found from the printer's place alone, in a table of the game's own. */
+static int startsAgain(void) {
+    static u8 lines[40] = {6, 0, 0, 0, 24, 0, 27, 0, 28, 0, 32, 0, 36, 0, 37, 0, 38, 0, 0, 0, 0, 0, 0, 0,
+                           0x20, 0x21, 0,       /* 24 */
+                           0,                   /* 27: empty */
+                           0x22, 2, 0x23, 3,    /* 28: a wait, and a closing code with no end code behind it */
+                           0x24, 0x0F, 2, 5,    /* 32: the same, closing by itself */
+                           0x25, 0,             /* 36, and 37: empty, at the other's end code */
+                           0x26, 0x27};         /* 38: cut off by the block's end */
+    static const struct {
+        int at, resting, start; /* 0: none, or not certain */
+    } places[] = {
+        {24, 0, 24}, {25, 0, 24}, {26, 0, 24}, {26, 1, 24}, {24, 1, 0}, {23, 0, 0}, {4, 0, 0},
+        {27, 0, 27}, {27, 1, 27}, {28, 0, 28}, {28, 1, 0}, {29, 0, 28}, {30, 1, 28}, {31, 0, 28},
+        {32, 1, 28}, {32, 0, 32}, {33, 0, 32}, {35, 0, 32}, {36, 1, 32}, {36, 0, 36},
+        {37, 0, 0}, {37, 1, 0}, {38, 0, 38}, {39, 0, 38}, {40, 0, 0},
+    };
+    u8* before = battleEventVarDialogueBundle;
+    int table;
+    blockStart = lines, blockEnd = lines + sizeof lines;
+    battleEventVarDialogueBundle = lines;
+    screen = PC_WIDE_BATTLE;
+    for (size_t i = 0; i < sizeof places / sizeof places[0]; i++) {
+        const u8* start = gameTextStartAround(lines + places[i].at, places[i].resting);
+        if (start != (places[i].start ? lines + places[i].start : NULL))
+            fprintf(stderr, "place %d, resting %d: %d\n", places[i].at, places[i].resting, start ? (int)(start - lines) : 0);
+        CHECK(start == (places[i].start ? lines + places[i].start : NULL));
+        if (start) CHECK(gameTextLineAt(start, &table) >= 0 && table == SECOND_BATTLE);
+    }
+    CHECK(!gameTextStartAround(NULL, 0) && !gameTextStartAround((const u8*)&before, 0));
+    lines[16] = 29; /* a line that begins inside another: which one is open? */
+    CHECK(gameTextStartAround(lines + 28, 0) == lines + 28);
+    CHECK(!gameTextStartAround(lines + 29, 0) && !gameTextStartAround(lines + 32, 1));
+    lines[16] = 28; /* two at the same place are one start; its line is not certain (gameTextLineAt) */
+    CHECK(gameTextStartAround(lines + 30, 0) == lines + 28 && gameTextLineAt(lines + 28, &table) == -1);
+    /* Shared field offsets (like US 619.54/.55/.56) and two windows with identical text:
+     * pcGameTextWindowLine records each window's own script index and pcGameTextBegin preserves it. */
+    u8* beforeField = rawFieldDialogBundle;
+    s32 beforeRoom = fieldMapNumber;
+    static u8 sharedRoom[36] = {
+        2, 0, 0, 0, 12, 0, 12, 0, 12, 0, 0, 0, /* 3 entries sharing offset 12 */
+        0x20, 0x21, 0,
+    };
+    int winA = 0, winB = 0;
+    rawFieldDialogBundle = sharedRoom;
+    blockStart = sharedRoom, blockEnd = sharedRoom + sizeof sharedRoom;
+    fieldMapNumber = 619;
+    screen = PC_WIDE_FIELD;
+    CHECK(gameTextLineAt(sharedRoom + 12, &table) == -1);
+    pcGameTextWindowLine(&winA, sharedRoom + 12, SECOND_ROOM, 2);
+    pcGameTextWindowLine(&winB, sharedRoom + 12, SECOND_ROOM, 1);
+    pcGameTextBegin(&winA, sharedRoom + 12);
+    pcGameTextBegin(&winB, sharedRoom + 12);
+    CHECK(gameTextWindowLine(&winA, sharedRoom + 12, &table) == 2 && table == SECOND_ROOM);
+    CHECK(gameTextWindowLine(&winB, sharedRoom + 12, &table) == 1 && table == SECOND_ROOM);
+    /* Photo mode keeps the recorded window lines across a state load. */
+    gameTextNotesKeep();
+    memset(windowStarts, 0, sizeof windowStarts);
+    CHECK(gameTextWindowLine(&winA, sharedRoom + 12, &table) == -1);
+    gameTextNotesBack();
+    CHECK(gameTextWindowLine(&winA, sharedRoom + 12, &table) == 2 && table == SECOND_ROOM);
+    /* A different pointer (minigame prompt), room or new text in that window must not match the old index. */
+    CHECK(gameTextWindowLine(&winA, sharedRoom + 13, &table) == -1);
+    fieldMapNumber = 620;
+    CHECK(gameTextWindowLine(&winA, sharedRoom + 12, &table) == -1);
+    fieldMapNumber = 619;
+    pcGameTextBegin(&winA, sharedRoom + 13);
+    CHECK(gameTextWindowLine(&winA, sharedRoom + 12, &table) == -1);
+    rawFieldDialogBundle = beforeField;
+    fieldMapNumber = beforeRoom;
+    screen = PC_WIDE_MENU;
+    CHECK(!gameTextStartAround(lines + 30, 0));
+    blockStart = blockEnd = NULL;
+    battleEventVarDialogueBundle = before;
+    screen = PC_WIDE_FIELD;
+    return 0;
 }
 
 int main(int argc, char** argv) {
@@ -718,9 +995,11 @@ int main(int argc, char** argv) {
     CHECK(numbers("image", EXAMPLES - ROOM, NUMBERS) == 0);
     CHECK(refused() == 0);
     CHECK(packReadings() == 0);
+    CHECK(tableReadings() == 0);
     CHECK(sharedEnds() == 0);
     CHECK(narrowLetters() == 0);
     CHECK(translations() == 0);
+    CHECK(changingDisc() == 0);
     CHECK(absentDisc() == 0);
     CHECK(packLimits() == 0);
     save(&after);
@@ -732,8 +1011,15 @@ int main(int argc, char** argv) {
     CHECK(!memcmp(font, gameFont, sizeof font));
     CHECK(!memcmp(box, crossedBoxGlyph, sizeof box));
     CHECK(cfg.source[GT_DIALOGUE] == GT_SOURCE_OTHER && cfg.given[GT_DIALOGUE] == 1 && !cfg.kept[GT_DIALOGUE]);
+    forgetSource(SRC_OTHER); /* absentDisc also looked for its font while it was away */
+    other.image[0] = &images[OTHER];
+    CHECK(printerNotes() == 0);
+    CHECK(startsAgain() == 0);
     forgetSource(SRC_OTHER);
     forgetSource(SRC_IMAGE);
+    free(worldmapFile1Buffer_1C);
+    free(battleEventVarDialogueBundle);
+    free(known);
     free(fields);
     free(fonts.runningData);
     printf("gametext_secondtest: %d checks passed\n", checks);

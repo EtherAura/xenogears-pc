@@ -383,6 +383,11 @@ static void requestFirstPerson(void) {
 static void testFirstPerson(void) {
     const s16 gameHeading = -345;
     const s16 facing = 768;
+    static const int painted[] = {4, 12, 14, 16, 23, 25, 26, 27, 28, 39, 81, 305, 306, 307, 514, 609, 677};
+    for (size_t i = 0; i < sizeof painted / sizeof *painted; i++)
+        CHECK(pcFirstPersonFixedRoom(painted[i]));
+    CHECK(!pcFirstPersonFixedRoom(5));
+    CHECK(!pcFirstPersonFixedRoom(678));
     int savedEnabled = pcFirstPersonEnabled();
     int savedNavigation = pcFirstPersonNavigation();
     int savedMode = wideMode;
@@ -496,6 +501,7 @@ static int motionFrame(int ticks, float input, int consumeTurn) {
 
 static void testMotion(void) {
     struct Sample { double turn, tilt, zoom; int world; } sample[20];
+    CHECK(TURN_SPEED == 2.2 && TILT_SPEED == 1.1 && ZOOM_SPEED == 0.9);
     const double units = TURN_SPEED * 4096 / (60 * 2 * M_PI);
     fieldMapNumber = -1;
     settingsSetInt("free_camera", 1);

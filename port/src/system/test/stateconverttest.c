@@ -952,7 +952,12 @@ static void heapChainChecks(const StateSchema* sa, const StateSchema* sb) {
     } wrong[] = {{0x10000 + 0x100 + 16, "a next block whose header is past the memory's end"},
                  {0x10010 + (UINT64_C(1) << 49), "a block of 2^49 bytes"},
                  {0x10010 - 16, "a next block before this one"},
-                 {UINT64_C(0xFFFFFFFFFFFFFFF0), "a next block at the end of all"}};
+                 {UINT64_C(0xFFFFFFFFFFFFFFF0), "a next block at the end of all"},
+                 /* (at the uneven places a cut block has, cutHeapChecks: no less wrong) */
+                 {0x10000 + 0x100 + 4, "a next block whose header is past the memory's end, 4 bytes off"},
+                 {0x10010 - 12, "a next block before this one, 4 bytes off"},
+                 {0x10010 + 12, "a next block whose header starts in this one's"},
+                 {0x10010 + 20 + 16 + 2, "a next block at no multiple of 4"}};
     Bytes t = {0};
     stateBody(&t, 1, 0);
     for (size_t i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
@@ -1016,6 +1021,81 @@ static void freeHeapChecks(const StateSchema* sa, const StateSchema* sb) {
     free(t.p);
 }
 
+/* Offsets in the memory: a file cut to 20 bytes, a Pair made behind the cut, what the cut left free, the end. */
+enum { CUT = 0x10, BEHIND = CUT + 20 + 16, LEFT = BEHIND + 16 + 16, CUT_END = LEFT + 28 + 16 };
+
+/* The header of the block with its data at `at`, the next one's at `next`. */
+static void cutBlock(uint8_t* heap, uint64_t base, int at, int next, uint32_t bits, uint32_t type) {
+    put64(heap + at - 16, base + (uint64_t)next);
+    put32(heap + at - 8, bits);
+    put32(heap + at - 4, type);
+}
+
+/* What shrinkAllocation leaves (stateconvert.c HEAP_STEP): a block that ends 4 bytes past a multiple of 8, and
+ * blocks behind it at such places, up to the end, which has its old one. The reader has each where the writer had it. */
+static void cutHeapChecks(const StateSchema* sa, const StateSchema* sb) {
+    const uint32_t file = (4u << 21) | (0x20u << 26), left = 0x21u << 26;
+    for (int grown = 0; grown < 2; grown++) { /* 0: a file's bytes; 1: Samples, eight s16s, in the reader s32s */
+        Bytes a = {0}, t = {0};
+        uint8_t data[0x100] = {0}, heap[0x100] = {0}, want[0x100] = {0};
+        int by = grown ? 48 + 4 - 20 : 0; /* 36 bytes: whole grains, and the 4 the cut left over */
+        put32(data + 48, 5);
+        put64(data + 56, 0x10000 + CUT);        /* heapFirstBlockData */
+        put64(data + 64, 0x10000 + BEHIND + 8); /* heapPtr: the Pair's m8_p, behind the cut */
+        cutBlock(heap, 0x10000, CUT, BEHIND, file | 0x1813, grown ? SAMPLES_HASH : 0);
+        cutBlock(want, 0x10000 + SHIFT, CUT, BEHIND + by, file, grown ? SAMPLES_HASH : 0);
+        if (grown) {
+            put32(heap + CUT, 8);
+            put32(want + CUT, 8);
+            for (int i = 0; i < 8; i++) {
+                heap[CUT + 4 + 2 * i] = (uint8_t)(i + 1);
+                want[CUT + 4 + 4 * i] = (uint8_t)(i + 1);
+            }
+        } else {
+            for (int i = 0; i < 20; i++) heap[CUT + i] = want[CUT + i] = (uint8_t)(0xC0 + i);
+        }
+        cutBlock(heap, 0x10000, BEHIND, LEFT, file | 0x321, PAIR_HASH);
+        put32(heap + BEHIND, 7);
+        put64(heap + BEHIND + 8, 0x10000 + BEHIND);
+        cutBlock(want, 0x10000 + SHIFT, BEHIND + by, LEFT + by, file, PAIR_HASH);
+        put32(want + BEHIND + by, 7);
+        put64(want + BEHIND + by + 8, 0x10000 + SHIFT + (uint64_t)(BEHIND + by));
+        cutBlock(heap, 0x10000, LEFT, CUT_END, left, 0);
+        memset(heap + LEFT, 0xA5, 28); /* (a free block's bytes are nobody's) */
+        cutBlock(want, 0x10000 + SHIFT, LEFT + by, CUT_END + by, left, 0);
+        put32(heap + CUT_END - 8, 1u << 21);
+        put32(want + CUT_END + by - 8, 1u << 21);
+        chunk(&a, "mem.main.data", data, sizeof data);
+        chunk(&a, "mem.heap", heap, sizeof heap);
+        memset(heap, 0xEE, sizeof heap);
+        chunk(&t, "mem.main.data", data, sizeof data);
+        size_t dataOff = t.n - sizeof data;
+        chunk(&t, "mem.heap", heap, sizeof heap);
+        size_t heapOff = t.n - sizeof heap;
+
+        StateConvertSide wa = {a.p, a.n, sa, {0}}, wb = {t.p, t.n, sb, {0}};
+        StateConvertResult r;
+        char err[300] = "";
+        check(stateConvertEncode(&wa, &r, err, sizeof err), "a cut block's state can be saved");
+        stateConvertResultFree(&r);
+        int ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+        check(ok && r.size == t.n, "a cut block's state converts into the reader's chunks");
+        if (*err) printf("  %s\n", err);
+        if (ok && r.size == t.n) {
+            check(memcmp(r.body + heapOff, want, sizeof want) == 0,
+                  grown ? "a cut block that grew: whole grains and its 4 bytes, the ones behind it as far from a multiple of 8"
+                        : "a cut block, the one behind it, the free rest and the end: each where the writer had it");
+            check(get64(r.body + dataOff + 64) == 0x10000 + SHIFT + (uint64_t)(BEHIND + by) + 8,
+                  "a pointer into the block behind a cut moves with it");
+            check(r.decodeWarningCount == 1 && warningCount(r.decodeWarnings, 1, "variable not in the state (left zero)") == 1,
+                  "nothing lost behind a cut (B's `fresh` is not in A)");
+        }
+        stateConvertResultFree(&r);
+        free(a.p);
+        free(t.p);
+    }
+}
+
 static void convertChecks(void) {
     char err[300];
     char* ta = schemaText(0, 0);
@@ -1050,6 +1130,7 @@ static void convertChecks(void) {
     countedHeapChecks(sa, sb);
     heapChainChecks(sa, sb);
     freeHeapChecks(sa, sb);
+    cutHeapChecks(sa, sb);
 
     for (int stackless = 1; stackless >= 0; stackless--) {
         Bytes a = {0}, t = {0}, want = {0};

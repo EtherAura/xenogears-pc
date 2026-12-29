@@ -862,7 +862,8 @@ def platform_unit(job: tuple) -> dict:
     """One platform file's call graph, from its LLVM IR (-O0: nothing inlined)."""
     path, ver, clang, cflags, stubdir = job
     cmd = [clang, "-S", "-emit-llvm", "-O0", "-o", "-", "-std=gnu17", "-w", "-fno-strict-aliasing",
-           "-Iport/src", "-Iinclude", "-Iport/third_party/rcheevos/include", f"-I{stubdir}",
+           "-Iport/src", "-Iinclude", "-Iport/third_party/rcheevos/include", "-Iport/third_party/monocypher",
+           f"-I{stubdir}",
            "-DPLATFORM_PC", f"-DVERSION_{ver.upper()}", f'-DXG_ROOT="{ROOT}"', *cflags, path]
     for _ in range(256):  # one stand-in per missing generated header (vk.c includes dozens)
         p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)

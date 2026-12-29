@@ -83,7 +83,8 @@ typedef struct {
                * 6: battle 0x31 POLY_G3 enemy-target cursor drawn via DrawPrim,
                * 7: left lamp+spill with a separate floor tile under the shadow (tileRgb),
                * 8: same 0x31 triangle in PC_SCENE_FIELD (control: seen as flame),
-               * 9: ground and character only */
+               * 9: ground and character only,
+               * 10: a wide white lamp with its spill */
     int charX;
     uint32_t groundRgb, tileRgb;
     float sunShadow, lampHalo, lampShadow, lampPool, lampFlicker, flickerTime;
@@ -162,6 +163,10 @@ static int renderCase(const Case* c, Picture* out) {
         piece(14, 18, 28, 32, fz, fz, 0x70685C, 0);
         piece(19, 23, 23, 27, fz, fz, 0xFFFFFF, 0);
         piece(44, 38, 66, 50, ground(38), ground(50), c->tileRgb, 0);
+    } else if (c->mode == 10) {
+        /* A wide white lamp with its spill: its halo goes past white. */
+        piece(8, 12, 44, 40, fz, fz, 0x989080, 0);
+        piece(14, 16, 38, 36, fz, fz, 0xFFFFFF, 0);
     }
     /* Character sprite centered at c->charX, standing from y=22..footY. */
     piece(c->charX - 4, 22, c->charX + 4, footY, -fz, -fz, 0x964632, 0);
@@ -417,6 +422,25 @@ int main(void) {
             CHECK(figures ? outside < inside : outside == inside);
         }
     }
+
+    /* 12. A halo only adds light. Beside a wide white lamp it is worth more
+     * than all the way to white: no channel may wrap round to a dark one. */
+    Case glare = {.mode = 10, .charX = 70, .groundRgb = 0x504840};
+    CHECK(renderCase(&glare, &base) == 0);
+    int white = 0;
+    const float halos[] = {0.06f, 0.11f, 0.18f, 1.0f};
+    for (int i = 0; i < 4; ++i) {
+        glare.lampHalo = halos[i];
+        CHECK(renderCase(&glare, &lit) == 0);
+        white = 0;
+        for (int k = 0; k < W * N * H * N; ++k) {
+            uint32_t was = base.pixels[k], now = lit.pixels[k];
+            for (int shift = 0; shift < 24; shift += 8) CHECK((now >> shift & 255u) >= (was >> shift & 255u));
+            CHECK((now ^ was) >> 24 == 0);
+            white += (now & 0xFFFFFFu) == 0xFFFFFFu && (was & 0xFFFFFFu) != 0xFFFFFFu;
+        }
+    }
+    CHECK(white > 100); /* the strongest one does reach white round the lamp */
     gpuShutdown();
     SDL_Quit();
     printf("scene_lamptest: %d checks passed\n", checks);

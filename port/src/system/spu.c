@@ -29,6 +29,7 @@
 #include "spu/spu.h"
 #include "spu/binaural.h"
 #include "spu/output.h"
+#include "matchwait.h"
 #include "rumble.h"
 #include "settings.h"
 #include "system.h"
@@ -40,6 +41,8 @@ s32 OpenEvent(u32 cls, s32 spec, s32 mode, void* func);
 s32 CloseEvent(u32 ev);
 s32 EnableEvent(u32 ev);
 void ResetCallback(void);
+
+#pragma weak matchWaitNote /* (tests that link this file have no matches) */
 
 #define SPU_RAM_MASK (SPU_RAM_SIZE - 1)
 #define MAX_ADVANCE (2 * SPU_RATE) /* samples run at most per sync (after a long stall) */
@@ -170,6 +173,7 @@ void spuSync(double now) {
     /* The latch consumes each key-on once. Ignore the extras' private sound worlds. */
     if (keyOn && toDevice && !sink) {
         rumbleGameKeyOn(keyOn);
+        if (matchWaitNote) matchWaitNote(); /* a match's first note: the sound output waits for it */
     }
     spuLatchDriver(REGS);
     if (irq) {

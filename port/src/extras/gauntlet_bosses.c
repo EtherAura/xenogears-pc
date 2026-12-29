@@ -389,6 +389,9 @@ int xgGauntletScanResult(XgGauntletScan* s, PcGauntletBoss** out) {
         if (set == 0) continue;
         unsigned char cfg[sizeof sc->cfg];
         memcpy(cfg, sc->cfg, sizeof cfg);
+        /* Where nobody can call a Gear (0x40), a large enemy is fought on foot too: Sufal Mass. Not so with a battle
+         * event (0x20): the gauntlet fights Rankar in Gears without his (main/gauntlet.c). */
+        int onFoot = (cfg[1] & 0x60) == 0x40;
         for (int k = 0; k < 8; k++) {
             int t = cfg[8 + k];
             if ((t & 0x7F) == 0x7F) continue;
@@ -400,7 +403,7 @@ int xgGauntletScanResult(XgGauntletScan* s, PcGauntletBoss** out) {
                 cfg[8 + k] = 0xFF;
                 continue;
             }
-            gear |= (t & 0x80) != 0;
+            gear |= (t & 0x80) != 0 && !onFoot;
             if (b == NULL || b->hp == 0) continue;
             boss |= !inRandom(s, b);
             if (b->name[0] && strstr(name, b->name) == NULL && strlen(name) + strlen(b->name) + 3 < sizeof name) {
@@ -493,6 +496,21 @@ int xgGauntletScanResult(XgGauntletScan* s, PcGauntletBoss** out) {
         if (near < 0) continue;
         if (list[i].story < 0 || (abs(list[near].field - list[i].field) <= 8 && list[near].story > list[i].story)) {
             list[i].story = list[near].story;
+        }
+    }
+    /* The last battles' rooms name no progress, and those numbered beside them
+     * belong to an earlier visit (300). Room 712 opens the way to them from 306
+     * on, and entering the place again sets 350 (room 703), the last step of all. */
+    for (int i = 0; i < n; i++) {
+        if (list[i].field >= 717 && list[i].field <= 719) list[i].story = 350;
+    }
+    /* Far too strong for the story's party at their place, so each is met by one of a later step, which the COM wins
+     * with, without cheats: Id (the three Gears beside him take almost 5000 HP with every shot) and Rico by that of
+     * step 187, Grahf by that of room 607, where he comes back. */
+    static const struct { int field, config, match; } strong[] = {{160, 14, 187}, {199, 7, 187}, {270, 15, 233}};
+    for (int i = 0; i < n; i++) {
+        for (size_t k = 0; k < sizeof strong / sizeof strong[0]; k++) {
+            if (list[i].field == strong[k].field && list[i].config == strong[k].config) list[i].match = strong[k].match;
         }
     }
     for (int i = 0; i < n; i++) list[i].dated = exactOf[i] == 2;

@@ -57,8 +57,9 @@ Checks:
                   edit during the draw while preserving the neighboring settings.
   Vibration  Controls previews and selects The game's, saves Enhanced during the draw, and
              previews and selects Enhanced in a fresh process.
-  Controller  Auto-run, Page through equipment and Party change start Off and save each
-              combo selection. Faithful, Enhanced and Reset all turn them off again.
+  Controller  Auto-run, Page through equipment, Comfort buttons and Party change start Off and
+              save each combo selection. Faithful and Reset all turn them off again; the Enhanced
+              presets turn Comfort buttons on and the others off.
   TV colour  Display indexes the nine rows under a root heading in Advanced; Simple shows TV colour
              and Television only. Search jumps to and focuses each row. The prior layout fails the new route
              checks while neighboring rows keep their membership and routes.
@@ -66,6 +67,7 @@ Checks:
            rewards in Advanced. Search focuses all twelve rows, including the resets. Simple shows
            Random EXP and gold only.
            A compiled prior layout checks membership, order and sensitivity to the extra submenu.
+           Deathblow hints follows Deathblow learning and keeps its saved choice while disabled at 0%.
   Subtitles  An unavailable saved video source previews Off and is selected again when eligible,
              without changing any settings on either draw.
   Translation sources  Use (the button and Enter) saves a short path whole once it reads as its disc's image.
@@ -208,11 +210,16 @@ OPTIONS, SECTIONS = fx.OPTIONS, fx.SECTIONS
 
 # In an extern "C" block of two fixtures: cdSetupPath copies the text, or puts startFolder, when a case sets one,
 # before a short path. A path in "C:" is refused then, as Windows' own rule is, with the output written all the same.
+# cdSetupRefusalText gives the verifier's own words (cd/setup.c translates them and names the image).
 SETUP_PATH_FX = r"""static const char* startFolder;
 int cdSetupPath(const char* path, char* out, size_t size) {
     const bool isShort = startFolder && path[0] && path[0] != '/';
     const int n = snprintf(out, size, "%s%s", isShort ? startFolder : "", path);
     return n < (int)size && !(isShort && !strncmp(path, "C:", 2));
+}
+void cdSetupRefusalText(const char*, const char*, const CdImageInfo*, const char* why, const char* (*)(const char*),
+                        char* out, size_t size) {
+    snprintf(out, size, "%s", why);
 }"""
 
 TABLE_FX = fx.COMMON + r"""
@@ -245,6 +252,7 @@ static bool toggleCombo;
 static int toggleClick = -1, toggleItem;
 static std::string toggleId, togglePreview;
 static std::vector<std::string> toggleSelected;
+static std::vector<bool> paneDisabled;
 static bool audioProbe, editCeiling;
 static bool baseLatencyProbe, editBaseLatency;
 static bool releaseCeiling, ceilingDeactivated;
@@ -322,9 +330,10 @@ struct TextSources {
     std::vector<std::string> drawn{};
 };
 static TextSources* textSources;
+static const char *secondDialogue, *secondPick;
+static bool secondCombo;
 static bool reportPanes, statesAvailable, cardInUse;
 static int extrasFallbackCalls;
-static std::vector<bool> paneDisabled;
 static const char* cardClick;
 static bool cardSlotCombo, restorePopup, cardProbe;
 // System > Discs and BIOS > Setup: a game runs behind the menu, in an online session or not, and its executable can
@@ -382,6 +391,11 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
     if (pauseCombo) printf("pause_preview\t%s\t%s\n", pauseReadbackPhase, preview);
     cardSlotCombo = cardClick && strcmp(id, "##slot") == 0 &&
         (strcmp(cardClick, "Slot 1") == 0 || strcmp(cardClick, "Slot 2") == 0);
+    if (secondDialogue) {
+        secondCombo = !strcmp(id, "##text_second");
+        if (secondCombo) printf("preview\t%s\n", preview);
+        return secondCombo;
+    }
     if (textSources) {
         textSources->combo = strcmp(id, "##source") == 0;
         if (textSources->combo) textSources->drawn.push_back("preview\t" + rowText(preview));
@@ -428,6 +442,10 @@ bool comboItem(const char* label, bool selected) {
         if (selected) subtitleSelected.push_back(label);
         return false;
     }
+    if (secondCombo) {
+        printf("option\t%s\t%d\n", label, (int)selected);
+        return !strcmp(label, secondPick);
+    }
     if (textSources && textSources->combo) {
         static const char* const keys[GT_CATEGORIES] = {"text_dialogue", "text_battle", "text_menus", "text_names"};
         if (selected) textSources->drawn.push_back("selected\t" + rowText(label));
@@ -457,7 +475,7 @@ bool comboItem(const char* label, bool selected) {
     }
     if (toggleCombo) {
         if (selected) toggleSelected.push_back(label);
-        return toggleItem++ == toggleClick;
+        return toggleItem++ == toggleClick && (paneDisabled.empty() || !paneDisabled.back());
     }
     return holdCombo && holdItem++ == holdClick;
 #endif
@@ -521,6 +539,10 @@ bool IsItemDeactivatedAfterEdit() {
     deactivatedId = nullptr;
     return deactivated;
 }
+void BeginDisabled(bool disabled) {
+    paneDisabled.push_back(disabled || (!paneDisabled.empty() && paneDisabled.back()));
+}
+void EndDisabled() { paneDisabled.pop_back(); }
 #ifdef MODE_PROBE
 // Room for the bindings' one grid.
 ImVec2 GetContentRegionAvail() { return bindingDraw ? ImVec2(300, 300) : ImVec2(); }
@@ -590,13 +612,6 @@ void TextUnformatted(const char* text, const char*) {
             discSearch->otherY = row.y;
     }
 }
-void BeginDisabled(bool disabled) {
-    if (reportPanes || cardProbe || textImages)
-        paneDisabled.push_back(disabled || (!paneDisabled.empty() && paneDisabled.back()));
-}
-void EndDisabled() {
-    if (reportPanes || cardProbe || textImages) paneDisabled.pop_back();
-}
 bool Button(const char* label, const ImVec2&) {
     if (bindingDraw) {
         // (a box's name; its id follows it: sections.cpp bindingBox)
@@ -665,13 +680,14 @@ namespace menu {
 void hint(const char* fmt, ...) {
     const bool mode = modeHelp;
     modeHelp = false;
-    if (!textSources && !mode) return;
+    if (!textSources && !mode && !secondDialogue) return;
     char text[256];
     va_list args;
     va_start(args, fmt);
     vsnprintf(text, sizeof text, fmt, args);
     va_end(args);
     if (mode) printf("mode_help\t%s\n", text);
+    else if (secondDialogue) printf("hint\t%s\n", rowText(text).c_str());
     else textSources->drawn.push_back("hint\t" + rowText(text));
 }
 #else
@@ -956,7 +972,13 @@ void gameTextSetSource(int category, int source, const char* pack) {
     textSources->pack = pack ? pack : "";
 }
 void gtVisitPacks(GtPackVisitor visit, void* user) {
-    if (textSources) visit(user, "listed", "Listed pack");
+    if (textSources || secondDialogue) visit(user, "listed", "Listed pack");
+}
+int gameTextSourceIs(int category, const char* source) {
+    return !strcmp(category == GT_DIALOGUE && secondDialogue ? secondDialogue : "disc", source);
+}
+int secondTextImageFree(void) {
+    return !gameTextSourceIs(GT_DIALOGUE, "image");
 }
 int regionalSubtitlesEnabled(void) { return settingsInt("cutscene_subtitles", 0); }
 void movieVideoSetMode(int) { ++videoModeCalls; }
@@ -1948,6 +1970,14 @@ int main(int argc, char** argv) {
         return pickerLengthProbe(atoi(argv[2]), !strcmp(argv[3], "dialogDone"), argv[4]);
     if (argc == 5 && strcmp(argv[1], "--typed-path") == 0) return typedPathProbe(argv[2], argv[3], argv[4]);
     if (argc > 2 && strcmp(argv[1], "--text-images") == 0) return textImagesProbe(argc - 2, argv + 2);
+    if (argc == 4 && strcmp(argv[1], "--second-language") == 0) {
+        secondDialogue = argv[2];
+        secondPick = argv[3];
+        TextImages images;
+        textImages = &images;
+        drawCategory(menu::LANGUAGE, "Language");
+        return 0;
+    }
     if (argc == 4 && strcmp(argv[1], "--text-sources") == 0) return textSourcesProbe(atoi(argv[2]), argv[3]);
     if (argc > 2 && strcmp(argv[1], "--japanese-discs") == 0) return japaneseDiscsProbe(argc - 2, argv + 2);
     if (argc == 2 && strcmp(argv[1], "--search-recovery") == 0) return searchRecoveryProbe();
@@ -2062,7 +2092,10 @@ int main(int argc, char** argv) {
         int (*setting)();
     } toggles[] = {
         {"--auto-run", "auto_run", pcGameplayAutoRunSetting},
+        {"--battle-music", "battle_music", pcGameplayBattleMusicSetting},
+        {"--deathblow-hints", "deathblow_hints", pcGameplayDeathblowCoachSetting},
         {"--equip-pages", "equip_pages", pcGameplayEquipPagesSetting},
+        {"--menu-comfort", "menu_comfort", pcGameplayMenuComfort},
         {"--party-change", "party_change_anywhere", pcGameplayPartyChangeAnywhereSetting},
     };
     const Toggle* toggle = nullptr;
@@ -2126,7 +2159,8 @@ int main(int argc, char** argv) {
         std::string items;
         for (const std::string& it : entriesOf[i]) items += (items.empty() ? "" : "|") + clean(it);
         std::string section = e.section == menu::AUDIO ? "Audio" :
-                              e.section == menu::CONTROLS ? "Controls" : std::to_string(e.section);
+                              e.section == menu::CONTROLS ? "Controls" :
+                              e.section == menu::BATTLES ? "Battles" : std::to_string(e.section);
         printf("row\t%s\t%s\t%s\t%s\t%s\t%s\n", section.c_str(), clean(e.submenu).c_str(), clean(e.group).c_str(),
                clean(e.label).c_str(), clean(e.keys).c_str(), items.c_str());
     }
@@ -3954,6 +3988,10 @@ def audio_checks(rec: Records, ver: str, check) -> None:
 
     ceiling = [r["submenu"] for r in rows if "audio_latency_max" in r["keys"]]
     check(ceiling == [""], "Audio index: Latency ceiling appears exactly once at the root", repr(ceiling))
+    sound = [r["label"] for r in rows if r["group"] == "Sound"]
+    at = sound.index("Binaural audio") if "Binaural audio" in sound else len(sound)
+    check(sound[at + 1:at + 2] == ["Random battle music"],
+          "Audio index: Random battle music is directly below Binaural", repr(sound))
     output = [r["submenu"] for r in rows if r["label"] == "Output"]
     check(output == [""], "Audio index: Output appears exactly once at the root", repr(output))
     japanese_keys = {"japanese_battle_voices", "japanese_cutscene_audio", "japanese_disc1", "japanese_disc2"}
@@ -3999,6 +4037,7 @@ def controls_checks(rec: Records, ver: str, check) -> None:
         ("", "Controller", "Control scheme", "jp_controls_us" if ver == "us" else "us_controls_jp"),
         ("", "Controller", "Auto-run", "auto_run"),
         ("", "Controller", "Page through equipment", "equip_pages"),
+        ("", "Controller", "Comfort buttons", "menu_comfort"),
         ("", "Controller", "Party change (experimental)", "party_change_anywhere"),
         ("", "Controller", "Controller profile", ""),
         ("", "Controller", "Button symbols", "button_symbols"),
@@ -5797,6 +5836,45 @@ def text_source_checks(exe: Path, work: Path, check) -> None:
               f"{name}: on the disc it shows Disc and no status, and picking Disc sets nothing", repr(got))
 
 
+def second_language_checks(exe: Path, work: Path, check, region: str) -> None:
+    """Simple mode, with one pack and one text image. Choosing either leaves the game's text alone."""
+    ini = work / "second-language.ini"
+    native = "English" if region == "us" else "Japanese"
+    library = {"text_library_0_name": "Saved", "text_library_0_disc1": "saved1.cue", "text_library_0_disc2": "saved2.cue"}
+
+    def play(dialogue: str, second: str, pick: str = ""):
+        seed = {"menu_mode": "simple", "text_second": second, **library}
+        ini.write_text("".join(f"{key}={value}\n" for key, value in seed.items()), encoding="utf-8")
+        result = fx.run([exe, "--second-language", dialogue, pick], 120,
+                        env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if result.returncode:
+            raise fx.Broken(f"second language: exit {result.returncode}\n{result.stdout[-800:]}{result.stderr[-800:]}")
+        lines = [line.split("\t") for line in result.stdout.splitlines()]
+        return ([row[1] for row in lines if row[0] == "preview"],
+                [row[1] for row in lines if row[0] == "option"],
+                [row[1] for row in lines if row[0] == "option" and row[2] == "1"],
+                [row[-1] for row in lines if row[:2] == ["hint", "text_second"]], fx.keys(ini))
+
+    preview, choices, picked, hints, saved = play("disc", "pack:gone")
+    check(any("Select+Triangle" in h and "Ctrl+T" in h for h in hints),
+          "Second language explains the two swap shortcuts", repr(hints))
+    check(preview == picked == ["Off"] and choices == ["Off", "Saved", "Listed pack"]
+          and any("gone" in h for h in hints) and saved.get("text_second") == "pack:gone",
+          "Second language keeps a missing pack by id while showing Off", repr((preview, choices, picked, hints, saved)))
+    preview, choices, picked, hints, saved = play("pack:listed", "pack:listed")
+    check(preview == picked == ["Off"] and choices == ["Off", native, "Saved"]
+          and any("already shows" in h for h in hints) and saved.get("text_second") == "pack:listed",
+          "Second language leaves out the pack already used for dialogue", repr((preview, choices, picked, hints, saved)))
+    preview, choices, picked, _, saved = play("image", "pack:listed", "Off")
+    check(preview == picked == ["Listed pack"] and choices == ["Off", native, "Listed pack"]
+          and not saved.get("text_second"), "Second language leaves out images in use and can be turned off",
+          repr((preview, choices, picked, saved)))
+    saved = play("disc", "pack:listed", "Saved")[-1]
+    check(saved == {**library, "menu_mode": "simple", "text_second": "image",
+                    "text_image1": "saved1.cue", "text_image2": "saved2.cue"},
+          "Second language picks a saved image pair without changing Game text language", repr(saved))
+
+
 def japanese_disc_checks(exe: Path, work: Path, check) -> None:
     """F1 > Audio > Japanese audio, the two discs' rows of the real audioSection. The start folder is /start/; a path
     ending in "1.cue" or "2.cue" is taken as that disc's image (no file is read)."""
@@ -6052,6 +6130,7 @@ def display_fullscreen_checks(exe: Path, work: Path, check) -> None:
 SIMPLE_REQUIRED = {
     ("", "Fullscreen", "fullscreen"), ("", "Resolution", "upscale"), ("", "Interface language", "ui_language"),
     ("", "Game text language", "text_dialogue text_battle text_menus text_names"),
+    ("", "Second language", "text_second text_second_key text_second_button text_swap_key text_swap_button"),
     ("", "Settings mode", ""), ("", "Current disc", ""), ("", "Other disc", "disc2 disc_swap"), ("", "Setup", ""),
     ("", "Horizontal speed", "camera_turn_speed"), ("", "Vertical speed", "camera_tilt_speed"),
     ("", "Battle camera", "battle_camera"),
@@ -6137,7 +6216,7 @@ def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
                   and all(n <= full_sections[name] for name, n in sections.items())
                   and sum(sections.values()) < sum(full_sections.values())
                   and disc_pane[0] == disc_pane[1] != "0" and disc_pane[2] == "Discs and BIOS"
-                  and {"##fullscreen", "##upscale", "##ui_language", "##game-language"} <= controls
+                  and {"##fullscreen", "##upscale", "##ui_language", "##game-language", "##text_second"} <= controls
                   and not {"##field_compass", "##upscale_color", "##scene_render_scale", "##preset"} & controls,
                   f"mode {case}: Simple index, pane controls and section navigation",
                   str({"not in Advanced": sorted(set(routes) - full), "not Simple settings": wrong,
@@ -6264,26 +6343,34 @@ def main() -> int:
         check(reloaded == ["Enhanced", "2", "enhanced", "enhanced", "Enhanced"],
               "Vibration: fresh process previews Enhanced as the sole selection without a click",
               repr(reloaded))
-        for key, label, probe in (("auto_run", "Auto-run", "--auto-run"),
-                                  ("equip_pages", "Page through equipment", "--equip-pages"),
-                                  ("party_change_anywhere", "Party change (experimental)", "--party-change")):
+        controller = ("Controls", "Controller", ("Off", "On"))
+        for key, label, probe, (section, group, names) in (
+                ("auto_run", "Auto-run", "--auto-run", controller),
+                ("equip_pages", "Page through equipment", "--equip-pages", controller),
+                ("menu_comfort", "Comfort buttons", "--menu-comfort", controller),
+                ("party_change_anywhere", "Party change (experimental)", "--party-change", controller),
+                ("deathblow_hints", "Deathblow hints", "--deathblow-hints", ("Battles", "In battle", ("Off", "On"))),
+                ("battle_music", "Random battle music", "--battle-music",
+                 ("Audio", "Sound", ("The game's", "Keep the area's song")))):
+            off, on = names
             spec = rec.specs.get(key, {})
             rows = [row for row in rec.rows if row["keys"] == [key]]
-            check(len(rows) == 1 and rows[0]["section"] == "Controls" and rows[0]["group"] == "Controller"
-                  and rows[0]["label"] == label and rows[0]["items"] == ["Off", "On"],
-                  f"{label}: one Controls > Controller row offers Off|On", repr(rows))
+            check(len(rows) == 1 and rows[0]["section"] == section and rows[0]["group"] == group
+                  and rows[0]["label"] == label
+                  and [item.partition("\x04")[2] or item for item in rows[0]["items"]] == [off, on],
+                  f"{label}: one {section} > {group} row offers {off}|{on}", repr(rows))
             check(spec.get("simple") and spec.get("default") == "0" and spec.get("values") == ["0", "1"],
-                  f"{label}: Simple dropdown defaults to Off", repr(spec))
+                  f"{label}: Simple dropdown defaults to {off}", repr(spec))
             ini = f"{key}.ini"
             (work / ini).write_bytes(b"")
             actual = (records(exe, ini, probe).toggle, fx.keys(work / ini), (work / ini).read_bytes())
-            check(actual == (["Off", "0", "", "", "Off"], {}, b""),
-                  f"{label}: an empty INI previews and selects Off with getter 0 and stays empty", repr(actual))
+            check(actual == ([off, "0", "", "", off], {}, b""),
+                  f"{label}: an empty INI previews and selects {off} with getter 0 and stays empty", repr(actual))
             others_saved = {"field_compass": "2", "vsync_wait": "spin"}
             if key != "auto_run":
                 others_saved["auto_run"] = "1"
             (work / ini).write_text("".join(f"{k}={v}\n" for k, v in others_saved.items()), encoding="utf-8")
-            for value, before, after in (("1", "Off", "On"), ("0", "On", "Off")):
+            for value, before, after in (("1", off, on), ("0", on, off)):
                 written = records(exe, ini, probe, value).toggle
                 lines = [line for line in (work / ini).read_text(encoding="utf-8").splitlines()
                          if line.split("=", 1)[0].strip() == key]
@@ -6296,18 +6383,33 @@ def main() -> int:
                       f"unchanged, and a fresh process previews and selects {after}",
                       f"write: {written}; lines: {lines}; saved: {saved}; reload: {reloaded}")
             presets = [(p["preset"], p["value"]) for p in rec.presets if p["key"] == key]
-            check(presets == [(name, "0") for name in ("Faithful", "Enhanced (Normal Mode)", "Enhanced (Hard Mode)",
-                                                       "Enhanced (Normal Mode, Undub)", "Enhanced (Hard Mode, Undub)")],
-                  f"{label}: Faithful and all four Enhanced presets set Off, none sets On", repr(presets))
-            for name in ("Faithful", "Enhanced (Normal Mode)", "Enhanced (Hard Mode)", "Reset all"):
-                (work / ini).write_text(f"{key}=1\n", encoding="utf-8")
+            enhanced = {"menu_comfort": "1", "battle_music": None, "deathblow_hints": None}.get(key, "0") # (None: the choice stays)
+            enhanced_names = ("Enhanced (Normal Mode)", "Enhanced (Hard Mode)",
+                              "Enhanced (Normal Mode, Undub)", "Enhanced (Hard Mode, Undub)")
+            check(presets == [("Faithful", "0"), *((name, enhanced) for name in enhanced_names if enhanced)],
+                  f"{label}: Faithful sets {off}, the four Enhanced presets "
+                  f"{names[int(enhanced)] if enhanced else 'leave it alone'}, no other preset sets it", repr(presets))
+            # (the Undub presets apply only with the Japanese discs, which this fixture has not)
+            for name, want in (("Faithful", "0"), ("Reset all", "0"),
+                               *((name, enhanced) for name in enhanced_names[:2] if enhanced)):
+                before, shown = "10"[int(want)], names[int(want)]
+                (work / ini).write_text(f"{key}={before}\n", encoding="utf-8")
                 action = ("--reset-all",) if name == "Reset all" else ("--apply-preset", name)
                 records(exe, ini, *action)
                 saved = fx.keys(work / ini).get(key)
                 reloaded = records(exe, ini, probe).toggle
-                check(saved == "0" and reloaded == ["Off", "0", "0", f"{key}=0", "Off"],
-                      f"{label}: {name} saves 0 starting from 1 and a fresh process shows Off",
+                check(saved == want and reloaded == [shown, want, want, f"{key}={want}", shown],
+                      f"{label}: {name} saves {want} starting from {before} and a fresh process shows {shown}",
                       f"saved: {saved}; reload: {reloaded}")
+        battle_rows = [r["keys"] for r in rec.rows if r["section"] == "Battles" and r["group"] == "In battle"]
+        check(any(a == ["deathblow_learning"] and b == ["deathblow_hints"]
+                  for a, b in zip(battle_rows, battle_rows[1:])),
+              "Deathblow hints sits directly below Deathblow learning", repr(battle_rows))
+        ini = "hints-paused.ini"
+        (work / ini).write_text("deathblow_learning=0\ndeathblow_hints=1\n", encoding="utf-8")
+        paused = records(exe, ini, "--deathblow-hints", "0").toggle
+        check(paused == ["On", "1", "1", "deathblow_hints=1", "On"],
+              "At 0% learning Deathblow hints stays On and the disabled combo ignores a click", repr(paused))
         ini = "audio-ceiling.ini"
         (work / ini).write_text("audio_latency=63\naudio_latency_max=187\n", encoding="utf-8")
         audio_draw = records(exe, ini, "--audio-ceiling").audio_draw
@@ -6379,6 +6481,7 @@ def main() -> int:
         typed_path_checks(mode_exe, work, check)
         text_image_checks(mode_exe, work, check)
         text_source_checks(mode_exe, work, check)
+        second_language_checks(mode_exe, work, check, args.ver)
         if args.ver == "us":
             japanese_disc_checks(mode_exe, work, check)
         search_recovery_checks(mode_exe, work, check)

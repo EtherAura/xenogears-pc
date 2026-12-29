@@ -58,6 +58,43 @@ int main() {
     expect(pickedCount(picked) == 0 && picked[0] == 255 && picked[1] == 255 && picked[2] == 255,
            "removing the last pick clears all three slots");
 
+    // Ready-made heroes: anybody, but one form of a character at a time.
+    for (int id = 0; id < CARD_SAVE_MEMBERS; ++id) {
+        const int other = otherForm(id);
+        expect(other < 0 ? id != 2 && id != 6 && id != 9 && id != 10 : otherForm(other) == id && other != id,
+               "Citan and Emeralda have two forms, each the other's");
+        expect(heroEnabled(picked, id), "everybody can go into an empty party");
+    }
+    expect(otherForm(2) == 9 && otherForm(6) == 10, "the forms are paired by character");
+    XgHeroLoadout heroes{};
+    int (&party)[3] = heroes.party.members;
+    for (int& id : party) id = 255;
+    appendPick(party, 9);
+    expect(!heroEnabled(party, 2) && heroEnabled(party, 9) && heroEnabled(party, 6) && heroEnabled(party, 10),
+           "the second form shuts out the first alone");
+    appendPick(party, 6);
+    expect(!heroEnabled(party, 10) && heroEnabled(party, 6) && heroEnabled(party, 0), "and the first form the second");
+    appendPick(party, 0);
+    expect(!heroEnabled(party, 1) && !heroEnabled(party, 2) && heroEnabled(party, 0) && heroEnabled(party, 6) &&
+               heroEnabled(party, 9),
+           "a full party can only lose somebody");
+    for (int k = 0; k < 3; ++k) {
+        heroes.levels[k] = 10 + k;
+        heroes.hand[k].place[XG_HERO_CLOTHES] = 100 + k;
+    }
+    removeHero(heroes, 0);
+    expect(party[0] == 6 && party[1] == 0 && party[2] == 255 && heroes.levels[0] == 11 && heroes.levels[1] == 12 &&
+               heroes.levels[2] == 0,
+           "a level of their own moves with its hero, and the place left over has the party's again");
+    expect(heroes.hand[0].place[XG_HERO_CLOTHES] == 101 && heroes.hand[1].place[XG_HERO_CLOTHES] == 102 &&
+               heroes.hand[2].place[XG_HERO_CLOTHES] == XG_HERO_FITTING,
+           "so does what was chosen by hand");
+    expect(heroEnabled(party, 2) && !heroEnabled(party, 10), "with Citan gone either of the forms can come back");
+    removeHero(heroes, 1);
+    expect(party[0] == 6 && party[1] == 255 && heroes.levels[0] == 11 && heroes.levels[1] == 0 &&
+               heroes.hand[0].place[XG_HERO_CLOTHES] == 101 && heroes.hand[1].place[XG_HERO_CLOTHES] == XG_HERO_FITTING,
+           "removing the last hero takes its own choices along");
+
     std::puts("ui_arena_memberpicktest: ok");
     return 0;
 }

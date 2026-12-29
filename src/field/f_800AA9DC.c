@@ -291,6 +291,14 @@ void initFieldMapScreenPrims(void) {
         p->u3 = 0x80;
         p->v3 = 0xDF;
         p2 = p + 1;
+#ifdef PLATFORM_PC
+        /* The picture is 320 wide and the three quads 384: the last 64 are other
+         * graphics in VRAM, outside the TV's picture but inside a wide one. */
+        if (i == 2) {
+            p->x1 = p->x3 = 0x140;
+            p->u1 = p->u3 = 0x40;
+        }
+#endif
         p->tpage = GetTPage(1, 0, (i << 6) + 0x300, 0x100);
         p->clut = GetClut(0, 0xF6);
         *p2 = *p;

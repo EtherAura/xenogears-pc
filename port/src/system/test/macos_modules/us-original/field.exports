@@ -4,6 +4,7 @@ DollySet
 DollyStop
 EntityMoveCheck0Var0
 createParticleEffect
+dialogWindowVramRects
 fieldCpuTime
 fieldDebugDisable
 fieldDebugPageToggle
@@ -12,8 +13,11 @@ fieldGpuTime
 fieldProfileTimestamp
 fieldSceneState
 fieldVars
+gDialogWindows
 g_currentProjectionMatrix
 g_frameOddOrEven
+g_menuDisabled
+g_menuIdToOpen
 g_padButtonForField
 g_playerControlledActor
 g_totalActors
@@ -44,10 +48,13 @@ padButtonForScriptsPad1
 particleCreationSetup
 particleEditorConfigIndex
 particleVar1
+pcFieldDialogDx
 pcFieldPartyChangeCanSwap
+pcFieldPartyChangeIsFreePlay
 pcFieldWideRoom
 pcMinigameStateHash
 pcSlideEdgeStack
+playerCanRun
 rawFieldDialogBundle
 rawFieldScriptData
 renderCharsDisabled

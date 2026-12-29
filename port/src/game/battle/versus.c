@@ -1289,6 +1289,7 @@ void callGearSwapSprite(s32 slot);
 void createGearLoadingFileRequests(s32 slot);
 void markEnemyDead(u8 slot);
 void clearBattleAnimationData(void);
+u8 getEntityToFace(u8 entity);
 void sampleBattleTerrainHeight(SpriteActorCore* actor);
 extern s32 battlePartyFileMapping[14][2];
 extern sBattleSlotLayout battleSlotLayout[32];
@@ -1547,6 +1548,20 @@ static void exitEnemyGear(u8 slot) {
     pcArenaLog("  player %d exited Gear at slot %d", pcArenaRosterSide(slot) + 1, slot);
 }
 
+/* The loader chose everybody's first target while player 2's party still stood on foot, where a place that no
+ * jump reaches has none. A Gear reaches every Gear, so whoever has none gets one now: the fighter who acts
+ * first could not attack otherwise. (After each turn the game looks for all targets again.) */
+static void findMissingTargets(void) {
+    s32 i;
+
+    for (i = 0; i < 6; i++) {
+        u8* target = &battleVar2->m0_entityMenus[i].m3C_currentTarget;
+        if (*target != 0xFF) continue;
+        *target = getEntityToFace(i);
+        battleVisualEntities[i].m6_direction = getDirectionBetween2BattleEntities(i, *target);
+    }
+}
+
 void pcVersusDeployMirrorGears(void) {
     int slot;
     if (!pcVersusMirror() || !pcVersusGears()) return;
@@ -1554,6 +1569,7 @@ void pcVersusDeployMirrorGears(void) {
         if (pcVersusMirrorSlot(slot) && battleEntities.m0_entities[slot].m0_base.mA0_gearNum < 20 &&
             battleEntities.m0_entities[slot].mA4_gear.m60_hp > 0) boardPartyGear(slot);
     }
+    findMissingTargets();
 }
 
 int pcVersusDeployEnemyGear(int slot) {
@@ -2306,6 +2322,8 @@ void pcVersusBattleSetup(void) {
         /* A story formation can force a substitute Gear party. */
         battleConfigs[requestedBattleConfig * 0x20 + 1] &= ~0x10;
     }
+    /* Some formations would seal Escape for every member at battle load. */
+    if (pcArenaPractice()) battleConfigs[requestedBattleConfig * 0x20 + 1] &= ~0x80;
     if (pcArenaRosterConfig(battleConfigs + requestedBattleConfig * 0x20)) {
         pcVersusMirrorSetup();
         __builtin_memset(enemyGear, 0, sizeof enemyGear);
@@ -2356,6 +2374,15 @@ void pcVersusRosterHideParty(void) {
     }
 }
 
+/* Gear animation 0x4A widens the slot coordinates to 32 bits. The rows
+ * made below can cross zero. Reading a negative coordinate as unsigned
+ * sends the Gear 65536 units away and overflows the collision distance. */
+void pcVersusGearHome(s32* translation, const sBattleVisualEntity* visual) {
+    int versus = pcVersusSession() == PC_VERSUS_IN;
+    translation[0] = versus ? (s16)visual->mA_X : visual->mA_X;
+    translation[2] = versus ? (s16)visual->mC_Z : visual->mC_Z;
+}
+
 static s16 gearPositionInBounds(s32 value, s16 min, s16 max) {
     if (min < max) {
         if (value < min) return min;
@@ -2395,6 +2422,27 @@ static void placeMissingGearPositions(Vec2s16 party, Vec2s16 enemies) {
             gear->vx = gearPositionInBounds(x, stage->m34E_minX, stage->m34C_maxX);
             gear->vy = gearPositionInBounds(z, stage->m350_minZ, stage->m352_maxZ);
         }
+    }
+}
+
+/* startBattleLoader (b_800B7C28.c), before mechaInitForBattle: the movement
+ * tracks and the pieces of weapon trail that all of a battle's Gears share. The
+ * stage's file says how many: 256 and 32 on the story's Gear stages, 96 and 0
+ * on the 28 for fights on foot, which a match offers too. Six Gears use up to
+ * 200 tracks at once. A part that gets none stands still, and a Gear that
+ * appears by growing stays at size 0, which its attack then divides by
+ * (b_800A8B0C.c, op 0x4F). So each party of a match has a Gear stage's share. */
+void pcVersusGearPools(void) {
+    enum { TRACKS = 256, TRAILS = 32 };
+    s32 parties;
+
+    if (pcVersusSession() != PC_VERSUS_IN) return; /* the story's battles, a gauntlet's too: the stage's own */
+    parties = pcVersusMirror() || pcArenaRosterActive() ? 2 : 1;
+    if (battleEnvMechaInitData->m348_trackPoolSize < TRACKS * parties) {
+        battleEnvMechaInitData->m348_trackPoolSize = TRACKS * parties;
+    }
+    if (battleEnvMechaInitData->m34A_trailPoolSize < TRAILS * parties) {
+        battleEnvMechaInitData->m34A_trailPoolSize = TRAILS * parties;
     }
 }
 

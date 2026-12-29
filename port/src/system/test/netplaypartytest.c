@@ -1,6 +1,7 @@
 /* Netplay's party checks and the status line a session's end writes
  * (system/netplay.c): the record check with its member and noted ids, the
- * versus joiner's comparison with the terms, a shared roster's agreement,
+ * versus joiner's comparison with the terms, a host's ready-made heroes at
+ * the level of the party that joins, a shared roster's agreement,
  * and every NP_END_* reason's line. Made-up records and code table, no
  * socket and no disc. */
 #include <stddef.h>
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "card/heroes.h"
 #include "card/party.h"
 #include "card/saves.h"
 #include "common.h"
@@ -152,6 +154,72 @@ static void versusTerms(void) {
     EXPECT(answers(&good, size, XG_PARTY_OK, -1, 2, 0, 7));
 }
 
+/* ---- the host's ready-made heroes, "As the other side" ---- */
+
+/* Their maker (card/heroes.c), here one that notes what it is asked for and gives any party of that level. */
+static XgHeroLoadout asked, refitted;
+static int makes, makerSays;
+const XgHeroTables* xgHeroGameTables(void) {
+    static XgHeroTables tables;
+    return &tables;
+}
+int xgHeroAverageLevel(const XgPartyRecord* party) { return party->m10_characters[0][F(m62_Level)]; }
+void xgHeroRefitParty(const XgHeroTables* t, XgHeroLoadout* loadout) {
+    EXPECT(t == xgHeroGameTables());
+    loadout->hand[1].place[XG_HERO_CLOTHES] = XG_HERO_FITTING;
+    refitted = *loadout;
+}
+int xgHeroMakeLoadout(XgPartyRecord* out, const XgHeroTables* t, const XgHeroLoadout* ask, const uint8_t* names,
+                      XgPartyWhy* why) {
+    EXPECT(t == xgHeroGameTables() && names != NULL);
+    makes++;
+    asked = *ask;
+    memset(why, 0, sizeof *why);
+    if (makerSays != XG_PARTY_OK) return makerSays;
+    *out = makeRecord(2);
+    out->m10_characters[0][F(m62_Level)] = (uint8_t)ask->party.level;
+    return XG_PARTY_OK;
+}
+
+static void followingHeroes(void) {
+    const int size = (int)sizeof(XgPartyRecord);
+    XgPartyRecord theirs = makeRecord(3), byHand = makeRecord(1), mine;
+    XgHeroLoadout chosen = {.party = {{2, 0, XG_PARTY_NONE}, 50}, .levelFrom = XG_HERO_LEVEL_OTHER_SIDE};
+    int member = 77;
+    chosen.hand[1].place[XG_HERO_CLOTHES] = XG_HERO_THING(9);
+    npTestSetCodes(codes);
+    setSession(1, NP_MODE_PARTY, 0, 0, 0);
+    EXPECT(npSetParty(&session, (const uint8_t*)&byHand, size));
+
+    /* a party that is refused: the heroes stay as they were */
+    theirs.m10_characters[2][F(m56_battleCommandLoadout)] = 3;
+    EXPECT(npTestCheckFollowing(&session, &chosen, (const uint8_t*)&theirs, size, &member, &mine) == XG_PARTY_BAD_LOADOUT &&
+           member == 2 && makes == 0 && !memcmp(session.party, &byHand, sizeof byHand));
+    EXPECT(npTestCheckFollowing(&session, &chosen, (const uint8_t*)&theirs, size - 1, &member, &mine) ==
+               XG_PARTY_BAD_HEADER && makes == 0);
+
+    /* each player who joins: made anew from what was chosen, at that party's level, and that is what goes out */
+    static const uint8_t levels[] = {47, 12, 99};
+    theirs = makeRecord(3);
+    for (int i = 0; i < COUNT(levels); i++) {
+        theirs.m10_characters[0][F(m62_Level)] = levels[i];
+        EXPECT(npTestCheckFollowing(&session, &chosen, (const uint8_t*)&theirs, size, &member, &mine) == XG_PARTY_OK &&
+               member == -1 && makes == i + 1);
+        EXPECT(asked.party.level == levels[i] && !memcmp(&asked, &refitted, sizeof asked) &&
+               asked.hand[1].place[XG_HERO_CLOTHES] == XG_HERO_FITTING && asked.party.members[1] == 0);
+        EXPECT(mine.m3_count == 2 && mine.m10_characters[0][F(m62_Level)] == levels[i] && session.partyBytes == size &&
+               !memcmp(session.party, &mine, sizeof mine) &&
+               session.partyHash == npPartyHash((const uint8_t*)&mine, size));
+    }
+
+    /* heroes that cannot be made: the party there is */
+    makerSays = XG_PARTY_BAD_SAVE;
+    XgPartyRecord before = mine;
+    theirs.m10_characters[0][F(m62_Level)] = 30;
+    EXPECT(npTestCheckFollowing(&session, &chosen, (const uint8_t*)&theirs, size, &member, &mine) == XG_PARTY_OK &&
+           !memcmp(&mine, &before, sizeof mine) && !memcmp(session.party, &before, sizeof before));
+}
+
 /* ---- a shared roster ---- */
 
 /* checkRosterAgreement's answer; -2 when it left the member's place as it was. */
@@ -278,6 +346,7 @@ int main(void) {
     makeCodes();
     partyRecords();
     versusTerms();
+    followingHeroes();
     rosterAgreement();
     endLines();
     endMembers();

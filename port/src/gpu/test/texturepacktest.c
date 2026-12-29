@@ -339,10 +339,16 @@ int main(int argc, char** argv) {
         CHECK(texturePackSample(&pg[2],pg[2].request,0,&s));   /* no room lists it: decoded there */
         texturePackStats(&stats); CHECK(stats.pageSync==sync+1 && stats.pageNative==0 && stats.pageWaitUs>0);
         testVblank+=60;   /* later in the room */
-        CHECK(!texturePackSample(&pg[3],pg[3].request,0,&s)); CHECK(!texturePackSample(&pg[3],pg[3].request,0,&s));
+        texturePackDrewLoading();   /* the spoilt pages above were drawn unread: forget them */
+        CHECK(!texturePackSample(&pg[3],pg[3].request,0,&s));
+        CHECK(texturePackDrewLoading() && !texturePackDrewLoading());
+        CHECK(!texturePackSample(&pg[3],pg[3].request,0,&s));
+        CHECK(texturePackDrewLoading()); /* again, even though counted once */
         texturePackStats(&stats); CHECK(stats.pageNative==1 && stats.pageSync==sync+1);
         for (int i=0;i<4000 && !texturePackSample(&pg[3],pg[3].request,0,&s);++i) SDL_Delay(5);
         texturePackStats(&stats); CHECK(stats.pageLoads==4 && stats.pageLoader>=1 && stats.pageNative==1);
+        texturePackDrewLoading(); /* the polls above can have drawn the original */
+        CHECK(texturePackSample(&pg[3],pg[3].request,0,&s) && !texturePackDrewLoading());
         /* bound 0: the original while loading, as before */
         settingsSet("texture_pack_room_wait_ms","0"); texturePackReload(); testField=9;
         pcSpritePackPreload(9,-1); texturePackStats(&stats); CHECK(stats.pagePreloads==1);

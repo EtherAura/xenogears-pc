@@ -52,6 +52,17 @@
  *                           formation, in Blackmoon Forest), n stage n - 1 of
  *                           the list (pcArenaStageId; any other value is 0);
  *                           a match keeps the one it was asked with
+ *   arena_heroes_p1, arena_heroes_p2, arena_heroes_online,
+ *   arena_heroes_gauntlet   the ready-made heroes of a party picker (player 1,
+ *                           player 2, online, the boss gauntlet), as
+ *                           "heroes 50 few 0 1:62 2": whether they or a save
+ *                           are chosen ("save" first), their level, what they
+ *                           carry (none, few, plenty) and three character ids,
+ *                           "-" for nobody, each with a level of their own if
+ *                           any; after them "strong" or "best" for other
+ *                           equipment, "other" (players 1 and 2) or "boss"
+ *                           (the gauntlet) for the level of whom they meet
+ *                           (card/heroes.h xgHeroTextRead)
  * XG_ARENA=1: asked from the start (headless runs).
  * XG_VERSUS=<table>,<config>: a versus battle asked from the start;
  * XG_VERSUS=mirror: a mirror match.
@@ -95,6 +106,7 @@ int pcArenaKeyboardOffered(void); /* the keyboard can play as player 2 (pad.c pa
  * versus battle whose player 2 is not the COM, or a minigame match for two players. pad.c (weak there) then
  * keeps each pad's controller; otherwise the controller played last is pad 1 (xg-zag0g). */
 int pcArenaPad2Playing(void);
+int pcArenaPadsHeld(void); /* a fight is starting behind the menu or its shatter */
 int pcArenaPlayer2Keyboard(void);
 void pcArenaSetPlayer2Keyboard(int on);
 int pcArenaAllGearsSetting(void); /* every Gear in the arena's Gear select */
@@ -168,7 +180,7 @@ enum {
     ARENA_MATCH_VERSUS = 2,
     ARENA_MATCH_MIRROR = 3, /* a versus battle against a copy of the party */
     ARENA_MATCH_ROSTER = 5, /* a player-built enemy roster */
-    ARENA_MATCH_PARTY = 4,  /* party vs party: each player's party from a save (pcArenaMatchStartParty) */
+    ARENA_MATCH_PARTY = 4,  /* party vs party: each player's own party (pcArenaMatchStartParty) */
     ARENA_MATCH_MINIGAME = 6, /* a field minigame (minigame.h): table the minigame, config its terms */
 };
 int pcArenaMatchAvailable(const char** why); /* 0 with why (a sentence) where a match cannot start now */
@@ -176,6 +188,9 @@ int pcArenaGameLoaded(void); /* 1: a game is being played (its party is what a m
 /* The loaded game's current party in order, empty places left out. Returns
  * 1 with a checked record, or 0 with the reason (why may be NULL). */
 int pcArenaGameParty(XgPartyRecord* out, XgPartyWhy* why);
+/* Apply a checked record to a fresh game, rebuilding the Gears from their
+ * saved parts when allowed. */
+void pcArenaPartyFromRecord(const XgPartyRecord* record, int allowGears);
 /* A minigame whose field is Disc 1's alone (minigame.h pcMinigameDisc1): 1 when a match of it can start, with
  * that disc in the drive or its image at hand (it is put in for the match, and the kept game's disc comes back
  * with the kept game); 0 where neither is so: the match is not asked. Every other minigame: 1. */

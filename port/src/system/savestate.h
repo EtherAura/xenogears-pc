@@ -189,6 +189,7 @@ void padStateIo(XgState* s);
 void memoryStateIo(XgState* s);
 void gameplayStateIo(XgState* s);
 void gauntletStateIo(XgState* s);
+void bossLevelStateIo(XgState* s);
 void gameIdStateIo(XgState* s);
 void arenaStateIo(XgState* s);
 void optionsStateIo(XgState* s);
@@ -342,6 +343,13 @@ typedef struct {
     char safePlace[64]; /* numeric-derived place (shown for untrusted slots instead of raw label) */
     int mode, room;    /* where the moment it loads was made (stateMadeIn), as label has it: numbers, so an
                         * untrusted slot has them too */
+    /* Optional unsigned facts beside the file, about the moment pictured even when only its earlier
+     * safe point loads. With no description all are unknown. */
+    int aboutRoom;     /* 0..1023, -1 on the world map or when unknown */
+    int aboutWorld;    /* 1 on the world map, 0 in a room or when unknown */
+    int step;          /* story step, -1 when unknown */
+    int party[3];      /* members 0..10 in party order, -1 for an empty place or when unknown */
+    int level[3];      /* corresponding levels 1..99, 0 for an empty place or when unknown */
     int thumbW, thumbH;
     unsigned char* thumb;
     int otherBuild;        /* saved by another build (an update, a rebuild), or by this build elsewhere (another

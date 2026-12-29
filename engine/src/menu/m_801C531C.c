@@ -6,6 +6,10 @@
  */
 #include "common.h"
 #include "pc_gameid.h"
+#ifdef PLATFORM_PC
+#include "pc_heromenu.h"
+int pcMenuShortcutTake(u8* entry);
+#endif
 #include "pc_retail_heap.h"
 #include "pc_speedup.h"
 #include "menu/menu.h"
@@ -117,6 +121,9 @@ void mainMenuExecute(void) {
         pcTransitionMenuIdle(1); /* Speedup transitions: the menu waits for the player */
         pcSafePoint(pcMenuSafeId(PC_SAFE_SUB_MENU)); /* between frames: a canonical state's place */
         menuDraw();
+#ifdef PLATFORM_PC
+        if (pcMenuShortcutTake(&gMenuContext->m336_menuSelectedEntry)) gMenuContext->m325_menuButton = 4;
+#endif
         switch (gMenuContext->m325_menuButton) {
         case 4:
             ok = 1;
@@ -124,6 +131,12 @@ void mainMenuExecute(void) {
                 ok = 0;
                 playMenuSoundEffect(4);
             }
+#ifdef PLATFORM_PC
+            if (gMenuContext->m336_menuSelectedEntry == 1 && pcHeroMenuOpen()) {
+                ok = 0; /* ready-made heroes have no game to save or load (include/pc_heromenu.h) */
+                playMenuSoundEffect(4);
+            }
+#endif
             if (ok) {
                 gMenuContext->m350_mainMenu->m1192_dimmed = 1;
                 resetCursorState();

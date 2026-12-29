@@ -8,6 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#ifdef __linux__
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 static int checks, failures, driveCalls, scheduled, changeFails;
 #include "test/check.h"
@@ -85,7 +89,7 @@ static int saveCue(const char* path, const char* text) {
 }
 /* A .pbp of the US discs 1 and 2 (container.c has the layout): a PSTITLEIMG000000 of two discs, each a PSISOIMG0000
  * of one data track, the fixture's 80 sectors as 5 blocks of 16 stored whole. Leaves the image as disc 2's. */
-static int savePbp(const char* path) {
+static int savePbpRegion(const char* path, int jp) {
     enum { PSAR = 0x10000, FIRST = 0x8000, EACH = 0x130000, BLOCK = 16 * 2352, BYTES = PSAR + FIRST + 2 * EACH };
     static const uint8_t sync[12] = {0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0};
     static const uint8_t toc[4][10] = {
@@ -112,13 +116,117 @@ static int savePbp(const char* path) {
             put32(iso + 0x4000 + 32 * b, b * BLOCK);
             put32(iso + 0x4000 + 32 * b + 4, BLOCK);
         }
-        fixture(1 + d, 0);
+        fixture(1 + d, jp);
         memcpy(image, sync, sizeof sync); /* the reader looks for it in a disc's first sector */
         memcpy(iso + 0x100000, image, sizeof image);
     }
     int ok = SDL_SaveFile(path, file, BYTES);
     free(file);
     return ok;
+}
+static int savePbp(const char* path) {
+    return savePbpRegion(path, 0);
+}
+/* Patch the last 4 bytes of `buf` so SDL_crc32(0, buf, len) equals `target` (for synthetic release=1 fixtures). */
+static void forgeCrc32(uint8_t* buf, size_t len, uint32_t target) {
+    uint32_t c = ~SDL_crc32(0, buf, len - 4);
+    uint32_t u = ~target;
+    for (int i = 0; i < 32; i++)
+        u = u & 0x80000000u ? ((u ^ 0xEDB88320u) << 1) | 1u : (u << 1);
+    put32(buf + len - 4, u ^ c);
+}
+static void markReleaseJp1(void) {
+    uint8_t table[CD_FILE_TABLE_BYTES];
+    for (int i = 0; i < 16; i++)
+        memcpy(table + i * 2048, sector(24 + i), 2048);
+    forgeCrc32(table, sizeof table, 0xbf42cc5du);
+    memcpy(sector(39) + 2044, table + sizeof table - 4, 4);
+    forgeCrc32(sector(40), CD_DIRECTORY_BYTES, 0xcb8f1e5bu);
+}
+static int androidImagesChecks(const char* dir, const char* nonProcGame) {
+    char found[256];
+    SDL_Environment* env = SDL_GetEnvironment();
+    /* Bad, empty or closed descriptor lists never match and never walk /proc/self/ (xg-upqh). */
+    const char* bad[] = {"", ",", ",,,", "abc", "0", "00", "-5", "+5", " 5", "5 ", "65536",
+                         "99999999999999999999999999", "60099", "x,-1,,60099"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        CHECK(SDL_SetEnvironmentVariable(env, "XG_ANDROID_IMAGES", bad[i], true));
+        CHECK(!cdFindImageBeside("/proc/self/fd/0", "JP", 1, found, sizeof found));
+        CHECK(!cdFindReleaseBeside("/proc/self/fd/0", "JP", 1, found, sizeof found));
+    }
+    CHECK(SDL_UnsetEnvironmentVariable(env, "XG_ANDROID_IMAGES"));
+#ifdef __linux__
+    char pJp1Mod[1200], pJp1Rel[1200], pJp2[1200], pJpPbp[1200], pUsPbp[1200], list[256], want[64];
+    snprintf(pJp1Mod, sizeof pJp1Mod, "%s/andr_jp1_mod.bin", dir);
+    snprintf(pJp1Rel, sizeof pJp1Rel, "%s/andr_jp1_rel.bin", dir);
+    snprintf(pJp2, sizeof pJp2, "%s/andr_jp2.bin", dir);
+    snprintf(pJpPbp, sizeof pJpPbp, "%s/andr_jp_both.pbp", dir);
+    snprintf(pUsPbp, sizeof pUsPbp, "%s/andr_us_both.pbp", dir);
+    fixture(1, 1);
+    CHECK(save(pJp1Mod));
+    fixture(1, 1);
+    markReleaseJp1();
+    CHECK(save(pJp1Rel));
+    fixture(2, 1);
+    CHECK(save(pJp2));
+    CHECK(savePbpRegion(pJpPbp, 1));
+    CHECK(savePbpRegion(pUsPbp, 0));
+
+    int fdJp1Mod = open(pJp1Mod, O_RDONLY | O_CLOEXEC);
+    int fdJp1Rel = open(pJp1Rel, O_RDONLY | O_CLOEXEC);
+    int fdJp2 = open(pJp2, O_RDONLY | O_CLOEXEC);
+    int fdJpPbp = open(pJpPbp, O_RDONLY | O_CLOEXEC);
+    int fdUsPbp = open(pUsPbp, O_RDONLY | O_CLOEXEC);
+    CHECK(fdJp1Mod > 0 && fdJp1Rel > 0 && fdJp2 > 0 && fdJpPbp > 0 && fdUsPbp > 0);
+
+    /* Mixed raw images with garbage, closed FDs and duplicates: region, disc, release-only, and non-/proc/ isolation. */
+    snprintf(list, sizeof list, ",abc,60099,%d,%d,%d,0%d,%d,-3,65536", fdUsPbp, fdJp1Mod, fdJp1Rel, fdJp1Mod, fdJp2);
+    CHECK(SDL_SetEnvironmentVariable(env, "XG_ANDROID_IMAGES", list, true));
+
+    snprintf(want, sizeof want, "/proc/self/fd/%d", fdJp1Mod);
+    CHECK(cdFindImageBeside("/proc/self/fd/0", "JP", 1, found, sizeof found) && !strcmp(found, want));
+    snprintf(want, sizeof want, "/proc/self/fd/%d", fdJp2);
+    CHECK(cdFindImageBeside("/proc/self/fd/0", "JP", 2, found, sizeof found) && !strcmp(found, want));
+    /* Release-only skips the mod JP Disc 1 and finds the unpatched release JP Disc 1 listed after it. */
+    snprintf(want, sizeof want, "/proc/self/fd/%d", fdJp1Rel);
+    CHECK(cdFindReleaseBeside("/proc/self/fd/0", "JP", 1, found, sizeof found) && !strcmp(found, want));
+    CHECK(!cdFindReleaseBeside("/proc/self/fd/0", "JP", 2, found, sizeof found));
+
+    /* Multi-disc container (.pbp): Disc 1 is /proc/self/fd/N, Disc 2 is /proc/self/fd/N#2 (also from a #2 image). */
+    snprintf(want, sizeof want, "/proc/self/fd/%d", fdUsPbp);
+    CHECK(cdFindImageBeside("/proc/self/fd/0", "US", 1, found, sizeof found) && !strcmp(found, want));
+    snprintf(want, sizeof want, "/proc/self/fd/%d#2", fdUsPbp);
+    CHECK(cdFindImageBeside("/proc/self/fd/0", "US", 2, found, sizeof found) && !strcmp(found, want));
+    snprintf(list, sizeof list, "%d", fdJpPbp);
+    CHECK(SDL_SetEnvironmentVariable(env, "XG_ANDROID_IMAGES", list, true));
+    snprintf(want, sizeof want, "/proc/self/fd/%d", fdJpPbp);
+    CHECK(cdFindImageBeside("/proc/self/fd/999#2", "JP", 1, found, sizeof found) && !strcmp(found, want));
+    snprintf(want, sizeof want, "/proc/self/fd/%d#2", fdJpPbp);
+    CHECK(cdFindImageBeside("/proc/self/fd/999#2", "JP", 2, found, sizeof found) && !strcmp(found, want));
+
+    /* Too-small output buffer fails safely rather than returning a truncated /proc/self/fd/ path. */
+    CHECK(!cdFindImageBeside("/proc/self/fd/0", "JP", 1, found, 8));
+    CHECK(!cdFindImageBeside("/proc/self/fd/0", "JP", 1, found, 0));
+    CHECK(!cdFindImageBeside("/proc/self/fd/0", "JP", 1, NULL, 64));
+
+    /* Non-/proc/ filesystem images never consult XG_ANDROID_IMAGES (nothing changes on desktop systems). */
+    snprintf(list, sizeof list, "%d", fdUsPbp);
+    CHECK(SDL_SetEnvironmentVariable(env, "XG_ANDROID_IMAGES", list, true));
+    CHECK(!cdFindImageBeside(nonProcGame, "US", 2, found, sizeof found));
+
+    /* Original descriptors' positions remain untouched. */
+    CHECK(lseek(fdJp1Mod, 0, SEEK_CUR) == 0 && lseek(fdJp1Rel, 0, SEEK_CUR) == 0 && lseek(fdJp2, 0, SEEK_CUR) == 0 &&
+          lseek(fdJpPbp, 0, SEEK_CUR) == 0 && lseek(fdUsPbp, 0, SEEK_CUR) == 0);
+    CHECK(close(fdJp1Mod) == 0 && close(fdJp1Rel) == 0 && close(fdJp2) == 0 && close(fdJpPbp) == 0 &&
+          close(fdUsPbp) == 0);
+    CHECK(SDL_UnsetEnvironmentVariable(env, "XG_ANDROID_IMAGES"));
+    CHECK(SDL_RemovePath(pJp1Mod) && SDL_RemovePath(pJp1Rel) && SDL_RemovePath(pJp2) && SDL_RemovePath(pJpPbp) &&
+          SDL_RemovePath(pUsPbp));
+#else
+    (void)dir;
+    (void)nonProcGame;
+#endif
+    return 0;
 }
 static int textIndex(const char* path, CdImageInfo* info, char* why, size_t size) {
     uint8_t table[CD_FILE_TABLE_BYTES], dirs[CD_DIRECTORY_BYTES];
@@ -984,8 +1092,10 @@ int main(int argc, char** argv) {
     CHECK(!cdFindReleaseBeside(game, "US", 1, found, sizeof found));
     CHECK(!cdFindImageBeside("", "JP", 1, found, sizeof found) && !cdFindImageBeside(NULL, "JP", 1, found, sizeof found));
     /* An image picked as an open file (Android: /proc/self/fd/N) has no folder to search: walking
-     * /proc/self (its root is /) never ended (xg-upqh). */
+     * /proc/self (its root is /) never ended (xg-upqh). With XG_ANDROID_IMAGES it searches the
+     * descriptors the Android loader opened from the player's disc folder instead. */
     CHECK(!cdFindImageBeside("/proc/self/fd/0", "JP", 1, found, sizeof found));
+    if (androidImagesChecks(dir, game) != 0) return 1;
     if (crowdChecks(dir) != 0) return 1;
     /* Patched images of several presets in one folder (findOther): the other disc of the same preset, both ways,
      * though another preset's comes first in name order; no such image, the folder's search as before; an explicit

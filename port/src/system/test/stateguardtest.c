@@ -474,7 +474,8 @@ static void chainChecks(const StateSchema* s) {
         const char* what;
     } wrong[] = {{HEAP + BLOCK, "a block that is its own next"},
                  {HEAP + 8, "a next block before the memory's start"},
-                 {HEAP + BLOCK2 + 4, "a misaligned next block"},
+                 {HEAP + BLOCK2 + 4, "a next block 4 bytes into the one there"},
+                 {HEAP + BLOCK2 + 2, "a misaligned next block"},
                  {HEAP + HEAP_SIZE + 64, "a next block past the memory's end"},
                  {0, "a chain without an end"},
                  {DATA, "a next block in a module's memory"},
@@ -490,6 +491,31 @@ static void chainChecks(const StateSchema* s) {
     progSound(st, PAIR);
     progPut(st->data + FIRST, 0, 8);
     check(!guard(st, s, 1), "no first block");
+
+    /* a block cut at a multiple of 4: that alone is sound */
+    static const struct {
+        int off, end;
+        const char* what;
+    } cut[] = {{0, 4, "a cut that moves the memory's end off its multiple of 8"},
+               {2, 6, "a cut at no multiple of 4"},
+               {0, HEAP_SIZE, "a cut whose rest is longer than the memory"},
+               {0, -32, "a cut whose rest ends before it starts"},
+               {-24, 0, "a cut that starts the next block in this one's header"}};
+    for (size_t i = 0; i < sizeof cut / sizeof cut[0]; i++) {
+        progSound(st, RANGED);
+        progCut(st, cut[i].off, cut[i].end);
+        error[0] = 0;
+        check(!guard(st, s, 1) && error[0], cut[i].what);
+    }
+    progSound(st, RANGED);
+    progCut(st, 0, 0);
+    progPut(st->heap + CUT_PAIRS + 8, HEAP + CUT_PAIRS + 16, 8);
+    progPut(st->heap + CUT_PAIRS + 24, 0xDEAD0000, 8);
+    progPut(st->data + PTR, HEAP + CUT_PAIRS + 16, 8);
+    check(guard(st, s, 1), "a cut block and what was made behind it");
+    check(takenOut() == 1 && progGet(st->heap + CUT_PAIRS + 8) == HEAP + CUT_PAIRS + 16 &&
+              progGet(st->heap + CUT_PAIRS + 24) == 0 && progGet(st->data + PTR) == HEAP + CUT_PAIRS + 16,
+          "behind a cut each word is held as anywhere");
     progSound(st, PAIR);
     progPut(st->heap + BLOCK2 + 32, 0xDEAD0000, 8); /* the end's own word */
     check(guard(st, s, 1) && takenOut() == 1 && progGet(st->heap + BLOCK2 + 32) == 0, "the end block's next: taken out");

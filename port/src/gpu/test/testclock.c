@@ -77,12 +77,11 @@ void pcTextImageUploaded(const void* data, int bytes) {
     (void)bytes;
 }
 
-/* The settings menu (system/uihooks.h): none here, so no performance overlay
- * over the present pass's corner note (present.c). */
+/* The performance panel stands over the game only when a test asks. */
+int testPanel;
 int diagnosticsOverlayText(char* out, int size) {
-    (void)out;
-    (void)size;
-    return 0;
+    if (!testPanel) return 0;
+    return SDL_snprintf(out, size, "Frame time\nGPU time\n") > 0;
 }
 
 /* No start of the game either (system/startnotes.h). */

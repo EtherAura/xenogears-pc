@@ -58,7 +58,9 @@ sMonsterTurnDisplay previousEntityTurn;
 static int primAdds;
 void pcArenaLog(const char* fmt, ...) { (void)fmt; }
 unsigned int hwVSyncCount(void) { return 0; }
-int pcVersusMirror(void) { return 1; }
+static int versusMirror = 1;
+static int versusGears;
+int pcVersusMirror(void) { return versusMirror; }
 int pcVersusPartyMatch(void) { return 0; }
 static int rosterActive; /* a custom match is on */
 int pcArenaRosterActive(void) { return rosterActive; }
@@ -66,7 +68,7 @@ int pcArenaRosterMixed(void) { return 0; }
 int pcArenaRosterCallGear(void) { return 0; }
 int pcArenaRosterStartInGear(void) { return 0; }
 int pcArenaMatchGear(int actions) { (void)actions; return 0; }
-int pcVersusGears(void) { return 0; }
+int pcVersusGears(void) { return versusGears; }
 const u8* pcVersusPartyRecord(int side) { (void)side; return NULL; }
 int pcVersusStage(u8 party[3], u8 places[3]) { (void)party, (void)places; return -1; }
 int pcVersusPrivateSelection(void) { return 0; }
@@ -79,6 +81,27 @@ u16 bitmaskCharacterCheck(u16 m, u8 i) { return (u16)(m & (1u << (i & 15))); }
 void initPartyBattleStats(void) {}
 
 #include "../mirror.c"
+
+static int phase2Calls;
+static unsigned int phase2GearMask;
+static int applySavedGearsCalls;
+static s32 savedGearHp[20];
+
+void pcVersusApplySavedGears(const XgPartyRecord* party) {
+    int i;
+    (void)party;
+    applySavedGearsCalls++;
+    for (i = 0; i < 20; i++) gameState.m978_gears[i].m60_hp = savedGearHp[i];
+}
+
+void batteLoaderPhase2_1(void) {
+    int i;
+    phase2Calls++;
+    phase2GearMask = 0;
+    for (i = 0; i < 6; i++) {
+        if (battleEntities.m0_entities[i].m15A_flags & 0x80) phase2GearMask |= 1u << i;
+    }
+}
 
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); failures++; } } while (0)
@@ -191,6 +214,96 @@ static void reviveCases(void) {
     isBattleSlotFilled = savedSlots;
 }
 
+/* Opening ATB waits in Party vs party with Start in Gear: during batteLoaderPhase2_1(),
+ * player 2's fighters that will board a working Gear must have m15A_flags & 0x80 set, then
+ * cleared again until pcVersusDeployMirrorGears() boards them. Plain Mirror match, mixed
+ * teams, and Start in Gear off stay untouched. */
+static void gearStartWaitCases(void) {
+    static u8 dummySetup[8];
+    int i;
+
+    for (i = 0; i < 19; i++) battleCommandsSetups[i] = dummySetup;
+
+    /* Reset party-vs-party fixture: P1 slot 0 in Gear; P2 slots 3 (working Gear), 4 (no Gear), 5 (0-HP Gear). */
+    memset(&battleEntities, 0, sizeof battleEntities);
+    memset(&isBattleSlotFilled, 0, sizeof isBattleSlotFilled);
+    memset(&gameState, 0, sizeof gameState);
+    memset(p2Record, 0, sizeof p2Record);
+    memset(p2Party, 0, sizeof p2Party);
+    memset(savedGearHp, 0, sizeof savedGearHp);
+    savedGearHp[0] = 5000;
+    savedGearHp[1] = 0;
+
+    battleCharacters[0] = 0;
+    battleCharacters[1] = 0x7F;
+    battleCharacters[2] = 0x7F;
+    battleEntities.m0_entities[0].m15A_flags = 0x80;
+    isBattleSlotFilled.m0_isBattleSlotFilled[0] = 1;
+    isBattleSlotFilled.m0_isBattleSlotFilled[3] = 1;
+    isBattleSlotFilled.m0_isBattleSlotFilled[4] = 1;
+    isBattleSlotFilled.m0_isBattleSlotFilled[5] = 1;
+
+    p2Count = 3;
+    p2Record[PC_PARTY_MEMBERS + 0] = 0;
+    p2Record[PC_PARTY_MEMBERS + 1] = 1;
+    p2Record[PC_PARTY_MEMBERS + 2] = 2;
+    p2Party[0].mA0_gearNum = 0;
+    p2Party[0].m56_battleCommandLoadout = 0;
+    p2Party[1].mA0_gearNum = 0xFF;
+    p2Party[1].m56_battleCommandLoadout = 1;
+    p2Party[2].mA0_gearNum = 1;
+    p2Party[2].m56_battleCommandLoadout = 2;
+
+    /* 1. Party vs party + Start in Gear: only slot 3 boards among P2 (plus P1 slot 0), cleared afterwards. */
+    mirrorOn = 1;
+    partyOn = 1;
+    versusMirror = 1;
+    versusGears = 1;
+    phase2Calls = 0;
+    phase2GearMask = 0;
+    applySavedGearsCalls = 0;
+    pcVersusBattleLoaded();
+    CHECK(applySavedGearsCalls == 1);
+    CHECK(phase2Calls == 1);
+    CHECK(phase2GearMask == ((1u << 0) | (1u << 3)));
+    CHECK((battleEntities.m0_entities[0].m15A_flags & 0x80) != 0);
+    CHECK((battleEntities.m0_entities[3].m15A_flags & 0x80) == 0);
+    CHECK((battleEntities.m0_entities[4].m15A_flags & 0x80) == 0);
+    CHECK((battleEntities.m0_entities[5].m15A_flags & 0x80) == 0);
+
+    /* 2. Party vs party without Start in Gear: P2 stays on foot during batteLoaderPhase2_1(). */
+    versusGears = 0;
+    phase2Calls = 0;
+    phase2GearMask = 0;
+    pcVersusBattleLoaded();
+    CHECK(phase2Calls == 1);
+    CHECK(phase2GearMask == (1u << 0));
+
+    /* 3. Mixed teams (pcVersusMirror() == 0): P2 stays on foot during batteLoaderPhase2_1(). */
+    versusMirror = 0;
+    versusGears = 1;
+    phase2Calls = 0;
+    phase2GearMask = 0;
+    pcVersusBattleLoaded();
+    CHECK(phase2Calls == 1);
+    CHECK(phase2GearMask == (1u << 0));
+
+    /* 4. Plain Mirror match (partyOn == 0): batteLoaderPhase2_1() is not called; waits copy from P1 unchanged. */
+    partyOn = 0;
+    versusMirror = 1;
+    versusGears = 1;
+    isBattleSlotFilled.m24_battleSlotStatusVar0[0] = 75;
+    isBattleSlotFilled.m3A_numTicksBeforeReady[0] = 1;
+    isBattleSlotFilled.m24_battleSlotStatusVar0[3] = 0;
+    isBattleSlotFilled.m3A_numTicksBeforeReady[3] = 0;
+    phase2Calls = 0;
+    pcVersusBattleLoaded();
+    CHECK(phase2Calls == 0);
+    CHECK(isBattleSlotFilled.m24_battleSlotStatusVar0[3] == 75);
+    CHECK(isBattleSlotFilled.m3A_numTicksBeforeReady[3] == 1);
+    CHECK((battleEntities.m0_entities[3].m15A_flags & 0x80) == 0);
+}
+
 int main(void) {
     static OTag ot[8];
 
@@ -255,6 +368,7 @@ int main(void) {
     CHECK(1);
 
     reviveCases();
+    gearStartWaitCases();
 
     printf("mirrorstatictest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

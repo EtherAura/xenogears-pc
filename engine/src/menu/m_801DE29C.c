@@ -8,7 +8,9 @@
 #include "main/memory.h"
 #include "main/game_state.h"
 #include "main/dialog.h"
+#include "pc_comfort.h"
 #include "pc_gameplay.h"
+#include "pc_pad.h"
 
 extern u8 equipMenuLabelConfig[];  /* equip menu label config, 6 bytes per slot */
 extern s32 equipMenuCursorY[];
@@ -542,6 +544,7 @@ void setupEquipItemDescription(s32 kind, s32 page, s32 index, u8 isSlot, u8 isGe
     s32 i;
     RECT rect;
 
+    PC_ONLY(pcComfortHintClear());
     cat = 0;
     page = equipCandidateIds[index + page];
     if (current) {
@@ -770,6 +773,7 @@ void runEquipMenu(u8 slot, u8 arg1, u8 isGear) {
             prevKind = kind;
             prevSlot = slot;
         }
+        PC_ONLY(pcComfortEquipHint(slot, listMode));
         if (boxes) {
             iniMenuContext364And380(2, 0x94, 0xA, 0x94, 0x74, 0, 1, 4, 1);
             iniMenuContext364And380(3, 0x6C, 0x87, 0xC4, 0x48, 0, 1, 4, 0);
@@ -792,6 +796,28 @@ void runEquipMenu(u8 slot, u8 arg1, u8 isGear) {
             gMenuContext->m325_menuButton = 4;
         }
         if (!listMode) {
+            /* Square puts the strongest weapon owned into use, from any row of the page */
+            if (pcGameplayMenuComfort() && gMenuContext->m325_menuButton == pcPadMenuSquare()) {
+                u8 strongest = pcComfortStrongestWeapon(slot, gear);
+                if (strongest == 0) {
+                    playMenuSoundEffect(4);
+                } else {
+                    u8 member = gMenuContext->m33C_drawFlags->m30_partyMemberId[slot];
+                    backupEquipment(slot, gear); /* the swap returns the weapon backed up here to the inventory */
+                    if (!gear) {
+                        gameState.m26C_party[member].m6A_weaponModifier[0] = strongest;
+                    } else {
+                        gameState.m978_gears[gameState.m26C_party[member].mA0_gearNum].mC_weapon[0] = strongest;
+                    }
+                    swapEquippedItem(slot, 0, 0, gear);
+                    backupEquipment(slot, gear);
+                    prevSlot = 0xFF;
+                    prevPos = 0xFF;
+                    redraw = 1;
+                    described = 0;
+                    playMenuSoundEffect(2);
+                }
+            }
             switch (gMenuContext->m325_menuButton) {
             case 5:
                 cont = 0;
@@ -931,6 +957,7 @@ void runEquipMenu(u8 slot, u8 arg1, u8 isGear) {
             }
         }
     } while (cont);
+    PC_ONLY(pcComfortHintClear());
     disableDraw428();
     freeMenuPointerGlyph(0);
 }

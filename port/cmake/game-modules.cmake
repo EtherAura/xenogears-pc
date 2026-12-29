@@ -56,10 +56,15 @@ if(WIN32)
     list(APPEND XG_GAME_OPTIONS -DEnterCriticalSection=psxEnterCriticalSection)
 endif()
 
+# The pending menu button belongs to the host. Module data would be reset
+# when the menu loads, and would go into save states.
+set(XG_MENU_SHORTCUT "${CMAKE_CURRENT_SOURCE_DIR}/src/game/menu/shortcut.c")
+
 # port/src/game/<module>/*.c: C versions of the game's hand-written assembly,
 # compiled like the game C and linked into that module.
 function(xg_game_objects module)
     file(GLOB XG_PORT_GAME_${module} CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/game/${module}/*.c")
+    list(REMOVE_ITEM XG_PORT_GAME_${module} "${XG_MENU_SHORTCUT}")
     add_library(game_${module} OBJECT ${XG_SOURCES_${module}} ${XG_PORT_GAME_${module}})
     target_include_directories(game_${module} PRIVATE "${XG_GAME_ROOT}/include")
     target_compile_definitions(game_${module} PRIVATE PLATFORM_PC VERSION_${XG_VERSION} _LANGUAGE_C)

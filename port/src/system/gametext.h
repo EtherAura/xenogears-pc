@@ -65,6 +65,9 @@ void gameTextSetSource(int category, int source, const char* pack); /* and setti
 /* Apply one choice to every category, word pictures and movie subtitles. */
 void gameTextSetLanguage(int source, const char* pack);
 int gameTextLanguage(void); /* source, or -1 for a custom combination */
+/* Exchange the dialogue's source with secondTextSource(). On Custom only the
+ * categories following dialogue move. Zero if a setting is locked. */
+int gameTextSwapLanguage(const char* second);
 /* The game's discs are a translation's (cd/verify.h CdImageInfo: its name and language) or not (NULL): the first
  * time a translation's start the game, or are chosen to, the game's text becomes the disc's and the movie captions
  * its language's (shown where its movies have no subtitles of their own); later choices stay. Other discs give back
@@ -90,6 +93,35 @@ void gameTextSetPictures(int category, int on);
 /* The category's source is a pack: its opt-ins (pack.ini: print=, windows=). */
 typedef struct GtLayout GtLayout;
 int gameTextPackLayout(int category, GtLayout* out);
+
+/* ---- the line a window shows, for the second language (secondtext.c) ------------------------ */
+
+/* The table a line stands in. */
+enum { SECOND_ROOM, SECOND_BATTLE, SECOND_PLACE };
+/* The line that begins at `start`, as the game's printer was given it: its number in the table and which one,
+ * or -1: the port's own text, one whose place several lines share, or one given in another run (a state's). */
+int gameTextLineAt(const uint8_t* start, int* table);
+/* As gameTextLineAt, using the script line recorded for `window` at `start` when known (handles shared offsets
+ * and identical pack lines in separate windows). */
+int gameTextWindowLine(const void* window, const uint8_t* start, int* table);
+/* A plain text window keeps only the printer's position. Its latest start,
+ * or NULL if forgotten. A smaller age means it opened more recently. */
+const uint8_t* gameTextWindowStart(const void* window, int* age);
+/* The start of the line the printer stands in at `at` (resting: at its end), for a window whose own is forgotten (a
+ * state was loaded since), or NULL where that is not certain. */
+const uint8_t* gameTextStartAround(const uint8_t* at, int resting);
+/* What is noted of the open windows and their lines is in no state. Photo mode goes back to the moment it opened at:
+ * the notes of that moment, kept and put back. */
+void gameTextNotesKeep(void);
+void gameTextNotesBack(void);
+/* The waits and closes of the text at `start`, up to its first close; in *before those the printer is behind,
+ * where it stands at `at`. One it rests at is not behind it yet. */
+int gameTextWaits(const uint8_t* start, const uint8_t* at, int resting, int* before);
+/* The lines with something on them under a window's row `last` (0: its first), on the page the text at `start` ends
+ * with: the window shows `rows` lines, the last ones of a longer page. */
+int gameTextLinesUnder(const uint8_t* start, int rows, int last);
+/* The category's text comes from this source now ("disc", "other", "image", "pack:<id>"). */
+int gameTextSourceIs(int category, const char* source);
 
 /* Inside the text system (gametext.c), for gametext_picture.c. */
 typedef struct GtImage GtImage;
@@ -183,7 +215,7 @@ int gtFontWide(const GtFont* font, int index);
 /* The widths the image's own code gives its font's glyphs, set in `font` (parsed from gtImageFont). */
 void gtImageFontWidths(const GtImage* image, GtFont* font);
 
-/* gametext.c lends the second reader a field table or a pack. For a pack,
+/* gametext.c lends the second reader a dialogue table or a pack. For a pack,
  * image and font give its default names. Free owned after reading. */
 typedef struct {
     GtImage* image;
@@ -193,12 +225,13 @@ typedef struct {
     GtTable table;
     uint8_t* owned;
     const GtPack* pack;
+    const char* packText;
     GtImage* otherImage;
     const GtFont* otherFont; /* optional fallback for a pack's letters */
     GtImage* textImage;
     const GtFont* textFont; /* already loaded, for picture comparison */
 } GtSecondSource;
-SecondReason gtSecondSource(const char* source, int disc, int room, GtSecondSource* out);
+SecondReason gtSecondSource(const char* source, int disc, int room, int table, int line, GtSecondSource* out);
 
 /* Source font slots: 0 the other release's, 1 a text image's, 2.. packs'.
  * Encoded text keeps immutable glyph snapshots across slot changes. */

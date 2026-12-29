@@ -4,6 +4,7 @@
 #include "savestate.h"
 
 extern int portSceneReplayActive(void) __attribute__((weak));
+extern int portDebugMenuActive(void) __attribute__((weak));
 extern int netplayActive(void) __attribute__((weak));
 extern int stateKept(void) __attribute__((weak));
 
@@ -16,6 +17,7 @@ static int reached;
 
 static int playingStory(void) {
     return !(portSceneReplayActive && portSceneReplayActive()) &&
+           !(portDebugMenuActive && portDebugMenuActive()) &&
            !(netplayActive && netplayActive()) && !(stateKept && stateKept());
 }
 

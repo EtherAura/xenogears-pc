@@ -67,6 +67,7 @@ void transitionSpeedSetChosen(int on); /* saved */
 /* battlespeed.c's vblank: HW_GAME_SPEED_MAX inside a marked stretch with the
  * setting on, else 1. */
 int transitionSpeedWanted(void);
+int transitionBattleActive(void); /* through setup, even at 1x */
 /* Every mark off (reset.c: a soft reset never reaches the game's own ends). */
 void transitionSpeedReset(void);
 

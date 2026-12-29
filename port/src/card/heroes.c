@@ -23,6 +23,8 @@ enum { FEI, ELLY, CITAN, BART, BILLY, RICO, EMERALDA, CHU_CHU, MARIA, CITAN_SWOR
 
 #define LEVEL_MAX 99
 #define EMERALDA_GROWS_UP 60 /* the last level the adult Emeralda grew as the child */
+#define STRONGER 15 /* levels ahead of the story, for XG_HERO_STRONGER */
+#define LATE_MOVES 60 /* a party's level when the story sets game flag 0x4000, which the last moves wait for */
 
 /* Whose record a hero starts from, the level that record is at, and the Gear.
  * The new game's records and abilities of the second forms (9 and 10) are
@@ -95,6 +97,9 @@ static int unpackLevels(uint8_t out[XG_HERO_LEVEL_BYTES], const uint8_t* bundle,
 int xgHeroTablesInit(XgHeroTables* t, const uint8_t* game, size_t gameSize, const uint8_t* bundle, size_t bundleSize) {
     t->ready = 0;
     t->haveEquipment = 0;
+    t->haveGear = 0;
+    memset(t->names, 0, sizeof(t->names));
+    memset(t->gearNames, 0, sizeof(t->gearNames));
     if (game == NULL || gameSize < XG_HERO_GAME_BYTES || !unpackLevels(t->levels, bundle, bundleSize)) return 0;
     int64_t sum = 0;
     for (int i = 0; i < LEVEL_MAX; i++) {
@@ -129,6 +134,35 @@ int xgHeroParty(int members[XG_PARTY_MEMBERS], int* why) {
     memcpy(members, packed, sizeof(packed));
     *why = XG_HERO_PARTY_OK;
     return count;
+}
+
+int xgHeroPack(XgHeroLoadout* loadout, int* why) {
+    XgHeroLoadout packed = *loadout;
+    int count = xgHeroParty(packed.party.members, why);
+    if (count == 0) return 0;
+    memset(packed.levels, 0, sizeof(packed.levels));
+    memset(packed.hand, 0, sizeof(packed.hand));
+    for (int k = 0, n = 0; k < XG_PARTY_MEMBERS; k++) {
+        if (loadout->party.members[k] == XG_PARTY_NONE) continue;
+        packed.levels[n] = loadout->levels[k];
+        packed.hand[n++] = loadout->hand[k];
+    }
+    *loadout = packed;
+    return count;
+}
+
+int xgHeroLevelOf(const XgHeroLoadout* loadout, int k) {
+    return loadout->levels[k] ? loadout->levels[k] : loadout->party.level;
+}
+
+int xgHeroAverageLevel(const XgPartyRecord* party) {
+    XgPartyMember m;
+    int count = 0, sum = 0;
+    while (xgPartyMemberInfo(party, count, &m)) {
+        sum += m.level;
+        count++;
+    }
+    return count ? (2 * sum + count) / (2 * count) : 0;
 }
 
 /* ---- the numbers ---- */
@@ -222,9 +256,9 @@ static void numbersAt(const XgHeroTables* t, int id, int level, int v[NUMBERS]) 
 static int hasBit(unsigned word, int n) { return (word & 0x8000u >> ((n - 1) & 31)) != 0; }
 
 /* What battles at `level` teach (learnSkillsAfterBattle, updateEnergyPerTurn,
- * unlockGearAttacksByLevel), every attack practised as often as asked and the
- * story far enough for the last six deathblows and the seventh AP. Whom each
- * rule leaves out is learnSkillsAfterBattle's. */
+ * unlockGearAttacksByLevel), every attack practised as often as asked. The last
+ * six deathblows and the seventh AP come when the story is that far too. Whom
+ * each rule leaves out is learnSkillsAfterBattle's. */
 static void learnAt(const XgHeroTables* t, int form, int level, GameStateSize20* a) {
     u16* moves = a->m0_unlockedAbilitiesBitField;
     sLevelUpCharData row;
@@ -233,7 +267,7 @@ static void learnAt(const XgHeroTables* t, int form, int level, GameStateSize20*
     if (form != CHU_CHU && form != MARIA) { /* learnDeathblow: in order, none past one still to come */
         for (int i = 0; i < 13; i++) {
             if (moves[0] & 0x8000 >> i) continue;
-            if (row.m100_deathblowLevels[i] > level) break;
+            if (row.m100_deathblowLevels[i] > level || (i >= 7 && level < LATE_MOVES)) break;
             moves[0] |= 0x8000 >> i;
         }
     }
@@ -262,23 +296,70 @@ static void learnAt(const XgHeroTables* t, int form, int level, GameStateSize20*
     if (level >= 70) moves[2] |= 2;
 
     u8* energy = &a->m17_energyPerTurn;
-    while (*energy >= 3 && *energy <= 6 && level >= (*energy < 6 ? row.mCC_energyLevels[*energy - 3] : 50)) ++*energy;
+    while (*energy >= 3 && *energy <= 6 &&
+           level >= (*energy < 6 ? row.mCC_energyLevels[*energy - 3] : LATE_MOVES)) ++*energy;
 }
 
 /* ---- the record ---- */
 
 /* The new game's name of an id. Its codes end at the first 0x000F, a save's at a 0. */
-static int heroName(const XgHeroTables* t, int id, const uint8_t* codes, uint8_t out[XG_PARTY_NAME]) {
+int xgHeroNewName(const XgHeroTables* t, int id, const uint8_t* codes, uint8_t out[XG_PARTY_NAME]) {
+    if (id < 0 || id >= HEROES + XG_HERO_GEARS) return 0; /* the Gears' names follow the pilots' */
     uint8_t name[XG_PARTY_NAME] = {0};
     const uint8_t* src = t->game + offsetof(GameState, m0_names) + id * XG_PARTY_NAME;
     for (int i = 0; i < XG_PARTY_NAME && (src[i] | src[i + 1] << 8) != 0x000F; i += 2) memcpy(name + i, src + i, 2);
     return xgPartyDecodeName(name, codes, out);
 }
 
-static int heroCharacter(const XgHeroTables* t, int id, int level, GameStateCharacter* c) {
+int xgHeroShopLevel(int level, XgHeroShops shops) {
+    if (shops == XG_HERO_BEST) return XG_HERO_EVERYTHING;
+    return atMost(level + (shops == XG_HERO_STRONGER ? STRONGER : 0), LEVEL_MAX);
+}
+
+/* The average level of the party at that point of the story in the saves of
+ * played games, rounded; between these points it rises evenly. */
+static const struct {
+    uint16_t progress;
+    uint8_t level;
+} storyLevels[] = {
+    {8, 1},    {16, 2},   {24, 7},   {52, 17},  {64, 23},  {87, 28},  {120, 33}, {152, 38},
+    {165, 44}, {171, 49}, {187, 56}, {209, 62}, {249, 65}, {288, 68}, {325, 71}, {350, 75},
+};
+
+int xgHeroStoryLevel(int progress) {
+    enum { COUNT = sizeof(storyLevels) / sizeof(storyLevels[0]) };
+    int k = 0;
+    while (k < COUNT && progress >= storyLevels[k].progress) k++;
+    if (k == 0) return storyLevels[0].level;
+    if (k == COUNT) return storyLevels[COUNT - 1].level;
+    int from = storyLevels[k - 1].progress, level = storyLevels[k - 1].level;
+    return level + (storyLevels[k].level - level) * (progress - from) / (storyLevels[k].progress - from);
+}
+
+int xgHeroStart(const XgHeroTables* t, int id, GameStateCharacter* c) {
+    if (!t->ready || id < 0 || id >= HEROES) return 0;
+    newGameCharacter(t, heroes[id].record, c);
+    c->m56_battleCommandLoadout = id;
+    c->mA0_gearNum = heroes[id].gear;
+    if (t->haveEquipment && id == CITAN_SWORD) {
+        /* The sword alone comes from the second form's placeholder. */
+        c->m6A_weaponModifier[0] = t->game[offsetof(GameState, m26C_party[CITAN_SWORD].m6A_weaponModifier)];
+    }
+    return 1;
+}
+
+int xgHeroDress(const XgHeroTables* t, int id, int level, GameStateCharacter* c) {
+    if (level < 1 || level > XG_HERO_EVERYTHING || !xgHeroStart(t, id, c)) return 0;
+    if (!t->haveEquipment) return 1;
+    sLevelUpCharData row;
+    levelRow(t, id, &row);
+    return xgHeroEquip(c, t, level, row.mBC_statGoals[ETHER - ATTACK][0] > row.mBC_statGoals[0][0]);
+}
+
+static int heroCharacter(const XgHeroTables* t, int id, int level, int shopLevel, GameStateCharacter* c) {
+    if (!xgHeroDress(t, id, shopLevel, c)) return 0;
     int v[NUMBERS];
     numbersAt(t, id, level, v);
-    newGameCharacter(t, heroes[id].record, c);
     c->m4C_HP = c->m4E_MaxHP = whole(v[MAX_HP]);
     c->m50_MP = c->m52_MaxMP = whole(v[MAX_EP]);
     c->m58_attack = whole(v[ATTACK]);
@@ -292,17 +373,6 @@ static int heroCharacter(const XgHeroTables* t, int id, int level, GameStateChar
     for (int i = 0; i < level - 1; i++) earned += experienceAt(t, i);
     c->m3C_experience = c->m40_experience2 = earned;
     c->m44_expToNextLevel = c->m48_expToNextLevel2 = experienceAt(t, level - 1);
-    c->m56_battleCommandLoadout = id;
-    c->mA0_gearNum = heroes[id].gear;
-    if (t->haveEquipment) {
-        sLevelUpCharData row;
-        levelRow(t, id, &row);
-        if (id == CITAN_SWORD) {
-            /* The sword alone comes from the second form's placeholder. */
-            c->m6A_weaponModifier[0] = t->game[offsetof(GameState, m26C_party[CITAN_SWORD].m6A_weaponModifier)];
-        }
-        return xgHeroEquip(c, t, row.mBC_statGoals[ETHER - ATTACK][0] > row.mBC_statGoals[0][0]);
-    }
     return 1;
 }
 
@@ -312,13 +382,12 @@ static void heroAbilities(const XgHeroTables* t, int id, int level, GameStateSiz
 }
 
 int xgHeroMake(XgPartyRecord* out, const XgHeroTables* t, const XgHeroAsk* ask, const uint8_t* codes, XgPartyWhy* why) {
-    XgHeroLoadout loadout = {*ask, XG_HERO_ITEMS_FEW};
+    XgHeroLoadout loadout = {.party = *ask, .items = XG_HERO_ITEMS_FEW};
     return xgHeroMakeLoadout(out, t, &loadout, codes, why);
 }
 
 int xgHeroMakeLoadout(XgPartyRecord* out, const XgHeroTables* t, const XgHeroLoadout* loadout, const uint8_t* codes,
                       XgPartyWhy* why) {
-    const XgHeroAsk* ask = &loadout->party;
     static const char* const rules[] = {
         [XG_HERO_PARTY_UNKNOWN] = "an id that is not 0-10",
         [XG_HERO_PARTY_TWICE] = "somebody twice",
@@ -329,11 +398,13 @@ int xgHeroMakeLoadout(XgPartyRecord* out, const XgHeroTables* t, const XgHeroLoa
     memset(out, 0, sizeof(*out));
     if (codes == NULL) return refuse(why, XG_PARTY_NO_CODES, -1, "no character-code table to decode the names with");
     if (!t->ready) return refuse(why, XG_PARTY_BAD_SAVE, -1, "no new game's tables to make a hero from");
-    int level = ask->level;
-    if (level < 1 || level > LEVEL_MAX) return refuse(why, XG_PARTY_BAD_LEVEL, -1, "level %d, not 1-99", level);
-    int members[XG_PARTY_MEMBERS], rule;
-    memcpy(members, ask->members, sizeof(members));
-    int count = xgHeroParty(members, &rule);
+    XgHeroLoadout ask = *loadout;
+    int highest = 1, rule;
+    if (ask.party.level < 1 || ask.party.level > LEVEL_MAX) {
+        return refuse(why, XG_PARTY_BAD_LEVEL, -1, "level %d, not 1-99", ask.party.level);
+    }
+    const int* members = ask.party.members;
+    int count = xgHeroPack(&ask, &rule);
     if (count == 0) {
         return refuse(why, XG_PARTY_BAD_MEMBERS, -1, "members %d, %d, %d: %s", members[0], members[1], members[2],
                       rules[rule]);
@@ -345,24 +416,170 @@ int xgHeroMakeLoadout(XgPartyRecord* out, const XgHeroTables* t, const XgHeroLoa
     out->m8_size[0] = XG_PARTY_BYTES & 0xFF;
     out->m8_size[1] = XG_PARTY_BYTES >> 8;
     for (int k = 0; k < XG_PARTY_MEMBERS; k++) {
-        int id = members[k];
+        int id = members[k], level = xgHeroLevelOf(&ask, k);
         out->m4_members[k] = (uint8_t)id;
         if (id == XG_PARTY_NONE) continue;
+        if (level < 1 || level > LEVEL_MAX) {
+            return refuse(why, XG_PARTY_BAD_LEVEL, k, "member %d (id %d): level %d, not 1-99", k + 1, id, level);
+        }
+        if (level > highest) highest = level;
+        int shopLevel = xgHeroShopLevel(level, ask.shops);
         GameStateCharacter c;
         GameStateSize20 a;
-        if (!heroCharacter(t, id, level, &c)) {
+        if (!heroCharacter(t, id, level, shopLevel, &c)) {
             return refuse(why, XG_PARTY_BAD_SAVE, k, "member %d (id %d): invalid starting equipment", k + 1, id);
         }
+        int result = xgHeroApplyHand(t, &c, shopLevel, &ask.hand[k], out->m3B8_gearEquip[k]);
+        if (result == XG_PARTY_BAD_SAVE) return refuse(why, result, k, "member %d (id %d): invalid Gear parts", k + 1, id);
+        if (result != XG_PARTY_OK) return refuse(why, result, k, "member %d (id %d): cannot use that equipment", k + 1, id);
         heroAbilities(t, id, level, &a);
         memcpy(out->m10_characters[k], &c, sizeof(c));
         memcpy(out->m1FC_abilities[k], &a, sizeof(a));
-        memcpy(out->m3B8_gearEquip[k], t->game + offsetof(GameState, m978_gears) + heroes[id].gear * sizeof(GameStateGear),
-               XG_PARTY_GEAR_EQUIP);
-        if (!heroName(t, id, codes, out->m25C_names[k])) {
+        if (!xgHeroNewName(t, id, codes, out->m25C_names[k])) {
             return refuse(why, XG_PARTY_BAD_NAME, k, "member %d (id %d): a name the code table cannot decode", k + 1, id);
         }
     }
     memcpy(out->m358_ammoTable, t->game + offsetof(GameState, m22B8_ammoCounts), XG_PARTY_AMMO_TABLE);
-    if (t->haveEquipment) xgHeroSupply(out, t, level, loadout->items);
+    if (t->haveEquipment) xgHeroSupply(out, t, xgHeroShopLevel(highest, ask.shops), ask.items);
     return xgPartyCheck(out, codes, why);
+}
+
+/* ---- a menu's choice as text ---- */
+
+static const char* const itemWords[] = {
+    [XG_HERO_ITEMS_NONE] = "none", [XG_HERO_ITEMS_FEW] = "few", [XG_HERO_ITEMS_PLENTY] = "plenty"};
+/* Written where they are not the first choice. */
+static const char* const shopWords[] = {
+    [XG_HERO_STORY] = "story", [XG_HERO_STRONGER] = "strong", [XG_HERO_BEST] = "best"};
+static const char* const levelWords[] = {
+    [XG_HERO_LEVEL_SET] = "set", [XG_HERO_LEVEL_OTHER_SIDE] = "other", [XG_HERO_LEVEL_BOSS] = "boss"};
+#define NOBODY_WORD "-" /* an empty place: what follows the third one stays where it is */
+/* The ids after "hand". Lines from before Billy's other rounds could be chosen end with the first fourteen. */
+enum { EARLIER_PLACES = 14 };
+static const uint8_t textPlaces[XG_HERO_PLACES] = {
+    XG_HERO_WEAPON, XG_HERO_ROUNDS, XG_HERO_SHOTGUN_ROUNDS, XG_HERO_CLOTHES, XG_HERO_HAT, XG_HERO_RING,
+    XG_HERO_GEAR, XG_HERO_FRAME, XG_HERO_ENGINE, XG_HERO_ARMOR, XG_HERO_GEAR_WEAPON,
+    XG_HERO_PART_1, XG_HERO_PART_2, XG_HERO_PART_3,
+    XG_HERO_ETHER_ROUNDS_1, XG_HERO_ETHER_ROUNDS_2, XG_HERO_GEAR_ROUNDS, XG_HERO_GEAR_SHOTGUN_ROUNDS,
+};
+#define WORD 8
+
+/* The next word of a line: "" at its end, "?" for one longer than any of ours. */
+static const char* nextWord(const char* p, char word[WORD]) {
+    p += strspn(p, " \t");
+    size_t n = strcspn(p, " \t");
+    if (n < WORD) {
+        memcpy(word, p, n);
+        word[n] = '\0';
+    } else {
+        memcpy(word, "?", 2);
+    }
+    return p + n;
+}
+
+/* A word that is a number from lo to hi, else -1. */
+static int numberWord(const char* word, int lo, int hi) {
+    if (word[0] == '\0' || word[strspn(word, "0123456789")] != '\0') return -1;
+    int v = atoi(word);
+    return v >= lo && v <= hi ? v : -1;
+}
+
+/* Which of three words it is, else -1. */
+static int choiceWord(const char* word, const char* const words[3]) {
+    for (int i = 0; i < 3; i++) {
+        if (strcmp(word, words[i]) == 0) return i;
+    }
+    return -1;
+}
+
+/* The rest of the line after "hand": a number or "-" for every place of every member, and no more. */
+static int readHand(const char* p, XgHeroLoadout* out, int count) {
+    char word[WORD];
+    int words = 0;
+    for (const char* q = nextWord(p, word); word[0] != '\0'; q = nextWord(q, word)) words++;
+    int places = words == count * EARLIER_PLACES ? EARLIER_PLACES : XG_HERO_PLACES;
+    if (words != count * places) return 0;
+    for (int k = 0; k < count; k++) {
+        for (int i = 0; i < places; i++) {
+            p = nextWord(p, word);
+            if (strcmp(word, "-") == 0) continue;
+            int id = numberWord(word, 0, xgHeroThingCount(textPlaces[i]) - 1);
+            if (id < 0) return 0;
+            out->hand[k].place[textPlaces[i]] = XG_HERO_THING(id);
+        }
+    }
+    return 1;
+}
+
+/* "heroes 50 few 0 1:62 2 strong": the words after the third member in any order, "hand" and its ids last. */
+static int readChoice(const char* p, XgHeroLoadout* out, int* chosen) {
+    char word[WORD];
+    p = nextWord(p, word);
+    *chosen = strcmp(word, "heroes") == 0;
+    if (!*chosen && strcmp(word, "save") != 0) return 0;
+    p = nextWord(p, word);
+    out->party.level = numberWord(word, 1, LEVEL_MAX);
+    if (out->party.level < 0) return 0;
+    p = nextWord(p, word);
+    int items = choiceWord(word, itemWords);
+    if (items < 0) return 0;
+    out->items = (XgHeroItems)items;
+    for (int k = 0; k < XG_PARTY_MEMBERS; k++) {
+        p = nextWord(p, word);
+        out->party.members[k] = XG_PARTY_NONE;
+        if (word[0] == '\0' || strcmp(word, NOBODY_WORD) == 0) continue;
+        char* own = strchr(word, ':');
+        if (own != NULL) {
+            *own = '\0';
+            out->levels[k] = numberWord(own + 1, 1, LEVEL_MAX);
+            if (out->levels[k] < 0) return 0;
+        }
+        out->party.members[k] = numberWord(word, 0, HEROES - 1);
+    }
+    int count = xgHeroPack(out, NULL);
+    if (count == 0) return 0; /* (it refuses a -1 too) */
+    for (p = nextWord(p, word); word[0] != '\0'; p = nextWord(p, word)) {
+        if (strcmp(word, "hand") == 0) return readHand(p, out, count);
+        int shops = choiceWord(word, shopWords), from = choiceWord(word, levelWords);
+        if (shops >= 0) out->shops = (XgHeroShops)shops;
+        if (from >= 0) out->levelFrom = (XgHeroLevelFrom)from;
+    }
+    return 1;
+}
+
+int xgHeroTextRead(const char* text, XgHeroLoadout* out, int* chosen) {
+    memset(out, 0, sizeof(*out)); /* the first choice of everything the line does not name */
+    if (text != NULL && readChoice(text, out, chosen)) return 1;
+    *out = (XgHeroLoadout){.party = {{FEI, ELLY, CITAN}, 50}, .items = XG_HERO_ITEMS_FEW};
+    *chosen = 0;
+    return 0;
+}
+
+void xgHeroTextWrite(char out[XG_HERO_TEXT], const XgHeroLoadout* loadout, int chosen) {
+    _Static_assert(56 + XG_PARTY_MEMBERS * XG_HERO_PLACES * 4 <= XG_HERO_TEXT, "room for three-digit ids");
+    int byHand = 0;
+    int n = snprintf(out, XG_HERO_TEXT, "%s %d %s", chosen ? "heroes" : "save", loadout->party.level,
+                     itemWords[loadout->items]);
+    for (int k = 0; k < XG_PARTY_MEMBERS; k++) {
+        int id = loadout->party.members[k];
+        if (id == XG_PARTY_NONE) {
+            n += snprintf(out + n, (size_t)(XG_HERO_TEXT - n), " " NOBODY_WORD);
+            continue;
+        }
+        n += snprintf(out + n, (size_t)(XG_HERO_TEXT - n), " %d", id);
+        if (loadout->levels[k]) n += snprintf(out + n, (size_t)(XG_HERO_TEXT - n), ":%d", loadout->levels[k]);
+        for (int p = 0; p < XG_HERO_PLACES; p++) byHand |= loadout->hand[k].place[p];
+    }
+    if (loadout->shops) n += snprintf(out + n, (size_t)(XG_HERO_TEXT - n), " %s", shopWords[loadout->shops]);
+    if (loadout->levelFrom) n += snprintf(out + n, (size_t)(XG_HERO_TEXT - n), " %s", levelWords[loadout->levelFrom]);
+    if (!byHand) return;
+    n += snprintf(out + n, (size_t)(XG_HERO_TEXT - n), " hand");
+    for (int k = 0; k < XG_PARTY_MEMBERS; k++) {
+        if (loadout->party.members[k] == XG_PARTY_NONE) continue;
+        for (int i = 0; i < XG_HERO_PLACES; i++) {
+            int id = loadout->hand[k].place[textPlaces[i]] - 1;
+            if (id < 0 || id >= xgHeroThingCount(textPlaces[i])) n += snprintf(out + n, (size_t)(XG_HERO_TEXT - n), " -");
+            else n += snprintf(out + n, (size_t)(XG_HERO_TEXT - n), " %d", id);
+        }
+    }
 }

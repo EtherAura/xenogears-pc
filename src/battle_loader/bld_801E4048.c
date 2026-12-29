@@ -108,7 +108,12 @@ void batteLoaderPhase1_0(void) {
     for (i = 0; i < 11; i++) {
         battleVisualEntities[i].m3_hidden = 0;
         if (battleForceOnGear == 0) {
+#ifdef PLATFORM_PC
+            /* The next phase gets enemy Gear flags from the encounter. */
+            battleVisualEntities[i].m4_isGear = i < 3 ? gameState.m22B1_isOnGear[i] : 0;
+#else
             battleVisualEntities[i].m4_isGear = gameState.m22B1_isOnGear[i];
+#endif
         } else {
             battleVisualEntities[i].m4_isGear = 1;
         }
@@ -434,7 +439,13 @@ void batteLoaderPhase2_2(void) {
         needBattleEventOverlay = 1;
     }
     for (i = 0; i < 3; i++) {
+#ifdef PLATFORM_PC
+        /* loadPartyMembers marks an empty place with 0x7F. */
+        apConfigArray[i].m4_currentAP = battleCharacters[i] < 11
+            ? gameState.m16C0_abilities[battleCharacters[i]].m17_energyPerTurn : 0;
+#else
         apConfigArray[i].m4_currentAP = gameState.m16C0_abilities[battleCharacters[i]].m17_energyPerTurn;
+#endif
         for (j = 0; j < 8; j++) {
             battleVar2->m0_entityMenus[i].m0_circleMenuBattleCommandsMapping[j] = battleCommandsSetups[battleEntities.m0_entities[i].m0_base.m56_battleCommandLoadout][j];
         }

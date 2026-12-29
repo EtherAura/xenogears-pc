@@ -21,6 +21,9 @@ extern "C" {
  * a player reset, and the start's state and music. */
 const char* portOption(const char* name);
 int portBootMode(void);
+/* Only the kernel menu started by Extras has a way back to the hub. */
+int portTakeDebugMenu(void);
+void portRequestExtras(void);
 int portStartPending(void);
 int portSoftResetPending(void);
 void portNotePlayerSoftReset(void);
@@ -61,7 +64,9 @@ void pcVSyncFlipMark(void);
 int pcLzssWhole(const void* src, unsigned int size, unsigned int least);
 
 /* The disc (port/src/cd): the boot's file tables, a field the disc image
- * lacks, the regional files and movies (cd/regional.c). */
+ * lacks, the regional files and movies (cd/regional.c); a sector (2352 bytes)
+ * of the image in the drive, read past the drive: 0 without one. */
+int cdReadRawSector(int lba, unsigned char out[2352]);
 void cdBootTables(unsigned char* fileTable, unsigned short* directoryTable);
 void cdFieldNotOnDisc(int field);
 int pcRegionalFile(int index, const unsigned char* table, const unsigned short* dirs, void* copy);
@@ -85,6 +90,8 @@ void moviePackSlice(int frame, int x0, int y0, int x1, int y1, int fx0, int fy0,
  * (libgpu.c). */
 int interpolationEnabled(void);
 void gpuReadVram(unsigned short* dst);
+void gpuReadVramPart(unsigned short* dst, int x, int y, int w, int h);
+int hiresScaleNow(void);
 void pcGpuQuiet(int on);
 
 /* Speedup (port/src/system/battlespeed.c, fieldspeed.c): a battle frame's

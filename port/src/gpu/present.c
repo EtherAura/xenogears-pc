@@ -92,6 +92,7 @@
 #include "gpu_internal.h"
 #include "notice.h"
 #include "present_map.h"
+#include "shaderchain.h"
 #include "system/settings.h"
 #include "system/env.h"
 #include "system/l10n.h"   /* N_: the notices' text (presentNotice) */
@@ -1009,9 +1010,28 @@ static void tvRead(void) {
     tv.read = 1;
 }
 
+/* One photo's own (gpu.h). -1: as set. */
+static struct {
+    int filter, tvColor, shader;
+} tried = {-1, -1, -1};
+
+void presentTry(int filter, int tvColor, int shader) {
+    if (tvColor != tried.tvColor) gpuHostWrite();
+    tried.filter = filter < PRESENT_FILTER_COUNT ? filter : -1;
+    tried.tvColor = tvColor;
+    tried.shader = shader;
+    shaderChainBypass(shader == 0);
+}
+
+void presentTried(int* filter, int* tvColor, int* shader) {
+    *filter = tried.filter;
+    *tvColor = tried.tvColor;
+    *shader = tried.shader;
+}
+
 int presentTvColor(float* block) {
     tvRead();
-    if (!tv.on) {
+    if (tried.tvColor < 0 ? !tv.on : !tried.tvColor) {
         return 0;
     }
     if (!tv.blockValid) {
@@ -1089,7 +1109,9 @@ void presentSetTvDrive(int beam, int percent) {
     }
 }
 
-int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, uint32_t* bits, int cap) {
+/* Both a window and a file use this layout. Only the window changes the
+ * mapping for the mouse, the hotkeys' last target and the notice timer. */
+static void pictureConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc) {
     loadOptions();
     tvRead();
     memset(pc, 0, sizeof(*pc));
@@ -1116,21 +1138,30 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
     }
     memcpy(pc->dest, lay.dest, sizeof(pc->dest));
     memcpy(pc->clip, lay.clip, sizeof(pc->clip));
-    memcpy(pr.map.dest, lay.dest, sizeof(pr.map.dest));
+    /* Integer scaling stays exact: the smoothing filters are nearest there
+     * (sharp is by itself); xbr is a whole-multiple scaler and stays. */
+    int filter = d->rgb24 && pr.movieFilter != PRESENT_FILTER_SAME ? pr.movieFilter : pr.filter;
+    if (tried.filter >= 0) filter = tried.filter;
+    if (lay.sx != 0 && filter != PRESENT_FILTER_XBR) {
+        filter = PRESENT_FILTER_NEAREST;
+    }
+    pc->filterMode = filter;
+    pc->picture = pc->codes = -1; /* vk.c: the picture prepass */
+}
+
+int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, uint32_t* bits, int cap) {
+    pictureConstants(d, W, H, pc);
+    /* Only a target pass supplies a bitmap buffer. A size query can be
+     * the last call before a skipped acquire, so keep the previous layout. */
+    if (bits == NULL) return 0;
+
+    memcpy(pr.map.dest, pc->dest, sizeof(pr.map.dest));
     memcpy(pr.clip, pc->clip, sizeof(pr.clip));
     if (!pc->enabled) pr.clip[2] = pr.clip[3] = 0;
     pr.map.srcW = pc->disp[2];
     pr.map.srcH = pc->disp[3];
     pr.map.margin = pc->src ? wideCurrentView()->m : 0;
     pr.map.top = pc->src ? wideCurrentView()->top : 0;
-    /* Integer scaling stays exact: the smoothing filters are nearest there
-     * (sharp is by itself); xbr is a whole-multiple scaler and stays. */
-    int filter = d->rgb24 && pr.movieFilter != PRESENT_FILTER_SAME ? pr.movieFilter : pr.filter;
-    if (lay.sx != 0 && filter != PRESENT_FILTER_XBR) {
-        filter = PRESENT_FILTER_NEAREST;
-    }
-    pc->filterMode = filter;
-    pc->picture = pc->codes = -1; /* vk.c: the picture prepass */
     if (d->w > 0 && d->h > 0) {
         pr.last = *d;
     }
@@ -1140,17 +1171,14 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
     /* The notice's line, unless the settings menu's overlay draws it (the
      * game's message window: presentNoticeDrawer). */
     char line[sizeof(nt.q.now.line)] = "";
-    if (bits != NULL) { /* (the target's pass, not a size query's) */
-        /* Size queries leave the target's corner measurements alone. */
-        nt.below = nt.noteBottom = 0; /* the panel's and lone bitmap note's, drawn below */
-        SDL_LockSpinlock(&nt.lock);
-        const Notice* n = nt.uiDraws ? NULL : noticeDraw(&nt.q, noticeNow());
-        if (n != NULL && noticeNow() < nt.q.endNs) { /* (no window to close) */
-            memcpy(line, n->line, sizeof(line));
-        }
-        SDL_UnlockSpinlock(&nt.lock);
+    nt.below = nt.noteBottom = 0; /* the panel's and lone bitmap note's, drawn below */
+    SDL_LockSpinlock(&nt.lock);
+    const Notice* n = nt.uiDraws ? NULL : noticeDraw(&nt.q, noticeNow());
+    if (n != NULL && noticeNow() < nt.q.endNs) { /* (no window to close) */
+        memcpy(line, n->line, sizeof(line));
     }
-    if (bits != NULL && cap > 0) {
+    SDL_UnlockSpinlock(&nt.lock);
+    if (cap > 0) {
         char panel[1024];
         int at = 0;
         if (line[0] != '\0') {
@@ -1184,7 +1212,7 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
             }
         }
     }
-    if (line[0] == '\0' || bits == NULL || cap <= 0) {
+    if (line[0] == '\0' || cap <= 0) {
         return 0;
     }
     /* About 1/40 of the window's height, smaller if the note would not fit
@@ -1210,18 +1238,79 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
     return words;
 }
 
-int presentPictureRect(int rect[4]) {
+static int visibleRect(const int32_t dest[4], const int32_t clip[4], int w, int h, int rect[4]) {
     for (int i = 0; i < 2; ++i) {
-        int start = pr.map.dest[i], end = start + pr.map.dest[i + 2];
-        int clipEnd = pr.clip[i] + pr.clip[i + 2];
-        if (start < pr.clip[i]) start = pr.clip[i];
+        int start = dest[i], end = start + dest[i + 2];
+        int clipEnd = clip[i] + clip[i + 2];
+        if (start < clip[i]) start = clip[i];
         if (end > clipEnd) end = clipEnd;
-        int limit = i ? pr.lastTargetH : pr.lastTargetW;
+        int limit = i ? h : w;
         if (start < 0) start = 0;
         if (end > limit) end = limit;
         if (end <= start) return 0;
         rect[i] = start;
         rect[i + 2] = end - start;
+    }
+    return 1;
+}
+
+int presentPictureRect(int rect[4]) {
+    return visibleRect(pr.map.dest, pr.clip, pr.lastTargetW, pr.lastTargetH, rect);
+}
+
+int presentPictureLayout(const GpuDisplay* d, int w, int h, int times, int maxW, int maxH,
+                         int maxPixels, PresentConstants* pc, int size[2]) {
+    if (!d->enabled || d->w <= 0 || d->h <= 0 || w <= 0 || h <= 0 ||
+        (times != 1 && times != 2 && times != 4) || maxW <= 0 || maxH <= 0 || maxPixels <= 0) return 0;
+
+    loadOptions();
+    if (pr.scale == SCALE_INTEGER) {
+        /* Integer scaling chooses whole factors from the window size; re-laying
+         * out at 2x or 4x can pick a different aspect ratio or crop. Scale the
+         * screen's own layout instead so the larger photo matches the screen. */
+        pictureConstants(d, w, h, pc);
+        int rect[4];
+        if (!visibleRect(pc->dest, pc->clip, w, h, rect)) return 0;
+        int pw = rect[2], ph = rect[3];
+        double scale = times;
+        if (pw * scale > maxW) scale = (double)maxW / pw;
+        if (ph * scale > maxH) scale = (double)maxH / ph;
+        if (pw * scale * ph * scale > maxPixels) scale = sqrt((double)maxPixels / pw / ph);
+        if (scale >= 1.0 && scale < times) {
+            int k = (int)(scale + 1e-9);
+            if ((int64_t)pw * k > maxW || (int64_t)ph * k > maxH || (int64_t)pw * k * ph * k > maxPixels) k--;
+            if (k >= 1) scale = k;
+        }
+        for (int i = 0; i < 2; ++i) {
+            int sw = (int)(rect[i + 2] * scale + 1e-9);
+            if (sw <= 0) return 0;
+            double s = (double)sw / rect[i + 2];
+            int off = pc->dest[i] - rect[i], coff = pc->clip[i] - rect[i];
+            int destEnd = roundInt((off + pc->dest[i + 2]) * s);
+            int clipEnd = roundInt((coff + pc->clip[i + 2]) * s);
+            pc->dest[i] = roundInt(off * s);
+            pc->dest[i + 2] = destEnd - pc->dest[i];
+            pc->clip[i] = roundInt(coff * s);
+            pc->clip[i + 2] = clipEnd - pc->clip[i];
+            size[i] = sw;
+        }
+        return 1;
+    }
+
+    double scale = times;
+    if (w * scale > maxW) scale = (double)maxW / w;
+    if (h * scale > maxH) scale = (double)maxH / h;
+    if (w * scale * h * scale > maxPixels) scale = sqrt((double)maxPixels / w / h);
+    int tw = (int)(w * scale + 1e-9), th = (int)(h * scale + 1e-9);
+    if (!tw || !th) return 0;
+    /* Laying out the cropped size again would put the TV border back. */
+    pictureConstants(d, tw, th, pc);
+    int rect[4];
+    if (!visibleRect(pc->dest, pc->clip, tw, th, rect)) return 0;
+    for (int i = 0; i < 2; ++i) {
+        pc->dest[i] -= rect[i];
+        pc->clip[i] -= rect[i];
+        size[i] = rect[i + 2];
     }
     return 1;
 }

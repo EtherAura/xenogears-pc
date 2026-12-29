@@ -10,6 +10,7 @@
 #include "pc_gameplay.h"
 #include "pc_wide.h"
 #include "pc_minigame.h"
+#include "pc_gametext.h"
 #endif
 #include "psyq.h"
 #include "field/field.h"
@@ -538,6 +539,11 @@ s32 createDialogWindow(s16 x, s16 y, s32 dialogIndex, s32 windowIndex, s32 width
     }
 #endif
     gDialogWindows[windowIndex].mA8_dialogPointer = getDialogParamPointer(rawFieldDialogBundle, dialogIndex);
+#ifdef PLATFORM_PC
+    if (pcGameTextWindowLine) {
+        pcGameTextWindowLine(&gDialogWindows[windowIndex].m18_text, gDialogWindows[windowIndex].mA8_dialogPointer, 0, dialogIndex);
+    }
+#endif
     gDialogWindows[windowIndex].m40E_state = 0;
     gDialogWindows[windowIndex].m18_text.m10_flags |= 2;
     /* through the aggregate: the load then may alias the stores above */

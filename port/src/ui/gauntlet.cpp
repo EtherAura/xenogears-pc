@@ -1,6 +1,5 @@
 // Boss gauntlet setup, progress and records in F1 > Extras.
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,9 +10,11 @@
 
 #include "imgui.h"
 #include "arena_saves.h"
+#include "heropage.h"
 #include "wrapped.h"
 #include "l10n.h"
 #include "menu.h"
+#include "options.h"
 #include "sfx.h"
 #include "skin.h"
 
@@ -22,7 +23,14 @@ extern "C" {
 #include "system/gauntlet.h"
 #include "system/gauntlet_clock.h"
 #include "system/gameplay.h"
+#include "system/settings.h"
 #include "cd/cd.h"
+
+// The story table (extras/tables.h) is absent in some menu tests.
+int xgStoryChapterCount(void) __attribute__((weak));
+int xgStoryChapterStart(int chapter) __attribute__((weak));
+const char* xgStoryChapterName(int chapter) __attribute__((weak));
+int xgStoryCount(void) __attribute__((weak));
 }
 
 namespace menu {
@@ -69,6 +77,7 @@ void scanBosses() {
 }
 
 void timerOption() {
+    markBlock();
     bool on = pcGauntletTimerSetting() != 0;
     if (skin::checkbox(tr("Show the timer"), &on)) {
         sfx::play(sfx::CHOOSE);
@@ -78,36 +87,136 @@ void timerOption() {
          "recovery and difficulty beside it.");
 }
 
-// A label, then its choices on one line as the game's menus show them (the
-// chosen one magenta), or a drop-down list where they do not fit.
 int pick(const char* label, const char* id, const char* const* names, int count, int value) {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(tr(label));
-    ImGui::SameLine();
-    float avail = ImGui::GetContentRegionAvail().x;
-    float w = skin::valueWidth();
-    if (w > avail && avail > 0.0f) w = avail;
-    if (w < avail) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + floorf(avail - w));
-    int chosen = value;
-    ImGui::PushID(id);
-    if (skin::beginCombo("##list", tr(names[value]), 0, w)) {
-        for (int i = 0; i < count; i++) {
-            if (skin::comboItem(tr(names[i]), value == i)) chosen = i;
-            if (value == i) ImGui::SetItemDefaultFocus();
-        }
-        skin::endCombo();
-    }
-    ImGui::PopID();
+    if (!opt::row(label)) return value;
+    int chosen = opt::listChoice(id, names, count, value);
     if (chosen != value) sfx::play(sfx::CHOOSE);
     return chosen;
+}
+
+// Each chapter with a boss ends a prefix of the scan. Keep the chapter's
+// start in the settings, even when a different disc leaves gaps in the list.
+struct Chapter {
+    int start, last, fights;
+    const char* name;
+};
+
+Chapter chapterPicker(int picks[PC_GAUNTLET_MAX], bool fitsBoss) {
+    const int n = pcGauntletUpTo(G.bosses.data(), (int)G.bosses.size(), UINT16_MAX, picks, PC_GAUNTLET_MAX);
+    std::vector<Chapter> choices = {{-1, n ? G.bosses[picks[n - 1]].story : 0, n, tr("Every boss")}};
+    const int saved = settingsInt("gauntlet_chapter", -1);
+    int selected = 0;
+    if (xgStoryChapterCount && xgStoryChapterStart && xgStoryChapterName && xgStoryCount) {
+        const int chapters = xgStoryChapterCount();
+        int next = 0;
+        for (int c = 0; c < chapters && next < n; c++) {
+            const int start = xgStoryChapterStart(c);
+            const int last = (c + 1 < chapters ? xgStoryChapterStart(c + 1) : xgStoryCount()) - 1;
+            if (G.bosses[picks[next]].story > last) continue;
+            while (next < n && G.bosses[picks[next]].story <= last) next++;
+            const char* name = xgStoryChapterName(c);
+            if (start == saved) selected = (int)choices.size();
+            choices.push_back({start, last, next, name && *name ? name : tr("(an unnamed chapter)")});
+        }
+    }
+    if (opt::row(N_("Fight up to"))) {
+        if (skin::beginCombo("##gauntlet_chapter", choices[selected].name, ImGuiComboFlags_HeightLarge)) {
+            for (int i = 0; i < (int)choices.size(); i++) {
+                ImGui::PushID(choices[i].start); // a chapter name may occur more than once
+                if (skin::comboItem(choices[i].name, selected == i) && selected != i) {
+                    selected = i;
+                    sfx::play(sfx::CHOOSE);
+                    settingsDescribe("gauntlet_chapter",
+                                     "Boss gauntlet with ready-made heroes: chapter start, -1 for every boss");
+                    settingsSetInt("gauntlet_chapter", choices[i].start);
+                    settingsSave();
+                }
+                if (selected == i) ImGui::SetItemDefaultFocus();
+                ImGui::PopID();
+            }
+            skin::endCombo();
+        }
+        hint("The bosses of the story up to and including this chapter. A few whose place in the story is not known "
+             "are left out.");
+        if (fitsBoss) {
+            hint("Rico, and Id and Grahf in their first fights, are far too strong for the story's party: the heroes "
+                 "meet these three at a higher level.");
+        }
+    }
+    return choices[selected];
+}
+
+// The heroes' lowest and highest level in these fights, where it fits the boss.
+std::string levelsOf(const int* picks, int fights) {
+    if (fights == 0) return "";
+    int low = pcGauntletBossFits(&G.bosses[picks[0]]), high = low;
+    for (int i = 1; i < fights; i++) {
+        const int level = pcGauntletBossFits(&G.bosses[picks[i]]);
+        low = std::min(low, level);
+        high = std::max(high, level);
+    }
+    char text[64];
+    if (low == high) snprintf(text, sizeof text, tr("level %d"), low);
+    else snprintf(text, sizeof text, tr("level %d to %d"), low, high);
+    return text;
+}
+
+// What follows "heroes-<level>-" in a name of pcGauntletHeroName, and the level, 0 for "boss". Null for other names.
+const char* afterHeroLevel(const char* name, int* level) {
+    *level = 0;
+    if (strncmp(name, "heroes-", 7) != 0) return nullptr;
+    name += 7;
+    if (strncmp(name, "boss-", 5) == 0) return name + 5;
+    if (*name < '1' || *name > '9') return nullptr;
+    char* end;
+    const long number = strtol(name, &end, 10);
+    if (number > 99 || *end != '-') return nullptr;
+    *level = (int)number;
+    return end + 1;
 }
 
 /* gauntlet.c's preset labels, for the catalogs */
 const char* const presetLabels[PC_GAUNTLET_PRESETS] = {N_("Every boss, story order"), N_("Character bosses"),
                                                        N_("Gear bosses"), NC_("gauntlet", "Custom")};
 
-const char* label(const char* gauntlet) {
+std::string label(const char* gauntlet) {
+    int follows;
+    gauntlet = pcGauntletPlainName(gauntlet, &follows);
+    if (follows) {
+        char text[256];
+        snprintf(text, sizeof text, tr("%s, bosses follow the party's level"), label(gauntlet).c_str());
+        return text;
+    }
     if (strcmp(gauntlet, "saved-story") == 0) return tr("Bosses through the save");
+    // pcGauntletHeroName: only translate a whole known key. Other runs may have names of their own.
+    int level;
+    if (const char* rest = afterHeroLevel(gauntlet, &level)) {
+        std::string items = rest;
+        const auto cut = [&](const std::string& suffix) {
+            if (items.size() < suffix.size() || items.compare(items.size() - suffix.size(), suffix.size(), suffix) != 0) return false;
+            items.resize(items.size() - suffix.size());
+            return true;
+        };
+        const bool changed = cut("-changed");
+        const char* shops = cut("-strong") ? N_("Stronger") : cut("-best") ? N_("The best there is") : nullptr;
+        const char* amount = items == "none" ? NC_("hero items", "None") : items == "few" ? N_("A few")
+                           : items == "plenty" ? N_("Plenty") : nullptr;
+        if (amount) {
+            char text[256];
+            if (level) snprintf(text, sizeof text, tr("Ready-made heroes, level %d, items: %s"), level, tr(amount));
+            else snprintf(text, sizeof text, tr("Ready-made heroes, level fits the boss, items: %s"), tr(amount));
+            std::string line = text;
+            if (shops) {
+                snprintf(text, sizeof text, tr("%s, equipment: %s"), line.c_str(), tr(shops));
+                line = text;
+            }
+            if (changed) {
+                snprintf(text, sizeof text, tr("%s, changed by hand"), line.c_str());
+                line = text;
+            }
+            return line;
+        }
+    }
     int preset = pcGauntletPresetOf(gauntlet);
     return preset >= 0 ? tr(presetLabels[preset]) : gauntlet;
 }
@@ -138,9 +247,9 @@ void records() {
         ImGui::Dummy(ImVec2(0, 4 * skin::unit()));
         ImGui::TextUnformatted(tr("Cleared"));
         for (int i = 0; i < r; i++) {
-            char line[256];
+            char line[512];
             snprintf(line, sizeof line, tr("%s: %d fights in %s, %d retries, recovery %s, %s (%s)"),
-                     label(list[i].gauntlet), list[i].fights,
+                     label(list[i].gauntlet).c_str(), list[i].fights,
                      gauntletTimeText(list[i].vblanks, time, sizeof time), list[i].retries, recoveryText(list[i].recovery),
                      difficultyText(list[i].difficulty), list[i].when);
             ImGui::Bullet();
@@ -154,9 +263,9 @@ void records() {
         ImGui::Dummy(ImVec2(0, 4 * skin::unit()));
         ImGui::TextUnformatted(tr("Best times"));
         for (int i = 0; i < b; i++) {
-            char line[256];
+            char line[512];
             snprintf(line, sizeof line, tr("%s: %d fights in %s, %d retries, recovery %s, %s"),
-                     label(best[i].gauntlet), best[i].fights,
+                     label(best[i].gauntlet).c_str(), best[i].fights,
                      gauntletTimeText(best[i].vblanks, time, sizeof time), best[i].retries, recoveryText(best[i].recovery),
                      difficultyText(best[i].difficulty));
             ImGui::Bullet();
@@ -167,10 +276,8 @@ void records() {
     hint("Records: %s", path ? path : "none (no settings file)");
 }
 
-} // namespace
-
-void gauntletSection(void (*resumeGame)()) {
-    textLines("Fight the bosses through the selected save's story progress using its party.");
+void gauntletPage(void (*resumeGame)()) {
+    textLines("Fight the story's bosses one after another, with the party of a save or with ready-made heroes.");
     int current = 0, count = 0, retries = 0, skipped = 0, quitting = 0;
     int state = pcGauntletStatus(&current, &count, &retries, &skipped, &quitting);
     bool fromAnywhere = pcGauntletLaunchActive() != 0;
@@ -184,7 +291,7 @@ void gauntletSection(void (*resumeGame)()) {
         return;
     }
     if (state == PC_GAUNTLET_WAITING) {
-        ImGui::Text(tr("%s: %d fights, waiting to start."), label(pcGauntletName()), count);
+        wrappedText(tr("%s: %d fights, waiting to start."), label(pcGauntletName()).c_str(), count);
         if (skipped) ImGui::Text(tr("%d skipped: nobody picked can fight them."), skipped);
         hint("It starts when you are free to move in a field, or on foot or in Gears on the world map.");
         if (ImGui::Button(tr("Cancel"))) {
@@ -195,8 +302,9 @@ void gauntletSection(void (*resumeGame)()) {
         return;
     }
     if (state == PC_GAUNTLET_RUNNING) {
-        ImGui::Text(tr("%s: fight %d of %d"), label(pcGauntletName()), current + 1, count);
+        wrappedText(tr("%s: fight %d of %d"), label(pcGauntletName()).c_str(), current + 1, count);
         textLines(pcGauntletFightName(current));
+        if (int level = pcGauntletFightLevel(current)) ImGui::Text(tr("Level of the heroes: %d"), level);
         ImGui::Text(tr("Retries: %d"), retries);
         timerOption();
         if (quitting) {
@@ -214,21 +322,51 @@ void gauntletSection(void (*resumeGame)()) {
         return;
     }
     scanBosses();
-    const uint8_t* save = gauntletSavePicker();
-    int fights = save != nullptr && G.scanned && !G.bosses.empty()
-                     ? pcGauntletSavedFights(G.bosses.data(), (int)G.bosses.size(), save) : 0;
+    static std::string heroLevels; // of the last frame's fights: their row comes before the chapter's
+    const GauntletParty party = gauntletPartyPicker(heroLevels.c_str());
+    const bool fitsBoss = party.loadout && party.loadout->levelFrom == XG_HERO_LEVEL_BOSS;
+    int picks[PC_GAUNTLET_MAX];
+    Chapter chapter{};
+    if (party.choosingHeroes && G.scanned) chapter = chapterPicker(picks, fitsBoss);
+    heroLevels = levelsOf(picks, chapter.fights);
+    opt::plain();
+    int fights = 0;
     if (!G.scanned) {
-        hint("Reading bosses from the discs...");
+        textLines("Reading bosses from the discs...");
     } else if (G.bosses.empty()) {
-        hint("No bosses found on the configured discs.");
-    } else if (save != nullptr) {
-        if (fights < 0) hint("The selected save has no usable party.");
-        else if (fights == 0) hint("No bosses are available at this save's story progress.");
+        textLines("No bosses found on the configured discs.");
+    } else if (party.choosingHeroes) {
+        ImGui::Text(tr("Fights: %d"), chapter.fights);
+        if (party.heroes) fights = chapter.fights;
+    } else if (party.save) {
+        fights = pcGauntletSavedFights(G.bosses.data(), (int)G.bosses.size(), party.save);
+        if (fights < 0) textLines("The selected save has no usable party.");
+        else if (fights == 0) textLines("No bosses are available at this save's story progress.");
     }
 
     int recovery = pcGauntletRecoverySetting();
     int recoveryPicked = pick(N_("Recovery"), "##gauntlet_recovery", recoveryLabels, PC_GAUNTLET_RECOVERIES, recovery);
     if (recoveryPicked != recovery) pcGauntletSetRecovery(recovery = recoveryPicked);
+    hint("Between fights: Full restores HP, EP, Gear HP and fuel; None keeps them as the fight left them; "
+         "25%% or 50%% of each maximum; Revive only brings a knocked-out member back at 10%% HP. Items used "
+         "stay used for the run.");
+    if (fitsBoss) {
+        hint("When the heroes' level changes from one fight to the next, they keep their share of HP, EP, Gear HP and "
+             "fuel, and as many items of each kind as they have left. The items may be better ones.");
+    }
+    static const char* const bosses[2] = {N_("As in the story"), N_("Follow the party's level")};
+    const int follow = pcGauntletBossesFollow() && !fitsBoss;
+    ImGui::BeginDisabled(fitsBoss);
+    const int followPicked = pick(N_("Bosses"), "##gauntlet_bosses", bosses, 2, follow);
+    ImGui::EndDisabled();
+    if (followPicked != follow) pcGauntletSetBossesFollow(followPicked);
+    if (fitsBoss) {
+        hint("The heroes' level already fits every boss, so the bosses stay as in the story.");
+    } else {
+        hint("Follow the party's level: every boss gets stronger or weaker with your party, so that it is as hard as in "
+             "the story. With ready-made heroes only their level counts, so better equipment still helps. A save's party "
+             "counts with everything it wears.");
+    }
     // Auto (xg-9rjj.3): the COM fights with the party (port/src/game/battle/com.c); its level and
     // whether its turns show are the battle modes' own settings.
     static const char* const fighters[2] = {N_("Player"), N_("COM")};
@@ -237,6 +375,7 @@ void gauntletSection(void (*resumeGame)()) {
     int com = pcGauntletAutoSetting() != 0;
     int comPicked = pick(N_("Party fights by"), "##gauntlet_auto", fighters, 2, com);
     if (comPicked != com) pcGauntletSetAuto(com = comPicked);
+    hint("The COM fights with your party while you watch. Its clears are not kept as records.");
     if (com) {
         int level = pcArenaComLevelSetting();
         int levelPicked = pick(N_("COM level"), "##gauntlet_com_level", levels, 3, level);
@@ -245,12 +384,21 @@ void gauntletSection(void (*resumeGame)()) {
         int showPicked = pick(N_("COM turns"), "##gauntlet_com_show", turns, 2, show);
         if (showPicked != show) pcArenaSetComShow(showPicked);
     }
+    opt::plain();
     timerOption();
+    markBlock();
     const char* why = nullptr;
     bool available = pcGauntletLaunchAvailable(&why) != 0;
     ImGui::BeginDisabled(!available || fights <= 0);
     if (ImGui::Button(tr("Start"))) {
-        bool started = pcGauntletLaunch(G.bosses.data(), (int)G.bosses.size(), save) > 0;
+        bool started;
+        if (party.heroes) {
+            char name[64];
+            pcGauntletHeroName(party.loadout, name, sizeof name);
+            started = pcGauntletLaunchHeroes(G.bosses.data(), picks, fights, party.loadout, chapter.last, name) > 0;
+        } else {
+            started = pcGauntletLaunch(G.bosses.data(), (int)G.bosses.size(), party.save) > 0;
+        }
         sfx::play(started ? sfx::CHOOSE : sfx::BUZZ);
         if (started) {
             captureBattleMenuOnRender();
@@ -258,7 +406,7 @@ void gauntletSection(void (*resumeGame)()) {
         }
     }
     ImGui::EndDisabled();
-    if (why) hint("%s", tr(why));
+    if (why) textLines(why);
     if (G.scanned && G.discs != 0 && G.discs != 3) {
         hint("Only disc %d is configured. The boss list uses that disc.", G.discs == 1 ? 1 : 2);
     }
@@ -267,12 +415,18 @@ void gauntletSection(void (*resumeGame)()) {
     for (int i = 0; i < PC_CHEAT_COUNT; i++) cheats = cheats || pcGameplayCheatSetting(i) != 0;
     if (cheats) hint("A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record.");
     hint("When you leave the gauntlet, play resumes where you were.");
-    hint("Between fights: Full restores HP, EP, Gear HP and fuel; None keeps them as the fight left them; "
-         "25%% or 50%% of each maximum; Revive only brings a knocked-out member back at 10%% HP. Items used "
-         "stay used for the run.");
     int last = pcGauntletLastResult();
     if (last >= 0) hint(last ? "The last run was cleared." : "The last run ended before its last fight.");
     records();
+}
+
+} // namespace
+
+void gauntletSection(void (*resumeGame)()) {
+    opt::beginPage("gauntlet", EXTRAS);
+    gauntletPage(resumeGame);
+    opt::endPage();
+    if (heroPageLeft()) resumeGame();
 }
 
 } // namespace menu

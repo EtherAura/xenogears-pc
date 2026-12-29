@@ -319,7 +319,7 @@ typedef struct {
     } model[BATTLE_FIGHTERS]; /* what has been drawn since */
 } BattleFocus;
 
-static struct {
+static struct Scene {
     int loaded;
     int level, focus;
     int figures; /* depth_of_field_sprites: 0 depth (sharp in scripted shots), 1 sharp, 2 always by depth */
@@ -653,12 +653,50 @@ static const struct {
     {"leaf_shadows", &sc.leaves},  {"lamp_halos", &sc.lampHalos}, {"lamp_shadows", &sc.lampShadows},
 };
 
-int sceneLevelSetting(const char* key) {
+#define LEVELS (int)(sizeof levelKeys / sizeof levelKeys[0])
+
+/* One photo's own effects (sceneTryLevel). */
+static struct {
+    int level[LEVELS]; /* one more than the level, 0: as set */
+    int on;            /* sc has these levels, heldSc the player's */
+    int pictures;      /* drawn since something changed */
+    int again;         /* sceneTrySettling asked for the next one */
+    int preparing;     /* the last one came without effects: their shaders are being compiled */
+    float moved;       /* how far the last one moved the contrast line */
+} look;
+
+static int levelIndex(const char* key) {
     load();
-    for (size_t i = 0; i < sizeof levelKeys / sizeof levelKeys[0]; i++) {
-        if (strcmp(key, levelKeys[i].key) == 0) return *levelKeys[i].level;
+    for (int i = 0; i < LEVELS; i++) {
+        if (strcmp(key, levelKeys[i].key) == 0) return i;
     }
     return -1;
+}
+
+static int strongest(int i) {
+    const int* level = levelKeys[i].level;
+    return level == &sc.trueBlacks ? 2 : level == &sc.grain || level == &sc.grainCharacters ? SCENE_GRAIN_MATTE : 3;
+}
+
+int sceneLevelSetting(const char* key) {
+    int i = levelIndex(key);
+    if (i < 0) return -1;
+    if (!look.on) return *levelKeys[i].level;
+    return *(const int*)((const char*)&heldSc + ((const char*)levelKeys[i].level - (const char*)&sc));
+}
+
+void sceneTryLevel(const char* key, int level) {
+    if (key == NULL) {
+        memset(look.level, 0, sizeof(look.level));
+        return;
+    }
+    int i = levelIndex(key);
+    if (i >= 0 && level >= -1 && level <= strongest(i)) look.level[i] = level + 1;
+}
+
+int sceneTriedLevel(const char* key) {
+    int i = levelIndex(key);
+    return i < 0 ? -1 : look.level[i] - 1;
 }
 
 int sceneDof(void) {
@@ -731,6 +769,11 @@ static void setLevel(const char* key, int* held, int level) {
     settingsSet(key, levelNames[*held]);
     settingsSave();
     hiresPrecisionTable(); /* the vertices' view depths, from now on */
+}
+
+void sceneSetLevel(const char* key, int level) {
+    int i = levelIndex(key);
+    if (i >= 0 && strongest(i) == 3) setLevel(levelKeys[i].key, levelKeys[i].level, level);
 }
 
 int sceneShadows(void) {
@@ -922,7 +965,10 @@ int sceneReflectionField(void) {
 /* One frame's measure moves the line (called in frame order, rangeStep). */
 static void rangeApply(const float m[RANGE_MEASURES], const float used[4]) {
     float shown[3];
-    sceneRangeMove(&sc.range, m, used, shown);
+    SceneRange old = sc.range, *now = &sc.range;
+    sceneRangeMove(now, m, used, shown);
+    look.moved = !old.valid ? 1.0f : fmaxf(fmaxf(fabsf(now->middle - old.middle), fabsf(now->target - old.target)),
+                                           fmaxf(fabsf(now->dark - old.dark), fabsf(now->bright - old.bright)));
     if (sc.log)
         gpuLog("scene: range game %.4f..%.4f middle %.4f black %.3f shown %.4f..%.4f middle %.4f (measured %.4f..%.4f, %.4f, "
                "black %.3f) line middle %.4f to %.4f gains %.3f below, %.3f above",
@@ -940,14 +986,22 @@ void sceneRangeMeasured(const float measured[RANGE_MEASURES], const float used[4
     sc.rangeRing[seq % RANGE_RING].have = 1;
 }
 
+/* From here on only new frames move the line. The count goes on after a
+ * photo, so a late measure of one of its pictures is refused in the game. */
+static void rangeRestart(void) {
+    static int generations;
+    generations = generations == INT_MAX ? 0 : generations + 1;
+    sc.rangeGen = generations;
+    sc.rangeSeq = sc.rangeApplied = 0;
+    memset(sc.rangeRing, 0, sizeof(sc.rangeRing));
+}
+
 static void rangeStep(int keep) {
     uint32_t now = hwVSyncCount();
     if (!keep || sc.rangeRoomId != sc.sunRoomId || sc.rangePlace != sc.place ||
         now - sc.rangeVblank > RANGE_GAP || sc.rangeSeq == INT_MAX) {
         sc.range.valid = 0;
-        sc.rangeGen = sc.rangeGen == INT_MAX ? 0 : sc.rangeGen + 1;
-        sc.rangeSeq = sc.rangeApplied = 0;
-        memset(sc.rangeRing, 0, sizeof(sc.rangeRing));
+        rangeRestart();
     }
     sc.rangeRoomId = sc.sunRoomId;
     sc.rangePlace = sc.place;
@@ -1081,6 +1135,43 @@ void sceneGearFeet(unsigned slot, unsigned model, const int root[3], int ground,
     gearDustStep(&dust.gear, hwVSyncCount(), slot, model, root, ground, height, soles);
 }
 
+/* Over what the put-back brought. The contrast line goes on from one
+ * picture of a look to the next, as it does from frame to frame in play. */
+static void layLook(const struct Scene* last) {
+    int was = look.on;
+    look.on = 0;
+    for (int i = 0; i < LEVELS; i++) {
+        if (!look.level[i]) continue;
+        *levelKeys[i].level = look.level[i] - 1;
+        look.on = 1;
+    }
+    if (look.on && was) {
+        sc.range = last->range;
+        sc.rangeRoomId = last->rangeRoomId;
+        sc.rangePlace = last->rangePlace;
+        sc.rangeVblank = last->rangeVblank;
+        sc.rangeGen = last->rangeGen;
+        sc.rangeSeq = last->rangeSeq;
+        sc.rangeApplied = last->rangeApplied;
+        memcpy(sc.rangeRing, last->rangeRing, sizeof(sc.rangeRing));
+    } else if (look.on) {
+        rangeRestart();
+    }
+    if (look.on || was) hiresPrecisionTable();
+    look.pictures = look.again && !look.preparing ? look.pictures + 1 : 1;
+    look.again = look.preparing = 0;
+    look.moved = 0;
+}
+
+#define LOOK_PICTURES 40
+
+int sceneTrySettling(void) {
+    if (!look.on) return 0;
+    look.again = look.preparing || (sceneContrastKeep() && look.pictures < LOOK_PICTURES &&
+                                    (look.pictures <= RANGE_DELAY || look.moved >= 0.01f));
+    return look.again;
+}
+
 void sceneHold(int put) {
     if (!put) {
         gvkSceneFocusFetch();
@@ -1091,9 +1182,12 @@ void sceneHold(int put) {
         }
         heldSc = sc;
         heldDust = dust;
+        memset(&look, 0, sizeof(look));
     } else {
+        struct Scene last = sc;
         sc = heldSc;
         dust = heldDust;
+        layLook(&last);
         sceneWalkOn = sc.armed;
     }
 }
@@ -1146,6 +1240,7 @@ void pcSceneBattleFocus(unsigned subjects, const int depth[BATTLE_FIGHTERS]) {
         a->start = now;
     }
     uint32_t elapsed = now - a->start;
+    if (look.on && !heldSc.level) elapsed = BATTLE_EASE; /* a photo's clock stands still: no time to ease */
     if (elapsed >= BATTLE_EASE) a->from = a->to;
     float t = elapsed >= BATTLE_EASE ? 1.0f : (float)elapsed / BATTLE_EASE;
     a->blend = t * t * (3.0f - 2.0f * t);
@@ -1325,10 +1420,11 @@ void sceneParams(SceneParams* p) {
         l->waterFigures = sc.characterPart; /* 'Light on characters' */
     }
     /* Keep contrast: this frame is measured, and shown with the line so far. */
+    if (look.on && !hiresPhotoActive()) photo = 0; /* its line moves too (layLook) */
     int keep = sceneContrastKeep();
     if (!photo) rangeStep(keep);
     if (keep) {
-        l->rangeMeasure = 1;
+        l->rangeMeasure = !hiresPhotoActive(); /* a larger photo uses the screen's line */
         l->rangeGen = photo ? -1 : sc.rangeGen;
         l->rangeSeq = sc.rangeSeq;
         if (sc.range.valid) {
@@ -1698,7 +1794,8 @@ static void walkStart(void) {
             if (gvkSceneBegin(narrow, rects == 2 ? &wide : NULL, inset[0], inset[1])) {
                 sc.drawing = 1;
             } else {
-                sc.status = gvkScenePreparing() ? "being prepared (shaders compiling)"
+                look.preparing = gvkScenePreparing();
+                sc.status = look.preparing      ? "being prepared (shaders compiling)"
                             : gvkHiScale() == 0 ? "no display copy yet"
                                                 : "not available on this device, or without memory for it";
             }

@@ -104,6 +104,7 @@ void arenaFinishMenuFrame();
 // started, resumeGame called; else the refusal's sound alone.
 bool arenaStartFight(const unsigned char (&config)[0x20], bool gears, void (*resumeGame)());
 void gauntletSection(void (*resumeGame)());
+void openExtrasNext(const char* target); // at the next vblank, as if chosen in the menu (heropage.cpp)
 // The pre-game / setup screen (ui.h uiDiscSetup): pages on the commands' arc,
 // plus Settings (opens the full menu before launch), Start and Quit.
 enum SetupSection { SETUP_DISCS, SETUP_BIOS, SETUP_PRESETS, SETUP_SECTIONS };
@@ -204,10 +205,22 @@ void setMenuReopen(bool on);
 bool menuPreview();
 void setMenuPreview(bool on);
 bool padHeld(const char* button); // a PS1 button ("select", "square", "confirm"...) held: its keys, gamepads, touch pad
+bool padKeyBound(SDL_Scancode key); // bound to any PS1 button in Controls (pad.c keyBound)
+// Effective labels ("T, R2", "Tab, Select+R2", "") for a GameControl pair; yieldToGame drops keys pad.c yields to the game.
+std::string controlKeysText(const char* keySetting, const char* buttonSetting, const char* defaultKey,
+                            unsigned defaultButton, bool yieldToGame = false);
 // The dialogue backlog (backlog.cpp; system/backlog.h): the menu opened as
 // it (uiRequestBacklog), and each of its frames: true to close.
 void backlogOpened();
 bool drawBacklog();
+// Two languages at once (secondtext.cpp; system/secondtext.h): the menu opened
+// as the line on the screen in the second language (uiRequestSecondText).
+// Begin: false when there is nothing to show, and nothing opens. Each frame:
+// true to close, once its key and button are up.
+bool secondTextBegin();
+bool drawSecondText();
+void secondTextEnd(); // after the last one, whatever closed it
+bool keyIsHeld(int scancode); // a key held now, from the window's events
 void showSetupSection(int section); // the setup screen: that page, the cursor in it
 // A setting's line under its control: the environment overrides it (XG_<KEY>),
 // or a note in the hint colour.
@@ -267,6 +280,7 @@ std::string shaderInUseName(); // Off without one
 // returns false. lookAvailable: a game picture is behind the menu (not the setup screen).
 void lookAtPicture();
 bool lookAvailable();
+bool takeDebugMenuReturn(); // the Extras hub restores the cursor to Debug menu after Cancel
 bool shaderLookFrame();
 // movies.cpp: the Packs section's movie pack row, and the row of how Discovery writes its PNGs.
 void moviePackRows();
@@ -384,6 +398,8 @@ bool statesPreview(std::vector<PreviewLine>& lines);
 // right after the Begin, so it opens as the game's message box does.
 void nextModal();
 void modalStyleEnd();
+// Ask once, with the given action and Cancel, as for Restart game and Quit.
+bool askBox(const char* id, bool* ask, const char* question, const char* choice, bool pad);
 // One-time prompt on the first real mouse click/wheel while menu_mouse is unset:
 // returns 1 on "Use the mouse", 0 on "Keep it off", -1 on cancel (Esc/B), -2 while idle/open.
 int drawMouseAskPopup(bool& ask, bool& open, bool pad, bool opensAnimation);

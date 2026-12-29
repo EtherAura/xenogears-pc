@@ -10,6 +10,7 @@
 #include "stack.h"
 #include "field/field.h"
 #include "pc_interpolation.h"
+#include "pc_photo.h"
 #include "pc_slide.h"
 #include "pc_retail_heap.h"
 #include "pc_speedup.h"
@@ -878,12 +879,16 @@ static void pcFieldDrawRecord(const VECTOR* eye, const VECTOR* at) {
     pcDrawCam[0].game = g_updateAllEntitiesSub2Var0 != 0 ? fieldSceneState.m110_cameraMatrix : g_cameraMatrix2;
     pcDrawCam[0].valid = 1;
 }
-static int pcFieldDrawView(MATRIX* view) {
+static int pcFieldDrawIndex(void) {
     s32 drawn = g_updateAllEntitiesSub2Var0 != 0 ? 0 : 1;
-    if (pcFieldSubFrames() == 1 || !pcDrawCam[drawn].valid ||
-        !pcSameMatrix(&pcDrawCam[drawn].game, &fieldSceneState.m110_cameraMatrix)) {
-        return 0;
-    }
+    if (!pcDrawCam[drawn].valid || !pcSameMatrix(&pcDrawCam[drawn].game, &fieldSceneState.m110_cameraMatrix)) return -1;
+    return drawn;
+}
+static int pcFieldDrawView(MATRIX* view) {
+    s32 drawn;
+    if (pcFieldSubFrames() == 1) return 0;
+    drawn = pcFieldDrawIndex();
+    if (drawn < 0) return 0;
     return pcFieldLookAtPrecise(view, pcDrawExactT, &pcDrawCam[drawn].eye, &pcDrawCam[drawn].at, &fieldSceneState.m20_cameraUp);
 }
 /* The game's view kept for the decisions, the drawn one composed in its place (m110 = m130 o view,
@@ -902,7 +907,9 @@ static void pcFieldDrawInstall(MATRIX* gameCamera, MATRIX* gameProjection) {
     }
 }
 
-static int updateFieldEntitiesForView(MATRIX* gameCamera, MATRIX* gameProjection) {
+enum { GAME_VIEW, FIRST_PERSON_VIEW, PHOTO_VIEW };
+
+static int updateFieldEntitiesForView(MATRIX* gameCamera, MATRIX* gameProjection, VECTOR* photoAt) {
     VECTOR eye, at, lookEye, lookAt;
     s16 spriteHeading;
     int looking;
@@ -943,7 +950,9 @@ static int updateFieldEntitiesForView(MATRIX* gameCamera, MATRIX* gameProjection
     at.vx += fieldSceneState.m60_cameraOffset.vx;
     at.vy += fieldSceneState.m60_cameraOffset.vy;
     at.vz += fieldSceneState.m60_cameraOffset.vz;
-    looking = gameProjection && pcFirstPersonWanted() && pcFirstPersonView(&lookEye, &lookAt, &spriteHeading, firstPersonPlayerControl());
+    looking = GAME_VIEW;
+    if (gameProjection && pcFirstPersonWanted() && pcFirstPersonView(&lookEye, &lookAt, &spriteHeading, firstPersonPlayerControl()))
+        looking = FIRST_PERSON_VIEW;
     pcFieldCamera(&eye, &at);
     if (g_updateAllEntitiesSub2Var0 != 0) {
         lookAtDivided(&fieldSceneState.m110_cameraMatrix, &eye, &at, &fieldSceneState.m20_cameraUp);
@@ -953,6 +962,20 @@ static int updateFieldEntitiesForView(MATRIX* gameCamera, MATRIX* gameProjection
         lookAtDivided(&g_cameraMatrix2, &eye, &at, &fieldSceneState.m20_cameraUp);
     }
     pcFieldDrawRecord(&eye, &at); /* Enhanced (xg-ugy.9) */
+    if (gameProjection && pcPhotoDrawing()) {
+        /* Start where the player is looking. The game's drawn matrix
+         * ordinarily belongs to the previous pair of points. */
+        if (!looking) {
+            s32 drawn = pcFieldDrawIndex();
+            lookEye = drawn < 0 ? eye : pcDrawCam[drawn].eye;
+            lookAt = drawn < 0 ? at : pcDrawCam[drawn].at;
+        }
+        if (pcPhotoFieldView(&lookEye, &lookAt, 1)) {
+            spriteHeading = ratan2(lookAt.vz - lookEye.vz, lookAt.vx - lookEye.vx) - 0x400;
+            *photoAt = lookAt;
+            looking = PHOTO_VIEW;
+        }
+    }
     pcFieldDrawPrecise = gameProjection && !looking && pcFieldDrawView(&pcDrawView);
     STACK_SWITCH(PSX_SCRATCH(0x1F8003FC));
     if (looking) {
@@ -1009,7 +1032,7 @@ static int updateFieldEntitiesForView(MATRIX* gameCamera, MATRIX* gameProjection
 
 /* The map inspector also advances field scripts, without drawing a player view. */
 void updateAllEntities(void) {
-    updateFieldEntitiesForView(NULL, NULL);
+    updateFieldEntitiesForView(NULL, NULL, NULL);
 }
 
 void setupObjectRenderModes(void) {
@@ -1503,6 +1526,7 @@ void renderMechasInField(void) {
              * between (flag -1): the native cadence, on the Original's frames (phase 3 had flag 0, a
              * step every other call, at 60 Hz in step with the ticks only by chance; xg-hbc.19.3). */
             pcGearPoseField(pcFieldSubFrames() > 1); /* Enhanced: drawn through their steps (xg-hbc.19.3, fm_801E34BC.c) */
+            PC_ONLY(pcPhotoFieldGears());
             renderMechas(&fieldSceneState.m1E4_projectionMatrix, op9DVar1.m98_mechaFieldArgs2, pCurrentFieldRenderingContext->mCC_OT, g_frameOddOrEven,
                          pcFieldSubFrames() > 1 ? (pcFieldOffTick() ? -1 : 1) : 1);
             pcGearPoseField(0);
@@ -2229,20 +2253,21 @@ static s32 pcDialogSpeakerDepth(MATRIX* m) {
     return depth > 0 ? depth : 0;
 }
 
-static void pcFieldSceneDepth(int looking) {
+static void pcFieldSceneDepth(int looking, const VECTOR* photoAt) {
     extern s32 playerCanRun;
     extern u8 menuReturnState0;
-    MATRIX* m = &fieldSceneState.m1E4_projectionMatrix;
-    s32 x = fieldSceneState.m10_cameraAt.vx >> 16;
-    s32 y = fieldSceneState.m10_cameraAt.vy >> 16;
-    s32 z = fieldSceneState.m10_cameraAt.vz >> 16;
-    /* First-person look focuses where the view's centre is;
-     * the port measures it in the picture's depth. */
-    s32 focus = looking ? PC_SCENE_FOCUS_CENTRE : ((m->m[2][0] * x + m->m[2][1] * y + m->m[2][2] * z) >> 12) + m->t[2];
+    MATRIX* m = looking == PHOTO_VIEW ? &pcEyeProjection : &fieldSceneState.m1E4_projectionMatrix;
+    const VECTOR* at = looking == PHOTO_VIEW ? photoAt : &fieldSceneState.m10_cameraAt;
+    s32 x = at->vx >> 16;
+    s32 y = at->vy >> 16;
+    s32 z = at->vz >> 16;
+    /* Only an eye-level look measures the centre over several frames.
+     * A moved photo has just one, with its own target and projection. */
+    s32 focus = looking == FIRST_PERSON_VIEW ? PC_SCENE_FOCUS_CENTRE
+        : ((m->m[2][0] * x + m->m[2][1] * y + m->m[2][2] * z) >> 12) + m->t[2];
     s32 picture = -1;
 
-    if (OPX_80Params.m32_OPX_82Param4 != 0 && D_800ADB50 == 0 && OPX_80Params.m0_OPX_80Params[2] <= 0x140 &&
-        OPX_80Params.m0_OPX_80Params[3] >= 0xE0) {
+    if (pcPhotoFieldPainted()) {
         /* After a lost fight that picture is the fight's last one, copied off the screen with the
          * effects on it: they are not laid on it again (it came out darker, with sunbeams over it). */
         if (menuReturnState0 == 1 && (fieldMapNumber & 0xFFF) == 0x1EA) return;
@@ -2251,11 +2276,10 @@ static void pcFieldSceneDepth(int looking) {
     /* The scenery's rotation and projection, for the scene lighting (xg-rgcf.5.1):
      * the frame's centre and distance are the ones the field sets for its
      * scene (SetGeomOffset(0xA0, 0x70), SetGeomScreen(sceneSCRZ)). */
-    /* The speaker's depth in the game's view (an eye-level look keeps its own focus). */
-    pcSceneSpeaker(looking ? 0 : pcDialogSpeakerDepth(m));
+    pcSceneSpeaker(looking == FIRST_PERSON_VIEW ? 0 : pcDialogSpeakerDepth(m));
     /* A scripted shot (xg-htn.35.165): the script tick gave the player no control
      * (OP_UPDATE_CHARACTER sets playerCanRun each tick it does). */
-    pcSceneScripted(!looking && playerCanRun == 0);
+    pcSceneScripted(looking != FIRST_PERSON_VIEW && playerCanRun == 0);
     if (looking || pcFieldDrawPrecise) m = &pcEyeProjection; /* the picture's own view, not the game's restored one */
     pcSceneView(m->m, m->t, fieldSceneState.m178_sceneSCRZ, 0xA0, 0x70, fieldMapNumber & 0xFFF);
     pcSceneDepth(pCurrentFieldRenderingContext->mCC_OT, 0x1000,
@@ -2265,12 +2289,15 @@ static void pcFieldSceneDepth(int looking) {
 
 void updateAndRenderField(void) {
     MATRIX gameCamera, gameProjection;
+    VECTOR photoAt;
     int looking;
     RECT rect;
     s32 start;
     s32 now;
     s32 t;
 
+    if (!pcFieldOffTick() && !pcFieldHeld)
+        pcPhotoPoint(PC_PHOTO_ROOM);
     portFieldSweepFrame(); /* XG_SWEEP_LOG (port/src/game/field/sweep.c) */
     pcGameplaySetSpritePrecise(pcFieldSubFrames() > 2); /* Enhanced: the 20/15 fps rooms' sprite steps (main/sprite_actor.c) */
     pcInterpolationFrameBegin(fieldMapNumber & 0xFFF, pCurrentFieldRenderingContext->m0_drawEnv.clip.x,
@@ -2280,7 +2307,7 @@ void updateAndRenderField(void) {
     fieldProfileTimestamp = VSync(1);
     start = VSync(-1);
     PC_ONLY(gtePrecisionBeginDraw());
-    looking = updateFieldEntitiesForView(&gameCamera, &gameProjection);
+    looking = updateFieldEntitiesForView(&gameCamera, &gameProjection, &photoAt);
     if (!pcFieldOffTick()) {
         /* Enhanced (xg-hbc.19.3): the actors' attached sounds (start, stop, volume and pan by
          * distance: updateCameraAt) once a native frame, from its state, not from a preview */
@@ -2294,13 +2321,16 @@ void updateAndRenderField(void) {
     if (fieldDebugDisable == 0) {
         logFieldRenderingEvent("MESSAGE   ");
     }
-    renderCompass();
+    if (!pcPhotoDrawing())
+        renderCompass();
     gtePrecisionViewOffset(pcFieldDrawPrecise ? pcDrawOffset : NULL); /* Enhanced (xg-ugy.9): the world drawn from the camera */
     STACK_SWITCH(PSX_SCRATCH(0x1F8003FC));
     pcFieldShiftBegin(0); /* Enhanced: scripted moves drawn through the tick (xg-hbc.19.3) */
     renderObjects();
     pcFieldShiftEnd(0);
-    renderChars(looking || pcFieldDrawPrecise ? &gameProjection : NULL, looking);
+    pcPhotoFieldHide();
+    pcPhotoFieldPose();
+    renderChars(looking || pcFieldDrawPrecise ? &gameProjection : NULL, looking == FIRST_PERSON_VIEW);
     updateParticles();
     if (fieldDebugDisable == 0) {
         renderFieldDebugLines();
@@ -2310,6 +2340,7 @@ void updateAndRenderField(void) {
     renderDebugCameraDigits();
     renderBackgroundPolyIfEnabled();
     renderMechasInField();
+    PC_ONLY(pcPhotoFieldShown());
     drawWideImageSprites();
     gtePrecisionViewOffset(NULL);
     if (fieldDebugDisable == 0) {
@@ -2320,7 +2351,8 @@ void updateAndRenderField(void) {
     DrawSync(0);
     if (!pcFieldOffTick()) stepDialogWindows(); /* Enhanced: the dialog counters at the native cadence */
     pcGameplaySetDialogStepSkip(pcFieldOffTick()); /* ... and the text printer (main/dialog.c) */
-    addDialogWindowsToOT(pCurrentFieldRenderingContext->m80D4_uiOT, g_frameOddOrEven);
+    if (!pcPhotoDrawing())
+        addDialogWindowsToOT(pCurrentFieldRenderingContext->m80D4_uiOT, g_frameOddOrEven);
     pcGameplaySetDialogStepSkip(0);
     pcFieldPictureLog(); /* Enhanced oracle: the picture's values (XG_SWEEP_PICTURE) */
     if (looking || pcFieldDrawPrecise) {
@@ -2388,7 +2420,7 @@ void updateAndRenderField(void) {
             linkOT(&pCurrentFieldRenderingContext->mCC_OT[op9DVar1.m50_linkOTIndex], pCurrentFieldRenderingContext->m40D0_secondaryOT, op9DVar1.m50_linkOTIndex);
         }
         linkOT(&pCurrentFieldRenderingContext->m80D4_uiOT[7], pCurrentFieldRenderingContext->mCC_OT, op9DVar1.m50_linkOTIndex);
-        pcFieldSceneDepth(looking); /* Enhanced (xg-rgcf.5): the scene's depth, for the display copy's depth of field */
+        pcFieldSceneDepth(looking, &photoAt); /* Enhanced (xg-rgcf.5): the scene's depth, for the display copy's depth of field */
         /* Enhanced (xg-3hyf.1): black past the room in the wide picture, under it */
         pcFieldWideCover(&pCurrentFieldRenderingContext->m80D4_uiOT[7], &pCurrentFieldRenderingContext->m0_drawEnv,
                          &pCurrentFieldRenderingContext->m5C_backgroundRect, &pCurrentFieldRenderingContext->mB8_displayEnv);
@@ -2397,6 +2429,7 @@ void updateAndRenderField(void) {
                    g_updateAllEntitiesSub2Var0 == 0 ? &pCurrentFieldRenderingContext->m80D4_uiOT[6] : NULL);
     pcInterpolationFrameEnd();
     gtePrecisionEndDraw();
+    pcPhotoDrawn(&fieldRenderContext[g_frameOddOrEven ^ 1].mB8_displayEnv);
     do {
         now = VSync(-1);
         t = pcFieldSubFrames() > 1 ? 1 : dialogWindowFlag2 + 2; /* Enhanced: 60 Hz field (xg-hbc.11), every schedule (xg-hbc.19.3) */

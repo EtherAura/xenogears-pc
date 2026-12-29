@@ -192,12 +192,17 @@ static const char* const gameModeOverlays[7] = {
 /* bootGame calls this for every mode right before the mode's entry point (the
  * PS1's `jalr` there is where Beetle and Redux logs mark a mode start). */
 static int gameModeNow = -1; /* the mode bootGame started last (a save state's label) */
+void portDebugMenuOnMode(int prevMode, int mode) __attribute__((weak)); /* system/options.c */
 
 void portResetGameMode(int mode) {
+    int prev = gameModeNow;
     gameModeNow = mode;
     memset(loadedModules, 0, sizeof loadedModules);
     moduleChanges++;
     slowdownModeEntry(mode);
+    if (portDebugMenuOnMode != NULL) {
+        portDebugMenuOnMode(prev, mode);
+    }
     if (mode >= 0 && mode < 7 && gameModeOverlays[mode] != NULL) {
         portResetModule(gameModeOverlays[mode]);
     }

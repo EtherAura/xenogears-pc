@@ -5,7 +5,9 @@
 
 #include "battle_loader/battle_loader.h"
 #include "pc_camera.h"
+#include "pc_photo.h"
 #include "pc_wide.h"
+#include "system/engine.h"
 #include "system/hw.h"
 #include "system/pad.h"
 #include "system/photo.h"
@@ -24,10 +26,12 @@ static struct HwWorld { int dummy; } world;
 static uint32_t now;
 sBattleConfig currentBattleConfig;
 static int arena = 7; /* open desert */
-static int held, extras, screen = PC_WIDE_BATTLE, recenter;
+static int held, extras, screen = PC_WIDE_BATTLE, recenter, engine;
 static float turn, tilt, zoom;
 int pcWideGetMode(void) { return screen; }
 int photoActive(void) { return held; }
+int pcPhotoDrawing(void) { return held; }
+int engineThis(void) { return engine; }
 HwWorld* hwWorldCurrent(void) { return extras ? &world : NULL; }
 uint32_t hwVSyncCount(void) { return now; }
 void padCameraInput(float* x, float* y, float* z, int* back) {
@@ -52,7 +56,8 @@ static void start(void) {
 }
 
 static int view(SVECTOR* out) {
-    return pcBattleCameraView(&battleCameraEye, &battleCameraAt, out);
+    SVECTOR target;
+    return pcBattleCameraView(&battleCameraEye, &battleCameraAt, out, &target);
 }
 
 static double heading(void) {
@@ -344,7 +349,7 @@ static int motion(void) {
 }
 
 static int pitchAndZoom(void) {
-    SVECTOR eye;
+    SVECTOR eye, target;
     start();
     frames(10, 1, 0, 1, 0);
     settle();
@@ -356,7 +361,7 @@ static int pitchAndZoom(void) {
     frames(120, 1, 0, -1, 0);
     CHECK(view(&eye) && NEAR(pitch(eye), 8 * DEG));
     SVECTOR flat = {1000, 0, 0};
-    CHECK(!pcBattleCameraView(&flat, &battleCameraAt, &eye));
+    CHECK(!pcBattleCameraView(&flat, &battleCameraAt, &eye, &target));
 
     start();
     frames(10, 1, 0, 0, 1);
@@ -365,16 +370,88 @@ static int pitchAndZoom(void) {
     frames(60, 1, 0, 0, 1);
     CHECK(view(&eye) && NEAR(distance(eye) / distance(battleCameraEye), 1.4));
     SVECTOR far = {32000, -32000, 32000};
-    CHECK(pcBattleCameraView(&far, &battleCameraAt, &eye));
+    CHECK(pcBattleCameraView(&far, &battleCameraAt, &eye, &target));
     CHECK(eye.vx == 32767 && eye.vy == -32768 && eye.vz == 32767);
-    CHECK(!pcBattleCameraView(&far, &far, &eye));
+    CHECK(!pcBattleCameraView(&far, &far, &eye, &target));
     frames(120, 1, 0, 0, -1);
     CHECK(view(&eye) && NEAR(distance(eye) / distance(battleCameraEye), 0.3));
     SVECTOR close = {1, 0, 0};
-    CHECK(!pcBattleCameraView(&close, &battleCameraAt, &eye));
+    CHECK(!pcBattleCameraView(&close, &battleCameraAt, &eye, &target));
     recenter = 1;
     frames(60, 1, 0, 0, 0);
     CHECK(!view(&eye));
+    return 0;
+}
+
+static int photo(void) {
+    const SVECTOR at = {321, -31, -422, 9}, from = {3120, -2400, -212, 17};
+    SVECTOR eye, target, player, expected, resumed;
+    PhotoView move = {.turn = 78, .tilt = 10, .distance = 0.6, .right = 0.3, .up = -0.1};
+    MATRIX other = {.t = {200, 400, 600}};
+    for (int stick = 0; stick <= 1; stick++) {
+        pcBattleCameraSetMode(stick);
+        start();
+        frames(64, 1, 1, 0.2, -0.4);
+        frames(1, 1, 0, 0, 0);
+        expected = battleCameraEye;
+        CHECK(view(&expected) == stick);
+
+        start();
+        frames(64, 1, 1, 0.2, -0.4);
+        player = from;
+        target = at;
+        CHECK(pcBattleCameraView(&from, &at, &player, &target) == stick);
+        CHECK(!memcmp(&target, &at, sizeof at));
+        CHECK(!draw(stick));
+        MATRIX saved = *pcBattleCameraDrawn();
+        battlecamHold(0);
+        held = 1;
+        for (int which = ENGINE_ORIGINAL; which <= ENGINE_ENHANCED; which++) {
+            engine = which;
+            photoWishes(0);
+            for (int request = 0; request <= 2; request++) {
+                battlecamHold(1);
+                recenter = 1;
+                turn = tilt = zoom = -1;
+                pcBattleCameraStep(0, 1);
+                CHECK(recenter && !pcBattleCameraDrawn());
+                recenter = 0;
+                if (request) {
+                    move.right = request == 2 ? 0.3 : 0;
+                    move.up = request == 2 ? -0.1 : 0;
+                    photoSetView(&move);
+                }
+                eye = from;
+                target = at;
+                int moved = request && engine == ENGINE_ENHANCED;
+                CHECK(pcBattleCameraView(&from, &at, &eye, &target) == (moved || stick));
+                CHECK(photoFree() == (engine == ENGINE_ENHANCED) && photoCanTurn() == photoFree());
+                if (moved) {
+                    double e[3] = {player.vx, player.vy, player.vz}, a[3] = {at.vx, at.vy, at.vz};
+                    double drawn[3], aim[3];
+                    photoOrbit(&move, e, a, drawn, aim);
+                    CHECK(eye.vx == lround(drawn[0]) && eye.vy == lround(drawn[1]) && eye.vz == lround(drawn[2]));
+                    CHECK(target.vx == lround(aim[0]) && target.vy == lround(aim[1]) && target.vz == lround(aim[2]));
+                    CHECK((!memcmp(&target, &at, sizeof at)) == (request == 1));
+                    CHECK(eye.pad == from.pad && target.pad == at.pad);
+                    CHECK(pcBattleCameraPhotoTurn() == lround((move.turn + stick * 58 * 2.2 / (60 * DEG)) * 4096 / 360));
+                } else {
+                    CHECK(!memcmp(&eye, &player, sizeof eye) && !memcmp(&target, &at, sizeof at));
+                    CHECK(!pcBattleCameraPhotoTurn());
+                }
+                CHECK(!draw(stick && !moved));
+                pcBattleCameraKeep(&other); /* abandon a shot before End */
+            }
+        }
+        battlecamHold(1);
+        held = 0;
+        CHECK(!pcBattleCameraPhotoTurn() && !pcBattleCameraEnd(&other));
+        const MATRIX* restored = pcBattleCameraDrawn();
+        CHECK(restored && !memcmp(restored->m, saved.m, sizeof saved.m) && !memcmp(restored->t, saved.t, sizeof saved.t));
+        frames(1, 1, 0, 0, 0);
+        resumed = battleCameraEye;
+        CHECK(view(&resumed) == stick && !memcmp(&resumed, &expected, sizeof expected));
+    }
     return 0;
 }
 
@@ -407,6 +484,7 @@ int main(int argc, char** argv) {
     CHECK(!pcBattleCameraShown());
     screen = PC_WIDE_BATTLE;
     CHECK(!gearSound() && !orbit() && !forest() && !edges() && !scripts() && !pitchAndZoom() && !motion());
+    CHECK(!photo());
     frames(60, 1, 1, 0, 0);
     CHECK(view(&eye));
     settingsPin("battle_camera", "0");

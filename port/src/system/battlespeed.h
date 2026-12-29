@@ -26,6 +26,24 @@
 
 #include "savestate.h"
 
+/* The speed controls and the second language share the same settings syntax.
+ * A key with optional modifiers and a chord of pad.c's active-high bits.
+ * "none" gives a zero key or button. Bad names use the caller's defaults. */
+enum { CONTROL_SHIFT = 1, CONTROL_CTRL = 2, CONTROL_ALT = 4 };
+typedef struct {
+    int key, mods;
+    unsigned button;
+} GameControl;
+/* In the order the Shortcuts page names them. */
+enum { CONTROL_TRIANGLE = 0x0010, CONTROL_SWAP = 0x0100 | CONTROL_TRIANGLE };
+static const struct {
+    const char* name;
+    unsigned bit;
+} gameControlButtons[] = {{"select", 0x0100}, {"l1", 0x0004}, {"r1", 0x0008}, {"l2", 0x0001}, {"r2", 0x0002},
+                          {"triangle", CONTROL_TRIANGLE}};
+GameControl gameControlParse(const char* key, const char* button, const char* defaultKey, unsigned defaultButton);
+int gameControlKey(const GameControl* c, int scancode, int mod);
+
 /* The setting: 0 off (the default), else the chosen speed, 1, 2 or 4. */
 int battleSpeedChosen(void);
 void battleSpeedSetChosen(int speed); /* saved; 0 turns it off */
@@ -50,6 +68,8 @@ void battleSpeedPad(unsigned buttons);
  * on, the field or the world map, not online), so a live Select is kept from
  * the game until it is known to be one. */
 int speedControlHoldsSelect(void);
+/* Battle speed needs only Select deferred. Other buttons stay in play. */
+int battleSpeedWaitsForSelect(void);
 
 /* port/src/game/battle/speed.c, once per battle frame (battleRender): wait is
  * nonzero while the battle waits for the player; text has a bit per name it

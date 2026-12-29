@@ -38,6 +38,7 @@
 #include "cd/cd.h"
 #include "files.h"
 #include "gallery.h"
+#include "jis0208.h"
 #include "system/gametext.h"
 #include "system/hw.h"
 #include "tables_int.h"
@@ -239,7 +240,39 @@ static void foldWide(char* s) {
     }
 }
 
+/* Without a system converter, decode JIS X 0208 and single-byte kana.
+ * Each lead covers two rows, with a gap at trail 0x7f. An invalid trail
+ * can start the next character, so only consume a valid one. */
+static char* sjisFallback(const uint8_t* s, int n) {
+    if ((size_t)n > (SIZE_MAX - 1) / 3) return NULL;
+    char* out = malloc((size_t)n * 3 + 1); /* at most three UTF-8 bytes per input byte */
+    if (out == NULL) return NULL;
+    char* p = out;
+    for (int i = 0; i < n;) {
+        unsigned lead = s[i++], cp = '?';
+        if (lead < 0x80) {
+            cp = lead;
+        } else if (lead >= 0xa1 && lead <= 0xdf) {
+            cp = 0xff61 + lead - 0xa1;
+        } else if (((lead >= 0x81 && lead <= 0x9f) || (lead >= 0xe0 && lead <= 0xef)) && i < n) {
+            unsigned trail = s[i];
+            if (trail >= 0x40 && trail <= 0xfc && trail != 0x7f) {
+                i++;
+                unsigned cell = trail - 0x40 - (trail > 0x7f);
+                unsigned row = 2 * (lead - (lead < 0xa0 ? 0x81 : 0xc1)) + cell / 94;
+                cp = jis0208[row][cell % 94];
+                if (!cp) cp = '?';
+            }
+        }
+        p = SDL_UCS4ToUTF8(cp, p);
+    }
+    *p = '\0';
+    return out;
+}
+
 char* tablesSjisToUtf8(const uint8_t* s, int n) {
+    if (n == 0) return strdup("");
+    if (n < 0 || s == NULL) return NULL;
     char* out = NULL;
 #ifdef _WIN32
     int wide = MultiByteToWideChar(932, 0, (const char*)s, n, NULL, 0);
@@ -262,34 +295,8 @@ char* tablesSjisToUtf8(const uint8_t* s, int n) {
         SDL_free(conv);
     }
 #endif
-    if (out == NULL) {
-        /* No converter: the full-width Latin row by its code arithmetic
-         * (0x8140 space, 0x824F digits, 0x8260 capitals, 0x8281 small
-         * letters), the rest as '?'. */
-        out = malloc((size_t)n + 1);
-        if (out == NULL) {
-            return NULL;
-        }
-        int k = 0;
-        for (int i = 0; i < n; i++) {
-            if (s[i] < 0x80) {
-                out[k++] = (char)s[i];
-                continue;
-            }
-            unsigned c = i + 1 < n ? (unsigned)(s[i] << 8 | s[i + 1]) : 0;
-            i++;
-            out[k++] = c == 0x8140                    ? ' '
-                       : c >= 0x824F && c <= 0x8258   ? (char)('0' + c - 0x824F)
-                       : c >= 0x8260 && c <= 0x8279   ? (char)('A' + c - 0x8260)
-                       : c >= 0x8281 && c <= 0x829A   ? (char)('a' + c - 0x8281)
-                       : c == 0x8166                  ? '\''
-                       : c == 0x8144                  ? '.'
-                       : c == 0x8149                  ? '!'
-                       : c == 0x817C || c == 0x815D   ? '-'
-                                                      : '?';
-        }
-        out[k] = '\0';
-    }
+    if (out == NULL) out = sjisFallback(s, n);
+    if (out == NULL) return NULL;
     foldWide(out);
     return out;
 }

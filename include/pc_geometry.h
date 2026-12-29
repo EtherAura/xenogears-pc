@@ -8,6 +8,10 @@
 #ifdef PLATFORM_PC
 int pcGeometryActive(void); /* enhanced geometry enabled and drawing the live display */
 void pcGeometryPrim(void* prim, int treatment);
+/* Turn order's opaque, axis-aligned HUD rectangles at constant depth 4096.
+ * Only in the enhanced copy, anchored to the right in a wide frame.
+ * Pass each edge's fraction of a pixel in thirds. */
+void pcTurnBoxPrim(void* prim, unsigned left, unsigned top, unsigned right, unsigned bottom);
 /* Additional terrain/shadow/custom-polygon coverage is opt-in. Query the
  * projected FIFO without changing the native NCLIP result. Private packets
  * never consume the game's polygon buffers or cursors. */

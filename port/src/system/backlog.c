@@ -464,8 +464,8 @@ int backlogHoldsSelect(void) {
 }
 
 /* pad.c, each vblank: port 1's buttons (live or scripted, before the game's
- * remapping). Select+Square, held together with one of them down this
- * vblank, opens the backlog (not inside the soft reset's Select+Start). */
+ * remapping). Square pressed first may already have attacked, sorted
+ * items or equipped a weapon. Only a new Square with Select opens history. */
 #define PAD_SQUARE 0x0080u
 #define PAD_SELECT 0x0100u
 #define PAD_START 0x0800u
@@ -473,7 +473,7 @@ static unsigned lastButtons;
 void backlogPad(unsigned buttons) {
     unsigned down = buttons & ~lastButtons, chord = PAD_SELECT | PAD_SQUARE;
     lastButtons = buttons;
-    if ((buttons & chord) == chord && (down & chord) && !(buttons & PAD_START) && backlogChosen()) {
+    if ((buttons & chord) == chord && (down & PAD_SQUARE) && !(buttons & PAD_START) && backlogChosen()) {
         uiRequestBacklog();
     }
 }

@@ -637,9 +637,9 @@ xg_port_test(card_savestest src/card/test/savestest.c PORT src/card/saves.c src/
 xg_port_test(card_savechecktest src/card/test/savechecktest.c PORT src/card/savecheck.c src/card/saves.c
     src/card/fs.c src/card/mcs.c src/card/image.c src/system/settings.c
     OPTIONS -Wall -Wextra -Wno-unused-parameter LIBS SDL3::SDL3)
-xg_port_test(pad_profiletest src/system/test/padtest.c PORT src/system/pad.c src/system/mouse.c
+xg_port_test(pad_profiletest src/system/test/padtest.c ${XG_MENU_SHORTCUT} PORT src/system/pad.c src/system/mouse.c
     src/system/mouse_camera.c src/system/touch.c src/system/rumble.c src/system/settings.c src/system/selectchord.c
-    src/system/gamestack.c LIBS SDL3::SDL3)
+    src/system/photo_mode.c src/system/gamestack.c LIBS SDL3::SDL3)
 xg_port_test(mousemenutest src/system/test/mousemenutest.c PORT src/system/mouse_menu.c)
 # A described key's comment across unset and set: one copy in the file, a user's own comment kept (xg-qxfak).
 xg_port_test(settingstest src/system/test/settingstest.c PORT src/system/settings.c LIBS SDL3::SDL3)
@@ -648,7 +648,7 @@ xg_port_test(settingstest src/system/test/settingstest.c PORT src/system/setting
 # cdSetupFindBios, xg-48kad), on synthetic images it writes (no BIOS data).
 xg_port_test(kromtest src/system/test/kromtest.c
     PORT src/cd/setup.c src/cd/verify.c ${XG_DISC_PORT} src/system/settings.c LIBS SDL3::SDL3)
-xg_port_test(touchtest src/system/test/touchtest.c PORT src/system/touch.c src/system/settings.c
+xg_port_test(touchtest src/system/test/touchtest.c PORT src/system/touch.c src/system/settings.c src/system/photo_mode.c
     LIBS SDL3::SDL3 m)
 # Touch pad settings survive an INI save and restart (xg-ccfjy).
 xg_port_test(touchsettings_test src/system/test/touchsettings_test.c PORT src/system/touch.c src/system/settings.c
@@ -681,8 +681,8 @@ xg_port_test(spu_menusfxtest src/spu/test/menusfxtest.c PORT src/spu/menusfx.c s
 xg_port_test(arenarulestest src/system/test/arenarulestest.c PORT src/system/arena_rules.c LIBS SDL3::SDL3)
 # The arena's loadout codes and roster packets (system/arena_roster.c).
 xg_port_test(arenaloadouttest src/system/test/arenaloadouttest.c PORT src/system/arena_roster.c LIBS SDL3::SDL3)
-xg_port_test(arena_introtest src/system/test/arena_introtest.c GC PORT src/system/arena.c src/system/minigame.c
-    LIBS SDL3::SDL3)
+xg_port_test(arena_introtest src/system/test/arena_introtest.c GC PORT src/system/arena.c src/system/matchwait.c
+    src/system/minigame.c LIBS SDL3::SDL3)
 # Minigame matches (system/minigame.c): each minigame's terms, its canonical start, the harness's end.
 xg_port_test(minigametest src/system/test/minigametest.c PORT src/system/minigame.c)
 # A two-player minigame match keeps each controller on its pad (system/arena.c pcArenaPad2Playing).
@@ -774,7 +774,7 @@ xg_port_test(stateportabletest src/system/test/stateportabletest.c PORT src/syst
     third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c LIBS SDL3::SDL3 m)
 xg_port_test(stateslotstest src/system/test/stateslotstest.c src/system/stateslots.c
     DEFINES XG_STATE_SLOTS_TEST PORT
-    src/system/statefile.c src/system/statecodec.c src/system/settings.c src/system/release.c
+    src/system/stateabout.c src/system/statefile.c src/system/statecodec.c src/system/settings.c src/system/release.c
     third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c LIBS SDL3::SDL3 m)
 # Which release a copy is (release.c, xg-4oq.14.1): versions, release files, the state header's version.
 xg_port_test(releasetest src/system/test/releasetest.c PORT src/system/release.c src/system/statefile.c
@@ -1346,15 +1346,17 @@ xg_port_test(gameplay_menugearswitchtest src/system/test/menugearswitchtest.c
     $<TARGET_OBJECTS:gameplay_menugearswitch_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
-# On-foot weapon candidate eligibility with synthetic inventory and equipment.
+# On-foot weapon candidate eligibility, and Square's strongest weapon on foot and for a Gear,
+# with synthetic inventory and equipment.
 xg_gameplay_code(gameplay_equipcandidates_code "${XG_GAME_ROOT}/src/menu/m_801DE29C.c"
     "${XG_GAME_ROOT}/src/menu/m_801C65F4.c"
-    "${XG_GAME_ROOT}/src/menu/m_801E3088.c")
+    "${XG_GAME_ROOT}/src/menu/m_801E3088.c" src/game/menu/comfort.c)
 xg_gameplay_test(gameplay_equipcandidatestest SOURCES src/system/test/equipcandidatestest.c
     GAME gameplay_equipcandidates_code)
 # The objects with the bitmask and stat routines also contain presentation code.
 target_link_options(gameplay_equipcandidatestest PRIVATE
-    -Wl,--wrap=menuDraw -Wl,--wrap=loadSharedMenuData2 -Wl,--wrap=initMenuContext_1DE0)
+    -Wl,--wrap=menuDraw -Wl,--wrap=loadSharedMenuData2 -Wl,--wrap=initMenuContext_1DE0
+    -Wl,--wrap=playMenuSoundEffect)
 
 # Ground location-entry decisions with synthetic exit rows and input edges.
 xg_gameplay_code(gameplay_worldmapentryinput_code "${XG_GAME_ROOT}/src/worldmap/w_800907F4.c")
@@ -1400,6 +1402,7 @@ if(NOT WIN32)
         -Wl,--wrap=removeTargetSelectionCursors -Wl,--wrap=removeBillyWindow
         -Wl,--wrap=battleRenderDebugAndMain -Wl,--wrap=abilitySelectTarget
         -Wl,--wrap=performAttack -Wl,--wrap=updateGearHudFuel
+        -Wl,--wrap=loadGearCommandText -Wl,--wrap=drawCircleMenuGearSpecial_update -Wl,--wrap=executeAbility
         -Wl,--wrap=performAttackSub3 -Wl,--wrap=performAttackSub6
         -Wl,--wrap=initJumpData -Wl,--wrap=moveEntityToOtherEntity -Wl,--wrap=moveEntityToShootEntity
         -Wl,--wrap=updateTargetSelectionMarkerSub1 -Wl,--wrap=cancelJumpAnim
@@ -1748,7 +1751,7 @@ file(GLOB XG_PLATFORM_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mdec/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/spu/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/card/*.c")
-add_library(platform OBJECT ${XG_PLATFORM_SOURCES})
+add_library(platform OBJECT ${XG_PLATFORM_SOURCES} ${XG_MENU_SHORTCUT})
 target_compile_features(platform PRIVATE c_std_11)
 target_include_directories(platform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/include" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src")
@@ -2479,12 +2482,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         -Wl,--wrap=SDL_StartTextInput -Wl,--wrap=SDL_StartTextInputWithProperties -Wl,--wrap=SDL_StopTextInput
         -Wl,--wrap=regionalCaptionsAvailable
         -Wl,--wrap=engineThis -Wl,--wrap=engineExecutable -Wl,--wrap=engineRestart -Wl,--wrap=netplayActive
+        -Wl,--wrap=pcHeroMenuActive
         -Wl,--wrap=pcArenaMatchAvailable -Wl,--wrap=pcArenaMinigameReady -Wl,--wrap=pcArenaMatchStart
         -Wl,--wrap=pcArenaMatchStartPractice -Wl,--wrap=pcArenaMatchStartSaved -Wl,--wrap=pcArenaMatchPhase
         -Wl,--wrap=pcArenaPractice -Wl,--wrap=pcArenaMatchQuit -Wl,--wrap=cdSwapPath
-        -Wl,--wrap=xgVersusScanBegin -Wl,--wrap=xgVersusScanStep -Wl,--wrap=xgVersusScanResult -Wl,--wrap=xgVersusScanFree
+        -Wl,--wrap=xgVersusScanBegin -Wl,--wrap=xgVersusScanStep -Wl,--wrap=xgVersusScanProgress
+        -Wl,--wrap=xgVersusScanResult -Wl,--wrap=xgVersusScanFree
         -Wl,--wrap=xgBeastsRead -Wl,--wrap=pcArenaLoadoutEncode
-        -Wl,--wrap=_ZN4menu15arenaSavesPanelEiP13XgPartyRecordb -Wl,--wrap=_ZN4menu19arenaItemSavePickerEi
+        -Wl,--wrap=_ZN4menu15arenaSavesPanelEiP13XgPartyRecordbb -Wl,--wrap=_ZN4menu19arenaItemSavePickerEi
         -Wl,--wrap=extrasJukeboxSongCount -Wl,--wrap=extrasJukeboxSongTitle -Wl,--wrap=extrasJukeboxPreview
         -Wl,--wrap=_ZN4skin10beginComboEPKcS1_if -Wl,--wrap=_ZN4skin9comboItemEPKcb
         -Wl,--wrap=_ZN4skin13comboItemNameEPKcib
@@ -2492,6 +2497,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     if(XG_EXTRAS)
         target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_JUKEBOX)
         target_link_options(ui_searchtest PRIVATE
+            -Wl,--wrap=SDL_GetWindowSizeInPixels
             -Wl,--wrap=xgDiscReadFile -Wl,--wrap=xgJbLoadBank -Wl,--wrap=xgJbMute
             -Wl,--wrap=xgJbPlay -Wl,--wrap=xgJbStop -Wl,--wrap=xgJbDestroy
             -Wl,--wrap=xgJbStatus -Wl,--wrap=xgJbRender)

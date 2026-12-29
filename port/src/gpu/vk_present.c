@@ -133,6 +133,12 @@ static void overlaysRecord(VkCommandBuffer cmd, int w, int h, VkFormat format, c
     }
 }
 
+static void overlaysRecordPicture(VkCommandBuffer cmd, int w, int h, VkFormat format) {
+    for (int i = 0; i < overlayCount; i++) {
+        if (overlays[i]->recordPicture != NULL) overlays[i]->recordPicture(cmd, w, h, (int)format);
+    }
+}
+
 /* An overlay is open (the menu, the extras). */
 static int overlayOpen(void) {
     for (int i = 0; i < overlayCount; i++) {
@@ -152,6 +158,7 @@ static GpuOverlayDevice overlayDevice(void) {
 extern int battleSpeedHidden(void) __attribute__((weak));
 extern int pcGauntletClock(unsigned* vblanks, unsigned* best) __attribute__((weak));
 extern int pcArenaBattleIntroHidden(void) __attribute__((weak));
+extern int pcHeroMenuHidden(void) __attribute__((weak)); /* system/heromenu.c: the heroes' menu starts or ends */
 
 /* Optional presentation diagnostics. Queue acceptance alone does not
  * prove display progress. Record supported presentation-stage feedback and
@@ -998,7 +1005,7 @@ static VkPipeline tryPresentPipeline(VkFormat format, int unoptimised, VkResult*
 
 /* Some drivers refuse the optimised presentation shader. Retry the same
  * source without SPIR-V optimisation before giving up on the display. */
-static VkPipeline createPresentPipeline(VkFormat format) {
+static VkPipeline createPresentPipeline(VkFormat format, int capture) {
     int unoptimised = vk.presentUnoptimised || envFlag("XG_VK_PRESENT_O0");
     VkResult refused;
     VkPipeline pipeline = tryPresentPipeline(format, unoptimised, &refused);
@@ -1007,6 +1014,8 @@ static VkPipeline createPresentPipeline(VkFormat format) {
         unoptimised = 1;
         pipeline = tryPresentPipeline(format, unoptimised, &refused);
     }
+    /* A capture can retry smaller. It must not change the live display's shader choice. */
+    if (capture) return pipeline;
     if (pipeline == VK_NULL_HANDLE) setupFatal("the presentation pipeline", refused);
     if (unoptimised && !vk.presentUnoptimised) {
         vk.presentUnoptimised = 1;
@@ -1255,7 +1264,7 @@ int createSwapchain(void) {
         if (vk.presentPipeline != VK_NULL_HANDLE) {
             vkDestroyPipeline(vk.device, vk.presentPipeline, NULL);
         }
-        vk.presentPipeline = createPresentPipeline(composeFormat);
+        vk.presentPipeline = createPresentPipeline(composeFormat, 0);
         vk.presentFormat = composeFormat;
     }
     vk.swapchainFormat = format.format;
@@ -1508,7 +1517,10 @@ static int ensureDumpTarget(int w, int h) {
     ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(vk.device, &ii, NULL, &vk.dumpImage) != VK_SUCCESS) goto failed;
+    if (vkCreateImage(vk.device, &ii, NULL, &vk.dumpImage) != VK_SUCCESS) {
+        vk.dumpImage = VK_NULL_HANDLE;
+        goto failed;
+    }
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(vk.device, vk.dumpImage, &req);
     VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -1521,18 +1533,25 @@ static int ensureDumpTarget(int w, int h) {
         ai.memoryTypeIndex = i;
         result = vkAllocateMemory(vk.device, &ai, NULL, &vk.dumpMemory);
     }
-    if (result != VK_SUCCESS || vkBindImageMemory(vk.device, vk.dumpImage, vk.dumpMemory, 0) != VK_SUCCESS)
+    if (result != VK_SUCCESS) {
+        vk.dumpMemory = VK_NULL_HANDLE;
         goto failed;
+    }
+    if (vkBindImageMemory(vk.device, vk.dumpImage, vk.dumpMemory, 0) != VK_SUCCESS) goto failed;
     VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = vk.dumpImage;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vi.format = format;
     vi.subresourceRange = colorRange;
-    if (vkCreateImageView(vk.device, &vi, NULL, &vk.dumpView) != VK_SUCCESS ||
-        !tryHostBufferMemory(&vk.dumpBuffer, (VkDeviceSize)w * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1, 1))
+    if (vkCreateImageView(vk.device, &vi, NULL, &vk.dumpView) != VK_SUCCESS) {
+        vk.dumpView = VK_NULL_HANDLE;
+        goto failed;
+    }
+    if (!tryHostBufferMemory(&vk.dumpBuffer, (VkDeviceSize)w * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1, 1))
         goto failed;
     if (vk.dumpPipeline == VK_NULL_HANDLE) {
-        vk.dumpPipeline = createPresentPipeline(format);
+        vk.dumpPipeline = createPresentPipeline(format, 1);
+        if (!vk.dumpPipeline) goto failed;
     }
     vk.dumpW = w;
     vk.dumpH = h;
@@ -1607,10 +1626,12 @@ static VkPipeline prepareNearestPresent(FrameCtx* f, VkFormat format, int w, int
  * shader preset (chain) its last pass draws the picture instead, and the
  * present pass only the note, over black, inside the note's rectangle. */
 static void recordPresentPass(VkCommandBuffer cmd, VkImageView view, VkPipeline pipeline, VkFormat format, int w,
-                              int h, const PresentConstants* pc, int chain) {
+                              int h, const PresentConstants* pc, int chain, int overlays) {
     PresentConstants mapped;
     VkRect2D pictureRect;
-    VkPipeline nearest = chain ? VK_NULL_HANDLE : prepareNearestPresent(frame(), format, w, h, pc, &mapped, &pictureRect);
+    /* A capture already has a pipeline. Avoid setting up another just for the optional fast path. */
+    VkPipeline nearest = chain || !overlays ? VK_NULL_HANDLE
+                                           : prepareNearestPresent(frame(), format, w, h, pc, &mapped, &pictureRect);
     VkRenderingAttachmentInfo att = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     att.imageView = view;
     att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1653,7 +1674,8 @@ static void recordPresentPass(VkCommandBuffer cmd, VkImageView view, VkPipeline 
         vkCmdPushConstants(cmd, vk.pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(*pc), pc);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }
-    overlaysRecord(cmd, w, h, format, pc->rgb24 && pc->enabled ? pc->dest : NULL);
+    if (overlays) overlaysRecord(cmd, w, h, format, pc->rgb24 && pc->enabled ? pc->dest : NULL);
+    else overlaysRecordPicture(cmd, w, h, format);
     vkCmdEndRendering(cmd);
 }
 
@@ -1880,7 +1902,7 @@ static void recordOutput(VkCommandBuffer cmd, VkImageView target, int tw, int th
 
 /* XG_DUMP_PRESENT: the same pass into the dump image, copied out for the host; w x h the
  * player's view (the dump image is that turned, with pre-rotation). */
-static void recordDumpPass(VkCommandBuffer cmd, const PresentConstants* pc, int chain, int w, int h, int rotated) {
+static void recordDumpPass(VkCommandBuffer cmd, const PresentConstants* pc, int chain, int w, int h, int rotated, int overlays) {
     imageBarrier(cmd, vk.dumpImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                  VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -1888,10 +1910,10 @@ static void recordDumpPass(VkCommandBuffer cmd, const PresentConstants* pc, int 
     if (rotated) {
         ensureRotation(w, h, vk.dumpFormat);
         rotationTargetBarrier(cmd);
-        recordPresentPass(cmd, vk.rotView, vk.dumpPipeline, vk.dumpFormat, w, h, pc, chain);
+        recordPresentPass(cmd, vk.rotView, vk.dumpPipeline, vk.dumpFormat, w, h, pc, chain, overlays);
         recordOutput(cmd, vk.dumpView, vk.dumpW, vk.dumpH, 0, 0);
     } else {
-        recordPresentPass(cmd, vk.dumpView, vk.dumpPipeline, vk.dumpFormat, vk.dumpW, vk.dumpH, pc, chain);
+        recordPresentPass(cmd, vk.dumpView, vk.dumpPipeline, vk.dumpFormat, vk.dumpW, vk.dumpH, pc, chain, overlays);
     }
     gtStop(cmd, q);
     imageBarrier(cmd, vk.dumpImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -1945,24 +1967,21 @@ static void selectEnhancedPicture(PresentConstants* pc) {
     for (int i = 0; i < 4; i++) pc->disp[i] *= vk.hiN;
 }
 
-/* A finished ImGui frame, including its backdrop, in the game's 15-bit
- * texture format. The small target deliberately stays in player orientation. */
-int gvkCaptureMenu15(const GpuDisplay* d, uint16_t* pixels, int w, int h) {
-    int menu = overlayOpen();
-    if (vk.device == VK_NULL_HANDLE || !menu) return 0;
+/* The picture pc says, w x h, in the game's 15-bit texture format. The
+ * small target deliberately stays in player orientation. */
+static int capture15(PresentConstants* pc, uint16_t* pixels, int w, int h, int overlays) {
     cpuResolveFlush();
+    vramFlushCpuWrites((VRect){0,0,VRAM_W-1,VRAM_H-1});
     endBatch();
     if (!ensureDumpTarget(w, h)) return 0;
     VkCommandBuffer cmd = recording();
     FrameCtx* f = frame();
-    PresentConstants pc;
-    presentConstants(d, w, h, &pc, NULL, 0);
     VkDescriptorSet picture = vk.pictureOverride;
-    selectEnhancedPicture(&pc);
-    pc.osd[2] = 0;
-    pc.filterMode = PRESENT_FILTER_NEAREST;
+    selectEnhancedPicture(pc);
+    pc->osd[2] = 0;
+    pc->filterMode = PRESENT_FILTER_NEAREST;
     barrierIfNeeded(cmd);
-    recordDumpPass(cmd, &pc, 0, w, h, 0);
+    recordDumpPass(cmd, pc, 0, w, h, 0, overlays);
     vk.pictureOverride = picture;
     submitFrame(NULL, NULL);
     waitFrame(f);
@@ -1971,6 +1990,30 @@ int gvkCaptureMenu15(const GpuDisplay* d, uint16_t* pixels, int w, int h) {
         pixels[i] = 0x8000 | (rgba[0] >> 3) | ((rgba[1] >> 3) << 5) | ((rgba[2] >> 3) << 10);
     }
     return 1;
+}
+
+/* A finished ImGui frame, including its backdrop. */
+int gvkCaptureMenu15(const GpuDisplay* d, uint16_t* pixels, int w, int h) {
+    if (vk.device == VK_NULL_HANDLE || !overlayOpen()) return 0;
+    PresentConstants pc;
+    presentConstants(d, w, h, &pc, NULL, 0);
+    return capture15(&pc, pixels, w, h, 1);
+}
+
+/* The game's picture on its own over the whole target, whatever the window
+ * makes of it: the lines the display has, with the side columns of a wide view. */
+int gvkCaptureGame15(const GpuDisplay* d, uint16_t* pixels, int w, int h) {
+    if (vk.device == VK_NULL_HANDLE || !d->enabled || d->w <= 0 || d->h <= 0) return 0;
+    const WideView* v = wideCurrentView();
+    PresentConstants pc = {.enabled = 1, .rgb24 = d->rgb24, .picture = -1, .codes = -1};
+    pc.src = v->wide != 0;
+    pc.disp[0] = v->wide ? v->x : d->x;
+    pc.disp[1] = v->wide ? v->y + v->top : d->y;
+    pc.disp[2] = v->wide ? v->w : d->w;
+    pc.disp[3] = v->wide ? v->h - v->top - v->bottom : d->h;
+    pc.dest[2] = pc.clip[2] = w;
+    pc.dest[3] = pc.clip[3] = h;
+    return capture15(&pc, pixels, w, h, 0);
 }
 
 
@@ -2078,7 +2121,7 @@ void destroyPicturePrepass(void) {
  * the same picture averaged down to nativeW x nativeH, the size it has at 1x:
  * what an emulator core hands its presets, which CRT presets count their
  * scanlines and detect interlacing by. Movies are not reduced. */
-static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, int nativeW, int nativeH) {
+static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, int nativeW, int nativeH, int again) {
     int pw = pc->disp[2], ph = pc->disp[3];
     int reduce = shaderChainWantsNative() && !pc->rgb24 && pc->src != 4 && nativeW > 0 && nativeH > 0 &&
                  (pw > nativeW || ph > nativeH);
@@ -2086,12 +2129,12 @@ static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, i
         pw = nativeW;
         ph = nativeH;
     }
-    VkImageView view = shaderChainBegin(cmd, pw, ph, pc->dest[2], pc->dest[3]);
+    VkImageView view = shaderChainBegin(cmd, pw, ph, pc->dest[2], pc->dest[3], again);
     if (view == VK_NULL_HANDLE) {
         return 0;
     }
     if (vk.chainPicturePipeline == VK_NULL_HANDLE) {
-        vk.chainPicturePipeline = createPresentPipeline(VK_FORMAT_R8G8B8A8_UNORM);
+        vk.chainPicturePipeline = createPresentPipeline(VK_FORMAT_R8G8B8A8_UNORM, 0);
     }
     PresentConstants q = *pc;
     q.dest[0] = q.dest[1] = q.clip[0] = q.clip[1] = 0;
@@ -2128,6 +2171,58 @@ static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, i
     return 1;
 }
 
+/* This context's image for a picture of the host's (set 1), w x h: its earlier work is done (its fence), so the image is
+ * free. 0: no memory for it. */
+static int hostPictureImage(VkCommandBuffer cmd, FrameCtx* f, int w, int h) {
+    if (f->movieW == w && f->movieH == h) return 1;
+    destroyImage(&f->movieImage, &f->movieMemory, &f->movieView);
+    f->movieW = f->movieH = 0;
+    f->movieId = 0;
+    int made = createImage32(&f->movieImage, &f->movieMemory, &f->movieView, w, h);
+    writeMovieSet(f);
+    if (!made) return 0;
+    toGeneral(cmd, f->movieImage);
+    f->movieW = w;
+    f->movieH = h;
+    return 1;
+}
+
+static void hostPictureFree(FrameCtx* f) {
+    destroyImage(&f->movieImage, &f->movieMemory, &f->movieView);
+    destroyHostBuffer(&f->movieStaging);
+    f->movieStagingBytes = 0;
+    f->movieW = f->movieH = 0;
+    f->movieId = 0;
+    writeMovieSet(f);
+}
+
+/* The bytes its pixels go through; NULL: no memory for them, and the frame shows the game's own. */
+static uint8_t* hostPictureBytes(FrameCtx* f) {
+    size_t bytes = (size_t)f->movieW * f->movieH * 4;
+    if (f->movieStagingBytes < bytes) {
+        destroyHostBuffer(&f->movieStaging);
+        f->movieStagingBytes = 0;
+        if (!tryHostBufferMemory(&f->movieStaging, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0, 0)) {
+            gpuWarnOnce("movie-staging", "vulkan: no memory for a %dx%d picture's upload; frame skipped", f->movieW, f->movieH);
+            return NULL;
+        }
+        f->movieStagingBytes = bytes;
+    }
+    f->movieId = 0;
+    return f->movieStaging.map;
+}
+
+static void hostPictureUpload(VkCommandBuffer cmd, FrameCtx* f, uint64_t id) {
+    VkBufferImageCopy c = {0};
+    c.imageSubresource = (VkImageSubresourceLayers){VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.imageExtent = (VkExtent3D){(uint32_t)f->movieW, (uint32_t)f->movieH, 1};
+    vkCmdCopyBufferToImage(cmd, f->movieStaging.buffer, f->movieImage, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    imageBarrier(cmd, f->movieImage, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                 VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    f->movieId = id;
+}
+
 /* A movie pack's picture (moviepack.c) for a 24-bit display: uploaded into
  * this context's image when it is another one, and the present constants
  * switched to it (src 4: disp is then in the picture's pixels, scaled as the
@@ -2142,45 +2237,11 @@ static int moviePicture(VkCommandBuffer cmd, FrameCtx* f, const GpuDisplay* d, u
      * allocation and first write before the movie's first display deadline.
      * The game keeps showing its own display until the STR buffer flips. */
     if (!show && (!moviePackOpeningPicture(&m) || (f->movieW == m.w && f->movieH == m.h))) return 0;
-    if (f->movieW != m.w || f->movieH != m.h) {
-        /* this context's earlier work is done (its fence): the image is free */
-        destroyImage(&f->movieImage, &f->movieMemory, &f->movieView);
-        f->movieW = f->movieH = 0;
-        f->movieId = 0;
-        int made = createImage32(&f->movieImage, &f->movieMemory, &f->movieView, m.w, m.h);
-        writeMovieSet(f);
-        if (!made) {
-            return 0;
-        }
-        toGeneral(cmd, f->movieImage);
-        f->movieW = m.w;
-        f->movieH = m.h;
-    }
+    if (!hostPictureImage(cmd, f, m.w, m.h)) return 0;
     if (f->movieId != m.id) {
-        size_t bytes = (size_t)m.w * m.h * 4;
-        if (f->movieStagingBytes < bytes) {
-            destroyHostBuffer(&f->movieStaging);
-            f->movieStagingBytes = 0;
-            if (!tryHostBufferMemory(&f->movieStaging, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0, 0)) {
-                /* a pack's picture too large for the host: the frame shows the game's own */
-                gpuWarnOnce("movie-staging", "vulkan: no memory for a %dx%d movie picture's upload; frame skipped",
-                            m.w, m.h);
-                return 0;
-            }
-            f->movieStagingBytes = bytes;
-        }
-        f->movieId = 0;
-        if (!moviePackCopy(m.id, f->movieStaging.map, (size_t)m.w * 4)) {
-            return 0;
-        }
-        VkBufferImageCopy c = {0};
-        c.imageSubresource = (VkImageSubresourceLayers){VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        c.imageExtent = (VkExtent3D){(uint32_t)m.w, (uint32_t)m.h, 1};
-        vkCmdCopyBufferToImage(cmd, f->movieStaging.buffer, f->movieImage, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-        imageBarrier(cmd, f->movieImage, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        f->movieId = m.id;
+        uint8_t* bytes = hostPictureBytes(f);
+        if (bytes == NULL || !moviePackCopy(m.id, bytes, (size_t)m.w * 4)) return 0;
+        hostPictureUpload(cmd, f, m.id);
     }
     if (!show) return 0;
     int pw = (int)((int64_t)pc->disp[2] * m.w / m.rect[2]), ph = (int)((int64_t)pc->disp[3] * m.h / m.rect[3]);
@@ -2193,6 +2254,144 @@ static int moviePicture(VkCommandBuffer cmd, FrameCtx* f, const GpuDisplay* d, u
         pc->filterMode = PRESENT_FILTER_LINEAR;
     }
     return 1;
+}
+
+/* A menu's copy of the game's picture with something in it changed (displayread.h), in the place of the picture it was
+ * read from: src 5, as the wide display strip, so that all that follows treats it as the game's own. */
+static const DisplayPicture* menuPicture;
+static int menuPictureMissed;
+#define MENU_PICTURE ((uint64_t)1 << 63) /* its number in movieId, which no movie's has */
+
+void gvkMenuPicture(const DisplayPicture* picture) {
+    menuPicture = picture;
+}
+
+int gvkMenuPictureMissed(void) {
+    const int missed = menuPictureMissed;
+    menuPictureMissed = 0;
+    return missed;
+}
+
+static void menuPictureUse(VkCommandBuffer cmd, FrameCtx* f, PresentConstants* pc) {
+    const DisplayPicture* p = menuPicture;
+    if (p == NULL) {
+        if (f->movieId & MENU_PICTURE) hostPictureFree(f); /* the last one: as large as the larger copy's picture */
+        return;
+    }
+    menuPictureMissed = 1;
+    if (!pc->enabled || pc->rgb24 || p->w != pc->disp[2] || p->h != pc->disp[3] ||
+        !hostPictureImage(cmd, f, p->w, p->h)) return;
+    const uint64_t id = MENU_PICTURE | p->id;
+    if (f->movieId != id) {
+        uint8_t* bytes = hostPictureBytes(f);
+        if (bytes == NULL) return;
+        memcpy(bytes, p->px, (size_t)p->w * p->h * 4);
+        hostPictureUpload(cmd, f, id);
+    }
+    menuPictureMissed = 0;
+    vk.pictureOverride = VK_NULL_HANDLE; /* set 1 is this context's again */
+    pc->src = 5;
+    pc->disp[0] = pc->disp[1] = 0;
+}
+
+static int preparePicture(VkCommandBuffer cmd, FrameCtx* f, PresentConstants* pc, int nativeW, int nativeH, int again) {
+    /* TV colour's matrices (tvcolor.h) ride there too: present.frag applies
+     * them where it draws the picture, a shader preset's input included.
+     * Zero means off. Leave the first 16 bytes free if TV colour comes
+     * first, so even an unused matrix address stays inside the buffer. */
+    float tvBlock[TV_COLOR_WORDS];
+    size_t tvAt = f->spanUsed ? f->spanUsed : 16;
+    if (presentTvColor(tvBlock) && tvAt + sizeof(tvBlock) <= SPAN_BYTES) {
+        memcpy(f->spans.map + tvAt, tvBlock, sizeof(tvBlock));
+        pc->tv = (int32_t)(tvAt / 4);
+        f->spanUsed = tvAt + ((sizeof(tvBlock) + 15) & ~(size_t)15);
+    }
+
+    barrierIfNeeded(cmd);
+    int useChain = pc->src == 4 ? shaderChainUseReplacement() : shaderChainUse(pc->rgb24);
+    int chain = useChain && recordChainPicture(cmd, pc, nativeW, nativeH, again);
+    if (!chain) {
+        /* A photo can be the first enlargement. Filter inline if the display hasn't made the prepass. */
+        if (again && !prepass.pipeline) pc->picture = pc->codes = -1;
+        else recordPicturePrepass(cmd, f, pc);
+    }
+    return chain;
+}
+
+/* The game's own frame, even when the screen shows one between two.
+ * No swapchain image is acquired, no overlay drawn (only its recordPicture)
+ * and no preset advanced. */
+uint8_t* gvkPictureTake(const GpuDisplay* d, uint32_t vblank, int times, int* w, int* h) {
+    *w = *h = 0;
+    if (!vk.device || !d->enabled || d->w <= 0 || d->h <= 0) return NULL;
+    int width = 960, height = 720;
+    if (vk.swapchain) {
+        width = (int)(vk.rotate & 1 ? vk.swapchainExtent.height : vk.swapchainExtent.width);
+        height = (int)(vk.rotate & 1 ? vk.swapchainExtent.width : vk.swapchainExtent.height);
+    } else if (vk.window) {
+        SDL_GetWindowSizeInPixels(vk.window, &width, &height);
+    }
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(vk.physical, &props);
+    VkPhysicalDeviceLimits* l = &props.limits;
+    int maxW = (int)SDL_min(l->maxImageDimension2D, SDL_min(l->maxFramebufferWidth, l->maxViewportDimensions[0]));
+    int maxH = (int)SDL_min(l->maxImageDimension2D, SDL_min(l->maxFramebufferHeight, l->maxViewportDimensions[1]));
+    /* A preset keeps history images at the window's size. */
+    MoviePicture m;
+    int replacement = d->rgb24 && moviePackPicture(d->x, d->y, d->w, d->h, vblank, &m);
+    int preset = replacement ? shaderChainUseReplacement() : shaderChainUse(d->rgb24);
+    if (preset) {
+        times = 1;
+        /* Before starting the preset or allocating the target, its first input may also need a pipeline. */
+        if (!vk.chainPicturePipeline) {
+            vk.chainPicturePipeline = createPresentPipeline(VK_FORMAT_R8G8B8A8_UNORM, 1);
+            if (!vk.chainPicturePipeline) return NULL;
+        }
+    }
+    cpuResolveFlush();
+    vramFlushCpuWrites((VRect){0,0,VRAM_W-1,VRAM_H-1});
+    const WideView* v = wideCurrentView();
+    if (v->wide && !widePictureCurrent()) hiWideRows(v->y + v->h);
+    endBatch();
+    PresentConstants pc;
+    int size[2], maxPixels = 64000000;
+    uint8_t* rgb = NULL;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (!presentPictureLayout(d, width, height, times, maxW, maxH, maxPixels, &pc, size)) return NULL;
+        rgb = malloc((size_t)size[0] * size[1] * 3);
+        if (rgb && ensureDumpTarget(size[0], size[1])) break;
+        free(rgb);
+        rgb = NULL;
+        if (preset) return NULL;
+        /* Halve the fitted target too. Otherwise a large request can hit
+         * the same limit and ask for the same allocation twice. */
+        if (times > 1) times /= 2;
+        else { width /= 2; height /= 2; }
+        maxW /= 2;
+        maxH /= 2;
+        maxPixels /= 4;
+    }
+    if (!rgb) return NULL;
+    VkDescriptorSet picture = vk.pictureOverride;
+    vk.pictureOverride = VK_NULL_HANDLE;
+    VkCommandBuffer cmd = recording();
+    FrameCtx* f = frame();
+    int nativeW = pc.disp[2], nativeH = pc.disp[3];
+    selectEnhancedPicture(&pc);
+    moviePicture(cmd, f, d, vblank, &pc);
+    int chain = preparePicture(cmd, f, &pc, nativeW, nativeH, 1);
+    recordDumpPass(cmd, &pc, chain, size[0], size[1], 0, 0);
+    vk.needBarrier = 1;
+    vk.pictureOverride = picture;
+    f->autoRecorded = 0; /* This submission's time includes the extra draw and readback. */
+    submitFrame(NULL, NULL);
+    waitFrame(f);
+    const uint8_t* rgba = dumpPixels();
+    for (int i = 0; i < size[0] * size[1]; ++i) memcpy(rgb + 3 * i, rgba + 4 * i, 3);
+    destroyDumpTarget();
+    *w = size[0];
+    *h = size[1];
+    return rgb;
 }
 
 /* A vblank's picture, or (menu) a settings menu frame: the same picture
@@ -2348,6 +2547,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     }
     if (!interpolated) selectEnhancedPicture(&pc);
     if (!interpolated) moviePicture(cmd, f, d, vblank, &pc);
+    menuPictureUse(cmd, f, &pc);
     if (words > 0 && f->spanUsed + (size_t)words * 4 <= SPAN_BYTES) {
         memcpy(f->spans.map + f->spanUsed, bits, (size_t)words * 4);
         pc.osdBase = (int32_t)(f->spanUsed / 4);
@@ -2355,27 +2555,10 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     } else {
         pc.osd[2] = 0;
     }
-    /* TV colour's matrices (tvcolor.h) ride there too: present.frag applies
-     * them where it draws the picture, a shader preset's input included.
-     * Zero means off. Leave the first 16 bytes free if TV colour comes
-     * first, so even an unused matrix address stays inside the buffer. */
-    float tvBlock[TV_COLOR_WORDS];
-    size_t tvAt = f->spanUsed ? f->spanUsed : 16;
-    if (presentTvColor(tvBlock) && tvAt + sizeof(tvBlock) <= SPAN_BYTES) {
-        memcpy(f->spans.map + tvAt, tvBlock, sizeof(tvBlock));
-        pc.tv = (int32_t)(tvAt / 4);
-        f->spanUsed = tvAt + ((sizeof(tvBlock) + 15) & ~(size_t)15);
-    }
-
-    barrierIfNeeded(cmd);
-    int useChain = pc.src == 4 ? shaderChainUseReplacement() : shaderChainUse(pc.rgb24);
-    int chain = useChain && recordChainPicture(cmd, &pc, nativeW, nativeH);
-    if (!chain) {
-        recordPicturePrepass(cmd, f, &pc);
-    }
+    int chain = preparePicture(cmd, f, &pc, nativeW, nativeH, 0);
     if (dump) {
         dump = ensureDumpTarget(vk.rotate & 1 ? h : w, vk.rotate & 1 ? w : h);
-        if (dump) recordDumpPass(cmd, &pc, chain, w, h, vk.rotate);
+        if (dump) recordDumpPass(cmd, &pc, chain, w, h, vk.rotate, 1);
     }
     if (shown) {
         VkImage output=copy?copy->image:vk.swapchainImages[index];
@@ -2390,18 +2573,18 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
                                gpuHdrHighlightStrength() > 0;
             if (copy && copy->compactHdr) {
                 copy->hdr = outputConstants(1, pc.hdrHighlights);
-                recordPresentPass(cmd, outputView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain);
+                recordPresentPass(cmd, outputView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain, 1);
             } else {
                 ensureRotation(w, h, vk.presentFormat);
                 rotationTargetBarrier(cmd);
-                recordPresentPass(cmd, vk.rotView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain);
+                recordPresentPass(cmd, vk.rotView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain, 1);
                 gtStop(cmd, q);
                 q = gtStart(cmd, GT_ROTATE);
                 recordOutput(cmd, outputView, (int)vk.swapchainExtent.width, (int)vk.swapchainExtent.height,
                              vk.hdrActive, pc.hdrHighlights);
             }
         } else {
-            recordPresentPass(cmd, outputView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain);
+            recordPresentPass(cmd, outputView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain, 1);
         }
         gtStop(cmd, q);
         imageBarrier(cmd, output, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -2498,7 +2681,8 @@ void gvkPresent(const GpuDisplay* d, uint32_t vblank) {
      * acquired or presented for them, so the game thread never waits on the
      * display for them; native dumps keep their vblanks (kind 2). The
      * corner note ages with the shown pictures (it stays up as long). */
-    int arenaIntro = pcArenaBattleIntroHidden != NULL && pcArenaBattleIntroHidden();
+    int arenaIntro = (pcArenaBattleIntroHidden != NULL && pcArenaBattleIntroHidden()) ||
+                     (pcHeroMenuHidden != NULL && pcHeroMenuHidden());
     int hidden = arenaIntro || (battleSpeedHidden != NULL && battleSpeedHidden());
     if (!hidden) presentVBlank();
     gtVBlank(vblank);
@@ -2695,9 +2879,14 @@ void gvkPresentMenu(const GpuDisplay* d, uint32_t vblank, const char* shot) {
     backgroundTick();
     gpuHostInvalidate();
     hiresGpuTimePause();
+    /* A photo shows a frame that has only just been drawn: its last pixels
+     * may have been shaded on the CPU and still wait for their upload (a
+     * room's light over its screen distortion). */
+    vramFlushCpuWrites((VRect){0,0,VRAM_W-1,VRAM_H-1});
     endBatch();
     presentVBlank();
     presentPicture(d, vblank, 1, shot, (double)vblank, 0, 0);
+    menuPicture = NULL;
 }
 
 void presentationRateDescribe(char* out, size_t size) {

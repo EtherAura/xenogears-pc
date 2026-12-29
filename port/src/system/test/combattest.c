@@ -1965,31 +1965,71 @@ static int storyGearSelectorCancel(void) {
 
 static int zeroWaitJitter;
 #ifdef PLATFORM_PC
-static int escapeRoll = -1;
+static int escapeRoll = -1, escapeDraws;
 u8 battleCharacters[4];
 u8 battleRunningVar1[1];
+u8 battleEventMoviePending, battleEventEndBattleFlag, battleEventIsRunningFlag, isBattleAnEvent;
+u8 D_800D2D44, drawBattleMode1Disabled, bBattleTickMode1, battleForceOnGear, battleEventReturnMode;
+u8 battlePartyCharacterIds[3];
+u16 battleNonDefendTurnCount, party1C_InitialValues[16];
+u8* battleCommandsSetups[19];
+void batteLoaderPhase1_0(void);
+void batteLoaderPhase2_2(void);
+
+/* An empty party slot has no character record. The eight enemy slots have no party Gear flags. */
+static int shortParty(void) {
+    static u8 commands[8];
+    for (int i = 0; i < 19; i++) battleCommandsSetups[i] = commands;
+    memset(&gameState, 0, sizeof gameState);
+    memset(&battleEntities, 0, sizeof battleEntities);
+    memset(&isBattleSlotFilled, 0, sizeof isBattleSlotFilled);
+    battleCharacters[0] = 10;
+    battleCharacters[1] = battleCharacters[2] = 0x7F;
+    gameState.m16C0_abilities[10].m17_energyPerTurn = 6;
+    gameState.m22B1_isOnGear[0] = 1;
+    gameState.m22B4[0] = 1; /* immediately after the last party flag */
+    apConfigArray[1].m4_currentAP = apConfigArray[2].m4_currentAP = 9;
+    batteLoaderPhase1_0();
+    batteLoaderPhase2_2();
+    CHECK(apConfigArray[0].m4_currentAP == 6 && !apConfigArray[1].m4_currentAP && !apConfigArray[2].m4_currentAP);
+    CHECK(battleVisualEntities[0].m4_isGear == 1);
+    for (int i = 3; i < 11; i++) CHECK(battleVisualEntities[i].m4_isGear == 0);
+    return 0;
+}
 #endif
 int __real_rand(void);
 int __wrap_rand(void) {
 #ifdef PLATFORM_PC
-    if (escapeRoll >= 0) return escapeRoll;
+    if (escapeRoll >= 0) {
+        escapeDraws++;
+        return escapeRoll;
+    }
 #endif
     return zeroWaitJitter ? 4 : __real_rand();
 }
 
 #ifdef PLATFORM_PC
-static int escapeConfirmation(int roll, u8 expectedResult, u16 expectedHp, u16 expectedMp) {
-    enum { ACTOR = 1, CHARACTER = 1, ESCAPE_MENU = 9, CONFIRM = 4 };
+/* With dismounting off the left slot is Escape. Neither Call Gear nor Special should run. */
+int pcVersusPartyCanExitGear(int slot) { (void)slot; return 0; }
+int pcVersusCallPartyGear(int slot) { (void)slot; abort(); }
+void __wrap_loadGearCommandText(u8 entity) { (void)entity; abort(); }
+u8 __wrap_drawCircleMenuGearSpecial_update(u8 entity) { (void)entity; abort(); }
+void __wrap_executeAbility(u8 entity) { (void)entity; abort(); }
+
+static int escapeConfirmation(int roll, int gear, u8 members, u8 slot, u8 confirm) {
+    enum { ESCAPE_MENU = 9, GEAR_ESCAPE_MENU = 0x17 };
     enum { FIELD_HP = 72, FIELD_MP = 16, GEAR_WITHOUT_WRITEBACK = 7 };
     sBattleVar2 menu = {
-        .m2D3_currentEntityTurn = ACTOR,
-        .m2DD_currentActiveBattleMenu = ESCAPE_MENU,
+        .m2D3_currentEntityTurn = slot,
+        .m2DD_currentActiveBattleMenu = gear ? GEAR_ESCAPE_MENU : ESCAPE_MENU,
     };
-    sBattleEntity* actor = &battleEntities.m0_entities[ACTOR];
-    GameStateCharacter* field = &gameState.m26C_party[CHARACTER];
+    sBattleEntity* actors = battleEntities.m0_entities;
+    GameStateCharacter* field = gameState.m26C_party;
     u8* slotStatus = &pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index;
-    sBattleEntity savedActor = *actor;
-    GameStateCharacter savedField = *field;
+    sBattleEntity savedActors[3];
+    GameStateCharacter savedField[3], fieldBefore[3];
+    memcpy(savedActors, actors, sizeof savedActors);
+    memcpy(savedField, field, sizeof savedField);
     sBattleVar2* savedMenu = battleVar2;
     u8 savedInput = battleInputButton;
     u8 savedResult = battleRunningVar1[0];
@@ -1999,48 +2039,52 @@ static int escapeConfirmation(int roll, u8 expectedResult, u16 expectedHp, u16 e
     memcpy(savedCharacters, battleCharacters, sizeof(savedCharacters));
 
     memset(battleCharacters, 0x7f, sizeof(battleCharacters));
-    battleCharacters[ACTOR] = CHARACTER;
-    *actor = (sBattleEntity){ .m0_base = {
-        .m4C_HP = 31,
-        .m50_MP = 9,
-        .m56_battleCommandLoadout = CHARACTER,
-        .mA0_gearNum = GEAR_WITHOUT_WRITEBACK,
-    } };
-    *field = (GameStateCharacter){
-        .m4C_HP = FIELD_HP, .m4E_MaxHP = FIELD_HP,
-        .m50_MP = FIELD_MP, .m52_MaxMP = FIELD_MP,
-    };
-    unsigned char fieldBefore[sizeof(*field)];
-    memcpy(fieldBefore, field, sizeof(fieldBefore));
+    for (u8 i = 0; i < members; i++) {
+        battleCharacters[i] = i;
+        actors[i] = (sBattleEntity){ .m15A_flags = gear ? 0x80 : 0, .m0_base = {
+            .m4C_HP = 31 + i, .m50_MP = 9 + i,
+            .m56_battleCommandLoadout = i, .mA0_gearNum = GEAR_WITHOUT_WRITEBACK,
+        } };
+        field[i] = (GameStateCharacter){
+            .m4C_HP = FIELD_HP, .m4E_MaxHP = FIELD_HP,
+            .m50_MP = FIELD_MP, .m52_MaxMP = FIELD_MP,
+        };
+    }
+    memcpy(fieldBefore, field, sizeof fieldBefore);
     battleVar2 = &menu;
-    battleInputButton = CONFIRM;
+    battleInputButton = confirm;
     battleRunningVar1[0] = 0;
     *slotStatus = 5;
     escapeRoll = roll;
+    escapeDraws = 0;
 
-    drawBattleMenuEscape(ACTOR);
+    if (gear) drawGearBattleMenuEscape(slot);
+    else drawBattleMenuEscape(slot);
     u8 result = battleRunningVar1[0];
     u8 slotStatusAfter = *slotStatus;
-    u16 hp = field->m4C_HP;
-    u16 mp = field->m50_MP;
-    int fieldUnchanged = memcmp(fieldBefore, field, sizeof(fieldBefore)) == 0;
+    int escaped = practice || roll % 100 < 50;
+    if (escaped) {
+        for (u8 i = 0; i < members; i++) {
+            CHECK(field[i].m4C_HP == 31 + i);
+            CHECK(field[i].m50_MP == 9 + i);
+        }
+    } else {
+        CHECK(!memcmp(fieldBefore, field, sizeof fieldBefore));
+    }
 
     escapeRoll = savedRoll;
     *slotStatus = savedSlotStatus;
     battleRunningVar1[0] = savedResult;
     battleInputButton = savedInput;
     battleVar2 = savedMenu;
-    *field = savedField;
-    *actor = savedActor;
+    memcpy(field, savedField, sizeof savedField);
+    memcpy(actors, savedActors, sizeof savedActors);
     memcpy(battleCharacters, savedCharacters, sizeof(savedCharacters));
 
     CHECK(menu.m2DE_actionDone == 1);
     CHECK(slotStatusAfter == 0);
-    CHECK(result == expectedResult);
-    CHECK(hp == expectedHp);
-    CHECK(mp == expectedMp);
-    if (expectedResult == 0) CHECK(fieldUnchanged);
-    printf("On-foot Escape roll %d: result 0x%02x, field HP/MP %u/%u\n", roll, result, hp, mp);
+    CHECK(escapeDraws == 1);
+    CHECK(result == (escaped ? 0x40 : 0));
     return 0;
 }
 #endif
@@ -3662,8 +3706,18 @@ int main(int argc, char** argv) {
         CHECK(defendEscapeGate(0, 9, 0, 0) == 0);
         CHECK(gearCharge(400, 470) == 0);
         CHECK(gearCharge(970, 1000) == 0);
-        CHECK(escapeConfirmation(49, 0x40, 31, 9) == 0);
-        CHECK(escapeConfirmation(50, 0, 72, 16) == 0);
+        const u8 confirms[] = {4, 6, 7};
+        for (int gear = 0; gear <= 1; gear++) {
+            for (int roll = 0; roll < 200; roll++) {
+                /* All 100 outcomes solo, then again with a full party and a rotating actor. */
+                u8 members = roll < 100 ? 1 : 3;
+                u8 slot = roll % members;
+                practice = 1;
+                CHECK(escapeConfirmation(roll, gear, members, slot, confirms[roll % 3]) == 0);
+                practice = 0;
+                CHECK(escapeConfirmation(roll, gear, members, slot, confirms[roll % 3]) == 0);
+            }
+        }
         CHECK(itemTargetReopen() == 0);
         CHECK(itemTargetMove(0) == 0);
         CHECK(itemTargetMove(1) == 0);
@@ -3680,6 +3734,7 @@ int main(int argc, char** argv) {
         CHECK(formationRelease() == 0);
         CHECK(reloadAmmo() == 0);
         CHECK(practiceLoad(file, scripts) == 0);
+        CHECK(shortParty() == 0);
 #endif
 #endif
     }

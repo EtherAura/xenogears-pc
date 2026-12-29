@@ -13,6 +13,7 @@
  *                refused, no restart asked for; a cancel still comes first
  *   i  return    the session over and the game kept for it on its way back: 1 until it is there
  *   j  local     each end beside a local match: a custom teams match keeps its loadout, another kind has none to keep
+ *   k  held      the battle's start: the page it was asked for from stays on the window (matchwait.h)
  *
  * netplay.c is included whole, so that each case sets its statics itself. npBye, npClose and SDL_WaitThread are the
  * test's own in it: no thread, no socket, no clock. The link drops what the poll does not reach (GC). */
@@ -99,8 +100,11 @@ int pcArenaMatchKind(void) { return localMatch; }
 void pcArenaRosterClear(void) { did.rosterClears++; }
 void pcArenaSessionParties(const XgPartyRecord* player1, const XgPartyRecord* player2) { (void)player1, (void)player2; }
 
-/* Linked, never called: what the battle's start (beginMenuBattle, enterSession) and a command-line session's disc
- * check need. */
+static int pageHeld; /* 1 asked for (matchwait.h), 2 with the battle's boot begun */
+void matchWaitBegin(void) { pageHeld = 1; }
+void matchWaitBooted(void) { pageHeld += pageHeld == 1; }
+
+/* What the battle's start (beginMenuBattle, enterSession) and a command-line session's disc check need. */
 int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size) {
     (void)path, (void)info, (void)why, (void)size;
     return 0;
@@ -171,6 +175,7 @@ static void ends(int end, const char* line) {
         EXPECT(handshake == NULL);
         EXPECT(N.np.cancel == NULL);
         EXPECT(fromMenu == 0);
+        EXPECT(!netplayBusy());
         EXPECT(startingMenuBattle == 0 && leaveRequested == 0);
     }
 }
@@ -189,6 +194,7 @@ static void agreed(void) {
         EXPECT(handshake == NULL);
         EXPECT(N.np.cancel == NULL);
         EXPECT(fromMenu == 1 && startingMenuBattle == 1 && leaveRequested == 0);
+        EXPECT(netplayWaiting() && !netplayActive());
     }
 }
 
@@ -206,6 +212,7 @@ static void waiting(void) {
         SDL_Thread* thread = cases[i].thread ? THREAD : NULL;
         menuSession(cases[i].name, cases[i].result, cases[i].left);
         handshake = thread;
+        EXPECT(netplayWaiting() && !netplayActive());
         EXPECT(netplayMenuPoll() == 0);
         nothingDone();
         EXPECT(handshake == thread && N.np.cancel == handshakeCancelled && fromMenu == 1);
@@ -404,6 +411,28 @@ static void besideLocalMatch(void) {
     ends(END_NONE, "over parked");
 }
 
+/* The battle's start, once the game is parked. Battling's shows the logo first. */
+static void held(void) {
+    static const struct {
+        const char* name;
+        int mode, held;
+    } cases[] = {
+        {"k: a versus battle", NP_MODE_VERSUS, 2},
+        {"k: a minigame", NP_MODE_MINIGAME, 2},
+        {"k: Battling", NP_MODE_BATTLING, 0},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        menuSession(cases[i].name, 1, 0);
+        N.np.terms.mode = cases[i].mode;
+        handshake = NULL;
+        startingMenuBattle = 1;
+        pageHeld = 0;
+        beginMenuBattle();
+        EXPECT(N.active && !startingMenuBattle && pageHeld == cases[i].held);
+        N.active = 0;
+    }
+}
+
 int main(void) {
     waiting();
     leftOrFailed();
@@ -413,6 +442,7 @@ int main(void) {
     parked();
     returning();
     besideLocalMatch();
+    held();
     printf("netplaymenutest: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

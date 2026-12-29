@@ -339,6 +339,7 @@ int hiresScaleNow(void) {
 
 int hiresHasCopy(void) {
     load();
+    if (hiresPhotoActive()) return gvkHiScale() != 0;
     return hr.precision || sceneWantsCopy() || (hr.upscale != 1 && !hr.bare);
 }
 
@@ -568,6 +569,89 @@ static int upscaleFollowsWindow(void) {
     return hr.upscale == HIRES_UPSCALE_FIT || hr.upscale == HIRES_UPSCALE_AUTO;
 }
 
+/* The side limit applies to the columns the picture uses. Also count
+ * any spare columns already allocated against the memory budget. Without
+ * interlock only a fixed choice may exceed 4: more costs the game's pace. */
+int hiresLimit(int n, int side, uint64_t heap, int cols, int allocated, int interlock, int fixed, int failedAt) {
+    if (n > 12) n = 12;
+    int cap = fixed > 4 ? fixed : 4;
+    if (!interlock && n > cap) n = cap;
+    int width = cols > VRAM_W ? cols : VRAM_W;
+    if (cols < allocated) cols = allocated;
+    double budget = (double)heap * 0.4;
+    if (budget > 3.0e9) budget = 3.0e9;
+    while (n >= 2 && (width * n > side || bytesAt(n, cols) > budget || (failedAt && n >= failedAt))) n--;
+    return n >= 2 ? n : 1;
+}
+
+/* The game is parked. A photo changes neither the player's choice nor
+ * Auto's limits. Keep the distinction between no copy and a 1x copy. */
+static struct {
+    int active, screen, n;
+} photo;
+
+int hiresPhotoActive(void) { return photo.active; }
+
+/* A photo is one picture while the game is parked: without interlock it
+ * takes longer, and that is all. A phone keeps to 4: there the system
+ * ends a program for the memory that more would take. */
+static int noPace(void) {
+#ifdef __ANDROID__
+    return 0;
+#else
+    return photo.active;
+#endif
+}
+
+static int limited(int n) {
+    /* A device that fits the 1024-wide VRAM can also fit the 2048 wide
+     * rows in two images. Budget all the rows across both. */
+    int maxDim;
+    uint64_t heap;
+    gvkHiLimits(&maxDim, &heap);
+    int aw = 4, ah = 3;
+    int wide = presentAspect(&aw, &ah) == PRESENT_ASPECT_WIDE || presentExpandedVertical();
+    int cols = gvkWideUsedWidth();
+    int expected = wide ? 240 * aw / ah + 8 : 0; /* a 320-wide picture's margins */
+    if (cols < expected) cols = expected;
+    cols = (cols + 63) & ~63;
+    if (cols > WIDE_W) cols = WIDE_W;
+    return hiresLimit(n, maxDim, heap, cols, gvkHiWideWidth(), gvkHasInterlock() || noPace(),
+                      upscaleFollowsWindow() ? 0 : hr.upscale, hr.failedAt);
+}
+
+static int photoScale(int n) {
+    /* Even the previous scale can fail after a larger allocation. At
+     * 1x keep a copy for the effects if the screen used one. */
+    int got = 0;
+    for (; n >= 2; n--) {
+        got = gvkHiConfigure(n, hr.color);
+        if (got) break;
+    }
+    if (!got) got = gvkHiConfigure(photo.screen ? 1 : 0, hr.color);
+    photo.n = got ? got : 1;
+    return photo.n;
+}
+
+int hiresPhoto(int times) {
+    if (!times) {
+        if (photo.active) {
+            photo.active = 0;
+            gvkHiConfigure(photo.screen, hr.color);
+        }
+        return hiresScaleNow();
+    }
+    if (photo.active || (times != 2 && times != 4)) return hiresScaleNow();
+    load();
+    photo.active = 1;
+    photo.screen = gvkHiScale();
+    return photoScale(hr.upscale == 1 ? 1 : limited(times * hiresScaleNow()));
+}
+
+int hiresPhotoSmaller(void) {
+    return photo.active ? photoScale(photo.n - 1) : hiresScaleNow();
+}
+
 /* The N wanted for display d in a target of W x H pixels (0: none). */
 static int wanted(const GpuDisplay* d, int W, int H) {
     /* The copy at 1x: subpixel geometry draws into it, and so does the
@@ -586,31 +670,8 @@ static int wanted(const GpuDisplay* d, int W, int H) {
         const WideView* v = wideCurrentView();
         int lines = v->wide && (v->top || v->bottom) ? v->h : d->h;
         n = pc.dest[3] / lines;
-        if (!gvkHasInterlock() && n > 4) {
-            n = 4;
-        }
     }
-    n = n > 12 ? 12 : n;
-    /* A device that fits the 1024-wide VRAM can also fit the 2048 wide
-     * rows in two images. Budget all the rows across both. */
-    int maxDim;
-    uint64_t heap;
-    gvkHiLimits(&maxDim, &heap);
-    int aw = 4, ah = 3;
-    int wide = presentAspect(&aw, &ah) == PRESENT_ASPECT_WIDE || presentExpandedVertical();
-    int cols = gvkWideUsedWidth();
-    int expected = wide ? 240 * aw / ah + 8 : 0; /* a 320-wide picture's margins */
-    if (cols < expected) cols = expected;
-    cols = (cols + 63) & ~63;
-    if (cols > WIDE_W) cols = WIDE_W;
-    int width = cols > VRAM_W ? cols : VRAM_W;
-    if (cols < gvkHiWideWidth()) cols = gvkHiWideWidth(); /* include growth headroom in the budget */
-    double budget = (double)heap * 0.4;
-    budget = budget > 3.0e9 ? 3.0e9 : budget;
-    while (n >= 2 && (width * n > maxDim || bytesAt(n, cols) > budget ||
-                      (hr.failedAt != 0 && n >= hr.failedAt))) {
-        n--;
-    }
+    n = limited(n);
     return n >= 2 ? n : copyAt1 ? 1 : 0;
 }
 
@@ -638,11 +699,13 @@ void hiresHold(int put) {
         hr.failedAt = heldPolicy.failedAt;
         hr.bare = heldPolicy.bare;
     }
-    gvkHiresHold(put);
+    /* A put-back refilled the photo's own copy. Restore the device's
+     * scale, failure limit and timing queries only on the screen pass. */
+    if (!photo.active) gvkHiresHold(put);
 }
 
 void hiresVBlank(const GpuDisplay* d, int W, int H) {
-    if (photoActive()) return;
+    if (photo.active || photoActive()) return;
     load();
     int want = wanted(d, W, H);
     int now = gvkHiScale();

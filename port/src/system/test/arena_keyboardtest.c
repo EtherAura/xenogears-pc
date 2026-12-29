@@ -260,6 +260,9 @@ static void versusBattle(void) {
     versus = PC_VERSUS_IN;
     pcArenaKeyboard(1); /* main/arena.c pcVersusCheckpoint */
     EXPECT(port == 1);
+    int before = moves;
+    for (int i = 0; i < 3; i++) arenaStateIo(NULL); /* Photo mode: enter, redraw, leave */
+    EXPECT(port == 1 && moves == before);
     checkboxMoves();
     versus = PC_VERSUS_IDLE;
     pcArenaKeyboard(0); /* ... and pcVersusRestore */
@@ -323,6 +326,15 @@ static void stateLoaded(void) {
     arenaStateIo(NULL);
     EXPECT(port == 0);
     checkboxMovesNothing();
+    versus = PC_VERSUS_LEAVING;
+    arenaStateIo(NULL);
+    EXPECT(port == 0);
+    versus = PC_VERSUS_IN;
+    arenaStateIo(NULL);
+    EXPECT(port == 1);
+    versus = PC_VERSUS_IDLE;
+    arenaStateIo(NULL);
+    EXPECT(port == 0);
 }
 
 int main(void) {

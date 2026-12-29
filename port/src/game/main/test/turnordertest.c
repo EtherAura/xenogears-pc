@@ -1,62 +1,33 @@
-/* Who acts next in battle (port/src/game/main/turnorder.c) against the game's own clock. Some thousand made-up
- * battles are written into the game's variables and read by port/src/game/battle/turnclock.h; then the game's
- * battleTimeProgress() and updateTicksEndOfTurn() play them on, one step at a time, with the pick of
- * battleTickGameplay() after each. With the middle die the whole list has to come up in order; with random dice
- * what the game had fixed already. Then the wait after a turn against battleGetSlotStatusSub() over all eight
- * dice, the log's line, and the switch. */
+/* The order of who acts next in battle as it is shown (port/src/game/main/turnorder.c): the log's line, the
+ * column as drawn, its finer pictures, and the settings. Where the order comes from: turnforecasttest.c. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include "common.h"
-#include "battle/battle.h"
 #include "pc_arena.h"
 #include "pc_gameplay.h"
+#include "pc_geometry.h"
 #include "pc_turnorder.h"
+#include "pc_wide.h"
+#include "system/gameplay.h"
+#include "system/settings.h"
 #include "test/env.h"
 
 static int checks;
-#ifndef _WIN32
-static void sayBattle(void); /* a failed check names its battle */
-#define CHECK_CONTEXT sayBattle()
-#endif
 #include "test/check.h"
 
+static int online, versus, solo, practice;
+int netplayActive(void) { return online; }
+int pcVersusSession(void) { return versus; }
+int pcArenaMatchSolo(void) { return solo; }
+int pcArenaPractice(void) { return practice; }
+
 #ifndef _WIN32
-#include "game/battle/turnclock.h"
-
-enum {
-    SLOTS = PC_TURN_SLOTS,
-    BATTLES = 4000,
-    TURNS = 24,   /* of a forecast */
-    STEPS = 2000, /* more than any clock here needs to bring someone up */
-    MIDDLE = 4    /* the die that adds nothing: rand() % 8 - 4 */
-};
-
-/* ---- the game's variables ---- */
-
-BattleBss_800CCCE8 battleEntities;
-BattleBss_800CCCE8* pBattleEntities = &battleEntities;
-BattleBss_800D2DCC isBattleSlotFilled;
-BattleSlotTicks battleSlotStatusVar0;
-u8 isEntityReadyForBattle[11];
-u8 makeBattleTimeProgress;
-u8 bBattleTickMode1;
-static sBattleVar2 vars;
-sBattleVar2* battleVar2 = &vars;
-sBattleEntity* battleGetSlotStatusSub_currentBattleEntity;
-GameStateGear* battleGetSlotStatusSub_currentBattleEntityGear;
-sBattle800CDD40Sub* currentEntityBattleStats;
-u16 partySavedCommandEnabledBF[16];
-void battleTimeProgress(void);
-void updateTicksEndOfTurn(void);
+enum { SLOTS = PC_TURN_SLOTS };
 
 /* ---- the platform's answers ---- */
 
-int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
-sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) { (void)entity; (void)gear; return NULL; }
-void pcVersusSpeedLog(int entity, int wait) { (void)entity; (void)wait; }
-static int online;
-int netplayActive(void) { return online; }
+s32 g_playTimeInVsync; /* turnforecast.c reads it to hold an order still */
 static int inWorld;
 int hwInWorld(void) { return inWorld; }
 
@@ -69,365 +40,6 @@ void pcArenaLog(const char* fmt, ...) {
     vsnprintf(logged, sizeof logged, fmt, ap);
     va_end(ap);
     lines++;
-}
-
-/* The test's own numbers: rand() is the game's. */
-static u32 seed = 0x2545F491;
-static s32 roll(s32 n) {
-    seed ^= seed << 13;
-    seed ^= seed >> 17;
-    seed ^= seed << 5;
-    return (s32)((seed >> 8) % (u32)n);
-}
-
-static s32 die = MIDDLE; /* rand()'s next result, -1 any */
-static int draws;
-int __wrap_rand(void) {
-    draws++;
-    return die < 0 ? roll(0x8000) : die;
-}
-
-static int battle = -1;
-static void sayBattle(void) {
-    if (battle >= 0) fprintf(stderr, "battle %d: ", battle);
-}
-
-/* ---- a made-up battle ---- */
-
-typedef struct {
-    BattleBss_800CCCE8 entities;
-    BattleBss_800D2DCC slots;
-    BattleSlotTicks ticks;
-    sBattleVar2 vars;
-    u8 ready[11];
-    u8 progress;
-    u8 forced;
-} Game;
-
-static void keep(Game* g) {
-    memcpy(&g->entities, &battleEntities, sizeof battleEntities);
-    memcpy(&g->slots, &isBattleSlotFilled, sizeof isBattleSlotFilled);
-    memcpy(&g->ticks, &battleSlotStatusVar0, sizeof battleSlotStatusVar0);
-    memcpy(&g->vars, &vars, sizeof vars);
-    memcpy(g->ready, isEntityReadyForBattle, sizeof g->ready);
-    g->progress = makeBattleTimeProgress;
-    g->forced = bBattleTickMode1;
-}
-
-static void restore(const Game* g) {
-    memcpy(&battleEntities, &g->entities, sizeof battleEntities);
-    memcpy(&isBattleSlotFilled, &g->slots, sizeof isBattleSlotFilled);
-    memcpy(&battleSlotStatusVar0, &g->ticks, sizeof battleSlotStatusVar0);
-    memcpy(&vars, &g->vars, sizeof vars);
-    memcpy(isEntityReadyForBattle, g->ready, sizeof g->ready);
-    makeBattleTimeProgress = g->progress;
-    bBattleTickMode1 = g->forced;
-}
-
-static int unchanged(const Game* g) {
-    return memcmp(&g->entities, &battleEntities, sizeof battleEntities) == 0 &&
-           memcmp(&g->slots, &isBattleSlotFilled, sizeof isBattleSlotFilled) == 0 &&
-           memcmp(&g->ticks, &battleSlotStatusVar0, sizeof battleSlotStatusVar0) == 0 &&
-           memcmp(&g->vars, &vars, sizeof vars) == 0 && memcmp(g->ready, isEntityReadyForBattle, sizeof g->ready) == 0 &&
-           g->progress == makeBattleTimeProgress && g->forced == bBattleTickMode1;
-}
-
-static void makeBattle(void) {
-    s32 stopped = roll(20) == 0; /* everyone's wait stands still */
-    s32 slot;
-    s32 i;
-
-    memset(&battleEntities, 0, sizeof battleEntities);
-    memset(&isBattleSlotFilled, 0, sizeof isBattleSlotFilled);
-    memset(&battleSlotStatusVar0, 0, sizeof battleSlotStatusVar0);
-    memset(&vars, 0, sizeof vars);
-    memset(isEntityReadyForBattle, 0, sizeof isEntityReadyForBattle);
-    bBattleTickMode1 = 0;
-    for (i = 0; i < SLOTS; i++) {
-        sBattleEntity* e = &battleEntities.m0_entities[i];
-        u16* status = e->m0_base.m7C_statusFlags;
-
-        /* An empty slot keeps the statuses of whoever was there. */
-        e->m0_base.m5A_agility = roll(24);
-        e->mA4_gear.m98_agility = roll(24);
-        if (roll(3) == 0) e->m15A_flags = 0x80;
-        if (roll(4) == 0) e->m0_base.m84_statusFlags2[roll(2)] = 0x8000;
-        if (roll(4) == 0) status[0] |= 0x1000;
-        if (roll(6) == 0) status[0] |= 0x2000;
-        if (roll(12) == 0 || stopped) status[roll(2) * 2] |= 0x1080;
-        e->m15C_statusTimers[0] = roll(2) ? roll(12) : roll(256);
-        battleSlotStatusVar0.m2C_battleSlotHalfSpeedToggle[i] = roll(2);
-        battleSlotStatusVar0.m16_numTicksBeforeReady[i] = 1 + (roll(2) ? roll(8) : roll(200));
-        if (roll(8) == 0) continue;
-        isBattleSlotFilled.m0_isBattleSlotFilled[i] = 1;
-        if (roll(8) == 0) {
-            status[0] |= 0x8000;
-            isEntityReadyForBattle[i] = 0xFF;
-        } else if (roll(6) == 0) {
-            isEntityReadyForBattle[i] = 1;
-            battleSlotStatusVar0.m16_numTicksBeforeReady[i] = 0;
-        }
-    }
-    for (i = 0; i < SLOTS; i++) {
-        s32 other = roll(i + 1);
-        isBattleSlotFilled.mC_randomTurnOrder[i] = isBattleSlotFilled.mC_randomTurnOrder[other];
-        isBattleSlotFilled.mC_randomTurnOrder[other] = i;
-    }
-    isBattleSlotFilled.mB_currentEntryInRandomTurnOrder = roll(SLOTS);
-
-    /* Between turns any slot stands there, or a turn is going on. */
-    makeBattleTimeProgress = 1;
-    vars.m2D3_currentEntityTurn = roll(SLOTS + 1);
-    slot = roll(SLOTS);
-    if (roll(2) && isBattleSlotFilled.m0_isBattleSlotFilled[slot] && isEntityReadyForBattle[slot] != 0xFF) {
-        makeBattleTimeProgress = 0;
-        vars.m2D3_currentEntityTurn = slot;
-        isEntityReadyForBattle[slot] = 1;
-        battleSlotStatusVar0.m16_numTicksBeforeReady[slot] = 0;
-    }
-    slot = roll(SLOTS);
-    if (roll(5) == 0 && isBattleSlotFilled.m0_isBattleSlotFilled[slot] && isEntityReadyForBattle[slot] != 0xFF) {
-        bBattleTickMode1 = slot + 1;
-    }
-}
-
-/* ---- the game ---- */
-
-/* From a picture on to the next turn: the clock's step, then battleTickGameplay()'s pick (b_80070E2C.c). Whose
- * turn it is, or -1 when the clock brings nobody up. */
-static s32 gameNext(void) {
-    BattleBss_800D2DCC* b = &isBattleSlotFilled;
-    s32 step;
-
-    for (step = 0; step < STEPS; step++) {
-        s32 i = b->mB_currentEntryInRandomTurnOrder;
-
-        battleTimeProgress();
-        if (bBattleTickMode1 != 0) {
-            s32 slot = bBattleTickMode1 - 1;
-            isEntityReadyForBattle[slot] = 1;
-            battleSlotStatusVar0.m16_numTicksBeforeReady[slot] = 0;
-            bBattleTickMode1 = 0;
-            return slot;
-        }
-        do {
-            s32 slot = b->mC_randomTurnOrder[i];
-            i = i == SLOTS - 1 ? 0 : i + 1;
-            if (isEntityReadyForBattle[slot] == 1) {
-                b->mB_currentEntryInRandomTurnOrder = i;
-                return slot;
-            }
-        } while (i != b->mB_currentEntryInRandomTurnOrder);
-    }
-    return -1;
-}
-
-/* A turn without its deeds: the clock stands, the game sets the next wait, the clock goes on (battleTickMain). */
-static void gameTurn(s32 slot) {
-    makeBattleTimeProgress = 0;
-    vars.m2D3_currentEntityTurn = slot;
-    updateTicksEndOfTurn();
-    makeBattleTimeProgress = 1;
-}
-
-/* ---- the checks ---- */
-
-static struct {
-    int acting, forced, tied, ended, later, kept;
-} seen;
-
-/* The whole list, estimates too: each turn's wait is the middle one, as the forecast has it. */
-static int wholeList(const Game* start, const u8* slots, const u8* sure, s32 count) {
-    u32 had = 0;
-    s32 at;
-
-    die = MIDDLE;
-    for (at = 0; at < count; at++) {
-        s32 slot = at == 0 && !start->progress ? start->vars.m2D3_currentEntityTurn : gameNext();
-
-        CHECK(slots[at] == slot);
-        CHECK(sure[at] == !(had >> slot & 1));
-        if (at == !start->progress && start->forced) CHECK(slot == start->forced - 1);
-        had |= 1u << slot;
-        gameTurn(slot);
-    }
-    if (count < TURNS) {
-        CHECK(gameNext() < 0);
-        seen.ended++;
-    }
-    return 0;
-}
-
-/* The sure ones with any dice. When each of them becomes ready is fixed; a fighter who is ready waits at most for
- * the ten others and a forced one, a step each. So who is ready twelve steps before another goes first. Closer
- * together, another's estimated turn between them can swap the two: counted, not held against the forecast. */
-static int sureOnes(const Game* start, const u8* slots, const u8* sure, s32 count) {
-    s32 ready[SLOTS];
-    s32 place[SLOTS];
-    s32 first = !start->progress;
-    s32 left = 0;
-    s32 kept = 1;
-    s32 at;
-    s32 i;
-
-    die = -1;
-    if (first) gameTurn(slots[0]);
-    bBattleTickMode1 = 0;
-    for (i = 0; i < SLOTS; i++) {
-        ready[i] = isEntityReadyForBattle[i] == 1 ? 0 : -1;
-        place[i] = -1;
-    }
-    for (at = 1; at <= STEPS; at++) {
-        battleTimeProgress();
-        for (i = 0; i < SLOTS; i++) {
-            if (ready[i] < 0 && isEntityReadyForBattle[i] == 1) ready[i] = at;
-        }
-    }
-
-    restore(start);
-    if (first) gameTurn(slots[0]);
-    for (at = first; at < count; at++) left += sure[at];
-    for (at = 0; left > 0; at++) {
-        s32 slot = gameNext();
-        CHECK(slot >= 0);
-        if (place[slot] < 0) {
-            place[slot] = at;
-            for (i = first; i < count; i++) left -= sure[i] && slots[i] == slot;
-        }
-        gameTurn(slot);
-    }
-    for (at = first; at < count; at++) {
-        if (!sure[at] || slots[at] == start->forced - 1) continue;
-        CHECK(ready[slots[at]] >= 0);
-        for (i = at + 1; i < count; i++) {
-            if (!sure[i]) continue;
-            CHECK(ready[slots[i]] > ready[slots[at]] - 12);
-            if (ready[slots[i]] >= ready[slots[at]] + 12) CHECK(place[slots[at]] < place[slots[i]]);
-            if (ready[slots[i]] == ready[slots[at]]) seen.tied++;
-            kept &= place[slots[at]] < place[slots[i]];
-        }
-    }
-    seen.kept += kept;
-    return 0;
-}
-
-static int battles(void) {
-    static Game start;
-
-    for (battle = 0; battle < BATTLES; battle++) {
-        PcTurnClock clock;
-        PcTurnClock before;
-        u8 slots[TURNS + 1];
-        u8 sure[TURNS + 1];
-        u8 few[3];
-        u8 fewSure[3];
-        s32 count;
-        s32 i;
-
-        makeBattle();
-        keep(&start);
-        battleGetSlotStatusSub_currentBattleEntity = NULL;
-        draws = 0;
-        memset(&clock, 0, sizeof clock);
-        pcTurnClockRead(&clock);
-        memcpy(&before, &clock, sizeof clock);
-        slots[TURNS] = sure[TURNS] = 0xEE;
-        count = pcTurnForecast(&clock, slots, sure, TURNS);
-        CHECK(count >= 0 && count <= TURNS && slots[TURNS] == 0xEE && sure[TURNS] == 0xEE);
-        CHECK(memcmp(&before, &clock, sizeof clock) == 0);
-        CHECK(clock.acting == (start.progress ? -1 : start.vars.m2D3_currentEntityTurn));
-        CHECK(clock.forced == start.forced - 1);
-        /* nothing of the game's has changed, and nothing was rolled */
-        CHECK(unchanged(&start));
-        CHECK(draws == 0 && battleGetSlotStatusSub_currentBattleEntity == NULL);
-
-        /* a shorter list is the same list's beginning */
-        CHECK(pcTurnForecast(&clock, few, fewSure, 0) == 0);
-        i = pcTurnForecast(&clock, few, fewSure, 3);
-        CHECK(i == (count < 3 ? count : 3));
-        CHECK(memcmp(few, slots, i) == 0 && memcmp(fewSure, sure, i) == 0);
-
-        seen.acting += !start.progress;
-        seen.forced += start.forced != 0;
-        for (i = 0; i < count; i++) seen.later += !sure[i];
-        if (wholeList(&start, slots, sure, count)) return 1;
-        restore(&start);
-        if (sureOnes(&start, slots, sure, count)) return 1;
-    }
-    battle = -1;
-    CHECK(seen.acting > 500 && seen.forced > 200 && seen.tied > 500 && seen.ended > 100 && seen.later > 10000);
-    return 0;
-}
-
-/* A hasted fighter's odd timer passes 0 for ever; an even one ends, and so does an odd one without haste. */
-static int timers(void) {
-    static const struct {
-        u8 hasted, timer;
-        s32 turns;
-    } cases[] = {{0, 7, 1}, {0, 8, 1}, {1, 8, 1}, {1, 7, 0}, {1, 0, 1}, {0, 0, 1}};
-    u32 c;
-
-    for (c = 0; c < sizeof cases / sizeof cases[0]; c++) {
-        PcTurnClock clock;
-        u8 slot;
-        u8 sure;
-
-        memset(&battleEntities, 0, sizeof battleEntities);
-        memset(&isBattleSlotFilled, 0, sizeof isBattleSlotFilled);
-        memset(isEntityReadyForBattle, 0, sizeof isEntityReadyForBattle);
-        makeBattleTimeProgress = 1;
-        bBattleTickMode1 = 0;
-        isBattleSlotFilled.m0_isBattleSlotFilled[4] = 1;
-        isBattleSlotFilled.mC_randomTurnOrder[6] = 4;
-        battleSlotStatusVar0.m16_numTicksBeforeReady[4] = 5;
-        battleEntities.m0_entities[4].m0_base.m7C_statusFlags[0] = 0x2000;
-        battleEntities.m0_entities[4].m0_base.m84_statusFlags2[1] = cases[c].hasted ? 0x8000 : 0;
-        battleEntities.m0_entities[4].m15C_statusTimers[0] = cases[c].timer;
-        pcTurnClockRead(&clock);
-        CHECK(pcTurnForecast(&clock, &slot, &sure, 1) == cases[c].turns);
-        CHECK(gameNext() == (cases[c].turns ? 4 : -1));
-        if (cases[c].turns) CHECK(slot == 4 && sure == 1);
-    }
-    return 0;
-}
-
-/* The wait after a turn: a member on foot, one in a Gear, an enemy, and an enemy that is a Gear. */
-static int nextWaits(void) {
-    static const struct {
-        u8 slot, inGear;
-    } who[] = {{1, 0}, {1, 0x80}, {5, 0}, {5, 0x80}};
-    u32 w;
-
-    memset(&battleEntities, 0, sizeof battleEntities);
-    memset(&isBattleSlotFilled, 0, sizeof isBattleSlotFilled);
-    for (w = 0; w < sizeof who / sizeof who[0]; w++) {
-        s32 party = who[w].slot < 3;
-        s32 agility;
-
-        for (agility = 0; agility < 0x100; agility++) {
-            sBattleEntity* e = &battleEntities.m0_entities[who[w].slot];
-            s32 low = 0x100;
-            s32 high = -1;
-            s32 wait = pcTurnNextWait(agility, party);
-            PcTurnClock clock;
-
-            /* the other agility is one the rule must not take */
-            e->m15A_flags = who[w].inGear;
-            e->m0_base.m5A_agility = party && who[w].inGear ? (u8)(agility + 7) : agility;
-            e->mA4_gear.m98_agility = party && who[w].inGear ? agility : (u8)(agility + 7);
-            for (die = 0; die < 8; die++) {
-                s32 set = battleGetSlotStatusSub(who[w].slot, 0);
-                if (set < low) low = set;
-                if (set > high) high = set;
-            }
-            CHECK(high == low + 7);
-            CHECK(wait >= low && wait <= high);
-            pcTurnClockRead(&clock);
-            CHECK(clock.after[who[w].slot] == wait);
-        }
-    }
-    die = MIDDLE;
-    return 0;
 }
 
 /* One line in a turn's first picture. */
@@ -448,6 +60,10 @@ static int logLine(void) {
     clock.ready[10] = 0;
     clock.wait[10] = 12;
     clock.after[10] = 40;
+    for (i = 0; i < SLOTS; i++) {
+        clock.low[i] = clock.after[i] - 3;
+        clock.high[i] = clock.after[i] + 4;
+    }
 
     lines = 0;
     clock.acting = -1;
@@ -456,8 +72,9 @@ static int logLine(void) {
     clock.acting = 0;
     pcTurnOrderLog(&clock);
     CHECK(lines == 1);
-    /* by hand: 1 at step 5, 10 at 12, 0 at 20, 1 at 35, 0 at 40, 10 at 52, 0 at 60 */
-    CHECK(strcmp(logged, "turn order: slot 0 acts, then 1 10 (0) (1) (0) (10) (0)") == 0);
+    /* by hand: 1 at step 5, 10 at 12, 0 at 20, 1 at 35, 0 at 40, 10 at 52, 0 at 60; 1 can be as late as 39, 0 as
+     * early as 34 */
+    CHECK(strcmp(logged, "turn order: slot 0 acts, then 1 10 0 (1) (0) (10) (0)") == 0);
     pcTurnOrderLog(&clock); /* the same turn's next pictures */
     clock.acting = 10;      /* an enemy's answer at its end */
     pcTurnOrderLog(&clock);
@@ -479,36 +96,712 @@ static int logLine(void) {
     return 0;
 }
 
-/* XG_TURN_ORDER is read once; online it is off. */
-static int turnedOn(void) {
-    testSetEnv("XG_TURN_ORDER", "1");
-    CHECK(pcGameplayTurnOrder() == 1);
-    online = 1;
-    CHECK(pcGameplayTurnOrder() == 0);
-    online = 0;
-    testSetEnv("XG_TURN_ORDER", "0");
-    CHECK(pcGameplayTurnOrder() == 1);
+/* ---- the column ---- */
+
+int pcWideView;
+u32 pcPrimLinkCount;
+enum { MAX_PRIMS = 3 + 8 * (16 * 16 + 3) }; /* restore, pulse and its mode, eight pictures with paper, squares and rims */
+enum { MAX_FINER = 8 * (PC_TURN_BOXES + 1) }; /* and those of the finer pictures */
+static struct { void* prim[MAX_PRIMS + MAX_FINER]; s32 count, widened, unwidened, classed, finer; } drawing;
+void AddPrim(void* ot, void* p) {
+    (void)ot;
+    pcPrimLinkCount++;
+    if (drawing.count < MAX_PRIMS + MAX_FINER) drawing.prim[drawing.count] = p;
+    drawing.count++;
+}
+/* The enhanced display copy: whether there is one, and what is drawn in it alone, with its exact corners. */
+static int geometry, scale = 1;
+int pcGeometryActive(void) { return geometry; }
+int hiresScaleNow(void) { return scale; }
+static unsigned fractions[MAX_PRIMS + MAX_FINER][4];
+void pcTurnBoxPrim(void* p, unsigned left, unsigned top, unsigned right, unsigned bottom) {
+    s32 i = drawing.count - 1;
+    if (i < 0 || i >= MAX_PRIMS + MAX_FINER || p != drawing.prim[i]) return;
+    fractions[i][0] = left;
+    fractions[i][1] = top;
+    fractions[i][2] = right;
+    fractions[i][3] = bottom;
+    drawing.finer++;
+}
+static struct { const void* at; GtePrecise exact; } corners[4 * MAX_FINER];
+static s32 cornerCount;
+void gtePrecisionRecord(void* at, const GtePrecise* exact) {
+    corners[cornerCount % (4 * MAX_FINER)].at = at;
+    corners[cornerCount++ % (4 * MAX_FINER)].exact = *exact;
+}
+void pcWidePrim(void* p, int dx, unsigned int flags) {
+    void** last = &drawing.prim[drawing.count];
+
+    drawing.widened += drawing.count > 1 && (p == last[-1] || p == last[-2]);
+    drawing.unwidened += dx != pcWideView || flags;
+}
+void pcTextureClass(void* p, int cls) { (void)p; drawing.classed += cls == PC_TEX_BATTLE_PORTRAIT; }
+
+static s32 odd; /* which of the two pictures the next one is */
+static void drawAgain(PcTurnPicture* p) {
+    memset(&drawing, 0, sizeof drawing);
+    pcTurnOrderDraw(p, NULL, odd);
+    odd ^= 1;
+}
+
+/* A picture is still being drawn while the game links the next one: none of its primitives may be used again. */
+static int twoPictures(PcTurnPicture* p, DR_MODE* after) {
+    void* prim[64];
+    u8 kept[64][sizeof(TILE)]; /* no primitive here is smaller than its first part */
+    s32 count;
+    s32 i, k;
+
+    drawAgain(p);
+    count = drawing.count;
+    CHECK(count > 10 && count <= 64 && ((DR_MODE*)drawing.prim[0])->code[0] == 0xE1000123);
+    CHECK(((DR_MODE*)drawing.prim[0])->code[1] == 0xE2000456);
+    for (i = 0; i < count; i++) {
+        prim[i] = drawing.prim[i];
+        memcpy(kept[i], prim[i], i && i != 2 ? sizeof kept[i] : sizeof(DR_MODE));
+    }
+    after->code[0] = 0xE1000789;
+    p->clock.acting = 1; /* another order, so other places */
+    drawAgain(p);
+    CHECK(((DR_MODE*)drawing.prim[0])->code[0] == 0xE1000789);
+    for (i = 0; i < count; i++) {
+        for (k = 0; k < drawing.count; k++) CHECK(drawing.prim[k] != prim[i]);
+        CHECK(memcmp(kept[i], prim[i], i && i != 2 ? sizeof kept[i] : sizeof(DR_MODE)) == 0);
+    }
+    after->code[0] = 0xE1000123;
+    p->clock.acting = 0;
     return 0;
 }
 
-static int turnedOff(const char* value) {
-    testSetEnv("XG_TURN_ORDER", value);
-    CHECK(pcGameplayTurnOrder() == 0);
+static DR_MODE pulseMode = {.code = {0xE1000045, 0xE2000789}};
+
+static int checkPulse(s32 level) {
+    POLY_F4* q = drawing.prim[1];
+    DR_MODE* mode = drawing.prim[2];
+
+    CHECK(q->code == 0x2A && q->r0 == level && q->g0 == level && q->b0 == level);
+    CHECK(q->x0 == 0x122 && q->y0 == 0x2C && q->x3 == q->x0 + 16 && q->y3 == q->y0 + 16);
+    CHECK(mode != &pulseMode && mode->code[0] == pulseMode.code[0] && mode->code[1] == pulseMode.code[1]);
     return 0;
 }
+
+static int column(void) {
+    static PcTurnPicture p;
+    static POLY_FT4 portraits[3];
+    static DR_MODE after;
+    POLY_FT4* quad;
+    TILE* tile;
+    s32 i;
+
+    /* 0 acts, then 1 3 (0) (1) (0) (3) (0): as in logLine(), but 0's next wait can be long */
+    for (i = 0; i < SLOTS; i++) {
+        p.clock.speed[i] = 1;
+        p.clock.order[i] = i;
+        p.clock.ready[i] = 0xFF;
+    }
+    p.clock.ready[0] = 1;
+    p.clock.ready[1] = p.clock.ready[3] = 0;
+    p.clock.after[0] = 20;
+    p.clock.wait[1] = 5, p.clock.after[1] = 30;
+    p.clock.wait[3] = 12, p.clock.after[3] = 40;
+    memcpy(p.clock.low, p.clock.after, sizeof p.clock.low);
+    memcpy(p.clock.high, p.clock.after, sizeof p.clock.high);
+    p.clock.high[0] = 60;
+    p.clock.acting = 0;
+    p.clock.forced = -1;
+    p.limit = 8;
+    p.shown = 0xB;
+    for (i = 0; i < 3; i++) {
+        portraits[i].tpage = 0x10 + i;
+        p.portraits[i] = &portraits[i];
+    }
+    after.code[0] = 0xE1000123;
+    after.code[1] = 0xE2000456;
+    p.after = &after;
+    p.highlightMode = &pulseMode;
+    p.highlight = 1;
+    p.level = 0x60;
+    p.fadingOut = 1;
+
+    pcWideView = 0;
+    pcPrimLinkCount = 77;
+    drawAgain(&p);
+    CHECK(pcPrimLinkCount == 77); /* no work of the PS1's */
+    CHECK(drawing.count == 9 && drawing.classed == 2 && !drawing.unwidened); /* 0, 1, 3 and stop */
+    CHECK(((DR_MODE*)drawing.prim[0])->code[0] == 0xE1000123);
+    if (checkPulse(0x60)) return 1;
+    quad = drawing.prim[3];
+    tile = drawing.prim[4];
+    CHECK(quad->code == 0x2C && quad->tpage == 0x10 && quad->r0 == 0x80);
+    CHECK(quad->x0 == 0x122 && quad->y0 == 0x2C && quad->x3 == quad->x0 + 16 && quad->y3 == quad->y0 + 16);
+    CHECK(tile->x0 == quad->x0 && tile->w == 16 && tile->h == 16);
+    quad = drawing.prim[5];
+    CHECK(quad->tpage == 0x11 && quad->r0 == 0x80 && quad->y0 == 0x2C + 18);
+    tile = drawing.prim[7]; /* no picture yet: white, with a dark line around it */
+    CHECK(tile->x0 == 0x123 && tile->y0 == 0x2D + 2 * 18 && tile->w == 14 && tile->h == 14);
+    CHECK(tile->r0 == 0xF8 && tile->g0 == 0xF8 && tile->b0 == 0xF8);
+    tile = drawing.prim[8];
+    CHECK(tile->w == 16 && tile->r0 == 0x10 && tile->b0 == 0x10);
+
+    p.clock.acting = -1; /* between turns, even a ready first place has no pulse */
+    drawAgain(&p);
+    CHECK(drawing.count == 7 && ((POLY_FT4*)drawing.prim[1])->tpage == 0x10);
+    p.clock.acting = 0;
+    p.shown |= 1 << 4;
+    p.clock.ready[4] = 0;
+    p.clock.wait[4] = 25;
+    p.clock.after[4] = 100;
+    drawAgain(&p);
+    CHECK(drawing.count == 13 && drawing.classed == 3); /* 0, 1, 3, (0), 4 */
+    quad = drawing.prim[9];
+    CHECK(quad->tpage == 0x10 && quad->r0 == 0x40 && quad->y0 == 0x2C + 3 * 18);
+
+    /* 0, 1, 3, (0), (1), (0), 4. Keep the fifth, stop before the sixth,
+     * even though 4 has not appeared yet. */
+    p.clock.wait[4] = 42;
+    drawAgain(&p);
+    CHECK(drawing.count == 13 && drawing.classed == 4);
+    quad = drawing.prim[11];
+    CHECK(quad->tpage == 0x11 && quad->r0 == 0x40);
+
+    /* 0, 1, 3, 2, 3, 4, 5, 6. Move the repeat to sixth, seventh and eighth, an estimate. */
+    p.shown = 0x7F;
+    p.clock.after[0] = 100;
+    p.clock.ready[2] = 0;
+    p.clock.wait[2] = 16;
+    p.clock.after[2] = 100;
+    for (i = 4; i <= 6; i++) {
+        p.clock.ready[i] = 0;
+        p.clock.wait[i] = 22 + 2 * (i - 4);
+        p.clock.after[i] = 100;
+    }
+    memcpy(p.clock.low, p.clock.after, sizeof p.clock.low);
+    memcpy(p.clock.high, p.clock.after, sizeof p.clock.high);
+    for (i = 6; i <= 8; i++) {
+        p.clock.after[3] = p.clock.low[3] = 11 + 2 * (i - 6);
+        drawAgain(&p);
+        CHECK(drawing.count == 3 + 2 * (i - 1));
+    }
+    p.clock.after[3] = p.clock.low[3] = p.clock.high[3] = 8;
+    for (i = 0; i <= 9; i++) {
+        p.limit = i;
+        drawAgain(&p);
+        CHECK(drawing.count == (i ? 3 + 2 * (i > 8 ? 8 : i) : 0));
+    }
+    p.limit = 8;
+    if (twoPictures(&p, &after)) return 1;
+
+    /* Even in 4:3 the column holds all eight. The single target appears twice. */
+    p.marked = 1 << 3;
+    drawAgain(&p);
+    CHECK(drawing.count == 21 && drawing.classed == 3 && !drawing.unwidened);
+    for (i = 0; i < 8; i++) {
+        s32 at = 4 + i * 2 + (i > 2) + (i > 4);
+        tile = drawing.prim[at];
+        CHECK(tile->x0 == 0x122 && tile->y0 == 0x2C + i * 18 && tile->w == 16 && tile->y0 + tile->h <= 0xBC);
+        if (i == 2 || i == 4) {
+            TILE* rim = drawing.prim[at + 1];
+            TILE* white = drawing.prim[at - 1];
+            CHECK(rim->x0 == tile->x0 - 1 && rim->y0 == tile->y0 - 1 && rim->w == 18 && rim->r0 == 0xF8 &&
+                  rim->g0 == 0x30 && rim->b0 == 0xF8 && rim->y0 + rim->h <= 0xBC);
+            CHECK(white->r0 == 0xF8 && white->g0 == 0xF8 && white->b0 == 0xF8);
+        }
+    }
+    p.clock.high[3] = 40; /* the second time an estimate: darker, and the last */
+    drawAgain(&p);
+    CHECK(drawing.count == 15);
+    tile = drawing.prim[12];
+    CHECK(tile->y0 == 0x2D + 4 * 18 && tile->r0 == 0x7C && tile->g0 == 0x7C && tile->b0 == 0x7C);
+    p.clock.high[3] = 8;
+    p.marked |= 1 << 4; /* group: no target rims */
+    drawAgain(&p);
+    CHECK(drawing.count == 19);
+    p.gearHud = 1;
+    pcWideView = 48;
+    drawAgain(&p);
+    CHECK(drawing.count == 15 && !drawing.unwidened);
+    for (i = 0; i < 6; i++) {
+        tile = drawing.prim[4 + i * 2];
+        CHECK(tile->x0 == 0x122 && tile->y0 == 0x70 + i * 17 && tile->y0 + tile->h < 0xD8);
+    }
+    p.limit = 3;
+    drawAgain(&p);
+    CHECK(drawing.count == 9);
+    p.marked = 1;
+    p.shown = 1 << 1; /* hidden turns pass without taking a place */
+    drawAgain(&p);
+    CHECK(((POLY_FT4*)drawing.prim[1])->tpage == 0x11 && drawing.classed == 1 && drawing.count == 3);
+    p.shown = 0;
+    drawAgain(&p);
+    CHECK(!drawing.count);
+    return 0;
+}
+
+/* The capture hands over palette indices. No sprite (a Gear) costs no read. */
+static u16 palette[256];
+static u8 pixels[24 * 24];
+static s32 reads, empty, size;
+static u16 sprites;
+static u16 cells[PC_TURN_FINE * PC_TURN_FINE]; /* and its finer picture's, for one slot a call */
+static u16 finerAsked;
+static u16 capture(u16 wanted, PcTurnPortrait* out) {
+    u16 tried = wanted & sprites;
+    s32 one = 0;
+    s32 i;
+
+    for (i = SLOTS - 1; i >= 3; i--) {
+        if (out[i].cells) finerAsked |= 1 << i;
+        if (out[i].cells && (sprites & (1 << i))) one = i;
+    }
+    if (one) tried |= 1 << one;
+    if (tried) reads++;
+    for (i = 3; i < SLOTS; i++) {
+        u16* room = i == one ? out[i].cells : NULL;
+
+        if (!(tried & (1 << i))) continue;
+        out[i] = (PcTurnPortrait){0};
+        if (empty) continue;
+        out[i] = (PcTurnPortrait){palette, pixels, size, room};
+        if (room) memcpy(room, cells, sizeof cells);
+    }
+    return tried;
+}
+
+static int pictures(void) {
+    static DR_MODE after;
+    PcTurnPicture p = {.limit = 8, .shown = 0x18, .after = &after, .capture = capture, .fresh = 8};
+    TILE* t;
+    s32 i;
+
+    for (i = 0; i < SLOTS; i++) {
+        p.clock.ready[i] = 0xFF;
+        p.clock.order[i] = i;
+    }
+    p.clock.forced = -1;
+    p.clock.acting = 3;
+    p.highlightMode = &pulseMode;
+    p.clock.speed[3] = 1;
+    p.clock.ready[3] = 1;
+    p.clock.after[3] = p.clock.low[3] = p.clock.high[3] = 4;
+    p.clock.speed[4] = 1;
+    p.clock.ready[4] = 0;
+    p.clock.wait[4] = 1000;
+    /* One who is not shown and can come up between its turns: from there on they are estimates. */
+    p.clock.ready[5] = 0;
+    p.clock.speed[5] = 1;
+    p.clock.wait[5] = 1;
+    p.clock.after[5] = 1000;
+    p.clock.high[5] = 1000;
+    pcWideView = 36;
+    drawAgain(&p);
+    CHECK(!reads && drawing.count == 13);
+    /* Continue where the game left off, reverse at zero and 0x80. */
+    for (i = 1; i <= 64; i++) {
+        s32 level = 0x60 - 4 * i;
+        if (level < 0) level = -level;
+        if (level > 0x80) level = 0x100 - level;
+        if (checkPulse(level)) return 1;
+        if (i < 64) drawAgain(&p);
+    }
+
+    /* The upper left pixel covers red, green and blue in the ratio 4:2:2,
+     * one ninth clear. The upper right has just four ninths, the lower
+     * right six. At the far corner two opaque black pixels form one run.
+     * The opposing side's picture mirrors these from left to right. */
+    sprites = 8;
+    palette[1] = 24;
+    palette[2] = 24 << 5;
+    palette[3] = 24 << 10;
+    palette[4] = 0x8000;
+    pixels[0] = 1;
+    pixels[1] = 2;
+    pixels[24] = 3;
+    pixels[24 + 2] = 1;
+    pixels[48 + 2] = 1;
+    memset(pixels + 22 * 24 + 21, 4, 3);
+    memset(pixels + 23 * 24 + 21, 4, 3);
+    drawAgain(&p);
+    CHECK(reads == 1 && !drawing.unwidened && drawing.count == 28);
+    t = drawing.prim[3];
+    CHECK(t->x0 == 0x122 + 15 && t->y0 == 0x2C && t->w == 1 && t->h == 1);
+    CHECK(t->r0 == 96 && t->g0 == 48 && t->b0 == 48);
+    t = drawing.prim[4];
+    CHECK(t->x0 == 0x122 + 14 && t->y0 == 0x2D && t->r0 == 192 && !t->g0 && !t->b0);
+    t = drawing.prim[5];
+    CHECK(t->x0 == 0x122 && t->y0 == 0x2C + 15 && t->w == 2 && !t->r0 && !t->g0 && !t->b0);
+    t = drawing.prim[8];
+    CHECK(t->r0 == 48 && t->g0 == 24 && t->b0 == 24); /* estimate */
+
+    p.fresh = 0;
+    palette[1] = 8;
+    drawAgain(&p); /* hidden: keep the portrait */
+    CHECK(reads == 1 && ((TILE*)drawing.prim[3])->r0 == 96);
+    p.clock.who[3]++;
+    drawAgain(&p);
+    CHECK(reads == 2 && ((TILE*)drawing.prim[3])->r0 == 32);
+    p.fresh = 8;
+    palette[1] = 16;
+    drawAgain(&p); /* new battle, same name index */
+    CHECK(reads == 3 && ((TILE*)drawing.prim[3])->r0 == 64);
+    p.fresh = 0;
+    for (i = 0; i < 4; i++) { /* however often an enemy changes form, each has its own picture */
+        p.clock.who[3]++;
+        drawAgain(&p);
+        CHECK(reads == 4 + i && ((TILE*)drawing.prim[3])->r0 == 64);
+    }
+    reads = 3;
+    p.fresh = 8;
+    /* A picture of the column's own size: each pixel as it is. */
+    size = PC_TURN_PICTURE;
+    memset(pixels, 0, sizeof pixels);
+    pixels[2 * PC_TURN_PICTURE + 1] = 1;
+    drawAgain(&p);
+    t = drawing.prim[3];
+    CHECK(reads == 4 && drawing.count == 18); /* five places, a run each */
+    CHECK(t->x0 == 0x122 + 14 && t->y0 == 0x2C + 2 && t->w == 1 && t->h == 1 && t->r0 == 128 && !t->g0 && !t->b0);
+    size = 0;
+    empty = 1;
+    reads = 0;
+    for (i = 0; i < 7; i++) {
+        drawAgain(&p);
+        CHECK(reads == (i < 3 ? i + 1 : 3) && drawing.count == 13);
+        p.fresh = 0;
+    }
+
+    /* Eight distinct enemies take all 2048 runs. The last carries the target rim. */
+    empty = 0;
+    p.marked = 1 << 10;
+    p.fresh = p.shown = sprites = 0x7F8;
+    for (i = 3; i < SLOTS; i++) {
+        p.clock.ready[i] = p.clock.speed[i] = 1;
+        p.clock.after[i] = p.clock.low[i] = p.clock.high[i] = 100;
+    }
+    for (i = 0; i < 24 * 24; i++) pixels[i] = 1 + i % 3;
+    drawAgain(&p);
+    CHECK(reads == 4 && drawing.count == 3 + 8 * 258 + 1 && !drawing.unwidened);
+    for (i = 0; i < 8; i++) {
+        s32 at = 3 + i * 258;
+        t = drawing.prim[at + 255];
+        CHECK(t->x0 == 0x122 && t->y0 == 0x2C + i * 18 + 15 && t->w == 1 && t->h == 1);
+    }
+    t = drawing.prim[drawing.count - 1];
+    CHECK(t->g0 == 0x30 && t->b0 == 0xF8 && t->y0 + t->h <= 0xBC);
+    return 0;
+}
+
+/* ---- the finer pictures ---- */
+
+enum { FINE = PC_TURN_FINE };
+
+static u32 seed = 0x2545F491;
+static s32 roll(s32 n) {
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    return (s32)((seed >> 8) % (u32)n);
+}
+
+/* The rectangles painted in their order give the cells again. */
+static void paint(const PcTurnFine* f, u16* out) {
+    s32 i, x, y;
+
+    memset(out, 0, FINE * FINE * sizeof *out);
+    for (i = 0; i < f->count; i++) {
+        u32 box = f->box[i];
+        const u8* c = f->color[box >> 24];
+
+        for (y = 0; y < (s32)(box >> 18 & 63); y++) {
+            for (x = 0; x < (s32)(box >> 12 & 63); x++) {
+                out[((box >> 6 & 63) + y) * FINE + (box & 63) + x] = 0x8000 | c[0] / 8 | c[1] / 8 << 5 | c[2] / 8 << 10;
+            }
+        }
+    }
+}
+
+/* A dark ring, light inside, with a clear middle. */
+static void ring(void) {
+    s32 x, y;
+
+    memset(cells, 0, sizeof cells);
+    for (y = 10; y < 30; y++) {
+        for (x = 8; x < 40; x++) {
+            s32 rim = y < 13 || y >= 27 || x < 11 || x >= 37;
+
+            if (y < 18 || y >= 22 || x < 20 || x >= 24) cells[y * FINE + x] = rim ? 0x8421 : 0x83FF;
+        }
+    }
+    cells[12 * FINE + 9] = 0xFC00; /* one odd cell, on the side it looks to */
+}
+
+static int rectangles(void) {
+    static PcTurnFine f;
+    static u16 got[FINE * FINE];
+    s32 i, n;
+
+    memset(cells, 0, sizeof cells);
+    f.count = 7;
+    pcTurnFineMake(&f, cells);
+    CHECK(f.count == 0);
+    ring();
+    pcTurnFineMake(&f, cells);
+    paint(&f, got);
+    CHECK(f.count > 0 && f.count < 12 && !memcmp(got, cells, sizeof got));
+    /* Shades with noise in them: few enough, the ink as it was, the colours near. */
+    for (n = 0; n < 40; n++) {
+        s32 off = 0;
+
+        for (i = 0; i < FINE * FINE; i++) {
+            s32 x = i % FINE - 24, y = i / FINE - 24;
+            s32 shade = 4 + (x + y + 48) / 5 + roll(3);
+
+            cells[i] = x * x + y * y < 420 ? 0x8000 | shade | shade / 2 << 5 | roll(4) << 10 : 0;
+        }
+        pcTurnFineMake(&f, cells);
+        paint(&f, got);
+        CHECK(f.count > 40 && f.count <= PC_TURN_BOXES);
+        for (i = 0; i < FINE * FINE; i++) {
+            s32 step = (got[i] & 31) - (cells[i] & 31);
+
+            CHECK(!got[i] == !cells[i]);
+            off += step * step;
+        }
+        CHECK(off < 420 * 3 * 9);
+    }
+    for (i = 0; i < FINE * FINE; i++) cells[i] = roll(2) ? 0x8000 | roll(0x8000) : 0;
+    pcTurnFineMake(&f, cells); /* no picture at all */
+    CHECK(f.count == 0);
+    return 0;
+}
+
+static const GtePrecise* cornerAt(const s16* at) {
+    s32 i;
+
+    for (i = 0; i < cornerCount; i++) {
+        if (corners[i].at == at) return &corners[i].exact;
+    }
+    return NULL;
+}
+
+/* A finer picture's primitives from drawing.prim[at], the paper last, painted as they lie: the cells mirrored. */
+static int checkFiner(s32 at, s32 count, s32 y, s32 sure) {
+    static u16 got[FINE * FINE];
+    s32 i, k, row, col;
+
+    memset(got, 0, sizeof got);
+    for (i = at + count - 1; i >= at; i--) {
+        const POLY_F4* q = drawing.prim[i];
+        const s16* xy[4] = {&q->x0, &q->x1, &q->x2, &q->x3};
+        s32 cx[4], cy[4];
+
+        CHECK(q->code == 0x28);
+        for (k = 0; k < 4; k++) {
+            const GtePrecise* c = cornerAt(xy[k]);
+            double fx, fy;
+            u32 word;
+
+            memcpy(&word, xy[k], sizeof word);
+            CHECK(c && c->valid && c->z == 4096 && c->word == word);
+            CHECK(xy[k][0] <= c->x && xy[k][0] > c->x - 1 && xy[k][1] <= c->y && xy[k][1] > c->y - 1);
+            fx = (c->x - 0x122) * 3, fy = (c->y - y) * 3;
+            cx[k] = (s32)(fx + 0.5), cy[k] = (s32)(fy + 0.5);
+            CHECK(fractions[i][(k & 1) * 2] == (unsigned)cx[k] % 3);
+            CHECK(fractions[i][(k & 2) + 1] == (unsigned)cy[k] % 3);
+            CHECK(fx - cx[k] < 1e-6 && cx[k] - fx < 1e-6 && fy - cy[k] < 1e-6 && cy[k] - fy < 1e-6);
+        }
+        CHECK(cx[0] == cx[2] && cx[1] == cx[3] && cx[0] < cx[1] && cy[0] == cy[1] && cy[2] == cy[3] && cy[0] < cy[2]);
+        CHECK(cx[0] >= 3 && cx[1] <= 45 && cy[0] >= 3 && cy[2] <= 45);
+        if (i == at + count - 1) { /* the paper hides the tiles below */
+            CHECK(cx[0] == 3 && cx[1] == 45 && cy[0] == 3 && cy[2] == 45);
+            CHECK(q->r0 == (sure ? 0xF8 : 0x7C) && q->g0 == q->r0 && q->b0 == q->r0);
+            continue;
+        }
+        for (row = cy[0]; row < cy[2]; row++) {
+            for (col = cx[0]; col < cx[1]; col++) {
+                u16* cell = &got[row * FINE + FINE - 1 - col]; /* an estimate is half as bright */
+
+                *cell = 0x8000 | q->r0 << !sure >> 3 | q->g0 << !sure >> 3 << 5 | q->b0 << !sure >> 3 << 10;
+            }
+        }
+    }
+    CHECK(!memcmp(got, cells, sizeof got));
+    return 0;
+}
+
+static int finerPictures(void) {
+    static DR_MODE after;
+    static PcTurnPicture p;
+    void* before[PC_TURN_BOXES];
+    s32 plain, boxes, i, k;
+
+    for (i = 0; i < SLOTS; i++) {
+        p.clock.ready[i] = 0xFF;
+        p.clock.order[i] = i;
+        p.clock.speed[i] = 1;
+    }
+    p.limit = 8;
+    p.shown = 0x18;
+    p.after = &after;
+    p.capture = capture;
+    p.fresh = 0x18;
+    p.highlightMode = &pulseMode;
+    p.clock.forced = -1;
+    p.clock.acting = 3;
+    p.clock.ready[3] = 1, p.clock.after[3] = p.clock.low[3] = p.clock.high[3] = 100;
+    p.clock.ready[4] = 0, p.clock.wait[4] = 10, p.clock.after[4] = 200; /* 3 4 and stop */
+    sprites = 0x18;
+    size = PC_TURN_PICTURE;
+    memset(pixels, 0, sizeof pixels);
+    pixels[2 * PC_TURN_PICTURE + 1] = 1;
+    ring();
+    pcWideView = 36;
+
+    /* No enhanced copy, or one at the PlayStation's own size: as ever. */
+    reads = finerAsked = 0;
+    drawAgain(&p);
+    plain = drawing.count;
+    geometry = 1;
+    drawAgain(&p);
+    geometry = 0, scale = 4;
+    drawAgain(&p);
+    CHECK(!finerAsked && !drawing.finer && !cornerCount && drawing.count == plain && reads == 3);
+
+    /* The first call brings both small pictures and one finer one, the next call the other. */
+    geometry = 1;
+    drawAgain(&p);
+    CHECK(finerAsked == 0x18 && reads == 4 && drawing.finer > 5 && drawing.count == plain + drawing.finer);
+    boxes = drawing.finer;
+    CHECK(cornerCount == 4 * boxes && !drawing.unwidened && drawing.widened + boxes == drawing.count - 2); /* two modes */
+    if (checkFiner(3, boxes, 0x2C, 1)) return 1;
+    CHECK(((TILE*)drawing.prim[3 + boxes])->code == 0x60); /* on top of the tiles, below the pulse */
+    p.fresh = cornerCount = 0;
+    drawAgain(&p);
+    CHECK(reads == 5 && drawing.finer == 2 * boxes);
+    if (checkFiner(3, boxes, 0x2C, 1) || checkFiner(3 + boxes + 3, boxes, 0x2C + 18, 1)) return 1;
+    memcpy(before, &drawing.prim[3], boxes * sizeof before[0]);
+    drawAgain(&p);
+    CHECK(reads == 5 && drawing.finer == 2 * boxes); /* once a battle */
+    for (i = 0; i < 2 * boxes + 9; i++) { /* the picture still being drawn keeps its own */
+        for (k = 0; k < boxes; k++) CHECK(i >= drawing.count || drawing.prim[i] != before[k]);
+    }
+    p.clock.wait[4] = 120, cornerCount = 0; /* now the first one's second turn, an estimate, comes before 4 */
+    p.clock.high[3] = 130;
+    drawAgain(&p);
+    CHECK(drawing.finer == 3 * boxes);
+    if (checkFiner(3 + boxes + 3, boxes, 0x2C + 18, 0)) return 1;
+
+    /* Another enemy in the place: not the old one's picture. */
+    p.clock.who[3]++;
+    sprites = 0x10;
+    drawAgain(&p);
+    CHECK(reads == 5 && drawing.finer == boxes);
+    sprites = 0x18;
+    empty = 1;
+    for (i = 0; i < 7; i++) drawAgain(&p);
+    CHECK(reads == 5 + 4 && drawing.finer == boxes);
+    empty = 0;
+    p.clock.who[3]++;
+    drawAgain(&p);
+    CHECK(reads == 10 && drawing.finer == 3 * boxes);
+
+    /* Too fine for its rectangles: the tiles stay. */
+    for (i = 0; i < FINE * FINE; i++) cells[i] = roll(2) ? 0x8000 | roll(0x8000) : 0;
+    p.clock.who[3]++;
+    drawAgain(&p);
+    CHECK(reads == 11 && drawing.finer == boxes);
+    drawAgain(&p);
+    CHECK(reads == 11 && drawing.finer == boxes);
+
+    /* Before Select nothing is drawn, but the first picture after it has all of them. */
+    ring();
+    p.fresh = 0x18, p.hidden = 1;
+    drawAgain(&p);
+    p.fresh = 0;
+    drawAgain(&p);
+    CHECK(reads == 13 && !drawing.count);
+    p.hidden = 0;
+    drawAgain(&p);
+    CHECK(reads == 13 && drawing.finer == 3 * boxes);
+
+    scale = 1; /* back to the PlayStation's size */
+    drawAgain(&p);
+    CHECK(!drawing.finer && drawing.count == plain + 3);
+    geometry = 0;
+    return 0;
+}
+
 #endif
 
-int main(int argc, char** argv) {
-#ifndef _WIN32
-    if (argc > 1) {
-        if (turnedOff(argv[1])) return 1;
-    } else {
-        if (battles() || timers() || nextWaits() || logLine() || turnedOn()) return 1;
-        printf("turnordertest: %d battles, %d with every sure turn in order whatever the dice\n", BATTLES, seen.kept);
+static int setting(const char* action, const char* file) {
+    testSetEnv("XG_SETTINGS", file);
+    testSetEnv("XG_TURN_ORDER", "");
+    testSetEnv("XG_TURN_ORDER_COUNT", "");
+    if (strcmp(action, "read") == 0) {
+        CHECK(pcGameplayTurnOrderMode() == 2 && pcGameplayTurnOrderAlways());
+        CHECK(pcGameplayTurnOrderCount() == 4 && pcGameplayTurnOrder() == 4);
+        testSetEnv("XG_TURN_ORDER", "0");
+        CHECK(!pcGameplayTurnOrder() && !pcGameplayTurnOrderAlways());
+        testSetEnv("XG_TURN_ORDER", "1");
+        CHECK(pcGameplayTurnOrder() == 4 && !pcGameplayTurnOrderAlways());
+        testSetEnv("XG_TURN_ORDER_COUNT", "2");
+        CHECK(pcGameplayTurnOrder() == 2);
+        pcGameplaySetTurnOrderCount(7);
+        CHECK(pcGameplayTurnOrder() == 7);
+        pcGameplaySetTurnOrder(2);
+        CHECK(pcGameplayTurnOrder() == 7 && pcGameplayTurnOrderAlways());
+        return 0;
     }
-#else
-    (void)argc;
-    (void)argv;
+    CHECK(strcmp(action, "write") == 0);
+    CHECK(!pcGameplayTurnOrderMode() && !pcGameplayTurnOrder() && !pcGameplayTurnOrderAlways());
+    CHECK(pcGameplayTurnOrderCount() == 8);
+    testSetEnv("XG_TURN_ORDER", "3");
+    CHECK(!pcGameplayTurnOrder() && !pcGameplayTurnOrderAlways());
+    testSetEnv("XG_TURN_ORDER", "2");
+    CHECK(pcGameplayTurnOrder() == 8 && pcGameplayTurnOrderAlways());
+    for (int n = 0; n <= 9; n++) {
+        char value[] = {(char)('0' + n), 0};
+        testSetEnv("XG_TURN_ORDER_COUNT", value);
+        CHECK(pcGameplayTurnOrder() == (n >= 1 && n <= 8 ? n : 8));
+    }
+    pcGameplaySetTurnOrder(1);
+    CHECK(pcGameplayTurnOrder() == 8 && !pcGameplayTurnOrderAlways());
+    for (int n = 3; n <= 8; n++) {
+        pcGameplaySetTurnOrderCount(n);
+        CHECK(settingsInt("turn_order_count", -1) == n && pcGameplayTurnOrder() == n);
+    }
+    pcGameplaySetTurnOrderCount(2);
+    CHECK(settingsInt("turn_order_count", -1) == 8);
+    settingsSetInt("turn_order_count", 1);
+    CHECK(pcGameplayTurnOrder() == 8);
+    settingsSetInt("turn_order_count", 9);
+    CHECK(pcGameplayTurnOrder() == 8);
+    pcGameplaySetTurnOrderCount(4);
+    pcGameplaySetTurnOrder(0);
+    CHECK(!pcGameplayTurnOrder() && pcGameplayTurnOrderCount() == 4);
+    pcGameplaySetTurnOrder(3);
+    CHECK(settingsInt("turn_order", -1) == 0 && !pcGameplayTurnOrder());
+    settingsSetInt("turn_order", -1);
+    CHECK(!pcGameplayTurnOrderMode() && !pcGameplayTurnOrder());
+    pcGameplaySetTurnOrder(2);
+    online = 1;
+    CHECK(pcGameplayTurnOrderAlways() && !pcGameplayTurnOrder());
+    online = 0;
+    versus = PC_VERSUS_IN;
+    CHECK(pcGameplayTurnOrderMode() == 2 && !pcGameplayTurnOrder());
+    practice = 1;
+    CHECK(pcGameplayTurnOrder() == 4);
+    online = 1;
+    CHECK(!pcGameplayTurnOrder());
+    practice = online = 0;
+    solo = 1;
+    CHECK(pcGameplayTurnOrder() == 4);
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 3) {
+        if (setting(argv[1], argv[2])) return 1;
+    }
+#ifndef _WIN32
+    else if (logLine() || column() || pictures() || rectangles() || finerPictures()) return 1;
 #endif
     printf("turnordertest: %d checks passed\n", checks);
     return 0;

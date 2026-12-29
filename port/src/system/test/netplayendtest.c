@@ -58,6 +58,7 @@ enum {
     DID_HEAR,    /* npIdle */
     DID_LINE,    /* a status line to the menu */
     DID_BYE,
+    DID_SHOW,    /* the window shows the game again, had it waited for the match's first picture (matchwait.h) */
     DID_VIEW,    /* the side shown in a mirror match */
     DID_NOTICE,
     DID_START,   /* the boot's start set */
@@ -137,6 +138,8 @@ static void sessionClosed(NpSession* s) {
     EXPECT(s == &N.np);
     happened(DID_CLOSE);
 }
+
+void matchWaitEnd(void) { happened(DID_SHOW); }
 
 void netplayMenuStatus(const char* line) {
     happened(DID_LINE);
@@ -307,6 +310,8 @@ static void ended(const char* line, const char* text, int bye, int wait) {
     EXPECT(times(DID_CARDS) == 1);
     EXPECT(times(DID_PARTIES) == 1);
     EXPECT(times(DID_VIEW) == 1);
+    EXPECT(times(DID_SHOW) == 1);
+    EXPECT(before(DID_SHOW, DID_NOTICE)); /* the player reads that over it */
     if (way == WAY_MENU) toKeptGame();
     else toTitleScreen();
 

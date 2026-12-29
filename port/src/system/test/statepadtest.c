@@ -358,11 +358,11 @@ int main(int argc, char** argv) {
     CHECK(selectChordFilter(0) == 0);
     CHECK(selectChordFilter(SEL) == 0 && selectChordFilter(SEL | R1) == 0 && selectChordFilter(R1) == 0);
     CHECK(selectChordFilter(0) == 0 && selectChordFilter(0) == 0);
-    /* Start overrides an already suppressed chord, even when released first. */
+    /* A complete soft reset overrides an already suppressed chord. */
     CHECK(selectChordFilter(0) == 0);
     CHECK(selectChordFilter(SEL) == 0);
     CHECK(selectChordFilter(SEL | R1) == 0);
-    CHECK(selectChordFilter(START | SEL | R1) == (START | SEL | R1));
+    CHECK(selectChordFilter(START | SEL | L1 | R1) == (START | SEL | L1 | R1));
     CHECK(selectChordFilter(SEL | R1) == (SEL | R1));
     CHECK(selectChordFilter(0) == 0);
     for (int i = 0; i < SELECT_TAP; i++) CHECK(selectChordFilter(0) == 0);
@@ -378,14 +378,13 @@ int main(int argc, char** argv) {
     CHECK(selectChordFilter(PAD_SQUARE) == PAD_SQUARE);
     CHECK(selectChordFilter(PAD_SQUARE | SEL) == PAD_SQUARE && selectChordFilter(0) == 0);
     CHECK(selectChordFilter(0) == 0);
-    /* Triangle is no partner: it reaches the game while held with Select, and the
-     * Select let go is still handed over as a tap. */
+    /* Triangle reaches the game and spends Select. */
     {
         const unsigned triangle = 0x0010u;
         CHECK(selectChordFilter(0) == 0);
         CHECK(selectChordFilter(SEL) == 0 && selectChordFilter(SEL | triangle) == triangle);
         CHECK(selectChordFilter(SEL | triangle) == triangle);
-        for (int i = 0; i < SELECT_TAP; i++) CHECK(selectChordFilter(0) == SEL);
+        for (int i = 0; i < SELECT_TAP; i++) CHECK(selectChordFilter(0) == 0);
         CHECK(selectChordFilter(0) == 0 && selectChordFilter(0) == 0);
     }
 

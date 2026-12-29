@@ -22,6 +22,7 @@ typedef struct {
 } RewindStats;
 
 int rewindEnabled(void);
+int rewindWaitsForSelect(void); /* Select+L2 is available here */
 void rewindShutdown(void); /* join the packing worker before SDL_Quit */
 void rewindStats(RewindStats* out);
 void rewindSetOn(int on);

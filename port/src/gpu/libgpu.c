@@ -229,11 +229,14 @@ void androidDiscVBlank(void) __attribute__((weak));
 #else
 void secondScreenVBlank(void) __attribute__((weak)); /* system/secondscreen.c, absent from GPU tests */
 #endif
+void pictureVBlank(void) __attribute__((weak)); /* system/picturefile.c, absent from GPU tests */
 
-static int holdDrawn;
+static int holdDrawn;  /* gpuHoldDrawn's vblanks left */
+static int holdRedrew; /* ... and the game drew since */
 
 void gpuHoldDrawn(void) {
-    holdDrawn = 10;
+    holdDrawn = 20;
+    holdRedrew = 0;
 }
 
 static void vblank(void) {
@@ -263,6 +266,7 @@ static void vblank(void) {
         dumpVram(g.vblanks);
         gpuLog("gpu: SIGUSR1: VRAM at vblank %u written to %s/vram_%06u.png and .bin", g.vblanks, dumpDir(), g.vblanks);
     }
+    if (pictureVBlank != NULL) pictureVBlank(); /* the picture XG_DUMP_PRESENT writes for this vblank */
     CPU_TIME_BEGIN(CPU_PRESENT);
     if (holdDrawn) {
         /* The restored hi-res image holds plain pixels until the game
@@ -345,15 +349,37 @@ void gpuPresentMenu(const char* shot) {
     }
 }
 
-void gpuPresentDrawn(DISPENV* shows, const char* shot) {
+void gpuSelectDrawn(DISPENV* shows) {
     if (!g.ready) return;
+    holdDrawn = 0;
     PutDispEnv(shows);
     wideVBlank(&g.display);
+}
+
+void gpuPresentDrawn(DISPENV* shows, const char* shot) {
+    if (!g.ready) return;
+    gpuSelectDrawn(shows);
     gpuPresentMenu(shot);
 }
 
 int gpuCaptureMenu15(uint16_t* pixels, int w, int h) {
     return g.ready && gvkCaptureMenu15(&g.display, pixels, w, h);
+}
+
+int gpuCaptureGame15(uint16_t* pixels, int w, int h) {
+    if (!g.ready) return 0;
+    gp0Flush(); /* the game may be in the middle of its next frame */
+    return gvkCaptureGame15(&g.display, pixels, w, h);
+}
+
+uint8_t* gpuPictureTake(int times, int* w, int* h) {
+    *w = *h = 0;
+    /* On a load the last picture is still on screen, but no longer in VRAM. */
+    return g.ready && !holdDrawn ? gvkPictureTake(&g.display, g.vblanks, times, w, h) : NULL;
+}
+
+uint32_t gpuPictureVBlank(void) {
+    return g.vblanks;
 }
 
 /* The GPU's own vblanks, while nobody calls gpuVBlank. */
@@ -631,7 +657,9 @@ DISPENV* PutDispEnv(DISPENV* env) {
     if (capture != NULL) {
         return env;
     }
-    holdDrawn = 0;
+    /* The first change after a photo shows the picture from before it, put
+     * back as plain pixels. The photo stays until one shows a new picture. */
+    if (holdRedrew) holdDrawn = 0;
     g.dispEnvs++;
     if (traceOut() != NULL) {
         fprintf(traceFile, "S %d %d %d %d %d %d %d %d %d %d\n", env->disp.x, env->disp.y, env->disp.w, env->disp.h,
@@ -962,6 +990,7 @@ static void drawOTag(OTag* p, const void* uiTag) {
         return;
     }
     g.otags++;
+    holdRedrew = 1;
     walk(p, uiTag);
     widePacketsDone();
     interpolationPacketsDone();
@@ -983,6 +1012,7 @@ static void drawOTagEnv(void* ot, DRAWENV* env, const void* uiTag) {
         return;
     }
     g.otags++;
+    holdRedrew = 1;
     sceneWalkEnvTag = &env->dr_env.tag;
     walk(&env->dr_env.tag, uiTag);
     sceneWalkEnvTag = NULL;

@@ -2,12 +2,14 @@
  * query lifecycle. GPU performance itself is measured separately in replays. */
 #include "common.h"
 #include "psyq.h"
+#include "gpu/shaderchain.h"
 #include "gpu/vk_internal.h"
 #include "system/photo.h"
 #include "system/settings.h"
 #include "test/env.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 void SetTile(void* p);
@@ -217,6 +219,96 @@ static int heldAuto(int device) {
     return 0;
 }
 
+static int photoLimits(void) {
+    /* Device limits can be tighter than the one running this test. */
+    const uint64_t plenty = 16ull << 30;
+    CHECK(hiresLimit(36, 32768, plenty, 0, 0, 1, 0, 0) == 12);
+    CHECK(hiresLimit(12, 32768, plenty, 0, 0, 0, 0, 0) == 4);
+    CHECK(hiresLimit(12, 32768, plenty, 0, 0, 0, 7, 0) == 7);
+    CHECK(hiresLimit(12, 8191, plenty, 0, 0, 1, 0, 0) == 7);
+    CHECK(hiresLimit(12, 8191, plenty, 2048, 0, 1, 0, 0) == 3);
+    CHECK(hiresLimit(12, 32768, 250000000, 0, 0, 1, 0, 0) == 6);
+    CHECK(hiresLimit(12, 32768, 250000000, 0, 512, 1, 0, 0) == 3);
+    CHECK(hiresLimit(12, 32768, plenty, 0, 0, 1, 0, 5) == 4);
+    return 0;
+}
+
+/* Refuse both shader variants, first for the capture target, then for
+ * the preset's input. A later picture still works on the same device. */
+static int refusedPhoto(const GpuDisplay* view) {
+    unsigned saved = vk.failTest;
+    for (int preset = 0; preset <= shaderChainAvailable(); ++preset) {
+        if (preset) CHECK(shaderChainSetPath("builtin:movie-smooth.slangp"));
+        CHECK(!(preset ? vk.chainPicturePipeline : vk.dumpPipeline));
+        int w = 1, h = 1;
+        vk.failTest |= VK_FAIL_PRESENT;
+        CHECK(!gvkPictureTake(view, 0, 2, &w, &h) && !w && !h);
+        vk.failTest = saved;
+        CHECK(!vk.dumpImage && !vk.dumpMemory && !vk.dumpView && !vk.dumpBuffer.buffer);
+        uint8_t* rgb = gvkPictureTake(view, 0, 1, &w, &h);
+        CHECK(rgb && w && h && (!preset || vk.chainPicturePipeline));
+        free(rgb);
+        if (preset) shaderChainSetPath("");
+    }
+    return 0;
+}
+
+static int largePhotos(const GpuDisplay* view) {
+    static const int heights[] = {720, 1080, 1440, 2160};
+    hiresSetUpscale(1);
+    hiresSetPrecision(0);
+    hiresVBlank(view, 960, 720);
+    CHECK(!gvkHiScale() && hiresPhoto(4) == 1 && !gvkHiScale());
+    CHECK(hiresPhoto(0) == 1 && !gvkHiScale());
+    hiresSetPrecision(1);
+    hiresVBlank(view, 960, 720);
+    CHECK(gvkHiScale() == 1 && hiresPhoto(2) == 1 && gvkHiScale() == 1);
+    CHECK(hiresPhoto(0) == 1 && gvkHiScale() == 1);
+    hiresSetPrecision(0);
+    hiresSetGpuBudget(12);
+    hiresSetUpscale(HIRES_UPSCALE_AUTO);
+    int side;
+    uint64_t heap;
+    gvkHiLimits(&side, &heap);
+    for (int i = 0; i < 4; i++) {
+        int h = heights[i];
+        gvkHiConfigure(0, hiresColor());
+        hiresVBlank(view, 4 * h / 3, h);
+        int screen = gvkHiScale();
+        CHECK(screen >= 2);
+        sceneHold(0);
+        hiresHold(0);
+        HiresPolicy before = hiresPolicy();
+        int fail = vk.hiFailN;
+        for (int times = 2; times <= 4; times *= 2) {
+            int n = hiresPhoto(times);
+            CHECK(n >= screen && n <= screen * times && n <= 12);
+            CHECK(n * VRAM_W <= side && n <= hiresLimit(n, side, heap, 0, gvkHiWideWidth(), 1, 0, 0));
+#ifndef __ANDROID__
+            /* Without interlock too, only the device's room keeps a photo from being finer than the screen. */
+            CHECK(n > screen || hiresLimit(times * screen, side, heap, 0, gvkHiWideWidth(), 1, 0, 0) == screen);
+#endif
+            int reads = factorReads;
+            hiresVBlank(view, 320, 240);
+            CHECK(hiresPhotoActive() && gvkHiScale() == n && reads == factorReads);
+            hiresStateLoaded();
+            hiresHold(1);
+            CHECK(gvkHiScale() == n);
+            if (n > screen) CHECK(hiresPhotoSmaller() == n - 1);
+            vk.hiFailN = 1; /* only the photo's wide copy failed */
+            hiresPhoto(0);
+            hiresStateLoaded();
+            hiresHold(1);
+            HiresPolicy after = hiresPolicy();
+            CHECK(!hiresPhotoActive() && gvkHiScale() == screen && vk.hiFailN == fail);
+            CHECK(!memcmp(&after.automatic, &before.automatic, sizeof(before.automatic)));
+            CHECK(after.failedAt == before.failedAt && after.timingActive == before.timingActive);
+            CHECK(after.pending == before.pending && after.pendingFor == before.pendingFor && after.bare == before.bare);
+        }
+    }
+    return 0;
+}
+
 /* Force two adjacent overloads without depending on the GPU clock.
  * The replacement must not become visible during the 30-frame settle. */
 static int settledResize(const GpuDisplay* view) {
@@ -258,6 +350,7 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    CHECK(!photoLimits());
     CHECK(!policy());
     CHECK(!speed());
     testSetEnv("XG_SETTINGS", "none");
@@ -265,6 +358,7 @@ int main(int argc, char** argv) {
     hiresSetGpuBudget(-1); hiresSetGpuBudget(51); CHECK(hiresGpuBudget() == 0);
     CHECK(!heldAuto(0));
     puts("Auto photo policy and player load passed");
+    if (argc == 2 && !strcmp(argv[1], "--policy")) return 0;
     CHECK(SDL_Init(SDL_INIT_VIDEO)); CHECK(gpuInit(NULL));
     hiresSetPrecision(0);
     DRAWENV env; SetDefDrawEnv(&env, 0, 0, 320, 224); PutDrawEnv(&env);
@@ -286,6 +380,7 @@ int main(int argc, char** argv) {
     CHECK(strcmp(settingsGet("upscale"), "fit") == 0);
     const GpuDisplay* view = gpuDisplay();
     CHECK(view->enabled);
+    CHECK(!refusedPhoto(view));
     hiresVBlank(view, 960, 720); CHECK(gvkHiScale() == 3);
     hiresVBlank(view, 640, 480); CHECK(gvkHiScale() == 3); /* The new size settles first. */
     for (int i = 0; i < 40; ++i) hiresVBlank(view, 640, 480);
@@ -331,6 +426,7 @@ int main(int argc, char** argv) {
     CHECK(hiresGpuBudget() == 0 && hiresUpscale() == 0);
     hiresSetGpuBudget(50); gpuVBlank();
     CHECK(!heldAuto(1));
+    CHECK(!largePhotos(view));
     if (available) CHECK(!settledResize(view));
     gpuShutdown(); SDL_Quit();
     printf("Auto resolution: %d checks passed\n", checks);

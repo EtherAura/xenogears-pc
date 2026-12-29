@@ -1,4 +1,4 @@
-/* A room's text in a second language. Keep the pictures with the line:
+/* Dialogue in a second language. Keep the pictures with the line:
  * no encoded strings or glyph references go into the game's state. */
 #include <SDL3/SDL_stdinc.h>
 #include <stdio.h>
@@ -48,6 +48,7 @@ typedef struct {
 typedef struct {
     const uint8_t* s;
     int left;
+    int rest; /* the table's bytes behind these */
     const char* text;
     uint8_t pending[8];
 } Input;
@@ -64,17 +65,21 @@ static void release(Language* lang) {
 }
 
 /* gtTableEntry stops at the table's end or 4096 bytes. In tables read in
- * any order, another entry can start inside this one and share its end
- * code. Only ordered tables also stop at the next higher offset. */
-static const uint8_t* entry(const GtImage* image, const GtTable* table, int index, int* length) {
-    const uint8_t* p = gtTableEntry(table, index, length);
-    if (p == NULL || gtImageJ2cChinese(image)) return p;
+ * any order, another entry can start anywhere inside this one. In ordered
+ * tables no code reaches over the next higher offset; a text without an end
+ * code before it goes on there, as in the game (US room 209, line 98). */
+static int entry(const GtImage* image, const GtTable* table, int index, Input* in) {
+    int length;
+    *in = (Input){.s = gtTableEntry(table, index, &length)};
+    in->left = length;
+    if (in->s == NULL || gtImageJ2cChinese(image)) return in->s != NULL;
     for (int i = 0; i < table->count; i++) {
         const uint8_t* off = table->base + 4 + 2 * i;
         const uint8_t* next = table->base + (off[0] | off[1] << 8);
-        if (next > p && next - p < *length) *length = (int)(next - p);
+        if (next > in->s && next - in->s < in->left) in->left = (int)(next - in->s);
     }
-    return p;
+    in->rest = length - in->left;
+    return 1;
 }
 
 static SecondReason emit(Reader* r, SecondItem item) {
@@ -163,9 +168,8 @@ static SecondReason readBank(Reader* r, int bank, int index) {
     for (;;) {
         Bank* b = bankOf(r, lang, bank);
         if (!b) return SECOND_BAD_CODE;
-        int length;
-        const uint8_t* text = entry(lang->image, &b->table, index, &length);
-        if (text != NULL) return readText(r, lang, (Input){.s = text, .left = length});
+        Input text;
+        if (entry(lang->image, &b->table, index, &text)) return readText(r, lang, text);
         if (lang->image == r->running.image) return SECOND_BAD_CODE;
         lang = &r->running;
     }
@@ -411,6 +415,10 @@ static SecondReason readText(Reader* r, const Language* lang, Input in) {
         if (++r->steps > MAX_STEPS) return SECOND_BAD_CODE; /* even a bank can expand to no letters */
         int n = 1;
         SecondReason why;
+        if (!in.left && in.rest) {
+            in.left = in.rest;
+            in.rest = 0;
+        }
         if (!in.left) {
             why = nextPackToken(r, &in);
             if (why != SECOND_OK) return why;
@@ -421,6 +429,10 @@ static SecondReason readText(Reader* r, const Language* lang, Input in) {
         if (c == 1) {
             why = emit(r, (SecondItem){.kind = SECOND_NEWLINE});
         } else if (c == 2) {
+            if (in.left == 1 && in.rest && in.s[1] == 1) { /* its new line stands behind the next offset */
+                in.left += in.rest;
+                in.rest = 0;
+            }
             if (in.left > 1 && in.s[1] == 1) n++;
             else if (in.left == 1 && in.text && *in.text == '\n') in.text++; /* <x6d 2> */
             why = emit(r, (SecondItem){.kind = SECOND_WAIT});
@@ -449,11 +461,20 @@ static SecondReason readText(Reader* r, const Language* lang, Input in) {
     }
 }
 
-int gameTextSecondLine(const char* source, int disc, int room, int line, const SecondValues* values, SecondLine* out) {
+static int hasInk(int count) {
+    int first, last;
+    for (int i = 0; i < count; i++) {
+        if (items[i].kind == SECOND_LETTER && gtGlyphInk(items[i].rows, &first, &last)) return 1;
+    }
+    return 0;
+}
+
+static int secondLine(const char* source, int disc, int room, int table, int line, const SecondValues* values,
+                      SecondLine* out) {
     if (out == NULL) return 0;
     *out = (SecondLine){0};
     GtSecondSource src;
-    out->reason = gtSecondSource(source, disc, room, &src);
+    out->reason = gtSecondSource(source, disc, room, table, line, &src);
     if (out->reason != SECOND_OK) return 0;
     const char* region = gtImageRegion(src.runningImage);
     const GtFont* runningBase = retailFont(&src, region);
@@ -461,22 +482,28 @@ int gameTextSecondLine(const char* source, int disc, int room, int line, const S
     Reader r = {.source = {.image = src.image, .font = src.font,
                            .base = !strcmp(gtImageRegion(src.image), region) ? runningBase : otherBase},
                 .running = {.image = src.runningImage, .font = &src.running, .base = runningBase},
-                .pack = src.pack, .otherFont = src.otherFont, .otherBase = otherBase, .disc = disc, .values = values};
+                .pack = src.pack, .otherFont = src.otherFont, .otherBase = otherBase,
+                .disc = gtImageDisc(src.runningImage), .values = values};
     if (src.pack) {
-        char key[64];
-        snprintf(key, sizeof key, "field/%d/%d/%d", disc, room, line);
-        const char* text = line >= 0 ? gtPackFind(src.pack, key, NULL, NULL) : NULL;
-        out->reason = text ? readText(&r, &r.running, (Input){.text = text}) : SECOND_NO_LINE;
+        out->reason = src.packText ? readText(&r, &r.running, (Input){.text = src.packText}) : SECOND_NO_LINE;
     } else {
-        int length;
-        const uint8_t* text = entry(src.image, &src.table, line, &length);
-        out->reason = text ? readText(&r, &r.source, (Input){.s = text, .left = length}) : SECOND_NO_LINE;
+        Input text;
+        out->reason = entry(src.image, &src.table, line, &text) ? readText(&r, &r.source, text) : SECOND_NO_LINE;
     }
     release(&r.source);
     release(&r.running);
     free(src.owned);
+    if (out->reason == SECOND_OK && table != SECOND_ROOM && !hasInk(r.count)) out->reason = SECOND_NO_LINE;
     if (out->reason != SECOND_OK) return 0;
     out->items = items;
     out->count = r.count;
     return 1;
+}
+
+int gameTextSecondLine(const char* source, int disc, int room, int line, const SecondValues* values, SecondLine* out) {
+    return secondLine(source, disc, room, SECOND_ROOM, line, values, out);
+}
+
+int gameTextSecondTable(const char* source, int table, int line, const SecondValues* values, SecondLine* out) {
+    return secondLine(source, gtCurrentDisc(), -1, table, line, values, out);
 }

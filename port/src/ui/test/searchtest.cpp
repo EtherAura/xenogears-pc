@@ -1,11 +1,13 @@
 // Exercise the production Search page without a GPU.
 #include "../options.cpp"
+#include "../arena_saves.h"
 #include "../browse_path.h"
 #include "../diagnostics.h"
 #include "../legend_input.h"
 #include "../motion.h"
 #include "../place_names.h"
 #include "../pointer.h"
+#include "../secondtext_controls.h"
 #include "../settings_paging.h"
 #ifdef XG_UI_SEARCH_EXTRAS
 #include "extras/bookmarks.h"
@@ -51,6 +53,7 @@ extern "C" {
 #include "system/engine.h"
 #include "system/minigame.h"
 #include "system/savestate.h"
+#include "system/stateabout.h"
 #include "system/statecodec.h"
 #include "system/statefile.h"
 #include "system/system.h"
@@ -63,6 +66,7 @@ extern "C" void pcFreeCameraSet(int on);
 extern "C" int padCameraFeatures(void);
 
 namespace menu {
+extern const char* (*stateStoryName)(int);
 bool arenaEnemyQuantity(ArenaEnemyTeam& team, int& quantity, int cap, const XgBeast* enemy);
 bool arenaEnemyStats(ArenaEnemyTeam& team, int i, const char* name);
 void queueSearchTestImport();
@@ -906,9 +910,9 @@ std::string stateBytes(int slot) {
 }
 
 // A made-up state of no build's: its slot is filled, and cannot be loaded. room: the field it was made in (-1: none).
-// own: this build's, which the slot list takes for one that loads.
+// own: this build's, which the slot list takes for one that loads. mode: when outside a field.
 bool writeState(const std::string& path, int number, const char* region, int engine, int disc, int room = -1,
-                bool own = false) {
+                bool own = false, int mode = 0) {
     uint8_t body[512];
     memset(body, number, sizeof body);
     StateHeader h{};
@@ -917,6 +921,7 @@ bool writeState(const std::string& path, int number, const char* region, int eng
     h.disc = (uint32_t)disc;
     snprintf(h.label, sizeof h.label, "Made-up state %d", number);
     if (room >= 0) h.mode = 1, h.place = room;
+    else h.mode = mode;
     if (own) memcpy(h.buildId, stateBuildId(), sizeof h.buildId);
     h.savedAt = 86400 * number;
     h.bodySize = sizeof body;
@@ -1072,6 +1077,121 @@ void withStatesPage(int reopen, Check check) {
             if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
             else settingsUnset(keys[i]);
         }
+    });
+}
+
+// Read the state's file and its optional description through the page, including
+// the case where the build has no chapter names. Slot 3 is the newest.
+void checkStateDescriptions() {
+    withStatesPage(1, [](StatesPage& page) {
+        using namespace menu;
+        const KeepSettings keep{"ui_language"};
+        const int language = l10nIsAutomatic() ? (int)L10N_AUTOMATIC : l10nLanguage();
+        const auto previousStory = stateStoryName;
+#ifdef VERSION_JP
+        const char* const here = "JP";
+#else
+        const char* const here = "US";
+#endif
+        const std::string path = stateFile(3);
+        const int disc = cdBootDiscNumber();
+        auto show = [&](int mode, const StateAbout* about, const std::string& place, const char* brief,
+                        const std::string& extra, int fieldRoom = 1) {
+            page.close();
+            const int room = mode == 1 ? fieldRoom : -1;
+            expect(writeState(path, 3, here, engineThis(), disc, room, true, mode) &&
+                       (!about || stateAboutWrite(stateDir(), path.c_str(), about)),
+                   "write slot 3 and its optional description");
+            page.reopen();
+            for (int n = 0; n < 3; ++n) page.draw();
+
+            // Check up to the play time so a missing line cannot leave a blank or show old text.
+            const std::string want = formatStateText(tr("Disc %d  %s"), disc, place.c_str()) + extra;
+            const std::string lines = want + "\n" + formatStateText(tr("Play time %u:%02u:%02u"), 0u, 0u, 0u);
+            const std::string what = std::string(l10nLanguageCode(l10nLanguage())) + " mode " + std::to_string(mode) +
+                                     " " + oneLine(want);
+            expect(searchTestHelpBoxText().find("\n" + lines) != std::string::npos &&
+                       packed(page.text()).find(packed(lines)) != std::string::npos,
+                   (what + " in the description").c_str());
+            std::vector<PreviewLine> preview;
+            expect(statesPreview(preview) && !preview.empty() && preview.front().name == formatStateText(tr("Slot %d"), 3) &&
+                       preview.front().value == brief,
+                   (what + " keeps the short place in the preview").c_str());
+            page.openBox();
+            expect(packed(page.text()).find(packed(lines)) != std::string::npos, (what + " in the slot box").c_str());
+            page.tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+            page.draw();
+            SDL_RemovePath(path.c_str());
+            stateAboutSweep(stateDir()); // the next case can have the same header and no description
+        };
+
+        const StateAbout field{1, 123, {0, 1, 2}, {14, 13, 15}};
+        const StateAbout battle{194, 123, {0, 1, 2}, {14, 13, 15}};
+        const StateAbout world{-1, 123, {0, -1, 10}, {1, 0, 99}};
+        const StateAbout menu{238, 123, {9, 3, 0}, {20, 19, 18}};
+        const StateAbout chapterOnly{1, 123, {-1, -1, -1}, {0, 0, 0}};
+        const StateAbout empty{1, 0, {-1, -1, -1}, {0, 0, 0}};
+        const StateAbout title{490, 123, {0, 2, -1}, {1, 3, 0}};
+        auto member = [](const char* name, int level) {
+            return formatStateText(tr(NC_("save state", "%s %d")), tr(name), level);
+        };
+        for (int i = 0; i < l10nLanguageCount(); ++i) {
+            l10nSetLanguage(i);
+            stateStoryName = [](int step) { return step == 123 ? "Test chapter 100%" : ""; };
+            const std::string chapter = "\nTest chapter 100%";
+            const std::string join = "  \xC2\xB7  ";
+            const std::string party = member("Fei", 14) + ", " + member("Elly", 13) + ", " + member("Citan", 15);
+            const std::string pair = member("Fei", 1) + ", " + member("Emeralda (adult)", 99);
+            const std::string village = tr("Lahan Village");
+            show(1, &field, village, village.c_str(), chapter + join + party);
+            show(2, &battle, formatStateText(tr("%s, in a battle"), tr("Nortune")), tr("In a battle"),
+                 chapter + join + party);
+            show(3, &world, tr("World map"), tr("World map"), chapter + join + pair);
+            const std::string unnamed = formatStateText(tr("Field %s"), "238");
+            show(5, &menu, formatStateText(tr("%s, in the menu"), unnamed.c_str()), tr("In the menu"),
+                 chapter + join + member("Citan (sword)", 20) + ", " + member("Bart", 19) + ", " + member("Fei", 18));
+            show(6, &world, formatStateText(tr("%s, during a movie"), tr("World map")), tr("During a movie"),
+                 chapter + join + pair);
+            show(1, &chapterOnly, village, village.c_str(), chapter);
+            show(2, nullptr, tr("In a battle"), tr("In a battle"), "");
+            show(0, &field, "Made-up state 3", "Made-up state 3", "");
+            show(7, &field, "Made-up state 3", "Made-up state 3", "");
+            show(1, &title, "Made-up state 3", "Made-up state 3", "", 490);
+            show(1, &field, "Made-up state 3", "Made-up state 3", "", 490);
+            show(2, &title, tr("In a battle"), tr("In a battle"), "");
+            show(4, &title, tr("Gear arena"), tr("Gear arena"), "");
+            show(5, &title, tr("In the menu"), tr("In the menu"), "");
+            show(6, &title, tr("During a movie"), tr("During a movie"), "");
+            show(1, &empty, village, village.c_str(), "");
+            stateStoryName = nullptr;
+            show(1, &field, village, village.c_str(), "\n" + party);
+        }
+        {
+            const KeepSettings keepScale{"menu_font_scale"};
+            settingsSetInt("menu_font_scale", 100);
+            l10nSetLanguage(0);
+            stateStoryName = [](int step) { return step == 209 ? "Into Solaris" : ""; };
+            const StateAbout solaris{451, 209, {0, 2, 1}, {63, 62, 61}};
+            page.close();
+            expect(writeState(path, 3, here, engineThis(), disc, 451, true, 1) &&
+                       stateAboutWrite(stateDir(), path.c_str(), &solaris),
+                   "write slot 3 for 100% three-line description check");
+            page.reopen();
+            for (int n = 0; n < 3; ++n) page.draw();
+            const std::string help = searchTestHelpBoxText();
+            const std::string play = "\n" + formatStateText(tr("Play time %u:%02u:%02u"), 0u, 0u, 0u);
+            const size_t cut = help.find(play);
+            const std::string lead = cut == std::string::npos ? "" : help.substr(0, cut);
+            const int logicalLines = lead.empty() ? 0 : 1 + (int)std::count(lead.begin(), lead.end(), '\n');
+            const std::string drawn = page.text();
+            expect(logicalLines == 3 &&
+                       drawn.find("Into Solaris  \xC2\xB7  Fei 63, Citan 62, Elly 61") != std::string::npos,
+                   "slot, place, chapter and party fit in three lines at 100%");
+            SDL_RemovePath(path.c_str());
+            stateAboutSweep(stateDir());
+        }
+        stateStoryName = previousStory;
+        l10nSetLanguage(language);
     });
 }
 
@@ -4202,6 +4322,7 @@ MinigameLaunch* minigameLaunch;
 constexpr XgVersusFormation testFormations[] = {{23, 4, 1, "Test pair"}, {71, 9, 2, "Test trio"}};
 
 struct PracticeLaunch {
+    bool scanning = true;
     bool emptyDisc = false, partyOk = true, available = true, accept = true;
     bool inMatch = false, practice = false;
     XgPartyRecord party{};
@@ -5793,6 +5914,7 @@ ImGuiID activateSearchQuery(SDL_Window* window) {
 struct {
     SDL_Window* window;
     int starts, stops;
+    int density;
     Sint64 type;
     bool acute;
 } imeSession;
@@ -6337,6 +6459,71 @@ struct BookmarkPage {
     }
 };
 
+#ifdef XG_UI_SEARCH_SHADER_PROBE
+void checkExtrasIme(SDL_Window* window, const extras::Bookmarks& store) {
+    SDL_ShowWindow(window);
+    SDL_RaiseWindow(window);
+    expect(SDL_GetKeyboardFocus() == window && !SDL_TextInputActive(window), "Extras has keyboard focus before editing");
+    const auto backend = ImGui::GetPlatformIO().Platform_SetImeDataFn;
+    imeSession.window = window;
+    imeSession.density = 1;
+    extras::searchTestOpenExtras(window, nullptr);
+    extras::searchTestOpenBookmark(store, nullptr);
+    auto draw = [&] { return extras::searchTestExtrasFrame(window); };
+    draw();
+    const ImGuiID id = draw().bookmarkId;
+    ImGui::ActivateItemByID(id);
+    draw();
+    expect(SDL_TextInputActive(window) && imeSession.starts == 1, "activating the bookmark starts SDL text input");
+    const auto& ime = GImGui->PlatformImeData;
+    auto check = [&](const char* step) {
+        const float density = (float)imeSession.density;
+        const int x = (int)(ime.InputPos.x / density), y = (int)(ime.InputPos.y / density);
+        const int h = (int)(ime.InputLineHeight / density);
+        SDL_Rect area{};
+        const bool read = SDL_GetTextInputArea(window, &area, nullptr);
+        char label[160];
+        snprintf(label, sizeof label, "Extras IME at %dx %s got (%d,%d) height %d, expected (%d,%d) height %d",
+                 imeSession.density, step, area.x, area.y, area.h, x, y, h);
+        expect(id && ImGui::GetActiveID() == id && ime.WantVisible && ime.WantTextInput && SDL_TextInputActive(window) &&
+                   read && area.x == x && area.y == y && area.w == 1 && area.h == h, label);
+    };
+    auto edit = [&](const char* text) {
+        SDL_Event input{};
+        input.type = SDL_EVENT_TEXT_INPUT;
+        input.text.windowID = SDL_GetWindowID(window);
+        input.text.text = text;
+        expect(SDL_PushEvent(&input), "queue text for the Extras bookmark name");
+        const auto page = draw();
+        expect(page.bookmarkName && strstr(page.bookmarkName, text), "the Extras bookmark name receives text");
+        check("after typing");
+        const float x = ime.InputPos.x;
+        for (bool down : {true, false}) {
+            pushKey(window, SDL_SCANCODE_LEFT, SDLK_LEFT, down);
+            draw();
+        }
+        expect(ime.InputPos.x < x, "Left moves the Extras bookmark caret");
+        check("after Left");
+    };
+    edit("note");
+    // Halve the window size at 2x to keep the framebuffer and pixel caret unchanged.
+    const auto before = ime;
+    int w = 0, h = 0;
+    expect(SDL_GetWindowSize(window, &w, &h) && SDL_SetWindowSize(window, w / 2, h / 2), "halve the Extras window");
+    imeSession.density = 2;
+    draw();
+    expect(ime.InputPos.x == before.InputPos.x && ime.InputPos.y == before.InputPos.y &&
+               ime.InputLineHeight == before.InputLineHeight, "changing density alone keeps the pixel caret fixed");
+    check("with a stationary caret");
+    edit("ab");
+    expect(imeSession.starts == 1 && !imeSession.stops, "moving and rescaling the caret keep one text session");
+    extras::searchTestCloseExtras(window, true);
+    expect(!SDL_TextInputActive(window) && imeSession.stops == 1, "closing Extras stops bookmark text input");
+    expect(ImGui::GetPlatformIO().Platform_SetImeDataFn == backend, "closing Extras restores the SDL IME callback");
+    imeSession = {};
+}
+#endif
+
 void checkExtrasTypingKeys(const std::string& scratch) {
     const KeepSettings keep{"jp_controls_us", "us_controls_jp"};
     settingsSetInt("jp_controls_us", 0);
@@ -6352,6 +6539,9 @@ void checkExtrasTypingKeys(const std::string& scratch) {
         return;
     }
 
+#ifdef XG_UI_SEARCH_SHADER_PROBE
+    withMenuWindow([&](SDL_Window* window) { checkExtrasIme(window, store); });
+#endif
     auto firstLetter = [&](SDL_Scancode scancode, SDL_Keycode key, const char* letter) {
         withMenuWindow([&](SDL_Window* window) {
             const std::string label = std::string("First ") + letter + " in Extras ";
@@ -6536,6 +6726,90 @@ void checkExtrasPickerClose(SDL_Window* window, SDL_Joystick* joystick, const st
     extras::searchTestCloseExtras(window, true);
 }
 
+// Left on the rows of an Extras page, pressed once and held: a row that takes it itself (a slider, also at its left
+// end; an open folded row) stays on the page, any other goes back.
+void checkExtrasLeft(SDL_Window* window, SDL_Joystick* joystick) {
+    using namespace menu;
+    const ImGuiContext& g = *GImGui;
+    auto draw = [&](int count) {
+        for (int i = 0; i < count; ++i) extras::searchTestExtrasFrame(window);
+    };
+    auto open = [&] {
+        opt::openCategory(EXTRAS, "online-formation");
+        draw(3);
+    };
+    extras::searchTestOpenExtras(window, "versus-battle");
+    open();
+    ImGuiWindow* pane = g.NavWindow;
+    expect(pane && opt::inSubmenu(EXTRAS), "Extras opens an online battle's page");
+    if (!pane) return;
+    ImGuiIO& io = ImGui::GetIO();
+    const float delay = io.KeyRepeatDelay, rate = io.KeyRepeatRate;
+    io.KeyRepeatDelay = io.KeyRepeatRate = 0.00001f; // a held key repeats in every frame
+    const ImGuiID arena = ImHashStr("arena", 0, pane->GetID(static_cast<int>(ArenaPart::Versus)));
+    const ImGuiID rows = ImHashStr("##rows0", 0, arena), folded = ImHashStr(tr("Use items from a save"), 0, arena);
+    const ImGuiID teams = ImHashStr("##enemy-team", 0, rows), role = ImHashStr("##netplay-role", 0, rows);
+    const ImGuiID slider = ImHashStr("##netplay-delay", 0, rows);
+    auto key = [&](SDL_Scancode code, SDL_Keycode symbol, bool pad = false, int held = 1) {
+        for (bool down : {true, false}) {
+            if (pad) {
+                expect(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_DPAD_LEFT, down), "set D-pad Left");
+                SDL_UpdateJoysticks();
+            } else {
+                pushKey(window, code, symbol, down);
+            }
+            draw(down ? held : 2);
+        }
+    };
+    auto cursor = [&](ImGuiID item, const char* row) {
+        ImGui::SetNavID(item, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+        ImGui::SetNavCursorVisible(true);
+        draw(1);
+        ImGui::ScrollToRect(pane, ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]));
+        draw(2);
+        expect(g.NavWindow == pane && g.NavId == item && g.NavIdIsAlive && g.NavCursorVisible,
+               (std::string("the cursor is on ") + row).c_str());
+    };
+    auto pick = [&](ImGuiID list, const char* row, SDL_Scancode code, SDL_Keycode symbol) {
+        cursor(list, row);
+        key(SDL_SCANCODE_RETURN, SDLK_RETURN);
+        key(code, symbol);
+        key(SDL_SCANCODE_RETURN, SDLK_RETURN);
+    };
+    // The host's page has the slider, that of custom teams the folded row.
+    ImGui::SetNavID(slider, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+    draw(1);
+    const bool joins = !g.NavIdIsAlive;
+    if (joins) pick(role, "Connection", SDL_SCANCODE_UP, SDLK_UP);
+    pick(teams, "Enemy team", SDL_SCANCODE_DOWN, SDLK_DOWN);
+    for (bool pad : {false, true}) {
+        for (int held : {1, 20}) {
+            const std::string how = std::string(held > 1 ? "holding " : "") + (pad ? "D-pad Left" : "Left") + " on ";
+            auto stays = [&](ImGuiID item, const char* row) {
+                cursor(item, row);
+                key(SDL_SCANCODE_LEFT, SDLK_LEFT, pad, held);
+                return opt::inSubmenu(EXTRAS) && g.NavId == item;
+            };
+            cursor(slider, "Input delay");
+            for (int i = 0; i < 2; ++i) key(SDL_SCANCODE_RIGHT, SDLK_RIGHT);
+            for (int i = 0; i < 6; ++i) // from 5 at most to its left end, 1, and there
+                expect(stays(slider, "Input delay"), (how + "a slider stays on the page").c_str());
+            pane->StateStorage.SetInt(folded, 1);
+            expect(stays(folded, "the open items") && !pane->StateStorage.GetInt(folded, 1),
+                   (how + "an open folded row folds it and stays on the page").c_str());
+            expect(!stays(folded, "the folded items") && !opt::inSubmenu(EXTRAS), (how + "a folded row goes back").c_str());
+            open();
+            expect(!stays(teams, "Enemy team") && !opt::inSubmenu(EXTRAS), (how + "a closed list goes back").c_str());
+            open();
+        }
+    }
+    pick(teams, "Enemy team", SDL_SCANCODE_UP, SDLK_UP);
+    if (joins) pick(role, "Connection", SDL_SCANCODE_DOWN, SDLK_DOWN);
+    io.KeyRepeatDelay = delay;
+    io.KeyRepeatRate = rate;
+    extras::searchTestCloseExtras(window, true);
+}
+
 void checkExtrasInput(const std::string& scratch) {
     // The Extras home registers its categories in the same cache F1 uses for previews and help.
     auto categorySections = menu::opt::categorySections;
@@ -6553,6 +6827,7 @@ void checkExtrasInput(const std::string& scratch) {
             extras::searchTestCloseExtras(window, true);
         }, SDL_GAMEPAD_AXIS_COUNT);
     }
+    withMenuGamepad("Extras Left fixture", checkExtrasLeft);
     withMenuGamepad("Extras picker fixture", [&](SDL_Window* window, SDL_Joystick* joystick) {
         checkExtrasPickerClose(window, joystick, scratch);
     });
@@ -6732,6 +7007,36 @@ void checkHeldBackAfterReset() {
 }
 
 #ifdef XG_UI_SEARCH_SHADER_PROBE
+bool heroMenuActiveOverride = false;
+
+void checkHeroMenuResetQuestion() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const StatesPage page{window, {}};
+        resetSearchTestMenu();
+        heroMenuActiveOverride = true;
+        page.tap(SDL_SCANCODE_F1, SDLK_F1);
+        openResetQuestion(page);
+        const bool opened = modalOpen("##reset-ask");
+        expect(opened, "Restart game opens its confirmation while the heroes' equipment menu is active");
+        if (opened) {
+            const std::string question = packed(menuText(window));
+            expect(question.find(packed(tr("Leave the heroes' equipment menu now? Pending equipment changes are "
+                                           "discarded, and your paused game resumes."))) != std::string::npos &&
+                       question.find("[" + packed(tr("Discard changes")) + "]") != std::string::npos &&
+                       question.find(packed(tr("progress since your last save"))) == std::string::npos,
+                   "while the heroes' equipment menu is active, Restart game explains that pending changes are "
+                   "discarded and the paused game resumes");
+            page.draw();
+            page.confirm();
+            expect(searchTestResetWanted() && searchTestClosing(),
+                   "confirming closes the heroes' equipment menu and requests the soft reset");
+        }
+        heroMenuActiveOverride = false;
+        resetSearchTestMenu();
+    });
+}
+
 // The engines as the menu sees them (the __wrap_ functions below): no test starts another program.
 struct {
     int running = -1;       // engineThis; -1: this build's own
@@ -9048,6 +9353,12 @@ void checkSearchWords() {
             }
         }
 
+        for (const char* words : {"second", "language", "swap languages", "Select+Triangle", "Ctrl+T"}) {
+            const Rows rows = results(words);
+            const size_t found = at(rows, "text_second");
+            expect(found < rows.size() && byName(rows[found]), (in + words + " finds Second language").c_str());
+        }
+
         // Every value's name finds its setting, whichever is chosen; those that many settings have are left out.
         std::string missed;
         for (const auto& entry : opt::entries) {
@@ -10317,7 +10628,7 @@ void checkArrangement() {
           "Metal sheen", "Water glints", "Reflections", "Particles", "Particle size (A)", "Footstep dust", "Particles by place"}},
         // (the running release's Control scheme: checkControlScheme)
         {CONTROLS, "Controller",
-         {"Control scheme", "Auto-run", "Page through equipment", "Party change (experimental)",
+         {"Control scheme", "Auto-run", "Page through equipment", "Comfort buttons", "Party change (experimental)",
           "Controller profile (A)", "Button symbols", "Background input (A)", "Left stick as D-pad", "Stick dead zone (A)"}},
         {CONTROLS, "Vibration", {}},
         {CONTROLS, "Touch pad", {}},
@@ -10332,11 +10643,12 @@ void checkArrangement() {
          {"Random encounters", "EXP from random battles", "Gold from random battles", "EXP from story battles (A)",
           "Gold from story battles (A)", "Reset rewards (A)"}},
         {BATTLES, "In battle",
-         {"Enemy info", "Deathblow learning", "Uninterrupted combos", "Disable battle flashes"}},
+         {"Enemy info", "Turn order", "Turns shown", "Deathblow learning", "Deathblow hints", "Uninterrupted combos",
+          "Disable battle flashes"}},
         {BATTLES, "Cheats",
          {"Invincible party", "Infinite EP", "Infinite Gear fuel", "Items not used up", "One-hit kills",
           "Turn cheats off"}},
-        {LANGUAGE, "Language", {"Interface language", "Game text language"}},
+        {LANGUAGE, "Language", {"Interface language", "Game text language", "Second language"}},
         {LANGUAGE, "Subtitles", {}},
         {LANGUAGE, "Text speed and backlog",
          {"Text speed", "Text speed while holding confirm", "Auto-advance text", "Chest item messages", "Dialogue backlog"}},
@@ -10422,6 +10734,19 @@ void checkArrangement() {
         expect(twice.empty(), (which + "no two rows of a page have the same name").c_str());
         if (!twice.empty()) printf("  twice: %s\n", twice.c_str());
 
+        frame(SEARCH, "turn order");
+        expect(matched(BATTLES, "In battle", "Turn order"), (which + "Search finds Turn order").c_str());
+        expect(matched(BATTLES, "In battle", "Turns shown"), (which + "Search finds Turns shown").c_str());
+        for (const char* term : {"hints", "deathblow", "skills"}) {
+            frame(SEARCH, term);
+            expect(matched(BATTLES, "In battle", "Deathblow hints"),
+                   (which + "Search finds Deathblow hints by " + term).c_str());
+        }
+        for (const char* term : {"music", "battle", "song"}) {
+            frame(SEARCH, term);
+            expect(matched(AUDIO, "Sound", "Random battle music"),
+                   (which + "Search finds Random battle music by " + term).c_str());
+        }
         for (const char* term : {"Party change (experimental)", "party", "members", "swap", "L2"}) {
             frame(SEARCH, term);
             expect(matched(CONTROLS, "Controller", "Party change (experimental)"),
@@ -10513,13 +10838,16 @@ void checkCleanupEdges() {
                "endPage caps rowsNow.back().endY so a button below the table does not keep the last row lit");
     }
 
-    // 4. Simple Search finds Save states and Memory cards rows shown in Simple mode.
+    // 4. Simple Search finds the Camera, Save states and Memory cards rows shown in Simple mode.
     {
         const char* mode = settingsGet("menu_mode");
         const auto prevMode = mode ? std::optional<std::string>(mode) : std::nullopt;
         const std::string prevQuery = opt::query;
         settingsSet("menu_mode", "simple");
         opt::invalidateSearchIndex();
+        frame(SEARCH, "photo");
+        expect(matched(CAMERA, "camera\004View", "Photo mode"), "Simple Search finds Camera > View > Photo mode");
+        expect(matched(CAMERA, "camera\004View", "Photo size"), "Simple Search finds Camera > View > Photo size");
         frame(SEARCH, "New save");
         expect(matched(STATES, "Save states", "New save"), "Simple Search finds Save states > New save");
         frame(SEARCH, "Save state buttons");
@@ -10936,6 +11264,8 @@ void checkPresetUndo() {
             set("film_grain_characters", 0);
             set("volume", 70);
             set("difficulty", 1);
+            set("turn_order", 2);
+            set("turn_order_count", 4);
             set("exp_multiplier", 200);
             set("tv_white", 6500);
             opt::findSpec("aspect")->setText("16:9");
@@ -10974,6 +11304,12 @@ void checkPresetUndo() {
                        (from + name + ": Subpixel geometry, not set, goes on following the Resolution").c_str());
             expect(opt::undoCount() == changes, (from + name + " can be undone, all of it").c_str());
             const Values made = values();
+            if (i < count) {
+                expect(made.at("turn_order") == (name == "Faithful" ? "0" : before.at("turn_order")),
+                       (from + name + " leaves Turn order to the player unless restoring Faithful").c_str());
+                expect(made.at("turn_order_count") == (name == "Faithful" ? "8" : before.at("turn_order_count")),
+                       (from + name + " leaves Turns shown to the player unless restoring Faithful").c_str());
+            }
             // The menu remembers the Enhanced look even when the running engine is still Original.
             if (name.rfind("Enhanced (", 0) == 0) {
                 expect(made.at("upscale") == "0" && hiresSceneMsaa() == 4 && made.at("scene_msaa_exact") == "0",
@@ -11389,6 +11725,16 @@ extern "C" void SDLCALL __wrap_SDL_ShowOpenFileDialog(SDL_DialogFileCallback cal
     const char* files[] = {shaderPick->answer, nullptr};
     callback(user, files, 0);
 }
+#ifdef XG_UI_SEARCH_EXTRAS
+extern "C" decltype(SDL_GetWindowSizeInPixels) __real_SDL_GetWindowSizeInPixels;
+extern "C" bool SDLCALL __wrap_SDL_GetWindowSizeInPixels(SDL_Window* window, int* w, int* h) {
+    if (!imeSession.density || window != imeSession.window) return __real_SDL_GetWindowSizeInPixels(window, w, h);
+    if (!SDL_GetWindowSize(window, w, h)) return false;
+    if (w) *w *= imeSession.density;
+    if (h) *h *= imeSession.density;
+    return true;
+}
+#endif
 extern "C" decltype(SDL_StartTextInput) __real_SDL_StartTextInput;
 extern "C" bool SDLCALL __wrap_SDL_StartTextInput(SDL_Window* window) {
     const bool ok = __real_SDL_StartTextInput(window);
@@ -11434,6 +11780,8 @@ extern "C" int __wrap_engineRestart(int engine) {
 }
 extern "C" int __real_netplayActive();
 extern "C" int __wrap_netplayActive() { return engines.online || __real_netplayActive(); }
+extern "C" int __real_pcHeroMenuActive();
+extern "C" int __wrap_pcHeroMenuActive() { return heroMenuActiveOverride ? 1 : __real_pcHeroMenuActive(); }
 
 extern "C" decltype(xgBeastsRead) __real_xgBeastsRead;
 extern "C" int __wrap_xgBeastsRead(XgDisc* disc, XgBeast** out, int count) {
@@ -11450,15 +11798,16 @@ extern "C" int __wrap_xgBeastsRead(XgDisc* disc, XgBeast** out, int count) {
     }
     return 2;
 }
-extern "C" bool __real__ZN4menu15arenaSavesPanelEiP13XgPartyRecordb(int, XgPartyRecord*, bool);
-extern "C" bool __wrap__ZN4menu15arenaSavesPanelEiP13XgPartyRecordb(int player, XgPartyRecord* party, bool com) {
+extern "C" bool __real__ZN4menu15arenaSavesPanelEiP13XgPartyRecordbb(int, XgPartyRecord*, bool, bool);
+extern "C" bool __wrap__ZN4menu15arenaSavesPanelEiP13XgPartyRecordbb(int player, XgPartyRecord* party, bool com,
+                                                                      bool otherParty) {
     if (practiceLaunch) {
         ++practiceLaunch->panels;
         practiceLaunch->playerOne = player == 1 && !com;
         if (practiceLaunch->partyOk) *party = practiceLaunch->party;
         return practiceLaunch->partyOk;
     }
-    if (!mixedTeams) return __real__ZN4menu15arenaSavesPanelEiP13XgPartyRecordb(player, party, com);
+    if (!mixedTeams) return __real__ZN4menu15arenaSavesPanelEiP13XgPartyRecordbb(player, party, com, otherParty);
     mixedTeams->parties.insert(player); // 0 online, 1 and 2 local
     *party = {};
     party->m3_count = 1;
@@ -11494,7 +11843,11 @@ extern "C" XgVersusScan* __wrap_xgVersusScanBegin() {
 }
 extern "C" decltype(xgVersusScanStep) __real_xgVersusScanStep;
 extern "C" int __wrap_xgVersusScanStep(XgVersusScan* scan, int budget) {
-    return practiceLaunch ? 1 : __real_xgVersusScanStep(scan, budget);
+    return practiceLaunch ? !practiceLaunch->scanning : __real_xgVersusScanStep(scan, budget);
+}
+extern "C" decltype(xgVersusScanProgress) __real_xgVersusScanProgress;
+extern "C" double __wrap_xgVersusScanProgress(const XgVersusScan* scan) {
+    return practiceLaunch ? 0.5 : __real_xgVersusScanProgress(scan);
 }
 extern "C" decltype(xgVersusScanResult) __real_xgVersusScanResult;
 extern "C" int __wrap_xgVersusScanResult(XgVersusScan* scan, XgVersusFormation** out) {
@@ -11907,8 +12260,17 @@ void checkSearch() {
     frame(SEARCH, "threshold");
     expect(matched(CONTROLS, "Controller", "Stick dead zone") != baseline,
            baseline ? "clipped lane tip: threshold misses Stick dead zone" : "clipped index: threshold -> Stick dead zone");
+    for (const char* term : {"size", "photo"}) {
+        frame(SEARCH, term);
+        expect(matched(CAMERA, "camera\004View", "Photo size"), "size and photo each find Camera > View > Photo size");
+    }
     frame(SEARCH, "battle camera");
     expect(matched(CAMERA, "camera\004View", "Battle camera"), "battle camera -> Camera > View > Battle camera");
+    for (const char* word : {"photo", "picture"}) {
+        frame(SEARCH, word);
+        expect(matched(CAMERA, "camera\004View", "Photo mode"),
+               (std::string(word) + " -> Camera > View > Photo mode").c_str());
+    }
     frame(SEARCH, "L2 zoom R3");
     expect(matched(CAMERA, "camera\004View", "Free camera") && matched(CAMERA, "camera\004View", "Battle camera"),
            "L2 zoom R3 finds the zoom and reset controls on both camera rows");
@@ -13580,6 +13942,11 @@ void checkPracticeStart() {
             picker.items.clear();
             comboProbe = &picker;
             ImGuiWindow* pane = drawSliderPage([&] {
+                if (opt::takeSubmenuEnter()) { // As drawOptions does on entering a battle mode.
+                    ImGui::FocusWindow(ImGui::GetCurrentWindow());
+                    ImGui::NavInitWindow(ImGui::GetCurrentWindow(), true);
+                    ImGui::SetNavCursorVisible(true);
+                }
                 ImGui::LogToBuffer(0);
                 arenaSection(ArenaPart::Versus, [] { ++practiceLaunch->resumes; });
                 button = GImGui->LastItemData;
@@ -13633,6 +14000,13 @@ void checkPracticeStart() {
         };
 
         open("practice", "Practice battle");
+        draw();
+        expect(!picker.rowId && GImGui->NavId == ImHashStr("##versuslist", 0, rows),
+               "Practice starts on the formation row while battles are being read");
+        launch.scanning = false;
+        draw();
+        expect(picker.rowId && GImGui->NavId == picker.rowId && GImGui->NavIdIsAlive,
+               "Practice keeps focus on the formation picker when the list appears");
         expect(shows("Enemy formation") && picker.preview == tr("Choose an enemy formation."),
                "Practice opens with no formation chosen");
         locate(ImHashStr("##party-gears", 0, rows), "Start in Gear");
@@ -13663,8 +14037,10 @@ void checkPracticeStart() {
 
         launch.inMatch = launch.practice = true;
         draw();
-        expect(description == tr("Practice battle: it goes on until you escape or leave."),
-               "Practice shows only the escape or leave hint");
+        expect(description == tr("Practice ends when you escape or leave the match. Escape always works, except inside "
+                                 "a Gear with Allow dismounting on (Special replaces Escape: dismount first or leave "
+                                 "here)."),
+               "Practice explains that Escape works except inside a Gear with Allow dismounting on");
         launch.resumes = 0;
         press("Leave the match");
         expect(launch.quits == 1 && launch.resumes == 1, "leaving practice quits once and resumes once");
@@ -13672,6 +14048,8 @@ void checkPracticeStart() {
         launch.inMatch = launch.practice = false;
         launch.practiceStarts = launch.savedStarts = launch.resumes = 0;
         open("formation", "Enemy battle");
+        draw();
+        expect(GImGui->NavId == ImHashStr("##enemy-team", 0, rows), "Enemy battle starts on Enemy team");
         choose(0);
         press("Fight");
         expect(launch.savedStarts == 1 && launch.kind == ARENA_MATCH_VERSUS && !launch.practiceStarts &&
@@ -15004,6 +15382,11 @@ void checkHotkeysPage() {
                has(gameText, "perf_overlay_key") && has(gameText, "perf_log_key") &&
                has(gameText, "replacements_ab_key"),
            ("Hotkeys > In the game lists Space, moves settings.ini names to the end, and includes Shift+F2 (" + gameText + ")").c_str());
+    expect(has(gameText, "P, Select+Circle") && has(gameText, "photo mode (Camera > Photo mode on)"),
+           "Hotkeys > In the game lists Photo mode for both engines");
+    expect(has(gameText, "T, R2") && has(gameText, "Ctrl+T, Select+Triangle") &&
+               has(gameText, "text_swap_key") && has(gameText, "text_swap_button"),
+           "Hotkeys > In the game lists the second language's hold and swap separately");
     const bool enhanced = engineThis() == ENGINE_ENHANCED;
     expect(has(gameText, "V, L2+L3") == enhanced && has(gameText, "J/L, I/K, U/O, Home") &&
                has(gameText, "L2, R3") && has(gameText, "R3 resets the view") &&
@@ -15058,7 +15441,193 @@ void checkHotkeysPage() {
                has(customText, "| F9 | performance overlay") && has(customText, "Ctrl+F12") == enhanced,
            ("Hotkeys > In the game prints live reconfigured settings.ini hotkeys (" + customText + ")").c_str());
 
+    // Disabled, rebound, or game-bound keys leave out what is off or unavailable
+    // in both Hotkeys > In the game and Second language's help.
+    {
+        const KeepSettings keepMore{"battle_speed_key", "battle_speed_button", "field_speed_key", "field_speed_button",
+                                    "text_second_key", "text_second_button", "text_swap_key", "text_swap_button",
+                                    "key_r2", "key_l2"};
+        int r2 = -1, l2 = -1;
+        for (int i = 0; i < PAD_BUTTONS; ++i) {
+            if (strcmp(padButtonName(i), "r2") == 0) r2 = i;
+            if (strcmp(padButtonName(i), "l2") == 0) l2 = i;
+        }
+        const SDL_Scancode origR2 = r2 >= 0 ? padKey(r2, 0) : SDL_SCANCODE_UNKNOWN;
+        const SDL_Scancode origL2 = l2 >= 0 ? padKey(l2, 0) : SDL_SCANCODE_UNKNOWN;
+        auto readSecondHelp = [] {
+            HelpRow row{LANGUAGE, "", "Language", "", "", ""};
+            HelpPage page{};
+            ImGui::NewFrame();
+            ImGui::SetNextWindowSize(ImVec2(800, 650));
+            ImGui::Begin("Second language help test");
+            opt::readHelp(drawSection, row, false, page);
+            ImGui::End();
+            ImGui::EndFrame();
+            for (const auto& r : opt::readRows) {
+                if (r.label == "Second language") return r.text;
+            }
+            return std::string();
+        };
+
+        // Speed button disabled or rebound, and speed_key disabled.
+        settingsSet("speed_key", "none");
+        settingsSet("battle_speed_key", "Tab");
+        settingsSet("battle_speed_button", "none");
+        settingsSet("field_speed_key", "none");
+        settingsSet("field_speed_button", "l1+r1");
+        const std::string speedText = drawCategoryText("In the game");
+        expect(!has(speedText, "toggle Battle speed and Field speed together") &&
+                   has(speedText, "| Tab | in a battle: battle speed") &&
+                   !has(speedText, "Select+R2") &&
+                   has(speedText, "| L1+R1 | on the field and the world map: field speed"),
+               ("Hotkeys > In the game reflects battle/field speed button settings and omits off speed_key (" +
+                speedText + ")")
+                   .c_str());
+
+        settingsSet("battle_speed_key", "none");
+        settingsSet("field_speed_button", "none");
+        const std::string speedOffText = drawCategoryText("In the game");
+        expect(!has(speedOffText, "in a battle: battle speed") &&
+                   !has(speedOffText, "on the field and the world map: field speed"),
+               ("Hotkeys > In the game omits disabled battle and field speed rows (" + speedOffText + ")").c_str());
+
+        // Second language help follows custom and disabled controls.
+        settingsSet("text_second_key", "G");
+        settingsSet("text_second_button", "l1");
+        settingsSet("text_swap_key", "Alt+G");
+        settingsSet("text_swap_button", "r1+triangle");
+        const std::string customHelp = readSecondHelp();
+        expect(has(customHelp, "G, L1") && has(customHelp, "Alt+G, R1+Triangle") &&
+                   !has(customHelp, "R2") && !has(customHelp, "Ctrl+T") && !has(customHelp, "Select+Triangle"),
+               ("Second language help names rebound controls (" + customHelp + ")").c_str());
+
+        settingsSet("text_second_key", "none");
+        settingsSet("text_second_button", "none");
+        settingsSet("text_swap_key", "none");
+        settingsSet("text_swap_button", "none");
+        const std::string offHelp = readSecondHelp();
+        expect(!offHelp.empty() && !has(offHelp, "hold ") && !has(offHelp, "R2") && !has(offHelp, "Select+Triangle") &&
+                   !has(offHelp, "Ctrl+T") && !has(offHelp, "swap the two languages"),
+               ("Second language help omits disabled hold and swap controls (" + offHelp + ")").c_str());
+
+        // Keys bound to game actions yield to the game (pad.c) and are omitted from both lists.
+        settingsUnset("text_second_key");
+        settingsUnset("text_second_button");
+        settingsUnset("text_swap_key");
+        settingsUnset("text_swap_button");
+        if (r2 >= 0 && l2 >= 0) {
+            padSetKey(r2, 0, SDL_SCANCODE_T);
+            padSetKey(l2, 0, SDL_SCANCODE_P);
+            const std::string boundGameText = drawCategoryText("In the game");
+            const std::string boundHelp = readSecondHelp();
+            expect(has(boundGameText, "| Select+Circle | photo mode") &&
+                       !has(boundGameText, "P, Select+Circle") &&
+                       has(boundGameText, "| R2 | held, while somebody speaks") &&
+                       !has(boundGameText, "T, R2") &&
+                       has(boundGameText, "| Select+Triangle | swap the two languages") &&
+                       !has(boundGameText, "Ctrl+T"),
+                   ("Hotkeys > In the game omits game-bound P and T (" + boundGameText + ")").c_str());
+            expect(has(boundHelp, "hold R2:") && !has(boundHelp, "T, R2") &&
+                       has(boundHelp, "Press Select+Triangle to swap") && !has(boundHelp, "Ctrl+T"),
+                   ("Second language help omits game-bound T (" + boundHelp + ")").c_str());
+            // When R is bound to a game button, rewind falls back to F10 (rewind.c).
+            padSetKey(r2, 0, SDL_SCANCODE_R);
+            const std::string rewindFallbackText = drawCategoryText("In the game");
+            expect(has(rewindFallbackText, "| F10, Select+L2 | held: rewind") &&
+                       !has(rewindFallbackText, "| R, Select+L2 |"),
+                   ("Hotkeys > In the game shows F10 for rewind when R is bound to a game button (" +
+                    rewindFallbackText + ")")
+                       .c_str());
+            padSetKey(r2, 0, origR2);
+            padSetKey(l2, 0, origL2);
+            const std::string rewindDefaultText = drawCategoryText("In the game");
+            expect(has(rewindDefaultText, "| R, Select+L2 | held: rewind") &&
+                       !has(rewindDefaultText, "| F10, Select+L2 |"),
+                   ("Hotkeys > In the game restores R for rewind when R is unbound (" + rewindDefaultText + ")")
+                       .c_str());
+        }
+    }
+
     opt::clearSubmenu(HOTKEYS);
+}
+
+// Bound menu keys (Backspace for Select, Space mapped to R2) must count for
+// second-language holds and closing the dialogue backlog without leaking into
+// F1 menu navigation.
+void checkBoundMenuKeyHolds() {
+    using namespace menu;
+    const KeepSettings keep{"text_second_button", "text_second_key", "key_r2"};
+    int r2 = -1;
+    for (int i = 0; i < PAD_BUTTONS; ++i) {
+        if (strcmp(padButtonName(i), "r2") == 0) r2 = i;
+    }
+    expect(r2 >= 0, "find r2 button index");
+    if (r2 < 0) return;
+    const SDL_Scancode origR2 = padKey(r2, 0);
+    auto sendKey = [](SDL_Scancode code, bool down) {
+        SDL_Event e{};
+        e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        e.key.scancode = code;
+        e.key.down = down;
+        uiEvent(&e);
+    };
+
+    // Select bound to Backspace (default) holding the second-language line.
+    settingsSet("text_second_button", "select");
+    settingsSet("text_second_key", "none");
+    sendKey(SDL_SCANCODE_BACKSPACE, true);
+    expect(secondTextControlHeld(), "Backspace holds text_second_button=select");
+    sendKey(SDL_SCANCODE_BACKSPACE, false);
+    expect(!secondTextControlHeld(), "releasing Backspace ends text_second_button=select");
+
+    // R2 mapped to Space holding the default second-language button.
+    settingsSet("text_second_button", "r2");
+    padSetKey(r2, 0, SDL_SCANCODE_SPACE);
+    sendKey(SDL_SCANCODE_SPACE, true);
+    expect(secondTextControlHeld(), "Space mapped to R2 holds text_second_button=r2");
+    sendKey(SDL_SCANCODE_SPACE, false);
+    expect(!secondTextControlHeld(), "releasing Space ends text_second_button=r2");
+    padSetKey(r2, 0, origR2);
+
+    // Backspace + Z (default Select + Square) opens the backlog without
+    // immediately closing it, and a fresh Backspace + Z closes it.
+    backlogOpened();
+    auto backlogFrame = [] {
+        ImGui::NewFrame();
+        skin::beginFrame();
+        const bool close = drawBacklog();
+        skin::endFrame(0);
+        ImGui::EndFrame();
+        return close;
+    };
+    sendKey(SDL_SCANCODE_BACKSPACE, true);
+    sendKey(SDL_SCANCODE_Z, true);
+    expect(!backlogFrame(), "opening Backspace+Z hold does not close the backlog");
+    expect(!backlogFrame(), "continued Backspace+Z hold stays open");
+    sendKey(SDL_SCANCODE_BACKSPACE, false);
+    sendKey(SDL_SCANCODE_Z, false);
+    expect(!backlogFrame(), "releasing Backspace+Z keeps the backlog open");
+    sendKey(SDL_SCANCODE_BACKSPACE, true);
+    sendKey(SDL_SCANCODE_Z, true);
+    expect(backlogFrame(), "fresh Backspace+Z closes the backlog");
+    sendKey(SDL_SCANCODE_BACKSPACE, false);
+    sendKey(SDL_SCANCODE_Z, false);
+
+    // Menu navigation still keeps keyboardOwn keys out of ImGui gamepad events
+    // (Backspace must not trigger Select/help in F1).
+    withMenuWindow([](SDL_Window* window) {
+        openControlsForKeyCapture(window);
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        const opt::Spec& zone = *opt::findSpec("pad_stick_deadzone");
+        jumpToRow({CONTROLS, "", "", "Controller", zone.label, "", "", ""}, draw);
+        pushKey(window, SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE, true);
+        draw();
+        expect(!searchTestHelpPage(), "Backspace does not trigger Select help navigation in F1");
+        pushKey(window, SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE, false);
+        draw();
+        opt::opened(false);
+        resetSearchTestMenu();
+    });
 }
 
 // Two quick cursor moves while smooth scrolling is still gliding: scrollToBlock must judge
@@ -15269,6 +15838,7 @@ void checkExtrasSearch() {
         {"movies and pictures", "Media", "Movies and pictures", "gallery", true},
         {"minigames", "Minigames", "Minigames", "minigames", true},
         {"boss gauntlet", "Battle modes", "Boss gauntlet", "boss-gauntlet", true},
+        {"debug menu", "", "Debug menu", "debug-menu", true},
     };
 
     for (const char* mode : {"simple", "advanced"}) {
@@ -15993,6 +16563,183 @@ void checkLargeTextLayout() {
     });
 }
 
+void checkHeroLevelSlider() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        auto saveSetting = [](const char* key) -> std::optional<std::string> {
+            const char* v = settingsGet(key);
+            return v ? std::optional<std::string>(v) : std::nullopt;
+        };
+        const auto prevScale = saveSetting("menu_scale");
+        const auto prevFont = saveSetting("menu_font_scale");
+        const auto prevHeroes = saveSetting("arena_heroes_gauntlet");
+        const int prevLang = l10nIsAutomatic() ? (int)L10N_AUTOMATIC : l10nLanguage();
+        const float prevUnit = skin::unit();
+
+        settingsSetInt("menu_scale", 100);
+        // Fei already has an own level so the party-level "Same level for all" button stays steady while Elly moves.
+        settingsSet("arena_heroes_gauntlet", "heroes 50 few 0:45 1 -");
+
+        // Phone (2400x1080) at 100%, 150% (menu_font_scale), and 200% (menu_scale), plus narrow 640x480 at 150%.
+        const struct {
+            int w;
+            int h;
+            int menuScale;
+            int fontScale;
+        } cases[] = {{2400, 1080, 100, 100}, {2400, 1080, 100, 150}, {2400, 1080, 200, 100}, {640, 480, 100, 150}};
+        int faultLimit = 12;
+        bool allFit = true, allSteady = true, allMoved = true;
+
+        auto drawOnce = [&](const char* winId, int winW, float u, bool capture) -> const opt::SearchTestRowLayout* {
+            ImGuiIO& io = ImGui::GetIO();
+            const float cw = std::min(floorf((float)winW / u), 560.0f);
+            const float paneW = (cw - 24.0f) * u;
+            const float paneH = std::max(3000.0f * u, 6000.0f);
+            io.DisplaySize = ImVec2((float)winW, paneH);
+            if (!io.Fonts->IsBuilt()) {
+                unsigned char* px = nullptr;
+                int fw = 0, fh = 0;
+                io.Fonts->GetTexDataAsRGBA32(&px, &fw, &fh);
+            }
+            opt::searchTestRowLayouts.clear();
+            opt::searchTestCaptureRows = capture;
+            ImGui::NewFrame();
+            skin::beginFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(paneW, paneH));
+            ImGui::SetNextWindowScroll(ImVec2(0.0f, 0.0f));
+            ImGui::Begin(winId, nullptr, ImGuiWindowFlags_NoDecoration);
+            OptionHelp help;
+            help.begin();
+            opt::rowsNow.clear();
+            opt::clearSubmenu(EXTRAS);
+            opt::beginPage(winId, EXTRAS);
+            ImGui::PushID("gauntletparty");
+            ImGui::PushID(1); // Elly
+            ImGui::GetStateStorage()->SetInt(ImGui::GetID("###hero"), 1);
+            ImGui::PopID();
+            ImGui::PopID();
+            gauntletPartyPicker(nullptr);
+            opt::endPage();
+            opt::rowsNow.clear();
+            help.finish();
+            ImGui::End();
+            ImGui::Render();
+            opt::searchTestCaptureRows = false;
+            const opt::SearchTestRowLayout* found = nullptr;
+            int levelRows = 0;
+            for (const auto& r : opt::searchTestRowLayouts) {
+                if (r.label == "Level") {
+                    ++levelRows;
+                    found = &r;
+                }
+            }
+            return levelRows >= 2 ? found : nullptr;
+        };
+
+        for (const auto& c : cases) {
+            settingsSetInt("menu_scale", c.menuScale);
+            settingsSetInt("menu_font_scale", c.fontScale);
+            const float u = skin::menuUnitFor(c.w, c.h);
+            skin::setUnit(u);
+            char winId[64];
+            snprintf(winId, sizeof winId, "##hero_level_%d_%d_%d", c.w, c.menuScale, c.fontScale);
+            for (int code = 0; code < l10nLanguageCount(); ++code) {
+                l10nSetLanguage(code);
+                ImGuiIO& io = ImGui::GetIO();
+                io.AddMousePosEvent(-1000.0f, -1000.0f);
+                io.AddMouseButtonEvent(0, false);
+
+                drawOnce(winId, c.w, u, false);
+                drawOnce(winId, c.w, u, false);
+                const opt::SearchTestRowLayout* atZero = drawOnce(winId, c.w, u, true);
+                const std::string tag = std::to_string(c.w) + "x" + std::to_string(c.h) + " " +
+                                        l10nLanguageCode(code) + " " + std::to_string(c.menuScale) + "/" +
+                                        std::to_string(c.fontScale) + "%: ";
+                if (atZero == nullptr || atZero->boxes.empty()) {
+                    allFit = false;
+                    if (faultLimit-- > 0) fprintf(stderr, "hero level slider missing: %s\n", tag.c_str());
+                    continue;
+                }
+                const opt::SearchTestRowLayout row0 = *atZero;
+                const opt::SearchTestBox box0 = row0.boxes[0];
+                const float boxW0 = box0.x1 - box0.x0;
+                char asParty[128];
+                snprintf(asParty, sizeof asParty, tr("As the party (%d)"), 50);
+                const float textW = ImGui::CalcTextSize(asParty).x;
+                const float grabSz = std::max((boxW0 - 4.0f) / 100.0f, ImGui::GetStyle().GrabMinSize);
+                const float minSliderW = ceilf(textW) + 2.0f * (2.0f + grabSz);
+                if (boxW0 + 0.5f < minSliderW || box0.x0 < row0.paneLeft - 1.0f || box0.x1 > row0.paneRight + 1.0f) {
+                    allFit = false;
+                    if (faultLimit-- > 0) {
+                        fprintf(stderr, "hero level slider clips: %sboxW=%.1f need>=%.1f (textW=%.1f grab=%.1f) pane=[%.1f,%.1f] box=[%.1f,%.1f]\n",
+                                tag.c_str(), boxW0, minSliderW, textW, grabSz, row0.paneLeft, row0.paneRight, box0.x0, box0.x1);
+                    }
+                }
+
+                // Drag Elly's slider to the middle (~level 50), verify layout does not jump, then drag back to 0.
+                const float midY = (box0.y0 + box0.y1) * 0.5f;
+                io.AddMousePosEvent((box0.x0 + box0.x1) * 0.5f, midY);
+                io.AddMouseButtonEvent(0, true);
+                drawOnce(winId, c.w, u, false);
+                io.AddMouseButtonEvent(0, false);
+                drawOnce(winId, c.w, u, false);
+                const opt::SearchTestRowLayout* atMid = drawOnce(winId, c.w, u, true);
+                const char* savedMid = settingsGet("arena_heroes_gauntlet");
+                if (savedMid == nullptr || strstr(savedMid, " 1:") == nullptr) {
+                    allMoved = false;
+                    if (faultLimit-- > 0)
+                        fprintf(stderr, "hero level slider did not move off zero: %s saved=%s\n", tag.c_str(),
+                                savedMid ? savedMid : "(null)");
+                }
+                if (atMid == nullptr || atMid->boxes.empty()) {
+                    allSteady = false;
+                } else {
+                    const opt::SearchTestBox box1 = atMid->boxes[0];
+                    const float boxW1 = box1.x1 - box1.x0;
+                    if (atMid->fullRow != row0.fullRow || fabsf(box1.y0 - box0.y0) > 1.0f ||
+                        fabsf(boxW1 - boxW0) > 1.0f) {
+                        allSteady = false;
+                        if (faultLimit-- > 0) {
+                            fprintf(stderr, "hero level slider jumped: %sfull %d->%d y %.1f->%.1f w %.1f->%.1f\n",
+                                    tag.c_str(), row0.fullRow, atMid->fullRow, box0.y0, box1.y0, boxW0, boxW1);
+                        }
+                    }
+                    // Return Elly's slider to 0 ("As the party (50)").
+                    io.AddMousePosEvent(box1.x0 + 2.0f, (box1.y0 + box1.y1) * 0.5f);
+                    io.AddMouseButtonEvent(0, true);
+                    drawOnce(winId, c.w, u, false);
+                    io.AddMouseButtonEvent(0, false);
+                    drawOnce(winId, c.w, u, false);
+                }
+                const char* savedBack = settingsGet("arena_heroes_gauntlet");
+                if (savedBack == nullptr || strstr(savedBack, " 1:") != nullptr) {
+                    allMoved = false;
+                    if (faultLimit-- > 0)
+                        fprintf(stderr, "hero level slider did not return to zero: %s saved=%s\n", tag.c_str(),
+                                savedBack ? savedBack : "(null)");
+                }
+            }
+        }
+        expect(allFit, "hero level slider fits As the party text without handle overlap at 100/150/200% in all languages");
+        expect(allSteady, "hero level slider keeps its row layout steady when moving off As the party");
+        expect(allMoved, "hero level slider moved to an explicit level and back to As the party");
+
+        ImGui::GetIO().AddMousePosEvent(-1000.0f, -1000.0f);
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        l10nSetLanguage(prevLang);
+        if (prevScale) settingsSet("menu_scale", prevScale->c_str());
+        else settingsUnset("menu_scale");
+        if (prevFont) settingsSet("menu_font_scale", prevFont->c_str());
+        else settingsUnset("menu_font_scale");
+        if (prevHeroes) settingsSet("arena_heroes_gauntlet", prevHeroes->c_str());
+        else settingsUnset("arena_heroes_gauntlet");
+        opt::clearSubmenu(EXTRAS);
+        resetSearchTestMenu();
+        skin::setUnit(prevUnit);
+    });
+}
+
 int main(int argc, char** argv) {
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_SETTINGS", "none", true);
     // Earlier menu frames can read and cache the input setting before the callback test.
@@ -16056,6 +16803,7 @@ int main(int argc, char** argv) {
         checkImportReplace();
         checkBrowseDotParts();
         checkHeldBackAfterReset();
+        checkHeroMenuResetQuestion();
         checkEngineQuestion();
         checkEngineNotAsked();
         checkEngineRow();
@@ -16073,6 +16821,7 @@ int main(int argc, char** argv) {
         checkTouchScroll();
         checkTouchPolish();
         checkLargeTextLayout();
+        checkHeroLevelSlider();
         checkSliderClose();
         checkHiddenSliderArrows();
         checkSliderSteps();
@@ -16136,6 +16885,7 @@ int main(int argc, char** argv) {
         checkStateDelete();
         checkOtherVersionsStates();
         checkStatesReopen();
+        checkStateDescriptions();
         checkLongPlaces();
         checkShadersReopen();
         checkSlangPresetCancel();
@@ -16153,6 +16903,7 @@ int main(int argc, char** argv) {
         checkLegendAndHelpBox();
         checkMouseOffPrompt();
         checkHotkeysPage();
+        checkBoundMenuKeyHolds();
         checkScrollToBlockTarget();
         checkHelpSetup();
         checkSaveStatesHints();
@@ -16191,6 +16942,7 @@ int main(int argc, char** argv) {
     checkTouchScroll();
     checkTouchPolish();
     checkLargeTextLayout();
+    checkHeroLevelSlider();
     checkSliderClose();
     checkHiddenSliderArrows();
     checkSliderSteps();
@@ -16242,6 +16994,7 @@ int main(int argc, char** argv) {
     checkStateDelete();
     checkOtherVersionsStates();
     checkStatesReopen();
+    checkStateDescriptions();
     checkLongPlaces();
     checkPreviewPlace();
     checkPreviewKeys();
@@ -16252,6 +17005,7 @@ int main(int argc, char** argv) {
     checkHelpRows();
     checkHelpEntries();
     checkHelpKeys();
+    checkBoundMenuKeyHolds();
     checkHelpSetup();
     checkSaveStatesHints();
     checkPreGameSetupPages();

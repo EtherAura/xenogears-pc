@@ -2,7 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "pc_coach.h"
-#include "pc_gameplay.h"
+#include "system/gameplay.h"
+#include "system/settings.h"
 #include "test/env.h"
 
 static int checks;
@@ -88,20 +89,26 @@ static int attacks(void) {
     return 0;
 }
 
-int main(int argc, char** argv) {
+int main(void) {
     testSetEnv("XG_DEATHBLOW_LEARNING", "100");
-    if (argc > 1) {
-        testSetEnv("XG_DEATHBLOW_COACH", argv[1]);
-        CHECK(!pcGameplayDeathblowCoach());
-    } else {
-        testSetEnv("XG_DEATHBLOW_COACH", "1");
-        CHECK(pcGameplayDeathblowCoach());
-        testSetEnv("XG_DEATHBLOW_COACH", "0");
-        CHECK(pcGameplayDeathblowCoach());
-        testSetEnv("XG_DEATHBLOW_LEARNING", "0");
-        CHECK(!pcGameplayDeathblowCoach());
-        if (counters() || attacks()) return 1;
-    }
+    CHECK(!pcGameplayDeathblowCoachSetting() && !pcGameplayDeathblowCoach());
+    testSetEnv("XG_DEATHBLOW_HINTS", "1");
+    CHECK(pcGameplayDeathblowCoachSetting() && pcGameplayDeathblowCoach());
+    testSetEnv("XG_DEATHBLOW_LEARNING", "0");
+    CHECK(pcGameplayDeathblowCoachSetting() && !pcGameplayDeathblowCoach());
+    testSetEnv("XG_DEATHBLOW_LEARNING", "1");
+    CHECK(pcGameplayDeathblowCoach());
+    testSetEnv("XG_DEATHBLOW_HINTS", "0");
+    CHECK(!pcGameplayDeathblowCoachSetting() && !pcGameplayDeathblowCoach());
+    testSetEnv("XG_DEATHBLOW_HINTS", "2");
+    CHECK(!pcGameplayDeathblowCoachSetting() && !pcGameplayDeathblowCoach());
+
+    pcGameplaySetDeathblowCoach(2);
+    CHECK(settingsInt("deathblow_hints", -1) == 1 && pcGameplayDeathblowCoach());
+    pcGameplaySetDeathblowCoach(0);
+    CHECK(settingsInt("deathblow_hints", -1) == 0 && !pcGameplayDeathblowCoach());
+
+    if (counters() || attacks()) return 1;
     printf("coachtest: %d checks passed\n", checks);
     return 0;
 }

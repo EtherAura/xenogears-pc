@@ -270,7 +270,9 @@ static void testBelowStart(void) {
 }
 
 static void testMoves(void) {
-    for (int i = 0; i < 13; i++) comesAt(0, 0, 0x8000 >> i, deathblows[i]); /* the last six too */
+    for (int i = 0; i < 13; i++) { /* the last six not before the story is at level 60 */
+        comesAt(0, 0, 0x8000 >> i, i >= 7 && deathblows[i] < 60 ? 60 : deathblows[i]);
+    }
     EXPECT(word(0, 99, 0) == 0xFFF9);
     EXPECT(word(3, 1, 0) == 0x8001); /* Bart's own first, his second in its time */
     comesAt(3, 0, 0x4000, deathblows[1]);
@@ -284,7 +286,8 @@ static void testMoves(void) {
     EXPECT(word(1, 99, 1) == 0xFFF2); /* twelve at most */
 
     for (int i = 0; i < 6; i++) {
-        if (gearAttacks[i] != 15) comesAt(0, 2, 0x1000 >> i, deathblows[gearAttacks[i] - 1]);
+        int blow = gearAttacks[i] - 1;
+        if (blow != 14) comesAt(0, 2, 0x1000 >> i, blow >= 7 && deathblows[blow] < 60 ? 60 : deathblows[blow]);
     }
     EXPECT(word(0, 99, 2) == (0x1B80 | 0x000F));
     EXPECT(word(7, 99, 2) == 0x000F); /* Chu-Chu: those of the levels alone */
@@ -304,7 +307,7 @@ static void testMoves(void) {
 
     for (int id = 0; id < FORMS; id++) {
         const u8* at = growth.m0_chars[id == 10 ? 6 : id].mCC_energyLevels;
-        const int when[4] = {at[0], at[1], at[2], 50};
+        const int when[4] = {at[0], at[1], at[2], 60};
         for (int i = 0; i < 4; i++) {
             makeHero(id, when[i] - 1);
             EXPECT(moves.m17_energyPerTurn == 3 + i);
@@ -363,6 +366,175 @@ static void testParty(void) {
     EXPECT(partyIs(NO, 6, 10, XG_HERO_PARTY_BOTH_EMERALDA, 0, NO, 6, 10));
     int some[3] = {1, 1, 1}, alone[3] = {NO, NO, 1};
     EXPECT(xgHeroParty(some, NULL) == 0 && xgHeroParty(alone, NULL) == 1);
+}
+
+static void textReads(const char* text, int ok, int chosen, int level, int items, int a, int b, int c) {
+    XgHeroLoadout l;
+    static const int none[XG_PARTY_MEMBERS];
+    static const XgHeroHand byLevel[XG_PARTY_MEMBERS];
+    int got, which = -1;
+    memset(&l, 0x55, sizeof(l));
+    got = xgHeroTextRead(text, &l, &which);
+    EXPECTF(got == ok && which == chosen && l.party.level == level && (int)l.items == items &&
+                l.party.members[0] == a && l.party.members[1] == b && l.party.members[2] == c &&
+                !memcmp(l.levels, none, sizeof(none)) && l.shops == XG_HERO_STORY && l.levelFrom == XG_HERO_LEVEL_SET &&
+                !memcmp(l.hand, byLevel, sizeof(byLevel)),
+            "\"%s\" read as %d: %d, level %d, items %d, %d %d %d", text ? text : "(none)", got, which, l.party.level,
+            (int)l.items, l.party.members[0], l.party.members[1], l.party.members[2]);
+}
+
+/* The same with levels of the members' own and the words after them; written again it is `again`. */
+static void moreReads(const char* text, int a, int b, int c, int shops, int from, const char* again) {
+    XgHeroLoadout l;
+    int which = -1, got = xgHeroTextRead(text, &l, &which);
+    char out[XG_HERO_TEXT];
+    xgHeroTextWrite(out, &l, which);
+    EXPECTF(got && l.levels[0] == a && l.levels[1] == b && l.levels[2] == c && (int)l.shops == shops &&
+                (int)l.levelFrom == from && !strcmp(out, again),
+            "\"%s\" read as %d: levels %d %d %d, shops %d, level from %d; written \"%s\"", text, got, l.levels[0],
+            l.levels[1], l.levels[2], (int)l.shops, (int)l.levelFrom, out);
+}
+
+static void testText(void) {
+    enum { NO = XG_PARTY_NONE, NONE = XG_HERO_ITEMS_NONE, FEW = XG_HERO_ITEMS_FEW, PLENTY = XG_HERO_ITEMS_PLENTY };
+    nowId = -1;
+    textReads("heroes 50 few 0 1 2", 1, 1, 50, FEW, 0, 1, 2);
+    textReads("save 99 plenty 9 10 4", 1, 0, 99, PLENTY, 9, 10, 4);
+    textReads("heroes 1 none 7 - -", 1, 1, 1, NONE, 7, NO, NO);
+    textReads("heroes 1 none 7", 1, 1, 1, NONE, 7, NO, NO); /* typed by hand: nobody else */
+    textReads("  heroes\t12  few - 3 -  ", 1, 1, 12, FEW, 3, NO, NO);
+    textReads("heroes 50 few 3 4 5 | anything a later version adds, however long it is", 1, 1, 50, FEW, 3, 4, 5);
+
+    /* the first use for everything else */
+    static const char* const broken[] = {
+        NULL, "", " ", "heroes", "heroes 50", "heroes 50 few", "heroes 50 few - - -", "hero 50 few 0 1 2",
+        "Heroes 50 few 0 1 2", "50 few 0 1 2", "heroes few 50 0 1 2", "heroes 0 few 0 1 2", "heroes 100 few 0 1 2",
+        "heroes -5 few 0 1 2", "heroes 5x few 0 1 2", "heroes 99999999999999999999 few 0 1 2", "heroes 50 many 0 1 2",
+        "heroes 50 1 0 1 2", "heroes 50 few 0 1 11", "heroes 50 few 0 1 -1", "heroes 50 few 0 one 2",
+        "heroes 50 few 0 1 255", "heroes 50 few 3 3 4", "heroes 50 few 2 9 -", "save 50 few 10 0 6",
+        "heroes 50 few 0 1 123456789012", "heroes,50,few,0,1,2", "heroes 50 few 0:0 1 2", "heroes 50 few 0 1:100 2",
+        "heroes 50 few 0 1 2:", "heroes 50 few 0 1 :7", "heroes 50 few 0 1 2:7:7", "heroes 50 few 0 1 2:-7",
+        "heroes 50:7 few 0 1 2", "heroes 50 few -:7 1 2",
+        "heroes 50 few 0 - - hand", "save 1 none 4 - - hand 21 55 - 3 -",
+        "heroes 50 few 0 - - hand - - - - - - 20 - - - - - - -",
+        "heroes 50 few 0 - - hand - - - - - - 0 180 - - - - - -",
+        "heroes 50 few 0 - - hand - - - - - - 0 - - - - - - -1",
+        "heroes 50 few 0 - - hand - - - - - - 0 - - - - - - - 1",
+        "heroes 50 few 0 - - hand - - - - - - 0 - - - - - - 999999999999999",
+        "heroes 50 few 0 - - hand - - - - - - 0 - - - - - - - - - -", "heroes 50 few 0 - - hand - - - - - - 0 - - - - - - - - - - 100",
+    };
+    for (size_t i = 0; i < sizeof(broken) / sizeof(broken[0]); i++) textReads(broken[i], 0, 0, 50, FEW, 0, 1, 2);
+
+    /* written and read back: every level, item choice and number of members */
+    static const int parties[][XG_PARTY_MEMBERS] = {{0, 1, 2}, {10, 9, 8}, {5, 3, NO}, {7, NO, NO}};
+    for (int level = 1; level <= 99; level++) {
+        for (int i = 0; i < 4 * 3 * 2; i++) {
+            const int* p = parties[i % 4];
+            XgHeroLoadout l = {.party = {{p[0], p[1], p[2]}, level}, .items = (XgHeroItems)(i / 4 % 3)};
+            char text[XG_HERO_TEXT];
+            memset(text, 'x', sizeof(text));
+            xgHeroTextWrite(text, &l, i / 12);
+            EXPECT(memchr(text, '\0', sizeof(text)) != NULL && strchr(text, '\n') == NULL);
+            textReads(text, 1, i / 12, level, (int)l.items, p[0], p[1], p[2]);
+        }
+    }
+    XgHeroLoadout l = {.party = {{4, NO, NO}, 7}, .items = XG_HERO_ITEMS_PLENTY};
+    char text[XG_HERO_TEXT];
+    xgHeroTextWrite(text, &l, 0);
+    EXPECT(!strcmp(text, "save 7 plenty 4 - -"));
+
+    /* levels of their own move up with their members, the other words stand in any order */
+    moreReads("heroes 50 few 0:1 10:99 2", 1, 99, 0, XG_HERO_STORY, XG_HERO_LEVEL_SET, "heroes 50 few 0:1 10:99 2");
+    moreReads("save 50 few - 1:30 2", 30, 0, 0, XG_HERO_STORY, XG_HERO_LEVEL_SET, "save 50 few 1:30 2 -");
+    moreReads("heroes 50 few 0 1 2 strong", 0, 0, 0, XG_HERO_STRONGER, XG_HERO_LEVEL_SET, "heroes 50 few 0 1 2 strong");
+    moreReads("heroes 50 few 0 1 2 boss best", 0, 0, 0, XG_HERO_BEST, XG_HERO_LEVEL_BOSS, "heroes 50 few 0 1 2 best boss");
+    moreReads("heroes 50 few 0 - - later other words", 0, 0, 0, XG_HERO_STORY, XG_HERO_LEVEL_OTHER_SIDE,
+              "heroes 50 few 0 - - other");
+    moreReads("heroes 50 few 0 1 2 best story", 0, 0, 0, XG_HERO_STORY, XG_HERO_LEVEL_SET, "heroes 50 few 0 1 2");
+    moreReads("save 9 none - 4:62 - other strong hand 21 - - - 0 - - - - - - - - 149", 62, 0, 0, XG_HERO_STRONGER,
+              XG_HERO_LEVEL_OTHER_SIDE,
+              "save 9 none 4:62 - - strong other hand 21 - - - 0 - - - - - - - - 149 - - - -");
+    moreReads("heroes 50 few 4 - - hand - 50 57 - - - 5 - - - - - - - 67 69 51 58", 0, 0, 0, XG_HERO_STORY,
+              XG_HERO_LEVEL_SET, "heroes 50 few 4 - - hand - 50 57 - - - 5 - - - - - - - 67 69 51 58");
+
+    /* what was chosen by hand moves up with its member too */
+    XgHeroLoadout got;
+    int chosen;
+    l.hand[0].place[XG_HERO_WEAPON] = XG_HERO_THING(21);
+    l.hand[0].place[XG_HERO_HAT] = XG_HERO_THING(0);
+    l.hand[0].place[XG_HERO_PART_3] = XG_HERO_THING(149);
+    xgHeroTextWrite(text, &l, 0);
+    EXPECT(!strcmp(text, "save 7 plenty 4 - - hand 21 - - - 0 - - - - - - - - 149 - - - -"));
+    EXPECT(xgHeroTextRead(text, &got, &chosen) && !chosen && !memcmp(l.hand, got.hand, sizeof(l.hand)));
+    l.party.members[2] = 0;
+    l.hand[2].place[XG_HERO_GEAR] = XG_HERO_THING(0);
+    xgHeroTextWrite(text, &l, 1);
+    EXPECT(xgHeroTextRead(text, &got, &chosen) && chosen && got.party.members[1] == 0 &&
+           got.hand[1].place[XG_HERO_GEAR] == XG_HERO_THING(0) && !got.hand[2].place[XG_HERO_GEAR]);
+    /* the longest line there is */
+    l = (XgHeroLoadout){.party = {{10, 9, 3}, 99}, .items = XG_HERO_ITEMS_PLENTY, .shops = XG_HERO_STRONGER,
+                        .levelFrom = XG_HERO_LEVEL_OTHER_SIDE, .levels = {99, 98, 97}};
+    for (int k = 0; k < XG_PARTY_MEMBERS; k++) {
+        for (int p = 0; p < XG_HERO_PLACES; p++) l.hand[k].place[p] = XG_HERO_THING(xgHeroThingCount(p) - 1 - k);
+    }
+    xgHeroTextWrite(text, &l, 1);
+    EXPECT(xgHeroTextRead(text, &got, &chosen) && chosen && !memcmp(&l, &got, sizeof(l)));
+}
+
+/* A member with a level of their own is who they would be in a party of that level. */
+static void testOwnLevels(void) {
+    nowId = -1;
+    XgHeroLoadout ask = {.party = {{XG_PARTY_NONE, 9, 4}, 42}, .items = XG_HERO_ITEMS_FEW, .levels = {13, 70, 0}};
+    XgPartyRecord r, high, low;
+    XgPartyWhy why;
+    XgHeroAsk alone = {{9, XG_PARTY_NONE, XG_PARTY_NONE}, 70}, other = {{4, XG_PARTY_NONE, XG_PARTY_NONE}, 42};
+    EXPECT(xgHeroMakeLoadout(&r, &tables, &ask, codes, NULL) == XG_PARTY_OK && r.m3_count == 2);
+    EXPECT(xgHeroMake(&high, &tables, &alone, codes, NULL) == XG_PARTY_OK);
+    EXPECT(xgHeroMake(&low, &tables, &other, codes, NULL) == XG_PARTY_OK);
+    EXPECT(!memcmp(r.m10_characters[0], high.m10_characters[0], sizeof(r.m10_characters[0])));
+    EXPECT(!memcmp(r.m10_characters[1], low.m10_characters[0], sizeof(r.m10_characters[0])));
+    EXPECT(!memcmp(r.m1FC_abilities[0], high.m1FC_abilities[0], sizeof(r.m1FC_abilities[0])));
+    EXPECT(!memcmp(r.m1FC_abilities[1], low.m1FC_abilities[0], sizeof(r.m1FC_abilities[0])));
+    EXPECT(ask.party.members[0] == XG_PARTY_NONE && ask.levels[0] == 13); /* the request stays as it was */
+    static const int wrong[] = {-1, 100, 256 + 42};
+    for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+        ask.levels[2] = wrong[i];
+        EXPECT(xgHeroMakeLoadout(&r, &tables, &ask, codes, &why) == XG_PARTY_BAD_LEVEL && why.member == 1);
+    }
+}
+
+/* The level a side takes from the other one: the average of whoever is there, a half rounded up. */
+static void testAverageLevel(void) {
+    static const struct {
+        int levels[XG_PARTY_MEMBERS]; /* 0: nobody */
+        int average;
+    } cases[] = {
+        {{1, 0, 0}, 1},    {{99, 0, 0}, 99},  {{50, 51, 0}, 51},  {{50, 53, 0}, 52},  {{1, 2, 0}, 2},     {{50, 50, 51}, 50},
+        {{50, 51, 51}, 51}, {{1, 1, 99}, 34}, {{99, 99, 99}, 99}, {{98, 99, 99}, 99}, {{98, 98, 99}, 98}, {{0, 0, 0}, 0},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        XgPartyRecord r;
+        memset(&r, 0xEE, sizeof(r)); /* only its members' levels count */
+        r.m3_count = 0;
+        for (int k = 0; k < XG_PARTY_MEMBERS && cases[i].levels[k]; k++) {
+            r.m10_characters[k][offsetof(GameStateCharacter, m62_Level)] = (uint8_t)cases[i].levels[k];
+            r.m3_count++;
+        }
+        EXPECT(xgHeroAverageLevel(&r) == cases[i].average);
+    }
+    /* heroes, one of them at a level of their own */
+    nowId = -1;
+    XgHeroLoadout ask = {.party = {{3, 9, 4}, 42}, .levels = {0, 70, 0}};
+    XgPartyRecord r;
+    EXPECT(xgHeroMakeLoadout(&r, &tables, &ask, codes, NULL) == XG_PARTY_OK && xgHeroAverageLevel(&r) == 51);
+}
+
+/* A story party's level at a point of the story: the played games' averages, and in between never lower. */
+static void testStoryLevel(void) {
+    static const int at[][2] = {{0, 1}, {8, 1}, {24, 7}, {52, 17}, {60, 21}, {87, 28}, {171, 49}, {209, 62}, {350, 75}, {60000, 75}};
+    for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++) EXPECT(xgHeroStoryLevel(at[i][0]) == at[i][1]);
+    EXPECT(xgHeroStoryLevel(-1) == 1);
+    for (int p = 1; p < 400; p++) EXPECT(xgHeroStoryLevel(p) >= xgHeroStoryLevel(p - 1));
 }
 
 static void testRecord(void) {
@@ -535,12 +707,12 @@ static void testCareers(void) {
 }
 
 /* Battles at every level from 1 to 99, the attacks practised and the story far
- * on: the maker's whole ability row is the game's. */
+ * on from level 60: the maker's whole ability row is the game's. */
 static void testTaught(void) {
     for (int id = 0; id < FORMS; id++) {
         gameState = newGame;
-        gameState.m22B6_gameFlags = 0x4000;
         for (int level = 1; level <= 99; level++) {
+            gameState.m22B6_gameFlags = level >= 60 ? 0x4000 : 0;
             int form = formAt(id, level);
             if (form != recordOf(id) && (level == 1 || form != formAt(id, level - 1))) { /* the form changes: OPX_D0 */
                 gameState.m26C_party[form] = gameState.m26C_party[recordOf(id)];
@@ -583,6 +755,10 @@ int main(void) {
     testMoves();
     testSecondForms();
     testParty();
+    testText();
+    testOwnLevels();
+    testAverageLevel();
+    testStoryLevel();
     testRecord();
     testRefusals();
 #ifndef _WIN32

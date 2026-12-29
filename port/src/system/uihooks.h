@@ -24,11 +24,21 @@ union SDL_Event;
 /* ui/menu.cpp: opening, closing and running the menu (system/pad.c, touch.c,
  * backlog.c) */
 void uiRequestToggle(void);             /* F1, gamepad Guide or L3+R3, the touch pad's menu button */
+void portRequestExtras(void);             /* Cancel from the kernel menu opened by Extras */
 void uiRequestBacklog(void);            /* the dialogue backlog (system/backlog.h): opens it, or closes it */
+void uiRequestSecondText(void);         /* two languages at once (system/secondtext.h): the line in the second one,
+                                         * for as long as its button is held */
+int uiTextSwapBlocked(void);            /* menu, backlog or held line open or about to open */
+void uiTextLanguageName(char* out, int size); /* gametext.cpp: the dialogue's language, as F1 names it */
 int uiEvent(const union SDL_Event* e);  /* every event the pump takes: 1 when the menu used it */
 int uiVBlank(void);                     /* after the vblank's pump: runs the menu if it was asked
                                          * for, until it closes; 1 if it ran */
 int uiIsOpen(void);
+
+/* ui/heropage.cpp: the heroes' own menu was left and the player's game is back
+ * (system/heromenu.c): their page opens again at the next vblank, where the
+ * player left it. */
+void uiHeroMenuBack(void);
 
 /* ui/titlecard.cpp: game thread, like the overlay that draws it. Show copies
  * the title, holding it for milliseconds between fades. One more may wait
@@ -62,6 +72,15 @@ int diagnosticsOverlayText(char* out, int size);
  * interface's language, the captions' default (cd/regional.c). */
 int l10nLanguage(void);               /* the chosen one: 0 English, then the catalogs */
 const char* l10nLanguageCode(int i);  /* "en", "ja", ... */
+
+/* ui/photo.cpp: photo mode's screen over a held moment. system/photo.c runs
+ * the loop and draws the game's picture between two frames of it. Begin: 0
+ * without a window or a menu to draw it with. kind: the frame's PC_PHOTO_*
+ * value. Frame: one whole frame of the interface; it returns a PhotoStep
+ * (system/photo.h). End: also after a moment that ended by itself. */
+int uiPhotoBegin(int kind);
+int uiPhotoFrame(void);
+void uiPhotoEnd(void);
 
 /* ui/place_names.cpp: where a save state was made ("Lahan Village", "In a
  * battle") in the interface's language into out (size bytes), the words F1 >

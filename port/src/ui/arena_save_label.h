@@ -3,10 +3,11 @@
 
 #include "l10n.h"
 
-inline const char* arenaSaveLabel(int player, bool com) {
-    if (player == 0) return N_("Memory card save");
-    if (player == 2) return com ? N_("Side 2's save (COM)") : N_("Player 2's save");
-    return com ? N_("Side 1's save (COM)") : N_("Player 1's save");
+// The row of a party picker: its list holds the ready-made heroes and the saves.
+inline const char* arenaPartyLabel(int player, bool com) {
+    if (player == 0) return N_("Party");
+    if (player == 2) return com ? N_("Side 2's party (COM)") : N_("Player 2's party");
+    return com ? N_("Side 1's party (COM)") : N_("Player 1's party");
 }
 
 #endif

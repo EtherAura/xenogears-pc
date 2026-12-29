@@ -1,5 +1,6 @@
 #include "verify.h"
 #include "cd_internal.h"
+#include "../system/env.h"
 #include "../system/l10n.h" /* N_: the reasons, translated where they are shown (setup.c) */
 #include "../../third_party/rcheevos/src/rhash/md5.h"
 #include <SDL3/SDL_filesystem.h>
@@ -635,11 +636,58 @@ static int wantFolder(const char* dir, const char* name) {
     char path[4096];
     return snprintf(path, sizeof path, "%s/%s", dir, name) < (int)sizeof path && pathIs(path, SDL_PATHTYPE_DIRECTORY);
 }
+/* The descriptor in the first `n` characters of `item`: decimal digits alone, 1 to 65535 (as android.c's fopen takes
+ * them); 0 for anything else. */
+static int listedDescriptor(const char* item, size_t n) {
+    int fd = 0;
+    if (n == 0) return 0;
+    for (size_t i = 0; i < n; i++) {
+        if (item[i] < '0' || item[i] > '9') return 0;
+        fd = fd * 10 + (item[i] - '0');
+        if (fd > 65535) return 0;
+    }
+    return fd;
+}
+/* Android's picked images are open file descriptors (/proc/self/fd/N) in no folder on the filesystem; the loader
+ * lists every image opened from the player's disc folder in XG_ANDROID_IMAGES (comma-separated descriptor numbers).
+ * Search those, including each disc of a multi-disc container (.pbp), never walking /proc/self/ (xg-upqh). */
+static int findInAndroidImages(const char* region, int disc, int releaseOnly, char* out, size_t size) {
+    const char* list = envTextOf(SDL_getenv("XG_ANDROID_IMAGES"));
+    if (list == NULL || region == NULL || out == NULL || size == 0) return 0;
+    for (const char* item = list; *item;) {
+        size_t n = strcspn(item, ",");
+        int fd = listedDescriptor(item, n);
+        for (const char* p = list; fd != 0 && p < item; p += strcspn(p, ",") + 1)
+            if (listedDescriptor(p, strcspn(p, ",")) == fd) fd = 0; /* checked already */
+        item += n + (item[n] == ',');
+        if (fd == 0) continue;
+        char file[64];
+        snprintf(file, sizeof file, "/proc/self/fd/%d", fd);
+        int discs = cdImageDiscs(file);
+        for (int k = 1; k <= discs; k++) {
+            char path[80], why[64];
+            CdImageInfo info;
+            snprintf(path, sizeof path, k == 1 ? "%s" : "%s#%d", file, k);
+            if (cdVerifyImage(path, &info, why, sizeof why) && !strcmp(info.region, region) &&
+                info.disc == disc && (!releaseOnly || info.release)) {
+                if (snprintf(out, size, "%s", path) >= (int)size) {
+                    out[0] = '\0';
+                    return 0;
+                }
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
 static int findBeside(const char* image, const char* region, int disc, int releaseOnly, char* out, size_t size) {
     char dir[4096], parent[4096];
-    /* An image given as an open file (Android's picker: /proc/self/fd/N) is in no folder to look in. */
-    if (image == NULL || image[0] == '\0' || SDL_strncmp(image, "/proc/", 6) == 0 ||
-        snprintf(dir, sizeof dir, "%s", image) >= (int)sizeof dir || !folderOf(dir))
+    if (image == NULL || image[0] == '\0') return 0;
+    /* An image given as an open file (Android's picker: /proc/self/fd/N) is in no folder to look in; search the
+     * descriptors the Android loader opened from the same disc folder instead. */
+    if (SDL_strncmp(image, "/proc/", 6) == 0)
+        return findInAndroidImages(region, disc, releaseOnly, out, size);
+    if (snprintf(dir, sizeof dir, "%s", image) >= (int)sizeof dir || !folderOf(dir))
         return 0;
     snprintf(parent, sizeof parent, "%s", dir);
     const char* roots[2] = {dir, parent};

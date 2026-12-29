@@ -19,6 +19,7 @@ extern char fieldSceneState[], battleEntities[];
 void portModulesInit(void);
 void portResetModule(const char *);
 void slowdownModeEntry(int mode) { (void)mode; abort(); }
+void portDebugMenuOnMode(int prevMode, int mode) { (void)prevMode; (void)mode; abort(); }
 /* memory.c links without savestate.c here. A module reset must never enter save-state I/O. */
 int xgStateLoading(const XgState *s) { (void)s; abort(); }
 int xgStateConverted(const XgState *s) { (void)s; abort(); }

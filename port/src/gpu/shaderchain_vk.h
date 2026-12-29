@@ -44,8 +44,9 @@ int shaderChainUseReplacement(void);
  * (present_shader_native): vk.c averages the display copy down to it. */
 int shaderChainWantsNative(void);
 /* This frame's picture (picW x picH) for a window rectangle of vpW x vpH:
- * the image view (R8G8B8A8_UNORM, GENERAL layout) to draw the picture into. */
-VkImageView shaderChainBegin(VkCommandBuffer cmd, int picW, int picH, int vpW, int vpH);
+ * the image view (R8G8B8A8_UNORM, GENERAL layout) to draw the picture into.
+ * again: draw for a file, keeping the clock and omitting shaderChainEnd. */
+VkImageView shaderChainBegin(VkCommandBuffer cmd, int picW, int picH, int vpW, int vpH, int again);
 /* Every pass but the last (ctx: vk.c's frame context, 0..SHADER_CHAIN_FRAMES-1). */
 void shaderChainRun(VkCommandBuffer cmd, int ctx);
 /* The last pass, inside the window's rendering (target format), into dest,

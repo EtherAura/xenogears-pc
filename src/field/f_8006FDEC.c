@@ -682,6 +682,7 @@ void initFieldData(void) {
         g_totalActors = rawFieldScriptData->m80_numActors;
         pCurrentFieldScriptFile = script + g_totalActors * 0x40;
 #ifdef PLATFORM_PC
+        pcFieldPartyScriptSize(BUNDLE_S32(0x120));
         /* Original-game bug fixes in the scripts (port/src/game/field/scriptfix.c) */
         pcFieldScriptFixes(fieldMapNumber & 0xFFF, pCurrentFieldScriptFile,
                            BUNDLE_S32(0x120) - 0x84 - g_totalActors * 0x40);

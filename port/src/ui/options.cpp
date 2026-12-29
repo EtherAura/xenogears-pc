@@ -42,6 +42,7 @@ extern "C" {
 #include "system/mouse.h"
 #include "system/ps1time.h"
 #include "system/pad.h"
+#include "system/photo.h"
 #include "system/rewind.h"
 #include "system/statepad.h"
 #include "system/rumble.h"
@@ -987,6 +988,13 @@ std::vector<Spec>& table() {
         .titled(N_("Binaural (headphones)"))
         .describe({N_("Hear instruments and sound effects across a front soundstage on stereo headphones. Movie audio "
                       "keeps its original mix.")});
+    static const char* const battleMusic[] = {NC_("music", "The game's"), N_("Keep the area's song")};
+    add("battle_music", N_("Random battle music"), [](int) { return pcGameplayBattleMusicSetting(); },
+        [](int, int v) { pcGameplaySetBattleMusic(v); }, 0, battleMusic, 2).inSimple()
+        .describe({N_("Keep the area's song: a random battle starts without a change of music, and the song goes on after "
+                      "it. Where an area has only wind, cave or factory sounds, and in a few other places, the battle "
+                      "song plays. Bosses and story battles always keep their music. The game's: the battle song in "
+                      "every random battle, as on the PlayStation.")});
     add("audio_latency", N_("Latency"), [](int) { return keyInt("audio_latency", 40); },
         [](int, int v) {
             settingsSetInt("audio_latency", v);
@@ -1048,15 +1056,15 @@ std::vector<Spec>& table() {
     // The game text's sources, a category each (gametext.cpp's rows; system/gametext.h): the disc's,
     // the other release's, the text image's or a pack's, and its pictures with text: the player's
     // choice of language, which Reset all and My setup leave as they leave the interface's.
-    static const char* const sourceTexts[] = {"disc", "other", "image"};
-    static const char* const sourceNamesUs[] = {N_("Disc"), N_("Japanese"), N_("Text image")};
-    static const char* const sourceNamesJp[] = {N_("Disc"), N_("English"), N_("Text image")};
+    static const char* const sourceTexts[] = {"", "disc", "other", "image"};
+    static const char* const sourceNamesUs[] = {N_("Off"), N_("Disc"), N_("Japanese"), N_("Text image")};
+    static const char* const sourceNamesJp[] = {N_("Off"), N_("Disc"), N_("English"), N_("Text image")};
     const char* otherRegion = gameTextOtherRegion();
     const bool otherJp = otherRegion == nullptr || strcmp(otherRegion, "JP") == 0;
     auto textSource = [&](const char* key, const char* label, const char* (*get)(), void (*set)(const char*)) {
         Spec& s = addText(key, label, get, set, "disc");
-        s.texts = sourceTexts;
-        s.names = otherJp ? sourceNamesUs : sourceNamesJp;
+        s.texts = sourceTexts + 1;
+        s.names = (otherJp ? sourceNamesUs : sourceNamesJp) + 1;
         s.count = 3;
         s.rowOnly();
     };
@@ -1064,6 +1072,18 @@ std::vector<Spec>& table() {
     textSource("text_battle", N_("Battle text"), sourceText<GT_BATTLE>, setSourceText<GT_BATTLE>);
     textSource("text_menus", N_("Game menus"), sourceText<GT_MENUS>, setSourceText<GT_MENUS>);
     textSource("text_names", N_("Names, items"), sourceText<GT_NAMES>, setSourceText<GT_NAMES>);
+    Spec& second = addText("text_second", N_("Second language"),
+                           [] { const char* v = settingsGet("text_second"); return v ? v : ""; },
+                           [](const char* v) { settingsSet("text_second", v); settingsSave(); }, "");
+    second.texts = sourceTexts;
+    second.names = otherJp ? sourceNamesUs : sourceNamesJp;
+    second.count = 4;
+    second.rowOnly().inSimple().alsoKeys("text_second_key text_second_button text_swap_key text_swap_button")
+        .foundBy("swap languages, select+triangle, ctrl+t");
+    known("text_second_key", N_("Second language"));
+    known("text_second_button", N_("Second language"));
+    known("text_swap_key", N_("Second language"));
+    known("text_swap_button", N_("Second language"));
     static const char* const pictureKeys[2] = {"text_battle_pictures", "text_menus_pictures"};
     static const char* const pictureLabels[2] = {N_("Battle pictures with text"), N_("Menu pictures with text")};
     static const int pictureKinds[2] = {GT_BATTLE, GT_MENUS};
@@ -1147,13 +1167,20 @@ std::vector<Spec>& table() {
         [](int, int v) { pcGameplaySetEquipPages(v); }, 0).inSimple()
         .describe({N_("On the Equip screens, L1 and R1 move a page at a time through the open list, as in the item list. "
                       "Off: the original, one line at a time.")});
+    add("menu_comfort", N_("Comfort buttons"), [](int) { return pcGameplayMenuComfort(); },
+        [](int, int v) { pcGameplaySetMenuComfort(v); }, 0).inSimple()
+        .foundBy("sort items, best weapon, square")
+        .describe({N_("In the game's own menu, Square does more. On the Item page it puts the items in order: by kind, "
+                      "and pressed again by name. The order goes into your save as if you had moved the items yourself."),
+                   N_("On the Equip screens it gives the member or the Gear shown the strongest weapon you have, by "
+                      "attack power. Accessories, and guns with their ammunition, stay your choice.")});
     add("party_change_anywhere", N_("Party change (experimental)"), [](int) { return pcGameplayPartyChangeAnywhereSetting(); },
         [](int, int v) { pcGameplaySetPartyChangeAnywhere(v); }, 0).inSimple()
         .foundBy("members, swap")
-        .describe({N_("On foot in a field, hold L2 alone for half a second to open Party Change. It opens only when "
-                      "you're free to act and the room allows you to swap members. Save first. Some rooms or story "
-                      "moments with a fixed party may not be recognised yet. Always off during online play. Off keeps "
-                      "the original controls.")});
+        .describe({N_("Save first. On foot in a field, hold L2 alone for half a second to swap party members. For now "
+                      "this works only on certain visits to Margie's cabin on the Yggdrasil, the guest lounge in Shevat "
+                      "palace and the area around the rendezvous in Krelian's laboratory. More rooms will follow. "
+                      "Always off online.")});
     add("pad_background", N_("Background input"), [](int) { return padBackgroundInput(); },
         [](int, int v) { padSetBackgroundInput(v); }, 0)
         .titled(N_("Controller works when the window is not focused"))
@@ -1266,6 +1293,28 @@ std::vector<Spec>& table() {
         .describe({N_("With first-person look enabled, move relative to the view. When navigation is off, moving leaves "
                       "first-person view.")})
         .badges(ENHANCED);
+    add("photo_mode", N_("Photo mode"), [](int) { return photoModeOn(); },
+        [](int, int v) { photoModeSet(v); }, 0).inSimple()
+        .foundBy("picture, screenshot")
+#ifdef __ANDROID__
+        .describe({N_("Tap Photo in the touch pad's top row, or press Select + Circle together on a gamepad: the game "
+                      "stands still, text windows and menus go, and the camera is yours. Pictures go to the gallery. "
+                      "In the Original engine the camera turns only as the game's own does. Not in movies, menus and "
+                      "online play. While it is on, Select does its own job as you let it go.")});
+#else
+        .describe({N_("Press P, or Select + Circle together on a gamepad: the game stands still, text windows and menus "
+                      "go, and the camera is yours. The confirm button saves the picture in your pictures folder, the "
+                      "cancel button goes back to the same moment. In the Original engine the camera turns only as the "
+                      "game's own does. Not in movies, menus and online play. While it is on, Select does its own job as "
+                      "you let it go.")});
+#endif
+    static const char* const photoSizes[] = {N_("Screen size"), N_("Twice as large"), N_("Four times as large")};
+    static const int photoScales[] = {1, 2, 4};
+    add("photo_size", N_("Photo size"), [](int) { return photoSize(); },
+        [](int, int v) { photoSetSize(v); }, 1, photoSizes, 3, photoScales).inSimple()
+        .describe({N_("How large photo mode saves a picture. The larger ones are drawn finer, not only enlarged, up "
+                      "to 12 times the PlayStation's resolution; with Resolution at 1x the pixels stay the PlayStation's. "
+                      "With a TV shader a picture always has screen size.")});
     add("camera_invert_x", N_("Invert horizontal"), [](int) { return padCameraInvertX(); },
         [](int, int v) {
             padSetCameraInvertX(v);
@@ -1513,16 +1562,40 @@ std::vector<Spec>& table() {
     add("deathblow_learning", N_("Deathblow learning"), [](int) { return pcGameplayDeathblowLearning(); },
         [](int, int v) { pcGameplaySetDeathblowLearning(v); }, 100, nullptr).inSimple()
         .unit = "%";
+    add("deathblow_hints", N_("Deathblow hints"), [](int) { return pcGameplayDeathblowCoachSetting(); },
+        [](int, int v) { pcGameplaySetDeathblowCoach(v); }, 0).inSimple()
+        .foundBy("skills, practice")
+        .describe({N_("On the Skills page, hints replace the progress bar. The percentage stays. A hidden Deathblow "
+                      "shows ?????? in place of its name."),
+                   N_("The hints cycle through the button strings you still need and how many more times to use each. "
+                      "They also show the required level (LV) if yours is too low. Only attacks on foot count. Longer "
+                      "strings also train the shorter ones in them.")});
     static const char* const enemyInfo[] = {N_("Off"), N_("Always"), N_("HP once beaten")};
     add("enemy_info", N_("Enemy info"), [](int) { return pcGameplayEnemyInfoMode(); },
         [](int, int v) { pcGameplaySetEnemyInfoMode(v); }, 0, enemyInfo, 3).inSimple()
-        .describe({N_("Select, pressed and released on its own, opens and closes a window in the lower right of the "
+        .describe({N_("Select, pressed and released on its own, opens and closes a window at the bottom center of the "
                       "battle with each enemy's name, HP and active statuses, named as the game names them; while you "
                       "choose a target, only the enemy under the cursor. Hidden enemies are not listed; weaknesses stay "
                       "hidden. HP once beaten: an enemy's HP appears only once you have defeated that kind of enemy "
                       "before, as the extras' bestiary records it (kept with your settings, across games: a boss beaten "
                       "in one game shows its HP in the next). Select with L1, R1, L2 or R2 is another control (Select + "
                       "R2: battle speed).")});
+    static const char* const turnModes[] = {N_("Off"), N_("After Select"), N_("Always")};
+    add("turn_order", N_("Turn order"), [](int) { return pcGameplayTurnOrderMode(); },
+        [](int, int v) { pcGameplaySetTurnOrder(v); }, GAMEPLAY_TURN_ORDER_OFF, turnModes, IM_COUNTOF(turnModes))
+        .inSimple()
+        .describe({N_("With After Select, tap Select to show or hide the order. With Always, it stays on for the whole "
+                      "battle. The column on the right starts with whoever acts now."),
+                   N_("Darker pictures, shown only in the first five places, are estimates because the game sets part "
+                      "of each wait at random only when a turn ends. The list ends once everyone still fighting has "
+                      "appeared. It never shows what an enemy will do. Off in versus battles and online.")});
+    static const char* const turnCounts[] = {"3", "4", "5", "6", "7", "8"};
+    static const int turnValues[] = {3, 4, 5, 6, 7, 8};
+    add("turn_order_count", N_("Turns shown"), [](int) { return pcGameplayTurnOrderCount(); },
+        [](int, int v) { pcGameplaySetTurnOrderCount(v); }, 8, turnCounts, IM_COUNTOF(turnCounts), turnValues)
+        .inSimple().foundBy("turn order")
+        .describe({N_("Show up to this many turns. A fast fighter can appear twice before everyone has "
+                      "appeared once.")});
     add("battle_retry", N_("Retry lost battles"), [](int) { return pcGameplayBattleRetry(); },
         [](int, int v) { pcGameplaySetBattleRetry(v); }, 0).inSimple()
         .describe({N_("When the party falls in a battle that would end the game, choose Retry to fight it again from its "
@@ -2938,6 +3011,16 @@ void clearSubmenu(int section) {
 void openCategory(int section, const char* id) {
     sectionSubmenu[section] = id;
     sectionSubmenuLabel[section] = id;
+    returnSubmenu.erase(section);
+}
+
+OpenSubmenu openedSubmenu(int section) {
+    return inSubmenu(section) ? OpenSubmenu{sectionSubmenu[section], sectionSubmenuLabel[section]} : OpenSubmenu{};
+}
+
+void openSubmenu(int section, const OpenSubmenu& submenu) {
+    sectionSubmenu[section] = submenu.id;
+    sectionSubmenuLabel[section] = submenu.label;
     returnSubmenu.erase(section);
 }
 
@@ -4364,6 +4447,7 @@ constexpr PresetValue faithfulValues[] = {
     {"aspect", 0, "4:3tv"},
     {"expanded_vertical", 0, nullptr},
     {"upscale", 1, nullptr},
+    {"photo_size", 1, nullptr},
     // The PS1's whole-pixel vertices. The default follows the resolution (off at 1x), but once
     // set it holds at 1x too (hires.c hiresSetUpscale), and the Enhanced presets set it on.
     {"geometry_precision", 0, nullptr},
@@ -4441,7 +4525,9 @@ constexpr PresetValue faithfulValues[] = {
     {"free_camera", 0, nullptr},
     {"battle_camera", 0, nullptr},
     {"first_person_look", 0, nullptr},
+    {"photo_mode", 0, nullptr},
     {"binaural_headphones", 0, nullptr},
+    {"battle_music", 0, nullptr},
     {"japanese_battle_voices", 0, nullptr},
     {"japanese_cutscene_audio", 0, nullptr},
     {"cutscene_subtitles", 0, nullptr},
@@ -4449,6 +4535,7 @@ constexpr PresetValue faithfulValues[] = {
     {"cutscene_lyrics", 0, nullptr},
     {"auto_run", 0, nullptr},
     {"equip_pages", 0, nullptr},
+    {"menu_comfort", 0, nullptr},
     {"party_change_anywhere", 0, nullptr},
     {"vibration", RUMBLE_GAME, nullptr},
     {"original_bug_fixes", 0, nullptr},
@@ -4467,7 +4554,10 @@ constexpr PresetValue faithfulValues[] = {
     {"scripted_exp_multiplier", 100, nullptr},
     {"scripted_gold_multiplier", 100, nullptr},
     {"deathblow_learning", 100, nullptr},
+    {"deathblow_hints", 0, nullptr},
     {"enemy_info", 0, nullptr},
+    {"turn_order", 0, nullptr},
+    {"turn_order_count", 8, nullptr},
     {"battle_retry", 0, nullptr},
     {"cheat_invincible", 0, nullptr},
     {"cheat_infinite_ep", 0, nullptr},
@@ -4599,6 +4689,7 @@ constexpr PresetValue enhancedValues[] = {
     {"cutscene_invented_language", 0, nullptr},
     {"auto_run", 0, nullptr},
     {"equip_pages", 0, nullptr},
+    {"menu_comfort", 1, nullptr},
     {"party_change_anywhere", 0, nullptr},
     {"pad_background", 0, nullptr},
     {"pad_stick_dpad", 1, nullptr},
@@ -4892,6 +4983,7 @@ static_assert(enhancedSets("true_blacks", 2), "the Enhanced presets use Deep for
 static_assert(enhancedSets("depth_of_field_battle", 1) && enhancedSets("reflections", 2),
               "the Enhanced presets enable Battle focus and Medium reflections");
 static_assert(enhancedSets("metal_sheen", 0), "the Enhanced presets leave metal sheen off");
+static_assert(enhancedSets("menu_comfort", 1), "the Enhanced presets turn Comfort buttons on");
 static_assert(enhancedSets("depth_of_field", 3) && enhancedSets("depth_of_field_focus", 0) &&
                   enhancedSets("tilt_shift", 3) && enhancedSets("contrast_keep", 2),
               "the Enhanced presets use Strong depth of field and tilt shift, Narrow focus and Medium contrast");

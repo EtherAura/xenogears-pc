@@ -306,6 +306,14 @@ static int inSession(void) {
     return netplayActive != NULL && netplayActive();
 }
 
+/* system/heromenu.c (weak, as above): while the heroes' menu starts, nothing
+ * is shown and the player would wait for the disc alone. Once it is open its
+ * loads take the time they take in the story. */
+extern int pcHeroMenuHidden(void) __attribute__((weak));
+static int atOnce(void) {
+    return inSession() || (pcHeroMenuHidden != NULL && pcHeroMenuHidden());
+}
+
 /* Only ordinary data loads use the player's Speedup option. ReadS, XA and
  * CD-DA retain their clock; already queued events retain their deadlines.
  * Keep the developer multiplier's original behaviour when Speedup is off. */
@@ -313,7 +321,7 @@ static double factor(int dataLoad) {
     if (streaming || (mode & 0x40) || activity == PLAYING) {
         return 1.0;
     }
-    if (dataLoad && inSession()) {
+    if (dataLoad && atOnce()) {
         return SESSION_SPEED;
     }
     if (dataLoad && speedupEnabled() && speedFactor < 8.0) {
@@ -332,7 +340,7 @@ static double sectorTime(void) {
 
 /* From the command to the head on `to` (the top of the file). */
 static double seekTime(int from, int to, int dataLoad) {
-    int d = inSession() ? 0 : abs(to - from);
+    int d = atOnce() ? 0 : abs(to - from);
     double t;
     if (d >= SEEK_SHORT_LIMIT) {
         t = SEEK_LONG + sectorPeriod() + SEEK_PER_SECTOR * d;
@@ -353,7 +361,7 @@ static double pauseTime(void) {
     if (activity == IDLE) {
         return PAUSE_IDLE_TIME;
     }
-    int lba = inSession() ? 0 : activity == SEEKING ? seekTarget : headLba;
+    int lba = atOnce() ? 0 : activity == SEEKING ? seekTarget : headLba;
     return sectorTime() * (PAUSE_PERIODS + lba / PAUSE_LBA_PERIOD);
 }
 

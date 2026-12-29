@@ -140,7 +140,11 @@ static int failures;
 
 enum { BODY_SIZE = 512 };
 
-/* A save's header (checkDeleteDuringSave): this build's, as a slot of this version. */
+/* A save's description and header (checkDeleteDuringSave): this build's, as a slot of this version. */
+void stateFillAbout(StateAbout* about) {
+    *about = (StateAbout){.room = 14, .step = 10, .party = {0, -1, -1}, .level = {4, 0, 0}};
+}
+
 void stateFillHeader(StateHeader* h, size_t size, const uint8_t* body) {
     memset(h, 0, sizeof *h);
     memcpy(h->buildId, stateBuildId(), sizeof h->buildId);

@@ -30,6 +30,7 @@
 #include <stdio.h>
 
 #include "fieldspeed.h"
+#include "game/menu/shortcut.h"
 #include "hw.h"
 #include "netplay.h"
 #include "pc_wide.h"
@@ -168,9 +169,16 @@ static int transitionIdle;
 static int transitionRoom;
 static int transitionBattle;
 
+extern void menuShortcutClear(void) __attribute__((weak)); /* tests link without shortcut.c */
+
+int menuShortcutInMenu(void) {
+    return transitionMenu;
+}
+
 void pcTransitionMenu(int on) {
     transitionMenu = on != 0;
     transitionIdle = 0;
+    if (!on && menuShortcutClear != NULL) menuShortcutClear();
 }
 
 void pcTransitionMenuIdle(int idle) {
@@ -188,8 +196,11 @@ void pcTransitionBattle(int on) {
     transitionBattle = on != 0;
 }
 
+int transitionBattleActive(void) { return transitionBattle; }
+
 void transitionSpeedReset(void) {
-    transitionMenu = transitionIdle = transitionRoom = transitionBattle = 0;
+    pcTransitionMenu(0);
+    transitionRoom = transitionBattle = 0;
 }
 
 int transitionSpeedWanted(void) {

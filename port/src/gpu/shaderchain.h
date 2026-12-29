@@ -116,12 +116,16 @@ int shaderChainSetPath(const char* path);
  * preset in the settings; the picture's chain only (movies are 1x). */
 int shaderChainNative(void);
 void shaderChainSetNative(int on);
+/* The game's own preset is ready to draw, regardless of the movies' choice. */
+int shaderChainPictureActive(void);
 /* Its passes (0: none in use), its parameters. */
 int shaderChainPasses(void);
 int shaderChainParamCount(void);
 const SlangParam* shaderChainParam(int i);
 void shaderChainSetParam(int i, float value);
 void shaderChainResetParams(void);
+/* 1: draw without a preset (one photo, presentTry). Nothing above changes. */
+void shaderChainBypass(int on);
 
 #ifdef __cplusplus
 }

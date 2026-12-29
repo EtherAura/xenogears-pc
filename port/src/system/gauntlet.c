@@ -17,10 +17,12 @@
 #include "pc_photo.h"
 #include "card/card.h"
 #include "card/saves.h"
+#include "system/arena.h"
 #include "system/gameplay.h"
 #include "system/gauntlet_clock.h"
 #include "system/hw.h"
 #include "system/l10n.h"
+#include "system/matchwait.h"
 #include "system/savestate.h"
 #include "system/stateimage.h"
 #include "system/settings.h"
@@ -32,7 +34,9 @@ typedef struct {
     unsigned char party[3];
     char key[16];
     char name[160];
+    unsigned char storyLevel; /* where the bosses follow the party's level: the one that fits this boss, else 0 */
 } Fight;
+_Static_assert(sizeof(Fight) == 0x2C0, "the level sits in what was padding: a save state keeps its layout");
 
 typedef struct {
     int state;
@@ -48,12 +52,18 @@ static GauntletRun R = {.lastResult = -1};
 
 /* The launch survives a soft reset and the restoration of the original R. */
 enum { LAUNCH_IDLE, LAUNCH_PENDING, LAUNCH_PLAYING, LAUNCH_RETURNING };
+enum { SUPPLY_KINDS = 8 }; /* xgHeroSupplyKind */
 static struct {
     int phase;
     enum { TIME_NONE, TIME_CLEAR, TIME_BEST } notice;
     uint32_t clearVblanks;
     GauntletRun run;
     unsigned char save[CARD_BLOCK];
+    int fromRecord, story;
+    XgPartyRecord party;
+    XgHeroLoadout heroes; /* what the run's ready-made heroes are made of; all 0 with a save or a record */
+    unsigned char level[PC_GAUNTLET_MAX]; /* their level at each fight where it fits the boss; 0: the party stays */
+    uint8_t left[SUPPLY_KINDS]; /* UINT8_MAX before a kind first becomes available */
 } launch;
 
 static const char* const presetNames[PC_GAUNTLET_PRESETS] = {"story", "character", "gear", "custom"};
@@ -113,6 +123,18 @@ void pcGauntletSetRecovery(int recovery) {
                 pcGauntletRecoveryName(recovery < 0 || recovery >= PC_GAUNTLET_RECOVERIES ? 0 : recovery));
 }
 
+int pcGauntletBossesFollow(void) {
+    const char* v = settingsGet("gauntlet_bosses");
+    return v != NULL && strcmp(v, "level") == 0;
+}
+
+void pcGauntletSetBossesFollow(int on) {
+    settingsDescribe("gauntlet_bosses", "Boss gauntlet: story = the bosses as in the story, level = as hard for the party's "
+                                        "level as they were for the story's party");
+    settingsSet("gauntlet_bosses", on ? "level" : "story");
+    settingsSave();
+}
+
 /* The boss whose key is the text at s (up to a separator); -1 none. */
 static int bossOfKey(const PcGauntletBoss* bosses, int count, const char* s) {
     int disc, field, config;
@@ -141,6 +163,29 @@ int pcGauntletSelect(int preset, const PcGauntletBoss* bosses, int count, int* o
         out[n++] = i;
     }
     return n;
+}
+
+int pcGauntletUpTo(const PcGauntletBoss* bosses, int count, int story, int* picks, int max) {
+    int n = 0;
+    if (max > PC_GAUNTLET_MAX) max = PC_GAUNTLET_MAX;
+    for (int i = 0; i < count && n < max; i++) {
+        if (bosses[i].story >= 0 && bosses[i].story <= story) picks[n++] = i;
+    }
+    return n;
+}
+
+void pcGauntletHeroName(const XgHeroLoadout* loadout, char* out, int size) {
+    const char* items = loadout->items == XG_HERO_ITEMS_NONE ? "none" :
+                        loadout->items == XG_HERO_ITEMS_PLENTY ? "plenty" : "few";
+    const char* shops = loadout->shops == XG_HERO_STRONGER ? "-strong" : loadout->shops == XG_HERO_BEST ? "-best" : "";
+    int changed = 0;
+    for (int k = 0; k < XG_PARTY_MEMBERS; k++) {
+        changed |= loadout->levels[k] != 0;
+        for (int i = 0; i < XG_HERO_PLACES; i++) changed |= loadout->hand[k].place[i] != XG_HERO_FITTING;
+    }
+    char level[16] = "boss";
+    if (loadout->levelFrom != XG_HERO_LEVEL_BOSS) snprintf(level, sizeof level, "%d", loadout->party.level);
+    snprintf(out, (size_t)size, "heroes-%s-%s%s%s", level, items, shops, changed ? "-changed" : "");
 }
 
 void pcGauntletSetCustom(const PcGauntletBoss* bosses, const int* list, int count) {
@@ -235,7 +280,9 @@ int pcGauntletFightParty(const PcGauntletBoss* b, const PcGauntletRoster* roster
 /* system/netplay.c (weak: tests link this file without it). */
 int netplayRefuses(const char* what) __attribute__((weak)); /* system/netplay.c: not in an online session */
 
-static void copyFight(Fight* f, const PcGauntletBoss* b, const unsigned char party[3]) {
+/* follows: the bosses follow the party's level. One with no known place in the story stays as it is. */
+static void copyFight(Fight* f, const PcGauntletBoss* b, const unsigned char party[3], int follows) {
+    f->storyLevel = (unsigned char)(follows && b->story >= 0 ? pcGauntletBossFits(b) : 0);
     memcpy(f->party, party, sizeof f->party);
     memcpy(f->table, b->table, sizeof f->table);
     f->config = b->config;
@@ -245,36 +292,148 @@ static void copyFight(Fight* f, const PcGauntletBoss* b, const unsigned char par
     snprintf(f->name, sizeof f->name, "%s", b->name);
 }
 
-static int prepareRun(GauntletRun* run, const char* name) {
+static const char followsMark[] = "level-"; /* before the name of a run whose bosses follow the party's level */
+
+const char* pcGauntletPlainName(const char* name, int* follows) {
+    *follows = strncmp(name, followsMark, sizeof followsMark - 1) == 0;
+    return *follows ? name + sizeof followsMark - 1 : name;
+}
+
+static int prepareRun(GauntletRun* run, const char* name, int follows) {
     if (run->count == 0) return 0;
-    snprintf(run->name, sizeof run->name, "%s", name);
+    snprintf(run->name, sizeof run->name, "%s%s", follows ? followsMark : "", name);
     run->current = run->retries = run->quitting = 0;
     run->recovery = pcGauntletRecoverySetting();
     run->state = PC_GAUNTLET_WAITING;
     return run->count;
 }
 
+/* Only the headless start takes the per-boss parties in the settings. */
 static int planRun(GauntletRun* run, const char* name, const PcGauntletBoss* bosses, const int* picks, int count,
-                   const PcGauntletRoster* roster) {
+                   const PcGauntletRoster* roster, const unsigned char* fixedParty) {
+    int follows = pcGauntletBossesFollow();
     run->count = run->skipped = 0;
     for (int i = 0; i < count && run->count < PC_GAUNTLET_MAX; i++) {
         const PcGauntletBoss* b = &bosses[picks[i]];
         unsigned char party[3];
-        if (pcGauntletFightParty(b, roster, party) == 0) {
+        int members = fixedParty ? eligibleParty(b, roster, fixedParty, party) : pcGauntletFightParty(b, roster, party);
+        if (members == 0) {
             run->skipped++;
             continue;
         }
-        copyFight(&run->fights[run->count++], b, party);
+        copyFight(&run->fights[run->count++], b, party, follows);
     }
-    return prepareRun(run, name);
+    return prepareRun(run, name, follows);
+}
+
+/* ---- heroes whose level fits the boss ---- */
+
+int pcGauntletBossFits(const PcGauntletBoss* b) {
+    return xgHeroStoryLevel(b->match > 0 ? b->match : b->story);
+}
+
+/* The heroes at `level`; one with a level of their own keeps it. What was chosen by hand and does not go with a level
+ * falls back to what fits there. codes: the character codes, NULL where they could not be read. */
+static int heroesAt(const XgHeroLoadout* loadout, int level, const uint8_t* codes, XgPartyRecord* out) {
+    const XgHeroTables* tables = xgHeroGameTables();
+    XgHeroLoadout ask = *loadout;
+    XgPartyWhy why;
+    ask.party.level = level;
+    for (int k = 0; k < XG_PARTY_MEMBERS; k++) {
+        if (ask.party.members[k] == XG_PARTY_NONE) continue;
+        xgHeroRefit(tables, ask.party.members[k], xgHeroShopLevel(xgHeroLevelOf(&ask, k), ask.shops), &ask.hand[k]);
+    }
+    if (xgHeroMakeLoadout(out, tables, &ask, codes, &why) == XG_PARTY_OK) return 1;
+    fprintf(stderr, "gauntlet: no heroes at level %d: %s\n", level, why.text);
+    return 0;
+}
+
+static void recordRoster(const XgPartyRecord* party, PcGauntletRoster* out) {
+    memset(out, 0, sizeof *out);
+    out->count = party->m3_count;
+    for (int k = 0; k < out->count; k++) {
+        out->ids[k] = party->m4_members[k];
+        out->hasGear[k] = party->m10_characters[k][offsetof(GameStateCharacter, mA0_gearNum)] < 20;
+    }
+}
+
+/* Makes every fight's party once, so that a party that cannot be refuses the start and not a fight later on. The first
+ * one begins the run. */
+static int planHeroes(const char* name, const PcGauntletBoss* bosses, const int* picks, int count,
+                      const XgHeroLoadout* loadout) {
+    uint8_t codes[XG_PARTY_CODE_TABLE];
+    int haveCodes = xgPartyGameCodes(codes);
+    GauntletRun* run = &launch.run;
+    run->count = run->skipped = 0;
+    for (int i = 0; i < count && run->count < PC_GAUNTLET_MAX; i++) {
+        const PcGauntletBoss* b = &bosses[picks[i]];
+        int level = pcGauntletBossFits(b);
+        XgPartyRecord party;
+        PcGauntletRoster roster;
+        unsigned char members[3];
+        if (!heroesAt(loadout, level, haveCodes ? codes : NULL, &party)) return 0;
+        recordRoster(&party, &roster);
+        if (eligibleParty(b, &roster, party.m4_members, members) == 0) {
+            run->skipped++;
+            continue;
+        }
+        if (run->count == 0) launch.party = party;
+        launch.level[run->count] = (unsigned char)level;
+        copyFight(&run->fights[run->count++], b, members, 0);
+    }
+    return prepareRun(run, name, 0);
+}
+
+/* A gun keeps its loaded rounds even when the party's level changes which ammunition fits.
+ * The two tables start at item 50 for a pilot and item 2 for a Gear (main/game_state.h). */
+static void keepRounds(XgPartyRecord* party, const uint8_t* before, const uint8_t* loaded, int first) {
+    for (int gun = 0; gun <= 3; gun += 3) {
+        unsigned old = before[gun] - first, next = loaded[gun] - first;
+        if (old < XG_PARTY_AMMO_TABLE && next < XG_PARTY_AMMO_TABLE) {
+            party->m358_ammoTable[next] = gameState.m22B8_ammoCounts[old];
+        }
+    }
+}
+
+/* A drop in level can put a kind out of reach for several fights. Remember its last count,
+ * including zero (carryItems keeps the id). Only a kind new to this run comes in full. */
+static void keepUsed(XgPartyRecord* party) {
+    enum { BILLY = 4 };
+    const GameState* g = &gameState;
+    for (size_t j = 0; j < sizeof g->m2026_inventory0Ids; j++) {
+        unsigned kind = xgHeroSupplyKind(g->m2026_inventory0Ids[j]);
+        if (kind < SUPPLY_KINDS) launch.left[kind] = g->m1F90_inventory0Counts[j];
+    }
+    for (int i = 0; i < XG_PARTY_ITEMS && party->m298_itemIds[i] != 0; i++) {
+        unsigned kind = xgHeroSupplyKind(party->m298_itemIds[i]);
+        if (kind < SUPPLY_KINDS && launch.left[kind] != UINT8_MAX) party->m2C8_itemCounts[i] = launch.left[kind];
+    }
+    for (int k = 0; k < party->m3_count; k++) {
+        if (party->m4_members[k] != BILLY) continue;
+        const unsigned char* before = g->m26C_party[BILLY].m6F_equipment;
+        const unsigned char* loaded = party->m10_characters[k] + offsetof(GameStateCharacter, m6F_equipment);
+        keepRounds(party, before, loaded, 50);
+        int oldGear = g->m26C_party[BILLY].mA0_gearNum;
+        if (oldGear < 20 && party->m10_characters[k][offsetof(GameStateCharacter, mA0_gearNum)] < 20) {
+            keepRounds(party, g->m978_gears[oldGear].m4_slotItem,
+                       party->m3B8_gearEquip[k] + offsetof(GameStateGear, m4_slotItem), 2);
+        }
+        /* His spare boxes follow the gun at every level. */
+        for (int i = 0; i < XG_PARTY_ITEMS && party->m2F8_ammoIds[i] != 0; i++) {
+            int gun = party->m2F8_ammoIds[i] == loaded[0] ? 0 : 3;
+            for (size_t j = 0; j < sizeof g->m1D9C_inventory1Ids; j++) {
+                if (g->m1D9C_inventory1Ids[j] == 0 || g->m1D9C_inventory1Ids[j] != before[gun]) continue;
+                party->m328_ammoCounts[i] = g->m1D38_inventory1Counts[j];
+            }
+        }
+    }
 }
 
 int pcGauntletBegin(const char* name, const PcGauntletBoss* bosses, const int* picks, int count,
                     const PcGauntletRoster* roster) {
     if (netplayRefuses != NULL && netplayRefuses("a gauntlet")) return 0;
-    if (launch.phase != LAUNCH_IDLE || R.state != PC_GAUNTLET_IDLE || !planRun(&R, name, bosses, picks, count, roster)) {
-        return 0;
-    }
+    if (launch.phase != LAUNCH_IDLE || R.state != PC_GAUNTLET_IDLE) return 0;
+    if (!planRun(&R, name, bosses, picks, count, roster, NULL)) return 0;
     fprintf(stderr, "gauntlet: %s, %d fights (%d skipped), recovery %s; waiting for the field or the world map\n",
             R.name, R.count, R.skipped, recoveryNames[R.recovery]);
     return R.count;
@@ -311,6 +470,15 @@ int pcGauntletLastResult(void) {
 
 /* ---- the game's side ---- */
 
+static void logFight(void) {
+    int level = pcGauntletFightLevel(R.current), met = R.fights[R.current].storyLevel;
+    if (pcPhotoDrawing()) return;
+    fprintf(stderr, "gauntlet: fight %d of %d: %s", R.current + 1, R.count, R.fights[R.current].name);
+    if (level) fprintf(stderr, ", heroes at level %d", level);
+    if (met) fprintf(stderr, ", met at level %d", met);
+    fputc('\n', stderr);
+}
+
 int pcGauntletState(void) {
     if (launch.phase == LAUNCH_IDLE && R.state == PC_GAUNTLET_IDLE && !R.autostarted) {
         pcGauntletPoll(); /* XG_GAUNTLET_AUTOSTART */
@@ -322,7 +490,7 @@ int pcGauntletTakeStart(void) {
     if (R.state != PC_GAUNTLET_WAITING) return 0;
     R.state = PC_GAUNTLET_RUNNING;
     R.started = hwVSyncCount();
-    if (!pcPhotoDrawing()) fprintf(stderr, "gauntlet: fight 1 of %d: %s\n", R.count, R.fights[0].name);
+    logFight();
     return 1;
 }
 
@@ -344,9 +512,27 @@ int pcGauntletCurrent(void) {
 
 void pcGauntletNext(void) {
     R.current++;
-    if (R.current < R.count && !pcPhotoDrawing()) {
-        fprintf(stderr, "gauntlet: fight %d of %d: %s\n", R.current + 1, R.count, R.fights[R.current].name);
-    }
+    if (R.current < R.count) logFight();
+}
+
+int pcGauntletFightLevel(int index) {
+    return launch.phase == LAUNCH_PLAYING && index >= 0 && index < R.count ? launch.level[index] : 0;
+}
+
+int pcGauntletBossLevel(unsigned char party[3], int* gear, const XgHeroLoadout** heroes) {
+    if (R.state != PC_GAUNTLET_RUNNING || pcGauntletFight(R.current, NULL, party, gear) < 0) return 0;
+    *heroes = launch.phase == LAUNCH_PLAYING && launch.heroes.party.level > 0 ? &launch.heroes : NULL;
+    return R.fights[R.current].storyLevel;
+}
+
+int pcGauntletFitParty(int fight) {
+    uint8_t codes[XG_PARTY_CODE_TABLE];
+    XgPartyRecord party;
+    int level = pcGauntletFightLevel(fight);
+    if (level == 0 || !heroesAt(&launch.heroes, level, xgPartyGameCodes(codes) ? codes : NULL, &party)) return 0;
+    keepUsed(&party);
+    pcArenaPartyFromRecord(&party, 1);
+    return 1;
 }
 
 void pcGauntletRetried(void) {
@@ -363,6 +549,11 @@ int pcGauntletQuitting(void) {
 }
 
 /* ---- records ---- */
+
+/* Run names and boss keys go straight into JSON strings. */
+static int recordTextByte(unsigned char c) {
+    return c >= 0x20 && c < 0x7F && c != '"' && c != '\\';
+}
 
 const char* pcGauntletRecordsPath(void) {
     static char path[4096];
@@ -577,15 +768,20 @@ static int nameOrder(const char* a, const char* b, const char* const* names, int
     return bytes;
 }
 
-/* Menu order by gauntlet ("saved-story" before the presets), recovery and difficulty, then fewest fights.
- * All four group keys must agree for a tie, even when a name is unknown. */
+/* Menu order by gauntlet ("saved-story" before the presets; a run whose bosses follow the party's level after the same
+ * run without), recovery and difficulty, then fewest fights. All four group keys must agree for a tie, even when a name
+ * is unknown. */
 static int bestOrder(const void* pa, const void* pb) {
     static const char* const difficultyNames[] = {"normal", "hard", "custom"};
     const PcGauntletRecord *a = pa, *b = pb;
-    int savedA = strcmp(a->gauntlet, "saved-story") == 0;
-    int savedB = strcmp(b->gauntlet, "saved-story") == 0;
+    int followsA, followsB;
+    const char* nameA = pcGauntletPlainName(a->gauntlet, &followsA);
+    const char* nameB = pcGauntletPlainName(b->gauntlet, &followsB);
+    int savedA = strcmp(nameA, "saved-story") == 0;
+    int savedB = strcmp(nameB, "saved-story") == 0;
     if (savedA != savedB) return savedA ? -1 : 1;
-    int c = nameOrder(a->gauntlet, b->gauntlet, presetNames, PC_GAUNTLET_PRESETS);
+    int c = nameOrder(nameA, nameB, presetNames, PC_GAUNTLET_PRESETS);
+    if (c == 0) c = followsA - followsB;
     if (c == 0) c = nameOrder(a->recovery, b->recovery, recoveryNames, PC_GAUNTLET_RECOVERIES);
     if (c == 0) {
         c = nameOrder(a->difficulty, b->difficulty, difficultyNames, sizeof difficultyNames / sizeof *difficultyNames);
@@ -664,6 +860,16 @@ static void postClearTime(void) {
     launch.notice = TIME_NONE;
 }
 
+#pragma weak matchWaitBegin /* (this file's test has no clock to run) */
+#pragma weak matchWaitEnd
+
+/* Back to the game parked for a launched gauntlet. */
+static void launchReturn(void) {
+    launch.phase = LAUNCH_RETURNING;
+    if (matchWaitEnd) matchWaitEnd();
+    stateRequestReturn();
+}
+
 void pcGauntletFinish(int completed) {
     if (pcPhotoDrawing()) return;
     if (R.state == PC_GAUNTLET_IDLE) return;
@@ -682,8 +888,7 @@ void pcGauntletFinish(int completed) {
     R.state = PC_GAUNTLET_IDLE;
     if (launch.phase == LAUNCH_PLAYING) {
         launch.run.lastResult = R.lastResult;
-        launch.phase = LAUNCH_RETURNING;
-        stateRequestReturn();
+        launchReturn();
     } else {
         postClearTime();
     }
@@ -730,7 +935,7 @@ static int planSavedRun(GauntletRun* run, const PcGauntletBoss* bosses, int coun
     CardGameSave save;
     PcGauntletRoster roster;
     if (!readSavedParty(block, &save, &roster)) return -1;
-    int n = 0, skipped = 0;
+    int n = 0, skipped = 0, follows = pcGauntletBossesFollow();
     for (int i = 0; i < count && n < PC_GAUNTLET_MAX; i++) {
         const PcGauntletBoss* b = &bosses[i];
         if (b->story < 0 || b->story > save.progress || b->disc > save.disc) continue;
@@ -739,13 +944,13 @@ static int planSavedRun(GauntletRun* run, const PcGauntletBoss* bosses, int coun
             skipped++;
             continue;
         }
-        if (run != NULL) copyFight(&run->fights[n], b, party);
+        if (run != NULL) copyFight(&run->fights[n], b, party, follows);
         n++;
     }
     if (run != NULL) {
         run->count = n;
         run->skipped = skipped;
-        prepareRun(run, "saved-story");
+        prepareRun(run, "saved-story", follows);
     }
     return n;
 }
@@ -754,15 +959,70 @@ int pcGauntletSavedFights(const PcGauntletBoss* bosses, int count, const unsigne
     return planSavedRun(NULL, bosses, count, block);
 }
 
-int pcGauntletLaunch(const PcGauntletBoss* bosses, int count, const unsigned char* block) {
-    if (launch.phase != LAUNCH_IDLE || R.state != PC_GAUNTLET_IDLE || !pcGauntletLaunchAvailable(NULL)) return 0;
-    if (planSavedRun(&launch.run, bosses, count, block) <= 0) return 0;
-    memcpy(launch.save, block, sizeof launch.save);
+static int canLaunch(void) {
+    return launch.phase == LAUNCH_IDLE && R.state == PC_GAUNTLET_IDLE && pcGauntletLaunchAvailable(NULL);
+}
+
+static int requestLaunch(void) {
     launch.phase = LAUNCH_PENDING;
     stateRequestRestart(1, softReboot);
+    if (matchWaitBegin) matchWaitBegin();
     fprintf(stderr, "gauntlet: %s, %d fights (%d skipped) requested at vblank %u\n",
             launch.run.name, launch.run.count, launch.run.skipped, hwVSyncCount());
     return launch.run.count;
+}
+
+int pcGauntletLaunch(const PcGauntletBoss* bosses, int count, const unsigned char* block) {
+    if (!canLaunch() || planSavedRun(&launch.run, bosses, count, block) <= 0) return 0;
+    launch.fromRecord = 0;
+    memset(launch.level, 0, sizeof launch.level);
+    memset(&launch.heroes, 0, sizeof launch.heroes);
+    memcpy(launch.save, block, sizeof launch.save);
+    return requestLaunch();
+}
+
+/* What a run of a party record needs besides the party. */
+static int canLaunchFights(const PcGauntletBoss* bosses, const int* picks, int count, int story, const char* name) {
+    if (!canLaunch() || bosses == NULL || picks == NULL || count <= 0 || story < 0 || story > UINT16_MAX) return 0;
+    if (name == NULL || !*name) return 0;
+    for (size_t i = 0; name[i]; i++) {
+        if (i >= sizeof launch.run.name - 1 || !recordTextByte(name[i])) return 0;
+    }
+    return 1;
+}
+
+int pcGauntletLaunchRecord(const PcGauntletBoss* bosses, const int* picks, int count, const XgPartyRecord* party,
+                           int story, const char* name) {
+    uint8_t codes[XG_PARTY_CODE_TABLE];
+    PcGauntletRoster roster;
+    if (!canLaunchFights(bosses, picks, count, story, name)) return 0;
+    if (party == NULL || !xgPartyGameCodes(codes) || xgPartyCheck(party, codes, NULL) != XG_PARTY_OK) return 0;
+    recordRoster(party, &roster);
+    if (!planRun(&launch.run, name, bosses, picks, count, &roster, party->m4_members)) return 0;
+    launch.fromRecord = 1;
+    memset(launch.level, 0, sizeof launch.level);
+    memset(&launch.heroes, 0, sizeof launch.heroes);
+    launch.party = *party;
+    launch.story = story;
+    return requestLaunch();
+}
+
+int pcGauntletLaunchHeroes(const PcGauntletBoss* bosses, const int* picks, int count, const XgHeroLoadout* loadout,
+                           int story, const char* name) {
+    if (loadout == NULL || !canLaunchFights(bosses, picks, count, story, name)) return 0;
+    if (loadout->levelFrom != XG_HERO_LEVEL_BOSS) {
+        uint8_t codes[XG_PARTY_CODE_TABLE];
+        XgPartyRecord party;
+        if (!heroesAt(loadout, loadout->party.level, xgPartyGameCodes(codes) ? codes : NULL, &party)) return 0;
+        int fights = pcGauntletLaunchRecord(bosses, picks, count, &party, story, name);
+        if (fights > 0) launch.heroes = *loadout;
+        return fights;
+    }
+    if (!planHeroes(name, bosses, picks, count, loadout)) return 0;
+    launch.fromRecord = 1;
+    launch.heroes = *loadout;
+    launch.story = story;
+    return requestLaunch();
 }
 
 int pcGauntletLaunchActive(void) {
@@ -781,9 +1041,13 @@ int pcGauntletStartState(void) {
     if (pcGauntletBootMode() < 0 || launch.phase == LAUNCH_RETURNING) return 0;
     int autostarted = R.autostarted;
     R = launch.run;
+    memset(launch.left, UINT8_MAX, sizeof launch.left);
     R.autostarted = autostarted;
     launch.phase = LAUNCH_PLAYING;
-    if (!pcGauntletRestoreSave(launch.save)) {
+    if (launch.fromRecord) {
+        pcArenaPartyFromRecord(&launch.party, 1);
+        gameState.m1930_fieldVarsBackup[0] = launch.story;
+    } else if (!pcGauntletRestoreSave(launch.save)) {
         fprintf(stderr, "gauntlet: the selected save's Gear parts could not be loaded\n");
         pcGauntletLeave();
         return 1;
@@ -802,8 +1066,7 @@ void pcGauntletLeave(void) {
         pcGauntletFinish(0);
     } else {
         launch.run.lastResult = 0;
-        launch.phase = LAUNCH_RETURNING;
-        stateRequestReturn();
+        launchReturn();
     }
 }
 
@@ -814,6 +1077,7 @@ void pcGauntletVBlank(void) {
         postClearTime();
     } else if (launch.phase == LAUNCH_PENDING && !stateBusy() && !stateKept()) {
         launch.phase = LAUNCH_IDLE;
+        if (matchWaitEnd) matchWaitEnd();
     }
 }
 
@@ -887,8 +1151,7 @@ static void gauntletBoundJsonText(const XgState* s, char* text, size_t size, con
         bad = 1;
     }
     for (size_t i = 0; i < size && text[i] != '\0'; i++) {
-        unsigned char c = (unsigned char)text[i];
-        if (c < 0x20 || c >= 0x7F || c == '"' || c == '\\') {
+        if (!recordTextByte(text[i])) {
             text[i] = '_';
             bad = 1;
         }
@@ -916,6 +1179,7 @@ void gauntletStateIo(XgState* s) {
         gauntletBoundJsonText(s, R.name, sizeof R.name, "R.name");
         for (int i = 0; i < R.count; i++) {
             XG_STATE_RANGE(s, R.fights[i].config, 0, PC_GAUNTLET_TABLE / 0x20 - 1);
+            XG_STATE_RANGE(s, R.fights[i].storyLevel, 0, 99);
             for (int k = 0; k < 3; k++) {
                 unsigned char id = R.fights[i].party[k];
                 if (id != 0xFF && id >= CARD_SAVE_MEMBERS) {

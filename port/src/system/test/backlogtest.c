@@ -637,6 +637,29 @@ int main(void) {
     packOn = 0;
     backlogClear();
 
+    /* Square already equipped, sorted or attacked. Adding Select must
+     * not claim that press, even a second time before Square comes up. */
+    const int screens[] = {PC_WIDE_MENU, PC_WIDE_BATTLE, PC_WIDE_FIELD, PC_WIDE_WORLDMAP};
+    for (size_t i = 0; i < sizeof(screens) / sizeof(screens[0]); i++) {
+        kind = screens[i];
+        backlogPad(0x0080);
+        backlogPad(0x0180);
+        backlogPad(0x0080);
+        backlogPad(0x0180);
+        backlogPad(0x0100);
+        CHECK(requests == 0);
+        backlogPad(0x0180); /* a fresh Square while Select stays down */
+        backlogPad(0x0180);
+        CHECK(requests == 1);
+        backlogPad(0);
+        backlogPad(0x0180); /* both together */
+        backlogPad(0x0080);
+        backlogPad(0);
+        CHECK(requests == 2);
+        requests = 0;
+    }
+    kind = PC_WIDE_FIELD;
+
     /* The controls. */
     backlogPad(0);
     backlogPad(0x0100); /* Select */

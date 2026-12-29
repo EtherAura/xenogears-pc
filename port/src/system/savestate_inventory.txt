@@ -34,6 +34,7 @@ card/bu.c files state
 card/bu.c instant state
 card/bu.c logLevel host settings, logging
 card/bu.c powerOnScanDone state
+card/bu.c savingSlot host the save menu's card until rename or cleanup, states wait for it
 card/bu.c search state
 card/bu.c started state
 card/bu.c timeoutSlot state
@@ -171,6 +172,7 @@ extras/tables_battle.c * host the extras (their own worlds; states wait until th
 extras/tables_sound.c * host the extras (their own worlds; states wait until they are left)
 extras/vgpu.c * host the extras (their own worlds; states wait until they are left)
 extras/writers.c * host the extras (their own worlds; states wait until they are left)
+game/menu/shortcut.c shortcut host live menu button and requested page, discarded on load
 gpu/dump.c * host test dumps (reset on load: dumpStateLoaded)
 gpu/gp0.c cacheDirty state
 gpu/gp0.c cachePend derived malloc'd list of owed texture-cache walks: its live part is saved by gp0StateIo
@@ -214,6 +216,7 @@ gpu/gp0.c heldPoseActors host actor pose keys and times across a photo
 gpu/hires.c detailKept derived the copy's detail marks under the displayed buffer kept across one Battling picture between (hiresDetailKeep/PutBack)
 gpu/hires.c heldPolicy host Auto policy across a photo
 gpu/hires.c hr derived settings, display-only Auto GPU policy and hi-res bookkeeping: timing, detail, stash and CPU-effect sources reset on load (hiresStateLoaded)
+gpu/hires.c photo host temporary scale for a picture drawn off screen
 gpu/jpeg.c * host JPEG decoder (shader preset pictures): constant tables
 gpu/libgpu.c capture host capture, traces, logging
 gpu/libgpu.c loadNoWide derived set and cleared inside one pcVramPutBack call (the wide picture left alone)
@@ -221,7 +224,8 @@ gpu/libgpu.c drawQuiet derived set around the Battling between's DrawOTagEnv and
 gpu/libgpu.c faceStripClut derived the CLUT row LoadImage last sent to 0,511, read by the face-button strip the same image uploads next
 gpu/libgpu.c faceStripClutLoaded derived with faceStripClut
 gpu/libgpu.c g state environments, display, DrawSync callback and flags, vblanks (ready, externalVBlank, nextVBlank kept)
-gpu/libgpu.c holdDrawn host vblanks to leave the final photo on screen until the next display change
+gpu/libgpu.c holdDrawn host vblanks to leave the final photo on screen until a picture drawn after it is shown
+gpu/libgpu.c holdRedrew host the game drew since the final photo
 gpu/libgpu.c moving derived only inside gpuMove
 gpu/libgpu.c rects derived gpuMove scratch
 gpu/libgpu.c seen host capture, traces, logging
@@ -254,6 +258,8 @@ gpu/scene.c sc derived display settings, scene registration and the effects' his
 gpu/scene.c dust derived footstep history and puffs for the display copy
 gpu/scene.c heldSc host scene and effect history across a photo
 gpu/scene.c heldDust host footstep history and puffs across a photo
+gpu/scene.c look host the effects one photo tries, emptied when its held moment ends
+gpu/scene.c generations host counts the contrast line's new starts, on across a photo so that its late measures are refused
 gpu/scene.c hideEffects host the live effects comparison key, outside the scene and its photo snapshot
 gpu/scene.c sceneWalkOn derived a scene is armed or being drawn
 gpu/scene.c sceneWalkEnvTag derived draw environment of this walk
@@ -422,6 +428,8 @@ system/arena.c keptState host the kept game's gameState for a match's start (its
 system/arena.c keyboardOn derived set from the restored session on load
 system/arena.c keyboardPlace derived set from the restored session on load
 system/arena.c menuPicture host the F1 menu's picture, captured as it closes on an arena or online match (ui/arena.cpp arenaFinishMenuFrame) for that match's opening shatter: the host's window, never the game's
+system/arena.c menuPictureH host the rows of menuPicture that hold it
+system/arena.c menuPictureW host the columns of menuPicture that hold it
 system/arena.c on host environment and settings
 system/arena.c parsed host environment (XG_ARENA_MATCH)
 system/arena.c pending state
@@ -440,6 +448,7 @@ system/arena.c what host environment (XG_ARENA_MATCH), taken once
 system/backlog.c * host the dialogue backlog: what the player saw, its setting and its controls (never in a state)
 system/battlecam.c camera host the player's battle view and draw matrices
 system/battlecam.c described host the battle_camera setting's comment
+system/battlecam.c heldCamera host the player's battle view kept through a photo
 system/battlespeed.c battleText state the latest battle frame's text and wait (battleSpeedStateIo)
 system/battlespeed.c battleWait state
 system/battlespeed.c cachedChosen host the battle_speed setting
@@ -458,6 +467,10 @@ system/battlespeed.c seenCdAudio state
 system/battlespeed.c sinceShown state
 system/battlespeed.c story host a scripted battle's own speed and note (over at the next battle start or player load, kept across a photo)
 system/battlespeed.c textHold state
+system/boss_level.c match state the fight's story party and party of now (bossLevelStateIo)
+system/boss_level.c slots state what the party's level makes of each enemy's numbers
+system/boss_level_game.c attacks host the disc's attack rows, read once
+system/boss_level_game.c haveAttacks host attacks was read
 system/fieldspeed.c fieldChosen host the field_speed setting
 system/fieldspeed.c fieldChosenRevision host the field_speed setting
 system/fieldspeed.c fieldChosenValid host the field_speed setting
@@ -487,10 +500,7 @@ system/gameplay.c worldmap60Checked host the worldmap60 setting, read once (xg-h
 system/gameplay.c worldmap60On host the worldmap60 setting, read once (xg-hbc.19.1)
 system/gameplay.c battle60Checked host the battle60 setting, read once (xg-hbc.19.2; read in Enhanced builds only, an Original build drops it)
 system/gameplay.c battle60On host the battle60 setting, read once (xg-hbc.19.2; read in Enhanced builds only, an Original build drops it)
-system/gameplay.c menuComfort host the XG_MENU_COMFORT switch, read once
-system/gameplay.c coach host the XG_DEATHBLOW_COACH switch, read once
-system/gameplay.c turnOrder host the XG_TURN_ORDER switch, read once
-system/gameplay.c turnActing host who acted in the last picture, for the XG_TURN_ORDER log alone
+system/gameplay.c turnActing host who acted in the last picture, for the turn order log alone
 system/gameplay.c autoSince state
 
 system/gameid.c gameId state the running game's identity (its records follow it)
@@ -525,16 +535,18 @@ system/gametext_font.c glyphSnapshots state immutable glyph pixels referenced by
 system/gametext_font.c glyphSnapshotCount state number of glyph snapshots
 system/gametext_font.c glyphSnapshotHash derived rebuilt from glyphSnapshots on load
 system/gametext_pack.c * host text packs
+system/gametext_pages.c * host the last second-language line as pages, made for display and never given to the game
 system/gametext_names.c * host the player's spellings of names (settings.ini) and a text's scratch tokens; the texts made are the arena's (gametext.c)
 system/gametext_picture.c * host the discs' pictures with text (what the game gets is copied into its heap)
 system/gametext_second.c * host the last second-language line, read for display and never given to the game
 system/gauntlet.c R state the run (autostarted stays the process's)
 system/gauntlet.c checked host records file path, autostart
 system/gauntlet.c clockBest host the timer's group and best time from the records file
-system/gauntlet.c launch host restart and return control, starting party and run, pending clear time notice
+system/gauntlet.c launch host save or party record and run kept across restart and return, pending clear time notice
 system/gauntlet.c path host records file path, autostart
 system/gauntlet.c picks derived scratch
 system/gauntlet.c when host records file path, autostart
+system/heromenu.c * host the ready-made heroes' menu: the request and the heroes, kept across the restart and the kept game's return
 system/http.c * host HTTPS requests (libcurl loaded at run time)
 system/hw.c audioBaseA state the audio clock's anchor (battle speed)
 system/hw.c audioBaseV state the audio clock's anchor (battle speed)
@@ -592,6 +604,7 @@ system/libetc.c pollCount host the host's presentation in VSync(-1) busy waits o
 system/libetc.c pollRun host the host's presentation in VSync(-1) busy waits only
 system/libetc.c started state
 system/libetc.c videoMode state
+system/matchwait.c W host a match's wait for its first picture: its phase, and whether it changed the clock (states are off while a match starts)
 system/memory.c gameModeNow state
 system/memory.c heapArena state a region of its own (savestate.c)
 system/memory.c portBattlingSandbox host the 60 Hz Battling's sandbox (between.c): host memory, set up once per process
@@ -611,6 +624,7 @@ system/netplay.c * host netplay: an input source, like the pads' devices
 system/netplay_launch.c * host netplay: the session the menu started, a process of its own
 system/openurl.c * host a page or folder being opened outside the game
 system/options.c bootSplashBypassed host whether this process has done an offline player soft reset (skips the boot logo and splash until quit)
+system/options.c debugMenu host the live Extras request and active flag for a kernel debug menu boot
 system/options.c softResetPending host the live F1 reset request
 system/options.c session host an online session's start (netplay.c): the session's terms, never a state's (states are off in a session)
 system/options.c start state
@@ -620,6 +634,10 @@ system/pad.c bind host devices, bindings, scripts (re-positioned on load)
 system/pad.c gamepads host devices, bindings, scripts (re-positioned on load)
 system/pad.c gamepadHeld host each pad's controller's buttons at the last vblank (the controller played last takes pad 1): live, never loaded
 system/pad.c heldAfterMenu host devices, bindings, scripts (re-positioned on load)
+system/pad.c heldForFight state wait for a release at the first battle frame
+system/pad.c heldForShortcuts host live buttons held across a fight intro, released with heldAfterMenu on load
+system/pad.c stickHistory host live left stick samples and release waits, cleared on load
+system/pad.c menuSquare host whether Select was held as port 1's Square went down: live, never loaded
 system/pad.c partyInput host port 1 since the last field frame, discarded on load
 system/pad.c keyboardPort derived set from the restored arena session on load
 system/pad.c padBuffer state
@@ -637,6 +655,7 @@ system/pad.c scriptKeys host devices, bindings, scripts (re-positioned on load)
 system/pad.c selectedProfile host devices, bindings, scripts (re-positioned on load)
 system/pad.c strings host devices, bindings, scripts (re-positioned on load)
 system/pad.c camIn host the free camera's stick and keys this frame
+system/pad.c waitForCamera host live camera controls awaiting release after a menu or load
 system/pad.c heldCamIn host the sample kept for a photo
 system/pad.c camSet host the player's camera settings (settings.ini camera_*), read again when a setting changes
 system/pad.c symbolsSet host the player's Button symbols (settings.ini button_symbols), read again when a setting changes
@@ -653,14 +672,20 @@ system/pad.c spareCount host how many controllers wait for a free port: live, ne
 system/quit.c * host quitting
 system/quit_at.c * host XG_QUIT_AT (its event handled by quitAtStateIo)
 system/photo.c * host the wish, held picture, step function and draw deadline
+system/photo_mode.c last host live buttons for the photo chord
+system/photo_mode.c taken host the photo chord's buttons, kept from the game until release
+system/photo_view.c * host what is asked of a held moment and what its place allows
+system/picturefile.c * host pictures being written and their notices survive a load or rewind
 system/rewind.c * host rewind's history: captures of the game kept by the host, never in a state
 system/wide_room_note.c loadedRoom host a note of the room on screen, never in a state, cleared after a load
 system/workers.c * host helper threads for work the game thread splits into parts (the Battling between's page compares), never in a state
 system/rumble.c * host vibration devices
 system/touch.c * host live touch input and the touch pad's state (as the mouse's: never in a state)
+system/touch.c leftStick host live left stick and D-pad at the last touch vblank
 system/rumble_game.c * host the port's feedback
 system/safeaudit.c au host XG_SAFE_AUDIT counters and backtraces for the running process
 system/savestate.c * host save states
+system/secondtext.c * host two languages at once: the second one's source, the last room it had no line for, held and swap controls, and what the screen shows of the windows
 system/selectchord.c hold host a live Select kept from the game for a chord of the port's (the player's hands, as pad.c's edges)
 system/settings.c * host settings
 system/secondscreen.c * host the second screen's setting, last displayed values, host clock and RGBA pixels

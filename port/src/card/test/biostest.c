@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "common.h"
+#include "pc_card.h"
 #include "card/card.h"
 #include "system/invariants.h"
 #include "system/system.h"
@@ -240,6 +241,18 @@ static int insertedCard(const char* dir) {
     CHECK(func_80040574("bu10:") == 0);
     c->present = 1;
     CHECK(!cardBusy(1));
+    /* No access and no open file between erasing the previous save
+     * and opening the new file. The slot still has to stay busy. */
+    pcCardSaving(1);
+    CHECK(cardSaveActive() && cardBusy(1) && !cardBusy(0));
+    pcCardSaving(-1);
+    CHECK(!cardSaveActive() && !cardBusy(1));
+    char why[256];
+    pcCardSaving(1);
+    CHECK(!cardSetSlot(1, "none", why, sizeof why));
+    InitCARD(0); /* even an interrupted menu cannot strand the next kernel */
+    CHECK(!cardSaveActive() && !cardBusy(1));
+    CHECK(cardSetSlot(1, "none", why, sizeof why));
     return 0;
 }
 

@@ -65,6 +65,10 @@ extern void extrasRequestClose(void) __attribute__((weak));
 extern void padHotkey(int scancode, int mod) __attribute__((weak));
 extern int padCameraFeatures(void) __attribute__((weak)); /* 1 the free camera, 2 the first-person view allowed, 4 on */
 extern void padFirstPerson(void) __attribute__((weak));
+extern int photoModeOn(void) __attribute__((weak)); /* photo_mode.c */
+/* The line on the screen (secondtext.c), absent from the pad's own tests. */
+extern int secondTextReady(void) __attribute__((weak));
+extern void uiRequestSecondText(void) __attribute__((weak));
 /* system/android.c: the display cutouts' rectangles (x0 y0 x1 y1 each) in the pixels of a view
  * of *w x *h; their count, or -1 while the activity has not reported its window's yet. */
 extern int androidCutouts(float* rects, int max, float* w, float* h) __attribute__((weak));
@@ -96,9 +100,10 @@ static const struct {
 } hotkeys[] = {
     {"Save", SDL_SCANCODE_F7, 0},   {"Load", SDL_SCANCODE_F8, 0},   {"Slot", SDL_SCANCODE_F9, 0},
     {"Disc", SDL_SCANCODE_F2, 0},   {"Aspect", SDL_SCANCODE_F3, 0}, {"Scale", SDL_SCANCODE_F4, 0},
-    {"Filter", SDL_SCANCODE_F5, 0}, {"Fill", SDL_SCANCODE_F6, 0},
+    {"Filter", SDL_SCANCODE_F5, 0}, {"Fill", SDL_SCANCODE_F6, 0},   {"Photo", SDL_SCANCODE_P, 0},
 };
 #define HOTKEYS ((int)(sizeof hotkeys / sizeof hotkeys[0]))
+_Static_assert(HOTKEYS <= TOUCH_HOTKEY_SLOTS, "each hotkey needs a light");
 
 static struct {
     SDL_FingerID id;
@@ -253,6 +258,10 @@ static unsigned short dpadBits(int d) {
     return (unsigned short)((d & 1 ? B_UP : 0) | (d & 2 ? B_RIGHT : 0) | (d & 4 ? B_DOWN : 0) | (d & 8 ? B_LEFT : 0));
 }
 
+unsigned short touchDirectionBits(float x, float y) {
+    return dpadBits(directions(x, y, 0));
+}
+
 static int isFace(int kind) {
     return kind >= TOUCH_CROSS && kind <= TOUCH_TRIANGLE;
 }
@@ -271,7 +280,18 @@ float touchStickTravel(const TouchControl* stick) {
 static float unitOf(float w, float h, int sticks) {
     float u = (w < h ? w : h) / 100.0f * touchSizePercent() / 100.0f;
     float across = sticks ? 162 : 122, down = sticks ? 84 : 68;
-    if (across * u > w) u = w / across;
+    float side = 0;
+    for (int k = 0; k < cutoutCount; k++) {
+        if (cutouts[k][2] < 0.3f) {
+            float inset = cutouts[k][2] * w;
+            if (inset > side) side = inset;
+        } else if (cutouts[k][0] > 0.7f) {
+            float inset = (1.0f - cutouts[k][0]) * w;
+            if (inset > side) side = inset;
+        }
+    }
+    float usableW = w - 2 * side;
+    if (usableW > 0 && across * u > usableW) u = usableW / across;
     if (down * u > h) u = h / down;
     return u;
 }
@@ -329,16 +349,41 @@ static void refreshCutouts(void) {
 }
 
 /* The layout's groups, each moved as one: 0 the left side, 1 the right side, 2 the top middle,
- * 3 the bottom middle. */
-static int groupOf(const TouchControl* c, float w, float h) {
-    if (c->x < w * 0.3f) return 0;
-    if (c->x > w * 0.7f) return 1;
-    return c->y < h / 2 ? 2 : 3;
+ * 3 the bottom middle. Never split by x-position, so a wide hotkey row or inward stick never
+ * breaks across groups when a side cutout shifts one side. */
+static int groupOf(const TouchControl* c) {
+    switch (c->kind) {
+    case TOUCH_DPAD:
+    case TOUCH_STICK_LEFT:
+    case TOUCH_L1:
+    case TOUCH_L2:
+        return 0;
+    case TOUCH_CROSS:
+    case TOUCH_CIRCLE:
+    case TOUCH_SQUARE:
+    case TOUCH_TRIANGLE:
+    case TOUCH_STICK_RIGHT:
+    case TOUCH_RECENTRE:
+    case TOUCH_VIEW:
+    case TOUCH_R1:
+    case TOUCH_R2:
+    case TOUCH_SECOND_TEXT:
+        return 1;
+    case TOUCH_HOTKEYS:
+    case TOUCH_MENU:
+    case TOUCH_HOTKEY:
+        return 2;
+    case TOUCH_SELECT:
+    case TOUCH_START:
+        return 3;
+    default:
+        return 2;
+    }
 }
 
 static int isRoundKind(int kind) {
     return isFace(kind) || isStick(kind) || kind == TOUCH_MENU || kind == TOUCH_HOTKEYS || kind == TOUCH_VIEW ||
-           kind == TOUCH_RECENTRE;
+           kind == TOUCH_RECENTRE || kind == TOUCH_SECOND_TEXT;
 }
 
 /* Whether a control's own figure at (x, y) meets the rectangle c0..c1 x d0..d1: a round one's
@@ -364,7 +409,7 @@ static void avoidCutouts(TouchControl* cs, int n, float w, float h, float margin
     for (int round = 0; round < 4 && cutoutCount > 0; round++) {
         int moved = 0;
         for (int i = 0; i < n; i++) {
-            int g = groupOf(&cs[i], w, h);
+            int g = groupOf(&cs[i]);
             float x = cs[i].x + (g == 0 ? shift[0] : g == 1 ? -shift[1] : 0);
             float y = cs[i].y + (g == 2 ? shift[2] : g == 3 ? -shift[3] : 0);
             float x0 = x - cs[i].w / 2, x1 = x + cs[i].w / 2, y0 = y - cs[i].h / 2, y1 = y + cs[i].h / 2;
@@ -384,12 +429,73 @@ static void avoidCutouts(TouchControl* cs, int n, float w, float h, float margin
         if (!moved) break;
     }
     for (int i = 0; i < n; i++) {
-        int g = groupOf(&cs[i], w, h);
+        int g = groupOf(&cs[i]);
         if (g == 0) cs[i].x += shift[0];
         else if (g == 1) cs[i].x -= shift[1];
         else if (g == 2) cs[i].y += shift[2];
         else cs[i].y -= shift[3];
     }
+}
+
+/* Keep the hotkey row clear of shoulders/side controls and side cutouts after cutout shifts,
+ * shrinking all hotkey buttons evenly when the corridor narrows. */
+static void fitHotkeyRow(TouchControl* cs, int n, float w, float h, float u, float margin) {
+    int first = -1, count = 0;
+    for (int i = 0; i < n; i++) {
+        if (cs[i].kind != TOUCH_HOTKEY) continue;
+        if (first < 0) first = i;
+        count++;
+    }
+    if (count == 0) return;
+    float rowY = cs[first].y, rowH = cs[first].h;
+    float rowTop = rowY - rowH / 2, rowBot = rowY + rowH / 2;
+    float lo = 25 * u, hi = w - 25 * u;
+    for (int i = 0; i < n; i++) {
+        int g = groupOf(&cs[i]);
+        if (g != 0 && g != 1) continue;
+        if (cs[i].y + cs[i].h / 2 <= rowTop || cs[i].y - cs[i].h / 2 >= rowBot) continue;
+        if (g == 0) {
+            float edge = cs[i].x + cs[i].w / 2 + 2 * u;
+            if (edge > lo) lo = edge;
+        } else {
+            float edge = cs[i].x - cs[i].w / 2 - 2 * u;
+            if (edge < hi) hi = edge;
+        }
+    }
+    for (int k = 0; k < cutoutCount; k++) {
+        float c0 = cutouts[k][0] * w - margin, c1 = cutouts[k][2] * w + margin;
+        float d0 = cutouts[k][1] * h - margin, d1 = cutouts[k][3] * h + margin;
+        if (d1 <= rowTop || d0 >= rowBot) continue;
+        if (c1 < w / 2) {
+            if (c1 > lo) lo = c1;
+        } else if (c0 > w / 2) {
+            if (c0 < hi) hi = c0;
+        }
+    }
+    float bw = 13 * u, gap = 1.5f * u, total = count * bw + (count - 1) * gap;
+    float avail = hi - lo;
+    if (total > avail && avail > 0) {
+        bw *= avail / total;
+        gap *= avail / total;
+        total = avail;
+    }
+    float left = w / 2 - total / 2;
+    if (left < lo) left = lo;
+    if (left + total > hi) left = hi - total;
+    int idx = 0;
+    for (int i = 0; i < n; i++) {
+        if (cs[i].kind != TOUCH_HOTKEY) continue;
+        cs[i].w = bw;
+        cs[i].x = left + bw / 2 + idx * (bw + gap);
+        idx++;
+    }
+}
+
+int touchSecondTextHeld(void) {
+    if (touchDisabled()) return 0;
+    for (int i = 0; i < FINGERS; i++)
+        if (fingers[i].used && fingers[i].kind == TOUCH_SECOND_TEXT) return 1;
+    return 0;
 }
 
 static int buildLayout(TouchControl* out, int max, float w, float h) {
@@ -425,29 +531,44 @@ static int buildLayout(TouchControl* out, int max, float w, float h) {
     add(out, &n, max, TOUCH_L1, 0, 13 * u, 17.5f * u, 20 * u, 8.5f * u);
     add(out, &n, max, TOUCH_R2, 0, w - 13 * u, 7 * u, 20 * u, 8.5f * u);
     add(out, &n, max, TOUCH_R1, 0, w - 13 * u, 17.5f * u, 20 * u, 8.5f * u);
+    /* Halfway between the bottom of R1 and the top of Circle. A finger
+     * that stopped the game keeps its button over the translated line. */
+    if ((!uiIsOpen() || touchSecondTextHeld()) && !(extrasIsOpen && extrasIsOpen()) &&
+        secondTextReady && secondTextReady()) {
+        float y = (h - (sticks ? 27 : 12) * u) / 2;
+        add(out, &n, max, TOUCH_SECOND_TEXT, 0, w - 9 * u, y, 9 * u, 9 * u);
+    }
     add(out, &n, max, TOUCH_SELECT, 0, w / 2 - 10 * u, h - 6 * u, 15 * u, 6.5f * u);
     add(out, &n, max, TOUCH_START, 0, w / 2 + 10 * u, h - 6 * u, 15 * u, 6.5f * u);
     add(out, &n, max, TOUCH_HOTKEYS, 0, w / 2 - 6.5f * u, 6 * u, 9 * u, 9 * u);
     add(out, &n, max, TOUCH_MENU, 0, w / 2 + 6.5f * u, 6 * u, 9 * u, 9 * u);
     if (rowOpen) {
+        /* A hidden button takes no room. Keep the indices that fingers and
+         * labels use even if a button in the middle of the row goes away. */
+        int shown[HOTKEYS], count = 0;
+        for (int i = 0; i < HOTKEYS; i++) {
+            if (hotkeys[i].scancode == SDL_SCANCODE_P && (!photoModeOn || !photoModeOn())) continue;
+            shown[count++] = i;
+        }
         /* between the shoulders, narrower where the screen is */
-        float bw = 13 * u, gap = 1.5f * u, total = HOTKEYS * bw + (HOTKEYS - 1) * gap, room = w - 50 * u;
+        float bw = 13 * u, gap = 1.5f * u, total = count * bw + (count - 1) * gap, room = w - 50 * u;
         if (total > room && room > 0) {
             bw *= room / total;
             gap *= room / total;
             total = room;
         }
-        for (int i = 0; i < HOTKEYS; i++)
-            add(out, &n, max, TOUCH_HOTKEY, i, w / 2 - total / 2 + bw / 2 + i * (bw + gap), 17 * u, bw, 7.5f * u);
+        for (int i = 0; i < count; i++)
+            add(out, &n, max, TOUCH_HOTKEY, shown[i], w / 2 - total / 2 + bw / 2 + i * (bw + gap), 17 * u, bw, 7.5f * u);
     }
     avoidCutouts(out, n, w, h, 1.5f * u);
+    fitHotkeyRow(out, n, w, h, u, 1.5f * u);
     for (int i = 0; i < n; i++)
         if (out[i].kind == TOUCH_VIEW) out[i].on = (camera & 4) != 0;
     return n;
 }
 
 static int inside(const TouchControl* c, float x, float y, float margin) {
-    if (isFace(c->kind)) {
+    if (isFace(c->kind) || c->kind == TOUCH_SECOND_TEXT) {
         float r = c->w / 2 + margin, dx = x - c->x, dy = y - c->y;
         return dx * dx + dy * dy <= r * r;
     }
@@ -551,6 +672,7 @@ static void fingerDown(SDL_FingerID id, float x, float y) {
     if (i >= 0 && !uiIsOpen() && !(extrasIsOpen != NULL && extrasIsOpen())) {
         if (cs[i].kind == TOUCH_VIEW && padFirstPerson != NULL) padFirstPerson();
         if (cs[i].kind == TOUCH_RECENTRE) recentreTap = 1;
+        if (cs[i].kind == TOUCH_SECOND_TEXT && uiRequestSecondText) uiRequestSecondText();
     }
 }
 
@@ -590,7 +712,9 @@ static void fingerUp(SDL_FingerID id, float x, float y, int cancelled) {
         } else if (k == TOUCH_HOTKEYS) {
             rowOpen = !rowOpen;
         } else if (k == TOUCH_HOTKEY && padHotkey != NULL) {
-            padHotkey(hotkeys[fingers[f].hotkey].scancode, hotkeys[fingers[f].hotkey].mod);
+            int key = hotkeys[cs[i].hotkey].scancode;
+            if (key == SDL_SCANCODE_P && (uiIsOpen() || (extrasIsOpen && extrasIsOpen()))) continue;
+            padHotkey(key, hotkeys[cs[i].hotkey].mod);
         }
     }
 }
@@ -772,23 +896,39 @@ static void runScript(void) {
 }
 
 /* The buttons the fingers hold now. */
-static unsigned short heldBits(void) {
+static unsigned short heldBits(TouchStick* stick) {
     if (winW <= 0) windowSize(0);
     unsigned short bits = 0;
     TouchControl cs[MAX_CONTROLS];
     int n = touchControls(cs, MAX_CONTROLS, winW, winH);
     for (int i = 0; i < n; i++) {
-        if (!cs[i].pressed) continue;
-        bits |= cs[i].kind == TOUCH_DPAD || cs[i].kind == TOUCH_STICK_LEFT ? dpadBits(cs[i].pressed) : bitsOf(cs[i].kind);
+        if (cs[i].kind == TOUCH_STICK_LEFT || cs[i].kind == TOUCH_DPAD) {
+            unsigned short dirs = dpadBits(cs[i].pressed);
+            bits |= dirs;
+            if (stick && cs[i].kind == TOUCH_STICK_LEFT) {
+                stick->x = cs[i].sx;
+                stick->y = cs[i].sy;
+                stick->directions = dirs;
+            } else if (stick) {
+                stick->dpad = dirs;
+            }
+        } else if (cs[i].pressed) {
+            bits |= bitsOf(cs[i].kind);
+        }
     }
     return bits;
 }
 
+static TouchStick leftStick;
+
 unsigned short touchVBlank(void) {
     runScript();
+    leftStick = (TouchStick){0};
     if (touchDisabled()) return 0;
-    return heldBits();
+    return heldBits(&leftStick);
 }
+
+TouchStick touchStick(void) { return leftStick; }
 
 int touchButtonHeld(const char* name) {
     if (touchDisabled()) return 0;
@@ -804,7 +944,7 @@ int touchButtonHeld(const char* name) {
     for (int f = 0; f < FINGERS && !any; f++) any = fingers[f].used && fingers[f].control >= 0;
     if (!any || name == NULL) return 0;
     for (size_t i = 0; i < sizeof buttons / sizeof buttons[0]; i++) {
-        if (strcmp(buttons[i].name, name) == 0) return (heldBits() & buttons[i].bit) != 0;
+        if (strcmp(buttons[i].name, name) == 0) return (heldBits(NULL) & buttons[i].bit) != 0;
     }
     return 0;
 }

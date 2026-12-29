@@ -13,8 +13,10 @@
 #include "main/dialog.h"
 #include "main/game_state.h"
 #include "pc_gameplay.h"
+#define PC_GAMETEXT_DEFINE
 #include "pc_gametext.h"
 #include "pc_glyph.h"
+#include "pc_wide.h"
 
 #include "cd/cd.h"
 #include "cd/movievideo.h"
@@ -27,10 +29,12 @@
 #include "settings.h"
 #include "env.h"
 
-/* The game's: the current field's dialogue (field.c f_8006FDEC.c) and map. */
+/* The game's: the current field's dialogue and map, the battle event's
+ * dialogue and the world map's places (see screenTable). */
 extern u8* rawFieldDialogBundle;
 extern s32 fieldMapNumber;
-
+extern u8* battleEventVarDialogueBundle;
+extern u8* worldmapFile1Buffer_1C;
 
 int pcGameTextOn;
 
@@ -63,41 +67,40 @@ static struct {
     unsigned generation;         /* any change of a source */
 } cfg;
 
-/* A game disc whose text the port prints right only as a text image's: Atelier's French, whose printer prints it
- * proportionally (code the port does as its own for such an image: sourceTableSet). While no category has a text
- * image of its own, the categories on the disc read the running disc as theirs (sourceUsed, textImage). */
-static int discAtelier, discAsImage;
-static void discAsImageSet(int on);
+/* A French disc uses proportional print. Its tables and font stay separate
+ * from the external text image, which may be the second language. */
+static int discAtelier;
 
 static void updateOn(void) {
-    int on = 0, image = 0;
-    for (int c = 0; c < GT_CATEGORIES; c++) {
-        on |= cfg.source[c] != GT_SOURCE_DISC;
-        image |= cfg.source[c] == GT_SOURCE_IMAGE;
-    }
-    discAsImageSet(discAtelier && !image);
+    int on = 0;
+    for (int c = 0; c < GT_CATEGORIES; c++) on |= cfg.source[c] != GT_SOURCE_DISC;
     /* names (gametext_names.c, namesText): with a choice saved, the text goes through them; what the running disc
      * is (gtNamesSetDisc) they are told there */
-    pcGameTextOn = on || discAsImage || gtNamesChosen();
+    pcGameTextOn = on || discAtelier || gtNamesChosen();
 }
 
 void gameTextNamesChanged(void) { updateOn(); }
 
 /* The source category c's text comes from: the chosen one, or the running disc as its text image. */
 static int sourceUsed(int c) {
-    return discAsImage && cfg.source[c] == GT_SOURCE_DISC ? GT_SOURCE_IMAGE : cfg.source[c];
+    return discAtelier && cfg.source[c] == GT_SOURCE_DISC ? GT_SOURCE_IMAGE : cfg.source[c];
+}
+
+static int sourceSetting(const char* v) {
+    if (!v || !*v || !strcmp(v, "disc")) return GT_SOURCE_DISC;
+    if (!strcmp(v, "other")) return GT_SOURCE_OTHER;
+    if (!strcmp(v, "image")) return GT_SOURCE_IMAGE;
+    if (!strncmp(v, "pack:", 5) && v[5]) return GT_SOURCE_PACK;
+    return -1;
 }
 
 static void parseSource(int c, const char* v) {
-    cfg.source[c] = GT_SOURCE_DISC;
+    cfg.source[c] = sourceSetting(v);
     cfg.pack[c][0] = '\0';
-    if (v == NULL || v[0] == '\0' || !strcmp(v, "disc")) return;
-    if (!strcmp(v, "other")) cfg.source[c] = GT_SOURCE_OTHER;
-    else if (!strcmp(v, "image")) cfg.source[c] = GT_SOURCE_IMAGE;
-    else if (!strncmp(v, "pack:", 5) && v[5] != '\0') {
-        cfg.source[c] = GT_SOURCE_PACK;
+    if (cfg.source[c] == GT_SOURCE_PACK) {
         snprintf(cfg.pack[c], sizeof(cfg.pack[c]), "%.63s", v + 5);
-    } else {
+    } else if (cfg.source[c] < 0) {
+        cfg.source[c] = GT_SOURCE_DISC;
         fprintf(stderr, "gametext: text_%s=%s: no such source; the disc's text\n", categoryKeys[c], v);
     }
 }
@@ -131,6 +134,7 @@ void gameTextInit(void) {
     settingsDescribe("text_other_disc2", "text_other_disc2: the other release's Disc 2 image for its text (read-only)");
     settingsDescribe("text_image1", "text_image1: a text image for Disc 1 (a translation patch on your own image; read-only)");
     settingsDescribe("text_image2", "text_image2: a text image for Disc 2 (read-only)");
+    settingsDescribe("text_swap_return", "text_swap_return: the choices to restore on the next language swap");
     updateOn();
 }
 
@@ -185,16 +189,20 @@ const char* gameTextOtherRegion(void) {
 
 static void releaseCategoryPack(int c);
 
+static void sourceValue(char value[80], int source, const char* pack) {
+    switch (source) {
+    case GT_SOURCE_OTHER: strcpy(value, "other"); break;
+    case GT_SOURCE_IMAGE: strcpy(value, "image"); break;
+    case GT_SOURCE_PACK: snprintf(value, 80, "pack:%s", pack ? pack : ""); break;
+    default: strcpy(value, "disc"); break;
+    }
+}
+
 static void setSource(int c, int source, const char* pack) {
     if (c < 0 || c >= GT_CATEGORIES) return;
     char key[32], value[80];
     snprintf(key, sizeof(key), "text_%s", categoryKeys[c]);
-    switch (source) {
-    case GT_SOURCE_OTHER: snprintf(value, sizeof(value), "other"); break;
-    case GT_SOURCE_IMAGE: snprintf(value, sizeof(value), "image"); break;
-    case GT_SOURCE_PACK: snprintf(value, sizeof(value), "pack:%s", pack ? pack : ""); break;
-    default: snprintf(value, sizeof(value), "disc"); break;
-    }
+    sourceValue(value, source, pack);
     parseSource(c, value);
     releaseCategoryPack(c);
     cfg.given[c] = cfg.kept[c] = 0;
@@ -242,7 +250,7 @@ int gameTextPackHasMovies(void) {
 
 /* cd/movievideo.c (weak: the text tests link without it). */
 extern int movieVideoMode(void) __attribute__((weak));
-extern void movieVideoSetMode(int mode) __attribute__((weak));
+extern void movieVideoStageMode(int mode) __attribute__((weak));
 
 /* A translation's discs in use (gameTextFollowDisc): their text is the disc's, in their language. */
 static int followingDisc(void) {
@@ -259,8 +267,8 @@ static int languageTrack(int source) {
     return 0;
 }
 
-void gameTextSetLanguage(int source, const char* pack) {
-    if (source < GT_SOURCE_DISC || source > GT_SOURCE_PACK || (source == GT_SOURCE_PACK && (!pack || !*pack))) return;
+static int stageLanguage(int source, const char* pack) {
+    if (source < GT_SOURCE_DISC || source > GT_SOURCE_PACK || (source == GT_SOURCE_PACK && (!pack || !*pack))) return 0;
     gameTextInit();
     for (int c = 0; c < GT_CATEGORIES; c++) {
         setSource(c, source, pack);
@@ -269,8 +277,13 @@ void gameTextSetLanguage(int source, const char* pack) {
     updateOn();
     /* The movies follow the language again: a translation's own movies when
      * its images subtitled them (cd/movievideo.h MOVIE_VIDEO_LANGUAGE). */
-    if (movieVideoSetMode) movieVideoSetMode(0);
-    regionalSetSubtitles(languageTrack(source)); /* saves the whole selection together */
+    if (movieVideoStageMode) movieVideoStageMode(0);
+    regionalStageSubtitles(languageTrack(source));
+    return 1;
+}
+
+void gameTextSetLanguage(int source, const char* pack) {
+    if (stageLanguage(source, pack)) settingsSave();
 }
 
 /* The choices a translation's discs replaced (disc_language_saved): the game text's source and pack, the subtitle
@@ -316,7 +329,7 @@ static void followRestoreChoices(void) {
     setPictures(GT_BATTLE, battle);
     setPictures(GT_MENUS, menus);
     updateOn();
-    if (movieVideoSetMode) movieVideoSetMode(video);
+    if (movieVideoStageMode) movieVideoStageMode(video);
 }
 
 static void followRestore(void) {
@@ -324,9 +337,9 @@ static void followRestore(void) {
     int source = -1, track = 0;
     char caption[16] = "auto", pack[80] = "";
     if (saved == NULL || sscanf(saved, "%d|%d|%15[^|]|%79[^\n]", &source, &track, caption, pack) < 3) return;
-    if (source >= GT_SOURCE_DISC) gameTextSetLanguage(source, pack);
-    regionalSetCaptionLanguage(caption);
-    regionalSetSubtitles(track);
+    if (source >= GT_SOURCE_DISC) stageLanguage(source, pack);
+    regionalStageCaptionLanguage(caption);
+    regionalStageSubtitles(track);
 }
 
 void gameTextFollowDisc(const char* name, const char* language) {
@@ -342,12 +355,12 @@ void gameTextFollowDisc(const char* name, const char* language) {
     if (name != NULL && name[0] && language != NULL && language[0]) {
         if (was && !strcmp(applied, name)) return; /* followed already: the player's later choices stay */
         if (!was) followSave();
-        gameTextSetLanguage(GT_SOURCE_DISC, NULL);
+        stageLanguage(GT_SOURCE_DISC, NULL);
         /* Captions in its language (the Japanese script's, the track translated) wherever its movies have no
          * subtitles of their own (cd/regional.c regionalSubtitle) */
         if (regionalCaptionsAvailable()) {
-            regionalSetCaptionLanguage(language);
-            regionalSetSubtitles(2);
+            regionalStageCaptionLanguage(language);
+            regionalStageSubtitles(2);
         }
         settingsSet("disc_language", name);
         settingsSave();
@@ -374,6 +387,94 @@ int gameTextLanguage(void) {
     return regionalSubtitlesEnabled() == languageTrack(source) ? source : -1;
 }
 
+/* A second press must also work after a restart. Once two categories have
+ * the same source we cannot tell which followed dialogue. Remember that
+ * mask (zero for the whole language), and the choices the language row
+ * resets. Ignore this record after a change of the player's own. */
+static const char* const swapKeys[] = {
+    "text_dialogue", "text_battle", "text_menus", "text_names",
+    "text_battle_pictures", "text_menus_pictures", "movie_video", "cutscene_subtitles", "cutscene_sound_captions",
+};
+
+static unsigned long long swapStamp(void) {
+    uint64_t h = FNV_START;
+    for (size_t i = 0; i <= SDL_arraysize(swapKeys); i++) {
+        const char* v = settingsGet(i == SDL_arraysize(swapKeys) ? "text_second" : swapKeys[i]);
+        h = v ? fnv(h, v, strlen(v) + 1) : fnv(h, "\xff", 1);
+    }
+    return h;
+}
+
+static int fixedSetting(const char* key) {
+    return settingsPinned(key) || settingsOverride(key) != NULL;
+}
+
+int gameTextSwapLanguage(const char* second) {
+    int source = sourceSetting(second);
+    if (!second || !*second || source < 0 || gameTextSourceIs(GT_DIALOGUE, second)) return 0;
+    if (fixedSetting("text_second") || fixedSetting("text_swap_return")) return 0;
+    int language = gameTextLanguage();
+    char before[80], pack[sizeof cfg.pack[0]];
+    sourceValue(before, cfg.source[GT_DIALOGUE], cfg.pack[GT_DIALOGUE]);
+    /* Setting text_second releases its old value. */
+    if (SDL_strlcpy(pack, source == GT_SOURCE_PACK ? second + 5 : "", sizeof pack) >= sizeof pack) return 0;
+    unsigned matching = 0;
+    for (int c = 0; c < GT_CATEGORIES; c++)
+        if (gameTextSourceIs(c, before)) matching |= 1u << c;
+
+    const char* saved = settingsGet("text_swap_return");
+    unsigned long long stamp;
+    unsigned mask, absent;
+    int battle, menus, video, track, end;
+    int back = saved && sscanf(saved, "%16llx/%1x/%3x/%1d%1d%1d%1d%n", &stamp, &mask, &absent,
+                               &battle, &menus, &video, &track, &end) == 7 && !saved[end] &&
+               stamp == swapStamp() && (mask ? (mask & 1) && !(mask & ~matching) : language >= 0) &&
+               battle <= 1 && menus <= 1 && video <= MOVIE_VIDEO_IMAGE && track <= 5;
+    if (!back) {
+        mask = language < 0 ? matching : 0;
+        absent = 0;
+        battle = cfg.pictures[GT_BATTLE];
+        menus = cfg.pictures[GT_MENUS];
+        video = movieVideoMode ? movieVideoMode() : MOVIE_VIDEO_LANGUAGE;
+        track = settingsInt("cutscene_subtitles", 0);
+        if (track < 0 || track > 5) track = 0;
+    }
+    /* Check the whole change before setting even one key. Custom leaves
+     * pictures and movies alone. A legacy subtitle track can set the sound
+     * captions too (regionalSetSubtitles). */
+    for (unsigned i = 0; i < SDL_arraysize(swapKeys); i++) {
+        if (mask && !(mask & (1u << i))) continue;
+        if (fixedSetting(swapKeys[i])) return 0;
+        if (!back && !settingsGet(swapKeys[i])) absent |= 1u << i;
+    }
+
+    settingsSet("text_second", before);
+    if (mask) {
+        for (int c = 0; c < GT_CATEGORIES; c++)
+            if (mask & (1u << c)) setSource(c, source, pack);
+        updateOn();
+    } else {
+        stageLanguage(source, pack);
+        if (back) {
+            setPictures(GT_BATTLE, battle);
+            setPictures(GT_MENUS, menus);
+            if (movieVideoStageMode && video != MOVIE_VIDEO_LANGUAGE) movieVideoStageMode(video);
+            settingsSetInt("cutscene_subtitles", track);
+        }
+    }
+    if (back) {
+        for (unsigned i = 0; i < SDL_arraysize(swapKeys); i++)
+            if ((absent & (1u << i)) && (!mask || (mask & (1u << i)))) settingsUnset(swapKeys[i]);
+        settingsUnset("text_swap_return");
+    } else {
+        char record[64];
+        snprintf(record, sizeof record, "%016llx/%x/%x/%d%d%d%d", swapStamp(), mask, absent, battle, menus, video, track);
+        settingsSet("text_swap_return", record);
+    }
+    settingsSave();
+    return 1;
+}
+
 unsigned gtGeneration(void) {
     return cfg.generation;
 }
@@ -395,7 +496,7 @@ static void forgetSource(int src);
 
 /* The sources that are images: the other release's discs, a text image (a
  * translation patch applied to the player's own image). */
-enum { SRC_OTHER, SRC_IMAGE };
+enum { SRC_OTHER, SRC_IMAGE, SRC_DISC, SRC_COUNT };
 #define other sources[SRC_OTHER]
 
 /* What releaseImage found out of the images that are open. */
@@ -481,7 +582,6 @@ static GtImage* otherImage(int d) {
  * (and its font, for their glyphs) are read, each text checked. */
 static GtImage* textImage(int d) {
     if (d < 1 || d > 2) return NULL;
-    if (discAsImage) return retailImage(d);
     GtImage** slot = &sources[SRC_IMAGE].image[d - 1];
     char* why = sources[SRC_IMAGE].why[d - 1];
     size_t whySize = sizeof(sources[SRC_IMAGE].why[d - 1]);
@@ -505,6 +605,7 @@ static GtImage* textImage(int d) {
 }
 
 static GtImage* sourceImage(int src, int d) {
+    if (src == SRC_DISC) return retailImage(d);
     return src == SRC_IMAGE ? textImage(d) : otherImage(d);
 }
 
@@ -602,12 +703,13 @@ static struct {
     int runningSize, runningTried;
     GtFont running;
     struct {
+        GtImage* image; /* the disc that supplied this font */
         uint8_t* data; /* the source's 01/06 */
         int size, tried;
         uint64_t fingerprint;
         GtFont font;
         int16_t* equiv; /* its glyphs in the running font */
-    } src[2];
+    } src[SRC_COUNT];
 } fonts;
 
 /* The font the game prints with: its own disc's (read from the image, which
@@ -630,15 +732,30 @@ static const GtFont* runningFont(void) {
     return fonts.runningData != NULL ? &fonts.running : NULL;
 }
 
-/* A source's font, its glyphs in its bank slot (GT_BANK_OTHER or
- * GT_BANK_IMAGE) and their equivalents in the running font. */
-static int sourceFontReady(int src) {
+static int sourceBank(int src) {
+    return src == SRC_DISC ? GT_BANK_PACK + GT_CATEGORIES : src == SRC_IMAGE ? GT_BANK_IMAGE : GT_BANK_OTHER;
+}
+
+static void forgetFont(int src) {
+    gtBankSetFont(sourceBank(src), NULL);
+    free(fonts.src[src].data);
+    free(fonts.src[src].equiv);
+    memset(&fonts.src[src], 0, sizeof(fonts.src[src]));
+}
+
+/* The two images may have different fonts. Keep the tables across disc
+ * changes, but decode each with the font from the image it came from. */
+static int sourceFontReady(int src, GtImage* im) {
     const GtFont* to = runningFont();
     if (to == NULL) return 0;
+    if (im == NULL) {
+        im = sourceImage(src, currentDisc());
+        if (im == NULL) im = sourceImage(src, 3 - currentDisc());
+    }
+    if (fonts.src[src].tried && fonts.src[src].image != im) forgetFont(src);
     if (!fonts.src[src].tried) {
         fonts.src[src].tried = 1;
-        GtImage* im = sourceImage(src, currentDisc());
-        if (im == NULL) im = sourceImage(src, 3 - currentDisc());
+        fonts.src[src].image = im;
         fonts.src[src].data = im ? gtImageFont(im, &fonts.src[src].size) : NULL;
         if (fonts.src[src].data == NULL || !gtFontParse(fonts.src[src].data, fonts.src[src].size, &fonts.src[src].font)) {
             free(fonts.src[src].data);
@@ -647,20 +764,21 @@ static int sourceFontReady(int src) {
         }
         gtImageFontWidths(im, &fonts.src[src].font);
         fonts.src[src].fingerprint = fnv(FNV_START, fonts.src[src].data, (size_t)fonts.src[src].size);
-        gtBankSetFont(src == SRC_IMAGE ? GT_BANK_IMAGE : GT_BANK_OTHER, &fonts.src[src].font);
+        gtBankSetFont(sourceBank(src), &fonts.src[src].font);
     }
     if (fonts.src[src].data == NULL) return 0;
     if (fonts.src[src].equiv == NULL) fonts.src[src].equiv = gtFontEquivalents(&fonts.src[src].font, to);
     return fonts.src[src].equiv != NULL;
 }
 static int otherFontReady(void) {
-    return sourceFontReady(SRC_OTHER);
+    return sourceFontReady(SRC_OTHER, NULL);
 }
 
 /* ---- tables of a source: their texts in the running font --------------------------------- */
 
 typedef struct {
-    int src;       /* SRC_OTHER, SRC_IMAGE: whose font its codes are */
+    int src;       /* whose font its codes are */
+    GtImage* image;
     uint8_t* blob; /* the source's table (owned) */
     int size;
     GtTable table;
@@ -790,6 +908,7 @@ static int checkCodes(const GtFont* f, const uint8_t* s, int n) {
 
 static void sourceTableSet(SourceTable* s, int src, GtImage* image, uint8_t* blob, int size, int fieldWindow) {
     s->src = src;
+    s->image = image;
     s->blob = blob;
     s->size = size;
     if (blob == NULL || !gtImageTableParse(image, blob, size, &s->table)) {
@@ -809,26 +928,29 @@ static void sourceTableSet(SourceTable* s, int src, GtImage* image, uint8_t* blo
     }
 }
 
+static uint64_t sourceKey; /* the last one's: it names the table and the line (a pack's text and the names' only the words) */
+
 static u8* sourceText(SourceTable* s, int index, int category) {
     if (index < 0 || index >= s->table.count) {
         if (category >= 0) cfg.kept[category]++;
         return NULL;
     }
     int k = s->src;
-    if (!sourceFontReady(k)) {
+    if (!sourceFontReady(k, s->image)) {
         if (category >= 0) cfg.kept[category]++;
         return NULL;
     }
     /* Two patched images can share the text codes but draw different letters. */
     uint64_t key = fnv(s->id, &fonts.src[k].fingerprint, sizeof(fonts.src[k].fingerprint));
     key = fnv(key, &index, sizeof(index));
+    sourceKey = key;
     u8* text = arenaFind(key);
     if (text == NULL) {
         int length;
         const uint8_t* src = gtTableEntry(&s->table, index, &length);
         uint8_t buf[4096];
         int n = src ? gtTranscode(src, length, &fonts.src[k].font, fonts.src[k].equiv,
-                                  k == SRC_IMAGE ? GT_BANK_IMAGE : GT_BANK_OTHER, &fonts.running, buf, sizeof(buf))
+                                  sourceBank(k), &fonts.running, buf, sizeof(buf))
                     : 0;
         n = checkCodes(&fonts.running, buf, n);
         text = n >= 0 ? arenaAdd(key, buf, n, &s->layout) : KEPT_TEXT; /* -1: made once the banks are loaded */
@@ -852,8 +974,8 @@ typedef struct {
     int disc, field;
     int known;          /* 1: the retail field has dialogue (its fingerprint checks the game's table) */
     uint64_t retail;
-    int state[2];          /* per source: 0 not looked at, 1 fits, -1 no table, -2 scripts differ */
-    SourceTable source[2]; /* the sources' section 7 */
+    int state[SRC_COUNT];          /* per source: 0 not looked at, 1 fits, -1 no table, -2 scripts differ */
+    SourceTable source[SRC_COUNT]; /* the sources' section 7 */
 } FieldText;
 
 static FieldText* fields;
@@ -947,7 +1069,7 @@ static SourceTable* fieldSource(FieldText* f, int src) {
         if (!gtSameDialogue(r, o, f->field)) {
             f->state[src] = -2;
             fprintf(stderr, "gametext: field %d (disc %d): the disc's dialogue (the %s's scripts differ)\n",
-                    f->field, f->disc, src == SRC_IMAGE ? "text image" : "other release");
+                    f->field, f->disc, src == SRC_OTHER ? "other release" : "text image");
             free(blob);
             return NULL;
         }
@@ -958,12 +1080,12 @@ static SourceTable* fieldSource(FieldText* f, int src) {
     return f->state[src] == 1 ? &f->source[src] : NULL;
 }
 
-/* The second language owns one pack, independently of every category.
- * Remember the attempted id even on failure, until another is chosen. */
+/* The second language owns one pack, independently of every category. One
+ * that did not load is tried again: the player may have put it back. */
 static GtPack* secondPack(const char* id) {
     static char last[64];
     static GtPack* kept;
-    if (strcmp(last, id)) {
+    if (strcmp(last, id) || kept == NULL) {
         gtPackFree(kept);
         kept = NULL;
         last[0] = '\0';
@@ -976,17 +1098,34 @@ static GtPack* secondPack(const char* id) {
     return kept;
 }
 
-/* The image for an already loaded source font, in sourceFontReady's
- * order. Never open another image just to compare pictures. */
-static GtImage* secondFontImage(int src) {
-    int d = currentDisc();
-    GtImage* im = sources[src].image[d - 1];
-    return im ? im : sources[src].image[2 - d];
+typedef struct {
+    uint64_t fingerprint;
+    GtKey key;
+    int category;
+    int disc;
+    int entries;            /* the running release's table's */
+    SourceTable* source[SRC_COUNT]; /* per source; NULL until first asked */
+    int tried[SRC_COUNT];
+} KnownTable;
+
+static KnownTable* knownTable(const u8* table);
+static SourceTable* knownSource(KnownTable* k, int src);
+static const char* tablePackText(const GtPack* pack, const GtKey* tableKey, int disc, s32 index);
+
+/* Each module's globals are live only on its screen. For the world map
+ * take the same table as the printer, including a list in the kernel. */
+static const u8* screenTable(int* table) {
+    switch (pcWideGetMode()) {
+    case PC_WIDE_FIELD: *table = SECOND_ROOM; return rawFieldDialogBundle;
+    case PC_WIDE_BATTLE: *table = SECOND_BATTLE; return battleEventVarDialogueBundle;
+    case PC_WIDE_WORLDMAP: *table = SECOND_PLACE; return pcGameTextWorldPlaces(worldmapFile1Buffer_1C);
+    default: return NULL;
+    }
 }
 
 /* A second reading has its own choice of source. Keep the original codes
  * and their font together, before sourceText would put them in the arena. */
-SecondReason gtSecondSource(const char* source, int disc, int room, GtSecondSource* out) {
+SecondReason gtSecondSource(const char* source, int disc, int room, int table, int line, GtSecondSource* out) {
     int src;
     const GtPack* pack = NULL;
     if (source == NULL) return SECOND_NO_SOURCE;
@@ -999,10 +1138,21 @@ SecondReason gtSecondSource(const char* source, int disc, int room, GtSecondSour
         src = -1;
     } else return SECOND_NO_SOURCE;
 
+    KnownTable* k = NULL;
+    if (table != SECOND_ROOM) {
+        int active;
+        const u8* own = screenTable(&active);
+        if (!own || active != table) return SECOND_NO_LINE;
+        k = knownTable(own);
+        if (!k || k->key.kind != (table == SECOND_BATTLE ? GT_KIND_BATTLE_EVENT : GT_KIND_WORLD) ||
+            line < 0 || line >= k->entries) return SECOND_NO_LINE;
+        disc = k->disc;
+    } else if (room < 0 || room >= 730) return SECOND_NO_LINE; /* gtFieldSection's field range */
+
     GtImage* r = retailImage(disc);
     GtImage* im = src < 0 ? r : sourceImage(src, disc);
+    if (k && !im && src >= 0) im = sourceImage(src, 3 - disc); /* as knownSource */
     if (r == NULL || im == NULL) return SECOND_NO_SOURCE;
-    if (room < 0 || room >= 730) return SECOND_NO_LINE; /* gtFieldSection's field range */
     const GtFont* running = runningFont();
     if (running == NULL) return SECOND_BAD_LETTER;
     *out = (GtSecondSource){.image = im, .runningImage = r, .running = *running};
@@ -1010,7 +1160,13 @@ SecondReason gtSecondSource(const char* source, int disc, int room, GtSecondSour
     out->font = &out->running;
     if (pack) {
         GtImage* names = !SDL_strcasecmp(gtPackRegion(pack), OTHER_REGION) ? otherImage(disc) : NULL;
-        if (names && !gtSameDialogue(r, names, room)) return SECOND_SCRIPTS_DIFFER;
+        if (k) out->packText = tablePackText(pack, &k->key, disc, line);
+        else {
+            if (names && !gtSameDialogue(r, names, room)) return SECOND_SCRIPTS_DIFFER;
+            char key[64];
+            snprintf(key, sizeof key, "field/%d/%d/%d", disc, room, line);
+            if (line >= 0) out->packText = gtPackFind(pack, key, NULL, NULL);
+        }
         out->pack = pack;
         if (otherFontReady()) out->otherFont = &fonts.src[SRC_OTHER].font;
         if (names && out->otherFont) {
@@ -1019,26 +1175,32 @@ SecondReason gtSecondSource(const char* source, int disc, int room, GtSecondSour
         }
     } else if (src < 0) {
         int size;
-        uint8_t* blob = gtFieldSection(r, room, 7, &size);
+        uint8_t* blob = k ? gtImageTable(r, &k->key, &size) : gtFieldSection(r, room, 7, &size);
         if (!gtImageTableParse(r, blob, size, &out->table)) {
             free(blob);
             return SECOND_NO_LINE;
         }
         out->owned = blob;
     } else {
-        FieldText* f = fieldText(disc, room);
-        if (f == NULL || !f->known) return SECOND_NO_LINE;
-        SourceTable* s = fieldSource(f, src);
-        if (s == NULL) return f->state[src] == -2 ? SECOND_SCRIPTS_DIFFER : SECOND_NO_LINE;
-        if (!sourceFontReady(src)) return SECOND_BAD_LETTER;
+        SourceTable* s;
+        if (k) {
+            s = knownSource(k, src);
+            if (!s || !s->table.count) return SECOND_NO_LINE;
+        } else {
+            FieldText* f = fieldText(disc, room);
+            if (f == NULL || !f->known) return SECOND_NO_LINE;
+            s = fieldSource(f, src);
+            if (s == NULL) return f->state[src] == -2 ? SECOND_SCRIPTS_DIFFER : SECOND_NO_LINE;
+        }
+        if (!sourceFontReady(src, im)) return SECOND_BAD_LETTER;
         out->font = &fonts.src[src].font;
         out->table = s->table;
     }
     if (src == SRC_OTHER || (src == SRC_IMAGE && !strcmp(gtImageRegion(im), OTHER_REGION) && otherFontReady()))
         out->otherFont = &fonts.src[SRC_OTHER].font;
-    if (out->otherFont) out->otherImage = secondFontImage(SRC_OTHER);
-    if (fonts.src[SRC_IMAGE].data && !discAsImage) {
-        out->textImage = secondFontImage(SRC_IMAGE);
+    if (out->otherFont) out->otherImage = fonts.src[SRC_OTHER].image;
+    if (fonts.src[SRC_IMAGE].data) {
+        out->textImage = fonts.src[SRC_IMAGE].image;
         out->textFont = &fonts.src[SRC_IMAGE].font;
     }
     return SECOND_OK;
@@ -1130,7 +1292,46 @@ static struct {
 } printing[16];
 static uint32_t printingAge;
 
+/* A battle and the world map keep no pointer back to the start of a line.
+ * Keep the last eight distinct windows, newest first. A scratch window
+ * starting many short texts must not push out one still on the screen. */
+enum { WINDOW_STARTS = 8 };
+typedef struct {
+    const void* window;
+    const u8* start;
+    int table, room, line; /* SECOND_*, room id (-1 outside field), script index (-1 when unknown) */
+} WindowStart;
+static WindowStart windowStarts[WINDOW_STARTS];
+
+const uint8_t* gameTextWindowStart(const void* window, int* age) {
+    for (int i = 0; i < WINDOW_STARTS; i++) {
+        if (windowStarts[i].window == window) {
+            if (age) *age = i;
+            return windowStarts[i].start;
+        }
+    }
+    return NULL;
+}
+
+static void noteWindowStart(const void* window, const u8* text, int table, int room, int line) {
+    if (window == NULL) return;
+    int at = 0;
+    while (at < WINDOW_STARTS - 1 && windowStarts[at].window && windowStarts[at].window != window) at++;
+    memmove(windowStarts + 1, windowStarts, (size_t)at * sizeof *windowStarts);
+    windowStarts[0] = (WindowStart){window, text, table, room, line};
+}
+
+void pcGameTextWindowLine(const void* window, const u8* text, s32 table, s32 line) {
+    if (window == NULL || text == NULL || table < SECOND_ROOM || table > SECOND_PLACE || line < 0) return;
+    noteWindowStart(window, text, (int)table, table == SECOND_ROOM ? (int)(fieldMapNumber & 0x3FFF) : -1, (int)line);
+}
+
 void pcGameTextBegin(const void* window, const u8* text) {
+    int at = 0;
+    while (at < WINDOW_STARTS - 1 && windowStarts[at].window && windowStarts[at].window != window) at++;
+    int keep = windowStarts[at].window == window && windowStarts[at].start == text;
+    noteWindowStart(window, text, keep ? windowStarts[at].table : -1, keep ? windowStarts[at].room : -1,
+                    keep ? windowStarts[at].line : -1);
     if (!pcGameTextProportionalOn && !pcGameTextWrapOn) return;
     const ArenaText* k = arenaAt(text);
     int slot = -1;
@@ -1296,7 +1497,7 @@ static int sourceOf(int category);
  * may show such a text before any is looked up). */
 static void gtFontsReady(void) {
     for (int c = 0; c < GT_CATEGORIES; c++) {
-        if (sourceUsed(c) == GT_SOURCE_OTHER || sourceUsed(c) == GT_SOURCE_IMAGE) sourceFontReady(sourceOf(c));
+        if (sourceUsed(c) == GT_SOURCE_OTHER || sourceUsed(c) == GT_SOURCE_IMAGE) sourceFontReady(sourceOf(c), NULL);
         if (cfg.source[c] == GT_SOURCE_PACK) {
             packFontReady(c);
             otherFontReady();
@@ -1312,6 +1513,39 @@ static uint32_t textsInPlace(uint32_t count, uint32_t* used) {
     if (i < count || at != *used) xgStateStrange("texts");
     *used = at;
     return i;
+}
+
+/* The texts the game was given in place of the table's own, the newest last. Not in a state: the
+ * game asks for a line when its window opens, and one open in a loaded state was asked for before.
+ * So the lines from before a load stay, and count where their text and table are the same again
+ * (rewind, a state of this run) and no other line can have that text. */
+enum { GIVEN_LINES = 64 };
+typedef struct {
+    const u8 *text, *bundle;
+    int room, line;
+    uint64_t key, table; /* the arena's text (0: other lines may share it), and what the table holds */
+} GivenLine;
+static GivenLine givenLines[GIVEN_LINES];
+static unsigned givenNext, givenLoaded; /* the next one's number; the first one's since the load */
+
+static struct {
+    WindowStart starts[WINDOW_STARTS];
+    GivenLine lines[GIVEN_LINES];
+    unsigned next, loaded;
+} notesKept;
+
+void gameTextNotesKeep(void) {
+    memcpy(notesKept.starts, windowStarts, sizeof(windowStarts));
+    memcpy(notesKept.lines, givenLines, sizeof(givenLines));
+    notesKept.next = givenNext;
+    notesKept.loaded = givenLoaded;
+}
+
+void gameTextNotesBack(void) {
+    memcpy(windowStarts, notesKept.starts, sizeof(windowStarts));
+    memcpy(givenLines, notesKept.lines, sizeof(givenLines));
+    givenNext = notesKept.next;
+    givenLoaded = notesKept.loaded;
 }
 
 /* What the game holds of this file: the texts it was given and the
@@ -1333,6 +1567,8 @@ void gametextStateIo(XgState* s) {
     XG_STATE_VAR(s, printingAge);
     if (!XG_STATE_LEFT(s)) count = textsInPlace(count, &used);
     if (xgStateLoading(s)) {
+        givenLoaded = givenNext;
+        memset(windowStarts, 0, sizeof(windowStarts));
         /* the game may never set its text up again after a load (pcGameTextInit) */
         gameTextInit();
         runningDiscText();
@@ -1364,16 +1600,6 @@ static const char* packFind(int c, const char* key, int* w, int* h) {
 }
 
 /* ---- the other tables ------------------------------------------------------------------- */
-
-typedef struct {
-    uint64_t fingerprint;
-    GtKey key;
-    int category;
-    int disc;
-    int entries;            /* the running release's table's */
-    SourceTable* source[2]; /* per source; NULL until first asked */
-    int tried[2];
-} KnownTable;
 
 static KnownTable* known;
 static int knownCount, knownCap, knownBuilt;
@@ -1456,7 +1682,7 @@ static SourceTable* knownSource(KnownTable* k, int src) {
             char name[64];
             gtKeyName(&k->key, k->disc, name, sizeof(name));
             fprintf(stderr, "gametext: %s: the disc's text (the %s's table has %d entries, this release's %d)\n", name,
-                    src == SRC_IMAGE ? "text image" : "other release", s->table.count, k->entries);
+                    src == SRC_OTHER ? "other release" : "text image", s->table.count, k->entries);
             s->table.count = 0;
         }
     }
@@ -1476,22 +1702,13 @@ static void forgetSource(int src) {
         known[i].source[src] = NULL;
         known[i].tried[src] = 0;
     }
-    gtBankSetFont(src == SRC_IMAGE ? GT_BANK_IMAGE : GT_BANK_OTHER, NULL);
-    free(fonts.src[src].data);
-    free(fonts.src[src].equiv);
-    memset(&fonts.src[src], 0, sizeof(fonts.src[src]));
+    forgetFont(src);
 }
 
 static int sourceOf(int category) {
-    int source = sourceUsed(category);
+    if (cfg.source[category] == GT_SOURCE_DISC && discAtelier) return SRC_DISC;
+    int source = cfg.source[category];
     return source == GT_SOURCE_OTHER ? SRC_OTHER : source == GT_SOURCE_IMAGE ? SRC_IMAGE : -1;
-}
-
-static void discAsImageSet(int on) {
-    if (on == discAsImage) return;
-    discAsImage = on;
-    cfg.generation++;
-    forgetSource(SRC_IMAGE); /* its tables and font were the other image's */
 }
 
 /* ---- what a text needs in a window (a pack's windows=grow) -------------------------------- */
@@ -1699,26 +1916,38 @@ static u8* counted(int c, u8* text) {
     return text;
 }
 
-static u8* tablePackString(const GtKey* tableKey, int disc, int category, s32 index) {
+static const char* tablePackText(const GtPack* pack, const GtKey* tableKey, int disc, s32 index) {
+    if (!pack) return NULL;
     char name[64], key[80];
     gtKeyName(tableKey, disc, name, sizeof(name));
     snprintf(key, sizeof(key), "%s/%d", name, (int)index);
-    const char* text = packFind(category, key, NULL, NULL);
+    const char* text = gtPackFind(pack, key, NULL, NULL);
     if (text == NULL && disc != 1) {
         gtKeyName(tableKey, 1, name, sizeof(name));
         snprintf(key, sizeof(key), "%s/%d", name, (int)index);
-        text = packFind(category, key, NULL, NULL);
+        text = gtPackFind(pack, key, NULL, NULL);
     }
+    return text;
+}
+
+static u8* tablePackString(const GtKey* tableKey, int disc, int category, s32 index) {
+    const char* text = tablePackText(categoryPack(category), tableKey, disc, index);
     return text ? packEncoded(category, text, 0) : NULL;
 }
 
 extern int netplayActive(void) __attribute__((weak));
 
+/* Field minigames and battle events wait for the printer. A different line, name or
+ * window can change which press answers a question. Leave the saved choices alone. */
+int pcGameTextDiscDialogue(void) {
+    return netplayActive != NULL && netplayActive();
+}
+
 /* Entry `index` of a table from the chosen source (NULL: the table's own); *scope the names' (GT_SCOPE_*) for one
  * of the game's text tables, 0 for any other table. Count a text when given to the printer, once per lookup. */
 static u8* sourceString(u8* table, s32 index, unsigned* scope, int count) {
     *scope = 0;
-    if (table == NULL) return NULL;
+    if (table == NULL || (table == rawFieldDialogBundle && pcGameTextDiscDialogue())) return NULL;
     if (logOn > 0) fprintf(stderr, "gametext: table %p entry %d\n", (void*)table, (int)index);
     FieldText* f = currentField(table);
     if (f != NULL) {
@@ -1728,7 +1957,7 @@ static u8* sourceString(u8* table, s32 index, unsigned* scope, int count) {
         switch (source) {
         case GT_SOURCE_OTHER:
         case GT_SOURCE_IMAGE: {
-            SourceTable* s = fieldSource(f, source == GT_SOURCE_OTHER ? SRC_OTHER : SRC_IMAGE);
+            SourceTable* s = fieldSource(f, sourceOf(GT_DIALOGUE));
             u8* text = s != NULL ? sourceText(s, index, category) : counted(category, NULL);
             if (text && source == GT_SOURCE_OTHER) *scope |= GT_SCOPE_OTHER;
             return text;
@@ -1748,9 +1977,7 @@ static u8* sourceString(u8* table, s32 index, unsigned* scope, int count) {
         return NULL;
     }
     KnownTable* k = knownTable(table);
-    if (k == NULL) return NULL;
-    /* The battle waits for the printer. Both players must finish the same line at the same time. */
-    if (k->key.kind == GT_KIND_BATTLE_EVENT && netplayActive != NULL && netplayActive()) return NULL;
+    if (k == NULL || (k->key.kind == GT_KIND_BATTLE_EVENT && pcGameTextDiscDialogue())) return NULL;
     *scope = k->key.kind == GT_KIND_KERNEL ? GT_SCOPE_NAMES
              : k->key.kind == GT_KIND_MENU ? GT_SCOPE_MENUS
              : k->key.kind == GT_KIND_WORLD ? GT_SCOPE_WORLD
@@ -1760,7 +1987,7 @@ static u8* sourceString(u8* table, s32 index, unsigned* scope, int count) {
     switch (source) {
     case GT_SOURCE_OTHER:
     case GT_SOURCE_IMAGE: {
-        SourceTable* s = knownSource(k, source == GT_SOURCE_OTHER ? SRC_OTHER : SRC_IMAGE);
+        SourceTable* s = knownSource(k, sourceOf(k->category));
         u8* text = s != NULL ? sourceText(s, index, category) : counted(category, NULL);
         if (text && source == GT_SOURCE_OTHER) *scope |= GT_SCOPE_OTHER;
         return text;
@@ -2024,6 +2251,7 @@ static int textBytes(const u8* s, int max) {
     const GtFont* f = runningFont();
     int at = 0, n;
     while (at < max && s[at] != 0) {
+        if (at + 1 == max) return 0;
         if (s[at] == 0x0F) {
             n = gtEscapeLength(s[at + 1]);
             if (n == 0) return 0;
@@ -2125,11 +2353,207 @@ static u8* namedTableString(u8* table, s32 index, unsigned scope, u8* s) {
     return named != text ? named : s;
 }
 
+/* ---- the line a window shows (gametext.h; secondtext.c) ---------------------------------------- */
+
+extern u8* pcHeapBlockEnd(const void* p) __attribute__((weak)); /* main/heap.c; NULL: not in the heap */
+
+/* The bytes from p to the end of what holds it, `most` at most: a loaded state's or a patched disc's text may have
+ * no end code. */
+static int bytesAt(const u8* p, int most) {
+    const u8* end = p >= arenaBytes && p < arenaBytes + arenaUsed ? arenaBytes + arenaUsed
+                    : pcHeapBlockEnd != NULL                      ? pcHeapBlockEnd(p)
+                                                                  : NULL;
+    return end != NULL && end - p < most ? (int)(end - p) : most;
+}
+
+enum { TABLE_BYTES = 0x10000 }; /* a table's offsets have 16 bits */
+
+static void noteLine(const u8* table, s32 index, const u8* text, unsigned scope) {
+    if (text == NULL || !(scope & (GT_SCOPE_FIELD | GT_SCOPE_WORLD | GT_SCOPE_BATTLE))) return;
+    if (scope & GT_SCOPE_BATTLE) {
+        const KnownTable* k = knownTable(table);
+        if (!k || k->key.kind != GT_KIND_BATTLE_EVENT) return;
+    }
+    unsigned at = givenNext++ % GIVEN_LINES;
+    givenLines[at].text = text;
+    givenLines[at].bundle = table;
+    givenLines[at].room = scope & GT_SCOPE_FIELD ? (int)(fieldMapNumber & 0x3FFF) : -1;
+    givenLines[at].line = (int)index;
+    const ArenaText* made = arenaAt(text);
+    givenLines[at].key = made && made->key == sourceKey ? sourceKey : 0;
+    givenLines[at].table = givenLines[at].key ? gtFingerprint(table, bytesAt(table, TABLE_BYTES)) : 0;
+}
+
+/* A line from before the load: is its place in the arena the same text's, and the table the same one? */
+static int stillGiven(const GivenLine* g, int size) {
+    const ArenaText* k = g->key ? arenaAt(g->text) : NULL;
+    return k != NULL && arenaBytes + k->at == g->text && k->key == g->key && gtFingerprint(g->bundle, size) == g->table;
+}
+
+int gameTextLineAt(const uint8_t* start, int* table) {
+    *table = SECOND_ROOM;
+    if (start == NULL) return -1;
+    const u8* own = screenTable(table);
+    if (own == NULL) return -1;
+    int size = bytesAt(own, TABLE_BYTES);
+    if (size < 6) return -1;
+    int room = *table == SECOND_ROOM ? (int)(fieldMapNumber & 0x3FFF) : -1;
+    for (unsigned back = 1; back <= GIVEN_LINES && back <= givenNext; back++) {
+        const GivenLine* g = &givenLines[(givenNext - back) % GIVEN_LINES];
+        if (g->text != start || g->bundle != own || g->room != room) continue;
+        if (givenNext - back >= givenLoaded || stillGiven(g, size)) return g->line;
+    }
+    uintptr_t offset = (uintptr_t)start - (uintptr_t)own;
+    if (offset < 6 || offset >= (uintptr_t)size) return -1;
+    int first = rd16(own + 4), count = rd16(own) + 1, found = -1;
+    if (first > size) first = size;
+    for (int i = 0; i < count && 4 + 2 * i + 2 <= first; i++) { /* the header's entries: the sizes follow them */
+        int at = rd16(own + 4 + 2 * i);
+        if (at >= 6 && at < first) first = at; /* in any order (gtTableParseAnyOrder) */
+        if (at != (int)offset) continue;
+        if (found >= 0) return -1; /* two lines at one place */
+        found = i;
+    }
+    return found;
+}
+
+int gameTextWindowLine(const void* window, const uint8_t* start, int* table) {
+    if (window != NULL && start != NULL) {
+        int current;
+        if (screenTable(&current) != NULL) {
+            int room = current == SECOND_ROOM ? (int)(fieldMapNumber & 0x3FFF) : -1;
+            for (int i = 0; i < WINDOW_STARTS; i++) {
+                if (windowStarts[i].window == window && windowStarts[i].start == start &&
+                    windowStarts[i].table == current && windowStarts[i].room == room && windowStarts[i].line >= 0) {
+                    *table = current;
+                    return windowStarts[i].line;
+                }
+            }
+        }
+    }
+    return gameTextLineAt(start, table);
+}
+
+/* The bytes of the code at s, `left` at most behind it: 0 for one the printer never gets past. */
+static int codeLength(const u8* s, int left) {
+    const GtFont* f = runningFont();
+    int next = left > 1 ? s[1] : 0, n = 1;
+    if (s[0] == 0x0F) return left > 1 ? gtEscapeLength(next) : 0;
+    if (s[0] == 0xFF && next == 0xFF) return 2;
+    if (s[0] == 0xFF && next >= 0xC0) return 3;
+    if (s[0] >= 0x10 && f != NULL && left > 1) gtFontDecode(f, s, &n);
+    return n;
+}
+
+/* Does it close the window? */
+static int codeCloses(const u8* s, int left) {
+    return s[0] == 3 || (s[0] == 0x0F && left > 1 && (s[1] == 2 || s[1] == 0x0D));
+}
+
+/* The text at `start` has the printer's place `at` in it: up to its end code, or at rest behind the code that closes
+ * the window. */
+static int textHolds(const u8* start, const u8* at, int resting) {
+    if (at == start) return !resting || *start == 0; /* at rest before anything is printed: an empty one */
+    int size = at > start ? bytesAt(start, 4096) : 0;
+    for (int i = 0; i < size && start[i] != 0;) {
+        int n = codeLength(start + i, size - i), closes = codeCloses(start + i, size - i);
+        if (n == 0) return 0;
+        i += n;
+        if (at < start + i) return 1;
+        if (at == start + i) return !closes || resting;
+        if (closes) return 0;
+    }
+    return 0;
+}
+
+const uint8_t* gameTextStartAround(const uint8_t* at, int resting) {
+    if (at == NULL) return NULL;
+    const ArenaText* k = arenaAt(at);
+    if (k != NULL) return textHolds(arenaBytes + k->at, at, resting) ? arenaBytes + k->at : NULL;
+    int table;
+    const u8* own = screenTable(&table);
+    if (own == NULL) return NULL;
+    int size = bytesAt(own, TABLE_BYTES);
+    uintptr_t offset = (uintptr_t)at - (uintptr_t)own;
+    if (size < 6 || offset < 6 || offset >= (uintptr_t)size) return NULL;
+    int first = rd16(own + 4), count = rd16(own) + 1, found = 0;
+    if (first > size) first = size;
+    for (int i = 0; i < count && 4 + 2 * i + 2 <= first; i++) { /* as gameTextLineAt */
+        int start = rd16(own + 4 + 2 * i);
+        if (start >= 6 && start < first) first = start;
+        if (start < 6 || start == found || start > (int)offset || !textHolds(own + start, at, resting)) continue;
+        if (found) return NULL; /* one line inside another, or at its end */
+        found = start;
+    }
+    return found ? own + found : NULL;
+}
+
+int gameTextWaits(const uint8_t* start, const uint8_t* at, int resting, int* before) {
+    int count = 0, closed = 0, size = bytesAt(start, 4096);
+    *before = 0;
+    for (int i = 0; i < size && start[i] != 0 && !closed;) {
+        int n = codeLength(start + i, size - i);
+        if (n == 0) break;
+        closed = codeCloses(start + i, size - i);
+        if (start[i] == 2 && i + 1 < size && start[i + 1] == 1) n = 2; /* the new line is the wait's */
+        int stops = closed || start[i] == 2;
+        i += n;
+        if (!stops) continue;
+        count++;
+        if (start + i < at || (start + i == at && !resting)) ++*before;
+    }
+    return count;
+}
+
+int gameTextLinesUnder(const uint8_t* start, int rows, int last) {
+    enum { LINES = 64, NAMES = 0x17F8 }; /* the escapes that print something: names, numbers */
+    uint8_t inked[LINES] = {0};
+    int line = 0, count = 0, size = bytesAt(start, 4096);
+    for (int i = 0; i < size && start[i] != 0 && start[i] != 3;) {
+        int c = start[i], next = i + 1 < size ? start[i + 1] : 0, n = 1, first, end;
+        if (c == 1) {
+            if (++line == LINES) return 0;
+        } else if (c == 2) { /* after the wait the window is empty */
+            memset(inked, 0, sizeof inked);
+            line = 0;
+            n = next == 1 ? 2 : 1;
+        } else if (c == 0x0F) {
+            n = gtEscapeLength(next);
+            if (n == 0 || next == 2 || next == 0x0D) break; /* never got past; closed */
+            if (next < 16 && (NAMES >> next & 1)) inked[line] = 1;
+        } else if (c == 0xFF && next == 0xFF) {
+            inked[line] = 1;
+            n = 2;
+        } else if (c >= 0x10 && i + 1 < size) {
+            const u16* g = textGlyph(start + i, &n);
+            if (g == NULL) break;
+            inked[line] |= gtGlyphInk(g, &first, &end) != 0;
+        }
+        i += n;
+    }
+    if (line >= rows) last += line + 1 - rows;
+    for (int k = last + 1; k <= line; k++) count += k >= 0 && inked[k];
+    return count;
+}
+
+int gameTextSourceIs(int c, const char* source) {
+    gameTextInit();
+    if (c < 0 || c >= GT_CATEGORIES) return 0;
+    switch (cfg.source[c]) {
+    case GT_SOURCE_DISC: return !strcmp(source, "disc");
+    case GT_SOURCE_OTHER: return !strcmp(source, "other");
+    case GT_SOURCE_IMAGE: return !strcmp(source, "image");
+    default: return !strncmp(source, "pack:", 5) && !strcmp(source + 5, cfg.pack[c]);
+    }
+}
+
 u8* pcGameTextString(u8* table, s32 index) {
     noticeDiscs();
     unsigned scope;
     u8* s = sourceString(table, index, &scope, 1);
-    return namedTableString(table, index, scope, s);
+    s = namedTableString(table, index, scope, s);
+    noteLine(table, index, s, scope);
+    return s;
 }
 
 u8* pcGameTextItemDescription(u8* table, s32 index, s32 member) {
@@ -2175,6 +2599,7 @@ u8* pcGameTextItemDescription(u8* table, s32 index, s32 member) {
 }
 
 s32 pcGameTextFitWidth(u8* table, s32 index, s32 width, s32 most) {
+    if (pcGameTextDiscDialogue()) return width;
     /* the table's first u16 is its last entry's number (getDialogParam0) */
     noticeDiscs();
     gtNamesSetDisc(namesRelease());
@@ -2225,8 +2650,9 @@ s32 pcGameTextBattleWindow(u8* table, s32 line, s32 width, s32 most, s32* rows) 
 }
 
 s32 pcGameTextWindowOverridesScript(u8* table, s32 index) {
+    if (pcGameTextDiscDialogue()) return 0;
     if (sourceUsed(GT_DIALOGUE) == GT_SOURCE_IMAGE) {
-        GtImage* im = textImage(currentDisc());
+        GtImage* im = sourceImage(sourceOf(GT_DIALOGUE), currentDisc());
         return (gtImageAtelierFrench(im) || gtImageJ2cChinese(im) || gtImageMegeraRussian(im)) &&
                pcGameTextWindow(table, index, 0) >= 0;
     }
@@ -2249,10 +2675,11 @@ u8* pcGameTextWorldPlaces(u8* table) {
 
 s32 pcGameTextTallWindows(s32 supplied) {
     if (!supplied) return discTallWindows;
-    return sourceUsed(GT_DIALOGUE) == GT_SOURCE_IMAGE && gtImageMegeraRussian(textImage(currentDisc()));
+    return sourceUsed(GT_DIALOGUE) == GT_SOURCE_IMAGE && gtImageMegeraRussian(sourceImage(sourceOf(GT_DIALOGUE), currentDisc()));
 }
 
 s32 pcGameTextWindow(u8* table, s32 index, s32 which) {
+    if (pcGameTextDiscDialogue()) return -1;
     int source = sourceUsed(GT_DIALOGUE);
     if (source == GT_SOURCE_DISC) return -1;
     FieldText* f = currentField(table);
@@ -2262,7 +2689,7 @@ s32 pcGameTextWindow(u8* table, s32 index, s32 which) {
     int v;
     int disc = table[rd16(table) * 2 + 6 + index * 2 + (which ? 1 : 0)];
     if (source == GT_SOURCE_OTHER || source == GT_SOURCE_IMAGE) {
-        SourceTable* s = fieldSource(f, source == GT_SOURCE_OTHER ? SRC_OTHER : SRC_IMAGE);
+        SourceTable* s = fieldSource(f, sourceOf(GT_DIALOGUE));
         if (s == NULL || s->wh == NULL || index >= s->table.count) return -1;
         /* only with its text: a text the source could not give keeps its size */
         codes = sourceText(s, index, -1);

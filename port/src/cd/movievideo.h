@@ -19,6 +19,7 @@
 
 enum { MOVIE_VIDEO_LANGUAGE, MOVIE_VIDEO_ORIGINAL, MOVIE_VIDEO_IMAGE };
 int movieVideoMode(void);
+void movieVideoStageMode(int mode);                            /* sets movie_video without saving */
 void movieVideoSetMode(int mode);                              /* saved */
 const char* movieVideoImage(int disc);                         /* movie_image<disc>, "" if none */
 void movieVideoSetImages(const char* disc1, const char* disc2); /* and mode image; saved */

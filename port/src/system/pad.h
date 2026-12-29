@@ -19,6 +19,9 @@
 #define PAD_INPUT_RIGHT_TRIGGER (-3)
 
 void padPartyChangeSample(unsigned buttons, int cameraInUse); /* port 1 once a vblank, before Select filtering */
+#define TURN_SPEED (2.2)    /* radians a second at full stick */
+#define TILT_SPEED (1.1)
+#define ZOOM_SPEED (0.9)    /* zoom factor change a second */
 void padCameraInput(float* turn, float* tilt, float* zoom, int* recenter); /* the free field camera's stick and keys (-1..1 times the speed below; recenter once) */
 void padCameraHold(int put); /* 0 keeps the sample, 1 puts it back, recenter included */
 /* The right-stick camera's settings (pad.c, settings.ini; F1 > Camera > Camera stick):
@@ -77,11 +80,19 @@ void padSessionWindow(int open);
 SDL_JoystickID* padMenuGamepads(int* count);
 typedef struct {
     bool down[PAD_BUTTONS];
-    float rightX, rightY;
+    float rightX, rightY, leftX, leftY;
     bool held; /* any physical button or trigger, only sampled when checking for release */
 } PadMenuInput;
 /* One navigation pass across the controllers allowed by the focus and session rules. */
 PadMenuInput padMenuInput(bool checkRelease);
+/* Photo mode keeps the left stick separate from the D-pad. Between vblanks
+ * use the menu's keys (by scancode) and controller sample without consuming
+ * the game's recentre or changing its camera, scripts or chord state. */
+PadMenuInput padPhotoInput(bool checkRelease);
+typedef struct {
+    float turn, tilt, zoom, right, up;
+} PadPhotoCamera;
+PadPhotoCamera padPhotoCamera(const PadMenuInput* pad, const bool* keys, bool zoomHeld);
 int padDeviceEvent(const SDL_Event* event); /* nonzero: this input belongs to the session window */
 /* SDL's event pump for what may run on the game's stack (the vblank, the settings menu, the Extras opened from
  * it): the SDL call alone runs on the thread's own stack (pad.c). Nothing else in port/src calls SDL's poll or

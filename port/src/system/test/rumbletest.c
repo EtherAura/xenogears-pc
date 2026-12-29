@@ -301,6 +301,27 @@ int main(void) {
     rumbleStopAll();
     CHECK(calls == before + 3);
 
+    /* Background input can still press Test while the window lacks focus. */
+    SDL_Gamepad* testPads[] = {withMotors, menuPad};
+    e.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    rumbleEvent(&e);
+    for (size_t i = 0; i < SDL_arraysize(testPads); i++) {
+        before = calls;
+        int sent = rumbleTest(testPads[i]);
+        CHECK(calls == before);
+        CHECK(sent == 0);
+        e.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+        rumbleEvent(&e);
+        CHECK(calls == before);
+        CHECK(rumbleTest(testPads[i]) == 1);
+        CHECK(calls == before + 1 && lastLarge == 0 && lastSmall == 65535);
+        e.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+        rumbleEvent(&e);
+        CHECK(calls == before + 2 && lastLarge == 0 && lastSmall == 0);
+    }
+    e.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+    rumbleEvent(&e);
+
     /* Forget the menu pad before closing it, even without a port. */
     before = calls;
     CHECK(rumbleTest(menuPad) == 1 && calls == before + 1 && lastSmall == 65535);

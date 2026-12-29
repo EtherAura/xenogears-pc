@@ -161,7 +161,8 @@ struct NpSession {
      * 0 bytes: none), and the other side's once connected; the check every
      * record from the other side passes before it is taken (the program's:
      * 0 when it may be used, else a reason 1..255 and the member's place,
-     * 0-2 or -1, in *member) */
+     * 0-2 or -1, in *member). The host's answer carries what npSetParty was
+     * given last: its check may still set it, knowing the joiner's */
     uint8_t party[NP_PARTY_MAX];
     int partyBytes;
     uint64_t partyHash;
@@ -245,10 +246,12 @@ void npTestCollectSettings(NpSession* s);
 void npTestApplySettings(const NpTerms* terms);
 #endif
 #if defined(PLATFORM_PC) && defined(XG_NETPLAY_PARTY_TEST)
+#include "card/heroes.h"
 /* The game's party checks and an end's status line (netplay.c), without a
  * live session. npTestSetCodes: the names' code table (XG_PARTY_CODE_TABLE
  * bytes), NULL for none. npTestCheckParty: checkParty, and the members it
- * noted. npTestStatusEnd: statusEnd's line for s->reason with the session as
+ * noted. npTestCheckFollowing: checkPartyAndFollow with `heroes`, and this
+ * side's party after it. npTestStatusEnd: statusEnd's line for s->reason with the session as
  * *with, to netplayMenuStatus (the test's own). */
 typedef struct {
     int roster, synchronized, battlingOnly, minigameOnly;
@@ -257,6 +260,8 @@ typedef struct {
 } NpTestEnd;
 void npTestSetCodes(const uint8_t* codes);
 int npTestCheckParty(NpSession* s, const uint8_t* record, int bytes, int* member, int checkedIds[3]);
+int npTestCheckFollowing(NpSession* s, const XgHeroLoadout* heroes, const uint8_t* record, int bytes, int* member,
+                         XgPartyRecord* mine);
 int npTestCheckRosterAgreement(NpSession* s, const uint8_t* data, int bytes, int* member);
 void npTestStatusEnd(const NpSession* s, const NpTestEnd* with);
 #endif

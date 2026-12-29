@@ -1529,6 +1529,7 @@ extern sBattleResultChar* battleResultCharWindows[3];
 #ifdef PLATFORM_PC
 #define BATTLE_MECHA_COUNT 38
 int pcVersusGearPartSlot(int owner, int part);
+void pcVersusGearHome(s32* translation, const sBattleVisualEntity* visual);
 #else
 #define BATTLE_MECHA_COUNT 32
 #endif

@@ -880,7 +880,9 @@ void main() {
         (bypassClip || ownsClip(wq, isTwin ? vWideTex : vClipMin, isTwin ? vWideEdge : vClipMax));
     write = write && (writeNative || writeWide);
 #endif
-#ifndef INTERLOCK
+// Adreno 642L/619 Vulkan 1.1 drivers refuse plain storage-image hi-res pipelines
+// that use discard (xg-1anmf); keep discard only on attachment-writing paths.
+#if defined(TILE_IMAGE) || defined(DIRECT)
     if (!write) discard;
 #endif
     bool semi = (mode & DRAW_SEMI) != 0u;
@@ -908,7 +910,7 @@ void main() {
         ivec2 cmin = ivec2(vClipMin & 0xFFFFu, vClipMin >> 16);
         ivec2 cmax = ivec2(vClipMax & 0xFFFFu, vClipMax >> 16);
         if (any(lessThan(q, cmin)) || any(greaterThan(q, cmax))) {
-#ifndef INTERLOCK
+#if defined(TILE_IMAGE) || defined(DIRECT)
             discard;
 #else
             write = false;
@@ -921,7 +923,13 @@ void main() {
         if (write && (mode & DRAW_FRINGE) != 0u && (imageLoad(DST, p).r & COVERED) != 0u)
             discard;
 #endif
+// Keep DRAW_TEXTURED and clear flat on plain/ordered paths so anisotropic
+        // filtering derivatives stay uniform on Adreno 642L/619 Vulkan 1.1 (xg-1anmf).
+#if defined(FUSED) || defined(INTERLOCK) || defined(TILE_IMAGE) || defined(DIRECT)
         if (write && (mode & DRAW_TEXTURED) != 0u) {
+#else
+        if ((mode & DRAW_TEXTURED) != 0u) {
+#endif
             // The texel in hi-res texel units (texel * N + sub-texel).
             ivec2 h = ivec2(floor(uvAt * float(n)));
             ivec2 lo = ivec2(int(vUVMin << 16) >> 16, int(vUVMin) >> 16);
@@ -1015,12 +1023,15 @@ void main() {
                 clear = (word & (MASK | 0xF8F8F8u)) == 0u;
             }
             if (clear) {
-#ifndef INTERLOCK
+#if defined(TILE_IMAGE) || defined(DIRECT)
                 discard;
 #else
                 write = false;
 #endif
-            } else {
+            }
+#if defined(INTERLOCK) || defined(TILE_IMAGE) || defined(DIRECT)
+            else {
+#endif
                 if ((word & MASK) == 0u && (mode & DRAW_FADE) == 0u) {
                     semi = false;
                 }
@@ -1038,7 +1049,9 @@ void main() {
                 } else {
                     front5 = (t5 * m) >> 7;
                 }
+#if defined(INTERLOCK) || defined(TILE_IMAGE) || defined(DIRECT)
             }
+#endif
         } else if (dithered || raw) {
 #ifdef XG_ANDROID_HIRES
             factor8 = c8;

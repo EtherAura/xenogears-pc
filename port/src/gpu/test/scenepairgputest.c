@@ -15,6 +15,7 @@
 #include "gpu/interpolation.h"
 #include "system/env.h"
 #include "system/photo.h"
+#include "system/settings.h"
 #include "system/speedup.h"
 #include "test/env.h"
 static int checks;
@@ -253,11 +254,13 @@ static int photoMeasures(void) {
         sceneHold(1);
         CHECK(sceneWalkOn);
         pcSceneLoaded();
+        if (i & 1) hiresPhoto(2);
         viewParams(&photo, 9, PC_SCENE_FOCUS_CENTRE, 4);
         CHECK(!photo.measureFocus && photo.centreX == 20 && photo.centreY == 16);
         CHECK(photo.dof.focus == 320); /* 120 -> 180 -> 320 */
         CHECK(photo.light.rangeOn && photo.light.rangeTarget == target);
-        CHECK(photo.light.rangeMeasure && photo.light.rangeGen == -1);
+        CHECK(photo.light.rangeMeasure == !(i & 1) && photo.light.rangeGen == -1);
+        if (i & 1) hiresPhoto(0);
         CHECK(photo.light.rangeSeq == game.light.rangeSeq && !photo.light.dustCount);
         sceneFocusMeasured(900);
         sceneWalkOn = 0;
@@ -284,6 +287,181 @@ static int photoMeasures(void) {
     sceneSetParticles(particles);
     sceneSetContrastKeep(keep);
     sceneSetLighting(lighting);
+    testVblank = 0;
+    pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);
+    sceneWalkBegin();
+    return 0;
+}
+
+/* One photo's own effects: each asks for what the same level as set does, in
+ * every picture, and nothing of it is left afterwards. */
+static void setEffect(const char* key, int level) {
+    if (!strcmp(key, "true_blacks")) sceneSetTrueBlacks(level);
+    else if (!strcmp(key, "film_grain_environments")) sceneSetFilmGrainEnvironments(level);
+    else if (!strcmp(key, "film_grain_characters")) sceneSetFilmGrainCharacters(level);
+    else sceneSetLevel(key, level);
+}
+
+static void roomParams(SceneParams* p, int room) {
+    memset(p, 0, sizeof *p);
+    viewParams(p, room, 120, 0);
+    p->light.rangeGen = p->light.rangeSeq = 0;
+}
+
+static int triedEffects(void) {
+    static const char* const keys[] = {
+        "depth_of_field", "tilt_shift", "bokeh", "lighting", "glow", "lamp_halos", "shadows", "lamp_shadows",
+        "cloud_shadows", "leaf_shadows", "light_shafts", "sun_glare", "fog", "color_grade", "vignette", "contrast_keep",
+        "true_blacks", "matte_environments", "matte_characters", "film_grain_environments", "film_grain_characters",
+        "metal_sheen", "water_glints", "reflections", "particles"};
+    SceneParams none, set, tried;
+    testVblank = 60;
+    for (size_t k = 0; k < SDL_arraysize(keys); k++) {
+        const char* key = keys[k];
+        int own = sceneLevelSetting(key), level = strcmp(key, "true_blacks") ? 3 : 2, room = -1;
+        if (!strcmp(key, "bokeh")) sceneSetDof(1); /* it needs a blur */
+        if (!strcmp(key, "contrast_keep")) sceneSetLighting(1); /* and this one any other effect */
+        do { /* some need a kind of room */
+            CHECK(++room < 730);
+            pcSceneLoaded();
+            setEffect(key, level);
+            roomParams(&set, room);
+            setEffect(key, own);
+            roomParams(&none, room);
+        } while (!memcmp(&none, &set, sizeof none));
+        unsigned settings = settingsRevision();
+        sceneHold(0);
+        testPhoto = 1;
+        sceneTryLevel(key, level);
+        for (int i = 0; i < 3; i++) {
+            sceneHold(1);
+            roomParams(&tried, room);
+            CHECK(!memcmp(&tried, &set, sizeof set));
+            CHECK(sceneTriedLevel(key) == level && sceneLevelSetting(key) == own);
+        }
+        sceneTryLevel(NULL, -1);
+        sceneHold(1);
+        testPhoto = 0;
+        CHECK(sceneTriedLevel(key) == -1 && sceneLevelSetting(key) == own && settingsRevision() == settings);
+        roomParams(&tried, room);
+        CHECK(!memcmp(&tried, &none, sizeof none));
+        sceneSetDof(0);
+        sceneSetLighting(0);
+    }
+    /* No such effect and no such level. A new moment starts from the settings. */
+    sceneHold(0);
+    static const struct { const char* key; int level; } wrong[] = {
+        {"no_such_effect", 1}, {"glow", 4}, {"glow", -2}, {"true_blacks", 3}, {"film_grain_characters", 5}};
+    for (size_t i = 0; i < SDL_arraysize(wrong); i++) {
+        sceneTryLevel(wrong[i].key, wrong[i].level);
+        CHECK(sceneTriedLevel(wrong[i].key) == -1);
+    }
+    sceneTryLevel("glow", 2);
+    CHECK(sceneTriedLevel("glow") == 2);
+    sceneHold(0);
+    CHECK(sceneTriedLevel("glow") == -1);
+    sceneHold(1);
+    CHECK(!sceneGlow() && !sceneTrySettling());
+    testVblank = 0;
+    pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);
+    sceneWalkBegin();
+    return 0;
+}
+
+/* One picture of the room, measured as `m`. */
+static void measured(SceneParams* p, const float m[RANGE_MEASURES]) {
+    viewParams(p, 7, 120, 0);
+    sceneRangeMeasured(m, (float[4]){0}, p->light.rangeGen, p->light.rangeSeq);
+}
+
+static int triedContrast(void) {
+    static const float bright[RANGE_MEASURES] = {0.1f, 0.9f, 0.5f, 1.0f, 0.35f, 0.8f};
+    int keep = sceneContrastKeep();
+    SceneParams game, next, photo, after;
+    sceneSetContrastKeep(3);
+    testVblank = 60;
+    for (int i = 0; i < 50; i++) measured(&game, contrast);
+    sceneHold(0);
+    sceneHold(1);
+    viewParams(&next, 7, 120, 0);
+    testPhoto = 1;
+    sceneHold(1);
+    viewParams(&photo, 7, 120, 0);
+    CHECK(photo.light.rangeTarget == game.light.rangeTarget && !sceneTrySettling());
+
+    /* It moves until it stands, also when another picture never lets it. */
+    int pictures = 0;
+    sceneTryLevel("glow", 3);
+    do {
+        sceneHold(1);
+        measured(&photo, bright);
+    } while (++pictures < 99 && sceneTrySettling());
+    CHECK(pictures > 3 && pictures < 40);
+    float target = photo.light.rangeTarget;
+    CHECK(fabsf(target - game.light.rangeTarget) > 0.1f);
+    for (int i = 0; i < 40; i++) {
+        sceneHold(1);
+        measured(&photo, bright);
+    }
+    CHECK(fabsf(photo.light.rangeTarget - target) < 0.05f);
+    target = photo.light.rangeTarget;
+    for (int i = 0; i < 40; i++) {
+        sceneHold(1);
+        measured(&photo, bright);
+    }
+    CHECK(fabsf(photo.light.rangeTarget - target) < 0.001f);
+    pictures = 0;
+    do {
+        sceneHold(1);
+        measured(&photo, pictures & 1 ? bright : contrast);
+    } while (++pictures < 99 && sceneTrySettling());
+    CHECK(pictures == 40);
+
+    /* A larger picture has the line as it is, though it was still moving. */
+    hiresPhoto(2);
+    sceneHold(1);
+    viewParams(&after, 7, 120, 0);
+    hiresPhoto(0);
+    CHECK(after.light.rangeMiddle == photo.light.rangeMiddle && !after.light.rangeMeasure);
+
+    /* The game goes on with its own line, and a late measure changes nothing. */
+    sceneTryLevel(NULL, -1);
+    sceneHold(1);
+    testPhoto = 0;
+    sceneRangeMeasured(bright, (float[4]){0}, photo.light.rangeGen, photo.light.rangeSeq);
+    viewParams(&after, 7, 120, 0);
+    CHECK(!memcmp(&after.light, &next.light, sizeof after.light));
+    viewParams(&after, 8, 120, 0);
+    CHECK(after.light.rangeGen != photo.light.rangeGen && !after.light.rangeOn);
+    sceneSetContrastKeep(keep);
+    testVblank = 0;
+    pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);
+    sceneWalkBegin();
+    return 0;
+}
+
+/* A blur that only the photo has is on the fighters at once. */
+static int triedBattle(void) {
+    int depth[BATTLE_FIGHTERS] = {200, 0, 0, 200}, battle = sceneDofBattle();
+    SceneParams p;
+    sceneSetDofBattle(1);
+    testVblank = 100;
+    pcScenePlace(PC_SCENE_BATTLE);
+    viewParams(&p, 0x10000, 300, 0);
+    sceneHold(0);
+    testPhoto = 1;
+    sceneTryLevel("depth_of_field", 2);
+    for (int i = 0; i < 2; i++) {
+        sceneHold(1);
+        CHECK(pcSceneBattleFocusWanted());
+        battleView(&p, 100, 9, depth, 300);
+        CHECK(p.dof.focus == 200 && p.dof.radius > 0);
+    }
+    sceneTryLevel(NULL, -1);
+    sceneHold(1);
+    testPhoto = 0;
+    CHECK(!pcSceneBattleFocusWanted());
+    sceneSetDofBattle(battle);
     testVblank = 0;
     pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);
     sceneWalkBegin();
@@ -408,9 +586,11 @@ static int heldPictures(void) {
 enum { WATER_EYE = 25, WATER_PIECES = 4, WATER_FOOT = 27 };
 static float waterDepth(int y) { return (float)(WATER_EYE * 40) / (float)(y - SIDE / 2); }
 static void waterPiece(int piece, int offset, int wide) {
+    /* Span the wide frame with the ground and pool so the 8x8 water map sees enough unobstructed
+     * wet samples (water > 0.3) for wallOverWater to light the wall beside the pool. */
     const struct { int x0, y0, x1, y1; float top, bottom; uint8_t rgb[3]; uint32_t mode; } pieces[WATER_PIECES] = {
-        {2, 19, 28, SIDE, waterDepth(19), waterDepth(SIDE), {110, 100, 80}, 0},
-        {4, 20, 26, 31, waterDepth(20) * SCENE_Z_WET, waterDepth(31) * SCENE_Z_WET, {20, 120, 220}, DRAW_SEMI},
+        {wide ? -offset : 0, 19, wide ? WIDTH - offset : SIDE, SIDE, waterDepth(19), waterDepth(SIDE), {110, 100, 80}, 0},
+        {wide ? 2 - offset : 2, 20, wide ? WIDTH - 2 - offset : SIDE - 2, 31, waterDepth(20) * SCENE_Z_WET, waterDepth(31) * SCENE_Z_WET, {20, 120, 220}, DRAW_SEMI},
         {6, 12, 12, 25, waterDepth(25), waterDepth(25), {130, 130, 130}, 0},
         {17, 16, 20, WATER_FOOT, -waterDepth(WATER_FOOT), -waterDepth(WATER_FOOT), {160, 128, 96}, 0}
     }, *p = &pieces[piece];
@@ -529,18 +709,56 @@ static int render(int n, int offset, int paired, int particles, int dust, int le
     return 0;
 }
 
-/* The general and specialized shaders must agree with independent draws (the light water throws has one). */
+/* The pictures that differed from the independent draws': one run names them all, then fails. */
+static int unequal;
+static int samePictures(int n, const Picture* want, const Picture* got, const char* scene, const char* what) {
+    int all = 0;
+    for (int wide = 0; wide < 2; wide++) {
+        const uint32_t *a = wide ? want->wide : want->narrow, *b = wide ? got->wide : got->narrow;
+        const int w = (wide ? WIDTH : SIDE) * n, count = w * SIDE * n;
+        int differ = 0, first = 0, upper = 0, most = 0;
+        for (int i = 0; i < count; i++) {
+            if (a[i] == b[i]) continue;
+            if (!differ++) first = i;
+            upper += (a[i] ^ b[i]) >> 24 != 0;
+            for (int c = 0; c < 24; c += 8) most = SDL_max(most, abs((int)(a[i] >> c & 255) - (int)(b[i] >> c & 255)));
+        }
+        if (differ) fprintf(stderr, "%s, %s, %s: %d of %d pixels differ, by up to %d, %d in the upper byte; %d,%d is %08x, not %08x\n",
+                            scene, wide ? "wide" : "narrow", what, differ, count, most, upper, first % w, first / w, b[first], a[first]);
+        all += differ;
+    }
+    return !all;
+}
+
+/* The general and specialized shaders must agree with independent draws (the light water throws has one). Where one does
+ * not: whether the shader with a single copy of the lighting math would, and whether the independent draws repeat. */
 static int compareLight(int n, int offset, int particles, int dust, int leaves, float water, float halos,
                         float lampShadows, int place, const Picture* reference, Picture* paired) {
     VkPipeline clear = vk.scene.lightClearPair, lampClear = vk.scene.lightLampClearPair;
+    char scene[160];
+    snprintf(scene, sizeof(scene), "%dx, colour %d, offset %d, particles %d, dust %d, leaves %d, water %g, halos %g, lamp shadows %g, place %d",
+             n, hiresColor(), offset, particles, dust, leaves, water, halos, lampShadows, place);
     for (int full = 0; full <= (water <= 0); ++full) {
         if (full) vk.scene.lightClearPair = vk.scene.lightLampClearPair = VK_NULL_HANDLE;
         CHECK(render(n, offset, 1, particles, dust, leaves, water, halos, lampShadows, place, paired) == 0);
-        vk.scene.lightClearPair = clear;
-        vk.scene.lightLampClearPair = lampClear;
-        CHECK(!memcmp(reference->narrow, paired->narrow, SIDE * SIDE * n * n * sizeof(uint32_t)));
-        CHECK(!memcmp(reference->wide, paired->wide, WIDTH * SIDE * n * n * sizeof(uint32_t)));
+        checks++;
+        if (samePictures(n, reference, paired, scene, full ? "without the clear shader" : "paired")) continue;
+        static Picture again;
+        VkPipeline pair = vk.scene.lightPair, lampPair = vk.scene.lightLampPair;
+        /* Without paired lighting there is no such shader: the same draws again. */
+        const char* once = vk.noLightPair ? "the same draws again" : "with one copy of the math";
+        unequal++;
+        vk.scene.lightPair = vk.scene.lightDustPair;
+        vk.scene.lightLampPair = vk.scene.lightLampDustPair;
+        CHECK(render(n, offset, 1, particles, dust, leaves, water, halos, lampShadows, place, &again) == 0);
+        vk.scene.lightPair = pair;
+        vk.scene.lightLampPair = lampPair;
+        if (samePictures(n, reference, &again, scene, once)) fprintf(stderr, "%s: equal %s\n", scene, once);
+        CHECK(render(n, offset, 0, particles, dust, leaves, water, halos, lampShadows, place, &again) == 0);
+        if (samePictures(n, reference, &again, scene, "independent again")) fprintf(stderr, "%s: the independent draws repeat\n", scene);
     }
+    vk.scene.lightClearPair = clear;
+    vk.scene.lightLampClearPair = lampClear;
     return 0;
 }
 
@@ -595,15 +813,23 @@ static int compare(int n, int color, int offset) {
         CHECK(render(n, offset, 0, 0, 0, 0, 1, 0, 0, 0, &reference) == 0);
         CHECK(compareLight(n, offset, 0, 0, 0, 1, 0, 0, 0, &reference, &paired) == 0);
         CHECK(render(n, offset, 0, 0, 0, 0, 0, 0, 0, 0, &reference) == 0);
-        /* Pool, wall, sprite. Probe the wall's lit half (x 9..11):
-         * the other half only caught the old lens's spread at 3x. */
+        /* Pool, wall, sprite: each must receive genuine water light (>= 8 RGB levels),
+         * not just a 1-LSB blur bleed from the nearby pool. */
         static const int lit[][2] = {{13, 22}, {9, 16}, {17, 22}};
         for (int i = 0; i < 3; i++) {
-            int differ = 0;
+            int differ = 0, maxDelta = 0;
             for (int y = lit[i][1] * n; y < (lit[i][1] + 5) * n; y++)
-                for (int x = lit[i][0] * n; x < (lit[i][0] + 3) * n; x++)
-                    differ += reference.narrow[y * SIDE * n + x] != paired.narrow[y * SIDE * n + x];
-            CHECK(differ > 0);
+                for (int x = lit[i][0] * n; x < (lit[i][0] + 3) * n; x++) {
+                    uint32_t a = reference.narrow[y * SIDE * n + x], b = paired.narrow[y * SIDE * n + x];
+                    if (a != b) {
+                        differ++;
+                        for (int c = 0; c < 24; c += 8) {
+                            int d = abs((int)((a >> c) & 255) - (int)((b >> c) & 255));
+                            if (d > maxDelta) maxDelta = d;
+                        }
+                    }
+                }
+            CHECK(differ > 0 && maxDelta >= 8);
         }
     }
     return 0;
@@ -1475,6 +1701,9 @@ int main(void) {
     CHECK(photoMeasures() == 0);
     CHECK(battleFocus() == 0);
     CHECK(battleReach() == 0);
+    CHECK(triedEffects() == 0);
+    CHECK(triedContrast() == 0);
+    CHECK(triedBattle() == 0);
     puts("Scene photo focus and contrast readbacks passed");
     CHECK(gpuInit(NULL));
     gvkWideTouch(639);
@@ -1500,10 +1729,24 @@ int main(void) {
         CHECK(captureImages(10, 0, 224) == 0);
         if (vk.earlyCapture && vk.splitCapture) CHECK(captureImages(10, 1, 224) == 0);
     }
-    CHECK(vk.scene.lightPair != VK_NULL_HANDLE);
-    CHECK(vk.scene.lightClearPair != VK_NULL_HANDLE);
-    CHECK(vk.scene.lightDustPair != VK_NULL_HANDLE);
-    CHECK(vk.scene.lightWaterPair != VK_NULL_HANDLE);
+    if (vk.noLightPair) {
+        /* No shader that lights both views at once is there, so every picture below is lit one view at a time. */
+        CHECK(!vk.scene.lightPair && !vk.scene.lightClearPair && !vk.scene.lightDustPair && !vk.scene.lightWaterPair);
+        CHECK(!vk.scene.lightLampPair && !vk.scene.lightLampClearPair && !vk.scene.lightLampDustPair && !vk.scene.lightWaterLampPair);
+        CHECK(vk.scene.lightLampComposite && vk.scene.lightWaterLamp);
+        /* The blur, the particles and the film still draw both. */
+        CHECK(vk.scene.dofPair && vk.scene.particlePair && vk.scene.particlePairPlace && vk.scene.filmPair);
+    } else {
+        CHECK(vk.scene.lightPair != VK_NULL_HANDLE);
+        CHECK(vk.scene.lightClearPair != VK_NULL_HANDLE);
+        CHECK(vk.scene.lightDustPair != VK_NULL_HANDLE);
+        CHECK(vk.scene.lightWaterPair != VK_NULL_HANDLE);
+        /* Missing lamp pipelines can silently turn a paired draw into two independent draws. */
+        CHECK((vk.scene.lightLampPair == VK_NULL_HANDLE) == vk.lampPairOnce);
+        CHECK(vk.scene.lightLampComposite && vk.scene.lightLampDustPair && vk.scene.lightLampClearPair);
+        CHECK(vk.scene.lightWaterLamp && vk.scene.lightWaterLampPair);
+    }
+    for (int k = 0; k < LAMP_PASS_COUNT; ++k) CHECK(vk.scene.lamp[k] != VK_NULL_HANDLE);
     /* Before the first blur makes its images, then with them. */
     CHECK(coverScene(2, HIRES_COLOR_TRUE) == 0);
     CHECK(compare(4, HIRES_COLOR_TRUE, MARGIN) == 0);
@@ -1518,6 +1761,7 @@ int main(void) {
     CHECK(compare(3, HIRES_COLOR_TRUE, MARGIN) == 0);
     CHECK(compare(3, HIRES_COLOR_DITHER_1X, MARGIN) == 0);
     CHECK(compare(3, HIRES_COLOR_DITHER_HI, MARGIN - 1) == 0); /* phases differ */
+    CHECK(!unequal);
     CHECK(blurTiles() == 0);
     CHECK(depthRamp() == 0);
     CHECK(ditherRamp() == 0);
@@ -1528,7 +1772,7 @@ int main(void) {
     CHECK(worldClouds() == 0);
     CHECK(filmAndMsaaPair() == 0);
     /* The 12x VRAM images need a device with enough memory and extent. */
-    if (envTestFlag("XG_TEST_SCENE_12X")) CHECK(compare(12, HIRES_COLOR_TRUE, MARGIN) == 0);
+    if (envTestFlag("XG_TEST_SCENE_12X")) CHECK(compare(12, HIRES_COLOR_TRUE, MARGIN) == 0 && !unequal);
     CHECK(coverBetween(directory) == 0);
 #ifdef __ANDROID__
     SDL_free(directory);

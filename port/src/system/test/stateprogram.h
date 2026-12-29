@@ -258,6 +258,19 @@ static void progRange(ProgState* st, uint64_t at, uint32_t type, int32_t count) 
     progPut(r + 20 + 16 * n, (uint32_t)count, 4);
 }
 
+/* The memory as shrinkAllocation leaves it: a file's block cut to 20 bytes, two Pairs made behind the cut, the free rest
+ * up to the end. Between the cut and the end each place is 4 bytes past a multiple of 8. `off` and `end` put the
+ * Pairs and the end so many bytes further than they belong. */
+enum { CUT_PAIRS = BLOCK + 20 + 16, CUT_REST = CUT_PAIRS + 32 + 16, CUT_LAST = CUT_REST + 28 + 16 };
+
+static void progCut(ProgState* st, int off, int end) {
+    memset(st->heap, 0, HEAP_SIZE);
+    progBlock(st, BLOCK - 16, 20 + off, 4, 0);
+    progBlock(st, CUT_PAIRS + off - 16, 32, 4, PAIR);
+    progBlock(st, CUT_REST + off - 16, 28 + end, 0, 0);
+    if (CUT_LAST + off + end <= HEAP_SIZE) progEnd(st, CUT_LAST + off + end - 16);
+}
+
 /* A state with nothing wrong with it, at safe point 5: two heap blocks (the first of `type`), one sound block, the
  * platform's parts. */
 static void progSound(ProgState* st, uint32_t type) {

@@ -19,6 +19,10 @@ void pcGameTextInit(void);
  * running font's codes; NULL: the table's own. */
 u8* pcGameTextString(u8* table, s32 index);
 
+/* Online, the game waits for dialogue including any names inserted as it prints.
+ * Labels printed in one pass keep the player's language. */
+int pcGameTextDiscDialogue(void);
+
 /* Display spelling of a party member. The stored name is never modified. */
 u8* pcGameTextPartyName(s32 member, u8* saved);
 
@@ -107,6 +111,19 @@ extern int pcGameTextWrapOn;
 /* A window (DialogWindow18) starts printing `text` (the queue's next text,
  * renderString's): proportional when it is such a pack's. */
 void pcGameTextBegin(const void* window, const u8* text);
+
+/* Weak for callers only (as pc_backlog.h): gametext.c defines PC_GAMETEXT_DEFINE
+ * so Windows LTO keeps the strong definition. */
+#ifdef PC_GAMETEXT_DEFINE
+#define PC_GAMETEXT_WEAK
+#else
+#define PC_GAMETEXT_WEAK __attribute__((weak))
+#endif
+
+/* Record the table (0: room, 1: battle event, 2: world map) and script line
+ * opened in `window` at `text` so shared offsets and identical pack entries
+ * keep their own line. */
+void pcGameTextWindowLine(const void* window, const u8* text, s32 table, s32 line) PC_GAMETEXT_WEAK;
 
 /* A grown pack window: move a fitting word to the next line at whitespace.
  * Updates text/cursor and returns 1 when the printer should advance its line. */

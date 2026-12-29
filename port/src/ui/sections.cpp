@@ -31,6 +31,7 @@ extern "C" void pcFirstPersonNavigationSet(int on);
 #include "imgui.h"
 #include "wrapped.h"
 #include "imgui_internal.h" // FocusItem: the browser's cursor on its first entry
+#include "all_effects.h"
 #include "browse_path.h"
 #include "buildrev.h"
 #include "diagnostics.h"
@@ -68,6 +69,7 @@ extern "C" {
 #include "system/perfectworks.h"
 #include "system/perfectworks_internal.h"
 #include "system/pad.h"
+#include "system/photo.h"
 #include "system/release.h"
 #include "system/secondscreen.h"
 #include "system/settings.h"
@@ -1493,7 +1495,7 @@ void enhancedEngineRow(const char* about) {
     if (engineThis() == ENGINE_ENHANCED || !row("Engine", nullptr, opt::SIMPLE | opt::PAGE_ONLY)) return;
     const bool there = engineExecutable(ENGINE_ENHANCED) != nullptr;
     const bool chosen = there && engineSetting() == ENGINE_ENHANCED;
-    const bool game = lookAvailable(), online = netplayActive() != 0, asks = game && !online;
+    const bool game = lookAvailable(), online = netplayBusy() != 0, asks = game && !online;
     char state[160];
     snprintf(state, sizeof state, "%s%s", tr(engineTitle(chosen ? ENGINE_ENHANCED : ENGINE_ORIGINAL)),
              chosen && game ? tr(" (at the next launch)") : "");
@@ -1522,22 +1524,6 @@ void enhancedEngineRow(const char* about) {
 
 // ---- Effects (HD-2D scene lighting, depth of field and atmosphere: gpu/scene.c) --------
 
-// All effects' level: that of every effect with an Off/Subtle/Medium/Strong level, the vignette set one
-// step lighter at Medium and Strong (-1: they differ).
-int vignetteFor(int level) { return level == 0 ? 0 : level == 3 ? 2 : 1; }
-
-int allEffectsLevel() {
-    static const char* const core[] = {"depth_of_field", "tilt_shift", "lighting", "glow", "lamp_halos",
-                                       "shadows", "lamp_shadows", "cloud_shadows", "leaf_shadows", "light_shafts",
-                                       "sun_glare", "fog", "color_grade", "contrast_keep", "bokeh", "metal_sheen",
-                                       "water_glints", "particles"};
-    int matched = sceneLevelSetting(core[0]);
-    for (const char* key : core) {
-        if (sceneLevelSetting(key) != matched) return -1;
-    }
-    return sceneLevelSetting("vignette") == vignetteFor(matched) ? matched : -1;
-}
-
 void effectsSection() {
     opt::beginPage("effects", EFFECTS);
     opt::categories(); // its groups listed, one opened at a time
@@ -1559,40 +1545,20 @@ void effectsSection() {
 
     // Quick preset row at the top of Effects so players can switch the whole HD-2D stack in one click.
     opt::group(N_("HD-2D preset"));
-    const int matched = allEffectsLevel();
-    if (opt::previewing())
-        opt::mainValue(tr(matched >= 0 && matched < IM_COUNTOF(levels) ? levels[matched] : N_("Custom")),
-                       "depth_of_field tilt_shift lighting glow lamp_halos shadows lamp_shadows cloud_shadows "
-                       "leaf_shadows light_shafts sun_glare fog color_grade vignette contrast_keep bokeh metal_sheen "
-                       "water_glints particles");
+    const int matched = allEffectsLevel(sceneLevelSetting);
+    if (opt::previewing()) {
+        std::string keys;
+        for (const char* key : allEffects) keys += std::string(key) + " ";
+        opt::mainValue(tr(matched >= 0 && matched < IM_COUNTOF(levels) ? levels[matched] : N_("Custom")), keys.c_str());
+    }
     enhancedEngineRow(drawnBy);
     if (row("All effects", nullptr, opt::ENHANCED | opt::SIMPLE)) {
         skin::setRowChanged(matched != 0); // (no setting of its own to mark: they are Off by default)
         ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
         int chosen = choice("##all_effects", levels, IM_COUNTOF(levels), matched);
         ImGui::EndDisabled();
-        if (chosen >= 0 && chosen != matched) {
-            sceneSetDof(chosen);
-            sceneSetTiltShift(chosen);
-            sceneSetLighting(chosen);
-            sceneSetGlow(chosen);
-            sceneSetLampHalos(chosen);
-            sceneSetShadows(chosen);
-            sceneSetLampShadows(chosen);
-            sceneSetCloudShadows(chosen);
-            sceneSetLeafShadows(chosen);
-            sceneSetLightShafts(chosen);
-            sceneSetSunGlare(chosen);
-            sceneSetFog(chosen);
-            sceneSetGrade(chosen);
-            sceneSetVignette(vignetteFor(chosen));
-            sceneSetContrastKeep(chosen);
-            sceneSetBokeh(chosen);
-            sceneSetMetalSheen(chosen);
-            sceneSetWaterGlints(chosen);
-            sceneSetParticles(chosen);
-            settingsSave();
-        }
+        if (chosen >= 0 && chosen != matched)
+            for (const char* key : allEffects) sceneSetLevel(key, allEffectsSets(key, chosen));
         hint("Sets every HD-2D effect together (depth of field, tilt-shift, lighting, glow, lamp halos, shadows, "
              "lamp shadows, cloud shadows, leaf shadows, light shafts, sun glare, fog, colour grade, vignette, keep "
              "contrast, bokeh, metal sheen, water glints and particles). Each effect has its own row in the other "
@@ -2126,6 +2092,7 @@ void audioSection() {
     }
 
     opt::specRow("binaural_headphones");
+    opt::specRow("battle_music");
 
     if (opt::settingRow("audio_latency")) {
         audioSlider("##latency", "audio_latency", 40, 10, 250, 5);
@@ -2703,6 +2670,7 @@ void controlsSection() {
     }
     opt::specRow("auto_run");
     opt::specRow("equip_pages");
+    opt::specRow("menu_comfort");
     opt::specRow("party_change_anywhere");
     if (row("Controller profile")) {
         const int profile = padProfilePort();
@@ -2836,10 +2804,10 @@ void cameraSection() {
     opt::group(NC_("camera", "View"));
     if (opt::previewing())
         opt::mainValue(tr(pcFreeCameraEnabled() ? N_("Free camera") : pcBattleCameraMode() ? N_("Battle camera")
-                          : pcFirstPersonEnabled() ? N_("First-person look") : N_("Off")),
-                       "free_camera battle_camera first_person_look");
+                          : pcFirstPersonEnabled() ? N_("First-person look") : photoModeOn() ? N_("Photo mode") : N_("Off")),
+                       "free_camera battle_camera first_person_look photo_mode");
     enhancedEngineRow(N_("The Original engine is running: Battle camera works, Free camera on the world map only, "
-                         "and the other rows of View need the Enhanced engine."));
+                         "and Photo mode within the game's camera limits. The other rows of View need the Enhanced engine."));
     const char* const stickHint =
         N_("By touch: the touch pad's Buttons and sticks layout (Controls > Touch pad); its right stick is the camera's.");
     if (opt::specRow("free_camera") && touchRowsWanted()) hint(stickHint);
@@ -2848,6 +2816,9 @@ void cameraSection() {
     if (opt::specRow("first_person_look") && touchRowsWanted())
         hint("By touch: the eye beside the touch pad's right stick (the Buttons and sticks layout).");
     opt::specRow("first_person_navigation");
+    opt::specRow("photo_mode");
+    if (opt::specRow("photo_size", !photoModeOn()) && photoScreenOnly())
+        hint("%s: %s", tr("Photo size"), tr("Screen size"));
 
     opt::group(N_("Camera stick"));
     opt::mainValue(""); // (none of them speaks for the others: Defaults, or how many changed)
@@ -2936,26 +2907,49 @@ void hotkeysSection() {
     }
     opt::group(N_("In the game"));
     if (row("Shortcuts", nullptr, opt::SIMPLE)) {
-        const HotkeyLabel shaderNext = hotkeyLabel(parseHotkey(settingsGet("present_shader_next_key"), "Shift+F5"));
-        const HotkeyLabel shaderPrev = hotkeyLabel(parseHotkey(settingsGet("present_shader_prev_key"), "Ctrl+F5"));
-        const HotkeyLabel overlayKey = hotkeyLabel(parseHotkey(settingsGet("perf_overlay_key"), "F10"));
-        const HotkeyLabel logKey = hotkeyLabel(parseHotkey(settingsGet("perf_log_key"), "Shift+F10"));
-        const HotkeyLabel compareKey = hotkeyLabel(parseHotkey(settingsGet("effects_compare_key"), "Shift+F12"));
-        const HotkeyLabel abKey = hotkeyLabel(parseHotkey(settingsGet("replacements_ab_key"), "F12"));
-        const HotkeyLabel speedKey = hotkeyLabel(parseHotkey(settingsGet("speed_key"), "Space"));
-        const Hotkey battleSpeedHk = parseHotkey(settingsGet("battle_speed_key"), "Tab");
-        const Hotkey fieldSpeedHk = parseHotkey(settingsGet("field_speed_key"), "Tab");
-        char shaderKeys[280], battleSpeedKeys[160], fieldSpeedKeys[160], camKeys[128];
-        snprintf(shaderKeys, sizeof shaderKeys, "%s, %s", shaderNext.text, shaderPrev.text);
-        if (battleSpeedHk.key != SDL_SCANCODE_UNKNOWN)
-            snprintf(battleSpeedKeys, sizeof battleSpeedKeys, "%s, Select+R2", hotkeyLabel(battleSpeedHk).text);
-        else
-            snprintf(battleSpeedKeys, sizeof battleSpeedKeys, "Select+R2");
-        if (fieldSpeedHk.key != SDL_SCANCODE_UNKNOWN)
-            snprintf(fieldSpeedKeys, sizeof fieldSpeedKeys, "%s, Select+R2", hotkeyLabel(fieldSpeedHk).text);
-        else
-            snprintf(fieldSpeedKeys, sizeof fieldSpeedKeys, "Select+R2");
-        snprintf(camKeys, sizeof camKeys, "J/L, I/K, U/O, %s", trc("key", "Home"));
+        const Hotkey shaderNextHk = parseHotkey(settingsGet("present_shader_next_key"), "Shift+F5");
+        const Hotkey shaderPrevHk = parseHotkey(settingsGet("present_shader_prev_key"), "Ctrl+F5");
+        const Hotkey overlayHk = parseHotkey(settingsGet("perf_overlay_key"), "F10");
+        const Hotkey logHk = parseHotkey(settingsGet("perf_log_key"), "Shift+F10");
+        const Hotkey compareHk = parseHotkey(settingsGet("effects_compare_key"), "Shift+F12");
+        const Hotkey abHk = parseHotkey(settingsGet("replacements_ab_key"), "F12");
+        const Hotkey speedHk = parseHotkey(settingsGet("speed_key"), "Space");
+        const HotkeyLabel overlayKey = hotkeyLabel(overlayHk);
+        const HotkeyLabel logKey = hotkeyLabel(logHk);
+        const HotkeyLabel compareKey = hotkeyLabel(compareHk);
+        const HotkeyLabel abKey = hotkeyLabel(abHk);
+        const HotkeyLabel speedKey = hotkeyLabel(speedHk);
+        const bool speedActive = speedHk.key != SDL_SCANCODE_UNKNOWN && speedHk.key != SDL_SCANCODE_F1 &&
+                                 speedHk.key != SDL_SCANCODE_AC_BACK && !padKeyBound(speedHk.key);
+        const auto battleSpeedKeys = controlKeysText("battle_speed_key", "battle_speed_button", "Tab", 0x0102);
+        const auto fieldSpeedKeys = controlKeysText("field_speed_key", "field_speed_button", "Tab", 0x0102);
+        const auto secondKeys = controlKeysText("text_second_key", "text_second_button", "T", 0x0002, true);
+        const auto swapKeys = controlKeysText("text_swap_key", "text_swap_button", "Ctrl+T", CONTROL_SWAP, true);
+        std::string shaderKeys;
+        if (shaderNextHk.key != SDL_SCANCODE_UNKNOWN) shaderKeys = hotkeyLabel(shaderNextHk).text;
+        if (shaderPrevHk.key != SDL_SCANCODE_UNKNOWN) {
+            if (!shaderKeys.empty()) shaderKeys += ", ";
+            shaderKeys += hotkeyLabel(shaderPrevHk).text;
+        }
+        std::string camKeys;
+        auto addCam = [&](const char* text) {
+            if (!camKeys.empty()) camKeys += ", ";
+            camKeys += text;
+        };
+        auto addCamPair = [&](SDL_Scancode a, const char* na, SDL_Scancode b, const char* nb, const char* both) {
+            const bool ua = !padKeyBound(a), ub = !padKeyBound(b);
+            if (ua && ub) addCam(both);
+            else if (ua) addCam(na);
+            else if (ub) addCam(nb);
+        };
+        addCamPair(SDL_SCANCODE_J, "J", SDL_SCANCODE_L, "L", "J/L");
+        addCamPair(SDL_SCANCODE_I, "I", SDL_SCANCODE_K, "K", "I/K");
+        addCamPair(SDL_SCANCODE_U, "U", SDL_SCANCODE_O, "O", "U/O");
+        if (!padKeyBound(SDL_SCANCODE_HOME)) addCam(trc("key", "Home"));
+        const char* rewindKeys = padKeyBound(SDL_SCANCODE_R) ? "F10, Select+L2" : "R, Select+L2";
+        const char* backlogKeys = padKeyBound(SDL_SCANCODE_H) ? "Select+Square" : "H, Select+Square";
+        const char* photoKeys = padKeyBound(SDL_SCANCODE_P) ? "Select+Circle" : "P, Select+Circle";
+        const char* firstPersonKeys = padKeyBound(SDL_SCANCODE_V) ? "L2+L3" : "V, L2+L3";
         std::vector<std::pair<const char*, const char*>> gameKeys = {
             {"F2", N_("swap discs (when the game asks for one)")},
             {"Shift+F2", N_("save a diagnostic ZIP: your system and settings, without logs")},
@@ -2963,38 +2957,56 @@ void hotkeysSection() {
             {"F4", N_("scale: fit, integer, stretch")},
             {"Shift+F4", N_("resolution: exact 1x, or back to the upscaled choice (auto at first)")},
             {"F5", N_("filter: nearest, linear, sharp, bicubic, xbr")},
-            {shaderKeys, N_("the next and the previous shader preset in the shader folder")},
-            {"F6", N_("wide fill: bars, zoom, blur")},
-            {"F7", N_("save a state to the selected slot")},
-            {"Shift+F7", N_("undo the last save over a slot")},
-            {"F8", N_("load the selected slot's state")},
-            {"Shift+F8", N_("undo the last load")},
-            {"F9, Shift+F9", N_("the next and the previous save state slot")},
-            {"Select+R1, Select+L1", N_("save a state to the selected slot, and load it (Save states > Save state buttons on)")},
-            {"R, Select+L2", N_("held: rewind (Save states > Rewind on)")},
-            {overlayKey.text, N_("performance overlay")},
-            {logKey.text, N_("start or stop the performance log")},
-            {abKey.text, N_("replacements A/B: the original art shown in place")},
-            {"F11, Alt+Enter", N_("fullscreen")},
-            {"Start+Select+L1+R1", N_("the game's own soft reset")},
-            {speedKey.text, N_("toggle Battle speed and Field speed together")},
-            {battleSpeedKeys, N_("in a battle: battle speed 1x, 2x, 4x (Gameplay > Battle speed on)")},
-            {fieldSpeedKeys, N_("on the field and the world map: field speed 1x, 2x, 4x (Gameplay > Field speed on)")},
-            {"H, Select+Square", N_("the dialogue backlog: the text shown so far (Language & text > Dialogue backlog on)")},
         };
+        if (!shaderKeys.empty())
+            gameKeys.push_back({shaderKeys.c_str(), N_("the next and the previous shader preset in the shader folder")});
+        gameKeys.push_back({"F6", N_("wide fill: bars, zoom, blur")});
+        gameKeys.push_back({"F7", N_("save a state to the selected slot")});
+        gameKeys.push_back({"Shift+F7", N_("undo the last save over a slot")});
+        gameKeys.push_back({"F8", N_("load the selected slot's state")});
+        gameKeys.push_back({"Shift+F8", N_("undo the last load")});
+        gameKeys.push_back({"F9, Shift+F9", N_("the next and the previous save state slot")});
+        gameKeys.push_back({"Select+R1, Select+L1", N_("save a state to the selected slot, and load it (Save states > Save state buttons on)")});
+        gameKeys.push_back({rewindKeys, N_("held: rewind (Save states > Rewind on)")});
+        if (overlayHk.key != SDL_SCANCODE_UNKNOWN)
+            gameKeys.push_back({overlayKey.text, N_("performance overlay")});
+        if (logHk.key != SDL_SCANCODE_UNKNOWN)
+            gameKeys.push_back({logKey.text, N_("start or stop the performance log")});
+        if (abHk.key != SDL_SCANCODE_UNKNOWN)
+            gameKeys.push_back({abKey.text, N_("replacements A/B: the original art shown in place")});
+        gameKeys.push_back({"F11, Alt+Enter", N_("fullscreen")});
+        gameKeys.push_back({"Start+Select+L1+R1", N_("the game's own soft reset")});
+        if (speedActive)
+            gameKeys.push_back({speedKey.text, N_("toggle Battle speed and Field speed together")});
+        if (!battleSpeedKeys.empty())
+            gameKeys.push_back({battleSpeedKeys.c_str(), N_("in a battle: battle speed 1x, 2x, 4x (Gameplay > Battle speed on)")});
+        if (!fieldSpeedKeys.empty())
+            gameKeys.push_back({fieldSpeedKeys.c_str(), N_("on the field and the world map: field speed 1x, 2x, 4x (Gameplay > Field speed on)")});
+        gameKeys.push_back({"Square", N_("in the game's own menu: sort the items, take the strongest weapon (Controls > Comfort buttons on)")});
+        gameKeys.push_back({backlogKeys, N_("the dialogue backlog: the text shown so far (Language & text > Dialogue backlog on)")});
+        gameKeys.push_back({photoKeys, N_("photo mode (Camera > Photo mode on)")});
+        if (!secondKeys.empty())
+            gameKeys.push_back({secondKeys.c_str(), N_("held, while somebody speaks: the line in the second language")});
+        if (!swapKeys.empty())
+            gameKeys.push_back({swapKeys.c_str(), N_("swap the two languages (Second language on)")});
         if (engineThis() == ENGINE_ENHANCED) {
-            gameKeys.push_back({compareKey.text, N_("hold to hide scene effects")});
-            gameKeys.push_back({"V, L2+L3", N_("first-person look (Camera > View > First-person look on)")});
+            if (compareHk.key != SDL_SCANCODE_UNKNOWN)
+                gameKeys.push_back({compareKey.text, N_("hold to hide scene effects")});
+            gameKeys.push_back({firstPersonKeys, N_("first-person look (Camera > View > First-person look on)")});
         }
-        gameKeys.push_back({camKeys, engineThis() == ENGINE_ENHANCED
-            ? N_("turn, tilt, zoom and return to the game's view (Camera > View > Free camera or Battle camera)")
-            : N_("turn, tilt, zoom and return to the game's view in battles (Camera > View > Battle camera)")});
+        if (!camKeys.empty()) {
+            gameKeys.push_back({camKeys.c_str(), engineThis() == ENGINE_ENHANCED
+                ? N_("turn, tilt, zoom and return to the game's view (Camera > View > Free camera or Battle camera)")
+                : N_("turn, tilt, zoom and return to the game's view in battles (Camera > View > Battle camera)")});
+        }
         gameKeys.push_back({"L2, R3", N_("hold L2 and move the right stick up or down to zoom. R3 resets the view.")});
         drawHotkeyTable("game_hotkeys", gameKeys);
         ImGui::Dummy(ImVec2(0, 4 * scale()));
         ImGui::PushStyleColor(ImGuiCol_Text, skin::textHint);
         wrappedText(tr("Some of these keys can be changed in settings.ini: %s."),
-                    "speed_key, battle_speed_key, field_speed_key, present_shader_next_key, present_shader_prev_key, "
+                    "speed_key, battle_speed_key, battle_speed_button, field_speed_key, field_speed_button, "
+                    "text_second_key, text_second_button, text_swap_key, text_swap_button, "
+                    "present_shader_next_key, present_shader_prev_key, "
                     "perf_overlay_key, perf_log_key, replacements_ab_key, effects_compare_key");
         ImGui::PopStyleColor();
         hint("Hotkeys and button chords that work while the game runs.");
@@ -3530,6 +3542,8 @@ void battlesSection() {
 
     opt::group(N_("In battle"), opt::NO_MAIN);
     opt::specRow("enemy_info");
+    opt::specRow("turn_order");
+    opt::specRow("turn_order_count", pcGameplayTurnOrderMode() == GAMEPLAY_TURN_ORDER_OFF);
     if (opt::settingRow("deathblow_learning")) {
         int practice = pcGameplayDeathblowLearning();
         ImGui::SetNextItemWidth(sliderWidth());
@@ -3540,6 +3554,7 @@ void battlesSection() {
              "Deathblows are still learned after a battle, at their original levels and in their original order.");
         overrideNote("deathblow_learning");
     }
+    opt::specRow("deathblow_hints", pcGameplayDeathblowLearning() == 0);
     opt::specRow("uninterrupted_combos");
     opt::specRow("disable_battle_flashes");
 
@@ -3637,7 +3652,7 @@ void engineRow(int* engine) {
             warning("The %s engine's executable was not found beside this one (%s).", tr(engineTitle(*engine)),
                     *engine == ENGINE_ENHANCED ? "xenogears-enhanced" : "xenogears");
 #endif
-        } else if (netplayActive()) {
+        } else if (netplayBusy()) {
             warning("Saved for the next launch."); // (no button: a restart would end the online session)
         } else {
             warning("Saved for the next launch.");
@@ -4215,7 +4230,7 @@ void settingsModeRow() {
 // The first setup again: the game starts again with it. Not in an online session, and not on the setup screen or
 // before a game, which have its pages themselves.
 void setupAgainRow() {
-    if (!lookAvailable() || netplayActive() || engineExecutable(engineThis()) == nullptr) return;
+    if (!lookAvailable() || netplayBusy() || engineExecutable(engineThis()) == nullptr) return;
     if (!row("Setup", nullptr, opt::SIMPLE)) return;
     if (opt::actionRow({{tr("Run the setup again...")}}) == 0) ImGui::OpenPopup("##setup-question");
     if (beginModal("##setup-question")) {

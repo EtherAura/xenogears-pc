@@ -170,6 +170,8 @@ typedef struct {
  *   isOpen    1 while it is open: every picture is then presented anew (the
  *             compositor's copy is not kept), with no HDR highlights
  *   shutdown  its end, before the device's
+ *   recordPicture  record's place in a saved picture (gpuPictureTake), at
+ *             whatever size that has: only what the player wants in the file
  * Drawn in the order added; shut down in the reverse order. At most
  * GPU_OVERLAYS; the struct is kept, not copied. */
 typedef struct {
@@ -177,6 +179,7 @@ typedef struct {
     void (*record)(void* cmd, int w, int h, int format, const int* movieRect);
     int (*isOpen)(void);
     void (*shutdown)(void);
+    void (*recordPicture)(void* cmd, int w, int h, int format);
 } GpuOverlay;
 #define GPU_OVERLAYS 4
 void gpuOverlayAdd(const GpuOverlay* overlay);
@@ -218,12 +221,26 @@ void gpuPresentMenu(const char* shot);
  * menu has already invalidated smooth motion's captured pictures. */
 void gpuPauseMemory(int paused, int menu);
 #ifdef PSYQ_H /* DISPENV is an anonymous typedef in the game's header */
+void gpuSelectDrawn(DISPENV* shows); /* as below, without showing it */
 void gpuPresentDrawn(DISPENV* shows, const char* shot);
 #endif
-/* Leave the last picture on screen through the first display change, for
- * at most ten vblanks while the restored game draws at full resolution. */
+/* Leave the last picture on screen until a display change shows one drawn
+ * after this call, for at most twenty vblanks. What the game shows before
+ * that was put back in the console's own resolution. */
 void gpuHoldDrawn(void);
+/* The shown picture, w x h, as a 15-bit texture: the open menu with the game
+ * behind it, or the game's picture alone. 0: none was taken. */
 int gpuCaptureMenu15(uint16_t* pixels, int w, int h);
+int gpuCaptureGame15(uint16_t* pixels, int w, int h);
+/* The game's picture as the player sees it, without the menu, notices and
+ * button labels: drawn again at times (1, 2 or 4) the window's own size, or
+ * at the largest size of that shape the device and its memory allow. Only
+ * the picture's visible part, never the bars around it. Returns w * h * 3
+ * bytes of RGB, the caller's to free() or to hand to pictureSave
+ * (system/picturefile.h). NULL: nothing to take (display off, no device, no
+ * memory). Game thread only, at a vblank or in a pause's loop; what the
+ * window shows stays as it is. */
+uint8_t* gpuPictureTake(int times, int* w, int* h);
 
 /* Game code run outside the game (the extras' sandbox, port/src/extras):
  * while a capture is set, what the game hands LIBGPU goes to it instead of
@@ -334,6 +351,10 @@ void presentSetExpandedVertical(int on);
  * Each setter writes settings.ini; the picture changes at once. */
 int presentTvColorOn(void);
 void presentSetTvColorOn(int on);
+/* The filter, TV colour (0, 1) and shader preset (0: none) of the photo being
+ * made, only for what is drawn. -1: as set. */
+void presentTry(int filter, int tvColor, int shader);
+void presentTried(int* filter, int* tvColor, int* shader);
 int presentTvWhite(void);
 void presentSetTvWhite(int kelvin);
 int presentTvPhosphors(void);
@@ -424,6 +445,10 @@ void hiresToggleUpscale(void);   /* Shift+F4: exact 1x <-> the upscaled choice (
 int hiresColor(void);            /* 0 true colour, 1 15-bit PS1 dither, 2 15-bit fine dither, 3 raw 8-bit */
 void hiresSetColor(int c);
 int hiresScaleNow(void);         /* the copy's N now; 1: the exact picture */
+/* One larger photo: 2 or 4 times as fine, then 0 to return to the
+ * screen. If an effect didn't fit, try the next smaller scale. */
+int hiresPhoto(int times);
+int hiresPhotoSmaller(void);
 int hiresHasCopy(void);          /* there is a copy, if only at 1x: art packs draw into nothing else */
 int hiresSceneScale(void);       /* 0 matches the copy, 1..12 caps the 3D scene's raster */
 void hiresSetSceneScale(int scale);
@@ -540,6 +565,16 @@ const char* sceneLightingStatus(void);
  * engine runs: the setting's level, or -1 for an unknown key. The getters above give what the scene
  * draws, 0 in the Original engine; the settings menu and its presets read this. */
 int sceneLevelSetting(const char* key);
+/* Sets one whose levels are off to strong. */
+void sceneSetLevel(const char* key, int level);
+/* The same key's level in the photo being made. -1: as set. Drawn from the
+ * held moment's next picture on and never saved. No key: all as set, for the
+ * last put-back. sceneTriedLevel: that level, or -1. */
+void sceneTryLevel(const char* key, int level);
+int sceneTriedLevel(const char* key);
+/* 1: draw the held moment again. Keep contrast hasn't settled on the levels
+ * tried (40 pictures at most), or their shaders are still being compiled. */
+int sceneTrySettling(void);
 
 /* Texture filters in the enhanced display copy, independently per class
  * (PC_TEX_* in pc_wide.h). Nearest is the default for every class. */

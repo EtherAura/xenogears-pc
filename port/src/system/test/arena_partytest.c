@@ -1,10 +1,10 @@
 /* The party a match starts with (system/arena.c): the kept game's members as that game has them, a new game's, or a
- * save's record with its items, rounds and Gears; and the requests that are refused. The test makes the calls the
- * platform and the game make, in their order: the ask, the new game the restart leaves, the match's start and, for a
- * record, what the battle asks before it loads its party. The games and the records are made up, no byte of one the
- * same as the new game's, and each case compares the whole GameState with a copy built here, so that a stray write is
- * seen. The restart, the settings, the roster's answers, the record's check and the parts of its Gears are stand-ins:
- * no card, disc or game data is read, no game restarts and no battle runs. */
+ * save's record with its items, rounds and Gears; the story's flags that go with it; and the requests that are
+ * refused. The test makes the calls the platform and the game make, in their order: the ask, the new game the restart
+ * leaves, the match's start and, for a record, what the battle asks before it loads its party. The games and the
+ * records are made up, no byte of one the same as the new game's, and each case compares the whole GameState with a
+ * copy built here, so that a stray write is seen. The restart, the settings, the roster's answers, the record's check
+ * and the parts of its Gears are stand-ins: no card, disc or game data is read, no game restarts and no battle runs. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -277,6 +277,12 @@ static void expectIds(const int party[3]) {
     }
 }
 
+#define STORY_FLAGS 0x3000 /* the second forms' */
+
+static void expectFlags(int flags) {
+    expected.m22B6_gameFlags = (u16)((expected.m22B6_gameFlags & ~STORY_FLAGS) | (flags & STORY_FLAGS));
+}
+
 static void expectKeptMember(int c) {
     GameStateCharacter* m = &expected.m26C_party[c];
     *m = keptGame.m26C_party[c];
@@ -294,6 +300,7 @@ static void expectKeptMember(int c) {
 }
 
 static void expectRecord(const int party[3], int items, int ammo, int gears) {
+    int flags = 0;
     for (int k = 0; k < 3; k++) {
         int c = party[k];
         expected.m1D34_currentParty[k] = (u8)c;
@@ -308,7 +315,9 @@ static void expectRecord(const int party[3], int items, int ammo, int gears) {
         memcpy(expected.m0_names[c], savedGame.m0_names[c], sizeof expected.m0_names[c]);
         expected.m1D30_partyMemberBitField |= (u16)(1 << c);
         expected.m1D32_partyFrameMask |= (u16)(1 << c);
+        flags |= c == 9 ? 0x2000 : c == 10 ? 0x1000 : 0;
     }
+    expectFlags(flags);
     for (int k = 0; k < 3; k++) expected.m22B1_isOnGear[k] = 0;
     for (int i = 0; i < COUNT(expected.m2026_inventory0Ids); i++) {
         expected.m2026_inventory0Ids[i] = i < items ? itemId(i) : 0;

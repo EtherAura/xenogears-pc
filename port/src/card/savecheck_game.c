@@ -180,11 +180,16 @@ int cardSaveGameTables(CardSaveTables* out) {
 
 /* ---- the menu's hooks (pc_card.h) ----------------------------------------------------------------------------- */
 
+void portDebugMenuCardLoaded(void) __attribute__((weak)); /* system/options.c */
+
 s32 pcCardSaveLoadOk(const u8* block) {
     CardSaveTables tables;
     CardSaveWhy why;
     cardSaveGameTables(&tables);
-    if (cardSaveCheck(block, &tables, &why)) return 1;
+    if (cardSaveCheck(block, &tables, &why)) {
+        if (portDebugMenuCardLoaded != NULL) portDebugMenuCardLoaded();
+        return 1;
+    }
     fprintf(stderr, "card: a save is refused as damaged: %s\n", why.text);
     return 0;
 }

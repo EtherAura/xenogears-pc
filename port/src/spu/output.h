@@ -6,6 +6,10 @@
 /* The settings menu paused the game (1) or resumed it (0): the sound fades
  * out, and back in with the first frames after. */
 void spuOutputPause(int on);
+/* A match's wait (system/matchwait.h) runs the game faster than it sounds:
+ * from 1 to 0 the sound fades out and what the SPU makes is not played. Beside
+ * the menu's pause, not in place of it: heard again once neither is on. */
+void spuOutputHold(int on);
 int spuHeadphonesEnabled(void);
 void spuHeadphonesSet(int on);
 int spuOutputDryPushes(void); /* pushes that found the device's queue empty */

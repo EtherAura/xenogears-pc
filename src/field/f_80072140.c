@@ -10,6 +10,7 @@
 #include "stack.h"
 #include "field/field.h"
 #include "pc_interpolation.h"
+#include "pc_photo.h"
 #include "pc_scene.h"
 #include "pc_slide.h"
 #include "pc_retail_heap.h"
@@ -736,6 +737,9 @@ u32 stepInterpolateDirection(s32 cur, s32 target, s32 step) {
 void updateAllEntities(void) {
     VECTOR eye;
     VECTOR at;
+#ifdef PLATFORM_PC
+    int looking;
+#endif
     s32 i;
     sFieldScriptEntity* se;
     s32 step;
@@ -777,6 +781,14 @@ void updateAllEntities(void) {
         fieldSceneState.m110_cameraMatrix = g_cameraMatrix2;
         lookAtDivided(&g_cameraMatrix2, &eye, &at, &fieldSceneState.m20_cameraUp);
     }
+#ifdef PLATFORM_PC
+    /* A step belongs to this picture. Leave the next matrix alone. */
+    looking = pcPhotoDrawing() && pcPhotoFieldView(&eye, &at, 0);
+    if (looking) {
+        lookAtDivided(&fieldSceneState.m110_cameraMatrix, &eye, &at, &fieldSceneState.m20_cameraUp);
+        fieldSceneState.m10E_cameraTan = ratan2(at.vz - eye.vz, at.vx - eye.vx) - 0x400;
+    }
+#endif
     STACK_SWITCH(PSX_SCRATCH(0x1F8003FC));
     setProjectionMatrixForField();
     STACK_RESTORE();
@@ -784,8 +796,14 @@ void updateAllEntities(void) {
         if ((fieldSceneState.m290_actorArray[i].m58_flags & 0xF40) && !(fieldSceneState.m290_actorArray[i].m58_flags & 0x20)) {
             se = fieldSceneState.m290_actorArray[i].m4C_scriptEntity;
             flags = se->m4_flags;
+#ifdef PLATFORM_PC
+            int onGameCamera = (flags & 0x600) != 0x200;
+            if (!(flags & 0x100000) && (onGameCamera || looking)) {
+                if (onGameCamera && !(se->m0_fieldScriptFlags & 0x8000)) {
+#else
             if (!(flags & 0x100000) && (flags & 0x600) != 0x200) {
                 if (!(se->m0_fieldScriptFlags & 0x8000)) {
+#endif
                     target = se->m14_currentTriangleFlag;
                     if (!(target & 0x200000) || (step = 0x200, (se->m0_fieldScriptFlags & 0x1800))) {
                         if (!(flags & 0x2000)) {
@@ -804,7 +822,11 @@ void updateAllEntities(void) {
                     }
                     se->m108_rotation3 = stepInterpolateDirection(cur, target, step);
                 }
+#ifdef PLATFORM_PC
+                if (renderCharsDisabled == 0 && (onGameCamera || fieldSceneState.m290_actorArray[i].m4_pVramSpriteSheet)) {
+#else
                 if (renderCharsDisabled == 0) {
+#endif
                     if (!(se->m4_flags & 0x1000000)) {
                         setSpriteActorAngle(fieldSceneState.m290_actorArray[i].m4_pVramSpriteSheet,
                                       fieldSceneState.m10E_cameraTan + fieldSceneState.m290_actorArray[i].m4C_scriptEntity->m108_rotation3);
@@ -1249,6 +1271,7 @@ void renderMechasInField(void) {
         if (op9DVar1.mE0_numMechas != 0) {
             updateMechasPosForField();
             SetBackColor(op9DVar1.mD8_mechaBackColor[0], op9DVar1.mD8_mechaBackColor[1], op9DVar1.mD8_mechaBackColor[2]);
+            PC_ONLY(pcPhotoFieldGears());
             renderMechas(&fieldSceneState.m1E4_projectionMatrix, op9DVar1.m98_mechaFieldArgs2, pCurrentFieldRenderingContext->mCC_OT, g_frameOddOrEven, 1);
         }
         if (fieldDebugDisable == 0) {
@@ -1330,6 +1353,7 @@ void updateAndRenderField(void) {
     s32 t;
 
 #ifdef PLATFORM_PC
+    pcPhotoPoint(PC_PHOTO_ROOM);
     portFieldSweepFrame(); /* XG_SWEEP_LOG (port/src/game/field/sweep.c) */
     pcInterpolationFrameBegin(fieldMapNumber & 0xFFF, pCurrentFieldRenderingContext->m0_drawEnv.clip.x,
                               pCurrentFieldRenderingContext->m0_drawEnv.clip.y,
@@ -1348,9 +1372,16 @@ void updateAndRenderField(void) {
     if (fieldDebugDisable == 0) {
         logFieldRenderingEvent("MESSAGE   ");
     }
-    renderCompass();
+#ifdef PLATFORM_PC
+    if (!pcPhotoDrawing())
+#endif
+        renderCompass();
     STACK_SWITCH(PSX_SCRATCH(0x1F8003FC));
     renderObjects();
+#ifdef PLATFORM_PC
+    pcPhotoFieldHide();
+    pcPhotoFieldPose();
+#endif
     renderChars();
     updateParticles();
     if (fieldDebugDisable == 0) {
@@ -1361,6 +1392,7 @@ void updateAndRenderField(void) {
     renderDebugCameraDigits();
     renderBackgroundPolyIfEnabled();
     renderMechasInField();
+    PC_ONLY(pcPhotoFieldShown());
     drawWideImageSprites();
     if (fieldDebugDisable == 0) {
         renderFieldDebugText();
@@ -1369,7 +1401,10 @@ void updateAndRenderField(void) {
     fieldCpuTime = VSync(1);
     DrawSync(0);
     stepDialogWindows();
-    addDialogWindowsToOT(pCurrentFieldRenderingContext->m80D4_uiOT, g_frameOddOrEven);
+#ifdef PLATFORM_PC
+    if (!pcPhotoDrawing())
+#endif
+        addDialogWindowsToOT(pCurrentFieldRenderingContext->m80D4_uiOT, g_frameOddOrEven);
 #ifdef PLATFORM_PC
     pcFieldVSync();
 #else
@@ -1423,6 +1458,7 @@ void updateAndRenderField(void) {
                    g_updateAllEntitiesSub2Var0 == 0 ? &pCurrentFieldRenderingContext->m80D4_uiOT[6] : NULL);
     pcInterpolationFrameEnd();
     gtePrecisionEndDraw();
+    pcPhotoDrawn(&fieldRenderContext[g_frameOddOrEven ^ 1].mB8_displayEnv);
 #else
     DrawOTag(&pCurrentFieldRenderingContext->m80D4_uiOT[7]);
 #endif

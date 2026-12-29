@@ -95,6 +95,7 @@ static int safePointCalls;
 static int harnessLoadArmed;
 static int rewindDue;
 static int rewindPolls;
+static int rewindPhotoEnds;
 static HwWorld* currentWorld;
 
 /* The deferral cases with an expected slot probe save ownership at park time.
@@ -149,6 +150,10 @@ void safeAuditVBlank(void) {}
 void safeAuditSafePoint(void) { safePointCalls++; }
 int stateAnchorBetween(void) { return anchorBetween; }
 int stateAnchorSafePoint(void) { return anchorDue; }
+static int anchorDrops, rewindResets;
+void stateAnchorDrop(void) { anchorDrops++; }
+void rewindReset(void) { rewindResets++; }
+void rewindPhotoEnd(void) { rewindPhotoEnds++; }
 int rewindWanted(uint32_t count) {
     (void)count;
     rewindPolls++;
@@ -202,11 +207,23 @@ static char hookOrder[240];
 static uint64_t hookDumpFrames;
 static int spritePrecise;
 static int gameMode;
+static int inPhoto;
+int photoActive(void) { return inPhoto; }
 static void noteHook(const char* name) {
     size_t len = strlen(hookOrder);
     snprintf(hookOrder + len, sizeof hookOrder - len, "%s%s", len ? " " : "", name);
 }
 int portGameMode(void) { return gameMode; }
+GameState gameState;
+s16 fieldVars[0x400];
+u8 kernelAndFieldStatesSynced;
+FieldScriptData* rawFieldScriptData;
+void stateMadeIn(int32_t headerMode, int32_t headerPlace, int* mode, int* room) {
+    *mode = headerMode;
+    *room = headerMode == 1 && headerPlace >= 0 && headerPlace <= 0xFFFF && (headerPlace & 0x3FFF) < 0x400
+                ? headerPlace & 0xFFF
+                : -1;
+}
 void pcGameplaySetSpritePrecise(int on) {
     noteHook(on ? "sprites-on" : "sprites-off");
     spritePrecise = on != 0;
@@ -256,6 +273,18 @@ static void checkLoadResetsSpritePrecision(void) {
     checkLoadHooks(FIELD_MODE, 0, 0);
     checkLoadHooks(FIELD_MODE, 1, 1);
     checkLoadHooks(BATTLE_MODE, 1, 0); /* a battle's after the field's */
+}
+
+/* On a room exit the number in game memory can already be the next
+ * room's. Keep the unpacked room's sides until its picture fades. */
+static void checkPhotoKeepsRoom(void) {
+    gameMode = FIELD_MODE;
+    hookOrder[0] = '\0';
+    inPhoto = 1;
+    loadedHooks(0);
+    inPhoto = 0;
+    CHECK(strstr(hookOrder, "wide-room") == NULL);
+    checkLoadHooks(FIELD_MODE, 0, 0); /* a real load still clears it */
 }
 
 static void checkBusyCardDefersSave(int card, int saveSlot) {
@@ -1001,10 +1030,13 @@ static void checkNoFolderRefusesSlots(int slot) {
 
 /* An online session (netplay.c's netplayActive, weak in savestate_internal.h): save states stay
  * off so both players' games stay the same. Off by default, so every other check runs offline. */
-static int online;
+static int online, connecting, debugMenuActive;
 int netplayActive(void) { return online; }
+int netplayWaiting(void) { return connecting; }
+int portDebugMenuActive(void) { return debugMenuActive; }
 
 static const char onlineOff[] = "Save states are off during an online session";
+static const char debugMenuOff[] = "Save states are off in the Debug menu";
 
 /* A player's load or save asked while online is refused with the notice and leaves nothing
  * pending; nothing parks at the next VSync or safe point. */
@@ -1015,7 +1047,7 @@ static void checkOnlineRefusesRequests(int slot) {
     pathSlot = -2;
     stackActive = 1;
     CHECK(!stateBusy());
-    online = 1;
+    online = !connecting;
 
     stateRequestLoad(slot);
     CHECK(notices == 1);
@@ -1377,6 +1409,9 @@ static void checkPhotoPriority(int slot) {
     stateVBlankPoint();
     stateSafePark();
     CHECK(parks == 4 && req.kind == REQ_PHOTO);
+    CHECK(rewindPhotoEnds == 0);
+    statePhotoDrop();
+    CHECK(rewindPhotoEnds == 1);
     req.kind = REQ_NONE; /* the stand-in leaves the park pending */
     CHECK(stateAvailable(NULL));
 
@@ -1387,6 +1422,153 @@ static void checkPhotoPriority(int slot) {
     CHECK(parks == 5 && req.kind == REQ_PHOTO && stateKept());
     req.kind = REQ_NONE;
     stateKeptDrop();
+}
+
+static void checkDebugMenuRefusesRequests(int saveSlot, int loadSlot) {
+    const int priorFailures = failures;
+    const char* why = NULL;
+    notices = parks = 0;
+    pathSlot = -2;
+    stackActive = 1;
+    CHECK(!stateBusy());
+    debugMenuActive = 1;
+
+    CHECK(!stateAvailable(&why) && why != NULL && strcmp(why, debugMenuOff) == 0);
+    CHECK(stateRestartAvailable(&why) && why == NULL);
+
+    stateRequestSave(saveSlot);
+    CHECK(notices == 1 && strcmp(notice, debugMenuOff) == 0 && strcmp(reason, "") == 0);
+    CHECK(!stateBusy() && pathSlot == -2);
+
+    stateRequestLoad(loadSlot);
+    CHECK(notices == 2 && strcmp(notice, debugMenuOff) == 0 && strcmp(reason, "") == 0);
+    CHECK(!stateBusy() && pathSlot == -2);
+
+    stateRequestLoad(STATE_UNDO);
+    CHECK(notices == 3 && strcmp(notice, debugMenuOff) == 0 && strcmp(reason, "") == 0);
+    CHECK(!stateBusy() && pathSlot == -2);
+
+    /* Photo mode remains allowed while the Debug menu runs and does not ask
+     * rewindWanted when save states are already off. */
+    rewindDue = REWIND_BACK;
+    CHECK(statePhotoPark() == STATE_PHOTO_PARKED);
+    statePhotoDrop();
+    req.kind = REQ_NONE;
+    rewindDue = 0;
+
+    debugMenuActive = 0;
+    CHECK(stateAvailable(&why) && why == NULL);
+    if (failures != priorFailures) {
+        fprintf(stderr, "Debug menu save-state refusal failed\n");
+    }
+}
+
+static void checkSoftReset(int saveSlot, int loadSlot) {
+    const int priorFailures = failures;
+    notices = parks = anchorDrops = rewindResets = 0;
+    stackActive = 1;
+    CHECK(!stateBusy());
+
+    /* A pending save waiting for a safe point is dropped on soft reset, along with the old anchor and rewind history. */
+    stateRequestSave(saveSlot);
+    CHECK(stateBusy() && req.kind == REQ_SAVE && req.safe && req.notifyPending);
+    stateSoftReset();
+    CHECK(!stateBusy() && req.kind == REQ_NONE && !req.safe && !req.exact && !req.notifyPending);
+    CHECK(anchorDrops == 1 && rewindResets == 1);
+    vblank += 200;
+    stateVBlankPoint();
+    stateSafePark();
+    CHECK(parks == 0 && notices == 0);
+
+    /* After a soft reset, loading a slot, undoing the last load, saving again, and starting rewind anew all work. */
+    stateRequestLoad(loadSlot);
+    CHECK(stateBusy() && req.kind == REQ_LOAD && req.slot == loadSlot);
+    stateVBlankPoint();
+    CHECK(parks == 1);
+    dropPendingBySlowdown();
+
+    notices = parks = 0;
+    stateRequestLoad(STATE_UNDO);
+    CHECK(stateBusy() && req.kind == REQ_LOAD && req.slot == STATE_UNDO);
+    stateVBlankPoint();
+    CHECK(parks == 1);
+    dropPendingBySlowdown();
+
+    notices = parks = 0;
+    stateRequestSave(saveSlot);
+    CHECK(stateBusy() && req.kind == REQ_SAVE && req.slot == saveSlot);
+    stateSafePark();
+    CHECK(parks == 1);
+    stateRequestDropSave(saveSlot);
+
+    notices = parks = 0;
+    rewindDue = REWIND_CAPTURE;
+    stateVBlankPoint();
+    CHECK(parks == 1 && req.kind == REQ_REWIND && req.rewind == REWIND_CAPTURE);
+    rewindDue = 0;
+    req.kind = REQ_NONE;
+
+    /* A soft reset asked for in the middle of a pending load leaves the load untouched. */
+    notices = parks = 0;
+    stateRequestLoad(loadSlot);
+    approvedLoad.active = 1;
+    stateSoftReset();
+    CHECK(stateBusy() && req.kind == REQ_LOAD && req.slot == loadSlot && approvedLoad.active == 1);
+    CHECK(anchorDrops == 1 && rewindResets == 1);
+    approvedLoad.active = 0;
+    dropPendingBySlowdown();
+
+    /* Pending restart, return, and photo requests are left untouched. */
+    notices = parks = 0;
+    stateRequestRestart(0, restartEntry);
+    stateSoftReset();
+    CHECK(stateBusy() && req.kind == REQ_RESTART && req.entry == restartEntry);
+    CHECK(anchorDrops == 1 && rewindResets == 1);
+    req.kind = REQ_NONE;
+
+    kept.body = malloc(1);
+    stateRequestReturn();
+    stateSoftReset();
+    CHECK(stateBusy() && req.kind == REQ_RETURN && stateKept());
+    CHECK(anchorDrops == 1 && rewindResets == 1);
+    req.kind = REQ_NONE;
+    stateKeptDrop();
+
+    CHECK(statePhotoPark() == STATE_PHOTO_PARKED);
+    stateSoftReset();
+    CHECK(req.kind == REQ_PHOTO && anchorDrops == 1 && rewindResets == 1);
+    statePhotoDrop();
+    req.kind = REQ_NONE;
+
+    /* A match taking over the game keeps its restart, even while waiting. */
+    connecting = 1;
+    stateRequestRestart(1, softReboot);
+    stateSoftReset();
+    CHECK(req.kind == REQ_RESTART && req.keep && req.entry == softReboot);
+    CHECK(anchorDrops == 1 && rewindResets == 1);
+    req.kind = REQ_NONE;
+    connecting = 0;
+
+    /* A save can have been asked for before the wait. A running match
+     * protects it, but a host still playing alone leaves that game on reset. */
+    stateRequestSave(saveSlot);
+    CHECK(req.kind == REQ_SAVE && req.safe && req.notifyPending);
+    online = 1;
+    stateSoftReset();
+    CHECK(req.kind == REQ_SAVE && req.safe && req.notifyPending);
+    CHECK(anchorDrops == 1 && rewindResets == 1);
+    online = 0;
+
+    connecting = 1;
+    stateSoftReset();
+    CHECK(req.kind == REQ_NONE && !req.safe && !req.exact && !req.notifyPending);
+    CHECK(anchorDrops == 2 && rewindResets == 2);
+    stateRequestDropSave(saveSlot); /* leave later checks independent on failure */
+    connecting = 0;
+
+    if (failures != priorFailures) {
+        fprintf(stderr, "Soft reset state cleanup failed\n");
+    }
 }
 
 int main(void) {
@@ -1416,6 +1598,7 @@ int main(void) {
     checkLoadedReport(LOADS_CONVERTED, 0, 1, "this version, not saved by this installation", -1, 0, "",
                       "Loaded slot 2 (Field 10), converted from this version, not saved by this installation");
     checkLoadResetsSpritePrecision();
+    checkPhotoKeepsRoom();
     CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN") == 0);
     CHECK(stateSlotsPortable());
     CHECK(!stateBusy());
@@ -1618,6 +1801,15 @@ int main(void) {
 
     checkOnlineRefusesRequests(loadSlot);
     checkOnlineRefusesRequests(saveSlot);
+    connecting = 1;
+    checkOnlineRefusesRequests(loadSlot);
+    CHECK(!stateAvailable(NULL) && !stateRestartAvailable(NULL));
+    CHECK(statePhotoPark() == STATE_PHOTO_REFUSED);
+    rewindDue = REWIND_BACK;
+    stateVBlankPoint();
+    CHECK(!stateBusy() && !parks);
+    rewindDue = 0;
+    connecting = 0;
     checkOnlineDropsPendingLoad(loadSlot);
     checkOnlineDropsAnchorQuietly();
     checkSeparateWorldDropsAnchorQuietly();
@@ -1631,8 +1823,80 @@ int main(void) {
 #endif
 
     checkPhotoPriority(saveSlot);
+    checkDebugMenuRefusesRequests(saveSlot, loadSlot);
+    checkSoftReset(saveSlot, loadSlot);
+
+    /* stateFillAbout filters m1D34_currentParty by m1D30_partyMemberBitField & m1D32_partyFrameMask,
+     * as the game's menu and save summary do (m_801C65F4.c, m_801C8D78.c). */
+    {
+        static FieldScriptData loadedFieldScript;
+        memset(&gameState, 0, sizeof gameState);
+        gameMode = FIELD_MODE;
+        rawFieldScriptData = &loadedFieldScript;
+        kernelAndFieldStatesSynced = 0;
+        gameState.m231A_fieldID = 199;
+        fieldVars[0] = 105;
+        gameState.m1930_fieldVarsBackup[0] = 77;
+        gameState.m1D34_currentParty[0] = 0;
+        gameState.m1D34_currentParty[1] = 5;
+        gameState.m1D34_currentParty[2] = 0xFF;
+        gameState.m26C_party[0].m62_Level = 33;
+        gameState.m26C_party[5].m62_Level = 26;
+        gameState.m1D30_partyMemberBitField = 0x0821;
+        gameState.m1D32_partyFrameMask = 0xF7DD; /* Rico masked out in Kislev Capital */
+        StateAbout about;
+        stateFillAbout(&about);
+        CHECK(about.room == 199 && about.step == 105);
+        CHECK(about.party[0] == 0 && about.level[0] == 33);
+        CHECK(about.party[1] == -1 && about.level[1] == 0);
+        CHECK(about.party[2] == -1 && about.level[2] == 0);
+
+        /* Right after portResetGameMode(1) while bootField is still loading:
+         * fieldVars, kernelAndFieldStatesSynced and rawFieldScriptData are zeroed
+         * until initFieldData copies m1930_fieldVarsBackup into fieldVars. */
+        rawFieldScriptData = NULL;
+        fieldVars[0] = 0;
+        gameState.m1930_fieldVarsBackup[0] = 105;
+        stateFillAbout(&about);
+        CHECK(about.room == 199 && about.step == 105);
+        rawFieldScriptData = &loadedFieldScript;
+
+        /* Right after Continue / a field change (kernelAndFieldStatesSynced == 1):
+         * m1930_fieldVarsBackup[0] holds the loaded save's chapter while fieldVars[0] is still 0. */
+        kernelAndFieldStatesSynced = 1;
+        fieldVars[0] = 0;
+        gameState.m1930_fieldVarsBackup[0] = 105;
+        stateFillAbout(&about);
+        CHECK(about.room == 199 && about.step == 105);
+        kernelAndFieldStatesSynced = 0;
+
+        /* Nothing masked: all three members appear in order. */
+        gameState.m1D34_currentParty[0] = 0;
+        gameState.m1D34_currentParty[1] = 2;
+        gameState.m1D34_currentParty[2] = 1;
+        gameState.m26C_party[0].m62_Level = 63;
+        gameState.m26C_party[2].m62_Level = 62;
+        gameState.m26C_party[1].m62_Level = 61;
+        gameState.m1D30_partyMemberBitField = 0x09FF;
+        gameState.m1D32_partyFrameMask = 0xF7FF;
+        stateFillAbout(&about);
+        CHECK(about.party[0] == 0 && about.level[0] == 63);
+        CHECK(about.party[1] == 2 && about.level[1] == 62);
+        CHECK(about.party[2] == 1 && about.level[2] == 61);
+
+        /* Bit cleared in m1D30_partyMemberBitField omits that slot while keeping the rest. */
+        gameState.m1D34_currentParty[1] = 5;
+        gameState.m1D34_currentParty[2] = 2;
+        gameState.m1D30_partyMemberBitField = 0x0005;
+        gameState.m1D32_partyFrameMask = 0xFFFF;
+        stateFillAbout(&about);
+        CHECK(about.party[0] == 0 && about.level[0] == 63);
+        CHECK(about.party[1] == -1 && about.level[1] == 0);
+        CHECK(about.party[2] == 2 && about.level[2] == 62);
+    }
 
     /* Run last because the park stub leaves the restart queued. */
+    connecting = 1; /* the connection's own restart still gets through */
     checkRestartWaitsForActiveVBlank();
 
     if (failures == 0) puts("staterequesttest: ok");

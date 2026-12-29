@@ -20,6 +20,10 @@
  *     checkpoint of each gauntlet battle); Game over, an escape or "quit
  *     after this fight": the run ends, and the party of before goes back
  *     into gameState so finishBattle preloads the field's party files for it.
+ *   - Heroes whose level fits the boss are made again before each fight after
+ *     the first, at its level (system/gauntlet.c pcGauntletFitParty). They
+ *     keep the share of HP, EP, Gear HP and fuel that the last fight and the
+ *     recovery left them.
  *   - battle_boot: the next fight starts from the state before the run with
  *     what is carried (the HP, EP, Gear HP and fuel as the battle left them,
  *     with the recovery; the items, never more of one than before the run);
@@ -43,6 +47,8 @@ extern u8 battleInitVar0;
 extern u8 battleInitVar1;
 extern u16 D_8006F94E;
 void pcGauntletCarry(GameState* g, const GameState* now, s32 recovery, u32 knockedOut);
+int pcGauntletFitParty(int fight);
+int pcGauntletFightLevel(int fight);
 
 /* port/src/system/gauntlet.h's recoveries */
 enum { RECOVER_FULL, RECOVER_NONE, RECOVER_25, RECOVER_50, RECOVER_REVIVE };
@@ -63,6 +69,8 @@ static s32 originTaken;
 static s32 after;
 static s32 cleared;
 static u32 knocked;
+static s32 partyFight; /* the fight that the party in gameState was made for */
+static GameState last; /* scratch: the game as the last fight left it */
 
 /* The field or the world map: the first fight starts (1) now. */
 int pcGauntletStartBattle(void) {
@@ -81,7 +89,49 @@ int pcGauntletStartBattle(void) {
     requestedBattleConfig = config;
     battleInitVar1 = 0;
     originTaken = 0;
+    partyFight = 0;
     after = AFTER_NONE;
+    return 1;
+}
+
+/* The same share of another maximum, to the nearest number (rounding up each
+ * time would add up over a run); nobody who stands falls. */
+static u32 share(u32 value, u32 max, u32 newMax) {
+    u32 now;
+
+    if (value >= max) {
+        return newMax;
+    }
+    now = (u32)(((unsigned long long)value * newMax + max / 2) / max);
+    return now == 0 && value != 0 ? 1 : now;
+}
+
+/* The party at this fight's level, where the heroes' level fits the boss: 1. A
+ * new Gear takes over the share of the one before it. */
+static s32 fitParty(s32 fight) {
+    s32 i;
+    u32 id;
+
+    __builtin_memcpy(&last, &gameState, sizeof(last));
+    if (!pcGauntletFitParty(fight)) {
+        return 0;
+    }
+    for (i = 0; i < 3; i++) {
+        id = gameState.m1D34_currentParty[i];
+        if (id >= 11) {
+            continue;
+        }
+        const GameStateCharacter* was = &last.m26C_party[id];
+        GameStateCharacter* c = &gameState.m26C_party[id];
+        c->m4C_HP = share(was->m4C_HP, was->m4E_MaxHP, c->m4E_MaxHP);
+        c->m50_MP = share(was->m50_MP, was->m52_MaxMP, c->m52_MaxMP);
+        if (was->mA0_gearNum < 20 && c->mA0_gearNum < 20) {
+            const GameStateGear* wasGear = &last.m978_gears[was->mA0_gearNum];
+            GameStateGear* gear = &gameState.m978_gears[c->mA0_gearNum];
+            gear->m60_hp = share(wasGear->m60_hp, wasGear->m64_maxHp, gear->m64_maxHp);
+            gear->m38_fuel = share(wasGear->m38_fuel, wasGear->m3A_maxFuel, gear->m3A_maxFuel);
+        }
+    }
     return 1;
 }
 
@@ -105,6 +155,12 @@ void pcGauntletBattleSetup(void) {
         originInitVar1 = battleInitVar1;
     }
     s32 fight = pcGauntletCurrent();
+    if (partyFight != fight) { /* once: a retry's checkpoint has the party already */
+        partyFight = fight;
+        if (fitParty(fight)) {
+            __builtin_memcpy(&origin, &gameState, sizeof(origin));
+        }
+    }
     s32 config = pcGauntletFight(fight, battleConfigs, party, &gear);
     if (config < 0 || config >= (s32)(sizeof(battleConfigs) / sizeof(sBattleConfig))) {
         return;
@@ -257,7 +313,6 @@ static void restoreOrigin(void) {
 
 /* battle_boot, where it picks the next mode: -1 the game's own. */
 int pcGauntletBattleEnd(void) {
-    static GameState now;
     s32 kind = after;
 
     if (pcGauntletState() != 2 || kind == AFTER_NONE) {
@@ -265,9 +320,13 @@ int pcGauntletBattleEnd(void) {
     }
     after = AFTER_NONE;
     if (kind == AFTER_CHAIN) {
-        __builtin_memcpy(&now, &gameState, sizeof(now));
+        __builtin_memcpy(&last, &gameState, sizeof(last));
         __builtin_memcpy(&gameState, &origin, sizeof(gameState));
-        pcGauntletCarry(&gameState, &now, pcGauntletRecovery(), knocked);
+        pcGauntletCarry(&gameState, &last, pcGauntletRecovery(), knocked);
+        if (pcGauntletFightLevel(pcGauntletCurrent())) {
+            /* keepUsed needs the rounds left in each gun when fitting the next party. */
+            __builtin_memcpy(gameState.m22B8_ammoCounts, last.m22B8_ammoCounts, sizeof gameState.m22B8_ammoCounts);
+        }
         restoreOrigin();
         pcGauntletNext();
         return 2;

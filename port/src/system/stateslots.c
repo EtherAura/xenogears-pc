@@ -45,6 +45,7 @@ typedef struct {
     char path[1100];
     char what[64]; /* "slot 3", "undo" */
     StateHeader header;
+    StateAbout about;
     uint8_t* thumb;
     uint8_t* body;
     int portable; /* require a portable trailer (stateportable.h) */
@@ -154,6 +155,11 @@ static int workerMain(void* arg) {
         }
     }
     if (ok) {
+        /* The final name and the actual packed header are both in place now.
+         * A missing description has no bearing on the save or its notice. */
+        if (!SDL_GetAtomicInt(&jobGivenUp) && !stateAboutWrite(stateDir(), j->path, &j->about)) {
+            fprintf(stderr, "state: cannot write the description for %s\n", j->what);
+        }
         if (j->exact != NULL) {
             /* The moment loads where this build's addresses are: in this run alone when they move (and
              * any later start loads the safe point before it, as another version does). Each fits the
@@ -310,6 +316,7 @@ void stateWrite(const char* path, const char* what, uint8_t* body, size_t size, 
         return;
     }
     stateFillHeader(&j->header, size, body);
+    stateFillAbout(&j->about);
     j->thumb = stateThumbnail();
     j->body = body;
     j->portable = (flags & STATE_FLAG_PORTABLE) != 0;
@@ -355,6 +362,7 @@ void stateWriteExact(const char* path, int slot, int sync, const StateHeader* sa
         return;
     }
     stateFillHeader(&j->exactHeader, now, j->exact);
+    stateFillAbout(&j->about);
     j->thumb = stateThumbnail(); /* the picture at the save */
     j->header = *safe;
     j->header.savedAt = j->exactHeader.savedAt;
@@ -468,6 +476,7 @@ void stateSlotsRecover(void) {
         dropPartial(slot);
         changed |= recoverSlot(slot);
     }
+    stateAboutSweep(stateDir());
     if (changed) {
         SDL_AddAtomicInt(&serial, 1);
     }
@@ -484,6 +493,7 @@ typedef struct {
     SDL_Time modified;
     int scanned;        /* metadata populated from one StateFileImage read */
     StateHeader h;
+    uint64_t aboutKey;  /* from the same bytes as h, even after a concurrent save */
     int hasExact;
     StateHeader exact;
     int hasMac;
@@ -693,12 +703,15 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
     StateHeader h;
     memset(out, 0, sizeof(*out));
     out->room = -1;
+    out->aboutRoom = out->step = -1;
+    for (int i = 0; i < 3; i++) out->party[i] = -1;
     if (!slotFile(slot, path, sizeof path)) {
         return 0;
     }
     FileSeen* seen = seenFile(path);
     StateFileImage img;
     int haveImg = 0;
+    uint64_t aboutKey;
     uint32_t thumbW = 0, thumbH = 0;
     if (seen == NULL || !seen->scanned || (!seen->signMalformed && seen->signStatus == STATE_SIGN_VALID)) {
         if (!stateFileImageRead(path, &img, imgWhy, sizeof imgWhy)) {
@@ -706,8 +719,10 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
         }
         haveImg = 1;
         h = img.header;
+        aboutKey = stateAboutKey(img.bytes);
         if (seen != NULL) {
             seen->h = img.header;
+            seen->aboutKey = aboutKey;
             seen->hasExact = img.hasExact;
             seen->exact = img.exact;
             seen->hasMac = img.hasMac;
@@ -726,6 +741,7 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
         }
     } else {
         h = seen->h;
+        aboutKey = seen->aboutKey;
         if (!seen->signMalformed && seen->signStatus != STATE_SIGN_INVALID) {
             StateHeader tmpH;
             if (!stateFileReadHeader(path, &tmpH, &out->thumb)) {
@@ -820,6 +836,14 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
     out->portable = (h.flags & STATE_FLAG_PORTABLE) != 0;
     out->exact = selectSlotMoment(hasExact, exactH, &h, trusted, &out->earlier);
     stateMadeIn(h.mode, h.place, &out->mode, &out->room);
+    StateAbout about;
+    if (stateAboutRead(stateDir(), aboutKey, &about)) {
+        out->aboutRoom = about.room;
+        out->aboutWorld = about.room == -1;
+        out->step = about.step;
+        memcpy(out->party, about.party, sizeof out->party);
+        memcpy(out->level, about.level, sizeof out->level);
+    }
     if (haveImg) {
         stateFileImageFree(&img);
     }

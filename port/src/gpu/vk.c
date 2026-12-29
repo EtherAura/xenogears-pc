@@ -43,6 +43,8 @@ void androidPreparing(int on) __attribute__((weak));
 static void endNativeBatch(void);
 static void hiWideGrow(int rows);
 static void hiWideArea(int columns, int rows);
+static int lampPairDefault(void);
+static int lightPairOff(void);
 
 #include "draw.vert.spv.h"
 #define drawVertSpv xgSpv_draw_vert
@@ -1029,6 +1031,7 @@ static int createInstance(int wantSurface) {
     ci.ppEnabledLayerNames = layers;
     VkResult r = vkCreateInstance(&ci, NULL, &vk.instance);
     if (r != VK_SUCCESS) {
+        vk.instance = VK_NULL_HANDLE; /* the output is undefined on failure */
         gpuLog("vulkan: vkCreateInstance failed (%d)", (int)r);
         failSay(GPU_FAIL_REFUSED, "", 0, "vkCreateInstance");
         return 0;
@@ -1880,6 +1883,8 @@ static int createDevice(int headless) {
      * the full uber-shader and eliminates dead registers and shared memory. */
     vk.env.dofSpecialize = 1;
     vk.env.lightSpecialize = envFlagOr("XG_EXPERIMENT_LIGHT_SPECIALIZE", -1);
+    vk.lampPairOnce = lampPairDefault();
+    vk.noLightPair = lightPairOff();
     int powerVrCpuTilesOff = 0;
 #ifdef __ANDROID__
     powerVrCpuTilesOff = !vk.interlock && props.vendorID == 0x1010 && props.deviceID == 0x71061212;
@@ -2941,11 +2946,13 @@ void gvkHiresHold(int put) {
         heldHi.n = vk.hiN;
         heldHi.failN = vk.hiFailN;
     } else {
+        /* An effect tried for the photo can be the first to need a copy. */
+        int n = heldHi.n || !sceneWantsCopy() ? heldHi.n : 1;
         vk.hiFailN = heldHi.failN;
-        if (vk.hiN != heldHi.n) {
-            gvkHiConfigure(heldHi.n, vk.hiColor);
+        if (vk.hiN != n) {
+            gvkHiConfigure(n, vk.hiColor);
             /* Undo the retry at 1x, keeping any new failure. */
-            if (heldHi.n == 0 && !vk.hiFailN) vk.hiFailN = heldHi.failN;
+            if (n == 0 && !vk.hiFailN) vk.hiFailN = heldHi.failN;
         }
         /* Neither a late photo query nor one from an earlier restore counts. */
         uint64_t epoch = autoTime.epoch + 1;
@@ -4788,6 +4795,44 @@ static const char* adrenoListModel(const VkPhysicalDeviceProperties* p) {
     return NULL;
 }
 #endif
+
+/* The composite for two views holds the lighting math twice. With lamps
+ * these drivers round the two copies apart, by up to 19 of 255 in a wide
+ * halo (measured on the 642L). The dust's variant runs one copy for both
+ * views and gives the picture of two separate passes. */
+static int lampPairDefault(void) {
+    int once = 0;
+#ifdef __ANDROID__
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(vk.physical, &props);
+    once = adrenoListModel(&props) != NULL;
+#endif
+    return envFlagOr("XG_VK_LAMP_PAIR_ONCE", once);
+}
+
+/* The Adreno 830's driver miscompiles the composites that light two views in
+ * one draw. With dust, leaf shadows or light from water the colours are off by
+ * up to 132 of 255, and two variants of the same math disagree (measured on
+ * driver 0x80320001, Vulkan 1.3). The composite for one view gives the same
+ * picture every time there, so each view gets a draw of its own; measured cost
+ * on Galaxy S25 Ultra (320x224 + 428x224): +0.18 to +0.29 ms/f at 2x, +0.35 to
+ * +0.60 ms/f at 3x (3.28-5.57 ms/f total). The blur, the
+ * particles and the film still draw both views at once. On the Adreno 840 both
+ * ways give the same picture. XG_VK_NO_LIGHT_PAIR=0 opts back in. */
+static int lightPairOff(void) {
+    int requested = envFlagOr("XG_VK_NO_LIGHT_PAIR", -1);
+    if (requested > 0) gpuLog("vulkan: paired lighting off, as asked (XG_VK_NO_LIGHT_PAIR)");
+    if (requested >= 0) return requested;
+#ifdef __ANDROID__
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(vk.physical, &props);
+    if (props.vendorID == 0x5143 && strcmp(props.deviceName, "Adreno (TM) 830") == 0) {
+        gpuLog("vulkan: paired lighting off on Adreno 830, its driver miscompiles it (XG_VK_NO_LIGHT_PAIR=0 for paired lighting)");
+        return 1;
+    }
+#endif
+    return 0;
+}
 
 static int directPassesOff(void) {
     int requested = envFlagOr("XG_VK_NO_DIRECT", -1);
@@ -6782,14 +6827,18 @@ static int makeImage32(VkImage* image, int w, int h) {
     return 1;
 }
 
-static void bindImage32(VkImage image, VkDeviceMemory memory, VkDeviceSize offset, VkImageView* view) {
-    VK_CHECK(vkBindImageMemory(vk.device, image, memory, offset));
+static int bindImage32(VkImage image, VkDeviceMemory memory, VkDeviceSize offset, VkImageView* view) {
+    VkResult result = vkBindImageMemory(vk.device, image, memory, offset);
     VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = image;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vi.format = VK_FORMAT_R32_UINT;
     vi.subresourceRange = colorRange;
-    VK_CHECK(vkCreateImageView(vk.device, &vi, NULL, view));
+    if (result == VK_SUCCESS) result = vkCreateImageView(vk.device, &vi, NULL, view);
+    if (result == VK_SUCCESS) return 1;
+    if (result == VK_ERROR_DEVICE_LOST) deviceLost();
+    *view = VK_NULL_HANDLE;
+    return 0;
 }
 
 /* An R32_UINT storage image and its view; 0 when the selected heap
@@ -6834,8 +6883,9 @@ int createImage32Memory(VkImage* image, VkDeviceMemory* memory, VkImageView* vie
         *memory = VK_NULL_HANDLE;
         return 0;
     }
-    bindImage32(*image, *memory, 0, view);
-    return 1;
+    if (bindImage32(*image, *memory, 0, view)) return 1;
+    destroyImage(image, memory, view);
+    return 0;
 }
 
 int createImage32(VkImage* image, VkDeviceMemory* memory, VkImageView* view, int w, int h) {
@@ -7329,10 +7379,11 @@ static int recycleCapture(VkImage* image, VkDeviceMemory* memory, VkImageView* v
     vk.sceneBlockUsers = ahead.remaining;
     *memory = VK_NULL_HANDLE;
     destroyImage(image, memory, view); /* no old binding survives into the new images */
+    /* Count every owner before the first bind, so fallback releases the whole block. */
+    for (int i = 0; i < ahead.remaining; i++) ahead.images[i].memory = vk.sceneBlock;
     for (int i = 0; i < ahead.remaining; i++) {
         PendingImage* p = &ahead.images[i];
-        p->memory = vk.sceneBlock;
-        bindImage32(p->image, p->memory, offsets[i], &p->view);
+        if (!bindImage32(p->image, p->memory, offsets[i], &p->view)) goto fallback;
     }
     ahead.delay = 0;
     gpuLog("hires: reused the retired canvas for %d scene images", ahead.remaining);
@@ -11810,7 +11861,11 @@ static int readImage32(VkImage image, uint32_t* dst, int x, int y, int w, int h,
     size_t bytes = (size_t)w * h * 4;
     if (bytes > vk.hiReadbackBytes) {
         destroyHostBuffer(&vk.hiReadback);
-        createHostBuffer(&vk.hiReadback, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1);
+        vk.hiReadbackBytes = 0;
+        if (!tryHostBufferMemory(&vk.hiReadback, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1, 0)) {
+            gpuWarnOnce("hi-readback", "vulkan: no memory to read a %dx%d picture back", w, h);
+            return 0;
+        }
         vk.hiReadbackBytes = bytes;
     }
     endBatch();
@@ -11832,6 +11887,12 @@ static int readImage32(VkImage image, uint32_t* dst, int x, int y, int w, int h,
     waitFrame(f);
     memcpy(dst, vk.hiReadback.map, bytes);
     return 1;
+}
+
+void gvkHiReadTrim(void) {
+    if (vk.hiReadbackBytes <= (size_t)16 << 20) return;
+    destroyHostBuffer(&vk.hiReadback);
+    vk.hiReadbackBytes = 0;
 }
 
 int gvkHiRead(int wide, uint32_t* dst, int x, int y, int w, int h) {
@@ -12594,12 +12655,18 @@ int gvkInit(void* sdlWindow) {
         gpuLog("vulkan: no window surface (%s); running headless", sdlNoVulkan);
         headless = 1;
     }
-    if (!createInstance(!headless)) {
-        if (headless || !createInstance(0)) {
-            pipelineCachePreloadCancel();
-            return 0;
-        }
+    /* A desktop window needs its surface from the start. A headless instance would leave
+     * presentPicture with neither a surface nor a pending retry. */
+    int haveInstance = createInstance(!headless);
+#ifdef __ANDROID__
+    if (!haveInstance && !headless) {
         headless = 1;
+        haveInstance = createInstance(0);
+    }
+#endif
+    if (!haveInstance) {
+        pipelineCachePreloadCancel();
+        return 0;
     }
     if (!headless && !windowSurface(&vk.surface)) {
         vk.surface = VK_NULL_HANDLE;
@@ -12612,7 +12679,11 @@ int gvkInit(void* sdlWindow) {
         vk.surfaceLost = 1;
         gpuLog("vulkan: no window surface yet (%s); made when the window has one", SDL_GetError());
 #else
-        gpuLog("vulkan: no window surface (%s); rendering offscreen", SDL_GetError());
+        gpuLog("vulkan: SDL_Vulkan_CreateSurface failed (%s)", SDL_GetError());
+        failSay(GPU_FAIL_REFUSED, "", 0, "SDL_Vulkan_CreateSurface");
+        instanceDrop();
+        pipelineCachePreloadCancel();
+        return 0;
 #endif
     }
     if (!createDevice(headless)) {

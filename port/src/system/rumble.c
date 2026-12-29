@@ -318,7 +318,7 @@ int rumblePadHasMotors(SDL_Gamepad* pad) {
 int rumbleTest(SDL_Gamepad* pad) {
     int mode = rumbleMode();
     float k = (float)rumbleStrength() / 100.0f;
-    if (mode == RUMBLE_OFF || !hasMotors(pad)) {
+    if (r.unfocused || mode == RUMBLE_OFF || !hasMotors(pad)) {
         return 0;
     }
     /* the game's motor alone, or the enhanced mode's hit taken at its heaviest */

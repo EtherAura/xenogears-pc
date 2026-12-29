@@ -14,6 +14,17 @@
 extern "C" {
 #endif
 
+/* A picture's way into the phone's gallery (picturefile.c). Declared on every system: test/picturefiletest.c
+ * answers for the activity on a computer.
+ * The app's cache folder, where a picture waits for the gallery; NULL without one. */
+const char* androidPictureFolder(void);
+/* Hands the activity a PNG file in that folder (XgActivity.savePicture: a copy goes into the gallery, on a thread
+ * of its own, then the file is removed). 1 when it took the file: one answer follows. From any thread. */
+int androidPictureSave(const char* path);
+/* The next answer, one for each file it took and in their order: 1 the gallery has the picture, -1 it does not
+ * (the file is still there), 0 nothing yet. */
+int androidPictureTake(void);
+
 #ifdef __ANDROID__
 /* The folder that holds the pack folders (texture-packs/, ui-packs/...). */
 const char* androidPacksRoot(void);

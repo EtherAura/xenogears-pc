@@ -1877,6 +1877,19 @@ void pcWideParked(const void* ot, const void* head, int top, int bottom) {
     }
 }
 
+void pcTurnBoxPrim(void* prim, unsigned left, unsigned top, unsigned right, unsigned bottom) {
+    WidePacket* p = packetSlot(prim);
+    if (!p) return;
+    p->dx = wideActive() && !wd.noShift ? pcWideView : 0;
+    p->texClass = wd.kind == PC_WIDE_BATTLE ? PC_TEX_BATTLE_HUD : PC_TEX_HUD;
+    p->classified = p->turnBox = 1;
+    p->turnLeft = left;
+    p->turnTop = top;
+    p->turnRight = right;
+    p->turnBottom = bottom;
+    p->geometry = PC_GEOMETRY_ONLY;
+}
+
 void pcGeometryPrim(void* prim, int treatment) {
     WidePacket* p = packetSlot(prim);
     if (p) p->geometry = treatment;
@@ -2314,7 +2327,10 @@ static void wideStateIoImpl(XgState* s, int fallback) {
                 continue;
             }
             WidePacket* p = packetSlot((void*)live[i].key);
-            if (p) *p = live[i].val;
+            if (p) {
+                *p = live[i].val;
+                p->turnBox = 0; /* precisionStateLoaded discards the corresponding corners. */
+            }
         }
         if (strange) xgStateStrange("wd.packets");
     }

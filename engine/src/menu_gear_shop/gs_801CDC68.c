@@ -10,6 +10,9 @@
 #include "pollhost.h"
 #include "main/game_state.h"
 #include "main/dialog.h"
+#ifdef PLATFORM_PC
+#include "pc_heromenu.h"
+#endif
 
 extern u16 gearShopMenu2Bitmask[];
 extern u32 gearShopMenu2Bitmask32[];
@@ -346,6 +349,11 @@ void gearShopMainMenuExecute(void) {
     setupGearShopModel(1, gearShopGearId);
     gMenuContext->m33C_drawFlags->m63_drawGearShop[0] = 1;
     gMenuContext->m336_menuSelectedEntry = 2;
+#ifdef PLATFORM_PC
+    if (pcHeroMenuOpen()) {
+        gMenuContext->m336_menuSelectedEntry = 3; /* ready-made heroes: the tune-up is what they come for */
+    }
+#endif
     setupMainMenuWithConfig(5, gearShopMainMenuConfig);
     j_setupMenuContext4E0(4, gMenuContext->m6E0_mainMenuLabels, gearShopMainLabelConfig, gMenuContext->m33C_drawFlags->mC_drawMainMenuLabels);
     if (gearShopAvailableCount >= 2) {
@@ -357,6 +365,12 @@ void gearShopMainMenuExecute(void) {
         menuDraw();
         switch (gMenuContext->m325_menuButton) {
         case 4:
+#ifdef PLATFORM_PC
+            if (pcHeroMenuOpen() && (gMenuContext->m336_menuSelectedEntry == 1 || gMenuContext->m336_menuSelectedEntry == 2)) {
+                playMenuSoundEffect(4); /* ready-made heroes have every weapon and part in the bag */
+                break;
+            }
+#endif
             playMenuSoundEffect(2);
             gMenuContext->m350_mainMenu->m1192_dimmed = 1;
             resetCursorState();

@@ -26,6 +26,7 @@ int settingsInt(const char* key, int def) {
     return def;
 }
 int settingsBool(const char* key, int def) { (void)key; return def; }
+const char* settingsOverride(const char* key) { (void)key; return NULL; }
 void settingsSet(const char* key, const char* value) { (void)key, (void)value; }
 void settingsSetInt(const char* key, int value) { (void)key, (void)value; }
 void settingsDescribe(const char* key, const char* comment) { (void)key, (void)comment; }

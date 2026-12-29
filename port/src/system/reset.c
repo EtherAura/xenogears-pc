@@ -9,11 +9,13 @@
  * main's reset, etcSoftReset lets ResetCallback start afresh (callbacks,
  * the vblank count) and apiSoftReset frees the previous game's events.
  * pcWideSetMode restores the kernel screen before portStartPrepare,
- * pcArenaSoftReset and transitionSpeedReset. pcGameplayBattleReset drops a
- * pending roll or retry and battleSpeedReset ends the battle's name holds.
+ * pcArenaSoftReset, pcHeroMenuSoftReset and transitionSpeedReset.
+ * pcGameplayBattleReset drops a pending roll or retry and battleSpeedReset
+ * ends the battle's name holds.
  * precisionStateLoaded clears the exact vertex positions and any open draw,
  * and pcGameplaySetSpritePrecise(0) the sprites' extra precision a field
- * frame may have left on. retailMemForget and achievementsReset come last.
+ * frame may have left on. retailMemForget, stateSoftReset and
+ * achievementsReset come last.
  * The hardware (VRAM, SPU RAM, the drive, the clock) carries on, as it does
  * on the PS1.
  */
@@ -27,9 +29,12 @@
 void portClearModuleBss(const char* name);
 void portResetModule(const char* name);
 int netplayActive(void) __attribute__((weak));
+int portDebugMenuPending(void) __attribute__((weak)); /* options.c: Extras asked for a fresh kernel menu */
 void portStartPrepare(void); /* options.c: a start the extras asked for (its disc) */
 void pcArenaSoftReset(void) __attribute__((weak)); /* arena.c: a Battle arena match starts again (its disc) */
+void pcHeroMenuSoftReset(void) __attribute__((weak)); /* heromenu.c: from the heroes' menu back to its page */
 void retailMemForget(void) __attribute__((weak)); /* retailmem.c: the reads by PS1 address */
+void stateSoftReset(void) __attribute__((weak)); /* savestate.c: drop stale anchor, waiting save and rewind */
 void achievementsReset(void) __attribute__((weak)); /* achievements.c: reset runtime counts on soft reset */
 void transitionSpeedReset(void) __attribute__((weak)); /* fieldspeed.c: Speedup transitions' marks */
 void pcGameplayBattleReset(void) __attribute__((weak)); /* gameplay.c: the pending battle's class */
@@ -40,10 +45,11 @@ void pcGameplaySetSpritePrecise(int on) __attribute__((weak)); /* gameplay.c: th
 void portSoftReset(void) {
     regionalMovieEnd();
     fprintf(stderr, "xenogears: soft reset\n");
-    /* An online rematch boots the negotiated match again. Restore the
-     * initial main data as well as BSS so a previous fight cannot seed the
-     * next one (Clang and GCC can place zero-initialized statics differently). */
-    if (netplayActive != NULL && netplayActive()) {
+    /* An online rematch and the debug menu both start from power-on data.
+     * In particular, interrupting the game's menu leaves useDebugMenuList
+     * off in main's data while its shared resources vanish with the BSS. */
+    if ((netplayActive != NULL && netplayActive()) ||
+        (portDebugMenuPending != NULL && portDebugMenuPending())) {
         portResetModule("main");
     } else {
         portClearModuleBss("main");
@@ -55,6 +61,9 @@ void portSoftReset(void) {
     portStartPrepare();
     if (pcArenaSoftReset != NULL) {
         pcArenaSoftReset();
+    }
+    if (pcHeroMenuSoftReset != NULL) {
+        pcHeroMenuSoftReset();
     }
     if (transitionSpeedReset != NULL) {
         transitionSpeedReset(); /* a reset inside a marked transition never reaches the game's end of it */
@@ -73,6 +82,9 @@ void portSoftReset(void) {
     }
     if (retailMemForget != NULL) {
         retailMemForget();
+    }
+    if (stateSoftReset != NULL) {
+        stateSoftReset();
     }
     if (achievementsReset != NULL) {
         achievementsReset();

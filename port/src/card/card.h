@@ -133,7 +133,8 @@ int cardImportSaveBytes(uint8_t* data, const char* path, const uint8_t* buf, siz
                         char* err, size_t errSize);
 
 /* The settings menu (port/src/ui), while the game is paused. */
-int cardBusy(int slot);           /* bu.c: the game is in an access or has a file open on the slot */
+int cardBusy(int slot);           /* bu.c: a save, access or open file on the slot */
+int cardSaveActive(void);         /* the save menu is writing either card */
 /* image.c: put another card in a slot (path: an image, "" the default one,
  * "none" no card): the old one is written back, the new one loaded (a new
  * formatted card only if the file is missing) and reads as newly inserted, and

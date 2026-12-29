@@ -26,6 +26,7 @@
 #include "pc_gameplay.h"
 #include "pc_host.h"
 #include "pc_game.h"
+#include "pc_photo.h"
 #include "pc_scene.h"
 #include "../../gpu/gear_contact.h"
 
@@ -133,6 +134,7 @@ void pcGearPoseBefore(const sLoadedMechas* m, s32 iterations) {
     int halfway = fieldMode || (iterations > 0 && (interpolationEnabled() || pcGameplayBattle60()));
 
     if (b == NULL || (!halfway && !replay)) return;
+    if (pcPhotoDrawing() && (m->m4A_flags & PC_PHOTO_GEAR_TURNED)) return;
     n = b->mA_numBones;
     if (n <= 0 || n > GEAR_BONES || (s = slotFor(m, 1)) < 0) return;
     if (replay) {

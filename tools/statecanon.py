@@ -2596,8 +2596,8 @@ def part_size(schema: Schema, part: dict, dec: "Decoder", tid=None) -> tuple[int
 
 def decode_heap_layout(h: dict, schema: Schema, dec: "Decoder") -> None:
     """Where each block goes in this build: in order from the same start, each live one sized by this build's
-    types (a struct array's elements may have grown; whole grains, as allocateHeap rounds), free ones as they
-    were."""
+    types (a struct array's elements may have grown; whole grains, as allocateHeap rounds, and what a cut left over
+    them: shrinkAllocation cuts at a multiple of 4, and the places behind keep theirs), free ones as they were."""
     heap_lo = schema.regions["heapArena"][0]
     data = heap_lo + h["first"]
     layout = []
@@ -2608,7 +2608,7 @@ def decode_heap_layout(h: dict, schema: Schema, dec: "Decoder") -> None:
             size = rec["free"]; parts = []
         else:
             parts, o = layout_parts(schema, rec["parts"], dec)
-            size = (o + HEAP_HEADER - 1) & ~(HEAP_HEADER - 1) if o != rec["size"] else o
+            size = ((o + HEAP_HEADER - 1) & ~(HEAP_HEADER - 1)) + rec["size"] % 8 if o != rec["size"] else o
         layout.append({"data": data, "size": size, "parts": parts, "rec": rec})
         data += size + HEAP_HEADER
     dec.heap = layout

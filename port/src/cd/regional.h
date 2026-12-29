@@ -58,6 +58,7 @@ enum { REGIONAL_PACK_SUBTITLES = 3 };
 typedef const char* (*RegionalPackCaption)(int japanese, int disc, int clip, int frame);
 void regionalSetPackCaptionReader(RegionalPackCaption reader);
 int regionalSubtitlesEnabled(void); /* 0 off, 1 US, 2 Japanese translation, 3 active text pack */
+void regionalStageSubtitles(int track);
 void regionalSetSubtitles(int track);
 int regionalSoundCaptions(void);
 void regionalSetSoundCaptions(int level);
@@ -68,6 +69,7 @@ void regionalSetLyrics(int on);
  * (regionalCaptionLanguageCode, 0..Count-1: none in a build without the
  * local caption text). */
 const char* regionalCaptionLanguage(void);
+void regionalStageCaptionLanguage(const char* code);
 void regionalSetCaptionLanguage(const char* code);
 int regionalCaptionLanguageCount(void);
 const char* regionalCaptionLanguageCode(int i);

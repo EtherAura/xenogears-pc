@@ -1049,8 +1049,16 @@ typedef struct Job {
 static SDL_Mutex* jobLock; static SDL_Condition *jobWake, *jobFinished; static SDL_Thread* loaders[LOADER_THREADS];
 static Job *pagesTodo, *celsTodo, *jobsDone; static SDL_AtomicInt jobsReady; static int loaderQuit;
 static uint64_t serials;
+static int pageLoading, drewLoading;
+int texturePackDrewLoading(void) {
+    int missing = drewLoading;
+    drewLoading = 0;
+    return missing;
+}
+
 static int lookupDraw; /* texturePackSample's look-ups: a page drawn now (pageDrawnLoading) */
 uint32_t hwVSyncCount(void) __attribute__((weak)); /* port/src/system/hw.c; standalone tests have none */
+int pcPhotoDrawing(void) __attribute__((weak)); /* port/src/system/photo.c */
 static int loaderMain(void* unused) {
     (void)unused;
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
@@ -1177,6 +1185,13 @@ static void pageWait(Entry* e) {
 }
 static void pageDrawnLoading(Entry* e) {
     if (roomFirstFrames()) { pageWait(e); if (!e->pending) return; }
+    if (e->indexed==BEETLE_KIND && pcPhotoDrawing && pcPhotoDrawing()) {
+        /* Even a partial replacement needs a redraw. A photo must not
+         * start a run of original frames in play. */
+        if (!replacementsHidden) drewLoading = 1;
+        return;
+    }
+    pageLoading = 1;
     if (!e->nativeSeen) {
         e->nativeSeen=1; ++stats.pageNative;
         if (e->indexed==BEETLE_KIND && hwVSyncCount) e->native.first=e->native.last=hwVSyncCount();
@@ -1896,7 +1911,9 @@ int texturePackBeetleImage(uint32_t upload, uint32_t palette, int w, int h, Text
      * first draw was native, finish that step the same way. Consecutive
      * draws can be six vblanks apart at real speed. Cap the hold at eight.
      * Unsigned differences also end the hold on a backwards clock jump. */
-    if (e->nativeSeen && hwVSyncCount) {
+    /* The clock is stopped for a photo. Use a finished page immediately
+     * and leave the first and last draws in play alone. */
+    if (e->nativeSeen && hwVSyncCount && !(pcPhotoDrawing && pcPhotoDrawing())) {
         uint32_t now=hwVSyncCount();
         if (e->pending || (now-e->native.last<8 && now-e->native.first<8)) {
             e->native.last=now;
@@ -1940,9 +1957,12 @@ int texturePackSample(const DecodedTexture* d, TextureRequest patch, int filter,
     if (!d || !(texturePackEnabled() || bstats.enabled) || patch.w<1 || patch.h<1 || patch.u<d->request.u || patch.v<d->request.v ||
         patch.u+patch.w>d->request.u+d->request.w || patch.v+patch.h>d->request.v+d->request.h) return 0;
     roomDrawnNow();
+    pageLoading = 0;
     lookupDraw=1;   /* a page still loading: waited for in a room's first frames (pageDrawnLoading) */
     int got=packSample(d,patch,filter,out);
     lookupDraw=0;
+    /* A later lookup can still have supplied a replacement. */
+    if (pageLoading && !got && !replacementsHidden) drewLoading = 1;
     return got;
 }
 static int packSample(const DecodedTexture* d, TextureRequest patch, int filter, TextureSample* out) {

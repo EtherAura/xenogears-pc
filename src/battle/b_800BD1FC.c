@@ -8,6 +8,7 @@
 #ifdef PLATFORM_PC
 #include "battle_loader/battle_loader.h"
 #include "pc_camera.h"
+#include "pc_photo.h"
 #include "pc_wide.h"
 #include "pc_interpolation.h"
 #include "pc_host.h"
@@ -792,6 +793,8 @@ void battleRender(void) {
     s32 old;
 
 #ifdef PLATFORM_PC
+    if (battleRenderCount == 0)
+        pcPhotoPoint(PC_PHOTO_BATTLE);
     battlePreviewBeginFrame();
     portBattleSweepFrame(); /* XG_SWEEP_LOG (port/src/game/battle/sweep.c) */
     portBattleWideTest(); /* XG_BATTLE_WIDETEST (port/src/game/battle/widetest.c) */
@@ -833,11 +836,13 @@ void battleRender(void) {
     if (BATTLE_DTL_WORD != -1) {
         printDebugTextOnScreen(battleBssBlock.m8C54_currentOT);
     }
+    PC_ONLY(pcPhotoBattleGears());
     renderMechasBattle(&battleCameraBlock.m20_renderingMatrix, &battleBssBlock.m8CE4_matrix800CCB94, characterRenderingOT, battleBssBlock.m8C84_oddOrEven);
     STACK_SWITCH(PSX_SCRATCH(0x1F8003FC));
     uploadCharacterSprites();
     execSpritesCallbacksList1();
 #ifdef PLATFORM_PC
+    pcPhotoBattleShown();
     /* Sprite scripts (including 0xBC) read the game's matrix. */
     if (pcBattleCameraEnd(&battleCameraBlock.m20_renderingMatrix)) {
         setCurrentRenderingMatrix(&battleCameraBlock.m20_renderingMatrix);
@@ -850,11 +855,17 @@ void battleRender(void) {
         execSpritesCallbacksList2();
     }
     STACK_RESTORE();
-    drawBattleFromModes();
-    battleUpdateInputs(0);
-    while (--spriteCallback2Var4 != -1) {
-        battleUpdateInputs(1);
+#ifdef PLATFORM_PC
+    if (!pcPhotoDrawing()) {
+#endif
+        drawBattleFromModes();
+        battleUpdateInputs(0);
+        while (--spriteCallback2Var4 != -1) {
+            battleUpdateInputs(1);
+        }
+#ifdef PLATFORM_PC
     }
+#endif
     battleCameraBlock.m40_drawTiming0 = VSync(1);
     DrawSync(0);
     battleCameraBlock.m44_drawTiming1 = VSync(1);
@@ -884,10 +895,15 @@ void battleRender(void) {
     PutDrawEnv(&battleBssBlock.m8C50_currentRenderStruct->m0_drawEnv);
     shapeTransfert();
 #ifdef PLATFORM_PC
+    pcPhotoBattleTrim();
     pcDrawSceneOTag(&battleBssBlock.m8C50_currentRenderStruct->m70_ot[0xFFF], &battleBssBlock.m8C50_currentRenderStruct->m70_ot[2]);
     pcVSyncFlipMark(); /* a vblank before this draw cannot show it */
     pcInterpolationFrameEnd();
     battlePreviewEndFrame();
+    if (battleRenderCount == 1 && pcPhotoDrawing()) {
+        s32 other = battleBssBlock.m8C50_currentRenderStruct == &battleBssBlock.mB70_renderStructs[0];
+        pcPhotoDrawn(&battleBssBlock.mB70_renderStructs[other].m5C_dispEnv);
+    }
 #else
     DrawOTag(&battleBssBlock.m8C50_currentRenderStruct->m70_ot[0xFFF]);
 #endif

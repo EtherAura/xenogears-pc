@@ -8,17 +8,23 @@
  *   - the bosses: the battles the field scripts start (ops 71, FE 84) with an
  *     enemy no random battle has and no way to escape, on both discs
  *     (port/src/extras/gauntlet_bosses.c, through the bestiary's readers); a
- *     Gear battle when an enemy is a Gear or the battle puts the party in
- *     Gears;
- *   - the selected memory-card save supplies the party, inventory and story
- *     cutoff. The disc scan estimates each boss's story progress from its
- *     field scripts. Gear fights use the saved party's pilots and are skipped
- *     when the party has no Gears;
+ *     Gear battle when an enemy is a Gear and Gears can be called there, or
+ *     the battle puts the party in Gears;
+ *   - a memory-card save supplies the party, inventory and story cutoff,
+ *     or a party record supplies the members and items for a list of fights.
+ *     The disc scan estimates each boss's story progress from its field
+ *     scripts. Gear fights use the pilots and are skipped when nobody has a Gear;
  *   - recovery between fights: full (HP, EP, Gear HP and fuel), none (as
  *     the battle left them), 25% or 50% of each maximum, or revive only (a
  *     member knocked out comes back at 10% HP); items used stay used for the
  *     rest of the run, nothing is won: each fight starts from the state
  *     before the run with the HP and items carried over;
+ *   - ready-made heroes keep one level for the run, or their level fits the
+ *     boss: before each fight they are made again at the level of a story
+ *     party that meets it (pcGauntletBossFits). They keep their share of each
+ *     maximum and as many items of each kind as they have left;
+ *   - or the bosses follow the party's level (boss_level.h): each is as hard
+ *     for the party as it is for such a story party;
  *   - a lost fight: the Retry / Game over choice (port/src/game/battle/
  *     retryprompt.c); Game over ends the run;
  *   - the end (all cleared, Game over, an escape, or "Quit after this
@@ -28,7 +34,8 @@
  *   - records: each cleared gauntlet in gauntlets.json beside settings.ini
  *     (XG_GAUNTLET_RECORDS=file another file; none with XG_SETTINGS=none).
  *
- * The gauntlet_recovery setting is full (default), none, 25, 50 or revive.
+ * The gauntlet_recovery setting is full (default), none, 25, 50 or revive,
+ * gauntlet_bosses is story (default) or level.
  * XG_GAUNTLET_AUTOSTART=<vsync> is a headless test entry point. It accepts
  * XG_GAUNTLET_MAX=n (run the first n fights) and these settings:
  *   gauntlet_preset    story (default), character, gear or custom
@@ -37,6 +44,8 @@
  *   gauntlet_parties   the parties picked: "D-FFF-C=a.b.c" separated by
  *                      semicolons (character ids, x for none)
  */
+
+#include "card/heroes.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -53,6 +62,8 @@ enum { PC_GAUNTLET_IDLE, PC_GAUNTLET_WAITING, PC_GAUNTLET_RUNNING };
 typedef struct {
     int disc, field, config; /* disc 1 or 2, field number, config index in its table */
     int story;               /* story progress estimate, -1 unknown */
+    int match;               /* the story progress of a party that is a match for it, where it is far too strong for
+                              * the one at its own place; 0: story */
     int dated;               /* the story from its own battle's script (a progress test or set) */
     int gear;                /* a Gear battle */
     int set;                 /* the enemy set (m0) */
@@ -93,6 +104,8 @@ int pcGauntletPreset(void);
 void pcGauntletSetPreset(int preset);
 int pcGauntletRecoverySetting(void);
 void pcGauntletSetRecovery(int recovery);
+int pcGauntletBossesFollow(void); /* gauntlet_bosses: they follow the party's level; a run keeps what it began with */
+void pcGauntletSetBossesFollow(int on);
 int pcGauntletAutoSetting(void); /* gauntlet_auto: the COM fights with the party (xg-9rjj.3) */
 void pcGauntletSetAuto(int on);
 int pcGauntletTimerSetting(void); /* gauntlet_timer: show the stopwatch during a run */
@@ -121,6 +134,38 @@ int pcGauntletBegin(const char* name, const PcGauntletBoss* bosses, const int* p
 int pcGauntletLaunchAvailable(const char** why);
 int pcGauntletSavedFights(const PcGauntletBoss* bosses, int count, const unsigned char* block);
 int pcGauntletLaunch(const PcGauntletBoss* bosses, int count, const unsigned char* block);
+/* Indexes into the story-ordered scan, both discs, known progress through
+ * story inclusive. Returns at most max and never more than PC_GAUNTLET_MAX. */
+int pcGauntletUpTo(const PcGauntletBoss* bosses, int count, int story, int* picks, int max);
+/* The records key for ready-made heroes: level ("boss" where it fits the
+ * boss), supplies, other equipment than the story's, and whether one hero's
+ * level or equipment was changed. */
+void pcGauntletHeroName(const XgHeroLoadout* loadout, char* out, int size);
+/* A run's name without the mark of one whose bosses follow the party's level
+ * (*follows): the records keep such runs apart. */
+const char* pcGauntletPlainName(const char* name, int* follows);
+/* Launch with a checked copy of party at the given 16-bit story progress.
+ * picks holds count valid indexes into bosses, in fighting order. name is a
+ * records key (1-63 printable ASCII bytes, no double quotes or backslashes).
+ * Returns the number of playable fights, or 0 on refusal. */
+int pcGauntletLaunchRecord(const PcGauntletBoss* bosses, const int* picks, int count, const XgPartyRecord* party,
+                           int story, const char* name);
+/* The level of a party that is a match for this boss: a story party's at its
+ * place, or a higher one where the boss is far too strong for that party. */
+int pcGauntletBossFits(const PcGauntletBoss* b);
+/* The same with ready-made heroes. Where their level fits the boss, each
+ * fight's party is made of heroes (its party.level is not used) at
+ * pcGauntletBossFits. 0 also where one of these parties cannot be made. */
+int pcGauntletLaunchHeroes(const PcGauntletBoss* bosses, const int* picks, int count, const XgHeroLoadout* heroes,
+                           int story, const char* name);
+/* The game's side, between two fights: such heroes, full, at that fight's
+ * level with what is left of their items. 0: the party stays as it is. */
+int pcGauntletFitParty(int fight);
+int pcGauntletFightLevel(int index); /* the heroes' level there, 0 where it does not fit the boss */
+/* Where the bosses follow the party's level: the level that fits this fight's
+ * boss (pcGauntletBossFits), who fights, and what ready-made heroes are made
+ * of (NULL: a save's party). 0: the boss is as in the story. */
+int pcGauntletBossLevel(unsigned char party[3], int* gear, const XgHeroLoadout** heroes);
 int pcGauntletLaunchActive(void);
 int pcGauntletMenuIntroActive(void);
 void pcGauntletLeave(void);

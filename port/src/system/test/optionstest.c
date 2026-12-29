@@ -19,8 +19,11 @@ GameState gameState;
 int cdBootDiscNumber(void) { return 1; }
 int cdSwapForReset(void) { return 0; }
 void cdBootTablesReload(void) {}
-static int online, replaying;
+static int online, waiting, replaying, writing, keptGame;
+int cardSaveActive(void) { return writing; }
 int netplayActive(void) { return online; }
+int netplayRefuses(const char* what) { return online || waiting; }
+int stateKept(void) { return keptGame; }
 int slowdownLogVBlank(int64_t* vblank) {
     if (vblank) *vblank = 0;
     return replaying;
@@ -111,6 +114,118 @@ static const struct {
     {"bogus", 0},
 };
 
+static void debugMenuBoot(void) {
+    online = 1;
+    EXPECT(!portRequestDebugMenu());
+    online = 0;
+    portStartPrepare();
+    EXPECT(portBootMode() == -1 && !portTakeDebugMenu());
+
+    /* A launch before play: the kernel asks twice, then enters the menu. */
+    EXPECT(portRequestDebugMenu() && !portStartPending() && !portDebugMenuActive());
+    portStartPrepare();
+    EXPECT(portBypassBootSplash() && portBootMode() == 0 && portDebugMenuActive());
+    portStartState();
+    EXPECT(portBootMode() == 0 && !portSceneReplayActive() && portDebugMenuActive());
+    EXPECT(portTakeDebugMenu()); /* Cancel is available to that invocation only. */
+    EXPECT(!portTakeDebugMenu() && portDebugMenuActive());
+    /* Re-requesting while already active keeps the session marked until reset. */
+    EXPECT(portRequestDebugMenu() && portDebugMenuPending() && portDebugMenuActive());
+    /* Loading a normal save state clears it via portDebugMenuClear. */
+    portDebugMenuClear();
+    EXPECT(!portDebugMenuActive());
+    portStartPrepare();
+    EXPECT(portDebugMenuActive());
+    /* Starting an extra mode over a kept Debug-menu run must keep it marked so
+     * returning to the kept game does not re-enable achievements or save states,
+     * and any card-load flag raised during that kept mode is dropped on entry. */
+    keptGame = 1;
+    portStartPrepare();
+    gameState.m231A_fieldID = 490;
+    portDebugMenuCardLoaded();
+    portDebugMenuOnMode(5, 1); /* kept game: neither title nor card load clears the mark */
+    EXPECT(portDebugMenuActive() && !portTakeDebugMenu());
+    keptGame = 0;
+    gameState.m231A_fieldID = 2;
+    portDebugMenuOnMode(5, 1); /* the flag was dropped above: no stale card load */
+    EXPECT(portDebugMenuActive());
+
+    /* Staying inside Debug-menu modes keeps the mark active, and a stray card
+     * flag is consumed at the very next mode entry rather than lingering. */
+    gameState.m231A_fieldID = 2;
+    portDebugMenuCardLoaded();
+    portDebugMenuOnMode(0, 5); /* consumed here, not a card load exit */
+    portDebugMenuOnMode(5, 1); /* non-title field without a fresh card load */
+    portDebugMenuOnMode(0, 1); /* non-title field */
+    portDebugMenuOnMode(0, 2); /* Battle */
+    portDebugMenuOnMode(0, 3); /* Worldmap */
+    portDebugMenuOnMode(0, 4); /* Battling */
+    portDebugMenuOnMode(0, 5); /* Menu */
+    portDebugMenuOnMode(5, 0); /* Shop/etc. back to kernel menu */
+    portDebugMenuOnMode(0, 6); /* Movie */
+    EXPECT(portDebugMenuActive());
+
+    /* Entering the title screen (mode 1, field 490: Game Over, Movie, Field, or
+     * cancelled Load Game) clears the mark for normal play. */
+    gameState.m231A_fieldID = 490 | 0x4000;
+    portDebugMenuOnMode(6, 1);
+    EXPECT(!portDebugMenuActive());
+
+    /* A card load outside the Debug menu (e.g. Gauntlet) does not survive into
+     * a later Debug menu boot or mode entry. */
+    portDebugMenuCardLoaded();
+    portDebugMenuOnMode(0, 2); /* cleared even with !active */
+    EXPECT(portRequestDebugMenu());
+    portDebugMenuCardLoaded();
+    portStartPrepare(); /* cleared at boot too */
+    EXPECT(portDebugMenuActive());
+    gameState.m231A_fieldID = 2;
+    portDebugMenuOnMode(5, 1);
+    EXPECT(portDebugMenuActive());
+
+    /* Loading a memory card save from Menu > Load Game clears it for both field
+     * (mode 1) and world map (mode 3) saves, only when the mode actually starts. */
+    portDebugMenuCardLoaded();
+    EXPECT(portDebugMenuActive()); /* still active until mode transition */
+    portDebugMenuOnMode(5, 1);
+    EXPECT(!portDebugMenuActive());
+
+    EXPECT(portRequestDebugMenu());
+    portStartPrepare();
+    EXPECT(portDebugMenuActive());
+    gameState.m231A_fieldID = 0x400;
+    portDebugMenuCardLoaded();
+    EXPECT(portDebugMenuActive());
+    portDebugMenuOnMode(5, 3);
+    EXPECT(!portDebugMenuActive());
+    gameState.m231A_fieldID = 0;
+
+    portStartPrepare();
+    EXPECT(portBootMode() == -1 && !portBypassBootSplash() && !portDebugMenuActive());
+
+    /* An F1 launch over a running game, reset again even before menu entry. */
+    testSetEnv("XG_BOOT_MODE", "2");
+    writing = 1; /* between erasing the old slot and renaming the new one */
+    EXPECT(portRequestDebugMenu());
+    portRequestSoftReset();
+    EXPECT(portDebugMenuPending() && !portDebugMenuActive());
+    EXPECT(!portSoftResetPending() && !portTakeSoftReset());
+    writing = 0;
+    EXPECT(portSoftResetPending());
+    portStartPrepare();
+    EXPECT(!portDebugMenuPending() && portDebugMenuActive());
+    EXPECT(!portSoftResetPending() && portBootMode() == 0);
+    portStartPrepare();
+    EXPECT(portBootMode() == 2 && !portTakeDebugMenu() && !portDebugMenuActive());
+
+    testSetEnv("XG_BOOT_MODE", "0");
+    portStartPrepare();
+    EXPECT(portBootMode() == 0 && !portBypassBootSplash() && !portTakeDebugMenu() && !portDebugMenuActive());
+    portStartPrepare();
+    EXPECT(portBootMode() == 0 && !portTakeDebugMenu() && !portDebugMenuActive());
+    testSetEnv("XG_BOOT_MODE", "");
+}
+
 static void softResetRequest(void) {
     EXPECT(portSoftResetPending() == 0);
     EXPECT(portBypassBootSplash() == 0); /* fresh process shows the boot splash */
@@ -123,7 +238,7 @@ static void softResetRequest(void) {
     portNotePlayerSoftReset();
     EXPECT(portBypassBootSplash() == 0);
     portRequestSoftReset();
-    EXPECT(portTakeSoftReset() == 1);
+    EXPECT(portTakeSoftReset() == 0);
     EXPECT(portBypassBootSplash() == 0);
     online = 0;
     EXPECT(portBypassBootSplash() == 0);
@@ -160,6 +275,25 @@ static void softResetRequest(void) {
     EXPECT(portBypassBootSplash() == 1);
 }
 
+static void sessionBoot(void) {
+    PortSessionStart match = {.mode = 4};
+    waiting = 1;
+    EXPECT(!portRequestDebugMenu());
+    portRequestSoftReset();
+    EXPECT(!portSoftResetPending());
+    waiting = 0;
+
+    /* The session wins even if a local command was already queued. */
+    EXPECT(portRequestDebugMenu());
+    portRequestSoftReset();
+    portSetSessionStart(&match);
+    EXPECT(!portTakeSoftReset());
+    portStartPrepare();
+    EXPECT(portBootMode() == 4 && !portTakeDebugMenu());
+    portSetSessionStart(NULL);
+    portStartPrepare();
+}
+
 int main(void) {
     testSetEnv("XG_BOOT_MODE", "1");
     for (int i = 0; i < COUNT(parties); i++) {
@@ -181,8 +315,10 @@ int main(void) {
                 presets[i].value, gameState.m1930_fieldVarsBackup[82]);
     }
     testSetEnv("XG_BOOT_MODE", "");
+    debugMenuBoot();
     softResetRequest();
     startOrder();
+    sessionBoot();
     printf("XG_PARTY, XG_FIELD, XG_PRESET, soft reset request: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

@@ -28,7 +28,7 @@ const char* tablesKeep(const char* s);
  * glyphs) as UTF-8 into out; 0 when it holds a code we cannot spell (the
  * JP font's kana and kanji), with out "". */
 int tablesGameText(const uint8_t* text, int max, int region, char* out, int outSize);
-/* Shift-JIS as UTF-8 (the platform's converter; full-width Latin letters,
+/* Shift-JIS as UTF-8 (the platform's converter or JIS X 0208 fallback; full-width Latin letters,
  * digits and signs become plain ASCII), trailing spaces cut. malloc'd. */
 char* tablesSjisToUtf8(const uint8_t* s, int n);
 

@@ -213,6 +213,107 @@ static void tall(void) {
     }
 }
 
+/* The same window point, and the visible part of the last target. */
+static void checkLayout(int left, int w, int h, float dx, float dy) {
+    float x = 0, y = 0;
+    int rect[4] = {0};
+    EXPECTF(presentWindowToDisplay(960, 540, &x, &y) && x == dx && y == dy, "click mapped to (%g,%g)", x, y);
+    EXPECT(presentDisplayToWindow(dx, dy, &x, &y) && x == 960 && y == 540);
+    EXPECTF(presentPictureRect(rect) && rect[0] == left && rect[1] == 0 && rect[2] == w && rect[3] == h,
+            "picture at (%d,%d) %dx%d", rect[0], rect[1], rect[2], rect[3]);
+}
+
+static void skippedAcquire(void) {
+    const GpuDisplay d = {.w = 320, .h = 240, .enabled = 1, .clocks = 8, .rows = 1, .frameLines = 240};
+    PresentConstants pc;
+    uint32_t note[256];
+    caseName = "4:3 TV fit at 1920x1080";
+    EXPECT(presentSetAspectText("4:3tv"));
+    presentSetScale(0); /* fit */
+    presentConstants(&d, 1920, 1080, &pc, note, 256);
+    checkLayout(240, 1440, 1080, 160, 120);
+
+    /* Interpolation asks before acquire. A timeout leaves the previous picture on screen. */
+    caseName = "skipped acquire";
+    EXPECT(presentConstants(&d, 960, 720, &pc, NULL, 0) == 0);
+    EXPECT(pc.enabled && pc.src == 0 && pc.disp[2] == 320 && pc.disp[3] == 240);
+    EXPECT(pc.dest[0] == 0 && pc.dest[1] == 0 && pc.dest[2] == 960 && pc.dest[3] == 720);
+    EXPECT(!memcmp(pc.clip, pc.dest, sizeof pc.dest));
+    checkLayout(240, 1440, 1080, 160, 120);
+
+    caseName = "new target at 960x720";
+    presentConstants(&d, 960, 720, &pc, note, 256);
+    checkLayout(0, 960, 720, 320, 180);
+}
+
+static void integerPicture(void) {
+    const GpuDisplay d320 = {.w = 320, .h = 216, .enabled = 1, .clocks = 8, .rows = 1, .frameLines = 240};
+    const GpuDisplay d512 = {.w = 512, .h = 216, .enabled = 1, .clocks = 5, .rows = 1, .frameLines = 240};
+    PresentConstants pc1, pc2, pc4;
+    int s1[2], s2[2], s4[2];
+
+    presentSetScale(1); /* integer */
+    presentSetFill(0);
+
+    caseName = "integer 4:3fill 320x216 at 1920x1080";
+    EXPECT(presentSetAspectText("4:3fill"));
+    EXPECT(presentPictureLayout(&d320, 1920, 1080, 1, 16384, 16384, 64000000, &pc1, s1));
+    EXPECT(presentPictureLayout(&d320, 1920, 1080, 2, 16384, 16384, 64000000, &pc2, s2));
+    EXPECT(presentPictureLayout(&d320, 1920, 1080, 4, 16384, 16384, 64000000, &pc4, s4));
+    EXPECTF(s1[0] == 1600 && s1[1] == 1080, "1x %dx%d", s1[0], s1[1]);
+    EXPECTF(s2[0] == 3200 && s2[1] == 2160, "2x %dx%d", s2[0], s2[1]);
+    EXPECTF(s4[0] == 6400 && s4[1] == 4320, "4x %dx%d", s4[0], s4[1]);
+    EXPECT(pc2.dest[0] == 0 && pc2.dest[1] == 0 && pc2.dest[2] == 3200 && pc2.dest[3] == 2160);
+    EXPECT(pc4.dest[0] == 0 && pc4.dest[1] == 0 && pc4.dest[2] == 6400 && pc4.dest[3] == 4320);
+
+    caseName = "integer 4:3tv 512x216 at 1920x1080";
+    EXPECT(presentSetAspectText("4:3tv"));
+    EXPECT(presentPictureLayout(&d512, 1920, 1080, 1, 16384, 16384, 64000000, &pc1, s1));
+    EXPECT(presentPictureLayout(&d512, 1920, 1080, 2, 16384, 16384, 64000000, &pc2, s2));
+    EXPECT(presentPictureLayout(&d512, 1920, 1080, 4, 16384, 16384, 64000000, &pc4, s4));
+    EXPECTF(s1[0] == 1536 && s1[1] == 1080, "1x %dx%d", s1[0], s1[1]);
+    EXPECTF(s2[0] == 3072 && s2[1] == 2160, "2x %dx%d", s2[0], s2[1]);
+    EXPECTF(s4[0] == 6144 && s4[1] == 4320, "4x %dx%d", s4[0], s4[1]);
+
+    caseName = "integer 1:1 320x216 at 800x600";
+    EXPECT(presentSetAspectText("1:1"));
+    EXPECT(presentPictureLayout(&d320, 800, 600, 1, 16384, 16384, 64000000, &pc1, s1));
+    EXPECT(presentPictureLayout(&d320, 800, 600, 2, 16384, 16384, 64000000, &pc2, s2));
+    EXPECT(presentPictureLayout(&d320, 800, 600, 4, 16384, 16384, 64000000, &pc4, s4));
+    EXPECTF(s1[0] == 640 && s1[1] == 432, "1x %dx%d", s1[0], s1[1]);
+    EXPECTF(s2[0] == 1280 && s2[1] == 864, "2x %dx%d", s2[0], s2[1]);
+    EXPECTF(s4[0] == 2560 && s4[1] == 1728, "4x %dx%d", s4[0], s4[1]);
+
+    caseName = "integer 16:9 zoom cropped";
+    EXPECT(presentSetAspectText("16:9"));
+    presentSetFill(1); /* zoom */
+    EXPECT(presentPictureLayout(&d320, 1920, 1080, 1, 16384, 16384, 64000000, &pc1, s1));
+    EXPECT(presentPictureLayout(&d320, 1920, 1080, 2, 16384, 16384, 64000000, &pc2, s2));
+    EXPECT(presentPictureLayout(&d320, 1920, 1080, 4, 16384, 16384, 64000000, &pc4, s4));
+    EXPECTF(s2[0] == 2 * s1[0] && s2[1] == 2 * s1[1], "2x %dx%d vs 1x %dx%d", s2[0], s2[1], s1[0], s1[1]);
+    EXPECTF(s4[0] == 4 * s1[0] && s4[1] == 4 * s1[1], "4x %dx%d vs 1x %dx%d", s4[0], s4[1], s1[0], s1[1]);
+    for (int i = 0; i < 4; i++) {
+        EXPECT(pc2.dest[i] == 2 * pc1.dest[i] && pc2.clip[i] == 2 * pc1.clip[i]);
+        EXPECT(pc4.dest[i] == 4 * pc1.dest[i] && pc4.clip[i] == 4 * pc1.clip[i]);
+    }
+    presentSetFill(0);
+
+    caseName = "integer capped at pixel and dimension limits";
+    EXPECT(presentSetAspectText("4:3fill"));
+    EXPECT(presentPictureLayout(&d320, 3840, 2160, 4, 16384, 16384, 64000000, &pc4, s4));
+    EXPECTF(s4[0] == 8640 && s4[1] == 6480 && (int64_t)s4[0] * s4[1] <= 64000000, "4K 4x %dx%d", s4[0], s4[1]);
+    EXPECT(presentPictureLayout(&d320, 1920, 1080, 1, 800, 800, 64000000, &pc1, s1));
+    EXPECTF(s1[0] == 800 && s1[1] == 540 && pc1.dest[2] == 800 && pc1.dest[3] == 540, "capped %dx%d", s1[0], s1[1]);
+
+    caseName = "integer below 1x fallback";
+    EXPECT(presentPictureLayout(&d320, 300, 200, 1, 16384, 16384, 64000000, &pc1, s1));
+    EXPECT(presentPictureLayout(&d320, 300, 200, 2, 16384, 16384, 64000000, &pc2, s2));
+    EXPECTF(s2[0] == 2 * s1[0] && s2[1] == 2 * s1[1], "small 2x %dx%d vs 1x %dx%d", s2[0], s2[1], s1[0], s1[1]);
+
+    presentSetScale(0);
+    EXPECT(presentSetAspectText("4:3tv"));
+}
+
 int main(void) {
     static const char* const aspects[] = {"4:3", "4:3tv", "16:9", "21:9"};
     gpuStart();
@@ -222,6 +323,8 @@ int main(void) {
         selector(aspects[a], 0); /* and off again */
     }
     tall();
+    skippedAcquire();
+    integerPicture();
     printf("expanded rows: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

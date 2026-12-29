@@ -131,12 +131,18 @@ xg_gpu_shader(dof.comp dof_pair.comp -DDOF_COMPOSITE -DPAIR_COMPOSITE)
 # A painted view's scale at its scene's end, for the hi-res copies and the 1x wide target.
 xg_gpu_shader(scene_cover.comp scene_cover.comp)
 xg_gpu_shader(scene_cover.comp scene_cover_native.comp -DNATIVE)
-# Some phone drivers refuse every pass if the main lighting module grows too large.
-# Build the fog and particle passes with particles by place separately. The paired
-# draw keeps both variants in light_pair.comp.
-xg_gpu_shader(light.comp light.comp -DNO_PARTICLE_PLACE)
+# Some phone drivers refuse every pass of a lighting module that grows too large
+# (spirvcompattest holds them to a size): the composite, the fog and particle passes
+# with particles by place, and the paired composite with two copies of the lighting
+# math are modules of their own. The paired draw keeps both ways of drawing the
+# particles in light_pair.comp. light_one_view.comp is that composite for a
+# single view (vk_scene.c, sceneCompileLightB).
+xg_gpu_shader(light.comp light.comp -DNO_PARTICLE_PLACE -DNO_COMPOSITE)
+xg_gpu_shader(light.comp light_composite.comp -DCOMPOSITE_PASS)
 xg_gpu_shader(light.comp light_places.comp -DPLACE_PASSES)
-xg_gpu_shader(light.comp light_pair.comp -DPAIR_COMPOSITE)
+xg_gpu_shader(light.comp light_pair.comp -DPAIR_COMPOSITE -DPAIR_ONCE)
+xg_gpu_shader(light.comp light_pair_twice.comp -DPAIR_COMPOSITE -DPAIR_TWICE)
+xg_gpu_shader(light.comp light_one_view.comp -DPAIR_COMPOSITE -DPAIR_ONCE -DONE_VIEW)
 xg_gpu_shader(light.comp light_lamps.comp -DLAMP_PASSES)
 xg_gpu_shader(hires_util.frag hires_util.frag)
 xg_gpu_shader(pack_mip.comp pack_mip.comp)

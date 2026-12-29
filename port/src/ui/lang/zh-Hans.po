@@ -3770,6 +3770,18 @@ msgstr "参考资料"
 msgid "Tools"
 msgstr "工具"
 
+#: port/src/extras/shell.cpp
+msgid "Debug menu"
+msgstr "调试菜单"
+
+#: port/src/extras/shell.cpp
+msgid "Choose a game mode. This ends the current game without saving."
+msgstr "选择游戏模式。当前游戏将结束，进度不会保存。"
+
+#: port/src/extras/shell.cpp
+msgid "Open the debug menu? This ends the current game without saving."
+msgstr "打开调试菜单？当前游戏将结束，进度不会保存。"
+
 #: port/src/extras/shell.cpp port/src/extras/sprites.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Enhanced"
 msgstr "增强"
@@ -5257,8 +5269,13 @@ msgid "Back to your game..."
 msgstr "正在返回你的游戏..."
 
 #: port/src/ui/arena.cpp
-msgid "Practice battle: it goes on until you escape or leave."
-msgstr "练习战会持续到你逃跑或退出比赛为止。"
+msgid ""
+"Practice ends when you escape or leave the match. Escape always works, "
+"except inside a Gear with Allow dismounting on (Special replaces Escape: "
+"dismount first or leave here)."
+msgstr ""
+"逃跑或退出比赛即可结束练习战。逃跑一定会成功，但开启“允许离开机甲”并在机甲中"
+"时，Escape 会变为 Special，需先离开机甲或在此退出比赛。"
 
 #: port/src/ui/arena.cpp
 msgid "A fight from the Bestiary: at its end choose Rematch or Leave."
@@ -5333,8 +5350,13 @@ msgid "Character party"
 msgstr "人物队伍"
 
 #: port/src/ui/arena.cpp
-msgid "Player 1 chooses their own save."
-msgstr "玩家 1 自行选择存档。"
+msgid "Player 1 chooses their own party."
+msgstr "玩家 1 自行选择队伍。"
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Party items: %d types, %d total"
+msgstr "队伍物品：%d 种，共 %d 个"
 
 #: port/src/ui/arena.cpp
 #, c-format
@@ -5694,16 +5716,18 @@ msgid "Party vs party"
 msgstr "队伍对队伍"
 
 #: port/src/ui/arena.cpp
-msgid "Each player controls a party from a memory-card save."
-msgstr "每位玩家操控一支来自记忆卡存档的队伍。"
+msgid ""
+"Each player controls a party of their own, from a memory card save or of "
+"ready-made heroes."
+msgstr "每位玩家操控自己的队伍：来自记忆卡存档，或由现成角色组成。"
 
 #: port/src/ui/arena.cpp
 msgid "Mixed teams"
 msgstr "混合队伍"
 
 #: port/src/ui/arena.cpp
-msgid "Fight on foot with saved characters and enemies on either team."
-msgstr "徒步战斗，双方队伍都可以有存档中的人物和敌人。"
+msgid "Fight on foot with characters and enemies on either team."
+msgstr "徒步战斗，双方队伍都可以有角色和敌人。"
 
 #: port/src/ui/arena.cpp
 msgid "Battling was left (EXIT in its menu)."
@@ -5783,8 +5807,8 @@ msgid "Both players need to approve the same valid custom loadout."
 msgstr "双方玩家需要批准同一份有效的自定义阵容。"
 
 #: port/src/ui/arena.cpp
-msgid "Select Party vs party and choose a save, then join again."
-msgstr "请选择“队伍对队伍”并选好存档，然后重新加入。"
+msgid "Select Party vs party and choose a party, then join again."
+msgstr "请选择“队伍对队伍”并选好队伍，然后重新加入。"
 
 #: port/src/ui/arena.cpp
 msgid "The host's battle stage is not one of this game's."
@@ -5989,13 +6013,13 @@ msgstr "开启时，由玩家 2 在加入时选择敌人编队。关闭时，由
 
 #: port/src/ui/arena.cpp
 msgid ""
-"Both players bring a party from their own save. Edited saves are accepted "
-"within the game's ranges."
-msgstr "双方玩家各自从自己的存档带来队伍。修改过的存档只要数值在游戏允许的范围内即可使用。"
+"Both players bring a party of their own, from a save or of ready-made "
+"heroes. Edited saves are accepted within the game's ranges."
+msgstr "双方玩家各自带来自己的队伍：来自存档，或由现成角色组成。修改过的存档只要数值在游戏允许的范围内即可使用。"
 
 #: port/src/ui/arena.cpp
-msgid "Choose your save if you want to play a character party."
-msgstr "如果想使用人物队伍，请选择你的存档。"
+msgid "Choose a party if you want to play with characters."
+msgstr "如果想使用角色，请选择队伍。"
 
 #: port/src/ui/arena.cpp
 msgid "Optional inventory for your team in enemy vs enemy."
@@ -6026,8 +6050,8 @@ msgid "Enter the host's address and port."
 msgstr "请输入主机的地址和端口。"
 
 #: port/src/ui/arena.cpp
-msgid "Choose a party from a memory-card save."
-msgstr "从记忆卡存档中选择队伍。"
+msgid "Choose a party: a memory card save or ready-made heroes."
+msgstr "请选择队伍：记忆卡存档或现成角色。"
 
 #: port/src/ui/arena.cpp
 msgid "Build a valid loadout to review it."
@@ -6059,13 +6083,14 @@ msgid "Two-player Gear Battling online."
 msgstr "在线进行双人机甲 Battling。"
 
 #: port/src/ui/arena.cpp
-msgid "Both players bring a party from their own save."
-msgstr "双方玩家各自从自己的存档带来队伍。"
+msgid ""
+"Both players bring a party of their own, from a save or of ready-made "
+"heroes."
+msgstr "双方玩家各自带来自己的队伍：来自存档，或由现成角色组成。"
 
 #: port/src/ui/arena.cpp
-msgid ""
-"Each player brings saved characters and can add enemies to their team."
-msgstr "每位玩家带来存档中的人物，并可向自己的队伍添加敌人。"
+msgid "Each player brings characters and can add enemies to their team."
+msgstr "每位玩家带来角色，并可向自己的队伍添加敌人。"
 
 #: port/src/ui/arena.cpp
 msgid "Local play"
@@ -6240,6 +6265,14 @@ msgid ""
 msgstr "%s 升到下一级所需的经验值超出了游戏的范围（1 或以上）。"
 
 #: port/src/ui/arena_saves.cpp
+msgid "Each side follows the other: player 1's level counts for both."
+msgstr "双方互相跟随：两边都采用玩家 1 的等级。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "The other side has no party yet: the level set by hand counts."
+msgstr "对方还没有队伍：采用手动设定的等级。"
+
+#: port/src/ui/arena_saves.cpp
 #, c-format
 msgid "Slot %d, No.%02d: %s"
 msgstr "插槽 %d，No.%02d：%s"
@@ -6254,6 +6287,20 @@ msgid "Choose a save"
 msgstr "选择存档"
 
 #: port/src/ui/arena_saves.cpp
+msgid "Ready-made heroes"
+msgstr "现成角色"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Choose a party"
+msgstr "选择队伍"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"Any characters at any level, with equipment and a Gear that fit. No memory "
+"card save is needed."
+msgstr "角色和等级任选，配有合适的装备和机甲。不需要记忆卡存档。"
+
+#: port/src/ui/arena_saves.cpp
 #, c-format
 msgid "%s: level %d, HP %d/%d"
 msgstr "%s：等级 %d，HP %d/%d"
@@ -6266,6 +6313,291 @@ msgstr "从中选择一到三名成员；第一名为队长。"
 #, c-format
 msgid "In this order: %s."
 msgstr "顺序为：%s。"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s: level %d, HP %d, EP %d"
+msgstr "%s：等级 %d，HP %d，EP %d"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s is already in the party."
+msgstr "%s 已在队伍中。"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "Adds %s to the party."
+msgstr "将 %s 加入队伍。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Choose one to three characters; the first leads."
+msgstr "选择一到三名角色；第一名为队长。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "The party is full. Take somebody out to choose another."
+msgstr "队伍已满。要选择其他角色，请先移出一人。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Weapon"
+msgstr "武器"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Rounds"
+msgstr "子弹"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Ether rounds R"
+msgstr "以太子弹 R"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Ether rounds L"
+msgstr "以太子弹 L"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Shotgun rounds"
+msgstr "散弹枪子弹"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Accessory 1"
+msgstr "饰品 1"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Accessory 2"
+msgstr "饰品 2"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Accessory 3"
+msgstr "饰品 3"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Frame"
+msgstr "机体"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Engine"
+msgstr "引擎"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Armor"
+msgstr "装甲"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear weapon"
+msgstr "机甲武器"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear rounds"
+msgstr "机甲子弹"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear shotgun rounds"
+msgstr "机甲散弹枪子弹"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear part 1"
+msgstr "机甲部件 1"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear part 2"
+msgstr "机甲部件 2"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Gear part 3"
+msgstr "机甲部件 3"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s, changed"
+msgstr "%s，已更改"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Hand gun"
+msgstr "手枪"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "equipment"
+msgid "Power"
+msgstr "威力"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Output"
+msgstr "输出功率"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "Gear equipment"
+msgid "Fuel"
+msgstr "燃料"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Bonus"
+msgstr "加成"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "Fitting (%s)"
+msgstr "按等级选择（%s）"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Fitting"
+msgstr "按等级选择"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s: level %d and equipment"
+msgstr "%s：等级 %d 和装备"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "%s: level and equipment"
+msgstr "%s：等级和装备"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"Everything fits the level until you change it. What you change stays when "
+"you set another level."
+msgstr "装备会随等级自动调整。更改等级时，手动选择的装备会保留。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "As the party"
+msgstr "与队伍相同"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "As the party (%d)"
+msgstr "与队伍相同（%d）"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid ""
+"A level for %s alone. At the left end of the slider it is the party's."
+msgstr "%s 单独的等级。滑块在最左端时，采用队伍的等级。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Back to fitting equipment"
+msgstr "恢复与等级相符的装备"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "Everything %s wears fits the level again."
+msgstr "%s 的装备全部恢复为与等级相符的装备。"
+
+#: port/src/ui/heropage.cpp
+msgid "Change equipment"
+msgstr "更换装备"
+
+#: port/src/ui/heropage.cpp
+msgid ""
+"The game's own menu opens with these heroes, and everything they can use is "
+"in the bag. What you change on its Equip and Gear pages stays with them. "
+"Your game waits as it is."
+msgstr "打开游戏自带的菜单，为这些角色更换装备。他们能用的装备都在物品栏中。在 Equip 和 Gear 页面更换的装备会保留，原来的游戏会暂停，不受影响。"
+
+#: port/src/ui/heropage.cpp
+msgid "Change Gear frames, engines and armor"
+msgstr "更换机甲的机体、引擎和装甲"
+
+#: port/src/ui/heropage.cpp
+msgid ""
+"The game's Gear shop opens with these heroes' Gears. It sells everything "
+"that fits them, and you have more gold than you can spend. The Gears' "
+"weapons and parts are under Change equipment."
+msgstr "会以这些角色的机甲打开游戏中的机甲商店。店里出售适合它们的所有东西，金钱多到花不完。机甲的武器和部件在“更换装备”中更换。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Level"
+msgstr "等级"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Set by hand"
+msgstr "手动设定"
+
+#: port/src/ui/arena_saves.cpp
+msgid "As the other side"
+msgstr "与对方相同"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Fits the boss"
+msgstr "按 Boss 选择"
+
+#: port/src/ui/arena_saves.cpp
+#, c-format
+msgid "level %d"
+msgstr "等级 %d"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Same level for all"
+msgstr "全员同一等级"
+
+#: port/src/ui/arena_saves.cpp
+msgid "when player 2 joins"
+msgstr "玩家 2 加入时确定"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"The party's level; each hero can have their own. Their numbers are the "
+"average of the game's own growth, not evened out."
+msgstr "队伍的等级；每名角色也可以单独设定。能力值取游戏本身成长的平均值，不作平衡。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "As the other side: the other party's average level."
+msgstr "与对方相同：对方队伍的平均等级。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Fits the boss: a party's level at that point of the story."
+msgstr "按 Boss 选择：剧情到达该处时队伍的等级。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "As in the story"
+msgstr "与剧情相同"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Stronger"
+msgstr "更强"
+
+#: port/src/ui/arena_saves.cpp
+msgid "The best there is"
+msgstr "最强"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Equipment"
+msgstr "装备"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"What the shops of the story sell by a hero's level, what they sell a few "
+"chapters later, or the best of everything, even what no shop sells. The "
+"Gears and the items follow it too."
+msgstr "“与剧情相同”按角色等级选用剧情中商店出售的装备。“更强”选用几章后才出售的装备。“最强”从所有装备中选出最好的，包括商店不出售的装备。机甲和物品也按同一标准选择。"
+
+#: port/src/ui/arena_saves.cpp
+msgctxt "hero items"
+msgid "None"
+msgstr "无"
+
+#: port/src/ui/arena_saves.cpp
+msgid "A few"
+msgstr "少量"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Plenty"
+msgstr "大量"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Items"
+msgstr "物品"
+
+#: port/src/ui/arena_saves.cpp
+msgid ""
+"What the party carries: three or nine each of the best healing and battle "
+"items a party of its highest level could buy."
+msgstr "按队伍中的最高等级和“装备”设置选择最好的回复物品和战斗物品，每种带 3 个或 9 个。选“最强”时不限于商店出售的物品。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "The heroes could not be read from the disc."
+msgstr "无法从光盘读取角色数据。"
 
 #: port/src/ui/arena_saves.cpp
 msgid "No saves of this game on the memory cards (F1 > Memory cards)."
@@ -6284,27 +6616,35 @@ msgstr "某位成员"
 msgid "That party could not be used (reason %d)."
 msgstr "该队伍无法使用（原因 %d）。"
 
-#: port/src/ui/arena_saves.cpp
-msgid "Player 2's save"
-msgstr "玩家 2 的存档"
-
-#: port/src/ui/arena_saves.cpp
-msgid "Player 1's save"
-msgstr "玩家 1 的存档"
+#: port/src/ui/arena_save_label.h
+msgid "Player 2's party"
+msgstr "玩家 2 的队伍"
 
 #: port/src/ui/arena_save_label.h
-msgid "Side 1's save (COM)"
-msgstr "第 1 方的存档 (COM)"
+msgid "Party"
+msgstr "队伍"
 
 #: port/src/ui/arena_save_label.h
-msgid "Side 2's save (COM)"
-msgstr "第 2 方的存档 (COM)"
+msgid "Player 1's party"
+msgstr "玩家 1 的队伍"
+
+#: port/src/ui/arena_save_label.h
+msgid "Side 1's party (COM)"
+msgstr "第 1 方的队伍 (COM)"
+
+#: port/src/ui/arena_save_label.h
+msgid "Side 2's party (COM)"
+msgstr "第 2 方的队伍 (COM)"
 
 #: port/src/ui/arena_saves.cpp
 msgid ""
 "Choose a save: the members come as it has them (levels, equipment, "
 "abilities), with its items."
 msgstr "选择一个存档：成员保持存档中的状态（等级、装备、技能），并携带其中的物品。"
+
+#: port/src/ui/arena_saves.cpp
+msgid "Ready-made heroes need no save."
+msgstr "现成角色不需要存档。"
 
 #: port/src/ui/arena_saves.cpp
 #, c-format
@@ -6616,6 +6956,74 @@ msgstr "已保存到“语言”。"
 msgid "Game text language"
 msgstr "游戏文本语言"
 
+#: port/src/ui/options.cpp
+msgid "Second language"
+msgstr "第二语言"
+
+#: port/src/ui/gametext.cpp
+msgid "The game already shows dialogue in this language."
+msgstr "游戏对话已经使用这种语言。"
+
+#: port/src/ui/gametext.cpp
+msgid "The game already uses the text images."
+msgstr "游戏已经在使用文本镜像。"
+
+#: port/src/ui/gametext.cpp
+#, c-format
+msgid "%s is missing. Your choice is saved."
+msgstr "找不到 %s。已保留你的选择。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"There is no second language on this device yet: add the other release's "
+"disc image or a text pack."
+msgstr "此设备上还没有第二语言。请添加另一版本的光盘镜像或文本包。"
+
+#: port/src/ui/gametext.cpp
+#, c-format
+msgid ""
+"While somebody speaks, in a room or in a battle, or a place's name shows on "
+"the world map, hold %s: the window shows the same line in this language. "
+"Let go, and the game's own is back. The game waits meanwhile, and long "
+"lines turn their pages by themselves."
+msgstr "在房间里或战斗中有人说话时，或世界地图上显示地名时，按住 %s，窗口就会用这种语言显示同一段文字。按住期间游戏暂停，较长的对话会自动翻页。松开后恢复游戏原来的语言。"
+
+#: port/src/ui/gametext.cpp
+#, c-format
+msgid ""
+"Press %s to swap the two languages. The game saves the change. Press again "
+"to swap back."
+msgstr "按 %s 即可互换两种语言。游戏会保存此更改。再按一次即可换回。"
+
+#: port/src/ui/gametext.cpp
+msgid "It needs the other release's disc image, a text image or a text pack."
+msgstr "需要另一版本的光盘镜像、文本镜像或文本包。"
+
+#: port/src/ui/sections.cpp
+msgid "swap the two languages (Second language on)"
+msgstr "互换两种语言（已开启第二语言时）"
+
+#: port/src/system/secondtext.c
+#, c-format
+msgid "Game text: %s"
+msgstr "游戏文本语言：%s"
+
+#: port/src/system/secondtext.c
+msgid "Language settings are locked"
+msgstr "语言设置已锁定"
+
+#: port/src/system/secondtext.c
+msgid "This room is not the same in the other release"
+msgstr "这个房间在另一版本中有所不同"
+
+#: port/src/system/secondtext.c
+msgid "This line is not in the second language"
+msgstr "第二语言中没有这段文字"
+
+#: port/src/ui/sections.cpp
+msgid "held, while somebody speaks: the line in the second language"
+msgstr "有人说话时按住，用第二语言显示这段对话"
+
 #: port/src/ui/gametext.cpp port/src/ui/gauntlet.cpp port/src/ui/sections.cpp port/src/ui/states.cpp
 msgid "Custom"
 msgstr "自定义"
@@ -6890,8 +7298,64 @@ msgstr "记录：%s"
 
 #: port/src/ui/gauntlet.cpp
 msgid ""
-"Fight the bosses through the selected save's story progress using its party."
-msgstr "使用所选存档的队伍，挑战截至其剧情进度的 Boss。"
+"Fight the story's bosses one after another, with the party of a save or "
+"with ready-made heroes."
+msgstr "使用存档中的队伍或现成角色，连续挑战剧情 Boss。"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Fight up to"
+msgstr "挑战至"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Every boss"
+msgstr "全部 Boss"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"The bosses of the story up to and including this chapter. A few whose place "
+"in the story is not known are left out."
+msgstr "挑战截至本章结束时出现的剧情 Boss。少数出现时间不明的 Boss 不在其中。"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"Rico, and Id and Grahf in their first fights, are far too strong for the "
+"story's party: the heroes meet these three at a higher level."
+msgstr "Rico，以及第一次交战时的 Id 和 Grahf，对剧情中的队伍来说太强了：与这三人战斗时，角色的等级会更高。"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Fights: %d"
+msgstr "战斗场数：%d"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "level %d to %d"
+msgstr "等级 %d 至 %d"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Level of the heroes: %d"
+msgstr "角色等级：%d"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Ready-made heroes, level %d, items: %s"
+msgstr "现成角色，等级 %d，物品：%s"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "Ready-made heroes, level fits the boss, items: %s"
+msgstr "现成角色，等级按 Boss 选择，物品：%s"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s, equipment: %s"
+msgstr "%s，装备：%s"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s, changed by hand"
+msgstr "%s，已手动调整"
 
 #: port/src/ui/gauntlet.cpp
 msgid "Starting or leaving the gauntlet..."
@@ -7005,6 +7469,38 @@ msgid ""
 msgstr ""
 "两场战斗之间：“完全”恢复 HP、EP、机甲 HP 和燃料；“不恢复”保持战斗结束时的状态；25%% 或 50%% "
 "则恢复各项上限的相应比例；“仅复活”让无法战斗的成员以 10%% HP 复活。本轮挑战中用掉的物品不会恢复。"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"When the heroes' level changes from one fight to the next, they keep their "
+"share of HP, EP, Gear HP and fuel, and as many items of each kind as they "
+"have left. The items may be better ones."
+msgstr "角色的等级在两场战斗之间变化时，HP、EP、机甲 HP 和燃料按上限的相同比例保留，每类物品保留剩余的数量。物品可能会换成更好的。"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Follow the party's level"
+msgstr "跟随队伍等级"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s, bosses follow the party's level"
+msgstr "%s，Boss 跟随队伍等级"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"The heroes' level already fits every boss, so the bosses stay as in the "
+"story."
+msgstr "角色的等级已按 Boss 选择，因此 Boss 与剧情相同。"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"Follow the party's level: every boss gets stronger or weaker with your "
+"party, so that it is as hard as in the story. With ready-made heroes only "
+"their level counts, so better equipment still helps. A save's party counts "
+"with everything it wears."
+msgstr ""
+"跟随队伍等级：每个 Boss "
+"都会随你的队伍变强或变弱，难度与剧情中相同。使用现成角色时只看等级，因此更好的装备依然有用。使用存档中的队伍时，身上的装备也都计算在内。"
 
 #: port/src/ui/gauntlet.cpp
 msgid "The last run was cleared."
@@ -8059,6 +8555,53 @@ msgstr "第一人称视角"
 msgid "First-person navigation"
 msgstr "第一人称移动"
 
+#: port/src/ui/options.cpp port/src/ui/photo.cpp
+msgid "Photo mode"
+msgstr "拍照模式"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Tap Photo in the touch pad's top row, or press Select + Circle together on "
+"a gamepad: the game stands still, text windows and menus go, and the camera "
+"is yours. Pictures go to the gallery. In the Original engine the camera "
+"turns only as the game's own does. Not in movies, menus and online play. "
+"While it is on, Select does its own job as you let it go."
+msgstr ""
+"点按虚拟手柄最上排的 Photo，或在手柄上同时按 Select + "
+"圆圈。游戏暂停，文字窗口和菜单消失，此时可以调整镜头。照片保存在图库中。使用原版引擎时，镜头只能在游戏原本允许的范围内旋转。影片、菜单和在线对战中无法使用。此项开启时，Select 在松开时才执行它原本的功能。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Press P, or Select + Circle together on a gamepad: the game stands still, "
+"text windows and menus go, and the camera is yours. The confirm button "
+"saves the picture in your pictures folder, the cancel button goes back to "
+"the same moment. In the Original engine the camera turns only as the game's "
+"own does. Not in movies, menus and online play. While it is on, Select does "
+"its own job as you let it go."
+msgstr ""
+"按 P，或在手柄上同时按 Select + "
+"圆圈。游戏暂停，文字窗口和菜单消失，此时可以调整镜头。按确认键将照片保存到图片文件夹，按取消键从暂停处继续游戏。使用原版引擎时，镜头只能在游戏原本允许的范围内旋转。影片、菜单和在线对战中无法使用。此项开启时，Select 在松开时才执行它原本的功能。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Photo size"
+msgstr "照片大小"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Screen size"
+msgstr "与屏幕相同"
+
+#: port/src/ui/options.cpp
+msgid "Twice as large"
+msgstr "屏幕的 2 倍"
+
+#: port/src/ui/options.cpp
+msgid "Four times as large"
+msgstr "屏幕的 4 倍"
+
+#: port/src/ui/options.cpp
+msgid "How large photo mode saves a picture. The larger ones are drawn finer, not only enlarged, up to 12 times the PlayStation's resolution; with Resolution at 1x the pixels stay the PlayStation's. With a TV shader a picture always has screen size."
+msgstr "设置拍照模式保存的照片大小。大照片会以更高的分辨率重新绘制，最高可达初代 PlayStation 分辨率的 12 倍。分辨率设为 1x 时，保留初代 PlayStation 的原始像素。使用电视着色器时，照片始终与屏幕大小相同。"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Invert horizontal"
 msgstr "水平反转"
@@ -8196,6 +8739,28 @@ msgstr "随机遇敌"
 msgid "Deathblow learning"
 msgstr "必杀技习得"
 
+#: port/src/ui/options.cpp
+msgid "Deathblow hints"
+msgstr "必杀技提示"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On the Skills page, hints replace the progress bar. The percentage stays. A "
+"hidden Deathblow shows ?????? in place of its name."
+msgstr ""
+"技能页面（Skills）上的提示会取代进度条，进度数字仍然显示。隐藏的必杀技名称会"
+"显示为「??????」。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"The hints cycle through the button strings you still need and how many more "
+"times to use each. They also show the required level (LV) if yours is too "
+"low. Only attacks on foot count. Longer strings also train the shorter ones "
+"in them."
+msgstr ""
+"提示会依次显示还需练习的按键组合和各自的剩余次数。等级不足时也会显示所需等级"
+"（LV）。只有徒步攻击才算。练习较长的组合也会练到其中较短的组合。"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Always"
 msgstr "始终"
@@ -8207,6 +8772,42 @@ msgstr "击败过后显示 HP"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Enemy info"
 msgstr "敌人信息"
+
+#: port/src/ui/options.cpp
+msgid "Turn order"
+msgstr "行动顺序"
+
+#: port/src/ui/options.cpp
+msgid ""
+"With After Select, tap Select to show or hide the order. With Always, it "
+"stays on for the whole battle. The column on the right starts with whoever "
+"acts now."
+msgstr ""
+"选择“按下 Select 后”，可按 Select 显示或隐藏行动顺序。选择“始终”，整个战斗中都会显示行动顺序。右侧一列图像的最上方是当前行动的人。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Darker pictures, shown only in the first five places, are estimates because "
+"the game sets part of each wait at random only when a turn ends. The list "
+"ends once everyone still fighting has appeared. It never shows what an "
+"enemy will do. Off in versus battles and online."
+msgstr ""
+"每次等待时间中有一部分要到回合结束时才会随机决定，因此较暗的图像表示预计的顺序，只会出现在前 5 "
+"位。仍在战斗的所有人都出现过一次后，列表就到此为止。不会显示敌人将采取什么行动。对战和在线游戏中不可用。"
+
+#: port/src/ui/options.cpp
+msgid "Turns shown"
+msgstr "显示回合数"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Show up to this many turns. A fast fighter can appear twice before everyone "
+"has appeared once."
+msgstr "最多显示这么多回合。速度快的人可能会在所有人都出现一次之前出现两次。"
+
+#: port/src/ui/options.cpp
+msgid "After Select"
+msgstr "按下 Select 后"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Retry lost battles"
@@ -9835,12 +10436,27 @@ msgid "In a battle"
 msgstr "战斗中"
 
 #: port/src/ui/place_names.cpp
+#, c-format
+msgid "%s, in a battle"
+msgstr "%s，战斗中"
+
+#: port/src/ui/place_names.cpp
 msgid "In the menu"
 msgstr "菜单中"
 
 #: port/src/ui/place_names.cpp
+#, c-format
+msgid "%s, in the menu"
+msgstr "%s，菜单中"
+
+#: port/src/ui/place_names.cpp
 msgid "During a movie"
 msgstr "动画播放中"
+
+#: port/src/ui/place_names.cpp
+#, c-format
+msgid "%s, during a movie"
+msgstr "%s，动画播放中"
 
 #: port/src/ui/sections.cpp
 msgid "Now: none, the game's own."
@@ -10185,6 +10801,43 @@ msgid ""
 "Hear instruments and sound effects across a front soundstage on stereo "
 "headphones. Movie audio keeps its original mix."
 msgstr "用立体声耳机聆听时，乐器和音效会分布在前方的声场中。影片音频保持原有的混音。"
+
+#: port/src/ui/options.cpp
+msgctxt "music"
+msgid "The game's"
+msgstr "游戏原有"
+
+#: port/src/ui/options.cpp
+msgid "Keep the area's song"
+msgstr "保留区域的乐曲"
+
+#: port/src/ui/options.cpp
+msgid "Random battle music"
+msgstr "随机战斗音乐"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Keep the area's song: a random battle starts without a change of music, and "
+"the song goes on after it. Where an area has only wind, cave or factory "
+"sounds, and in a few other places, the battle song plays. Bosses and story "
+"battles always keep their music. The game's: the battle song in every "
+"random battle, as on the PlayStation."
+msgstr ""
+"保留区域的乐曲：随机战斗开始时音乐不变，战斗结束后乐曲继续播放。在"
+"只有风声、地下环境声或工厂声的区域和其他少数地点，仍会播放战斗乐曲。Boss 战和"
+"剧情战斗始终使用自己的音乐。游戏原有：每次随机战斗都播放战斗乐曲，与 PlaySta"
+"tion 上相同。"
+
+#~ msgid ""
+#~ "Keep the area's song: a random battle starts without a change of music, and "
+#~ "the song goes on after it. Where an area has only wind, cave or factory "
+#~ "sounds, the battle song plays. Bosses and story battles always keep their "
+#~ "music. The game's: the battle song in every random battle, as on the "
+#~ "PlayStation."
+#~ msgstr ""
+#~ "保留区域的乐曲：随机战斗开始时音乐不变，战斗结束后乐曲继续播放。如果某个区域"
+#~ "只有风声、地下环境声或工厂声，则播放战斗乐曲。Boss 战和剧情战斗始终使用自己"
+#~ "的音乐。游戏原有：每次随机战斗都播放战斗乐曲，与 PlayStation 上相同。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10544,19 +11197,41 @@ msgstr ""
 "在装备界面打开列表后，可以像在物品列表中一样，按 L1 或 R1 一次翻一页。关闭后和原版一样，一次只能移动一行。"
 
 #: port/src/ui/options.cpp
+msgid "Comfort buttons"
+msgstr "便捷按键"
+
+#: port/src/ui/options.cpp
+msgid ""
+"In the game's own menu, Square does more. On the Item page it puts the "
+"items in order: by kind, and pressed again by name. The order goes into "
+"your save as if you had moved the items yourself."
+msgstr ""
+"在游戏自带的菜单中，方块有更多用途。在物品页面，它会整理物品：先按种类，再按"
+"一次则按名称。整理后的顺序会写入你的存档，就像你自己移动过物品一样。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"On the Equip screens it gives the member or the Gear shown the strongest "
+"weapon you have, by attack power. Accessories, and guns with their "
+"ammunition, stay your choice."
+msgstr ""
+"在装备界面，它会为当前显示的队员或机甲换上你拥有的攻击力最高的武器。饰品，以"
+"及枪械和弹药，仍由你自己选择。"
+
+#: port/src/ui/options.cpp
 msgid "Party change (experimental)"
 msgstr "更换队员（实验性）"
 
 #: port/src/ui/options.cpp
 msgid ""
-"On foot in a field, hold L2 alone for half a second to open Party Change. "
-"It opens only when you're free to act and the room allows you to swap "
-"members. Save first. Some rooms or story moments with a fixed party may not "
-"be recognised yet. Always off during online play. Off keeps the original "
-"controls."
+"Save first. On foot in a field, hold L2 alone for half a second to swap "
+"party members. For now this works only on certain visits to Margie's cabin "
+"on the Yggdrasil, the guest lounge in Shevat palace and the area around the "
+"rendezvous in Krelian's laboratory. More rooms will follow. Always off "
+"online."
 msgstr ""
-"在场景中徒步时，只按住 L2 "
-"半秒即可打开“更换队员”菜单。只有在能自由行动且当前房间允许更换队伍成员时才能打开。请先保存游戏。有些房间或剧情阶段要求固定队伍，本功能可能还检测不到这些限制。在线游玩时，此功能始终关闭。关闭时沿用原版的操作方式。"
+"请先保存游戏。在场景中徒步时，只按住 L2 半秒即可更换队员。目前仅在剧情的特定阶段，才能在 Yggdrasil 上 Margie "
+"的舱房、Shevat 王宫的会客厅和 Krelian 研究室的集合点附近使用。今后会增加更多房间。在线游玩时始终关闭。"
 
 #: port/src/ui/sections.cpp
 msgid "Controller profile"
@@ -10909,6 +11584,13 @@ msgstr "在场景和世界地图上：场景速度 1x、2x、4x（“玩法 > �
 
 #: port/src/ui/sections.cpp
 msgid ""
+"in the game's own menu: sort the items, take the strongest weapon (Controls "
+"> Comfort buttons on)"
+msgstr ""
+"在游戏自带的菜单中：整理物品，装备最强的武器（“操作 > 便捷按键”开启时）"
+
+#: port/src/ui/sections.cpp
+msgid ""
 "the dialogue backlog: the text shown so far (Language & text > Dialogue "
 "backlog on)"
 msgstr "对话回看：此前显示过的文字（“语言与文本 > 对话回看”开启时）"
@@ -11229,8 +11911,8 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Select, pressed and released on its own, opens and closes a window in the "
-"lower right of the battle with each enemy's name, HP and active statuses, "
+"Select, pressed and released on its own, opens and closes a window at the "
+"bottom center of the battle with each enemy's name, HP and active statuses, "
 "named as the game names them; while you choose a target, only the enemy "
 "under the cursor. Hidden enemies are not listed; weaknesses stay hidden. HP "
 "once beaten: an enemy's HP appears only once you have defeated that kind of "
@@ -11238,8 +11920,8 @@ msgid ""
 "across games: a boss beaten in one game shows its HP in the next). Select "
 "with L1, R1, L2 or R2 is another control (Select + R2: battle speed)."
 msgstr ""
-"单独按下并松开 Select，可在战斗画面右下角打开或关闭一个窗口，显示每个敌人的名称、HP "
-"和当前的异常状态，名称与游戏中的叫法一致；选择目标时只显示光标所指的敌人。隐藏的敌人不会列出；弱点保持隐藏。“击败过后显示 "
+"单独按下并松开 Select，可在战斗画面底部中央打开或关闭一个窗口，显示每个敌人的名称、HP "
+"和当前生效的状态，名称与游戏中的叫法一致；选择目标时只显示光标所指的敌人。隐藏的敌人不会列出；弱点保持隐藏。“击败过后显示 "
 "HP”：只有以前击败过同种敌人，才会显示其 HP，以附加内容中敌人图鉴的记录为准（与你的设置一同保存，跨游戏通用：在一局游戏中击败过的 "
 "Boss，在下一局中会显示 HP）。Select 与 L1、R1、L2 或 R2 同时按是另外的操作（Select + R2：战斗速度）。"
 
@@ -12215,6 +12897,12 @@ msgstr "槽位 %d"
 #, c-format
 msgid "Disc %d  %s"
 msgstr "光盘 %d  %s"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgctxt "save state"
+msgid "%s %d"
+msgstr "%s %d 级"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Second screen"
@@ -13644,6 +14332,10 @@ msgid "Save states are off while your game is suspended for an extra mode"
 msgstr "游戏因附加模式而暂停时，不能使用即时存档"
 
 #: port/src/ui/states.cpp
+msgid "Save states are off in the Debug menu"
+msgstr "调试菜单中不能使用即时存档"
+
+#: port/src/ui/states.cpp
 msgid "Save states need the game on its own stack (not in this build)"
 msgstr "即时存档需要游戏在独立的 stack 上运行（此构建不支持）"
 
@@ -14213,6 +14905,14 @@ msgstr "此房间内不可用"
 msgid "Needs player control of the field camera"
 msgstr "需由玩家操控场景镜头"
 
+#: port/src/system/gameplay.c
+msgid "Party change isn't possible here"
+msgstr "这里无法更换队员"
+
+#: port/src/system/netplay_launch.c
+msgid "This match needs your party. Choose one, then open the lobby again."
+msgstr "这场比赛需要你的队伍。请先选择队伍，然后重新开启大厅。"
+
 #: port/src/system/pad.c
 msgid "Only when the game asks for a disc"
 msgstr "仅在游戏要求放入光盘时可用"
@@ -14252,6 +14952,35 @@ msgstr "联机游戏中无法拍照"
 #: port/src/system/photo.c
 msgid "Not enough memory for a photo"
 msgstr "内存不足，无法拍照"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved to the gallery"
+msgstr "图像已保存到图库"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved to the gallery (%d x %d)"
+msgstr "图像已保存到图库（%d x %d）"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved: %s"
+msgstr "图像已保存：%s"
+
+#: port/src/system/picturefile.c
+msgid "Picture saved (%d x %d): %s"
+msgstr "图像已保存（%d x %d）：%s"
+
+#: port/src/system/picturefile.c
+msgid ""
+"The gallery did not take the picture; it is in the game's own folder"
+msgstr "无法保存到图库；图像在游戏自己的文件夹中"
+
+#: port/src/system/picturefile.c
+msgid "The picture could not be saved"
+msgstr "无法保存图像"
+
+#: port/src/system/picturefile.c
+msgid "Two pictures are still being saved"
+msgstr "还有两张图像正在保存"
 
 #: port/src/system/rewind.c
 msgid "Rewind reached its oldest moment"
@@ -15869,6 +16598,16 @@ msgid ""
 "your last save is lost."
 msgstr "现在重启游戏吗？游戏将从头开始，上次存档之后的进度会丢失。"
 
+#: port/src/ui/menu.cpp
+msgid ""
+"Leave the heroes' equipment menu now? Pending equipment changes are "
+"discarded, and your paused game resumes."
+msgstr "现在退出角色的装备菜单吗？本次装备更改将不会保留，暂停中的游戏会继续。"
+
+#: port/src/ui/menu.cpp
+msgid "Discard changes"
+msgstr "放弃更改"
+
 #: port/src/ui/sections.cpp
 msgid "Run the setup again..."
 msgstr "重新运行首次设置..."
@@ -15998,8 +16737,9 @@ msgstr "高清字形素材库（显示 > 纹理与美术 > 文字 -> 增强文�
 #: port/src/ui/sections.cpp
 msgid ""
 "The Original engine is running: Battle camera works, Free camera on the "
-"world map only, and the other rows of View need the Enhanced engine."
-msgstr "当前运行的是原版引擎。战斗镜头可用，自由镜头仅在世界地图上可用。“视角”中的其他设置需要增强引擎。"
+"world map only, and Photo mode within the game's camera limits. The other "
+"rows of View need the Enhanced engine."
+msgstr "当前运行的是原版引擎。战斗镜头可用，自由镜头仅在世界地图上可用。拍照模式下的镜头仍受游戏本身的限制。“视角”中的其他设置需要增强引擎。"
 
 #: port/src/ui/options.cpp
 msgid "The Original engine with every extra off."
@@ -16145,9 +16885,9 @@ msgstr "此 GPU 会根据几何形状平滑场景边缘。“显示 > 画质”�
 
 #: port/src/ui/arena.cpp
 msgid ""
-"This player brings no saved party: that side is the enemies added for it, "
-"with the items chosen for it."
-msgstr "该玩家不带存档队伍：该方只有为其添加的敌人，以及为其选择的道具。"
+"This player brings no party: that side is the enemies added for it, with "
+"the items chosen for it."
+msgstr "该玩家不带队伍，只使用为这一方添加的敌人和选择的物品。"
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -16317,6 +17057,10 @@ msgid "first-person look (Camera > View > First-person look on)"
 msgstr "第一人称视角（“镜头 > 视角 > 第一人称视角”开启时）"
 
 #: port/src/ui/sections.cpp
+msgid "photo mode (Camera > Photo mode on)"
+msgstr "拍照模式（“镜头 > 拍照模式”开启时）"
+
+#: port/src/ui/sections.cpp
 msgid ""
 "turn, tilt, zoom and return to the game's view (Camera > View > Free camera "
 "or Battle camera)"
@@ -16385,6 +17129,90 @@ msgstr "上一个和下一个分组"
 msgid "the whole description of what the cursor is on, as a page"
 msgstr "以整页查看光标所在项目的完整说明"
 
+#: port/src/ui/photo_look.cpp
+msgid "Without effects"
+msgstr "无特效"
+
+#: port/src/ui/photo_look.cpp
+msgid "Soft background"
+msgstr "背景虚化"
+
+#: port/src/ui/photo_look.cpp
+msgid "Miniature"
+msgstr "微缩景观"
+
+#: port/src/ui/photo_look.cpp
+msgid "Light and shadow"
+msgstr "光影"
+
+#: port/src/ui/photo_look.cpp
+msgid "Film"
+msgstr "胶片"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "Lighting"
+msgstr "光照"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "Glow"
+msgstr "辉光"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "Light shafts"
+msgstr "光束"
+
+#: port/src/ui/photo_look.cpp
+msgid "Colour tone"
+msgstr "色调"
+
+#: port/src/ui/photo_look.cpp
+msgid "Film grain"
+msgstr "胶片颗粒"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Pixels"
+msgstr "像素"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Soft"
+msgstr "柔和"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Smooth"
+msgstr "平滑"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "filter"
+msgid "Rounded"
+msgstr "边缘平滑"
+
+#: port/src/ui/photo_look.cpp
+msgid "As in your settings"
+msgstr "按你的设置"
+
+#: port/src/ui/photo_look.cpp
+msgctxt "photo"
+msgid "TV colour"
+msgstr "电视色彩"
+
+#: port/src/ui/photo_look.cpp
+msgid "TV shader"
+msgstr "电视着色器"
+
+#: port/src/ui/photo_look.cpp
+msgid "As set"
+msgstr "按设置"
+
+#: port/src/ui/photo_look.cpp
+msgid "Changed"
+msgstr "已更改"
+
 #: port/src/ui/sections.cpp
 msgid "toggle Battle speed and Field speed together"
 msgstr "同时切换“战斗速度”和“场景速度”"
@@ -16393,3 +17221,113 @@ msgstr "同时切换“战斗速度”和“场景速度”"
 #~ "Shift+F2. Includes runtime settings and recent timings if the overlay or "
 #~ "log is on. Saved locally."
 #~ msgstr "Shift+F2。包含当前运行设置；如果叠加层或日志已开启，还包含近期的计时数据。保存在本地。"
+
+#: port/src/ui/photo.cpp
+msgid "This place cannot be seen from another side."
+msgstr "无法从其他角度查看此处。"
+
+#: port/src/ui/photo.cpp
+msgid "Everybody"
+msgstr "所有人"
+
+#: port/src/ui/photo.cpp
+msgid "Without the party"
+msgstr "队伍以外的人"
+
+#: port/src/ui/photo.cpp
+msgid "Distance"
+msgstr "距离"
+
+#: port/src/ui/photo_pose.cpp
+msgid "Figure"
+msgstr "对象"
+
+#: port/src/ui/photo_pose.cpp
+#, c-format
+msgid "%d of %d"
+msgstr "%d / %d"
+
+#: port/src/ui/photo_pose.cpp
+msgid "Pose"
+msgstr "姿势"
+
+#: port/src/ui/photo_pose.cpp
+msgid "As it was"
+msgstr "原样"
+
+#: port/src/ui/photo_pose.cpp
+msgid "Mirrored"
+msgstr "翻转"
+
+#: port/src/ui/photo.cpp
+msgid "Take the picture"
+msgstr "拍照"
+
+#: port/src/ui/photo.cpp
+msgid "Hide this"
+msgstr "隐藏"
+
+#: port/src/ui/photo.cpp
+msgid "Saving..."
+msgstr "正在保存..."
+
+#: port/src/ui/photo.cpp
+msgid "One moment"
+msgstr "请稍候"
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "None"
+msgstr "无"
+
+#: port/src/ui/photo_frame.cpp
+msgid "White border"
+msgstr "白边"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Black bars"
+msgstr "黑边"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Game window"
+msgstr "游戏窗口"
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "%s, %s"
+msgstr "%s，%s"
+
+#: port/src/ui/photo_frame.cpp
+msgid "no name here"
+msgstr "此处没有名称"
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "Frame"
+msgstr "边框"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Play time"
+msgstr "游戏时间"
+
+#: port/src/ui/photo_frame.cpp
+msgid "My own line"
+msgstr "自己的一行字"
+
+#: port/src/ui/photo_frame.cpp
+msgid "A keyboard is needed; a phone shows its own."
+msgstr "需要键盘；手机会显示自己的键盘。"
+
+#: port/src/ui/photo_frame.cpp
+msgctxt "photo"
+msgid "Keep"
+msgstr "确定"
+
+#: port/src/ui/photo_frame.cpp
+msgid "Frame and caption"
+msgstr "边框和文字"
+
+#: port/src/ui/photo.cpp
+msgctxt "photo"
+msgid "Caption"
+msgstr "文字"

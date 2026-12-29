@@ -1,8 +1,14 @@
 #ifndef PC_PAD_H
 #define PC_PAD_H
 #ifdef PLATFORM_PC
-/* Square in updateMenuInput's numbering for the active layout. */
+/* Square in updateMenuInput's numbering for the active layout; -1, no button, where Select was held as Square went
+ * down: that pair is the dialogue backlog's. */
 int pcPadMenuSquare(void);
+/* Game thread, ports 0 and 1. Newest of the last eight vblanks on which
+ * one left stick alone pressed exactly these directions (Up 0x1000,
+ * Right 0x2000, Down 0x4000, Left 0x8000). Returns 1 with x and y in
+ * -1..1 (right and down positive), 0 if none, online or during replay. */
+int pcPadStick(int port, unsigned directions, float* x, float* y);
 int pcPadPromptSlot(int slot);
 void pcPadAttackPositions(int positions[4]); /* right, bottom, left, top */
 int pcPadDialogSlot(int slot);

@@ -60,6 +60,8 @@ static int stubGauntletState = PC_GAUNTLET_IDLE;
 static int stubGauntletLaunch;
 static int stubNetplay;
 static int stubSceneReplay;
+static int stubDebugMenu;
+static int stubPhoto;
 static int stubForgetCount;
 
 int cdDiscIsJapanese(void) { return stubJapanese; }
@@ -86,6 +88,8 @@ int pcGauntletState(void) { return stubGauntletState; }
 int pcGauntletLaunchActive(void) { return stubGauntletLaunch; }
 int netplayActive(void) { return stubNetplay; }
 int portSceneReplayActive(void) { return stubSceneReplay; }
+int portDebugMenuActive(void) { return stubDebugMenu; }
+int photoActive(void) { return stubPhoto; }
 const char* releaseVersion(void) { return "2026.12.25.0"; }
 
 /* ---- Synthetic disc image for fingerprint tests ---- */
@@ -816,6 +820,10 @@ static void testStandingStillHooks(void) {
     EXPECT(achievementsStandingStill() == 1);
     stubSceneReplay = 0;
 
+    stubDebugMenu = 1;
+    EXPECT(achievementsStandingStill() == 1);
+    stubDebugMenu = 0;
+
     EXPECT(achievementsStandingStill() == 0);
 }
 
@@ -1060,6 +1068,19 @@ int xgStateOptionalIo(XgState* s, const char* name, const void* saveData, size_t
     return 1;
 }
 
+static void photoRoundTrip(void) {
+    XgState photo = {0};
+    stubPhoto = 1;
+    achievementsStateIo(&photo);
+    photo.mode = 2;
+    for (int i = 0; i < 3; i++) { /* enter, redraw, leave */
+        achievementsStateIo(&photo);
+        achievementsStateLoaded();
+    }
+    stubPhoto = 0;
+    free(photo.blob);
+}
+
 static void makeTempDir(char* out, size_t cap, const char* tag) {
     const char* tmp = SDL_getenv("TMPDIR");
 #ifdef _WIN32
@@ -1226,12 +1247,19 @@ static void testStateRewindRetryAndPending(void) {
            w.result == ACHIEVEMENTS_OK);
     memset(&EV, 0, sizeof EV);
     fakeRam[0x1004] = 0;
-    achievementsVBlank(30); /* arm */
+    achievementsVBlank(28); /* arm */
     fakeRam[0x1004] = 7;
+    achievementsVBlank(29);
+    achievementsVBlank(30); /* 2/3 in an earlier battle */
+    achievementsBattleCheckpoint(1);
+    achievementsStateIo(&saved2of3);
+    achievementsStateLoaded();
+    achievementsBattleRetry(); /* a real load must invalidate the old 2/3 checkpoint */
     achievementsVBlank(31); /* 1/3 */
     achievementsBattleCheckpoint(1);
     achievementsVBlank(32); /* 2/3 during lost battle attempt */
     EXPECT(EV.unlockedCount == 0);
+    photoRoundTrip();
     achievementsBattleRetry(); /* restores back to 1/3 */
     achievementsVBlank(33); /* 2/3 -> still not unlocked */
     EXPECT(EV.unlockedCount == 0);
@@ -1318,6 +1346,143 @@ static void testStateRewindRetryAndPending(void) {
     achievementsSetDataDirForTest(NULL);
     SDL_RemovePath(pendPath);
     removePendingDir(dir);
+}
+
+static void testDebugMenuAndResetIsolation(void) {
+    char host[64], why[256];
+    snprintf(host, sizeof host, "http://127.0.0.1:%d", S.port);
+    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_HTTP_LOCAL", "1", true);
+
+    memset(fakeRam, 0, sizeof fakeRam);
+    memset(fakeScratch, 0, sizeof fakeScratch);
+    memset(&EV, 0, sizeof EV);
+    SDL_LockMutex(S.lock);
+    S.failAwards = 0;
+    S.awardCount = 0;
+    SDL_UnlockMutex(S.lock);
+
+    EXPECTF(achievementsInitForTest(host, fakeReadMem, why, sizeof why) == 1, "debug iso init: %s", why);
+    achievementsSetEventHandler(onEvent, NULL);
+    achievementsSetStandingStillForTest(-1);
+    stubStateKept = 0;
+    stubSceneReplay = 0;
+    stubDebugMenu = 0;
+    EXPECT(achievementsHardcoreEnabledForTest() == 0);
+
+    WaitState w = {0};
+    EXPECT(achievementsLoginToken("tester", "tok-synth-9876", onWaitDone, &w) == 1 && waitAsync(&w) == 1 &&
+           w.result == ACHIEVEMENTS_OK);
+    memset(&w, 0, sizeof w);
+    EXPECT(achievementsLoadGame(FAKE_DISC1_HASH, onWaitDone, &w) == 1 && waitAsync(&w) == 1 &&
+           w.result == ACHIEVEMENTS_OK);
+
+    /* 1. Entering the Debug menu via soft reset pauses achievements and drops prior hits. */
+    achievementsVBlank(0); /* arm */
+    fakeRam[0x1004] = 7;
+    achievementsVBlank(1);
+    achievementsVBlank(2); /* 2/3 hits */
+    EXPECT(EV.unlockedCount == 0);
+
+    stubDebugMenu = 1;
+    achievementsReset();
+    achievementsVBlank(3);
+    achievementsVBlank(4);
+    achievementsVBlank(5);
+    EXPECT(EV.unlockedCount == 0); /* must not unlock while in the Debug menu */
+
+    /* Leaving the Debug menu via soft reset starts fresh: prior 2/3 hits must not leak back. */
+    stubDebugMenu = 0;
+    achievementsReset();
+    fakeRam[0x1004] = 0;
+    achievementsVBlank(6); /* arm */
+    fakeRam[0x1004] = 7;
+    achievementsVBlank(7); /* 1/3 */
+    achievementsVBlank(8); /* 2/3 */
+    EXPECT(EV.unlockedCount == 0);
+    achievementsVBlank(9); /* 3/3 -> unlocks */
+    EXPECT(waitAwardCount(1) == 1);
+    EXPECT(EV.unlockedCount == 1 && EV.unlockedIds[0] == 102);
+
+    /* 2. Soft reset into a non-kept standing-still mode (Scene replay) also drops stale hits. */
+    achievementsUnloadGame();
+    memset(&w, 0, sizeof w);
+    EXPECT(achievementsLoadGame(FAKE_DISC1_HASH, onWaitDone, &w) == 1 && waitAsync(&w) == 1 &&
+           w.result == ACHIEVEMENTS_OK);
+    memset(&EV, 0, sizeof EV);
+    fakeRam[0x1004] = 0;
+    achievementsVBlank(10); /* arm */
+    fakeRam[0x1004] = 7;
+    achievementsVBlank(11);
+    achievementsVBlank(12); /* 2/3 */
+    stubSceneReplay = 1;
+    achievementsReset();
+    achievementsVBlank(13);
+    stubSceneReplay = 0;
+    achievementsReset();
+    fakeRam[0x1004] = 0;
+    achievementsVBlank(14); /* arm */
+    fakeRam[0x1004] = 7;
+    achievementsVBlank(15); /* 1/3 */
+    achievementsVBlank(16); /* 2/3 */
+    EXPECT(EV.unlockedCount == 0);
+    achievementsVBlank(17); /* 3/3 -> unlocks */
+    EXPECT(waitAwardCount(2) == 1);
+    EXPECT(EV.unlockedCount == 1 && EV.unlockedIds[0] == 102);
+
+    /* 3. A kept extra mode (stateKept == 1) still preserves saved progress across its soft resets. */
+    achievementsUnloadGame();
+    memset(&w, 0, sizeof w);
+    EXPECT(achievementsLoadGame(FAKE_DISC1_HASH, onWaitDone, &w) == 1 && waitAsync(&w) == 1 &&
+           w.result == ACHIEVEMENTS_OK);
+    memset(&EV, 0, sizeof EV);
+    fakeRam[0x1004] = 0;
+    achievementsVBlank(20); /* arm */
+    fakeRam[0x1004] = 7;
+    achievementsVBlank(21);
+    achievementsVBlank(22); /* 2/3 */
+    stubStateKept = 1;
+    achievementsVBlank(23); /* snapshots 2/3 while kept */
+    achievementsReset();    /* match rematch soft reset keeps saved progress */
+    achievementsVBlank(24);
+    stubStateKept = 0;
+    achievementsVBlank(25); /* restores 2/3 and takes 3rd hit -> unlocks */
+    EXPECT(waitAwardCount(3) == 1);
+    EXPECT(EV.unlockedCount == 1 && EV.unlockedIds[0] == 102);
+
+    /* 4. Leaving the Debug menu without a soft reset (title screen via Game Over,
+     * Movie, Field, or Menu > Load Game) clears standing-still, forgets cached
+     * retail-memory reads, resets rc_client without restoring stale hits, and
+     * resumes counting cleanly. */
+    achievementsUnloadGame();
+    memset(&w, 0, sizeof w);
+    EXPECT(achievementsLoadGame(FAKE_DISC1_HASH, onWaitDone, &w) == 1 && waitAsync(&w) == 1 &&
+           w.result == ACHIEVEMENTS_OK);
+    memset(&EV, 0, sizeof EV);
+    fakeRam[0x1004] = 0;
+    achievementsVBlank(30); /* arm */
+    fakeRam[0x1004] = 7;
+    achievementsVBlank(31);
+    achievementsVBlank(32); /* 2/3 hits before entering Debug menu */
+    stubDebugMenu = 1;
+    achievementsReset(); /* soft reset into Debug menu drops saved progress */
+    achievementsVBlank(33);
+    achievementsVBlank(34);
+    EXPECT(EV.unlockedCount == 0);
+    int forgetsBefore = stubForgetCount;
+    stubDebugMenu = 0; /* cleared by portDebugMenuOnMode without achievementsReset */
+    fakeRam[0x1004] = 0;
+    achievementsVBlank(35); /* transitions wasStanding 1 -> 0, calls retailMemForget + rc_client_reset */
+    EXPECT(stubForgetCount > forgetsBefore);
+    fakeRam[0x1004] = 7;
+    achievementsVBlank(36); /* 1/3 */
+    achievementsVBlank(37); /* 2/3 */
+    EXPECT(EV.unlockedCount == 0);
+    achievementsVBlank(38); /* 3/3 -> unlocks */
+    EXPECT(waitAwardCount(4) == 1);
+    EXPECT(EV.unlockedCount == 1 && EV.unlockedIds[0] == 102);
+
+    achievementsShutdown();
+    achievementsSetStandingStillForTest(-1);
 }
 
 static void testTokenFileAndSignInFlow(void) {
@@ -1563,12 +1728,13 @@ static void testStateDuringStartup(void) {
 
     static const struct {
         AchievementsStatusKind when;
-        enum { KEEP_HITS, NO_CHUNK, SIGN_OUT, SOFT_RESET, UNLOAD_GAME, CHANGE_DISC, STAND_STILL, RETRY } action;
+        enum { KEEP_HITS, PHOTO, NO_CHUNK, SIGN_OUT, SOFT_RESET, UNLOAD_GAME, CHANGE_DISC, STAND_STILL, RETRY } action;
         const char* name;
     } cases[] = {
         {ACHIEVEMENTS_STATUS_SIGNING_IN, KEEP_HITS, "signing in"},
         {ACHIEVEMENTS_STATUS_LOADING_GAME, KEEP_HITS, "loading set"},
         {ACHIEVEMENTS_STATUS_READY, KEEP_HITS, "ready"},
+        {ACHIEVEMENTS_STATUS_LOADING_GAME, PHOTO, "photo before the set is ready"},
         {ACHIEVEMENTS_STATUS_LOADING_GAME, NO_CHUNK, "newer state without progress"},
         {ACHIEVEMENTS_STATUS_SIGNING_IN, SIGN_OUT, "sign-out"},
         {ACHIEVEMENTS_STATUS_LOADING_GAME, SOFT_RESET, "reset"},
@@ -1587,7 +1753,9 @@ static void testStateDuringStartup(void) {
         EXPECTF(waitForStatus(cases[i].when), "%s", cases[i].name);
         achievementsStateIo(&saved);
         achievementsStateLoaded();
-        if (action == NO_CHUNK) {
+        if (action == PHOTO) {
+            photoRoundTrip();
+        } else if (action == NO_CHUNK) {
             XgState empty = {.mode = 2};
             achievementsStateIo(&empty);
             achievementsStateLoaded();
@@ -1616,7 +1784,7 @@ static void testStateDuringStartup(void) {
             achievementsBattleCheckpoint(1);
             EXPECT(achievementsRestoreProgress(NULL, 0));
             achievementsBattleRetry();
-        } else if (action != KEEP_HITS) {
+        } else if (action != KEEP_HITS && action != PHOTO) {
             achievementsVBlank(0); /* a fresh rule must arm and take all three hits */
             fakeRam[0x1004] = 7;
             achievementsVBlank(1);
@@ -2522,6 +2690,7 @@ int main(void) {
         if (startFakeServer() == 0) {
             testClientEndToEnd();
             testStateRewindRetryAndPending();
+            testDebugMenuAndResetIsolation();
             testTokenFileAndSignInFlow();
             testPendingAcrossDiscChanges();
             testPendingOnRepeatLogin();
