@@ -530,6 +530,8 @@ system/gametext.c pcGameTextProportionalOn derived set from the restored texts o
 system/gametext.c pcGameTextWrapOn derived set from the restored texts on load
 system/gametext.c printing state the proportional print's pens (mid-text)
 system/gametext.c printingAge state the proportional print's pens (mid-text)
+system/gametext.c savedLineCount state count of savedLines (gametextLinesStateIo)
+system/gametext.c savedLines state the arena texts' table and line indices (gametextLinesStateIo)
 system/gametext_font.c * host text sources' fonts
 system/gametext_font.c glyphSnapshots state immutable glyph pixels referenced by encoded strings
 system/gametext_font.c glyphSnapshotCount state number of glyph snapshots

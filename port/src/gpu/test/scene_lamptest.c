@@ -24,6 +24,7 @@
 #include "psyq.h"
 #include "pc_scene.h"
 #include "gpu/vk_internal.h"
+#include "light_pair_twice.comp.spv.h"
 #include "system/engine.h"
 #include "test/env.h"
 static int checks;
@@ -197,14 +198,31 @@ static int renderCase(const Case* c, Picture* out) {
     return 0;
 }
 
+/* Refusing just the optional two-view composite must still leave the
+ * ordinary lamp passes below available. */
+static PFN_vkCreateShaderModule createModule;
+static VKAPI_ATTR VkResult VKAPI_CALL refusePair(VkDevice d, const VkShaderModuleCreateInfo* info,
+                                                 const VkAllocationCallbacks* alloc, VkShaderModule* module) {
+    if (info->codeSize == sizeof(xgSpv_light_pair_twice_comp) &&
+        !memcmp(info->pCode, xgSpv_light_pair_twice_comp, info->codeSize))
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    return createModule(d, info, alloc, module);
+}
+
 int main(void) {
     testSetEnv("XG_SETTINGS", "none");
+    testSetEnv("XG_VK_BACKGROUND_BUILD", "0"); /* finish startup before substituting the loader */
+    testSetEnv("XG_SCENE_MSAA", "0");
 #ifndef __ANDROID__
     CHECK(SDL_Init(SDL_INIT_VIDEO));
 #endif
     CHECK(engineThis() == ENGINE_ENHANCED);
     CHECK(gpuInit(NULL));
+    createModule = vkCreateShaderModule;
+    vkCreateShaderModule = refusePair;
     CHECK(sceneMakeNow(1));
+    vkCreateShaderModule = createModule;
+    CHECK(!vk.scene.lightPair && !vk.scene.lightLampPair && vk.scene.lightLampComposite);
     hiresSetColor(HIRES_COLOR_TRUE);
     hiresSetUpscale(N);
     CHECK(gvkHiConfigure(N, HIRES_COLOR_TRUE) == N);

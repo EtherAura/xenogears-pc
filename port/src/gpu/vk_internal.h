@@ -1021,6 +1021,7 @@ int gvkHiFramesShared(void);
 VkPipeline createPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int draw,
                           VkFormat colorFormat);
 VkShaderModule shaderModule(const uint32_t* code, size_t size);
+VkShaderModule shaderModuleFor(const uint32_t* code, size_t size, int optional);
 VkPipeline createHiPipelineDepth(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int vertices,
                                  int depth);
 VkPipeline createHiPipelineNative(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int vertices,

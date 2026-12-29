@@ -4863,7 +4863,8 @@ int stateConvertTemplate(const uint8_t* reader, size_t readerSize, const StateSc
             /* Leave optional trailing parts absent for older saves. In particular,
              * the live game might have a story copy that the save predates. */
             if (source < 0 && (tagIs(k->tag, k->tagLen, "achievements.progress") ||
-                               (k->tagLen >= 9 && memcmp(k->tag, "storyend.", 9) == 0))) continue;
+                               (k->tagLen >= 9 && memcmp(k->tag, "storyend.", 9) == 0) ||
+                               (k->tagLen >= 14 && memcmp(k->tag, "gametextlines.", 14) == 0))) continue;
             int64_t size = k->size;
             PartTarget pt;
             /* a variable of the reader's whose type fills the chunk is decoded at the reader's size; the rest

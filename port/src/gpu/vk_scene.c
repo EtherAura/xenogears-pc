@@ -291,17 +291,17 @@ static int SDLCALL sceneCompileDof(void* arg) {
                                                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .pName = "main"};
     ci.layout = vk.scene.dofLayout;
     if (!closingDevice()) {
-        ci.stage.module = shaderModule(xgSpv_dof_composite_comp, sizeof(xgSpv_dof_composite_comp));
+        ci.stage.module = shaderModuleFor(xgSpv_dof_composite_comp, sizeof(xgSpv_dof_composite_comp), 1);
         p->dofComposite = computePipeline(&ci);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
     if (!closingDevice()) {
-        ci.stage.module = shaderModule(xgSpv_dof_pair_comp, sizeof(xgSpv_dof_pair_comp));
+        ci.stage.module = shaderModuleFor(xgSpv_dof_pair_comp, sizeof(xgSpv_dof_pair_comp), 1);
         p->dofPair = computePipeline(&ci);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
     if (!closingDevice()) {
-        ci.stage.module = shaderModule(dofCompSpv, sizeof(dofCompSpv));
+        ci.stage.module = shaderModuleFor(dofCompSpv, sizeof(dofCompSpv), 1);
         int missing = !vk.env.dofSpecialize || !p->dofComposite;
         if (vk.env.dofSpecialize) {
             for (int pass = 0; pass < DOF_PASS_COUNT && !closingDevice(); ++pass) {
@@ -316,18 +316,18 @@ static int SDLCALL sceneCompileDof(void* arg) {
     }
     /* A painted view's scale (gvkSceneCover): the copy's and the 1x wide target's. */
     if (!closingDevice()) {
-        ci.stage.module = shaderModule(xgSpv_scene_cover_comp, sizeof(xgSpv_scene_cover_comp));
+        ci.stage.module = shaderModuleFor(xgSpv_scene_cover_comp, sizeof(xgSpv_scene_cover_comp), 1);
         p->cover = computePipeline(&ci);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
     if (!closingDevice()) {
-        ci.stage.module = shaderModule(xgSpv_scene_cover_native_comp, sizeof(xgSpv_scene_cover_native_comp));
+        ci.stage.module = shaderModuleFor(xgSpv_scene_cover_native_comp, sizeof(xgSpv_scene_cover_native_comp), 1);
         p->coverNative = computePipeline(&ci);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
     if (!closingDevice()) {
         ci.layout = vk.scene.lightLayout;
-        ci.stage.module = shaderModule(xgSpv_light_lamps_comp, sizeof(xgSpv_light_lamps_comp));
+        ci.stage.module = shaderModuleFor(xgSpv_light_lamps_comp, sizeof(xgSpv_light_lamps_comp), 1);
         for (int32_t k = 0; k < LAMP_PASS_COUNT && !closingDevice(); k++)
             p->lamp[k] = scenePassPipeline(ci, LIGHT_LAMPS + k);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
@@ -353,7 +353,7 @@ static int SDLCALL sceneCompileLightA(void* arg) {
                                                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .pName = "main"};
     ci.layout = vk.scene.lightLayout;
     if (!closingDevice()) {
-        ci.stage.module = shaderModule(lightCompSpv, sizeof(lightCompSpv));
+        ci.stage.module = shaderModuleFor(lightCompSpv, sizeof(lightCompSpv), 1);
         for (int32_t pass = 0; pass < 16 && !closingDevice(); pass++) {
             if (!lightWantSpecialize(pass)) continue;
             p->lightOnly[pass] = scenePassPipeline(ci, pass);
@@ -361,7 +361,7 @@ static int SDLCALL sceneCompileLightA(void* arg) {
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
     if (!closingDevice()) {
-        ci.stage.module = shaderModule(xgSpv_light_places_comp, sizeof(xgSpv_light_places_comp));
+        ci.stage.module = shaderModuleFor(xgSpv_light_places_comp, sizeof(xgSpv_light_places_comp), 1);
         if (!closingDevice()) p->lightFogPlace = scenePlacePipeline(ci, LIGHT_FOG);
         if (!closingDevice()) p->lightFogPartialPlace = scenePlacePipeline(ci, LIGHT_FOG_PARTIAL);
         if (!closingDevice()) p->particlePlace = scenePlacePipeline(ci, 20);
@@ -381,7 +381,7 @@ static int SDLCALL sceneCompileLightB(void* arg) {
     ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .pName = "main"};
     if (!closingDevice()) {
-        ci.stage.module = shaderModule(lightCompSpv, sizeof(lightCompSpv));
+        ci.stage.module = shaderModuleFor(lightCompSpv, sizeof(lightCompSpv), 1);
         ci.layout = vk.scene.lightLayout;
         for (int32_t pass = 16; pass < LIGHT_PASS_COUNT && !closingDevice(); pass++) {
             if (pass == LIGHT_COMPOSITE || !lightWantSpecialize(pass)) continue;
@@ -391,7 +391,7 @@ static int SDLCALL sceneCompileLightB(void* arg) {
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
     if (!closingDevice()) {
-        ci.stage.module = shaderModule(xgSpv_light_composite_comp, sizeof(xgSpv_light_composite_comp));
+        ci.stage.module = shaderModuleFor(xgSpv_light_composite_comp, sizeof(xgSpv_light_composite_comp), 1);
         ci.layout = vk.scene.lightLayout;
         p->lightOnly[LIGHT_COMPOSITE] = scenePassPipeline(ci, LIGHT_COMPOSITE);
         /* A driver can refuse a specialization alone. This module always runs the
@@ -404,7 +404,7 @@ static int SDLCALL sceneCompileLightB(void* arg) {
              * a halo reaches. The paired composite's code gives the right picture for
              * one view too. */
             vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
-            ci.stage.module = shaderModule(xgSpv_light_one_view_comp, sizeof(xgSpv_light_one_view_comp));
+            ci.stage.module = shaderModuleFor(xgSpv_light_one_view_comp, sizeof(xgSpv_light_one_view_comp), 1);
         }
         if (!closingDevice()) p->lightLampComposite = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_FALSE, VK_TRUE);
         if (!closingDevice()) p->lightWaterLamp = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_TRUE, VK_TRUE);
@@ -424,7 +424,7 @@ static int SDLCALL sceneCompilePairA(void* arg) {
                                                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .pName = "main"};
     ci.layout = vk.scene.lightLayout;
     if (!closingDevice()) {
-        ci.stage.module = shaderModule(xgSpv_light_pair_comp, sizeof(xgSpv_light_pair_comp));
+        ci.stage.module = shaderModuleFor(xgSpv_light_pair_comp, sizeof(xgSpv_light_pair_comp), 1);
         /* Compile the small specialized pair passes first so an early shutdown
          * does not block behind the larger composite variants. */
         if (!closingDevice()) p->filmPair = scenePassPipeline(ci, LIGHT_FILM);
@@ -436,7 +436,7 @@ static int SDLCALL sceneCompilePairA(void* arg) {
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
     if (!closingDevice() && !vk.noLightPair) {
-        ci.stage.module = shaderModule(xgSpv_light_pair_twice_comp, sizeof(xgSpv_light_pair_twice_comp));
+        ci.stage.module = shaderModuleFor(xgSpv_light_pair_twice_comp, sizeof(xgSpv_light_pair_twice_comp), 1);
         p->lightPair = computePipeline(&ci);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
@@ -455,14 +455,14 @@ static int SDLCALL sceneCompilePairB(void* arg) {
                                                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .pName = "main"};
     ci.layout = vk.scene.lightLayout;
     if (!closingDevice()) {
-        ci.stage.module = shaderModule(xgSpv_light_pair_comp, sizeof(xgSpv_light_pair_comp));
+        ci.stage.module = shaderModuleFor(xgSpv_light_pair_comp, sizeof(xgSpv_light_pair_comp), 1);
         if (!closingDevice()) p->lightLampClearPair = sceneLightSpec(ci, -1, VK_TRUE, VK_FALSE, VK_TRUE);
         if (!closingDevice()) p->lightLampDustPair = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_FALSE, VK_TRUE);
         if (!closingDevice()) p->lightWaterLampPair = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_TRUE, VK_TRUE);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
     if (!closingDevice() && !vk.lampPairOnce) {
-        ci.stage.module = shaderModule(xgSpv_light_pair_twice_comp, sizeof(xgSpv_light_pair_twice_comp));
+        ci.stage.module = shaderModuleFor(xgSpv_light_pair_twice_comp, sizeof(xgSpv_light_pair_twice_comp), 1);
         p->lightLampPair = sceneLightSpec(ci, -1, VK_FALSE, VK_FALSE, VK_TRUE);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     }
@@ -624,7 +624,7 @@ static void sceneCompile(ScenePipelines* p) {
         VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                      .stage = VK_SHADER_STAGE_COMPUTE_BIT, .pName = "main",
-                                                     .module = shaderModule(lightCompSpv, sizeof(lightCompSpv))};
+                                                     .module = shaderModuleFor(lightCompSpv, sizeof(lightCompSpv), 1)};
         ci.layout = vk.scene.lightLayout;
         p->light = computePipeline(&ci);
         vkDestroyShaderModule(vk.device, ci.stage.module, NULL);

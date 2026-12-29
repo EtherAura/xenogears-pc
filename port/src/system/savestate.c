@@ -713,7 +713,7 @@ static const Part parts[] = {
     {"wide", wideStateIo},       {"prim", primStateIo},       {"quitat", quitAtStateIo},
     {"gametext", gametextStateIo}, {"gametextfont", gametextFontStateIo}, {"moviepack", moviePackStateIo},
     {"battlespeed", battleSpeedStateIo}, {"achievements", achievementsStateIo},
-    {"storyend", storyEndStateIo},
+    {"storyend", storyEndStateIo}, {"gametextlines", gametextLinesStateIo},
 };
 
 /* The stack protector's guard value: random per process. Linux's C libraries

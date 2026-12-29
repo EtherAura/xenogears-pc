@@ -716,17 +716,20 @@ static int packLimits(void) {
 /* Compare what both text modules actually send to a save state, including
  * any glyph snapshots. Start with a nonempty text already in the game. */
 struct XgState {
-    size_t used, glyphBytes;
+    size_t used, size, glyphBytes;
     int loading;
     uint8_t bytes[8192];
 };
 int xgStateLoading(const XgState* s) { return s->loading; }
+int xgStateSaving(const XgState* s) { return !s->loading; }
+int xgStateAtEnd(const XgState* s) { return s->loading && s->used >= s->size; }
 void xgStateIo(XgState* s, const char* tag, void* p, size_t n) {
     if (!strcmp(tag, "glyphs")) s->glyphBytes = n;
     if (n > sizeof s->bytes - s->used) abort();
     if (s->loading) memcpy(p, s->bytes + s->used, n);
     else memcpy(s->bytes + s->used, p, n);
     s->used += n;
+    if (!s->loading) s->size = s->used;
 }
 size_t xgStateLen(XgState* s, const char* tag, size_t n) {
     xgStateIo(s, tag, &n, sizeof n);
@@ -735,6 +738,7 @@ size_t xgStateLen(XgState* s, const char* tag, size_t n) {
 static void save(XgState* s) {
     gametextStateIo(s);
     gametextFontStateIo(s);
+    gametextLinesStateIo(s);
 }
 
 static int tableReadings(void) {
@@ -872,6 +876,61 @@ static int printerNotes(void) {
     CHECK(gameTextLineAt(twin, &table) == 0);
     cfg.source[category] = source;
     screen = PC_WIDE_FIELD;
+
+    /* Save a state while translated field, battle event and world map lines are open,
+     * simulate quitting and starting a fresh process, load the state, and look them up again. */
+    {
+        u8* beforeField = rawFieldDialogBundle;
+        s32 beforeRoom = fieldMapNumber;
+        int roomBytes = 0;
+        rawFieldDialogBundle = gtFieldSection(&images[DISC], 0, 7, &roomBytes);
+        CHECK(rawFieldDialogBundle != NULL);
+        fieldMapNumber = 0;
+        screen = PC_WIDE_FIELD;
+        u8* roomLine = pcGameTextString(rawFieldDialogBundle, 0);
+        screen = PC_WIDE_BATTLE;
+        u8* battleLine = pcGameTextString(battleEventVarDialogueBundle, 0);
+        screen = PC_WIDE_WORLDMAP;
+        u8* worldLine = pcGameTextString(worldmapFile1Buffer_1C, 0);
+        CHECK(roomLine && battleLine && worldLine);
+        XgState restart = {0};
+        save(&restart);
+        /* Fresh process: process-only lookup tables are empty before the load. */
+        memset(givenLines, 0, sizeof givenLines);
+        givenNext = givenLoaded = 0;
+        memset(windowStarts, 0, sizeof windowStarts);
+        restart.loading = 1;
+        restart.used = 0;
+        save(&restart);
+        screen = PC_WIDE_FIELD;
+        CHECK(gameTextLineAt(roomLine, &table) == 0 && table == SECOND_ROOM);
+        screen = PC_WIDE_BATTLE;
+        CHECK(gameTextLineAt(battleLine, &table) == 0 && table == SECOND_BATTLE);
+        screen = PC_WIDE_WORLDMAP;
+        CHECK(gameTextLineAt(worldLine, &table) == 0 && table == SECOND_PLACE);
+        /* Saving again after a restart+load preserves the restored mappings across a second restart. */
+        XgState again = {0};
+        save(&again);
+        memset(savedLines, 0, sizeof savedLines);
+        savedLineCount = 0;
+        again.loading = 1;
+        again.used = 0;
+        save(&again);
+        screen = PC_WIDE_FIELD;
+        CHECK(gameTextLineAt(roomLine, &table) == 0 && table == SECOND_ROOM);
+        /* An older state (no gametextlines part) leaves savedLineCount at 0. */
+        XgState older = {0};
+        gametextStateIo(&older);
+        gametextFontStateIo(&older);
+        older.loading = 1;
+        older.used = 0;
+        save(&older);
+        CHECK(savedLineCount == 0 && gameTextLineAt(roomLine, &table) == -1);
+        free(rawFieldDialogBundle);
+        rawFieldDialogBundle = beforeField;
+        fieldMapNumber = beforeRoom;
+        screen = PC_WIDE_FIELD;
+    }
     return 0;
 }
 

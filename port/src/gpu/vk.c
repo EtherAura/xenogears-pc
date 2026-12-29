@@ -373,6 +373,7 @@ _Noreturn void setupFatal(const char* what, VkResult r) {
 }
 
 VkPipeline computePipeline(const VkComputePipelineCreateInfo* ci) {
+    if (!ci->stage.module) return VK_NULL_HANDLE; /* optional module already refused */
     VkPipeline p = VK_NULL_HANDLE;
     VkResult r = makingFailTest();
     if (r == VK_SUCCESS) r = vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, ci, NULL, &p);
@@ -558,7 +559,7 @@ VkShaderModule shaderModule(const uint32_t* code, size_t size) {
 
 /* A shader module for a pipeline that may be refused (optional): VK_NULL_HANDLE, noted, when the driver
  * refuses it (some compile there). */
-static VkShaderModule shaderModuleFor(const uint32_t* code, size_t size, int optional) {
+VkShaderModule shaderModuleFor(const uint32_t* code, size_t size, int optional) {
     if (!optional) return shaderModule(code, size);
     /* On a first Windows Radeon start even the last group of optional draws
      * can take 16 s. Finish a compile already in the driver, but don't start

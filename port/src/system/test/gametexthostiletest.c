@@ -145,6 +145,10 @@ static void resetState(void) {
     memset(printing, 0, sizeof printing);
     printingAge = 0;
     pcGameTextProportionalOn = pcGameTextWrapOn = 0;
+    memset(givenLines, 0, sizeof givenLines);
+    givenNext = givenLoaded = 0;
+    memset(savedLines, 0, sizeof savedLines);
+    savedLineCount = 0;
     glyphSnapshotCount = 0;
     memset(glyphSnapshots, 0, sizeof glyphSnapshots);
     memset(glyphSnapshotHash, 0, sizeof glyphSnapshotHash);
@@ -188,15 +192,23 @@ static void play(void) {
     pcGameTextBegin(windows[1], t1);
     cursor = 0;
     EXPECT(pcGameTextPrint(windows[1], glyph, 2, lineImage, 64, 0, &cursor, 40) == 1);
+    savedLines[0] = (SavedLine){0, SECOND_ROOM, 1, 7, savedKeys[0], UINT64_C(0x55AA)};
+    savedLineCount = 1;
 }
 
 static void io(XgState* s) {
     gametextStateIo(s);
     gametextFontStateIo(s);
+    gametextLinesStateIo(s);
 }
 
 static void ranges(void) {
     EXPECT(arenaUsed <= ARENA_BYTES - ARENA_END && arenaCount <= ARENA_TEXTS);
+    EXPECT(savedLineCount <= GIVEN_LINES);
+    for (uint32_t i = 0; i < savedLineCount; i++) {
+        EXPECT(savedLines[i].at < arenaUsed && savedLines[i].table >= SECOND_ROOM &&
+               savedLines[i].table <= SECOND_PLACE && savedLines[i].line >= 0);
+    }
     uint32_t at = 0;
     for (uint32_t i = 0; i < arenaCount; i++) {
         EXPECT(arenaTexts[i].at == at && arenaTexts[i].length <= arenaUsed - at);
@@ -346,9 +358,11 @@ int main(void) {
             uint64_t tooBigUsed = ARENA_BYTES - ARENA_END + 1;
             uint64_t tooBigTexts = ARENA_TEXTS + 1;
             uint64_t tooBigGlyphs = SNAPSHOT_GLYPHS + 1;
+            uint64_t tooBigLines = GIVEN_LINES + 1;
             seed = 900000 + (uint64_t)situation * 10;
             EXPECT(!stateWith(io, "used", 0, &tooBigUsed, sizeof tooBigUsed));
             EXPECT(!stateWith(io, "count", 0, &tooBigTexts, sizeof tooBigTexts));
+            EXPECT(!stateWith(io, "lineCount", 0, &tooBigLines, sizeof tooBigLines));
             /* Second "count" chunk is gametextFontStateIo's glyph count. */
             int glyphCountIdx = -1;
             for (int c = hostileCount - 1; c >= 0; c--) {

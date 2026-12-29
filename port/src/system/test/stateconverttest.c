@@ -1412,6 +1412,32 @@ static void convertChecks(void) {
         free(empty.p);
     }
 
+    /* Optional trailing gametextlines part: omitted when converting an older state without it,
+     * and sized from the saved state even when the live game currently holds no entries. */
+    {
+        Bytes live = {0}, old = {0}, empty = {0};
+        uint64_t one = 1, none = 0;
+        const uint8_t raw[32] = {1, 2, 3, 4};
+        chunk(&old, "zz.raw", raw, 4);
+        chunk(&live, "zz.raw", raw, 4);
+        chunk(&live, "gametextlines.lineCount", &one, sizeof one);
+        chunk(&live, "gametextlines.entries", raw, sizeof raw);
+        chunk(&empty, "zz.raw", raw, 4);
+        chunk(&empty, "gametextlines.lineCount", &none, sizeof none);
+        chunk(&empty, "gametextlines.entries", raw, 0);
+        uint8_t* tp = NULL;
+        size_t tn = 0;
+        int ok = stateConvertTemplate(live.p, live.n, sb, old.p, old.n, &tp, &tn, err, sizeof err);
+        check(ok && tn == old.n && !memcmp(tp, old.p, tn), "no gametextlines chunks in an older state's template");
+        free(tp);
+        ok = stateConvertTemplate(empty.p, empty.n, sb, live.p, live.n, &tp, &tn, err, sizeof err);
+        check(ok && tn == live.n, "room for saved gametextlines even when the live game has none");
+        free(tp);
+        free(old.p);
+        free(live.p);
+        free(empty.p);
+    }
+
     /* Optional achievements.progress chunk: omitted when converting an older state without it,
      * and carried raw at the writer's size when both states include it. */
     {

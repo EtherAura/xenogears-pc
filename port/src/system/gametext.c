@@ -1522,11 +1522,26 @@ static uint32_t textsInPlace(uint32_t count, uint32_t* used) {
 enum { GIVEN_LINES = 64 };
 typedef struct {
     const u8 *text, *bundle;
-    int room, line;
+    int tableKind, room, line;
     uint64_t key, table; /* the arena's text (0: other lines may share it), and what the table holds */
 } GivenLine;
 static GivenLine givenLines[GIVEN_LINES];
 static unsigned givenNext, givenLoaded; /* the next one's number; the first one's since the load */
+
+typedef struct {
+    uint32_t at;
+    int32_t table, room, line;
+    uint64_t key, tableHash;
+} SavedLine;
+static SavedLine savedLines[GIVEN_LINES];
+static uint32_t savedLineCount;
+
+static void pushSaved(SavedLine* out, uint32_t* n, SavedLine e) {
+    for (uint32_t i = 0; i < *n; i++)
+        if (out[i].at == e.at && out[i].table == e.table && out[i].room == e.room) { out[i] = e; return; }
+    if (*n == GIVEN_LINES) memmove(out, out + 1, (GIVEN_LINES - 1) * sizeof *out), (*n)--;
+    out[(*n)++] = e;
+}
 
 static struct {
     WindowStart starts[WINDOW_STARTS];
@@ -1586,6 +1601,41 @@ void gametextStateIo(XgState* s) {
         }
         pcGameTextProportionalOn = proportionalText;
         pcGameTextWrapOn = wrappedText;
+    }
+}
+
+void gametextLinesStateIo(XgState* s) {
+    if (XG_STATE_HAVE(xgStateAtEnd) && xgStateAtEnd(s)) {
+        if (xgStateLoading(s)) savedLineCount = 0;
+        return;
+    }
+    SavedLine out[GIVEN_LINES];
+    int saving = XG_STATE_HAVE(xgStateSaving) ? xgStateSaving(s) : !xgStateLoading(s);
+    uint32_t count = 0;
+    if (saving) {
+        for (uint32_t i = 0; i < savedLineCount; i++) {
+            const ArenaText* k = savedLines[i].at < arenaUsed ? arenaAt(arenaBytes + savedLines[i].at) : NULL;
+            if (k && k->at == savedLines[i].at && k->key == savedLines[i].key) pushSaved(out, &count, savedLines[i]);
+        }
+        unsigned have = givenNext < GIVEN_LINES ? givenNext : GIVEN_LINES;
+        for (unsigned i = 0; i < have; i++) {
+            unsigned seq = givenNext - have + i;
+            const GivenLine* g = &givenLines[seq % GIVEN_LINES];
+            const ArenaText* k = arenaAt(g->text);
+            if (!k || arenaBytes + k->at != g->text || (seq < givenLoaded && (!g->key || k->key != g->key))) continue;
+            pushSaved(out, &count, (SavedLine){k->at, g->tableKind, g->room, g->line, k->key, g->table});
+        }
+    }
+    uint32_t n = (uint32_t)xgStateLenMost(s, "lineCount", count, GIVEN_LINES);
+    xgStateIo(s, "entries", saving ? (void*)out : (void*)savedLines, n * sizeof(SavedLine));
+    if (xgStateLoading(s)) {
+        uint32_t kept = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            SavedLine e = savedLines[i];
+            if (e.at < arenaUsed && e.table >= SECOND_ROOM && e.table <= SECOND_PLACE && e.line >= 0) savedLines[kept++] = e;
+        }
+        if (kept < n) xgStateStrange("lines");
+        savedLineCount = kept;
     }
 }
 
@@ -2377,11 +2427,13 @@ static void noteLine(const u8* table, s32 index, const u8* text, unsigned scope)
     unsigned at = givenNext++ % GIVEN_LINES;
     givenLines[at].text = text;
     givenLines[at].bundle = table;
+    givenLines[at].tableKind = scope & GT_SCOPE_FIELD ? SECOND_ROOM
+                               : scope & GT_SCOPE_BATTLE ? SECOND_BATTLE : SECOND_PLACE;
     givenLines[at].room = scope & GT_SCOPE_FIELD ? (int)(fieldMapNumber & 0x3FFF) : -1;
     givenLines[at].line = (int)index;
     const ArenaText* made = arenaAt(text);
     givenLines[at].key = made && made->key == sourceKey ? sourceKey : 0;
-    givenLines[at].table = givenLines[at].key ? gtFingerprint(table, bytesAt(table, TABLE_BYTES)) : 0;
+    givenLines[at].table = made ? gtFingerprint(table, bytesAt(table, TABLE_BYTES)) : 0;
 }
 
 /* A line from before the load: is its place in the arena the same text's, and the table the same one? */
@@ -2402,6 +2454,15 @@ int gameTextLineAt(const uint8_t* start, int* table) {
         const GivenLine* g = &givenLines[(givenNext - back) % GIVEN_LINES];
         if (g->text != start || g->bundle != own || g->room != room) continue;
         if (givenNext - back >= givenLoaded || stillGiven(g, size)) return g->line;
+    }
+    const ArenaText* k = arenaAt(start);
+    if (k != NULL && arenaBytes + k->at == start) {
+        uint64_t hash = gtFingerprint(own, size);
+        for (uint32_t i = savedLineCount; i-- > 0;) {
+            const SavedLine* e = &savedLines[i];
+            if (e->at == k->at && e->table == *table && e->room == room && e->key == k->key &&
+                e->tableHash == hash && e->line >= 0) return e->line;
+        }
     }
     uintptr_t offset = (uintptr_t)start - (uintptr_t)own;
     if (offset < 6 || offset >= (uintptr_t)size) return -1;
