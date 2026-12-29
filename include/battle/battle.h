@@ -100,7 +100,16 @@ typedef struct {
     /* 0x09C8 */ POLY_FT4 m9C8_APCounterDisplayPolys[6][2];
     /* 0x0BA8 */ POLY_FT4 mBA8_menuGlyphs[60][2];
 #if VERSION_JP
+#ifdef PLATFORM_PC
+    /* An intentional PC divergence for the Japanese build: with pictures
+     * from another source (port/src/system/gametext_picture.c) each of the
+     * 16 Combo-menu glyphs (setupComboMenuMoveGlyphs) can be a word sprite
+     * of up to 64 pieces. Retail JP sizes the array for its own glyphs (20);
+     * the PC keeps and draws them all. Allocated by sizeof (b_80070E2C.c). */
+    POLY_FT4 m1E68_menuGlyphs2[16 * 64][2];
+#else
     /* 0x1E68 */ POLY_FT4 m1E68_menuGlyphs2[20][2];  /* JP: 20 (US 30); later offsets -0x320 up to m641C */
+#endif
 #else
     /* 0x1E68 */ POLY_FT4 m1E68_menuGlyphs2[30][2];
 #endif
