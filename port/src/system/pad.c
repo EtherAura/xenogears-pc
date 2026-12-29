@@ -910,23 +910,23 @@ int pcPadUndoDiscButtons(void) {
 #endif
 }
 
-unsigned char* pcPadDialogText(int originalSlot) {
-    /* Private PC-only two-byte characters, outside both retail font ranges.
-     * Each glyph owns its string, so concurrent dialogue windows retain it.
-     * Filled from the start of the process so a save state loaded before
-     * pcPadDialogText runs still finds every glyph's text (stateconvert.c
-     * guardParts carries pointers into it; non-const so older schemas match). */
+/* pcPadDialogText's texts: private PC-only two-byte characters, outside both retail font ranges. Each glyph owns its
+ * string, so concurrent dialogue windows retain it. Filled from the start of the process, so a save state loaded before
+ * the first prompt finds every glyph's text: stateconvert.c guardParts carries pointers into this table, which it looks
+ * up by name. At file level for that: the schema of a Windows build has no function's own statics. Not const, so states
+ * from older releases match it. */
 #define PAD_STRINGS_8(b)                                                                                    \
     {0xff, 0x80 + (b), 0}, {0xff, 0x81 + (b), 0}, {0xff, 0x82 + (b), 0}, {0xff, 0x83 + (b), 0},            \
     {0xff, 0x84 + (b), 0}, {0xff, 0x85 + (b), 0}, {0xff, 0x86 + (b), 0}, {0xff, 0x87 + (b), 0}
-    static unsigned char strings[PAD_GLYPH_COUNT][3] = {
-        PAD_STRINGS_8(0),  PAD_STRINGS_8(8),  PAD_STRINGS_8(16), PAD_STRINGS_8(24),
-        PAD_STRINGS_8(32), PAD_STRINGS_8(40), PAD_STRINGS_8(48), PAD_STRINGS_8(56),
-    };
+static unsigned char strings[PAD_GLYPH_COUNT][3] = {
+    PAD_STRINGS_8(0),  PAD_STRINGS_8(8),  PAD_STRINGS_8(16), PAD_STRINGS_8(24),
+    PAD_STRINGS_8(32), PAD_STRINGS_8(40), PAD_STRINGS_8(48), PAD_STRINGS_8(56),
+};
 #undef PAD_STRINGS_8
-    _Static_assert(PAD_GLYPH_COUNT == 64, "pcPadDialogText initializer expects 64 glyphs");
-    int glyph = pcPadPromptGlyph(originalSlot);
-    return strings[glyph];
+_Static_assert(PAD_GLYPH_COUNT == 64, "strings has 64 glyphs");
+
+unsigned char* pcPadDialogText(int originalSlot) {
+    return strings[pcPadPromptGlyph(originalSlot)];
 }
 
 void pcPadPrintGlyph(unsigned short* out, int stride, int odd, int glyph) {
