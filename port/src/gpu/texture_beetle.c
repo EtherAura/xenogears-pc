@@ -84,6 +84,7 @@ uint32_t beetleCrc(const uint16_t* words, size_t count) {
 #endif
 }
 
+uint32_t hwVSyncCount(void) __attribute__((weak)); /* port/src/system/hw.c; standalone tests have none */
 static FILE* nameLog; /* beetle_pack_log */
 static void beetleNameLogUpload(uint32_t crc, int x, int y, int w, int h);
 
@@ -378,7 +379,8 @@ typedef struct {
     int ou, ov;    /* the image's origin in the request's UV space (kind 2) */
     int composite; /* index + 1 (kind 3) */
     uint64_t compositeSerial;
-    uint64_t touched;
+    int waiting; /* a native fallback may expire even without another image arriving */
+    uint32_t vblank;
 } Memo;
 
 typedef struct {
@@ -643,6 +645,7 @@ static void walk(const DecodedTexture* d, Memo* m, uint64_t images) {
                     e = (s && slotHasPack(s, images)) ? seenFor(seen, &seenCount, s, palette, tph) : NULL;
                 }
                 if (!e || e->status != 1) {
+                    if (e && e->status < 0) m->waiting = 1;
                     single = 0;
                     continue;
                 }
@@ -672,6 +675,7 @@ static void walk(const DecodedTexture* d, Memo* m, uint64_t images) {
                 int s = (int)OWN_SLOT(o);
                 const Seen* e = (s && slotHasPack(s, images)) ? seenFor(seen, &seenCount, s, palette, tph) : NULL;
                 if (!e || e->status != 1) {
+                    if (e && e->status < 0) m->waiting = 1;
                     single = 0;
                     continue;
                 }
@@ -795,6 +799,7 @@ int textureBeetleSample(const DecodedTexture* d, TextureRequest patch, TextureSa
     unsigned h = memoHash(d->request);
     Memo* m = &memos[h];
     int fresh = !(m->kind && sameRequest(m->request, d->request) && m->revision == d->revision && m->images == images);
+    if (!fresh && m->waiting && hwVSyncCount && m->vblank != hwVSyncCount()) fresh = 1;
     if (!fresh && m->kind == 3) {
         Composite* c = &composites[m->composite - 1];
         fresh = !c->rgba || c->serial != m->compositeSerial;
@@ -806,11 +811,12 @@ int textureBeetleSample(const DecodedTexture* d, TextureRequest patch, TextureSa
         m->images = images;
         uint64_t t0 = SDL_GetTicksNS();
         walk(d, m, images);
+        if (m->waiting && hwVSyncCount) m->vblank = hwVSyncCount();
         if (!m->kind) m->kind = 1;
         ++stats.walks;
         stats.walkNs += SDL_GetTicksNS() - t0;
     }
-    m->touched = ++memoClock;
+    ++memoClock;
     if (m->kind == 2) {
         TexturePackImage im;
         if (texturePackBeetleImage(m->upload, m->palette, m->iw, m->ih, &im) != 1) return 0;
@@ -871,7 +877,6 @@ static int loggedAdd(uint64_t k) {
     return 1;
 }
 
-uint32_t hwVSyncCount(void) __attribute__((weak)); /* port/src/system/hw.c; standalone tests have none */
 /* With the name log: every upload too ("upload <crc> <x> <y> <w> <h> <vblank>", halfwords). */
 static void beetleNameLogUpload(uint32_t crc, int x, int y, int w, int h) {
     if (nameLog) fprintf(nameLog, "upload %x %d %d %d %d %u\n", crc, x, y, w, h, hwVSyncCount ? hwVSyncCount() : 0);

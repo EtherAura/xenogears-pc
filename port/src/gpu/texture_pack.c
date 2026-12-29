@@ -32,7 +32,11 @@
 #define PNG_PIXELS (2048u * 2048u) /* a 256x256 field page at 8x */
 #define PATH_BYTES 3072
 typedef struct {
-    uint64_t texel, palette, touched, revision, livePalette, loaded;
+    uint64_t texel, palette, touched, revision, loaded;
+    union {
+        uint64_t livePalette; /* index maps */
+        struct { uint32_t first, last; } native; /* an upload's RGBA picture */
+    };
     int indexed, w, h, scale, limit;
     int pending;      /* its file is being decoded on the loader thread; drawn as the original until then */
     uint64_t serial;  /* this use of the slot: a finished load for an earlier one is dropped */
@@ -1175,6 +1179,7 @@ static void pageDrawnLoading(Entry* e) {
     if (roomFirstFrames()) { pageWait(e); if (!e->pending) return; }
     if (!e->nativeSeen) {
         e->nativeSeen=1; ++stats.pageNative;
+        if (e->indexed==BEETLE_KIND && hwVSyncCount) e->native.first=e->native.last=hwVSyncCount();
         if (spriteLogOn()) fprintf(stderr,"texture pack: page %016" PRIx64 " drawn as the original while loading at vblank %u\n",e->texel,hwVSyncCount?hwVSyncCount():0);
     }
 }
@@ -1887,6 +1892,21 @@ int texturePackBeetleImage(uint32_t upload, uint32_t palette, int w, int h, Text
     memset(out,0,sizeof(*out));
     if (!bstats.enabled || w<1 || h<1 || !beetleName(upload,palette)) return 0;
     Entry* e=lookupKey(upload,palette,BEETLE_KIND,w,h,0);
+    /* A rotating highlight uses a new palette every few vblanks. If its
+     * first draw was native, finish that step the same way. Consecutive
+     * draws can be six vblanks apart at real speed. Cap the hold at eight.
+     * Unsigned differences also end the hold on a backwards clock jump. */
+    if (e->nativeSeen && hwVSyncCount) {
+        uint32_t now=hwVSyncCount();
+        if (e->pending || (now-e->native.last<8 && now-e->native.first<8)) {
+            e->native.last=now;
+            return -1;
+        }
+        e->nativeSeen=0;
+        if (spriteLogOn() && entryLoaded(e))
+            fprintf(stderr,"texture pack: %x-%x first native at %u, last at %u, replaced at %u\n",
+                    upload,palette,e->native.first,e->native.last,now);
+    }
     if (e->pending) return -1;
     if (!entryLoaded(e)) return 0;
     out->rgba=e->rgba; out->w=e->w; out->h=e->h; out->scale=e->scale; out->revision=e->loaded;

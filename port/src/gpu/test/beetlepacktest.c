@@ -32,7 +32,8 @@ void gpuLog(const char* fmt, ...) {
     fputc('\n', stderr);
 }
 unsigned widePoseSerial(void) { return 0; }
-uint32_t hwVSyncCount(void) { return 0; }
+static uint32_t vblank;
+uint32_t hwVSyncCount(void) { return vblank; }
 int gpuTextureField(void) { return -1; }
 
 /* libgpu.c's gpuLoad / gpuFill / gpuMove, reduced to what the tracker and the texture cache see. */
@@ -154,6 +155,65 @@ static int testIndexGrowth(const char* scratch) {
         CHECK(texturePackSample(textureCacheGet(request), request, 0, &sample) &&
               sample.scale == 1 && sample.rgba && !memcmp(sample.rgba, colors[i], 4));
     }
+    return 0;
+}
+
+/* Finish the background work between two draws, without advancing the game clock. */
+static int loaded(void) {
+    for (int tries = 0; tries < 1000 && texturePackPreloadPending(); ++tries) SDL_Delay(5);
+    return !texturePackPreloadPending();
+}
+
+static int testPaletteHold(void) {
+    static uint16_t sheet[64 * 144] = {42}, hud[64 * 144] = {43}, colors[4][256];
+    const uint8_t* const inks[] = {RED, GREEN, BLUE, GREEN};
+    char path[3400];
+    for (int i = 0; i < 4; ++i) {
+        colors[i][0] = (uint16_t)(i + 1);
+        uint32_t id = beetleCrc(i == 3 ? hud : sheet, SDL_arraysize(sheet));
+        CHECK(named(path, sizeof(path), "%x-%x.png", id, beetleCrc(colors[i], 256)));
+        CHECK(png(path, 1024, 1152, inks[i], NULL, 0));
+        load(0, 470 + i, 256, 1, colors[i]);
+    }
+    texturePackReload();
+    load(768, 0, 64, 144, sheet);
+    load(896, 0, 64, 144, hud);
+    TextureRequest fixed = {896 / 64 | 1 << 7, 473 << 6, 0, 0, 0, 8, 8, 0, 0};
+    TextureRequest step = {768 / 64 | 1 << 7, 0, 0, 0, 0, 8, 8, 0, 0};
+    TextureSample sample;
+    /* Each palette arrives after the first of three draws. The whole first turn
+     * stays original. A static request must expire even with no more arrivals. */
+    for (int frame = 0; frame < 18; ++frame) {
+        int i = frame / 3 % 3;
+        vblank = 100 + frame;
+        step.clut = (uint16_t)((470 + i) << 6);
+        CHECK(texturePackSample(textureCacheGet(step), step, 0, &sample) == (frame >= 9));
+        if (frame >= 9) CHECK(!memcmp(sample.rgba, inks[i], 4));
+        CHECK(texturePackSample(textureCacheGet(fixed), fixed, 0, &sample) == (frame >= 8));
+        if (frame >= 8) CHECK(!memcmp(sample.rgba, inks[3], 4));
+        CHECK(loaded());
+    }
+    TexturePackStats st;
+    texturePackStats(&st);
+    CHECK(st.pageLoader == 4 && !st.gameThreadLoads);
+    texturePackReload();
+    vblank = 200;
+    CHECK(!texturePackSample(textureCacheGet(step), step, 0, &sample) && loaded());
+    vblank = 202; /* a picture drawn every other vblank */
+    CHECK(!texturePackSample(textureCacheGet(step), step, 0, &sample));
+    vblank = 207; /* even consecutive draws can be five vblanks apart at real speed */
+    CHECK(!texturePackSample(textureCacheGet(step), step, 0, &sample));
+    vblank = 205; /* a backwards jump breaks the run */
+    CHECK(texturePackSample(textureCacheGet(step), step, 0, &sample));
+    texturePackReload();
+    vblank = 300;
+    CHECK(!texturePackSample(textureCacheGet(step), step, 0, &sample) && loaded());
+    vblank = 306; /* the next draw can also take six vblanks */
+    CHECK(!texturePackSample(textureCacheGet(step), step, 0, &sample));
+    vblank = 308;
+    CHECK(texturePackSample(textureCacheGet(step), step, 0, &sample));
+    vblank = 309;
+    CHECK(texturePackSample(textureCacheGet(step), step, 0, &sample));
     return 0;
 }
 
@@ -393,8 +453,8 @@ int main(int argc, char** argv) {
         CHECK(bd != NULL);
         /* First draw queues background decode and stays native until ready. */
         CHECK(!texturePackSample(bd, smallPatch, 0, &s));
-        for (int tries = 0; tries < 1000 && texturePackPreloadPending() > 0; ++tries) SDL_Delay(5);
-        CHECK(texturePackPreloadPending() == 0);
+        CHECK(loaded());
+        vblank += 10; /* a new appearance */
         /* Once decoded, a small unwindowed patch returns a cropped sample with stable revision. */
         CHECK(texturePackSample(bd, smallPatch, 0, &s));
         CHECK(s.scale == 8 && s.u == 16 && s.v == 84 && s.w == 32 && s.h == 24 && s.rgba && s.rgba[1] == 255);
@@ -442,6 +502,7 @@ int main(int argc, char** argv) {
         CHECK(px[0] == (uint8_t)(r5 << 3 | r5 >> 2) && px[3] == (P1[1] & 0x8000 ? 128 : 255));
         CHECK(s.rgba[(1 * 64 + 12) * 4 + 2] == 255);                   /* beside it: T10's image */
     }
+    if (testPaletteHold()) return 1;
     /* Precedence: the user's texture pack first (beetle_pack_order=ours), or the Beetle pack. */
     {
         char root[3200];
