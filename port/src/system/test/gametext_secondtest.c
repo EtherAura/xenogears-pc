@@ -741,6 +741,16 @@ static void save(XgState* s) {
     gametextLinesStateIo(s);
 }
 
+/* The program is quit and started again, and loads the state. */
+static void restarted(XgState* s) {
+    memset(givenLines, 0, sizeof givenLines);
+    memset(savedLines, 0, sizeof savedLines);
+    givenNext = givenLoaded = savedLineCount = 0;
+    s->loading = 1;
+    s->used = 0;
+    save(s);
+}
+
 static int tableReadings(void) {
     GtKey world = {GT_KIND_WORLD, 44, 0}, event = {GT_KIND_BATTLE_EVENT, 2, 2};
     int bytes, table;
@@ -926,6 +936,47 @@ static int printerNotes(void) {
         older.used = 0;
         save(&older);
         CHECK(savedLineCount == 0 && gameTextLineAt(roomLine, &table) == -1);
+        /* The pack's two lines have the same words and one text: which of them a window shows would be a guess after a
+         * load, also when only one was given. A text that names its line is kept. */
+        memset(givenLines, 0, sizeof givenLines);
+        givenNext = givenLoaded = savedLineCount = 0;
+        screen = PC_WIDE_FIELD;
+        CHECK(pcGameTextString(rawFieldDialogBundle, 0) == roomLine);
+        screen = PC_WIDE_WORLDMAP;
+        cfg.source[category] = GT_SOURCE_PACK;
+        CHECK(pcGameTextString(worldmapFile1Buffer_1C, 1) == twin && gameTextLineAt(twin, &table) == 1);
+        cfg.source[category] = source;
+        XgState twins = {0};
+        save(&twins);
+        restarted(&twins);
+        CHECK(savedLineCount == 1 && gameTextLineAt(twin, &table) == -1);
+        screen = PC_WIDE_FIELD;
+        CHECK(gameTextLineAt(roomLine, &table) == 0);
+        /* More lines than a state holds (the same one of as many rooms): the newest stay, the oldest too if it was given
+         * once more. */
+        SavedLine lines = savedLines[0];
+        CHECK(lines.table == SECOND_ROOM && lines.room == 0);
+        for (int i = 0; i < GIVEN_LINES; i++) savedLines[i] = lines, savedLines[i].room = GIVEN_LINES - 1 - i;
+        savedLineCount = GIVEN_LINES;
+        CHECK(pcGameTextString(rawFieldDialogBundle, 0) == roomLine);
+        screen = PC_WIDE_WORLDMAP;
+        CHECK(pcGameTextString(worldmapFile1Buffer_1C, 0) == worldLine);
+        XgState full = {0};
+        save(&full);
+        restarted(&full);
+        CHECK(savedLineCount == GIVEN_LINES && gameTextLineAt(worldLine, &table) == 0);
+        screen = PC_WIDE_FIELD;
+        CHECK(gameTextLineAt(roomLine, &table) == 0);
+        /* As many given before a load in the same run: the loaded state's own go before them. */
+        savedLines[0] = lines;
+        savedLineCount = 1;
+        for (int i = 0; i < GIVEN_LINES; i++)
+            givenLines[i] = (GivenLine){roomLine, rawFieldDialogBundle, SECOND_ROOM, 1 + i, 0, lines.key, lines.tableHash};
+        givenNext = givenLoaded = GIVEN_LINES;
+        XgState earlier = {0};
+        save(&earlier);
+        restarted(&earlier);
+        CHECK(savedLineCount == GIVEN_LINES && gameTextLineAt(roomLine, &table) == 0);
         free(rawFieldDialogBundle);
         rawFieldDialogBundle = beforeField;
         fieldMapNumber = beforeRoom;

@@ -4697,6 +4697,12 @@ static int64_t guardCounter(const Ctx* c, const char* tag) {
     return value;
 }
 
+/* The texts the game's windows print (gametext.c gametextStateIo): saved under another name than their variable's and
+ * only as far as they are used, so partTarget does not find them. The windows keep pointers into them. */
+#define TEXT_PART "gametext"
+#define TEXT_BYTES STATE_TAG(TEXT_PART, "bytes")
+#define TEXT_VARIABLE "arenaBytes"
+
 /* What a part's chunk saves of the platform's variables, and a chunk of another size than its variable's type
  * (which the walk could not read): where that type holds an address, nothing of it stays. */
 static void guardParts(Ctx* c, Guard* g) {
@@ -4710,6 +4716,16 @@ static void guardParts(Ctx* c, Guard* g) {
     for (int32_t i = 0; i < c->nac; i++) {
         const Chunk* k = &c->ac[i];
         PartTarget pt;
+        if (tagIs(k->tag, k->tagLen, TEXT_BYTES)) {
+            const char* file = stateSchemaPartFile(c->a.s, TEXT_PART);
+            int32_t vi = file ? stateSchemaPlatformVar(c->a.s, file, TEXT_VARIABLE) : ST_NONE;
+            const StVar* texts = stateSchemaVarAt(c->a.s, vi);
+            if (texts && k->size <= texts->size) {
+                g->saved[g->nsaved][0] = texts->addr;
+                g->saved[g->nsaved++][1] = texts->addr + (uint64_t)k->size;
+            }
+            continue;
+        }
         if ((k->tagLen >= 4 && memcmp(k->tag, "mem.", 4) == 0) || !partTarget(&c->a, k->tag, k->tagLen, &pt)) continue;
         const StType* t = ty(&c->a, pt.tid);
         int64_t size = tsize(&c->a, pt.tid);

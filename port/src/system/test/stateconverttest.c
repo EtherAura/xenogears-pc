@@ -2117,6 +2117,89 @@ static void repeatedChunkChecks(void) {
     stateSchemaFree(schema);
 }
 
+/* The texts the game's windows print (gametext.c): the state holds as many of their bytes as are used, under a name of
+ * their own. A window's pointer into those moves with them to the loading game's memory; any other place near them
+ * is the platform's own. */
+static void textPointerChecks(void) {
+    enum { TEXTS = 0x9000, SIZE = 64, NO_PART = -1 };
+    static const struct {
+        int used, at, stays;
+        const char* what;
+    } rows[] = {
+        {40, 0, 1, "a pointer to the first text"},
+        {40, 17, 1, "a pointer into a text"},
+        {40, 39, 1, "a pointer to the last byte in use"},
+        {40, 40, 0, "a pointer behind the bytes in use"},
+        {40, SIZE - 1, 0, "a pointer to the texts' last byte, not in use"},
+        {40, SIZE, 0, "a pointer behind the texts"},
+        {40, -1, 0, "a pointer before the texts"},
+        {SIZE, SIZE - 1, 1, "a pointer to the last byte, all in use"},
+        {SIZE + 1, 0, 0, "more bytes than there is room for"},
+        {0, 0, 0, "no text in use"},
+        {NO_PART, 0, 0, "a state without the texts"},
+    };
+    char* json = insertAfter(schemaText(0, 0), "\"types\": {",
+                             "\"texts\": {\"k\": \"arr\", \"of\": \"60\", \"n\": 64, \"size\": 64}, ");
+    if (json) json = insertAfter(json, "\"variables\": [",
+                                 "{\"name\": \"before\", \"addr\": 36860, \"size\": 4,"
+                                 " \"platform\": \"system/gametext.c\", \"tid\": \"20\"},"
+                                 "{\"name\": \"arenaBytes\", \"addr\": 36864, \"size\": 64,"
+                                 " \"platform\": \"system/gametext.c\", \"tid\": \"texts\"},"
+                                 "{\"name\": \"behind\", \"addr\": 36928, \"size\": 4,"
+                                 " \"platform\": \"system/gametext.c\", \"tid\": \"20\"},");
+    if (json) json = insertAfter(json, "\"parts\": {", "\"gametext\": \"system/gametext.c\", ");
+    char err[300] = {0};
+    StateSchema* a = json ? stateSchemaParse(json, strlen(json), err, sizeof err) : NULL;
+    StateSchema* b = json ? stateSchemaParseAt(json, strlen(json), SHIFT, err, sizeof err) : NULL;
+    free(json);
+    check(a && b, "the texts' layouts");
+    if (!a || !b) printf("  %s\n", err);
+    for (size_t i = 0; a && b && i < sizeof rows / sizeof rows[0]; i++) {
+        uint8_t data[0x100] = {0}, used[8] = {0}, texts[SIZE + 1];
+        for (int k = 0; k < (int)sizeof texts; k++) texts[k] = (uint8_t)(0x40 + k);
+        Bytes src = {0}, live = {0}, want = {0};
+        chunk(&live, "mem.main.data", data, sizeof data); /* the loading game shows no text yet */
+        if (rows[i].used != NO_PART) {
+            chunk(&live, "gametext.used", used, sizeof used);
+            chunk(&live, "gametext.bytes", texts, 0);
+        }
+        put32(data + 48, 5);
+        put64(data + 40, (uint64_t)(TEXTS + rows[i].at));
+        chunk(&src, "mem.main.data", data, sizeof data);
+        put64(data + 40, rows[i].stays ? (uint64_t)(TEXTS + rows[i].at) + SHIFT : 0);
+        chunk(&want, "mem.main.data", data, sizeof data);
+        if (rows[i].used != NO_PART) {
+            put64(used, (uint64_t)rows[i].used);
+            for (int k = 0; k < 2; k++) {
+                chunk(k ? &want : &src, "gametext.used", used, sizeof used);
+                chunk(k ? &want : &src, "gametext.bytes", texts, (uint32_t)rows[i].used);
+            }
+        }
+        uint8_t* body = NULL;
+        size_t size = 0;
+        StateConvertResult r = {0};
+        int ok = stateConvertTemplate(live.p, live.n, b, src.p, src.n, &body, &size, err, sizeof err);
+        if (ok) {
+            StateConvertSide wa = {src.p, src.n, a, {0}}, wb = {body, size, b, {0}};
+            ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+        }
+        char what[200];
+        snprintf(what, sizeof what, "%s: %s", rows[i].what, rows[i].stays ? "moves with them" : "taken out");
+        check(ok && r.size == want.n && !memcmp(r.body, want.p, want.n) &&
+                  warningCount(r.decodeWarnings, r.decodeWarningCount, "pointer to what is not the game's (not carried)") ==
+                      !rows[i].stays,
+              what);
+        if (!ok) printf("  %s\n", err);
+        stateConvertResultFree(&r);
+        free(body);
+        free(src.p);
+        free(live.p);
+        free(want.p);
+    }
+    stateSchemaFree(a);
+    stateSchemaFree(b);
+}
+
 /* ---- real states ---------------------------------------------------------------------------------- */
 
 static uint8_t* readFile(const char* path, size_t* size) {
@@ -2791,6 +2874,7 @@ int main(int argc, char** argv) {
     reshapeChecks();
     bssGapChecks();
     repeatedChunkChecks();
+    textPointerChecks();
     securityHardeningChecks();
     if (failures) {
         printf("stateconverttest: %d checks failed\n", failures);

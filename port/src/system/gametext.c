@@ -805,7 +805,7 @@ typedef struct {
     uint32_t at, length;            /* length 0: the disc's text */
     uint8_t proportional, spacing, space, wrap;
 } ArenaText;
-static uint8_t arenaBytes[ARENA_BYTES];
+static uint8_t arenaBytes[ARENA_BYTES]; /* (stateconvert.c knows it by this name: a window's pointers into it) */
 static ArenaText arenaTexts[ARENA_TEXTS];
 static uint32_t arenaUsed, arenaCount;
 static uint32_t arenaHash[ARENA_TEXTS * 2]; /* index + 1 by key (rebuilt after a load) */
@@ -1536,11 +1536,21 @@ typedef struct {
 static SavedLine savedLines[GIVEN_LINES];
 static uint32_t savedLineCount;
 
+/* One more of them, the newest first. */
 static void pushSaved(SavedLine* out, uint32_t* n, SavedLine e) {
     for (uint32_t i = 0; i < *n; i++)
-        if (out[i].at == e.at && out[i].table == e.table && out[i].room == e.room) { out[i] = e; return; }
-    if (*n == GIVEN_LINES) memmove(out, out + 1, (GIVEN_LINES - 1) * sizeof *out), (*n)--;
-    out[(*n)++] = e;
+        if (out[i].at == e.at && out[i].table == e.table && out[i].room == e.room && out[i].tableHash == e.tableHash) return;
+    if (*n < GIVEN_LINES) out[(*n)++] = e;
+}
+
+/* The given line of that number for a state, when its text names it. Two lines may share a pack's text or one with the
+ * player's names (key 0), and after a load nothing says which of them a window shows: those are not kept. */
+static int givenLineSaved(unsigned seq, SavedLine* e) {
+    const GivenLine* g = &givenLines[seq % GIVEN_LINES];
+    const ArenaText* k = g->key ? arenaAt(g->text) : NULL;
+    if (!k || arenaBytes + k->at != g->text || k->key != g->key) return 0;
+    *e = (SavedLine){k->at, g->tableKind, g->room, g->line, k->key, g->table};
+    return 1;
 }
 
 static struct {
@@ -1612,19 +1622,17 @@ void gametextLinesStateIo(XgState* s) {
     SavedLine out[GIVEN_LINES];
     int saving = XG_STATE_HAVE(xgStateSaving) ? xgStateSaving(s) : !xgStateLoading(s);
     uint32_t count = 0;
-    if (saving) {
+    if (saving) { /* the ones given since the load, the loaded state's own, the ones given before it */
+        unsigned have = givenNext < GIVEN_LINES ? givenNext : GIVEN_LINES, back = 1;
+        SavedLine e;
+        for (; back <= have && givenNext - back >= givenLoaded; back++)
+            if (givenLineSaved(givenNext - back, &e)) pushSaved(out, &count, e);
         for (uint32_t i = 0; i < savedLineCount; i++) {
             const ArenaText* k = savedLines[i].at < arenaUsed ? arenaAt(arenaBytes + savedLines[i].at) : NULL;
             if (k && k->at == savedLines[i].at && k->key == savedLines[i].key) pushSaved(out, &count, savedLines[i]);
         }
-        unsigned have = givenNext < GIVEN_LINES ? givenNext : GIVEN_LINES;
-        for (unsigned i = 0; i < have; i++) {
-            unsigned seq = givenNext - have + i;
-            const GivenLine* g = &givenLines[seq % GIVEN_LINES];
-            const ArenaText* k = arenaAt(g->text);
-            if (!k || arenaBytes + k->at != g->text || (seq < givenLoaded && (!g->key || k->key != g->key))) continue;
-            pushSaved(out, &count, (SavedLine){k->at, g->tableKind, g->room, g->line, k->key, g->table});
-        }
+        for (; back <= have; back++)
+            if (givenLineSaved(givenNext - back, &e)) pushSaved(out, &count, e);
     }
     uint32_t n = (uint32_t)xgStateLenMost(s, "lineCount", count, GIVEN_LINES);
     xgStateIo(s, "entries", saving ? (void*)out : (void*)savedLines, n * sizeof(SavedLine));
@@ -2458,7 +2466,7 @@ int gameTextLineAt(const uint8_t* start, int* table) {
     const ArenaText* k = arenaAt(start);
     if (k != NULL && arenaBytes + k->at == start) {
         uint64_t hash = gtFingerprint(own, size);
-        for (uint32_t i = savedLineCount; i-- > 0;) {
+        for (uint32_t i = 0; i < savedLineCount; i++) {
             const SavedLine* e = &savedLines[i];
             if (e->at == k->at && e->table == *table && e->room == room && e->key == k->key &&
                 e->tableHash == hash && e->line >= 0) return e->line;
