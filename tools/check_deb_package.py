@@ -17,7 +17,8 @@ r"""Check the PC port's Debian package (port/cmake/deb.cmake) without game data.
    and no executable or desktop entry of the Enhanced engine alone); each
    schema describes that executable (tools/state_schema.py --verify, one run
    per schema).
-3. Package: cpack -G DEB, then dpkg-deb -c and -I on the .deb itself (without
+3. Package: cpack -G DEB, then dpkg-deb -c and -I on the .deb itself (its
+   folders open to every user, its install script port/cmake/deb/postinst; without
    dpkg-deb, the staging folder and the settings stand in, and it says so);
    each packaged schema describes the packaged executable, which carries no
    debug information (CPack's strip; --verify --stripped).
@@ -81,13 +82,15 @@ SCHEMAS = ("usr/share/xenogears-pc/xenogears.xgschema", "usr/share/xenogears-pc/
 JP_SCHEMAS = ("usr/share/xenogears-pc/xenogears-jp.xgschema", "usr/share/xenogears-pc/xenogears-enhanced-jp.xgschema")
 LICENCES = {"COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt", "LICENSE-libchdr.txt", "LICENSE-rcheevos.txt"}
 OPTIONAL_LICENCES = {"LICENSE-glslang.txt": "glslang", "LICENSE-dav1d.txt": "dav1d"}
+POSTINST = ROOT / "port/cmake/deb/postinst"  # the package's install script
 
 check = Checks()
 
 
 def run(argv: list[str], cwd: Path = ROOT, quiet: bool = False) -> subprocess.CompletedProcess:
     print("$", " ".join(str(a) for a in argv), flush=True)
-    result = subprocess.run([str(a) for a in argv], cwd=cwd, capture_output=True, text=True)
+    # (umask 022, as packaging/deb_build.py: cpack makes the package's folders with it)
+    result = subprocess.run([str(a) for a in argv], cwd=cwd, capture_output=True, text=True, umask=0o022)
     if not quiet and result.returncode != 0:
         print(result.stdout[-4000:], result.stderr[-4000:], sep="\n")
     return result
@@ -383,6 +386,15 @@ def debian_host() -> bool:
     return bool(libc) and dpkg_owner(libc) is not None
 
 
+def control_files(package: Path) -> dict[str, tuple[int, bytes]] | None:
+    """The .deb's control files, mode and contents by name; None when dpkg-deb cannot read them."""
+    read = subprocess.run(["dpkg-deb", "--ctrl-tarfile", str(package)], capture_output=True)
+    if read.returncode != 0:
+        return None
+    with tarfile.open(fileobj=io.BytesIO(read.stdout)) as tar:
+        return {m.name.removeprefix("./"): (m.mode & 0o7777, tar.extractfile(m).read()) for m in tar if m.isfile()}
+
+
 def control_fields(info: str) -> dict[str, str]:
     r"""Read top-level control fields from dpkg-deb -I output.
 
@@ -557,6 +569,7 @@ def check_package(build: Path, output: Path, args: argparse.Namespace, package_v
     ...                         settings=lambda *_: ({"CPACK_DEBIAN_PACKAGE_ARCHITECTURE": "amd64"}, deb),
     ...                         expected_files=lambda _: (exe_rel, {exe_rel}),
     ...                         verify_schema=lambda *args, **kwargs: None,
+    ...                         control_files=lambda _: {"postinst": (0o755, POSTINST.read_bytes())},
     ...                         debian_host=lambda: True,
     ...                         needed_libraries=lambda _: ["libvulkan.so.1"],
     ...                         owners=lambda *_: {"libvulkan.so.1": "libvulkan1"}), \
@@ -630,9 +643,14 @@ def check_package(build: Path, output: Path, args: argparse.Namespace, package_v
         if not (listing_ok and info_ok):
             return report(dependencies_proven=None)
         entries = {}
+        closed = []
         for line in listing.stdout.splitlines():
             fields = line.split(None, 5)
-            if len(fields) == 6 and not fields[0].startswith("d"):
+            if len(fields) == 6 and fields[0].startswith("d"):
+                # (a build below a setgid folder, g+s, hands that down: packaging/deb_build.py takes it too)
+                if fields[0].replace("s", "x") != "drwxr-xr-x" or fields[1] != "root/root":
+                    closed.append(f"{fields[0]} {fields[1]} {fields[5]}")
+            elif len(fields) == 6:
                 path = fields[5].removeprefix("./")
                 if path in entries:
                     check(False, f"dpkg-deb -c: duplicate path {path}")
@@ -640,6 +658,11 @@ def check_package(build: Path, output: Path, args: argparse.Namespace, package_v
                 entries[path] = (fields[0], fields[1])
         plan_check(set(entries), need, allowed, "dpkg-deb -c")
         check(entries.get(exe_rel) == ("-rwxr-xr-x", "root/root"), f"/{exe_rel} rwxr-xr-x root/root")
+        check(not closed, f"every folder rwxr-xr-x root/root ({closed or 'none closed'})")
+        held = control_files(package)
+        if check(held is not None, "dpkg-deb --ctrl-tarfile"):
+            check(held.get("postinst") == (0o755, POSTINST.read_bytes()), "postinst is port/cmake/deb's, 0755")
+            check(set(held) <= {"control", "md5sums", "postinst"}, f"control files {sorted(held)}")
         tree = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(package)], capture_output=True)
         with tempfile.TemporaryDirectory(prefix="check-deb-package-") as unpacked:
             if check(tree.returncode == 0, "dpkg-deb --fsys-tarfile"):

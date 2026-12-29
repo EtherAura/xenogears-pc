@@ -34,7 +34,10 @@ The steps, each named in the failure message when it fails:
              output in a temporary folder (never the build folder, so a
              package an earlier run left there is never taken)
   package    that folder's xenogears-pc_<version>_amd64.deb, by its exact
-             name; dpkg-deb reads its Package, Version and Architecture, and
+             name; dpkg-deb reads its Package, Version and Architecture, its
+             folders must be mode 0755 and owned by root (cmake and cpack
+             run with umask 022, whatever the caller's: a folder made with
+             077 would be closed to every player), and
              its files must be exactly the one executable (/usr/bin/xenogears;
              mode 0755, owned by root), its desktop entry
              (/usr/share/applications/xenogears.desktop) and icon, the
@@ -219,10 +222,12 @@ def expected_files(cache: dict[str, str], schemas: tuple[str, ...]) -> set[str]:
 
 
 def run(step: str, argv: list, cwd: Path | None = None, name: str | None = None) -> None:
+    """One step's command, with umask 022: the package's folders are made with it (mkdir), and nobody but root
+    could read those made with 077."""
     name = name or Path(str(argv[0])).name
     print("$", " ".join(str(a) for a in argv), flush=True)
     try:
-        result = subprocess.run([str(a) for a in argv], cwd=cwd, capture_output=True, text=True)
+        result = subprocess.run([str(a) for a in argv], cwd=cwd, capture_output=True, text=True, umask=0o022)
     except OSError as error:
         raise StepError(step, f"{name} could not run ({error})") from error
     if result.returncode != 0:
@@ -261,12 +266,18 @@ def check_package(tool: str, deb: Path, package: str, version: str, arch: str,
         if fields.get(field) != want:
             raise StepError("package", f"{deb.name}: {field} is {fields.get(field)!r}, not {want!r}")
     members = {}
+    folders = []
     payload = release = b""
     schemas: dict[str, bytes] = {}
     try:
         with tarfile.open(fileobj=io.BytesIO(dpkg_deb(tool, "--fsys-tarfile", deb)), mode="r:") as tar:
             for member in tar:
-                if not member.isdir():
+                if member.isdir():
+                    # (g+s, which a build below a setgid folder hands down, closes a folder to nobody)
+                    if member.mode & 0o5777 != 0o755 or member.uid != 0 or member.gid != 0:
+                        folders.append(f"folder /{member.name.removeprefix('.').strip('/')} is mode "
+                                       f"{member.mode & 0o7777:04o} owner {member.uid}:{member.gid}, not 0755 root")
+                else:
                     path = member.name.removeprefix("./")
                     if path in members:
                         raise StepError("package", f"{deb.name} repeats the archive member {path}")
@@ -290,6 +301,8 @@ def check_package(tool: str, deb: Path, package: str, version: str, arch: str,
     for path in holds.schemas:
         if path in schemas and schemas[path][:8] != b"XGSCHEMA":
             problems.append(f"{path} is not a state schema in its packed form (XGSCHEMA)")
+    if folders:
+        raise StepError("package", f"{deb.name}: a player could not read what it installs: " + "; ".join(folders))
     if problems:
         raise StepError("package", f"{deb.name} does not hold the one executable ({holds.engines} in it), its desktop "
                         f"entry and icon, the licences, the release file and {holds.schemas_text} alone: "

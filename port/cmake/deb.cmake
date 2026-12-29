@@ -190,6 +190,7 @@ set(CPACK_PACKAGE_VERSION "${XG_PACKAGE_VERSION}")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Xenogears PC port (reads the player's own disc)")
 set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
 set(CPACK_STRIP_FILES ON)
+# (the umask of whoever runs cpack still takes from these: packaging/deb_build.py runs it with 022)
 set(CPACK_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
     OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 set(CPACK_DEBIAN_PACKAGE_VERSION "${XG_PACKAGE_VERSION}")
@@ -205,6 +206,9 @@ set(CPACK_DEBIAN_PACKAGE_MAINTAINER "EtherAura")
 set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/EtherAura/xenogears-pc")
 set(CPACK_DEBIAN_PACKAGE_SECTION games)
 set(CPACK_DEBIAN_PACKAGE_PRIORITY optional)
+# Opens the folders two earlier packages left closed (its own comment says which).
+set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "${CMAKE_CURRENT_SOURCE_DIR}/cmake/deb/postinst")
+set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION TRUE)
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 # SDL3 opens the Vulkan loader at run time (dlopen), which shlibdeps cannot see.
 set(CPACK_DEBIAN_PACKAGE_DEPENDS libvulkan1)

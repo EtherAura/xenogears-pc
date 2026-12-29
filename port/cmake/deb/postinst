@@ -1,0 +1,26 @@
+#!/bin/sh
+# Opens the folders that the packages of 2026.12.27.1 and 2026.12.28.0 made for root alone (0700): dpkg leaves
+# a folder that is there as it is, so the right folders of a newer package do not change them. Only root's own
+# 0700 folders are opened, only those the package itself holds, and none an administrator closed on purpose
+# (dpkg-statoverride keeps that choice).
+set -e
+
+if [ "$1" = configure ]; then
+    for folder in \
+        /usr/share/xenogears-pc \
+        /usr/share/doc \
+        /usr/share/doc/xenogears-pc \
+        /usr/share/applications \
+        /usr/share/icons \
+        /usr/share/icons/hicolor \
+        /usr/share/icons/hicolor/scalable \
+        /usr/share/icons/hicolor/scalable/apps
+    do
+        if [ -d "$folder" ] && [ ! -L "$folder" ] && [ "$(stat -c '%u %a' "$folder")" = "0 700" ] &&
+            ! dpkg-statoverride --list "$folder" > /dev/null 2>&1; then
+            chmod 755 "$folder"
+        fi
+    done
+fi
+
+exit 0
