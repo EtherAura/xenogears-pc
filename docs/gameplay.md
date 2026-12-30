@@ -2,7 +2,7 @@ English | [日本語](gameplay-ja.md)
 
 # Gameplay
 
-**Boss camera fix** starts on. Presets can change the defaults below.
+Presets can change the defaults below.
 **F1 > Hotkeys** lists your active shortcuts.
 
 ![F1 > Gameplay > Speed](img/gameplay-menu.png)
@@ -53,16 +53,15 @@ F1 > Battles > In battle > Enemy info
 (Off, Always, HP once beaten) and F1 > Battles > Difficulty > Difficulty
 (Normal, Hard). Versus matches use **Opponent's HP and EP** instead.
 
-![The purple frame in the column on the right marks the enemy under the arrow](img/gameplay-turn-order.png)
+![The turn order shows party members and enemies in the column on the right](img/gameplay-turn-order.png)
 
 Turn order in Blackmoon Forest after a tap of Select. It's Citan's turn.
-His target is second in the column.
 
-Turn order is off by default. With **After Select**, tap Select on its
+The four Enhanced presets use **After Select**. Tap Select on its
 own to show or hide the order in each battle. With **Always**, it stays
 on for the whole battle. The column on the right starts with whoever acts
-now. That picture pulses like the portrait in the game. A purple frame
-marks the enemy the arrow points to. The column disappears if it would
+now. That picture pulses like the portrait in the game. When you target one enemy,
+its picture briefly dims. The column disappears if it would
 cover a game window. If Enemy info is on, Select opens and closes it in
 either mode.
 
@@ -198,12 +197,20 @@ memory card save (`.mcs`).
 
 Hold R or Select + L2 to rewind. Release to play from there. If R is
 already assigned, try End. **F1 > Hotkeys** shows which key is available.
-**F1 > Save states > Rewind** starts off. When enabled it keeps up to 30
-seconds by default. The four Enhanced presets above enable up to two
-minutes with a 1 GB limit, capturing every other frame. Restarting clears
-rewind history. Save states and rewind are unavailable while connecting
-or playing online, in the Debug menu and while an extra mode has your
-game on hold.
+**F1 > Save states > Rewind** starts off. Turn it on and choose
+**How far back** to set the duration. The default is 30 seconds.
+The four Enhanced presets above keep up to two minutes with a 1 GB limit,
+capturing every other frame.
+
+In **Advanced** mode, **Rewind smoothness** sets how often the game
+records a frame. **Smoothest** captures every frame, **Balanced** every
+other frame and **Best performance** every fourth frame. **Rewind memory**
+limits memory use. **Compare threads** sets how many CPU threads share
+the work.
+
+Restarting clears rewind history. Save states and rewind are unavailable
+while connecting or playing online, in the Debug menu and while an extra
+mode has your game on hold.
 
 ## Where your files are
 
@@ -360,6 +367,19 @@ controller or keyboard. **Layout** offers **Buttons** or **Buttons and
 sticks**. On a computer the touch pad starts off. Its settings appear with
 a touch screen or with `touch_pad=on` or `touch_pad=auto` in `settings.ini`.
 
+To add **Fast forward**, set **Controls → Touch pad** to **On** or
+**Automatic** and open **Customize buttons**. Choose **Shortcut position**
+10 and set **Shortcut action** to **Fast forward**. Tap the four squares
+at the top, then **Fast**. Tap **Fast** again to return to normal speed.
+The shortcut uses the same speeds as the keyboard toggle, and online play
+stays at 1×.
+
+In **Customize buttons**, choose another shortcut position to change its
+action, or use **Button position** and **Button action** to change a game
+button. Choosing an action already in use swaps the two positions. **Off**
+hides the button. **Reset touch buttons** restores the original button
+assignments and shortcuts.
+
 With the Enhanced engine (F1 → System → Engine and updates → Engine), turn on
 **First-person look** under **F1 → Camera → View**. In a field or while
 travelling the world map on foot, in a Gear or aboard the Yggdrasil, press
@@ -440,11 +460,12 @@ Under **F1 → Controls → Vibration**, choose **Off**, **The game's** or
 **Enhanced**. The default, **The game's**, reproduces DualShock feedback in the
 Battling arena when the arena's own Vibration option is on. **Enhanced**
 also responds to hits taken and dealt, knock-outs, Gear impacts, deathblows
-and camera shakes in battles and fields. It pulses in time with heartbeats
-and adds feedback for heavy footsteps and landings, blasts, doors opening
+and camera shakes in battles and fields. You feel a light tap when you
+receive an item or gold in the field, even with chest messages off.
+It pulses in time with heartbeats and adds feedback for heavy footsteps and landings, blasts, doors opening
 and closing, and the sound of entering battle. Gear thrusters build to a
 low rumble, machinery jolts as it engages and lifts give a gentle pulse
-when they start and stop. Gunshots and cannon fire give a sharp kick.
+when they start and stop. Gunshots, including the shots in the opening Lahan flashback, and cannon fire give a sharp kick.
 You can also feel thunder roll during the storm in the Aveh transport
 scene, and the opening logo splash vibrates in time with its effects.
 **Vibration strength** runs from 0% to 100% (the default). With vibration
@@ -476,11 +497,10 @@ that disc keeps the US audio. Online, cutscenes use the disc you're playing.
 | Speedup | Shortens card and loading waits and turns on Motion smoothing. Play, music and movies keep their speed |
 | Field speed | Off by default. Choose 1x, 2x or 4x to let Tab or Select + R2 cycle through those speeds in fields and on the world map, including scenes and dialogue. Select alone acts on release. Menus, movies and battles keep their own speed |
 | Speedup transitions | Runs at 4x when you open or close the main menu from a field or the world map, walk into another room or enter battle. Room changes during scenes keep their speed |
-| Dialogue backlog | Off by default. Keep dialogue from fields, the world map and battle scenes, and movie captions. H or Select + Square pauses play to show the log. Up and Down scroll, L1 and R1 turn pages. Press cancel to close |
-| Second language | Choose another disc's text, a text image or a text pack in [Language & text](translations.md#two-languages-at-once). While someone speaks in a room or in battle, or a place name appears on the world map, hold R2, T or the A/ア touch button to read it in that language if a matching line is available. The game pauses and pages turn automatically, or with Left and Right. Release to switch back. To swap the two languages and save the change, hold Select and press Triangle, or press Ctrl+T. Press again to swap back. Change the controls in `settings.ini` with `text_second_button` and `text_second_key` for one line, or `text_swap_button` and `text_swap_key` for the swap. Both are off online and in minigames started from Extras. |
+| Dialogue backlog | On in the four full Enhanced presets. Keep dialogue from fields, the world map and battle scenes, and movie captions. H or Select + Square pauses play to show the log in your configured language. Triangle switches languages in the log only. Up and Down scroll, L1 and R1 turn pages. Press cancel to close |
+| Second language | Choose another disc's text, a text image or a text pack in [Language & text](translations.md#two-languages-at-once). While someone speaks in a room or in battle, or a place name appears on the world map, hold R2, T or the A/ア touch button to read it in that language if a matching line is available. The game pauses and pages turn automatically, or with Left and Right. Release to switch back. To swap the two languages and save the change, hold Select and press Triangle, or press Ctrl+T. A matching line changes in the open window. Press again to swap back. Change the controls in `settings.ini` with `text_second_button` and `text_second_key` for one line, or `text_swap_button` and `text_swap_key` for the swap. Both are off online and in minigames started from Extras. |
 | PS1 frame rate | In the Original engine, heavy scenes draw fewer pictures to match the PlayStation. Off online, with Speedup or while the game runs faster than 1x |
 | Original-game bug fixes | Includes a fix for a freeze after using Call Gear on Japanese discs. See [Bug fixes](bugfixes.md) |
-| Boss camera fix | Prevents a camera stall during one late-game boss attack |
 | Text speed | Original, 2x, 3x, 4x, 8x or Instant. Pauses stay. Slow or timed lines keep their pace |
 | Text speed while holding confirm | Off, 2x through 8x or Instant. The faster of the two text speeds applies. Press again to turn the page |
 | Auto-advance text | In fields and battles, finished pages advance after 1, 2, 3, 5 or 8 seconds. Choices wait for you |

@@ -18,9 +18,9 @@ s32 pcHudTextRender(u8* codes, u16* image);
 
 /* The image's first width pixels at x, y, wideDx further right in the wide picture (pcWidePrim). The rectangles are
  * the caller's: max of them, used already taken; how many are taken now. stride: PC_HUDTEXT_STRIDE, or that of
- * another image renderString made. */
+ * another image renderString made. texClass selects the pre-shader look for the hi-res copy. */
 s32 pcHudTextDraw(OTag* ot, TILE* tiles, s32 used, s32 max, const u16* image, s32 stride, s32 width, s32 x, s32 y,
-                  s32 wideDx);
+                  s32 wideDx, int texClass);
 #endif
 
 #endif

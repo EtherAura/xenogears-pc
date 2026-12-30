@@ -100,9 +100,27 @@ static int logLine(void) {
 
 int pcWideView;
 u32 pcPrimLinkCount;
-enum { MAX_PRIMS = 3 + 8 * (16 * 16 + 3) }; /* restore, pulse and its mode, eight pictures with paper, squares and rims */
+enum { MAX_PRIMS = 3 + 8 * (16 * 16 + 3) }; /* restore, pulse and its mode, pictures, paper, squares and host quads */
+static unsigned now;
+unsigned hwVSyncCount(void) { return now; }
 enum { MAX_FINER = 8 * (PC_TURN_BOXES + 1) }; /* and those of the finer pictures */
-static struct { void* prim[MAX_PRIMS + MAX_FINER]; s32 count, widened, unwidened, classed, finer; } drawing;
+static u8 hostRgbaBuf[PC_TURN_FINE * PC_TURN_FINE * 4];
+static struct { void* prim[MAX_PRIMS + MAX_FINER]; s32 count, widened, unwidened, classed, finer, skipped, hosts, hostScale, hostClass; const u8* hostRgba; } drawing;
+static int prePortraitOn;
+void pcSkipHiPrim(void* p) { (void)p; drawing.skipped++; }
+void pcHostImagePrim(void* p, const void* rgba, int w, int h, int scale, int texClass, int dx, unsigned int flags,
+                     unsigned long long rev) {
+    size_t bytes = (size_t)w * (size_t)h * (size_t)scale * (size_t)scale * 4u;
+    (void)p; (void)dx; (void)flags; (void)rev;
+    drawing.hosts++; drawing.hostScale = scale; drawing.hostClass = texClass;
+    if (rgba && bytes <= sizeof(hostRgbaBuf)) {
+        memcpy(hostRgbaBuf, rgba, bytes);
+        drawing.hostRgba = hostRgbaBuf;
+    } else {
+        drawing.hostRgba = NULL;
+    }
+}
+int pcPreLookSampled(int kind) { return kind == PC_TEX_BATTLE_PORTRAIT ? prePortraitOn : 0; }
 void AddPrim(void* ot, void* p) {
     (void)ot;
     pcPrimLinkCount++;
@@ -290,31 +308,38 @@ static int column(void) {
     p.limit = 8;
     if (twoPictures(&p, &after)) return 1;
 
-    /* Even in 4:3 the column holds all eight. The single target appears twice. */
+    /* Both appearances of a single target dim together without growing a rim. */
     p.marked = 1 << 3;
+    now = 100;
     drawAgain(&p);
-    CHECK(drawing.count == 21 && drawing.classed == 3 && !drawing.unwidened);
+    CHECK(drawing.count == 19 && drawing.classed == 3 && !drawing.unwidened);
     for (i = 0; i < 8; i++) {
-        s32 at = 4 + i * 2 + (i > 2) + (i > 4);
+        s32 at = 4 + i * 2;
         tile = drawing.prim[at];
         CHECK(tile->x0 == 0x122 && tile->y0 == 0x2C + i * 18 && tile->w == 16 && tile->y0 + tile->h <= 0xBC);
-        if (i == 2 || i == 4) {
-            TILE* rim = drawing.prim[at + 1];
+        if (i == 2 || i == 4 || i == 5) {
             TILE* white = drawing.prim[at - 1];
-            CHECK(rim->x0 == tile->x0 - 1 && rim->y0 == tile->y0 - 1 && rim->w == 18 && rim->r0 == 0xF8 &&
-                  rim->g0 == 0x30 && rim->b0 == 0xF8 && rim->y0 + rim->h <= 0xBC);
-            CHECK(white->r0 == 0xF8 && white->g0 == 0xF8 && white->b0 == 0xF8);
+            CHECK(white->r0 == (i == 5 ? 0xF8 : 155) && white->r0 == white->g0 && white->r0 == white->b0);
         }
     }
-    p.clock.high[3] = 40; /* the second time an estimate: darker, and the last */
+    p.clock.high[3] = 40; /* an estimate keeps its own darker base level */
     drawAgain(&p);
-    CHECK(drawing.count == 15);
-    tile = drawing.prim[12];
-    CHECK(tile->y0 == 0x2D + 4 * 18 && tile->r0 == 0x7C && tile->g0 == 0x7C && tile->b0 == 0x7C);
+    CHECK(drawing.count == 13);
+    tile = drawing.prim[11];
+    CHECK(tile->y0 == 0x2D + 4 * 18 && tile->r0 == 77 && tile->g0 == 77 && tile->b0 == 77);
+    for (i = 1; i <= 20; ++i) {
+        now++;
+        drawAgain(&p);
+        s32 expected = i >= 16 ? 0xF8 : 0xF8 * (160 + 6 * i) / 256;
+        CHECK(((TILE*)drawing.prim[7])->r0 == expected && ((TILE*)drawing.prim[11])->r0 == expected / 2);
+    }
     p.clock.high[3] = 8;
-    p.marked |= 1 << 4; /* group: no target rims */
+    p.marked = 1 << 4;
     drawAgain(&p);
-    CHECK(drawing.count == 19);
+    CHECK(((TILE*)drawing.prim[7])->r0 == 0xF8 && ((TILE*)drawing.prim[13])->r0 == 155);
+    p.marked |= 1 << 3; /* a group is not a single target */
+    drawAgain(&p);
+    CHECK(drawing.count == 19 && ((TILE*)drawing.prim[13])->r0 == 0xF8);
     p.gearHud = 1;
     pcWideView = 48;
     drawAgain(&p);
@@ -467,7 +492,7 @@ static int pictures(void) {
         p.fresh = 0;
     }
 
-    /* Eight distinct enemies take all 2048 runs. The last carries the target rim. */
+    /* Eight distinct enemies take all 2048 runs. Dimming the last costs no further primitives. */
     empty = 0;
     p.marked = 1 << 10;
     p.fresh = p.shown = sprites = 0x7F8;
@@ -477,14 +502,14 @@ static int pictures(void) {
     }
     for (i = 0; i < 24 * 24; i++) pixels[i] = 1 + i % 3;
     drawAgain(&p);
-    CHECK(reads == 4 && drawing.count == 3 + 8 * 258 + 1 && !drawing.unwidened);
+    CHECK(reads == 4 && drawing.count == 3 + 8 * 258 && !drawing.unwidened);
     for (i = 0; i < 8; i++) {
         s32 at = 3 + i * 258;
         t = drawing.prim[at + 255];
         CHECK(t->x0 == 0x122 && t->y0 == 0x2C + i * 18 + 15 && t->w == 1 && t->h == 1);
     }
-    t = drawing.prim[drawing.count - 1];
-    CHECK(t->g0 == 0x30 && t->b0 == 0xF8 && t->y0 + t->h <= 0xBC);
+    t = drawing.prim[drawing.count - 2];
+    CHECK(t->r0 == 155 && t->g0 == 155 && t->b0 == 155 && t->y0 + t->h <= 0xBC);
     return 0;
 }
 
@@ -796,12 +821,80 @@ static int setting(const char* action, const char* file) {
     return 0;
 }
 
+static int hostPictures(void) {
+    static DR_MODE after;
+    static PcTurnPicture p;
+    memset(&p, 0, sizeof p);
+    for (s32 i = 0; i < SLOTS; i++) {
+        p.clock.ready[i] = 0xFF;
+        p.clock.order[i] = i;
+        p.clock.speed[i] = 1;
+    }
+    p.clock.forced = -1;
+    p.clock.acting = 3;
+    p.clock.ready[3] = 1;
+    p.clock.after[3] = p.clock.low[3] = p.clock.high[3] = 100;
+    p.clock.who[3] = 5;
+    memset(pixels, 0, sizeof pixels);
+    memset(cells, 0, sizeof cells);
+    palette[1] = 0x001F; /* bright red */
+    pixels[8 * 16 + 8] = 1;
+    for (s32 y = 12; y < 36; y++)
+        for (s32 x = 12; x < 36; x++)
+            cells[y * PC_TURN_FINE + x] = 0x8000 | 0x001F;
+    sprites = 1 << 3;
+    empty = 0;
+    size = PC_TURN_PICTURE;
+    p.shown = 1 << 3;
+    p.fresh = 1 << 3;
+    p.limit = 8;
+    p.after = &after;
+    p.highlightMode = &pulseMode;
+    p.capture = capture;
+    geometry = 1;
+    scale = 4;
+    prePortraitOn = 1;
+    drawAgain(&p);
+    CHECK(drawing.hosts == 1 && drawing.finer == 0 && drawing.hostClass == PC_TEX_BATTLE_PORTRAIT &&
+          drawing.hostScale == 3 && drawing.skipped > 0 && drawing.hostRgba != NULL);
+    /* Outer 1px dark rim (0x10) and interior white paper (0xF8) present. */
+    CHECK(drawing.hostRgba[0] == 0x10 && drawing.hostRgba[3] == 0xFF);
+    /* Targeting dims the enemy artwork as well as its paper. The portrait
+     * returns to its original level even while the target stays selected. */
+    p.fresh = 0;
+    p.marked = 1 << 3;
+    now = 0xfffffff8u;
+    drawAgain(&p);
+    CHECK(drawing.hosts == 1 && drawing.hostRgba[(24 * 48 + 24) * 4] == 155);
+    CHECK(drawing.hostRgba[(24 * 48 + 24) * 4 + 1] == 0 && drawing.hostRgba[0] == 0x10);
+    now += 16;
+    drawAgain(&p);
+    CHECK(drawing.hostRgba[(24 * 48 + 24) * 4] == 0xF8);
+    p.marked = 0;
+    /* Without finer geometry, falls back cleanly to scale 1 host portrait. */
+    p.fresh = 0;
+    geometry = 0;
+    drawAgain(&p);
+    CHECK(drawing.hosts == 1 && drawing.hostScale == 1 && drawing.hostClass == PC_TEX_BATTLE_PORTRAIT &&
+          drawing.skipped > 0);
+    p.marked = 1 << 3;
+    drawAgain(&p);
+    CHECK(drawing.hostRgba[(8 * 16 + 7) * 4] == 155 && drawing.hostRgba[(8 * 16 + 7) * 4 + 1] == 0);
+    now += 16;
+    drawAgain(&p);
+    CHECK(drawing.hostRgba[(8 * 16 + 7) * 4] == 0xF8);
+    prePortraitOn = 0;
+    geometry = 0;
+    scale = 1;
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc == 3) {
         if (setting(argv[1], argv[2])) return 1;
     }
 #ifndef _WIN32
-    else if (logLine() || column() || pictures() || rectangles() || finerPictures()) return 1;
+    else if (logLine() || column() || pictures() || rectangles() || finerPictures() || hostPictures()) return 1;
 #endif
     printf("turnordertest: %d checks passed\n", checks);
     return 0;

@@ -70,6 +70,9 @@ static int restartCase(const Case* c) {
     CHECK(testSetEnv("XG_SETUP_FOLDER", "/before") == 0);
     CHECK(engineRestartRelease(NULL) == 1 && asked != NULL);
     CHECK(engineStartAfter(asked) == 1);
+#if EXEC_RESTART
+    if (failures != 0) _exit(1); /* do not mask failures by execing startedAgain */
+#endif
     return failures != 0;
 }
 
@@ -153,7 +156,8 @@ static void check(const Case* c, const char* ini) {
         if (*at == '\0') break;
     }
     const char* again = strstr(out, AGAIN);
-    EXPECTF(code == 0, "%s: status %d", c->name, code);
+    int wantCode = EXEC_RESTART && c->starts != NULL ? 3 : 0;
+    EXPECTF(code == wantCode, "%s: status %d", c->name, code);
     if (c->starts == NULL) EXPECTF(again == NULL, "%s: this file was started again", c->name);
     else EXPECTF(again != NULL && strncmp(again + strlen(AGAIN), c->starts, strlen(c->starts)) == 0, "%s", c->name);
     EXPECTF(lines == (c->says != NULL), "%s: %d lines", c->name, lines);

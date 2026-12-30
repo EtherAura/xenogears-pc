@@ -693,6 +693,20 @@ int main(void) {
         }
     }
 
+    if (ok && slotsOn) {
+        stage = "file the running game's schema after an update replaces the installed file";
+        statePortablePin();
+        ok = own.snapshot && SDL_SaveFile(ownPath(), other, sizeof other - 1);
+        statePortablePin(); /* a second call must not take the replacement */
+        if (ok) {
+            own.filed = 0;
+            ok = fileSchema(why, sizeof why) && filedHashIs(path, own.hash, why, sizeof why);
+        }
+        SDL_free(own.snapshot);
+        own.snapshot = NULL;
+        own.snapshotSize = 0;
+        if (ok) ok = SDL_SaveFile(ownPath(), schema, sizeof schema - 1);
+    }
     if (ok) {
         stage = "parse a schema for live string lookup";
         StateSchema* liveSchema = stateSchemaParse((const char*)schema, sizeof schema - 1, why, sizeof why);
@@ -1064,6 +1078,22 @@ int main(void) {
             }
             free(text);
         }
+    }
+    if (ok && slotsOn) {
+        stage = "keep packed schema bytes before the first save and reuse them for later reads";
+        ok = SDL_SaveFile(ownPath(), packed, packedSize);
+        statePortablePin();
+        if (ok) ok = own.snapshot && SDL_RemovePath(ownPath());
+        for (int i = 0; ok && i < 2; ++i) {
+            size_t n = 0;
+            uint8_t* text = readSchema(ownPath(), &n);
+            ok = text && n == sizeof other - 1 && !memcmp(text, other, n) && !text[n];
+            free(text);
+        }
+        SDL_free(own.snapshot);
+        own.snapshot = NULL;
+        own.snapshotSize = 0;
+        if (ok) ok = SDL_SaveFile(ownPath(), schema, sizeof schema - 1);
     }
     free(packed);
     if (ok) {

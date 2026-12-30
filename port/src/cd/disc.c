@@ -104,12 +104,13 @@ void discClose(CdDisc* disc) {
     free(disc);
 }
 
-static int addFile(CdDisc* disc, const char* path) {
+static int addFile(CdDisc* disc, const char* path, FILE* fp) {
     if (disc->fileCount >= MAX_FILES) {
+        if (fp) fclose(fp);
         imageError("cd: too many FILEs in the cue sheet\n");
         return -1;
     }
-    FILE* fp = fopen(path, "rb");
+    if (!fp) fp = fopen(path, "rb");
     if (fp == NULL) {
         imageError("cd: cannot open %s: %s\n", path, strerror(errno));
         return -1;
@@ -338,8 +339,32 @@ int cdResolveImagePath(const char* source, const char* name, char* path, size_t 
     return 1;
 }
 
-static int parseCue(CdDisc* disc, const char* cuePath) {
+static void rememberTrack(CdCueFiles* files, const char* path) {
+    if (files->count == files->room) {
+        size_t room = files->room ? 2 * files->room : 16;
+        char** paths = realloc(files->paths, room * sizeof *paths);
+        if (!paths) return;
+        files->paths = paths;
+        files->room = room;
+    }
+    char* name = strdup(path);
+    if (!name) return;
+    /* A sheet can name ./track.bin while the directory lists track.bin. */
+    for (char* p = name; *p; p++) {
+#ifdef _WIN32
+        if (*p == '\\') *p = '/';
+#endif
+        if (*p == '/') {
+            while (p[1] == '.' && p[2] == '/') memmove(p + 1, p + 3, strlen(p + 3) + 1);
+        }
+    }
+    files->paths[files->count++] = name;
+    files->sorted = 0;
+}
+
+static int parseCue(CdDisc* disc, const char* cuePath, CdCueFiles* files) {
     FILE* fp = fopen(cuePath, "r");
+    if (files) files->unreadable = !fp;
     if (fp == NULL) {
         imageError("cd: cannot open %s: %s\n", cuePath, strerror(errno));
         return 0;
@@ -378,7 +403,8 @@ static int parseCue(CdDisc* disc, const char* cuePath) {
                 ok = 0;
                 break;
             }
-            s.file = addFile(disc, path);
+            if (files) rememberTrack(files, path);
+            s.file = addFile(disc, path, NULL);
             s.sectors = 0; /* its first TRACK says how big its sectors are */
             s.consumed = 0;
             ok = ok && s.file >= 0;
@@ -457,6 +483,18 @@ static int parseCue(CdDisc* disc, const char* cuePath) {
             }
         }
         /* REM, CATALOG, FLAGS, ISRC, PERFORMER, TITLE...: not needed. */
+    }
+    /* A failed track ends verification. The rest of the sheet can still name audio files
+     * the search should leave out, and a cooked image that explains the failure. */
+    if (files) {
+        while (!ok && lineNo++ < 4096 && fgets(line, sizeof line, fp)) {
+            char* cursor = line;
+            const char* cmd = nextToken(&cursor);
+            const char* name = cmd && !SDL_strcasecmp(cmd, "FILE") ? nextToken(&cursor) : NULL;
+            char path[2048];
+            if (name && *name && cdResolveImagePath(cuePath, name, path, sizeof path)) rememberTrack(files, path);
+        }
+        files->unreadable = ferror(fp) != 0;
     }
     fclose(fp);
     ok = ok && finishFile(disc, &s);
@@ -541,8 +579,9 @@ static int openContainer(CdDisc* disc, const char* file, int number) {
 }
 
 /* The container a path names, CD_CONTAINER_NONE for another image: the file itself, or "<file>#N" disc N of it
- * (into file and *number). -1 (an error said) for a disc number of a file that is not a container. */
-static int containerOf(const char* path, char* file, size_t size, int* number) {
+ * (into file and *number). Leave a loose image open for addFile, so a search probes it only once.
+ * -1 (an error said) for a disc number of a file that is not a container. */
+static int containerOf(const char* path, char* file, size_t size, int* number, FILE** raw) {
     *number = 1;
     FILE* fp = fopen(path, "rb");
     if (fp == NULL) *number = cdImagePathDisc(path, file, size);
@@ -559,8 +598,12 @@ static int containerOf(const char* path, char* file, size_t size, int* number) {
         if (fp == NULL) return CD_CONTAINER_NONE; /* addFile says why */
     }
     int kind = cdContainerKind(fp);
+    if (kind == CD_CONTAINER_NONE && !strcmp(file, path)) {
+        *raw = fp;
+        return kind;
+    }
     fclose(fp);
-    if (kind == CD_CONTAINER_NONE && strcmp(file, path) != 0) {
+    if (kind == CD_CONTAINER_NONE) {
         imageError("cd: %s is not a .pbp of several discs, so it has no disc %s\n", file, strrchr(path, '#') + 1);
         return -1;
     }
@@ -571,7 +614,7 @@ static int containerOf(const char* path, char* file, size_t size, int* number) {
     return kind;
 }
 
-CdDisc* discOpen(const char* path) {
+static CdDisc* openImage(const char* path, CdCueFiles* files) {
     snprintf(lastError, sizeof(lastError), "Cannot open disc image");
     if (!path || !*path) { imageError("Choose a disc image: .cue or raw .bin, .chd or .pbp"); return NULL; }
     CdDisc* disc = calloc(1, sizeof *disc);
@@ -580,14 +623,15 @@ CdDisc* discOpen(const char* path) {
         return NULL;
     }
     int ok, number, kind = CD_CONTAINER_NONE;
+    FILE* raw = NULL;
     char file[2048 + 1]; /* containerOf checks the extra byte */
     if (endsWith(path, ".cue")) {
-        ok = parseCue(disc, path);
-    } else if ((kind = containerOf(path, file, sizeof file, &number)) != CD_CONTAINER_NONE) {
+        ok = parseCue(disc, path, files);
+    } else if ((kind = containerOf(path, file, sizeof file, &number, &raw)) != CD_CONTAINER_NONE) {
         ok = kind > 0 && openContainer(disc, file, number);
     } else {
         /* An image file alone: one data track. */
-        int file = addFile(disc, path);
+        int file = addFile(disc, path, raw);
         int64_t sectors = file >= 0 ? loneFileSectors(disc, file) : -1;
         ok = sectors >= 0 && addExtent(disc, 0, (int)sectors, file, 0);
         if (ok) {
@@ -604,9 +648,13 @@ CdDisc* discOpen(const char* path) {
     return disc;
 }
 
-CdDisc* discOpenQuiet(const char* path) {
+CdDisc* discOpen(const char* path) {
+    return openImage(path, NULL);
+}
+
+CdDisc* discOpenQuiet(const char* path, CdCueFiles* files) {
     quietOpen++;
-    CdDisc* disc = discOpen(path);
+    CdDisc* disc = openImage(path, files);
     quietOpen--;
     return disc;
 }

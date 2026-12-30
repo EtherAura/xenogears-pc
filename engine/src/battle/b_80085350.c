@@ -1063,6 +1063,13 @@ void moveEntityToOtherEntity(u8 entity, u8 target) {
         } else {
             offset = monsterOffset = 0;
         }
+        /* On two custom teams the attacker's side owns both the place
+         * and its coordinates, just as at load and on removal. */
+        s32 entityIsParty = entity < 3;
+        if (pcArenaRosterEnemyTeams() || pcArenaRosterMixed()) {
+            entityIsParty = pcArenaRosterSide(entity) == 0;
+            offset = entityIsParty ? 0 : 8;
+        }
         if (battleSlotLayout[battleVisualEntities[target].m0_positionSlot + offset].m0_count < 4) {
             markEnemyDead(entity);
             battleSlotLayout[battleVisualEntities[target].m0_positionSlot + offset].m0_count++;
@@ -1074,7 +1081,7 @@ void moveEntityToOtherEntity(u8 entity, u8 target) {
             battleVisualEntities[entity].m0_positionSlot = battleVisualEntities[target].m0_positionSlot;
             battleVisualEntities[entity].m1_indexInSlot = i;
             battleSlotLayout[battleVisualEntities[entity].m0_positionSlot + offset].m1_mask |= characterIdToTargetBitmask(battleVisualEntities[entity].m1_indexInSlot);
-            if (entity < 3) {
+            if (entityIsParty) {
                 battleVisualEntities[entity].mA_X = battleMechaInitData->m4_slotPositions[battleVisualEntities[entity].m0_positionSlot].m0_party[battleVisualEntities[entity].m1_indexInSlot].vx;
                 battleVisualEntities[entity].mC_Z = battleMechaInitData->m4_slotPositions[battleVisualEntities[entity].m0_positionSlot].m0_party[battleVisualEntities[entity].m1_indexInSlot].vy;
             } else {

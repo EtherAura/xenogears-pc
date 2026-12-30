@@ -52,6 +52,10 @@ void portStartKeepMusic(int music);
 #define PORT_START_WAITING N_("Another start is already waiting.")
 int portStartWaiting(void);
 void portStartPrepare(void);
+/* A change of engine in setup: a pending Debug menu or scene, or NULL for a normal start. */
+enum { PORT_START_TEXT = 128 + PORT_START_VARIABLES * 16 };
+const char* portStartHandoff(void);
+int portRestoreStart(const char* text);
 int portRequestStart(const PortStartRequest* request);
 /* Extras > Debug menu: mode 0 on the next boot, without a scene to replay. */
 int portRequestDebugMenu(void);

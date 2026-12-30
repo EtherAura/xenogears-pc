@@ -292,12 +292,12 @@ static s32 collectStatuses(sBattleEntity* e, u8* ids) {
 
 /* A rendered line (stride halfwords a row) as TILE runs at x, y; the tiles
  * used so far, updated. */
-static s32 drawImage(OTag* ot, s32 used, const u16* img, s32 stride, s32 width, s32 x, s32 y) {
-    return pcHudTextDraw(ot, tiles[D_800CCB04.m30_battleOddOrEven], used, TILES, img, stride, width, x, y, 0);
+static s32 drawImage(OTag* ot, s32 used, const u16* img, s32 stride, s32 width, s32 x, s32 y, int texClass) {
+    return pcHudTextDraw(ot, tiles[D_800CCB04.m30_battleOddOrEven], used, TILES, img, stride, width, x, y, 0, texClass);
 }
 
 static s32 drawText(OTag* ot, s32 used, const u16* img, s32 width, s32 x, s32 y) {
-    return drawImage(ot, used, img, STRIDE, width, x, y);
+    return drawImage(ot, used, img, STRIDE, width, x, y, PC_TEX_TEXT);
 }
 
 /* A readout's digits, the value's then the maximum's, most significant first. */
@@ -339,14 +339,16 @@ static s32 hpWidthOf(const Row* r) {
 static s32 drawHp(OTag* ot, s32 odd, s32 used, const Readout* r, POLY_FT4 (*slash)[2], s32 x, s32 y) {
     s32 k;
 
+    int texClass = pcPreLookSampled(PC_TEX_BATTLE_HUD) ? PC_TEX_BATTLE_HUD : PC_TEX_TEXT;
     for (k = 0; k < r->hpCount + r->maxCount; k++) {
         const u16* img = itemLabelsIds[r->digits[k]].m0_image;
         if (img != NULL) {
-            used = drawImage(ot, used, img, HP_STRIDE, HP_CELL, x, y);
+            used = drawImage(ot, used, img, HP_STRIDE, HP_CELL, x, y, texClass);
         }
         x += HP_CELL;
         if (k == r->hpCount - 1) {
             battleSetupStringInPolyFT4Large(0x71, slash, (s16)(x + HP_SLASH_DX), (s16)(y + HP_SLASH_DY));
+            pcBattleHudGlyphPrim(&slash[0][odd]);
             battleRenderPolyArray(slash[0], 1, odd);
             x += HP_SLASH;
         }
@@ -880,7 +882,7 @@ static void drawRosterHp(const RosterHud* hud, s32 index, s32 slot, s32 x, s32 y
             poly->x2 = x + (poly->x2 - x) * width / naturalWidth;
             poly->x3 = x + (poly->x3 - x) * width / naturalWidth;
         }
-        pcTextureClass(poly, PC_TEX_TEXT);
+        pcBattleHudGlyphPrim(poly);
         AddPrim(hud->ot, poly);
         pcWidePrim(poly, hud->wideX, 0);
     }

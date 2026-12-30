@@ -36,8 +36,8 @@ Checks:
            is an opt::specRow or opt::settingRow, which take the label from the table);
   names    every drop-down entry under a row is a value name of one of the row's settings; every
            key an opt::specRow() of the other files names is a tracked setting with value names
-           (the drop-down it draws), update_check only in a build with the updater (updates.cpp
-           is built only there); the movie shader's names are its values same, none and the
+           (the drop-down it draws), including update_check even in a build without the updater;
+           the movie shader's names are its values same, none and the
            built-in smoothing, in the order shaders.cpp's list takes them;
   table    every tracked setting has a label, and its default is one of its values when it has
            names and a fixed default;
@@ -49,11 +49,11 @@ Checks:
            value and applies an edit without changing the ceiling. The ceiling slider reads and edits
            its own setting, the output apply callback sees the new ceiling and unchanged base,
            and the isolated INI is saved when the ceiling slider deactivates after the edit.
-  VSync    Display > Performance previews and selects the saved wait mode, calls the setter once
-           when changed, and reloads the synthetic preference written by the setter stub.
-  Fullscreen  Simple Display reads the live window, dispatches each toggle once, and reads
-              back the new live state on an idle draw while the saved preference stays Off.
-  Lock tolerance  Display > Performance previews and selects the saved tolerance and saves an
+  CPU wait  Frame timing previews and selects the saved wait mode, calls the setter once
+            when changed, and reloads the synthetic preference written by the setter stub.
+  Fullscreen  With no saved choice, Simple Display reads the live window. It dispatches
+              each toggle once and shows the saved choice before SDL updates the window.
+  Lock tolerance  Frame timing previews and selects the saved tolerance and saves an
                   edit during the draw while preserving the neighboring settings.
   Vibration  Controls previews and selects The game's, saves Enhanced during the draw, and
              previews and selects Enhanced in a fresh process.
@@ -406,10 +406,11 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
 #else
     holdCombo = drawn() && strcmp(id, "##text_hold_fast") == 0;
     if (holdCombo) holdPreview = preview;
-    waitCombo = drawn() && strcmp(id, "##vsync_wait") == 0;
+    const bool frameTiming = drawn() && menu::opt::entries.back().section == menu::DISPLAY
+        && menu::opt::entries.back().group == "Performance" && menu::opt::entries.back().submenu == "frame-timing";
+    waitCombo = frameTiming && strcmp(id, "##vsync_wait") == 0;
     if (waitCombo) waitPreview = preview;
-    lockToleranceCombo = lockToleranceProbe && drawn() && strcmp(id, "##display_lock_tolerance") == 0
-        && menu::opt::entries.back().section == menu::DISPLAY && menu::opt::entries.back().group == "Performance";
+    lockToleranceCombo = lockToleranceProbe && frameTiming && strcmp(id, "##display_lock_tolerance") == 0;
     if (lockToleranceCombo) printf("lock-tolerance\tpreview\t%s\t%s\n", id, preview);
     compassCombo = drawn() && strcmp(id, "##field_compass") == 0;
     if (compassCombo) compassPreview = preview;
@@ -613,10 +614,13 @@ void TextUnformatted(const char* text, const char*) {
             discSearch->otherY = row.y;
     }
 }
+bool IsItemVisible() { return bindingDraw != nullptr; }
+void RenderTextClipped(const ImVec2&, const ImVec2&, const char* label, const char*, const ImVec2*, const ImVec2&,
+                       const ImRect*) {
+    if (bindingDraw && bindingDraw->keysTable) printf("binding_box\t%s\n", label);
+}
 bool Button(const char* label, const ImVec2&) {
     if (bindingDraw) {
-        // (a box's name; its id follows it: sections.cpp bindingBox)
-        if (bindingDraw->keysTable) printf("binding_box\t%.*s\n", label ? (int)strcspn(label, " ") : 0, label ? label : "");
         if (label && !strcmp(label, "Default keys")) ++bindingDraw->defaults;
         return false;
     }
@@ -781,8 +785,10 @@ SDL_WindowFlags SDLCALL SDL_GetWindowFlags(SDL_Window* window) {
 }
 int presentSetFullscreen(int fullscreen) {
     displayFullscreenCalls.push_back(fullscreen);
-    if (fullscreen) displayWindowFlags |= SDL_WINDOW_FULLSCREEN;
-    else displayWindowFlags &= ~SDL_WINDOW_FULLSCREEN;
+    // The real setter saves the accepted request before SDL updates the window.
+    // Leave the flags unchanged to exercise the frame before the event arrives.
+    settingsSet("fullscreen", fullscreen ? "1" : "0");
+    settingsSave();
     return 1;
 }
 int netplayActive(void) { return online; }
@@ -2096,6 +2102,7 @@ int main(int argc, char** argv) {
         int (*setting)();
     } toggles[] = {
         {"--auto-run", "auto_run", pcGameplayAutoRunSetting},
+        {"--treasure-shortcut", "treasure_shortcut", [] { return settingsBool("treasure_shortcut", 0); }},
         {"--battle-music", "battle_music", pcGameplayBattleMusicSetting},
         {"--deathblow-hints", "deathblow_hints", pcGameplayDeathblowCoachSetting},
         {"--equip-pages", "equip_pages", pcGameplayEquipPagesSetting},
@@ -2758,7 +2765,8 @@ static void wizardFrame(int step, const char* button) {
     wizardHelp.clear();
     nextSection = -1;
     if (step == 0) menu::setupWizardStep1();
-    else menu::setupWizardStep2();
+    else if (step == 1) menu::setupWizardStep2();
+    else menu::wizardSubmenu(step);
     printf("frame\t%d\t%d\t%d\t%d\t%s\n", nextSection, configureCalls, closeCalls,
            menu::discSetupAccepted(), wizardDraw.c_str());
     printf("help\t%s\n", wizardHelp.c_str());
@@ -2823,7 +2831,7 @@ int main(int argc, char** argv) {
                 clickCombo = "##wizard_battle_voices";
                 clickItem = argv[4];
             }
-            wizardFrame(0, nullptr);
+            wizardFrame(menu::WIZARD_LANGUAGE, nullptr);
             clickCombo = clickItem = nullptr;
             return 0;
         }
@@ -3067,7 +3075,8 @@ int main(int argc, char** argv) {
                 folderEnter = !strcmp(argv[i], "enter");
                 if (folderEnter) folderInput = argv[i + 1];
                 discLooks = 0;
-                wizardFrame(0, nullptr);
+                menu::setupWizardStep1();
+                wizardFrame(menu::WIZARD_LANGUAGE, nullptr);
                 printf("disc_looks\t%d\n", discLooks);
                 if (folderInput) return 2; // the page has no such row
             }
@@ -3079,7 +3088,8 @@ int main(int argc, char** argv) {
             pairImages.assign(argv + 3, argv + argc);
             menu::discSetupOpened(fixtureRegion, true, false);
             menu::discSetupCommand("setup-folder", "/games");
-            wizardFrame(0, nullptr);
+            menu::setupWizardStep1();
+            wizardFrame(menu::WIZARD_LANGUAGE, nullptr);
             return 0;
         }
         if (!strcmp(argv[1], "typed") && argc == 6) {
@@ -3097,7 +3107,7 @@ int main(int argc, char** argv) {
             copyPath(setup.translation[1], argv[5]);
             snprintf(setup.translationName, sizeof setup.translationName, "Typed");
             setup.enteringTranslation = true;
-            wizardFrame(0, "Use this translation");
+            wizardFrame(menu::WIZARD_LANGUAGE, "Use this translation");
             return discSetupCommand("setup-start", "") ? 0 : 2;
         }
         if (!strcmp(argv[1], "presets") && argc == 4) {
@@ -3152,6 +3162,9 @@ int main(int argc, char** argv) {
             validDisc = true;
             menu::discSetupCommand("setup-first", "test-disc.cue");
             wizardFrame(0, "Next");
+            wizardFrame(menu::WIZARD_LANGUAGE, nullptr);
+            wizardFrame(menu::WIZARD_ACCESSIBILITY, nullptr);
+            wizardFrame(menu::WIZARD_CONTROLS, nullptr);
             wizardFrame(1, "Configure");
             validDisc = false;
             wizardFrame(1, "Start Game");
@@ -3922,9 +3935,9 @@ def checks(rec: Records, others: dict[str, list[str]], calls: list[Call], check)
           and rec.hold == ["Off", "Off", "0", ""],
           "hold dropdown: ordered F1 choices, stored values and Off default", str((hold, hold_rows, rec.hold)))
     hold_presets = {p["preset"]: p["value"] for p in rec.presets if p["key"] == "text_hold_fast"}
-    check(hold_presets == {"Faithful": "0", "Enhanced (Normal Mode)": "0", "Enhanced (Hard Mode)": "0",
-                           "Enhanced (Normal Mode, Undub)": "0", "Enhanced (Hard Mode, Undub)": "0"},
-          "hold dropdown: Faithful and Enhanced presets keep Off", str(hold_presets))
+    check(hold_presets == {"Faithful": "0", "Enhanced (Normal Mode)": "2", "Enhanced (Hard Mode)": "2",
+                           "Enhanced (Normal Mode, Undub)": "2", "Enhanced (Hard Mode, Undub)": "2"},
+          "hold dropdown: Faithful leaves hold speed off and the full Enhanced presets select 2x", str(hold_presets))
 
     camera = rec.specs.get("battle_camera", {})
     camera_presets = {p["preset"]: p["value"] for p in rec.presets if p["key"] == "battle_camera"}
@@ -4021,6 +4034,12 @@ def audio_checks(rec: Records, ver: str, check) -> None:
 
 def controls_checks(rec: Records, ver: str, check) -> None:
     rows = [r for r in rec.rows if r["section"] == "Controls"]
+    shortcuts = ["Guide or both sticks", "Guide button", "Both stick clicks", "Button combo"]
+    menu = rec.specs.get("menu_shortcut", {})
+    items = [r["items"] for r in rows if "menu_shortcut" in r["keys"]]
+    check(menu.get("names") == shortcuts and menu.get("values") == ["0", "1", "2", "3"]
+          and items == [shortcuts], "Controls: all four menu shortcuts are selectable in order",
+          repr((menu.get("names"), menu.get("values"), items)))
     mouse = [
         ("menu_mouse", "Mouse in F1 menu"),
         ("menu_pointer", "Mouse pointer"),
@@ -4049,6 +4068,8 @@ def controls_checks(rec: Records, ver: str, check) -> None:
         ("", "Controller", "Party change (experimental)", "party_change_anywhere"),
         ("", "Controller", "Controller profile", ""),
         ("", "Controller", "Button symbols", "button_symbols"),
+        ("", "Controller", "Menu shortcut", "menu_shortcut"),
+        ("", "Controller", "Treasure shortcut", "treasure_shortcut"),
         ("", "Controller", "Background input", "pad_background"),
         ("", "Controller", "Left stick as D-pad", "pad_stick_dpad"),
         ("", "Controller", "Stick dead zone", "pad_stick_deadzone"),
@@ -4058,6 +4079,11 @@ def controls_checks(rec: Records, ver: str, check) -> None:
         ("", "Touch pad", "Layout", "touch_pad_layout"),
         ("", "Touch pad", "Touch opacity", "touch_pad_opacity"),
         ("", "Touch pad", "Touch size", "touch_pad_size"),
+        ("touch-buttons", "Touch pad", "Button position", ""),
+        ("touch-buttons", "Touch pad", "Button action", ""),
+        ("touch-buttons", "Touch pad", "Shortcut position", ""),
+        ("touch-buttons", "Touch pad", "Shortcut action", ""),
+        ("touch-buttons", "Touch pad", "Reset touch buttons", ""),
     ], "Controls index: neighboring rows keep their membership and routes", repr(neighbors))
     # Off (0) is the release's own buttons, a disc's own disc_controls 1: the names say which, and no Off or On.
     schemes = ["US: Cross confirms", "Japanese: Circle confirms"]
@@ -4643,10 +4669,10 @@ def setup_disc_name_checks(exe: Path, work: Path, ver: str, check) -> None:
          [*named("Disc 1.cue (A)", "Disc 1.cue (B)", disc=alone_other), *named("Disc 1.cue")], False, ""),
         ("2: one mod in two folders", [f"{folder}/mod/A/One.cue", f"{folder}/mod/B/Two.cue"],
          named("Fixture mod (A)", "Fixture mod (B)"), named("One.cue", "Two.cue"), False, ""),
-        ("2: one mod twice in one folder", [one, two], named(f"Fixture mod ({one})", f"Fixture mod ({two})"),
+        ("2: one mod twice in one folder", [one, two], named("Fixture mod (One)", "Fixture mod (Two)"),
          named("One.cue", "Two.cue"), False, ""),
         ("2: one mod twice in one folder far down", [f"{deep}/One.cue", f"{deep}/Two.cue"],
-         named(f"Fixture mod ({deep}/One.cue)", f"Fixture mod ({deep}/Two.cue)"), named("One.cue", "Two.cue"), False, ""),
+         named("Fixture mod (One)", "Fixture mod (Two)"), named("One.cue", "Two.cue"), False, ""),
         ("3: ## in a file name", [f"{folder}/Xeno ##1.cue"], [alone], named("Xeno ##1.cue"), False, ""),
         ("3: the label translated", [first, patched], [f"Disque 1 {own} - Disc 1.cue", f"Disque 1 {own} - Patched.cue"],
          [f"Disque 1 {own} - Disc 1.cue", f"Disque 1 {own} - Patched.cue"], False, "Disque %2$d %1$s - %3$s"),
@@ -5078,7 +5104,7 @@ def wizard_mode_checks(exe: Path, work: Path, ver: str, check) -> None:
         first = [fields[-1].split("|")[:-1] for fields in lines if fields[0] in ("frame", "help")][:2]
         return frames, modes, first
 
-    common = {"Disc folder", "Starting disc", "BIOS folder", "BIOS", "##ui_language", "Game text language", "Next"}
+    common = {"Disc folder", "Starting disc", "BIOS folder", "BIOS", "##ui_language", "Language", "Accessibility", "Controls", "Next"}
     advanced_rows = {"##movie-language", "##control_scheme", "##button_symbols", "##setup_wizard_menu_on_startup"}
     for choice in ("Simple", "Advanced"):
         simple = choice == "Simple"
@@ -5091,11 +5117,13 @@ def wizard_mode_checks(exe: Path, work: Path, ver: str, check) -> None:
                          "Advanced: every setting. The setup also asks about voices, subtitles and controls."],
                         ["You can switch at any time in System > This menu."]],
               f"Wizard {choice}: the first screen says what the two modes are, and where to switch", repr(first))
-        intro, invalid, valid, options, rejected, accepted = frames
+        intro, invalid, valid, language, access, controls, options, rejected, accepted = frames
+        nested = language[1] | controls[1] | options[1]
         check(intro[0][0] == "0" and {"Simple", "Advanced"} <= intro[1] and not common & intro[1],
               f"Wizard {choice}: offers both modes before disc and language options", repr(intro))
         check(invalid[0][0] == "-1" and valid[0][0] == "1" and common <= valid[1] and
-              (not advanced_rows & valid[1] if simple else advanced_rows <= valid[1]),
+              "Game text language" in language[1] and "Interface messages" in access[1] and
+              "Menu shortcut" in controls[1] and (not advanced_rows & nested if simple else advanced_rows <= nested),
               f"Wizard {choice}: disc validation gates Next and the language and BIOS rows remain", repr(frames[1:3]))
         check({"##preset", "Fullscreen", "##fullscreen", "Resolution", "##upscale", "Start Game"} <= options[1] and
               ("Configure" in options[1], "Save preset" in options[1], options[0][1]) ==
@@ -5145,9 +5173,9 @@ def wizard_next_checks(exe: Path, work: Path, ver: str, check) -> None:
 
 def wizard_later_checks(exe: Path, work: Path, ver: str, check) -> None:
     # The last page's line on opening the settings later, for what the player uses, just before Start Game.
-    keys = "Click both sticks, or press Guide, to open the settings while you play: picture, speed, save states and more."
+    keys = "Choose how to open settings on the controller. F1 always works."
     for used, line in (
-        ("keyboard", "F1 opens the settings while you play: picture, speed, save states and more."),
+        ("keyboard", keys),
         ("controller", keys),
         ("touch", "The touch pad's menu button (three bars) opens the settings while you play: picture, speed, save "
                   "states and more."),
@@ -5237,11 +5265,12 @@ def wizard_preset_checks(exe: Path, work: Path, ver: str, check) -> None:
                               off if key[0] in ("pregame", "running") and key[1] in plain and voices else [])}
         check(not wrong, f"Presets ({mode}, Japanese voices {('off', 'on')[voices]}): the setup's questions do not switch "
               "them off, the pre-game menu's and the game's do, and the Undub ones switch them on", repr(wrong))
-        settings_note = "F1 opens the settings while you play: picture, speed, save states and more."
-        lines = [line for line in shown.get(("preset_closed",), {}).get("preset_line", []) if line != settings_note]
-        check(lines == ([found] if mode == "simple" and discs == 3 and ver == "us" else []),
-              f"Setup wizard presets ({mode}, Japanese discs {discs}): only Simple with both Japanese discs says that "
-              "they were found",
+        settings_note = "Choose how to open settings on the controller. F1 always works."
+        lines = shown.get(("preset_closed",), {}).get("preset_line", [])
+        expected = [found] if mode == "simple" and discs == 3 and ver == "us" else []
+        check(lines == [*expected, settings_note],
+              f"Setup wizard presets ({mode}, Japanese discs {discs}): F1 reminder and, only in Simple with both "
+              "Japanese discs, the Undub note",
               repr(lines))
         if discs != 3 or voices:
             continue
@@ -6112,10 +6141,9 @@ def pause_mode_readback_checks(exe: Path, work: Path, check) -> None:
 
 
 def display_fullscreen_checks(exe: Path, work: Path, check) -> None:
-    seed = {"menu_mode": "simple", "fullscreen": "0"}
     for before, after, arg in (("Off", "On", 1), ("On", "Off", 0)):
         ini = work / f"display-fullscreen-{before.lower()}.ini"
-        ini.write_text("menu_mode=simple\nfullscreen=0\n", encoding="utf-8")
+        ini.write_text("menu_mode=simple\n", encoding="utf-8")
         env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
         with folder_lock(work.parent, "options table Display fullscreen probe"):
             p = fx.run([exe, "--display-fullscreen", before], 120, env=env)
@@ -6124,12 +6152,12 @@ def display_fullscreen_checks(exe: Path, work: Path, check) -> None:
 
         lines = p.stdout.splitlines()
         check(lines == [
-            f"preview\t{before}", f"selected\t{before}", "calls", "saved\t0",
-            f"preview\t{before}", f"selected\t{before}", f"calls\t{arg}", "saved\t0",
-            f"preview\t{after}", f"selected\t{after}", f"calls\t{arg}", "saved\t0",
-        ] and fx.keys(ini) == seed,
+            f"preview\t{before}", f"selected\t{before}", "calls", "saved\t-1",
+            f"preview\t{before}", f"selected\t{before}", f"calls\t{arg}", f"saved\t{arg}",
+            f"preview\t{after}", f"selected\t{after}", f"calls\t{arg}", f"saved\t{arg}",
+        ] and fx.keys(ini) == {"menu_mode": "simple", "fullscreen": str(arg)},
               f"Display fullscreen {before} to {after}: live preview and sole selection, "
-              f"one dispatch ({arg}), idle readback, saved fullscreen=0",
+              f"one dispatch ({arg}), idle readback before the SDL event, saved fullscreen={arg}",
               repr((lines, fx.keys(ini))))
 
 
@@ -6153,7 +6181,8 @@ SIMPLE_REQUIRED = {
 # Presets is the same page in both (the drop-down is the setup's alone): its rows, all of them.
 PRESETS_ROUTES = {("", name, "") for name in (*PRESET_TEXTS, "Save my current setup", "Reset all to defaults")}
 SIMPLE_LEFT_OUT = {
-    ("", "Pause when minimised", "pause_minimized"), ("", "VSync wait", "vsync_wait"),
+    ("", "Pause when minimised", "pause_minimized"), ("frame-timing", "CPU wait", "vsync_wait"),
+    ("geometry", "Straight textures (perspective)", "perspective_textures"),
     ("", "Latency", "audio_latency"), ("", "Enemy HP", "enemy_hp"), ("", "EXP from story battles", "scripted_exp_multiplier"),
     ("", "Right stick dead zone", "camera_stick_deadzone"), ("", "Dark mode", "menu_dark"),
     ("", "Menu translation files", ""), ("", "Settings file", ""),
@@ -6205,7 +6234,7 @@ def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
         categories = [line[1] for line in lines if line[0] == "controls_category"]
         cells = [line[1] for line in lines if line[0] == "binding_box"]
         draws = [line[1:] for line in lines if line[0] == "binding_draw"]
-        # The two synthetic padKey slots and the gamepad's input on each of the 16 PS1 buttons, as drawn by ImGui::Button.
+        # The two synthetic padKey slots and the gamepad input, as drawn inside each of the 16 rows.
         check(categories.count("Button bindings") == 1 and cells == ["A", "B", "Cross"] * 16
               and draws == [["1", "0", "0", "1"]], f"mode {case}: {BINDINGS_CHECK}",
               repr({"categories": categories, "boxes": cells, "defaults/changes/capture/unchanged INI": draws}))
@@ -6238,6 +6267,8 @@ def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
             check(routes == full_routes and len(routes) > 190
                   and set(sections) == SETTINGS_SECTIONS and all(sections.values())
                   and ("", "Pause when minimised", "pause_minimized") in routes
+                  and ("frame-timing", "CPU wait", "vsync_wait") in routes
+                  and ("geometry", "Straight textures (perspective)", "perspective_textures") in routes
                   and ("", "Interface language", "ui_language") in routes
                   and ("", "Settings mode", "") in routes,
                   f"mode {case}: Advanced registration and section navigation", str((len(routes), sections)))
@@ -6354,6 +6385,7 @@ def main() -> int:
         controller = ("Controls", "Controller", ("Off", "On"))
         for key, label, probe, (section, group, names) in (
                 ("auto_run", "Auto-run", "--auto-run", controller),
+                ("treasure_shortcut", "Treasure shortcut", "--treasure-shortcut", controller),
                 ("equip_pages", "Page through equipment", "--equip-pages", controller),
                 ("menu_comfort", "Comfort buttons", "--menu-comfort", controller),
                 ("party_change_anywhere", "Party change (experimental)", "--party-change", controller),
@@ -6391,7 +6423,8 @@ def main() -> int:
                       f"unchanged, and a fresh process previews and selects {after}",
                       f"write: {written}; lines: {lines}; saved: {saved}; reload: {reloaded}")
             presets = [(p["preset"], p["value"]) for p in rec.presets if p["key"] == key]
-            enhanced = {"menu_comfort": "1", "battle_music": None, "deathblow_hints": None}.get(key, "0") # (None: the choice stays)
+            enhanced = {"menu_comfort": "1", "treasure_shortcut": "1",
+                        "battle_music": None, "deathblow_hints": None}.get(key, "0") # (None: the choice stays)
             enhanced_names = ("Enhanced (Normal Mode)", "Enhanced (Hard Mode)",
                               "Enhanced (Normal Mode, Undub)", "Enhanced (Hard Mode, Undub)")
             check(presets == [("Faithful", "0"), *((name, enhanced) for name in enhanced_names if enhanced)],
@@ -6575,12 +6608,12 @@ def main() -> int:
                 observed = records(exe, ini, "--vsync-wait", str(click))
                 actual = (observed.wait_preview, observed.wait_selected, observed.wait_requests, fx.keys(work / ini))
                 check(actual == ([label], [label], requests, {"vsync_wait": stored}),
-                      f"VSync wait {value} {case}: preview, selected item, setter requests and saved value",
+                      f"CPU wait {value} {case}: preview, selected item, setter requests and saved value",
                       repr(actual))
             reloaded = records(exe, ini, "--vsync-wait", "-1")
             actual = (reloaded.wait_preview, reloaded.wait_selected, reloaded.wait_requests, fx.keys(work / ini))
             check(actual == ([new_label], [new_label], [], {"vsync_wait": new_value}),
-                  f"VSync wait {value} to {new_value}: fresh process reloads the saved choice", repr(actual))
+                  f"CPU wait {value} to {new_value}: fresh process reloads the saved choice", repr(actual))
         ini = "lock-tolerance.ini"
         saved = {
             "display_lock_tolerance": "0.15",
@@ -6598,7 +6631,7 @@ def main() -> int:
             saved["display_lock_tolerance"] = value
             actual = (observed, fx.keys(work / ini))
             check(actual == (expected, saved),
-                  f"Lock tolerance {'edit' if click else 'idle'}: Display > Performance selection and exact saved settings",
+                  f"Lock tolerance {'edit' if click else 'idle'}: Frame timing selection and exact saved settings",
                   repr(actual))
         text = OPTIONS.read_text(encoding="utf-8")
         labels = ["Screen edge", "4:3 frame", "16:9 frame", "21:9 frame", "Off"]

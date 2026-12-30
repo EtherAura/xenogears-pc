@@ -153,6 +153,17 @@ int main(int argc, char** argv) {
     CHECK(pcVersusChoosing());
     CHECK(press(0x2004, 0x20, 0x4008, 0x840) == 1);
     CHECK(newPadButtonForField == 0x4008 && newPadButtonForDialogs == 0x840);
+    /* The second party's native lists and targets back out on their own.
+     * Player 1 can resume if the other controller goes away during pause. */
+    connected = 0;
+    CHECK(press(0, 0x20, 0, 0) == 5);
+    CHECK(input(NULL, 0) == 5);
+    static const Sample lostOnPause[] = {
+        {0, 0, 0, 0x800, 1}, {0, 0x800, 0, 0, 0}
+    };
+    CHECK(input(lostOnPause, 2) == 5 && !battleIsPaused && remaining == 0);
+    connected = 1;
+    CHECK(press(0, 0, 0, 0x20) == 4);
 #endif
     printf("party input: %d checks passed\n", checks);
     return 0;

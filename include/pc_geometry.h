@@ -8,6 +8,9 @@
 #ifdef PLATFORM_PC
 int pcGeometryActive(void); /* enhanced geometry enabled and drawing the live display */
 void pcGeometryPrim(void* prim, int treatment);
+/* The Enhanced battle renderer brackets one Gear's opaque model faces.
+ * Zero ends the scope before drawing cloth, effects or other actors. */
+void pcGearSurfaces(unsigned group);
 /* Turn order's opaque, axis-aligned HUD rectangles at constant depth 4096.
  * Only in the enhanced copy, anchored to the right in a wide frame.
  * Pass each edge's fraction of a pixel in thirds. */

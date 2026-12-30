@@ -10,6 +10,9 @@
 #include "system/settings.h"
 #include "system/system.h"
 #include "test/env.h"
+#if EXEC_RESTART
+#include <unistd.h>
+#endif
 
 static int checks, failures;
 static const char* running = "releasedisctest";
@@ -157,6 +160,24 @@ static void image(char path[4096], const char* name) {
     strcpy(path + n, name);
 }
 
+static int checkCase(const Case* c) {
+    if (c->ordinary) {
+        return checkChild(0, 0, 0, "override 1.cue", "override 2.cue");
+    }
+    char first[4096], partner[4096];
+    image(first, "/日本語 Disc 1.cue");
+    image(partner, "/日本語 Disc 2.cue");
+    if (c->single) partner[0] = '\0';
+    CHECK(checkChild(0, 1, c->next != NULL, first, partner) == 0);
+    if (c->next) CHECK(checkChild(1, !strcmp(c->next, "release"), 0, later, later2) == 0);
+    if (c->blocked) {
+        char* contents = SDL_LoadFile(ini, NULL);
+        EXPECT(contents && !strcmp(contents, old));
+        SDL_free(contents);
+    }
+    return 0;
+}
+
 static int start(const Case* c, const char* dir) {
     CHECK(testSetEnv("RELEASEDISCTEST_DIR", dir) == 0);
     CHECK(testSetEnv("RELEASEDISCTEST_NEXT", c->next ? c->next : "none") == 0);
@@ -168,13 +189,18 @@ static int start(const Case* c, const char* dir) {
     }
     CHECK(SDL_SaveFile(ini, old, sizeof old - 1));
     if (c->blocked) CHECK(SDL_CreateDirectory(block));
-    CHECK(!strcmp(value(settingsGet("disc")), c->stale ? "override 1.cue" : "old 1.cue"));
-    CHECK(!strcmp(value(settingsGet("disc2")), c->stale ? "override 2.cue" : "old 2.cue"));
     char* args[] = {(char*)program, "--menu", "previous.cue", NULL};
     engineInit(c->ordinary ? 2 : 3, args);
+    CHECK(!strcmp(value(settingsGet("disc")), c->stale ? "override 1.cue" : "old 1.cue"));
+    CHECK(!strcmp(value(settingsGet("disc2")), c->stale ? "override 2.cue" : "old 2.cue"));
     if (c->ordinary) {
         CHECK(restart(0) == 0);
-        return checkChild(0, 0, 0, "override 1.cue", "override 2.cue");
+#if EXEC_RESTART
+        if (failures != 0) _exit(1);
+        return 0; /* execve runs on exit; the parent checks the report once wait finishes */
+#else
+        return checkCase(c);
+#endif
     }
     char first[4096], partner[4096];
     image(first, "/日本語 Disc 1.cue");
@@ -184,14 +210,12 @@ static int start(const Case* c, const char* dir) {
     settingsSet("disc2", partner);
     CHECK(settingsSave() == !c->blocked);
     CHECK(restart(1) == 0);
-    CHECK(checkChild(0, 1, c->next != NULL, first, partner) == 0);
-    if (c->next) CHECK(checkChild(1, !strcmp(c->next, "release"), 0, later, later2) == 0);
-    if (c->blocked) {
-        char* contents = SDL_LoadFile(ini, NULL);
-        EXPECT(contents && !strcmp(contents, old));
-        SDL_free(contents);
-    }
+#if EXEC_RESTART
+    if (failures != 0) _exit(1);
     return 0;
+#else
+    return checkCase(c);
+#endif
 }
 
 int main(int argc, char** argv) {
@@ -225,6 +249,9 @@ int main(int argc, char** argv) {
         int code = -1;
         EXPECT(p && SDL_WaitProcess(p, true, &code) && code == 0);
         if (p) SDL_DestroyProcess(p);
+#if EXEC_RESTART
+        if (code == 0) EXPECT(checkCase(&cases[i]) == 0);
+#endif
         for (int j = 0; j < 2; j++) {
             SDL_RemovePath(writing[j]);
             SDL_RemovePath(report[j]);

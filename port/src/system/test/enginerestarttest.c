@@ -4,7 +4,9 @@
  * given and ends. */
 #if defined(PLATFORM_PC) && defined(__linux__) && !defined(__ANDROID__)
 #define _GNU_SOURCE 1
+#include <errno.h>
 #include <sched.h>
+#include <unistd.h>
 
 /* Exercise coresPlace with a simulated calling thread, independent of the host's CPUs. */
 static cpu_set_t currentMask, spawnMask;
@@ -18,16 +20,33 @@ static int setAffinity(pid_t thread, size_t size, const cpu_set_t* mask) {
 #undef sched_setaffinity
 #undef _POSIX_C_SOURCE /* engine.c sets its own after the GNU CPU macros above */
 
-/* Record what a child inherits at creation, even when simulating a failed start. */
-static int failSpawn;
-static SDL_Process* spawn(SDL_PropertiesID props) {
+/* Record what the replacement process inherits at execve, even when simulating a failed execve. */
+static int failExec;
+static int fakeExecve(const char* path, char* const argv[], char* const envp[]) {
     spawnMask = currentMask;
-    return failSpawn ? NULL : SDL_CreateProcessWithProperties(props);
+    if (failExec) {
+        errno = EACCES;
+        return -1;
+    }
+    return execve(path, argv, envp);
 }
-#define SDL_CreateProcessWithProperties spawn
+#define execve fakeExecve
 #endif
 #include "../engine.c"
-#undef SDL_CreateProcessWithProperties
+#undef execve
+#if EXEC_RESTART
+#include <sys/wait.h>
+#endif
+
+#if defined(PLATFORM_PC) && defined(__linux__) && !defined(__ANDROID__)
+/* Only this test can ask for another restart after a failed execve. */
+static void clearFailedExec(void) {
+    for (size_t i = 0; execArgs[i]; i++) free(execArgs[i]);
+    free(execArgs);
+    SDL_free(execEnv);
+    atomic_store(&execState, EXEC_IDLE);
+}
+#endif
 
 static int checks, failures;
 #include "test/check.h"
@@ -87,16 +106,45 @@ static void launch(char** argv) {
     engineInit(argc, argv);
 }
 
-/* The end of its quit: what the process it starts was given, less the number of this one at its end. */
+/* The end of its quit: what the process it starts was given, less the wait field at its end
+ * (on Windows/macOS, this process's PID; on Linux/FreeBSD, unset "-"). */
 static const char* next(const char* exe) {
     static char text[8192];
+    remove(noteOf(exe));
+#if EXEC_RESTART
+    fflush(NULL);
+    pid_t child = fork();
+    if (child < 0) return "fork failed";
+    if (child == 0) {
+        if (!engineStartAfter(exe)) _exit(2);
+        exit(0);
+    }
+    int status = 0;
+    pid_t w;
+    do {
+        w = waitpid(child, &status, 0);
+    } while (w < 0 && errno == EINTR);
+    if (w != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return WIFEXITED(status) && WEXITSTATUS(status) == 2 ? "nothing started" : "execve child failed";
+    }
+    FILE* f = fopen(noteOf(exe), "rb");
+    if (f == NULL) return "the process started wrote nothing";
+    size_t n = fread(text, 1, sizeof text - 1, f);
+    fclose(f);
+    remove(noteOf(exe));
+    text[n] = '\0';
+    static const char noWait[] = " -";
+    size_t end = sizeof noWait - 1;
+    if (n < end || strcmp(text + n - end, noWait) != 0) return "XG_WAIT_FOR_PID should be unset";
+    text[n - end] = '\0';
+    return text;
+#else
     char waits[32];
 #ifdef _WIN32
     snprintf(waits, sizeof waits, " %lu", (unsigned long)GetCurrentProcessId());
 #else
     snprintf(waits, sizeof waits, " %ld", (long)getpid());
 #endif
-    remove(noteOf(exe));
     if (!engineStartAfter(exe)) return "nothing started";
     for (int i = 0; i < 6000; i++) { /* a minute: a loaded machine starts it late */
         FILE* f = fopen(noteOf(exe), "rb");
@@ -113,6 +161,7 @@ static const char* next(const char* exe) {
         SDL_Delay(10);
     }
     return "the process started wrote nothing";
+#endif
 }
 
 #define GIVEN(exe, expected)                                                                                           \
@@ -123,7 +172,16 @@ static const char* next(const char* exe) {
 #define ARGS(...) ((char*[]){(char*)"xenogears", __VA_ARGS__, NULL})
 
 int main(int argc, char** argv) {
+#if EXEC_RESTART
+    if (getenv("ENGINERESTARTTEST_CHILD") != NULL && getenv("XG_ENGINE_LAUNCHED") != NULL) {
+        return writeNote(argc, argv); /* one of those started below */
+    }
+    setVariable("ENGINERESTARTTEST_CHILD", "1");
+    setVariable("XG_ENGINE_LAUNCHED", "");
+#else
     if (getenv("XG_WAIT_FOR_PID") != NULL) return writeNote(argc, argv); /* one of those started below */
+#endif
+    setVariable("XG_SETTINGS", "none");
     self = argv[0];
     setVariable("XG_RELEASE_PICK", "");
     setVariable("XG_SETUP_FOLDER", "");
@@ -204,22 +262,29 @@ int main(int argc, char** argv) {
     CHECK(engineRestart(ENGINE_ENHANCED) == 1);
     EXPECT(CPU_EQUAL(&currentMask, &game));
     GIVEN(asked, "My Disc.cue| enhanced - -");
-    EXPECT(CPU_EQUAL(&spawnMask, &original));
     EXPECT(CPU_EQUAL(&currentMask, &game));
 
-    failSpawn = 1;
+    failExec = 1;
     CPU_ZERO(&spawnMask);
-    EXPECT(engineStartAfter(asked) == 0);
+    EXPECT(engineStartAfter(asked) == 1);
+    EXPECT(CPU_EQUAL(&currentMask, &game));
+    execAtExit();
     EXPECT(CPU_EQUAL(&spawnMask, &original));
     EXPECT(CPU_EQUAL(&currentMask, &game));
+    clearFailedExec();
 
     /* With no game pin, leave the launcher's own restriction alone. */
-    failSpawn = 0;
+    failExec = 0;
     pinnedToFast = 0;
     currentMask = restricted;
     GIVEN(asked, "My Disc.cue| enhanced - -");
+    failExec = 1;
+    CPU_ZERO(&spawnMask);
+    EXPECT(engineStartAfter(asked) == 1);
+    execAtExit();
     EXPECT(CPU_EQUAL(&spawnMask, &restricted));
     EXPECT(CPU_EQUAL(&currentMask, &restricted));
+    clearFailedExec();
 #endif
 
     if (failures == 0) printf("enginerestarttest: %d checks passed\n", checks);

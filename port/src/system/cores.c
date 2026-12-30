@@ -115,6 +115,8 @@ void coresHintVBlank(int realtime) { (void)realtime; }
 static cpu_set_t startMask; /* the game thread's cores before the pin */
 static cpu_set_t fastMask;  /* and after it */
 static int pinnedToFast;
+static int startNice;       /* the process's nice value before coresPlayerPriority lowered it */
+static int raisedPriority;
 
 /* A sysfs CPU list ("0-15,18,20-21") into set; 0 when unreadable or empty. */
 static int readCpuList(const char* path, cpu_set_t* set) {
@@ -264,6 +266,12 @@ void coresPlace(int fast) {
     }
 }
 
+void coresRestorePriority(void) {
+    if (raisedPriority && getpriority(PRIO_PROCESS, 0) == CORES_PLAYER_NICE) {
+        (void)setpriority(PRIO_PROCESS, 0, startNice);
+    }
+}
+
 /* A player's run at nice CORES_PLAYER_NICE (cores.h, xg-vt09).
  *
  * Why the game asks, rather than a rule of the system's: such a rule knows a
@@ -312,6 +320,8 @@ void coresPlayerPriority(void) {
     }
     closedir(tasks);
     if (set > 0) {
+        startNice = nice;
+        raisedPriority = 1;
         fprintf(stderr, "cores: a player's run: nice %d for the game's %d threads (process_priority=off leaves it at 0)\n",
                 CORES_PLAYER_NICE, set);
     }

@@ -706,6 +706,7 @@ void submitMechaForRendering_battle(sLoadedMechas* mecha, MATRIX* m1, MATRIX* m2
             mecha->m39_shadowShade = 0x6B - z / 8;
         }
         MulMatrix0(m2, pcGearPoseFinal(pose, 0, &b->m2C_boneFinalMatrix), sp20);
+        pcGearSurfaces(1u + mecha->m20_mechaEntryId);
         for (i = 1, b++; i < numBones; i++, b++) {
             if (b->m8_geometryId != 0xFFFF && b->m7_isEnabled) {
                 MulMatrix0(sp20, pcGearPoseFinal(pose, i, &b->m2C_boneFinalMatrix), sp00);
@@ -736,6 +737,7 @@ void submitMechaForRendering_battle(sLoadedMechas* mecha, MATRIX* m1, MATRIX* m2
                 PC_ONLY(pcInterpolationObject(0, 0));
             }
         }
+        pcGearSurfaces(0);
         {
             sLoadedMechas_114* e = mecha->m114_cloths;
             VECTOR out;

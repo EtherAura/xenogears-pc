@@ -112,9 +112,23 @@ typedef int (*UpdateProgress)(void* user, uint64_t done, uint64_t total);
 typedef int (*UpdateDownload)(const char* url, const char* path, uint64_t size, UpdateProgress progress, void* user,
                               char* why, size_t whySize);
 
-/* The setting (update_check) and its change (written at once). */
-UpdateSetting updateSetting(void);
-void updateSetSetting(UpdateSetting s);
+/* The choice is part of setup even in builds without the network code.
+ * Keep the preference independent of the fetcher and the install path. */
+#include "system/settings.h"
+
+static inline UpdateSetting updateSetting(void) {
+    int on = settingsBool("update_check", -1);
+    return on == 1 ? UPDATE_ON : on == 0 ? UPDATE_OFF : UPDATE_ASK;
+}
+
+static inline void updateSetSetting(UpdateSetting s) {
+    static const char* const WORDS[] = {"ask", "on", "off"};
+    settingsDescribe("update_check", "update_check: on checks for a new version of the port once a day (two small "
+                                     "files from GitHub, or from the project's site when GitHub has no answer; "
+                                     "nothing about you sent), off never, ask (default) asks before the game starts");
+    settingsSet("update_check", WORDS[s]);
+    settingsSave();
+}
 
 /* What a manifest and its signature mean to a copy of version current, with
  * the version skip skipped (NULL: none), that has read a trusted manifest

@@ -326,10 +326,20 @@ static void choicesComeBack(void) {
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) giveBack(&cases[i]);
 }
 
+static void reviewPair(const char* expected, const char* second) {
+    int written = saves;
+    unsigned revision = settingsRevision();
+    char primary[80], alternate[80];
+    gameTextDialogueSources(primary, alternate);
+    EXPECT(!strcmp(primary, expected) && !strcmp(alternate, second));
+    EXPECT(saves == written && settingsRevision() == revision);
+}
+
 static void swapTwice(const Choices* original, const Choices* swapped, const char* second) {
     choose(original);
     settingsSet("text_second", second);
     start(NULL, NULL);
+    reviewPair(original->value[GT_DIALOGUE], second);
     saves = 0;
     EXPECT(gameTextSwapLanguage(settingsGet("text_second")));
     EXPECTF(saves == 1 && !strcmp(firstSavedReturn, setting("text_swap_return")) &&
@@ -338,7 +348,9 @@ static void swapTwice(const Choices* original, const Choices* swapped, const cha
             firstSavedVideo);
     expectChoices(swapped->name, swapped);
     EXPECT(!strcmp(setting("text_second"), original->value[GT_DIALOGUE]));
+    reviewPair(original->value[GT_DIALOGUE], second);
     start(NULL, NULL); /* second press after starting the game again */
+    reviewPair(original->value[GT_DIALOGUE], second);
     saves = 0;
     EXPECT(gameTextSwapLanguage(settingsGet("text_second")));
     EXPECTF(saves == 1 && !firstSavedReturn[0] && !strcmp(firstSavedVideo, original->value[6]),
@@ -346,6 +358,7 @@ static void swapTwice(const Choices* original, const Choices* swapped, const cha
             firstSavedVideo);
     expectChoices(original->name, original);
     EXPECT(!strcmp(setting("text_second"), second) && !settingsGet("text_swap_return"));
+    reviewPair(original->value[GT_DIALOGUE], second);
 }
 
 static void swaps(void) {
@@ -360,6 +373,18 @@ static void swaps(void) {
     swapTwice(&video, &otherText, "other");
     swapTwice(&mixed, &otherText, "other"); /* the first swap looks like a whole language */
     swapTwice(&packs, &changed, "pack:theirs");
+
+    choose(&disc);
+    start(NULL, NULL);
+    settingsSet("text_second", "other");
+    EXPECT(gameTextSwapLanguage(settingsGet("text_second")));
+    gameTextSetSource(GT_DIALOGUE, GT_SOURCE_IMAGE, NULL);
+    reviewPair("image", "disc"); /* the previous swap is stale */
+    settingsUnset("text_swap_return");
+    settingsSet("text_second", "image");
+    reviewPair("image", "");
+    settingsUnset("text_second");
+    reviewPair("image", "");
 
     /* An edit between presses takes precedence over the saved mask. */
     choose(&mixed);
@@ -400,6 +425,16 @@ static void swaps(void) {
     gameTextSetLanguage(GT_SOURCE_OTHER, NULL);
     EXPECTF(saves == 1 && !strcmp(firstSavedVideo, "language"), "set language: wrote %d times, video \"%s\"", saves,
             firstSavedVideo);
+
+    /* The text's language alone, whatever the movies' subtitles are. */
+    choose(&disc);
+    start(NULL, NULL);
+    EXPECT(gameTextLanguage() == GT_SOURCE_DISC && gameTextWholeSource() == GT_SOURCE_DISC);
+    regionalSetSubtitles(atoi(OTHER_TRACK));
+    EXPECT(gameTextLanguage() == -1 && gameTextWholeSource() == GT_SOURCE_DISC);
+    choose(&mixed);
+    start(NULL, NULL);
+    EXPECT(gameTextLanguage() == -1 && gameTextWholeSource() == -1);
 }
 
 /* Four packs of the longest id a category keeps, each another's. */

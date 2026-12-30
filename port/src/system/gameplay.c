@@ -54,7 +54,7 @@ int pcGameplayFeiRunArmOffset(const SpriteActorCore* actor) {
 }
 
 void pcGameplaySetOriginalBugFixes(int enabled) {
-    settingsDescribe("original_bug_fixes", "Optional original-game fixes, separate from the boss camera fix");
+    settingsDescribe("original_bug_fixes", "Optional original-game fixes");
     settingsSetInt("original_bug_fixes", enabled != 0);
     settingsSave();
 }
@@ -152,16 +152,6 @@ void pcGameplaySetPartyChangeAnywhere(int enabled) {
                      "lounge in Shevat palace and the area around the rendezvous in Krelian's laboratory. "
                      "Default 0, always off online.");
     settingsSetInt("party_change_anywhere", enabled != 0);
-    settingsSave();
-}
-
-int pcGameplayDeusCameraFix(void) {
-    return settingsBool("deus_camera_fix", 1);
-}
-
-void pcGameplaySetDeusCameraFix(int enabled) {
-    settingsDescribe("deus_camera_fix", "Prevent the first Deus attack's camera stall (default on)");
-    settingsSetInt("deus_camera_fix", enabled != 0);
     settingsSave();
 }
 

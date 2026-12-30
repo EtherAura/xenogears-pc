@@ -385,6 +385,11 @@ def method(code: str, name: str) -> str:
 
 def check_activity() -> None:
     code = java_code(MAIN / "XgActivity.java")
+    create = method(code, "onCreate")
+    if not 0 <= create.find("EngineStart.take(") < create.find("CrashReportActivity.offer("):
+        raise AssertionError("Consume the engine restart before the crash report can end this process")
+    if "EngineStart.put(" not in code or "engineStart.getAndSet(null)" not in code:
+        raise AssertionError("Pass the engine choice to SDL once")
     for name in ("onCreate", "onConfigurationChanged", "onDisplayChanged", "onStart"):
         if not re.search(r"\brequestGameRefreshRate\s*\(\s*\)\s*;", method(code, name)):
             raise AssertionError(f"{name} must call requestGameRefreshRate")
@@ -393,6 +398,28 @@ def check_activity() -> None:
         raise AssertionError("onStart must register a display listener")
     if not re.search(rf"\bunregisterDisplayListener\s*\(\s*{listener[1]}\s*\)", method(code, "onStop")):
         raise AssertionError(f"onStop must unregister {listener[1]}")
+
+
+def check_disc_setup() -> None:
+    """Check the bridge to the native disc tests. Only the game's verifier knows when no disc works."""
+    activity = java_code(MAIN / "XgActivity.java")
+    native = ROOT / "port/src"
+    images = (native / "system/android.c").read_text(encoding="utf-8")
+    images = images.split("const char* androidImagesLeftOut(void) {", 1)[1].split("\n}", 1)[0]
+    menu = (native / "ui/sections.cpp").read_text(encoding="utf-8")
+    opened = menu.split("void discSetupOpened(", 1)[1].split("snprintf(setup.first,", 1)[0]
+    problems = []
+    if not re.search(r'disc = cdDiscSectorCount\(\) != 0;.*cdSetupLeftOut\([^\n]*disc \? NULL : portDataRegionName\(\)', images,
+                     re.S):
+        problems.append("the verifier needs the running release for wrong-region images, and only while no disc works: "
+                        "the other release's discs beside a working one give its voices and texts")
+    if not re.search(r'if \(noDisc\)\s*\{[^}]*first = nullptr;', opened):
+        problems.append("setup would show a saved Android descriptor such as 55555 after permission loss")
+    if ('androidActivityAction("noDiscAtStart")' not in opened or "noDiscAtStart" not in activity
+            or "startedWithoutDisc = true" not in method(activity, "noDiscAtStart")
+            or not re.search(r'startedWithoutDisc\)\s*\{[^}]*restartApp\(\)', method(activity, "onActivityResult"))):
+        problems.append("a readable file that fails verification must still allow a folder restart")
+    assert not problems, problems
 
 
 def check_picture_text() -> None:
@@ -414,6 +441,67 @@ def check_picture_text() -> None:
                            ("takePictureResult", r"String\s+takePictureResult\s*\(\s*\)")):
         if f'("{name}"' not in calls or not re.search(rf"\bpublic\s+{declared}", activity):
             raise AssertionError(f"android.c must call XgActivity's public {name}")
+
+
+def run_restart(out: Path) -> None:
+    """Exercise the app's private restart choice against saved and copied task intents."""
+    sources = [MAIN / "EngineStart.java"]
+    for name, text in {
+        "android/content/Intent": """package android.content;
+public class Intent {
+    public static final int FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY = 1;
+    public int flags;
+    public String value;
+    public int getFlags() { return flags; }
+    public void setFlags(int n) { flags = n; }
+    public void putExtra(String key, String v) { value = v; }
+    public void removeExtra(String key) { value = null; }
+    public String getStringExtra(String key) { return value; }
+}""",
+        "android/content/SharedPreferences": """package android.content;
+public class SharedPreferences {
+    public String value;
+    public String getString(String key, String fallback) { return value; }
+    public SharedPreferences edit() { return this; }
+    public SharedPreferences putString(String key, String s) { value = s; return this; }
+    public SharedPreferences remove(String key) { value = null; return this; }
+    public boolean commit() { return true; }
+}""",
+        "RestartDriver": f"""package {PACKAGE};
+import android.content.*;
+class RestartDriver {{
+    public static void main(String[] args) {{
+        SharedPreferences p = new SharedPreferences();
+        Intent i = new Intent(), copy = new Intent();
+        for (String start : new String[] {{"debug", "scene,1,0,0,1,0,1,2,0"}}) {{
+            i.flags = Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY;
+            EngineStart.put(p, i, start);
+            copy.value = i.value; // what Android can still have after the process is gone
+            assert start.equals(EngineStart.take(p, i, false));
+            assert i.value == null && p.value == null;
+            assert EngineStart.take(p, copy, false) == null;
+            EngineStart.put(p, i, start);
+            i.flags = Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY;
+            assert EngineStart.take(p, i, false) == null && p.value == null;
+            EngineStart.put(p, i, start);
+            assert EngineStart.take(p, i, true) == null && p.value == null;
+            EngineStart.put(p, i, start);
+            copy.value = i.value;
+            EngineStart.put(p, i, start);
+            assert EngineStart.take(p, copy, false) == null;
+            EngineStart.put(p, i, start);
+            EngineStart.put(p, i, null);
+            assert i.value == null && p.value == null;
+        }}
+    }}
+}}"""
+    }.items():
+        source = out / f"{name}.java"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(text, encoding="utf-8")
+        sources.append(source)
+    subprocess.run(["javac", "-d", out, *sources], check=True)
+    subprocess.run(["java", "-ea", "-cp", out, PACKAGE + ".RestartDriver"], check=True)
 
 
 def run_picture(out: Path) -> None:
@@ -482,6 +570,8 @@ def main() -> None:
     args = parser.parse_args()
     check_activity()
     print("test_android_java: display callbacks passed")
+    check_disc_setup()
+    print("test_android_java: disc setup callbacks passed")
     check_picture_text()
     print("test_android_java: PictureSave's text passed")
     unavailable = [tool for tool in ("javac", "java") if not available(tool)]
@@ -497,6 +587,8 @@ def main() -> None:
         subprocess.run(["javac", "-encoding", "UTF-8", "-d", out, MAIN / "RefreshMode.java", driver], check=True)
         subprocess.run(["java", "-cp", out, PACKAGE + ".Driver"], check=True)
         print("test_android_java: RefreshMode passed")
+        run_restart(out / "restart")
+        print("test_android_java: engine restart passed")
         run_picture(out / "picture")
         print("test_android_java: PictureSave passed")
         compile_app(out, args.sdk, args.sdl_java)

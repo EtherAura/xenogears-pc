@@ -30,6 +30,11 @@
 ; game opens the screen once for each such time (port/src/system/release.h;
 ; settings.ini setup_request_seen). A silent setup (an update) never ticks it.
 ;
+; An interactive install can leave a one-time choice of update checks for
+; this account and this copy. The game imports it into the active profile
+; (portable or normal) on first start. No elevated write to the player's
+; files, and no machine-wide opt-in. A silent update leaves it alone.
+;
 ; One executable, xenogears.exe, holds both engines, with one Start menu
 ; shortcut; the engine is chosen in the game. Earlier releases had an
 ; executable for each engine. Installed over such a copy, this setup removes
@@ -78,10 +83,17 @@ RequestExecutionLevel admin
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "Sections.nsh"
+!include "nsDialogs.nsh"
 
 !define PRODUCT "Xenogears PC"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\xenogears-pc"
 
+!define UPDATE_PREFS "Software\Xenogears PC\Setup"
+Var UpdateChoice
+Var UpdatesKeep
+Var UpdatesAsk
+Var UpdatesDaily
+Var UpdatesNever
 Var UpdateExe ; the executable of the game that runs this setup to update itself: the one to wait for
 
 Name "${PRODUCT} @VERSION@"
@@ -106,11 +118,59 @@ VIAddVersionKey "LegalCopyright" "GNU GPL v3 or later (COPYING.txt)"
 !insertmacro MUI_PAGE_COMPONENTS
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckPortableFolder
 !insertmacro MUI_PAGE_DIRECTORY
+Page custom UpdatePage UpdatePageLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+
+Function UpdatePage
+  !insertmacro MUI_HEADER_TEXT "Check for updates" "Choose how often the game should look for a new release."
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 32u "Daily checks ask GitHub for two small files. If GitHub does not answer, the game asks exodus.agartha.digital. You choose whether to install a new version."
+  Pop $0
+  ${NSD_CreateRadioButton} 0 36u 100% 12u "Keep my current choice (ask on first start)"
+  Pop $UpdatesKeep
+  ${NSD_CreateRadioButton} 0 53u 100% 12u "Ask at the next start"
+  Pop $UpdatesAsk
+  ${NSD_CreateRadioButton} 0 70u 100% 12u "Once a day"
+  Pop $UpdatesDaily
+  ${NSD_CreateRadioButton} 0 87u 100% 12u "Never"
+  Pop $UpdatesNever
+  ${NSD_CreateLabel} 0 108u 100% 32u "This choice applies to the Windows account running Setup. You can change it in the game under F1 > System > Engine and updates."
+  Pop $0
+  ${If} $UpdateChoice == "0"
+    ${NSD_Check} $UpdatesAsk
+  ${ElseIf} $UpdateChoice == "1"
+    ${NSD_Check} $UpdatesDaily
+  ${ElseIf} $UpdateChoice == "2"
+    ${NSD_Check} $UpdatesNever
+  ${Else}
+    ${NSD_Check} $UpdatesKeep
+  ${EndIf}
+  nsDialogs::Show
+FunctionEnd
+
+Function UpdatePageLeave
+  StrCpy $UpdateChoice ""
+  ${NSD_GetState} $UpdatesAsk $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $UpdateChoice 0
+  ${EndIf}
+  ${NSD_GetState} $UpdatesDaily $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $UpdateChoice 1
+  ${EndIf}
+  ${NSD_GetState} $UpdatesNever $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $UpdateChoice 2
+  ${EndIf}
+FunctionEnd
 
 Function .onInit
   ; 64-bit Windows gives a 32-bit program, such as this setup, the variable that names the machine's own
@@ -309,6 +369,16 @@ Section "-Install"
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
 
+  ; See takeSetupPreference in update_install.c. Keep cancels an unconsumed
+  ; request if setup ran twice without a launch. Silent updates do neither.
+  ${IfNot} ${Silent}
+    ${If} $UpdateChoice == ""
+      DeleteRegValue HKCU "${UPDATE_PREFS}" "$INSTDIR\xenogears.exe"
+    ${Else}
+      WriteRegDWORD HKCU "${UPDATE_PREFS}" "$INSTDIR\xenogears.exe" $UpdateChoice
+    ${EndIf}
+  ${EndIf}
+
   ; An update: the game again, as the player (Explorer starts it; this setup runs elevated).
   ; Always xenogears.exe, also when an earlier release's Enhanced engine asked under its own
   ; executable's name: that game has quit and its executable was removed above.
@@ -398,5 +468,7 @@ Section "Uninstall"
 @UNSHORTCUTS@
   Delete "$SMPROGRAMS\${PRODUCT}\Uninstall ${PRODUCT}.lnk"
   RMDir "$SMPROGRAMS\${PRODUCT}"
+  DeleteRegValue HKCU "${UPDATE_PREFS}" "$INSTDIR\xenogears.exe"
+  DeleteRegKey /ifempty HKCU "${UPDATE_PREFS}"
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
 SectionEnd

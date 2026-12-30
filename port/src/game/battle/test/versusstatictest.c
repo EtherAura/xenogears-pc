@@ -4,6 +4,7 @@
  * ops in a custom match (pcVersusRosterTargetOp) choose from the fighters the script's op allows. And an enemy's Gear
  * (mountEnemyGear, exitEnemyGear) stands on a position of its own, reserved while it is there and free after it. */
 #include <limits.h>
+#include <setjmp.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -87,9 +88,105 @@ static int listsBack(void) {
 
 static int cursorBack(void) { return selectedItemRow == PARTY_ROW && selectedItemColumn == PARTY_COLUMN; }
 
-s32 battleRenderDebugAndMain(void) { return 0; }
-s32 pcPadHeldRemappedPort(s32 port) { (void)port; return 0; }
-s32 isControllerConnected(s32 port) { (void)port; return 1; }
+/* Run the real technique and target loops with a scripted second pad.
+ * Bound each run so a lost pad can never hang the test. */
+static jmp_buf stalled;
+static struct {
+    int active, frame, loseAt, printing, button, port;
+    int opened, freed, closed, cursors, removed;
+} pad;
+
+s32 battleRenderDebugAndMain(void) {
+    if (pad.active) {
+        if (++pad.frame > 200) longjmp(stalled, 1);
+        if (shown && !pad.printing) window.m10_flags |= 8;
+    }
+    return 0;
+}
+s32 pcPadHeldRemappedPort(s32 port) {
+    if (port != 1 || !pad.active) return 0;
+    if (pad.frame == 2) return pad.button;
+    if (pad.frame == 4 && pad.button == BUTTON_DOWN) return BUTTON_CONFIRM;
+    return 0;
+}
+s32 isControllerConnected(s32 port) {
+    pad.port = port;
+    return port != 1 || !pad.loseAt || pad.frame < pad.loseAt;
+}
+void allocateAndSetupBattleDialogWindow(u8 idx, u16 x, u16 y, u16 w, u16 h, u8 deferred, u8 render) {
+    (void)x; (void)y; (void)w; (void)h; (void)deferred; (void)render;
+    pad.opened++;
+    battleVar1->mBF_isDialogWindowInitialized3[idx] = 1;
+}
+void setupWindowSize2(DialogWindow18* p, s16 x1, s16 y1, s16 x, s16 y, s16 width, s16 height) {
+    (void)p; (void)x1; (void)y1; (void)x; (void)y; (void)width; (void)height;
+}
+void dealocateDialogWindow18Memory(DialogWindow18* p) { (void)p; pad.freed++; }
+void clearBattleDialogWindow(u8 idx) { battleVar1->mBF_isDialogWindowInitialized3[idx] = 0; pad.closed++; }
+void setupMultiChoiceColor(DialogWindow18* p, u8 r, u8 g, u8 b) { (void)p; (void)r; (void)g; (void)b; }
+void setSelectedLineForMultiChoice(DialogWindow18* p, u8 line) { (void)p; (void)line; }
+s32 renderString(u8* line, u16* image, s16 width, s32 odd) {
+    (void)line; (void)image; (void)width; (void)odd;
+    return 8;
+}
+void battleSoundEffect(u8 id) { (void)id; }
+u8 targetsPerPriority[12];
+sBattle800c3e24* battleG3;
+void initBattleG3Array(void) { pad.cursors++; }
+void removeTargetSelectionCursors(void) { pad.removed++; }
+u16 bitmaskCharacterCheck(u16 mask, u8 i) { return mask & (1 << i); }
+u8 selectNewSlotByDirection(u8 slot, u8 direction) { (void)direction; return slot ^ 1; }
+
+static int runChoice(int target, int loseAt, int printing, int cpu, int button) {
+    static sBattleVar1 var1;
+    static sBattleVar2 var2;
+    static sBattle800c3e24 cursor;
+    u8 labels[2][LABEL] = {{2}, {3}};
+    const s32 outcomesToPick[] = {7, 9};
+    const u16 masks[] = {1, 2};
+    battleVar1 = &var1;
+    battleVar2 = &var2;
+    battleG3 = &cursor;
+    choosingPort = 1;
+    shown = 0;
+    window.m10_flags = 0;
+    memset(&com, 0, sizeof com);
+    com.on = cpu;
+    com.want = 1;
+    com.pick = 7;
+    memset(&pad, 0, sizeof pad);
+    pad.active = 1;
+    pad.loseAt = loseAt;
+    pad.printing = printing;
+    pad.button = button;
+    pad.port = -1;
+    if (setjmp(stalled)) {
+        fprintf(stderr, "%s stalled after 200 frames (printing %d)\n", target ? "pickTarget" : "choose", printing);
+        return -3;
+    }
+    return target ? pickTarget(FIGHTER, outcomesToPick, masks, 2, 1) : choose(NULL, labels, 2, 1);
+}
+
+static void controllerCases(void) {
+    enum { TECHNIQUE, TARGET };
+    for (int printing = 0; printing <= 1; printing++) {
+        CHECK(runChoice(TECHNIQUE, 5, printing, 0, 0) == -2);
+        CHECK(pad.port == 1 && pad.frame >= 5 && pad.frame <= 6);
+        CHECK(!shown && pad.opened == 1 && pad.freed == 1 && pad.closed == 1);
+    }
+    CHECK(runChoice(TECHNIQUE, 5, 0, 1, 0) == 1 && pad.frame > 5);
+    CHECK(runChoice(TECHNIQUE, 0, 0, 0, BUTTON_DOWN) == 1);
+    CHECK(runChoice(TECHNIQUE, 0, 0, 0, BUTTON_CANCEL) == -1);
+
+    CHECK(runChoice(TARGET, 5, 0, 0, 0) == -1);
+    CHECK(pad.port == 1 && pad.frame >= 5 && pad.frame <= 6);
+    CHECK(pad.cursors == 1 && pad.removed == 1);
+    CHECK(runChoice(TARGET, 5, 0, 1, 0) == 7 && pad.frame > 5);
+    CHECK(runChoice(TARGET, 0, 0, 0, BUTTON_CONFIRM) == 9);
+    CHECK(runChoice(TARGET, 0, 0, 0, BUTTON_CANCEL) == -1);
+    pad.active = 0;
+}
+
 int pcArenaRosterMixed(void) { return rosterMixed; }
 int pcArenaRosterNoParty(int side) { return rosterNoParty[side]; }
 
@@ -707,6 +804,57 @@ static void partyGearCases(void) {
     CHECK(relocated == 1 && rowsRight());
 }
 
+void sampleBattleTerrainHeight(SpriteActorCore* core) { core->m84_maxY = 3; }
+
+static void revivePlaces(void) {
+    SpriteActorCore core = {0};
+    battleMechaInitData = &positions;
+    partyRules = 0;
+    memset(battleVisualEntities, 0, sizeof battleVisualEntities);
+    memset(battleSlotLayout, 0, sizeof battleSlotLayout);
+    for (int side = 0; side < 2; side++) {
+        int slot = side ? 6 : 4, row = 1 + 8 * side;
+        sBattleSlotLayout* layout = &battleSlotLayout[row];
+        sBattleVisualEntity* v = &battleVisualEntities[slot];
+        rosterSides[slot] = side;
+        v->m0_positionSlot = 1;
+        v->m1_indexInSlot = 1;
+        *layout = (sBattleSlotLayout){2, 5}; /* knockout freed the middle place */
+        battleEntities.m0_entities[slot].m0_base.m7C_statusFlags[0] = 0x8000;
+        rosterMixed = rosterEnemyTeams = 0;
+        pcVersusRevivePlace(slot);
+        CHECK(layout->m0_count == 2 && layout->m1_mask == 5);
+        rosterMixed = !side;
+        rosterEnemyTeams = side;
+        pcVersusRevivePlace(slot);
+        CHECK(layout->m0_count == 3 && layout->m1_mask == 7 && v->m1_indexInSlot == 1);
+        battleEntities.m0_entities[slot].m0_base.m7C_statusFlags[0] = 0;
+        pcVersusRevivePlace(slot); /* no second count for a living target */
+        CHECK(layout->m0_count == 3 && layout->m1_mask == 7);
+
+        /* An ally took the middle place between another KO and revival. */
+        *layout = (sBattleSlotLayout){1, 2};
+        battleEntities.m0_entities[slot].m0_base.m7C_statusFlags[0] = 0x8000;
+        positions.m4_slotPositions[1].m0_party[0] = (Vec2s16){-80, 48};
+        positions.m4_slotPositions[1].mC_monsters[0] = (Vec2s16){80, 48};
+        battleBssBlock.m8C8C_spriteActorCores[slot] = &core;
+        pcVersusRevivePlace(slot);
+        int x = side ? 80 : -80;
+        CHECK(layout->m0_count == 2 && layout->m1_mask == 3 && v->m1_indexInSlot == 0);
+        CHECK((s16)v->mA_X == x && v->mC_Z == 48);
+        CHECK(core.m0_position.vx == x * 65536 && core.m0_position.vz == 48 * 65536);
+        CHECK(core.mA0_destination.vx == x && core.mA0_destination.vz == 48 && core.mA0_destination.vy == 3);
+        battleBssBlock.m8C8C_spriteActorCores[slot] = NULL;
+    }
+    /* Equal party rules already kept this fallen hero's place. */
+    rosterMixed = partyRules = rosterSides[3] = 1;
+    rosterEnemyTeams = 0;
+    battleSlotLayout[8] = (sBattleSlotLayout){1, 1};
+    battleEntities.m0_entities[3].m0_base.m7C_statusFlags[0] = 0x8000;
+    pcVersusRevivePlace(3);
+    CHECK(battleSlotLayout[8].m0_count == 1 && battleSlotLayout[8].m1_mask == 1);
+}
+
 int main(void) {
     static const s32 bad[] = {INT_MIN, -100, -1, MAX_DRAWS, MAX_DRAWS + 50, 10000, INT_MAX};
     u32 i;
@@ -744,6 +892,8 @@ int main(void) {
     targetCases();
     gearCases();
     partyGearCases();
+    controllerCases();
+    revivePlaces();
 
     printf("versusstatictest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

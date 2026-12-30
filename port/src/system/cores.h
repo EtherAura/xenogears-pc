@@ -88,8 +88,10 @@ static inline void coresBeforeThread(void) {
  * CORES_DEFINE, where it would make the definition weak). */
 #ifdef CORES_DEFINE
 void coresPlace(int fast);
+void coresRestorePriority(void);
 #else
 void coresPlace(int fast) __attribute__((weak));
+void coresRestorePriority(void) __attribute__((weak));
 #endif
 
 typedef struct {
@@ -139,10 +141,20 @@ static inline void hostLibraryThreadsAnywhere(int begin) {
     if (begin) coresBeforeThread();
     if (coresPlace != NULL) coresPlace(begin ? 0 : 1);
 }
+/* Before replacing the process image with execve: put back the nice value the process started
+ * with if coresPlayerPriority lowered it. */
+static inline void hostRestorePriorityForExec(void) {
+#ifdef CORES_DEFINE
+    coresRestorePriority();
+#else
+    if (coresRestorePriority != NULL) coresRestorePriority();
+#endif
+}
 #else
 #define hostThreadCreate(fn, name, data) SDL_CreateThread(fn, name, data)
 #define hostThreadCreateFast(fn, name, data) SDL_CreateThread(fn, name, data)
 #define hostLibraryThreadsAnywhere(begin) ((void)0)
+#define hostRestorePriorityForExec() ((void)0)
 #endif
 
 #endif

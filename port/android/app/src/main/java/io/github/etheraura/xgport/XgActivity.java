@@ -163,9 +163,12 @@ public class XgActivity extends SDLActivity {
     private String packKind = "texture";
     // The game started with no disc image from the chosen folder (getArguments, on SDL's thread).
     private volatile boolean startedWithoutDisc;
+    private final AtomicReference<String> engineStart = new AtomicReference<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Claim it before the crash report or SDL can end this process without ever calling getArguments.
+        if (offersCrashReport()) engineStart.set(EngineStart.take(prefs(), getIntent(), savedInstanceState != null));
         // After a crash (xg-wm72t): its report first, before SDL and the game, in an activity of
         // its own (CrashReportActivity), since a crash at the start would take a dialog over the
         // game with it. This process then ends here, before SDLActivity.onCreate: SDL makes its
@@ -406,6 +409,11 @@ public class XgActivity extends SDLActivity {
         if (devEnv != null) {
             args.add("--env");
             args.add(devEnv);
+        }
+        String start = engineStart.getAndSet(null);
+        if (start != null) {
+            args.add("--extra-start");
+            args.add(start);
         }
         try {
             String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -756,6 +764,11 @@ public class XgActivity extends SDLActivity {
     }
 
     // ---- the game's menu (port/src/system/android.c) ---------------------------------
+
+    // A readable file from getArguments can still fail the game's full disc check.
+    public void noDiscAtStart() {
+        if (devDiscsDir == null) startedWithoutDisc = true;
+    }
 
     public void chooseDiscFolder() {
         runOnUiThread(this::pickDiscFolder);
@@ -1261,8 +1274,14 @@ public class XgActivity extends SDLActivity {
     // as the other actions: the game thread calls this on the game's own stack, where a call
     // into a native method with object arguments (Log, Binder) fails ART's JNI checks.
     public void restartApp() {
+        restartApp(null);
+    }
+
+    public void restartApp(String start) {
         runOnUiThread(() -> {
             Intent again = new Intent(getIntent());
+            engineStart.set(null);
+            EngineStart.put(prefs(), again, start);
             again.removeExtra("discs-picker");
             again.removeExtra("pack-dir");
             again.removeExtra("test-background");
@@ -1537,6 +1556,12 @@ public class XgActivity extends SDLActivity {
     private static final java.util.Comparator<String> BY_NAME =
         java.util.Comparator.comparing((String s) -> s.toLowerCase(Locale.ROOT)).thenComparing(s -> s);
 
+    // Keep an unreadable image in the setup list, but never give it a descriptor or use it for boot.
+    private static void unreadableImage(ArrayList<String> args, String name) {
+        args.add("--unreadable-image");
+        args.add(name);
+    }
+
     /** As scan, from a folder the app reads directly (tests: its own storage). */
     private void scanFiles(File folder, String prefix, int depth, ArrayList<String> args, FoundBios found) {
         File[] files = folder.listFiles();
@@ -1562,11 +1587,12 @@ public class XgActivity extends SDLActivity {
             if (!image || args == null) {
                 continue;
             }
-            try {
-                ParcelFileDescriptor pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+            try (ParcelFileDescriptor pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)) {
+                int fd = pfd.detachFd();
                 args.add("--image");
-                args.add(pfd.detachFd() + ":" + prefix + f.getName());
+                args.add(fd + ":" + prefix + f.getName());
             } catch (Exception e) {
+                unreadableImage(args, prefix + f.getName());
                 Log.w(TAG, "discs: " + f + ": " + e);
             }
         }
@@ -1598,18 +1624,20 @@ public class XgActivity extends SDLActivity {
             while (c != null && c.moveToNext()) {
                 String name = c.getString(1);
                 if (hidden(name)) {
-                    if (args != null && isImageName(name.toLowerCase(Locale.ROOT))) {
+                    if (args != null && name != null && isImageName(name.toLowerCase(Locale.ROOT))) {
                         Log.i(TAG, "disc folder: " + prefix + name + " left out (a hidden file)");
                     }
                     continue;
                 }
-                rows.add(new Row(c.getString(0), name, c.getString(2), c.isNull(3) ? 0 : c.getLong(3)));
+                rows.add(new Row(c.getString(0), name, c.getString(2), c.isNull(3) ? -1 : c.getLong(3)));
             }
         } catch (Exception e) {
             Log.w(TAG, "disc folder: " + e);
         }
         rows.sort((a, b) -> BY_NAME.compare(a.name, b.name));
         for (Row row : rows) {
+            String lower = row.name.toLowerCase(Locale.ROOT);
+            boolean image = args != null && isImageName(lower) && (row.size < 0 || row.size >= 100_000_000L);
             try {
                 if (Document.MIME_TYPE_DIR.equals(row.mime)) {
                     if (depth < 1) {
@@ -1617,24 +1645,27 @@ public class XgActivity extends SDLActivity {
                     }
                     continue;
                 }
-                String lower = row.name.toLowerCase(Locale.ROOT);
-                boolean image = isImageName(lower) && row.size >= 100_000_000L;
                 boolean bios = lower.endsWith(".bin") && row.size == BIOS_SIZE;
                 if (bios && found.name == null) {
                     found.doc = DocumentsContract.buildDocumentUriUsingTree(tree, row.id);
                     found.name = prefix + row.name;
                 }
-                if (!image || args == null) {
-                    continue;
+                if (!image) continue;
+                try (ParcelFileDescriptor pfd = cr.openFileDescriptor(
+                         DocumentsContract.buildDocumentUriUsingTree(tree, row.id), "r")) {
+                    if (pfd == null) {
+                        unreadableImage(args, prefix + row.name);
+                        continue;
+                    }
+                    // Some providers omit COLUMN_SIZE but do supply a size on the opened file.
+                    long size = row.size < 0 ? pfd.getStatSize() : row.size;
+                    if (size >= 0 && size < 100_000_000L) continue;
+                    int fd = pfd.detachFd();
+                    args.add("--image");
+                    args.add(fd + ":" + prefix + row.name);
                 }
-                ParcelFileDescriptor pfd = cr.openFileDescriptor(DocumentsContract.buildDocumentUriUsingTree(tree, row.id),
-                                                                 "r");
-                if (pfd == null) {
-                    continue;
-                }
-                args.add("--image");
-                args.add(pfd.detachFd() + ":" + prefix + row.name);
             } catch (Exception e) {
+                if (image) unreadableImage(args, prefix + row.name);
                 Log.w(TAG, "disc folder: " + prefix + row.name + ": " + e);
             }
         }

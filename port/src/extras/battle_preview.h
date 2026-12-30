@@ -25,6 +25,9 @@ int xgBattlePreviewInfo(XgBattlePreview *preview, int slot, int out[8]);
 // A party slot's loaded command entries (38 on foot, 41 on a Gear): attack
 // type and attack flags; the count, 0 for no party slot.
 int xgBattlePreviewCommands(XgBattlePreview *preview, int slot, int types[41], int flags[41]);
+// Timing survey only, on a fresh preview destroyed immediately afterwards.
+// Returns the end frame, zero if still running or -1 on error.
+int xgBattlePreviewTime(XgBattlePreview *preview, int command, int full, int limit);
 void xgBattlePreviewDestroy(XgBattlePreview *preview);
 int xgBattlePreviewStep(XgBattlePreview *preview, int ticks);
 XgVgpu *xgBattlePreviewGpu(XgBattlePreview *preview);

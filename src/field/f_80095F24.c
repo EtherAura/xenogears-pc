@@ -1,6 +1,7 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "field/field.h"
+#include "pc_pad.h"
 
 /* main: Noah pKernelGameState */
 extern GameState* pKernelGameState;
@@ -24,6 +25,9 @@ void OP_ADD_GOLD(void) {
     if (gold > 9999999) {
         gold = 9999999;
     }
+#ifdef PLATFORM_PC
+    if (gold > pKernelGameState->m1924_gold) pcRumblePickup();
+#endif
     pKernelGameState->m1924_gold = gold;
     pCurrentFieldScriptActor->mCC_scriptPC += 3;
 }

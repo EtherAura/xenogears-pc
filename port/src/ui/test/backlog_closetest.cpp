@@ -16,6 +16,19 @@ int main() {
     assert(io.Fonts->Build());
 
     State state;
+    assert(!switchLanguage(state, true, true) && !state.alternate);
+    assert(!switchLanguage(state, false, true));
+    assert(switchLanguage(state, true, true) && state.alternate);
+    for (int i = 0; i < 60; i++) assert(!switchLanguage(state, true, true) && state.alternate);
+    assert(!switchLanguage(state, false, true));
+    assert(switchLanguage(state, true, true) && !state.alternate);
+    assert(!switchLanguage(state, false, true));
+    assert(switchLanguage(state, true, true) && state.alternate);
+    state = {}; // Close on the alternate, reopen with Triangle held.
+    assert(!switchLanguage(state, true, true) && !state.alternate);
+    assert(!switchLanguage(state, false, false));
+    assert(!switchLanguage(state, true, false) && !state.alternate);
+
     auto frame = [&](bool chord = false) {
         ImGui::NewFrame();
         const bool close = requested(state, chord);

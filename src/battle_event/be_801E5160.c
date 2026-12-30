@@ -601,6 +601,7 @@ u8 battleEvent_DisplayDialog(u16 msg, u8 portrait, u16 flags) {
     x = battleEventVar0->m7F6_dialogParams[0];
     y = battleEventVar0->m7F6_dialogParams[1];
 #ifdef PLATFORM_PC
+    s32 extra = 0;
     if (pcGameTextOn && battleEventVar0->m802_dialogBoxInitialized == 0) {
         u16* params = battleEventVar0->m7F6_dialogParams;
         u16 windowFlags = flags ? flags : params[4];
@@ -617,13 +618,22 @@ u8 battleEvent_DisplayDialog(u16 msg, u8 portrait, u16 flags) {
             params[2] = (units + 2) / 3;
             params[3] = rows;
         }
+        if (pcGameTextBoxWidth && !(windowFlags & 8)) {
+            s32 units = params[2] * (pcPerfectWorks(PW_BATTLE_DIALOGUE) ? 1 : 3);
+            s32 limit = face ? 52 : 63;
+            s32 wanted = pcGameTextBoxWidth(battleEventVarDialogueBundle, msg, units | 1, limit, 1);
+            if (wanted > (units | 1)) {
+                extra = wanted - units;
+                s32 right = 308 - (wanted * 4 + 24 + face);
+                if (x != 0x7FFF) x = x > right ? right : x < 12 ? 12 : x;
+            }
+        }
     }
     /* Perfect Works' battle scripts give the width in 4-pixel text units, not 12-pixel ones */
-    if (pcPerfectWorks(PW_BATTLE_DIALOGUE)) {
-        width = battleEventVar0->m7F6_dialogParams[2] * 4 + 0x18;
-    } else
-#endif
+    width = battleEventVar0->m7F6_dialogParams[2] * (pcPerfectWorks(PW_BATTLE_DIALOGUE) ? 4 : 12) + 0x18 + extra * 4;
+#else
     width = battleEventVar0->m7F6_dialogParams[2] * 12 + 0x18;
+#endif
     if ((u16)flags == 0) {
         flags = battleEventVar0->m7F6_dialogParams[4];
     }
@@ -660,6 +670,17 @@ u8 battleEvent_DisplayDialog(u16 msg, u8 portrait, u16 flags) {
             if (battleEventVar0->m7F6_dialogParams[0] == 0x7FFF) {
                 x = 0xA0 - (width >> 1);
             }
+#ifdef PLATFORM_PC
+            if (showPortrait) battleDialogLoadPortrait(portrait, flags, x, y, width);
+            allocateAndSetupBattleDialogWindow(0, x, y, width, height, ((u16)flags >> 4 ^ 1) & 1, 1);
+            /* The opening adds 32 pixels per frame. Start with the extra
+             * width so the final step and the first letter keep their frame. */
+            if (extra && !(flags & 0x10)) battleDialogWindows2[0]->m8_currentWidth = extra * 4;
+            while (!battleVar1->mBF_isDialogWindowInitialized3[0]) {
+                battleRenderDebugAndMain();
+            }
+            if (showPortrait) {
+#else
             if (!showPortrait) {
                 allocateAndSetupBattleDialogWindow(0, x, y, width, height, ((u16)flags >> 4 ^ 1) & 1, 1);
                 while (!battleVar1->mBF_isDialogWindowInitialized3[0]) {
@@ -671,6 +692,7 @@ u8 battleEvent_DisplayDialog(u16 msg, u8 portrait, u16 flags) {
                 while (!battleVar1->mBF_isDialogWindowInitialized3[0]) {
                     battleRenderDebugAndMain();
                 }
+#endif
                 battleVar1->mC8_dialogPortrait = 1;
                 if (!(flags & 1)) {
                     x += 0x40;
@@ -680,12 +702,13 @@ u8 battleEvent_DisplayDialog(u16 msg, u8 portrait, u16 flags) {
         battleDialogWindowY2 = y + 8;
         battleDialogWindowX2 = x + 0xC;
 #ifdef PLATFORM_PC
-        if (pcPerfectWorks(PW_BATTLE_DIALOGUE)) {
-            SETUP_WINDOW_SIZE2(battleEventVar1, 0x380, 0x100, battleDialogWindowX2, battleDialogWindowY2,
-                               battleEventVar0->m7F6_dialogParams[2], battleEventVar0->m7F6_dialogParams[3]);
-        } else
-#endif
+        s32 units = battleEventVar0->m7F6_dialogParams[2] * (pcPerfectWorks(PW_BATTLE_DIALOGUE) ? 1 : 3);
+        SETUP_WINDOW_SIZE2(battleEventVar1, 0x380, 0x100, battleDialogWindowX2, battleDialogWindowY2,
+                           units + extra, battleEventVar0->m7F6_dialogParams[3]);
+        if (extra) battleEventVar1->mA_width1 = units | 1; /* original printer clock */
+#else
         SETUP_WINDOW_SIZE2(battleEventVar1, 0x380, 0x100, battleDialogWindowX2, battleDialogWindowY2, battleEventVar0->m7F6_dialogParams[2] * 3, battleEventVar0->m7F6_dialogParams[3]);
+#endif
         ((u8*)&battleEventVar1->m48_textTile[1])[0] = 4;
         battleEventVar1->m10_flags |= 2;
         resetDialogWindow18(battleEventVar1);
@@ -704,16 +727,22 @@ u8 battleEvent_DisplayDialog(u16 msg, u8 portrait, u16 flags) {
         battleRenderDebugAndMain();
     }
     if (battleEventVar1->m10_flags & 8) {
-        if (!(flags & 8)) {
 #ifdef PLATFORM_PC
-            /* Perfect Works' arrow, as the field's dialogues place it: 2 pixels left, 1 up */
+        if (!(flags & 8)) {
+            s32 sx = battleEventVar1->m0_cursorX * 4 + battleDialogWindowX2;
+            s32 sy = battleEventVar1->m2_cursorLine * 14 + battleDialogWindowY2;
+            if (pcGameTextLiveArrow) pcGameTextLiveArrow(battleEventVar1, &sx, &sy);
             if (pcPerfectWorks(PW_BATTLE_DIALOGUE)) {
-                setupBattleDialogCursorSpritePoly(battleEventVar1->m0_cursorX * 4 + battleDialogWindowX2,
-                                                  battleEventVar1->m2_cursorLine * 14 + battleDialogWindowY2 + 4);
-            } else
-#endif
+                setupBattleDialogCursorSpritePoly(sx, sy + 4);
+            } else {
+                setupBattleDialogCursorSpritePoly(sx + 2, sy + 5);
+            }
+        }
+#else
+        if (!(flags & 8)) {
             setupBattleDialogCursorSpritePoly(battleEventVar1->m0_cursorX * 4 + battleDialogWindowX2 + 2, battleEventVar1->m2_cursorLine * 14 + battleDialogWindowY2 + 5);
         }
+#endif
         battleVar1->mCF_isWaitingForInput = 1;
 #ifdef PLATFORM_PC
         /* The auto-advance setting (off by default) presses for the page. */

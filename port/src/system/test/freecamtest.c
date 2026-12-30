@@ -502,7 +502,105 @@ static int motionFrame(int ticks, float input, int consumeTurn) {
     return consumeTurn ? pcWorldCameraTurn() : 0;
 }
 
+/* xg-jlq58: a held L1/R1 rotates 1/64 of a turn per native step. In
+ * Lahan the view alternated between radii 748.76 and 747.86 at 60 Hz. */
+static void testOrbit(void) {
+    double radius = 748.76 * 65536;
+    VECTOR at = {-117 * 65536, -32 * 65536, 155 * 65536, 0};
+    fieldSceneState.mB4_cameraInterpolationMode = 0;
+    for (int sign = -1; sign <= 1; sign += 2) {
+        double dx = radius * (cos(M_PI / 32) - 1), dz = sign * radius * sin(M_PI / 32);
+        for (int n = 1; n <= 6; n++) {
+            for (int k = 1; k <= n; k++) {
+                VECTOR eye = {at.vx + lround(radius + dx * k / n), -465 * 65536, at.vz + lround(dz * k / n), 0};
+                fieldSceneState.m0_cameraEye = eye;
+                fieldSceneState.m10_cameraAt = at;
+                pcFieldDrawOrbit(&eye, &at, dx, dz, k, n);
+                CHECK(fabs(hypot(eye.vx - at.vx, eye.vz - at.vz) - radius) < 2);
+                CHECK(eye.vy == -465 * 65536);
+                if (k == n) CHECK(!memcmp(&eye, &fieldSceneState.m0_cameraEye, sizeof eye));
+            }
+        }
+    }
+    VECTOR eye = {at.vx + 929 * 65536, -465 * 65536, at.vz, 0};
+    fieldSceneState.m0_cameraEye = eye;
+    pcFieldDrawOrbit(&eye, &at, 0, 0, 1, 2); /* stationary follow, stick only */
+    CHECK(!memcmp(&eye, &fieldSceneState.m0_cameraEye, sizeof eye));
+    pcFieldDrawOrbit(&eye, &at, 0, radius, 1, 2); /* cut */
+    CHECK(!memcmp(&eye, &fieldSceneState.m0_cameraEye, sizeof eye));
+    fieldSceneState.mB4_cameraInterpolationMode = 1;
+    pcFieldDrawOrbit(&eye, &at, 0, radius / 10, 1, 2); /* scripted shot */
+    CHECK(!memcmp(&eye, &fieldSceneState.m0_cameraEye, sizeof eye));
+    fieldSceneState.mB4_cameraInterpolationMode = 0;
+}
+
+/* Holding the stick and rotating around a motionless target must keep
+ * its projection still. The integer GTE translation stays eye-relative. */
+static void testTurnCentre(void) {
+    const VECTOR at = {-117 * 65536, -32 * 65536, 155 * 65536, 0}, up = {0, 4096 * 65536, 0, 0};
+    const double turns[] = {0.12, 0.5, 1, -0.25, -1};
+    for (size_t j = 0; j < SDL_arraysize(turns); j++) {
+        double peak = 0;
+        for (int k = 1; k <= 150; k++) {
+            double a = turns[j] * TURN_SPEED * k / 60;
+            VECTOR eye = {at.vx + lround(929 * 65536 * cos(a)), -465 * 65536, at.vz + lround(929 * 65536 * sin(a)), 0};
+            MATRIX view = {0};
+            double t[3] = {0};
+            CHECK(pcFieldLookAtPrecise(&view, t, &eye, &at, &up));
+            double depth = 3.0 / 65536 * hypot(hypot(at.vx - eye.vx, at.vz - eye.vz), at.vy - eye.vy);
+            for (int r = 0; r < 3; r++) {
+                const s16* m = view.m[r];
+                double factor = 3.0 / (65536 * 4096);
+                double origin = ((double)m[0] * eye.vx + (double)m[1] * eye.vy + (double)m[2] * eye.vz) * factor;
+                CHECK(view.t[r] == lround(-origin));
+                double point = ((double)m[0] * at.vx + (double)m[1] * at.vy + (double)m[2] * at.vz) * factor + t[r];
+                peak = fmax(peak, fabs(point - (r == 2 ? depth : 0)));
+            }
+        }
+        CHECK(peak < 1e-8);
+    }
+}
+
+/* Two successive views of the same point in the scripted approach to
+ * Citan's house. Projecting only the camera's fractional translation made
+ * this point travel 1.560 pixels horizontally instead of 1.676. */
+static void testScriptedSweep(void) {
+    const VECTOR eye[] = {{-28378885, -21755538, 126478329, 0}, {-26905672, -21755538, 127065570, 0}};
+    const VECTOR at = {-5314333, -22169069, -34624363, 0}, up = {0, 4096 * 65536, 0, 0};
+    const MATRIX object = {{{0, 0, -4096}, {0, 4096, 0}, {4096, 0, 0}}, {72, 65387, 504}};
+    const MATRIX proj[] = {
+        {{{-1740, 0, 12165}, {-30, 12288, -3}, {-12165, -30, -1740}}, {-894, 559, 4447}},
+        {{{-1626, 0, 12180}, {-30, 12288, -3}, {-12180, -30, -1626}}, {-866, 559, 4456}},
+    };
+    const double pt[] = {-561, 0, 288};
+    /* Full-precision projections of world point (-216, -149, -57). */
+    const double x[] = {185.669082824, 187.344668188}, y[] = {184.310246883, 184.079234402};
+    for (int i = 0; i < 2; i++) {
+        MATRIX world = {0};
+        double t[3], view[3][4], delta[3][4], p[3];
+        CHECK(pcFieldLookAtPrecise(&world, t, &eye[i], &at, &up));
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++) world.m[r][c] *= 3;
+        CHECK(pcFieldObjectView(view, &world, &eye[i], &at, &up));
+        pcFieldObjectDelta(delta, view, &object, &proj[i]);
+        for (int r = 0; r < 3; r++) {
+            p[r] = proj[i].t[r] + delta[r][3];
+            for (int c = 0; c < 3; c++) p[r] += pt[c] * (proj[i].m[r][c] / 4096.0 + delta[r][c]);
+        }
+        CHECK(fabs(160 + 768 * p[0] / p[2] - x[i]) < 1e-8);
+        CHECK(fabs(112 + 768 * p[1] / p[2] - y[i]) < 1e-8);
+        world.t[0]++;
+        CHECK(!pcFieldObjectView(view, &world, &eye[i], &at, &up));
+        world.t[0]--;
+        world.m[1][1] /= 2;
+        CHECK(!pcFieldObjectView(view, &world, &eye[i], &at, &up));
+    }
+}
+
 static void testMotion(void) {
+    testOrbit();
+    testScriptedSweep();
+    testTurnCentre();
     struct Sample { double turn, tilt, zoom; int world; } sample[20];
     CHECK(TURN_SPEED == 2.2 && TILT_SPEED == 1.1 && ZOOM_SPEED == 0.9);
     const double units = TURN_SPEED * 4096 / (60 * 2 * M_PI);

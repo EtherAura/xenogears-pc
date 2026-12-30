@@ -175,12 +175,29 @@ static void ready() {
 static void together() {
     open(ENGINE_ENHANCED);
     EXPECT(to("Effects") && value("Effects", "Off"));
+    const char* names[] = {"Off", "Subtle", "Medium", "Strong"};
+    const int focus[] = {0, 2, 3, 3}, particles[] = {0, 0, 1, 2}, sheen[] = {0, 0, 0, 1};
     for (int level = 1; level < 4; level++) {
-        EXPECT(right() == PHOTO_REDRAW && says("Changed") && tried.size() == std::size(allEffects));
-        for (const char* effect : allEffects)
-            EXPECT(tried[effect] == (strcmp(effect, "vignette") ? level : level == 3 ? 2 : 1));
+        EXPECT(right() == PHOTO_REDRAW && says("Changed"));
+        EXPECT(value("Effects", names[level]));
+        for (const char* effect : allEffects) {
+            int expected = level;
+            if (!strcmp(effect, "depth_of_field") || !strcmp(effect, "tilt_shift")) expected = focus[level];
+            if (!strcmp(effect, "particles")) expected = particles[level];
+            if (!strcmp(effect, "metal_sheen")) expected = sheen[level];
+            EXPECT(now(effect) == expected);
+            EXPECT(sceneLevelSetting(effect) == 0); // the photo never changes the player's settings
+        }
     }
     EXPECT(value("Effects", "Strong") && right() == PHOTO_REDRAW && asSet());
+    // An existing Enhanced setup opens on Medium and can return there without saving an override.
+    for (const char* effect : allEffects) set[effect] = allEffectsSets(effect, 2);
+    open(ENGINE_ENHANCED);
+    EXPECT(to("Effects") && value("Effects", "Medium"));
+    EXPECT(left() == PHOTO_REDRAW && value("Effects", "Subtle"));
+    EXPECT(right() == PHOTO_REDRAW && value("Effects", "Medium") && asSet());
+    EXPECT(right() == PHOTO_REDRAW && value("Effects", "Strong"));
+    for (const char* effect : allEffects) set[effect] = 0;
     // From levels that differ: off.
     set["glow"] = 2;
     open(ENGINE_ENHANCED);

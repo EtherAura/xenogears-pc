@@ -1,7 +1,23 @@
 #ifndef PORT_SYSTEM_WINFILE_H
 #define PORT_SYSTEM_WINFILE_H
 
+#include <errno.h>
 #include <string.h>
+
+/* Keep the same error classes as _wopen for a failed lock, flush or move. */
+static inline int writeWindowsError(DWORD error) {
+    switch (error) {
+    case ERROR_ACCESS_DENIED: return EACCES;
+    case ERROR_WRITE_PROTECT: return EROFS;
+    case ERROR_DISK_FULL:
+    case ERROR_HANDLE_DISK_FULL: return ENOSPC;
+    case ERROR_FILENAME_EXCED_RANGE: return ENAMETOOLONG;
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION:
+    case ERROR_USER_MAPPED_FILE: return EBUSY;
+    default: return EIO;
+    }
+}
 
 /* Windows file names and moves for filewrite.h. The test supplies these
  * calls on other systems too. */
@@ -38,7 +54,7 @@ static inline wchar_t* writeWidePath(const char* path) {
 
 static inline int writeMove(const char* from, const char* to, DWORD flags) {
     wchar_t *src = writeWidePath(from), *dest = writeWidePath(to);
-    int ok = 0;
+    int ok = 0, moveError = EINVAL;
     /* A scanner or another copy may temporarily have the file open
      * without delete sharing. Never change the no-replace flag on retry. */
     unsigned waited = 0, delay = 10;
@@ -50,6 +66,7 @@ static inline int writeMove(const char* from, const char* to, DWORD flags) {
         DWORD error = GetLastError();
         if (waited >= 1000 || (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION &&
                                error != ERROR_ACCESS_DENIED && error != ERROR_USER_MAPPED_FILE)) {
+            moveError = writeWindowsError(error);
             SDL_SetError("cannot move file (Windows error %lu)", (unsigned long)error);
             break;
         }
@@ -60,6 +77,7 @@ static inline int writeMove(const char* from, const char* to, DWORD flags) {
     }
     SDL_free(src);
     SDL_free(dest);
+    if (!ok) errno = moveError;
     return ok;
 }
 #endif

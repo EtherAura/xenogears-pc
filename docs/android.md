@@ -93,6 +93,19 @@ map also uses the right stick. The Enhanced engine
 supports the free camera in fields and adds an eye button when you enable
 **First-person look**. Tap the eye to enter or leave that view.
 
+To add **Fast forward**, set **Controls → Touch pad** to **On** or
+**Automatic** and open **Customize buttons**. Choose **Shortcut position**
+10 and set **Shortcut action** to **Fast forward**. Tap the four squares
+at the top, then **Fast**. Tap **Fast** again to return to normal speed.
+The shortcut uses the same speeds as the keyboard toggle, and online play
+stays at 1×.
+
+In **Customize buttons**, choose another shortcut position to change its
+action, or use **Button position** and **Button action** to change a game
+button. Choosing an action already in use swaps the two positions. **Off**
+hides the button. **Reset touch buttons** restores the original button
+assignments and shortcuts.
+
 Turn on **Photo mode** under **F1 → Camera → View** to add a **Photo**
 button to the touch pad's hotkeys row (tap the four-squares button at the
 top center to open it), or hold **Select** and press **Circle** on a controller. Tap it

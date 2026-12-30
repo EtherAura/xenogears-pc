@@ -23,7 +23,7 @@ union SDL_Event;
 
 /* ui/menu.cpp: opening, closing and running the menu (system/pad.c, touch.c,
  * backlog.c) */
-void uiRequestToggle(void);             /* F1, gamepad Guide or L3+R3, the touch pad's menu button */
+void uiRequestToggle(void);             /* F1, the controller shortcut or the touch menu button */
 void uiRequestExtras(const char* viewer); /* copy a page id for the next vblank, keeping F1's place.
                                            * Ignored while open, online or without an id. */
 void portRequestExtras(void);             /* Cancel from the kernel menu opened by Extras */
@@ -50,7 +50,7 @@ void titleCardDrop(void);
 int titleCardShown(void);
 
 /* ui/menu.cpp: how the player plays now (a controller connected counts until a
- * key is pressed), for a text that names a control (system/startnotes.c). */
+ * key is pressed), for text that names a control. */
 enum { UI_INPUT_KEYS, UI_INPUT_PAD, UI_INPUT_TOUCH };
 int uiPlayerInput(void);
 

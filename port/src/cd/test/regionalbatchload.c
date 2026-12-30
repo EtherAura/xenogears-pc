@@ -194,6 +194,7 @@ static void setup(void) {
         snprintf(s->path, sizeof(s->path), "jp%d.bin", d + 1);
     }
     initialized = 1;
+    settled = 1;
     battle = 1;
 }
 

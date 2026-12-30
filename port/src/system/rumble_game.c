@@ -4,6 +4,7 @@
  *
  * The enhanced mode (vibration=enhanced) authors, for pad 1 (levels of the
  * large and small motors, 0..1, before vibration_strength; vblanks):
+ *   pickup         a light tap for an item or gold received in the field
  *   hit taken      a party member's HP damage as its number appears
  *                  (createDamageDisplayIfValid, src/battle/b_800BD1FC.c):
  *                  large 0.35..0.8, small 0.25..0.45 by the damage's share of
@@ -191,6 +192,12 @@ static void soundEffect(const SoundTrack* t, int track) {
     case 8: /* OP_OPEN_DOOR and OP_CLOSE_DOOR */
         rumbleAdd(0.10f * gain, 0.23f * gain, 0, 1, 3, "door");
         break;
+    case 0xE7: /* Lahan attack: the shot, before its two echoes */
+    case 0xC1: /* The burst starts 0xC1 and 0xC2 together. Follow just its onset. */
+        if ((fieldMapNumber & 0xFFF) != 2) break;
+        if (id == 0xC1) gain = clamp01((float)t->m76_volume / 0x2000);
+        rumbleAdd(0.23f * gain, 0.46f * gain, 0, 1, 5, "gunshot");
+        break;
     case 0x26: /* Also used for comic emphasis in field 314. */
     case 0x52: /* Billy's shots in fields 297 and 332 */
         if (id == 0x26 && (fieldMapNumber & 0xFFF) == 314) break;
@@ -232,6 +239,13 @@ void rumbleGameKeyOn(unsigned int voices) {
             soundEffect(t, i);
         }
     }
+}
+
+/* On the award itself, even when the item's message is hidden. The
+ * pickup chime also plays without an award and must not add a second tap. */
+void pcRumblePickup(void) {
+    if (rumbleMode() == RUMBLE_ENHANCED && !pcPhotoDrawing())
+        rumbleAdd(0.14f, 0.42f, 0, 2, 5, "pickup");
 }
 
 /* The game shows HP damage (type 0, 5, 7 or 8) of value on an entity. */

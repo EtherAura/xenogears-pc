@@ -14,7 +14,7 @@
  * (stateportable.c ownPath has where; XG_STATE_SCHEMA names another file, or
  * "none"). Without one a slot is not saved (the note says why), unless the
  * build has portable slots off (port/CMakeLists.txt XG_PORTABLE_SLOTS: its
- * slots save as before and load only in this build). It is read at the first
+ * slots save as before and load only in this build). It is parsed at the first
  * portable save or conversion (about 50 ms) and kept, after checking that it
  * describes this executable: the identity of the image it was read from
  * (statefile.h stateImageId, the same before and after the debug information
@@ -39,6 +39,10 @@ extern "C" {
  * a schema file. A file's presence only, looked for once; call it on the main
  * thread before a save's worker runs. */
 int statePortableOn(void);
+
+/* Keep this process's copy before setup or an update can replace the installed
+ * file. Call once on the main thread after SDL starts, before any slot work. */
+void statePortablePin(void);
 
 /* This build's schema, read at the first call and kept (statePortableOn was called before, on the main thread);
  * NULL with why (none here, or not this executable's). */

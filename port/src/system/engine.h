@@ -10,6 +10,12 @@
 #ifndef XG_ENGINE_H
 #define XG_ENGINE_H
 
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__FreeBSD__)
+#define EXEC_RESTART 1
+#else
+#define EXEC_RESTART 0
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -76,12 +82,25 @@ int engineRestartSetup(void);
 void engineForgetDisc(void);
 
 /* The end of a quit that starts something (quit.c, once the rest has shut down): an update's
- * executable (update/update_install.c, through quitAndStart) or what engineRestart and its kin chose. Start
- * exe with the carry list and do not wait; the caller then ends. The new process (XG_WAIT_FOR_PID)
- * waits for this one to be gone, engineWaitForStarter at the top of main, so the exit handlers'
- * writes (the memory cards, settings.ini, a save state) are done before it reads anything. Android:
- * the app again (androidRestart), called once the exit handlers have run. 1 when it started. */
+ * executable (update/update_install.c, through quitAndStart) or what engineRestart and its kin chose.
+ * On Linux and FreeBSD, this prepares the executable, carry-list arguments and environment (without
+ * XG_WAIT_FOR_PID), and an atexit handler registered by engineInit replaces the running process with
+ * execve once the rest of the exit handlers finish so the shell or launcher keeps waiting on the same
+ * process. On Windows (no in-place exec) and macOS (a process that used the windowing system must not
+ * exec), this starts a new process with XG_WAIT_FOR_PID that waits in engineWaitForStarter for this
+ * one to end. Android calls androidRestart once the exit handlers have run. 1 when prepared/started. */
 int engineStartAfter(const char* exe);
+#if EXEC_RESTART
+/* Called by quit.c's watchdog when the exit handlers hang after engineStartAfter prepared a restart:
+ * on Linux and FreeBSD, replaces the process with execve right away instead of ending it. Returns
+ * only when nothing was prepared or execve failed. */
+void engineExecNow(void);
+#ifdef __linux__
+/* Linux: record that main enabled PR_SET_PTRACER_ANY (debug_attach=1), so execve clears it back to
+ * default before starting the next run. */
+void engineNotePtracer(void);
+#endif
+#endif
 void engineWaitForStarter(void);
 
 /* The other release (the US release's is the Japanese one, and the other way round): each part plays only

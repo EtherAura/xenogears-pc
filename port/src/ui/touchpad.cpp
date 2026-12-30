@@ -193,7 +193,8 @@ float level(int kind, int slot, bool on) {
 // pen, -2 ends.
 
 const float* strokes(char c, float* width) {
-    static const float A[] = {0.1f, 6, 2, 0, 3.9f, 6, -1, 0.9f, 4.1f, 3.1f, 4.1f, -2};
+    // Short flats keep the joins at sharp tips from growing long spikes.
+    static const float A[] = {0.1f, 6, 1.7f, 0, 2.3f, 0, 3.9f, 6, -1, 0.7f, 4.1f, 3.3f, 4.1f, -2};
     static const float C[] = {3.7f, 1.2f, 3.0f, 0.3f, 2, 0, 1.1f, 0.4f, 0.4f, 1.5f, 0.2f, 3, 0.4f, 4.5f, 1.1f, 5.6f,
                               2, 6, 3.0f, 5.7f, 3.7f, 4.8f, -2};
     static const float D[] = {0.3f, 0, 0.3f, 6, 1.9f, 6, 3.0f, 5.5f, 3.6f, 4.4f, 3.8f, 3, 3.6f, 1.6f, 3.0f, 0.5f,
@@ -211,22 +212,23 @@ const float* strokes(char c, float* width) {
     static const float S[] = {3.6f, 1.1f, 3.0f, 0.3f, 2, 0, 1, 0.3f, 0.4f, 1.2f, 0.7f, 2.2f, 1.6f, 2.8f, 2.6f, 3.2f,
                               3.4f, 3.8f, 3.6f, 4.8f, 3.0f, 5.7f, 2, 6, 1, 5.7f, 0.3f, 4.9f, -2};
     static const float T[] = {0.1f, 0, 3.9f, 0, -1, 2, 0, 2, 6, -2};
-    static const float V[] = {0.1f, 0, 2, 6, 3.9f, 0, -2};
-    static const float ONE[] = {1.0f, 1.3f, 2.3f, 0, 2.3f, 6, -2};
-    static const float TWO[] = {0.4f, 1.5f, 0.9f, 0.5f, 2, 0, 3.1f, 0.5f, 3.5f, 1.6f, 3.1f, 2.8f, 0.3f, 6, 3.8f, 6, -2};
+    static const float V[] = {0.1f, 0, 1.7f, 6, 2.3f, 6, 3.9f, 0, -2};
+    static const float ONE[] = {0.6f, 1.3f, 1.8f, 0, 2, 0, 2, 6, -1, 0.2f, 6, 3.8f, 6, -2};
+    static const float TWO[] = {0.4f, 1.5f, 0.9f, 0.5f, 2, 0, 3.1f, 0.5f, 3.5f, 1.6f, 3.1f, 2.8f,
+                                0.3f, 5.6f, 0.3f, 6, 3.8f, 6, -2};
     // Xbox's and Nintendo's letters (Button symbols): A B X Y, LB LT, VIEW MENU, ZL ZR, + and -.
     static const float B[] = {0.3f, 6, 0.3f, 0, 2.3f, 0, 3.3f, 0.4f, 3.6f, 1.4f, 3.2f, 2.5f, 2.2f, 3, 0.3f, 3, -1,
                               2.2f, 3, 3.4f, 3.5f, 3.8f, 4.6f, 3.4f, 5.6f, 2.3f, 6, 0.3f, 6, -2};
     static const float M[] = {0.3f, 6, 0.3f, 0, 2, 3.5f, 3.7f, 0, 3.7f, 6, -2};
     static const float N[] = {0.3f, 6, 0.3f, 0, 3.7f, 6, 3.7f, 0, -2};
     static const float U[] = {0.3f, 0, 0.3f, 4.5f, 0.9f, 5.6f, 2, 6, 3.1f, 5.6f, 3.7f, 4.5f, 3.7f, 0, -2};
-    static const float W[] = {0.1f, 0, 1.0f, 6, 2, 2.5f, 3.0f, 6, 3.9f, 0, -2};
+    static const float W[] = {0.1f, 0, 0.8f, 6, 1.2f, 6, 2, 2.5f, 2.8f, 6, 3.2f, 6, 3.9f, 0, -2};
     static const float X[] = {0.2f, 0, 3.8f, 6, -1, 3.8f, 0, 0.2f, 6, -2};
     static const float Y[] = {0.1f, 0, 2, 3, 3.9f, 0, -1, 2, 3, 2, 6, -2};
     static const float Z[] = {0.3f, 0, 3.7f, 0, 0.3f, 6, 3.7f, 6, -2};
     static const float PLUS[] = {0.4f, 3, 3.6f, 3, -1, 2, 1.4f, 2, 4.6f, -2};
     static const float MINUS[] = {0.4f, 3, 3.6f, 3, -2};
-    *width = c == 'I' ? 0.6f : 4;
+    *width = c == 'I' ? 0.9f : 4; // equal digit widths line up L1 with L2 and R1 with R2
     switch (c) {
     case 'A': return A;
     case 'B': return B;
@@ -272,27 +274,57 @@ float letteringWidth(const char* text) {
     return total - LETTER_GAP;
 }
 
-// A word of those letters, `height` high, centred on c.
+// The grid describes stroke centres. A bar extends half a stroke beyond
+// it, a stem ends flush and an angled join can reach further still.
+// Fit the visible ink (half way through the antialias fringe) to the
+// same cap line and baseline, with the same gap between neighbouring letters.
+void fitLetter(ImDrawList* d, int first, float x, float y, float w, float h) {
+    ImRect outer(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX), solid = outer;
+    for (int i = first; i < d->VtxBuffer.Size; ++i) {
+        const ImDrawVert& v = d->VtxBuffer[i];
+        outer.Add(v.pos);
+        if (v.col & IM_COL32_A_MASK) solid.Add(v.pos);
+    }
+    if (solid.IsInverted() || outer.GetWidth() <= 0 || outer.GetHeight() <= 0) return;
+    float left = (outer.Min.x + solid.Min.x) / 2, top = (outer.Min.y + solid.Min.y) / 2;
+    float sx = 2 * w / (outer.GetWidth() + solid.GetWidth());
+    float sy = 2 * h / (outer.GetHeight() + solid.GetHeight());
+    for (int i = first; i < d->VtxBuffer.Size; ++i) {
+        ImVec2& p = d->VtxBuffer[i].pos;
+        p = ImVec2(x + (p.x - left) * sx, y + (p.y - top) * sy);
+    }
+}
+
+// Snap the vertical edges of all letters in the word to the same pixel rows.
 void lettering(ImDrawList* d, ImVec2 c, float height, ImU32 col, const char* text) {
     float k = height / 6, thick = std::max(1.5f, height * 0.15f), width;
-    float x = c.x - letteringWidth(text) * k / 2, y = c.y - height / 2;
+    float x = c.x - letteringWidth(text) * k / 2;
+    float top = roundf(c.y - (height + thick) / 2), bottom = roundf(c.y + (height + thick) / 2);
+    const ImDrawListFlags flags = d->Flags;
+    d->Flags &= ~ImDrawListFlags_AntiAliasedLinesUseTex; // keep the fringe in the geometry at integer thickness too
     for (; *text != '\0'; text++, x += (width + LETTER_GAP) * k) {
         char ch = *text >= 'a' && *text <= 'z' ? (char)(*text - 'a' + 'A') : *text;
         const float* s = strokes(ch, &width);
         if (s == nullptr) continue;
+        int first = d->VtxBuffer.Size;
         ImVec2 pts[20];
         int n = 0;
         for (;; s += 2) {
             if (s[0] < 0) {
-                if (n > 1) d->AddPolyline(pts, n, col, 0, thick);
+                if (n > 1) {
+                    bool closed = pts[0].x == pts[n - 1].x && pts[0].y == pts[n - 1].y;
+                    d->AddPolyline(pts, n - int(closed), col, thick, closed ? ImDrawFlags_Closed : 0);
+                }
                 n = 0;
                 if (s[0] < -1.5f) break;
                 s -= 1; // the lift is one value, not a pair
                 continue;
             }
-            if (n < 20) pts[n++] = ImVec2(x + s[0] * k, y + s[1] * k);
+            if (n < 20) pts[n++] = ImVec2(x + s[0] * k, c.y + (s[1] - 3) * k);
         }
+        if (ch != '-' && ch != '+') fitLetter(d, first, x, top, width * k, bottom - top);
     }
+    d->Flags = flags;
 }
 
 // ---- the controls -------------------------------------------------------------------
@@ -473,29 +505,31 @@ void touchpadDraw(ImDrawList* d, float w, float h) {
         case TOUCH_CROSS:
         case TOUCH_CIRCLE:
         case TOUCH_SQUARE:
-        case TOUCH_TRIANGLE: {
-            float lit = roundPlate(pen, c, on);
-            // cross, circle, square, triangle: the bottom, right, left and top buttons
-            static const char* const letters[2][4] = {{"A", "B", "X", "Y"}, {"B", "A", "Y", "X"}};
-            if (family == 0) mark(d, c.kind, o, c.w / 2, ink(pen, lit), std::max(2.0f, 0.085f * c.w));
-            else lettering(d, o, c.w * 0.36f, ink(pen, lit), letters[family - 1][c.kind - TOUCH_CROSS]);
-            break;
-        }
+        case TOUCH_TRIANGLE:
         case TOUCH_L1:
         case TOUCH_L2:
         case TOUCH_R1:
-        case TOUCH_R2: {
-            static const char* const names[3][4] = {
-                {"L1", "L2", "R1", "R2"}, {"LB", "LT", "RB", "RT"}, {"L", "ZL", "R", "ZR"}};
-            float lit = boxPlate(pen, c, c.h * 0.36f, on);
-            lettering(d, o, c.h * 0.42f, ink(pen, lit), names[family][c.kind - TOUCH_L1]);
-            break;
-        }
+        case TOUCH_R2:
         case TOUCH_SELECT:
         case TOUCH_START: {
-            static const char* const names[3][2] = {{"SELECT", "START"}, {"VIEW", "MENU"}, {"-", "+"}};
-            float lit = boxPlate(pen, c, c.h / 2, on);
-            lettering(d, o, c.h * (family == 2 ? 0.5f : 0.34f), ink(pen, lit), names[family][c.kind - TOUCH_SELECT]);
+            // Keep the hit area's shape and put the assigned action's mark inside it.
+            float lit = c.kind <= TOUCH_TRIANGLE ? roundPlate(pen, c, on)
+                                                 : boxPlate(pen, c, c.h * (c.kind <= TOUCH_R2 ? 0.36f : 0.5f), on);
+            if (c.action <= TOUCH_TRIANGLE) {
+                static const char* const letters[2][4] = {{"A", "B", "X", "Y"}, {"B", "A", "Y", "X"}};
+                float size = std::min(c.w, c.h);
+                if (family == 0) mark(d, c.action, o, size / 2, ink(pen, lit), std::max(2.0f, 0.085f * size));
+                else lettering(d, o, size * 0.36f, ink(pen, lit), letters[family - 1][c.action - TOUCH_CROSS]);
+            } else if (c.action <= TOUCH_R2) {
+                static const char* const names[3][4] = {
+                    {"L1", "L2", "R1", "R2"}, {"LB", "LT", "RB", "RT"}, {"L", "ZL", "R", "ZR"}};
+                lettering(d, o, c.h * 0.42f, ink(pen, lit), names[family][c.action - TOUCH_L1]);
+            } else {
+                static const char* const names[3][2] = {{"SELECT", "START"}, {"VIEW", "MENU"}, {"-", "+"}};
+                const char* name = names[family][c.action - TOUCH_SELECT];
+                float height = std::min(c.h * (family == 2 ? 0.5f : 0.34f), c.w * 0.84f / letteringWidth(name) * 6);
+                lettering(d, o, height, ink(pen, lit), name);
+            }
             break;
         }
         case TOUCH_MENU: {

@@ -219,6 +219,15 @@ int stateFileWritePortable(const char* path, const StateHeader* h, const uint8_t
 int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
                         const StatePortable* portable, const StateHeader* exact, const uint8_t* exactBody, char* why,
                         size_t whySize);
+/* Short, path-free diagnostics shared by the slot, its lock and its schema.
+ * Keep these in why across cleanup. The game translates them in stateslots.c. */
+#define STATE_NO_SPACE "cannot write (no space left)"
+#define STATE_NO_ACCESS "cannot write (access denied)"
+#define STATE_READ_ONLY "cannot write (read-only drive)"
+#define STATE_IN_USE "cannot write (file in use)"
+#define STATE_PATH_LONG "the save path is too long"
+const char* stateWriteProblem(int error); /* NULL for an unclassified errno */
+
 /* The slot worker needs the actual packed header for its description,
  * and can give up a write while waiting for the disk at quit. */
 typedef struct {
@@ -365,7 +374,8 @@ int stateFileCheckStored(const char* path, char* why, size_t whySize);
 const char* stateDir(void);
 /* A slot's file: slot<n>.xgs, undo.xgs (STATE_UNDO). (stateslots.c keeps the state a
  * save replaced beside them: slot<n>.replaced.xgs.) 0 without a slots' folder, or when the name
- * does not fit out's size (out is then not to be used). */
+ * does not fit out's size (out is then not to be used). On failure, errno is
+ * ENAMETOOLONG for an overlong folder or file path and ENOENT without a folder. */
 int stateSlotPath(int slot, char* out, size_t size);
 
 /* The schemas portable slots were saved with, one per build, filed in the

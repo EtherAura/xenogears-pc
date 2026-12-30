@@ -8,7 +8,7 @@
 // The newest text at the bottom, where it opens. Up and Down scroll a line,
 // L1 and R1 (Page Up, Page Down) a page with one line of overlap, Home and End to either
 // end, the mouse wheel three lines; the cancel button, Esc, H or
-// Select+Square closes it.
+// Select+Square closes it. Triangle changes just this viewer's language.
 
 #include <math.h>
 #include <string.h>
@@ -26,6 +26,10 @@
 #include "menu.h"
 #include "skin.h"
 
+extern "C" {
+#include "system/gametext.h"
+}
+
 namespace menu {
 
 namespace {
@@ -41,7 +45,8 @@ struct {
     bool registered = false;
     std::vector<Item> items;
     backlog_scroll::State scroll;
-    backlog_close::State close;
+    backlog_close::State controls;
+    char primary[80], alternate[80];
     int drawnScroll = -1, drawnCount = -1, drawnW = 0, drawnH = 0;
     uint32_t drawnNewest = 0;
 } B;
@@ -109,7 +114,8 @@ bool pressed(ImGuiKey k) {
 void backlogOpened() {
     B.scroll = backlog_scroll::opened(B.scroll);
     B.drawnScroll = -1;
-    B.close = {};
+    B.controls = {};
+    gameTextDialogueSources(B.primary, B.alternate);
 }
 
 bool drawBacklog() {
@@ -123,7 +129,17 @@ bool drawBacklog() {
     h = std::min(h, TEX_H);
 
     ImFont* font = skin::dialogueFont();
-    int content = backlog_layout::layout(B.items, font, w, backlogCount(), backlogGet);
+    const bool triangle = padHeld("triangle") || ImGui::IsKeyDown(ImGuiKey_GamepadFaceUp);
+    const bool changed = backlog_close::switchLanguage(B.controls, triangle, B.alternate[0] != '\0');
+    backlog_layout::Anchor at;
+    if (changed) {
+        if (!B.scroll.follow) at = backlog_layout::anchor(B.items, B.scroll.offset);
+        B.drawnScroll = -1; // The two readings can have exactly the same dimensions.
+    }
+    int content = backlog_layout::layout(B.items, font, w, backlogCount(), [w](int index, BacklogEntry* e) {
+        return backlogRead(index, B.controls.alternate ? B.alternate : B.primary, w, e);
+    });
+    if (at.made) B.scroll.offset = backlog_layout::restore(B.items, at, B.scroll.offset);
     h = std::min(h, std::max(content, 3 * LINE)); // no taller than what it holds (the game is paused: it holds still)
     // The controls.
     backlog_scroll::Input input;
@@ -136,7 +152,7 @@ bool drawBacklog() {
     input.end = pressed(ImGuiKey_End);
     B.scroll = backlog_scroll::advance(B.scroll, content, h, input);
     const int scroll = B.scroll.offset;
-    const bool close = backlog_close::requested(B.close, padHeld("select") && padHeld("square"));
+    const bool close = backlog_close::requested(B.controls, padHeld("select") && padHeld("square"));
 
     uint32_t newest = B.items.empty() ? 0 : B.items.back().e.serial;
     if (scroll != B.drawnScroll || (int)B.items.size() != B.drawnCount || newest != B.drawnNewest || w != B.drawnW ||

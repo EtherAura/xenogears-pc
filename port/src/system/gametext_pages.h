@@ -18,13 +18,15 @@ extern "C" {
 typedef struct {
     uint16_t item; /* of the line */
     uint8_t row, x; /* x in units */
+    uint8_t hyphen; /* continuation after this letter: 1 regular, 2 short */
+    uint8_t outline; /* 1..4: pixel within x, plus one. Zero keeps the original bearing. */
 } SecondPlace;
 
 typedef struct {
     uint16_t first, count;    /* its places */
     uint16_t latin, japanese; /* letters to read, the blanks between them too */
     uint16_t waits;           /* the text's waits and closes before it */
-    uint8_t rows;
+    uint8_t rows, small; /* small: draw at two thirds of the usual size */
 } SecondPage;
 
 typedef struct {
@@ -34,12 +36,16 @@ typedef struct {
     int count; /* pages; 0: nothing to show */
     int waits; /* the text's waits and closes */
     int width; /* units */
+    int split; /* a break inside a word, even at a wide unmapped glyph */
     int cut;   /* words longer than a row, which go on in the next */
 } SecondPages;
 
 int gtPagesMake(const SecondLine* line, int width, int rows, SecondPages* out); /* out->count */
 /* As gtPagesMake, keeping the line breaks before the last `keepLines` inked lines (a choice's answers). */
 int gtPagesMakeChoices(const SecondLine* line, int width, int rows, int keepLines, SecondPages* out);
+
+/* Choose the size for a dialogue window. Keep already fitting pages as they were. */
+int gtPagesFit(const SecondLine* line, int width, int rows, int keepLines, SecondPages* out);
 
 /* How many pages only go on from the one before: the window had no more room. */
 int gtPagesTurned(const SecondPages* pages);

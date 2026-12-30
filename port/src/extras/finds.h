@@ -19,6 +19,14 @@ typedef struct {
     uint16_t items[XG_FIND_ITEMS]; /* category in the high byte, number in the low byte */
 } XgFind;
 
+/* Field inventory order (card/savecheck.c) to the XgBeastDrop category
+ * used by xgBeastItemName. Only the Gear categories have the same id. */
+static inline int xgFindItemCategory(uint16_t item) {
+    static const int category[] = {2, 0, 1, 3, 4};
+    unsigned kind = item >> 8;
+    return kind < 5 ? category[kind] : -1;
+}
+
 /* Read a room without executing it. Return the number written (up to max),
  * or -1 on error. Count each item command with unresolved contents or
  * marks once in *uncertain, if supplied. Gifts are already grouped. */

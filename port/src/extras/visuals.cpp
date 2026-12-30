@@ -1,6 +1,7 @@
 // Flat visual library. Each section opens a fresh private preview world.
 #include "bookmarks.h"
 #include "library.h"
+#include "search_pages.h"
 #include "ui/l10n.h"
 #include "ui/wrapped.h"
 #include "viewer.h"
@@ -39,6 +40,10 @@ const Section sections[] = {
     {"gallery", N_("Gallery"), 5, ""},
 };
 constexpr int count = sizeof(sections) / sizeof(*sections);
+const char* const descriptions[] = {
+    N_("Characters, poses and animation."), N_("Gear models, parts and animation."),
+    N_("Actors, arena and battle camera."), N_("Spells, effects and Gear trails."),
+    N_("Explore fields and the world map."), N_("Pictures, movies and story scenes.")};
 struct State {
     const Viewer* engines[6]{};
     int section = 0;
@@ -161,10 +166,6 @@ void draw(const Area& area) {
         endPane();
         if (S->index) {
             const Section& section = sections[S->section];
-            static const char* const descriptions[] = {
-                N_("Characters, poses and animation."), N_("Gear models, parts and animation."),
-                N_("Actors, arena and battle camera."), N_("Spells, effects and Gear trails."),
-                N_("Explore fields and the world map."), N_("Pictures, movies and story scenes.")};
             if (beginPane("##description", ImVec2(area.min.x, listMax.y + 12 * area.unit), area.max, nullptr, true)) {
                 ImGui::TextUnformatted(tr(section.name));
                 wrappedText("%s", tr(descriptions[section.engine]));
@@ -306,6 +307,15 @@ bool command(const char* cmd, const char* arg) { return viewerCommand(&viewer, c
 } // namespace
 XG_EXTRAS_VIEWER(viewer);
 namespace extras {
+void visualSearchLinks(std::vector<SearchLink>& links) {
+    for (const Section& s : sections) {
+        // The home already lists Gallery under Movies and pictures.
+        if (!strcmp(s.id, "gallery") || !registeredViewer(ids[s.engine])) continue;
+        links.push_back({std::string("visuals/") + s.id, N_("Visual library"), s.name, descriptions[s.engine],
+                         "media", {"visuals", {{"section", s.id}}}});
+    }
+}
+
 const char* visualFamily() { return S && !S->index ? ids[sections[S->section].engine] : ""; }
 const char* visualTitle() { return S && !S->index ? sections[S->section].name : N_("Visual library"); } // tr() where shown
 bool visualUsesTriangle() {

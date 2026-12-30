@@ -1834,6 +1834,7 @@ static void spriteIndexRead(void) {
     bad+=spritePosesRead();
     snprintf(path,sizeof(path),"%s/palettes.tsv",spriteRoot);
     if (packReaderOpen(&in,path)) {
+        enum { PART_PALETTE_CONFLICT = 0xFFFFu };
         char pline[4096];
         int lineNo = 0, truncated = 0, hasNul = 0;
         while (packReadLineStrict(&in,pline,sizeof(pline),&truncated,&hasNul)) {
@@ -1862,11 +1863,17 @@ static void spriteIndexRead(void) {
                 partPaletteSize = calloc(SPRITE_PARTS, sizeof(*partPaletteSize));
                 if (!partPalettes || !partPaletteSize) { free(partPalettes); free(partPaletteSize); partPalettes=NULL; partPaletteSize=NULL; break; }
             }
+            if (partPaletteSize[part] == PART_PALETTE_CONFLICT) {
+                fprintf(stderr,"sprite packs: %s:%d: conflicting duplicate palette for %s\n",path,lineNo,name);
+                ++bad; continue;
+            }
             const uint32_t* interned = ownedPaletteIntern(pal, palSz);
             if (!interned) continue;
             if (partPaletteSize[part] && (partPalettes[part] != interned || partPaletteSize[part] != (uint16_t)palSz)) {
                 fprintf(stderr,"sprite packs: %s:%d: conflicting duplicate palette for %s\n",path,lineNo,name);
-                partPalettes[part] = NULL; partPaletteSize[part] = 0;
+                partPalettes[part] = NULL;
+                partPaletteSize[part] = PART_PALETTE_CONFLICT;
+                --partPaletteCount;
                 ++bad; continue;
             }
             if (!partPaletteSize[part]) ++partPaletteCount;
@@ -1874,6 +1881,10 @@ static void spriteIndexRead(void) {
             partPaletteSize[part] = (uint16_t)palSz;
         }
         fclose(in.file);
+        if (partPaletteSize) {
+            for (int i = 0; i < spritePartCount; ++i)
+                if (partPaletteSize[i] == PART_PALETTE_CONFLICT) partPaletteSize[i] = 0;
+        }
     }
     snprintf(path,sizeof(path),"%s/npcs.tsv",spriteRoot);
     cap=0;

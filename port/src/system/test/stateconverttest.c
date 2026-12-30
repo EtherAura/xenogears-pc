@@ -3038,6 +3038,184 @@ static void securityHardeningChecks(void) {
         free(wj);
         free(rj);
     }
+
+    /* 7. Sprite bytecode stack relocation charges spend(), keeps per-block callee memos across actors,
+     *    and refuses a damaged heap with thousands of heavy actors promptly at MAX_WORK. */
+    {
+        static const char wJson[] =
+            "{\"version\":\"us\",\"sections\":{\"main.data\":[4096,4112]},"
+            "\"regions\":{\"heapArena\":[16384,540672]},"
+            "\"types\":{\"u8\":{\"k\":\"int\",\"size\":1,\"signed\":false},"
+            "\"s8\":{\"k\":\"int\",\"size\":1,\"signed\":true},"
+            "\"i\":{\"k\":\"int\",\"size\":4,\"signed\":true},"
+            "\"p\":{\"k\":\"ptr\",\"size\":8,\"fn\":false,\"to\":\"u8\"},"
+            "\"st\":{\"k\":\"arr\",\"of\":\"u8\",\"n\":16,\"size\":16},"
+            "\"item\":{\"k\":\"struct\",\"size\":16,\"name\":\"Item\",\"owner\":\"game\",\"fields\":["
+            "  {\"name\":\"v\",\"off\":0,\"type\":\"i\",\"retail\":0}]},"
+            "\"actor\":{\"k\":\"struct\",\"size\":32,\"name\":\"SpriteActorCore\",\"owner\":\"game\",\"fields\":["
+            "  {\"name\":\"m64_spriteByteCode\",\"off\":0,\"type\":\"p\",\"retail\":100},"
+            "  {\"name\":\"m8C_stackPosition\",\"off\":8,\"type\":\"s8\",\"retail\":140},"
+            "  {\"name\":\"m8E_stack\",\"off\":10,\"type\":\"st\",\"retail\":142}]}},"
+            "\"type_names\":{\"Item\":\"item\",\"SpriteActorCore\":\"actor\"},"
+            "\"variables\":[{\"name\":\"heapFirstBlockData\",\"addr\":4096,\"size\":8,\"module\":\"main\","
+            "  \"section\":\"data\",\"retail\":null,\"tid\":\"p\"}],"
+            "\"heap_types\":{\"1234abcd\":{\"name\":\"Item\",\"spec\":{\"tid\":\"item\"}},"
+            "  \"2234abcd\":{\"name\":\"SpriteActorCore\",\"spec\":{\"tid\":\"actor\"}}}}";
+        static const char rJson[] =
+            "{\"version\":\"us\",\"sections\":{\"main.data\":[4096,4112]},"
+            "\"regions\":{\"heapArena\":[16384,540672]},"
+            "\"types\":{\"u8\":{\"k\":\"int\",\"size\":1,\"signed\":false},"
+            "\"s8\":{\"k\":\"int\",\"size\":1,\"signed\":true},"
+            "\"i\":{\"k\":\"int\",\"size\":4,\"signed\":true},"
+            "\"p\":{\"k\":\"ptr\",\"size\":8,\"fn\":false,\"to\":\"u8\"},"
+            "\"st\":{\"k\":\"arr\",\"of\":\"u8\",\"n\":16,\"size\":16},"
+            "\"item\":{\"k\":\"struct\",\"size\":48,\"name\":\"Item\",\"owner\":\"game\",\"fields\":["
+            "  {\"name\":\"v\",\"off\":0,\"type\":\"i\",\"retail\":0}]},"
+            "\"actor\":{\"k\":\"struct\",\"size\":32,\"name\":\"SpriteActorCore\",\"owner\":\"game\",\"fields\":["
+            "  {\"name\":\"m64_spriteByteCode\",\"off\":0,\"type\":\"p\",\"retail\":100},"
+            "  {\"name\":\"m8C_stackPosition\",\"off\":8,\"type\":\"s8\",\"retail\":140},"
+            "  {\"name\":\"m8E_stack\",\"off\":10,\"type\":\"st\",\"retail\":142}]}},"
+            "\"type_names\":{\"Item\":\"item\",\"SpriteActorCore\":\"actor\"},"
+            "\"variables\":[{\"name\":\"heapFirstBlockData\",\"addr\":4096,\"size\":8,\"module\":\"main\","
+            "  \"section\":\"data\",\"retail\":null,\"tid\":\"p\"}],"
+            "\"heap_types\":{\"1234abcd\":{\"name\":\"Item\",\"spec\":{\"tid\":\"item\"}},"
+            "  \"2234abcd\":{\"name\":\"SpriteActorCore\",\"spec\":{\"tid\":\"actor\"}}}}";
+        StateSchema* ws = stateSchemaParse(wJson, strlen(wJson), err, sizeof err);
+        StateSchema* rs = stateSchemaParse(rJson, strlen(rJson), err, sizeof err);
+        check(ws && rs, "parse sprite stack work-limit schemas");
+        if (ws && rs) {
+            const uint32_t heapSize = 524288;
+            uint8_t* heap = calloc(1, heapSize);
+            uint8_t* emptyHeap = calloc(1, heapSize);
+            uint8_t data[16] = {0};
+            put64(data, 16384 + 16);
+            if (heap && emptyHeap) {
+                /* 7a. 2,000 actors sharing 40 callees on a 290-byte runway: per-block memo lets this succeed fast. */
+                {
+                    const uint32_t bItem = 16, bCode = 48, codeSz = 512;
+                    const uint32_t nActors = 2000;
+                    const uint32_t bActs = bCode + codeSz + 16;
+                    const uint32_t bFree = bActs + nActors * 32 + 16;
+                    const uint32_t bEnd = bFree + 256 + 16;
+                    memset(heap, 0, heapSize);
+                    put64(heap + bItem - 16, 16384 + bCode);
+                    put32(heap + bItem - 8, 2u << 21);
+                    put32(heap + bItem - 4, 0x1234abcdu);
+                    put64(heap + bCode - 16, 16384 + bActs);
+                    put32(heap + bCode - 8, 2u << 21);
+                    put32(heap + bCode - 4, 0);
+                    put64(heap + bActs - 16, 16384 + bFree);
+                    put32(heap + bActs - 8, 2u << 21);
+                    put32(heap + bActs - 4, 0x2234abcdu);
+                    put64(heap + bFree - 16, 16384 + bEnd);
+                    put32(heap + bFree - 8, 0);
+                    put32(heap + bFree - 4, 0);
+                    put64(heap + bEnd - 16, 16384 + bEnd);
+                    put32(heap + bEnd - 8, 1u << 21);
+                    put32(heap + bEnd - 4, 0);
+                    uint8_t* code = heap + bCode;
+                    code[0] = 0xE2;
+                    code[1] = 6;
+                    code[2] = 0;
+                    code[3] = 0x8E;
+                    uint32_t pos = 6;
+                    const uint32_t runway = 6 + 40 * 3 + 1;
+                    for (uint32_t k = 0; k < 40; k++) {
+                        int16_t rel = (int16_t)((runway + k) - pos);
+                        code[pos++] = 0xE2;
+                        code[pos++] = (uint8_t)(rel & 0xFF);
+                        code[pos++] = (uint8_t)((rel >> 8) & 0xFF);
+                    }
+                    code[pos++] = 0x85;
+                    /* runway[0..288] = 0x00 (wait 1), runway[289] = 0x85 (ret) */
+                    code[runway + 289] = 0x85;
+                    uint32_t retOff = bCode + 3;
+                    for (uint32_t i = 0; i < nActors; i++) {
+                        uint8_t* a = heap + bActs + i * 32;
+                        put64(a, 16384 + bCode + 6);
+                        a[8] = 13;
+                        a[10 + 13] = (uint8_t)(retOff & 0xFF);
+                        a[10 + 14] = (uint8_t)((retOff >> 8) & 0xFF);
+                        a[10 + 15] = (uint8_t)((retOff >> 16) & 0xFF);
+                    }
+                    Bytes w = {0}, t = {0};
+                    chunk(&w, "mem.main.data", data, sizeof data);
+                    chunk(&w, "mem.heap", heap, heapSize);
+                    chunk(&t, "mem.main.data", data, sizeof data);
+                    chunk(&t, "mem.heap", emptyHeap, heapSize);
+                    StateConvertSide wa = {w.p, w.n, ws, none}, wb = {t.p, t.n, rs, none};
+                    StateConvertResult r;
+                    int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+                    check(ok, "2,000 sprite actors sharing 40 callees convert cleanly with per-block memo");
+                    if (ok) {
+                        const uint8_t* rh = r.body + (t.n - heapSize);
+                        const uint8_t* last = rh + bActs + 32 + (nActors - 1) * 32;
+                        uint32_t got = (uint32_t)last[23] | ((uint32_t)last[24] << 8) | ((uint32_t)last[25] << 16);
+                        check(got == retOff + 32, "shared-memo sprite actors all relocate their return offset");
+                    }
+                    stateConvertResultFree(&r);
+                    free(w.p);
+                    free(t.p);
+                }
+                /* 7b. 5,000 actors each walking a 4,000-op straight-line runway: exceeds MAX_WORK promptly. */
+                {
+                    const uint32_t bItem = 16, bCode = 48, codeSz = 4096;
+                    const uint32_t nActors = 5000;
+                    const uint32_t bActs = bCode + codeSz + 16;
+                    const uint32_t bFree = bActs + nActors * 32 + 16;
+                    const uint32_t bEnd = bFree + 256 + 16;
+                    memset(heap, 0, heapSize);
+                    put64(heap + bItem - 16, 16384 + bCode);
+                    put32(heap + bItem - 8, 2u << 21);
+                    put32(heap + bItem - 4, 0x1234abcdu);
+                    put64(heap + bCode - 16, 16384 + bActs);
+                    put32(heap + bCode - 8, 2u << 21);
+                    put32(heap + bCode - 4, 0);
+                    put64(heap + bActs - 16, 16384 + bFree);
+                    put32(heap + bActs - 8, 2u << 21);
+                    put32(heap + bActs - 4, 0x2234abcdu);
+                    put64(heap + bFree - 16, 16384 + bEnd);
+                    put32(heap + bFree - 8, 0);
+                    put32(heap + bFree - 4, 0);
+                    put64(heap + bEnd - 16, 16384 + bEnd);
+                    put32(heap + bEnd - 8, 1u << 21);
+                    put32(heap + bEnd - 4, 0);
+                    uint8_t* code = heap + bCode;
+                    code[0] = 0xE2;
+                    code[1] = 6;
+                    code[2] = 0;
+                    code[3] = 0x8E;
+                    code[6 + 4000] = 0x85; /* 4,000 0x00 ops followed by 0x85 */
+                    uint32_t retOff = bCode + 3;
+                    for (uint32_t i = 0; i < nActors; i++) {
+                        uint8_t* a = heap + bActs + i * 32;
+                        put64(a, 16384 + bCode + 6);
+                        a[8] = 13;
+                        a[10 + 13] = (uint8_t)(retOff & 0xFF);
+                        a[10 + 14] = (uint8_t)((retOff >> 8) & 0xFF);
+                        a[10 + 15] = (uint8_t)((retOff >> 16) & 0xFF);
+                    }
+                    Bytes w = {0}, t = {0};
+                    chunk(&w, "mem.main.data", data, sizeof data);
+                    chunk(&w, "mem.heap", heap, heapSize);
+                    chunk(&t, "mem.main.data", data, sizeof data);
+                    chunk(&t, "mem.heap", emptyHeap, heapSize);
+                    StateConvertSide wa = {w.p, w.n, ws, none}, wb = {t.p, t.n, rs, none};
+                    StateConvertResult r;
+                    int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+                    check(!ok && strstr(err, "more to convert") != NULL,
+                          "damaged heap with 5,000 heavy sprite actors hits MAX_WORK promptly");
+                    stateConvertResultFree(&r);
+                    free(w.p);
+                    free(t.p);
+                }
+            }
+            free(heap);
+            free(emptyHeap);
+        }
+        stateSchemaFree(ws);
+        stateSchemaFree(rs);
+    }
 }
 
 int main(int argc, char** argv) {

@@ -22,7 +22,8 @@
  *                      pack (at 1 nobody can tell them from the game's own),
  *                      unless the GPU cannot keep the game's speed there
  *   upscale_gpu_ms=0   optional budget in ms per video frame for Auto only;
- *                      1..50, unset: 8 on integrated GPUs and off elsewhere
+ *                      1..50, auto: 8 on integrated GPUs and 12 elsewhere;
+ *                      unset: 8 on integrated GPUs and off elsewhere
  *   upscale=2..12      N fixed
  *   scene_render_scale=0    match N (default); 1..12 caps the scene's raster
  *   scene_msaa=0           off (default), or 2/4 coverage samples for the scene
@@ -76,6 +77,7 @@
 #include <string.h>
 
 #include "gpu_internal.h"
+#include "budget.h"
 #include "interpolation.h"
 #include "system/photo.h"
 #include "gte_pc.h"
@@ -114,9 +116,10 @@ static struct {
     int bare;     /* the last picture was shown without a copy (Fit in a small window) */
     int gpuMs, timingActive;
     int autoStart; /* initial GPU-budgeted Auto limit, 0 for the window ceiling */
-    int gpuMsDefault; /* upscale_gpu_ms unset: the device's default (hiresDeviceDefaults) */
+    int gpuChoice; /* player selection, resolved to gpuMs once the device is known */
     AutoResolution automatic;
     AutoResolution outside; /* the field's, while a menu or a fight has one of its own (ownAuto) */
+    AutoResolution screens[3]; /* with a brief floor: the field's, the menus' and the fights', each kept while away */
     int kind, outsideKept, menuFailed, fightCoarse;
     int dump;
     uint32_t dumpRange[32][3];
@@ -138,9 +141,22 @@ static struct {
     uint32_t effectCaptures, effectBlurs;
 } hr;
 
-#define HI_AUTO_BUDGET_INTEGRATED 8 /* ms: the Auto GPU budget's default on an integrated GPU (hiresDeviceDefaults) */
+#define HI_BUDGET_UNSET (-2)
 #define COLOR_MODES 4
 static const char* const colorNames[COLOR_MODES] = {"true", "15dither1x", "15ditherhi", "raw"};
+
+/* Loading the settings can precede Vulkan's device selection. Keep a saved
+ * Auto distinct from a fixed number and an untouched profile. */
+static int budgetChoice(void) {
+    if (hr.gpuChoice != HI_BUDGET_UNSET) return hr.gpuChoice;
+    return gvkDeviceIntegrated() > 0 ? HIRES_GPU_BUDGET_AUTO : 0;
+}
+
+static int budgetMs(void) {
+    int choice = budgetChoice();
+    if (choice != HIRES_GPU_BUDGET_AUTO) return choice;
+    return gvkDeviceIntegrated() > 0 ? 8 : 12;
+}
 
 static void load(void) {
     if (hr.loaded) {
@@ -158,14 +174,18 @@ static void load(void) {
                                       "cheaper on handheld GPUs, 2x2 blocks on their edges");
     const char* coarse = settingsGet("upscale_large");
     hr.coarseLarge = coarse != NULL && strcmp(coarse, "half") == 0;
-    settingsDescribe("upscale_gpu_ms", "upscale_gpu_ms: Auto resolution GPU budget in milliseconds, 1..50; 0 off; unset: off on a "
-                                       "discrete GPU, 8 on an integrated one (handhelds, laptops); fixed resolution is unaffected");
-    hr.gpuMsDefault = settingsGet("upscale_gpu_ms") == NULL;
-    hr.gpuMs = settingsInt("upscale_gpu_ms", 0);
+    settingsDescribe("upscale_gpu_ms", "upscale_gpu_ms: GPU budget for Auto resolution in ms, 1..50; 0 off; auto: 8 on "
+                                       "integrated graphics, 12 otherwise; unset: 8 on integrated graphics, off otherwise");
+    const char* budget = settingsGet("upscale_gpu_ms");
+    if (!budget) hr.gpuChoice = HI_BUDGET_UNSET;
+    else if (!SDL_strcasecmp(budget, "auto")) hr.gpuChoice = HIRES_GPU_BUDGET_AUTO;
+    else {
+        hr.gpuChoice = settingsInt("upscale_gpu_ms", 0);
+        if (hr.gpuChoice < 0 || hr.gpuChoice > 50) hr.gpuChoice = 0;
+    }
+    hr.gpuMs = budgetMs();
     hr.autoStart = settingsInt("upscale_auto_start", 0);
     if (hr.autoStart < 1 || hr.autoStart > 12) hr.autoStart = 0;
-    if (hr.gpuMs < 0 || hr.gpuMs > 50) hr.gpuMs = 0;
-    if (hr.gpuMsDefault && gvkDeviceIntegrated() > 0) hr.gpuMs = HI_AUTO_BUDGET_INTEGRATED;
     settingsDescribe("geometry_precision", "geometry_precision: 1 for subpixel geometry in the display copy, 0 for PS1 vertices; defaults off at 1x, on with upscaling");
     settingsDescribe("perspective_textures", "perspective_textures: 1 for perspective-correct textures with subpixel geometry (default), 0 for affine");
     hr.perspective = settingsBool("perspective_textures", 1);
@@ -255,6 +275,7 @@ int hiresUpscale(void) {
 }
 
 int hiresGpuBudget(void) { load(); return hr.gpuMs; }
+int hiresGpuBudgetChoice(void) { load(); return budgetChoice(); }
 
 /* Measured (docs/ENGINE_PLAN.md, xg-hbc.10): on an Intel UHD 770
  * the hi-res copy of a Gear battle costs 9.4 ms per vblank at 12x, 3.8 at 4x,
@@ -263,7 +284,7 @@ int hiresGpuBudget(void) { load(); return hr.gpuMs; }
  * first budget on those devices (options.cpp, Preset::initialGpuLimit). */
 void hiresDeviceDefaults(void) {
     load();
-    if (hr.gpuMsDefault && hr.gpuMs == 0 && gvkDeviceIntegrated() > 0) hr.gpuMs = HI_AUTO_BUDGET_INTEGRATED;
+    hr.gpuMs = budgetMs();
 }
 void hiresGpuTimePause(void) {
     hr.timingActive = 0;
@@ -274,14 +295,16 @@ static void autoReset(void) {
     hiresGpuTimePause();
     autoResolutionReset(&hr.automatic, 0);
     hr.outsideKept = hr.menuFailed = hr.fightCoarse = 0;
+    memset(hr.screens, 0, sizeof hr.screens);
 }
-void hiresSetGpuBudget(int ms) {
+void hiresSetGpuBudget(int choice) {
     load();
-    if (ms < 0 || ms > 50) return;
-    hr.gpuMs = ms;
-    hr.gpuMsDefault = 0; /* chosen: the device's default no longer applies */
+    if (choice < HIRES_GPU_BUDGET_AUTO || choice > 50) return;
+    hr.gpuChoice = choice;
+    hr.gpuMs = budgetMs();
     autoReset();
-    settingsSetInt("upscale_gpu_ms", ms);
+    if (choice == HIRES_GPU_BUDGET_AUTO) settingsSet("upscale_gpu_ms", "auto");
+    else settingsSetInt("upscale_gpu_ms", choice);
     settingsSave();
 }
 
@@ -319,7 +342,7 @@ void hiresToggleUpscale(void) {
     }
     hiresSetUpscale(hr.lastUpscale);
     /* As the settings menu names them (ui/options.cpp upscaleNames). */
-    static const char* const labels[] = {N_("Auto (GPU limit)"), N_("1x (PS1 resolution)"), N_("2x"), N_("3x"),
+    static const char* const labels[] = {N_("Auto"), N_("1x (PS1 resolution)"), N_("2x"), N_("3x"),
                                          N_("4x"), N_("5x"), N_("6x"), N_("7x"), N_("8x"), N_("9x"), N_("10x"),
                                          N_("11x"), N_("12x"), N_("Fit to display")};
     _Static_assert(sizeof(labels) / sizeof(labels[0]) == HIRES_UPSCALE_FIT + 1, "one label a choice");
@@ -706,6 +729,8 @@ static int wanted(const GpuDisplay* d, int W, int H) {
         int lines = v->wide && (v->top || v->bottom) ? v->h : d->h;
         n = pc.dest[3] / lines;
         if (n < AUTO_PACK_FLOOR && hr.upscale == HIRES_UPSCALE_AUTO && texturePacksDrawn()) n = AUTO_PACK_FLOOR;
+        int fast = hr.upscale == HIRES_UPSCALE_AUTO ? gvkFastScale() : 0; /* (see hiresVBlank) */
+        if (fast && n > fast) n = fast;
     }
     n = limited(n);
     return n >= 2 ? n : copyAt1 ? 1 : 0;
@@ -721,8 +746,8 @@ int hiresStartupScale(void) {
 static HiresPolicy heldPolicy;
 
 HiresPolicy hiresPolicy(void) {
-    return (HiresPolicy){hr.automatic, hr.outside, hr.kind, hr.outsideKept, hr.menuFailed, hr.fightCoarse,
-                         hr.timingActive, hr.pending, hr.pendingFor, hr.failedAt, hr.bare};
+    return (HiresPolicy){hr.automatic, hr.outside, {hr.screens[0], hr.screens[1], hr.screens[2]}, hr.kind,
+                         hr.outsideKept, hr.menuFailed, hr.fightCoarse, hr.timingActive, hr.pending, hr.pendingFor, hr.failedAt, hr.bare};
 }
 
 void hiresHold(int put) {
@@ -731,6 +756,7 @@ void hiresHold(int put) {
     } else {
         hr.automatic = heldPolicy.automatic;
         hr.outside = heldPolicy.outside;
+        memcpy(hr.screens, heldPolicy.screens, sizeof hr.screens);
         hr.kind = heldPolicy.kind;
         hr.outsideKept = heldPolicy.outsideKept;
         hr.menuFailed = heldPolicy.menuFailed;
@@ -746,15 +772,36 @@ void hiresHold(int put) {
     if (!photo.active) gvkHiresHold(put);
 }
 
+static int screenOf(int kind) {
+    return kind == PC_WIDE_MENU ? 1 : kind == PC_WIDE_BATTLE || kind == PC_WIDE_BATTLING ? 2 : 0;
+}
+
 /* What the field or the world map costs says nothing about a menu or a fight, and below the floor a pack's pictures look
  * like the game's own. So a menu or a fight that starts there gets an Auto of its own, from the floor on, and the field's
  * comes back as it was. A menu that has left the floor three times starts where the field is, and so does the fight after
  * one that was too slow at the floor. Returns whether the limit is another now: that N is made at once, before the new
  * screen has drawn anything. */
-static int ownAuto(int floor) {
+static int ownAuto(int floor, int brief) {
     int kind = pcWideGetMode(), limit = hr.automatic.limit;
-    int menu = kind == PC_WIDE_MENU, fight = kind == PC_WIDE_BATTLE || kind == PC_WIDE_BATTLING;
+    int menu = screenOf(kind) == 1, fight = screenOf(kind) == 2;
     if (kind == hr.kind) return 0;
+    if (brief) {
+        /* Each keeps what it has learned: a fight too slow at 2x takes nothing from the field, and the next one starts
+         * where it ended. */
+        if (hr.outsideKept) hr.screens[0] = hr.outside;
+        int from = screenOf(hr.kind), to = screenOf(kind);
+        hr.kind = kind;
+        if (from == to) return 0;
+        if (!hr.outsideKept || from) hr.screens[from] = hr.automatic;
+        hr.outsideKept = 0;
+        int ceiling = hr.automatic.ceiling;
+        hr.automatic = hr.screens[to];
+        if (hr.automatic.ceiling == 0) autoResolutionReset(&hr.automatic, ceiling);
+        autoResolutionRestart(&hr.automatic);
+        if (hr.automatic.limit == limit) return 0;
+        gpuLog("hires: Auto: a new screen (%d): limit %dx -> %dx", kind, limit, hr.automatic.limit);
+        return 1;
+    }
     if (hr.outsideKept) {
         if (hr.kind == PC_WIDE_MENU) hr.menuFailed = hr.automatic.failed;
         else hr.fightCoarse = limit < floor || hr.automatic.since < 300; /* (or it ended in the middle of a try) */
@@ -807,22 +854,31 @@ void hiresVBlank(const GpuDisplay* d, int W, int H) {
         hr.timingActive = active;
     }
     if (active) {
-        int floor = texturePacksDrawn() ? AUTO_PACK_FLOOR : 1;
-        kindChanged = ownAuto(floor);
+        /* A phone's GPU that draws 2x quickly and more than 2x several times as slowly (gvkFastScale) also lowers its
+         * clock for a cheap picture: 1x takes 11 ms there and 2x takes 12 (Pixel 10 Pro XL), so a budget in milliseconds
+         * says little. Auto keeps to 2x there and goes to 1x where 2x loses pictures. That is where every effect of the
+         * Enhanced engine meets a full scene: a battle shows 48 of 60 pictures at 2x and 59 at 1x.
+         * (A pack's pictures are worth more: they have their own five seconds, on such a device too.) */
+        int pack = texturePacksDrawn(), brief = !pack && gvkFastScale() > 1;
+        int floor = pack ? AUTO_PACK_FLOOR : brief ? gvkFastScale() : 1;
+        kindChanged = ownAuto(floor, brief);
         autoResolutionCeiling(&hr.automatic, ceiling);
+        autoResolutionBrief(&hr.automatic, brief);
         autoResolutionFloor(&hr.automatic, floor, AUTO_FRAME_MS);
         /* hw.c's vblank set this frame's factor (battleSpeedVBlank) just
          * before this one, on this thread; the sample below is older. */
         autoResolutionSpeed(&hr.automatic, battleSpeedFactor != NULL ? battleSpeedFactor() : 1);
         double ms;
-        unsigned frames;
+        unsigned frames, shown;
         int scale;
-        if (gvkGpuTimeTake(&ms, &frames, &scale) && scale == (now > 0 ? now : 1)) {
+        if (gvkGpuTimeTake(&ms, &frames, &shown, &scale) && scale == (now > 0 ? now : 1)) {
             int before = hr.automatic.limit;
-            autoResolutionSample(&hr.automatic, scale, hr.gpuMs, ms, frames);
+            autoResolutionSample(&hr.automatic, scale, hr.gpuMs, ms, frames, shown);
             if (before != hr.automatic.limit) {
                 limitChanged = 1;
-                gpuLog("hires: Auto GPU %.3f ms/vblank, budget %d ms at %dx speed: limit %dx -> %dx",
+                if (brief) gpuLog("hires: Auto GPU %.3f ms/vblank, %s: limit %dx -> %dx", hr.automatic.mean,
+                                  before > hr.automatic.limit ? "pictures are lost" : "tried again", before, hr.automatic.limit);
+                else gpuLog("hires: Auto GPU %.3f ms/vblank, budget %d ms at %dx speed: limit %dx -> %dx",
                        hr.automatic.mean, hr.gpuMs, hr.automatic.factor, before, hr.automatic.limit);
             }
         }

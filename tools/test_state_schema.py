@@ -238,6 +238,16 @@ int main(void) { return PC_HEAP_OF(Pair, 2 * sizeof(Pair)) + PC_HEAP_ONE(Pair, s
     check(entry("Pair") == {"name": "Pair", "spec": {"tid": tids["Pair"]}} and
           entry("Pair[1]") == {"name": "Pair[1]", "spec": {"tid": tids["Pair"], "one": True}},
           f"heap: PC_HEAP_OF and PC_HEAP_ONE in one file record both forms ({heap})")
+    # The converter once declared its own SpriteTask. Looking up that smaller type instead
+    # of the game's task silently removed the draw callback on a converted battle save.
+    (d / "shadow.c").write_text("typedef struct { int value; } Pair; Pair privatePair;\n")
+    for order in (("shadow.c", "mixed.c"), ("mixed.c", "shadow.c")):
+        subprocess.run(["cc", "-g", "-O0", "-o", str(d / "xenogears"), str(d / "node.c"),
+                        *(str(d / name) for name in order)], check=True)
+        out = subprocess.run([sys.executable, str(ROOT / "tools/state_schema.py"), str(d), "--source", str(d)],
+                             capture_output=True, text=True)
+        check(out.returncode == 1 and "Pair" in out.stdout and "conflicting sizes" in out.stdout,
+              f"heap: reject two different layouts for the same allocation type ({order}): {out.stdout[-400:]}")
     shutil.rmtree(d)  # (the other checks read the folder above as their source)
 
 

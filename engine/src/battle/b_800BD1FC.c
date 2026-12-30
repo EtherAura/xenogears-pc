@@ -366,7 +366,7 @@ void drawDamageDisplayCharacter(sDamageDisplaySub0* glyph, u32 color) {
         poly->v2 = v + vh;
         poly->u3 = u + uw;
         poly->v3 = v + vh;
-        PC_ONLY(pcTextureClass(poly, PC_TEX_TEXT));
+        PC_ONLY(pcBattleHudGlyphPrim(poly));
         addPrim(characterRenderingOT, poly);
     }
 }

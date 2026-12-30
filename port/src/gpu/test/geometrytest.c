@@ -221,7 +221,73 @@ static int interfaceTileJoin(void) {
     return 0;
 }
 
+/* Close-up armor. The long face has the nearer average Z, but throughout
+ * the small patch where the two meet it is actually farther away. */
+static int gearOrderTest(void) {
+    HiVertex v[9] = {0};
+    v[0].x = v[1].x = v[2].x = 10;
+    v[1].x = 12;
+    v[2].y = 2;
+    v[4].x = 12;
+    v[5].x = 12;
+    v[5].y = 12;
+    for (int i = 0; i < 6; i++) {
+        v[i].texWindow = 1u << 20;
+        v[i].w = (i < 3 ? 440 : i == 3 ? 300 : 490) / 4096.0f;
+    }
+    HiVertex copy[9];
+    memcpy(copy, v, sizeof v);
+    gearOrder(copy, 6, 6, NULL);
+    CHECK(copy[0].x == 0 && copy[3].x == 10);
+    gearOrder(copy, 6, 6, NULL);
+    CHECK(copy[0].x == 0 && copy[3].x == 10);
+    uint8_t cuts[2] = {0, 1};
+    memcpy(copy, v, sizeof v);
+    gearOrder(copy, 6, 6, cuts);
+    CHECK(memcmp(copy, v, sizeof v) == 0);
+    copy[3].texWindow = 2u << 20;
+    gearOrder(copy, 6, 6, NULL);
+    CHECK(copy[0].x == 10); /* a different Gear */
+    copy[3].texWindow = 0;
+    gearOrder(copy, 6, 6, NULL);
+    CHECK(copy[0].x == 10); /* a blend or an untagged draw */
+    memcpy(copy, v, sizeof v);
+    copy[5].w = 350 / 4096.0f;
+    gearOrder(copy, 6, 6, NULL);
+    CHECK(copy[0].x == 10); /* crossing planes with no room for a split */
+    HiVertex split[48] = {0};
+    memcpy(split, copy, sizeof copy);
+    split[4].u = 12;
+    split[4].r = 12;
+    for (int i = 3; i < 6; i++) split[i].z = split[i].w * 4096;
+    for (int i = 6; i < 36; i++) split[i].x = i;
+    CHECK(gearOrder(split, 36, 48, cuts) == 36);
+    CHECK(gearOrder(split, 36, 48, NULL) == 42);
+    CHECK(split[3].x == 10 || split[6].x == 10);
+    int joins = 0;
+    for (int i = 0; i < 12; i++) {
+        if (split[i].z && fabs(split[i].z - 440) < 0.01) {
+            CHECK(fabs(split[i].w * 4096 - 440) < 0.01);
+            CHECK(fabs(split[i].u - split[i].r * 440 / 490) < 0.001);
+            joins++;
+        }
+    }
+    CHECK(joins >= 4);
+    for (int i = 6; i < 36; i++) CHECK(split[i+6].x == i);
+    memcpy(copy, v, sizeof v);
+    for (int i = 3; i < 6; i++) copy[i].w = copy[0].w;
+    gearOrder(copy, 6, 6, NULL);
+    CHECK(copy[0].x == 10); /* coplanar detail */
+    memcpy(copy, v, sizeof v);
+    memcpy(copy + 6, copy + 3, 3 * sizeof *copy);
+    copy[6].mode = DRAW_FRINGE;
+    gearOrder(copy, 9, 9, NULL);
+    CHECK(copy[0].x == 0 && copy[3].mode == DRAW_FRINGE && copy[6].x == 10);
+    return 0;
+}
+
 int main(void) {
+    if (gearOrderTest()) return 1;
     /* Projected triangles in Lahan extend into the capture rows,
      * but the frame's scissor stops every write before the first one. */
     HiVertex fieldFace[3] = {{0}};

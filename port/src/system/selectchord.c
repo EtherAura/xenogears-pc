@@ -23,6 +23,7 @@ extern int rewindWaitsForSelect(void) __attribute__((weak));
 #define PAD_R2 0x0002u
 #define PAD_L1 0x0004u
 #define PAD_R1 0x0008u
+#define PAD_CROSS 0x0040u
 #define PAD_SQUARE 0x0080u
 #define PAD_SELECT 0x0100u
 #define PAD_START 0x0800u
@@ -39,6 +40,7 @@ static struct {
     unsigned kept; /* the other buttons of a chord, kept from the game until let go */
     int pending;   /* Select is down and kept from the game */
     int chord;     /* a chord or a load has consumed this press */
+    int treasure;  /* this Select began on the active controller in a playable room */
     int tap;       /* vblanks left of a lone Select handed to the game after its release */
 } hold;
 
@@ -60,10 +62,23 @@ static int holding(void) {
            (secondTextHoldsSelect != NULL && secondTextHoldsSelect());
 }
 
+/* A held confirm belongs to the game. Do not take a chord assembled
+ * from different devices, a second use of Select, or another shortcut.
+ * Keep deferring through the release so a lone Select still opens the map. */
+int selectChordTreasure(unsigned live, unsigned pad, int enabled) {
+    const unsigned pair = PAD_SELECT | PAD_CROSS;
+    if (!enabled || (!hold.pending && !hold.tap && !(hold.kept & PAD_CROSS))) hold.treasure = 0;
+    if (enabled && (live & PAD_SELECT) && !(hold.last & PAD_SELECT)) hold.treasure = (pad & PAD_SELECT) != 0;
+    if (!hold.treasure || (hold.pending && hold.chord) || (hold.last & PAD_CROSS) ||
+        (pad & pair) != pair || (live & 0xfffu) != pair) return 0;
+    hold.kept |= PAD_CROSS;
+    return 1;
+}
+
 /* These controls only need us to defer Select. Do not hide any other
  * game button here. Photo and swap claim their own pairs in pad.c. */
 static int waiting(void) {
-    return (battleSpeedWaitsForSelect != NULL && battleSpeedWaitsForSelect()) ||
+    return hold.treasure || (battleSpeedWaitsForSelect != NULL && battleSpeedWaitsForSelect()) ||
            (rewindWaitsForSelect != NULL && rewindWaitsForSelect()) ||
            (photoHoldsSelect != NULL && photoHoldsSelect()) || /* Circle: a photo (photo_mode.c) */
            (secondTextSwapButton != NULL && (secondTextSwapButton() & PAD_SELECT)); /* Triangle: swap languages */

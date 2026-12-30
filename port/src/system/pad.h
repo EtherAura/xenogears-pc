@@ -73,6 +73,10 @@ const char* padActionLabel(const char* button); /* last deliberately used pad's 
  * game's prompts show the keys bound to the buttons (prompt.h PAD_GLYPH_KEY_*); the labels the pad's own. */
 enum { PAD_SYMBOLS_AUTO, PAD_SYMBOLS_PLAYSTATION, PAD_SYMBOLS_XBOX, PAD_SYMBOLS_NINTENDO, PAD_SYMBOLS_KEYBOARD,
        PAD_SYMBOLS_COUNT };
+enum { PAD_MENU_EITHER, PAD_MENU_GUIDE, PAD_MENU_STICKS, PAD_MENU_PAIR, PAD_MENU_COUNT };
+int padMenuShortcut(void);
+void padMenuPair(int pair[2]); /* distinct physical inputs, independent of PS1 bindings */
+void padSetMenuPair(int first, int second);
 int padButtonSymbols(void);
 void padSetButtonSymbols(int symbols);
 /* A launched netplay window owns the pad until the user focuses the lobby again. */

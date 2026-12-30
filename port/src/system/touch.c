@@ -65,6 +65,7 @@ extern void extrasRequestClose(void) __attribute__((weak));
 extern void padHotkey(int scancode, int mod) __attribute__((weak));
 extern int padCameraFeatures(void) __attribute__((weak)); /* 1 the free camera, 2 the first-person view allowed, 4 on */
 extern void padFirstPerson(void) __attribute__((weak));
+extern int gameSpeedToggle(void) __attribute__((weak)); /* battlespeed.c */
 extern int photoModeOn(void) __attribute__((weak)); /* photo_mode.c */
 /* The line on the screen (secondtext.c), absent from the pad's own tests. */
 extern int secondTextReady(void) __attribute__((weak));
@@ -101,6 +102,7 @@ static const struct {
     {"Save", SDL_SCANCODE_F7, 0},   {"Load", SDL_SCANCODE_F8, 0},   {"Slot", SDL_SCANCODE_F9, 0},
     {"Disc", SDL_SCANCODE_F2, 0},   {"Aspect", SDL_SCANCODE_F3, 0}, {"Scale", SDL_SCANCODE_F4, 0},
     {"Filter", SDL_SCANCODE_F5, 0}, {"Fill", SDL_SCANCODE_F6, 0},   {"Photo", SDL_SCANCODE_P, 0},
+    {"Fast", SDL_SCANCODE_UNKNOWN, 0},
 };
 #define HOTKEYS ((int)(sizeof hotkeys / sizeof hotkeys[0]))
 _Static_assert(HOTKEYS <= TOUCH_HOTKEY_SLOTS, "each hotkey needs a light");
@@ -206,12 +208,75 @@ const char* touchHotkeyLabel(int hotkey) {
     return hotkey >= 0 && hotkey < HOTKEYS ? hotkeys[hotkey].label : NULL;
 }
 
+/* Physical slots keep their geometry, even around a camera cutout. The two
+ * permutations are saved independently. A dash hides a position. */
+_Static_assert(HOTKEYS == TOUCH_SHORTCUT_SLOTS && TOUCH_BUTTON_SLOTS == 10 && HOTKEYS == 10, "touch assignments");
+static const char* const assignmentKeys[] = {"touch_buttons", "touch_shortcuts"};
+static const char* const assignmentDefaults[] = {"0123456789", "012345678-"};
+static const char* assignments(int shortcuts) {
+    const char* saved = settingsGet(assignmentKeys[shortcuts]);
+    if (!saved || strlen(saved) != 10) return assignmentDefaults[shortcuts];
+    unsigned seen = 0;
+    for (int i = 0; i < 10; ++i) {
+        if (saved[i] == '-') continue;
+        unsigned action = (unsigned)(saved[i] - '0');
+        if (action >= 10 || (seen & (1u << action))) return assignmentDefaults[shortcuts];
+        seen |= 1u << action;
+    }
+    return saved;
+}
+
+/* Keep the physical slot for cutouts, sliding between the face buttons, the
+ * menu's reserved space and the clock. Only the label and command change. */
+static int assignButtons(TouchControl* out, int n) {
+    const char* slots = assignments(0);
+    int kept = 0;
+    for (int i = 0; i < n; i++) {
+        TouchControl* c = &out[i];
+        if (c->kind >= TOUCH_CROSS && c->kind <= TOUCH_START) {
+            char a = slots[c->kind - TOUCH_CROSS];
+            if (a == '-') continue;
+            c->action = TOUCH_CROSS + (a - '0');
+        }
+        if (kept != i) out[kept] = *c;
+        kept++;
+    }
+    return kept;
+}
+
+int touchAssignment(int shortcuts, int slot) {
+    if ((unsigned)slot >= 10) return -1;
+    char c = assignments(!!shortcuts)[slot];
+    return c == '-' ? -1 : c - '0';
+}
+
+void touchAssign(int shortcuts, int slot, int action) {
+    if ((unsigned)slot >= 10 || action < -1 || action >= 10) return;
+    shortcuts = !!shortcuts;
+    char slots[11];
+    memcpy(slots, assignments(shortcuts), sizeof slots);
+    char c = action < 0 ? '-' : (char)('0' + action);
+    char* previous = c == '-' ? NULL : strchr(slots, c);
+    if (previous) *previous = slots[slot];
+    slots[slot] = c;
+    releaseAll();
+    settingsSet(assignmentKeys[shortcuts], slots);
+    settingsSave();
+}
+
+void touchResetAssignments(void) {
+    releaseAll();
+    settingsUnset(assignmentKeys[0]);
+    settingsUnset(assignmentKeys[1]);
+    settingsSave();
+}
+
 /* ---- the layout -------------------------------------------------------------------- */
 
 static void add(TouchControl* out, int* n, int max, int kind, int hotkey, float x, float y, float w, float h) {
     if (*n >= max) return;
     TouchControl* c = &out[(*n)++];
-    c->kind = kind;
+    c->kind = c->action = kind;
     c->hotkey = hotkey;
     c->x = x;
     c->y = y;
@@ -403,12 +468,15 @@ static int meets(const TouchControl* c, float x, float y, float c0, float c1, fl
 }
 
 /* Each group as far from its edge or border as clears every cutout by margin (a move can meet
- * another cutout: a few rounds). */
+ * another cutout: a few rounds). TOUCH_SECOND_TEXT comes and goes with dialogue lines, so it
+ * never moves the right side's permanent buttons; it takes the right side's own shift here and
+ * clears cutouts on its own in placeSecondText(). */
 static void avoidCutouts(TouchControl* cs, int n, float w, float h, float margin) {
     float shift[4] = {0, 0, 0, 0};
     for (int round = 0; round < 4 && cutoutCount > 0; round++) {
         int moved = 0;
         for (int i = 0; i < n; i++) {
+            if (cs[i].kind == TOUCH_SECOND_TEXT) continue;
             int g = groupOf(&cs[i]);
             float x = cs[i].x + (g == 0 ? shift[0] : g == 1 ? -shift[1] : 0);
             float y = cs[i].y + (g == 2 ? shift[2] : g == 3 ? -shift[3] : 0);
@@ -451,6 +519,7 @@ static void fitHotkeyRow(TouchControl* cs, int n, float w, float h, float u, flo
     float rowTop = rowY - rowH / 2, rowBot = rowY + rowH / 2;
     float lo = 25 * u, hi = w - 25 * u;
     for (int i = 0; i < n; i++) {
+        if (cs[i].kind == TOUCH_SECOND_TEXT) continue;
         int g = groupOf(&cs[i]);
         if (g != 0 && g != 1) continue;
         if (cs[i].y + cs[i].h / 2 <= rowTop || cs[i].y - cs[i].h / 2 >= rowBot) continue;
@@ -488,6 +557,190 @@ static void fitHotkeyRow(TouchControl* cs, int n, float w, float h, float u, flo
         cs[i].w = bw;
         cs[i].x = left + bw / 2 + idx * (bw + gap);
         idx++;
+    }
+}
+
+/* Whether a round TOUCH_SECOND_TEXT of diameter d at (x, y) is on the screen, clear of every
+ * cutout (by margin, with meets()), and clear of every other control. */
+static int secondTextClear(const TouchControl* cs, int n, int idx, float x, float y, float d,
+                           float w, float h, float margin) {
+    float r = d / 2;
+    if (r <= 0 || x - r < 0 || x + r > w || y - r < 0 || y + r > h) return 0;
+    TouchControl probe = cs[idx];
+    probe.x = x;
+    probe.y = y;
+    probe.w = d;
+    probe.h = d;
+    for (int k = 0; k < cutoutCount; k++) {
+        float c0 = cutouts[k][0] * w - margin, c1 = cutouts[k][2] * w + margin;
+        float d0 = cutouts[k][1] * h - margin, d1 = cutouts[k][3] * h + margin;
+        if (meets(&probe, x, y, c0, c1, d0, d1)) return 0;
+    }
+    for (int i = 0; i < n; i++) {
+        if (i == idx) continue;
+        const TouchControl* o = &cs[i];
+        if (isRoundKind(o->kind)) {
+            float dx = x - o->x, dy = y - o->y, rr = r + o->w / 2;
+            if (dx * dx + dy * dy < rr * rr) return 0;
+        } else {
+            float x0 = o->x - o->w / 2, x1 = o->x + o->w / 2;
+            float y0 = o->y - o->h / 2, y1 = o->y + o->h / 2;
+            if (meets(&probe, x, y, x0, x1, y0, y1)) return 0;
+        }
+    }
+    return 1;
+}
+
+typedef struct {
+    int found;
+    float x, y, dist2;
+} SecondCandidate;
+
+static void trySecondCandidate(SecondCandidate* best, const TouchControl* cs, int n, int idx,
+                               float x0, float y0, float cx, float cy, float d,
+                               float w, float h, float margin) {
+    float dx = cx - x0, dy = cy - y0, dist2 = dx * dx + dy * dy;
+    if (best->found && dist2 >= best->dist2) return;
+    if (!secondTextClear(cs, n, idx, cx, cy, d, w, h, margin)) return;
+    best->found = 1;
+    best->x = cx;
+    best->y = cy;
+    best->dist2 = dist2;
+}
+
+/* Place TOUCH_SECOND_TEXT at diameter d as near to its usual place (x0, y0) as stays on screen
+ * and clear of cutouts and other controls: first (x0, y0) itself; next the nearest free of just
+ * above, just below or inward of each cutout it meets; if none of those fits, exact moves clearing
+ * cutouts and controls from those spots (e.g. above/below from inward); last, a screen scan. */
+static int trySecondTextAtSize(const TouchControl* cs, int n, int idx, float x0, float y0, float d,
+                               float w, float h, float margin, SecondCandidate* best) {
+    if (secondTextClear(cs, n, idx, x0, y0, d, w, h, margin)) {
+        best->found = 1;
+        best->x = x0;
+        best->y = y0;
+        best->dist2 = 0;
+        return 1;
+    }
+    float r = d / 2, span = w > h ? w : h, eps = 5e-6f * span;
+    if (eps < 1e-3f) eps = 1e-3f;
+    TouchControl probe = cs[idx];
+    probe.w = d;
+    probe.h = d;
+    float seeds[MAX_CUTOUTS * 3 + 1][2];
+    int seedCount = 0;
+    for (int k = 0; k < cutoutCount; k++) {
+        float c0 = cutouts[k][0] * w - margin, c1 = cutouts[k][2] * w + margin;
+        float d0 = cutouts[k][1] * h - margin, d1 = cutouts[k][3] * h + margin;
+        if (!meets(&probe, x0, y0, c0, c1, d0, d1)) continue;
+        float cand[3][2] = {
+            {x0, d0 - r - eps},
+            {x0, d1 + r + eps},
+            {c0 - r - eps, y0},
+        };
+        for (int j = 0; j < 3; j++) {
+            trySecondCandidate(best, cs, n, idx, x0, y0, cand[j][0], cand[j][1], d, w, h, margin);
+            seeds[seedCount][0] = cand[j][0];
+            seeds[seedCount][1] = cand[j][1];
+            seedCount++;
+        }
+    }
+    if (best->found) return 1;
+
+    seeds[seedCount][0] = x0;
+    seeds[seedCount][1] = y0;
+    seedCount++;
+    for (int s = 0; s < seedCount; s++) {
+        float px = seeds[s][0], py = seeds[s][1];
+        for (int k = 0; k < cutoutCount; k++) {
+            float c0 = cutouts[k][0] * w - margin, c1 = cutouts[k][2] * w + margin;
+            float d0 = cutouts[k][1] * h - margin, d1 = cutouts[k][3] * h + margin;
+            trySecondCandidate(best, cs, n, idx, x0, y0, px, d0 - r - eps, d, w, h, margin);
+            trySecondCandidate(best, cs, n, idx, x0, y0, px, d1 + r + eps, d, w, h, margin);
+            trySecondCandidate(best, cs, n, idx, x0, y0, c0 - r - eps, py, d, w, h, margin);
+            trySecondCandidate(best, cs, n, idx, x0, y0, c1 + r + eps, py, d, w, h, margin);
+        }
+        for (int i = 0; i < n; i++) {
+            if (i == idx) continue;
+            const TouchControl* o = &cs[i];
+            if (isRoundKind(o->kind)) {
+                float rr = r + o->w / 2 + eps;
+                float dx = px - o->x, dy = py - o->y;
+                float remX = rr * rr - dx * dx, remY = rr * rr - dy * dy;
+                if (remX > 0) {
+                    float sy = SDL_sqrtf(remX);
+                    trySecondCandidate(best, cs, n, idx, x0, y0, px, o->y - sy, d, w, h, margin);
+                    trySecondCandidate(best, cs, n, idx, x0, y0, px, o->y + sy, d, w, h, margin);
+                }
+                if (remY > 0) {
+                    float sx = SDL_sqrtf(remY);
+                    trySecondCandidate(best, cs, n, idx, x0, y0, o->x - sx, py, d, w, h, margin);
+                    trySecondCandidate(best, cs, n, idx, x0, y0, o->x + sx, py, d, w, h, margin);
+                }
+            } else {
+                trySecondCandidate(best, cs, n, idx, x0, y0, px, o->y - o->h / 2 - r - eps, d, w, h, margin);
+                trySecondCandidate(best, cs, n, idx, x0, y0, px, o->y + o->h / 2 + r + eps, d, w, h, margin);
+                trySecondCandidate(best, cs, n, idx, x0, y0, o->x - o->w / 2 - r - eps, py, d, w, h, margin);
+                trySecondCandidate(best, cs, n, idx, x0, y0, o->x + o->w / 2 + r + eps, py, d, w, h, margin);
+            }
+        }
+    }
+    if (best->found) return 1;
+
+    if (w >= d && h >= d) {
+        float xLo = w > d + 2 * eps ? r + eps : w / 2;
+        float xHi = w > d + 2 * eps ? w - r - eps : w / 2;
+        float yLo = h > d + 2 * eps ? r + eps : h / 2;
+        float yHi = h > d + 2 * eps ? h - r - eps : h / 2;
+        float spanX = xHi - xLo, spanY = yHi - yLo;
+        float step = r / 2, minStep = span / 48.0f;
+        if (step < minStep) step = minStep;
+        int nx = 0, ny = 0;
+        if (spanX > 0) {
+            float f = spanX / step;
+            if (f > 48.0f) f = 48.0f;
+            nx = (int)f;
+            if ((float)nx < f) nx++;
+        }
+        if (spanY > 0) {
+            float f = spanY / step;
+            if (f > 48.0f) f = 48.0f;
+            ny = (int)f;
+            if ((float)ny < f) ny++;
+        }
+        for (int ix = 0; ix <= nx; ix++) {
+            float cx = nx > 0 ? xLo + spanX * (float)ix / (float)nx : xLo;
+            for (int iy = 0; iy <= ny; iy++) {
+                float cy = ny > 0 ? yLo + spanY * (float)iy / (float)ny : yLo;
+                trySecondCandidate(best, cs, n, idx, x0, y0, cx, cy, d, w, h, margin);
+            }
+        }
+    }
+    return best->found;
+}
+
+/* Place TOUCH_SECOND_TEXT alone after the permanent groups and hotkey row have their places;
+ * only as a last resort shrink it so no other control ever moves for it. */
+static void placeSecondText(TouchControl* cs, int n, float w, float h, float margin) {
+    int idx = -1;
+    for (int i = 0; i < n; i++) {
+        if (cs[i].kind == TOUCH_SECOND_TEXT) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0) return;
+    float x0 = cs[idx].x, y0 = cs[idx].y, base = cs[idx].w;
+    static const float scales[] = {1.0f, 0.85f, 0.72f, 0.60f, 0.48f, 0.36f, 0.25f, 0.15f};
+    for (size_t s = 0; s < sizeof scales / sizeof scales[0]; s++) {
+        float d = base * scales[s];
+        SecondCandidate best = {0};
+        if (trySecondTextAtSize(cs, n, idx, x0, y0, d, w, h, margin, &best)) {
+            cs[idx].x = best.x;
+            cs[idx].y = best.y;
+            cs[idx].w = d;
+            cs[idx].h = d;
+            return;
+        }
     }
 }
 
@@ -542,11 +795,15 @@ static int buildLayout(TouchControl* out, int max, float w, float h) {
     add(out, &n, max, TOUCH_START, 0, w / 2 + 10 * u, h - 6 * u, 15 * u, 6.5f * u);
     add(out, &n, max, TOUCH_HOTKEYS, 0, w / 2 - 6.5f * u, 6 * u, 9 * u, 9 * u);
     add(out, &n, max, TOUCH_MENU, 0, w / 2 + 6.5f * u, 6 * u, 9 * u, 9 * u);
+    n = assignButtons(out, n);
     if (rowOpen) {
         /* A hidden button takes no room. Keep the indices that fingers and
          * labels use even if a button in the middle of the row goes away. */
         int shown[HOTKEYS], count = 0;
-        for (int i = 0; i < HOTKEYS; i++) {
+        const char* slots = assignments(1);
+        for (int slot = 0; slot < HOTKEYS; slot++) {
+            if (slots[slot] == '-') continue;
+            int i = slots[slot] - '0';
             if (hotkeys[i].scancode == SDL_SCANCODE_P && (!photoModeOn || !photoModeOn())) continue;
             shown[count++] = i;
         }
@@ -562,6 +819,7 @@ static int buildLayout(TouchControl* out, int max, float w, float h) {
     }
     avoidCutouts(out, n, w, h, 1.5f * u);
     fitHotkeyRow(out, n, w, h, u, 1.5f * u);
+    placeSecondText(out, n, w, h, 1.5f * u);
     for (int i = 0; i < n; i++)
         if (out[i].kind == TOUCH_VIEW) out[i].on = (camera & 4) != 0;
     return n;
@@ -711,8 +969,13 @@ static void fingerUp(SDL_FingerID id, float x, float y, int cancelled) {
             }
         } else if (k == TOUCH_HOTKEYS) {
             rowOpen = !rowOpen;
-        } else if (k == TOUCH_HOTKEY && padHotkey != NULL) {
+        } else if (k == TOUCH_HOTKEY) {
             int key = hotkeys[cs[i].hotkey].scancode;
+            if (key == SDL_SCANCODE_UNKNOWN) {
+                if (gameSpeedToggle && !uiIsOpen() && !(extrasIsOpen && extrasIsOpen())) gameSpeedToggle();
+                continue;
+            }
+            if (!padHotkey) continue;
             if (key == SDL_SCANCODE_P && (uiIsOpen() || (extrasIsOpen && extrasIsOpen()))) continue;
             padHotkey(key, hotkeys[cs[i].hotkey].mod);
         }
@@ -913,7 +1176,7 @@ static unsigned short heldBits(TouchStick* stick) {
                 stick->dpad = dirs;
             }
         } else if (cs[i].pressed) {
-            bits |= bitsOf(cs[i].kind);
+            bits |= bitsOf(cs[i].action);
         }
     }
     return bits;

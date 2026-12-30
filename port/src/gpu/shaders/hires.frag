@@ -743,6 +743,24 @@ uint preShaderSample(vec2 at, ivec2 lo, ivec2 hi, int scale, uint modPix, uint m
     }
 #endif
 
+    // hiSpriteCellUv maps a part to [lo,hi), leaving the last column
+    // and row of the authored cell unused. Bilinear and blur must respect
+    // that same boundary even when a tap goes beyond the last centre.
+    // Projection of a 3D surface sets both PRECISE and SURFACE.
+    bool actorCell = modBlur != 0u && scale == 1 &&
+                     (vMode & (DRAW_PRECISE | DRAW_SURFACE)) == DRAW_PRECISE;
+    if (actorCell) hi = max(lo, hi - 1);
+
+    // The dialogue rim and its shadow share a subtractive sprite. Opaque
+    // ink replaces the destination, STP darkens it and clear leaves the
+    // separately drawn background tile alone. Filtering across that switch
+    // makes a bright line outside the tile and a dark notch just inside it.
+    bool subtract = modBlur != 0u && scale == 1 &&
+                    (vMode & (DRAW_SEMI | DRAW_FADE | (3u << 3))) == (DRAW_SEMI | (2u << 3));
+    uint centerAlpha = 0u;
+    if (subtract)
+        centerAlpha = samplePixel(ivec2(floor(at + boundaryNudge(1))), lo, hi, 1, true) >> 24;
+
     int targetGrid = modPix == 1u ? 1 : (modPix == 2u ? 2 : (modPix == 3u ? 4 : scale));
     int grid = min(scale, targetGrid);
     ivec2 vmin = lo * grid;
@@ -758,6 +776,11 @@ uint preShaderSample(vec2 at, ivec2 lo, ivec2 hi, int scale, uint modPix, uint m
     int outer = modBlur == 0u ? 1 : (modBlur == 1u ? 2 : 3);
     int outerTotal = filterLimit(outer == 1 ? 1 : (outer == 2 ? 4 : 6));
 #endif
+    // The six-tap approximation switches diagonals at texel centres.
+    // A complete, symmetric footprint keeps small silhouettes and window
+    // corners stationary as they move by fractions of a texel.
+    bool symmetric = outer == 3 && (actorCell || subtract);
+    if (symmetric) outerTotal = filterLimit(9);
     bool blurCell = outer > 1;
     ivec2 base;
     vec2 f = vec2(0.0);
@@ -796,6 +819,13 @@ uint preShaderSample(vec2 at, ivec2 lo, ivec2 hi, int scale, uint modPix, uint m
             ox = k & 1;
             oy = k >> 1;
             w = (ox == 0 ? 1.0 - f.x : f.x) * (oy == 0 ? 1.0 - f.y : f.y);
+        } else if (symmetric) {
+            ox = k % 3 - 1;
+            oy = k / 3 - 1;
+            vec2 d = vec2(float(ox), float(oy)) - f;
+            // Taper the departing row/column to zero before the cell changes.
+            vec2 window = min(vec2(1.0), 1.5 - abs(d));
+            w = window.x * window.y * exp(-dot(d, d) * inv2s2);
         } else if (outer == 3) {
             if (k == 1) ox = -1;
             else if (k == 2) ox = 1;
@@ -817,6 +847,10 @@ uint preShaderSample(vec2 at, ivec2 lo, ivec2 hi, int scale, uint modPix, uint m
         float cov = 0.0;
         uint stp = 0u;
         vec3 col = inkCell(vc, grid, scale, lo, hi, true, blurCell, cov, stp);
+        if (subtract) {
+            uint alpha = cov == 0.0 ? 0u : stp != 0u ? 128u : 255u;
+            if (alpha != centerAlpha) w = 0.0;
+        }
         wSum += w;
         covSum += cov * w;
         rgbSum += col * (cov * w);

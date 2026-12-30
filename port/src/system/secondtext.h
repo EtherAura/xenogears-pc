@@ -77,7 +77,6 @@ typedef struct {
     SecondWindow window;
     SecondPages pages;
     int first; /* the page to begin with */
-    int small; /* its letters are drawn at two thirds of their size, which spares it a page turn or a cut word */
     uint16_t body, outline; /* the printer's colours (15-bit) */
     int chosenPage, chosenRow, chosenEnd; /* where the chosen line stands (its last row too), in these colours; page -1: none */
     uint16_t chosenBody, chosenOutline;

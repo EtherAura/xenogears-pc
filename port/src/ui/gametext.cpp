@@ -235,7 +235,8 @@ void languageSelector(const char* startingImage = nullptr, const std::vector<Fou
     const std::string nativeName = discTextName(startingImage, us ? tr("English") : tr("Japanese"));
     const char* native = nativeName.c_str();
     const char* other = us ? tr("Japanese") : tr("English");
-    const int source = gameTextLanguage();
+    // (The movies' voices and subtitles have rows of their own: they make no Custom of the text here.)
+    const int source = gameTextWholeSource();
     auto current = currentPair();
     if (source == GT_SOURCE_IMAGE && !imagesRead && !opt::indexing()) readImages();
     std::string selected = languageName(source, nativeName, other, current);
@@ -251,12 +252,12 @@ void languageSelector(const char* startingImage = nullptr, const std::vector<Fou
             otherMask = wizard ? otherDiscsBeside(startingImage) : gameTextOtherDiscs();
         }
         const bool another = entering != nullptr && *entering;
-        auto option = [&](const char* label, bool active) {
-            active = active && !another;
+        auto option = [&](const char* label, bool now) {
+            const bool active = now && !another;
             bool picked = skin::comboItem(label, active);
             if (active) ImGui::SetItemDefaultFocus();
             if (picked && entering != nullptr) *entering = false;
-            return picked;
+            return picked && !(wizard && now); // (there the one in use, chosen again, leaves the movies' row as it is)
         };
         if (option(native, source == GT_SOURCE_DISC)) gameTextSetLanguage(GT_SOURCE_DISC, nullptr);
         if (otherMask && option(labelled(other, otherMask).c_str(), source == GT_SOURCE_OTHER))
@@ -313,7 +314,7 @@ void languageSelector(const char* startingImage = nullptr, const std::vector<Fou
     if (source == GT_SOURCE_IMAGE && movieVideoSource(gtCurrentDisc()) != nullptr &&
         (movieVideoProbe(current.paths[0].c_str()) == 1 || movieVideoProbe(current.paths[1].c_str()) == 1))
         hint("The movies play from these images, with the subtitles the patch put in the picture.");
-    else if (source >= 0 && source != GT_SOURCE_DISC && !regionalSubtitlesEnabled())
+    else if (source > GT_SOURCE_DISC && !regionalSubtitlesEnabled() && gameTextLanguage() == source)
         hint("This source has no separate movie subtitle track.");
     if (source == GT_SOURCE_OTHER && regionalSubtitlesEnabled() == 2)
         hint("Movie subtitles use the translation of the Japanese dialogue, in the caption language.");

@@ -37,7 +37,7 @@ typedef struct {
     int attempted, searched, found; /* found: 0 not checked, 1 verified, -1 not this disc */
 } Source;
 static Source sources[2];
-static int initialized, battle;
+static int initialized, settled, battle;
 static struct { int index, disc, size; uint8_t* bytes; } cache[CACHE_FILES];
 static int cacheCount;
 typedef struct {
@@ -95,7 +95,7 @@ static void describe(void) {
 }
 void regionalInit(void) {
     if (initialized) return;
-    initialized=1; describe(); battle=settingsBool("japanese_battle_voices",0);
+    initialized=1; describe();
     for (int i=0;i<2;i++) {
         const char* p=settingsGet(sourceKey(i+1));
         if (p && *p) snprintf(sources[i].path,sizeof sources[i].path,"%s",p);
@@ -150,7 +150,13 @@ static Source* source(int disc) {
     }
     return s->image ? s : NULL;
 }
-int regionalBattleEnabled(void) { regionalInit(); return battle; }
+/* The battle voices as set, until the game reads its first file (the setup screen and the pre-game menu come
+ * before that); from then on as they were at that moment. */
+static int settleBattle(void) {
+    if (!settled) { settled=1; battle=settingsBool("japanese_battle_voices",0); }
+    return battle;
+}
+int regionalBattleEnabled(void) { regionalInit(); return settled ? battle : settingsBool("japanese_battle_voices",0); }
 int regionalMovieEnabled(void) { return settingsBool("japanese_cutscene_audio",0); }
 void regionalSetBattle(int on) { describe(); settingsSetInt("japanese_battle_voices",!!on); settingsSave(); }
 void regionalSetMovie(int on) { describe(); settingsSetInt("japanese_cutscene_audio",!!on); settingsSave(); }
@@ -215,7 +221,8 @@ int pcRegionalFile(int index, const unsigned char* table, const unsigned short* 
      * even when only one has an Undub source. Otherwise the loading tasks can
      * become ready on different simulation frames. */
     int synchronous = netplayActive && netplayActive();
-    int undub = regionalBattleEnabled();
+    regionalInit();
+    int undub = settleBattle();
     if (cdDiscIsJapanese() || (!undub && !synchronous) || !table || !dirs || index<0 || index>=32768/7) return 0;
     int disc=dirs[60], dir=0, file=0;
     if (disc<1 || disc>2) return 0;

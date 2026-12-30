@@ -30,7 +30,7 @@ GATES = ROOT / "tools" / "gates.sh"
 TOOL = ROOT / "tools" / "gates_verdict.py"
 # A run with a line for every gate of the hold class that a full run always records.
 HOLD_GATES = ("ninja", "port-jp", "updater", "enhanced", "enhanced-jp", "both-engines-config-jp", "port-tests",
-              "port-tests-jp", "jp-fights", "both-engines", "state-compat", "state-sweep", "state-untyped",
+              "port-tests-jp", "jp-fights", "attack-viewer", "both-engines", "state-compat", "state-sweep", "state-untyped",
               "state-schema", "stateschema-c", "statevars", "statevars-updater", "windows-syntax")
 
 
@@ -104,7 +104,7 @@ class Verdicts(ToolCase):
         for kind, gates in (
                 ("build", ("ninja", "configure", "configure-pie-jp", "port-jp", "updater", "enhanced", "enhanced-jp",
                            "both-engines-config-jp", "android-compile", "windows-syntax", "four-part", "configure-four-part")),
-                ("game test", ("port-tests", "port-tests-jp", "jp-fights", "both-engines", "four-part-start")),
+                ("game test", ("port-tests", "port-tests-jp", "jp-fights", "attack-viewer", "both-engines", "four-part-start")),
                 ("save state", ("state-compat", "state-compat-four-part", "state-sweep", "state-untyped", "state-schema",
                                 "stateschema-c", "statevars", "statevars-updater"))):
             for gate in gates:

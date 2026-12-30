@@ -161,6 +161,23 @@ class FPContract(unittest.TestCase):
                 failures = self.verify_commands(commands, region, "xenogears", "xg_shared_data")
                 self.assertFalse(failures, "\n".join(failures[:20]))
 
+    def test_shared_shader_inputs_and_link(self):
+        self.configure("plain", self.cmake_source, engine="both")
+        build = self.root / "plain"
+        subprocess.run(["cmake", "-S", str(self.port), "-B", str(build), "-DXG_PACK_SHADERS=OFF"],
+                       check=True, capture_output=True)
+        inputs = subprocess.check_output(["ninja", "-C", str(build), "-t", "query",
+                                          "CMakeFiles/xg_shared_data.dir/src/shared/spv_shared.c.o"], text=True)
+        self.assertIn("gpu_shaders/draw.vert.spv.inc", inputs)
+        self.assertIn("gpu_shaders/xg_spv_plain.inc", inputs)
+        self.assertNotIn("gpu_shaders/xg_spv_pack.inc", inputs)
+
+    def test_android_shader_link(self):
+        self.configure("android-link", self.cmake_source, "android")
+        commands = subprocess.check_output(["ninja", "-C", str(self.root / "android-link"), "-t", "commands",
+                                            "libxgshaders.so"], text=True)
+        self.assertIn("-Wl,-z,relro,-z,now", commands.splitlines()[-1])
+
     def test_cmake_regressions(self):
         mutations = {
             "missing": ('\nset_property(TARGET game_main PROPERTY COMPILE_OPTIONS "")\n',

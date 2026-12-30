@@ -62,13 +62,20 @@ def case_rec(config: str, case: str, vblank: int = 1000, build: str = "aa" * 16,
             "reader_env": {}}
 
 
+EMPTY_SCHEMA_BYTES = cs.sc.schema_file(b'{"types":{},"heap_types":{}}')
+
+
+def empty_schema(root: Path, name: str = "empty.xgschema") -> Path:
+    return put(root / name, EMPTY_SCHEMA_BYTES)
+
+
 def write_corpus(root: Path, release: str, configs: dict, canonical: bool = True, created: str = "") -> Path:
     """A corpus on disk: configs {config: (build id, [case ids])}; every file a case names."""
     d = root / release
     cases = []
     for config, (build, ids) in configs.items():
         (d / config / "schemas").mkdir(parents=True, exist_ok=True)
-        (d / config / "schemas" / f"{'11' * 8}.xgschema").write_bytes(b"XGSCHEMA")
+        (d / config / "schemas" / f"{'11' * 8}.xgschema").write_bytes(EMPTY_SCHEMA_BYTES)
         for i in ids:
             rec = case_rec(config, i, build=build)
             cd = d / rec["dir"]
@@ -2950,6 +2957,185 @@ class AndroidRunnerTest(TestCase):
 
 
 class GateTest(TestCase):
+    def test_heap_growth_even_when_no_case_uses_the_type(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            config = "jp-enhanced"
+            builds = {config: cs.Build("jp", "enhanced", root / "game", root / "new.json")}
+
+            def schema(tid, size):
+                return json.dumps({"types": {tid: {"k": "struct", "size": size}},
+                                   "heap_types": {"12345678": {"name": "MenuShop", "spec": {"tid": tid}},
+                                                  "12345679": {"name": "Item*", "spec": "ptrs"}}}).encode()
+
+            for tag, size in (("v2026.12.01.0", 16), ("v2026.12.02.0", 24)):
+                d = write_corpus(root, tag, {config: ("aa" * 16, ["field"])})
+                next((d / config / "schemas").glob("*")).write_bytes(cs.sc.schema_file(schema("a", size)))
+            with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")):
+                for size in (24, 32):
+                    builds[config].schema.write_bytes(schema("b", size))
+                    result = state_compat.run(root, new_builds=builds, work=root / "runs", quiet=True,
+                                              directions=("forward",), only=["field"])
+                    self.assertEqual(result.passed, size == 24, result.line())
+                for word in (config, "MenuShop", "24", "32", "v2026.12.02.0"):
+                    self.assertIn(word, result.line())
+
+    @staticmethod
+    def heap_schema(types: dict[str, int], *, rules: dict | None = None) -> bytes:
+        doc = {
+            "types": {f"t{i}": {"k": "struct", "size": sz} for i, sz in enumerate(types.values())},
+            "heap_types": {f"{0x10000000 + i:08x}": {"name": name, "spec": {"tid": f"t{i}"}}
+                           for i, name in enumerate(types)},
+        }
+        if rules is not None:
+            doc["rules"] = rules
+        return json.dumps(doc).encode()
+
+    def test_heap_growth_catches_type_rename(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            config = "us-original"
+            d = write_corpus(root, "v2026.12.01.0", {config: ("aa" * 16, ["field"])})
+            old_rules = {"revision": 1, "list": []}
+            next((d / config / "schemas").glob("*")).write_bytes(
+                cs.sc.schema_file(self.heap_schema({"MenuShop": 24}, rules=old_rules)))
+            builds = {config: cs.Build("us", "original", root / "game", root / "new.json")}
+            new_rules = {"revision": 2, "list": [{"kind": "was", "rev": 2, "typename": "ShopMenu", "old": "MenuShop"}]}
+            with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")):
+                builds[config].schema.write_bytes(self.heap_schema({"ShopMenu": 24}, rules=new_rules))
+                ok = state_compat.run(root, new_builds=builds, work=root / "runs", quiet=True,
+                                      directions=("forward",), only=["field"])
+                self.assertTrue(ok.passed, ok.line())
+                for new_name in ("ShopMenu", "ShopMenu[1]"):
+                    builds[config].schema.write_bytes(self.heap_schema({new_name: 32}, rules=new_rules))
+                    bad = state_compat.run(root, new_builds=builds, work=root / "runs", quiet=True,
+                                           directions=("forward",), only=["field"])
+                    self.assertFalse(bad.passed, f"{new_name}: {bad.line()}")
+                    for word in (config, "MenuShop", "ShopMenu", "24", "32", "v2026.12.01.0"):
+                        self.assertIn(word, bad.line())
+
+    def test_heap_growth_catches_single_object_allocation(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            config = "us-original"
+            d = write_corpus(root, "v2026.12.01.0", {config: ("aa" * 16, ["field"])})
+            builds = {config: cs.Build("us", "original", root / "game", root / "new.json")}
+            with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")):
+                for old_name, new_name, new_size, want_pass in (
+                    ("MenuShop", "MenuShop[1]", 32, False),
+                    ("MenuShop[1]", "MenuShop", 32, False),
+                    ("MenuShop", "MenuShop[1]", 24, True),
+                ):
+                    next((d / config / "schemas").glob("*")).write_bytes(
+                        cs.sc.schema_file(self.heap_schema({old_name: 24})))
+                    builds[config].schema.write_bytes(self.heap_schema({new_name: new_size}))
+                    result = state_compat.run(root, new_builds=builds, work=root / "runs", quiet=True,
+                                              directions=("forward",), only=["field"])
+                    self.assertEqual(result.passed, want_pass, f"{old_name}->{new_name} ({new_size}): {result.line()}")
+
+    def test_heap_growth_normalizes_struct_and_union_prefixes(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            config = "us-original"
+            d = write_corpus(root, "v2026.12.01.0", {config: ("aa" * 16, ["field"])})
+            builds = {config: cs.Build("us", "original", root / "game", root / "new.json")}
+            old_rules = {"revision": 1, "list": []}
+            rename_rules = {
+                "revision": 2,
+                "list": [{"kind": "was", "rev": 2, "typename": "NewContext_330", "old": "MenuContext_330"}],
+            }
+            with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")):
+                # Cleaned-up struct/union tag (100 -> 132) must be caught.
+                for old_name, new_name in (
+                    ("structMenuContext_330", "MenuContext_330"),
+                    ("MenuContext_330", "structMenuContext_330"),
+                    ("structMenuContext_330", "MenuContext_330[1]"),
+                    ("unionBattleChoice", "BattleChoice"),
+                ):
+                    next((d / config / "schemas").glob("*")).write_bytes(
+                        cs.sc.schema_file(self.heap_schema({old_name: 100}, rules=old_rules)))
+                    builds[config].schema.write_bytes(self.heap_schema({new_name: 132}, rules=old_rules))
+                    res = state_compat.run(root, new_builds=builds, work=root / "runs", quiet=True,
+                                           directions=("forward",), only=["field"])
+                    self.assertFalse(res.passed, f"{old_name}->{new_name}: {res.line()}")
+                # Rename across PC_STATE_TYPE_WAS when heap_types carry the struct prefix.
+                next((d / config / "schemas").glob("*")).write_bytes(
+                    cs.sc.schema_file(self.heap_schema({"structMenuContext_330": 100}, rules=old_rules)))
+                for new_name in ("structNewContext_330", "NewContext_330", "NewContext_330[1]"):
+                    builds[config].schema.write_bytes(self.heap_schema({new_name: 132}, rules=rename_rules))
+                    res = state_compat.run(root, new_builds=builds, work=root / "runs", quiet=True,
+                                           directions=("forward",), only=["field"])
+                    self.assertFalse(res.passed, f"rename {new_name}: {res.line()}")
+                    self.assertIn("MenuContext_330", res.line())
+                    self.assertIn("NewContext_330", res.line())
+                # --allow-heap-growth matches regardless of struct prefix, spaces, or [1].
+                builds[config].schema.write_bytes(self.heap_schema({"structMenuContext_330": 132}, rules=old_rules))
+                for allow_name in ("MenuContext_330", "structMenuContext_330", "struct MenuContext_330", "MenuContext_330[1]"):
+                    res = state_compat.run(root, new_builds=builds, work=root / "runs", quiet=True,
+                                           directions=("forward",), only=["field"], allow_heap_growth=(allow_name,))
+                    self.assertTrue(res.passed, f"allow {allow_name!r}: {res.line()}")
+
+    def test_heap_growth_refuses_missing_candidate_schema(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            config = "us-original"
+            d = write_corpus(root, "v2026.12.01.0", {config: ("aa" * 16, ["field"])})
+            next((d / config / "schemas").glob("*")).write_bytes(
+                cs.sc.schema_file(self.heap_schema({"MenuShop": 24})))
+            builds = {config: cs.Build("us", "original", root / "missing" / "xenogears", None)}
+            with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")):
+                result = state_compat.run(root, new_builds=builds, work=root / "runs", quiet=True,
+                                          directions=("forward",), only=["field"])
+            self.assertFalse(result.passed, result.line())
+            self.assertIn(config, result.line())
+            self.assertIn("no schema", result.line())
+
+    def test_heap_growth_runs_loads_without_override_and_allows_named_override(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            config = "us-original"
+            d = write_corpus(root, "v2026.12.01.0", {config: ("aa" * 16, ["field"])})
+            next((d / config / "schemas").glob("*")).write_bytes(
+                cs.sc.schema_file(self.heap_schema({"MenuShop": 24, "Other": 16})))
+            builds = {config: cs.Build("us", "original", root / "game", root / "new.json")}
+            builds[config].schema.write_bytes(self.heap_schema({"MenuShop": 32, "Other": 16}))
+            loads_run = []
+
+            def fake_load(*args, **kwargs):
+                loads_run.append(args[2]["id"])
+                return cs.Loaded(True, [], [], "converted")
+
+            with patch.object(cs, "check_load", side_effect=fake_load):
+                # Without override: still runs loads, but fails the gate.
+                no_override = state_compat.run(root, new_builds=builds, work=root / "runs", quiet=True,
+                                               directions=("forward",), only=["field"])
+                self.assertFalse(no_override.passed, no_override.line())
+                self.assertEqual(loads_run, ["us-original/field"])
+                self.assertEqual(len(no_override.loads), 1)
+                # Allowing another type still fails and still runs loads.
+                loads_run.clear()
+                wrong_override = state_compat.run(root, new_builds=builds, work=root / "runs", quiet=True,
+                                                  directions=("forward",), only=["field"],
+                                                  allow_heap_growth=("Other",))
+                self.assertFalse(wrong_override.passed, wrong_override.line())
+                self.assertEqual(loads_run, ["us-original/field"])
+                # Allowing the growing type passes.
+                loads_run.clear()
+                allowed = state_compat.run(root, new_builds=builds, work=root / "runs", quiet=True,
+                                           directions=("forward",), only=["field"],
+                                           allow_heap_growth=("MenuShop",))
+                self.assertTrue(allowed.passed, allowed.line())
+                self.assertEqual(loads_run, ["us-original/field"])
+                # CLI --allow-heap-growth forwards to run() and passes.
+                loads_run.clear()
+                with patch.object(sys, "argv", ["state_compat.py", "--corpora", str(root), "--new", str(root / "game"),
+                                                "--work", str(root / "runs"), "--offline", "--forward-only",
+                                                "--case", "field", "--allow-heap-growth", "MenuShop"]), \
+                        patch.object(cs, "resolve_builds", return_value=list(builds.values())), \
+                        patch("sys.stdout", new_callable=io.StringIO):
+                    self.assertEqual(state_compat.main(), 0)
+                self.assertEqual(loads_run, ["us-original/field"])
+
     def test_vacuous(self):
         with TemporaryDirectory() as t:
             r = state_compat.run(Path(t) / "none", new_builds={}, quiet=True)
@@ -2974,8 +3160,9 @@ class GateTest(TestCase):
                 self.assertEqual(same_install, corpus.name == "new")
                 return cs.Loaded(rec["case"] != "f4", [] if rec["case"] != "f4" else ["exit -11"], [], "converted")
 
-            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), None),
-                      "us-enhanced": cs.Build("us", "enhanced", Path("/new/xenogears-enhanced"), None)}
+            schema = empty_schema(root)
+            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), schema),
+                      "us-enhanced": cs.Build("us", "enhanced", Path("/new/xenogears-enhanced"), schema)}
             with patch.object(cs, "check_load", side_effect=fake), \
                     patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, *a: Path(e["path"])), \
                     patch.object(cs, "image_id", side_effect=lambda exe: {"us-original": "aa" * 16}.get(exe.name, "?")):
@@ -3011,9 +3198,10 @@ class GateTest(TestCase):
                 "us-original": ("bb" * 16, ["a", "x", "z", "wide-field"]),
                 "jp-original": ("dd" * 16, ["a", "x", "wide-field", "z"]),
             })
+            schema = empty_schema(root)
             builds = {
-                "us-original": cs.Build("us", "original", root / "us" / "xenogears", None),
-                "jp-original": cs.Build("jp", "original", root / "jp" / "xenogears", None),
+                "us-original": cs.Build("us", "original", root / "us" / "xenogears", schema),
+                "jp-original": cs.Build("jp", "original", root / "jp" / "xenogears", schema),
             }
             image_ids = {"us-original": "aa" * 16, "jp-original": "cc" * 16}
             with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")) as check_load, \
@@ -3048,9 +3236,10 @@ class GateTest(TestCase):
                 "us-original": ("aa" * 16, ["field", "f2"]),
                 "jp-original": ("bb" * 16, ["field", "f2"]),
             })
+            schema = empty_schema(root)
             builds = {
-                "us-original": cs.Build("us", "original", root / "us" / "xenogears", None),
-                "jp-original": cs.Build("jp", "original", root / "jp" / "xenogears", None),
+                "us-original": cs.Build("us", "original", root / "us" / "xenogears", schema),
+                "jp-original": cs.Build("jp", "original", root / "jp" / "xenogears", schema),
             }
             with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")) as check_load:
                 result = state_compat.run(corpora, new_builds=builds, work=root / "w", quiet=True,
@@ -3066,7 +3255,7 @@ class GateTest(TestCase):
             root = Path(t)
             corpora = root / "corpora"
             earlier = write_corpus(corpora, "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
-            builds = {"us-original": cs.Build("us", "original", root / "xenogears", None)}
+            builds = {"us-original": cs.Build("us", "original", root / "xenogears", empty_schema(root))}
             with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")) as check_load:
                 result = state_compat.run(corpora, new_builds=builds, work=root / "w", quiet=True,
                                           directions=("forward",), only=["field"])
@@ -3097,7 +3286,7 @@ class GateTest(TestCase):
         with TemporaryDirectory() as t:
             root = Path(t)
             write_corpus(root / "corpora", "v2026.12.0", {"us-original": ("aa" * 16, ["field", "battle"])})
-            builds = {"us-original": cs.Build("us", "original", root / "xenogears", None)}
+            builds = {"us-original": cs.Build("us", "original", root / "xenogears", empty_schema(root))}
             comparisons = {
                 "us-original/field": cs.Loaded(True, [], [], "converted"),
                 "us-original/battle": cs.Loaded(False, ["invariants differ at vblank 1002"], [], "converted"),
@@ -3130,7 +3319,7 @@ class GateTest(TestCase):
                 seen.append(corpus.name)
                 return cs.Loaded(True, [], [], "converted")
 
-            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), None)}
+            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), empty_schema(root))}
             with patch.object(cs, "check_load", side_effect=fake):
                 r = state_compat.run(root / "corpora", None, builds, work=root / "w", quiet=True, sample=1, full=1,
                                      directions=("forward",))
@@ -3153,7 +3342,7 @@ class GateTest(TestCase):
             for rel in rels:
                 write_corpus(root / "corpora", rel, {"us-original": ("aa" * 16, ["field", "f2", "f4"])})
             new = write_corpus(root, "new", {"us-original": ("bb" * 16, ["field", "f2", "f4"])})
-            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), None)}
+            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), empty_schema(root))}
             seen = []
 
             def fake(reader, corpus, rec, work, *a, same_install=False, **k):
@@ -3216,7 +3405,7 @@ class GateTest(TestCase):
         new = root / "new"
         if not new.exists():
             write_corpus(root, "new", {"us-original": ("bb" * 16, self.ROTATION_CASES)})
-        builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), None)}
+        builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), empty_schema(root))}
         seen = []
 
         def fake(reader, corpus, rec, work, *a, same_install=False, **k):
@@ -3592,9 +3781,10 @@ class GateTest(TestCase):
                     "us-original": ("aa" * 16, ["a", "z", "x"]),
                     "jp-original": ("bb" * 16, ["y", "a", "b"]),
                 })
+            schema = empty_schema(root)
             builds = {
-                "us-original": cs.Build("us", "original", root / "us" / "xenogears", None),
-                "jp-original": cs.Build("jp", "original", root / "jp" / "xenogears", None),
+                "us-original": cs.Build("us", "original", root / "us" / "xenogears", schema),
+                "jp-original": cs.Build("jp", "original", root / "jp" / "xenogears", schema),
             }
             with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")) as check_load:
                 result = state_compat.run(corpora, new_builds=builds, work=root / "w", quiet=True,
@@ -3625,7 +3815,7 @@ class GateTest(TestCase):
             root = Path(t)
             write_corpus(root / "corpora", "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
             new = write_corpus(root, "new", {"us-original": ("bb" * 16, ["field"])})
-            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), None)}
+            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), empty_schema(root))}
             with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")), \
                     patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, *a: Path(e["path"])), \
                     patch.object(cs, "image_id", return_value="ee" * 16):
@@ -3649,7 +3839,8 @@ class GateTest(TestCase):
             write_corpus(root / "corpora", "v2026.12.0", {"us-original": ("cc" * 16, ["field"]),
                                                          "us-enhanced": ("dd" * 16, ["field"])})
             new = write_corpus(root, "new", {c: ("bb" * 16, ["field"]) for c in both})
-            builds = {c: cs.Build("us", c.split("-")[1], Path("/new/xenogears"), None, both=True) for c in both}
+            schema = empty_schema(root)
+            builds = {c: cs.Build("us", c.split("-")[1], Path("/new/xenogears"), schema, both=True) for c in both}
             seen = []
 
             def fake(reader, corpus, rec, work, *a, **k):
@@ -3685,11 +3876,18 @@ class ReleaseGateTest(TestCase):
 
     def gate(self, tag, *options):
         report = self.root / "report.json"
+        def fake_exe(rel, e, d):
+            p = Path(e["path"])
+            name = p.name
+            exe_dir = self.root / "exes" / rel / name
+            exe = put(exe_dir / "xenogears", b"")
+            put(exe_dir / "xenogears.xgschema", EMPTY_SCHEMA_BYTES)
+            return exe
         argv = ["state_compat.py", "--corpora", str(self.history), "--release", tag, "--offline",
                 "--work", str(self.root / "runs"), "--jobs", "1", "--report", str(report), *options]
         with patch.object(sys, "argv", argv), patch("sys.stdout", new_callable=io.StringIO) as out, \
                 patch.object(state_compat, "run", functools.partial(state_compat.run, out=out)), \
-                patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, d: Path(e["path"])), \
+                patch.object(cs.ReleaseCache, "executable", side_effect=fake_exe), \
                 patch.object(cs, "image_id", return_value="aa" * 16), \
                 patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")) as load:
             code = state_compat.main()
@@ -3750,7 +3948,7 @@ class CandidateGateTest(TestCase):
                      {c: ("aa" * 16, ["f2", "f4"]) for c in cs.RELEASE_CONFIGS})
 
     def gate(self, *options):
-        build = cs.Build("us", "original", self.root / "xenogears", None)
+        build = cs.Build("us", "original", self.root / "xenogears", empty_schema(self.root))
         report = self.root / "report.json"
         report.unlink(missing_ok=True)
         argv = ["state_compat.py", "--corpora", str(self.history), "--new", str(build.exe), "--offline",
@@ -3820,7 +4018,7 @@ class LogSelectionTest(TestCase):
         root = Path(self.enterContext(TemporaryDirectory(dir=Path.cwd())))
         history = root / "history"
         write_corpus(history, cs.FIRST_CANONICAL_RELEASE, {c: ("aa" * 16, ["field"]) for c in cs.RELEASE_CONFIGS})
-        build = cs.Build("us", "original", root / "xenogears", None)
+        build = cs.Build("us", "original", root / "xenogears", empty_schema(root))
         self.report = root / "report.json"
         self.argv = ["state_compat.py", "--corpora", str(history), "--require-history", "--new", str(build.exe),
                      "--forward-only", "--offline", "--work", str(root / "runs"), "--discs", str(root / "discs"),
@@ -3901,7 +4099,7 @@ class ScopedGateTest(TestCase):
         self.history = self.root / "history"
         self.work = self.root / "runs"
         self.tags = [cs.FIRST_CANONICAL_RELEASE, "v2026.12.03.1", "v2026.12.03.2"]
-        self.builds = {"us-original": cs.Build("us", "original", self.root / "xenogears", None)}
+        self.builds = {"us-original": cs.Build("us", "original", self.root / "xenogears", empty_schema(self.root))}
         for tag in self.tags:
             path = write_corpus(self.history, tag, {c: ("aa" * 16, ["field"]) for c in cs.RELEASE_CONFIGS})
             manifest = cs.read_manifest(path)
@@ -3955,7 +4153,7 @@ class ScopedGateTest(TestCase):
         self.assertIn("each replay direction", result.errors[0])
 
     def test_scoped_mode_requires_both_directions_per_shared_configuration(self):
-        self.builds["jp-original"] = cs.Build("jp", "original", self.root / "jp" / "xenogears", None)
+        self.builds["jp-original"] = cs.Build("jp", "original", self.root / "jp" / "xenogears", empty_schema(self.root))
         result = self.gate(history="latest")
         self.assertFalse(result.passed)
         self.assertIn("each replay direction for jp-original", result.errors[0])
@@ -4046,6 +4244,7 @@ class AslrTest(TestCase):
                 write_corpus(root / "corpora", "v2026.12.0", {"us-original": ("aa" * 16, cases)})
                 put(root / "build/CMakeCache.txt", "XG_VERSION:STRING=US\n")
                 put(root / "build/xenogears", struct.pack("<16sH", b"\x7fELF", state_compat.sc.ET_DYN))
+                put(root / "build/xenogears.xgschema", EMPTY_SCHEMA_BYTES)
                 report = root / "report.json"
                 argv = ["state_compat.py", "--aslr", "--forward-only", "--offline", "--new", str(root / "build"),
                         "--corpora", str(root / "corpora"), "--work", str(root / "work"), "--jobs", "1",
@@ -4071,13 +4270,14 @@ class AslrTest(TestCase):
             d = write_corpus(root / "corpora", "v2026.12.0", {"us-original": ("77" * 16, ["field"])})
             m = json.loads((d / "manifest.json").read_text())
             self.assertEqual(state_compat.writer_image(d, m, "us-original"), "77" * 16)  # (no image in the schema)
-            text = b'{"version": "us", "exe": "xenogears", "image": {"format": "elf", "id": "' + b"aa" * 16 + b'"}}'
+            text = (b'{"version": "us", "exe": "xenogears", "types": {}, "heap_types": {}, '
+                    b'"image": {"format": "elf", "id": "' + b"aa" * 16 + b'"}}')
             (d / "us-original" / "schemas" / f"{'11' * 8}.xgschema").write_bytes(cs.sc.schema_file(text))
             self.assertEqual(state_compat.writer_image(d, m, "us-original"), "aa" * 16)
             m["configs"]["us-original"]["image_id"] = "cc" * 16  # (its own record first)
             self.assertEqual(state_compat.writer_image(d, m, "us-original"), "cc" * 16)
             new = write_corpus(root, "new", {"us-original": ("bb" * 16, ["field"])})
-            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), None)}
+            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), empty_schema(root))}
             with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")), \
                     patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, *a: Path(e["path"])), \
                     patch.object(cs, "image_id", return_value="aa" * 16):
@@ -4993,7 +5193,7 @@ class KeptExecutablesTest(TestCase):
                 seen.append(corpus)
                 return Path("/kept/xenogears")
 
-            builds = {"jp-original": cs.Build("jp", "original", Path("/new/xenogears"), None)}
+            builds = {"jp-original": cs.Build("jp", "original", Path("/new/xenogears"), empty_schema(root))}
             with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")), \
                     patch.object(cs.ReleaseCache, "executable", executable), \
                     patch.object(cs, "image_id", return_value="aa" * 16):
@@ -5025,9 +5225,13 @@ class FourPartGateTest(TestCase):
             build = root / "build"
             put(build / "CMakeCache.txt", "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n")
             exe = put(build / "xenogears", b"\x7fELF synthetic four-part build")
+            # Even this field-only run compares the heap tables of all four parts.
+            def schema(region):
+                return cs.sc.schema_file(json.dumps({"version": region, "heap_types": {}}).encode())
+
             for region, suffix in (("us", ""), ("jp", "-jp")):
                 for name in cs.ENGINES.values():
-                    put(build / f"{name}{suffix}.xgschema", schema_of(region))
+                    put(build / f"{name}{suffix}.xgschema", schema(region))
 
             corpora = root / "corpora"
             one_exe, four_exe = Path("/earlier/us-only/bin/xenogears"), Path("/earlier/four-part/bin/xenogears")
@@ -5035,7 +5239,8 @@ class FourPartGateTest(TestCase):
             four = write_corpus(corpora, "v2099.02.0", {c: (self.FOUR, ["field"]) for c in self.CONFIGS})
             for d, path, extra in ((one, one_exe, {}), (four, four_exe, {"both_releases": True})):
                 m = json.loads((d / "manifest.json").read_text())
-                for info in m["configs"].values():
+                for config, info in m["configs"].items():
+                    next((d / config / "schemas").glob("*")).write_bytes(schema(info["region"]))
                     info["executable"] = {"kind": "local", "path": str(path), "engines": BOTH, **extra}
                 (d / "manifest.json").write_text(json.dumps(m))
 

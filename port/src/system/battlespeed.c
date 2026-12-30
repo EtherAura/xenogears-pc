@@ -447,10 +447,12 @@ static int enabledFactor(const char* key) {
 
 int gameSpeedToggleKey(int scancode, int mod) {
     loadControl();
-    if ((mod & SDL_KMOD_GUI) || !gameControlKey(&control.toggle, scancode, mod) ||
-        fieldSpeedStoreChosen == NULL) {
-        return 0;
-    }
+    if ((mod & SDL_KMOD_GUI) || !gameControlKey(&control.toggle, scancode, mod)) return 0;
+    return gameSpeedToggle();
+}
+
+int gameSpeedToggle(void) {
+    if (fieldSpeedStoreChosen == NULL) return 0;
     if (netplayActive()) {
         if (presentNoticeWhy) presentNoticeWhy(N_("Online play stays at 1x"), N_("Game speed %dx"), 1);
         return 1;

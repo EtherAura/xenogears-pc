@@ -79,7 +79,8 @@ struct Shown {
     uint64_t openedAt; // ns: since then its pages turn
     int first;         // from this one
     int drawn;         // the page that stands there
-    int rows, width;
+    int rows, width, left;
+    bool small;        // this page needs smaller letters
     bool own;          // the game's window stays as it is under the letters (ground)
     bool over;         // the letters are drawn over the picture, not in it
     std::vector<uint32_t> letters, hand;
@@ -129,7 +130,13 @@ void paint(const SecondView& v, Shown& s, int page) {
             }
         }
     }
-    if (s.over) cover(s.lettersOver, TEX_W, TEX_H, s.letters);
+    s.small = v.pages.pages[page].small;
+    s.left = secondTextLeft(&v.window, s.small, s.width);
+    s.over = !s.own || (s.small && picture.n % 3 != 0); // else no whole pixels of the picture's for them
+    if (s.over) {
+        cover(s.lettersOver, TEX_W, TEX_H, s.letters);
+        if (page == v.chosenPage && !s.hand.empty()) cover(s.handOver, HAND, HAND, s.hand);
+    }
     s.drawn = page;
 }
 
@@ -141,7 +148,6 @@ void flat() {
     picture = changed = {};
     for (int i = 0; i < windows; i++) {
         Shown& s = shown[i];
-        if (!s.over && !s.hand.empty()) cover(s.handOver, HAND, HAND, s.hand);
         s.own = false;
         s.over = true;
         s.drawn = -1;
@@ -162,26 +168,26 @@ bool ground(const SecondWindow& w, const uint16_t* vram) {
 }
 
 // Where the hand stands beside the chosen line.
-void handAt(const SecondView& v, float* left, float* top) {
+void handAt(const SecondView& v, const Shown& s, float* left, float* top) {
     const SecondWindow& w = v.window;
-    *left = (float)w.x + (float)(w.hand.x - w.x) * secondTextSize(v.small);
-    *top = secondTextRowTop(&w, v.small, v.chosenRow);
+    *left = (float)s.left + (float)(w.hand.x - w.x) * secondTextSize(s.small);
+    *top = secondTextRowTop(&w, s.small, v.chosenRow);
 }
 
 // The page's letters in the picture.
 void put(const DisplayPicture& to, const SecondView& v, const Shown& s) {
     const SecondWindow& w = v.window;
     const SecondRect box = secondTextPanel(&w);
-    const int step = v.small ? to.n / 3 * 2 : to.n;
+    const int step = s.small ? to.n / 3 * 2 : to.n;
     const auto x = [&](float at) { return (int)lroundf((at + (float)to.left) * (float)to.n); };
     const auto y = [&](float at) { return (int)lroundf((at + (float)to.top) * (float)to.n); };
     for (int row = 0; row < s.rows; row++) {
-        secondGroundDraw(&to, x((float)w.x), y(secondTextRowTop(&w, v.small, row)), step, &s.letters[(size_t)row * BACKLOG_LINE * TEX_W],
+        secondGroundDraw(&to, x((float)s.left), y(secondTextRowTop(&w, s.small, row)), step, &s.letters[(size_t)row * BACKLOG_LINE * TEX_W],
                          TEX_W, s.width, BACKLOG_LINE, box.left, box.top, box.right, box.bottom);
     }
     if (s.drawn == v.chosenPage && w.hand.w > 0) {
         float left, top;
-        handAt(v, &left, &top);
+        handAt(v, s, &left, &top);
         secondGroundDraw(&to, x(left), y(top), step, s.hand.data(), HAND, w.hand.w, w.hand.h, box.left, box.top, box.right, box.bottom);
     }
 }
@@ -209,17 +215,17 @@ void drawWindow(ImDrawList* dl, const SecondView& v, const Shown& s, int page) {
     if (s.over) {
         dl->PushClipRect(min, max, true);
         // Whole texels, as the game's own letters; the small ones only where theirs are whole as well.
-        const float size = secondTextSize(v.small), texel = pixel * size;
-        sampler(dl, !v.small || fabsf(texel - roundf(texel)) < 0.05f);
+        const float size = secondTextSize(s.small), texel = pixel * size;
+        sampler(dl, !s.small || fabsf(texel - roundf(texel)) < 0.05f);
         for (int row = 0; row < s.rows; row++) {
-            const float top = secondTextRowTop(&w, v.small, row);
-            if (!place((float)w.x, top, (float)w.x + (float)s.width * size, top + (float)BACKLOG_LINE * size, &a, &b)) continue;
+            const float top = secondTextRowTop(&w, s.small, row);
+            if (!place((float)s.left, top, (float)s.left + (float)s.width * size, top + (float)BACKLOG_LINE * size, &a, &b)) continue;
             dl->AddImage(s.lettersOver.ref(), a, b, ImVec2(0, (float)(row * BACKLOG_LINE) / TEX_H),
                          ImVec2((float)s.width / TEX_W, (float)((row + 1) * BACKLOG_LINE) / TEX_H));
         }
         if (page == v.chosenPage && w.hand.w > 0) {
             float left, top;
-            handAt(v, &left, &top);
+            handAt(v, s, &left, &top);
             if (place(left, top, left + (float)w.hand.w * size, top + (float)w.hand.h * size, &a, &b)) {
                 dl->AddImage(s.handOver.ref(), a, b, ImVec2(0, 0), ImVec2((float)w.hand.w / HAND, (float)w.hand.h / HAND));
             }
@@ -275,7 +281,6 @@ bool secondTextBegin() {
         s.drawn = -1;
         s.hand.clear();
         s.own = read && ground(w, vram.data());
-        s.over = !s.own || (view[i].small && picture.n % 3 != 0); // else no whole pixels of the picture's for them
         if (view[i].chosenPage < 0 || w.hand.w <= 0) continue;
         if (w.hand.w > HAND || w.hand.h > HAND || w.hand.h <= 0) { // a state's window may say anything
             w.hand.w = 0;
@@ -285,7 +290,6 @@ bool secondTextBegin() {
         secondGroundHand(&w, vram.data(), hand.data());
         s.hand.assign((size_t)HAND * HAND, 0);
         for (int y = 0; y < w.hand.h; y++) memcpy(&s.hand[(size_t)y * HAND], &hand[(size_t)y * w.hand.w], (size_t)w.hand.w * 4);
-        if (s.over) cover(s.handOver, HAND, HAND, s.hand);
     }
     turned = turning(); // held before: no press
     return true;

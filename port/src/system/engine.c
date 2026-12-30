@@ -16,11 +16,16 @@
  * harness's timeouts and signals still land); Windows starts the other
  * executable with the launch arguments and inherited streams, waits for it and
  * exits with its code. A restart later (the setup screen, F1 > System >
- * Engine and updates, and Discs and BIOS > Setup) is a quit (quit.c): what
- * runs is shut down, the exit handlers write what they keep, and the engine
- * asked for starts as a new process that waits for this one's end
- * (engineStartAfter, engineWaitForStarter). What each passes on is engine.h's
- * carry list.
+ * Engine and updates, Discs and BIOS > Setup, a cross-engine save state, an
+ * update) is a quit (quit.c): what runs is shut down, the exit handlers write
+ * what they keep, and on Linux and FreeBSD the process replaces itself with
+ * execve at the end of its exit handlers (same pid, same standard streams,
+ * same terminal job; engineStartAfter prepares the arguments and environment
+ * and the atexit handler registered at the start of main runs execve). On
+ * Windows (which has no in-place exec) and macOS (where a process that used
+ * the windowing system must not exec), engineStartAfter spawns a new process
+ * with XG_WAIT_FOR_PID that waits for this one's end in engineWaitForStarter.
+ * What each passes on is engine.h's carry list.
  *
  * One executable with both engines (port/CMakeLists.txt XG_ENGINE=both, the
  * build that is handed out; XG_ENGINE_BOTH here): each engine is a part of the
@@ -50,10 +55,14 @@
  * asked for (XG_ANDROID_ENGINE_ASKED). A change of engine restarts the app:
  * a new process, whose loader then loads the other library.
  */
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(_DEFAULT_SOURCE)
 #define _DEFAULT_SOURCE 1 /* syscall */
 #endif
+/* Do not restrict FreeBSD headers with _POSIX_C_SOURCE: close_range and CLOSE_RANGE_CLOEXEC need __BSD_VISIBLE. */
+#if !defined(__FreeBSD__) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
+#endif
+#include "engine.h"
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,14 +74,29 @@
 #include <signal.h>
 #include <time.h>
 #include <unistd.h>
+#if EXEC_RESTART
+#include <fcntl.h>
+#include <limits.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <sys/resource.h>
+#endif
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <poll.h>
 #include <stdint.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
+#if defined(__has_include)
+#if __has_include(<linux/close_range.h>)
+#include <linux/close_range.h>
+#endif
+#endif
+#ifndef CLOSE_RANGE_CLOEXEC
+#define CLOSE_RANGE_CLOEXEC (1U << 2)
+#endif
 #endif
 #endif
 
-#include "engine.h"
 #include "android.h"
 #include "cores.h"
 #include "net.h"
@@ -103,6 +127,110 @@ static int restartSetup;      /* engineRestartSetup, engineRestartRelease: on th
 static int restartRelease;    /* engineRestartRelease: the other release's, on this folder */
 static char restartFolder[4096];
 static char found[RESTART_PATH_SIZE];
+
+#if EXEC_RESTART
+/* The quit prepares one replacement. Publish its complete, immutable arguments and
+ * environment to the watchdog at once. Nothing here borrows storage from a subsystem
+ * that might have been torn down by the time the exit handlers finish. */
+enum { EXEC_IDLE, EXEC_READY, EXEC_RUNNING, EXEC_FAILED };
+static atomic_int execState;
+static char **execArgs, **execEnv;
+static sigset_t startSigMask;
+static int execRegistered;
+#ifdef __linux__
+static int ptracerChanged;
+static int startTimerSlack;
+
+void engineNotePtracer(void) {
+    ptracerChanged = 1;
+}
+#endif
+
+static int prepareExec(const char** args, SDL_Environment* env) {
+    if (!execRegistered || atomic_load(&execState) != EXEC_IDLE) return 0;
+    size_t n = 0;
+    while (args[n] != NULL) n++;
+    execArgs = calloc(n + 1, sizeof *execArgs);
+    if (execArgs == NULL) return 0;
+    size_t i = 0;
+    while (i < n && (execArgs[i] = strdup(args[i])) != NULL) i++;
+    /* SDL_GetEnvironmentVariables returns a self-contained copy in one allocation. */
+    if (i != n || (execEnv = SDL_GetEnvironmentVariables(env)) == NULL) {
+        while (i > 0) free(execArgs[--i]);
+        free(execArgs);
+        return 0;
+    }
+    atomic_store(&execState, EXEC_READY);
+    return 1;
+}
+
+/* Close locks, discs, logs and GPU device files on exec. Keep them available for
+ * error reporting until then. The fallback covers high descriptors too. */
+static void markCloseOnExec(void) {
+#if defined(__linux__) && defined(SYS_close_range)
+    /* Call the syscall directly to avoid a dependency on close_range@GLIBC_2.34.
+     * A private table also keeps a stuck worker from opening a new fd in ours. */
+#ifdef CLOSE_RANGE_UNSHARE
+    if (syscall(SYS_close_range, 3u, ~0u, CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC) == 0) return;
+#endif
+    if (syscall(SYS_close_range, 3u, ~0u, CLOSE_RANGE_CLOEXEC) == 0) return;
+#elif defined(__FreeBSD__) && defined(CLOSE_RANGE_CLOEXEC)
+    if (close_range(3u, ~0u, CLOSE_RANGE_CLOEXEC) == 0) return;
+#endif
+    struct rlimit rl;
+    int limit = 1 << 20;
+    if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < INT_MAX) limit = (int)rl.rlim_cur;
+    for (int fd = 3; fd < limit; fd++) {
+        int flags = fcntl(fd, F_GETFD);
+        if (flags >= 0 && !(flags & FD_CLOEXEC)) (void)fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+    }
+}
+
+/* The watchdog may arrive while an exit handler holds a stdio or allocator
+ * lock. It needs only the prepared data and system calls. Whichever gets here
+ * second must not end the process just as the other thread enters execve. */
+static void replaceProcess(int watchdog) {
+    int expected = EXEC_READY;
+    if (!atomic_compare_exchange_strong(&execState, &expected, EXEC_RUNNING)) {
+        while (atomic_load(&execState) == EXEC_RUNNING) {
+            struct timespec ms10 = {0, 10000000};
+            nanosleep(&ms10, NULL);
+        }
+        return;
+    }
+    markCloseOnExec();
+    hostLibraryThreadsAnywhere(1);
+    hostRestorePriorityForExec();
+#ifdef __linux__
+    if (ptracerChanged) (void)prctl(PR_SET_PTRACER, 0, 0, 0, 0);
+    if (startTimerSlack > 0) (void)prctl(PR_SET_TIMERSLACK, (unsigned long)startTimerSlack, 0, 0, 0);
+#endif
+    sigset_t oldMask;
+    int changedMask = pthread_sigmask(SIG_SETMASK, &startSigMask, &oldMask) == 0;
+    execve(execArgs[0], execArgs, execEnv);
+    int err = errno;
+    if (changedMask) pthread_sigmask(SIG_SETMASK, &oldMask, NULL);
+    hostLibraryThreadsAnywhere(0);
+    if (watchdog) {
+        static const char prefix[] = "xenogears: could not start ";
+        (void)!write(2, prefix, sizeof prefix - 1);
+        (void)!write(2, execArgs[0], strlen(execArgs[0]));
+        (void)!write(2, "\n", 1);
+    }
+    atomic_store(&execState, EXEC_FAILED);
+    if (!watchdog) fprintf(stderr, "xenogears: could not start %s (%s)\n", execArgs[0], strerror(err));
+}
+
+static void execAtExit(void) {
+    if (atomic_load(&execState) == EXEC_IDLE) return;
+    fflush(NULL);
+    replaceProcess(0);
+}
+
+void engineExecNow(void) {
+    replaceProcess(1);
+}
+#endif
 
 int engineThis(void) {
     return XG_ENGINE_ENHANCED ? ENGINE_ENHANCED : ENGINE_ORIGINAL;
@@ -135,7 +263,7 @@ static int exists(const char* path) {
     return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
 }
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if EXEC_RESTART
 static int executable(const char* path) {
     return exists(path) && access(path, X_OK) == 0;
 }
@@ -267,6 +395,16 @@ static int oneShot(const char* arg) {
 }
 
 void engineInit(int argc, char** argv) {
+#if EXEC_RESTART
+    /* Capture the launch signal mask and register the execve handler before any subsystem
+     * registers its own atexit handler so this part's restart runs last. */
+    if (!execRegistered && pthread_sigmask(SIG_SETMASK, NULL, &startSigMask) == 0) {
+#ifdef __linux__
+        startTimerSlack = prctl(PR_GET_TIMERSLACK, 0, 0, 0, 0);
+#endif
+        execRegistered = atexit(execAtExit) == 0;
+    }
+#endif
     /* Copies of the pointers: main takes its options off its own (netplayArgs writes into it), and an
      * executable with both engines frees the copy it gave this entry (launcher/engines.c). */
     char** both = argc > 0 ? calloc(2 * ((size_t)argc + 1), sizeof *both) : NULL;
@@ -393,18 +531,27 @@ int engineStartAfter(const char* exe) {
     if (restartRelease) count = carriesPs1State() ? 3 : 1;
     const char** args = argumentsFor(exe, restartSetup ? "--setup" : NULL, carryArgs, count);
     if (args == NULL) return 0;
-    char pid[32];
-#ifdef _WIN32
-    snprintf(pid, sizeof pid, "%lu", (unsigned long)GetCurrentProcessId());
-#else
-    snprintf(pid, sizeof pid, "%ld", (long)getpid());
-#endif
     SDL_Environment* env = SDL_CreateEnvironment(true);
-    SDL_PropertiesID props = SDL_CreateProperties();
     int ok = 0;
-    if (env != NULL && props != 0) {
+    if (env != NULL) {
         SDL_SetEnvironmentVariable(env, "XG_ENGINE_LAUNCHED", "1", true);
+#if EXEC_RESTART
+        /* This is a fresh run even though the process number stays the same. */
+        SDL_UnsetEnvironmentVariable(env, "XG_RUN_LOG_PASS");
+        /* Linux and FreeBSD replace this process with execve after the exit handlers finish, so
+         * there is no old process left to wait for. */
+        SDL_UnsetEnvironmentVariable(env, "XG_WAIT_FOR_PID");
+#else
+        /* Windows has no in-place exec, and on macOS a process that used the windowing system must
+         * not exec: start a new process that waits for this one's exit handlers to finish. */
+        char pid[32];
+#ifdef _WIN32
+        snprintf(pid, sizeof pid, "%lu", (unsigned long)GetCurrentProcessId());
+#else
+        snprintf(pid, sizeof pid, "%ld", (long)getpid());
+#endif
         SDL_SetEnvironmentVariable(env, "XG_WAIT_FOR_PID", pid, true);
+#endif
 #ifdef XG_ENGINE_BOTH
         /* A restart into the other engine: this file again, as that engine (launcher/engines.c);
          * anything else started here runs this one (enginePass set it in this process). */
@@ -424,22 +571,28 @@ int engineStartAfter(const char* exe) {
             SDL_SetEnvironmentVariable(env, "XG_RELEASE_PICK", OTHER_RELEASE, true);
             if (restartFolder[0]) SDL_SetEnvironmentVariable(env, "XG_SETUP_FOLDER", restartFolder, true);
         }
-        SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
-        SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
-        SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
-        SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_INHERITED);
-        SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_INHERITED);
-        /* Linux preserves the caller's affinity across exec. Pass on the launch mask,
-         * then restore the game thread's pin even if the start failed. */
-        hostLibraryThreadsAnywhere(1);
-        SDL_Process* proc = SDL_CreateProcessWithProperties(props);
-        hostLibraryThreadsAnywhere(0);
-        if (proc != NULL) {
-            SDL_DestroyProcess(proc); /* it runs on; this process ends */
-            ok = 1;
+#if EXEC_RESTART
+        ok = prepareExec(args, env);
+#else
+        SDL_PropertiesID props = SDL_CreateProperties();
+        if (props != 0) {
+            SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
+            SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
+            SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+            SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_INHERITED);
+            SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_INHERITED);
+            /* Pass on the launch mask, then restore the game thread's pin even if the start failed. */
+            hostLibraryThreadsAnywhere(1);
+            SDL_Process* proc = SDL_CreateProcessWithProperties(props);
+            hostLibraryThreadsAnywhere(0);
+            if (proc != NULL) {
+                SDL_DestroyProcess(proc); /* it runs on; this process ends */
+                ok = 1;
+            }
+            SDL_DestroyProperties(props);
         }
+#endif
     }
-    if (props != 0) SDL_DestroyProperties(props);
     if (env != NULL) SDL_DestroyEnvironment(env);
     free(args);
     return ok;
@@ -602,7 +755,7 @@ static int canRestart(const char* exe) {
         fprintf(stderr, "engine: cannot restart, %s\n", exe == NULL ? "target not found" : "quit unavailable");
         return 0;
     }
-#if defined(__linux__) && !defined(__ANDROID__)
+#if EXEC_RESTART
     if (strlen(exe) >= RESTART_PATH_SIZE) { /* quit.c's startAfter needs room for the terminator */
         fprintf(stderr, "engine: cannot restart, executable path too long\n");
         return 0;

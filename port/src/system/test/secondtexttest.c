@@ -338,22 +338,23 @@ static void opening(void) {
     for (int i = 0; i < 8; i++) items[i] = (SecondItem){.rows = {3}, .width = 2, .character = 'a'};
     window(0, 9, 1, 12, 16, 20, 2, FACE_NONE);
     window(2, 4, 0, 12, 100, 20, 2, FACE_NONE);
-    EXPECT(secondTextOpen(v, 1) == 2 && v[0].window.line == 4 && v[1].window.line == 9 && !v->small && v->chosenPage == -1);
+    EXPECT(secondTextOpen(v, 1) == 2 && v[0].window.line == 4 && v[1].window.line == 9 && !v->pages.pages->small && v->chosenPage == -1);
     EXPECT(v[0].pages.places != v[1].pages.places && v[1].pages.pages->count == 8);
     missingLine = 4;
     EXPECT(secondTextOpen(v, 1) == 1 && v->window.line == 9 && v->pages.line->count == 8);
     missingLine = -1;
     noWindows();
-    /* 16 units in a window of 11: they stand whole in smaller letters. In one of 9 they would not, and turn. */
+    /* 16 units in a window of 11: they stand whole in smaller letters. In one of 9 even the smaller letters need a hyphen and a turn. */
     window(0, 9, 0, 12, 16, 10, 1, FACE_NONE);
-    EXPECT(secondTextOpen(v, 1) == 1 && v->small && v->pages.count == 1 && v->pages.pages->count == 8);
-    EXPECT(secondTextOpen(v, 0) == 1 && !v->small && v->pages.count == 2); /* a shader's picture has no room for them */
+    EXPECT(secondTextOpen(v, 1) == 1 && v->pages.pages->small && v->pages.count == 1 && v->pages.pages->count == 8);
+    EXPECT(secondTextOpen(v, 0) == 1 && !v->pages.pages->small && v->pages.count == 2); /* a shader's picture has no room for them */
     window(0, 9, 0, 12, 16, 8, 1, FACE_NONE);
-    EXPECT(secondTextOpen(v, 1) == 1 && !v->small && v->pages.count == 2 && v->pages.pages->count == 4);
+    EXPECT(secondTextOpen(v, 1) == 1 && v->pages.pages->small && v->pages.count == 2 && v->pages.pages->count == 6 &&
+           v->pages.places[5].hyphen);
     /* A word longer than the row is cut there, and whole in smaller letters. */
     window(0, 9, 0, 12, 16, 10, 2, FACE_NONE);
-    EXPECT(secondTextOpen(v, 1) == 1 && v->small && v->pages.count == 1 && v->pages.pages->rows == 1);
-    EXPECT(secondTextOpen(v, 0) == 1 && !v->small && v->pages.count == 1 && v->pages.pages->rows == 2);
+    EXPECT(secondTextOpen(v, 1) == 1 && v->pages.pages->small && v->pages.count == 1 && v->pages.pages->rows == 1);
+    EXPECT(secondTextOpen(v, 0) == 1 && !v->pages.pages->small && v->pages.count == 1 && v->pages.pages->rows == 2);
     /* A question and two answers, the second one chosen: its row, in the game's colour for it. */
     items[3].kind = items[5].kind = SECOND_NEWLINE;
     d = window(0, 9, 0, 12, 16, 20, 4, FACE_NONE);
@@ -390,10 +391,10 @@ static void opening(void) {
     d->m37C_cursor.m4_numMaxMultiChoiceSelection = 2;
     d->m37C_cursor.m6_currentMultiChoiceSelection = 0;
     EXPECT(secondTextOpen(v, 0) == 1 && v->chosenPage == 0 && v->chosenRow == 2 && v->chosenEnd == 2);
-    EXPECT(secondTextOpen(v, 1) == 1 && v->small && v->pages.count == 1 && v->chosenPage == 0 && v->chosenRow == 1);
+    EXPECT(secondTextOpen(v, 1) == 1 && v->pages.pages->small && v->pages.count == 1 && v->chosenPage == 0 && v->chosenRow == 1);
     d->m37C_cursor.m6_currentMultiChoiceSelection = 1;
     EXPECT(secondTextOpen(v, 0) == 1 && v->chosenPage == 1 && v->chosenRow == 0 && v->chosenEnd == 0);
-    EXPECT(secondTextOpen(v, 1) == 1 && v->small && v->pages.count == 1 && v->chosenPage == 0 && v->chosenRow == 2);
+    EXPECT(secondTextOpen(v, 1) == 1 && v->pages.pages->small && v->pages.count == 1 && v->chosenPage == 0 && v->chosenRow == 2);
     itemCount = 8;
 
     calls = read_.calls;
@@ -428,6 +429,13 @@ static void panels(void) {
                 EXPECTF(w->units == own + 1, "%d of %d", w->units, own);
                 EXPECT(w->x == left + 8 + (face == FACE_LEFT ? 0x44 : 0) && p.left <= w->x - 3 && p.top <= w->y - 3);
                 EXPECT(p.right >= w->x + w->units * 4 && p.bottom >= secondTextRow(w, rows - 1) + 13);
+                EXPECT(secondTextLeft(w, 0, w->units * 4 + 2) == w->x);
+                EXPECT(secondTextLeft(w, 1, w->units * 6) == w->x);
+                if (w->units & 1) {
+                    int pixels = w->units * 6 + 4; /* last narrow glyph plus its outline */
+                    int start = secondTextLeft(w, 1, pixels);
+                    EXPECT(start >= p.left && start * 3 + pixels * 2 <= p.right * 3);
+                }
                 SecondRect c = secondTextCount(w, 14);
                 EXPECT(c.left >= p.left && c.right < p.right && c.top >= secondTextRow(w, rows - 1) + 13);
                 EXPECT(c.top <= w->bottom && c.bottom >= w->bottom); /* on the frame's edge */

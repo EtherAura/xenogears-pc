@@ -21,13 +21,13 @@ u8 previousNewBattleInputButton[2], battleDebugFontInitialized, battleDebugDispl
 s32 g_playTimeInVsync, *pRunningOnDTL = &retail;
 u16 newPadButtonForField, newPadButtonForField2, newPadButtonForDialogs, newPadButtonForDialogs2;
 
-static int pad2, pending, sound;
+static int pad2, pending, sound, connected = 1, com;
 int pcVersusMirrorPad2(void) { return pad2 == 1; }
 int pcVersusEnemyItemPad2(void) { return pad2 == 2; }
 int pcPartyTurnPad2(void) { return 0; }
-int pcComTurnOn(void) { return 0; }
+int pcComTurnOn(void) { return com; }
 u8 pcComBattleButton(u8 b) { return b; }
-s32 isControllerConnected(s32 port) { return 1; }
+s32 isControllerConnected(s32 port) { return port == 0 || connected; }
 s32 getInputOverflowed(void) { return 0; }
 s32 loadInputFromVSyncBuffer(void) { return pending-- > 0; }
 void battleSoundEffect2(u8 id) { sound = id; }
@@ -64,6 +64,24 @@ int main(void) {
 #endif
         CHECK(press(0x41) == 5 && sound == 0x4E && newPadButtonForDialogs == 0x41);
     }
+    /* Losing player 2's pad in an enemy's Item list, including the list
+     * reopened by a cancelled target. No button or sound from player 1. */
+    pad2 = 2;
+    connected = 0;
+    CHECK(press(0) == 5 && sound == 0);
+    battleHandleInput(0); /* no buffered sample */
+    CHECK(battleInputButton == 5);
+    var2.m2DB_turnEnded = 1;
+    CHECK(press(0) == 0xFF);
+    var2.m2DB_turnEnded = 0;
+    com = 1;
+    CHECK(press(0) == 8);
+    com = 0;
+    pad2 = 0;
+    CHECK(press(0) == 8);
+    pad2 = 2;
+    connected = 1;
+    CHECK(press(0x20) == 4);
     printf("battle menu input: %d checks passed\n", checks);
     return 0;
 }

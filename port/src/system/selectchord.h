@@ -23,6 +23,11 @@
  * swap take their own pairs in pad.c and leave other buttons to the game.
  */
 
+/* Before filtering: Treasure may defer a gamepad Select and use a fresh
+ * Cross with it. pad is the active controller's unclaimed buttons alone,
+ * live the full port 1 word. Returns 1 once for a new request. */
+int selectChordTreasure(unsigned live, unsigned pad, int enabled);
+
 /* pad.c, each vblank: port 1's live buttons (pad.c's active-high bits,
  * before the game's own remapping; never a script's), and what the game is
  * handed of them. */

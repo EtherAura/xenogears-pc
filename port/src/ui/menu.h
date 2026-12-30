@@ -108,11 +108,14 @@ void openExtrasNext(const char* target); // at the next vblank, as if chosen in 
 // The pre-game / setup screen (ui.h uiDiscSetup): pages on the commands' arc,
 // plus Settings (opens the full menu before launch), Start and Quit.
 enum SetupSection { SETUP_DISCS, SETUP_BIOS, SETUP_PRESETS, SETUP_SECTIONS };
-enum { WIZARD_STEPS = 2 };
+enum { WIZARD_STEPS = 2, WIZARD_LANGUAGE = WIZARD_STEPS, WIZARD_ACCESSIBILITY, WIZARD_CONTROLS,
+       WIZARD_ACHIEVEMENTS, WIZARD_PAGES };
+inline int wizardParent(int page) { return page == WIZARD_ACHIEVEMENTS ? 1 : 0; }
 extern const char* const setupSectionNames[SETUP_SECTIONS];
-extern const char* const wizardStepNames[WIZARD_STEPS];
+extern const char* const wizardStepNames[WIZARD_PAGES];
 void discSetupOpened(const char* region, bool noDisc, bool startupMenu);
 bool setupWizardChoosingMode();
+void backToWizardStep(int page);
 void drawSetupSection(int section, bool wizard); // inside the content pane
 void drawSetupModals();          // root-level setup modals (No BIOS)
 bool setupStart();               // Start: true when the images are valid and saved (and the BIOS settled)
@@ -317,6 +320,7 @@ void showNameEntry();
 // controller, its key on a keyboard), whether that way is a controller, and input tracking for other loops (Extras).
 const char* menuButtonLegend(const char* button);
 bool menuUsesPad();
+void stepVirtualPad(unsigned long frame);
 void noteInput(const SDL_Event* e, bool mouseEnabled);
 // The touch pad's Select/Start top edge in window pixels (or DisplaySize.y when no pad is shown).
 float touchPadFloor();

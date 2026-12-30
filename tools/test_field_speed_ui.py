@@ -229,10 +229,11 @@ int main(int argc, char** argv) {
         fieldLast = -1;
         menu::gameplaySection();
         printf("frame\tclick=%d\trows=%d\tid=%s\tpreview=%s\tlabels=%s\tkeys=%s\tnotes=%s\tbefore=%s\tfieldSets=%d\t"
-               "fieldLast=%d\tbattleSets=%d\tfield=%d\tbattle=%d\tbattlePreview=%s\thint=%s\n",
+               "fieldLast=%d\tbattleSets=%d\tfield=%d\tbattle=%d\tbattlePreview=%s\thint=%s\thelp=%s\n",
                fx.click, fx.rows, fx.id.c_str(), fx.preview.c_str(), fx.labels.c_str(), fx.keys.c_str(),
                fx.notes.c_str(), fx.before.c_str(), fieldSets, fieldLast, battleSets, fieldSpeedChosen(),
-               battleSpeedChosen(), fx.battlePreview.c_str(), fx.hints.c_str());
+               battleSpeedChosen(), fx.battlePreview.c_str(), fx.hints.c_str(),
+               menu::opt::findSpec("field_speed")->about.front());
     }
     stubsOut();
     return 0;
@@ -1082,16 +1083,19 @@ def row_checks(exe: Path, work: Path, check, kind: str | None) -> str:
     check(f["preview"] == "Off" and num(f, "fieldSets", "battleSets", "field") == (0, 0, 0) and "field_speed" not in keys(ini),
           "row: with no settings it shows Off, calls no setter and writes no field_speed")
     check(f["notes"] == "field_speed,", "row: overrideNote(field_speed) under it", f["notes"])
-    text = f["hint"].lower()
+    short = f["hint"].lower()
+    text = f["help"].lower()
+    check(len(short) < len(text) and all(w in short for w in ("tab", "select + r2", "scenes", "dialogue")),
+          "row: the short hint keeps the shortcuts and scope", f["hint"])
     missing = [w for w in ("field", "world map", "scenes", "dialogue", "menus", "movies", "battles", "off and 1x",
                            "original speed") if w not in text]
     check(not missing, "row: the help names the field, the world map, scenes, dialogue, menus, movies, battles and Off/1x",
-          f"missing {missing}: {f['hint']}")
+          f"missing {missing} from expanded help: {text}")
     # The control on the field and the world map (tools/test_field_speed.py tests it): the help names it and
     # what Select does there meanwhile; unlike Battle speed's, it promises nothing of the sound.
     control = [w for w in ("tab", "select + r2", "area map", "minimap") if w not in text]
     check(not control, "row: the help names the control (Tab, Select + R2) and Select's own job there",
-          f"missing {control}: {f['hint']}")
+          f"missing {control} from expanded help: {text}")
     promised = [w for w in ("pitch", "tempo", "sound", "music") if re.search(rf"\b{w}\b", text)]
     check(not promised, "row: the help promises nothing of the sound", f"has {promised}")
 

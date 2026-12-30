@@ -172,6 +172,24 @@ void unloadBattleEventOverlay(void);
 /* (battleOddOrEven = D_800CCB04.m30_battleOddOrEven) */
 void updateApFuelPolyBar(void);
 
+static s32 battleAbs(s32 v) { return v < 0 ? -v : v; }
+
+static void battleClassifyPolyArray(POLY_FT4* p, s32 count, s32 oddOrEven, int kind) {
+    s32 k;
+    for (k = 0; k < count; ++k) {
+        pcTextureClass(&p[k * 2 + oddOrEven], kind);
+    }
+}
+
+static void battleClassifyHudNative(POLY_FT4* p, s32 count, s32 oddOrEven) {
+    s32 k;
+    for (k = 0; k < count; ++k) {
+        POLY_FT4* q = &p[k * 2 + oddOrEven];
+        pcTextureClass(q, PC_TEX_HUD);
+        pcNativeTexelPrim(q);
+    }
+}
+
 void battleRenderPolyArray(POLY_FT4* p, s32 count, s32 oddOrEven) {
     s32 i;
 
@@ -179,6 +197,13 @@ void battleRenderPolyArray(POLY_FT4* p, s32 count, s32 oddOrEven) {
         PC_ONLY(pcTextureClassDefault(&p[i * 2 + oddOrEven], PC_TEX_TEXT));
         AddPrim(D_800CCB04.m0_pCurrentBattleOT + 1, &p[i * 2 + oddOrEven]);
     }
+}
+
+/* The turn counter is also drawn on its own in a mirror match. */
+void pcBattleRenderDigits(POLY_FT4* p, s32 count, s32 oddOrEven) {
+    s32 k;
+    for (k = 0; k < count; ++k) pcBattleHudGlyphPrim(&p[k * 2 + oddOrEven]);
+    battleRenderPolyArray(p, count, oddOrEven);
 }
 
 void tintFT4(POLY_FT4* poly, s32 from, s32 to, u8 color) {
@@ -417,6 +442,17 @@ void battleRenderPlayerPortraits(void) {
         AddPrim(D_800CCB04.m0_pCurrentBattleOT + 1, &battleVar0->m908_apMarks[battleVar1->m98_apMarksOddOrEven + i * 2]);
     }
     for (i = 0; i < 4; i++) {
+        {
+            s32 k;
+            for (k = 0; k < battleVar1->m74_timeBarsLengths[i]; ++k) {
+                POLY_FT4* p = &(battleVar0->m2E08_timeBars[i][0])[k * 2 + battleVar1->m84_timeBarsOddOrEven[i]];
+                if (i == 3 || (battleAbs(p->x1 - p->x0) < battleAbs((s32)p->u1 - (s32)p->u0) &&
+                               battleAbs(p->y2 - p->y0) < battleAbs((s32)p->v2 - (s32)p->v0))) {
+                    pcTextureClass(p, PC_TEX_HUD);
+                    pcNativeTexelPrim(p);
+                }
+            }
+        }
         battleRenderPolyArray(battleVar0->m2E08_timeBars[i][0], battleVar1->m74_timeBarsLengths[i], battleVar1->m84_timeBarsOddOrEven[i]);
     }
     for (i = 0; i < 3; i++) {
@@ -429,14 +465,14 @@ void battleRenderPlayerPortraits(void) {
                 battleRenderPolyArray(battleVar0->m835C_apFuelLabels[i].mA0_fuelLabel[0], battleVar0->m835C_apFuelLabels[i].m1E3_fuelLabelLength, battleVar0->m835C_apFuelLabels[i].m1E0_oddOrEven);
                 break;
             }
-            battleRenderPolyArray(battleVar0->m6008_apFuelDigits[i][0], battleVar1->mEC_apFuelDigitCounts[i], battleVar1->m99_oddOrEven[i]);
+            pcBattleRenderDigits(battleVar0->m6008_apFuelDigits[i][0], battleVar1->mEC_apFuelDigitCounts[i], battleVar1->m99_oddOrEven[i]);
         }
     }
     if (battleVar1->mAF_drawApCounter) {
-        battleRenderPolyArray(battleVar0->m9C8_APCounterDisplayPolys[0], battleVar1->m7B_apCounterLength, battleVar1->mA4_oddOrEven7B);
+        pcBattleRenderDigits(battleVar0->m9C8_APCounterDisplayPolys[0], battleVar1->m7B_apCounterLength, battleVar1->mA4_oddOrEven7B);
     }
     for (i = 0; i < 3; i++) {
-        battleRenderPolyArray(battleVar0->m3A88_hpDigits[i][0], battleVar1->mE0_hpDigitCounts[i], battleVar1->m93_oddOrEven[i]);
+        pcBattleRenderDigits(battleVar0->m3A88_hpDigits[i][0], battleVar1->mE0_hpDigitCounts[i], battleVar1->m93_oddOrEven[i]);
     }
     for (i = 0; i < 3; i++) {
         if (battleVisualEntities[i].m2_characterId != 0x7F) {
@@ -461,8 +497,8 @@ void battleRenderCommandRing(void) {
     if (battleVar1->mCB_drawCommandRing) {
         PC_ONLY(pcBattleArrangeAttackPrompts());
         for (i = 0; i < 2; i++) {
-            /* This shared font contains both command lettering and wheel
-             * artwork. The wheel's measured atlas/CLUT is HUD, not text. */
+            /* The wheel and its words share the HUD filter. Keep the
+             * point/cancel icons independent and the original Text fallback. */
             {
                 s32 k;
                 for (k = 0; k < battleVar1->mD0_battleCommandLength[i]; k++) {
@@ -477,6 +513,8 @@ void battleRenderCommandRing(void) {
                         /* The point/cancel prompts share this command array.
                          * Their colored 8-bit buttons use the icon artwork. */
                         pcTextureClass(p, PC_TEX_ICON);
+                    } else {
+                        pcBattleHudGlyphPrim(p);
                     }
                 }
             }
@@ -495,15 +533,11 @@ void render_BA8_27C8_1E68(void) {
         battleRenderPolyArray(battleVar0->m27C8_selectionCursor[0], battleVar1->m100_countOf27C8, battleVar1->mA7_27C8OddOrEven);
     }
     if (battleVar1->m9D_render1E68) {
-#if VERSION_JP
         if (pcBattleMenuGlyphs2Count != 0) {
             battleRenderPolyArray(pcBattleMenuGlyphs2[0], pcBattleMenuGlyphs2Count, battleVar1->mA6_1E68OddOrEven);
         } else {
             battleRenderPolyArray(battleVar0->m1E68_menuGlyphs2[0], battleVar1->mFC_countOF1E68, battleVar1->mA6_1E68OddOrEven);
         }
-#else
-        battleRenderPolyArray(battleVar0->m1E68_menuGlyphs2[0], battleVar1->mFC_countOF1E68, battleVar1->mA6_1E68OddOrEven);
-#endif
     }
 }
 
@@ -593,10 +627,16 @@ void renderOpenMenu(void) {
     if (pcVersusPrivateSelection()) return;
     if (battleVar1->mB7_openMenuType) {
         s32 k, odd;
-        for (k = 0; k < 18; k++) for (odd = 0; odd < 2; odd++)
-            pcTextureClass(&battleVar0->mA230_menuPanel->m0_polys[k][odd], PC_TEX_TEXT);
-        for (odd = 0; odd < 2; odd++)
-            pcTextureClass(&battleVar0->mA230_menuPanel->m5A0_mpSlash[odd], PC_TEX_TEXT);
+        /* Columns 2 and 3 carry costs/counts, 14-17 current and max EP.
+         * Keep names and descriptions on their own Text setting. */
+        for (odd = 0; odd < 2; odd++) {
+            for (k = 0; k < 18; k++) {
+                POLY_FT4* p = &battleVar0->mA230_menuPanel->m0_polys[k][odd];
+                if (k == 2 || k == 3 || k >= 14) pcBattleHudGlyphPrim(p);
+                else pcTextureClass(p, PC_TEX_TEXT);
+            }
+            pcBattleHudGlyphPrim(&battleVar0->mA230_menuPanel->m5A0_mpSlash[odd]);
+        }
     }
     switch (battleVar1->mB7_openMenuType) {
     case 1:
@@ -656,32 +696,42 @@ void renderOpenMenu(void) {
 
 void battleDrawOverallUI(void) {
     if (battleVar1->mC7_drawGearFuel) {
+        PC_ONLY(battleClassifyHudNative(pBattleRenderStruct2->m3E80_modeLabel, pBattleRenderStruct2->m5D70_count[7], pBattleRenderStruct2->m5D83_oddOrEven[3]));
         battleRenderPolyArray(pBattleRenderStruct2->m3E80_modeLabel, pBattleRenderStruct2->m5D70_count[7], pBattleRenderStruct2->m5D83_oddOrEven[3]);
-        battleRenderPolyArray(pBattleRenderStruct2->m5280_fuelDigits, pBattleRenderStruct2->m5D70_count[0xC], pBattleRenderStruct2->m5D83_oddOrEven[8]);
-        battleRenderPolyArray(pBattleRenderStruct2->m53C0_maxFuelDigits, pBattleRenderStruct2->m5D70_count[0xD], pBattleRenderStruct2->m5D83_oddOrEven[9]);
+        pcBattleRenderDigits(pBattleRenderStruct2->m5280_fuelDigits, pBattleRenderStruct2->m5D70_count[0xC], pBattleRenderStruct2->m5D83_oddOrEven[8]);
+        pcBattleRenderDigits(pBattleRenderStruct2->m53C0_maxFuelDigits, pBattleRenderStruct2->m5D70_count[0xD], pBattleRenderStruct2->m5D83_oddOrEven[9]);
+        PC_ONLY(battleClassifyHudNative(pBattleRenderStruct2->m43D0_modeLabelShadow, pBattleRenderStruct2->m5D70_count[0xF], pBattleRenderStruct2->m5D83_oddOrEven[0xB]));
         battleRenderPolyArray(pBattleRenderStruct2->m43D0_modeLabelShadow, pBattleRenderStruct2->m5D70_count[0xF], pBattleRenderStruct2->m5D83_oddOrEven[0xB]);
     }
     if (battleVar1->mAD_drawGearHud) {
+        PC_ONLY(battleClassifyHudNative(pBattleRenderStruct2->m46A0_randomDigits, 0x14, pBattleRenderStruct2->m5D83_oddOrEven[0x15]));
         battleRenderPolyArray(pBattleRenderStruct2->m46A0_randomDigits, 0x14, pBattleRenderStruct2->m5D83_oddOrEven[0x15]);
+        PC_ONLY(battleClassifyHudNative(pBattleRenderStruct2->m0, pBattleRenderStruct2->m5D70_count[0], pBattleRenderStruct2->m5D83_oddOrEven[0xF]));
         battleRenderPolyArray(pBattleRenderStruct2->m0, pBattleRenderStruct2->m5D70_count[0], pBattleRenderStruct2->m5D83_oddOrEven[0xF]);
-        { int k; for (k = 0; k < pBattleRenderStruct2->m5D70_count[4]; ++k) pcTextureClass(&(pBattleRenderStruct2->m1720_frame)[k * 2 + pBattleRenderStruct2->m5D83_oddOrEven[0]], PC_TEX_HUD); }
+        PC_ONLY(battleClassifyPolyArray(pBattleRenderStruct2->m1720_frame, pBattleRenderStruct2->m5D70_count[4], pBattleRenderStruct2->m5D83_oddOrEven[0], PC_TEX_HUD));
         battleRenderPolyArray(pBattleRenderStruct2->m1720_frame, pBattleRenderStruct2->m5D70_count[4], pBattleRenderStruct2->m5D83_oddOrEven[0]);
         if (++pBattleRenderStruct2->m5DA2_blinkTimer < 15) {
             battleRenderPolyArray(pBattleRenderStruct2->m4CE0_statusGlyphs, pBattleRenderStruct2->m5DA1_count, pBattleRenderStruct2->m5DA0_oddOrEven);
         } else if (pBattleRenderStruct2->m5DA2_blinkTimer >= 21) {
             pBattleRenderStruct2->m5DA2_blinkTimer = 0;
         }
+        PC_ONLY(battleClassifyHudNative(pBattleRenderStruct2->m3AC0_boosterLabel, pBattleRenderStruct2->m5D70_count[5], pBattleRenderStruct2->m5D83_oddOrEven[1]));
         battleRenderPolyArray(pBattleRenderStruct2->m3AC0_boosterLabel, pBattleRenderStruct2->m5D70_count[5], pBattleRenderStruct2->m5D83_oddOrEven[1]);
+        PC_ONLY(battleClassifyHudNative(pBattleRenderStruct2->m3E30, pBattleRenderStruct2->m5D70_count[6], pBattleRenderStruct2->m5D83_oddOrEven[2]));
         battleRenderPolyArray(pBattleRenderStruct2->m3E30, pBattleRenderStruct2->m5D70_count[6], pBattleRenderStruct2->m5D83_oddOrEven[2]);
-        battleRenderPolyArray(pBattleRenderStruct2->m4E70_attackDigits, pBattleRenderStruct2->m5D70_count[8], pBattleRenderStruct2->m5D83_oddOrEven[4]);
-        battleRenderPolyArray(pBattleRenderStruct2->m4FB0_infinityChanceDigits, pBattleRenderStruct2->m5D70_count[9], pBattleRenderStruct2->m5D83_oddOrEven[5]);
-        battleRenderPolyArray(pBattleRenderStruct2->m50A0_defenceDownDigits, pBattleRenderStruct2->m5D70_count[0xA], pBattleRenderStruct2->m5D83_oddOrEven[6]);
-        battleRenderPolyArray(pBattleRenderStruct2->m51E0_agilityDigits, pBattleRenderStruct2->m5D70_count[0xB], pBattleRenderStruct2->m5D83_oddOrEven[7]);
-        { int k; for (k = 0; k < pBattleRenderStruct2->m5D70_count[0xE]; ++k) pcTextureClass(&(pBattleRenderStruct2->m2530_frameShadow)[k * 2 + pBattleRenderStruct2->m5D83_oddOrEven[0xA]], PC_TEX_HUD); }
+        pcBattleRenderDigits(pBattleRenderStruct2->m4E70_attackDigits, pBattleRenderStruct2->m5D70_count[8], pBattleRenderStruct2->m5D83_oddOrEven[4]);
+        pcBattleRenderDigits(pBattleRenderStruct2->m4FB0_infinityChanceDigits, pBattleRenderStruct2->m5D70_count[9], pBattleRenderStruct2->m5D83_oddOrEven[5]);
+        pcBattleRenderDigits(pBattleRenderStruct2->m50A0_defenceDownDigits, pBattleRenderStruct2->m5D70_count[0xA], pBattleRenderStruct2->m5D83_oddOrEven[6]);
+        pcBattleRenderDigits(pBattleRenderStruct2->m51E0_agilityDigits, pBattleRenderStruct2->m5D70_count[0xB], pBattleRenderStruct2->m5D83_oddOrEven[7]);
+        PC_ONLY(battleClassifyPolyArray(pBattleRenderStruct2->m2530_frameShadow, pBattleRenderStruct2->m5D70_count[0xE], pBattleRenderStruct2->m5D83_oddOrEven[0xA], PC_TEX_HUD));
         battleRenderPolyArray(pBattleRenderStruct2->m2530_frameShadow, pBattleRenderStruct2->m5D70_count[0xE], pBattleRenderStruct2->m5D83_oddOrEven[0xA]);
+        PC_ONLY(battleClassifyHudNative(pBattleRenderStruct2->m32A0_markerYFrame, pBattleRenderStruct2->m5D83_oddOrEven[0x13], pBattleRenderStruct2->m5D83_oddOrEven[0x14]));
         battleRenderPolyArray(pBattleRenderStruct2->m32A0_markerYFrame, pBattleRenderStruct2->m5D83_oddOrEven[0x13], pBattleRenderStruct2->m5D83_oddOrEven[0x14]);
+        PC_ONLY(battleClassifyHudNative(pBattleRenderStruct2->m3C0_markerXFrame, pBattleRenderStruct2->m5D70_count[1], pBattleRenderStruct2->m5D83_oddOrEven[0x10]));
         battleRenderPolyArray(pBattleRenderStruct2->m3C0_markerXFrame, pBattleRenderStruct2->m5D70_count[1], pBattleRenderStruct2->m5D83_oddOrEven[0x10]);
+        PC_ONLY(battleClassifyHudNative(pBattleRenderStruct2->mD20_marker, pBattleRenderStruct2->m5D70_count[2], pBattleRenderStruct2->m5D83_oddOrEven[0x11]));
         battleRenderPolyArray(pBattleRenderStruct2->mD20_marker, pBattleRenderStruct2->m5D70_count[2], pBattleRenderStruct2->m5D83_oddOrEven[0x11]);
+        PC_ONLY(battleClassifyHudNative(pBattleRenderStruct2->mFA0_markerOverlay, pBattleRenderStruct2->m5D70_count[3], pBattleRenderStruct2->m5D83_oddOrEven[0x12]));
         battleRenderPolyArray(pBattleRenderStruct2->mFA0_markerOverlay, pBattleRenderStruct2->m5D70_count[3], pBattleRenderStruct2->m5D83_oddOrEven[0x12]);
     }
 }
@@ -717,7 +767,7 @@ void renderDeathBlowFlashPolys(void) {
         battleRenderPolyArray(pBattleRenderStruct2->m5550_commandNames, pBattleRenderStruct2->m5D70_count[0x10], pBattleRenderStruct2->m5D83_oddOrEven[0xC]);
         { int k; for (k = 0; k < pBattleRenderStruct2->m5D70_count[0x11]; ++k) pcTextureClass(&(pBattleRenderStruct2->m5640_comboInputIcons)[k * 2 + pBattleRenderStruct2->m5D83_oddOrEven[0xD]], PC_TEX_ICON); }
         battleRenderPolyArray(pBattleRenderStruct2->m5640_comboInputIcons, pBattleRenderStruct2->m5D70_count[0x11], pBattleRenderStruct2->m5D83_oddOrEven[0xD]);
-        battleRenderPolyArray(pBattleRenderStruct2->m5C80_fuelCosts, pBattleRenderStruct2->m5D70_count[0x12], pBattleRenderStruct2->m5D83_oddOrEven[0xE]);
+        pcBattleRenderDigits(pBattleRenderStruct2->m5C80_fuelCosts, pBattleRenderStruct2->m5D70_count[0x12], pBattleRenderStruct2->m5D83_oddOrEven[0xE]);
     }
 }
 

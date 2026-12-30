@@ -15,6 +15,8 @@
 #include <string.h>
 #include <stdio.h>
 
+enum { FRAME_BUDGET = 1200 }; /* including nested renders in one step */
+
 struct Change {
     uint32_t index;
     uint16_t value;
@@ -47,6 +49,14 @@ static void sink(void *user, const int16_t *pcm, uint32_t frames) {
     memcpy(p->pcm + p->samples * 2, pcm, (size_t)count * 4);
     p->samples += count;
 }
+static void countFrame(void *user, int finish, int screenY) {
+    XgBattlePreview *p = user;
+    (void)screenY;
+    if (finish && --p->budget < 0) {
+        p->failed = 1;
+        longjmp(p->abort, 1);
+    }
+}
 static void capture(void *user, int finish, int screenY) {
     XgBattlePreview *p = user;
     XgVgpu *gpu = xgSandboxGpu(p->sb);
@@ -54,10 +64,7 @@ static void capture(void *user, int finish, int screenY) {
         xgVgpuClearPrims(gpu);
         return;
     }
-    if (--p->budget < 0) {
-        p->failed = 1;
-        longjmp(p->abort, 1);
-    }
+    countFrame(user, finish, screenY);
     /* Screen warps and captures read the native double-buffered picture.
      * Rasterize before collecting VRAM deltas, so later StoreImage reads
      * the same pixels that were shown, including nested casting frames. */
@@ -170,7 +177,7 @@ XgBattlePreview *xgBattlePreviewCreate(XgDisc *disc, int character, int arena, i
         xgBattlePreviewDestroy(p);
         return NULL;
     }
-    p->budget = 1200;
+    p->budget = FRAME_BUDGET;
     xgBattlePreviewStep(p, 1);
     return p;
 }
@@ -210,7 +217,7 @@ int xgBattlePreviewPlay(XgBattlePreview *p, int slot, int target, int kind, int 
     }
     enter(p);
     int info[8], other[8], ok = 0;
-    p->budget = 1200;
+    p->budget = FRAME_BUDGET;
     /* effects that capture the screen read the shown picture (capture) */
     p->raster = (kind == 2 || kind == 5) && full;
     if (!setjmp(p->abort) && battlePreviewInfo(slot, info) && battlePreviewInfo(target, other) &&
@@ -228,7 +235,7 @@ int xgBattlePreviewTurn(XgBattlePreview *p, int slot, int target, const unsigned
         return 0;
     enter(p);
     int info[8], other[8], ok = 0;
-    p->budget = 1200;
+    p->budget = FRAME_BUDGET;
     p->raster = full;
     if (!setjmp(p->abort) && battlePreviewInfo(slot, info) && battlePreviewInfo(target, other))
         ok = battlePreviewTurn(slot, target, actions, count, full);
@@ -257,9 +264,9 @@ int xgBattlePreviewStep(XgBattlePreview *p, int ticks) {
     for (volatile int i = 0; i < ticks; i++) {
         if (!p->first) {
             enter(p);
-            p->budget = 1200;
+            p->budget = FRAME_BUDGET;
             if (!setjmp(p->abort))
-                battlePreviewFrame();
+                battlePreviewFrame(0);
             leave(p);
             if (p->failed)
                 break;
@@ -288,6 +295,53 @@ int xgBattlePreviewStep(XgBattlePreview *p, int ticks) {
     }
     return xgVgpuPrimCount(p->display);
 }
+static void skipDrawing(void *user, const uint32_t *words, int count) {
+    (void)user;
+    (void)words;
+    (void)count;
+}
+
+/* The scripted timing survey discards this preview after one command. Run
+ * the same controller in its world without swapping the modules per frame
+ * or saving pixels and sound. A nested render still costs a displayed frame.
+ * As in finishVerb, sample the controller at intervals of ten displayed frames. */
+int xgBattlePreviewTime(XgBattlePreview *p, int command, int full, int limit) {
+    if (!p || !xgBattlePreviewPresentation(p, 0, 0) || p->failed || !xgBattlePreviewPlay(p, 0, 3, 5, command, 0, full))
+        return -1;
+    int queued = 0;
+    for (struct Frame *f = p->first; f; f = f->next)
+        queued++;
+    enter(p);
+    hwWorldSetSpu(0);
+    /* Keep VRAM transfers for the scripts, omit draw packets and clears. */
+    GpuCapture timing = *xgVgpuCapture(xgSandboxGpu(p->sb));
+    timing.gp0 = skipDrawing;
+    gpuSetCapture(&timing);
+    battlePreviewCapture(countFrame, p);
+    int elapsed = 0;
+    if (setjmp(p->abort)) {
+        leave(p);
+        return -1;
+    }
+    while (elapsed < limit && battlePreviewActive()) {
+        int step = limit - elapsed < 10 ? limit - elapsed : 10;
+        while (queued < step) {
+            p->budget = FRAME_BUDGET;
+            battlePreviewFrame(1);
+            if (p->budget == FRAME_BUDGET) {
+                leave(p);
+                return -1;
+            }
+            queued += FRAME_BUDGET - p->budget;
+        }
+        queued -= step;
+        elapsed += step;
+    }
+    int running = battlePreviewActive();
+    leave(p);
+    return running ? 0 : elapsed;
+}
+
 XgVgpu *xgBattlePreviewGpu(XgBattlePreview *p) {
     return p ? p->display : NULL;
 }

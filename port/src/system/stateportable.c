@@ -38,12 +38,14 @@ unsigned char* portHeapEnd(void);
 extern unsigned char pcScratchpad[]; /* system/memory.c */
 void pcResumeGame(void);             /* port/src/game/main/statetypes.c */
 
-/* This build's schema: read once (the first portable save, conversion or slot list that needs it),
- * then kept; read on a save's worker thread or on the main thread, once (init). */
+/* Keep the file as shipped (normally compressed) from startup through the last save worker.
+ * Parsing and checking the image still wait for the first save, conversion or slot list. */
 static struct {
     int known;           /* path worked out (statePortableOn, on the main thread) */
     char path[1100];     /* "": none (none there, XG_STATE_SCHEMA=none, no base path) */
     char looked[1100];   /* where it was looked for (the messages) */
+    uint8_t* snapshot;
+    size_t snapshotSize;
     SDL_InitState init;  /* read (statePortableSchema) */
     StateSchema* schema; /* NULL: none or unusable (why) */
     uint64_t hash;       /* stateHash of the file's bytes */
@@ -68,6 +70,8 @@ static void checkRegularFileNow(void) {
 }
 
 static void loadSchemaFileNow(void) {
+    SDL_PathInfo info;
+    if (SDL_GetPathInfo(schemaFileCall.path, &info) && info.size > STATE_SCHEMA_MOST + (1u << 16)) return;
     schemaFileCall.data = SDL_LoadFile(schemaFileCall.path, &schemaFileCall.size);
 }
 
@@ -129,24 +133,33 @@ int statePortableOn(void) {
 #endif
 }
 
-/* A schema file's JSON (NUL-terminated): the file's bytes, or the packed form's ("XGSCHEMA", u64 the JSON's
- * size, the JSON packed by statePack: what a package ships, as the save folder keeps it) unpacked. Its hash
- * (stateHash of the JSON) names the schema in either form. */
-static uint8_t* readSchema(const char* path, size_t* n) {
+static uint8_t* loadSchemaBytes(const char* path, size_t* n) {
     schemaFileCall.path = path;
     schemaFileCall.data = NULL;
     schemaFileCall.size = 0;
     gameStackForJava(loadSchemaFileNow); /* (SDL's file API: on Android also the APK's assets) */
-    size_t size = schemaFileCall.size;
-    uint8_t* data = (uint8_t*)schemaFileCall.data;
-    if (data == NULL) {
+    if (schemaFileCall.size > STATE_SCHEMA_MOST + (1u << 16)) {
+        SDL_free(schemaFileCall.data);
         return NULL;
     }
+    *n = schemaFileCall.size;
+    return schemaFileCall.data;
+}
+
+void statePortablePin(void) {
+    if (!own.snapshot && statePortableOn())
+        own.snapshot = loadSchemaBytes(own.path, &own.snapshotSize);
+}
+
+/* Every use of the running image's schema (including filing, conversion and export) needs the
+ * same bytes. Standalone readers and a failed startup read can still try the file on disk.
+ * Return a fresh, NUL-terminated JSON buffer. The hash names the schema in either form. */
+static uint8_t* readSchema(const char* path, size_t* n) {
+    size_t size = own.snapshotSize;
+    int pinned = own.snapshot && !strcmp(path, own.path);
+    uint8_t* data = pinned ? own.snapshot : loadSchemaBytes(path, &size);
+    if (data == NULL) return NULL;
     uint8_t* text = NULL;
-    if (size > STATE_SCHEMA_MOST + (1u << 16)) {
-        SDL_free(data);
-        return NULL;
-    }
     if (size >= 16 && memcmp(data, "XGSCHEMA", 8) == 0) {
         uint64_t raw = 0;
         for (int i = 7; i >= 0; i--) raw = raw << 8 | data[8 + i];
@@ -161,7 +174,7 @@ static uint8_t* readSchema(const char* path, size_t* n) {
     } else if (size <= STATE_SCHEMA_MOST && (text = malloc(size + 1)) != NULL) { /* (SDL's memory freed by SDL: a copy of ours) */
         memcpy(text, data, size);
     }
-    SDL_free(data);
+    if (!pinned) SDL_free(data);
     if (text != NULL) {
         text[size] = 0;
         *n = size;
@@ -524,7 +537,7 @@ static int fileSchema(char* why, size_t size) {
         return 1;
     }
     if (!stateSchemaFilePath(own.hash, path, sizeof path)) {
-        snprintf(why, size, "no folder for save states");
+        snprintf(why, size, "%s", stateDir() ? STATE_PATH_LONG : "no folder for save states");
         return 0;
     }
     if (SDL_GetPathInfo(path, NULL)) {

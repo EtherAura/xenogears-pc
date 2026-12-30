@@ -33,10 +33,12 @@ static int gameCleared;    /* the game was cleared: its saves carry the clear re
 
 /* The lines read (readlines.h): weak here only, for the tests that link this file without them. */
 extern void readLinesGame(unsigned id, int fresh, int event) __attribute__((weak));
+extern void xgVisitGame(unsigned id, int assigned, int restoring) __attribute__((weak));
 
-static void changed(int event) {
+static void changed(int event, int restoring) {
     if (pcBestiaryGameChanged != NULL) pcBestiaryGameChanged(gameId, gameFresh, event == READLINES_NUMBERED);
     if (readLinesGame != NULL) readLinesGame(gameId, gameFresh, event);
+    if (xgVisitGame != NULL) xgVisitGame(gameId, event == READLINES_NUMBERED, restoring);
 }
 
 char* gameRecordPath(const char* name, unsigned id) {
@@ -82,7 +84,7 @@ void pcGameIdNewGame(void) {
     gameId = 0;
     gameFresh = 1;
     gameCleared = 0;
-    changed(READLINES_NEW_GAME);
+    changed(READLINES_NEW_GAME, 0);
 }
 
 /* Cleared only by a record of the version known here; anything else is not. */
@@ -113,14 +115,14 @@ void pcGameIdLoadTail(const u8* data) {
                  : 0;
     gameFresh = 0;
     gameCleared = readCleared(t + PC_GAMEID_CLEAR_AT);
-    changed(READLINES_LOADED);
+    changed(READLINES_LOADED, 0);
 }
 
 void pcGameIdSaveTail(u8* data) {
     u8* t = data + TAIL_OFFSET;
     if (gameId == 0) {
         gameId = newId();
-        changed(READLINES_NUMBERED);
+        changed(READLINES_NUMBERED, 0);
         gameFresh = 0;
     }
     memcpy(t, MAGIC, PC_GAMEID_MAGIC_BYTES);
@@ -136,5 +138,5 @@ void gameIdStateIo(XgState* s) {
     XG_STATE_VAR(s, gameId);
     XG_STATE_VAR(s, gameFresh);
     XG_STATE_VAR(s, gameCleared);
-    if (xgStateLoading(s)) changed(READLINES_LOADED);
+    if (xgStateLoading(s)) changed(READLINES_LOADED, 1);
 }

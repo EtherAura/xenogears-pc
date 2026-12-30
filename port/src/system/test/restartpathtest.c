@@ -133,11 +133,12 @@ static int request(const Case* c, char** argv) {
         EXPECTF(engineStartAfter(requested), "%s", SDL_GetError());
     }
     free(expected);
-    return failures != 0;
+    if (failures != 0) _exit(1); /* do not mask failures by execing record() */
+    return 0;
 }
 
-/* engineStartAfter leaves the child running. The pipe closes only once the copy
- * and all its children are done, so a second start cannot arrive after the count. */
+/* Read through the end of the replacement process. A second start cannot
+ * arrive after the count. */
 static int run(const Case* c, int release) {
     CHECK(SDL_CopyFile("/proc/self/exe", "copy"));
     CHECK(chmod("copy", 0700) == 0);

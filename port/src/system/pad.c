@@ -52,7 +52,7 @@
  *            or none>, pad_stick_dpad=1). The buttons are <button>: up down
  *            left right cross circle square triangle l1 r1 l2 r2 start select
  *            l3 r3. The settings menu rebinds them (pad.h). Guide (Home,
- *            PS), or both stick clicks together, opens the settings menu.
+ *            PS), or both stick clicks together by default (menu_shortcut).
  *            After the menu closes, the keyboard and gamepads read as
  *            released until every button is let go (scripts are not held).
  * Mouse:     left button confirm, right cancel, wheel the D-pad, side
@@ -123,6 +123,7 @@
 #include "mouse.h"
 #include "pc_camera.h"
 #include "pc_gameplay.h"
+#include "pc_wide.h"
 #include "rumble.h"
 #include "pad.h"
 #include "photo.h"
@@ -301,6 +302,7 @@ typedef struct {
     int stickDpad;
     int deadzone; /* percent; 50 gives the original 16384 threshold */
     char prefix[64];
+    uint64_t menuHeld; /* physical buttons, follows this controller across port swaps */
 } GamepadBindings;
 
 /* Keyboard and the fallback mapping; device profiles inherit this mapping
@@ -452,7 +454,9 @@ static void saveProfile(GamepadBindings* profile) {
      * default edits also reach devices that have no saved overrides. */
     for (int i = 0; i < 2; i++) {
         if (gamepads[i] != NULL) {
+            uint64_t held = profiles[i].menuHeld;
             loadProfile(i);
+            profiles[i].menuHeld = held; /* a rebind does not release a physical button */
         }
     }
 }
@@ -1183,6 +1187,7 @@ extern unsigned battleSpeedPad(unsigned buttons) __attribute__((weak));
 /* selectchord.c: a live Select chord of the port's is kept from the game
  * (weak, as battlespeed.c's). */
 extern unsigned selectChordFilter(unsigned live) __attribute__((weak));
+extern int selectChordTreasure(unsigned live, unsigned pad, int enabled) __attribute__((weak));
 /* photo_mode.c: Photo mode's key (P) and pad chord (Select+Circle). */
 extern int photoKey(int scancode, int mod) __attribute__((weak));
 extern unsigned photoPad(unsigned buttons) __attribute__((weak));
@@ -1322,16 +1327,67 @@ void padHotkey(int scancode, int mod) {
     keyDown((SDL_Scancode)scancode, (SDL_Keymod)mod);
 }
 
-/* Guide, or one stick click while the other is held: the settings menu. */
-static void menuButton(const SDL_GamepadButtonEvent* b) {
-    SDL_Gamepad* pad = SDL_GetGamepadFromID(b->which);
-    if (b->button == SDL_GAMEPAD_BUTTON_GUIDE ||
-        (pad != NULL && b->button == SDL_GAMEPAD_BUTTON_LEFT_STICK &&
-         SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_STICK)) ||
-        (pad != NULL && b->button == SDL_GAMEPAD_BUTTON_RIGHT_STICK &&
-         SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_STICK))) {
-        uiRequestToggle();
+int padMenuShortcut(void) {
+    int mode = settingsInt("menu_shortcut", PAD_MENU_EITHER);
+    return (unsigned)mode < PAD_MENU_COUNT ? mode : PAD_MENU_EITHER;
+}
+
+void padMenuPair(int pair[2]) {
+    const char* first = settingsGet("menu_button_1");
+    const char* second = settingsGet("menu_button_2");
+    pair[0] = first ? padInputFromName(first) : SDL_GAMEPAD_BUTTON_BACK;
+    pair[1] = second ? padInputFromName(second) : SDL_GAMEPAD_BUTTON_START;
+    if (pair[0] == PAD_INPUT_NONE || pair[1] == PAD_INPUT_NONE || pair[0] == pair[1]) {
+        pair[0] = SDL_GAMEPAD_BUTTON_BACK;
+        pair[1] = SDL_GAMEPAD_BUTTON_START;
     }
+}
+
+void padSetMenuPair(int first, int second) {
+    if (first == second || first == PAD_INPUT_NONE || second == PAD_INPUT_NONE) return;
+    settingsDescribe("menu_button_1", "menu_button_1 and menu_button_2: two different SDL controller inputs");
+    settingsSet("menu_button_1", padInputName(first));
+    settingsSet("menu_button_2", padInputName(second));
+    settingsSave();
+}
+
+/* Use the event stream, not SDL's state at the end of the pump: two downs in
+ * one poll are a single press. Trigger motion above the threshold is a hold. */
+static uint64_t menuBit(int input) {
+    _Static_assert(SDL_GAMEPAD_BUTTON_COUNT - PAD_INPUT_RIGHT_TRIGGER <= 64, "menu button bits");
+    return UINT64_C(1) << (input - PAD_INPUT_RIGHT_TRIGGER);
+}
+
+static int menuPress(const SDL_Event* event) {
+    int input, port, down;
+    if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event->type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+        input = event->gbutton.button;
+        if (input >= SDL_GAMEPAD_BUTTON_COUNT) return 0;
+        port = gamepadPort(event->gbutton.which);
+        down = event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    } else if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+        if (event->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) input = PAD_INPUT_LEFT_TRIGGER;
+        else if (event->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) input = PAD_INPUT_RIGHT_TRIGGER;
+        else return 0;
+        port = gamepadPort(event->gaxis.which);
+        down = event->gaxis.value > TRIGGER_THRESHOLD;
+    } else return 0;
+    if (port < 0) return 0;
+    uint64_t* held = &profiles[port].menuHeld;
+    uint64_t bit = menuBit(input);
+    if (!down) {
+        *held &= ~bit;
+        return 0;
+    }
+    if (*held & bit) return 0;
+    *held |= bit;
+    int mode = padMenuShortcut();
+    if (input == SDL_GAMEPAD_BUTTON_GUIDE && (mode == PAD_MENU_EITHER || mode == PAD_MENU_GUIDE)) return 1;
+    if (mode == PAD_MENU_GUIDE) return 0;
+    int pair[2] = {SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK};
+    if (mode == PAD_MENU_PAIR) padMenuPair(pair);
+    uint64_t both = menuBit(pair[0]) | menuBit(pair[1]);
+    return (both & bit) && (*held & both) == both;
 }
 
 /* SDL_PollEvent on the thread's own stack (gamestack.h gameStackOnHost): the game runs on SDL's main thread
@@ -1430,6 +1486,8 @@ void padPumpEvents(void) {
             returnTaken &= ~enterBit(e.key.scancode); /* The menu takes the release if Alt came up first. */
             if ((unsigned)e.key.scancode < SDL_SCANCODE_COUNT) keysAtPortChange[e.key.scancode] = false;
         }
+        if (mouseInterrupted) profiles[0].menuHeld = profiles[1].menuHeld = 0;
+        int toggleMenu = menuPress(&e);
         if (held) {
             /* Only the photo takes input. Leave shutdown to the host
              * after it has restored the game, even with a second window. */
@@ -1447,8 +1505,9 @@ void padPumpEvents(void) {
             if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST) presentWindowEvent(&e);
             continue;
         }
-        if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-            menuButton(&e.gbutton);
+        if (toggleMenu) {
+            camIn.pressed = 0; /* R3 may have been the first half of the chord in this poll. */
+            uiRequestToggle();
         }
         if (uiEvent(&e)) {
             continue;
@@ -1463,7 +1522,7 @@ void padPumpEvents(void) {
             quitNow();
             break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK && gamepadPort(e.gbutton.which) == 0)
+            if (!toggleMenu && e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK && gamepadPort(e.gbutton.which) == 0)
                 camIn.pressed = 1;
             break;
         case SDL_EVENT_KEY_DOWN:
@@ -2194,6 +2253,28 @@ int menuShortcutScripted(void) {
     return script.count > 0 || script2.count > 0 || replayScript.count > 0 || scriptKeyCount > 0 || cameraScriptCount > 0;
 }
 
+/* As with the menu shortcuts, only while the player can use the field
+ * menu. The controller's PS1 bindings apply before the disc's button swap.
+ * A physical pair chosen for F1 has priority over the default chord. */
+static int treasureShortcutAllowed(void) {
+    if (!gamepads[0] || !settingsBool("treasure_shortcut", 0) || pcWideGetMode() != PC_WIDE_FIELD ||
+        netplayBusy() || uiTextSwapBlocked() || !menuShortcutAllowed()) return 0;
+    int cross = PAD_INPUT_NONE, select = PAD_INPUT_NONE;
+    for (int i = 0; i < PAD_BUTTONS; ++i) {
+        if (buttonInfo[i].bit == BTN_CROSS) cross = profiles[0].pad[i];
+        if (buttonInfo[i].bit == BTN_SELECT) select = profiles[0].pad[i];
+    }
+    if (cross == PAD_INPUT_NONE || select == PAD_INPUT_NONE || cross == select) return 0;
+    int mode = padMenuShortcut();
+    if (mode == PAD_MENU_EITHER || mode == PAD_MENU_GUIDE) {
+        if (cross == SDL_GAMEPAD_BUTTON_GUIDE || select == SDL_GAMEPAD_BUTTON_GUIDE) return 0;
+        if (mode == PAD_MENU_GUIDE) return 1;
+    }
+    int pair[2] = {SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK};
+    if (mode == PAD_MENU_PAIR) padMenuPair(pair);
+    return !((pair[0] == cross && pair[1] == select) || (pair[1] == cross && pair[0] == select));
+}
+
 /* Only fill the gaps between the axes, after choosing the played pad.
  * Keep these extra bits out of the menu, shortcuts and gamepadHeld. */
 static u16 roundStick(StickSample* s, double threshold) {
@@ -2333,6 +2414,9 @@ void padVBlank(void) {
         statePad((unsigned)(port1 | live1) & ~taken); /* save states' (statepad.c) */
     }
     if (!scripted && selectChordFilter != NULL) {
+        if (selectChordTreasure && selectChordTreasure(live1, logPad & ~(taken | stepped), !intro && treasureShortcutAllowed())) {
+            uiRequestExtras("treasure-quick");
+        }
         live1 = (u16)selectChordFilter(live1); /* ... and Select in one is not the game's (selectchord.h) */
         if ((taken & BTN_SELECT) && selectChordTaken != NULL) selectChordTaken();
     }

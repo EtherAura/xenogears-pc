@@ -20,8 +20,8 @@ int cdSetupInteractive(void);
 /* Discovery (the setup screen's folder search, and cdSetupFirst):
  * the valid Xenogears images in `dir` and in the folders in it, three levels
  * down (a folder per disc, per release, per game), at most `max` (those the
- * fewest levels down are kept): the .cue sheets of each folder, or its .bin,
- * .iso and .img images where it has no .cue, and either way its .chd and .pbp
+ * fewest levels down are kept): the .cue sheets of each folder, loose .bin,
+ * .iso and .img images not named by those sheets, and its .chd and .pbp
  * files (each disc of a .pbp of several, "<file>#2" its second). Sorted by
  * region, then disc. Returns how many. */
 typedef struct {
@@ -29,6 +29,9 @@ typedef struct {
     CdImageInfo info;
 } CdSetupImage;
 int cdSetupFindImages(const char* dir, CdSetupImage* out, int max);
+/* Same search, with a minimum size for reporting rejected files (100 MB normally).
+ * Small valid images and cue sheets are checked regardless. */
+int cdSetupScan(const char* dir, CdSetupImage* out, int max, Sint64 minReportBytes);
 /* The same search for images to read text from (cdVerifyTextImage): a
  * translation's discs too, those that cannot start the game included. */
 int cdSetupFindTextImages(const char* dir, CdSetupImage* out, int max);
@@ -76,9 +79,9 @@ void cdSetupSkipLine(const char* path, int kind, const char* why, char* out, siz
 void cdSetupRefusalText(const char* first, const char* other, const CdImageInfo* info, const char* why,
                         const char* (*nameOf)(const char* path), char* out, size_t size);
 /* The images an app was given as open descriptors, `list` their numbers ("41,43":
- * the Android loader's XG_ANDROID_IMAGES), that a game of `region` (NULL: any)
+ * negative numbers name files the Android loader could not open), that a game of `region` (NULL: any)
  * cannot use, for the player: into `out` a line for each (cdSetupSkipLine),
- * an empty one between two, for CD_SETUP_SKIP_MAX of them, then "(+N)" for the
+ * up to CD_SETUP_SKIP_MAX of them, then "(+N)" for the
  * rest. nameOf gives the file's name for its descriptor's path, /proc/self/fd/N
  * (android.h androidPathName), which is never shown: an image it has no name
  * for (NULL, "" or the path itself) is passed over. So are a number given
@@ -95,11 +98,8 @@ typedef struct CdPlaylist {
     CdImageInfo info[2];
 } CdPlaylist;
 /* The images the most recent cdSetupFindImages left out with a reason, for
- * the setup screen: an .iso/.img in a folder without cue sheets, with its kind
- * (cdRefusedImageKind; for CD_REFUSED_OTHER, a damaged Xenogears image, the
- * verifier's reason in `why`, in English and without the path), and a .chd/.pbp
- * its reader refused (kind CD_REFUSED_OTHER, its reader's reason in `why`, in
- * English and without the path too); never a .bin (a BIOS is one). Each path once, at
+ * the setup screen. A refused sheet stands for its tracks. Other files below
+ * 100 MB (a BIOS, for example) are quiet. Each path once, at
  * most CD_SETUP_SKIP_MAX; `more` gets how many more were left out. Cleared by
  * each cdSetupFindImages call; cdSetupFindTextImages and cdSetupDiscover leave
  * it as it is. Returns how many are in *out. */

@@ -47,11 +47,13 @@
 #include "system/crashlog.h"
 #include "system/gamestack.h"
 #include "system/savestate.h"
+#include "system/stateportable.h"
 #include "system/statefile.h"
 #include "system/achievements.h"
 #include "system/settings.h"
 #include "system/engine.h"
 #include "system/release.h"
+#include "system/start.h"
 #include "system/startnotes.h"
 #include "system/android.h"
 #include "system/system.h"
@@ -91,7 +93,6 @@ void extrasVulkanReady(const GpuOverlayDevice* dev) __attribute__((weak));
 void extrasRecord(void* cmd, int w, int h, int format) __attribute__((weak));
 int extrasIsOpen(void) __attribute__((weak));
 void extrasVulkanShutdown(void) __attribute__((weak));
-void portStartPrepare(void); /* system/options.c: a start the extras asked for */
 #include "system/netplay.h"
 
 static jmp_buf kernelEntry;
@@ -133,6 +134,8 @@ static void startChosenEngine(void) {
     engineForgetDisc();
     int want = engineSetting();
     if (want >= 0 && want != engineThis() && engineRestart(want)) {
+        const char* start = portStartHandoff();
+        if (start) SDL_setenv_unsafe("XG_EXTRA_START", start, 1);
         quitNow();
     }
 }
@@ -500,7 +503,7 @@ static void dumpFinds(void) {
             for (int j = 0; j < f->itemCount; j++) {
                 int item = f->items[j];
                 char name[128];
-                xgBeastItemName(disc, item >> 8, item & 255, name, sizeof(name));
+                xgBeastItemName(disc, xgFindItemCategory(item), item & 255, name, sizeof(name));
                 for (char* p = name; *p; p++) if (*p == '\n' || *p == '\r') *p = ' ';
                 fprintf(out, " item=%04X %s", item, name);
             }
@@ -636,7 +639,9 @@ int main(int argc, char** argv) {
     settingsDescribe("debug_attach", "debug_attach: 1 lets a debugger of the same user attach to the running game "
                                      "(Linux; default 0)");
     if (settingsBool("debug_attach", 0)) {
-        prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
+        if (prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0) == 0) {
+            engineNotePtracer();
+        }
     }
 #endif
     const char* savedDisc = settingsGet("disc");
@@ -665,8 +670,7 @@ int main(int argc, char** argv) {
      * If unavailable, the ordinary disc setup handles the region mismatch. */
     if (!ps1 && !extras && disc != NULL && disc[0] != '\0') {
         CdImageInfo info;
-        char why[256];
-        if (cdVerifyImage(disc, &info, why, sizeof why) && SDL_strcmp(info.region, BUILD_REGION) != 0 &&
+        if (cdVerifyImageQuiet(disc, &info) && SDL_strcmp(info.region, BUILD_REGION) != 0 &&
             engineReleasePass()) {
             crashLogPass();
             return RELEASE_PASS;
@@ -679,6 +683,17 @@ int main(int argc, char** argv) {
             crashLogPass();
             return RELEASE_PASS;
         }
+    }
+    /* Take this restart's choice out of the environment before another restart can inherit it.
+     * Wait for the disc, setup and any requested load before acting on it. */
+    char inherited[PORT_START_TEXT] = "";
+    const char* extraStart = envTextOf(SDL_getenv("XG_EXTRA_START"));
+    if (extraStart) {
+        if (!netplay && !extras && !ps1 && !state && envFlagOf(SDL_getenv("XG_STARTUP_DONE")) &&
+            !envText("XG_SLOWDOWN") && !envText("XG_LOAD_SAVE") && SDL_strlen(extraStart) < sizeof inherited)
+            SDL_strlcpy(inherited, extraStart, sizeof inherited);
+        SDL_unsetenv_unsafe("XG_EXTRA_START");
+        SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_EXTRA_START");
     }
     /* The Windows setup's "Setup screen at the next start" (system/release.h setup=): only the release
      * that stays records the request, once, as it opens the setup screen. */
@@ -721,6 +736,7 @@ int main(int argc, char** argv) {
     shaderWordsStart(); /* on a thread beside all that comes before the GPU's start */
     if (!SDL_Init(SDL_INIT_VIDEO | gamepad)) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+        shaderWordsShutdown();
         return 1;
     }
     /* Sound on its own: a machine with no sound device (a VM, FreeBSD without
@@ -735,6 +751,7 @@ int main(int argc, char** argv) {
         if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) fprintf(stderr, "audio: dummy driver: %s\n", SDL_GetError());
     }
     mainPhase = MAIN_SDL;
+    statePortablePin(); /* an update may replace the files beside a running game */
     releaseLog(); /* which release this is and how it was installed (system/release.h) */
 #ifdef XG_UPDATER
     updateInstallCleanup(); /* what an update left: its .old files, its download (update/update_install.h) */
@@ -767,11 +784,6 @@ int main(int argc, char** argv) {
 #endif
     {
         first = cdSetupFirst(window, disc, region, setupImage);
-#ifndef __ANDROID__
-        /* An image given on the command line that cannot be used: its name and
-         * why, in the player's language, where the person who ran it sees it. */
-        if (first != CD_SETUP_OK && argc > 1 && !extras && !netplay) cdExplainRefusedImage(disc);
-#endif
     }
     int setupFlags = 0;
     setup |= first == CD_SETUP_FOUND;
@@ -784,9 +796,6 @@ int main(int argc, char** argv) {
             return mainEnd(MAIN_EXPLAINED);
         }
         mainPhase = MAIN_GPU;
-#ifdef __ANDROID__
-        androidImagesLeftOut(window, region); /* the disc folder's images, and why none is used */
-#endif
         if (!uiDiscSetup(region, UI_SETUP_NO_DISC, setupImage, sizeof setupImage)) {
             startChosenRelease();
             return mainEnd(0);
@@ -890,28 +899,32 @@ int main(int argc, char** argv) {
             return mainEnd(0);
         }
     }
-    if (loadSaveEnv() || extras || setup || ps1) portStartPrepare(); /* the pre-game settings also open Extras */
+    int save = loadSaveEnv();
+    StatePendingLoad pending;
+    int havePending = !netplay && !extras && statePendingConsume(&pending);
+    /* Either setup screen replaces the previous engine's choice, including a plain Start. */
+    if (save || extras || setup || ps1 ||
+        (inherited[0] && first != CD_SETUP_NONE && !havePending && portRestoreStart(inherited)))
+        portStartPrepare();
     startNotesPost(!netplay && !extras && state == NULL && !ps1);
     uiAchievementsInit();
     achievementsStartup();
 
     if (setjmp(kernelEntry) != 0) {
         portSoftReset();
+        havePending = !netplay && !extras && statePendingConsume(&pending);
     }
     int pendingQueued = 0;
-    if (!netplay && !extras) {
-        StatePendingLoad pending;
-        if (statePendingConsume(&pending)) {
-            if (pending.targetEngine == (uint32_t)engineThis()) {
-                fprintf(stderr, "state: resuming pending cross-engine load (%s, from pid %u)\n", pending.path,
-                        (unsigned)pending.starterPid);
-                stateRequestApprovedLoad(&pending);
-                pendingQueued = 1;
-                state = NULL;
-            } else {
-                fprintf(stderr, "state: pending load was for the %s engine, not %s: ignored\n",
-                        engineTitle((int)pending.targetEngine), engineTitle(engineThis()));
-            }
+    if (havePending) {
+        if (pending.targetEngine == (uint32_t)engineThis()) {
+            fprintf(stderr, "state: resuming pending cross-engine load (%s, from pid %u)\n", pending.path,
+                    (unsigned)pending.starterPid);
+            stateRequestApprovedLoad(&pending);
+            pendingQueued = 1;
+            state = NULL;
+        } else {
+            fprintf(stderr, "state: pending load was for the %s engine, not %s: ignored\n",
+                    engineTitle((int)pending.targetEngine), engineTitle(engineThis()));
         }
     }
     if (!pendingQueued && state != NULL) {

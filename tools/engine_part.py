@@ -140,18 +140,21 @@ def shared_data_ranges(map_text: str, loaded: list[tuple[int, int]] | None = Non
     return input_ranges(map_text, is_shared_data, loaded)
 
 
-def input_ranges(map_text: str, wanted, loaded: list[tuple[int, int]] | None = None) -> list[tuple[int, int]]:
+def input_ranges(map_text: str, wanted, loaded: list[tuple[int, int]] | None = None,
+                 *, section_name: str = "") -> list[tuple[int, int]]:
     """The merged [start, end) address ranges of the loaded input sections of the objects `wanted` (a test of a
-    map's input object name) takes, in a GNU ld or LLVM lld link map (part_ranges)."""
+    map's input object name) takes, in a GNU ld or LLVM lld link map (part_ranges).
+    section_name restricts the match to that exact input section."""
     from payload_pe import map_spans  # (GNU ld's map lines, ELF and PE alike)
     if re.match(r"\s*VMA\s+LMA\s+Size\s+Align\s+Out\s+In\s+Symbol", map_text):
         # LLVM's lld (FreeBSD's linker): a table, an input section's line "VMA LMA Size Align file:(section)"
         found = sorted((int(m[1], 16), int(m[1], 16) + int(m[2], 16)) for m in re.finditer(
             r"^\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+(\S.*):\((\S+)\)\s*$", map_text, re.M)
-            if int(m[1], 16) and int(m[2], 16) and wanted(m[3]) and not NOT_LOADED.match(m[4]))
+            if int(m[1], 16) and int(m[2], 16) and (not section_name or m[4] == section_name)
+            and wanted(m[3]) and not NOT_LOADED.match(m[4]))
     else:
         found = sorted((s.address, s.address + s.size) for s in map_spans(map_text)
-                       if wanted(s.obj) and not NOT_LOADED.match(s.section))
+                       if (not section_name or s.section == section_name) and wanted(s.obj) and not NOT_LOADED.match(s.section))
     if loaded is not None:
         inside = []
         for lo, hi in found:

@@ -35,16 +35,25 @@ typedef int WriteLock;
 static inline int writeLock(WriteLock* held, const char* path, int allowUnsupported) {
 #ifdef _WIN32
     wchar_t* wide = writeWidePath(path);
-    if (!wide) return 0;
+    if (!wide) {
+        errno = EINVAL;
+        return 0;
+    }
     *held = CreateFileW(wide, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                         NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (*held == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        SDL_free(wide);
+        errno = writeWindowsError(error);
+        return 0;
+    }
     SDL_free(wide);
-    if (*held == INVALID_HANDLE_VALUE) return 0;
     OVERLAPPED offset = {0};
     if (LockFileEx(*held, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset)) return 1;
     DWORD error = GetLastError();
     CloseHandle(*held);
     *held = WRITE_UNLOCKED;
+    errno = writeWindowsError(error);
     return allowUnsupported && (error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_FUNCTION ||
                                 error == ERROR_CALL_NOT_IMPLEMENTED);
 #else
@@ -56,6 +65,7 @@ static inline int writeLock(WriteLock* held, const char* path, int allowUnsuppor
         int error = errno;
         close(*held);
         *held = WRITE_UNLOCKED;
+        errno = error;
         return allowUnsupported && (error == ENOLCK || error == EOPNOTSUPP || error == ENOTSUP || error == ENOSYS);
     }
     return 1;
@@ -179,10 +189,16 @@ static inline int writePublishNew(const char* from, const char* to) {
 static inline int writeFlushClose(FILE* f) {
     int ok = fflush(f) == 0 && !ferror(f);
 #ifdef _WIN32
-    ok = ok && FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)));
+    if (ok && !FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)))) {
+        errno = writeWindowsError(GetLastError());
+        ok = 0;
+    }
 #else
     ok = ok && fsync(fileno(f)) == 0;
 #endif
-    return fclose(f) == 0 && ok;
+    int error = errno;
+    int closed = fclose(f) == 0;
+    if (!ok) errno = error;
+    return closed && ok;
 }
 #endif

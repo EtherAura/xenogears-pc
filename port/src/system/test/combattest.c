@@ -278,6 +278,7 @@ void __wrap_performAttackSub6(u8 index) {
     }
 }
 
+void __real_moveEntityToOtherEntity(u8 actor, u8 target);
 void __wrap_moveEntityToOtherEntity(u8 actor, u8 target) { (void)actor; (void)target; abort(); }
 void __wrap_moveEntityToShootEntity(u8 actor, u8 target) { (void)actor; (void)target; abort(); }
 void logToScreen(const char* fmt, ...) { (void)fmt; abort(); }
@@ -1998,6 +1999,48 @@ static int shortParty(void) {
     for (int i = 3; i < 11; i++) CHECK(battleVisualEntities[i].m4_isGear == 0);
     return 0;
 }
+
+/* Entities 8..10 read past m18_monsterPositions[8] on the PS1 (spuAllocatedBlocks[0]: 0x81, 5, next < 12).
+ * Phase 1 matches that without reading out of bounds, and phase 2 overwrites every entity's facing. */
+static int sixthEnemyDirection(void) {
+    static u8 commands[8];
+    for (int i = 0; i < 19; i++) battleCommandsSetups[i] = commands;
+    for (int gear = 0; gear < 2; gear++) {
+        testRoster = ROSTER_STORY;
+        memset(&gameState, 0, sizeof gameState);
+        memset(&battleEntities, 0, sizeof battleEntities);
+        memset(&battleBssBlock, 0, sizeof battleBssBlock);
+        memset(battleVisualEntities, 0, sizeof battleVisualEntities);
+        memset(apConfigArray, 0, sizeof apConfigArray);
+        memset(&isBattleSlotFilled, 0, sizeof isBattleSlotFilled);
+        memset(&nativeMechaInitData, 0, sizeof nativeMechaInitData);
+        currentBattleConfig = (sBattleConfig){0};
+        battleCharacters[0] = 0;
+        battleCharacters[1] = battleCharacters[2] = 0x7F;
+        battleVisualEntities[0].m2_characterId = 0;
+        battleVisualEntities[1].m2_characterId = battleVisualEntities[2].m2_characterId = 0x7F;
+        nativeMechaInitData.m4_slotPositions[0].m0_party[0].vx = 100;
+        for (int s = 0; s < 7; s++) {
+            for (int p = 0; p < 3; p++) nativeMechaInitData.m4_slotPositions[s].mC_monsters[p].vx = 200;
+        }
+        for (int s = 0; s < 8; s++) {
+            int slot = s % 7;
+            nativeMechaInitData.m100_gearPositions[slot][1].vx = 200;
+            currentBattleConfig.m4_entityIds[s + 4] = (u8)(s | (gear ? 0x80 : 0));
+            currentBattleConfig.m18_monsterPositions[s] = (u8)(slot | ((s & 1) ? 0x80 : 0));
+        }
+        batteLoaderPhase1_1();
+        for (int i = 3; i < 8; i++) {
+            CHECK(battleVisualEntities[i].m6_direction == (currentBattleConfig.m18_monsterPositions[i] & 0x80));
+        }
+        CHECK(battleVisualEntities[8].m6_direction == 0x80);
+        CHECK(battleVisualEntities[9].m6_direction == 0);
+        CHECK(battleVisualEntities[10].m6_direction == 0);
+        batteLoaderPhase2_2();
+        for (int i = 3; i < 11; i++) CHECK(battleVisualEntities[i].m6_direction == 1);
+    }
+    return 0;
+}
 #endif
 int __real_rand(void);
 int __wrap_rand(void) {
@@ -2890,7 +2933,7 @@ static int endOfTurnLosses(void) {
     return failed;
 }
 
-static void loadFormation(TestRoster roster, int monsters, int gearSlot) {
+static void loadFormationRows(TestRoster roster, int monsters, int gearSlot, int secondRow) {
     testRoster = roster;
     memset(&battleEntities, 0, sizeof(battleEntities));
     memset(&battleBssBlock, 0, sizeof(battleBssBlock));
@@ -2898,15 +2941,26 @@ static void loadFormation(TestRoster roster, int monsters, int gearSlot) {
     memset(apConfigArray, 0, sizeof(apConfigArray));
     memset(&nativeMechaInitData, 0, sizeof(nativeMechaInitData));
     currentBattleConfig = (sBattleConfig){0};
-    /* One party member and all monsters share row zero. Enemy teams hide the party. */
+    /* Separate coordinates for every place on each side of the two rows. */
+    for (int i = 0; i < 2; i++) {
+        sBattleSlotPositions* row = &nativeMechaInitData.m4_slotPositions[i];
+        for (int j = 0; j < 3; j++) row->m0_party[j] = (Vec2s16){100 + 10 * i + j, 200 + 10 * i + j};
+        for (int j = 0; j < 5; j++) row->mC_monsters[j] = (Vec2s16){300 + 10 * i + j, 400 + 10 * i + j};
+    }
+    /* One party member in row zero. Enemy teams hide the party. */
     battleVisualEntities[1].m2_characterId = battleVisualEntities[2].m2_characterId = 0x7F;
     for (int i = 0; i < 8; i++) {
         currentBattleConfig.m4_entityIds[i + 4] = i < monsters ? i : 0x7F;
+        if (i >= 2) currentBattleConfig.m18_monsterPositions[i] = secondRow;
         if (i + 3 == gearSlot) currentBattleConfig.m4_entityIds[i + 4] |= 0x80;
     }
     batteLoaderPhase1_1();
     /* Damage reads the aggregate visuals, while removal reads the loader's array. */
     memcpy(battleBssBlock.m4_visualEntities, battleVisualEntities, sizeof(battleVisualEntities));
+}
+
+static void loadFormation(TestRoster roster, int monsters, int gearSlot) {
+    loadFormationRows(roster, monsters, gearSlot, 0);
 }
 
 /* The two enemies in the loader fixture now have both response scripts.
@@ -3090,8 +3144,66 @@ static int nativeGearKnockouts(void) {
     return failed;
 }
 
+static int atPlace(int slot, int row, int index, Vec2s16 position) {
+    const sBattleVisualEntity* v = &battleVisualEntities[slot];
+    return v->m0_positionSlot == row && v->m1_indexInSlot == index &&
+           v->mA_X == position.vx && v->mC_Z == position.vy;
+}
+
+static int formationMoves(void) {
+    const sBattleSlotPositions* pos = nativeMechaInitData.m4_slotPositions;
+    for (TestRoster roster = ROSTER_ENEMY_TEAMS; roster <= ROSTER_MIXED; roster++) {
+        int mixed = roster == ROSTER_MIXED;
+        loadFormationRows(roster, 4, -1, 1);
+        __real_moveEntityToOtherEntity(3, 5);
+        CHECK(formationRowIs(0, mixed ? 2 : 1, mixed ? 5 : 2));
+        CHECK(formationRowIs(1, 1, 1));
+        CHECK(formationRowIs(9, 2, 3));
+        CHECK(atPlace(3, 1, 0, pos[1].m0_party[0]));
+        CHECK(atPlace(5, 1, 0, pos[1].mC_monsters[0]));
+
+        loadFormationRows(roster, 4, -1, 1);
+        __real_moveEntityToOtherEntity(5, mixed ? 0 : 3);
+        CHECK(formationRowIs(0, mixed ? 3 : 2, mixed ? 7 : 3));
+        CHECK(formationRowIs(8, 1, 1));
+        CHECK(formationRowIs(9, 1, 2));
+        CHECK(atPlace(5, 0, 0, pos[0].mC_monsters[0]));
+        CHECK(knockOutMonster(5) == 0);
+        CHECK(formationRowIs(8, 0, 0));
+        CHECK(formationRowIs(9, 1, 2));
+    }
+
+    /* Same row, or four places already taken. */
+    loadFormation(ROSTER_ENEMY_TEAMS, 4, -1);
+    __real_moveEntityToOtherEntity(3, 5);
+    CHECK(atPlace(3, 0, 0, pos[0].m0_party[0]));
+    CHECK(formationRowIs(0, 2, 3) && formationRowIs(8, 2, 3));
+    loadFormationRows(ROSTER_ENEMY_TEAMS, 4, -1, 1);
+    battleSlotLayout[8] = (sBattleSlotLayout){4, 15};
+    __real_moveEntityToOtherEntity(5, 3);
+    CHECK(atPlace(5, 1, 0, pos[1].mC_monsters[0]));
+    CHECK(formationRowIs(8, 4, 15) && formationRowIs(9, 2, 3));
+    battleSlotLayout[8] = (sBattleSlotLayout){3, 7};
+    __real_moveEntityToOtherEntity(5, 3);
+    CHECK(atPlace(5, 0, 3, pos[0].mC_monsters[3]));
+    CHECK(formationRowIs(8, 4, 15) && formationRowIs(9, 1, 2));
+
+    /* The original game counts a move to an enemy on the party side,
+     * even when the attacker uses the monsters' coordinates. */
+    loadFormationRows(ROSTER_STORY, 4, -1, 1);
+    __real_moveEntityToOtherEntity(3, 5);
+    CHECK(atPlace(3, 1, 0, pos[1].mC_monsters[0]));
+    CHECK(formationRowIs(1, 1, 1) && formationRowIs(9, 2, 3));
+    loadFormationRows(ROSTER_STORY, 4, -1, 1);
+    __real_moveEntityToOtherEntity(0, 5);
+    CHECK(atPlace(0, 1, 0, pos[1].m0_party[0]));
+    CHECK(formationRowIs(1, 1, 1) && formationRowIs(9, 2, 3));
+    return 0;
+}
+
 static int formationRelease(void) {
     enum { PARTY = 0, ENEMY = 8, ENEMY_GEAR = 0x18, P1_SECOND = 4, P2_SECOND = 6 };
+    CHECK(formationMoves() == 0);
     loadFormation(ROSTER_ENEMY_TEAMS, 4, -1);
     CHECK(formationRowIs(PARTY, 2, 3));
     CHECK(formationRowIs(ENEMY, 2, 3));
@@ -3768,6 +3880,7 @@ int main(int argc, char** argv) {
         CHECK(reloadAmmo() == 0);
         CHECK(practiceLoad(file, scripts) == 0);
         CHECK(shortParty() == 0);
+        CHECK(sixthEnemyDirection() == 0);
 #endif
 #endif
     }

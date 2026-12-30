@@ -189,11 +189,17 @@ one `xenogears` executable with both engines.
 
 ## Updates
 
-Release packages can check for a new release. The first start asks whether
-to check; F1 > System > Engine and updates changes the answer, and `update_check=off`
-in `settings.ini` turns the check off. A check runs at most once a day and
-fetches two small files from the GitHub releases: the update list and its
-signature. The request carries nothing about you or your copy, and a list
+In **Game setup**, **Presets** before play, or **F1 > System > Engine and
+updates**, set **Check for updates** to **Ask at the next start** (the
+default), **Once a day** or **Never**. The Windows installer offers the
+same choices for the account running setup and keeps your current choice
+by default. Silent upgrades leave it alone. Development builds save this
+preference but never check.
+
+You can also turn off checks with `update_check=off` in `settings.ini`.
+Daily checks fetch two small files from GitHub, the update list and its
+signature. If GitHub doesn't answer, the game asks the project's site
+(exodus.agartha.digital). The request carries nothing about you or your copy, and a list
 whose signature does not verify is ignored. On Linux and FreeBSD the check
 uses the system's libcurl (`libcurl.so.4`; on FreeBSD the `curl` package);
 without it there is no check.

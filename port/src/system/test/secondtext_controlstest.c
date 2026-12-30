@@ -28,9 +28,14 @@ sBattleVar1* battleVar1;
 DialogWindow18* battleEventVar1;
 DialogWindow18 worldmapExitDialogWindow, worldmapInfoDialogWindow;
 static int requests, notices, swaps, blocked, speed, locked, photos;
+static const char* dialogue = "disc";
+static int changed;
+void gtLiveSwap(const void* window, int table, int line, const char* source, const char* printed) {
+    if (window == &gDialogWindows[0].m18_text && table == SECOND_ROOM && line == 1 &&
+        !strcmp(source, dialogue) && strcmp(source, printed)) changed++;
+}
 static const char* notice;
 static char label[64];
-static const char* dialogue = "disc";
 static int menuImage, otherDiscs = 3;
 static SecondReason reason;
 
@@ -124,6 +129,7 @@ static int swapping(void) {
     CHECK(!secondTextKey(SDL_SCANCODE_T, SDL_KMOD_RCTRL | SDL_KMOD_LSHIFT));
     CHECK(!secondTextKey(SDL_SCANCODE_T, SDL_KMOD_LCTRL | SDL_KMOD_GUI));
     CHECK(secondTextKey(SDL_SCANCODE_T, SDL_KMOD_LCTRL) && requests == lines && swaps == 1);
+    CHECK(changed == 1);
     CHECK(!strcmp(dialogue, "other") && !strcmp(secondTextSource(), "disc") && !strcmp(notice, "Game text: %s"));
     CHECK(!strcmp(label, "English"));
     CHECK(secondTextKey(SDL_SCANCODE_T, 0) && requests == ++lines && swaps == 1);
@@ -133,6 +139,7 @@ static int swapping(void) {
     CHECK(live(TRIANGLE) == 0 && live(0) == 0 && live(0) == 0);
     CHECK(live(BOTH) == 0 && live(SELECT) == 0 && live(BOTH) == 0 && swaps == 4);
     CHECK(live(SELECT) == 0 && live(0) == 0 && !strcmp(dialogue, "disc"));
+    CHECK(changed == 1); /* swaps between lines do not reuse an old window */
     for (int i = 0; i < 10; i++) CHECK(live(TRIANGLE) == TRIANGLE);
     CHECK(live(BOTH) == TRIANGLE && live(0) == SELECT && swaps == 4);
     for (int i = 1; i < 6; i++) CHECK(live(0) == SELECT);
@@ -178,6 +185,7 @@ static int swapping(void) {
     gDialogWindows[0].m40E_state = 0;
     speed = 1;
     CHECK(secondTextReady() && !live(BOTH) && !live(SELECT | R2) && swaps == 10);
+    CHECK(changed == 2);
     CHECK(!live(R2) && !live(0) && requests == lines);
     CHECK(!live(R2) && !live(0) && requests == lines + 1);
     /* Both controls on. With one Select hold, Triangle asks for no photo,

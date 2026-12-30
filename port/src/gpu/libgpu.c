@@ -42,10 +42,9 @@
 #include "update/update_check.h"
 #include "update/update_install.h"
 #endif
-/* system/ps1time.c, system/startnotes.c (weak: the GPU tests link this file without them). */
+/* system/ps1time.c (weak: GPU tests link without it). */
 void ps1timeDrawSync(void) __attribute__((weak));
 void ps1timeGpuQueued(char what) __attribute__((weak));
-void startNotesPicture(void) __attribute__((weak));
 int moviePackTitleMove(int relocate) __attribute__((weak));
 static void queued(char what) {
     if (ps1timeGpuQueued != NULL) {
@@ -280,7 +279,6 @@ static void vblank(void) {
 #ifndef __ANDROID__
     if (secondScreenVBlank && !envFlag("XG_HEADLESS")) secondScreenVBlank();
 #endif
-    if (g.display.enabled && g.display.w > 0 && startNotesPicture != NULL) startNotesPicture(); /* (no size before the game sets one) */
     if (g.otags + g.prims > 0) {
         g.lastDrawVBlank = g.vblanks;
     }
@@ -457,6 +455,9 @@ void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const ch
             snprintf(what, sizeof what, T(N_("Vulkan could not start: the driver refused %s.")), f->lacks);
         }
         break;
+    case GPU_FAIL_NO_MEMORY:
+        snprintf(out, size, "%s", T(N_("Out of memory")));
+        return;
     case GPU_FAIL_DAMAGED:
         snprintf(what, sizeof what, "%s: %s", T(N_("The file is damaged")), f->lacks);
         break;

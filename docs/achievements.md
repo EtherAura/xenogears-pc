@@ -12,10 +12,10 @@ leaderboards.
 You need a RetroAchievements account, an internet connection when you start
 a playing session, and the **original US discs** (SLUS-00664).
 
-In **Game setup**, choose your preset first. Set **Achievements** to
-**Casual**, then select **Sign in** under **Account**. You can also turn
-achievements on during play in **F1 → System → Achievements**. You can
-keep playing without restarting the game.
+In **Game setup**, open **Achievements** and choose **Casual**, then select
+**Sign in** under **Account**. A preset doesn't change this setting. You
+can also turn achievements on during play in **F1 → System →
+Achievements**. You can keep playing without restarting the game.
 
 The first time the list loads after you switch to **Casual**, you see a
 summary or a service notice. **View achievements** shows what you've earned,

@@ -3,6 +3,7 @@
 #include "interpolation.h"
 #include "split.h"
 #include "pc_interpolation.h"
+#include "pc_geometry.h"
 #include "pc_wide.h"
 #include "gte_pc.h"
 #include "system/settings.h"
@@ -455,7 +456,14 @@ static Packet* packetSlot(void* address) {
 static int figureKind(int kind) {
     return kind == PC_INTERP_MECHA || kind == PC_INTERP_HELD || kind == PC_INTERP_PARTICLE || kind == PC_INTERP_SHADOW;
 }
+/* Like the actor marks above, this is independent of recording a replay. */
+static unsigned gearGroup;
+void pcGearSurfaces(unsigned group) {
+    gearGroup = group && pcGeometryActive() ? group : 0;
+}
+
 void pcInterpolationPrim(void* primitive) {
+    if (gearGroup && primitive) wideGearPrim(primitive, gearGroup);
     if (primitive && figureKind(ip.kind)) wideFigurePrim(primitive);
     if (!ip.object || !ip.base || ip.building < 0) return;
     uintptr_t addr = (uintptr_t)primitive, base = (uintptr_t)ip.base;
@@ -789,7 +797,8 @@ static int texture(InterpFrame* f, HiVertex* v, int count, int kind, uint64_t* m
     const DecodedTexture* packPalette = NULL;
     if (poseOverride.on) {
         d = poseOverride.d; sample = poseOverride.s;
-        filter = gvkHiScale() ? textureFilter(kind) : TEXTURE_FILTER_NEAREST;
+        filter = !gvkHiScale() ? TEXTURE_FILTER_NEAREST :
+                 kind == PC_TEX_BATTLE_PORTRAIT ? textureTurnPortraitFilter() : textureFilter(kind);
         goto sampled;
     }
     int u = (int16_t)v[0].uvMin, vv = (int16_t)(v[0].uvMin >> 16);
@@ -1132,12 +1141,16 @@ void interpolationDraw(const HiVertex* vertices, int count, int kind,
                        int wide, int shiftX, int shiftY, unsigned piece) {
     interpolationDrawPolygons(vertices, count, kind, wide, shiftX, shiftY, piece, NULL, NULL);
 }
-void interpolationPoseDraw(const HiVertex* vertices, int count, int wide, int shiftX, int shiftY,
-                           const DecodedTexture* palette, const TextureSample* sample) {
+void interpolationSampleDraw(const HiVertex* vertices, int count, int texClass, int wide, int shiftX, int shiftY,
+                             const DecodedTexture* palette, const TextureSample* sample) {
     if (!palette || !sample) return;
     poseOverride.on = 1; poseOverride.d = palette; poseOverride.s = *sample;
-    interpolationDraw(vertices, count, PC_TEX_SPRITE, wide, shiftX, shiftY, 15);
+    interpolationDraw(vertices, count, texClass, wide, shiftX, shiftY, 15);
     poseOverride.on = 0;
+}
+void interpolationPoseDraw(const HiVertex* vertices, int count, int wide, int shiftX, int shiftY,
+                           const DecodedTexture* palette, const TextureSample* sample) {
+    interpolationSampleDraw(vertices, count, PC_TEX_SPRITE, wide, shiftX, shiftY, palette, sample);
 }
 void interpolationClear(VRect r, uint32_t rgb) {
     interpolationSourceChanging(r);

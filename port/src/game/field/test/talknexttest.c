@@ -67,6 +67,7 @@ void OP_SET_GAMEPROGRESS(void);
 void OP_88(void);
 void OP_8B(void);
 void OP_8C(void);
+void pcRumblePickup(void) {}
 void OP_8D(void);
 void OP_8E(void);
 void OP_IF_CHARACTER_IN_PARTY(void);

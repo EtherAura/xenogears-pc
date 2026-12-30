@@ -16,6 +16,17 @@ typedef struct CdDisc CdDisc;
  * its original spelling for the open error. Return 0 for an ambiguous or overlong path. */
 int cdResolveImagePath(const char* source, const char* name, char* path, size_t size);
 
+/* A folder search keeps the file names resolved by the cue reader, including tracks in subfolders. */
+typedef struct {
+    char** paths;
+    size_t count, room;
+    int sorted, unreadable;
+} CdCueFiles;
+void cdFreeCueFiles(CdCueFiles* files);
+int cdIsCueTrack(CdCueFiles* files, const char* path);
+int cdProbeSheet(const char* path, CdImageInfo* info, char* why, size_t size, CdCueFiles* files, int* kind);
+int cdProbeImage(const char* path, CdImageInfo* info, char* why, size_t size);
+
 enum { CD_FILE_TABLE_BYTES = 32768, CD_DIRECTORY_BYTES = 2048 };
 /* Return the validated index from the open reader. A text source can contain
  * recognized non-file data in otherwise unused slots. */
@@ -27,7 +38,7 @@ enum { CD_EXE_DIRECTORY_BYTES = 0x80 };
 int cdReadExeTables(CdDisc* disc, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIRECTORY_BYTES]);
 
 CdDisc* discOpen(const char* path);
-CdDisc* discOpenQuiet(const char* path); /* the caller reports the failure */
+CdDisc* discOpenQuiet(const char* path, CdCueFiles* files); /* the caller reports the failure */
 int discIsJapanese(CdDisc* disc);
 /* This thread's last open failure, in English, at most CD_ERROR_SIZE bytes (verify.h, whose `why` it is). */
 const char* discLastError(void);

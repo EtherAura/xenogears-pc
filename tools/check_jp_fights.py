@@ -9,7 +9,8 @@ VK_DRIVER_FILES to its ICD file and XG_VK_DEVICE=0 for a single device). Cross c
 on the Japanese disc, so use the US layout for these presses, including in the selector. Counting
 battle frames alone would pass with everyone standing still. Check the actual reads of the three
 moves' effect files as well as enemy HP and the party's fuel in the Gear fight. With Extras,
-also play the first Deathblow and Ether each party member can learn in the Attack viewer.
+also play the first Deathblow and Ether each party member can learn and both of Maria's
+opening summons in the Attack viewer with Full battle off.
 """
 
 from __future__ import annotations
@@ -175,11 +176,10 @@ def move_script(actors: range) -> tuple[str, list[tuple[int, int]]]:
     for actor in actors:
         commands.append(f"do setup {actor} 0 0 0 0")
         # extras/battle.cpp, partyMoves: on foot Deathblows begin at 7, Ethers
-        # at 22. Maria's Robo Beam needs the full scene to finish. The other
-        # commands can play to the end with just their actor shown.
-        full = int(actor == 8)
-        for move in ((22,) if actor in (7, 8) else (7, 22)):
-            commands.extend((f"do move 0 3 5 {move} 0 {full}", "do finish 3000"))
+        # at 22. Include both summons that used to stall in the actor-only view.
+        entries = (22, 23) if actor == 8 else (22,) if actor == 7 else (7, 22)
+        for move in entries:
+            commands.extend((f"do move 0 3 5 {move} 0 0", "do finish 3000"))
             moves.append((actor, move))
     commands.append("leave")
     return "".join(f"{i} {cmd}\n" for i, cmd in enumerate(commands, 2)), moves

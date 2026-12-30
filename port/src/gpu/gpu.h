@@ -111,9 +111,11 @@ void gpuShutdown(void);
 /* Why gpuInit failed (vk.c), for the message the player sees (main.c, xg-4w3us): its kind; the GPU it looked
  * at and that GPU's Vulkan version ("1.1"), or the loader's; and what is missing, in Vulkan's own names (a
  * version, a feature or an extension: not translated), or the call the driver refused (vkCreateDevice ...).
- * GPU_FAIL_DAMAGED: the program's own file is damaged, lacks its name (spv_pack.h). */
+ * GPU_FAIL_DAMAGED: the program's own file is damaged, lacks its name (spv_pack.h).
+ * GPU_FAIL_NO_MEMORY: there was no memory to unpack the shaders. */
 enum {
-    GPU_FAIL_NONE, GPU_FAIL_NO_VULKAN, GPU_FAIL_NO_DEVICE, GPU_FAIL_UNSUITED, GPU_FAIL_REFUSED, GPU_FAIL_DAMAGED
+    GPU_FAIL_NONE, GPU_FAIL_NO_VULKAN, GPU_FAIL_NO_DEVICE, GPU_FAIL_UNSUITED, GPU_FAIL_REFUSED, GPU_FAIL_DAMAGED,
+    GPU_FAIL_NO_MEMORY
 };
 typedef struct {
     int kind;
@@ -298,6 +300,7 @@ void presentNoticeText(const char* text, const char* why);
  * value: "Filter: %s", "Sharp"), both translated; why a reason, or NULL. */
 void presentNoticeValue(const char* fmt, const char* value, const char* why);
 /* One shown as it is: a name, or text already in the menu's language. */
+void presentSetMessages(int enabled); /* corner notices only, including the bitmap fallback */
 void presentShowNote(const char* text);
 /* For the settings menu's overlay (ui/menu.cpp): 1 with the notice to draw
  * now, whose time runs from the first such call (so only when it is drawn);
@@ -594,6 +597,7 @@ int sceneTrySettling(void);
  * smooth edges (textureGlyphSmooth): its outer edge blends by coverage. */
 #define TEXTURE_FILTER_TEXT_SMOOTH 3
 int textureFilter(int kind);
+int textureTurnPortraitFilter(void);
 void textureSetFilter(int kind, int filter);
 const char* textureFilterKey(int kind);
 int textureInterfaceFilter(void);

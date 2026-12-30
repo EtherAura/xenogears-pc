@@ -16,6 +16,7 @@
 #define PC_GAMETEXT_DEFINE
 #include "pc_gametext.h"
 #include "pc_glyph.h"
+#include "pc_perfectworks.h"
 #include "pc_wide.h"
 
 #include "cd/cd.h"
@@ -24,6 +25,7 @@
 #include "cd/verify.h"
 #include "extras/gallery.h" /* the field script walker (gallery_refs.c), in every build (extras.cmake) */
 #include "gametext.h"
+#include "gametext_live.h"
 #include "perfectworks.h" /* the retranslated script's discs (names) */
 #include "savestate.h"
 #include "settings.h"
@@ -378,14 +380,19 @@ void gameTextFollowDisc(const char* name, const char* language) {
     }
 }
 
-int gameTextLanguage(void) {
+int gameTextWholeSource(void) {
     gameTextInit();
     int source = cfg.source[GT_DIALOGUE];
     for (int c = 0; c < GT_CATEGORIES; c++) {
         if (cfg.source[c] != source || strcmp(cfg.pack[c], cfg.pack[GT_DIALOGUE])) return -1;
         if (source != GT_SOURCE_DISC && gameTextHasPictures(c) && !cfg.pictures[c]) return -1;
     }
-    return regionalSubtitlesEnabled() == languageTrack(source) ? source : -1;
+    return source;
+}
+
+int gameTextLanguage(void) {
+    int source = gameTextWholeSource();
+    return source >= 0 && regionalSubtitlesEnabled() == languageTrack(source) ? source : -1;
 }
 
 /* A second press must also work after a restart. Once two categories have
@@ -410,6 +417,33 @@ static int fixedSetting(const char* key) {
     return settingsPinned(key) || settingsOverride(key) != NULL;
 }
 
+typedef struct {
+    unsigned mask, absent;
+    int battle, menus, video, track;
+} SwapRecord;
+
+static int readSwapRecord(SwapRecord* r) {
+    const char* saved = settingsGet("text_swap_return");
+    unsigned long long stamp;
+    int end;
+    return saved && sscanf(saved, "%16llx/%1x/%3x/%1d%1d%1d%1d%n", &stamp, &r->mask, &r->absent,
+                           &r->battle, &r->menus, &r->video, &r->track, &end) == 7 && !saved[end] &&
+           stamp == swapStamp() && r->battle <= 1 && r->menus <= 1 && r->video <= MOVIE_VIDEO_IMAGE && r->track <= 5;
+}
+
+void gameTextDialogueSources(char primary[80], char alternate[80]) {
+    gameTextInit();
+    const char* second = settingsGet("text_second");
+    if (!second || sourceSetting(second) < 0 || gameTextSourceIs(GT_DIALOGUE, second) || strlen(second) >= 80)
+        second = "";
+    /* A valid return record means the original dialogue is now in
+     * text_second. An explicit change in the menu invalidates the stamp. */
+    SwapRecord record;
+    int swapped = *second && readSwapRecord(&record);
+    sourceValue(swapped ? alternate : primary, cfg.source[GT_DIALOGUE], cfg.pack[GT_DIALOGUE]);
+    strcpy(swapped ? primary : alternate, second);
+}
+
 int gameTextSwapLanguage(const char* second) {
     int source = sourceSetting(second);
     if (!second || !*second || source < 0 || gameTextSourceIs(GT_DIALOGUE, second)) return 0;
@@ -423,15 +457,19 @@ int gameTextSwapLanguage(const char* second) {
     for (int c = 0; c < GT_CATEGORIES; c++)
         if (gameTextSourceIs(c, before)) matching |= 1u << c;
 
-    const char* saved = settingsGet("text_swap_return");
-    unsigned long long stamp;
+    SwapRecord record;
     unsigned mask, absent;
-    int battle, menus, video, track, end;
-    int back = saved && sscanf(saved, "%16llx/%1x/%3x/%1d%1d%1d%1d%n", &stamp, &mask, &absent,
-                               &battle, &menus, &video, &track, &end) == 7 && !saved[end] &&
-               stamp == swapStamp() && (mask ? (mask & 1) && !(mask & ~matching) : language >= 0) &&
-               battle <= 1 && menus <= 1 && video <= MOVIE_VIDEO_IMAGE && track <= 5;
-    if (!back) {
+    int battle, menus, video, track;
+    int back = readSwapRecord(&record) &&
+               (record.mask ? (record.mask & 1) && !(record.mask & ~matching) : language >= 0);
+    if (back) {
+        mask = record.mask;
+        absent = record.absent;
+        battle = record.battle;
+        menus = record.menus;
+        video = record.video;
+        track = record.track;
+    } else {
         mask = language < 0 ? matching : 0;
         absent = 0;
         battle = cfg.pictures[GT_BATTLE];
@@ -1337,6 +1375,31 @@ void pcGameTextWindowLine(const void* window, const u8* text, s32 table, s32 lin
     noteWindowStart(window, text, (int)table, table == SECOND_ROOM ? (int)(fieldMapNumber & 0x3FFF) : -1, (int)line);
 }
 
+unsigned gtLiveGeneration;
+
+int gtLiveSource(const uint8_t* start, char source[80], GtLayout* layout) {
+    const char* saved = settingsGet("text_swap_return");
+    unsigned long long stamp;
+    if (!saved || sscanf(saved, "%16llx", &stamp) != 1 || stamp != swapStamp() || pcGameTextDiscDialogue()) return 0;
+    const ArenaText* entry = arenaAt(start);
+    int selected = cfg.source[GT_DIALOGUE];
+    if (selected == GT_SOURCE_DISC || !entry) {
+        /* A substituted source can fall back to the disc for a single line.
+         * Leave an unmodified game's own dialogue to its printer. */
+        GtImage* disc = retailImage(currentDisc());
+        if (!disc || (!pcPerfectWorks(PW_BATTLE_DIALOGUE) && (gtImageRelease(disc) || !gtImageLanguage(disc)))) return 0;
+        selected = GT_SOURCE_DISC;
+    }
+    sourceValue(source, selected, cfg.pack[GT_DIALOGUE]);
+    if (entry) {
+        layout->proportional = entry->proportional;
+        layout->windows = entry->wrap ? GT_WINDOWS_GROW : GT_WINDOWS_NATIVE;
+        layout->spacing = entry->spacing;
+        layout->space = entry->space;
+    }
+    return 1;
+}
+
 void pcGameTextBegin(const void* window, const u8* text) {
     int at = 0;
     while (at < WINDOW_STARTS - 1 && windowStarts[at].window && windowStarts[at].window != window) at++;
@@ -1435,23 +1498,28 @@ s32 pcGameTextPrint(const void* window, const u16* glyph, s32 units, u16* image,
     return 1;
 }
 
+static uint64_t packTextSeed(int c, int fieldWindow, int otherReady, int ownReady, GtLayout* layout) {
+    uint64_t otherFont = otherReady ? fonts.src[SRC_OTHER].fingerprint : 0;
+    uint64_t ownFont = ownReady ? packs[c].fingerprint : 0;
+    gtPackLayout(packs[c].pack, layout);
+    uint64_t key = fnv(FNV_START, "pack", 4);
+    key = fnv(key, packs[c].id, strlen(packs[c].id) + 1);
+    key = fnv(key, layout, sizeof(*layout));
+    key = fnv(key, &c, sizeof(c)); /* a pack's own font sits in the category's bank slot */
+    key = fnv(key, &fieldWindow, sizeof(fieldWindow));
+    key = fnv(key, &otherFont, sizeof(otherFont));
+    key = fnv(key, &ownFont, sizeof(ownFont));
+    return key;
+}
+
 /* A pack's text as the running font's codes (cached; NULL keeps the disc's). */
 static u8* packEncoded(int c, const char* text, int fieldWindow) {
     const GtFont* to = runningFont();
     if (to == NULL) return NULL;
     /* Both fonts are in the key: a text refused for want of one, or made with an older one, is made again. */
     int otherReady = otherFontReady(), ownReady = packFontReady(c);
-    uint64_t otherFont = otherReady ? fonts.src[SRC_OTHER].fingerprint : 0;
-    uint64_t ownFont = ownReady ? packs[c].fingerprint : 0;
     GtLayout layout;
-    gtPackLayout(packs[c].pack, &layout);
-    uint64_t key = fnv(FNV_START, "pack", 4);
-    key = fnv(key, packs[c].id, strlen(packs[c].id) + 1);
-    key = fnv(key, &layout, sizeof(layout));
-    key = fnv(key, &c, sizeof(c)); /* a pack's own font sits in the category's bank slot */
-    key = fnv(key, &fieldWindow, sizeof(fieldWindow));
-    key = fnv(key, &otherFont, sizeof(otherFont));
-    key = fnv(key, &ownFont, sizeof(ownFont));
+    uint64_t key = packTextSeed(c, fieldWindow, otherReady, ownReady, &layout);
     key = fnv(key, text, strlen(text));
     u8* found = arenaFind(key);
     if (found != NULL) return found == KEPT_TEXT ? NULL : found;
@@ -1605,6 +1673,7 @@ void gametextStateIo(XgState* s) {
     if (xgStateLoading(s)) {
         givenLoaded = givenNext;
         memset(windowStarts, 0, sizeof(windowStarts));
+        gtLiveGeneration++;
         /* the game may never set its text up again after a load (pcGameTextInit) */
         gameTextInit();
         runningDiscText();
@@ -2523,6 +2592,41 @@ int gameTextWindowLine(const void* window, const uint8_t* start, int* table) {
     return gameTextLineAt(start, table);
 }
 
+/* A pack may give several entries the same words, so a save cannot
+ * identify their script index. For layout alone any of those entries
+ * will do. Match the saved text's cache key (pack, fonts, layout and
+ * words) without making new arena entries or changing the game's notes. */
+int gtLiveWindowLine(const void* window, const uint8_t* start, int* table) {
+    int line = gameTextWindowLine(window, start, table);
+    if (line >= 0 || !start) return line;
+    const ArenaText* saved = arenaAt(start);
+    if (!saved || arenaBytes + saved->at != start) return -1;
+    const u8* own = screenTable(table);
+    if (!own) return -1;
+    int field = *table == SECOND_ROOM;
+    KnownTable* k = field ? NULL : knownTable(own);
+    if (!field && !k) return -1;
+    int c = field ? GT_DIALOGUE : k->category;
+    if (cfg.source[c] != GT_SOURCE_PACK) return -1;
+    const GtPack* pack = categoryPack(c);
+    if (!pack) return -1;
+    GtTable t;
+    if (field && !gtTableParseAnyOrder(own, bytesAt(own, TABLE_BYTES), &t)) return -1;
+    int count = field ? t.count : k->entries;
+    GtLayout layout;
+    uint64_t seed = packTextSeed(c, field, otherFontReady(), packFontReady(c), &layout);
+    for (int i = 0; i < count; i++) {
+        const char* text;
+        if (field) {
+            char key[64];
+            snprintf(key, sizeof key, "field/%d/%d/%d", currentDisc(), (int)(fieldMapNumber & 0x3FFF), i);
+            text = gtPackFind(pack, key, NULL, NULL);
+        } else text = tablePackText(pack, &k->key, k->disc, i);
+        if (text && fnv(seed, text, strlen(text)) == saved->key) return i;
+    }
+    return -1;
+}
+
 /* The bytes of the code at s, `left` at most behind it: 0 for one the printer never gets past. */
 static int codeLength(const u8* s, int left) {
     const GtFont* f = runningFont();
@@ -2577,7 +2681,7 @@ const uint8_t* gameTextStartAround(const uint8_t* at, int resting) {
     return found ? own + found : NULL;
 }
 
-int gameTextWaits(const uint8_t* start, const uint8_t* at, int resting, int* before) {
+static int countStops(const uint8_t* start, const uint8_t* at, int resting, int includeClose, int* before) {
     int count = 0, closed = 0, size = bytesAt(start, 4096);
     *before = 0;
     for (int i = 0; i < size && start[i] != 0 && !closed;) {
@@ -2585,13 +2689,21 @@ int gameTextWaits(const uint8_t* start, const uint8_t* at, int resting, int* bef
         if (n == 0) break;
         closed = codeCloses(start + i, size - i);
         if (start[i] == 2 && i + 1 < size && start[i + 1] == 1) n = 2; /* the new line is the wait's */
-        int stops = closed || start[i] == 2;
+        int stops = (includeClose && closed) || start[i] == 2;
         i += n;
         if (!stops) continue;
         count++;
         if (start + i < at || (start + i == at && !resting)) ++*before;
     }
     return count;
+}
+
+int gameTextWaits(const uint8_t* start, const uint8_t* at, int resting, int* before) {
+    return countStops(start, at, resting, 1, before);
+}
+
+int gameTextPageBreaks(const uint8_t* start, const uint8_t* at, int* before) {
+    return countStops(start, at, 0, 0, before);
 }
 
 int gameTextLinesUnder(const uint8_t* start, int rows, int last) {
@@ -2736,6 +2848,35 @@ s32 pcGameTextBattleWindow(u8* table, s32 line, s32 width, s32 most, s32* rows) 
         *rows = SDL_max(*rows, SDL_min(lines, 4));
     }
     return width;
+}
+
+/* The origin and size must be settled before the first animation step.
+ * Room dialogue already uses the other release's size (pcGameTextWindow).
+ * Only consult a battle event's paired script if its text really split. */
+s32 pcGameTextBoxWidth(u8* table, s32 line, s32 width, s32 most, s32 battle) {
+    if (!table || width >= most || cfg.source[GT_DIALOGUE] == GT_SOURCE_DISC || !settingsGet("text_swap_return"))
+        return width;
+    unsigned scope;
+    const u8* text = sourceString(table, line, &scope, 0);
+    char source[80];
+    GtLayout layout = {0};
+    if (!text || !gtLiveSource(text, source, &layout)) return width;
+    SecondValues values = {0};
+    SecondLine all;
+    if (battle) {
+        if (!gameTextSecondTable(source, SECOND_BATTLE, line, &values, &all)) return width;
+    } else if (!gameTextSecondLine(source, currentDisc(), fieldMapNumber & 0x3FFF, line, &values, &all)) return width;
+    int need = gtLiveNeed(&all, width, &layout);
+    if (need <= width || need > most) return width;
+    if (cfg.source[GT_DIALOGUE] == GT_SOURCE_OTHER) {
+        int paired = 0;
+        if (battle) {
+            KnownTable* k = knownTable(table);
+            if (k) paired = gtLiveBattlePair(sourceImage(SRC_OTHER, k->disc), k->key.member, line);
+        } else paired = pcGameTextWindow(table, line, 0);
+        if (paired >= need && paired <= most) return paired;
+    }
+    return need;
 }
 
 s32 pcGameTextWindowOverridesScript(u8* table, s32 index) {

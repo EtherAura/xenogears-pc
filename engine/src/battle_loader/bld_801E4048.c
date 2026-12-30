@@ -223,11 +223,15 @@ void batteLoaderPhase1_1(void) {
             if (battleVisualEntities[i].m4_isGear == 0) {
                 battleVisualEntities[i].mA_X = battleMechaInitData->m4_slotPositions[battleVisualEntities[i].m0_positionSlot].mC_monsters[battleVisualEntities[i].m1_indexInSlot].vx;
                 battleVisualEntities[i].mC_Z = battleMechaInitData->m4_slotPositions[battleVisualEntities[i].m0_positionSlot].mC_monsters[battleVisualEntities[i].m1_indexInSlot].vy;
-                battleVisualEntities[i].m6_direction = currentBattleConfig.m18_monsterPositions[i] & 0x80;
+                /* Retail indexes m18_monsterPositions[8] by entity id (3..10), so
+                 * entities 8..10 read spuAllocatedBlocks[0] (0x81, 5, next < 12)
+                 * after currentBattleConfig; batteLoaderPhase2_2 overwrites
+                 * m6_direction before any sprite is created. */
+                battleVisualEntities[i].m6_direction = (i < 8 ? currentBattleConfig.m18_monsterPositions[i] : (i == 8 ? 0x81 : 0)) & 0x80;
             } else {
                 battleVisualEntities[i].mA_X = battleMechaInitData->m100_gearPositions[battleVisualEntities[i].m0_positionSlot][1].vx;
                 battleVisualEntities[i].mC_Z = battleMechaInitData->m100_gearPositions[battleVisualEntities[i].m0_positionSlot][1].vy;
-                battleVisualEntities[i].m6_direction = currentBattleConfig.m18_monsterPositions[i] & 0x80;
+                battleVisualEntities[i].m6_direction = (i < 8 ? currentBattleConfig.m18_monsterPositions[i] : (i == 8 ? 0x81 : 0)) & 0x80;
             }
         }
     }
@@ -596,17 +600,26 @@ void batteLoaderPhase3_0_sub0(void) {
     battleVar0->mA2AC_timeBarClut = GetClut(battleVar0->mA234_glyphTextures[0].m8_clutX, battleVar0->mA234_glyphTextures[0].mC_clutY - 1);
     battleVar0->mA2B2_hasteTimeBarClut = GetClut(battleVar0->mA234_glyphTextures[0].m8_clutX, battleVar0->mA234_glyphTextures[0].mC_clutY - 2);
     battleVar0->mA2B0_slowTimeBarClut = GetClut(battleVar0->mA234_glyphTextures[0].m8_clutX, battleVar0->mA234_glyphTextures[0].mC_clutY - 3);
+    /* Retail runs one 8-iteration loop over both m5A0_timeBarFills[4][2] and
+     * m740_APOrFuelPoly[3][2], spilling field writes into m818_portraits[0]
+     * right before batteLoaderPhase3_0_sub1 initializes the drawn portraits.
+     * Keep all 8 time-bar fills and only the 6 AP/fuel entries with explicit
+     * row and buffer indices. */
     for (i = 0; i < 8; i++) {
-        SetPolyGT4(&battleVar0->m5A0_timeBarFills[0][i]);
-        SetShadeTex(&battleVar0->m5A0_timeBarFills[0][i], 0);
-        setRGB0(&battleVar0->m5A0_timeBarFills[0][i], 0x80, 0x80, 0x80);
-        setRGB1(&battleVar0->m5A0_timeBarFills[0][i], 0x80, 0x80, 0x80);
-        setRGB2(&battleVar0->m5A0_timeBarFills[0][i], 0, 0, 0);
-        setRGB3(&battleVar0->m5A0_timeBarFills[0][i], 0, 0, 0);
-        battleVar0->m5A0_timeBarFills[0][i].tpage = GetTPage(battleVar0->mA234_glyphTextures[0].m4_tpage_tp, 0, battleVar0->mA234_glyphTextures[0].m10_tpage_X, battleVar0->mA234_glyphTextures[0].m14_tpage_Y);
-        SetPolyG4(&battleVar0->m740_APOrFuelPoly[0][i]);
-        setRGB2(&battleVar0->m740_APOrFuelPoly[0][i], 0x4F, 0x4F, 0x4F);
-        setRGB3(&battleVar0->m740_APOrFuelPoly[0][i], 0x4F, 0x4F, 0x4F);
+        POLY_GT4* fill = &battleVar0->m5A0_timeBarFills[i >> 1][i & 1];
+        SetPolyGT4(fill);
+        SetShadeTex(fill, 0);
+        setRGB0(fill, 0x80, 0x80, 0x80);
+        setRGB1(fill, 0x80, 0x80, 0x80);
+        setRGB2(fill, 0, 0, 0);
+        setRGB3(fill, 0, 0, 0);
+        fill->tpage = GetTPage(battleVar0->mA234_glyphTextures[0].m4_tpage_tp, 0, battleVar0->mA234_glyphTextures[0].m10_tpage_X, battleVar0->mA234_glyphTextures[0].m14_tpage_Y);
+        if (i < 6) {
+            POLY_G4* bar = &battleVar0->m740_APOrFuelPoly[i >> 1][i & 1];
+            SetPolyG4(bar);
+            setRGB2(bar, 0x4F, 0x4F, 0x4F);
+            setRGB3(bar, 0x4F, 0x4F, 0x4F);
+        }
     }
     for (i = 0; i < 12; i++) {
         SetLineF2(&battleVar0->m908_apMarks[i]);
@@ -654,7 +667,7 @@ void batteLoaderPhase3_0_sub1(void) {
             length = battleVar1->m78_apBarFrameLengths[i] * 2; /* single-set temporary: sched1 keeps the doubling next to the call (retail delay slot) */
             battleVar1->m78_apBarFrameLengths[i] += battleSetupStringInPolyFT4Small(0x53, battleVar0->m0_apBarFrame[i][battleVar1->m78_apBarFrameLengths[i]], i * 0x60 + (partyMemberSpritesOffset[battlePartyLayoutType * 3 + i] + 0x44), 0x24);
             for (j = length; j < battleVar1->m78_apBarFrameLengths[i] * 2; j += 2) {
-                battleSetupTextPoly(&battleVar0->m0_apBarFrame[i][0][j + battleOddOrEven]);
+                battleSetupTextPoly(&battleVar0->m0_apBarFrame[i][j >> 1][battleOddOrEven]);
             }
             battleSetupStringInPolyFT4Large(i + 0x61, battleVar0->m818_portraits[i], i * 0x60 + (partyMemberSpritesOffset[battlePartyLayoutType * 3 + i] + 0x1C), 0x14);
             battleVar0->m835C_apFuelLabels[i].m1E2_apLabelLength = battleSetupStringInPolyFT4Large(0x90, battleVar0->m835C_apFuelLabels[i].m0_apLabel[0], i * 0x60 + (partyMemberSpritesOffset[battlePartyLayoutType * 3 + i] + 0x38), 0x27);

@@ -221,6 +221,7 @@ int gvkHasInterlock(void);
 int gvkMsaaSupported(int samples);
 /* 1: the chosen device is an integrated GPU, -1 a discrete or other one, 0 none chosen yet. */
 int gvkDeviceIntegrated(void);
+int gvkFastScale(void); /* the largest N that this device draws quickly, or 0: any */
 int gvkDeviceDiscrete(void);
 /* hires.c: the settings whose defaults depend on the device, applied once it is chosen. */
 void hiresDeviceDefaults(void);
@@ -398,6 +399,7 @@ int gp0SealMoves(void);
 #define HIRES_COLOR_RAW 3       /* 8-bit fronts and blending, no dither */
 
 /* vk.c. The copy's N now (0: none). */
+uint32_t gearOrder(HiVertex* vertices, uint32_t count, uint32_t capacity, const uint8_t* cuts);
 int gvkHiScale(void);
 void gvkHiPrepareScale(int n); /* timed Auto change, or 0 to cancel */
 /* Make the copy N times (0: none), refilled from the 1x images (rescaling
@@ -412,7 +414,7 @@ void gvkHiLimits(int* maxDim, uint64_t* heapBytes);
  * epochs (resolution/setting/state changes) never enter a new sample. */
 int gvkGpuTimeEnable(int on);
 void gvkGpuTimeReset(void);
-int gvkGpuTimeTake(double* ms, unsigned* frames, int* scale);
+int gvkGpuTimeTake(double* ms, unsigned* frames, unsigned* shown, int* scale); /* shown: the pictures shown since the last one */
 void gvkHiresHold(int put);
 /* Triangles into the copy of VRAM / of the wide target, with the batch. */
 /* Bracket a GP0 command so the enhanced copies can pair its triangles. */
@@ -487,7 +489,7 @@ void gvkPrepareWideCapture(int columns, int rows, int pictureW, int pictureH);
 
 /* hires.c */
 typedef struct {
-    AutoResolution automatic, outside;
+    AutoResolution automatic, outside, screens[3];
     int kind, outsideKept, menuFailed, fightCoarse;
     int timingActive, pending, pendingFor, failedAt, bare;
 } HiresPolicy;
@@ -868,6 +870,10 @@ typedef struct WidePacket {
     unsigned backdrop : 1; /* part of the scene's flat backdrop (pcSceneBackdrop) */
     unsigned turnBox : 1; /* pcTurnBoxPrim: flat rectangle in the turn order column */
     unsigned turnLeft : 2, turnTop : 2, turnRight : 2, turnBottom : 2; /* thirds of a pixel */
+    unsigned skipHi : 1; /* pcSkipHiPrim: native 1x VRAM only, skipped in hi-res copy */
+    unsigned nativeTexel : 1; /* pcNativeTexelPrim: preserve native 1x texel walk on flat HUD quads */
+    unsigned hostImage : 8; /* pcHostImagePrim: 1-based index into wideHostImages[] */
+    unsigned gearGroup : 9; /* 1 + the battle Gear's slot, or 0. Shares the previous padding. */
     int geometry;   /* PC_GEOMETRY_*; independent of aspect and wide flags */
     int geometryAbr; /* 0 inherit, 1..4 private untextured blend mode */
     int poseGroup;   /* 1 + the actor's part group (pcSpritePosePart), else 0 */
@@ -973,12 +979,20 @@ void wideMove(VRect src, VRect dst);
 void wideStripPadding(int defer);
 /* pcWidePrim's table: the treatment of a packet, and the end of a DrawOTag. */
 const WidePacket* widePacket(const void* packet);
+typedef struct WideHostImage {
+    const uint8_t* rgba;
+    uint64_t rev;
+    uint16_t w, h;
+    uint8_t scale;
+} WideHostImage;
+const WideHostImage* wideHostImage(unsigned idx);
 /* The packet is part of what stands or moves in a field's scene and not of its
  * scenery: a Gear, its cloth, a shadow, a particle (interpolation.c, whose
  * calls name every such packet, smooth motion on or off). Only the span of a
  * scene's picture asks (gp0.c scenePolygon). Only a wide field frame is
  * marked: in any other, all but the sprites count as scenery there. */
 void wideFigurePrim(void* prim);
+void wideGearPrim(void* prim, unsigned group);
 void widePacketsDone(void);
 
 /* ---- libgpu.c -------------------------------------------------------------- */

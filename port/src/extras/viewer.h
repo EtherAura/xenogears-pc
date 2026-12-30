@@ -181,6 +181,9 @@ unsigned long frameNumber();
 // The extras were opened over the paused game (the F1 menu), not with
 // --extras.
 bool fromGame();
+// Only the field shortcut shows just the current area and closes straight to play.
+bool treasureShortcut();
+bool acceptSetupStart();
 
 // Queue a linked asset for the next frame, outside the caller's callback.
 // Back resumes the caller with its complete state (camera, selection, zoom,

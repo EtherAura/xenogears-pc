@@ -71,6 +71,7 @@ void stateRememberBoot(void);
 int stateBootAvailable(void);
 void stateRestoreBoot(void);
 int stateKept(void);
+int stateLoadingFile(void); /* distinguish a slot load from a rewind or the parked game's return */
 int stateRestartPending(void);
 void stateKeptDrop(void);
 

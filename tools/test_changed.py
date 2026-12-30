@@ -148,6 +148,13 @@ class RuleTests(unittest.TestCase):
         chosen, _ = changed.gates(["port/src/ui/test/menutest.cpp"])
         self.assertEqual(set(chosen), {"envcheck", "port-tests", *changed.ALWAYS.split()})
 
+    def test_the_full_attack_viewer_survey_is_nightly(self):
+        for path in ("port/src/game/battle/preview.c", "port/src/extras/battle.cpp", "tools/state_corpus.py"):
+            chosen, left = changed.gates([path])
+            self.assertNotIn("attack-viewer", chosen)
+            self.assertIn("attack-viewer", left)
+        self.assertIn("attack-viewer", changed.gates(["tools/check_attack_viewer.py"])[0])
+
     def test_japanese_fights(self):
         for path in ("src/battle/b_800B3E04.c", "engine/src/battle/b_800B3E04.c", "include/battle/battle.h",
                      "engine/src/main/sprite.c", "include/pc_pad.h", "src/battle_debug_selector/s.c",

@@ -369,7 +369,9 @@ static void logicList(NpSession* s) {
     logicCount = 0;
     logicAdd(s, "speedup", 0, 1, K_BOOL, speedupEnabled() != 0);
     logicAdd(s, "original_bug_fixes", 0, 1, K_BOOL, pcGameplayOriginalBugFixes() != 0);
-    logicAdd(s, "deus_camera_fix", 0, 1, K_BOOL, pcGameplayDeusCameraFix());
+    /* The camera fix is unconditional. Keep the wire slot so subsequent
+     * settings stay in place, and accept only peers with the fix on. */
+    logicAdd(s, "deus_camera_fix", 1, 1, K_BOOL, 1);
     logicAdd(s, "uninterrupted_combos", 0, 1, K_BOOL, pcGameplayUninterruptedCombos() != 0);
     /* Perfect Works' rules (system/perfectworks.h; both sides have the same PW disc, discHash) */
     logicAdd(s, "perfect_works", 0, 1, K_BOOL, perfectWorksSetting() != 0);

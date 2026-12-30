@@ -158,6 +158,7 @@
 #include "battle_loader/battle_loader.h"
 #include "gte_pc.h"
 #include "pc_arena.h"
+#include "pc_wide.h"
 #include "versus.h"
 #include "../../card/party_record.h"
 #include "../../system/arena_roster.h"
@@ -179,6 +180,7 @@ extern u8 battleCharacters[4];
 extern u16 partySavedCommandEnabledBF[16]; /* the party's command masks at the battle's start (battleStartPartyFixups) */
 s32 battleRenderDebugAndMain(void);
 void sampleBattleTerrainHeight(SpriteActorCore* actor);
+s32 isControllerConnected(s32 port);
 void spriteActorSetPlayingAnimation(SpriteActorCore* actor, s32 animation);
 u8 getEntityToFace(u8 entity);
 void handleMenuSelectEnemy(u8 entity);
@@ -207,6 +209,7 @@ void updatePortraits(void);
 void battleRenderPortraitSelection(void);
 void battleRenderPlayerPortraits(void);
 void battleRenderPolyArray(POLY_FT4* p, s32 count, s32 oddOrEven);
+void pcBattleRenderDigits(POLY_FT4* p, s32 count, s32 oddOrEven);
 void setAPMarksPositions(u8 maxAP, u8 remainingAP);
 /* the numbers its code leaves behind (b_800728B8.c, b_8008A274.c) */
 extern s16 currentEntityMaxHpCopy;
@@ -1185,6 +1188,16 @@ static void drawRosterTurnGauge(void) {
     int marks;
     int odd;
     if (pcVersusPrivateSelection()) return;
+    {
+        int len = battleVar1->m74_timeBarsLengths[3];
+        int barOdd = battleVar1->m84_timeBarsOddOrEven[3] & 1;
+        if (len > 10) len = 10;
+        for (i = 0; i < len; i++) {
+            POLY_FT4* q = &(battleVar0->m2E08_timeBars[3][0])[i * 2 + barOdd];
+            pcTextureClass(q, PC_TEX_HUD);
+            pcNativeTexelPrim(q);
+        }
+    }
     battleRenderPolyArray(battleVar0->m2E08_timeBars[3][0], battleVar1->m74_timeBarsLengths[3],
                           battleVar1->m84_timeBarsOddOrEven[3]);
     marks = battleVar1->m97_apMarkCount;
@@ -1234,7 +1247,7 @@ int pcVersusViewBar(void) {
     if (!shows2 && mixed) drawRosterTurnGauge();
     if ((shows2 || mixed) && battleVar1->mAF_drawApCounter && (!mixed || !pcVersusPrivateSelection())) {
         /* the turn's AP counter, which battleRenderPlayerPortraits draws with the party's bar */
-        battleRenderPolyArray(battleVar0->m9C8_APCounterDisplayPolys[0], battleVar1->m7B_apCounterLength,
+        pcBattleRenderDigits(battleVar0->m9C8_APCounterDisplayPolys[0], battleVar1->m7B_apCounterLength,
                               battleVar1->mA4_oddOrEven7B);
     }
     hwClockHold(0);
@@ -1404,6 +1417,15 @@ static int confirmForfeit(void) {
     return 1;
 }
 
+/* battleHandleInput cancels nested menus when the pad goes away. Let the
+ * attack handlers finish a sequence already begun, then skip an unattended
+ * command ring. A computer turn never needs a controller. */
+static int skipUnattendedRing(void) {
+    int menu = battleVar2->m2DD_currentActiveBattleMenu;
+    return !pcComTurnOn() && !isControllerConnected(1) && !battleVar2->m2E1_waitBeforeNextAttackInput &&
+           menu != 5 && menu != 100 && menu != 25 && menu != 101;
+}
+
 /* setupTurnRenderLoop for player 2's member: the same, its time bar and AP
  * marks in player 2's HUD (the header). */
 static void turnLoop(u8 entity) {
@@ -1502,7 +1524,7 @@ static void turnLoop(u8 entity) {
             break;
         }
         battleRenderDebugAndMain();
-        if (battleVar2->m2DB_turnEnded != 0) {
+        if (battleVar2->m2DB_turnEnded != 0 || skipUnattendedRing()) {
             break;
         }
         if (battleVar2->m2E0_isBattleMenuDisabled == 0) {

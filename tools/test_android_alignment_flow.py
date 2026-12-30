@@ -476,10 +476,13 @@ for name in (stem + ".so", stem + ".xgschema", "libxgloader.so", "libxgshaders.s
     (build / name).write_text(mode + " " + name + other)
 """, executable=True)
         builder.put("tools/payloadcheck.py", """\
+import os
 import sys
 from pathlib import Path
 
 image = Path(sys.argv[sys.argv.index("--exe") + 1])
+if image.name == os.environ.get("FAIL_PAYLOAD"):
+    sys.exit("fixture shader refusal")
 assert ("--dist" in sys.argv) == image.read_text().startswith("dist ")
 print("payload", image.name)
 """)
@@ -592,7 +595,7 @@ class APKStaging(AndroidBuild):
                 mode = ("test" if "--updater-test" in args else "dist") + " x86_64"
                 jni = {"libSDL3.so": "", "libc++_shared.so": "", "libxgloader.so": mode + " libxgloader.so",
                        "libxgshaders.so": mode + " libxgshaders.so"}
-                self.assertIn("payload libxgshaders.so", result.stdout.splitlines())
+                self.assertEqual(result.stdout.splitlines().count("payload libxgshaders.so"), 1)
                 schemas = {}
                 for game in selected:
                     lib = f"libxenogears-{game}.so"
@@ -612,6 +615,31 @@ class APKStaging(AndroidBuild):
         for folder in ("jniLibs/x86_64", "apk-assets/x86_64/schemas/x86_64"):
             for path in (self.builder.root / "build/android" / folder).glob("libxenogears-*"):
                 self.assertEqual(path.read_text(), "dist x86_64 " + path.name)
+
+    def test_shaders_checked_and_copied_once_per_abi(self):
+        log = self.builder.put("shader-copies")
+        self.builder.put("bin/cp", """#!/bin/sh
+for arg do
+    case "$arg" in */libxgshaders.so) echo "$arg" >> shader-copies ;; esac
+done
+exec commands/cp "$@"
+""", executable=True)
+        abis = ("x86_64", "arm64-v8a")
+        result = self.builder.run("--native-only", abis=abis)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines().count("payload libxgshaders.so"), len(abis))
+        self.assertCountEqual([Path(line).parent.name for line in log.read_text().splitlines()],
+                              [abi + "-us" for abi in abis])
+
+    def test_shader_audit_failure_stops_staging(self):
+        result = self.builder.run("--release", FAIL_PAYLOAD="libxgshaders.so")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((result.stderr + result.stdout).count("fixture shader refusal"), 1)
+        # The common shader library is checked only after all four game libraries and their schemas.
+        self.assertCountEqual([line for line in result.stdout.splitlines() if line.startswith("schema ")],
+                              [f"schema libxenogears-{game}.xgschema" for game in ("us", "jp", "enhanced-us", "enhanced-jp")])
+        self.assertFalse((self.builder.root / "gradle-inputs.json").exists())
+        self.assertFalse(list((self.out / "jniLibs/x86_64").glob("libx*")))
 
     def test_game_libraries_with_different_shaders_are_not_packed(self):
         result = self.builder.run("--release", OTHER_SHADERS="x86_64-jp-enhanced")

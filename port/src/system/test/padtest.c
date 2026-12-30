@@ -121,7 +121,8 @@ int slowdownBiosMissed(void) { return fixtureMissed; }
 /* The settings menu (system/uihooks.h): closed unless a test takes an event or simulates a close. */
 static int testMenuClosed;
 static Uint32 testMenuEvent;
-void uiRequestToggle(void) {}
+static int menuToggles;
+void uiRequestToggle(void) { menuToggles++; }
 /* Where the event poll runs (xg-loou; the follow mode's last part): pad.c's test hook calls pollProbe just
  * before each SDL_PollEvent, and the menu's uiEvent here sees each event pad.c hands on. */
 static int pollWatch, pollRuns, pollOnGame, pollOffMain, pollPresses, pollPressesOffGame;
@@ -193,6 +194,12 @@ int pcArenaSession(void) { return arena; }
 int pcArenaMatchOn(void) { return match; }
 static int menuOpen, displayKeys, fullscreenToggles, photoRequests;
 int uiIsOpen(void) { return menuOpen; }
+static int treasureRequests, waitingOnline;
+int uiTextSwapBlocked(void) { return menuOpen; }
+int netplayWaiting(void) { return waitingOnline; }
+void uiRequestExtras(const char* viewer) {
+    treasureRequests += !strcmp(viewer, "treasure-quick") ? 1 : 100;
+}
 void photoWant(void) { photoRequests++; }
 int diagnosticsHotkey(int scancode, int mod) { return 0; }
 int shaderPresetHotkey(int scancode, int mod) { return 0; }
@@ -1693,6 +1700,85 @@ static int touchCameraAfterMenu(void) {
     return 0;
 }
 
+static int shortcutPair(SDL_Joystick* a, SDL_Joystick* b) {
+    neutral(a);
+    neutral(b);
+    padPumpEvents();
+    menuToggles = 0;
+    CHECK(padMenuShortcut() == PAD_MENU_EITHER);
+    CHECK(SDL_SetJoystickVirtualButton(a, SDL_GAMEPAD_BUTTON_LEFT_STICK, true));
+    CHECK(SDL_SetJoystickVirtualButton(a, SDL_GAMEPAD_BUTTON_RIGHT_STICK, true));
+    padPumpEvents();
+    CHECK(menuToggles == 1);
+    neutral(a);
+    padPumpEvents();
+    CHECK(SDL_SetJoystickVirtualButton(a, SDL_GAMEPAD_BUTTON_RIGHT_STICK, true));
+    padPumpEvents();
+    CHECK(SDL_SetJoystickVirtualButton(a, SDL_GAMEPAD_BUTTON_LEFT_STICK, true));
+    padPumpEvents();
+    CHECK(menuToggles == 2);
+    neutral(a);
+    CHECK(cameraSample(0, 0, 0, 0));
+    menuToggles = 1;
+    settingsSetInt("menu_shortcut", PAD_MENU_PAIR);
+    padSetMenuPair(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, PAD_INPUT_RIGHT_TRIGGER);
+    padSetMenuPair(SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_START);
+    int pair[2];
+    padMenuPair(pair);
+    CHECK(pair[0] == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER && pair[1] == PAD_INPUT_RIGHT_TRIGGER);
+    CHECK(SDL_SetJoystickVirtualButton(a, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true));
+    CHECK(SDL_SetJoystickVirtualAxis(b, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767));
+    padPumpEvents();
+    CHECK(menuToggles == 1);
+    CHECK(SDL_SetJoystickVirtualAxis(a, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767));
+    padPumpEvents();
+    CHECK(menuToggles == 2);
+    CHECK(SDL_SetJoystickVirtualAxis(a, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 28000));
+    padPumpEvents();
+    CHECK(menuToggles == 2);
+    CHECK(SDL_SetJoystickVirtualButton(b, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true));
+    padPumpEvents();
+    CHECK(menuToggles == 3);
+    neutral(a);
+    neutral(b);
+    padPumpEvents();
+    for (int mode = PAD_MENU_GUIDE; mode <= PAD_MENU_PAIR; ++mode) {
+        settingsSetInt("menu_shortcut", mode);
+        menuToggles = 0;
+        /* A virtual Guide press normally has a delayed release in SDL. */
+        SDL_Event guide = {0};
+        guide.gbutton.which = SDL_GetJoystickID(a);
+        guide.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        guide.gbutton.button = SDL_GAMEPAD_BUTTON_GUIDE;
+        guide.gbutton.down = true;
+        CHECK(SDL_PushEvent(&guide));
+        guide.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+        guide.gbutton.down = false;
+        CHECK(SDL_PushEvent(&guide));
+        padPumpEvents();
+        CHECK(menuToggles == (mode == PAD_MENU_GUIDE));
+        menuToggles = 0;
+        CHECK(SDL_SetJoystickVirtualButton(a, SDL_GAMEPAD_BUTTON_LEFT_STICK, true));
+        CHECK(SDL_SetJoystickVirtualButton(a, SDL_GAMEPAD_BUTTON_RIGHT_STICK, true));
+        padPumpEvents();
+        CHECK(menuToggles == (mode == PAD_MENU_STICKS));
+        SDL_Event f1 = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_F1, .down = true}};
+        CHECK(SDL_PushEvent(&f1));
+        f1.type = SDL_EVENT_KEY_UP;
+        f1.key.down = false;
+        CHECK(SDL_PushEvent(&f1));
+        padPumpEvents();
+        CHECK(menuToggles == 1 + (mode == PAD_MENU_STICKS));
+        neutral(a);
+        padPumpEvents();
+        CHECK(cameraSample(0, 0, 0, mode != PAD_MENU_STICKS));
+    }
+    settingsUnset("menu_shortcut");
+    settingsUnset("menu_button_1");
+    settingsUnset("menu_button_2");
+    return 0;
+}
+
 static int cameraAfterMenu(const char* dir, SDL_Joystick* pj, SDL_Joystick* xj, const uint8_t* first) {
     /* The first sample loads the script. Leave the clock at zero outside the script check. */
     char path[1200];
@@ -2014,6 +2100,87 @@ static int partyInputSamples(const uint8_t* first) {
 static unsigned padWord(const uint8_t* pad) {
     if (pad[0] || pad[1] != 0x41) return 0x10000;
     return ((unsigned)(uint8_t)~pad[2] << 8) | (uint8_t)~pad[3];
+}
+
+/* A real virtual controller and the field's pad buffer. Observe every
+ * sample, including either release order and the menu's forced release. */
+static int treasureShortcut(SDL_Joystick* j, const uint8_t* first) {
+    enum { SELECT = 0x100, CROSS = 0x40, BOTH = SELECT | CROSS };
+    int cross = SDL_GAMEPAD_BUTTON_SOUTH;
+    int back = SDL_GAMEPAD_BUTTON_BACK;
+    testWideMode = PC_WIDE_FIELD;
+    testSelectChord = false;
+    swapControl = peekChord = speedChord = 0;
+    padSelectProfile(0);
+    padResetGamepad();
+    neutral(j);
+    padVBlank();
+#define TREASURE(s, x, expected) do {                                         \
+    CHECK(SDL_SetJoystickVirtualButton(j, back, s));                           \
+    CHECK(SDL_SetJoystickVirtualButton(j, cross, x));                          \
+    SDL_UpdateJoysticks();                                                    \
+    padVBlank();                                                              \
+    CHECK(padWord(first) == pcPadRegionalButtons(expected));                   \
+} while (0)
+    TREASURE(1, 1, BOTH); /* disabled */
+    TREASURE(0, 0, 0);
+    settingsSetInt("treasure_shortcut", 1);
+    for (int disabled = 0; disabled < 6; ++disabled) {
+        online = disabled == 0;
+        waitingOnline = disabled == 1;
+        menuOpen = disabled == 2;
+        g_menuDisabled = disabled == 3;
+        playerCanRun = disabled != 4;
+        testWideMode = disabled == 5 ? PC_WIDE_BATTLE : PC_WIDE_FIELD;
+        TREASURE(1, 1, BOTH);
+        TREASURE(0, 0, 0);
+    }
+    testWideMode = PC_WIDE_FIELD;
+    bool keys[SDL_SCANCODE_COUNT] = {[SDL_SCANCODE_BACKSPACE] = true};
+    fixtureKeys = keys;
+    TREASURE(0, 1, BOTH); /* keyboard Select cannot complete the pair */
+    fixtureKeys = NULL;
+    TREASURE(0, 0, 0);
+    TREASURE(0, 1, CROSS);
+    TREASURE(1, 1, CROSS); /* Cross was already the game's */
+    TREASURE(0, 0, SELECT);
+    for (int i = 1; i < 6; i++) TREASURE(0, 0, SELECT);
+    TREASURE(0, 0, 0);
+    CHECK(!treasureRequests);
+    for (int order = 0; order < 2; ++order) {
+        TREASURE(1, 0, 0);
+        TREASURE(1, 1, 0);
+        TREASURE(1, 1, 0);
+        TREASURE(order, !order, 0);
+        for (int i = 0; i < 8; ++i) TREASURE(0, 0, 0);
+        CHECK(treasureRequests == order + 1);
+    }
+    TREASURE(1, 1, 0);
+    testMenuClosed = 1;
+    TREASURE(1, 1, 0);
+    TREASURE(0, 1, 0);
+    TREASURE(1, 1, 0);
+    TREASURE(0, 0, 0);
+    CHECK(treasureRequests == 3);
+    swapControl = SELECT;
+    TREASURE(1, 1, CROSS); /* a rebound swap owns Select */
+    TREASURE(0, 0, 0);
+    swapControl = 0;
+    CHECK(treasureRequests == 3);
+    cross = SDL_GAMEPAD_BUTTON_EAST; /* the active profile calls East Cross */
+    padSetGamepadInput(4, cross);
+    settingsSetInt("menu_shortcut", PAD_MENU_PAIR);
+    padSetMenuPair(cross, back);
+    int toggles = menuToggles;
+    TREASURE(1, 1, BOTH);
+    TREASURE(0, 0, 0);
+    CHECK(treasureRequests == 3 && menuToggles == toggles + 1);
+    settingsUnset("menu_shortcut");
+    TREASURE(1, 1, 0);
+    TREASURE(0, 0, 0);
+    CHECK(treasureRequests == 4);
+#undef TREASURE
+    return 0;
 }
 
 /* Both pads are connected. The party borrows the keyboard for a battle and
@@ -3140,6 +3307,7 @@ int main(int argc, char** argv) {
         StartPAD();
         CHECK(padProfileDevice(0) == ps);
         CHECK(!cameraAfterMenu(argv[1], pj, xj, first));
+        CHECK(!shortcutPair(pj, xj));
         CHECK(!partyInputSamples(first));
         CHECK(!fightShortcuts(first));
 #define NEAR(a, b) ((a) > (b) - 0.002f && (a) < (b) + 0.002f)
@@ -3643,6 +3811,7 @@ int main(int argc, char** argv) {
         }
 #undef SAMPLE
 #undef LOW
+        CHECK(!treasureShortcut(xj, first));
         StopPAD();
         InitPAD(NULL, 0, NULL, 0);
         printf("pad follows the controller played (%s): %d checks passed\n", argv[2], checks);

@@ -583,6 +583,7 @@ void startBattleAttackAnimationVar8_6(void) {
         startBattleAttackAnimationSub0(startBattleAttackAnimationVar4, 1);
     }
 #endif
+    PC_ONLY(pcVersusRevivePlace(startBattleAttackAnimationVar4));
     startBattleAttackAnimationVar5->m0_base.m7C_statusFlags[0] = 0;
     startBattleAttackAnimationVar5->m0_base.m7C_statusFlags[2] = 0;
     startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[0] = 0;
@@ -1305,7 +1306,14 @@ s16 computeBattleDamageSub2(void) {
     }
     if (!(pBattleEntities->m0_entities[startBattleAttackAnimationVar4].m15A_flags & 0x80)) {
         count = 0;
+#ifdef PLATFORM_PC
+        /* Count fallen heroes in the accessory wearer's own party. */
+        u8 first = pcVersusPartyRules(startBattleAttackAnimationVar4) ? 3 : 0;
+        for (i = first; i < first + 3; i++) {
+            if (first && !pcVersusMirrorSlot(i)) continue;
+#else
         for (i = 0; i < 3; i++) {
+#endif
             if (pBattleEntities->m0_entities[i].m0_base.m7C_statusFlags[0] & 0x8000) {
                 count++;
             }
@@ -1794,6 +1802,7 @@ void applyBattleItemToEntity(u8 target, u8 item) {
             startBattleAttackAnimationSub0(target, 0);
         }
 #endif
+        PC_ONLY(pcVersusRevivePlace(target));
         e->m0_base.m7C_statusFlags[0] = 0;
         e->m0_base.m7C_statusFlags[2] = 0;
         e->m0_base.m84_statusFlags2[0] = 0;

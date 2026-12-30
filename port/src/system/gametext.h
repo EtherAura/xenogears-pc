@@ -65,9 +65,13 @@ void gameTextSetSource(int category, int source, const char* pack); /* and setti
 /* Apply one choice to every category, word pictures and movie subtitles. */
 void gameTextSetLanguage(int source, const char* pack);
 int gameTextLanguage(void); /* source, or -1 for a custom combination */
+int gameTextWholeSource(void); /* the same whatever the movies' subtitles are */
 /* Exchange the dialogue's source with secondTextSource(). On Custom only the
  * categories following dialogue move. Zero if a setting is locked. */
 int gameTextSwapLanguage(const char* second);
+/* The configured pair in menu order, even while the live shortcut has
+ * exchanged the two. The alternate is empty when there is no second source. */
+void gameTextDialogueSources(char primary[80], char alternate[80]);
 /* The game's discs are a translation's (cd/verify.h CdImageInfo: its name and language) or not (NULL): the first
  * time a translation's start the game, or are chosen to, the game's text becomes the disc's and the movie captions
  * its language's (shown where its movies have no subtitles of their own); later choices stay. Other discs give back
@@ -117,6 +121,8 @@ void gameTextNotesBack(void);
 /* The waits and closes of the text at `start`, up to its first close; in *before those the printer is behind,
  * where it stands at `at`. One it rests at is not behind it yet. */
 int gameTextWaits(const uint8_t* start, const uint8_t* at, int resting, int* before);
+/* At a printed glyph, count page breaks only. A close starts no new page. */
+int gameTextPageBreaks(const uint8_t* start, const uint8_t* at, int* before);
 /* The lines with something on them under a window's row `last` (0: its first), on the page the text at `start` ends
  * with: the window shows `rows` lines, the last ones of a longer page. */
 int gameTextLinesUnder(const uint8_t* start, int rows, int last);
@@ -289,6 +295,12 @@ typedef struct {
     int ink; /* a glyph has ink on this line (blanks before it keep their width) */
 } GtPen;
 int gtGlyphInk(const uint16_t* glyph, int* first, int* last); /* its inked columns; 0: blank */
+/* The word boundaries used by the dialogue printers and the disc sweep. */
+enum { GT_GAP, GT_LETTER, GT_SIGN, GT_DASH, GT_JOIN, GT_ACCENT, GT_IDEOGRAPH };
+int gtWordKind(const SecondItem* item);
+int gtWordPart(const SecondItem* items, int count, int i);
+int gtWordBreak(const SecondItem* items, int count, int i);
+int gtWordMark(const SecondItem* items, int count, int i);
 /* Move the pen over a glyph of `units` (the font's 2 or 3; NULL: a blank):
  * its left outline's pixel, -1 for a blank. */
 int gtPenGlyph(GtPen* pen, const uint16_t* glyph, int units, int spacing, int space, int* first, int* last);
@@ -340,6 +352,7 @@ int gtPackHasMovies(const GtPack* pack, int japanese);
 const char* gtPackMovieCaption(const GtPack* pack, int japanese, int disc, int clip, int frame);
 const char* gtPackName(const GtPack* pack);
 const char* gtPackId(const GtPack* pack);
+const char* gtPackLanguage(const GtPack* pack); /* language tag from pack.ini, or "" */
 const char* gtPackRegion(const GtPack* pack);   /* whose tables its keys are: "US", "JP" */
 const char* gtPackFontName(const GtPack* pack); /* the font of its <g:N>: "us", "jp", "pack" */
 /* font=pack: its own font and its glyphs' characters (font.map); NULL: none. */

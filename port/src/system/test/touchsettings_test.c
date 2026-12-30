@@ -24,6 +24,9 @@ static int checkSavedValues(void) {
     CHECK(touchLayout() == 1);
     CHECK(touchSizePercent() == 125);
     CHECK(touchOpacityPercent() == 35);
+    CHECK(touchAssignment(0, 0) == 4 && touchAssignment(0, 4) == 0);
+    CHECK(touchAssignment(0, 1) == -1);
+    CHECK(touchAssignment(1, 0) == 9 && touchAssignment(1, 9) == 0);
     return 0;
 }
 
@@ -52,6 +55,10 @@ int main(int argc, char** argv) {
         touchSetLayout(1);
         touchSetSizePercent(125);
         touchSetOpacityPercent(35);
+        touchAssign(0, 0, 4);
+        touchAssign(0, 1, -1);
+        touchAssign(1, 9, 9);
+        touchAssign(1, 0, 9);
         CHECK(settingsSave());
     }
     if ((check || read) && checkSavedValues()) {

@@ -30,6 +30,7 @@
 #include "env.h"
 
 #include <SDL3/SDL.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1697,6 +1698,10 @@ int stateKept(void) {
     return kept.body != NULL;
 }
 
+int stateLoadingFile(void) {
+    return req.kind == REQ_LOAD;
+}
+
 int stateRestartPending(void) {
     return req.kind == REQ_RESTART || req.kind == REQ_RETURN;
 }
@@ -1832,8 +1837,13 @@ static int request(int kind, int slot, const char* path) {
     if (path != NULL) {
         snprintf(req.path, sizeof req.path, "%s", path);
     } else if (!stateSlotPath(slot, req.path, sizeof req.path)) {
-        stateLog("No folder for save states (XG_SETTINGS=none): set XG_STATE_DIR");
-        presentNotice(N_("No folder for save states"));
+        if (errno == ENAMETOOLONG) {
+            stateLog("The slot's file path is too long");
+            presentNotice(N_("The file's path is too long"));
+        } else {
+            stateLog("No folder for save states (XG_SETTINGS=none): set XG_STATE_DIR");
+            presentNotice(N_("No folder for save states"));
+        }
         if (req.kind == REQ_LOAD) {
             approvedLoad.active = 0;
             approvedLoad.cacheSchema = 0;

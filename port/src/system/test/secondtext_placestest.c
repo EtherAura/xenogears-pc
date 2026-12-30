@@ -44,6 +44,7 @@ enum { STORY, NAME, INFO, PROMPT };
 static u8 lines[4][4];
 static int last, prompt, forgotten, letters, readTable, readLine;
 static SecondValues readValues;
+static const char* story;
 const uint8_t* gameTextWindowStart(const void* window, int* age) {
     if (forgotten) return NULL;
     int id = window == battleEventVar1 ? STORY : window == &worldmapExitDialogWindow ? NAME : INFO;
@@ -84,7 +85,14 @@ int gameTextSecondTable(const char* source, int table, int line, const SecondVal
     readLine = line;
     readValues = *v;
     for (int i = 0; i < letters; i++) items[i] = (SecondItem){.rows = {0x80}, .width = 3};
-    *out = (SecondLine){.items = items, .count = letters};
+    if (story) {
+        for (int i = 0; story[i]; i++) {
+            unsigned char c = (unsigned char)story[i];
+            items[i] = c == '\n' ? (SecondItem){.kind = SECOND_NEWLINE}
+                                 : (SecondItem){.rows = {c == ' ' ? 0 : 0x7E}, .width = 2, .character = c};
+        }
+    }
+    *out = (SecondLine){.items = items, .count = story ? (int)strlen(story) : letters};
     return 1;
 }
 
@@ -132,6 +140,17 @@ static int battle(void) {
         CHECK(!secondTextFind(found));
         forgotten = 0;
     }
+    /* A portrait in the opening fight leaves seven wide letters. With
+     * the opening quote and comma, the first word needs 16 narrow ones. */
+    text = window(STORY, 140, 24, 21, 4);
+    story = "Fei\n\"Reinforcements, huh?!\"";
+    CHECK(secondTextOpen(view, 1) && view->pages.pages->small && view->pages.count == 1 && !view->pages.cut);
+    const SecondPlace* at = view->pages.places;
+    CHECK(at[3].item == 4 && at[3].row == 1 && at[18].row == 1 && at[18].item == 19);
+    BacklogEntry pixels;
+    CHECK(gtPagesDraw(&view->pages, 0, &pixels) && pixels.width * 2 <= (w->right - w->x) * 3);
+    story = NULL;
+    text = window(STORY, 44, 24, 42, 4);
     /* The "go on" sign: where the game drew it last, and a step before; an older one elsewhere is not it. */
     static sBattleVar0 drawn;
     POLY_FT4* sign = drawn.m27C8_selectionCursor[0];

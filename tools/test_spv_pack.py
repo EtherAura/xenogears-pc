@@ -7,6 +7,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -105,20 +106,23 @@ class SpvPackTests(unittest.TestCase):
         # code that names them: it writes its shaders' words, or what is there before they are unpacked
         (self.folder / "code.c").write_text('#include <stdio.h>\n#include "xg_spv_words.h"\nint main(void) {\n'
                                             "    fwrite(&xgSpvWords, sizeof xgSpvWords, 1, stdout);\n    return 0;\n}\n")
+        compiler = shutil.which("cc") or shutil.which("gcc") or "clang"
         ways = {"packed": ["-DXG_PACK_SHADERS=1"], "plain": []}
         for way, defines in ways.items():
             for source, name in ((self.folder / "code.c", "code"), (SHARED, "shaders")):
-                subprocess.run(["cc", "-c", f"-I{self.folder}", *defines, str(source), "-o",
+                subprocess.run([compiler, "-c", f"-I{self.folder}", *defines, str(source), "-o",
                                 str(self.folder / f"{name}-{way}.o")], check=True, capture_output=True)
         together = b"".join(spv_pack.bytes_of(words) for _, words in self.shaders)
         for code, kept in (("packed", bytes(len(together))), ("plain", together)):
             for shaders in ways:
                 with self.subTest(code=code, shaders=shaders):
                     program = self.folder / f"{code}-{shaders}"
-                    linked = subprocess.run(["cc", str(self.folder / f"code-{code}.o"), str(self.folder / f"shaders-{shaders}.o"),
+                    linked = subprocess.run([compiler, str(self.folder / f"code-{code}.o"), str(self.folder / f"shaders-{shaders}.o"),
                                              "-o", str(program)], capture_output=True, text=True)
                     if code != shaders:  # code built the one way with shaders kept the other: no program
-                        self.assertIn("undefined reference to `xgSpvWords", linked.stderr)
+                        self.assertNotEqual(linked.returncode, 0)
+                        symbol = "xgSpvWords" if code == "packed" else "xgSpvWordsPlain"
+                        self.assertRegex(linked.stderr, rf"\b_?{symbol}\b")
                         continue
                     self.assertEqual(linked.returncode, 0, linked.stderr)
                     self.assertEqual(subprocess.run([str(program.resolve())], check=True, capture_output=True).stdout, kept)
@@ -172,6 +176,14 @@ class SpvPackTests(unittest.TestCase):
         program.write_bytes(b"\x7fELF" + bytes(1000))
         self.assertIn("no packed shaders", self.run_tool("list", program, code=1).stderr)
 
+    def test_a_cut_pack_is_refused_without_a_traceback(self):
+        data = self.packed()
+        program = self.folder / "program"
+        for size in (len(spv_pack.MAGIC), 39, 559, 560, 561, len(data) - 1):
+            with self.subTest(size=size):
+                program.write_bytes(b"header" + data[:size])
+                self.assertEqual(self.run_tool("list", program, code=1).stderr, "spv_pack: cut short\n")
+
     def test_damage_is_refused(self):
         data = self.packed()
         taken = 0
@@ -203,8 +215,14 @@ class SpvPackTests(unittest.TestCase):
 
     def test_a_python_without_lzma_says_so(self):
         (self.folder / "lzma.py").write_text("raise ImportError\n", encoding="ascii")
-        result = self.run_tool("pack", self.listing, self.folder / "out", code=1, PYTHONPATH=str(self.folder.resolve()))
-        self.assertRegex(result.stderr, r"^spv_pack: this Python has no lzma module[^\n]*\n$")
+        env = {"PYTHONPATH": str(self.folder.resolve())}
+        self.run_tool("words", self.listing, self.folder / "words.h", **env)
+        self.assertIn("XG_SPV_SUMS", (self.folder / "words.h").read_text())
+        for command in (("pack", self.listing, self.folder / "out"), ("list", self.listing)):
+            result = self.run_tool(*command, code=1, **env)
+            self.assertRegex(result.stderr, r"^spv_pack: this Python has no lzma module[^\n]*\n$")
+        missing = self.run_tool("words", self.folder / "missing", self.folder / "out", code=1, **env)
+        self.assertRegex(missing.stderr, r"^spv_pack: .*missing.*\n$")
 
 
 if __name__ == "__main__":

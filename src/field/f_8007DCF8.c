@@ -208,6 +208,9 @@ void dialogWindowSetupForRendering(OTag* ot, s32 odd, s32 index) {
                 DialogWindow18* sub = &gDialogWindows[index].m18_text;
                 s32 sx = getWindowSubStructX(sub);
                 s32 sy = getWindowSubStructY(sub);
+#ifdef PLATFORM_PC
+                if (pcGameTextLiveArrow) pcGameTextLiveArrow(sub, &sx, &sy);
+#endif
 
                 rect.x = dialogWindowVramRects[(dialogWindowsFrameCount2 + 13) * 4 + 0];
                 rect.y = dialogWindowVramRects[(dialogWindowsFrameCount2 + 13) * 4 + 1];

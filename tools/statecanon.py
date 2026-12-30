@@ -987,8 +987,13 @@ class Decoder:
         self.warn = Counter()
         self.applied = Counter()  # what the rules and the type changes did (not losses: those are warnings)
         self.stackless = False  # without the game's frames: nothing points among the reader's (decode)
+        self.native_mapping = None  # retailHeap.mappings element type
+        self.allow_first = False  # decoding heapFirstBlockData: block 0 offset 0 stays valid when free block 0 shrinks to 0
         self.heap = None  # the target layout's blocks (decode_heap_layout)
         self.arena = None  # the sound arena's (decode_arena_layout)
+        self.doc = None  # canonical document being decoded (for live task scans)
+        self.sprite_tasks = None  # writer actor_w_rel -> list of BattleSpriteDistanceTask.m30_bytecode
+        self.sprite_memos: dict[tuple[int, int], dict] = {}  # (hb, pt) -> callee return memo
         self._defaults = {}
 
     # ---- types changed between the builds, and the rules ----
@@ -1173,6 +1178,343 @@ class Decoder:
         elif why == "reset":
             self.warn["field reset by a state rule (not carried)"] += 1
 
+    def writer_path_of(self, tid, off):
+        """A field path for an offset within writer type tid (without warnings)."""
+        path = []
+        for _ in range(64):
+            if self.w is None or tid not in self.w.types:
+                break
+            t = self.w.types[tid]
+            if t["k"] == "arr" and t.get("of") in self.w.types and t["n"]:
+                es = self.w.size(t["of"])
+                if es <= 0:
+                    break
+                i = off // es
+                if i >= t["n"]:
+                    break
+                path.append(i)
+                off -= i * es
+                tid = t["of"]
+                continue
+            if t["k"] == "union":  # through the most typed view that covers the offset
+                views = [f for f in union_views(self.w, t) if self.w.size(f["type"]) > off]
+                if not views:
+                    break
+                f = views[-1]
+                path.append({"u": f["name"]})
+                tid = f["type"]
+                continue
+            if t["k"] == "struct":
+                seen = set(); hit = None
+                for f in t["fields"]:
+                    key = Encoder.field_key(None, f, seen)
+                    fs = self.w.size(f["type"]) if f.get("type") else 0
+                    if f.get("bits") is None and f["off"] <= off < f["off"] + max(fs, 1):
+                        hit = (key, f)
+                        break
+                if hit is None:
+                    break
+                path.append(hit[0])
+                off -= hit[1]["off"]
+                tid = hit[1]["type"]
+                continue
+            break
+        return path, off
+
+    def map_native_size(self, k: int, req: int) -> int:
+        """Map a writer requested size for live block k to its reader requested size."""
+        b = self.heap[k]
+        rec = b["rec"]
+        w_parts = b.get("w_parts", [])
+        r_parts = b.get("parts", [])
+        if not w_parts or len(r_parts) != len(w_parts):
+            return req
+        for part, (wp_off, wp_size, wp_eo), lp in zip(rec["parts"], w_parts, r_parts):
+            wp_end = wp_off + wp_size
+            if req == wp_end:
+                return lp["off"] + lp["size"]
+            if wp_off < req < wp_end:
+                rel = req - wp_off
+                t = part.get("t")
+                if isinstance(t, dict):
+                    wtid = t.get("tid")
+                    if "upto" in part:
+                        if lp["size"] == wp_size:
+                            return lp["off"] + rel
+                        if lp.get("tid") is not None and wtid is not None:
+                            path, rest = self.writer_path_of(wtid, rel)
+                            ro = self.offset_of(lp["tid"], path, wtid)
+                            if ro is not None and ro + rest <= lp["size"]:
+                                return lp["off"] + ro + rest
+                        return lp["off"] + min(rel, lp["size"])
+                    for e, w_start in enumerate(wp_eo):
+                        w_end = wp_eo[e + 1] if e + 1 < len(wp_eo) else wp_size
+                        if w_start < rel <= w_end:
+                            r_eo = lp["eo"]
+                            r_start = r_eo[e] if e < len(r_eo) else lp["size"]
+                            r_end = r_eo[e + 1] if e + 1 < len(r_eo) else lp["size"]
+                            if rel == w_end:
+                                return lp["off"] + r_end
+                            in_elem = rel - w_start
+                            w_es = w_end - w_start
+                            r_es = r_end - r_start
+                            if w_es == r_es:
+                                return lp["off"] + r_start + in_elem
+                            if lp.get("tid") is not None and wtid is not None:
+                                path, rest = self.writer_path_of(wtid, in_elem)
+                                ro = self.offset_of(lp["tid"], path, wtid)
+                                if ro is not None and ro + rest <= r_es:
+                                    return lp["off"] + r_start + ro + rest
+                            return lp["off"] + r_start + min(in_elem, r_es)
+                return lp["off"] + min(rel, lp["size"])
+        return b["size"]
+
+    def writer_offset_of(self, tid, path):
+        """A field path's offset in the writer's schema (without rules or warnings)."""
+        if self.w is None:
+            return None
+        off = 0
+        for step in path:
+            t = self.w.types.get(tid)
+            if t is None:
+                return None
+            if isinstance(step, dict):
+                f = next((f for f in t.get("fields", []) if f["name"] == step["u"]), None)
+                if t["k"] != "union" or f is None:
+                    return None
+                tid = f["type"]
+            elif isinstance(step, int):
+                if t["k"] != "arr":
+                    return None
+                off += step * self.w.size(t["of"])
+                tid = t["of"]
+            else:
+                if t["k"] != "struct":
+                    return None
+                seen = set(); hit = None
+                for f in t["fields"]:
+                    if Encoder.field_key(None, f, seen) == step:
+                        hit = f
+                        break
+                if hit is None:
+                    return None
+                off += hit["off"]
+                tid = hit["type"]
+        return off
+
+    def writer_pointer_rel(self, p):
+        """A canonical pointer's offset from the writer's heapArena start, or None if unavailable."""
+        if p is None or self.w is None or "heapArena" not in self.w.regions:
+            return None
+        w_heap_lo = self.w.regions["heapArena"][0]
+        if "hb" in p or "sb" in p:
+            key = "hb" if "hb" in p else "sb"
+            blocks = self.heap if key == "hb" else (self.arena or {}).get("blocks")
+            bi = p[key]
+            if blocks is None or not (0 <= bi < len(blocks)):
+                return None
+            b = blocks[bi]
+            if key == "hb":
+                w_base_rel = b["w_off"]
+            else:
+                if b.get("w_data") is None:
+                    return None
+                w_base_rel = b["w_data"] - w_heap_lo
+            if "pt" not in p:
+                return w_base_rel + p.get("o", 0)
+            w_parts = b.get("w_parts", [])
+            pt = p["pt"]
+            if not (0 <= pt < len(w_parts)):
+                return None
+            wp_off, _, wp_eo = w_parts[pt]
+            base = w_base_rel + wp_off
+            if "o" in p:
+                return base + p["o"]
+            part = b["rec"]["parts"][pt]
+            t = part.get("t")
+            if isinstance(t, dict):
+                wtid = t.get("tid")
+                o = self.writer_offset_of(wtid, p.get("p", []))
+                if o is None:
+                    return None
+                eo = wp_eo[p["e"]] if p["e"] < len(wp_eo) else p["e"] * self.w.size(wtid)
+                return base + eo + o + p.get("b", 0)
+            return base + p["e"] * 8 + p.get("b", 0)
+        if "heap" in p:
+            return p["heap"]
+        for name, key in (("gameStack", "stack"), ("pcScratchpad", "scratchpad")):
+            if key in p and name in self.w.regions:
+                return self.w.regions[name][0] + p[key] - w_heap_lo
+        if "v" in p:
+            wv = self.w.by_id.get(p["v"])
+            if wv is None:
+                return None
+            o = self.writer_offset_of(wv["tid"], p.get("p", []))
+            if o is None:
+                return None
+            return wv["addr"] + o + p.get("b", 0) - w_heap_lo
+        if "ro" in p and p["ro"] in self.w.sym_addr:
+            return self.w.sym_addr[p["ro"]] + p.get("o", 0) - w_heap_lo
+        if "str" in p:
+            text = p["str"].encode("latin-1")
+            if "at" in p and p["at"] in self.w.sym_addr:
+                hinted = self.w.sym_addr[p["at"]] + p.get("o", 0)
+                if self.w.string_at(hinted) == text:
+                    return hinted - w_heap_lo
+            a = self.w.string_addr(text)
+            return None if a is None else a - w_heap_lo
+        if "fn" in p:
+            a = self.w.fn_address(p["fn"])
+            return None if a is None else a - w_heap_lo
+        if "raw" in p:
+            return p["raw"] - w_heap_lo
+        return None
+
+    def collect_sprite_tasks(self) -> dict[int, list]:
+        """Map each writer actor heap-relative offset to live BattleSpriteDistanceTask.m30_bytecode pointers."""
+        if self.sprite_tasks is not None:
+            return self.sprite_tasks
+        tasks: dict[int, list] = defaultdict(list)
+
+        def scan_struct(wtid, ev):
+            wtt = self.writer_type(wtid)
+            if not (wtt and wtt.get("k") == "struct" and wtt.get("name") == "BattleSpriteDistanceTask"):
+                return
+            if not isinstance(ev, dict):
+                return
+            seen = set()
+            k_act = k_bc = None
+            for f in wtt["fields"]:
+                k = Encoder.field_key(None, f, seen)
+                if f["name"] == "m1C_actor":
+                    k_act = k
+                elif f["name"] == "m30_bytecode":
+                    k_bc = k
+            if not (k_act and k_bc):
+                return
+            act = ev.get(k_act)
+            bc = ev.get(k_bc)
+            if act is None or bc is None:
+                return
+            act_rel = self.writer_pointer_rel(act)
+            if act_rel is not None:
+                tasks[act_rel].append(bc)
+
+        if self.heap is not None:
+            for b in self.heap:
+                rec = b["rec"]
+                if "free" in rec or rec.get("end"):
+                    continue
+                for part in rec.get("parts", []):
+                    t = part.get("t")
+                    if isinstance(t, dict) and t.get("tid") is not None:
+                        wtid = t["tid"]
+                        wtt = self.writer_type(wtid)
+                        if wtt and wtt.get("name") == "BattleSpriteDistanceTask":
+                            for ev in part.get("v", []):
+                                scan_struct(wtid, ev)
+        if self.doc is not None and self.w is not None:
+            for r in self.doc.get("records", []):
+                if "part" in r or "arena" in r:
+                    continue
+                wv = self.w.by_id.get(r.get("id"))
+                if wv is not None:
+                    scan_struct(wv["tid"], r.get("v"))
+        self.sprite_tasks = tasks
+        return tasks
+
+    def relocate_sprite_stack(self, t, tid, val, buf, off, wt, w_rel=None):
+        """Relocate 24-bit return addresses in SpriteActorCore.m8E_stack when bytecode moves relative to heapArena."""
+        by_name = {f["name"]: f for f in t["fields"]}
+        f_bc = by_name.get("m64_spriteByteCode")
+        f_sp = by_name.get("m8C_stackPosition")
+        f_st = by_name.get("m8E_stack")
+        if not (f_bc and f_sp and f_st):
+            return
+        if self.s.size(f_bc["type"]) != 8 or self.s.size(f_sp["type"]) != 1 or self.s.size(f_st["type"]) != 16:
+            return
+        if (off + f_bc["off"] + 8 > len(buf) or off + f_sp["off"] + 1 > len(buf) or
+                off + f_st["off"] + 16 > len(buf)):
+            return
+        raw_sp = buf[off + f_sp["off"]]
+        sp = raw_sp - 256 if raw_sp >= 128 else raw_sp
+        if sp == 16:
+            return
+        seen = set()
+        key_bc = None
+        for f in t["fields"]:
+            k = Encoder.field_key(None, f, seen)
+            if f["name"] == "m64_spriteByteCode":
+                key_bc = k
+                break
+        R = self.rules
+        src_bc = R.field_source(tid, wt, key_bc) if R is not None else key_bc
+        has_bc = (src_bc is not None and src_bc in val and val[src_bc] is not None)
+        bc_canon = val[src_bc] if has_bc else None
+        task_bcs = []
+        if not has_bc:
+            if w_rel is None:
+                return
+            task_bcs = self.collect_sprite_tasks().get(w_rel, [])
+            if not task_bcs:
+                return
+        if "heapArena" not in self.w.regions or "heapArena" not in self.s.regions:
+            raise SystemExit("statecanon: cannot relocate a sprite animation stack without heapArena")
+        if has_bc:
+            primary_canon = bc_canon
+            new_bc = int.from_bytes(buf[off + f_bc["off"]:off + f_bc["off"] + 8], "little")
+            if new_bc == 0:
+                raise SystemExit("statecanon: sprite animation stack cannot be relocated without its bytecode pointer")
+        else:
+            primary_canon = task_bcs[0]
+            new_bc = self.pointer(primary_canon)
+            if new_bc == 0:
+                raise SystemExit("statecanon: sprite animation stack cannot be relocated without its task bytecode pointer")
+        w_rel_bc = self.writer_pointer_rel(primary_canon)
+        r_rel = new_bc - self.s.regions["heapArena"][0]
+        if w_rel_bc is not None and ((r_rel - w_rel_bc) & 0xFFFFFF) == 0:
+            return
+        if not (0 <= sp <= 16):
+            raise SystemExit(f"statecanon: sprite animation stack has an invalid stack pointer ({sp})")
+        if not (isinstance(primary_canon, dict) and "hb" in primary_canon and "pt" in primary_canon and
+                "o" in primary_canon and self.heap is not None and 0 <= primary_canon["hb"] < len(self.heap)):
+            raise SystemExit("statecanon: sprite animation bytecode moved outside raw heap bytes and its stack cannot be relocated")
+        b = self.heap[primary_canon["hb"]]
+        rec = b["rec"]
+        pt = primary_canon["pt"]
+        if "free" in rec or rec.get("end") or not (0 <= pt < len(rec.get("parts", []))):
+            raise SystemExit("statecanon: sprite animation bytecode is not in raw heap bytes and its stack cannot be relocated")
+        part = rec["parts"][pt]
+        if "x" not in part:
+            raise SystemExit("statecanon: sprite animation bytecode is not in raw heap bytes and its stack cannot be relocated")
+        mem = bytes.fromhex(part["x"])
+        base_lo = b["w_off"] + b["w_parts"][pt][0]
+        part_hi = base_lo + len(mem)
+        starts = [primary_canon["o"]] if has_bc else []
+        first_task_start = len(starts)
+        if w_rel is not None:
+            task_bcs = self.collect_sprite_tasks().get(w_rel, [])
+            for tbc in task_bcs:
+                t_rel = self.writer_pointer_rel(tbc)
+                if t_rel is None or not (base_lo <= t_rel < part_hi):
+                    raise SystemExit("statecanon: sprite animation task bytecode lies outside the actor's bytecode block")
+                toff = t_rel - base_lo
+                if toff not in starts[first_task_start:]:
+                    starts.append(toff)
+        delta = (r_rel - w_rel_bc) & 0xFFFFFF
+        st_off = off + f_st["off"]
+        st = buf[st_off:st_off + 16]
+        memo = self.sprite_memos.setdefault((primary_canon["hb"], pt), {})
+        ret_slots, why = analyze_sprite_stack(mem, base_lo, len(mem), starts, first_task_start, sp, st, memo)
+        if why is not None:
+            raise SystemExit(f"statecanon: sprite animation stack cannot be relocated: {why}")
+        for s in ret_slots:
+            v = st[s] | (st[s + 1] << 8) | (st[s + 2] << 16)
+            v = (v + delta) & 0xFFFFFF
+            buf[st_off + s] = v & 0xFF
+            buf[st_off + s + 1] = (v >> 8) & 0xFF
+            buf[st_off + s + 2] = (v >> 16) & 0xFF
+
     def offset_of(self, tid, path, wtid=None):
         """A field path's offset from a value of type tid; the path's keys are the writer's, of its type wtid
         (followed alongside: a renamed member's key by the rules)."""
@@ -1215,6 +1557,22 @@ class Decoder:
                 tid = hit["type"]; wtid = wf["type"] if wf else None
         return off
 
+    def shrunk_free_oob(self, p) -> bool:
+        """True when a block-offset pointer falls past the end of a free heap block that shrank."""
+        if (self.w is None or not isinstance(p, dict) or "hb" not in p or "pt" in p or
+                self.heap is None or not (0 <= p["hb"] < len(self.heap))):
+            return False
+        b = self.heap[p["hb"]]
+        rec = b["rec"]
+        if "free" not in rec or b.get("end") or b["size"] >= rec["free"]:
+            return False
+        o = p.get("o", 0)
+        if o < 0 or o < b["size"]:
+            return False
+        if self.allow_first and p["hb"] == 0 and o == 0:
+            return False
+        return True
+
     def pointer(self, p):
         if p is None:
             return 0
@@ -1228,6 +1586,9 @@ class Decoder:
                 return 0
             b = blocks[p[key]]
             if "pt" not in p:
+                if self.shrunk_free_oob(p):
+                    self.warn["pointer into freed memory that shrank (not carried)"] += 1
+                    return 0
                 return b["data"] + p.get("o", 0)
             if p["pt"] >= len(b.get("parts", [])):
                 self.warn["pointer into a heap part not in the state"] += 1
@@ -1295,7 +1656,7 @@ class Decoder:
         to pc:gpu/libgpu.c:terminator names a zero-word end packet. Keep the reader's address by identity as usual."""
         if p == "end":
             return end
-        if self.w is not None and p is not None and "raw" in p:
+        if self.w is not None and p is not None and ("raw" in p or self.shrunk_free_oob(p)):
             self.warn["link to nothing known (the list ends there)"] += 1
             return end
         return self.pointer(p) & end
@@ -1331,7 +1692,7 @@ class Decoder:
             return "data pointer to a function (not carried)"
         return None
 
-    def put(self, tid, val, buf, off, wt=None):
+    def put(self, tid, val, buf, off, wt=None, w_rel=None):
         """The reader's bytes of a canonical value at off of buf, as type tid. wt: the writer's type of the value
         (a conversion's: Decoder(writer=...)): a value of another kind is carried by its bytes or left out."""
         t = self.s.types.get(tid)
@@ -1382,8 +1743,10 @@ class Decoder:
             else:
                 es = self.s.size(t["of"])
                 wof = wtt.get("of") if wtt is not None and wtt.get("k") == "arr" else None
+                w_es = self.w.size(wof) if (w_rel is not None and self.w is not None and wof is not None) else None
                 for i, e in enumerate(val[:t["n"]]):
-                    self.put(t["of"], e, buf, off + i * es, wof)
+                    self.put(t["of"], e, buf, off + i * es, wof,
+                             w_rel + i * w_es if w_es is not None else None)
         elif k == "struct":
             seen = set()
             if "pad" in val:  # the saving build's bytes outside every field, where this build has the same layout
@@ -1415,6 +1778,17 @@ class Decoder:
                             self.applied["values mapped by a state rule"] += 1
                     if (tid, key) in R.hashes and isinstance(child, int) and 0 <= child <= 0xFFFFFFFF:
                         child = self.remap_hash(child)
+                if (self.w is not None and tid == self.native_mapping and key == "pc:nativeSize" and
+                        isinstance(child, int) and child > 0):
+                    native = val.get("pc:native")
+                    if (isinstance(native, dict) and "hb" in native and self.heap is not None and
+                            0 <= native["hb"] < len(self.heap)):
+                        k = native["hb"]
+                        block = self.heap[k]
+                        rec = block["rec"]
+                        if ("free" not in rec and not rec.get("end") and child <= rec["size"] and
+                                self.writer_pointer_rel(native) == block["w_off"]):
+                            child = self.map_native_size(k, child)
                 if f.get("bits") is not None:
                     if self.w is not None and not isinstance(child, int):
                         self.warn["value of another type in the state (not carried)"] += 1
@@ -1442,13 +1816,17 @@ class Decoder:
                         if sel != v["sel"]:
                             self.applied["renamed by a state rule"] += 1
                         wv = next((m for m in (self.writer_type(cwt) or {}).get("fields", []) if m["name"] == v["sel"]), None)
-                        self.put(view["type"], v["v"], buf, off + f["off"] + view["off"], wv["type"] if wv else None)
+                        cw_rel = (w_rel + wf[src]["off"]) if (w_rel is not None and src in wf) else None
+                        self.put(view["type"], v["v"], buf, off + f["off"] + view["off"], wv["type"] if wv else None, cw_rel)
                     continue
                 if cwt is not None and f.get("retail") is not None and bytes_differ(self.w, cwt, self.s, f["type"]) and \
                         self.retail_carry(f, val, wt, buf, off):
                     continue
-                if self.put(f["type"], child, buf, off + f["off"], cwt) is False:
+                cw_rel = (w_rel + wf[src]["off"]) if (w_rel is not None and src in wf) else None
+                if self.put(f["type"], child, buf, off + f["off"], cwt, cw_rel) is False:
                     self.field_lost(tid, wt, key, f, buf, off, "type")
+            if self.w is not None and t.get("name") == "SpriteActorCore":
+                self.relocate_sprite_stack(t, tid, val, buf, off, wt, w_rel)
         elif k == "union" and isinstance(val, dict) and "u" in val:
             wv = {f["name"]: f for f in (wtt or {}).get("fields", [])} if wtt is not None else {}
             for f in union_views(self.s, t):  # least typed first: the fully typed view writes last
@@ -1458,7 +1836,7 @@ class Decoder:
                     continue
                 if name != f["name"]:
                     self.applied["renamed by a state rule"] += 1
-                self.put(f["type"], val["u"][name], buf, off + f["off"], wv[name]["type"] if name in wv else None)
+                self.put(f["type"], val["u"][name], buf, off + f["off"], wv[name]["type"] if name in wv else None, w_rel)
         else:
             b = bytes.fromhex(val["x"]); n = min(len(b), t["size"]); buf[off:off + n] = b[:n]
         return None
@@ -1706,8 +2084,15 @@ def put_variable(dec: "Decoder", v: dict, r: dict, wid: str, buf, off: int) -> N
             and plain(dec.w, wt) and plain(dec.s, v["tid"]):
         dec.carry_bytes(v["tid"], val, buf, off, wt)  # a game variable's PS1 bytes
         return
-    if dec.put(v["tid"], val, buf, off, wt) is False:
-        var_lost(dec, v, buf, off, "type")
+    dec.allow_first = v["name"] == "heapFirstBlockData"
+    w_rel = None
+    if wv is not None and dec.w is not None and "heapArena" in dec.w.regions:
+        w_rel = wv["addr"] - dec.w.regions["heapArena"][0]
+    try:
+        if dec.put(v["tid"], val, buf, off, wt, w_rel) is False:
+            var_lost(dec, v, buf, off, "type")
+    finally:
+        dec.allow_first = False
 
 
 def chunk_records(records, key: str) -> dict:
@@ -1736,21 +2121,25 @@ def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
     rules = Rules(writer.rules, schema.rules) if writer is not None else None
     dec = Decoder(schema, writer, rules)
     dec.stackless = stackless
+    dec.doc = doc
     if rules is not None and rules.unknown:
         dec.warn["state rule this build cannot read (ignored)"] += rules.unknown
     R = dec.rules
     by_id = {r["id"]: r for r in doc["records"] if "part" not in r}
     by_part = chunk_records((r for r in doc["records"] if "part" in r), "part")
     raws = chunk_records(doc["raw"], "tag")
+    chunks = sc.chunks(tbody)
     if doc.get("heap"):
-        decode_heap_layout(doc["heap"], schema, dec)
+        capacity = next((n for tag, _, n in chunks if tag == "mem.heap"), None)
+        decode_heap_layout(doc["heap"], schema, dec, capacity)
     for r in doc["records"]:
         rid = R.var_target(r["id"]) if R is not None and "arena" in r else r["id"]
         if "arena" in r and rid in schema.by_id:
-            decode_arena_layout(r["arena"], schema, schema.by_id[rid], dec)
+            w_var = writer.by_id.get(r["id"]) if writer is not None else None
+            decode_arena_layout(r["arena"], schema, schema.by_id[rid], dec, w_var)
     out = bytearray()
     occurrences = Counter()
-    for tag, at, size in sc.chunks(tbody):
+    for tag, at, size in chunks:
         occurrence = occurrences[tag]
         occurrences[tag] += 1
         if stackless and tag in STACK_CHUNKS:  # no frames: stack.sp 0 says so (savestate.c memoryRegions)
@@ -2626,24 +3015,430 @@ def part_size(schema: Schema, part: dict, dec: "Decoder", tid=None) -> tuple[int
     return o, eo
 
 
-def decode_heap_layout(h: dict, schema: Schema, dec: "Decoder") -> None:
+def sprite_op_len(op: int) -> int:
+    if op < 0xA0:
+        return 1
+    if op == 0xBE:
+        return 3
+    if op < 0xC8:
+        return 2
+    if op < 0xF1:
+        return 3
+    return 4
+
+
+def sprite_callee_returns(mem: bytes, length: int, entry: int, memo: dict, depth: int = 0) -> int:
+    """2: does not return; 3: may return cleanly at net stack delta 0; 4: ambiguous / out of bounds / unbalanced."""
+    if depth > 8 or not (0 <= entry < length):
+        return 4
+    if entry in memo:
+        return 4 if memo[entry] == 1 else memo[entry]
+    if len(memo) >= 256:
+        return 4
+    memo[entry] = 1
+    work = [(entry, 0)]
+    seen = set()
+    can_ret = False
+    amb = False
+    while work and not amb:
+        pc, d = work.pop()
+        if not (0 <= pc < length):
+            amb = True
+            break
+        if (pc, d) in seen:
+            continue
+        if len(seen) >= 4096:
+            amb = True
+            break
+        seen.add((pc, d))
+        op = mem[pc]
+        n = sprite_op_len(op)
+        if pc + n > length:
+            amb = True
+            break
+        if op < 0x80 or op == 0xBE:
+            work.append((pc + n, d))
+        elif op in (0x80, 0x81, 0x82, 0x8E, 0x8F):
+            continue
+        elif op == 0x85:
+            if d == 0:
+                can_ret = True
+            else:
+                amb = True
+        elif op in (0xE1, 0xD4):
+            work.append((pc + struct.unpack_from("<h", mem, pc + 1)[0], d))
+        elif op == 0xFA:
+            work.append((pc + struct.unpack_from("<h", mem, pc + 2)[0], d))
+            work.append((pc + 4, d))
+        elif op in (0xF8, 0xFB):
+            work.append((pc + struct.unpack_from("<h", mem, pc + 1)[0], d))
+            work.append((pc + 4, d))
+        elif op == 0xB4:
+            if d - 1 < -16:
+                amb = True
+            else:
+                work.append((pc + 2, d - 1))
+        elif op == 0xB8:
+            nd = d - struct.unpack_from("<b", mem, pc + 1)[0]
+            if nd > 0 or nd < -16:
+                amb = True
+            else:
+                work.append((pc + 2, nd))
+        elif op == 0xE4:
+            work.append((pc + struct.unpack_from("<h", mem, pc + 1)[0], d))
+            if d + 1 > 0:
+                amb = True
+            else:
+                work.append((pc + 3, d + 1))
+        elif op == 0xE2:
+            sub = sprite_callee_returns(mem, length, pc + struct.unpack_from("<h", mem, pc + 1)[0], memo, depth + 1)
+            if sub == 4:
+                amb = True
+            elif sub == 3:
+                work.append((pc + 3, d))
+        elif op == 0xC8:
+            subop = mem[pc + 1]
+            if subop == 0xB4:
+                if d - 1 < -16:
+                    amb = True
+                else:
+                    work.append((pc + 3, d - 1))
+            elif subop == 0xB8:
+                amb = True
+            else:
+                work.append((pc + 3, d))
+        else:
+            work.append((pc + n, d))
+    memo[entry] = 4 if amb else (3 if can_ret else 2)
+    return memo[entry]
+
+
+def sprite_mark_sub3(role: list[int], cur: int, pop: int, arg: int) -> str | None:
+    if arg & 0x80:
+        return None
+    idx = cur + arg
+    if pop <= idx < 16:
+        if role[idx] and role[idx] != 1:
+            return "animation stack slot role conflict"
+        role[idx] = 1
+    return None
+
+
+def analyze_sprite_stack(mem: bytes, base_lo: int, length: int, start_offs, first_task_start: int, sp: int, stack,
+                         memo: dict | None = None):
+    """Forward CFG walk on sprite bytecode bytes mem[0..length) at heap offset base_lo.
+    start_offs[first_task_start:] are live BattleSpriteDistanceTask continuations that may fire at sp.
+    Returns (sorted_return_slots, None) or ([], reason)."""
+    if sp == 16:
+        return [], None
+    if not (0 <= sp <= 16):
+        return [], "invalid stack pointer"
+    role = [0] * 16  # 0=unknown, 1=data, 2=ret0, 3=ret1, 4=ret2
+    seen: dict[tuple[int, int, int], int] = {}
+    st_pc: list[int] = []
+    st_cur: list[int] = []
+    st_pop: list[int] = []
+    out_edges: list[list[int]] = []
+    is_stop: list[bool] = []
+    work: list[int] = []
+    ret_slots: set[int] = set()
+    if memo is None:
+        memo = {}
+
+    def add_state(pc: int, cur: int, pop: int) -> tuple[int, str | None]:
+        if not (0 <= pc < length):
+            return -1, "bytecode pointer outside block"
+        key = (pc, cur, pop)
+        if key in seen:
+            return seen[key], None
+        if len(seen) >= 8192:
+            return -1, "bytecode step limit exceeded"
+        uid = len(seen)
+        seen[key] = uid
+        st_pc.append(pc)
+        st_cur.append(cur)
+        st_pop.append(pop)
+        out_edges.append([])
+        is_stop.append(False)
+        work.append(uid)
+        return uid, None
+
+    start_ids: list[int] = []
+    for o in start_offs:
+        sid, err = add_state(o, sp, sp)
+        if err is not None:
+            return [], err
+        start_ids.append(sid)
+
+    while work:
+        uid = work.pop()
+        pc, cur, pop = st_pc[uid], st_cur[uid], st_pop[uid]
+        op = mem[pc]
+        n = sprite_op_len(op)
+        if pc + n > length:
+            return [], "opcode crosses block end"
+
+        def push_s(npc: int, nsp: int, npop: int) -> str | None:
+            vid, err = add_state(npc, nsp, npop)
+            if err is not None:
+                return err
+            out_edges[uid].append(vid)
+            return None
+
+        if op < 0x80 or op == 0xBE:
+            err = push_s(pc + n, cur, pop)
+            if err:
+                return [], err
+        elif op in (0x80, 0x81, 0x82, 0x8E, 0x8F):
+            is_stop[uid] = True
+        elif op == 0x85:
+            if cur < pop:
+                return [], "return reads bytes pushed after save"
+            if cur + 3 > 16:
+                return [], "return underflows animation stack"
+            low24 = stack[cur] | (stack[cur + 1] << 8) | (stack[cur + 2] << 16)
+            addr = base_lo + pc
+            p = (addr & ~0xFFFFFF) | low24
+            diff = p - addr
+            if diff > 0x800000:
+                p -= 0x1000000
+            elif diff < -0x800000:
+                p += 0x1000000
+            ret_off = p - base_lo
+            if not (3 <= ret_off < length) or mem[ret_off - 3] != 0xE2:
+                return [], "return address does not follow 0xE2 inside the bytecode block"
+            call_tgt = (ret_off - 3) + struct.unpack_from("<h", mem, ret_off - 2)[0]
+            if not (0 <= call_tgt < length):
+                return [], "return site call target lies outside the bytecode block"
+            for j, tag in enumerate((2, 3, 4)):
+                if role[cur + j] and role[cur + j] != tag:
+                    return [], "animation stack slot role conflict"
+                role[cur + j] = tag
+            ret_slots.add(cur)
+            err = push_s(ret_off, cur + 3, cur + 3)
+            if err:
+                return [], err
+        elif op in (0xE1, 0xD4):
+            err = push_s(pc + struct.unpack_from("<h", mem, pc + 1)[0], cur, pop)
+            if err:
+                return [], err
+        elif op == 0xFA:
+            err = sprite_mark_sub3(role, cur, pop, mem[pc + 1])
+            if err:
+                return [], err
+            err = push_s(pc + struct.unpack_from("<h", mem, pc + 2)[0], cur, pop) or push_s(pc + 4, cur, pop)
+            if err:
+                return [], err
+        elif op in (0xF8, 0xFB):
+            err = push_s(pc + struct.unpack_from("<h", mem, pc + 1)[0], cur, pop) or push_s(pc + 4, cur, pop)
+            if err:
+                return [], err
+        elif op == 0xB4:
+            if cur - 1 < 0:
+                return [], "animation stack overflow"
+            err = push_s(pc + 2, cur - 1, pop)
+            if err:
+                return [], err
+        elif op == 0xB8:
+            nsp = cur - struct.unpack_from("<b", mem, pc + 1)[0]
+            if not (0 <= nsp <= 16):
+                return [], "animation stack out of bounds"
+            npop = max(pop, nsp)
+            for s in range(pop, npop):
+                if role[s] and role[s] != 1:
+                    return [], "animation stack slot role conflict"
+                role[s] = 1
+            err = push_s(pc + 2, nsp, npop)
+            if err:
+                return [], err
+        elif op == 0xE4:
+            if cur >= 16:
+                return [], "loop counter underflows animation stack"
+            if cur >= pop:
+                if role[cur] and role[cur] != 1:
+                    return [], "animation stack slot role conflict"
+                role[cur] = 1
+            err = (push_s(pc + struct.unpack_from("<h", mem, pc + 1)[0], cur, pop) or
+                   push_s(pc + 3, cur + 1, max(pop, cur + 1)))
+            if err:
+                return [], err
+        elif op == 0xE2:
+            sub = sprite_callee_returns(mem, length, pc + struct.unpack_from("<h", mem, pc + 1)[0], memo)
+            if sub == 4:
+                return [], "ambiguous nested subroutine"
+            if sub == 3:
+                err = push_s(pc + 3, cur, pop)
+                if err:
+                    return [], err
+        elif op == 0xC8:
+            subop = mem[pc + 1]
+            arg = mem[pc + 2]
+            if subop == 0xB8:
+                return [], "dynamic stack adjustment in bytecode"
+            err = sprite_mark_sub3(role, cur, pop, arg)
+            if err:
+                return [], err
+            if subop in (0xDB, 0xDC, 0xE6) and not (arg & 0x80) and arg < 0x7F:
+                err = sprite_mark_sub3(role, cur, pop, arg + 1)
+                if err:
+                    return [], err
+            if subop == 0xB4:
+                if cur - 1 < 0:
+                    return [], "animation stack overflow"
+                err = push_s(pc + 3, cur - 1, pop)
+            else:
+                err = push_s(pc + 3, cur, pop)
+            if err:
+                return [], err
+        else:
+            if op == 0xE8:
+                err = sprite_mark_sub3(role, cur, pop, mem[pc + 2])
+                if err:
+                    return [], err
+            elif op in (0xD0, 0xD1, 0xD2, 0xD3, 0xD5, 0xDD, 0xDE):
+                err = sprite_mark_sub3(role, cur, pop, mem[pc + 1]) or sprite_mark_sub3(role, cur, pop, mem[pc + 2])
+                if err:
+                    return [], err
+            elif op in (0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xDF, 0xE5):
+                err = sprite_mark_sub3(role, cur, pop, mem[pc + 1])
+                if err:
+                    return [], err
+            elif op in (0xDB, 0xDC, 0xE6):
+                arg = mem[pc + 1]
+                err = sprite_mark_sub3(role, cur, pop, arg)
+                if err:
+                    return [], err
+                if not (arg & 0x80) and arg < 0x7F:
+                    err = sprite_mark_sub3(role, cur, pop, arg + 1)
+                    if err:
+                        return [], err
+            err = push_s(pc + n, cur, pop)
+            if err:
+                return [], err
+
+    if any(role[s] == 0 for s in range(sp, 16)):
+        nseen = len(seen)
+        rev: list[list[int]] = [[] for _ in range(nseen)]
+        for u, nxts in enumerate(out_edges):
+            for v in nxts:
+                rev[v].append(u)
+        can_stop = list(is_stop)
+        q = [u for u in range(nseen) if can_stop[u]]
+        qh = 0
+        while qh < len(q):
+            v = q[qh]; qh += 1
+            for u in rev[v]:
+                if not can_stop[u]:
+                    can_stop[u] = True
+                    q.append(u)
+        if any(can_stop[sid] for sid in start_ids[first_task_start:]):
+            for u in range(nseen):
+                if not can_stop[u] and st_cur[u] == sp and st_pop[u] == sp:
+                    can_stop[u] = True
+                    q.append(u)
+            while qh < len(q):
+                v = q[qh]; qh += 1
+                for u in rev[v]:
+                    if not can_stop[u]:
+                        can_stop[u] = True
+                        q.append(u)
+        if not all(can_stop):
+            return [], "unread animation stack entry in non-terminating bytecode"
+    return sorted(ret_slots), None
+
+
+def writer_part_layout(part: dict, w: Schema) -> tuple[int, list[int]]:
+    """A part's size and element offsets in the writer's schema."""
+    if "x" in part:
+        return len(part["x"]) // 2, []
+    t = part["t"]
+    if t in ("ptrs", "otags"):
+        return 8 * len(part["v"]), []
+    if t == "prims":
+        return part["size"], []
+    if "upto" in part:
+        return part["size"], [0]
+    tid = t.get("tid") if isinstance(t, dict) else None
+    if tid is None or tid not in w.types:
+        return part.get("size", 0), []
+    eo, o = [], 0
+    cr = counted_rule(w, tid) if part.get("counted") else None
+    key = array_key(w, tid, cr[1]) if cr else None
+    for v in part["v"]:
+        eo.append(o)
+        if cr:
+            a = cr[1]
+            av = v.get(key) if key is not None else None
+            if isinstance(av, list):
+                n = len(av)
+            elif isinstance(av, dict) and "x" in av and av.get("w"):
+                n = len(bytes.fromhex(av["x"])) // av["w"]
+            else:
+                n = 0
+            o += a["off"] + n * w.size(w.types[a["type"]]["of"])
+        else:
+            o += w.size(tid)
+    return o, eo
+
+
+def decode_heap_layout(h: dict, schema: Schema, dec: "Decoder", capacity: int | None = None) -> None:
     """Where each block goes in this build: in order from the same start, each live one sized by this build's
     types (a struct array's elements may have grown; whole grains, as allocateHeap rounds, and what a cut left over
-    them: shrinkAllocation cuts at a multiple of 4, and the places behind keep theirs), free ones as they were."""
-    heap_lo = schema.regions["heapArena"][0]
+    them: shrinkAllocation cuts at a multiple of 4), free ones as they were unless the end would no longer fit."""
+    heap_lo, heap_hi = schema.regions["heapArena"]
+    if capacity is None:
+        capacity = heap_hi - heap_lo
+    if dec.w is not None:
+        table = schema.by_name.get("retailHeap")
+        rows = field_named(schema, table["tid"], "mappings") if table else None
+        if rows:
+            dec.native_mapping = schema.types[rows["type"]].get("of")
     data = heap_lo + h["first"]
+    w_off = h["first"]
     layout = []
+    grew = False
     for rec in h["blocks"]:
         if rec.get("end"):
-            layout.append({"data": data, "size": 0, "end": True, "rec": rec}); break
+            layout.append({"data": data, "size": 0, "end": True, "rec": rec, "w_off": w_off}); break
         if "free" in rec:
-            size = rec["free"]; parts = []
+            size = rec["free"]; parts = []; w_parts = []
+            w_size = rec["free"]
         else:
             parts, o = layout_parts(schema, rec["parts"], dec)
+            w_parts = []
+            if dec.w is not None:
+                wo = 0
+                for wp in rec["parts"]:
+                    wsz, weo = writer_part_layout(wp, dec.w)
+                    w_parts.append((wo, wsz, weo))
+                    wo += wsz
             size = ((o + HEAP_HEADER - 1) & ~(HEAP_HEADER - 1)) + rec["size"] % 8 if o != rec["size"] else o
-        layout.append({"data": data, "size": size, "parts": parts, "rec": rec})
+            w_size = rec["size"]
+        layout.append({"data": data, "size": size, "parts": parts, "rec": rec, "w_off": w_off, "w_parts": w_parts})
+        if size > w_size:
+            grew = True
         data += size + HEAP_HEADER
+        w_off += w_size + HEAP_HEADER
     dec.heap = layout
+    if not grew or not layout[-1].get("end") or data - heap_lo <= capacity:
+        return
+
+    # Keep the block indices and headers. Use the four-byte remainders of cut blocks last.
+    needed = data - heap_lo - (capacity & ~7)
+    for step in (8, 4):
+        for block in reversed(layout):
+            if "free" in block["rec"]:
+                take = min(needed, block["size"] // step * step)
+                block["size"] -= take
+                needed -= take
+            if not needed:
+                break
+    if needed:
+        return  # decode_heap will report the block that does not fit
+    data = heap_lo + h["first"]
+    for block in layout:
+        block["data"] = data
+        data += block["size"] + HEAP_HEADER
 
 
 def counted_source(dec: "Decoder", tid, wt):
@@ -2656,20 +3451,20 @@ def counted_source(dec: "Decoder", tid, wt):
     return cr, (dec.rules.field_source(tid, wt, key) if dec.rules is not None else key)
 
 
-def put_element(dec: "Decoder", tid, v, buf, off, counted, wt=None):
+def put_element(dec: "Decoder", tid, v, buf, off, counted, wt=None, w_rel=None):
     """One struct element of a part (wt: the writer's type of it). A counted array the reader does not count, or
     the state does not hold as an array, leaves the element's own members only (warned)."""
     if counted:
         cs = counted_source(dec, tid, wt)
         if cs is None:
             dec.warn["counted array not counted in this build (its elements left out)"] += 1
-            dec.put(tid, v, buf, off, wt)
+            dec.put(tid, v, buf, off, wt, w_rel)
             return
         (r, a, _), key = cs
         av = v.get(key) if key is not None else None
         if not (isinstance(av, list) or isinstance(av, dict) and "x" in av):
             dec.warn["counted array not in the state (left zero)"] += 1
-            dec.put(tid, v, buf, off, wt)
+            dec.put(tid, v, buf, off, wt, w_rel)
             return
         of = dec.s.types[a["type"]]["of"]; es = dec.s.size(of); base = off + a["off"]
         w = av.get("w") if isinstance(av, dict) else None
@@ -2683,16 +3478,19 @@ def put_element(dec: "Decoder", tid, v, buf, off, counted, wt=None):
             first[key] = {"x": av["x"][:2 * es], "w": es}
         else:
             first[key] = av[:1]
-        dec.put(tid, first, buf, off, wt)
+        dec.put(tid, first, buf, off, wt, w_rel)
         if isinstance(av, dict):
             b = bytes.fromhex(av["x"]); buf[base:base + len(b)] = b
         else:
             wcr = counted_rule(dec.w, wt) if dec.w is not None and wt is not None else None
             wof = dec.w.types.get(wcr[1]["type"], {}).get("of") if wcr is not None else None
+            w_es = dec.w.size(wof) if (w_rel is not None and dec.w is not None and wof is not None) else None
+            w_arr_off = wcr[1]["off"] if wcr is not None else None
             for j, e in enumerate(av):
-                dec.put(of, e, buf, base + j * es, wof)
+                cw = (w_rel + w_arr_off + j * w_es) if (w_rel is not None and w_arr_off is not None and w_es is not None) else None
+                dec.put(of, e, buf, base + j * es, wof, cw)
         return
-    dec.put(tid, v, buf, off, wt)
+    dec.put(tid, v, buf, off, wt, w_rel)
 
 
 def decode_heap(h: dict, schema: Schema, dec: "Decoder", heap_size: int) -> bytearray:
@@ -2728,14 +3526,14 @@ def decode_heap(h: dict, schema: Schema, dec: "Decoder", heap_size: int) -> byte
         bits = (rec["u"] << 21) | (rec["pin"] << 25) | (rec["ty"] << 26)
         buf[hdr + 8:hdr + 12] = bits.to_bytes(4, "little")
         buf[hdr + 12:hdr + 16] = dec.remap_hash(rec.get("pct", 0)).to_bytes(4, "little")
-        put_parts(dec, rec["parts"], b["parts"], buf, b["data"] - heap_lo)
+        put_parts(dec, rec["parts"], b["parts"], buf, b["data"] - heap_lo, b.get("w_off"), b.get("w_parts"))
     return buf
 
 
-def put_parts(dec: "Decoder", parts: list, layout: list, buf, base: int) -> None:
+def put_parts(dec: "Decoder", parts: list, layout: list, buf, base: int, w_base=None, w_parts=None) -> None:
     """A block's typed parts (encode_part) at base, where this build lays them out (part_size)."""
     schema = dec.s
-    for part, lay in zip(parts, layout):
+    for pi, (part, lay) in enumerate(zip(parts, layout)):
         off = base + lay["off"]
         if "x" in part:
             x = bytes.fromhex(part["x"]); buf[off:off + len(x)] = x; continue
@@ -2751,12 +3549,15 @@ def put_parts(dec: "Decoder", parts: list, layout: list, buf, base: int) -> None
         elif lay.get("tid") is not None:
             tid = lay["tid"]
             wt = t.get("tid") if dec.w is not None else None  # (the writer's type of the part)
+            wp_off, _, wp_eo = w_parts[pi] if (w_base is not None and w_parts and pi < len(w_parts)) else (None, 0, [])
             if "upto" in part:
-                tmp = bytearray(schema.size(tid)); dec.put(tid, part["v"][0], tmp, 0, wt)
+                tmp = bytearray(schema.size(tid))
+                dec.put(tid, part["v"][0], tmp, 0, wt, w_base + wp_off if wp_off is not None else None)
                 buf[off:off + lay["size"]] = tmp[:lay["size"]]
                 continue
-            for e, v in zip(lay["eo"], part["v"]):
-                put_element(dec, tid, v, buf, off + e, part.get("counted"), wt)
+            for ei, (e, v) in enumerate(zip(lay["eo"], part["v"])):
+                w_el = (w_base + wp_off + wp_eo[ei]) if (wp_off is not None and ei < len(wp_eo)) else None
+                put_element(dec, tid, v, buf, off + e, part.get("counted"), wt, w_el)
 
 
 def layout_parts(schema: Schema, parts: list, dec: "Decoder") -> tuple[list, int]:
@@ -2787,17 +3588,29 @@ def encode_arena(enc: "Encoder", data, off: int) -> dict:
     return {"blocks": out}
 
 
-def decode_arena_layout(arena: dict, schema: Schema, var: dict, dec: "Decoder") -> None:
+def decode_arena_layout(arena: dict, schema: Schema, var: dict, dec: "Decoder", w_var: dict | None = None) -> None:
     """Where the sound arena's blocks go in this build: each after the previous one's end, rounded to 16, and
     the gap it had; sized by this build's types."""
-    blocks = []; prev_end = 0
+    blocks = []; prev_end = 0; w_prev_end = 0
+    w_base = w_var["addr"] if w_var is not None else None
     for j, r in enumerate(arena["blocks"]):
         hdr = 0 if j == 0 else align16(prev_end) + r["gap"]
+        w_hdr = 0 if j == 0 else align16(w_prev_end) + r["gap"]
         parts, size = layout_parts(schema, r["parts"], dec)
         if not r["parts"]:
             size = r["size"]
-        blocks.append({"hdr": hdr, "data": var["addr"] + hdr + ARENA_HEADER, "size": size, "parts": parts, "rec": r})
+        w_parts = []
+        if dec.w is not None:
+            wo = 0
+            for part in r["parts"]:
+                wsz, weo = writer_part_layout(part, dec.w)
+                w_parts.append((wo, wsz, weo))
+                wo += wsz
+        w_data = (w_base + w_hdr + ARENA_HEADER) if w_base is not None else None
+        blocks.append({"hdr": hdr, "data": var["addr"] + hdr + ARENA_HEADER, "size": size, "parts": parts, "rec": r,
+                       "w_data": w_data, "w_parts": w_parts})
         prev_end = hdr + ARENA_HEADER + size
+        w_prev_end = w_hdr + ARENA_HEADER + r["size"]
     dec.arena = {"blocks": blocks, "base": var["addr"], "lo": [b["data"] for b in blocks]}
 
 

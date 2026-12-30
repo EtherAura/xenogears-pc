@@ -40,12 +40,19 @@ int pcFirstPersonActive(void);
 int pcFirstPersonFixedRoom(int field);
 void pcFirstPersonMouse(float dx, float dy);
 int pcFirstPersonView(VECTOR* eye, VECTOR* at, s16* spriteHeading, int playerControl);
+/* Draw the field's interpolated turn on its arc. dx,dz are the whole native
+ * step of the eye relative to the target, k/n the part already taken. */
+void pcFieldDrawOrbit(VECTOR* eye, const VECTOR* at, double dx, double dz, int k, int n);
 /* The field's drawn view at the eye's and target's full precision (lookAtDivided's math without
- * its whole-unit steps): 1 with m filled and its exact translation in exactT (m->t holds it
- * rounded), or 0 to draw the game's own (XG_PRECISE_CAMERA=0, or a view lookAtDivided could not
+ * its whole-unit steps): 1 with m filled and a precise translation in exactT that keeps the
+ * target centred, or 0 to draw the game's own (XG_PRECISE_CAMERA=0, or a view lookAtDivided could not
  * build either). The Enhanced field draws with it and decides with the game's
  * (f_80072140.c updateFieldEntitiesForView). */
 int pcFieldLookAtPrecise(MATRIX* m, double exactT[3], const VECTOR* eye, const VECTOR* at, const VECTOR* up);
+/* The 60 Hz field's regular object transform before its two rounds of
+ * fixed-point truncation. The delta is for the GTE's display copy alone. */
+int pcFieldObjectView(double view[3][4], const MATRIX* world, const VECTOR* eye, const VECTOR* at, const VECTOR* up);
+void pcFieldObjectDelta(double delta[3][4], const double view[3][4], const MATRIX* object, const MATRIX* projected);
 int pcFreeCameraEnabled(void);  /* settings.ini free_camera (or XG_FREECAM) */
 void pcFreeCameraSet(int on);
 /* Whether the free camera shows this frame (its blend with the game's camera above zero). */

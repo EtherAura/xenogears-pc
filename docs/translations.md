@@ -15,7 +15,7 @@ See also [Perfect Works Build](#perfect-works-build).
    below need US discs. The Chinese patch needs Japanese discs.
 2. On desktop, put the copies beside your originals. In **Discs and
    languages**, keep an original as **Starting disc**. Setup searches
-   three levels down. Under **Game text language**, choose the translation
+   three levels down. Under **Language → Game text language**, choose the translation
    it found or **Another translation...** to enter paths. **Advanced**
    setup also offers **Movie language** and subtitles. In the US game,
    add your Japanese discs to see **Battle voices**.
@@ -143,11 +143,16 @@ is unavailable in online matches.
 
 To **swap the two languages**, hold Select and press Triangle, or press
 Ctrl+T. You can do this between lines too. A note shows the new language.
-The game saves both choices in F1. Press again to swap back. Dialogue
-changes by the next line. Reopen the game menu or start a new battle to
+The game saves both choices in F1. Press again to swap back. When a matching
+line is available, the open dialogue changes in place. Reopen the game
+menu or start a new battle to
 see the new labels. On **Custom**, only the kinds of text that share the
-dialogue's source change. Swapping is also unavailable during an online
-session.
+dialogue's source change. Swapping is unavailable during online play.
+
+**Dialogue backlog** opens in your configured language, even for lines
+you read after swapping. Press Triangle to switch languages in the log
+without changing the current scene. Lines without a translation keep
+their original text.
 
 To change the controls in `settings.ini`, use `text_second_key` and
 `text_second_button` for one line, or `text_swap_key` and `text_swap_button`

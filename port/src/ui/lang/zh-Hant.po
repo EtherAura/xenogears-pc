@@ -582,15 +582,31 @@ msgstr "未知的特效來源"
 msgid "Effect %s unavailable"
 msgstr "特效 %s 無法使用"
 
-#: port/src/main.c
+#: port/src/cd/setup.c
 #, c-format
-msgid "%s was left out: it is a 2048-byte ISO image that does not hold the whole disc. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc: it also keeps all the sound of the movies and cutscenes."
-msgstr "已略過 %s：這是 2048 位元組磁區的 ISO 映像檔，沒有包含整張光碟。請用 Xenogears 光碟製作 .cue/.bin 映像檔（2352 位元組原始磁區），它也會保留影片和劇情場景的全部音訊。"
+msgid "%s: Incomplete 2048-byte ISO. Make a raw CUE/BIN copy (2352 bytes per sector) to keep all the video and sound in movies and cutscenes."
+msgstr "%s：此 ISO 映像檔（每個磁區 2048 位元組）不完整。請用光碟製作原始格式的 CUE/BIN 映像檔（每個磁區 2352 位元組），以完整保留影片和過場動畫的畫面與聲音。"
 
-#: port/src/main.c
+#: port/src/cd/setup.c
 #, c-format
-msgid "%s was left out: it is not Xenogears (it has no Xenogears disc identity)."
-msgstr "已略過 %s：它不是 Xenogears（沒有 Xenogears 光碟識別）。"
+msgid "%s: Not a Xenogears disc. Choose a Xenogears CUE or BIN file."
+msgstr "%s：這不是異度裝甲的光碟。請選擇異度裝甲的 CUE 或 BIN 檔案。"
+
+#: port/src/cd/setup.c
+msgid "Check the CUE sheet and put the BIN files it names beside it."
+msgstr "請檢查 CUE 檔案，並將其中列出的 BIN 檔案放在同一個資料夾內。"
+
+#: port/src/cd/setup.c
+msgid "Cannot read the tracks in this CHD. Make a raw BIN image from your disc."
+msgstr "無法讀取此 CHD 檔案中的軌道。請用光碟製作原始格式的 BIN 映像檔。"
+
+#: port/src/cd/setup.c
+msgid "This image does not contain the selected disc. Choose another disc."
+msgstr "此映像檔中沒有所選的光碟。請選擇其他光碟。"
+
+#: port/src/cd/verify.c
+msgid "Cannot read sector 23 as Mode 2. Make a raw BIN image (2352 bytes per sector) from your disc."
+msgstr "無法以模式 2 讀取第 23 磁區。請用光碟製作原始格式的 BIN 映像檔（每個磁區 2352 位元組）。"
 
 #: port/src/main.c
 #, c-format
@@ -4184,6 +4200,10 @@ msgstr "Stop 鍵"
 msgid "%s is a hotkey: choose another key."
 msgstr "%s 是快速鍵：請選擇其他按鍵。"
 
+#: port/src/ui/sections.cpp
+msgid "Guide is reserved. Choose another button."
+msgstr "Guide 鍵為保留鍵。請選擇其他按鈕。"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "已刪除書籤"
@@ -6774,6 +6794,16 @@ msgstr ""
 "的時間、音訊佇列、緩衝不足，以及資源包解碼。快速鍵：%s（perf_overlay_key）。"
 
 #: port/src/ui/diagnostics.cpp
+#, c-format
+msgid ""
+"Show frame times, CPU, GPU and audio statistics while playing. Hotkey: %s"
+msgstr "在遊戲中顯示每個影格的耗時和 CPU、GPU、音訊統計。快速鍵：%s"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Diagnostics"
+msgstr "診斷"
+
+#: port/src/ui/diagnostics.cpp
 msgid "Performance log"
 msgstr "效能紀錄"
 
@@ -6817,6 +6847,12 @@ msgstr ""
 #: port/src/ui/diagnostics.cpp
 msgid "Diagnostic ZIP"
 msgstr "診斷 ZIP"
+
+#: port/src/ui/diagnostics.cpp
+msgid ""
+"Shift+F2 saves system, settings and performance details locally. No logs "
+"are included."
+msgstr "Shift+F2 將系統、設定和效能資訊儲存在本機，不含記錄檔。"
 
 #: port/src/ui/diagnostics.cpp
 msgid "Field textures"
@@ -7940,9 +7976,8 @@ msgstr "柔和模糊"
 msgid "Soft blur (strong)"
 msgstr "柔和模糊（強）"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Auto (GPU limit)"
-msgstr "自動（GPU 上限）"
+#~ msgid "Auto (GPU limit)"
+#~ msgstr "自動（GPU 上限）"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Fit to display"
@@ -8110,9 +8145,8 @@ msgstr "解析度"
 msgid "Anisotropic filtering"
 msgstr "非等向性過濾"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Auto GPU limit"
-msgstr "自動 GPU 上限"
+#~ msgid "Auto GPU limit"
+#~ msgstr "自動 GPU 上限"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto"
@@ -8138,13 +8172,27 @@ msgstr "影格間休眠"
 msgid "Spin (steady clock)"
 msgstr "空轉（穩定時脈）"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "VSync wait"
-msgstr "垂直同步等待"
+#: port/src/ui/options.cpp
+msgid "CPU wait"
+msgstr "CPU 等待"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Sleep saves power. Spin keeps one CPU core busy for steadier timing."
+msgstr "休眠較省電。空轉會占用一個 CPU 核心，讓影格間隔更穩定。"
+
+#~ msgid "VSync wait"
+#~ msgstr "垂直同步等待"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Display lock"
 msgstr "顯示鎖定"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Matches the game and audio to a display near 59.83 Hz. Smoother motion may "
+"add input lag."
+msgstr "讓遊戲和聲音配合約 59.83 Hz 的螢幕更新率。畫面更流暢，但操作可能稍有延遲。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Lock tolerance"
@@ -8435,21 +8483,17 @@ msgstr "深色模式"
 msgid "Auto-scroll descriptions"
 msgstr "自動捲動說明"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "On the section list"
-msgstr "在分類清單"
+#~ msgid "On the section list"
+#~ msgstr "在分類清單"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Where it was left"
-msgstr "上次離開的位置"
+#~ msgid "Where it was left"
+#~ msgstr "上次離開的位置"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Menu opens"
-msgstr "選單開啟位置"
+#~ msgid "Menu opens"
+#~ msgstr "選單開啟位置"
 
-#: port/src/ui/options.cpp
-msgid "Show menu on startup"
-msgstr "啟動時顯示選單"
+#~ msgid "Show menu on startup"
+#~ msgstr "啟動時顯示選單"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Sprite preload"
@@ -8609,6 +8653,12 @@ msgstr "拍照模式"
 
 #: port/src/ui/options.cpp
 msgid ""
+"Tap Photo or press Select + Circle to pause and take a picture. Photos go "
+"to the gallery."
+msgstr "點選 Photo 或按 Select + ○ 暫停拍照。照片會存到圖庫。"
+
+#: port/src/ui/options.cpp
+msgid ""
 "Tap Photo in the touch pad's top row, or press Select + Circle together on "
 "a gamepad: the game stands still, text windows and menus go, and the camera "
 "is yours. Pictures go to the gallery. In the Original engine the camera "
@@ -8617,6 +8667,12 @@ msgid ""
 msgstr ""
 "點選觸控手把最上排的 Photo，或在手把上同時按 Select + "
 "○。遊戲暫停，文字視窗和選單消失，此時可以調整鏡頭。照片會存到圖庫。使用原版引擎時，鏡頭只能在遊戲原本允許的範圍內旋轉。影片、選單及線上對戰中無法使用。此功能開啟時，Select 會在放開時執行其原本的功能。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Press P or Select + Circle to pause and hide the menus. Confirm saves a "
+"photo. Cancel resumes play."
+msgstr "按 P 或 Select + ○ 暫停並隱藏選單。按確定鍵儲存照片，按取消鍵繼續遊戲。"
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -8695,21 +8751,51 @@ msgstr "加速"
 msgid "PS1 frame rate"
 msgstr "PS1 影格率"
 
+#: port/src/ui/options.cpp
+msgid ""
+"Recreates PS1 frame drops at normal game speed. Unavailable online or with "
+"speed boosts."
+msgstr "以正常速度重現 PS1 的掉格。連線或加速時無法使用。"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Battle speed"
 msgstr "戰鬥速度"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Tab or Select + R2 cycles battle speed. Menus and dialogue stay at 1x. Off "
+"disables the shortcut."
+msgstr "按 Tab 或 Select + R2 切換戰鬥速度。選單和對話維持 1 倍速。關閉時快捷鍵無效。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Field speed"
 msgstr "場景速度"
 
+#: port/src/ui/options.cpp
+msgid ""
+"Tab or Select + R2 speeds up travel, scenes and dialogue. Menus, movies and "
+"battles keep their own speed."
+msgstr "按 Tab 或 Select + R2 加快移動、劇情和對話。選單、影片和戰鬥速度不變。"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Speedup transitions"
 msgstr "加速轉場"
 
+#: port/src/ui/options.cpp
+msgid ""
+"Speeds up menu transitions, room changes and battle intros by 4x. Music "
+"stays at normal speed."
+msgstr "以 4 倍速切換選單、房間及進入戰鬥。音樂速度不變。"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Dialogue backlog"
 msgstr "對話回顧"
+
+#: port/src/ui/options.cpp
+msgid ""
+"H or Select + Square opens recent dialogue and captions. Triangle switches "
+"languages in the log."
+msgstr "按 H 或 Select + □ 查看最近的對話和字幕。按 △ 切換記錄中的語言。"
 
 #: port/src/ui/options.cpp
 msgid "60 Hz fields"
@@ -8739,9 +8825,14 @@ msgstr "動態顯示頻率"
 msgid "Original-game bug fixes"
 msgstr "原版遊戲錯誤修正"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Boss camera fix"
-msgstr "頭目戰鏡頭修正"
+#: port/src/ui/options.cpp
+msgid ""
+"Mends mistakes of the original game in its shops, menus, portraits, battles "
+"and field sounds."
+msgstr "修正原版遊戲在商店、選單、頭像、戰鬥與場景音效中的錯誤。"
+
+#~ msgid "Boss camera fix"
+#~ msgstr "頭目戰鏡頭修正"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Uninterrupted combos"
@@ -8820,6 +8911,12 @@ msgstr "擊敗後顯示 HP"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Enemy info"
 msgstr "敵人資訊"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Tap Select to see enemy HP and status. When targeting, only the selected "
+"enemy appears."
+msgstr "輕按 Select 查看敵人的 HP 和狀態。選擇目標時只顯示選取的敵人。"
 
 #: port/src/ui/options.cpp
 msgid "Turn order"
@@ -8921,9 +9018,8 @@ msgstr "倒帶"
 msgid "How far back"
 msgstr "倒帶時間長度"
 
-#: port/src/ui/options.cpp port/src/ui/states.cpp
-msgid "Capture every N frames"
-msgstr "每 N 影格擷取一次"
+#~ msgid "Capture every N frames"
+#~ msgstr "每 N 影格擷取一次"
 
 #: port/src/ui/options.cpp port/src/ui/states.cpp
 msgid "Rewind memory"
@@ -8932,6 +9028,10 @@ msgstr "倒帶記憶體"
 #: port/src/ui/options.cpp port/src/ui/states.cpp
 msgid "Compare threads"
 msgstr "比對執行緒數"
+
+#: port/src/ui/options.cpp
+msgid "More threads can speed up rewind captures on CPUs with spare cores."
+msgstr "CPU 尚有未使用的核心時，增加執行緒可加快倒帶記錄。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Automatic disc swap"
@@ -9535,9 +9635,12 @@ msgid ""
 msgstr "以 %dx 的 PS1 解析度繪製於遊戲不會讀取的畫面副本中。影片維持原樣。"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Fits the window and can reduce the scale to meet the Auto GPU limit."
-msgstr "依視窗大小調整解析度，並可降低倍率以符合自動 GPU 上限。"
+msgid "Fits the window and can lower resolution to meet the GPU budget."
+msgstr "配合視窗大小，必要時降低解析度以符合 GPU 時間上限。"
+
+#~ msgid ""
+#~ "Fits the window and can reduce the scale to meet the Auto GPU limit."
+#~ msgstr "依視窗大小調整解析度，並可降低倍率以符合自動 GPU 上限。"
 
 #: port/src/ui/sections.cpp
 msgid "Fits the window within the GPU's resolution limits."
@@ -9680,6 +9783,14 @@ msgstr "畫面渲染 %dx%d（%dx），輸出 %dx%d。"
 msgid "Display copy %dx. Auto and its GPU budget still set its resolution."
 msgstr "顯示副本 %dx。「自動」及其 GPU 預算仍會決定其解析度。"
 
+#: port/src/ui/sections.cpp
+msgid "2x (Exact)"
+msgstr "2x（精確）"
+
+#: port/src/ui/sections.cpp
+msgid "4x (Exact)"
+msgstr "4x（精確）"
+
 #: port/src/ui/options.cpp
 msgid ""
 "GPUs that cannot order pixels themselves, such as every Radeon, smooth "
@@ -9693,6 +9804,10 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Reduces shimmer on angled 3D textures, including texture packs."
 msgstr "減少傾斜 3D 材質的閃爍，材質包也適用。"
+
+#: port/src/ui/options.cpp
+msgid "GPU budget"
+msgstr "GPU 時間上限"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9747,6 +9862,14 @@ msgstr "將像素圖的邊緣平滑化（xBR）：斜線與曲線不再有階梯
 #: port/src/ui/sections.cpp
 msgid "Integer scale keeps it sharp (nearest)."
 msgstr "整數倍縮放可保持銳利（最近鄰）。"
+
+#: port/src/ui/sections.cpp
+msgid "Geometry details"
+msgstr "幾何細節"
+
+#: port/src/ui/sections.cpp
+msgid "Needs Steady 3D (subpixel)."
+msgstr "需要開啟「穩定 3D（次像素）」。"
 
 #: port/src/ui/sections.cpp
 msgid "Textures and art"
@@ -9920,9 +10043,9 @@ msgstr "PS1 色彩"
 
 #: port/src/ui/options.cpp
 msgid ""
-"Off keeps full colour; Subtle mixes half with PS1 15-bit RGB555; Authentic "
-"applies full RGB555 with 4x4 dither on shaded draws."
-msgstr "「關閉」保留全彩；「輕微」與 PS1 15 位元 RGB555 半混合；「原機效果」套用完整 RGB555 並在著色表面加入 4x4 抖動。"
+"Off uses the Colour setting as is; Subtle mixes half with PS1 15-bit RGB555; "
+"Authentic applies full RGB555 with 4x4 dither on shaded draws."
+msgstr "「關閉」保持「色彩」設定不變；「輕微」與 PS1 15 位元 RGB555 半混合；「原機效果」套用完整 RGB555 並在著色表面加入 4x4 抖動。"
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -9937,14 +10060,14 @@ msgstr "3D 邊緣對齊"
 #: port/src/ui/options.cpp
 msgid ""
 "Snaps diagonal 3D polygon edges to the 3D pixelation grid when 3D Pixelate "
-"uses Nearest (Crisp)."
-msgstr "當 3D 像素化使用鄰近（清晰）時，將斜向 3D 多邊形邊緣貼合至 3D 像素化網格。"
+"is on and 3D Blur is Nearest (Crisp)."
+msgstr "當 3D 像素化開啟且 3D 模糊設為鄰近（清晰）時，將斜向 3D 多邊形邊緣貼合至 3D 像素化網格。"
 
 #: port/src/ui/options.cpp
 msgid ""
 "Lowers 3D scene rasterisation to the active grid (up to the display copy "
-"scale) and turns off 3D smooth edges / MSAA while active."
-msgstr "啟用時將 3D 場景渲染精度降至目前網格（不超過顯示副本倍率），並關閉 3D 的「平滑邊緣（MSAA）」。"
+"scale) and turns off Smooth edges (MSAA) while active."
+msgstr "啟用時將 3D 場景渲染精度降至目前網格（不超過顯示副本倍率），並關閉「平滑邊緣（MSAA）」。"
 
 #: port/src/ui/sections.cpp
 msgid "Shaders"
@@ -9952,22 +10075,25 @@ msgstr "著色器"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Auto lowers resolution after sustained GPU load and restores it when there "
-"is headroom. Off by default on a discrete GPU; 8 ms on an integrated one "
-"(handhelds, laptops), where 12x battles cannot hold the frame rate."
-msgstr ""
-"「自動」會在 GPU 持續高負載後降低解析度，並在有餘裕時恢復。獨立顯示卡預設為關閉；內建顯示晶片（掌機、筆電）預設為 8 毫秒，因為在這類裝置上 "
-"12x 的戰鬥無法維持影格率。"
+"Auto uses 8 ms on integrated graphics and 12 ms on a dedicated GPU. Off "
+"keeps the scale fixed as GPU load changes."
+msgstr "自動時，內建顯示卡為 8 毫秒，獨立顯示卡為 12 毫秒。關閉後，縮放倍率不會隨 GPU 負載變化。"
 
-#: port/src/ui/sections.cpp
-msgid "GPU frame budget"
-msgstr "GPU 影格預算"
+#~ msgid ""
+#~ "Auto lowers resolution after sustained GPU load and restores it when there "
+#~ "is headroom. Off by default on a discrete GPU; 8 ms on an integrated one "
+#~ "(handhelds, laptops), where 12x battles cannot hold the frame rate."
+#~ msgstr ""
+#~ "「自動」會在 GPU 持續高負載後降低解析度，並在有餘裕時恢復。獨立顯示卡預設為關閉；內建顯示晶片（掌機、筆電）預設為 8 毫秒，因為在這類裝置上 "
+#~ "12x 的戰鬥無法維持影格率。"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"The budget covers GPU work per video frame. CPU or display waits can still "
-"limit speed."
-msgstr "此預算涵蓋每個視訊影格的 GPU 工作量。CPU 或螢幕的等待仍可能限制速度。"
+#~ msgid "GPU frame budget"
+#~ msgstr "GPU 影格預算"
+
+#~ msgid ""
+#~ "The budget covers GPU work per video frame. CPU or display waits can still "
+#~ "limit speed."
+#~ msgstr "此預算涵蓋每個視訊影格的 GPU 工作量。CPU 或螢幕的等待仍可能限制速度。"
 
 #: port/src/ui/sections.cpp
 msgid "Large surfaces"
@@ -10021,6 +10147,10 @@ msgstr "精確分割批次已啟用。"
 #: port/src/ui/sections.cpp
 msgid "Using exact split batches because ordered rendering is unavailable."
 msgstr "因無法使用有序渲染，改用精確分割批次。"
+
+#: port/src/ui/sections.cpp
+msgid "Frame timing"
+msgstr "影格計時"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10186,19 +10316,23 @@ msgid "HD-2D preset"
 msgstr "HD-2D 預設組"
 
 #: port/src/ui/sections.cpp
-msgid "All effects"
-msgstr "所有特效"
-
-#: port/src/ui/sections.cpp
 msgid ""
-"Sets every HD-2D effect together (depth of field, tilt-shift, lighting, "
-"glow, lamp halos, shadows, lamp shadows, cloud shadows, leaf shadows, light "
-"shafts, sun glare, fog, colour grade, vignette, keep contrast, bokeh, metal "
-"sheen, water glints and particles). Each effect has its own row in the "
-"other categories."
-msgstr ""
-"一次設定所有 HD-2D "
-"特效（景深、移軸、光照、光暈、燈光光環、陰影、燈光陰影、雲影、葉影、光束、陽光眩光、霧、調色、暗角、保持對比、散景、金屬光澤、水面波光與粒子）。每項特效在其他分組中各有獨立一列。"
+"Sets all effects together. Subtle costs as much as Strong. Turn off "
+"individual effects to improve performance."
+msgstr "統一設定所有效果。弱和強的效能負擔相同。關閉部分效果可提升效能。"
+
+#~ msgid "All effects"
+#~ msgstr "所有特效"
+
+#~ msgid ""
+#~ "Sets every HD-2D effect together (depth of field, tilt-shift, lighting, "
+#~ "glow, lamp halos, shadows, lamp shadows, cloud shadows, leaf shadows, light "
+#~ "shafts, sun glare, fog, colour grade, vignette, keep contrast, bokeh, metal "
+#~ "sheen, water glints and particles). Each effect has its own row in the "
+#~ "other categories."
+#~ msgstr ""
+#~ "一次設定所有 HD-2D "
+#~ "特效（景深、移軸、光照、光暈、燈光光環、陰影、燈光陰影、雲影、葉影、光束、陽光眩光、霧、調色、暗角、保持對比、散景、金屬光澤、水面波光與粒子）。每項特效在其他分組中各有獨立一列。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11320,9 +11454,8 @@ msgstr "請為 %s 按下手把按鈕或扣下扳機鍵。"
 
 #: port/src/ui/sections.cpp
 #, c-format
-msgid ""
-"Esc cancels (or wait %d s). Guide opens the menu: it cannot be bound."
-msgstr "Esc 取消（或等待 %d 秒）。Guide 用於開啟選單：無法指派。"
+msgid "Esc cancels (or wait %d s). Guide cannot be bound."
+msgstr "按 Esc 取消（或等待 %d 秒）。無法指派 Guide 鍵。"
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -11403,6 +11536,30 @@ msgstr "觸控大小"
 #, c-format
 msgid "Drawn at %d%%: the largest this layout fits the screen at."
 msgstr "以 %d%% 繪製：此配置在螢幕上所能容納的最大尺寸。"
+
+#: port/src/ui/sections.cpp
+msgid "Customize buttons"
+msgstr "自訂按鈕"
+
+#: port/src/ui/sections.cpp
+msgid "Reset touch buttons"
+msgstr "重設觸控按鈕"
+
+#: port/src/ui/sections.cpp
+msgid "Restore the default buttons and shortcuts."
+msgstr "還原預設的按鈕和快速鍵。"
+
+#: port/src/ui/sections.cpp
+msgid "Second button"
+msgstr "第二個按鈕"
+
+#: port/src/ui/sections.cpp
+msgid "First button"
+msgstr "第一個按鈕"
+
+#: port/src/ui/sections.cpp
+msgid "Press both buttons together. F1 always works."
+msgstr "同時按下兩個按鈕。F1 隨時都能用。"
 
 #: port/src/ui/sections.cpp
 msgid "Controller"
@@ -12076,9 +12233,8 @@ msgstr ""
 "UP、名稱結尾的「s」（美版）、商店的 Buy/Sell/Exit 箭頭（美版）、隊伍選單中將 EP 誤寫為 "
 "MP、被選單切斷的場景循環音效，以及隨機戰鬥來臨瞬間按下跳躍的問題（戰鬥會改在落地時開始）。"
 
-#: port/src/ui/sections.cpp
-msgid "Prevents a camera stall during one late-game boss attack."
-msgstr "防止遊戲後期某個頭目的攻擊造成鏡頭停頓。"
+#~ msgid "Prevents a camera stall during one late-game boss attack."
+#~ msgstr "防止遊戲後期某個頭目的攻擊造成鏡頭停頓。"
 
 #: port/src/ui/sections.cpp
 msgid "60 Hz & motion"
@@ -12441,25 +12597,54 @@ msgstr "此選單的視窗使用遊戲本身的半透明灰色。"
 msgid "Auto-scroll"
 msgstr "自動捲動"
 
-#: port/src/ui/sections.cpp
-msgid "Startup menu"
-msgstr "啟動選單"
+#~ msgid "Startup menu"
+#~ msgstr "啟動選單"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"On: opens the pre-game menu (Presets, Settings, Discs, BIOS, Start) before "
-"booting the game, so engine and restart-only settings apply immediately. "
-"Off (default): starts straight into the game after first-run setup (--menu "
-"opens it for one run)."
-msgstr ""
-"開啟：啟動遊戲前先開啟遊戲前選單（預設組、設定、光碟、BIOS、開始），讓引擎與需要重新啟動的設定立即生效。關閉（預設值）：首次設定完成後直接進入遊戲（--menu 可在單次執行時開啟此選單）。"
+#~ msgid ""
+#~ "On: opens the pre-game menu (Presets, Settings, Discs, BIOS, Start) before "
+#~ "booting the game, so engine and restart-only settings apply immediately. "
+#~ "Off (default): starts straight into the game after first-run setup (--menu "
+#~ "opens it for one run)."
+#~ msgstr ""
+#~ "開啟：啟動遊戲前先開啟遊戲前選單（預設組、設定、光碟、BIOS、開始），讓引擎與需要重新啟動的設定立即生效。關閉（預設值）：首次設定完成後直接進入遊戲（--menu 可在單次執行時開啟此選單）。"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"Where it was left: F1 opens on the section and the row it was closed on, "
-"until the game is quit. On the section list: it always opens on the list of "
-"sections."
-msgstr "上次離開的位置：F1 會開啟在關閉時所在的分類與列，直到結束遊戲為止。在分類清單：一律開啟在分類清單。"
+#~ msgid ""
+#~ "Where it was left: F1 opens on the section and the row it was closed on, "
+#~ "until the game is quit. On the section list: it always opens on the list of "
+#~ "sections."
+#~ msgstr "上次離開的位置：F1 會開啟在關閉時所在的分類與列，直到結束遊戲為止。在分類清單：一律開啟在分類清單。"
+
+#: port/src/ui/options.cpp
+msgid "Interface messages"
+msgstr "介面訊息"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Show messages and hints in the corner while playing."
+msgstr "遊玩時在畫面角落顯示訊息和提示。"
+
+#: port/src/ui/options.cpp
+msgid "Guide or both sticks"
+msgstr "Guide 或同時按下兩支搖桿"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Guide button"
+msgstr "Guide 鍵"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Both stick clicks"
+msgstr "同時按下兩支搖桿"
+
+#: port/src/ui/options.cpp
+msgid "Button combo"
+msgstr "按鈕組合"
+
+#: port/src/ui/options.cpp
+msgid "Menu shortcut"
+msgstr "選單快速鍵"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Choose how to open settings on the controller. F1 always works."
+msgstr "選擇用手把開啟設定的方式。F1 隨時都能用。"
 
 #: port/src/ui/sections.cpp
 msgid "Discs and BIOS"
@@ -12789,6 +12974,10 @@ msgstr "光碟映像檔"
 #: port/src/ui/sections.cpp
 msgid "Game setup"
 msgstr "遊戲設定"
+
+#: port/src/ui/sections.cpp
+msgid "Accessibility"
+msgstr "輔助功能"
 
 #: port/src/ui/sections.cpp
 msgid "Save titles on the memory card screens"
@@ -13255,11 +13444,32 @@ msgstr "關閉：不保留任何內容，遊戲的執行與沒有此功能時相
 msgid "The seconds of play rewind keeps (with Rewind on). 30 s by default."
 msgstr "倒帶所保留的遊玩秒數（需開啟「倒帶」）。預設為 30 秒。"
 
-#: port/src/ui/states.cpp
+#: port/src/ui/options.cpp
+msgid "Smoothest"
+msgstr "最流暢"
+
+#: port/src/ui/options.cpp
+msgid "Balanced"
+msgstr "平衡"
+
+#: port/src/ui/options.cpp
+msgid "Best performance"
+msgstr "效能優先"
+
+#: port/src/ui/options.cpp
+msgid "Rewind smoothness"
+msgstr "倒帶流暢度"
+
+#: port/src/ui/options.cpp
 msgid ""
-"A capture every N frames: 1 goes back most smoothly, 4 costs least. 2 by "
-"default."
-msgstr "每 N 個影格擷取一次：1 倒帶最流暢，4 負擔最小。預設為 2。"
+"Capture every 1, 2 or 4 frames. More frequent captures make rewind smoother "
+"but use more CPU."
+msgstr "每 1、2 或 4 個影格記錄一次。記錄越頻繁，倒帶越流暢，CPU 負載也越高。"
+
+#~ msgid ""
+#~ "A capture every N frames: 1 goes back most smoothly, 4 costs least. 2 by "
+#~ "default."
+#~ msgstr "每 N 個影格擷取一次：1 倒帶最流暢，4 負擔最小。預設為 2。"
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -13267,12 +13477,11 @@ msgid ""
 "first. 256 MB by default."
 msgstr "倒帶最多佔用的記憶體：用滿時，最舊的擷取會先被移除。預設為 256 MB。"
 
-#: port/src/ui/states.cpp
-msgid ""
-"Threads comparing the game's memory at a capture (the game's own thread one "
-"of them): more make a capture shorter on a CPU with cores to spare. 4 by "
-"default."
-msgstr "擷取時用來比對遊戲記憶體的執行緒數（遊戲本身的執行緒算其中之一）：在有多餘核心的 CPU 上，數量越多擷取時間越短。預設為 4。"
+#~ msgid ""
+#~ "Threads comparing the game's memory at a capture (the game's own thread one "
+#~ "of them): more make a capture shorter on a CPU with cores to spare. 4 by "
+#~ "default."
+#~ msgstr "擷取時用來比對遊戲記憶體的執行緒數（遊戲本身的執行緒算其中之一）：在有多餘核心的 CPU 上，數量越多擷取時間越短。預設為 4。"
 
 #: port/src/ui/states.cpp
 msgid "New save"
@@ -13310,6 +13519,12 @@ msgid ""
 "selected one, which F7 saves to and F8 loads; the gold corner marks the "
 "newest state."
 msgstr "選擇欄位即可載入、儲存或刪除。有外框的欄位是目前所選的欄位，F7 會儲存至此、F8 會從此載入；金色的角標示最新的即時存檔。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"Converted states may resume earlier. Loading leaves memory cards intact. "
+"Use cards for long-term saves."
+msgstr "轉換後的即時存檔可能從稍早的地方繼續。讀取不會改動記憶卡。請用記憶卡長期保存進度。"
 
 msgid ""
 "Loading never changes the memory cards: saves made since stay on them, and "
@@ -13497,6 +13712,40 @@ msgstr "選擇了一律接受此裝置的裝置在載入時不會再次詢問。
 #: port/src/ui/states.cpp
 msgid "Load"
 msgstr "載入"
+
+#: port/src/ui/sections.cpp
+msgid "Save slot"
+msgstr "即時存檔欄位"
+
+#: port/src/ui/sections.cpp
+msgid "Fast forward"
+msgstr "快轉"
+
+#: port/src/ui/sections.cpp
+msgid "Shortcut position"
+msgstr "快速鍵位置"
+
+#: port/src/ui/sections.cpp
+msgid "Button position"
+msgstr "按鈕位置"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose a position, then an action. Off hides it. Choosing an action already "
+"in use swaps the two."
+msgstr "先選擇位置，再選擇動作。選擇「關閉」可隱藏按鈕。如果選擇的動作已指派給其他按鈕，兩個按鈕的動作就會互換。"
+
+#: port/src/ui/sections.cpp
+msgid "Shortcut action"
+msgstr "快速鍵動作"
+
+#: port/src/ui/sections.cpp
+msgid "Button action"
+msgstr "按鈕動作"
+
+#: port/src/ui/sections.cpp
+msgid "Fast forward switches between normal speed and the last fast speed."
+msgstr "快轉可在正常速度與上次使用的快轉速度之間切換。"
 
 #: port/src/ui/states.cpp
 msgid "Share"
@@ -15594,6 +15843,60 @@ msgid "This save state file is too large."
 msgstr "此即時存檔檔案過大。"
 
 #: port/src/system/stateslots.c
+msgid "Not enough disk space"
+msgstr "磁碟空間不足"
+
+#: port/src/system/stateslots.c
+msgid "The drive is read-only"
+msgstr "磁碟機為唯讀"
+
+#: port/src/system/stateslots.c
+msgid "Write access denied"
+msgstr "沒有寫入權限"
+
+#: port/src/system/stateslots.c
+msgid "The save file is in use"
+msgstr "存檔檔案正在使用中"
+
+#: port/src/system/stateslots.c
+msgid "Cannot lock the save folder"
+msgstr "無法鎖定存檔資料夾"
+
+#: port/src/system/stateslots.c
+msgid "Could not finish the previous save"
+msgstr "無法完成上次存檔"
+
+#: port/src/system/stateslots.c
+msgid "The game is closing"
+msgstr "遊戲正在關閉"
+
+#: port/src/system/stateslots.c
+msgid "Could not sign the save state"
+msgstr "無法為即時存檔簽章"
+
+#: port/src/system/stateslots.c
+msgid "The save schema does not match this build"
+msgstr "即時存檔的格式定義與此組建不符"
+
+#: port/src/system/stateslots.c
+msgid "No safe point to save at"
+msgstr "沒有可安全存檔的時機"
+
+#: port/src/system/stateslots.c
+msgid "Could not prepare the save state"
+msgstr "無法準備即時存檔"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Cannot save to slot %d (%s)"
+msgstr "無法儲存至欄位 %d（%s）"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "State not saved (%s)"
+msgstr "即時存檔未儲存（%s）"
+
+#: port/src/system/stateslots.c
 msgid "State not saved"
 msgstr "即時存檔未儲存"
 
@@ -16404,12 +16707,11 @@ msgid ""
 "controls."
 msgstr "進階：所有設定。首次設定還會詢問語音、字幕與操作方式。"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"All effects together can take more work than the rest of the picture, and "
-"Subtle takes as much as Strong: on a weak graphics card, turn off those you "
-"can do without."
-msgstr "同時開啟所有特效的負擔可能超過畫面其餘部分的總和，且「輕微」與「強烈」耗費的效能相同：在效能較弱的顯示卡上，請關閉不需要的特效。"
+#~ msgid ""
+#~ "All effects together can take more work than the rest of the picture, and "
+#~ "Subtle takes as much as Strong: on a weak graphics card, turn off those you "
+#~ "can do without."
+#~ msgstr "同時開啟所有特效的負擔可能超過畫面其餘部分的總和，且「輕微」與「強烈」耗費的效能相同：在效能較弱的顯示卡上，請關閉不需要的特效。"
 
 #: port/src/ui/sections.cpp
 msgid "Any shape 4:3 or wider, such as 32:9 (or 1:1). Type it, then choose Use."
@@ -16432,10 +16734,6 @@ msgstr "含文字的戰鬥圖片"
 #: port/src/ui/options.cpp
 msgid "Bigger menu text"
 msgstr "放大選單文字"
-
-#: port/src/system/startnotes.c
-msgid "Both stick clicks: settings"
-msgstr "同時按下兩支搖桿：設定"
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -16484,12 +16782,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Choose the folder your disc images are in."
 msgstr "選擇存放光碟映像檔的資料夾。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Click both sticks, or press Guide, to open the settings while you play: "
-"picture, speed, save states and more."
-msgstr "遊玩時同時按下兩支搖桿，或按 Guide，即可開啟設定：畫面、速度、即時存檔與更多選項。"
 
 #: port/src/ui/options.cpp
 msgid "Costs some speed at high resolutions."
@@ -16552,15 +16844,6 @@ msgstr "精確平滑邊緣（MSAA）"
 #: port/src/ui/sections.cpp
 msgid "F1 > Controls changes it later."
 msgstr "之後可在「F1 > 操作」變更。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"F1 opens the settings while you play: picture, speed, save states and more."
-msgstr "遊玩時按 F1 可開啟設定：畫面、速度、即時存檔與更多選項。"
-
-#: port/src/system/startnotes.c
-msgid "F1: settings"
-msgstr "F1：設定"
 
 #: port/src/ui/sections.cpp
 msgid "F1; Guide or both stick clicks"
@@ -16728,19 +17011,24 @@ msgid ""
 "brief pause. The right stick and mouse wheel scroll them at any time."
 msgstr "訊息框中較長的說明會在短暫停頓後自行緩緩捲動。也可隨時用右搖桿與滑鼠滾輪捲動。"
 
+#: port/src/ui/options.cpp
+msgid "Remember menu position"
+msgstr "記住選單位置"
+
+#: port/src/ui/options.cpp
+msgid ""
+"F1 returns to the last row until you quit the game. Turn off to open the "
+"section list."
+msgstr "結束遊戲前，按 F1 會回到上次選取的列。關閉後會開啟分類清單。"
+
 #: port/src/ui/sections.cpp
 msgid "Memory"
 msgstr "記憶體"
 
-#: port/src/ui/options.cpp
-msgid ""
-"Mends mistakes of the original game in its shops, menus, portraits, battles "
-"and field sounds. Off: exactly as on the PlayStation."
-msgstr "修正原版遊戲在商店、選單、頭像、戰鬥與場景音效中的錯誤。關閉：與 PlayStation 原版完全相同。"
-
-#: port/src/system/startnotes.c
-msgid "Menu button: settings"
-msgstr "選單按鈕：設定"
+#~ msgid ""
+#~ "Mends mistakes of the original game in its shops, menus, portraits, battles "
+#~ "and field sounds. Off: exactly as on the PlayStation."
+#~ msgstr "修正原版遊戲在商店、選單、頭像、戰鬥與場景音效中的錯誤。關閉：與 PlayStation 原版完全相同。"
 
 #: port/src/ui/options.cpp
 msgid "Menu pictures with text"
@@ -16828,10 +17116,6 @@ msgstr "「原版」以 PlayStation 的方式運作。「強化」支援每秒 6
 #: port/src/ui/sections.cpp
 msgid "PS1 resolution, with Steady 3D (subpixel) in the displayed picture."
 msgstr "PS1 解析度，並在顯示的畫面中套用「穩定 3D（次像素）」。"
-
-#: port/src/system/startnotes.c
-msgid "Picture, speed, save states and more"
-msgstr "畫面、速度、即時存檔與更多選項"
 
 #: port/src/ui/options.cpp
 msgid "Put your Japanese discs in the disc folder on the page before."
@@ -16939,6 +17223,12 @@ msgstr "平滑邊緣（MSAA）"
 #: port/src/ui/sections.cpp
 msgid "Smooth edges (MSAA) is unavailable on this renderer."
 msgstr "此渲染器無法使用「平滑邊緣（MSAA）」。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Exact uses more GPU time to smooth edges with multiple samples. The other "
+"levels use geometry on this GPU."
+msgstr "精確模式透過多重取樣平滑邊緣，需要較多 GPU 處理時間。在此 GPU 上，其他等級使用幾何資訊來平滑邊緣。"
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -17099,6 +17389,10 @@ msgid ""
 msgstr "位於顯示 > 著色器之前，讓 CRT 預設組能乾淨地疊加在上方。"
 
 #: port/src/ui/sections.cpp
+msgid "Customize by element"
+msgstr "依元素調整"
+
+#: port/src/ui/sections.cpp
 msgid ""
 "Active when 3D environments & models uses Pixelate with Nearest (Crisp)."
 msgstr "當「3D 場景與模型」開啟像素化且使用鄰近（清晰）時生效。"
@@ -17219,11 +17513,10 @@ msgid ""
 "effect at once."
 msgstr "世界地圖以每秒 60 影格呈現，而非 30 影格。移動速度與隨機遇敵維持 PlayStation 原版；其中的劇情場面維持 30 影格。立即生效。"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"This GPU smooths scene edges from the geometry. Display > Quality (in "
-"Advanced settings) also has Exact smooth edges (MSAA)."
-msgstr "此 GPU 依幾何形狀平滑畫面邊緣。「顯示 > 畫質」（進階設定中）也提供「精確平滑邊緣（MSAA）」。"
+#~ msgid ""
+#~ "This GPU smooths scene edges from the geometry. Display > Quality (in "
+#~ "Advanced settings) also has Exact smooth edges (MSAA)."
+#~ msgstr "此 GPU 依幾何形狀平滑畫面邊緣。「顯示 > 畫質」（進階設定中）也提供「精確平滑邊緣（MSAA）」。"
 
 #: port/src/ui/arena.cpp
 msgid ""
@@ -17704,3 +17997,89 @@ msgctxt "photo"
 msgid "Caption"
 msgstr "文字"
 
+#: port/src/ui/options.cpp
+msgid "The log opens in your configured language. Press Triangle to switch languages in the log only."
+msgstr "對話記錄預設使用你設定的語言。按三角鍵可只切換記錄中的語言。"
+
+#: port/src/extras/save_choice.cpp
+msgid "No game is running and there is no save on the memory cards."
+msgstr "沒有進行中的遊戲，記憶卡中也沒有存檔。"
+
+#: port/src/extras/treasure.cpp
+msgid "Elsewhere"
+msgstr "其他地點"
+
+#: port/src/extras/treasure.cpp
+msgid "Chests"
+msgstr "寶箱"
+
+#: port/src/extras/treasure.cpp
+msgid "Gifts"
+msgstr "他人送的物品"
+
+#: port/src/extras/treasure.cpp
+msgid "Only finds with a clear save mark count. Pickups count as chests and each gift counts once. Money is excluded. You may not be able to return or get every gift."
+msgstr "只計算存檔中有明確記錄的物品。地上的物品算作寶箱，他人一次送的物品只算一次。不計金錢。有些地方可能無法返回，也可能無法收到他人送的所有物品。"
+
+#: port/src/extras/treasure.cpp
+msgid "Current area"
+msgstr "目前區域"
+
+#, c-format
+#~ msgid "Places with nothing found yet (%d)"
+#~ msgstr "尚未發現物品的地點 (%d)"
+
+#~ msgid "Show them"
+#~ msgstr "顯示這些地點"
+
+#~ msgid "Not received yet"
+#~ msgstr "尚未收到"
+
+#~ msgid "Closed"
+#~ msgstr "未開啟"
+
+#~ msgid "Gift"
+#~ msgstr "他人送的物品"
+
+#~ msgid "Chest"
+#~ msgstr "寶箱"
+
+#: port/src/extras/treasure.cpp
+msgid "The list is read from Disc 1. Its image was not found."
+msgstr "清單從光碟1讀取。找不到該光碟的映像檔。"
+
+#: port/src/extras/treasure.cpp
+msgid "No treasure records could be read from Disc 1."
+msgstr "無法從光碟1讀取寶物記錄。"
+
+#: port/src/extras/treasure.cpp port/src/ui/sections.cpp
+msgid "Treasure"
+msgstr "寶物"
+
+#: port/src/extras/treasure.cpp
+msgid "Chests, gifts and completion by area in this game or a memory card save"
+msgstr "查看目前遊戲或記憶卡存檔中各區域的寶箱、他人送的物品和完成度"
+
+#: port/src/ui/options.cpp
+msgid "Treasure shortcut"
+msgstr "寶物快速鍵"
+
+#: port/src/ui/options.cpp
+msgid "On the field, press Select+Cross to show or hide this area's items. You can always open Extras > Reference > Treasure."
+msgstr "在場景中按 Select+Cross 可顯示或隱藏目前區域的物品清單。你隨時可以開啟額外內容 > 參考資料 > 寶物。"
+
+#: port/src/ui/sections.cpp
+msgid "show or hide this area's items"
+msgstr "顯示或隱藏目前區域的物品清單"
+
+#: port/src/extras/treasure.cpp port/src/ui/options.cpp
+msgid "Show unfound item names"
+msgstr "顯示尚未找到的物品名稱"
+
+#: port/src/ui/options.cpp
+msgid "Treasure and the field list show ? until you find an item. Turn this on to see its name in advance."
+msgstr "在寶物和場景清單中，尚未找到的物品會顯示為「?」。開啟後可提前查看物品名稱。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Show setup at launch"
+msgstr "啟動時顯示設定"

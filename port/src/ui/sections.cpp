@@ -55,6 +55,7 @@ extern "C" {
 #include "cd/setup.h"
 #include "cd/regional.h"
 #include "gpu/gpu.h"
+#include "gpu/budget.h"
 #include "gpu/interpolation.h"
 #include "gpu/portrait_pack.h"
 #include "pc_wide.h"
@@ -92,6 +93,7 @@ extern "C" {
 #include "system/touch.h"
 #include "extras/extras.h"
 int extrasSearchPages(const ExtrasSearchPage** out) __attribute__((weak));
+int gvkSceneEdges(void); // gpu/vk.c: this device can smooth edges from the geometry instead of sampling
 }
 
 #define CAPTURE_TIMEOUT_NS 8000000000ull // a capture gives up after 8 s
@@ -916,7 +918,7 @@ void resolutionRow(bool wizard = false) {
     } else {
         hint("Drawn at %dx the PS1's resolution in a copy of the picture the game never reads. Movies stay "
              "as they are.", hiresScaleNow());
-        if (up == HIRES_UPSCALE_AUTO) hint("Fits the window and can reduce the scale to meet the Auto GPU limit.");
+        if (up == HIRES_UPSCALE_AUTO) hint("Fits the window and can lower resolution to meet the GPU budget.");
         if (up == HIRES_UPSCALE_FIT) hint("Fits the window within the GPU's resolution limits.");
     }
     hint("The higher, the more work for the graphics card: the first setting to lower when the game is slow.");
@@ -975,7 +977,7 @@ void tvColorRows() {
         else hint("Sets the TV colour settings at once (and turns TV colour on).");
     }
     ImGui::BeginDisabled(!on);
-    if (opt::settingRow("tv_white")) {
+    if (opt::showDependent("tv_white", on) && opt::settingRow("tv_white")) {
         ImGui::SetNextItemWidth(sliderWidth());
         if (skin::sliderInt("##tv_white", &white, 5000, 12000, "%d K", ImGuiSliderFlags_AlwaysClamp, 100))
             presentSetTvWhite(white);
@@ -983,14 +985,14 @@ void tvColorRows() {
              "studio monitor's 6500 K (D65).");
         overrideNote("tv_white");
     }
-    opt::specRow("tv_phosphors");
-    if (opt::settingRow("tv_tint")) {
+    opt::dependentRow("tv_phosphors", !on);
+    if (opt::showDependent("tv_tint", on) && opt::settingRow("tv_tint")) {
         ImGui::SetNextItemWidth(sliderWidth());
         if (skin::sliderInt("##tv_tint", &tint, -45, 45, "%+d", ImGuiSliderFlags_AlwaysClamp)) presentSetTvTint(tint);
         hint("The set's hue knob, in degrees: + greener, - redder.");
         overrideNote("tv_tint");
     }
-    if (opt::settingRow("tv_saturation")) {
+    if (opt::showDependent("tv_saturation", on) && opt::settingRow("tv_saturation")) {
         ImGui::SetNextItemWidth(sliderWidth());
         if (skin::sliderInt("##tv_saturation", &saturation, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp, 5))
             presentSetTvSaturation(saturation);
@@ -1000,7 +1002,7 @@ void tvColorRows() {
     static const char* const driveKeys[3] = {"tv_red", "tv_green", "tv_blue"};
     static const char* const driveIds[3] = {"##tv_red", "##tv_green", "##tv_blue"};
     for (int b = 0; b < 3; b++) {
-        if (!opt::settingRow(driveKeys[b])) continue;
+        if (!opt::showDependent(driveKeys[b], on) || !opt::settingRow(driveKeys[b])) continue;
         ImGui::SetNextItemWidth(sliderWidth());
         if (skin::sliderInt(driveIds[b], &drive[b], 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp, 5))
             presentSetTvDrive(b, drive[b]);
@@ -1008,6 +1010,42 @@ void tvColorRows() {
         overrideNote(driveKeys[b]);
     }
     ImGui::EndDisabled();
+}
+
+void frameTimingRows() {
+    opt::specRow("vsync_wait");
+    auto displayLockHint = [] {
+        if (opt::indexing() && !opt::reading()) return;
+        DisplayLockStatus st{};
+        displayLockStatus(&st);
+        switch (st.state) {
+        case DISPLAY_LOCK_OFF:
+            return;
+        case DISPLAY_LOCK_LOCKED:
+            hint("Locked at %.2f Hz.", st.displayHz);
+            return;
+        case DISPLAY_LOCK_TOO_FAR:
+            if (st.neededTolerance > 0) {
+                hint("Not locked: display %.2f Hz, %.2f Hz away. Set Lock tolerance to %.2f Hz.",
+                     st.displayHz, st.diffHz, st.neededTolerance);
+            } else {
+                hint("Not locked: display %.2f Hz, %.2f Hz away, too far to lock.",
+                     st.displayHz, st.diffHz);
+            }
+            return;
+        case DISPLAY_LOCK_ONLINE:
+            hint("Not locked during an online session.");
+            return;
+        case DISPLAY_LOCK_STEPPED:
+            hint("Not locked: stepped clock.");
+            return;
+        case DISPLAY_LOCK_UNKNOWN:
+            hint("Not locked.");
+            return;
+        }
+    };
+    if (opt::specRow("display_lock")) displayLockHint();
+    if (opt::dependentRow("display_lock_tolerance", settingsInt("display_lock", 0) == 0)) displayLockHint();
 }
 
 void displaySection() {
@@ -1118,7 +1156,7 @@ void displaySection() {
 
 
 #ifndef __ANDROID__ // the window fills the screen there, with or without the system bars
-    if (opt::settingRow("window_width", "window_height")) {
+    if (opt::showDependent("window_width", !full) && opt::settingRow("window_width", "window_height")) {
         static const int winPresets[][2] = {{960, 720}, {1280, 960}, {1440, 1080}, {1280, 720}, {1920, 1080}};
         static const char* const winNames[] = {"960x720", "1280x960", "1440x1080", "1280x720", "1920x1080", N_("Custom...")};
         int cur = -1;
@@ -1196,7 +1234,6 @@ void displaySection() {
     opt::specRow("pause_minimized");
 
 #ifndef __ANDROID__
-    opt::group(N_("Second screen"));
     if (opt::specRow("second_screen") && secondScreenMissingDisplay()) hint("No other display is connected.");
 #endif
 
@@ -1207,7 +1244,7 @@ void displaySection() {
         else if (gpuHdrAvailable()) hint("HDR is available on this display.");
         else hint("SDR output. HDR requires support from the display, operating system and graphics driver.");
     }
-    if (opt::settingRow("hdr_paper_white")) {
+    if (opt::showDependent("hdr_paper_white", gpuHdrRequested()) && opt::settingRow("hdr_paper_white")) {
         int nits = gpuHdrPaperWhite();
         ImGui::BeginDisabled(!gpuHdrRequested());
         ImGui::SetNextItemWidth(sliderWidth());
@@ -1218,7 +1255,7 @@ void displaySection() {
         hint("Brightness for ordinary artwork, menus and movies in HDR.");
         overrideNote("hdr_paper_white");
     }
-    if (opt::settingRow("hdr_highlights")) {
+    if (opt::showDependent("hdr_highlights", gpuHdrRequested()) && opt::settingRow("hdr_highlights")) {
         int strength = gpuHdrHighlightStrength();
         ImGui::BeginDisabled(!gpuHdrRequested());
         ImGui::SetNextItemWidth(sliderWidth());
@@ -1244,21 +1281,38 @@ void displaySection() {
         }
     }
 
-    if (opt::settingRow("scene_msaa")) {
+    // Offer Exact only where the normal choices can use geometry. Ask about
+    // the renderer even while the player has MSAA off or Exact selected.
+    const bool exact = !simpleSettings() && gvkSceneEdges() &&
+                       (hiresSceneMsaaSupported(2) || hiresSceneMsaaSupported(4));
+    if (opt::settingRow("scene_msaa", exact ? "scene_msaa_exact" : nullptr)) {
+        static const char* const exactNames[] = {nullptr, N_("2x (Exact)"), N_("4x (Exact)")};
+        const char* names[] = {opt::sceneMsaaNames[0], opt::sceneMsaaNames[1], opt::sceneMsaaNames[2], nullptr, nullptr};
+        int samples[] = {0, 2, 4, 0, 0};
+        int count = IM_COUNTOF(opt::sceneMsaaNames);
         int selected = hiresSceneMsaa() / 2;
         unsigned disabled = 0;
         for (int i = 1; i < IM_COUNTOF(opt::sceneMsaaNames); i++) {
-            if (!hiresSceneMsaaSupported(i * 2)) disabled |= 1u << i;
+            if (!hiresSceneMsaaSupported(samples[i])) {
+                disabled |= 1u << i;
+            } else if (exact) {
+                if (selected == i && hiresSceneMsaaExact()) selected = count;
+                names[count] = exactNames[i];
+                samples[count++] = samples[i];
+            }
         }
-        int value = listChoice("##scene_msaa", opt::sceneMsaaNames, IM_COUNTOF(opt::sceneMsaaNames), selected, disabled);
-        if (value != selected) hiresSetSceneMsaa(value * 2);
+        int value = listChoice("##scene_msaa", names, count, selected, disabled);
+        if (value != selected) {
+            hiresSetSceneMsaa(samples[value]);
+            // Keep the saved preference when the menu offers no choice of method.
+            if (exact) hiresSetSceneMsaaExact(value >= IM_COUNTOF(opt::sceneMsaaNames));
+        }
         hint("Smooths the jagged edges of scenery and 3D models; 4x more than 2x. Needs Resolution above 1x. Costs speed on a weak graphics card, 2x as much as 4x.");
         if (const char* status = hiresSceneMsaaStatus()) hint("%s", tr(status));
         else if (disabled == 6) hint("Smooth edges (MSAA) is unavailable on this renderer.");
-        else if (hiresSceneEdgesNow()) hint("This GPU smooths scene edges from the geometry. Display > Quality (in Advanced settings) also has Exact smooth edges (MSAA).");
+        else if (exact) hint("Exact uses more GPU time to smooth edges with multiple samples. The other levels use geometry on this GPU.");
         overrideNote("scene_msaa");
     }
-    opt::specRow("scene_msaa_exact", hiresSceneMsaa() == 0);
 
     if (opt::specRow("texture_anisotropy")) {
         if (const char* status = hiresAnisotropyStatus()) hint("%s", tr(status));
@@ -1291,10 +1345,17 @@ void displaySection() {
     }
     // The PS1's wobbling geometry and warped textures, made steady (Straight textures needs Steady 3D).
     opt::specRow("geometry_precision");
+    // Keep the parent short while Steady 3D is off. Search can still
+    // open the details to configure them before enabling it.
     const bool precise = hiresPrecision();
-    opt::specRow("perspective_textures", !precise);
-    opt::specRow("geometry_slivers", !precise);
-    opt::specRow("geometry_seam_guard", !precise);
+    if ((precise || opt::indexing() || opt::filtering() || opt::openedSubmenu(DISPLAY).id == "geometry") &&
+        opt::beginSubmenu("geometry", N_("Geometry details"))) {
+        opt::specRow("perspective_textures");
+        for (const char* key : {"geometry_slivers", "geometry_seam_guard"}) {
+            if (opt::specRow(key) && !precise) hint("Needs Steady 3D (subpixel).");
+        }
+        opt::endSubmenu();
+    }
     opt::specRow("upscale_cpu_effects");
 
     // ---- each kind of picture's appearance: filtered, upscaled, redrawn
@@ -1391,7 +1452,7 @@ void displaySection() {
         appearanceRow("texture_filter_battle_portrait","battle_portrait_set",PC_TEX_BATTLE_PORTRAIT,1,
                       N_("The faces in battle and on the results: the game's own, smoothed, or from a portrait pack."));
 
-        opt::specRow("text_smooth", textureAppearance(PC_TEX_TEXT) != 6);
+        opt::dependentRow("text_smooth", textureAppearance(PC_TEX_TEXT) != 6);
     }
 
     // ---- per-element pixelate, blur and PS1 colour modifiers (upstream of Shaders)
@@ -1451,21 +1512,27 @@ void displaySection() {
             hint("Runs upstream of Display > Shaders so CRT presets stack cleanly on top.");
             if (noCopy) hint("Inactive at 1x Resolution without Steady 3D (subpixel).");
         }
-        const bool snapInactive = noCopy || hiresSceneScaleStatus() != nullptr ||
-                                  texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_OFF ||
-                                  texturePreBlur(PC_TEX_3D) != PRE_BLUR_NEAREST;
-        if (opt::specRow("pre_3d_edge_snap", snapInactive)) {
-            if (const char* status = hiresSceneScaleStatus()) hint("%s", tr(status));
-            else if (noCopy) hint("Inactive at 1x Resolution without Steady 3D (subpixel).");
-            else if (texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_OFF || texturePreBlur(PC_TEX_3D) != PRE_BLUR_NEAREST)
-                hint("Active when 3D environments & models uses Pixelate with Nearest (Crisp).");
-        }
-
-        for (const auto& c : preClasses) {
-            opt::part(c.heading);
-            opt::specRow(c.pixKey, noCopy);
-            opt::specRow(c.blurKey, noCopy);
-            opt::specRow(c.ps1Key, noCopy);
+        if (opt::beginSubmenu("pre-elements", N_("Customize by element"), nullptr, nullptr, opt::SIMPLE)) {
+            for (const auto& c : preClasses) {
+                opt::part(c.heading);
+                // Like the three global controls, these can be configured at
+                // 1x too. An entirely disabled submenu has no gamepad cursor.
+                for (const char* key : {c.pixKey, c.blurKey, c.ps1Key}) {
+                    if (opt::specRow(key) && noCopy && !opt::indexing())
+                        hint("Inactive at 1x Resolution without Steady 3D (subpixel).");
+                }
+                opt::searchWords("dither"); // PS1 colour alone, not Pixelate and Blur
+                if (c.kind != PC_TEX_3D) continue;
+                const bool snapInactive = noCopy || hiresSceneScaleStatus() != nullptr ||
+                                          texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_OFF ||
+                                          texturePreBlur(PC_TEX_3D) != PRE_BLUR_NEAREST;
+                if (opt::dependentRow("pre_3d_edge_snap", snapInactive)) {
+                    if (const char* status = hiresSceneScaleStatus()) hint("%s", tr(status));
+                    else if (noCopy) hint("Inactive at 1x Resolution without Steady 3D (subpixel).");
+                    else if (snapInactive) hint("Active when 3D environments & models uses Pixelate with Nearest (Crisp).");
+                }
+            }
+            opt::endSubmenu();
         }
     }
 
@@ -1484,27 +1551,17 @@ void displaySection() {
 
     // ---- what most players never change: the GPU's budget and ordering, the measurements, the display's timing
     opt::group(N_("Performance"), opt::NO_MAIN);
-    if (opt::settingRow("upscale_gpu_ms")) {
+    if (opt::showDependent("upscale_gpu_ms", hiresUpscale() == HIRES_UPSCALE_AUTO) && opt::settingRow("upscale_gpu_ms")) {
         ImGui::BeginDisabled(hiresUpscale() != HIRES_UPSCALE_AUTO);
-        int gpuBudget = hiresGpuBudget();
-        bool limitGpu = gpuBudget > 0;
-        if (offOnList("##gpu_limit_on", &limitGpu)) {
-            gpuBudget = limitGpu ? 12 : 0;
-            hiresSetGpuBudget(gpuBudget);
-        }
-        ImGui::EndDisabled();
-        hint("Auto lowers resolution after sustained GPU load and restores it when there is headroom. Off by default on a "
-             "discrete GPU; 8 ms on an integrated one (handhelds, laptops), where 12x battles cannot hold the frame rate.");
-        overrideNote("upscale_gpu_ms");
-    }
-    if (hiresGpuBudget() > 0 && row("GPU frame budget")) { // (Auto GPU limit's: it resets it)
-        ImGui::BeginDisabled(hiresUpscale() != HIRES_UPSCALE_AUTO);
-        int gpuBudget = hiresGpuBudget();
+        int gpuBudget = hiresGpuBudgetChoice();
+        const char* format = gpuBudget == HIRES_GPU_BUDGET_AUTO ? tr("Auto") : gpuBudget == 0 ? tr("Off") : "%d ms";
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##gpu_budget", &gpuBudget, 1, 50, "%d ms", ImGuiSliderFlags_AlwaysClamp))
+        if (skin::sliderInt("##gpu_budget", &gpuBudget, HIRES_GPU_BUDGET_AUTO, 50, format, ImGuiSliderFlags_AlwaysClamp,
+                            1, false, tr("Off")))
             hiresSetGpuBudget(gpuBudget);
         ImGui::EndDisabled();
-        hint("The budget covers GPU work per video frame. CPU or display waits can still limit speed.");
+        hint("Auto uses 8 ms on integrated graphics and 12 ms on a dedicated GPU. Off keeps the scale fixed as GPU load changes.");
+        overrideNote("upscale_gpu_ms");
     }
     if (opt::specRow("upscale_large", hiresSceneScale() != 0) && hiresSceneScale()) {
         hint("Available when 3D scene resolution is set to Match Resolution.");
@@ -1526,39 +1583,10 @@ void displaySection() {
         hint("%s", tr(statuses[gpuOrderingStatus()]));
     }
 
-    opt::specRow("vsync_wait");
-    auto displayLockHint = [] {
-        if (opt::indexing() && !opt::reading()) return;
-        DisplayLockStatus st{};
-        displayLockStatus(&st);
-        switch (st.state) {
-        case DISPLAY_LOCK_OFF:
-            return;
-        case DISPLAY_LOCK_LOCKED:
-            hint("Locked at %.2f Hz.", st.displayHz);
-            return;
-        case DISPLAY_LOCK_TOO_FAR:
-            if (st.neededTolerance > 0) {
-                hint("Not locked: display %.2f Hz, %.2f Hz away. Set Lock tolerance to %.2f Hz.",
-                     st.displayHz, st.diffHz, st.neededTolerance);
-            } else {
-                hint("Not locked: display %.2f Hz, %.2f Hz away, too far to lock.",
-                     st.displayHz, st.diffHz);
-            }
-            return;
-        case DISPLAY_LOCK_ONLINE:
-            hint("Not locked during an online session.");
-            return;
-        case DISPLAY_LOCK_STEPPED:
-            hint("Not locked: stepped clock.");
-            return;
-        case DISPLAY_LOCK_UNKNOWN:
-            hint("Not locked.");
-            return;
-        }
-    };
-    if (opt::specRow("display_lock")) displayLockHint();
-    if (opt::specRow("display_lock_tolerance", settingsInt("display_lock", 0) == 0)) displayLockHint();
+    if (opt::beginSubmenu("frame-timing", N_("Frame timing"))) {
+        frameTimingRows();
+        opt::endSubmenu();
+    }
 
     opt::endPage();
 }
@@ -1602,7 +1630,6 @@ void enhancedEngineRow(const char* about) {
 
 void effectsSection() {
     opt::beginPage("effects", EFFECTS);
-    opt::categories(); // its groups listed, one opened at a time
 
     // The reasons the scene effects give when they show nothing (port/src/gpu/scene.c),
     // named here for the catalogs (tools/l10n.py reads the UI's sources); hint() shows
@@ -1613,14 +1640,14 @@ void effectsSection() {
         N_("the game gave no view for this scene"), N_("being prepared (shaders compiling)")};
     (void)sceneReasons;
     static const char* const levels[] = {N_("Off"), N_("Subtle"), N_("Medium"), N_("Strong")};
-    // The rows, All effects and the categories' summaries show each level as set
+    // The rows, preset and the categories' summaries show each level as set
     // (sceneLevelSetting), not as drawn: the Original engine draws none, and its disabled rows
     // show what the Enhanced engine will draw (xg-89ft.67).
 
     const char* const drawnBy = N_("The Enhanced engine draws these effects; the Original engine is running.");
 
-    // Quick preset row at the top of Effects so players can switch the whole HD-2D stack in one click.
-    opt::group(N_("HD-2D preset"));
+    // A regular row above the categories. Only the section preview needs a group name.
+    opt::group(opt::previewing() ? N_("HD-2D preset") : "");
     const int matched = allEffectsLevel(sceneLevelSetting);
     if (opt::previewing()) {
         std::string keys;
@@ -1628,28 +1655,25 @@ void effectsSection() {
         opt::mainValue(tr(matched >= 0 && matched < IM_COUNTOF(levels) ? levels[matched] : N_("Custom")), keys.c_str());
     }
     enhancedEngineRow(drawnBy);
-    if (row("All effects", nullptr, opt::ENHANCED | opt::SIMPLE)) {
+    if (row("HD-2D preset", nullptr, opt::ENHANCED | opt::SIMPLE)) {
         skin::setRowChanged(matched != 0); // (no setting of its own to mark: they are Off by default)
         ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
         int chosen = choice("##all_effects", levels, IM_COUNTOF(levels), matched);
         ImGui::EndDisabled();
         if (chosen >= 0 && chosen != matched)
             for (const char* key : allEffects) sceneSetLevel(key, allEffectsSets(key, chosen));
-        hint("Sets every HD-2D effect together (depth of field, tilt-shift, lighting, glow, lamp halos, shadows, "
-             "lamp shadows, cloud shadows, leaf shadows, light shafts, sun glare, fog, colour grade, vignette, keep "
-             "contrast, bokeh, metal sheen, water glints and particles). Each effect has its own row in the other "
-             "categories.");
-        hint("All effects together can take more work than the rest of the picture, and Subtle takes as much as "
-             "Strong: on a weak graphics card, turn off those you can do without.");
+        hint("Sets all effects together. Subtle costs as much as Strong. Turn off individual effects to improve performance.");
     }
+    opt::searchWords("all effects");
 
+    opt::categories();
     opt::group(N_("Depth of field"));
     enhancedEngineRow(drawnBy);
     if (opt::specRow("depth_of_field", engineThis() != ENGINE_ENHANCED) && sceneDofStatus() != nullptr)
         hint("Not shown now: %s.", tr(sceneDofStatus()));
-    opt::specRow("depth_of_field_focus", sceneDof() == 0);
-    opt::specRow("depth_of_field_dialogue", sceneDof() == 0);
-    opt::specRow("depth_of_field_battle", sceneDof() == 0);
+    opt::dependentRow("depth_of_field_focus", sceneDof() == 0);
+    opt::dependentRow("depth_of_field_dialogue", sceneDof() == 0);
+    opt::dependentRow("depth_of_field_battle", sceneDof() == 0);
     opt::specRow("tilt_shift", engineThis() != ENGINE_ENHANCED);
     opt::specRow("bokeh", engineThis() != ENGINE_ENHANCED);
 
@@ -1658,9 +1682,9 @@ void effectsSection() {
     if (opt::specRow("lighting", engineThis() != ENGINE_ENHANCED) && (sceneLighting() || sceneGlow()) &&
         sceneLightingStatus() != nullptr)
         hint("Not shown now: %s.", tr(sceneLightingStatus()));
-    opt::specRow("lighting_firelight", sceneLighting() == 0 && sceneGlow() == 0 && sceneLampHalos() == 0 &&
+    opt::dependentRow("lighting_firelight", sceneLighting() == 0 && sceneGlow() == 0 && sceneLampHalos() == 0 &&
                                            sceneLampShadows() == 0);
-    opt::specRow("lighting_characters", sceneLighting() == 0 && sceneWaterGlints() < 2);
+    opt::dependentRow("lighting_characters", sceneLighting() == 0 && sceneWaterGlints() < 2);
     opt::specRow("glow", engineThis() != ENGINE_ENHANCED);
     opt::specRow("lamp_halos", engineThis() != ENGINE_ENHANCED);
     if (opt::specRow("shadows", engineThis() != ENGINE_ENHANCED) && !sceneLighting() && !sceneGlow() &&
@@ -1681,7 +1705,7 @@ void effectsSection() {
     if (opt::specRow("color_grade", engineThis() != ENGINE_ENHANCED) && !sceneLighting() && !sceneGlow() &&
         !sceneShadows() && !sceneFog() && sceneLightingStatus() != nullptr)
         hint("Not shown now: %s.", tr(sceneLightingStatus()));
-    opt::specRow("color_grade_area", sceneGrade() == 0);
+    opt::dependentRow("color_grade_area", sceneGrade() == 0);
     opt::specRow("vignette", engineThis() != ENGINE_ENHANCED);
     opt::specRow("contrast_keep", engineThis() != ENGINE_ENHANCED);
     opt::specRow("true_blacks", engineThis() != ENGINE_ENHANCED);
@@ -1693,9 +1717,9 @@ void effectsSection() {
     opt::specRow("water_glints", engineThis() != ENGINE_ENHANCED);
     opt::specRow("reflections", engineThis() != ENGINE_ENHANCED);
     opt::specRow("particles", engineThis() != ENGINE_ENHANCED);
-    opt::specRow("particle_size", engineThis() != ENGINE_ENHANCED || sceneParticles() == 0);
-    opt::specRow("particles_footsteps", sceneParticles() == 0);
-    opt::specRow("particles_place", engineThis() != ENGINE_ENHANCED || sceneParticles() == 0);
+    opt::dependentRow("particle_size", engineThis() != ENGINE_ENHANCED || sceneParticles() == 0);
+    opt::dependentRow("particles_footsteps", sceneParticles() == 0);
+    opt::dependentRow("particles_place", engineThis() != ENGINE_ENHANCED || sceneParticles() == 0);
 
     opt::endPage();
 }
@@ -1782,6 +1806,13 @@ void androidDiscRow() {
     if (opt::actionRow({{tr("Choose the disc folder")}}) == 0) androidActivityAction("chooseDiscFolder");
     hint("The folder that holds your disc images (and a BIOS image), read where it is: nothing is copied. "
          "A new folder applies at the next start.");
+    const char* skipped = androidImagesLeftOut();
+    if (*skipped) {
+        opt::fullWidth();
+        ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
+        wrappedText("%s", skipped);
+        ImGui::PopStyleColor();
+    }
 }
 
 // The packs list's Remove, asked in a modal after the rows (androidPacksModal).
@@ -2213,7 +2244,7 @@ void audioSection() {
         if (opt::specRow("japanese_battle_voices", !japanese && !battle)) {
             battle = settingsBool("japanese_battle_voices", 0);
             japaneseDiscsNote(battle, japanese1, japanese2);
-            if (battle != (regionalBattleEnabled() != 0)) warning("Saved for the next launch.");
+            if (lookAvailable() && battle != (regionalBattleEnabled() != 0)) warning("Saved for the next launch.");
         }
         if (opt::specRow("japanese_cutscene_audio", !japanese && !movies)) {
             movies = regionalMovieEnabled();
@@ -2356,7 +2387,7 @@ void capturePopup() {
         if (count == 0) {
             warning("No gamepad is connected.");
         }
-        hint("Esc cancels (or wait %d s). Guide opens the menu: it cannot be bound.",
+        hint("Esc cancels (or wait %d s). Guide cannot be bound.",
              (int)(CAPTURE_TIMEOUT_NS / 1000000000ull));
     } else {
         wrappedText(tr("Press a key for %s (%s)."), trc("pad", padButtonLabel(cap.button)), cap.slot == 0 ? tr("first key") : tr("second key"));
@@ -2383,8 +2414,8 @@ void capturePopup() {
 }
 
 // The bindings as a grid: a row for each PS1 button, a box for each of its keys and (or) its gamepad input. The boxes
-// of a column have one width and every box is as high as its row but for an even gap; the names in them start under
-// their heading, so that a gamepad's symbols stand in a column of their own.
+// of a column have one width and every box is as high as its row but for an even gap. Each value and its heading
+// share a right edge, including the reset buttons below the grid.
 struct BindingGrid {
     float first = 0, key = 0, pad = 0; // the widths: the buttons' names, a key's box, the gamepad's box
     float between = 0;                 // from one column to the next
@@ -2453,7 +2484,7 @@ BindingGrid bindingGrid(float width, bool keys, bool gamepad) {
 #ifdef XG_UI_SEARCH_TEST
 // Where each name of the page was drawn last and in which colour (by button and column), for checkBindingBoxes.
 struct DrawnName {
-    float left, right, name; // its box, and where its first letter starts
+    float left, right, name; // its box, and where its last letter ends
     ImU32 color;
     int frame;
 };
@@ -2461,17 +2492,25 @@ std::map<std::pair<int, int>, DrawnName> drawnNames;
 int drawnLayout; // 0 one table, 1 two, 2 the list
 #endif
 
-bool gridButton(const char* label, float width, [[maybe_unused]] int button, [[maybe_unused]] int column) {
+bool gridButton(const char* label, float width, int button, [[maybe_unused]] int column) {
 #ifdef XG_UI_SEARCH_TEST
     const ImDrawList* list = ImGui::GetWindowDrawList();
     const int before = list->VtxBuffer.Size;
 #endif
-    const bool pressed = ImGui::Button(label, ImVec2(width, 0));
+    // A binding keeps its ID when its key changes. Draw its text separately so even a key named "#"
+    // can sit against the right padding without a space between the label and the hidden ID.
+    const bool pressed = ImGui::Button(button == BINDING_RESETS ? label : "###box", ImVec2(width, 0));
+    if (button != BINDING_RESETS && ImGui::IsItemVisible()) {
+        const ImRect box(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+        const float inset = ImGui::GetStyle().FramePadding.x;
+        ImGui::RenderTextClipped({box.Min.x + inset, box.Min.y}, {box.Max.x - inset, box.Max.y},
+                                 label, nullptr, nullptr, ImGui::GetStyle().ButtonTextAlign, &box);
+    }
 #ifdef XG_UI_SEARCH_TEST
-    DrawnName at = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().x, FLT_MAX, 0, ImGui::GetFrameCount()};
+    DrawnName at = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().x, -FLT_MAX, 0, ImGui::GetFrameCount()};
     for (int i = before; i < list->VtxBuffer.Size; i++) {
         if (list->VtxBuffer[i].col != ImGui::GetColorU32(ImGuiCol_Text)) continue; // (the box's own)
-        at.name = std::min(at.name, list->VtxBuffer[i].pos.x);
+        at.name = std::max(at.name, list->VtxBuffer[i].pos.x);
         at.color = list->VtxBuffer[i].col;
     }
     if (at.color != 0) drawnNames[{button, column}] = at; // (0: scrolled out of sight)
@@ -2479,13 +2518,10 @@ bool gridButton(const char* label, float width, [[maybe_unused]] int button, [[m
     return pressed;
 }
 
-// A box of the grid, its name in the purple of a changed value where it is not the default. Its id is its place, so that
-// the cursor stays on it when the name changes (the space: a key is called "#").
+// A box of the grid, its name in the purple of a changed value where it is not the default.
 bool bindingBox(const char* name, bool changed, float width, int button, int column) {
-    char label[160];
-    snprintf(label, sizeof(label), "%s ###box", name);
     skin::pushOptionText(changed);
-    const bool pressed = gridButton(label, width, button, column);
+    const bool pressed = gridButton(name, width, button, column);
     skin::popOptionText();
     return pressed;
 }
@@ -2533,10 +2569,15 @@ void bindingTable(const char* id, const BindingGrid& grid, bool keys, bool gamep
     ImGui::TableNextRow(ImGuiTableRowFlags_Headers, ROW * scale());
     for (int i = 0; i < n; i++) {
         ImGui::TableSetColumnIndex(i);
-        if (i > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetStyle().FramePadding.x); // over the boxes' names
-        ImGui::TextDisabled("%s", tr(names[i]));
+        const char* title = tr(names[i]);
+        if (i > 0) {
+            const float width = gamepad && i == n - 1 ? grid.pad : grid.key;
+            const float right = ImGui::GetCursorPosX() + width - ImGui::GetStyle().FramePadding.x;
+            ImGui::SetCursorPosX(right - ImGui::CalcTextSize(title).x);
+        }
+        ImGui::TextDisabled("%s", title);
 #ifdef XG_UI_SEARCH_TEST
-        const float at = ImGui::GetItemRectMin().x;
+        const float at = ImGui::GetItemRectMax().x;
         drawnNames[{BINDING_HEADINGS, gamepad && i == n - 1 ? PAD_KEYS : i - 1}] = {at, at, at, 0, ImGui::GetFrameCount()};
 #endif
     }
@@ -2592,7 +2633,7 @@ void bindingsEditor() {
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, gap / 2));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, floorf((box - text) / 2)));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, gap));
-    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(1, 0.5f));
     const BindingGrid grid = bindingGrid(width, true, true);
     float left = 0;
     int layout = 0;
@@ -2648,13 +2689,15 @@ void bindingsEditor() {
     ImGui::PopStyleVar(4);
 }
 
+bool touchKeptOpen; // Keep the switch accessible until the menu closes.
+
 // Whether Controls has the touch pad's rows: on Android, and elsewhere with a
 // touchscreen or with the pad turned on (settings.ini touch_pad).
 bool touchRowsWanted() {
 #ifdef __ANDROID__
     return true;
 #else
-    if (touchMode() != 0) return true;
+    if (touchKeptOpen || touchMode() != 0) return true;
     int count = 0;
     SDL_TouchID* ids = SDL_GetTouchDevices(&count);
     bool screen = false;
@@ -2664,11 +2707,45 @@ bool touchRowsWanted() {
 #endif
 }
 
-// Controls > Touch pad (system/touch.h): when it shows, its controls, how
-// strong and how large. Placed at the bottom of Controls (collapsed while Off);
-// Layout and Look are disabled while Off, and the preview over the menu draws
-// only while Touch pad is enabled and one of those rows is actively being changed.
-bool touchKeptOpen;
+// Choose a position, then its action. The menu and the row opener stay reachable.
+bool touchAssignmentRows(bool shortcuts) {
+    // The last shortcut position starts empty. The first customization can
+    // add Fast forward without displacing Save or another existing action.
+    static int slot[2] = {0, TOUCH_SHORTCUT_SLOTS - 1};
+    static const char* const positions[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
+    // Match the pad drawn by touchpad.cpp, including the reversed A/B and X/Y on Nintendo.
+    static const char* const labels[][TOUCH_BUTTON_SLOTS + 1] = {
+        {N_("Off"), NC_("pad", "Cross"), NC_("pad", "Circle"), NC_("pad", "Square"), NC_("pad", "Triangle"),
+         "L1", "L2", "R1", "R2", NC_("pad", "Select"), NC_("pad", "Start")},
+        {N_("Off"), "A", "B", "X", "Y", "LB", "LT", "RB", "RT", NC_("pad", "View"), NC_("pad", "Menu")},
+        {N_("Off"), "B", "A", "Y", "X", "L", "ZL", "R", "ZR", "-", "+"}};
+    static const char* const actions[] = {N_("Off"), N_("Save"), N_("Load"), N_("Save slot"), N_("Disc"), N_("Aspect"),
+        N_("Scale"), N_("Filter"), N_("Wide fill"), N_("Photo mode"), N_("Fast forward")};
+    static_assert(IM_COUNTOF(actions) == TOUCH_SHORTCUT_SLOTS + 1 && IM_COUNTOF(positions) == TOUCH_SHORTCUT_SLOTS);
+    const int symbols = padButtonSymbols();
+    const auto& buttons = labels[symbols == PAD_SYMBOLS_XBOX ? 1 : symbols == PAD_SYMBOLS_NINTENDO ? 2 : 0];
+    const int count = shortcuts ? TOUCH_SHORTCUT_SLOTS : TOUCH_BUTTON_SLOTS;
+    int& pos = slot[shortcuts];
+    bool changed = false;
+    if (row(shortcuts ? N_("Shortcut position") : N_("Button position"), nullptr, opt::SIMPLE)) {
+        int next = listChoice(shortcuts ? "##shortcut_slot" : "##button_slot", shortcuts ? positions : buttons + 1,
+                              count, pos);
+        if (next >= 0) pos = next;
+        hint("Choose a position, then an action. Off hides it. Choosing an action already in use swaps the two.");
+    }
+    if (row(shortcuts ? N_("Shortcut action") : N_("Button action"), nullptr, opt::SIMPLE)) {
+        int now = touchAssignment(shortcuts, pos) + 1;
+        int next = listChoice(shortcuts ? "##shortcut_action" : "##button_action", shortcuts ? actions : buttons,
+                              count + 1, now);
+        if (next >= 0 && next != now) {
+            touchAssign(shortcuts, pos, next - 1);
+            changed = true;
+        }
+        if (shortcuts) hint("Fast forward switches between normal speed and the last fast speed.");
+        else hint("Choose a position, then an action. Off hides it. Choosing an action already in use swaps the two.");
+    }
+    return changed;
+}
 
 void touchRows() {
     static int previewUntil;
@@ -2680,31 +2757,32 @@ void touchRows() {
     if (opt::specRow("touch_pad") && touchMode() != mode) {
         touchKeptOpen = true;
         off = touchMode() == 0;
+        opt::invalidateSearchIndex();
+    }
+    if (off) {
+        previewUntil = 0;
+        return;
     }
     int layout = touchLayout();
-    if (opt::specRow("touch_pad_layout", off) && touchLayout() != layout) preview = true;
+    if (opt::specRow("touch_pad_layout") && touchLayout() != layout) preview = true;
     if (opt::settingRow("touch_pad_opacity")) {
         int opacity = touchOpacityPercent();
-        ImGui::BeginDisabled(off);
         ImGui::SetNextItemWidth(sliderWidth());
         if (skin::sliderInt("##touch_opacity", &opacity, 10, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp, 5, true)) {
             touchSetOpacityPercent(opacity);
-            preview = !off;
+            preview = true;
         }
-        preview |= !off && ImGui::IsItemActive();
-        ImGui::EndDisabled();
+        preview |= ImGui::IsItemActive();
         hint("The pad shows over the menu while you change it.");
     }
     if (opt::settingRow("touch_pad_size")) {
         int size = touchSizePercent();
-        ImGui::BeginDisabled(off);
         ImGui::SetNextItemWidth(sliderWidth());
         if (skin::sliderInt("##touch_size", &size, 60, 140, "%d%%", ImGuiSliderFlags_AlwaysClamp, 5, true)) {
             touchSetSizePercent(size);
-            preview = !off;
+            preview = true;
         }
-        preview |= !off && ImGui::IsItemActive();
-        ImGui::EndDisabled();
+        preview |= ImGui::IsItemActive();
         const ImVec2 screen = ImGui::GetIO().DisplaySize;
         int fitted = touchFittedSizePercent(screen.x, screen.y);
         if (fitted < touchSizePercent()) {
@@ -2712,16 +2790,53 @@ void touchRows() {
         }
         hint("The pad shows over the menu while you change it.");
     }
+    if (opt::beginSubmenu("touch-buttons", N_("Customize buttons"), nullptr, nullptr, opt::SIMPLE)) {
+        preview |= touchAssignmentRows(false);
+        preview |= touchAssignmentRows(true);
+        if (row("Reset touch buttons", nullptr, opt::SIMPLE)) {
+            if (opt::actionRow({{tr("Reset")}}) == 0) {
+                touchResetAssignments();
+                preview = true;
+            }
+            hint("Restore the default buttons and shortcuts.");
+        }
+        opt::endSubmenu();
+    }
     if (opt::indexing()) return;
     int frame = ImGui::GetFrameCount();
-    if (off) {
-        previewUntil = 0;
-    } else if (preview) {
+    if (preview) {
         previewUntil = frame + 75; // and a little over a second after
     }
-    if (!opt::rowsOnly() && !off && frame < previewUntil && !touchShown()) { // shown, menu.cpp frame() draws it
+    if (!opt::rowsOnly() && frame < previewUntil && !touchShown()) { // shown, menu.cpp frame() draws it
         const ImVec2 screen = ImGui::GetIO().DisplaySize;
         touchpadDraw(ImGui::GetForegroundDrawList(), screen.x, screen.y);
+    }
+}
+
+// Physical buttons, before any mapping to the game's controls. Changing
+// one to the other swaps the two, so the shortcut always needs two presses.
+void menuShortcutRows(bool wizard) {
+    opt::specRow("menu_shortcut", false, !wizard);
+    if (padMenuShortcut() != PAD_MENU_PAIR) return;
+    int pair[2];
+    padMenuPair(pair);
+    for (int i = 0; i < 2; ++i) {
+        if (!row(i ? N_("Second button") : N_("First button"), nullptr, opt::SIMPLE)) continue;
+        if (skin::beginCombo(i ? "##menu_button_2" : "##menu_button_1", trc("pad", padInputLabel(pair[i])))) {
+            for (int input = PAD_INPUT_RIGHT_TRIGGER; input < SDL_GAMEPAD_BUTTON_COUNT; ++input) {
+                if (input == PAD_INPUT_NONE) continue;
+                ImGui::PushID(input);
+                if (skin::comboItem(trc("pad", padInputLabel(input)), pair[i] == input)) {
+                    if (input == pair[1 - i]) pair[1 - i] = pair[i];
+                    pair[i] = input;
+                    padSetMenuPair(pair[0], pair[1]);
+                }
+                if (input == pair[i]) ImGui::SetItemDefaultFocus();
+                ImGui::PopID();
+            }
+            skin::endCombo();
+        }
+        hint("Press both buttons together. F1 always works.");
     }
 }
 
@@ -2797,11 +2912,14 @@ void controlsSection() {
         }
     }
     opt::specRow("button_symbols");
+    menuShortcutRows(false);
+    opt::specRow("treasure_shortcut");
 
     opt::specRow("pad_background");
     opt::specRow("pad_stick_dpad");
     bool stick = padStickDpad();
     const char* const stickHint = N_("The stick must move past this threshold to press a direction. Default: 50%%.");
+    // Keep the saved threshold visible when comparing controller profiles.
     if (opt::settingRow("pad_stick_deadzone", nullptr, true, stickHint)) {
         int deadzone = padStickDeadzone();
         ImGui::BeginDisabled(!stick);
@@ -2822,7 +2940,7 @@ void controlsSection() {
     opt::group(N_("Vibration"));
     opt::specRow("vibration");
     int rumbleNow = rumbleMode();
-    if (opt::settingRow("vibration_strength")) {
+    if (opt::showDependent("vibration_strength", rumbleNow != RUMBLE_OFF) && opt::settingRow("vibration_strength")) {
         SDL_Gamepad* pad = SDL_GetGamepadFromID(padProfileDevice(0));
         bool motors = rumblePadHasMotors(pad) != 0;
         int strength = rumbleStrength();
@@ -2869,9 +2987,9 @@ void controlsSection() {
     opt::specRow("menu_pointer");
     opt::specRow("mouse_game");
     bool mouse = mouseGameEnabled() != 0;
-    opt::specRow("mouse_point", !mouse);
-    opt::specRow("mouse_target", !mouse);
-    opt::specRow("mouse_camera", !mouse);
+    opt::dependentRow("mouse_point", !mouse);
+    opt::dependentRow("mouse_target", !mouse);
+    opt::dependentRow("mouse_camera", !mouse);
 
 
     if (touchRowsWanted()) touchRows(); // (its own Touch pad group)
@@ -2900,7 +3018,7 @@ void cameraSection() {
         hint("By touch: the eye beside the touch pad's right stick (the Buttons and sticks layout).");
     opt::specRow("first_person_navigation");
     opt::specRow("photo_mode");
-    if (opt::specRow("photo_size", !photoModeOn()) && photoScreenOnly())
+    if (opt::dependentRow("photo_size", !photoModeOn()) && photoScreenOnly())
         hint("%s: %s", tr("Photo size"), tr("Screen size"));
 
     opt::group(N_("Camera stick"));
@@ -2964,7 +3082,37 @@ void hotkeysSection() {
             for (const auto& [keys, what] : rows) {
                 ImGui::TableNextRow(0, ROW * scale());
                 ImGui::TableSetColumnIndex(0);
-                wrappedText("%s", keys); // (wrapped: a narrow pane cuts nothing)
+                // The table sizes itself from the text. Moving the cursor would count the empty space
+                // before a shortcut as part of its width and squeeze the descriptions on the next frame.
+                const float width = ImGui::GetContentRegionAvail().x;
+                if (width <= 0 || width < ImGui::GetFontSize()) {
+                    wrappedText("%s", keys); // first pass, before the table knows the column widths
+                } else {
+                    ImDrawList* draw = ImGui::GetWindowDrawList();
+                    auto align = [&](int first) {
+                        const float offset = floorf(width - ImGui::GetItemRectSize().x);
+                        if (offset > 0)
+                            for (int v = first; v < draw->VtxBuffer.Size; ++v) draw->VtxBuffer[v].pos.x += offset;
+                    };
+                    if (ImGui::CalcTextSize(keys).x <= width) {
+                        const int first = draw->VtxBuffer.Size;
+                        wrappedText("%s", keys);
+                        align(first);
+                    } else {
+                        std::vector<char> lines(2 * strlen(keys) + 1); // at most one break per character
+                        wrapText(keys, width, lines.data(), lines.size());
+                        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {ImGui::GetStyle().ItemSpacing.x, 0});
+                        for (const char* p = lines.data();;) {
+                            const char* end = strchr(p, '\n');
+                            const int first = draw->VtxBuffer.Size;
+                            ImGui::TextUnformatted(p, end);
+                            align(first);
+                            if (!end) break;
+                            p = end + 1;
+                        }
+                        ImGui::PopStyleVar();
+                    }
+                }
                 ImGui::TableSetColumnIndex(1);
                 wrappedText("%s", tr(what));
             }
@@ -2973,8 +3121,17 @@ void hotkeysSection() {
     };
     opt::group(N_("This menu"));
     if (row("Menu controls", nullptr, opt::SIMPLE)) {
+        std::string shortcut = tr("F1; Guide or both stick clicks");
+        int mode = padMenuShortcut();
+        if (mode == PAD_MENU_GUIDE || mode == PAD_MENU_STICKS) {
+            shortcut = std::string("F1 / ") + tr(mode == PAD_MENU_GUIDE ? N_("Guide button") : N_("Both stick clicks"));
+        } else if (mode == PAD_MENU_PAIR) {
+            int pair[2];
+            padMenuPair(pair);
+            shortcut = std::string("F1 / ") + trc("pad", padInputLabel(pair[0])) + " + " + trc("pad", padInputLabel(pair[1]));
+        }
         const std::vector<std::pair<const char*, const char*>> menuKeys = {
-            {tr("F1; Guide or both stick clicks"), N_("open or close this menu (the game pauses)")},
+            {shortcut.c_str(), N_("open or close this menu (the game pauses)")},
             {backKeys, N_("back one level; from the list of sections, close this menu (Start does that too, only there)")},
             {chooseKeys, N_("choose")},
             {tr("Left and Right"), N_("move a slider")},
@@ -3074,6 +3231,8 @@ void hotkeysSection() {
         gameKeys.push_back({"Square", N_("in the game's own menu: sort the items, take the strongest weapon (Controls > Comfort buttons on)")});
         gameKeys.push_back({backlogKeys, N_("the dialogue backlog: the text shown so far (Language & text > Dialogue backlog on)")});
         gameKeys.push_back({photoKeys, N_("photo mode (Camera > Photo mode on)")});
+        if (settingsBool("treasure_shortcut", 0))
+            gameKeys.push_back({"Select+Cross", N_("show or hide this area's items")});
         if (!secondKeys.empty())
             gameKeys.push_back({secondKeys.c_str(), N_("held, while somebody speaks: the line in the second language")});
         if (!swapKeys.empty())
@@ -3520,7 +3679,7 @@ void gameplaySection() {
     if (!enhanced) opt::mainValue(tr("Enhanced engine only"), "field60");
     if (enhanced) opt::specRow("field60");
     else opt::noChoiceRow("field60", N_("Enhanced engine only"));
-    if (enhanced) opt::specRow("field60slow", !pcGameplayField60());
+    if (enhanced) opt::dependentRow("field60slow", !pcGameplayField60());
     else opt::noChoiceRow("field60slow", N_("Enhanced engine only"));
     if (enhanced) opt::specRow("worldmap60");
     else opt::noChoiceRow("worldmap60", N_("Enhanced engine only"));
@@ -3528,13 +3687,13 @@ void gameplaySection() {
     else opt::noChoiceRow("battle60", N_("Enhanced engine only"));
     if (opt::specRow("interpolation", !speedupEnabled()) && interpolationSetting() && interpolationStandsAside())
         hint("Standing aside: the 60 Hz fields and world map already draw every vblank, so at 60 Hz or the native rate the game's own pictures are shown, with no added delay. Higher motion display rates still add pictures between.");
-    if (opt::specRow("interpolation_hz", !interpolationSetting())) {
+    if (opt::dependentRow("interpolation_hz", !interpolationSetting())) {
         char rateStatus[384]; presentationRateDescribe(rateStatus, sizeof(rateStatus)); hint("%s", rateStatus);
     }
 
     // ---- the original game's and the mods' fixes
     opt::group(N_("Fixes"));
-    if (opt::specRow("original_bug_fixes")) {
+    if (opt::specRow("original_bug_fixes") && opt::indexing()) {
         hint("Like his status screen, the item shop shows Billy's attack as 60%% of his combined handgun and "
              "shotgun power. Battle damage is unchanged.");
         hint("Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
@@ -3558,7 +3717,6 @@ void gameplaySection() {
         if (opt::specRow("perfect_works_original_words") && perfectWorksOriginalWords() && !pcWordPicturesRelease())
             hint("Your unpatched US disc was not found beside these discs: Perfect Works' words stay.");
     }
-    opt::specRow("deus_camera_fix");
     opt::endPage();
 }
 
@@ -3636,7 +3794,7 @@ void battlesSection() {
     opt::group(N_("In battle"), opt::NO_MAIN);
     opt::specRow("enemy_info");
     opt::specRow("turn_order");
-    opt::specRow("turn_order_count", pcGameplayTurnOrderMode() == GAMEPLAY_TURN_ORDER_OFF);
+    opt::dependentRow("turn_order_count", pcGameplayTurnOrderMode() == GAMEPLAY_TURN_ORDER_OFF);
     if (opt::settingRow("deathblow_learning")) {
         int practice = pcGameplayDeathblowLearning();
         ImGui::SetNextItemWidth(sliderWidth());
@@ -3647,7 +3805,7 @@ void battlesSection() {
              "Deathblows are still learned after a battle, at their original levels and in their original order.");
         overrideNote("deathblow_learning");
     }
-    opt::specRow("deathblow_hints", pcGameplayDeathblowLearning() == 0);
+    opt::dependentRow("deathblow_hints", pcGameplayDeathblowLearning() == 0);
     opt::specRow("uninterrupted_combos");
     opt::specRow("disable_battle_flashes");
 
@@ -3748,8 +3906,8 @@ void engineRow(int* engine) {
         } else if (netplayBusy()) {
             warning("Saved for the next launch."); // (no button: a restart would end the online session)
         } else {
-            warning("Saved for the next launch.");
             const bool asks = lookAvailable(); // over a running game; in the settings before it nothing is lost
+            if (asks) warning("Saved for the next launch.");
             const std::string restartLabel = std::string(tr("Restart now")) + (asks ? "..." : "");
             if (opt::actionRow({{restartLabel.c_str()}}) == 0) {
                 if (asks) askEngineRestart(*engine, EngineAsk::BUTTON);
@@ -3809,12 +3967,10 @@ struct DiscSetup {
     char imageDir[4096], biosDir[4096], bios[4096];
     PathScroll imageScroll, biosScroll;
     CdImageInfo info[2];
-    CdSetupImage found[16];
-    int foundCount;
+    std::vector<CdSetupImage> found;
     // The images in the folder to read text from (a translation's discs too, those that cannot start the game
     // included: cdSetupFindTextImages), and the wizard's translation being entered.
-    CdSetupImage texts[16];
-    int textCount;
+    std::vector<CdSetupImage> texts;
     char translation[2][4096], translationName[128];
     bool enteringTranslation; // Game text language's Another translation...: its fields shown
     Message translationMessage;
@@ -3827,6 +3983,7 @@ struct DiscSetup {
     enum MessageKind { MSG_NONE, MSG_VERIFY, MSG_NO_IMAGES } messageKind;
     Message message, biosMessage;
     bool accepted, noDisc, startupMenu, withoutBios, biosOk, askBios, chooseMode;
+    int returnToLink; // wizard submenu whose Open button gets the cursor on Back, or zero
     char chosen[4096];
 } setup;
 
@@ -3898,8 +4055,7 @@ bool verifySetup(bool allowSwitch = false) {
 // also by a disc beside the game's (a path set is used alone: cd/regional.c).
 void rememberOtherDiscs() {
     const char* other = gameTextOtherRegion();
-    for (int i = 0; i < setup.textCount; i++) {
-        const CdSetupImage& f = setup.texts[i];
+    for (const CdSetupImage& f : setup.texts) {
         if (f.info.mod != nullptr || strcmp(f.info.region, other) != 0) continue;
         char key[32], beside[4096];
         snprintf(key, sizeof key, !strcmp(other, "JP") ? "japanese_disc%d" : "text_other_disc%d", f.info.disc);
@@ -3918,18 +4074,25 @@ void rememberOtherDiscs() {
     }
 }
 
+// All the images a search finds in the folder: one of translations holds dozens, two for each.
+std::vector<CdSetupImage> searchFolder(int (*search)(const char*, CdSetupImage*, int), const char* dir) {
+    std::vector<CdSetupImage> room(512); // (the search opens at most 400 folders)
+    const int count = search(dir, room.data(), (int)room.size());
+    return std::vector<CdSetupImage>(room.begin(), room.begin() + count);
+}
+
 // The searches so far: what was found beside the starting disc is looked for again after one (japaneseDiscsBeside).
 unsigned textSearches;
 
 void searchTextImages() {
     textSearches++;
-    setup.textCount = cdSetupFindTextImages(setup.imageDir, setup.texts, (int)IM_COUNTOF(setup.texts));
+    setup.texts = searchFolder(cdSetupFindTextImages, setup.imageDir);
 }
 
 // A translation's disc the search found that cannot start this build's game: its name, else NULL.
 const char* translationOnly() {
-    for (int i = 0; i < setup.textCount; i++) {
-        const CdImageInfo& info = setup.texts[i].info;
+    for (const CdSetupImage& f : setup.texts) {
+        const CdImageInfo& info = f.info;
         if (info.mod != nullptr && !info.modPlays && setup.region[0] && strcmp(info.region, setup.region) != 0)
             return info.mod;
     }
@@ -3966,13 +4129,16 @@ void setupKeepSkipped() {
 }
 
 // Each image left out, its name and why, in the screen's error colour; "(+N)" when more were.
-void setupDrawSkipped() {
+void setupDrawSkipped(bool wizard) {
     if (setupSkipped.count == 0) return;
+    opt::fullWidth();
     char line[1024];
     ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
     for (int i = 0; i < setupSkipped.count; i++) {
         const auto& e = setupSkipped.entry[i];
         cdSetupSkipLine(e.path, e.kind, e.why, line, sizeof line);
+        // The wizard puts the verification result in Help only. The Discs page shows it below.
+        if (!wizard && setup.message.error && !strcmp(line, setup.message.text)) continue;
         wrappedText("%s", line);
     }
     if (setupSkipped.more > 0) {
@@ -4007,15 +4173,15 @@ bool searchImages() {
     char dir[4096];
     if (!cdSetupPath(setup.imageDir, dir, sizeof dir)) dir[0] = '\0';
     snprintf(setup.imageDir, sizeof setup.imageDir, "%s", dir);
-    setup.foundCount = cdSetupFindImages(dir, setup.found, (int)IM_COUNTOF(setup.found));
+    setup.found = searchFolder(cdSetupFindImages, dir);
 #ifndef __ANDROID__
     setupKeepSkipped();
 #endif
     setup.searched = true;
     searchTextImages();
     int first, other;
-    const bool picked = cdSetupPick(setup.found, setup.foundCount, setup.region[0] ? setup.region : NULL,
-                                    &first, &other);
+    const bool picked = cdSetupPick(setup.found.data(), (int)setup.found.size(),
+                                    setup.region[0] ? setup.region : NULL, &first, &other);
     if (picked) {
         copyPath(setup.first, setup.found[first].path);
         copyPath(setup.other, other >= 0 ? setup.found[other].path : "");
@@ -4027,6 +4193,13 @@ bool searchImages() {
 }
 
 void noSetupImages(bool quiet = false) {
+#ifndef __ANDROID__
+    if (setup.found.empty() && setupSkipped.count) {
+        setup.message.clear(); // the list already explains each refusal
+        setup.messageKind = DiscSetup::MSG_NONE;
+        return;
+    }
+#endif
     const char* dir = setup.imageDir;
     setup.messageKind = DiscSetup::MSG_NO_IMAGES;
     auto put = [&](const char* fmt, auto... args) {
@@ -4043,10 +4216,10 @@ void noSetupImages(bool quiet = false) {
                    "folder too: the game starts from them, and the translation is chosen under "
                    "Game text language."), dir, translated);
     } else {
-        put(setup.foundCount > 0 ? N_("No %s Xenogears image in %s or the folders in it (only "
+        put(!setup.found.empty() ? N_("No %s Xenogears image in %s or the folders in it (only "
                                       "another release's).")
                                  : N_("No%s Xenogears image in %s or the folders in it."),
-            setup.region[0] && setup.foundCount > 0 ? setup.region : "", dir[0] ? dir : tr("that folder"));
+            setup.region[0] && !setup.found.empty() ? setup.region : "", dir[0] ? dir : tr("that folder"));
     }
 }
 
@@ -4294,6 +4467,7 @@ void menuLookRows() {
     opt::specRow("menu_desc_autoscroll");
     opt::specRow("menu_on_startup");
     opt::specRow("menu_reopen");
+    opt::specRow("interface_messages");
 }
 
 void aboutRows(); // System's About group (below)
@@ -4346,6 +4520,13 @@ void setupAgainRow() {
 }
 #endif
 
+// Both setup screens share the normal System preference. Status, manual
+// checks and installation stay in the full menu on copies with the updater.
+void updatePreferenceRow(bool inSetup) {
+    if (!opt::specRow("update_check", false, !inSetup)) return;
+    if (releaseKind() == RELEASE_DEV) hint("This is a development build: it never checks.");
+}
+
 void systemSection() {
     opt::beginPage("system", SYSTEM);
     opt::categories(); // its groups listed, one opened at a time
@@ -4358,6 +4539,8 @@ void systemSection() {
 
 #ifdef XG_UPDATER
     updatesRows(); // updates.cpp: a newer version, the update check's setting, its last check
+#else
+    updatePreferenceRow(false);
 #endif
     achievementsRows(); // achievements.cpp: casual-only setting, account sign-in and status
 
@@ -4908,11 +5091,21 @@ static bool systemJapanese() {
 void discSetupOpened(const char* region, bool noDisc, bool startupMenu) {
     setup = {};
     setup.noDisc = noDisc;
+#ifndef __ANDROID__
+    setupKeepSkipped(); // automatic search or rejected command-line image, even with no folder to open
+#endif
     setup.startupMenu = startupMenu;
     // Existing profiles may predate the mode preference. Release hand-offs
     // also have a settings file, since the departing setup saves the disc.
     setup.chooseMode = !startupMenu && (!settingsPath() || settingsFirstRun()) && !settingsGet("menu_mode");
     const char* first = noDisc ? settingsGet("disc") : cdSwapPath(0);
+#ifdef __ANDROID__
+    if (noDisc) {
+        // A saved /proc/self/fd/N belongs to a previous process. The folder row lists this run's files.
+        first = nullptr;
+        androidActivityAction("noDiscAtStart");
+    }
+#endif
     snprintf(setup.first, sizeof setup.first, "%s", first ? first : "");
     snprintf(setup.other, sizeof setup.other, "%s", !noDisc && cdSwapPath(1) ? cdSwapPath(1) : "");
     setup.keepOther = !setup.other[0];
@@ -4981,7 +5174,8 @@ bool discSetupCommand(const char* command, const char* argument) {
 }
 
 const char* const setupSectionNames[SETUP_SECTIONS] = {N_("Disc images"), "BIOS", N_("Presets")};
-const char* const wizardStepNames[WIZARD_STEPS] = {N_("Discs and languages"), N_("Game setup")};
+const char* const wizardStepNames[WIZARD_PAGES] = {
+    N_("Discs and languages"), N_("Game setup"), N_("Language"), N_("Accessibility"), N_("Controls"), N_("Achievements")};
 
 // What a missing BIOS takes away: what the game draws with the BIOS's own
 // font (B(51h) Krom2RawAdd, port/src/system/krom.c): the save titles on the
@@ -4990,7 +5184,7 @@ const char* const wizardStepNames[WIZARD_STEPS] = {N_("Discs and languages"), N_
 const char* const biosFeatures[] = {N_("Save titles on the memory card screens"), N_("Text that scrolls over some scenes")};
 
 void startupMenuRow(const char* id) {
-    if (row("Startup menu")) {
+    if (row("Show setup at launch")) {
         bool on = settingsBool("menu_on_startup", 0) != 0;
         if (offOnList(id, &on)) {
             settingsDescribe("menu_on_startup",
@@ -5019,7 +5213,7 @@ std::vector<int> startingChoices() {
     // engineOtherRelease: choosing one hands the setup to it).
     const bool other = setup.region[0] && engineOtherRelease() != nullptr;
     for (int pass = 0; pass < (other ? 2 : 1); pass++) {
-        for (int i = 0; i < setup.foundCount; i++) {
+        for (int i = 0; i < (int)setup.found.size(); i++) {
             const CdSetupImage& f = setup.found[i];
             if (setup.region[0] && (strcmp(f.info.region, setup.region) == 0) != (pass == 0)) continue;
             uint64_t id = imageIdentity(f.path);
@@ -5060,8 +5254,8 @@ void switchRelease(const CdSetupImage& f, const char* partner) {
         const CdImageInfo& left = setup.info[i];
         if (!left.disc) continue;
         const char* path = left.mod != nullptr ? nullptr : i == 0 ? setup.first : setup.other;
-        for (int j = 0; j < setup.foundCount && path == nullptr; j++) {
-            const CdSetupImage& o = setup.found[j];
+        for (const CdSetupImage& o : setup.found) {
+            if (path != nullptr) break;
             if (o.info.mod == nullptr && o.info.disc == left.disc && !strcmp(o.info.region, left.region)) path = o.path;
         }
         if (path == nullptr) continue;
@@ -5089,7 +5283,7 @@ namespace {
 bool switchToOnlyRelease() {
     if (!setup.region[0] || engineOtherRelease() == nullptr) return false;
     int first, partner;
-    if (!cdSetupPick(setup.found, setup.foundCount, gameTextOtherRegion(), &first, &partner)) return false;
+    if (!cdSetupPick(setup.found.data(), (int)setup.found.size(), gameTextOtherRegion(), &first, &partner)) return false;
     switchRelease(setup.found[first], partner >= 0 ? setup.found[partner].path : "");
     return true;
 }
@@ -5111,7 +5305,7 @@ bool switchStartingImage() {
 // Both lists take the chosen edition's partner. The wizard keeps a saved Disc 2 when none was found.
 void chooseSetupImage(int i, bool wizard) {
     const CdSetupImage& f = setup.found[i];
-    const int j = cdSetupPartner(setup.found, setup.foundCount, i);
+    const int j = cdSetupPartner(setup.found.data(), (int)setup.found.size(), i);
     const char* partner = j >= 0 ? setup.found[j].path : "";
     if (setup.region[0] && strcmp(f.info.region, setup.region) != 0) {
         switchRelease(f, partner);
@@ -5125,24 +5319,24 @@ void chooseSetupImage(int i, bool wizard) {
 
 } // namespace
 
-std::string nameWithFolders(const std::string& name, const std::string& path, int folders);
+std::string nameApart(const std::string& name, const std::string& path, int attempt);
 
 // "US Disc 1: Disc 1.cue", the found image `i` in a list of them that names each by `nameOf`. While another image of
-// its release and disc there reads the same, the folders above it follow, as many as tell the two apart.
+// its release and disc there reads the same, its folder or its file follows (nameApart), whichever tells the two apart.
 std::string foundLabel(const std::vector<int>& list, int i, const char* (*nameOf)(const CdSetupImage&)) {
     const CdSetupImage& f = setup.found[i];
     const std::string own = nameOf(f);
     std::string name = own;
-    auto taken = [&](int folders) {
+    auto taken = [&](int attempt) {
         return std::any_of(list.begin(), list.end(), [&](int j) {
             const CdSetupImage& g = setup.found[j];
             if (g.info.disc != f.info.disc || strcmp(g.info.region, f.info.region) != 0) return false;
-            if (!strcmp(g.path, f.path)) return false; // the image itself: no folder would ever tell it apart
+            if (!strcmp(g.path, f.path)) return false; // the image itself: nothing would ever tell it apart
             const std::string its = nameOf(g);
-            return name == its || (its == own && name == nameWithFolders(its, g.path, folders));
+            return name == its || (its == own && attempt > 0 && name == nameApart(its, g.path, attempt));
         });
     };
-    for (int folders = 0; taken(folders);) name = nameWithFolders(own, f.path, ++folders);
+    for (int attempt = 0; taken(attempt);) name = nameApart(own, f.path, ++attempt);
     char label[2 * sizeof f.path + 128]; // the name can be a file's and the whole path: neither is cut
     snprintf(label, sizeof label, tr("%s Disc %d: %s"), f.info.region, f.info.disc, name.c_str());
     return label;
@@ -5218,7 +5412,7 @@ void whyNoNext(const char* next) {
 void translationRow();
 void movieLanguageRow(const char* startingImage);
 void battleVoicesRow(const char* startingImage);
-std::vector<FoundTranslation> foundTranslations();
+const std::vector<FoundTranslation>& foundTranslations();
 
 // The buttons at the first setup: the US layout (Cross confirms) or the Japanese one (Circle confirms), whichever
 // release runs: the setting swaps in the other release's layout (pad.h padRegionalControls, F1 > Controls). The
@@ -5259,6 +5453,60 @@ void buttonSymbolsRow() {
     hint("Keyboard: the keys bound to the buttons, drawn as keys.");
 }
 
+void wizardLink(int page) {
+    if (!row(wizardStepNames[page], nullptr, opt::SIMPLE)) return;
+    ImGui::PushID(page); // every link has the same visible caption
+    if (setup.returnToLink == page) {
+        setup.returnToLink = 0;
+        ImGui::SetKeyboardFocusHere();
+    }
+    if (opt::actionRow({{tr("Open")}}) == 0) {
+        sfx::play(sfx::CHOOSE);
+        showSetupSection(page);
+    }
+    ImGui::PopID();
+}
+
+void backToWizardStep(int page) {
+    setup.returnToLink = page >= WIZARD_STEPS ? page : 0;
+    sfx::play(sfx::BACK);
+    showSetupSection(wizardParent(page));
+}
+
+void wizardSubmenu(int page) {
+    opt::beginPage(wizardStepNames[page], -1);
+    switch (page) {
+    case WIZARD_LANGUAGE:
+        gameTextLanguageRow(setup.first, foundTranslations(), &setup.enteringTranslation);
+        translationRow();
+        if (!simpleSettings()) {
+            movieLanguageRow(setup.first);
+            if (regionalSubtitlesEnabled() == 2) captionLanguageRow(true);
+            battleVoicesRow(setup.first);
+        }
+        break;
+    case WIZARD_ACCESSIBILITY:
+        opt::specRow("interface_messages", false, false);
+        opt::specRow("menu_dark", false, false);
+        if (regionalSubtitlesEnabled()) captionOptionRows(true);
+        break;
+    case WIZARD_CONTROLS:
+        menuShortcutRows(true);
+        if (!simpleSettings()) {
+            controlSchemeRow();
+            buttonSymbolsRow();
+        }
+        break;
+    case WIZARD_ACHIEVEMENTS:
+        achievementsRows(true);
+        break;
+    }
+    opt::endPage();
+    ImGui::Spacing();
+    markBlock();
+    if (wizardButton(N_("Back"))) backToWizardStep(page);
+}
+
 void setupWizardStep1() {
     if (setup.chooseMode) {
         markBlock();
@@ -5280,18 +5528,21 @@ void setupWizardStep1() {
     // The folder's images, when the setup started from an image rather than from a search: the game's for the
     // starting disc's choices (the pick stays the one it started with), and those to read text from. Once, before
     // the field below is drawn: it holds each character as it is typed, and a folder entered there is searchImages'.
-    if (setup.searchOpened && !setup.searched) {
-        setup.foundCount = cdSetupFindImages(setup.imageDir, setup.found, (int)IM_COUNTOF(setup.found));
 #ifndef __ANDROID__
+    if (setup.searchOpened && !setup.searched) {
+        setup.found = searchFolder(cdSetupFindImages, setup.imageDir);
         setupKeepSkipped();
-#endif
         searchTextImages();
         rememberOtherDiscs();
         setup.searched = true;
     }
+#endif
     opt::beginPage("setup-wiz-1", -1);
     opt::setPathCols(opt::pathCols(N_("Browse..."), {}));
     interfaceLanguageRow();
+#ifdef __ANDROID__
+    androidDiscRow();
+#else
     if (row("Disc folder")) {
         if (folderField("setup-folder", setup.imageDir, sizeof setup.imageDir, 42, nullptr, false, &setup.imageScroll)) {
             searchDiscFolder();
@@ -5306,10 +5557,9 @@ void setupWizardStep1() {
             hint("Your unpatched Japanese discs. A translation's discs can go here as well.");
         if (setup.message.error && setup.message.text[0]) hint("%s", setup.message.text);
         else hint("Browse or type a folder path and press Enter.");
-#ifndef __ANDROID__
-        setupDrawSkipped();
-#endif
+        setupDrawSkipped(true);
     }
+#endif
     if (row("Starting disc")) {
         setupStartingDisc();
         // A translation's disc starts the game in its language (gameTextFollowDisc)
@@ -5328,20 +5578,12 @@ void setupWizardStep1() {
         if (setup.biosOk) opt::plainValue(setupFileName(setup.bios));
         else opt::plainValue(setup.biosMessage.text[0] ? tr(NC_("BIOS", "Not found")) : tr(NC_("BIOS", "None")), true);
     }
-    // The languages: the game's text (a translation found in the folder by name), the movies' voices and the
-    // port's subtitles with what they show, and the battle voices.
-    gameTextLanguageRow(setup.first, foundTranslations(), &setup.enteringTranslation);
-    translationRow();
-    if (!simpleSettings()) {
-        movieLanguageRow(setup.first);
-        const int track = regionalSubtitlesEnabled();
-        if (track == 2) captionLanguageRow(true);
-        if (track == 1 || track == 2) captionOptionRows(true);
-        battleVoicesRow(setup.first);
-        controlSchemeRow();
-        buttonSymbolsRow();
-        startupMenuRow("##setup_wizard_menu_on_startup");
-    }
+    wizardLink(WIZARD_LANGUAGE);
+    hint("Game text language");
+    wizardLink(WIZARD_ACCESSIBILITY);
+    hint("Show messages and hints in the corner while playing.");
+    wizardLink(WIZARD_CONTROLS);
+    hint("Choose how to open settings on the controller. F1 always works.");
     opt::endPage();
 
     ImGui::Spacing();
@@ -5398,7 +5640,7 @@ void movieLanguageRow(const char* startingImage) {
         if (captions) choices.push_back({tr("English voices, English subtitles"), 0, 1, false});
         // Japanese game text puts the Japanese script's subtitles under the movies (gametext.c languageTrack),
         // with whichever voices: a choice of its own while that is the game's text or the movies' state.
-        if (captions && (gameTextLanguage() == GT_SOURCE_OTHER || (!regionalMovieEnabled() && regionalSubtitlesEnabled() == 2)))
+        if (captions && (gameTextWholeSource() == GT_SOURCE_OTHER || (!regionalMovieEnabled() && regionalSubtitlesEnabled() == 2)))
             choices.push_back({tr("English voices, subtitles of the Japanese script"), 0, 2, false});
         choices.push_back({tr("Japanese voices"), 1, 0, true});
         if (captions) choices.push_back({translated, 1, 2, true});
@@ -5439,8 +5681,6 @@ void battleVoicesRow(const char* startingImage) {
     if ((!japanese[0] && !japanese[1] && !on) || !row("Battle voices")) return;
     if (offOnList("##wizard_battle_voices", &on, N_("English"), N_("Japanese"))) regionalSetBattle(on);
     hint("The voices in battle.");
-    // With a disc in the drive the battle voices were fixed at launch (regional.h); before it, nothing is yet.
-    if (!setup.noDisc && on != (regionalBattleEnabled() != 0)) warning("Saved for the next launch.");
     const bool voices = on || regionalMovieEnabled();
     if (!japanese[0] && !japanese[1]) {
         const char* ask = N_("Japanese voices need your unpatched Japanese discs: put them in Disc folder, "
@@ -5458,8 +5698,7 @@ void battleVoicesRow(const char* startingImage) {
     }
     if (!voices) return;
     // Japanese voices chosen and a disc not found: its image, wherever it is. Checked and saved as F1 > Audio >
-    // Japanese audio does (regionalSetSource), but without starting the regional audio before the game, which
-    // fixes the battle voices when it starts (cd/regional.c regionalInit).
+    // Japanese audio does (regionalSetSource), but without starting the regional audio before the game.
     opt::setPathCols(opt::pathCols(N_("Browse..."), {N_("Use")}));
     for (int disc = 1; disc <= 2; disc++) {
         if (japanese[disc - 1] || !row(disc == 1 ? "Japanese Disc 1" : "Japanese Disc 2")) continue;
@@ -5511,10 +5750,23 @@ std::string nameWithFolders(const std::string& name, const std::string& path, in
     return name + " (" + path + ")" + (folders > 1 ? " " + std::to_string(folders) : "");
 }
 
+// `name` with what tells the image at `path` from another one of that name, the attempts from 1 on until one does:
+// its folder; its file's name, for two in one folder (a mod's editions; not where that is the name already); then the
+// folders above it, one more each time (nameWithFolders).
+std::string nameApart(const std::string& name, const std::string& path, int attempt) {
+    if (attempt == 1) return nameWithFolders(name, path, 1);
+    if (attempt == 2) {
+        const size_t from = path.find_last_of("/\\") + 1, dot = path.find_last_of('.');
+        const std::string file = path.substr(from, dot != std::string::npos && dot > from ? dot - from : std::string::npos);
+        if (!file.empty() && file != name && path.substr(from) != name) return name + " (" + file + ")";
+    }
+    return nameWithFolders(name, path, attempt == 2 ? 2 : attempt - 1);
+}
+
 // A name that two pairs have, or a pair and a saved translation with other paths (text_library_<n>_name, whose place
-// the pair would take once chosen: gametext.cpp saveImages), gets the folder of each such pair's first image, and the
-// folders above it until it differs from them all. Any other name stays. A saved translation with the pair's own paths
-// is the pair itself, so choosing one changes no name.
+// the pair would take once chosen: gametext.cpp saveImages), gets the folder or the file of each such pair's first
+// image (nameApart), until it differs from them all. Any other name stays. A saved translation with the pair's own
+// paths is the pair itself, so choosing one changes no name.
 void tellTranslationsApart(std::vector<FoundTranslation>& pairs) {
     std::vector<FoundTranslation> saved;
     for (int slot = 0; !pairs.empty(); slot++) {
@@ -5536,9 +5788,9 @@ void tellTranslationsApart(std::vector<FoundTranslation>& pairs) {
     std::vector<std::string> now = own;
     std::vector<bool> settled(count, false);
     size_t left = count;
-    for (int folders = 0; left > 0; folders++) {
-        for (size_t i = 0; i < count && folders > 0; i++)
-            if (!settled[i]) now[i] = nameWithFolders(own[i], pairs[i].paths[pairs[i].paths[0].empty() ? 1 : 0], folders);
+    for (int attempt = 0; left > 0; attempt++) {
+        for (size_t i = 0; i < count && attempt > 0; i++)
+            if (!settled[i]) now[i] = nameApart(own[i], pairs[i].paths[pairs[i].paths[0].empty() ? 1 : 0], attempt);
         for (size_t i = 0; i < count; i++) {
             if (settled[i]) continue;
             bool taken = std::any_of(saved.begin(), saved.end(), [&](const FoundTranslation& s) {
@@ -5546,7 +5798,7 @@ void tellTranslationsApart(std::vector<FoundTranslation>& pairs) {
             });
             for (size_t j = 0; j < count && !taken; j++) taken = j != i && (now[i] == own[j] || now[i] == now[j]);
             if (taken) continue;
-            if (folders > 0) pairs[i].name = now[i];
+            if (attempt > 0) pairs[i].name = now[i];
             settled[i] = true;
             left--;
         }
@@ -5556,21 +5808,30 @@ void tellTranslationsApart(std::vector<FoundTranslation>& pairs) {
 // The translations among the images found: the candidates in pairs, each with the other disc of the same translation
 // (the same known mod's, else of the same release), the two whose paths are most alike first, then the closest of
 // those left; an image left over is alone. In the images' order, each named after the mod or the first image's file,
-// with its folder where that name is another's (tellTranslationsApart).
-std::vector<FoundTranslation> foundTranslations() {
-    std::vector<FoundTranslation> pairs;
-    std::vector<bool> used((size_t)setup.textCount, false);
+// with its folder or its file where that name is another's (tellTranslationsApart). Kept until the folder is searched
+// again, the game's own discs change or a setting does (the saved names): the menu asks every frame, and there can be
+// dozens.
+const std::vector<FoundTranslation>& foundTranslations() {
+    static std::vector<FoundTranslation> pairs;
+    static std::string madeFrom;
+    const int count = (int)setup.texts.size();
+    const std::string from = std::to_string(textSearches) + "/" + std::to_string(count) + "/" +
+                             std::to_string(settingsRevision()) + "/" + setup.region + "\n" + setup.first + "\n" + setup.other;
+    if (madeFrom == from) return pairs;
+    madeFrom = from;
+    pairs.clear();
+    std::vector<bool> used((size_t)count, false);
     // A copy of an edition already offered (or the same image by another path) is not offered again.
-    for (int i = 0; i < setup.textCount; i++)
+    for (int i = 0; i < count; i++)
         for (int j = 0; j < i && !used[i]; j++)
             used[i] = imageIdentity(setup.texts[i].path) != 0 &&
                       imageIdentity(setup.texts[i].path) == imageIdentity(setup.texts[j].path);
-    for (int i = 0; i < setup.textCount; i++) used[i] = used[i] || !translationCandidate(setup.texts[i]);
+    for (int i = 0; i < count; i++) used[i] = used[i] || !translationCandidate(setup.texts[i]);
     struct Match { int i, j; size_t score; };
     std::vector<Match> matches;
-    for (int i = 0; i < setup.textCount; i++) {
+    for (int i = 0; i < count; i++) {
         const CdSetupImage& f = setup.texts[i];
-        for (int j = i + 1; j < setup.textCount; j++) {
+        for (int j = i + 1; j < count; j++) {
             const CdSetupImage& g = setup.texts[j];
             if (used[i] || used[j] || g.info.disc == f.info.disc) continue;
             if ((f.info.mod == nullptr) != (g.info.mod == nullptr)) continue;
@@ -5585,10 +5846,10 @@ std::vector<FoundTranslation> foundTranslations() {
     }
     // (Stable: of equals the first in the images' order.)
     std::stable_sort(matches.begin(), matches.end(), [](const Match& a, const Match& b) { return a.score > b.score; });
-    std::vector<int> partner((size_t)setup.textCount, -1);
+    std::vector<int> partner((size_t)count, -1);
     for (const Match& m : matches)
         if (partner[m.i] < 0 && partner[m.j] < 0) partner[m.i] = m.j, partner[m.j] = m.i;
-    for (int i = 0; i < setup.textCount; i++) {
+    for (int i = 0; i < count; i++) {
         const CdSetupImage& f = setup.texts[i];
         if (used[i]) continue;
         FoundTranslation pair;
@@ -5671,7 +5932,9 @@ void setupWizardStep2() {
     }
     fullscreenRow(window(), true);
     resolutionRow(true);
-    achievementsRows(true);
+    wizardLink(WIZARD_ACHIEVEMENTS);
+    updatePreferenceRow(true);
+    if (!simple) startupMenuRow("##setup_wizard_menu_on_startup");
     if (!simple && row("Settings")) {
         if (opt::actionRow({{tr("Configure")}}) == 0) openPreGameSettings();
         hint("Open the full F1 settings menu.");
@@ -5682,11 +5945,9 @@ void setupWizardStep2() {
     markBlock();
     // How to come back to these settings, for what the player uses now (the legend's keys or buttons).
     const bool touch = touchShown() && !SDL_HasGamepad();
-    textLines(!menuUsesPad() ? "F1 opens the settings while you play: picture, speed, save states and more."
-              : touch ? "The touch pad's menu button (three bars) opens the settings while you play: picture, speed, "
-                        "save states and more."
-                      : "Click both sticks, or press Guide, to open the settings while you play: picture, speed, save "
-                        "states and more.");
+    if (touch) textLines("The touch pad's menu button (three bars) opens the settings while you play: picture, speed, "
+                         "save states and more.");
+    else textLines("Choose how to open settings on the controller. F1 always works.");
     if (wizardButton(N_("Start Game"))) {
         // None found: started without one. A start that is refused leaves the flag as it was, so the BIOS of a disc
         // folder given after it is found (searchBiosByDisc).
@@ -5707,12 +5968,16 @@ void setupPresets() {
     opt::group(N_("Presets"));
     opt::presetRows(false, setup.first);
     achievementsRows(true);
+    updatePreferenceRow(true);
     opt::endPage();
 }
 
 void setupDiscs() {
     opt::beginPage("setup-discs", -1, true);
     opt::setPathCols(opt::pathCols(N_("Browse..."), {NC_("button", "Search"), N_("Verify")}));
+#ifdef __ANDROID__
+    androidDiscRow();
+#else
     row("Disc folder");
     if (folderField("setup-folder", setup.imageDir, sizeof setup.imageDir, 42, NC_("button", "Search"), true))
         searchDiscFolder();
@@ -5721,9 +5986,9 @@ void setupDiscs() {
     if (setup.searched) {
         row("Found");
         const bool ownOnly = setup.region[0] && engineOtherRelease() == nullptr;
-        if (setup.foundCount == 0) ImGui::TextDisabled(tr(NC_("found images", "None")));
+        if (setup.found.empty()) ImGui::TextDisabled(tr(NC_("found images", "None")));
         std::vector<int> all;
-        for (int i = 0; i < setup.foundCount; i++) all.push_back(i);
+        for (int i = 0; i < (int)setup.found.size(); i++) all.push_back(i);
         for (int i : all) {
             const CdSetupImage& f = setup.found[i];
             const std::string label = foundLabel(all, i, [](const CdSetupImage& g) {
@@ -5736,12 +6001,11 @@ void setupDiscs() {
                 chooseSetupImage(i, false);
             ImGui::EndDisabled();
         }
-#ifndef __ANDROID__
-        setupDrawSkipped();
-#endif
         hint("Choose the disc to start on; the other disc of the same release goes with it.%s",
              ownOnly ? tr(" This build plays its own release's images only.") : "");
     }
+    setupDrawSkipped(false);
+#endif
     row("Starting disc");
     if (pathField("setup-first", setup.first, sizeof setup.first, 40, false, discFilters, 2, "Verify", true, true)) {
         if (verifySetup(true)) searchBiosByDisc();
@@ -5827,7 +6091,8 @@ void drawSetupSection(int section, bool wizard) {
     }
     if (wizard) {
         if (section == 0) setupWizardStep1();
-        else setupWizardStep2();
+        else if (section == 1) setupWizardStep2();
+        else wizardSubmenu(section);
     } else {
         if (section == SETUP_DISCS) setupDiscs();
         else if (section == SETUP_BIOS) setupBios();
@@ -5877,8 +6142,8 @@ bool simpleGameplayPane(int section) {
     return section == STATES || section == CARDS || section == EXTRAS;
 }
 
-// A section's page (the Search page draws them all, filtered: no Extras, no
-// Search; options.h).
+// Search draws each section filtered. Extras contributes links to its viewers
+// and the settings they expose, without opening a viewer or reading a save.
 void drawPage(int section) {
     switch (section) {
     case PRESETS:
@@ -5955,17 +6220,23 @@ void drawPage(int section) {
                         group = p.group;
                         opt::group(group);
                     }
+                    opt::extrasDestination(p.id);
                     bool shown = opt::row(p.name, nullptr, opt::SIMPLE, p.blurb);
                     opt::searchWords(p.keywords);
-                    opt::rowTarget(p.id);
-                    if (!shown) continue;
-                    ImGui::PushID(p.id);
-                    std::string action = std::string(tr("Open")) + "  >";
-                    if (skin::selectable(action.c_str(), false, 0, ImGui::CalcTextSize(action.c_str()))) {
-                        opt::jumpToExtras(p.id);
+                    if (shown) {
+                        ImGui::PushID(p.id);
+                        std::string action = std::string(tr("Open")) + "  >";
+                        if (skin::selectable(action.c_str(), false, 0, ImGui::CalcTextSize(action.c_str()))) {
+                            opt::jumpToExtras(p.id);
+                        }
+                        ImGui::PopID();
+                        hint("%s", tr(p.blurb));
                     }
-                    ImGui::PopID();
-                    hint("%s", tr(p.blurb));
+                    if (!strcmp(p.id, "treasure")) {
+                        opt::part(p.name);
+                        opt::specRow("treasure_show_names");
+                        opt::part("");
+                    }
                 }
                 opt::endPage();
             }
@@ -5994,7 +6265,7 @@ void drawSection(int section) {
     // Simple settings: every section, each with its Simple rows (Spec::simple, opt::SIMPLE); these
     // panes keep their existing controls. Simple Search indexes those rows too.
     opt::filterSimple(simpleSettings() && !simpleGameplayPane(section));
-    if (section == EXTRAS) {
+    if (section == EXTRAS && !opt::reading()) {
         // The menu normally opens the Extras hub directly. This pane covers
         // setup without a disc, online sessions and builds without viewers.
         markBlock();
@@ -6127,7 +6398,7 @@ bool captureEvent(const SDL_Event* e) {
         }
         padSelectProfile(cap.profile);
         if (e->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) {
-            snprintf(cap.note, sizeof(cap.note), "Guide opens the menu: choose another button.");
+            snprintf(cap.note, sizeof(cap.note), "%s", tr("Guide is reserved. Choose another button."));
         } else {
             padSetGamepadInput(cap.button, e->gbutton.button);
             cap.active = false;
@@ -6166,7 +6437,7 @@ void startSearchTestGamepadCapture(int button) {
 }
 
 // Whether the last frame showed that name of Button bindings (button -1: a heading, -2: a reset button), its box's edges,
-// where it starts and its colour.
+// where it ends and its colour.
 bool searchTestDrawnName(int button, int column, float* left, float* right, float* name, unsigned* color) {
     const auto found = drawnNames.find({button, column});
     if (found == drawnNames.end() || found->second.frame != ImGui::GetFrameCount()) return false;
@@ -6269,6 +6540,29 @@ bool searchTestDialogAnswers(int tag, const char* path) {
 
 std::string searchTestDialogFailure(int tag) {
     return dialogFailure(tag);
+}
+
+// The setup page's names for these images, found in its folder: the translations it offers, and the starting discs. The
+// page's own state stays as it was.
+std::vector<std::string> searchTestTranslationNames(const std::vector<CdSetupImage>& images) {
+    const std::vector<CdSetupImage> before = setup.texts;
+    setup.texts = images;
+    textSearches++;
+    std::vector<std::string> names;
+    for (const FoundTranslation& pair : foundTranslations()) names.push_back(pair.name);
+    setup.texts = before;
+    textSearches++;
+    return names;
+}
+
+std::vector<std::string> searchTestStartingNames(const std::vector<CdSetupImage>& images) {
+    const std::vector<CdSetupImage> before = setup.found;
+    setup.found = images;
+    std::vector<std::string> names;
+    const std::vector<int> choices = startingChoices();
+    for (int i : choices) names.push_back(startingLabel(choices, i));
+    setup.found = before;
+    return names;
 }
 
 // As Card in shows a slot.

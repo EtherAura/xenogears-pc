@@ -129,7 +129,10 @@ static size_t requestPathSize;
 static int recoveries;
 int stateSlotPath(int slot, char* out, size_t size) {
     pathSlot = slot; /* only a request taken asks for its path */
-    if (noFolder) return 0;
+    if (noFolder) {
+        errno = noFolder;
+        return 0;
+    }
     requestPath = out; /* The request buffer has static storage. */
     requestPathSize = size;
     int len = snprintf(out, size, "slot%d.state", slot);
@@ -987,7 +990,7 @@ static void checkNoFolderRefusesSlots(int slot) {
     notices = 0;
     parks = 0;
     stackActive = 1;
-    noFolder = 1;
+    noFolder = ENOENT;
     CHECK(!stateBusy());
 
     stateRequestLoad(slot);
@@ -1022,8 +1025,11 @@ static void checkNoFolderRefusesSlots(int slot) {
     CHECK(stateBusy());
     CHECK(notices == 2);
 
-    noFolder = 0;
     dropPendingBySlowdown();
+    noFolder = ENAMETOOLONG;
+    stateRequestSave(slot);
+    CHECK(!strcmp(notice, "The file's path is too long") && !stateBusy());
+    noFolder = 0;
     if (failures != priorFailures) {
         fprintf(stderr, "No folder for save states, slot %d\n", slot);
     }

@@ -719,6 +719,7 @@ enum { MATCH_IDLE, MATCH_ASKED, MATCH_ON, MATCH_RETURNING };
 void softReboot(void);           /* src/main/kernel.c: the game's soft reset */
 int pcWideGetMode(void);         /* include/pc_wide.h */
 int portGameMode(void);          /* memory.c: the mode bootGame started last (kernel.c's numbers) */
+void xgVisitField(void) __attribute__((weak)); /* extras/save_vars.c */
 int netplayActive(void) __attribute__((weak));
 int netplayMenuStartingBattle(void) __attribute__((weak));
 void netplayLeave(void) __attribute__((weak));
@@ -2026,6 +2027,7 @@ void pcArenaVBlank(void) {
     case MATCH_IDLE:
         if (!stateKept() && ((booted == 1 && gameState.m231A_fieldID != TITLE_FIELD) || booted == 2 || booted == 3)) {
             gameSeen = 1; /* a field past the title, a battle or the world map (not during a match: its own) */
+            if (booted == 1 && mode == 1 && xgVisitField && !matchOnline()) xgVisitField();
         }
         envMatch();
         break;

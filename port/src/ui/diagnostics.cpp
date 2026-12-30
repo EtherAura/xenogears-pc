@@ -619,10 +619,14 @@ void diagnosticsPerfRows() {
     readKeys();
     // The options table's row (Off, On), naming the hotkey's setting too; the hotkey said after it.
     if (opt::specRow("perf_overlay")) {
-        hint("Over the game while this menu is closed: the last second's frame time, the CPU's time and its parts, "
-             "the GPU's time and the wait for it, the audio queue, underruns and the pack decodes. Hotkey: %s "
-             "(perf_overlay_key).", hotkeyLabel(s.overlayKey).text);
+        if (opt::indexing())
+            hint("Over the game while this menu is closed: the last second's frame time, the CPU's time and its parts, "
+                 "the GPU's time and the wait for it, the audio queue, underruns and the pack decodes. Hotkey: %s "
+                 "(perf_overlay_key).", hotkeyLabel(s.overlayKey).text);
+        else
+            hint("Show frame times, CPU, GPU and audio statistics while playing. Hotkey: %s", hotkeyLabel(s.overlayKey).text);
     }
+    if (!opt::beginSubmenu("diagnostics", N_("Diagnostics"))) return;
     if (opt::settingRow("perf_log_key")) {
         char label[96];
         snprintf(label, sizeof(label), "%s###diag_log", s.log.isOpen() ? tr("Stop recording") : tr("Start recording"));
@@ -649,9 +653,11 @@ void diagnosticsPerfRows() {
     if (opt::row("Diagnostic ZIP", nullptr, 0, aboutZip)) {
         opt::stackIfTooWide({s.log.isOpen() ? tr("Stop recording") : tr("Start recording"), tr("Save diagnostic ZIP")});
         if (!opt::indexing() && opt::actionRow({{tr("Save diagnostic ZIP")}}) == 0) saveDiagnosticReport();
-        hint(aboutZip);
+        if (opt::indexing()) hint(aboutZip);
+        else hint("Shift+F2 saves system, settings and performance details locally. No logs are included.");
     }
     audioRows();
+    opt::endSubmenu();
 }
 
 // ---- the packs page --------------------------------------------------------------------------

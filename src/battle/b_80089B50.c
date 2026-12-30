@@ -285,9 +285,11 @@ void battleHandleInput(u8 arg0) {
             while (loadInputFromVSyncBuffer()) {
 #ifdef PLATFORM_PC
                 if (pcVersusMirrorPad2() || pcVersusEnemyItemPad2()) {
-                    /* Player 2 owns the current battle menu. */
+                    /* Player 2 owns the menu. If that pad goes away during
+                     * pause, player 1 can still resume with Start. */
                     newPadButtonForField = newPadButtonForField2;
-                    newPadButtonForDialogs = newPadButtonForDialogs2;
+                    newPadButtonForDialogs = battleIsPaused && !isControllerConnected(1)
+                        ? newPadButtonForDialogs & 0x800 : newPadButtonForDialogs2;
                 } else if (pcPartyTurnPad2()) {
                     /* In a story battle player 1 keeps Start for pause and resume. */
                     newPadButtonForField = newPadButtonForField2;
@@ -433,6 +435,12 @@ void battleHandleInput(u8 arg0) {
 #endif
     } while (battleIsPaused != 0);
 #ifdef PLATFORM_PC
+    /* Back out of player 2's targets and lists, including the Item list a
+     * cancelled target reopens, even if there are no more pad samples. */
+    if (button != 0xFF && (pcVersusEnemyItemPad2() || pcVersusMirrorPad2()) &&
+        !pcComTurnOn() && !isControllerConnected(1)) {
+        button = 5;
+    }
     button = pcComBattleButton(button); /* a COM's turn: its press (port/src/game/battle/com.c) */
 #endif
     battleInputButton = button;

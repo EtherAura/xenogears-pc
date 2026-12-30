@@ -84,11 +84,12 @@ static PcTurnFine fine[ENEMIES];
 static POLY_FT4 members[PLACES][2];
 static TILE squares[PLACES][2];
 static TILE paper[PLACES][2];
-static TILE rims[PLACES][2];
 static POLY_F4 pulse[2];
 static DR_MODE pulseMode[2];
 static TILE tiles[2][TILES];
 static POLY_F4 boxes[PLACES][2][PC_TURN_BOXES + 1];
+static POLY_F4 hostQuads[PLACES][2];
+static unsigned long long hostRev;
 static DR_MODE restoreMode[2];
 
 /* Keep a second turn only if it falls before someone else's first.
@@ -216,8 +217,26 @@ static void rectangle(OTag* ot, TILE* t, s32 x, s32 y, s32 w, s32 h, u8 r, u8 g,
     pcWidePrim(t, pcWideView, 0);
 }
 
-static s32 drawSprite(OTag* ot, TILE* t, s32 used, const Sprite* sprite, s32 x, s32 y, s32 sure) {
-    s32 shift = sure ? 3 : 2;
+/* Dim a newly selected enemy once, then return to its own normal or
+ * estimated brightness over 16 vblanks at either battle frame rate.
+ * One clock for all appearances of that slot, including its next turn. */
+static s32 targetLevel(u16 marked) {
+    static u16 previous;
+    static u32 began;
+    u32 now = hwVSyncCount();
+    if (marked != previous) {
+        previous = marked;
+        began = now;
+    }
+    u32 age = now - began;
+    return age < 16 ? 160 + 6 * age : 256;
+}
+
+static u8 shade(s32 value, s32 level) {
+    return (value * level) >> 8;
+}
+
+static s32 drawSprite(OTag* ot, TILE* t, s32 used, const Sprite* sprite, s32 x, s32 y, s32 level, s32 skipHi) {
     s32 row, col;
 
     for (row = 0; row < SIZE; row++) {
@@ -228,11 +247,80 @@ static s32 drawSprite(OTag* ot, TILE* t, s32 used, const Sprite* sprite, s32 x, 
             if (c == 0) continue;
             if (used >= TILES) return used;
             /* Store facing left. Mirror each run so the enemies face the party. */
-            rectangle(ot, &t[used++], x + SIZE - col, y + row, col - start, 1,
-                      (c & 31) << shift, ((c >> 5) & 31) << shift, ((c >> 10) & 31) << shift);
+            rectangle(ot, &t[used], x + SIZE - col, y + row, col - start, 1,
+                      shade((c & 31) << 3, level), shade(((c >> 5) & 31) << 3, level), shade(((c >> 10) & 31) << 3, level));
+            if (skipHi) pcSkipHiPrim(&t[used]);
+            used++;
         }
     }
     return used;
+}
+
+/* Rasterise an enemy turn picture into a host RGBA8888 buffer (48x48 at scale 3
+ * when finer is ready, else 16x16 at scale 1) including its 1px dark rim, so
+ * Pre-shader look (Battle portraits) blurs, pixelates and dithers it identically
+ * to party portraits while native 1x VRAM keeps the exact TILE picture. */
+static void drawEnemyHost(OTag* ot, POLY_F4* q, const Sprite* sprite, const PcTurnFine* picture,
+                          s32 useFine, s32 x, s32 y, s32 level) {
+    u8 rgba[PC_TURN_FINE * PC_TURN_FINE * 4];
+    s32 scale = useFine ? 3 : 1;
+    s32 side = SIZE * scale;
+    u8 white = shade(0xF8, level);
+    s32 row, col, i;
+
+    for (i = 0; i < side * side; i++) {
+        rgba[i * 4 + 0] = 0x10;
+        rgba[i * 4 + 1] = 0x10;
+        rgba[i * 4 + 2] = 0x10;
+        rgba[i * 4 + 3] = 0xFF;
+    }
+    if (useFine) {
+        for (i = -1; i < picture->count; i++) {
+            u32 box = i < 0 ? PAPER_BOX : picture->box[i];
+            s32 right = PC_TURN_FINE - (s32)(box & 63);
+            s32 left = right - (s32)(box >> 12 & 63);
+            s32 top = (s32)(box >> 6 & 63);
+            s32 bottom = top + (s32)(box >> 18 & 63);
+            u8 r = shade(i < 0 ? 0xF8 : picture->color[box >> 24][0], level);
+            u8 g = shade(i < 0 ? 0xF8 : picture->color[box >> 24][1], level);
+            u8 b = shade(i < 0 ? 0xF8 : picture->color[box >> 24][2], level);
+            if (left < 0) left = 0;
+            if (top < 0) top = 0;
+            if (right > side) right = side;
+            if (bottom > side) bottom = side;
+            for (row = top; row < bottom; row++) {
+                for (col = left; col < right; col++) {
+                    u8* dst = rgba + (row * side + col) * 4;
+                    dst[0] = r; dst[1] = g; dst[2] = b; dst[3] = 0xFF;
+                }
+            }
+        }
+    } else {
+        for (row = 1; row < SIZE - 1; row++) {
+            for (col = 1; col < SIZE - 1; col++) {
+                u8* dst = rgba + (row * SIZE + col) * 4;
+                dst[0] = white; dst[1] = white; dst[2] = white; dst[3] = 0xFF;
+            }
+        }
+        for (row = 0; row < SIZE; row++) {
+            for (col = 0; col < SIZE; col++) {
+                u16 c = sprite->pixels[row][col];
+                u8* dst;
+                if (c == 0) continue;
+                dst = rgba + (row * SIZE + (SIZE - 1 - col)) * 4;
+                dst[0] = shade((c & 31) << 3, level);
+                dst[1] = shade(((c >> 5) & 31) << 3, level);
+                dst[2] = shade(((c >> 10) & 31) << 3, level);
+                dst[3] = 0xFF;
+            }
+        }
+    }
+    setlen(q, 5);
+    setcode(q, 0x28);
+    setRGB0(q, 0x80, 0x80, 0x80);
+    setXYWH(q, x, y, SIZE, SIZE);
+    AddPrim(ot, q);
+    pcHostImagePrim(q, rgba, SIZE, SIZE, scale, PC_TEX_BATTLE_PORTRAIT, pcWideView, 0, ++hostRev);
 }
 
 /* A corner between two pixels: the enhanced display copy draws it exactly there. */
@@ -250,7 +338,7 @@ static void corner(s16* at, double x, double y) {
 }
 
 /* The finer picture, only in the enhanced display copy: paper over the tiles below, then its rectangles. */
-static void drawFiner(OTag* ot, POLY_F4* q, const PcTurnFine* picture, s32 x, s32 y, s32 sure) {
+static void drawFiner(OTag* ot, POLY_F4* q, const PcTurnFine* picture, s32 x, s32 y, s32 level) {
     _Static_assert(PC_TURN_FINE == 3 * SIZE, "turn order edges in thirds");
     s32 i, k;
 
@@ -263,7 +351,7 @@ static void drawFiner(OTag* ot, POLY_F4* q, const PcTurnFine* picture, s32 x, s3
         s32 bottom = top + (s32)(box >> 18 & 63);
         u8 rgb[3];
 
-        for (k = 0; k < 3; k++) rgb[k] = (i < 0 ? 0xF8 : picture->color[box >> 24][k]) >> !sure;
+        for (k = 0; k < 3; k++) rgb[k] = shade(i < 0 ? 0xF8 : picture->color[box >> 24][k], level);
         setlen(q, 5);
         setcode(q, 0x28);
         setRGB0(q, rgb[0], rgb[1], rgb[2]);
@@ -332,10 +420,11 @@ s32 pcTurnOrderDraw(const PcTurnPicture* p, OTag* ot, s32 odd) {
 
     if (p->limit < max) max = p->limit;
     count = shownTurns(p, places, max);
+    s32 target = targetLevel(count && !p->hidden ? p->marked : 0);
     if (!count) return 0;
     portraits(p, places, count, finer);
     if (p->hidden) return 0;
-    /* The sixth place and its rim must fit above the bottom of the scene. */
+    /* Keep the sixth place above the bottom of the scene. */
     pitch = p->gearHud && count == GEAR_PLACES ? 17 : PITCH;
 
     /* What is linked first is drawn last, on top. */
@@ -349,20 +438,27 @@ s32 pcTurnOrderDraw(const PcTurnPicture* p, OTag* ot, s32 odd) {
 
         if (slot < 3) {
             drawMember(ot, &members[i][odd], p->portraits[slot], COLUMN_X, y, sure);
+            rectangle(ot, &squares[i][odd], COLUMN_X, y, SIZE, SIZE, 0x10, 0x10, 0x10);
         } else {
             const Sprite* sprite = &enemies[slot - 3];
             const PcTurnFine* picture = &fine[slot - 3];
-            u8 white = sure ? 0xF8 : 0x7C;
-            if (finer && sprite->finer && picture->count) {
-                drawFiner(ot, boxes[i][odd], picture, COLUMN_X, y, sure);
+            s32 level = (p->marked == (1 << slot) ? target : 256) >> !sure;
+            u8 white = shade(0xF8, level);
+            s32 useFine = finer && sprite->finer && picture->count;
+            s32 useHost = sprite->ready && pcPreLookSampled(PC_TEX_BATTLE_PORTRAIT);
+            if (useHost) {
+                drawEnemyHost(ot, &hostQuads[i][odd], sprite, picture, useFine, COLUMN_X, y, level);
+            } else if (useFine) {
+                drawFiner(ot, boxes[i][odd], picture, COLUMN_X, y, level);
             }
-            if (sprite->ready) used = drawSprite(ot, tiles[odd], used, sprite, COLUMN_X, y, sure);
+            if (sprite->ready) used = drawSprite(ot, tiles[odd], used, sprite, COLUMN_X, y, level, useHost);
             /* The portrait's clear outer pixel leaves the same dark line as a party member's. */
             rectangle(ot, &paper[i][odd], COLUMN_X + 1, y + 1, SIZE - 2, SIZE - 2, white, white, white);
-        }
-        rectangle(ot, &squares[i][odd], COLUMN_X, y, SIZE, SIZE, 0x10, 0x10, 0x10);
-        if (slot >= 3 && p->marked == (1 << slot)) {
-            rectangle(ot, &rims[i][odd], COLUMN_X - 1, y - 1, SIZE + 2, SIZE + 2, 0xF8, 0x30, 0xF8);
+            rectangle(ot, &squares[i][odd], COLUMN_X, y, SIZE, SIZE, 0x10, 0x10, 0x10);
+            if (useHost) {
+                pcSkipHiPrim(&paper[i][odd]);
+                pcSkipHiPrim(&squares[i][odd]);
+            }
         }
     }
     pcPrimLinkCount = links;

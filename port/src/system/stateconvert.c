@@ -206,6 +206,16 @@ typedef struct {
 
 enum { PS_BYTES, PS_PTRS, PS_OTAGS, PS_PRIMS, PS_TYPE };
 
+typedef struct {
+    int64_t pc;
+    uint8_t state; /* 1=visiting, 2=no_ret, 3=can_ret, 4=ambiguous */
+} SpriteMemo;
+
+typedef struct {
+    SpriteMemo entries[256];
+    int count;
+} SpriteBlockMemo;
+
 /* One part of a heap or sound-arena block in the writer (layout_part, block_layout) and what
  * encode_part records of it. */
 typedef struct {
@@ -223,6 +233,7 @@ typedef struct {
     Mem tmp;          /* partial: encode_element's T, its tail zero */
     const Mem* mem;   /* where encode_part reads the part: mem from moff */
     int64_t moff;
+    SpriteBlockMemo* spriteMemo; /* cached callee-return results for PS_BYTES bytecode parts */
 } APart;
 
 typedef struct {
@@ -350,6 +361,11 @@ typedef struct {
 } CRules;
 
 typedef struct {
+    uint64_t actor;
+    uint64_t bc;
+} SpriteResumeTask;
+
+typedef struct {
     Side a, b;
     CRules R;
     Warns notes; /* what the rules and the type changes did (statecanon Decoder.applied) */
@@ -371,6 +387,13 @@ typedef struct {
     ARaw* raws;
     int32_t nraw;
     BLayout bheap, barena;
+    const StType* nativeMapping; /* retailHeap.mappings element type */
+    int allowFirst; /* decoding heapFirstBlockData: block 0 offset 0 stays valid when free block 0 shrinks to 0 */
+    SpriteResumeTask* spriteTasks;
+    int32_t nspriteTasks, spriteTasksCap;
+    int spriteTasksReady;
+    const uint8_t* curPartialMem;
+    uint64_t curPartialWAddr;
     Warns enc, dec;
     PoolChunk* pool;
     int64_t work, memory; /* done and kept so far: spend, poolAlloc */
@@ -1181,6 +1204,17 @@ static int offsetOf(Ctx* c, int32_t tid, const Step* steps, int32_t n, int64_t* 
     return 1;
 }
 
+/* True when a block-offset pointer falls past the end of a free heap block that shrank. */
+static int shrunkFreeOob(const Ctx* c, const CPtr* p) {
+    if (c->self || p->kind != P_BLOCK || p->arena || p->form != B_OFF || !c->bheap.present || p->block >= c->bheap.n) {
+        return 0;
+    }
+    const LBlock* b = &c->bheap.b[p->block];
+    if (b->rec->user || b->end || b->size >= b->rec->size || p->o < 0 || p->o < b->size) return 0;
+    if (c->allowFirst && p->block == 0 && p->o == 0) return 0;
+    return 1;
+}
+
 /* Decoder.pointer: a canonical pointer to the reader's address. */
 static uint64_t decPointer(Ctx* c, const CPtr* p) {
     const StateSchema* s = c->b.s;
@@ -1196,7 +1230,13 @@ static uint64_t decPointer(Ctx* c, const CPtr* p) {
             return 0;
         }
         const LBlock* b = &l->b[p->block];
-        if (p->form == B_OFF) return b->data + (uint64_t)p->o;
+        if (p->form == B_OFF) {
+            if (shrunkFreeOob(c, p)) {
+                warn(c, &c->dec, "pointer into freed memory that shrank (not carried)");
+                return 0;
+            }
+            return b->data + (uint64_t)p->o;
+        }
         if (p->part >= b->nparts) {
             warn(c, &c->dec, "pointer into a heap part not in the state");
             return b->data;
@@ -1299,7 +1339,7 @@ static uint64_t moveLink(Ctx* c, uint64_t v, uint64_t end) {
     CPtr p;
     if (v == end) return end;
     encPointer(c, v, 1, &p);
-    if (p.kind == P_RAW && !c->self) {
+    if ((p.kind == P_RAW || shrunkFreeOob(c, &p)) && !c->self) {
         warn(c, &c->dec, "link to nothing known (the list ends there)");
         return end;
     }
@@ -2425,6 +2465,888 @@ static int applyHistory(Ctx* c, int32_t tid, const char* key, const char* var, A
     return reset;
 }
 
+/* ---- sprite animation return stack (include/main/sprite.h: pcU24Of / pcU24Address) ---------------- */
+
+static int spriteOpLen(uint8_t op) {
+    if (op < 0xA0) return 1;
+    if (op == 0xBE) return 3;
+    if (op < 0xC8) return 2;
+    if (op < 0xF1) return 3;
+    return 4;
+}
+
+static int16_t spriteRd16s(const uint8_t* p) {
+    return (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static SpriteMemo* spriteMemoFind(SpriteBlockMemo* bm, int64_t pc) {
+    for (int i = 0; i < bm->count; i++) {
+        if (bm->entries[i].pc == pc) return &bm->entries[i];
+    }
+    if (bm->count >= 256) return NULL;
+    SpriteMemo* m = &bm->entries[bm->count++];
+    m->pc = pc;
+    m->state = 0;
+    return m;
+}
+
+static int spriteSeenAdd(uint64_t* table, uint32_t mask, int* count, int limit, uint64_t key) {
+    uint64_t h = (key * UINT64_C(11400714819323198485)) >> 48;
+    for (uint32_t i = (uint32_t)h & mask;; i = (i + 1) & mask) {
+        if (!table[i]) {
+            if (*count >= limit) return -1;
+            table[i] = key;
+            (*count)++;
+            return 1;
+        }
+        if (table[i] == key) return 0;
+    }
+}
+
+/* Can a sprite bytecode subroutine at entry reach 0x85 at net stack delta 0 without dipping into caller's stack?
+ * Results are cached per bytecode part across actors; steps and temporary buffers are charged to spend()/keep().
+ * Returns 2 (does not return), 3 (may return cleanly), or 4 (ambiguous / out of bounds / unbalanced / limit). */
+static uint8_t spriteCalleeReturns(Ctx* c, const uint8_t* mem, int64_t len, int64_t entry, SpriteBlockMemo* bm,
+                                   int depth) {
+    if (c->failed || depth > 8 || entry < 0 || entry >= len) return 4;
+    SpriteMemo* slot = spriteMemoFind(bm, entry);
+    if (!slot) return 4;
+    if (slot->state == 1) return 4; /* recursion */
+    if (slot->state >= 2) {
+        if (!spend(c, 1)) return 4;
+        return slot->state;
+    }
+    slot->state = 1;
+
+    enum { CAP = 4096, HT = 8192 };
+    int64_t memBytes = (int64_t)HT * (int64_t)sizeof(uint64_t) + (int64_t)CAP * (int64_t)(sizeof(int64_t) + sizeof(int8_t));
+    if (!spend(c, HT / 8) || !keep(c, memBytes)) {
+        slot->state = 4;
+        return 4;
+    }
+    uint64_t* seen = calloc(HT, sizeof *seen);
+    int64_t* wpc = malloc(CAP * sizeof *wpc);
+    int8_t* wd = malloc(CAP * sizeof *wd);
+    if (!seen || !wpc || !wd) {
+        free(seen);
+        free(wpc);
+        free(wd);
+        drop(c, memBytes);
+        fail(c, "out of memory");
+        slot->state = 4;
+        return 4;
+    }
+    int nseen = 0, top = 0, canRet = 0, amb = 0;
+    wpc[top] = entry;
+    wd[top] = 0;
+    top++;
+    while (top > 0 && !amb) {
+        if (!spend(c, 16)) {
+            amb = 1;
+            break;
+        }
+        int64_t pc = wpc[--top];
+        int d = wd[top];
+        if (pc < 0 || pc >= len) {
+            amb = 1;
+            break;
+        }
+        uint64_t key = (UINT64_C(1) << 63) | ((uint64_t)pc << 8) | (uint64_t)(d + 32);
+        int ins = spriteSeenAdd(seen, HT - 1, &nseen, CAP, key);
+        if (ins < 0) {
+            amb = 1;
+            break;
+        }
+        if (ins == 0) continue;
+        uint8_t op = mem[pc];
+        int n = spriteOpLen(op);
+        if (pc + n > len) {
+            amb = 1;
+            break;
+        }
+#define PUSH_C(npc_, nd_)               \
+    do {                                \
+        if (top >= CAP) {               \
+            amb = 1;                    \
+        } else {                        \
+            wpc[top] = (npc_);          \
+            wd[top] = (int8_t)(nd_);    \
+            top++;                      \
+        }                               \
+    } while (0)
+        if (op < 0x80 || op == 0xBE) {
+            PUSH_C(pc + n, d);
+        } else if (op == 0x80 || op == 0x81 || op == 0x82 || op == 0x8E || op == 0x8F) {
+            /* stop */
+        } else if (op == 0x85) {
+            if (d == 0) canRet = 1;
+            else amb = 1;
+        } else if (op == 0xE1 || op == 0xD4) {
+            PUSH_C(pc + spriteRd16s(mem + pc + 1), d);
+        } else if (op == 0xFA) {
+            PUSH_C(pc + spriteRd16s(mem + pc + 2), d);
+            PUSH_C(pc + 4, d);
+        } else if (op == 0xF8 || op == 0xFB) {
+            PUSH_C(pc + spriteRd16s(mem + pc + 1), d);
+            PUSH_C(pc + 4, d);
+        } else if (op == 0xB4) {
+            if (d - 1 < -16) amb = 1;
+            else PUSH_C(pc + 2, d - 1);
+        } else if (op == 0xB8) {
+            int nd = d - (int8_t)mem[pc + 1];
+            if (nd > 0 || nd < -16) amb = 1;
+            else PUSH_C(pc + 2, nd);
+        } else if (op == 0xE4) {
+            PUSH_C(pc + spriteRd16s(mem + pc + 1), d);
+            if (d + 1 > 0) amb = 1;
+            else PUSH_C(pc + 3, d + 1);
+        } else if (op == 0xE2) {
+            uint8_t sub = spriteCalleeReturns(c, mem, len, pc + spriteRd16s(mem + pc + 1), bm, depth + 1);
+            if (c->failed || sub == 4) amb = 1;
+            else if (sub == 3) PUSH_C(pc + 3, d);
+        } else if (op == 0xC8) {
+            uint8_t subop = mem[pc + 1];
+            if (subop == 0xB4) {
+                if (d - 1 < -16) amb = 1;
+                else PUSH_C(pc + 3, d - 1);
+            } else if (subop == 0xB8) {
+                amb = 1;
+            } else {
+                PUSH_C(pc + 3, d);
+            }
+        } else {
+            PUSH_C(pc + n, d);
+        }
+#undef PUSH_C
+    }
+    free(seen);
+    free(wpc);
+    free(wd);
+    drop(c, memBytes);
+    slot->state = (amb || c->failed) ? 4 : (canRet ? 3 : 2);
+    return slot->state;
+}
+
+static int32_t sectionChunk(const Ctx* c, int32_t sec);
+
+static int spriteMarkSub3(uint8_t role[16], int cur, int pop, uint8_t arg, const char** why) {
+    if (arg & 0x80u) return 1;
+    int idx = cur + (int)arg;
+    if (idx < pop || idx >= 16) return 1;
+    if (role[idx] && role[idx] != 1) {
+        *why = "animation stack slot role conflict";
+        return 0;
+    }
+    role[idx] = 1;
+    return 1;
+}
+
+static int spriteSeenId(uint64_t* keys, int16_t* ids, uint32_t mask, int* count, int limit, uint64_t key, int* added) {
+    *added = 0;
+    uint64_t h = (key * UINT64_C(11400714819323198485)) >> 48;
+    for (uint32_t i = (uint32_t)h & mask;; i = (i + 1) & mask) {
+        if (!keys[i]) {
+            if (*count >= limit) return -1;
+            int id = (*count)++;
+            keys[i] = key;
+            ids[i] = (int16_t)id;
+            *added = 1;
+            return id;
+        }
+        if (keys[i] == key) return ids[i];
+    }
+}
+
+/* Forward CFG walk from startOffs[0..nstarts) on writer bytecode bytes mem[0..len) at heap offset baseLo.
+ * startOffs[firstTaskStart..nstarts) are live BattleSpriteDistanceTask continuations that may fire at sp.
+ * Sets *retMask bit s for each 3-byte return slot m8E_stack[s..s+2] popped by 0x85.
+ * Any active slot s in [sp, 16) unread by any reachable path must be proved dead (every reachable state
+ * terminates at a stop opcode, directly or via a live task continuation); otherwise the stack is refused. */
+static int analyzeSpriteStack(Ctx* c, const uint8_t* mem, int64_t baseLo, int64_t len, const int64_t* startOffs,
+                              int nstarts, int firstTaskStart, int sp, const uint8_t stack[16], SpriteBlockMemo* bm,
+                              uint16_t* retMask, const char** why) {
+    *retMask = 0;
+    if (sp == 16) return 1;
+    if (sp < 0 || sp > 16) {
+        *why = "invalid stack pointer";
+        return 0;
+    }
+    enum { CAP = 8192, HT = 16384 };
+    int64_t nst = nstarts > 0 ? nstarts : 1;
+    int64_t memBytes = (int64_t)HT * (int64_t)(sizeof(uint64_t) + sizeof(int16_t)) +
+                       (int64_t)CAP * (int64_t)(sizeof(int64_t) + 3 * sizeof(uint8_t) + 3 * sizeof(int16_t)) +
+                       nst * (int64_t)sizeof(int16_t);
+    if (!spend(c, HT / 8) || !keep(c, memBytes)) {
+        *why = "resource limit exceeded";
+        return 0;
+    }
+    uint64_t* seenKey = calloc(HT, sizeof *seenKey);
+    int16_t* seenId = malloc(HT * sizeof *seenId);
+    int64_t* stPc = malloc(CAP * sizeof *stPc);
+    uint8_t* stCur = malloc(CAP * sizeof *stCur);
+    uint8_t* stPop = malloc(CAP * sizeof *stPop);
+    int16_t* out0 = malloc(CAP * sizeof *out0);
+    int16_t* out1 = malloc(CAP * sizeof *out1);
+    uint8_t* isStop = calloc(CAP, sizeof *isStop);
+    int16_t* work = malloc(CAP * sizeof *work);
+    int16_t* startIds = malloc((size_t)nst * sizeof *startIds);
+    if (!seenKey || !seenId || !stPc || !stCur || !stPop || !out0 || !out1 || !isStop || !work || !startIds) {
+        free(seenKey);
+        free(seenId);
+        free(stPc);
+        free(stCur);
+        free(stPop);
+        free(out0);
+        free(out1);
+        free(isStop);
+        free(work);
+        free(startIds);
+        drop(c, memBytes);
+        fail(c, "out of memory");
+        *why = "out of memory";
+        return 0;
+    }
+    int nseen = 0, top = 0, ok = 1;
+    uint8_t role[16] = {0}; /* 0=unknown, 1=data, 2=ret0, 3=ret1, 4=ret2 */
+#define ADD_STATE(id_out_, pc_, cur_, pop_)                                                                     \
+    do {                                                                                                        \
+        int64_t apc_ = (pc_);                                                                                   \
+        int acur_ = (cur_), apop_ = (pop_);                                                                     \
+        if (apc_ < 0 || apc_ >= len) {                                                                          \
+            *why = "bytecode pointer outside block";                                                            \
+            ok = 0;                                                                                             \
+            (id_out_) = -1;                                                                                     \
+        } else {                                                                                                \
+            uint64_t key_ =                                                                                     \
+                (UINT64_C(1) << 63) | ((uint64_t)apc_ << 10) | ((uint64_t)acur_ << 5) | (uint64_t)apop_;        \
+            int added_ = 0;                                                                                     \
+            int nid_ = spriteSeenId(seenKey, seenId, HT - 1, &nseen, CAP, key_, &added_);                       \
+            if (nid_ < 0) {                                                                                     \
+                *why = "bytecode step limit exceeded";                                                          \
+                ok = 0;                                                                                         \
+                (id_out_) = -1;                                                                                 \
+            } else {                                                                                            \
+                if (added_) {                                                                                   \
+                    stPc[nid_] = apc_;                                                                          \
+                    stCur[nid_] = (uint8_t)acur_;                                                               \
+                    stPop[nid_] = (uint8_t)apop_;                                                               \
+                    out0[nid_] = -1;                                                                            \
+                    out1[nid_] = -1;                                                                            \
+                    work[top++] = (int16_t)nid_;                                                                \
+                }                                                                                               \
+                (id_out_) = (int16_t)nid_;                                                                      \
+            }                                                                                                   \
+        }                                                                                                       \
+    } while (0)
+#define PUSH_S(npc_, nsp_, npop_)                 \
+    do {                                          \
+        int16_t vid_ = -1;                        \
+        ADD_STATE(vid_, (npc_), (nsp_), (npop_)); \
+        if (vid_ >= 0) {                          \
+            if (out0[uid] < 0) out0[uid] = vid_;  \
+            else out1[uid] = vid_;                \
+        }                                         \
+    } while (0)
+    for (int i = 0; i < nstarts && ok; i++) {
+        ADD_STATE(startIds[i], startOffs[i], sp, sp);
+    }
+    while (top > 0 && ok) {
+        if (!spend(c, 16)) {
+            ok = 0;
+            break;
+        }
+        int16_t uid = work[--top];
+        int64_t pc = stPc[uid];
+        int cur = stCur[uid];
+        int pop = stPop[uid];
+        uint8_t op = mem[pc];
+        int n = spriteOpLen(op);
+        if (pc + n > len) {
+            *why = "opcode crosses block end";
+            ok = 0;
+            break;
+        }
+        if (op < 0x80 || op == 0xBE) {
+            PUSH_S(pc + n, cur, pop);
+        } else if (op == 0x80 || op == 0x81 || op == 0x82 || op == 0x8E || op == 0x8F) {
+            isStop[uid] = 1;
+        } else if (op == 0x85) {
+            if (cur < pop) {
+                *why = "return reads bytes pushed after save";
+                ok = 0;
+                break;
+            }
+            if (cur + 3 > 16) {
+                *why = "return underflows animation stack";
+                ok = 0;
+                break;
+            }
+            uint32_t low24 =
+                (uint32_t)stack[cur] | ((uint32_t)stack[cur + 1] << 8) | ((uint32_t)stack[cur + 2] << 16);
+            int64_t addr = baseLo + pc;
+            int64_t p = (addr & ~INT64_C(0xFFFFFF)) | (int64_t)low24;
+            int64_t diff = p - addr;
+            if (diff > INT64_C(0x800000)) p -= INT64_C(0x1000000);
+            else if (diff < -INT64_C(0x800000)) p += INT64_C(0x1000000);
+            int64_t retOff = p - baseLo;
+            if (retOff < 3 || retOff >= len || mem[retOff - 3] != 0xE2) {
+                *why = "return address does not follow 0xE2 inside the bytecode block";
+                ok = 0;
+                break;
+            }
+            int64_t callTgt = (retOff - 3) + spriteRd16s(mem + retOff - 2);
+            if (callTgt < 0 || callTgt >= len) {
+                *why = "return site call target lies outside the bytecode block";
+                ok = 0;
+                break;
+            }
+            for (int j = 0; j < 3; j++) {
+                uint8_t tag = (uint8_t)(2 + j);
+                if (role[cur + j] && role[cur + j] != tag) {
+                    *why = "animation stack slot role conflict";
+                    ok = 0;
+                    break;
+                }
+                role[cur + j] = tag;
+            }
+            if (!ok) break;
+            *retMask |= (uint16_t)(1u << cur);
+            PUSH_S(retOff, cur + 3, cur + 3);
+        } else if (op == 0xE1 || op == 0xD4) {
+            PUSH_S(pc + spriteRd16s(mem + pc + 1), cur, pop);
+        } else if (op == 0xFA) {
+            if (!spriteMarkSub3(role, cur, pop, mem[pc + 1], why)) {
+                ok = 0;
+                break;
+            }
+            PUSH_S(pc + spriteRd16s(mem + pc + 2), cur, pop);
+            if (ok) PUSH_S(pc + 4, cur, pop);
+        } else if (op == 0xF8 || op == 0xFB) {
+            PUSH_S(pc + spriteRd16s(mem + pc + 1), cur, pop);
+            if (ok) PUSH_S(pc + 4, cur, pop);
+        } else if (op == 0xB4) {
+            if (cur - 1 < 0) {
+                *why = "animation stack overflow";
+                ok = 0;
+            } else {
+                PUSH_S(pc + 2, cur - 1, pop);
+            }
+        } else if (op == 0xB8) {
+            int nsp = cur - (int8_t)mem[pc + 1];
+            if (nsp < 0 || nsp > 16) {
+                *why = "animation stack out of bounds";
+                ok = 0;
+            } else {
+                int npop = nsp > pop ? nsp : pop;
+                for (int s = pop; s < npop; s++) {
+                    if (role[s] && role[s] != 1) {
+                        *why = "animation stack slot role conflict";
+                        ok = 0;
+                        break;
+                    }
+                    role[s] = 1;
+                }
+                if (ok) PUSH_S(pc + 2, nsp, npop);
+            }
+        } else if (op == 0xE4) {
+            if (cur >= 16) {
+                *why = "loop counter underflows animation stack";
+                ok = 0;
+            } else {
+                if (cur >= pop) {
+                    if (role[cur] && role[cur] != 1) {
+                        *why = "animation stack slot role conflict";
+                        ok = 0;
+                        break;
+                    }
+                    role[cur] = 1;
+                }
+                PUSH_S(pc + spriteRd16s(mem + pc + 1), cur, pop);
+                if (ok) PUSH_S(pc + 3, cur + 1, cur + 1 > pop ? cur + 1 : pop);
+            }
+        } else if (op == 0xE2) {
+            uint8_t sub = spriteCalleeReturns(c, mem, len, pc + spriteRd16s(mem + pc + 1), bm, 0);
+            if (c->failed) {
+                ok = 0;
+            } else if (sub == 4) {
+                *why = "ambiguous nested subroutine";
+                ok = 0;
+            } else if (sub == 3) {
+                PUSH_S(pc + 3, cur, pop);
+            }
+        } else if (op == 0xC8) {
+            uint8_t subop = mem[pc + 1];
+            uint8_t arg = mem[pc + 2];
+            if (subop == 0xB8) {
+                *why = "dynamic stack adjustment in bytecode";
+                ok = 0;
+            } else {
+                if (!spriteMarkSub3(role, cur, pop, arg, why)) {
+                    ok = 0;
+                } else if ((subop == 0xDB || subop == 0xDC || subop == 0xE6) && !(arg & 0x80u) && arg < 0x7Fu &&
+                           !spriteMarkSub3(role, cur, pop, (uint8_t)(arg + 1), why)) {
+                    ok = 0;
+                } else if (subop == 0xB4) {
+                    if (cur - 1 < 0) {
+                        *why = "animation stack overflow";
+                        ok = 0;
+                    } else {
+                        PUSH_S(pc + 3, cur - 1, pop);
+                    }
+                } else {
+                    PUSH_S(pc + 3, cur, pop);
+                }
+            }
+        } else {
+            if (op == 0xE8) {
+                if (!spriteMarkSub3(role, cur, pop, mem[pc + 2], why)) ok = 0;
+            } else if (op == 0xD0 || op == 0xD1 || op == 0xD2 || op == 0xD3 || op == 0xD5 || op == 0xDD || op == 0xDE) {
+                if (!spriteMarkSub3(role, cur, pop, mem[pc + 1], why) ||
+                    !spriteMarkSub3(role, cur, pop, mem[pc + 2], why)) {
+                    ok = 0;
+                }
+            } else if (op == 0xD6 || op == 0xD7 || op == 0xD8 || op == 0xD9 || op == 0xDA || op == 0xDF || op == 0xE5) {
+                if (!spriteMarkSub3(role, cur, pop, mem[pc + 1], why)) ok = 0;
+            } else if (op == 0xDB || op == 0xDC || op == 0xE6) {
+                uint8_t arg = mem[pc + 1];
+                if (!spriteMarkSub3(role, cur, pop, arg, why) ||
+                    (!(arg & 0x80u) && arg < 0x7Fu && !spriteMarkSub3(role, cur, pop, (uint8_t)(arg + 1), why))) {
+                    ok = 0;
+                }
+            }
+            if (ok) PUSH_S(pc + n, cur, pop);
+        }
+#undef PUSH_S
+#undef ADD_STATE
+    }
+    if (ok) {
+        int hasUnread = 0;
+        for (int s = sp; s < 16; s++) {
+            if (!role[s]) {
+                hasUnread = 1;
+                break;
+            }
+        }
+        if (hasUnread) {
+            int64_t nn = nseen > 0 ? nseen : 1;
+            int64_t bfsBytes = (int64_t)(nseen + 1) * (int64_t)sizeof(int) +
+                               (int64_t)(2 * nseen + 1) * (int64_t)sizeof(int16_t) +
+                               nn * (int64_t)(sizeof(uint8_t) + sizeof(int));
+            if (!spend(c, nn * 4 + 1) || !keep(c, bfsBytes)) {
+                ok = 0;
+            } else {
+                int* head = calloc((size_t)(nseen + 1), sizeof *head);
+                int16_t* rev = malloc((size_t)(2 * nseen + 1) * sizeof *rev);
+                uint8_t* canStop = calloc((size_t)nn, sizeof *canStop);
+                int* fill = malloc((size_t)nn * sizeof *fill);
+                if (!head || !rev || !canStop || !fill) {
+                    fail(c, "out of memory");
+                    *why = "out of memory";
+                    ok = 0;
+                } else {
+                    for (int u = 0; u < nseen; u++) {
+                        if (out0[u] >= 0) head[out0[u] + 1]++;
+                        if (out1[u] >= 0) head[out1[u] + 1]++;
+                    }
+                    for (int v = 1; v <= nseen; v++) head[v] += head[v - 1];
+                    memcpy(fill, head, (size_t)nseen * sizeof *fill);
+                    for (int u = 0; u < nseen; u++) {
+                        if (out0[u] >= 0) rev[fill[out0[u]]++] = (int16_t)u;
+                        if (out1[u] >= 0) rev[fill[out1[u]]++] = (int16_t)u;
+                    }
+                    int qh = 0, qt = 0;
+                    for (int u = 0; u < nseen; u++) {
+                        if (isStop[u]) {
+                            canStop[u] = 1;
+                            work[qt++] = (int16_t)u;
+                        }
+                    }
+                    while (qh < qt && spend(c, 4)) {
+                        int v = work[qh++];
+                        for (int e = head[v]; e < head[v + 1]; e++) {
+                            int u = rev[e];
+                            if (!canStop[u]) {
+                                canStop[u] = 1;
+                                work[qt++] = (int16_t)u;
+                            }
+                        }
+                    }
+                    int taskStops = 0;
+                    for (int i = firstTaskStart; i < nstarts && !c->failed; i++) {
+                        if (startIds[i] >= 0 && canStop[startIds[i]]) {
+                            taskStops = 1;
+                            break;
+                        }
+                    }
+                    if (taskStops && !c->failed) {
+                        for (int u = 0; u < nseen; u++) {
+                            if (!canStop[u] && stCur[u] == sp && stPop[u] == sp) {
+                                canStop[u] = 1;
+                                work[qt++] = (int16_t)u;
+                            }
+                        }
+                        while (qh < qt && spend(c, 4)) {
+                            int v = work[qh++];
+                            for (int e = head[v]; e < head[v + 1]; e++) {
+                                int u = rev[e];
+                                if (!canStop[u]) {
+                                    canStop[u] = 1;
+                                    work[qt++] = (int16_t)u;
+                                }
+                            }
+                        }
+                    }
+                    if (c->failed) {
+                        ok = 0;
+                    } else {
+                        for (int u = 0; u < nseen; u++) {
+                            if (!canStop[u]) {
+                                *why = "unread animation stack entry in non-terminating bytecode";
+                                ok = 0;
+                                break;
+                            }
+                        }
+                    }
+                }
+                free(fill);
+                free(head);
+                free(rev);
+                free(canStop);
+                drop(c, bfsBytes);
+            }
+        }
+    }
+    free(seenKey);
+    free(seenId);
+    free(stPc);
+    free(stCur);
+    free(stPop);
+    free(out0);
+    free(out1);
+    free(isStop);
+    free(work);
+    free(startIds);
+    drop(c, memBytes);
+    return ok;
+}
+
+static void appendSpriteTask(Ctx* c, uint64_t actor, uint64_t bc) {
+    if (!actor || !bc) return;
+    if (c->nspriteTasks == c->spriteTasksCap) {
+        int32_t ncap = c->spriteTasksCap ? c->spriteTasksCap * 2 : 16;
+        int64_t add = (int64_t)(ncap - c->spriteTasksCap) * (int64_t)sizeof *c->spriteTasks;
+        if (!keep(c, add)) return;
+        SpriteResumeTask* more = realloc(c->spriteTasks, (size_t)ncap * sizeof *more);
+        if (!more) {
+            drop(c, add);
+            fail(c, "out of memory");
+            return;
+        }
+        c->spriteTasks = more;
+        c->spriteTasksCap = ncap;
+    }
+    c->spriteTasks[c->nspriteTasks].actor = actor;
+    c->spriteTasks[c->nspriteTasks].bc = bc;
+    c->nspriteTasks++;
+}
+
+static void collectSpriteTasks(Ctx* c) {
+    if (c->spriteTasksReady) return;
+    c->spriteTasksReady = 1;
+    if (c->heap.present) {
+        for (int32_t k = 0; k < c->heap.n && !c->failed && spend(c, 1); k++) {
+            const ABlock* wb = &c->heap.b[k];
+            if (!wb->user || wb->end) continue;
+            for (int32_t pi = 0; pi < wb->nparts && !c->failed && spend(c, 1); pi++) {
+                const APart* wp = &wb->parts[pi];
+                if (wp->spec != PS_TYPE) continue;
+                const StType* wt = ty(&c->a, wp->tid);
+                if (!wt || wt->kind != ST_STRUCT || !wt->name || strcmp(wt->name, "BattleSpriteDistanceTask") != 0) {
+                    continue;
+                }
+                int32_t iAct = fieldNamed(wt, "m1C_actor");
+                int32_t iBc = fieldNamed(wt, "m30_bytecode");
+                if (iAct < 0 || iBc < 0 || tsize(&c->a, wt->fields[iAct].type) != 8 ||
+                    tsize(&c->a, wt->fields[iBc].type) != 8) {
+                    continue;
+                }
+                int64_t oAct = wt->fields[iAct].off, oBc = wt->fields[iBc].off;
+                for (int32_t e = 0; e < wp->neo && !c->failed && spend(c, 1); e++) {
+                    const Mem* m = wp->partial ? &wp->tmp : wp->mem;
+                    int64_t pos = wp->partial ? 0 : wp->moff + wp->eo[e];
+                    if (pos + oAct + 8 > m->n || pos + oBc + 8 > m->n) continue;
+                    appendSpriteTask(c, memU(m, pos + oAct, 8), memU(m, pos + oBc, 8));
+                }
+            }
+        }
+    }
+    for (int32_t ri = 0; ri < c->nrec && !c->failed && spend(c, 1); ri++) {
+        const ARec* r = &c->recs[ri];
+        if (r->kind != R_VAR) continue;
+        const StVar* v = stateSchemaVarAt(c->a.s, r->var);
+        const StType* wt = v ? ty(&c->a, v->type) : NULL;
+        if (!wt || wt->kind != ST_STRUCT || !wt->name || strcmp(wt->name, "BattleSpriteDistanceTask") != 0) continue;
+        int32_t iAct = fieldNamed(wt, "m1C_actor");
+        int32_t iBc = fieldNamed(wt, "m30_bytecode");
+        if (iAct < 0 || iBc < 0 || tsize(&c->a, wt->fields[iAct].type) != 8 ||
+            tsize(&c->a, wt->fields[iBc].type) != 8) {
+            continue;
+        }
+        const Mem* m = &c->acMem[r->chunk];
+        int64_t oAct = wt->fields[iAct].off, oBc = wt->fields[iBc].off;
+        if (r->off + oAct + 8 > m->n || r->off + oBc + 8 > m->n) continue;
+        appendSpriteTask(c, memU(m, r->off + oAct, 8), memU(m, r->off + oBc, 8));
+    }
+}
+
+static int writerAddrOf(const Ctx* c, const AVal* val, uint64_t* out) {
+    if (!val || !val->m) return 0;
+    if (c->curPartialMem && val->m->p == c->curPartialMem) {
+        *out = c->curPartialWAddr + (uint64_t)val->off;
+        return 1;
+    }
+    if (c->heap.present && val->m->p == c->heap.mem.p) {
+        *out = c->heap.lo + (uint64_t)val->off;
+        return 1;
+    }
+    for (int32_t i = 0; i < stateSchemaSectionCount(c->a.s); i++) {
+        int32_t ci = sectionChunk(c, i);
+        if (ci >= 0 && val->m->p == c->acMem[ci].p) {
+            *out = stateSchemaSectionAt(c->a.s, i).lo + (uint64_t)val->off;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* SpriteActorCore.m8E_stack holds 24-bit offsets from portHeapStart() pushed by 0xE2 and popped by 0x85.
+ * When the bytecode block moves relative to heapArena.lo, relocate every reachable return slot (walking from
+ * m64_spriteByteCode and every live BattleSpriteDistanceTask.m30_bytecode for this actor) or refuse. */
+static void relocateSpriteStack(Ctx* c, const StType* t, int32_t tid, const AVal* val, Buf* buf, int64_t off,
+                                int32_t wt, const char* const* keys) {
+    int32_t iBc = fieldNamed(t, "m64_spriteByteCode");
+    int32_t iSp = fieldNamed(t, "m8C_stackPosition");
+    int32_t iSt = fieldNamed(t, "m8E_stack");
+    if (iBc < 0 || iSp < 0 || iSt < 0) return;
+    const StField* fBc = &t->fields[iBc];
+    const StField* fSp = &t->fields[iSp];
+    const StField* fSt = &t->fields[iSt];
+    if (tsize(&c->b, fBc->type) != 8 || tsize(&c->b, fSp->type) != 1 || tsize(&c->b, fSt->type) != 16) return;
+    if (off + fBc->off + 8 > buf->n || off + fSp->off + 1 > buf->n || off + fSt->off + 16 > buf->n) return;
+    int sp = (int8_t)buf->p[off + fSp->off];
+    if (sp == 16) return;
+    CRules* R = rulesOn(c);
+    const char* srcBc = R ? fieldSource(R, tid, wt, keys[iBc]) : keys[iBc];
+    AVal bcVal = {0};
+    int hasBc = (srcBc && structGet(c, val, srcBc, iBc, &bcVal) && bcVal.kind == AV_PTR && bcVal.word != 0);
+    uint64_t actorAddr = 0;
+    int hasActorAddr = writerAddrOf(c, val, &actorAddr);
+    if (!hasBc) {
+        if (!hasActorAddr) return;
+        collectSpriteTasks(c);
+        if (c->failed) return;
+        int hasTask = 0;
+        for (int32_t i = 0; i < c->nspriteTasks; i++) {
+            if (c->spriteTasks[i].actor == actorAddr) {
+                hasTask = 1;
+                break;
+            }
+        }
+        if (!hasTask) return;
+    }
+    StRange wHeap = stateSchemaRegion(c->a.s, "heapArena");
+    StRange rHeap = stateSchemaRegion(c->b.s, "heapArena");
+    if (!wHeap.name || !rHeap.name) {
+        fail(c, "cannot relocate a sprite animation stack without heapArena");
+        return;
+    }
+    uint64_t primaryW = 0, primaryR = 0;
+    if (hasBc) {
+        primaryW = bcVal.word;
+        primaryR = bytesInt(buf->p + off + fBc->off, 8, 0).v;
+        if (primaryR == 0) {
+            fail(c, "sprite animation stack cannot be relocated without its bytecode pointer");
+            return;
+        }
+    } else {
+        for (int32_t i = 0; i < c->nspriteTasks; i++) {
+            if (c->spriteTasks[i].actor == actorAddr) {
+                primaryW = c->spriteTasks[i].bc;
+                break;
+            }
+        }
+        primaryR = movePointer(c, primaryW);
+        if (c->failed) return;
+        if (primaryR == 0) {
+            fail(c, "sprite animation stack cannot be relocated without its task bytecode pointer");
+            return;
+        }
+    }
+    uint64_t delta = (primaryR - rHeap.lo) - (primaryW - wHeap.lo);
+    if ((delta & 0xFFFFFFu) == 0) return;
+    if (sp < 0 || sp > 16) {
+        fail(c, "sprite animation stack has an invalid stack pointer (%d)", sp);
+        return;
+    }
+    CPtr p;
+    if (!c->heap.present || !(c->heap.lo <= primaryW && primaryW < c->heap.hi) ||
+        !blockPointer(c, 0, primaryW, &p) || p.kind != P_BLOCK || p.arena || p.form != B_BYTE) {
+        fail(c, "sprite animation bytecode moved outside raw heap bytes and its stack cannot be relocated");
+        return;
+    }
+    ABlock* wb = &c->heap.b[p.block];
+    if (!wb->user || wb->end || p.part >= wb->nparts || wb->parts[p.part].spec != PS_BYTES) {
+        fail(c, "sprite animation bytecode is not in raw heap bytes and its stack cannot be relocated");
+        return;
+    }
+    APart* wp = &wb->parts[p.part];
+    if (!wp->spriteMemo) {
+        wp->spriteMemo = poolAlloc(c, sizeof *wp->spriteMemo);
+        if (!wp->spriteMemo) return;
+        memset(wp->spriteMemo, 0, sizeof *wp->spriteMemo);
+    }
+    const uint8_t* mem = NULL;
+    int64_t len = memSlice(wp->mem, wp->moff, wp->moff + wp->size, &mem);
+    int64_t baseLo = (int64_t)(wb->data - c->heap.lo) + wp->off;
+    uint64_t partLo = wb->data + (uint64_t)wp->off;
+    uint64_t partHi = partLo + (uint64_t)len;
+
+    collectSpriteTasks(c);
+    if (c->failed) return;
+    int32_t capStarts = 8, nstarts = 0;
+    int64_t startsBytes = (int64_t)capStarts * (int64_t)sizeof(int64_t);
+    if (!keep(c, startsBytes)) return;
+    int64_t* starts = malloc((size_t)capStarts * sizeof *starts);
+    if (!starts) {
+        drop(c, startsBytes);
+        fail(c, "out of memory");
+        return;
+    }
+    if (hasBc) starts[nstarts++] = (int64_t)(primaryW - partLo);
+    int firstTaskStart = nstarts;
+    if (hasActorAddr) {
+        for (int32_t i = 0; i < c->nspriteTasks && spend(c, 1); i++) {
+            if (c->spriteTasks[i].actor != actorAddr) continue;
+            uint64_t tbc = c->spriteTasks[i].bc;
+            if (tbc < partLo || tbc >= partHi) {
+                free(starts);
+                drop(c, startsBytes);
+                fail(c, "sprite animation task bytecode lies outside the actor's bytecode block");
+                return;
+            }
+            int64_t toff = (int64_t)(tbc - partLo);
+            int dup = 0;
+            for (int32_t j = firstTaskStart; j < nstarts; j++) {
+                if (starts[j] == toff) {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (dup) continue;
+            if (nstarts == capStarts) {
+                int32_t ncap = capStarts * 2;
+                int64_t add = (int64_t)(ncap - capStarts) * (int64_t)sizeof *starts;
+                if (!keep(c, add)) {
+                    free(starts);
+                    drop(c, startsBytes);
+                    return;
+                }
+                int64_t* more = realloc(starts, (size_t)ncap * sizeof *more);
+                if (!more) {
+                    free(starts);
+                    drop(c, startsBytes + add);
+                    fail(c, "out of memory");
+                    return;
+                }
+                starts = more;
+                capStarts = ncap;
+                startsBytes += add;
+            }
+            starts[nstarts++] = toff;
+        }
+    }
+    if (c->failed) {
+        free(starts);
+        drop(c, startsBytes);
+        return;
+    }
+    uint16_t retMask = 0;
+    const char* why = "unknown error";
+    uint8_t* st = buf->p + off + fSt->off;
+    int ok = analyzeSpriteStack(c, mem, baseLo, len, starts, nstarts, firstTaskStart, sp, st, wp->spriteMemo, &retMask,
+                                &why);
+    free(starts);
+    drop(c, startsBytes);
+    if (!ok) {
+        if (!c->failed) fail(c, "sprite animation stack cannot be relocated: %s", why);
+        return;
+    }
+    for (int s = 0; s <= 13; s++) {
+        if (!(retMask & (1u << s))) continue;
+        uint32_t v = (uint32_t)st[s] | ((uint32_t)st[s + 1] << 8) | ((uint32_t)st[s + 2] << 16);
+        v = (v + (uint32_t)delta) & 0xFFFFFFu;
+        st[s] = (uint8_t)v;
+        st[s + 1] = (uint8_t)(v >> 8);
+        st[s + 2] = (uint8_t)(v >> 16);
+    }
+}
+
+/* Map a writer requested size (0 < req <= rec->size) for live block k to its reader requested size.
+ * Handles growing and shrinking blocks, padded arrays (e.g. 3 x 8 in a 32-byte block tiled as 4 elements
+ * maps 24 -> 36 when elements grow 8 -> 12), and sub-element offsets without emitting warnings. */
+static int64_t mapNativeSize(Ctx* c, int32_t k, int64_t req) {
+    const ABlock* rec = &c->heap.b[k];
+    const LBlock* lb = &c->bheap.b[k];
+    if (!rec->nparts || lb->nparts != rec->nparts) return req;
+    for (int32_t i = 0; i < rec->nparts; i++) {
+        const APart* wp = &rec->parts[i];
+        const LPart* lp = &lb->parts[i];
+        int64_t wpEnd = wp->off + wp->size;
+        if (req == wpEnd) return lp->off + lp->size;
+        if (wp->off < req && req < wpEnd) {
+            int64_t rel = req - wp->off;
+            if (wp->spec == PS_TYPE) {
+                if (wp->partial) {
+                    if (lp->size == wp->size) return lp->off + rel;
+                    if (lp->tid != ST_NONE) {
+                        CPtr tmp = {0};
+                        int64_t rest = pathOf(c, wp->tid, rel, &tmp);
+                        int64_t ro = 0;
+                        if (offsetOf(c, lp->tid, tmp.steps, tmp.nsteps, &ro, wp->tid) && ro + rest <= lp->size) {
+                            return lp->off + ro + rest;
+                        }
+                    }
+                    return lp->off + (rel < lp->size ? rel : lp->size);
+                }
+                for (int32_t e = 0; e < wp->neo; e++) {
+                    int64_t wStart = wp->eo[e];
+                    int64_t wEnd = e + 1 < wp->neo ? wp->eo[e + 1] : wp->size;
+                    if (wStart < rel && rel <= wEnd) {
+                        int64_t rStart = e < lp->neo ? lp->eo[e] : lp->size;
+                        int64_t rEnd = e + 1 < lp->neo ? lp->eo[e + 1] : lp->size;
+                        if (rel == wEnd) return lp->off + rEnd;
+                        int64_t inElem = rel - wStart;
+                        int64_t wEs = wEnd - wStart;
+                        int64_t rEs = rEnd - rStart;
+                        if (wEs == rEs) return lp->off + rStart + inElem;
+                        if (lp->tid != ST_NONE) {
+                            CPtr tmp = {0};
+                            int64_t rest = pathOf(c, wp->tid, inElem, &tmp);
+                            int64_t ro = 0;
+                            if (offsetOf(c, lp->tid, tmp.steps, tmp.nsteps, &ro, wp->tid) && ro + rest <= rEs) {
+                                return lp->off + rStart + ro + rest;
+                            }
+                        }
+                        return lp->off + rStart + (inElem < rEs ? inElem : rEs);
+                    }
+                }
+            }
+            return lp->off + (rel < lp->size ? rel : lp->size);
+        }
+    }
+    return lb->size;
+}
+
 static void putStruct(Ctx* c, int32_t tid, const StType* t, const AVal* val, Buf* buf, int64_t off, int32_t wt) {
     if (val->kind == AV_INT) {
         fail(c, "a struct %s holds an int in the state", t->name);
@@ -2508,6 +3430,19 @@ static void putStruct(Ctx* c, int32_t tid, const StType* t, const AVal* val, Buf
                 child.num = pyUint(remapHash(c, (uint32_t)child.num.v));
             }
         }
+        /* retailheap.c records the request, without the allocator's padding. Map a live
+         * block's requested size through its writer/reader parts (including padded arrays and shrinks). */
+        if (t == c->nativeMapping && !c->self && strcmp(key, "pc:nativeSize") == 0 &&
+            child.kind == AV_INT && !child.num.neg && child.num.v) {
+            AVal native;
+            if (structGet(c, val, "pc:native", 0, &native) && native.kind == AV_PTR && c->heap.present) {
+                int32_t k = bisectU(c->heap.starts, c->heap.n, native.word) - 1;
+                if (k >= 0 && c->heap.starts[k] == native.word && c->heap.b[k].user && !c->heap.b[k].end &&
+                    child.num.v <= (uint64_t)c->heap.b[k].size) {
+                    child.num.v = (uint64_t)mapNativeSize(c, k, (int64_t)child.num.v);
+                }
+            }
+        }
         if (f->bits) {
             if (!c->self && child.kind != AV_INT) {
                 warn(c, &c->dec, "value of another type in the state (not carried)");
@@ -2559,6 +3494,9 @@ static void putStruct(Ctx* c, int32_t tid, const StType* t, const AVal* val, Buf
             continue;
         }
         if (put(c, f->type, &child, buf, off + f->off, cwt)) fieldLost(c, tid, wt, key, i, buf, off, LOST_TYPE);
+    }
+    if (!c->self && !c->failed && t->name && strcmp(t->name, "SpriteActorCore") == 0) {
+        relocateSpriteStack(c, t, tid, val, buf, off, wt, keys);
     }
 }
 
@@ -3229,6 +4167,7 @@ static void blockLayout(Ctx* c, ABlock* blk, const Mem* mem, int64_t off, int64_
 static void bindPart(Ctx* c, APart* p, const Mem* mem, int64_t moff) {
     p->mem = mem;
     p->moff = moff;
+    p->spriteMemo = NULL;
     if (p->spec != PS_TYPE) return;
     p->name = stableName(&c->a, p->tid);
     for (int32_t j = 0; j < p->neo; j++) {
@@ -3596,8 +4535,8 @@ static LPart* layoutParts(Ctx* c, const ABlock* rec, int64_t* total) {
 
 /* decode_heap_layout: each block in order from the same start, live ones sized by the reader's types
  * (whole grains, as allocateHeap rounds, and what a cut left over them, for the places behind it), free ones as
- * they were. */
-static void decodeHeapLayout(Ctx* c) {
+ * they were unless the end marker would no longer fit. */
+static void decodeHeapLayout(Ctx* c, int64_t capacity) {
     StRange arena = stateSchemaRegion(c->b.s, "heapArena");
     if (!arena.name) {
         fail(c, "the reader's schema has no heapArena");
@@ -3606,8 +4545,18 @@ static void decodeHeapLayout(Ctx* c) {
     c->bheap.b = poolAlloc(c, (size_t)(c->heap.n + 1) * sizeof *c->bheap.b);
     if (!c->bheap.b) return;
     c->bheap.present = 1;
+    if (!c->self) {
+        int32_t vi = stateSchemaVarNamed(c->b.s, "retailHeap");
+        if (vi != ST_NONE) {
+            const StType* table = ty(&c->b, stateSchemaVarAt(c->b.s, vi)->type);
+            int32_t i = fieldNamed(table, "mappings");
+            const StType* rows = i >= 0 ? ty(&c->b, table->fields[i].type) : NULL;
+            if (rows && rows->kind == ST_ARR) c->nativeMapping = ty(&c->b, rows->of);
+        }
+    }
     uint64_t data = arena.lo + (uint64_t)c->heap.first;
     int32_t n = 0;
+    int grew = 0;
     for (int32_t i = 0; i < c->heap.n && !c->failed; i++) {
         const ABlock* rec = &c->heap.b[i];
         LBlock* l = &c->bheap.b[n++];
@@ -3624,10 +4573,36 @@ static void decodeHeapLayout(Ctx* c) {
             l->parts = layoutParts(c, rec, &o);
             l->nparts = rec->nparts;
             l->size = o != rec->size ? align16(o) + rec->size % 8 : o;
+            if (l->size > rec->size) grew = 1;
         }
         data += (uint64_t)(l->size + HEAP_HEADER);
     }
     c->bheap.n = n;
+    int64_t end = (int64_t)(data - arena.lo);
+    if (c->failed || !grew || !n || !c->bheap.b[n - 1].end || end <= capacity) return;
+
+    /* Keep every header and block index: pointers (including the end's self-link) are
+     * still by block. Take only the excess, from the back so earlier addresses can stay
+     * put. A cut may leave four bytes over: take those only if whole words fall short. */
+    int64_t needed = end - (capacity & ~INT64_C(7));
+    for (int step = 8; step >= HEAP_STEP && needed; step /= 2) {
+        for (int32_t i = n - 2; i >= 0 && needed; i--) {
+            LBlock* l = &c->bheap.b[i];
+            if (l->rec->user) continue;
+            int64_t take = l->size - l->size % step;
+            if (take > needed) take = needed;
+            l->size -= take;
+            needed -= take;
+        }
+    }
+    if (needed) {
+        fail(c, "its memory blocks do not fit this version's memory");
+        return;
+    }
+    for (int32_t i = 1; i < n; i++) {
+        LBlock* prev = &c->bheap.b[i - 1];
+        c->bheap.b[i].data = prev->data + (uint64_t)(prev->size + HEAP_HEADER);
+    }
 }
 
 /* decode_arena_layout: each block after the previous one's end, rounded to 16, and its gap. */
@@ -3798,7 +4773,13 @@ static void putParts(Ctx* c, const ABlock* rec, const LPart* lay, Buf* buf, int6
                 AVal v, ov;
                 if (!bufZero(c, &tmp, tsize(&c->b, l->tid))) return;
                 elementVal(c, p, 0, &v, &ov);
+                const uint8_t* prevMem = c->curPartialMem;
+                uint64_t prevAddr = c->curPartialWAddr;
+                c->curPartialMem = p->tmp.p;
+                c->curPartialWAddr = rec->data + (uint64_t)p->off;
                 put(c, l->tid, &v, &tmp, 0, p->tid);
+                c->curPartialMem = prevMem;
+                c->curPartialWAddr = prevAddr;
                 int64_t a = 0, e = l->size;
                 pySlice(tmp.n, &a, &e);
                 bufSet(c, buf, off, off + l->size, tmp.p + a, e - a);
@@ -4268,7 +5249,10 @@ static void putVariable(Ctx* c, const StVar* v, const ARec* r, const char* wid, 
         carryBytes(c, v->type, &val, buf, off, wt); /* a game variable's PS1 bytes */
         return;
     }
-    if (put(c, v->type, &val, buf, off, wt)) varLost(c, v, buf, off, LOST_TYPE);
+    c->allowFirst = strcmp(v->name, "heapFirstBlockData") == 0;
+    int lost = put(c, v->type, &val, buf, off, wt);
+    c->allowFirst = 0;
+    if (lost) varLost(c, v, buf, off, LOST_TYPE);
 }
 
 static void decodeBody(Ctx* c, const uint8_t* tbody, size_t tsize_, int stackless, Buf* out) {
@@ -4279,7 +5263,10 @@ static void decodeBody(Ctx* c, const uint8_t* tbody, size_t tsize_, int stackles
         warnTimes(c, &c->dec, "state rule this build cannot read (ignored)", c->R.unknown);
     }
     CRules* R = rulesOn(c);
-    if (c->heap.present) decodeHeapLayout(c);
+    if (c->heap.present) {
+        int32_t hi = findChunk(tc, ntc, (const uint8_t*)"mem.heap", 8, 0);
+        decodeHeapLayout(c, hi >= 0 ? tc[hi].size : INT64_MAX);
+    }
     for (int32_t i = 0; i < c->nrec && !c->failed; i++) {
         if (c->recs[i].kind != R_ARENA) continue;
         const char* id = stateSchemaVarAt(c->a.s, c->recs[i].var)->id;
@@ -4450,6 +5437,7 @@ static void ctxFree(Ctx* c) {
     free(c->raws);
     free(c->byVar);
     free(c->recs);
+    free(c->spriteTasks);
     free(c);
 }
 

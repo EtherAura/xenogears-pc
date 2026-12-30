@@ -274,6 +274,42 @@ int portRequestStart(const PortStartRequest* request) {
     return 1;
 }
 
+/* Only a start requested in setup crosses an engine change. Pass the values, never a
+ * saved game or a structure's bytes. The receiving engine checks them as for Extras. */
+const char* portStartHandoff(void) {
+    if (portDebugMenuPending()) return "debug";
+    if (!start.pending) return NULL;
+    const PortStartRequest* r = &start.request;
+    static char text[PORT_START_TEXT]; /* index up to 511, value -32768..65535 */
+    int n = snprintf(text, sizeof text, "scene,%d,%d,%d,%d,%d,%d,%d,%d", r->field, r->entry, r->progress,
+                     r->disc, r->party[0], r->party[1], r->party[2], r->music);
+    for (int i = 0; i < r->variableCount; i++)
+        n += snprintf(text + n, sizeof text - n, ",%d,%d", r->variables[i].index, r->variables[i].value);
+    return text;
+}
+
+int portRestoreStart(const char* text) {
+    if (!text || session.set) return 0;
+    if (!strcmp(text, "debug")) return portRequestDebugMenu();
+    if (strncmp(text, "scene,", 6)) return 0;
+    text += 5;
+    int fields[8 + 2 * PORT_START_VARIABLES], n = 0;
+    while (*text) {
+        if (*text++ != ',' || n >= 8 + 2 * PORT_START_VARIABLES) return 0;
+        char* end;
+        long v = strtol(text, &end, 10);
+        if (end == text || v < -32768 || v > 65535) return 0;
+        fields[n++] = (int)v;
+        text = end;
+    }
+    if (n < 8 || n % 2) return 0;
+    PortStartRequest r = {.field = fields[0], .entry = fields[1], .progress = fields[2], .disc = fields[3],
+                          .party = {fields[4], fields[5], fields[6]}, .music = fields[7], .variableCount = (n - 8) / 2};
+    for (int i = 0; i < r.variableCount; i++)
+        r.variables[i] = (PortStartVariable){fields[8 + i * 2], fields[9 + i * 2]};
+    return portRequestStart(&r);
+}
+
 int cardSaveActive(void) __attribute__((weak)); /* card/bu.c, absent from standalone tools */
 
 int portStartPending(void) {

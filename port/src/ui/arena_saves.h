@@ -7,11 +7,16 @@
 #define PORT_UI_ARENA_SAVES_H
 
 #include <stddef.h>
+#include <string>
 
 #include "card/heroes.h"
 #include "card/party.h"
+#include "card/saves.h"
 
 namespace menu {
+
+// Shared with the Extras pages that display a memory-card save's progress.
+std::string saveLabel(const CardGameSave& save, bool showTime = false);
 
 // Draws, where it is called (the Versus battle screen's party vs party
 // block), player `player`'s picker (1 or 2: each its own choice, kept apart;

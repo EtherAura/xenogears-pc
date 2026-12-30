@@ -73,6 +73,7 @@ extern "C" {
 }
 #include "viewer.h"
 #include "library.h"
+#include "search_pages.h"
 #include "bookmarks.h"
 #include "bookmark_path.h"
 #include "bookmark_words.h"
@@ -190,6 +191,7 @@ struct PaneFrame { ImVec2 min, max; };
 struct State {
     bool haveDevice, ready, open, leaving, quitAfter, rendered, fromMenu, openedOnce, escapeFree;
     bool mouseEnabled;
+    bool quickTreasure, treasureCrossDown;
     UiVulkan dev;
     Device device;
     ImGuiContext* ctx;
@@ -232,6 +234,7 @@ struct State {
     bool debugAsk;    // confirm before discarding a running game
     ViewerNavigation navigation;
     std::unique_ptr<Bookmarks> bookmarks;
+    std::string bookmarkLoadError;
     std::unique_ptr<View> bookmarkPicture;
     std::string pictureKey;
     bool bookmarkSave = false, bookmarkOpen = false;
@@ -336,6 +339,7 @@ const char* searchKeywords(const char* id) {
     if (!strcmp(id, "gallery")) return "movies, pictures, gallery, cutscenes, portraits, fmv";
     if (!strcmp(id, "jukebox")) return "music, ost, soundtrack, bgm, audio";
     if (!strcmp(id, "bestiary")) return "enemies, monsters, drops";
+    if (!strcmp(id, "treasure")) return "chests, gifts, area, locations, completion, percentage, loot, collectibles";
     if (!strcmp(id, "visuals")) return "sprites, models, animations, attack viewer, map viewer, maps, battle effects";
     if (!strcmp(id, "minigames")) return "cards, kislev";
     if (!strcmp(id, "battle-arena")) return "battling, gear arena, online";
@@ -353,6 +357,20 @@ const char* searchKeywords(const char* id) {
 const Viewer* findViewer(const std::string& id) {
     for (const Viewer* v : registry()) if (id == v->id) return v;
     return nullptr;
+}
+
+// Use the same destinations to index and open a result. The registry is
+// complete by the first menu frame, and the id strings must outlive Search.
+const std::vector<SearchLink>& searchLinks() {
+    static const auto links = [] {
+        std::vector<SearchLink> list;
+        if (findViewer("visuals")) {
+            visualSearchLinks(list);
+            if (findViewer("gallery")) gallerySearchLinks(list);
+        }
+        return list;
+    }();
+    return links;
 }
 
 void resetViewerNav() {
@@ -442,14 +460,10 @@ void focusDebugMenu() {
     st.navReset = false;
 }
 
-// A home action, also reachable by Search. Only F1 over a game needs a
-// confirmation and a reset. The startup menu must accept its disc first.
+// A home action, also reachable by Search. Only F1 over a game needs a confirmation and a reset.
 void startDebugMenu() {
     const bool running = st.fromMenu && menu::lookAvailable();
-    if (st.fromMenu && !running && !menu::setupStart()) {
-        st.leaving = true; // let setup show what is missing
-        return;
-    }
+    if (!acceptSetupStart()) return;
     if (!portRequestDebugMenu()) {
         if (portStartWaiting()) error(PORT_START_WAITING);
         return;
@@ -459,6 +473,14 @@ void startDebugMenu() {
 }
 
 bool openViewer(const char* id) {
+    if (!strcmp(id, "bookmarks")) {
+        closeViewer();
+        closeBookmarkPage();
+        st.homeCategory.clear();
+        st.homeReturn.clear();
+        menu::opt::openCategory(menu::EXTRAS, bookmarksGroup);
+        return false;
+    }
     if (!strcmp(id, "debug-menu")) {
         if (netplayBusy()) error("Not in an online session's window.");
         else if (portStartWaiting()) error(PORT_START_WAITING);
@@ -470,7 +492,14 @@ bool openViewer(const char* id) {
         return false; // no viewer to return to
     }
     if (strcmp(id, "online-play") == 0) id = "versus-battle"; // older script and startup entries
-    ViewerTarget target = visualTarget({id, {}});
+    ViewerTarget destination{id, {}};
+    for (const auto& link : searchLinks()) {
+        if (link.id == id) {
+            destination = link.target;
+            break;
+        }
+    }
+    ViewerTarget target = visualTarget(destination);
     for (const Viewer* v : registry()) {
         if (v->id == target.viewer) {
             if (v->gameOnly && !st.fromMenu) {
@@ -485,7 +514,7 @@ bool openViewer(const char* id) {
             navigationHost.open(target.viewer);
             st.navigation.root(target.viewer);
             for (const auto& command : target.commands) navigationHost.command(command);
-            if (strcmp(id, "gallery") == 0) visualSetDirect(true);
+            if (destination.viewer == "gallery") visualSetDirect(true);
             return true;
         }
     }
@@ -499,12 +528,16 @@ bool openViewer(const char* id) {
     return false;
 }
 
-Bookmarks& bookmarks() {
+Bookmarks& bookmarks(bool indexing = false) {
     if (!st.bookmarks) {
         const char* path = settingsPath();
         st.bookmarks.reset(new Bookmarks(path ? std::string(path) + ".bookmarks" : ""));
-        std::string why;
-        if (!st.bookmarks->load(why)) error("%s", why.c_str());
+        st.bookmarks->load(st.bookmarkLoadError);
+    }
+    // Report a bad file in Extras, never while F1 builds its search index.
+    if (!indexing && !st.bookmarkLoadError.empty()) {
+        error("%s", st.bookmarkLoadError.c_str());
+        st.bookmarkLoadError.clear();
     }
     return *st.bookmarks;
 }
@@ -593,6 +626,10 @@ void bookmarkScript(const char* arg) {
 }
 
 void viewerBack() {
+    if (st.quickTreasure) {
+        leaveIntoGame();
+        return;
+    }
     if (st.navigation.pending()) return;
     if (st.viewer == nullptr) {
         if (!st.homeBookmark.empty()) {
@@ -904,6 +941,19 @@ void feedButtons(bool quiet) {
     // A key held past the edit must wait for a fresh press to become a button.
     if (typing) std::fill_n(keyHeld, SDL_SCANCODE_COUNT, false);
     const PadMenuInput input = padMenuInput(false);
+    if (st.quickTreasure) {
+        // Use the same controller and mapped PS1 buttons as in the field.
+        // Cross can be either confirm or cancel. Never send the closing
+        // press to the row underneath it, even with Japanese controls.
+        const SDL_JoystickID device = padProfileDevice(0);
+        const bool cross = padGamepadHeld(device, padButtonIndex("cross"));
+        if (!quiet && !st.treasureCrossDown && cross && padGamepadHeld(device, padButtonIndex("select"))) {
+            sound(3);
+            leaveIntoGame();
+            quiet = true;
+        }
+        st.treasureCrossDown = cross;
+    }
     float tx = 0.0f, ty = 0.0f;
     int recentre = 0;
     if (!st.scriptStick) touchCamera(&tx, &ty, &recentre);
@@ -1373,7 +1423,8 @@ void drawHomeRows() {
         HomeGroup group = homeGroup(entry);
         if (i == 0 || group != homeGroup(list[i - 1])) menu::opt::group(homeGroupName(group));
         // (a group that is its page never shows a row: this one words the group's description in the list)
-        if (!menu::opt::row(homeGroupPage(group) != nullptr ? entry.blurb : entry.name)) continue;
+        const int flags = !strcmp(entry.id, "treasure") ? menu::opt::SIMPLE : 0;
+        if (!menu::opt::row(homeGroupPage(group) != nullptr ? entry.blurb : entry.name, nullptr, flags)) continue;
         ImGui::BeginDisabled(entry.viewer == nullptr);
         if (openRow(entry.id)) {
             chosen = entry.id;
@@ -1496,10 +1547,20 @@ XG_EXTRAS_VIEWER(exportsViewer);
 
 bool assetBrowser();
 
-void drawFooter(ImVec2 min, ImVec2 max) {
+void drawFooter(ImVec2 min, ImVec2 max, bool treasure) {
     float u = unit();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float x = min.x + 4 * u, y = min.y + 2 * u;
+    const float y = min.y + 2 * u;
+    if (treasure) {
+        // Grow the frame into the gaps above and below, keeping the text
+        // baseline and the list height. Line up the legend with the list.
+        min.y -= 3 * u;
+        max.y += 3 * u;
+        skin::box(dl, min, max);
+        min.x += 8 * u;
+        max.x -= 8 * u;
+    }
+    float x = min.x + 4 * u;
     struct Clip { ImDrawList* d; Clip(ImDrawList* d, ImVec2 a, ImVec2 b): d(d) { d->PushClipRect(a,b,true); } ~Clip() { d->PopClipRect(); } } clip(dl,min,max);
     uint64_t now = SDL_GetTicksNS();
     if (st.status[0] != '\0' && now - st.statusAt < 5000000000ull) {
@@ -1530,11 +1591,42 @@ void drawFooter(ImVec2 min, ImVec2 max) {
     } else {
         helpText = tr("Help");
     }
+    std::string confirmKey =
+        usePad ? keyText("confirm") : joinKeys(keyText("confirm"), tr(NC_("key", "Enter")));
+    std::string cancelKey =
+        usePad ? keyText("cancel") : joinKeys(keyText("cancel"), tr(NC_("key", "Esc")));
+    std::string closeKey;
+    bool showHelp = true, showConfirm = true;
+    if (treasure) {
+        // At high text sizes keep a complete way out. Drop redundant
+        // bindings first, then Help (H and Triangle still work).
+        const auto width = [](const std::string& text) { return ImGui::CalcTextSize(text.c_str()).x; };
+        const float available = max.x - min.x - 8 * u;
+        if (st.quickTreasure) {
+            const std::string select = keyText("select");
+            const std::string cross = keyText("cross");
+            const std::string chord = usePad && !select.empty() && !cross.empty() ? select + "+" + cross : "Select+Cross";
+            closeKey = joinKeys(chord.c_str(), cancelKey.c_str());
+            const float space = available - width(tr("Close")) - 4 * u;
+            if (width(closeKey) > space) closeKey = width(chord) <= space ? chord : cancelKey;
+            showHelp = width(closeKey) + 8 * u + width(helpText) <= space;
+        } else {
+            const auto required = [&] {
+                return width(confirmKey) + width(tr("Choose")) + width(cancelKey) + width(tr("Back")) + 20 * u;
+            };
+            if (!usePad && required() > available) {
+                confirmKey = tr(NC_("key", "Enter"));
+                cancelKey = tr(NC_("key", "Esc"));
+            }
+            showConfirm = required() <= available;
+            showHelp = required() + 8 * u + width(helpText) <= available;
+        }
+    }
     const float helpW = ImGui::CalcTextSize(helpText.c_str()).x;
     const float helpX = max.x - helpW - 4 * u;
-    const float leftLimit = fmaxf(min.x, helpX - 8 * u);
-    dl->AddText(ImVec2(helpX, y), ImGui::GetColorU32(ImGuiCol_Text), helpText.c_str());
-    if (viewerShortcuts() && ImRect(ImVec2(helpX - 2 * u, min.y), ImVec2(max.x, max.y)).Contains(ImGui::GetIO().MousePos) &&
+    const float leftLimit = showHelp ? fmaxf(min.x, helpX - 8 * u) : max.x - 4 * u;
+    if (showHelp) dl->AddText(ImVec2(helpX, y), ImGui::GetColorU32(ImGuiCol_Text), helpText.c_str());
+    if (showHelp && viewerShortcuts() && ImRect(ImVec2(helpX - 2 * u, min.y), ImVec2(max.x, max.y)).Contains(ImGui::GetIO().MousePos) &&
         ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         sound(2);
         st.helpRequested = true;
@@ -1556,13 +1648,14 @@ void drawFooter(ImVec2 min, ImVec2 max) {
         }
         x = right + 12 * u;
     };
-    const std::string confirmKey =
-        usePad ? keyText("confirm") : joinKeys(keyText("confirm"), tr(NC_("key", "Enter")));
-    const std::string cancelKey =
-        usePad ? keyText("cancel") : joinKeys(keyText("cancel"), tr(NC_("key", "Esc")));
+    if (st.quickTreasure) {
+        action(closeKey, N_("Close"), !popupOpen(), [] { viewerBack(); });
+        dl->PopClipRect();
+        return;
+    }
     // A focused view (viewer.h): Back returns to its list; in a list,
     // confirm opens the asset there.
-    if (!focusShown()) {
+    if (showConfirm && !focusShown()) {
         if (assetBrowser()) {
             action(confirmKey, NC_("action", "View"), viewerShortcuts(),
                    [&] { viewerCommand(st.viewer, "focus", ""); });
@@ -1776,7 +1869,7 @@ void drawShell() {
     ImVec2 o(floorf((io.DisplaySize.x - cw * u) / 2.0f), floorf((floorY - ch * u) / 2.0f));
     ImVec2 headMin = at(o, edge + 8, edge), headMax = at(o, cw - edge, edge + bar);
     ImVec2 footMin = at(o, edge, ch - edge - bar), footMax = at(o, cw - edge, ch - edge);
-    ImVec2 areaMin = at(o, edge, st.viewer ? edge + bar + gap : edge);
+    ImVec2 areaMin = at(o, edge, st.viewer && !st.quickTreasure ? edge + bar + gap : edge);
     ImVec2 areaMax = at(o, cw - edge, ch - edge - bar - gap);
 
     ImGui::SetNextWindowPos(ImVec2(0, 0));
@@ -1793,8 +1886,9 @@ void drawShell() {
         ImGui::FocusWindow(ImGui::GetCurrentWindow());
         ImGui::NavInitWindow(ImGui::GetCurrentWindow(), true);
     }
-    if (st.viewer) drawViewerHeader(headMin, headMax, u);
-    drawFooter(footMin, footMax);
+    if (st.viewer && !st.quickTreasure) drawViewerHeader(headMin, headMax, u);
+    const bool treasure = st.viewer && !strcmp(st.viewer->id, "treasure");
+    drawFooter(footMin, footMax, treasure);
 
     if (st.viewer != nullptr) {
         Area area = {areaMin, areaMax, u};
@@ -1815,14 +1909,24 @@ void drawShell() {
     bool openHelpNow = st.helpRequested && !popupOpen();
     if (openHelpNow) st.helpRequested = false;
     if (libraryOptions("extras-help", openHelpNow, 336, 232)) {
-        ImGui::TextUnformatted(tr("Extras controls"));
-        ImGui::Spacing();
-        wrappedText(tr("Enter / confirm: open the asset full size. Esc / cancel: back to the list, then out. F1: return to the game menu."));
-        wrappedText(tr("Up/Down or L1/R1: character. Left/Right: animation. Square or Space: play/pause. Triangle: one frame (or this help elsewhere). Start: Options."));
-        wrappedText(tr("Gallery, Map viewer, effects: L1/R1 change the tabs above the list."));
-        wrappedText(tr("Select or F12: Stock / Enhanced, the assets as on the disc or with the installed replacement packs (in the viewers that offer it)."));
-        wrappedText(tr("Right stick: camera. L2/R2: zoom (arena in the Attack viewer). R3: fit the picture."));
-        wrappedText(tr("Mouse and touch: tap or click a row or footer action, drag to move a picture or scroll a list, wheel to zoom. Drag the red track to scroll a list."));
+        if (treasure) {
+            ImGui::TextUnformatted(tr("Treasure"));
+            ImGui::Spacing();
+            wrappedText("%s", tr("Only finds with a clear save mark count. Pickups count as chests and each gift counts once. Money is excluded. You may not be able to return or get every gift."));
+            if (st.quickTreasure) {
+                ImGui::Spacing();
+                wrappedText("%s", tr("On the field, press Select+Cross to show or hide this area's items. You can always open Extras > Reference > Treasure."));
+            }
+        } else {
+            ImGui::TextUnformatted(tr("Extras controls"));
+            ImGui::Spacing();
+            wrappedText(tr("Enter / confirm: open the asset full size. Esc / cancel: back to the list, then out. F1: return to the game menu."));
+            wrappedText(tr("Up/Down or L1/R1: character. Left/Right: animation. Square or Space: play/pause. Triangle: one frame (or this help elsewhere). Start: Options."));
+            wrappedText(tr("Gallery, Map viewer, effects: L1/R1 change the tabs above the list."));
+            wrappedText(tr("Select or F12: Stock / Enhanced, the assets as on the disc or with the installed replacement packs (in the viewers that offer it)."));
+            wrappedText(tr("Right stick: camera. L2/R2: zoom (arena in the Attack viewer). R3: fit the picture."));
+            wrappedText(tr("Mouse and touch: tap or click a row or footer action, drag to move a picture or scroll a list, wheel to zoom. Drag the red track to scroll a list."));
+        }
         if (ImGui::Button(tr("Close"))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -1924,6 +2028,8 @@ void openShell(SDL_Window* window, bool fromMenu, const char* initialTarget) {
     st.menuUnit = skin::unit();
     ImGui::SetCurrentContext(st.ctx);
     st.fromMenu = fromMenu;
+    st.quickTreasure = fromMenu && initialTarget && !strcmp(initialTarget, "treasure-quick");
+    if (st.quickTreasure) initialTarget = "treasure";
     st.mouseEnabled = !fromMenu || skin::menuMouse();
     if (!st.mouseEnabled) {
         // The Extras context is reused even if mouse input was enabled on a previous visit.
@@ -2007,6 +2113,7 @@ void closeShell(SDL_Window* window) {
     if (!st.fromMenu) {
         hwPause(0);
     }
+    st.quickTreasure = false;
     st.open = false;
     fprintf(stderr, "extras: closed\n");
     logEvent("closed%s", st.intoGame ? " (into the game)" : "");
@@ -2023,6 +2130,7 @@ bool run(bool fromMenu, const char* initialTarget = nullptr) {
     uint64_t next = SDL_GetTicksNS();
     bool viaPad = false;
     while (!st.leaving || (viaPad = gamepadHeld())) {
+        if (st.quickTreasure) menu::stepVirtualPad(st.frames);
         pump();
         if (quitRequested()) break; // a card save must finish before quitting
         if (netplayMenuPoll()) leaveIntoGame();
@@ -2379,8 +2487,19 @@ void drawOptions(const Area& area, const char* id, menu::OptionHelp& help, void 
     help.draw(description, helpMin, area.max, area.unit, rightStick);
 }
 
+// Both starts from the pre-game menu must first save its discs and accept setup.
+bool acceptSetupStart() {
+    if (!st.fromMenu || menu::lookAvailable() || menu::setupStart()) return true;
+    st.leaving = true; // let setup show what is missing
+    return false;
+}
+
 bool fromGame() {
     return st.fromMenu;
+}
+
+bool treasureShortcut() {
+    return st.quickTreasure;
 }
 
 bool follow(const ViewerTarget& target) {
@@ -2765,7 +2884,12 @@ extern "C" int extrasSearchPages(const ExtrasSearchPage** out) {
         if (e.viewer == nullptr) continue;
         pages.push_back({e.id, homeGroupName(homeGroup(e)), e.name, e.blurb, searchKeywords(e.id)});
     }
+    for (const auto& link : searchLinks())
+        pages.push_back({link.id.c_str(), link.group, link.name, link.blurb, link.keywords});
     if (!netplayBusy()) pages.push_back({"debug-menu", "", homeGroupName(HomeGroup::DebugMenu), debugMenuHint, nullptr});
+    // Index the category alone. Saved names and image paths stay in Extras.
+    if (!bookmarks(true).items().empty())
+        pages.push_back({"bookmarks", "", bookmarksGroup, N_("Open bookmark"), "favorites, favourites"});
     if (out != nullptr) *out = pages.empty() ? nullptr : pages.data();
     return (int)pages.size();
 }

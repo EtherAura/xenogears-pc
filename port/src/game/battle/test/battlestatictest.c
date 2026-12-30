@@ -71,7 +71,7 @@ u8 battleConfigs[0x220];
 u8 battleMusic[0x200];
 u8 battleInitVar0, battleInitVar1, battleTransitionEffect, requestedBattleConfig;
 s32 runningOnDTL;
-u8 autoPartyMemberTurnActive, drawBattleMode1Disabled;
+u8 autoPartyMemberTurnActive, drawBattleMode1Disabled, renderBattleSceneDisabled, battleMechaVar5;
 s32 fieldDrawEnvsInitialized;
 u16 abilityAnimationTable0[16], abilityAnimationTable1[16];
 s32 battlePartyFileMapping[14][2];
@@ -84,7 +84,7 @@ u16 entitiesHitInCurrentAttackBF[16];
 MATRIX battleIdentityMatrix;
 sMechaInitVar3 battleMechaInitVar3;
 SpriteActorCore* processBattleAnimationSub0_var1;
-u8 battleSpritesDisabled;
+u8 battleSpritesDisabled, battleCameraControlSpriteActiveCount;
 SVECTOR battleCameraEye, battleCameraAt, battleSceneRenderingMatrixOffset;
 FP_VEC3 previousCameraEye2;
 BattleCamera_800D309C battleCameraBlock;
@@ -194,8 +194,18 @@ s32 VSync(s32 mode) { (void)mode; return 10; }
 void battleSpriteEffect_18(SpriteActorCore* a, u8* args) { (void)a, (void)args; }
 void playFxScreenRipple(void) {}
 void createFxCircleWarp(void) {}
-void setCameraVisibleEntities(s32 m) { (void)m; }
-void battleRender(void) {}
+static int cameraMask, drewGears;
+void setCameraVisibleEntities(s32 m) { cameraMask = m; }
+s32 battleRenderCount;
+void battlePreviewBeginFrame(void);
+void battlePreviewEndFrame(void);
+void battleRender(void) {
+    battlePreviewBeginFrame();
+    battleRenderCount++;
+    drewGears = battleMechaVar5;
+    battlePreviewEndFrame();
+    battleRenderCount--;
+}
 void* allocateHeap(s32 n, s32 m) { (void)n, (void)m; return NULL; }
 s32 freeHeap(void* p) { (void)p; return 0; }
 Fx08Effect* createBattleStartEffect(void) { return NULL; }
@@ -336,6 +346,14 @@ void pcWidePrim(void* p, int dx, unsigned int flags) {
     drawn.whole += flags == PC_WIDE_NOEXTEND;
 }
 void pcTextureClass(void* p, int cls) { (void)p, (void)cls; }
+void pcSkipHiPrim(void* p) { (void)p; }
+void pcNativeTexelPrim(void* p) { (void)p; }
+void pcBattleHudGlyphPrim(void* p) { (void)p; }
+void pcHostImagePrim(void* p, const void* rgba, int w, int h, int scale, int texClass, int dx, unsigned int flags,
+                     unsigned long long rev) {
+    (void)p, (void)rgba, (void)w, (void)h, (void)scale, (void)texClass, (void)dx, (void)flags, (void)rev;
+}
+int pcPreLookSampled(int kind) { return (void)kind, 0; }
 void AddPrim(void* ot, void* p) { (void)ot, (void)p; }
 
 #include "../com.c"
@@ -1580,6 +1598,103 @@ int main(void) {
         CHECK(battleFxViewCommand(&core, 0x46, args) == 0);
         CHECK(battleFxViewCommand(&core, 0x54, args) == 0);
         CHECK(spyFxHits == 0);
+    }
+
+    /* The viewer can hide a summon while its animation still drives
+     * effects. A running camera sprite owns the camera until it ends. */
+    {
+        sLoadedMechas summon = {0};
+        fakeSandbox = 1;
+        previewOwned = 1;
+        previewCapture = NULL;
+        previewFull = previewActor = 0;
+        battleBssBlock.m4_visualEntities[0].m4_isGear = 0;
+        battleMechas[11] = &summon;
+        battleMechaVar5 = summon.m34_visible = 1;
+        cameraMask = 0;
+        battleCameraControlSpriteActiveCount = 1;
+        battlePreviewFrame(0);
+        CHECK(summon.m34_visible == 1 && !drewGears && battleMechaVar5 == 1);
+        CHECK(cameraMask == 0);
+        battleCameraControlSpriteActiveCount = 0;
+        battlePreviewFrame(0);
+        CHECK(cameraMask == 1);
+        previewFull = 1;
+        cameraMask = 0;
+        battlePreviewFrame(0);
+        CHECK(drewGears == 1 && cameraMask == 0);
+        battleMechas[11] = NULL;
+        fakeSandbox = 0;
+    }
+
+    /* A turn can render its first frames directly from startJumpAnimation.
+     * A sprite can also re-enable Gear drawing before a nested render. */
+    {
+        sLoadedMechas party = {0}, enemy = {0};
+        fakeSandbox = previewOwned = 1;
+        previewFull = 0;
+        previewActor = 3;
+        battleBssBlock.m4_visualEntities[3].m4_isGear = 0;
+        battleBssBlock.m4_visualEntities[0].m4_isGear = 1;
+        battleMechas[0] = &party;
+        battleMechaVar5 = party.m34_visible = 1;
+        battleRender();
+        CHECK(!drewGears && battleMechaVar5 == 1 && party.m34_visible == 1);
+        battlePreviewBeginFrame();
+        battleRenderCount++;
+        CHECK(!battleMechaVar5);
+        battleRender();
+        CHECK(!drewGears && !battleMechaVar5);
+        battleMechaVar5 = 1; /* sprite command 0x57 */
+        battleRender();
+        CHECK(!drewGears && !battleMechaVar5);
+        battlePreviewEndFrame();
+        battleRenderCount--;
+        CHECK(battleMechaVar5 == 1);
+        battleMechaVar5 = 0;
+        battleRender();
+        CHECK(!drewGears && !battleMechaVar5);
+        battleMechas[0] = NULL;
+        battleMechas[3] = &enemy;
+        previewActor = 0;
+        battleBssBlock.m4_visualEntities[0].m4_isGear = 0;
+        battleMechaVar5 = enemy.m34_visible = 1;
+        battleRender();
+        CHECK(!drewGears && battleMechaVar5 == 1 && enemy.m34_visible == 1);
+        battleMechas[3] = NULL;
+        fakeSandbox = 0;
+    }
+
+    /* Switching actor and then showing the full scene mid-summon must
+     * leave its live animation events intact, even in a formerly empty slot. */
+    {
+        SpriteActorCore core = {0};
+        sLoadedMechas summon = {0}, enemy = {0};
+        fakeSandbox = previewOwned = 1;
+        battleBssBlock.m8C8C_spriteActorCores[0] = &core;
+        battleBssBlock.m8C8C_spriteActorCores[3] = &core;
+        battleMechas[11] = &summon;
+        summon.m34_visible = 1;
+        CHECK(battlePreviewPresentation(3, 0));
+        CHECK(battlePreviewPresentation(3, 1));
+        CHECK(summon.m34_visible == 1);
+        battleMechas[11] = NULL;
+        battleMechas[3] = &enemy;
+        enemy.m34_visible = 1;
+        battleBssBlock.m4_visualEntities[0].m4_isGear = 1;
+        CHECK(battlePreviewPresentation(0, 0));
+        battleRender();
+        battleRender();
+        CHECK(drewGears && !enemy.m34_visible);
+        CHECK(battlePreviewPresentation(0, 1));
+        CHECK(enemy.m34_visible == 1);
+        enemy.m34_visible = 0;
+        CHECK(battlePreviewPresentation(0, 1));
+        CHECK(!enemy.m34_visible);
+        battleMechas[3] = NULL;
+        battleBssBlock.m8C8C_spriteActorCores[0] = battleBssBlock.m8C8C_spriteActorCores[3] = NULL;
+        battleBssBlock.m4_visualEntities[0].m4_isGear = 0;
+        fakeSandbox = 0;
     }
 
     /* preview.c: hostile previewActor (< 0 or >= 11) in extras sandbox hooks. */

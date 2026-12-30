@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 int cdSetupPath(const char* path, char* out, size_t size) {
     if (!*path) {
@@ -40,6 +43,8 @@ int cdSetupInteractive(void) {
 }
 
 /* ---- discovery ---- */
+
+enum { MIN_REPORT_BYTES = 100000000 };
 
 static int hasExtension(const char* name, const char* ext) {
     size_t n = strlen(name), e = strlen(ext);
@@ -135,11 +140,10 @@ static int wantFolder(const char* dir, const char* name) {
 const char* cdRefusedImageText(int kind) {
     switch (kind) {
     case CD_REFUSED_COOKED:
-        return l10nText("%s was left out: it is a 2048-byte ISO image that does not hold the whole disc. Make a "
-                        ".cue/.bin image (raw 2352-byte sectors) from your Xenogears disc: it also keeps all the sound "
-                        "of the movies and cutscenes.");
+        return l10nText("%s: Incomplete 2048-byte ISO. Make a raw CUE/BIN copy (2352 bytes per sector) to keep "
+                        "all the video and sound in movies and cutscenes.");
     case CD_REFUSED_FOREIGN:
-        return l10nText("%s was left out: it is not Xenogears (it has no Xenogears disc identity).");
+        return l10nText("%s: Not a Xenogears disc. Choose a Xenogears CUE or BIN file.");
     case CD_REFUSED_UNREADABLE:
         return l10nText("%s was left out: it cannot be read. Check that the file is there and can be opened.");
     default:
@@ -148,23 +152,19 @@ const char* cdRefusedImageText(int kind) {
 }
 
 #ifndef __ANDROID__
-static void explainKind(const char* path, int kind) {
-    const char* text = cdRefusedImageText(kind);
-    if (text == NULL) return;
-    fputs("disc setup: ", stderr);
-    fprintf(stderr, text, path);
-    fputc('\n', stderr);
-}
-
-void cdExplainRefusedImage(const char* path) {
-    explainKind(path, cdRefusedImageKind(path));
-}
-
-/* The setup screen's list of what the folder search left out (setup.h cdSetupSkipped): kept only while
- * cdSetupFindImages runs (recording), so the launch's own look (cdSetupDiscover) and the search for text images
- * leave the screen's list as it is. */
+/* The current search, and the image explicitly given at launch if setup had to start on a different one. */
+static CdSetupSkip launch;
+static Sint64 reportFrom;
 static CdSetupSkip skipped[CD_SETUP_SKIP_MAX];
 static int skippedCount, skippedMore, recording;
+
+static void report(const char* path, int kind, const char* why) {
+    const char* text = cdRefusedImageText(kind);
+    fputs("disc setup: ", stderr);
+    if (text) fprintf(stderr, text, path);
+    else fprintf(stderr, "%s: %s", path, l10nText(why));
+    fputc('\n', stderr);
+}
 
 static void noteSkipped(const char* path, int kind, const char* why) {
     if (!recording) return;
@@ -174,6 +174,7 @@ static void noteSkipped(const char* path, int kind, const char* why) {
         skippedMore++; /* (each folder is opened once per search: a file comes here once) */
         return;
     }
+    if (recording == 1 && strcmp(path, launch.path)) report(path, kind, why);
     CdSetupSkip* s = &skipped[skippedCount++];
     snprintf(s->path, sizeof s->path, "%s", path);
     s->kind = kind;
@@ -199,16 +200,17 @@ void cdSetupSkipLine(const char* path, int kind, const char* why, char* out, siz
 
 /* ---- the images given as descriptors (setup.h cdSetupLeftOut) ---- */
 
-/* The descriptor in the first `n` characters of `item`: decimal digits alone, 1 to 65535 (as android.c's fopen takes
- * them); 0 for anything else. */
+/* The number in the first `n` characters: 1 to 65535 for a descriptor, negative for a name
+ * the provider could not open. Zero means no entry. */
 static int listedDescriptor(const char* item, size_t n) {
     int fd = 0;
-    for (size_t i = 0; i < n; i++) {
+    int missing = n && *item == '-';
+    for (size_t i = missing; i < n; i++) {
         if (item[i] < '0' || item[i] > '9') return 0;
         fd = fd * 10 + (item[i] - '0');
         if (fd > 65535) return 0;
     }
-    return fd;
+    return missing ? -fd : fd;
 }
 
 /* The container reader's own reason in `why`, the disc reader's "cd: FILE: ..." about the container `file` (without a
@@ -219,32 +221,47 @@ static const char* containerReason(const char* file, const char* why) {
     return strncmp(why + 4 + n, ": ", 2) == 0 ? why + 4 + n + 2 : NULL;
 }
 
+/* Use the same diagnosis for a folder, a picked image, a command-line path and a descriptor.
+ * The reader includes paths and system errors in its log. Keep those out of the translated line. */
+static int refusal(const char* path, const char** why) {
+    char file[4096];
+    const char* reason = containerReason(path, *why);
+    if (!reason) {
+        cdImagePathDisc(path, file, sizeof file);
+        reason = containerReason(file, *why);
+    }
+    if (hasExtension(path, "cue")) {
+        int kind = cdRefusedImageKind(path);
+        if (kind != CD_REFUSED_OTHER) return kind;
+        if (!strncmp(*why, "cd: ", 4))
+            *why = N_("Check the CUE sheet and put the BIN files it names beside it.");
+    } else if (reason) {
+        *why = reason;
+        if (SDL_strncmp(reason, "the .chd's track ", 17) == 0 ||
+            (SDL_strncmp(reason, "the .chd cannot be read (", 25) == 0 && !strstr(reason, "chdman")))
+            *why = N_("Cannot read the tracks in this CHD. Make a raw BIN image from your disc.");
+        else if (strstr(reason, "not a disc ") || !strncmp(reason, "no disc ", 8))
+            *why = N_("This image does not contain the selected disc. Choose another disc.");
+    } else {
+        int kind = cdRefusedImageKind(path);
+        if (kind != CD_REFUSED_OTHER) return kind;
+        if (!strncmp(*why, "cd: ", 4)) *why = N_("The image is incomplete or malformed.");
+    }
+    return CD_REFUSED_OTHER;
+}
+
 void cdSetupRefusalText(const char* first, const char* other, const CdImageInfo* info, const char* why,
                         const char* (*nameOf)(const char* path), char* out, size_t size) {
     if (out == NULL || size == 0) return;
-    /* cdVerifyPair opens the other image once it has the first one's identity. */
-    const char* path = other && *other && info && info[0].region[0] ? other : first;
-    const char* reason = NULL;
-    char file[4096];
-    /* (a cue sheet's "cd: SHEET: track 2 has no INDEX 01" is the disc reader's own) */
-    if (path && !hasExtension(path, "cue")) {
-        reason = containerReason(path, why);
-        /* "<file>#2": the message names the file alone. (0: no disc's number, which the disc reader says itself) */
-        if (reason == NULL && cdImagePathDisc(path, file, sizeof file) > 0) reason = containerReason(file, why);
+    /* A mismatch of two valid discs belongs to the pair. A release mismatch belongs to the first disc. */
+    if (!first || !*first || (other && *other && info && info[1].region[0])) {
+        snprintf(out, size, "%s", l10nText(why));
+        return;
     }
-    if (reason != NULL) cdSetupSkipLine(nameOf ? nameOf(path) : path, CD_REFUSED_OTHER, reason, out, size);
-    else snprintf(out, size, "%s", l10nText(why));
-}
-
-/* `why`, the verifier's reason against the image at `path`, without the path the disc reader's own messages name.
- * "cd: PATH: ..." is a container's, which stands without it. Any other "cd: PATH ..." (no disc image, no whole number of
- * sectors) is a file's alone, told only of one with Xenogears' identity (CD_REFUSED_OTHER): a copy cut short, in
- * verify.c's words for one. (`why` has CD_ERROR_SIZE bytes for a path of any length: the path is whole in it.) */
-static const char* reasonWithoutPath(const char* path, const char* why) {
-    const char* reason = containerReason(path, why);
-    if (reason != NULL) return reason;
-    if (strncmp(why, "cd: ", 4) != 0 || strncmp(why + 4, path, strlen(path)) != 0) return why;
-    return N_("The image is incomplete or malformed.");
+    int region = info && info[0].region[0] && strstr(why, "this game build requires");
+    const char* path = !region && other && *other && info && info[0].region[0] ? other : first;
+    int kind = region ? CD_REFUSED_OTHER : refusal(path, &why);
+    cdSetupSkipLine(nameOf ? nameOf(path) : path, kind, why, out, size);
 }
 
 /* Whether the image at `path` (each disc of a .pbp) is of no use to a game of `region`: *kind and `why` say why, as
@@ -256,11 +273,10 @@ static int imageRefused(const char* path, const char* region, int* kind, char* w
         char disc[64], reason[1024];
         snprintf(disc, sizeof disc, k == 1 ? "%s" : "%s#%d", path, k);
         if (cdVerifyPair(disc, NULL, region, info, reason, sizeof reason)) return 0;
-        if (k > 1) continue; /* the first disc's reason */
+        if (k > 1 || !kind) continue; /* only the first disc's reason, if displayed */
         /* A disc that verifies is the other release's: the reason says so, and the image's kind would not. */
-        *kind = info[0].region[0] ? CD_REFUSED_OTHER : cdRefusedImageKind(path);
-        const char* rest = reasonWithoutPath(path, reason);
-        if (strstr(rest, path)) *kind = CD_REFUSED_UNREADABLE; /* "cd: cannot open PATH: ..." */
+        const char* rest = reason;
+        *kind = info[0].region[0] ? CD_REFUSED_OTHER : refusal(path, &rest);
         snprintf(why, size, "%s", rest);
     }
     return 1;
@@ -297,66 +313,73 @@ int cdSetupLeftOut(const char* list, const char* region, const char* (*nameOf)(c
         for (const char* p = list; fd != 0 && p < item; p += strcspn(p, ",") + 1)
             if (listedDescriptor(p, strcspn(p, ",")) == fd) fd = 0; /* told already */
         item += n + (item[n] == ',');
-        char path[32], why[1024], line[2048];
+        char path[32], why[1024] = "", line[2048];
         int kind = CD_REFUSED_OTHER;
         snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
         const char* name = fd != 0 ? nameOf(path) : NULL;
         /* One with no name but its descriptor's has nothing to call it by. */
-        if (name == NULL || !*name || !strcmp(name, path) || !imageRefused(path, region, &kind, why, sizeof why))
-            continue;
+        if (name == NULL || !*name || !strcmp(name, path)) continue;
+        if (fd < 0) kind = CD_REFUSED_UNREADABLE;
+        else if (!imageRefused(path, region, left < CD_SETUP_SKIP_MAX ? &kind : NULL, why, sizeof why)) continue;
         if (++left > CD_SETUP_SKIP_MAX) continue; /* counted below */
         cdSetupSkipLine(name, kind, why, line, sizeof line);
-        whole = whole && (left == 1 || addText(out, size, "\n\n")) && addText(out, size, line);
+        whole = whole && (left == 1 || addText(out, size, "\n")) && addText(out, size, line);
     }
     if (left > CD_SETUP_SKIP_MAX && whole) {
         char more[32];
-        snprintf(more, sizeof more, "\n\n(+%d)", left - CD_SETUP_SKIP_MAX);
+        snprintf(more, sizeof more, "\n(+%d)", left - CD_SETUP_SKIP_MAX);
         addText(out, size, more);
     }
     return left;
 }
 
-/* The images of one folder (no deeper). A regular .cue file hides the loose images beside it even if the sheet
- * is invalid. Always take .chd and .pbp files, each disc of a .pbp of several ("<file>#2" its second). An
- * .iso/.img the game's own search left out in a folder without sheets is named, with why: its kind's text
- * (cdRefusedImageText), as for an image given on the command line, or the verifier's reason for a damaged Xenogears
- * image (CD_REFUSED_OTHER). So is a .chd or .pbp, with its reader's reason; a .bin is not (a BIOS is one). */
-static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count, int max) {
+/* A cue takes the place of its tracks, leaving unrelated images visible. A .pbp may hold several discs. */
+static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count, int max, CdCueFiles* files) {
     Listing l = list(dir, wantImage);
     char file[4096 - 8];
-    int cues = 0;
-    for (int i = 0; i < l.count && !cues; i++) {
-        const char* name = l.names[i];
-        if (!hasExtension(name, "cue")) continue;
-        cues = joinPath(file, sizeof file, dir, name) && isFile(file, NULL);
-    }
-    for (int i = 0; i < l.count && count < max; i++) {
-        int container = isContainerName(l.names[i]);
-        if (!container && (cues ? !hasExtension(l.names[i], "cue") : !isRawName(l.names[i]))) continue;
-        char path[4096], why[CD_ERROR_SIZE]; /* (the disc reader's message whole: it names the path) */
-        joinPath(file, sizeof file, dir, l.names[i]);
-        if (!isFile(file, NULL)) continue;
-        int discs = container ? cdImageDiscs(file) : 1;
-        if (discs < 1) discs = 1; /* a .pbp its reader refuses: `verify` gives the reason */
-        for (int k = 1; k <= discs && count < max; k++) {
-            snprintf(path, sizeof path, k == 1 ? "%s" : "%s#%d", file, k);
-            if (!verify(path, &out[count].info, why, sizeof why)) {
+    /* Read the sheets before probing loose tracks, even when a track sorts first. */
+    for (int f = 0; f < 2 * l.count && count < max; f++) {
+        const char* name = l.names[f % l.count];
+        int raw = isRawName(name);
+        if (raw != (f >= l.count) || !joinPath(file, sizeof file, dir, name) ||
+            (raw && cdIsCueTrack(files, file))) continue;
+        Sint64 bytes;
+        if (!isFile(file, &bytes)) continue;
+        int sheet = hasExtension(name, "cue"), kind = CD_REFUSED_OTHER;
+        int explain = 0;
 #ifndef __ANDROID__
-                if (verify == cdVerifyImage && (container || (!cues && !hasExtension(l.names[i], "bin")))) {
-                    int kind = container ? CD_REFUSED_OTHER : cdRefusedImageKind(path);
-                    const char* reason = container ? containerReason(file, why) : reasonWithoutPath(path, why);
-                    if (reason == NULL) reason = why; /* (a message of the disc reader's own, as it is) */
-                    if (kind == CD_REFUSED_OTHER)
-                        fprintf(stderr, "disc setup: %s was left out: %s\n", path, l10nText(reason));
-                    else explainKind(path, kind);
-                    noteSkipped(path, kind, kind == CD_REFUSED_OTHER ? reason : NULL);
-                }
+        int listFailure = recording && verify == cdProbeImage && (bytes >= reportFrom || sheet);
+        explain = listFailure && skippedCount < CD_SETUP_SKIP_MAX;
 #endif
-                continue;
-            }
-            snprintf(out[count].path, sizeof out[count].path, "%s", path);
-            count++;
+        /* A loose image needs whole sectors. Past the displayed refusals, a size that cannot
+         * be any supported sector format is enough to count it without opening it. */
+        int possible = !raw || explain || (bytes >= 24 * 2048 &&
+                       (bytes % CD_RAW_SECTOR == 0 || bytes % 2336 == 0 || bytes % 2048 == 0));
+        int discs = isContainerName(name) ? cdImageDiscs(file) : 1;
+        if (discs < 1) discs = 1; /* a .pbp its reader refuses: `verify` gives the reason */
+        char path[4096], why[CD_ERROR_SIZE] = "";
+        int accepted = 0;
+        for (int k = 1; possible && k <= discs && count + accepted < max; k++) {
+            int n = snprintf(path, sizeof path, k == 1 ? "%s" : "%s#%d", file, k);
+            if (n < 0 || (size_t)n >= sizeof path) break;
+            CdSetupImage* image = &out[count + accepted];
+            size_t size = explain && k == 1 ? sizeof why : 0;
+            int ok = sheet ? cdProbeSheet(path, &image->info, why, size, files, explain ? &kind : NULL)
+                           : verify(path, &image->info, why, size);
+            if (!ok) continue;
+            snprintf(image->path, sizeof image->path, "%s", path);
+            accepted++;
         }
+#ifndef __ANDROID__
+        if (!accepted && listFailure) {
+            const char* reason = why;
+            if (explain && !sheet) kind = refusal(file, &reason);
+            if (sheet && !strncmp(why, "cd: ", 4))
+                reason = N_("Check the CUE sheet and put the BIN files it names beside it.");
+            noteSkipped(file, kind, kind == CD_REFUSED_OTHER ? reason : NULL);
+        }
+#endif
+        count += accepted;
     }
     SDL_free(l.names);
     return count;
@@ -370,7 +393,9 @@ static int byDisc(const CdImageInfo* x, const CdImageInfo* y) {
 static int byRelease(const void* a, const void* b) {
     const CdSetupImage *x = a, *y = b;
     int r = byDisc(&x->info, &y->info);
-    return r != 0 ? r : strcmp(x->path, y->path);
+    if (r != 0) return r;
+    int sheets = hasExtension(y->path, "cue") - hasExtension(x->path, "cue");
+    return sheets != 0 ? sheets : strcmp(x->path, y->path);
 }
 
 /* How deep the search goes below a folder the player chose (a folder of releases, each with a folder per disc,
@@ -381,27 +406,51 @@ static int byRelease(const void* a, const void* b) {
  * image (cdSetupDiscover) stays one level down. */
 enum { SEARCH_DEPTH = 3, SEARCH_FOLDERS = 400 };
 
+/* Whether the search has met the folder at `path` before, by another path: a link to it (one to a folder above would
+ * bring the same images again on every level, and use up the limits before the others are opened). `seen` holds the
+ * folders met so far. Windows has such links too, but tells no folder's number here: there it is always a new one. */
+typedef struct {
+    unsigned long long device, number;
+} FolderId;
+static int metBefore(const char* path, FolderId* seen, int* count) {
+#ifndef _WIN32
+    struct stat info;
+    if (stat(path, &info) != 0) return 0;
+    FolderId id = {(unsigned long long)info.st_dev, (unsigned long long)info.st_ino};
+    for (int i = 0; i < *count; i++)
+        if (seen[i].device == id.device && seen[i].number == id.number) return 1;
+    if (*count < SEARCH_FOLDERS) seen[(*count)++] = id;
+#else
+    (void)path, (void)seen, (void)count;
+#endif
+    return 0;
+}
+
 static int imagesUnder(const char* dir, Verify verify, CdSetupImage* out, int max, int depth) {
     char* queue[SEARCH_FOLDERS] = {NULL}; /* the folders in the order they are opened; the first is `dir` itself */
-    int count = 0, queued = 1, levelEnd = 1;
+    CdCueFiles files = {0};
+    FolderId seen[SEARCH_FOLDERS];
+    int count = 0, queued = 1, levelEnd = 1, met = 0;
+    metBefore(dir, seen, &met);
     for (int i = 0; i < queued && count < max; i++) {
         if (i == levelEnd) { /* the first folder of the next level: all of that level are queued */
             levelEnd = queued;
             depth--;
         }
         const char* folder = i == 0 ? dir : queue[i];
-        count = imagesIn(folder, verify, out, count, max);
+        count = imagesIn(folder, verify, out, count, max, &files);
         /* (Listing the folders asks the system about every name: not when none would be opened.) */
         if (depth == 0 || count >= max || queued == SEARCH_FOLDERS) continue;
         Listing l = list(folder, wantFolder); /* hidden folders (a leading dot) are left out */
         for (int k = 0; k < l.count && queued < SEARCH_FOLDERS; k++) {
             char sub[4096];
-            if (!joinPath(sub, sizeof sub, folder, l.names[k])) continue;
+            if (!joinPath(sub, sizeof sub, folder, l.names[k]) || metBefore(sub, seen, &met)) continue;
             queue[queued] = SDL_strdup(sub);
             if (queue[queued] != NULL) queued++; /* (out of memory: the search goes on without this one) */
         }
         SDL_free(l.names);
     }
+    cdFreeCueFiles(&files);
     for (int i = 1; i < queued; i++) SDL_free(queue[i]);
     return count;
 }
@@ -452,11 +501,22 @@ static int mergePlaylistPair(const char* dir, CdSetupImage* out, int count, int 
 #endif
 
 int cdSetupFindImages(const char* dir, CdSetupImage* out, int max) {
+    return cdSetupScan(dir, out, max, MIN_REPORT_BYTES);
+}
+
+int cdSetupScan(const char* dir, CdSetupImage* out, int max, Sint64 minReportBytes) {
 #ifndef __ANDROID__
     skippedCount = skippedMore = 0;
     recording = 1;
+    reportFrom = minReportBytes;
+    if (launch.path[0]) {
+        noteSkipped(launch.path, launch.kind, launch.why);
+        launch.path[0] = 0;
+    }
+#else
+    (void)minReportBytes;
 #endif
-    int count = findImages(dir, cdVerifyImage, out, max, SEARCH_DEPTH);
+    int count = findImages(dir, cdProbeImage, out, max, SEARCH_DEPTH);
 #ifndef __ANDROID__
     recording = 0;
     if (max < 2 || count == max || dir == NULL || !isDirectory(dir)) return count;
@@ -554,7 +614,7 @@ int cdSetupDiscover(const char* region, const char* const* near, int count, char
             if (dir[0] == 0 || (len == 1 && (dir[0] == '/' || dir[0] == '\\')) ||
                 (len <= 3 && len >= 2 && dir[1] == ':'))
                 continue;
-            int n = findImages(dir, cdVerifyImage, found, MAX, 1), first, other;
+            int n = findImages(dir, cdProbeImage, found, MAX, 1), first, other;
             if (cdSetupPick(found, n, region, &first, &other)) {
                 snprintf(out, 4096, "%s", found[first].path);
                 ok = 1;
@@ -626,7 +686,11 @@ int cdSetupFindBios(const char* dir, char* out, size_t size) {
 int cdSetupFirst(SDL_Window* window, const char* path, const char* region, char out[4096]) {
     (void)window;
     CdImageInfo info[2];
-    char why[1024];
+    char why[CD_ERROR_SIZE];
+#ifndef __ANDROID__
+    skippedCount = skippedMore = 0;
+    launch.path[0] = 0;
+#endif
     if (!cdSetupPath(path, out, 4096)) {
         fprintf(stderr, "disc setup: cannot resolve the image path\n");
         if (!cdSetupInteractive()) return 0;
@@ -637,17 +701,36 @@ int cdSetupFirst(SDL_Window* window, const char* path, const char* region, char 
                 info[0].boot, info[0].entries, info[0].sectors);
         return CD_SETUP_OK;
     }
+#ifndef __ANDROID__
+    if (out[0] && !cdIsPlaylist(out)) {
+        const char* reason = why;
+        int kind = info[0].region[0] ? CD_REFUSED_OTHER : refusal(out, &reason);
+        report(path, kind, reason);
+        recording = 2;
+        noteSkipped(out, kind, kind == CD_REFUSED_OTHER ? reason : NULL);
+        launch = skipped[0];
+    } else
+#endif
     fprintf(stderr, "disc setup: %s\n", out[0] ? why : "no image");
+#ifndef __ANDROID__
+    recording = 0;
+#endif
     if (!cdSetupInteractive()) return 0;
+#ifndef __ANDROID__
+    recording = 2; /* keep the automatic discovery list for a setup that opens without a disc */
+    reportFrom = MIN_REPORT_BYTES;
     /* Where it was, then the usual places: the setup screen starts from what
      * is found (the game's look needs an image: it is read from it). */
     const char* near[] = {out, path};
     char found[4096];
-    if (cdSetupDiscover(region, near, 2, found)) {
+    int discovered = cdSetupDiscover(region, near, 2, found);
+    recording = 0;
+    if (discovered) {
         fprintf(stderr, "disc setup: found %s: the setup screen starts from it\n", found);
         snprintf(out, 4096, "%s", found);
         return CD_SETUP_FOUND;
     }
+#endif
     fprintf(stderr, "disc setup: no valid image found: the setup screen without one\n");
     out[0] = 0;
     return CD_SETUP_NONE;
@@ -778,9 +861,11 @@ int cdVerifyCommand(int argc, char** argv, const char* region) {
     } else
 #endif
     {
-        char why[1024];
-        if (!cdVerifyPair(argv[0], argc == 2 ? argv[1] : NULL, region, info, why, sizeof why)) {
-            fprintf(stderr, "disc verification: %s\n", why);
+        char why[CD_ERROR_SIZE], line[CD_ERROR_SIZE];
+        const char* other = argc == 2 ? argv[1] : NULL;
+        if (!cdVerifyPair(argv[0], other, region, info, why, sizeof why)) {
+            cdSetupRefusalText(argv[0], other, info, why, NULL, line, sizeof line);
+            fprintf(stderr, "disc verification: %s\n", line);
             return 1;
         }
     }

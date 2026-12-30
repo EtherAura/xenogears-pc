@@ -38,7 +38,10 @@ void gvkHiDrawTexture(const HiVertex* v, int n, int wide, const TextureSample* s
 void gvkReadback(VRect r, uint16_t* dst, int pitch) {}
 int interpolationRecording(int wide) { return 0; }
 void interpolationDraw(const HiVertex* v, int n, int kind, int wide, int dx, int dy, unsigned piece) {}
+void interpolationSampleDraw(const HiVertex* v, int n, int kind, int wide, int dx, int dy,
+                             const DecodedTexture* palette, const TextureSample* sample) {}
 void interpolationSourceChanging(VRect r) {}
+const WideHostImage* wideHostImage(unsigned idx) { return (void)idx, NULL; }
 
 static uint32_t xy(int x, int y) {
     return (uint16_t)x | (uint32_t)(uint16_t)y << 16;

@@ -144,8 +144,6 @@ int pcGameplayOriginalBugFixes(void);
 struct SpriteActorCore;
 /* Horizontal correction for the first part of Fei's rear run frame, in sprite texels. */
 int pcGameplayFeiRunArmOffset(const struct SpriteActorCore* actor);
-/* The Deus camera fix (defaults on; b_800B7C28.c). */
-int pcGameplayDeusCameraFix(void);
 /* Uninterrupted combos (F1 > Gameplay, default off): a Combo's deathblows go
  * one into the next, without the jump into the ready stance or, after the
  * first, the charge-up (port/src/game/battle/combo.c, from the battle sprite

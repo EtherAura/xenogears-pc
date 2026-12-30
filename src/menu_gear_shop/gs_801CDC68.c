@@ -17,17 +17,9 @@
 extern u16 gearShopMenu2Bitmask[];
 extern u32 gearShopMenu2Bitmask32[];
 extern MenuContext* gMenuContext;
-#if VERSION_JP
 #ifdef PLATFORM_PC
-/* An intentional PC divergence for the Japanese build: with pictures from
- * another source (port/src/system/gametext_picture.c) the shop title's
- * four glyphs can expand past retail JP's MenuShop.m5A0_textPolys[12][2].
- * Kept in menu_gear_shop's BSS with its own u8 length (bounded at 255,
- * never wrapping) so MenuShop's heap layout and m46AB_textLength stay
- * compatible with earlier Japanese shop save states. */
 static POLY_FT4 pcShopTextPolys[4 * 64][2];
 static u8 pcShopTextLength;
-#endif
 #endif
 s32 renderString(u8* text, u16* image, s16 width, s32 odd);
 void initMenuContext_1DE0(MenuContext_4E0* label, s32 index, s32 startY, u8 mode);
@@ -452,10 +444,8 @@ void gearShopMenuEntryPoint(void) {
     initMenuContext348(1);
     initMenuContext1E20(1);
     initMenuContext450Shop(1);
-#if VERSION_JP
 #ifdef PLATFORM_PC
     pcShopTextLength = 0;
-#endif
 #endif
     initMenuContext454GearShop(1);
     gMenuContext->m350_mainMenu->m1180_backgroundRect.x = 0x2C0;
@@ -534,7 +524,6 @@ void drawShopMenu(void) {
                         &gMenuContext->m450_shop->m3A40_lines[0][i * 2 + gMenuContext->m308_oddOrEven]);
             }
         }
-#if VERSION_JP
 #ifdef PLATFORM_PC
         if (pcShopTextLength != 0) {
             drawMultiPolys(pcShopTextLength, pcShopTextPolys[0], gMenuContext->m450_shop->m46AA_textOddOrEven);
@@ -542,10 +531,6 @@ void drawShopMenu(void) {
             drawMultiPolys(gMenuContext->m450_shop->m46AB_textLength, gMenuContext->m450_shop->m5A0_textPolys[0],
                           gMenuContext->m450_shop->m46AA_textOddOrEven);
         }
-#else
-        drawMultiPolys(gMenuContext->m450_shop->m46AB_textLength, gMenuContext->m450_shop->m5A0_textPolys[0],
-                      gMenuContext->m450_shop->m46AA_textOddOrEven);
-#endif
 #else
         drawMultiPolys(gMenuContext->m450_shop->m46AB_textLength, gMenuContext->m450_shop->m5A0_textPolys[0],
                       gMenuContext->m450_shop->m46AA_textOddOrEven);
@@ -1103,46 +1088,12 @@ void cycleGearShopGear(u8 dir) {
 }
 
 void setupGearShopTitle(u8 row) {
+#ifdef PLATFORM_PC
+    pcShopTextLength = pcShopTitle(gMenuContext, pcShopTextPolys, gearShopTitleGlyphs + row * 4,
+                                   gearShopTitleX + row * 4, gearShopTitleY + row * 4, 4);
+#else
     s32 i;
 
-#if VERSION_JP
-#ifdef PLATFORM_PC
-    {
-        s32 total = 0;
-        for (i = 0; i < 4; i++) {
-            if (total >= 255 || total > 4 * 64 - 64) {
-                break;
-            }
-            total += setupStringInPolyFT4(gMenuContext->m2DC_font, gearShopTitleGlyphs[row * 4 + i],
-                                          &pcShopTextPolys[total], gMenuContext->m308_oddOrEven,
-                                          gearShopTitleX[row * 4 + i], gearShopTitleY[row * 4 + i], 0x1000);
-            if (total > 255) {
-                total = 255;
-                break;
-            }
-        }
-        if (total <= 12) {
-            for (i = 0; i < total; i++) {
-                gMenuContext->m450_shop->m5A0_textPolys[i][gMenuContext->m308_oddOrEven] =
-                    pcShopTextPolys[i][gMenuContext->m308_oddOrEven];
-            }
-            gMenuContext->m450_shop->m46AB_textLength = (u8)total;
-            pcShopTextLength = 0;
-        } else {
-            gMenuContext->m450_shop->m46AB_textLength = 0;
-            pcShopTextLength = (u8)total;
-        }
-    }
-#else
-    gMenuContext->m450_shop->m46AB_textLength = 0;
-    for (i = 0; i < 4; i++) {
-        gMenuContext->m450_shop->m46AB_textLength += setupStringInPolyFT4(
-            gMenuContext->m2DC_font, gearShopTitleGlyphs[row * 4 + i],
-            gMenuContext->m450_shop->m5A0_textPolys[gMenuContext->m450_shop->m46AB_textLength],
-            gMenuContext->m308_oddOrEven, gearShopTitleX[row * 4 + i], gearShopTitleY[row * 4 + i], 0x1000);
-    }
-#endif
-#else
     gMenuContext->m450_shop->m46AB_textLength = 0;
     for (i = 0; i < 4; i++) {
         gMenuContext->m450_shop->m46AB_textLength += setupStringInPolyFT4(
@@ -1155,46 +1106,12 @@ void setupGearShopTitle(u8 row) {
 }
 
 void setupShopSellTitle(void) {
+#ifdef PLATFORM_PC
+    pcShopTextLength = pcShopTitle(gMenuContext, pcShopTextPolys, gearShopSellTitleGlyphs,
+                                   gearShopSellTitleX, gearShopSellTitleY, 2);
+#else
     s32 i;
 
-#if VERSION_JP
-#ifdef PLATFORM_PC
-    {
-        s32 total = 0;
-        for (i = 0; i < 2; i++) {
-            if (total >= 255 || total > 4 * 64 - 64) {
-                break;
-            }
-            total += setupStringInPolyFT4(gMenuContext->m2DC_font, gearShopSellTitleGlyphs[i],
-                                          &pcShopTextPolys[total], gMenuContext->m308_oddOrEven,
-                                          gearShopSellTitleX[i], gearShopSellTitleY[i], 0x1000);
-            if (total > 255) {
-                total = 255;
-                break;
-            }
-        }
-        if (total <= 12) {
-            for (i = 0; i < total; i++) {
-                gMenuContext->m450_shop->m5A0_textPolys[i][gMenuContext->m308_oddOrEven] =
-                    pcShopTextPolys[i][gMenuContext->m308_oddOrEven];
-            }
-            gMenuContext->m450_shop->m46AB_textLength = (u8)total;
-            pcShopTextLength = 0;
-        } else {
-            gMenuContext->m450_shop->m46AB_textLength = 0;
-            pcShopTextLength = (u8)total;
-        }
-    }
-#else
-    gMenuContext->m450_shop->m46AB_textLength = 0;
-    for (i = 0; i < 2; i++) {
-        gMenuContext->m450_shop->m46AB_textLength += setupStringInPolyFT4(
-            gMenuContext->m2DC_font, gearShopSellTitleGlyphs[i],
-            gMenuContext->m450_shop->m5A0_textPolys[gMenuContext->m450_shop->m46AB_textLength],
-            gMenuContext->m308_oddOrEven, gearShopSellTitleX[i], gearShopSellTitleY[i], 0x1000);
-    }
-#endif
-#else
     gMenuContext->m450_shop->m46AB_textLength = 0;
     for (i = 0; i < 2; i++) {
         gMenuContext->m450_shop->m46AB_textLength += setupStringInPolyFT4(
@@ -1332,10 +1249,8 @@ void clearShopScreen(u8 close) {
     gMenuContext->m450_shop->m46B5_44B0Enabled = 0;
     gMenuContext->m450_shop->m46B2_numbersEnabled = 0;
     gMenuContext->m450_shop->m46AB_textLength = 0;
-#if VERSION_JP
 #ifdef PLATFORM_PC
     pcShopTextLength = 0;
-#endif
 #endif
     gMenuContext->m450_shop->m46A9_2D0Length = 0;
     gMenuContext->m450_shop->m46A5_0Length = 0;

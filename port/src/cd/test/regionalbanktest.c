@@ -5,7 +5,7 @@
  * The running disc's files come from a stub of cdReadRawSector, the Japanese sources' from a stub of discRead, each
  * serving Mode 2 Form 1 sectors from its own synthetic store. The Japanese sources are set directly in regional.c's
  * sources[] (attempted, a sentinel image per disc, their tables and directories); the battle-voice setting directly
- * in its statics (initialized, battle), netplayActive (weak in regional.c) by a definition here returning
+ * in its statics (initialized, settled, battle), netplayActive (weak in regional.c) by a definition here returning
  * `netplay`. regional.c is included whole; settings.c runs with XG_SETTINGS=none.
  *
  * regional.c has no way to empty its cache (its files stay for the process). Every case starts from an empty one:
@@ -217,6 +217,7 @@ static void setup(int disc) {
         snprintf(s->path, sizeof(s->path), "jp%d.bin", d + 1);
     }
     initialized = 1;
+    settled = 1;
     battle = 1;
     netplay = 0;
     japaneseDisc = 0;
@@ -277,12 +278,19 @@ static void caseA(void) {
     static const int ownLen[5] = {5, 6, 7, 9, 10}, jpLen[5] = {3, 4, 5, 21, 14};
     uint8_t own[512], jp[512], got[GOT];
     setup(1);
+    /* The player can switch voices in setup after the disc paths were read.
+     * The first actual file read takes that choice for the rest of the run. */
+    settled = 0;
+    battle = 0;
+    regionalSetBattle(1);
     int ownSize = bundle(own, 1, ownLen, 0), jpSize = bundle(jp, 2, jpLen, 0);
     EXPECT('a', ownSize == 65 && jpSize == 75, "the bundles: %d and %d bytes", ownSize, jpSize);
     putOwn(0x2d, 0x12, own, ownSize);
     putJp(1, 0x2d, 0x12, jp, jpSize);
     memset(got, 0xA5, sizeof(got));
     int n = pcRegionalFile(runIndex(0x2d, 0x12), runTable, runDirs, got);
+    regionalSetBattle(0);
+    EXPECT('a', regionalBattleEnabled(), "the first read did not keep the setup choice");
     /* length 46 + (75 - 40) = 81, over the running 65: 84 rounded */
     EXPECT('a', n == 84, "file 0x12: %d bytes, not 84", n);
     EXPECT('a', le32(got) == 5 && le32(got + 4) == 28 && le32(got + 8) == 33 && le32(got + 12) == 39 &&

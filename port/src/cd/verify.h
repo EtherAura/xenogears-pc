@@ -46,8 +46,8 @@ int cdFingerprintSectors(int (*readRaw)(void* ctx, int lba, uint8_t out[2352]), 
 int cdImageSibling(const char* path, char* out, size_t size);
 /* An image of `region`'s Disc `disc` beside `image`, whatever its name: its
  * folder, the folder above and the folders in both (a folder per disc); in
- * each folder its .cue sheets, or its raw .bin, .iso and .img images (any
- * case) where it has none, and with or without sheets each disc of its .chd
+ * each folder its .cue sheets and loose .bin, .iso and .img images not
+ * named by the sheets (any case), and each disc of its .chd
  * and .pbp files; the first in name order that cdVerifyImage accepts. 1 and
  * its path in `out`, else 0. */
 int cdFindImageBeside(const char* image, const char* region, int disc, char* out, size_t size);
@@ -68,12 +68,4 @@ enum {
                             * keep it */
 };
 int cdRefusedImageKind(const char* path);
-#ifndef __ANDROID__
-/* One 'disc setup:' line on stderr, in the interface language, naming `path` and
- * saying why it was left out (cdRefusedImageKind); nothing for CD_REFUSED_OTHER,
- * whose own reason stands: cdSetupFirst has printed it. For an explicit image
- * (main.c). Defined in setup.c (it uses the interface's translations), whose
- * folder search says the same of an .iso/.img, and the reason of an OTHER one. */
-void cdExplainRefusedImage(const char* path);
-#endif
 #endif

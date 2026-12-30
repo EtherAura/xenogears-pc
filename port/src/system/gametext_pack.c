@@ -900,6 +900,7 @@ const char* gtPackMovieCaption(const GtPack* p, int japanese, int disc, int clip
 
 const char* gtPackName(const GtPack* p) { return p ? p->name : ""; }
 const char* gtPackId(const GtPack* p) { return p ? p->id : ""; }
+const char* gtPackLanguage(const GtPack* p) { return p ? p->language : ""; }
 const char* gtPackRegion(const GtPack* p) { return p ? p->region : ""; }
 const char* gtPackFontName(const GtPack* p) { return p ? p->font : ""; }
 void gtPackLayout(const GtPack* p, GtLayout* out) {

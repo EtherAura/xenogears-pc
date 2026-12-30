@@ -29,62 +29,60 @@ static int readAt(FILE* fp, Sint64 size, Sint64 offset, uint8_t* out, size_t n) 
 }
 
 static int imageKind(const char* path);
-
-/* A cue sheet's token: quoted, or up to the next space (as disc.c parseCue reads one). */
-static char* sheetToken(char** cursor) {
-    char* p = *cursor;
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-    if (!*p) return *cursor = p, NULL;
-    char* tok = p;
-    if (*p == '"') {
-        tok = ++p;
-        while (*p && *p != '"') p++;
-    } else
-        while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
-    if (*p) *p++ = '\0';
-    *cursor = p;
-    return tok;
+static int sheetKind(const CdCueFiles* files, size_t first) {
+    if (files->unreadable) return CD_REFUSED_UNREADABLE;
+    for (size_t i = first; i < files->count; i++)
+        if (imageKind(files->paths[i]) == CD_REFUSED_COOKED) return CD_REFUSED_COOKED;
+    return CD_REFUSED_OTHER;
 }
-/* A cue sheet the verifier refused: CD_REFUSED_COOKED when a FILE it names, found as parseCue finds it,
- * is a cooked Xenogears image; else its own reason stands. */
-static int sheetKind(const char* cuePath) {
-    char line[1024];
-    if (strlen(cuePath) >= 1024) return CD_REFUSED_OTHER;
-    FILE* fp = fopen(cuePath, "r");
-    if (fp == NULL) return CD_REFUSED_OTHER;
-    int kind = CD_REFUSED_OTHER;
-    int firstLine = 1;
-    while (kind == CD_REFUSED_OTHER && fgets(line, sizeof line, fp) != NULL) {
-        char* cursor = line;
-        if (firstLine && !strncmp(line, "\xEF\xBB\xBF", 3)) cursor += 3;
-        firstLine = 0;
-        char* cmd = sheetToken(&cursor);
-        char* name = cmd && !SDL_strcasecmp(cmd, "FILE") ? sheetToken(&cursor) : NULL;
-        if (name == NULL || !*name) continue;
-        char path[2048];
-        if (!cdResolveImagePath(cuePath, name, path, sizeof path)) continue;
-        size_t n = strlen(path);
-        if (!(n > 4 && !SDL_strcasecmp(path + n - 4, ".cue")) && imageKind(path) == CD_REFUSED_COOKED)
-            kind = CD_REFUSED_COOKED;
+
+void cdFreeCueFiles(CdCueFiles* files) {
+    for (size_t i = 0; i < files->count; i++) free(files->paths[i]);
+    free(files->paths);
+}
+
+static int compareTrack(const void* a, const void* b) {
+    const char *x = *(char* const*)a, *y = *(char* const*)b;
+#ifdef _WIN32
+    return SDL_strcasecmp(x, y);
+#else
+    return strcmp(x, y);
+#endif
+}
+
+int cdIsCueTrack(CdCueFiles* files, const char* path) {
+    if (!files->count) return 0;
+    if (!files->sorted) {
+        qsort(files->paths, files->count, sizeof *files->paths, compareTrack);
+        files->sorted = 1;
     }
-    fclose(fp);
-    return kind;
+#ifdef _WIN32
+    char name[4096];
+    SDL_strlcpy(name, path, sizeof name);
+    for (char* p = name; *p; p++) if (*p == '\\') *p = '/';
+    path = name;
+#endif
+    return bsearch(&path, files->paths, files->count, sizeof *files->paths, compareTrack) != NULL;
 }
 
 int cdRefusedImageKind(const char* path) {
+    if (!path || !*path) return CD_REFUSED_UNREADABLE;
+    size_t n = strlen(path);
+    if (n > 4 && !SDL_strcasecmp(path + n - 4, ".cue")) {
+        CdCueFiles files = {0};
+        discClose(discOpenQuiet(path, &files));
+        int kind = sheetKind(&files, 0);
+        cdFreeCueFiles(&files);
+        return kind;
+    }
     char file[4096];
     FILE* fp;
-    /* A .chd or .pbp (or "<file>#2"): its reader's own reason stands (discLastError, in cdVerifyImage's). */
-    if (path != NULL && cdImagePathDisc(path, file, sizeof file) > 0 && (fp = fopen(file, "rb")) != NULL) {
+    /* For "<file>#2" the container magic is in <file>. Ordinary paths need only the one open below. */
+    if (cdImagePathDisc(path, file, sizeof file) > 0 && strcmp(file, path) && (fp = fopen(file, "rb")) != NULL) {
         int kind = cdContainerKind(fp);
         fclose(fp);
         if (kind != CD_CONTAINER_NONE) return CD_REFUSED_OTHER;
     }
-    SDL_PathInfo pathInfo;
-    if (path == NULL || !*path || !SDL_GetPathInfo(path, &pathInfo) || pathInfo.type != SDL_PATHTYPE_FILE)
-        return CD_REFUSED_UNREADABLE;
-    size_t n = strlen(path);
-    if (n > 4 && !SDL_strcasecmp(path + n - 4, ".cue")) return sheetKind(path);
     return imageKind(path);
 }
 
@@ -100,6 +98,10 @@ static int imageKind(const char* path) {
         return CD_REFUSED_UNREADABLE;
     FILE* fp = fopen(path, "rb");
     if (fp == NULL) return CD_REFUSED_UNREADABLE;
+    if (cdContainerKind(fp) != CD_CONTAINER_NONE) {
+        fclose(fp);
+        return CD_REFUSED_OTHER; /* the container reader's own reason stands */
+    }
     Sint64 size = (Sint64)pathInfo.size;
     int kind = CD_REFUSED_FOREIGN;
     for (size_t i = 0; kind == CD_REFUSED_FOREIGN && i < SDL_arraysize(places); i++) {
@@ -335,15 +337,18 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
         why[0] = 0;
     memset(info, 0, sizeof(*info));
     CdImageInfo found = {0};
-    uint8_t id[2048];
     const char* problem = NULL;
     int megera = 0; /* boots XENOGEAR.EXE: Megera's, if its executable says so */
     (void)textSource; /* every known translation's discs start the game too: the same checks for both */
     found.sectors = discSectorCount(d);
-    if (!user(d, 23, id) || memcmp(id, "DS0", 3) || (id[3] != '1' && id[3] != '2') || memcmp(id + 4, "_XENOGEARS", 10))
+    uint8_t raw[CD_RAW_SECTOR];
+    int read = discRead(d, 23, raw);
+    if (read && isIdentity(raw + 24) && (raw[15] != 2 || (raw[18] & 0x20)))
+        problem = N_("Cannot read sector 23 as Mode 2. Make a raw BIN image (2352 bytes per sector) from your disc.");
+    else if (!read || !isIdentity(raw + 24))
         problem = N_("No Xenogears disc identity at sector 23. Choose a complete raw disc image.");
     else {
-        found.disc = id[3] - '0';
+        found.disc = raw[24 + 3] - '0';
         if (!boot(d, found.boot))
             problem = N_("Cannot read SYSTEM.CNF from the ISO directory. The image is incomplete or malformed.");
         else {
@@ -483,11 +488,12 @@ int cdReadExeTables(CdDisc* d, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[
     free(exe);
     return ok;
 }
-static int verifyAs(const char* path, int textSource, int quiet, CdImageInfo* info, char* why, size_t size) {
+static int verifyAs(const char* path, int textSource, int quiet, CdImageInfo* info, char* why, size_t size,
+                    CdCueFiles* files) {
     memset(info, 0, sizeof(*info));
     if (!path || !*path)
         return error(why, size, N_("Choose a Xenogears .cue image (or a raw 2352-byte .bin)."));
-    CdDisc* d = quiet ? discOpenQuiet(path) : discOpen(path);
+    CdDisc* d = quiet ? discOpenQuiet(path, files) : discOpen(path);
     if (!d) return error(why, size, discLastError());
     uint8_t table[CD_FILE_TABLE_BYTES], dirs[CD_DIRECTORY_BYTES];
     int ok = cdReadImageIndex(d, textSource, info, table, dirs, why, size);
@@ -495,18 +501,27 @@ static int verifyAs(const char* path, int textSource, int quiet, CdImageInfo* in
     return ok;
 }
 int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size) {
-    return verifyAs(path, 0, 0, info, why, size);
+    return verifyAs(path, 0, 0, info, why, size, NULL);
+}
+int cdProbeSheet(const char* path, CdImageInfo* info, char* why, size_t size, CdCueFiles* files, int* kind) {
+    size_t first = files->count;
+    int ok = verifyAs(path, 0, 1, info, why, size, files);
+    if (!ok && kind) *kind = sheetKind(files, first);
+    return ok;
+}
+int cdProbeImage(const char* path, CdImageInfo* info, char* why, size_t size) {
+    return verifyAs(path, 0, 1, info, why, size, NULL);
 }
 int cdVerifyImageQuiet(const char* path, CdImageInfo* info) {
-    return verifyAs(path, 0, 1, info, NULL, 0);
+    return verifyAs(path, 0, 1, info, NULL, 0, NULL);
 }
 int cdVerifyTextImage(const char* path, CdImageInfo* info, char* why, size_t size) {
-    return verifyAs(path, 1, 0, info, why, size);
+    return verifyAs(path, 1, 1, info, why, size, NULL);
 }
 int cdVerifyPair(const char* first, const char* other, const char* region, CdImageInfo info[2], char* why,
                  size_t size) {
     memset(info, 0, 2 * sizeof(*info));
-    if (!cdVerifyImage(first, &info[0], why, size))
+    if (!cdProbeImage(first, &info[0], why, size))
         return 0;
     /* (whole sentences, not one with the releases put in: a translation is found by the whole text) */
     if (region && strcmp(region, info[0].region))
@@ -515,7 +530,7 @@ int cdVerifyPair(const char* first, const char* other, const char* region, CdIma
                                     : N_("This is a JP disc; this game build requires US images."));
     if (!other || !*other)
         return 1;
-    if (!cdVerifyImage(other, &info[1], why, size))
+    if (!cdProbeImage(other, &info[1], why, size))
         return 0;
     if (strcmp(info[0].region, info[1].region))
         return error(why, size,
@@ -665,10 +680,10 @@ static int findInAndroidImages(const char* region, int disc, int releaseOnly, ch
         snprintf(file, sizeof file, "/proc/self/fd/%d", fd);
         int discs = cdImageDiscs(file);
         for (int k = 1; k <= discs; k++) {
-            char path[80], why[64];
+            char path[80];
             CdImageInfo info;
             snprintf(path, sizeof path, k == 1 ? "%s" : "%s#%d", file, k);
-            if (cdVerifyImage(path, &info, why, sizeof why) && !strcmp(info.region, region) &&
+            if (cdVerifyImageQuiet(path, &info) && !strcmp(info.region, region) &&
                 info.disc == disc && (!releaseOnly || info.release)) {
                 if (snprintf(out, size, "%s", path) >= (int)size) {
                     out[0] = '\0';
@@ -694,37 +709,34 @@ static int findBeside(const char* image, const char* region, int disc, int relea
     int rootCount = folderOf(parent) && parent[0] ? 2 : 1;
     for (int r = 0; r < rootCount; r++) {
         Names sub = {0};
+        CdCueFiles files = {0};
         for (int k = -1; k < sub.count; k++) {
             char where[4096];
             if (k < 0) snprintf(where, sizeof where, "%s", roots[r]);
             else snprintf(where, sizeof where, "%s/%s", roots[r], sub.names[k]); /* (it fits: wantFolder) */
+            if (r && !strcmp(where, dir)) continue; /* the first root, already searched */
             Names list = namesIn(where, wantImage);
-            /* As in setup.c imagesIn, a regular .cue file takes precedence over loose .bin, .iso and .img
-             * files in this folder. Search each disc of a .chd or .pbp either way (container.c). */
+            /* Prefer a sheet to a loose copy of the same disc, as before. */
             char file[4096 - 8];
-            int cues = 0;
-            for (int f = 0; f < list.count && !cues; f++) {
-                const char* name = list.names[f];
-                if (!endsWith(name, ".cue")) continue;
-                int len = snprintf(file, sizeof file, "%s/%s", where, name);
-                cues = len >= 0 && (size_t)len < sizeof file && pathIs(file, SDL_PATHTYPE_FILE);
-            }
-            for (int f = 0; f < list.count; f++) {
-                char path[4096], why[64];
+            for (int f = 0; f < 2 * list.count; f++) {
+                char path[4096];
                 CdImageInfo info;
-                const char* name = list.names[f];
+                const char* name = list.names[f % list.count];
                 int container = isContainerName(name);
-                if (!(container || (cues ? endsWith(name, ".cue") : isRawName(name))) ||
+                if (!*name || isRawName(name) != (f >= list.count) ||
                     snprintf(file, sizeof file, "%s/%s", where, name) >= (int)sizeof file ||
-                    !pathIs(file, SDL_PATHTYPE_FILE))
+                    (isRawName(name) && cdIsCueTrack(&files, file)) || !pathIs(file, SDL_PATHTYPE_FILE))
                     continue;
                 int discs = container ? cdImageDiscs(file) : 1;
                 for (int k = 1; k <= discs; k++) {
                     snprintf(path, sizeof path, k == 1 ? "%s" : "%s#%d", file, k);
-                    if (cdVerifyImage(path, &info, why, sizeof why) && !strcmp(info.region, region) &&
+                    int ok = endsWith(name, ".cue") ? cdProbeSheet(path, &info, NULL, 0, &files, NULL)
+                                                    : cdVerifyImageQuiet(path, &info);
+                    if (ok && !strcmp(info.region, region) &&
                         info.disc == disc && (!releaseOnly || info.release)) {
                         snprintf(out, size, "%s", path);
                         SDL_free(list.names);
+                        cdFreeCueFiles(&files);
                         SDL_free(sub.names);
                         return 1;
                     }
@@ -735,6 +747,7 @@ static int findBeside(const char* image, const char* region, int disc, int relea
             if (k < 0) sub = namesIn(roots[r], wantFolder);
         }
         SDL_free(sub.names);
+        cdFreeCueFiles(&files);
     }
     return 0;
 }

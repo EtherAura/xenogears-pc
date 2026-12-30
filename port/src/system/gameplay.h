@@ -87,8 +87,6 @@ int pcGameplayTimedText(const unsigned char* text, int twoByteLead);
 
 int pcGameplayOriginalBugFixes(void);
 void pcGameplaySetOriginalBugFixes(int enabled);
-int pcGameplayDeusCameraFix(void);
-void pcGameplaySetDeusCameraFix(int enabled);
 /* Uninterrupted combos (default off; port/src/game/battle/combo.c). */
 int pcGameplayUninterruptedCombos(void);
 void pcGameplaySetUninterruptedCombos(int enabled);

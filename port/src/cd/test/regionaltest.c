@@ -270,6 +270,10 @@ int main(int argc, char** argv) {
 #endif
  CHECK(regionalBattleEnabled()==battleOn && regionalMovieEnabled()==movieOn);
  regionalSetMovie(!movieOn); CHECK(regionalMovieEnabled()!=movieOn && regionalBattleEnabled()==battleOn); regionalSetMovie(movieOn);
+ /* Before the game reads a file a choice counts at once (the setup screen); from the first file on it is the next launch's. */
+ regionalSetBattle(!battleOn); CHECK(regionalBattleEnabled()==!battleOn);
+ regionalSetBattle(battleOn); CHECK(regionalBattleEnabled()==battleOn);
+ CHECK(pcRegionalFile(-1,NULL,NULL,NULL)==0); /* (the game's first read) */
  regionalSetBattle(!battleOn); CHECK(regionalBattleEnabled()==battleOn); /* allocation snapshot */
  for(int disc=1;disc<=2;disc++) {
   current=discOpen(argv[disc]); CdDisc* jp=discOpen(argv[disc+2]); CHECK(current && jp);

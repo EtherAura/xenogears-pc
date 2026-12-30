@@ -46,6 +46,7 @@
 #endif
 
 #include "cores.h"
+#include "engine.h"
 #include "gamestack.h"
 #include "gpu/gpu.h"
 #include "rumble.h"
@@ -71,6 +72,7 @@ void rewindShutdown(void) __attribute__((weak));
 void parCopyShutdown(void) __attribute__((weak)); /* system/parcopy.h: the captures' copy helpers */
 void stateWriteQuit(void) __attribute__((weak)); /* stateslots.c: a save's file still being written */
 void pictureWriteQuit(void) __attribute__((weak)); /* picturefile.c: a picture's file still being written */
+void shaderWordsShutdown(void) __attribute__((weak)); /* gpu/spv_pack.c: a start that ended before gpuInit */
 void workersShutdown(void) __attribute__((weak)); /* workers.c: the helper threads, before SDL_Quit */
 void backupShutdown(void) __attribute__((weak)); /* backup.c: the saves backup or restore, before settingsSave */
 unsigned backupProgress(void) __attribute__((weak));
@@ -84,7 +86,9 @@ extern void secondWindowClose(void) __attribute__((weak));
 const char* gpuShutdownStage(void) __attribute__((weak)); /* libgpu.c, absent from standalone tests */
 void crashLogSay(const char* text) __attribute__((weak)); /* crashlog.h; none on Android */
 
-int engineStartAfter(const char* exe); /* engine.c */
+#if EXEC_RESTART
+#pragma weak engineExecNow /* tests also link quit.c without engine.c */
+#endif
 static _Atomic sig_atomic_t requested;  /* 0, or the signal number (-1: the window) */
 static char startAfter[RESTART_PATH_SIZE]; /* quitAndStart, quitRequestStart: started once the rest has shut down */
 static volatile sig_atomic_t quitting;  /* the shutdown has come to the settings' save: no quitNow begins another */
@@ -180,6 +184,10 @@ static int watchdog(void* arg) {
             say("xenogears: quit did not finish in time (stuck in: ");
             say(stuck);
             say("), exiting now\n");
+#if EXEC_RESTART
+            /* A restart prepared before the exit handlers still goes ahead if one hangs. */
+            if (engineExecNow != NULL) engineExecNow();
+#endif
             _exit(requested > 0 ? 128 + requested : 1);
         }
     }
@@ -222,10 +230,11 @@ int quitRequested(void) {
     return requested != 0 || quitting;
 }
 
-/* What the quit starts (startAfter), with what has shut down by then: on a desktop the new process
- * waits for this one's end (engine.c engineWaitForStarter), so this comes before the exit handlers;
- * on Android the app's restart ends this process (system/android.c androidRestart), so it comes
- * after them. */
+/* What the quit starts (startAfter), with what has shut down by then: on Linux and FreeBSD this
+ * prepares the arguments and environment for execve after the exit handlers finish (engine.c
+ * engineStartAfter); on Windows and macOS the new process waits for this one's end
+ * (engineWaitForStarter), so it spawns here before the exit handlers; on Android the app's restart
+ * ends this process (system/android.c androidRestart), so it comes after them. */
 static void startNext(void) {
     if (startAfter[0] == '\0') {
         return;
@@ -278,7 +287,7 @@ static void androidLeave(void) {
 
 /* Finish a save state's write, stop rewind's packing, the copy helpers (parcopy) and the helper
  * threads, finish a saves backup or restore and stop the update check. Then save the settings,
- * close the second window, shut down the GPU (gpu: it was started), stop rumble and quit SDL,
+ * close the second window, join the shader worker, shut down the GPU if started, stop rumble and quit SDL,
  * which closes the window and the audio output. The steps do nothing for what never started.
  * ending: the process ends next (quitNow), so the watchdog times every step from the first on, each
  * with a grace of its own. On main's return (quitShutdown) only the backup is timed unless a
@@ -314,6 +323,8 @@ static void shutdownAll(int gpu, int ending) {
     if (settingsSave) settingsSave();
     step = "second window";
     if (secondWindowClose) secondWindowClose();
+    step = "shader unpacking";
+    if (shaderWordsShutdown) shaderWordsShutdown();
     if (gpu) {
         step = gpuStep;
         gpuShutdown();

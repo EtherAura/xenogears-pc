@@ -42,7 +42,7 @@ static void note(const char* what) {
 }
 
 #define THROUGH_BACKUP "state rewind parcopy workers backup"
-#define HOOKS THROUGH_BACKUP " update settings second"
+#define HOOKS THROUGH_BACKUP " update settings second shaders"
 
 /* The watchdog's cases */
 #define GRACE_MS 3000 /* quit.c's QUIT_GRACE_MS */
@@ -170,6 +170,7 @@ void secondWindowClose(void) {
 void stateWriteQuit(void) { note("state"); work(STATE); }
 void rewindShutdown(void) { note("rewind"); work(REWIND); }
 void parCopyShutdown(void) { note("parcopy"); work(PARCOPY); }
+void shaderWordsShutdown(void) { note("shaders"); }
 void workersShutdown(void) { note("workers"); work(WORKERS); }
 static unsigned blocks;
 unsigned backupProgress(void) { return blocks; }

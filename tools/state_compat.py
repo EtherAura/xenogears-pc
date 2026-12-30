@@ -8,7 +8,10 @@ canonical release E:
             by E's corpus or the older published US tarball. The tarballs are checked against the corpus
             manifest's SHA-256 and unpacked into the cache.
 
-and in both, a load is held to tools/state_corpus.py check_load: no refusal, no crash, and the invariant and
+Before sampling, the gate checks for growth of any heap type against the last release of that region and
+engine. A new size needs review even if none of the recorded cases holds the type.
+
+In both directions, a load is held to tools/state_corpus.py check_load: no refusal, no crash, and the invariant and
 sweep logs of the 600 vblanks after the load equal the writer's own continuation, line for line.
 
     tools/state_compat.py --new BUILD [--new BUILD ...] [--corpora DIR]     a development build (the gate)
@@ -72,13 +75,14 @@ import sys
 import threading
 import time
 import zlib
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import state_corpus as cs  # noqa: E402
+import statecanon as cn  # noqa: E402
 import statecheck as sc  # noqa: E402
 
 SUPPORTED_LOGS = ("invariants", "sweep")
@@ -187,6 +191,68 @@ def writer_image(corpus: Path, manifest: dict, config: str) -> str:
     return info["build"]
 
 
+def heap_type_name(name: str) -> str:
+    """Normalise a heap_types entry or --allow-heap-growth name to match DWARF and PC_STATE_TYPE_WAS."""
+    return re.sub(r"\s+", "", name).removesuffix("[1]").removeprefix("struct").removeprefix("union")
+
+
+def heap_info(path: Path) -> tuple[dict[str, int], dict | None]:
+    """Heap allocations named by the game (base type name -> size) and schema rules."""
+    try:
+        schema = json.loads(sc.schema_text(path.read_bytes()))
+        sizes: dict[str, int] = {}
+        for entry in schema["heap_types"].values():
+            if isinstance(entry.get("spec"), dict):
+                name = heap_type_name(entry["name"])
+                size = schema["types"][entry["spec"]["tid"]]["size"]
+                sizes[name] = max(sizes.get(name, 0), size)
+        return sizes, schema.get("rules")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise cs.CorpusError(f"{path}: cannot compare heap types: {error}") from error
+
+
+def heap_sizes(path: Path) -> dict[str, int]:
+    """Heap allocations named by the game, including types missing from all sampled scenes."""
+    return heap_info(path)[0]
+
+
+def heap_growth(earlier: list, builds: dict[str, cs.Build], allow: Collection[str] = ()) -> list[str]:
+    """Compare each engine and region to its latest release before sampling, even for a forward-only run."""
+    allowed = {heap_type_name(name) for name in allow}
+    problems = []
+    for config, build in builds.items():
+        found = None
+        for corpus, manifest in reversed(earlier):
+            schemas = {r["schema"] for r in manifest["cases"] if r["config"] == config}
+            if schemas:
+                found = (corpus, manifest, schemas)
+                break
+        if found is None:
+            continue
+        corpus, manifest, schemas = found
+        candidate = build.schema or cs.executable_schema(
+            build.exe, build.engine if build.both else None, build.both_releases and build.region == "jp")
+        if candidate is None:
+            problems.append(f"{config}: no schema for the new build ({build.exe}); "
+                            f"cannot check heap types against {manifest['release']}")
+            continue
+        current, cur_rules = heap_info(candidate)
+        for name in sorted(schemas):
+            old, old_rules = heap_info(corpus / config / "schemas" / f"{name}.xgschema")
+            rules = cn.Rules(old_rules, cur_rules)
+            for old_kind in sorted(old):
+                cur_kind = rules.type_name(old_kind)
+                if cur_kind is not None:
+                    cur_kind = heap_type_name(cur_kind)
+                if cur_kind is None or cur_kind not in current:
+                    continue
+                if current[cur_kind] > old[old_kind] and not ({old_kind, cur_kind} & allowed):
+                    label = cur_kind if cur_kind == old_kind else f"{old_kind} (now {cur_kind})"
+                    problems.append(f"{config}: heap type {label} grew from {old[old_kind]} bytes "
+                                    f"in {manifest['release']} to {current[cur_kind]}. Check saves both ways.")
+    return problems
+
+
 def spread(items: list, n: int) -> list:
     """n items spread evenly over the list, its first and last kept (all of it when n is 0 or covers it)."""
     if n <= 0 or n >= len(items):
@@ -272,7 +338,8 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         keep: bool = False, quiet: bool = False, out=sys.stdout, full: int = -1,
         reader_for: Callable[[str, dict, Path], cs.Build] | None = None, *, history: str = "all",
         max_older: int = 0, backward_recent: int = -1, rotate: tuple[int, int] | None = None,
-        max_sampled: int = 0, now: datetime.datetime | None = None, published: set[str] | None = None) -> Result:
+        max_sampled: int = 0, now: datetime.datetime | None = None,
+        published: set[str] | None = None, allow_heap_growth: Collection[str] = ()) -> Result:
     """The gate. new_builds: configuration -> state_corpus.Build of the new side; new_corpus: its corpus (made
     in work when None and the backward direction is asked). sample: cases per release, configuration and
     direction (0: all); with full >= 0 only the releases between the first canonical one and the full most
@@ -343,6 +410,11 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                           f"no canonical release before {new_release} in {corpora_root}")
         result.seconds = time.monotonic() - t0
         return result
+
+    try:
+        result.errors.extend(heap_growth(earlier, new_builds, allow=allow_heap_growth))
+    except cs.CorpusError as error:
+        result.errors.append(str(error))
 
     total_earlier = len(earlier)
     if scoped:
@@ -600,6 +672,8 @@ def main() -> int:
     ap.add_argument("--keep", action="store_true", help="keep every run's folder (failed ones are always kept)")
     ap.add_argument("--aslr", action="store_true", help="the new builds are position-independent: every run of "
                     "them at an address of its own, checked (xg-89ft.12)")
+    ap.add_argument("--allow-heap-growth", action="append", default=[], metavar="TYPE",
+                    help="acknowledge intentional growth of this heap type after checking saves both ways")
     args = ap.parse_args()
     if args.forward_only and args.backward_only:
         ap.error("--forward-only and --backward-only exclude each other")
@@ -667,7 +741,7 @@ def main() -> int:
     result = run(args.corpora, new_corpus, new_builds, args.release, cache, args.jobs, args.discs, args.work,
                  args.sample, args.case, directions, args.tolerate, args.logs, args.keep, full=args.full,
                  history=args.history, max_older=args.max_older, backward_recent=args.backward_recent,
-                 rotate=args.rotate, max_sampled=args.max_sampled)
+                 rotate=args.rotate, max_sampled=args.max_sampled, allow_heap_growth=args.allow_heap_growth)
     if args.require_history and args.history == "all":
         result.errors.extend(result.left_out)
     if randomised is not None and not result.vacuous:

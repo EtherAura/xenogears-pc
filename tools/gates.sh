@@ -128,8 +128,12 @@
 #   payload-enhanced-jp  the payload gate on that executable
 #   jp-fights   Japanese Disc 1 on both builds above: attack on foot and in Gears, including
 #               Yamikei, Yang Power and Yin Power. With Extras, each party member's first Deathblow
-#               and Ether in the Attack viewer. Headless Vulkan (a software driver works).
+#               and Ether in the Attack viewer, including both Robo Beam and Robo Missile
+#               with Full battle off. Headless Vulkan (a software driver works).
 #               Skipped without the disc image or when an explicit build is missing.
+#   attack-viewer  nightly: every party command on US and JP Disc 1, both engines, with and
+#               without Full battle. Each short preview must finish within three times the
+#               full scene's length. Needs Extras and headless Vulkan, as for jp-fights.
 #   both-engines the executable a release hands out (-DXG_ENGINE=both: one xenogears with
 #               both engines), in $XG_BOTH_BUILD (default build/pc/gates-both, configured
 #               on first use like the US one): it links, and started headless on the
@@ -142,11 +146,11 @@
 #               -DXG_BOTH_RELEASES=ON: one xenogears with the US and the JP game, each with both
 #               engines), in $XG_FOUR_PART_BUILD (default build/pc/gates-four-part, configured
 #               on first use like the US one with -DXG_PIE=ON, and with -DXG_PACK_SHADERS=OFF: its
-#               shaders lie in it as Windows keeps them, both-engines' are packed). Older default
-#               builds are reconfigured for PIE. Checks the link and verifies all four parts
-#               in the link map (tools/engine_part.py). Select with --only or require the gate
-#               by name, as android-compile (--no-tests does not leave it out). Skipped when
-#               an explicit build is missing
+#               shaders lie in it as Windows keeps them, both-engines' are packed). An older
+#               default build without one of the two is configured again. Checks the link and
+#               verifies all four parts in the link map (tools/engine_part.py). Select with --only
+#               or require the gate by name, as android-compile (--no-tests does not leave it out).
+#               Skipped when an explicit build is missing
 #   payload-four-part  opt-in too: the payload gate on that executable, against both releases'
 #               module images. Naming it alone builds the executable; skipped unless four-part
 #               passed
@@ -222,7 +226,7 @@
 #               gates skip where address randomisation is off (kernel.randomize_va_space 0,
 #               setarch -R), where a build is not configured, or where none has a state schema;
 #               a build that does not link fails both
-#   payload-android  the payload gate on each Android game library built in
+#   payload-android  the payload gate on each Android game and shader library in
 #               build/android (tools/build_android.sh), up to XG_YIELD_JOBS
 #               independent libraries at once; skipped when none is built
 #   android-compile  opt-in native Android build for x86_64 (US, both engines
@@ -491,8 +495,9 @@ no_build() {
 
 # four_part_check DIR cache|upgrade|image|pie: status 0 when DIR is configured for the executable of four parts
 # (cache: tools/state_corpus.py holds_both_releases, which in a build folder reads the cache and not the
-# executable; upgrade: that cache still needs XG_PIE), when its executable holds them (image: tools/engine_part.py
-# finds each part's place in the link map, inside the executable's loaded sections), or when it is a PIE (pie).
+# executable; upgrade: that cache still needs XG_PIE or XG_PACK_SHADERS=OFF), when its executable holds them
+# (image: tools/engine_part.py finds each part's place in the link map, inside the executable's loaded
+# sections), or when it is a PIE (pie).
 four_part_check() {
     (cd tools && "$PY" -c '
 import sys
@@ -505,7 +510,8 @@ if what in ("cache", "upgrade"):
         sys.exit(f"{folder} is not configured with -DXG_ENGINE=both -DXG_BOTH_RELEASES=ON")
     if state_corpus.cache_value(exe.parent, "XG_VERSION") not in (None, "US"):
         sys.exit(f"{folder} is not configured with -DXG_VERSION=US")
-    if what == "upgrade" and state_corpus.cache_flag(exe.parent, "XG_PIE"):
+    if what == "upgrade" and state_corpus.cache_flag(exe.parent, "XG_PIE") \
+            and state_corpus.cache_value(exe.parent, "XG_PACK_SHADERS") == "OFF":
         sys.exit(1)
 elif what == "pie":
     import statecheck
@@ -714,7 +720,7 @@ gate tool-manifest "$PY" tools/tool_tests.py --check
 # The default test build is the gates' own (the tests build the executable
 # too, and build/pc/release is the user's launcher).
 if [ "$TESTS" = 1 ] && [ -z "${XG_TEST_BUILD:-}" ] &&
-    want port-tests payload statevars tailcheck tool-tests; then
+    want port-tests payload statevars tailcheck tool-tests attack-viewer; then
     configure_default configure "$TEST_BUILD" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US -DXG_EXTRAS=ON
 fi
 
@@ -784,7 +790,7 @@ fi
 # The JP executable: pc_link with the JP symbol files and layouts (only a JP
 # build runs it), then its payload.
 jp_linked=0
-if [ "$TESTS" = 1 ] && [ -z "${XG_TEST_BUILD_JP:-}" ] && want port-jp payload-jp port-tests-jp tailcheck tool-tests jp-fights; then
+if [ "$TESTS" = 1 ] && [ -z "${XG_TEST_BUILD_JP:-}" ] && want port-jp payload-jp port-tests-jp tailcheck tool-tests jp-fights attack-viewer; then
     configure_default configure-jp "$TEST_BUILD_JP" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=JP -DXG_EXTRAS=ON
 fi
 if [ "$TESTS" = 1 ] && want port-tests-jp; then
@@ -795,7 +801,7 @@ if [ "$TESTS" = 1 ] && want port-tests-jp; then
         skip port-tests-jp "$(no_build "$TEST_BUILD_JP" -jp)"
     fi
 fi
-if [ "$TESTS" = 1 ] && [ -f "$TEST_BUILD_JP/CMakeCache.txt" ] && want port-jp payload-jp jp-fights; then
+if [ "$TESTS" = 1 ] && [ -f "$TEST_BUILD_JP/CMakeCache.txt" ] && want port-jp payload-jp jp-fights attack-viewer; then
     locked "$TEST_BUILD_JP" cmake --build "$TEST_BUILD_JP" --target xenogears > "$OUT/port-jp.txt" 2>&1
     st=$?
     if [ "$st" = 0 ]; then
@@ -841,14 +847,16 @@ fi
 
 # The Enhanced engine (engine/, docs/ENGINE_PLAN.md): the game C the other builds never
 # compile, with its own copies of the headers. It links, then the payload gate on it.
-if [ "$TESTS" = 1 ] && [ -z "${XG_ENHANCED_BUILD:-}" ] && want enhanced payload-enhanced tailcheck tool-tests; then
+enhanced_linked=0
+if [ "$TESTS" = 1 ] && [ -z "${XG_ENHANCED_BUILD:-}" ] && want enhanced payload-enhanced tailcheck tool-tests attack-viewer; then
     configure_default configure-enhanced "$ENHANCED_BUILD" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US -DXG_EXTRAS=ON \
         -DXG_ENGINE=enhanced
 fi
-if [ "$TESTS" = 1 ] && [ -f "$ENHANCED_BUILD/CMakeCache.txt" ] && want enhanced payload-enhanced; then
+if [ "$TESTS" = 1 ] && [ -f "$ENHANCED_BUILD/CMakeCache.txt" ] && want enhanced payload-enhanced attack-viewer; then
     if ! grep -q '^XG_ENGINE:STRING=enhanced$' "$ENHANCED_BUILD/CMakeCache.txt"; then
         record enhanced 1 "$ENHANCED_BUILD is not configured with -DXG_ENGINE=enhanced"
     elif locked "$ENHANCED_BUILD" cmake --build "$ENHANCED_BUILD" --target xenogears > "$OUT/enhanced.txt" 2>&1; then
+        enhanced_linked=1
         record enhanced 0 "Enhanced US executable linked in ${ENHANCED_BUILD#"$ROOT"/}"
         gate payload-enhanced "$PY" tools/payloadcheck.py --build "$ENHANCED_BUILD" --exe "$ENHANCED_BUILD/xenogears-enhanced"
     else
@@ -863,11 +871,11 @@ fi
 # The JP Enhanced engine: engine/'s VERSION_JP code, which no other build compiles. It links, then the
 # payload gate on it.
 enhanced_jp_linked=0
-if [ "$TESTS" = 1 ] && [ -z "${XG_ENHANCED_BUILD_JP:-}" ] && want enhanced-jp payload-enhanced-jp jp-fights; then
+if [ "$TESTS" = 1 ] && [ -z "${XG_ENHANCED_BUILD_JP:-}" ] && want enhanced-jp payload-enhanced-jp jp-fights attack-viewer; then
     configure_default configure-enhanced-jp "$ENHANCED_BUILD_JP" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=JP \
         -DXG_EXTRAS=ON -DXG_ENGINE=enhanced
 fi
-if [ "$TESTS" = 1 ] && [ -f "$ENHANCED_BUILD_JP/CMakeCache.txt" ] && want enhanced-jp payload-enhanced-jp jp-fights; then
+if [ "$TESTS" = 1 ] && [ -f "$ENHANCED_BUILD_JP/CMakeCache.txt" ] && want enhanced-jp payload-enhanced-jp jp-fights attack-viewer; then
     if ! grep -q '^XG_ENGINE:STRING=enhanced$' "$ENHANCED_BUILD_JP/CMakeCache.txt" ||
         ! grep -q '^XG_VERSION:STRING=JP$' "$ENHANCED_BUILD_JP/CMakeCache.txt"; then
         record enhanced-jp 1 "$ENHANCED_BUILD_JP is not configured with -DXG_VERSION=JP -DXG_ENGINE=enhanced"
@@ -891,6 +899,19 @@ if [ "$TESTS" = 1 ] && want jp-fights; then
         gate jp-fights "$PY" tools/check_jp_fights.py "$TEST_BUILD_JP" "$ENHANCED_BUILD_JP" --work "$OUT/jp-fights"
     else
         skip jp-fights "needs both Japanese builds (port-jp and enhanced-jp)"
+    fi
+fi
+
+if [ "$TESTS" = 1 ] && want attack-viewer; then
+    # The US Original is normally built by port-tests, which may not have run.
+    if [ "$jp_linked" != 1 ] || [ "$enhanced_jp_linked" != 1 ] || [ "$enhanced_linked" != 1 ] ||
+        [ ! -f "$TEST_BUILD/CMakeCache.txt" ]; then
+        skip attack-viewer "needs Original and Enhanced builds for US and JP"
+    elif locked "$TEST_BUILD" cmake --build "$TEST_BUILD" --target xenogears > "$OUT/attack-viewer-build.txt" 2>&1; then
+        gate attack-viewer "$PY" tools/check_attack_viewer.py "$TEST_BUILD" "$ENHANCED_BUILD" \
+            "$TEST_BUILD_JP" "$ENHANCED_BUILD_JP" --work "$OUT/attack-viewer"
+    else
+        record attack-viewer 1 "could not build the US executable (see attack-viewer-build.txt)"
     fi
 fi
 
@@ -1130,7 +1151,7 @@ if want android-compile && { [ -n "$ONLY" ] || [[ " $REQUIRE " == *" android-com
     gate android-compile android_compile
 fi
 
-# The Android game libraries (tools/build_android.sh), when built in this tree: what an APK
+# The Android game and shader libraries (tools/build_android.sh), when built in this tree: what an APK
 # carries, checked as the Linux executable is.
 android_payload_check() {
     local lib=$1
@@ -1143,7 +1164,7 @@ android_payload_check() {
 }
 
 android_libs=()
-for lib in build/android/*-*/libxenogears-*.so; do
+for lib in build/android/*-*/libxenogears-*.so build/android/*-*/libxgshaders.so; do
     [ -f "$lib" ] && android_libs+=("$lib")
 done
 if [ ${#android_libs[@]} -gt 0 ] && want payload-android; then

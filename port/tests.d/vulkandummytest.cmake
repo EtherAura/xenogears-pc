@@ -11,7 +11,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(vulkandummytest PRIVATE XG_TEST_WINDOW_VULKAN)
     target_link_options(vulkandummytest PRIVATE -Wl,--wrap=SDL_GetWindowFlags
         -Wl,--wrap=SDL_Vulkan_GetVkGetInstanceProcAddr -Wl,--wrap=SDL_Vulkan_GetInstanceExtensions
-        -Wl,--wrap=SDL_Vulkan_CreateSurface)
+        -Wl,--wrap=SDL_Vulkan_CreateSurface -Wl,--wrap=shaderWordsReady)
 endif()
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(vulkandummytest PRIVATE -Wall -Wextra -Wno-unused-parameter)

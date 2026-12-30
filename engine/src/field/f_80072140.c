@@ -377,6 +377,20 @@ void resetCameraData(void) {
     fieldSceneState.mE0_cameraInterpolationPositionNumSteps = 0;
 }
 
+/* Enhanced (xg-7zuu6): a script can set the heading without moving the
+ * 16.16 accumulator (OPX_6E, OP_B5 during setup). Starting L1/R1 from that
+ * old angle takes the first seven steps the wrong way, then snaps to the
+ * right endpoint. Rebase only a new player turn, never one in progress. */
+static void pcStartPlayerDolly(s32 direction) {
+    s32 heading = fieldSceneState.m18C_opA0_var0 & 0xFFF;
+    if (((fieldSceneState.m170_opA0_var1 >> 16) & 0xFFF) != heading) {
+        fieldSceneState.m170_opA0_var1 = heading << 16;
+    }
+    fieldSceneState.m16C_cameraDollyVar1 = direction * 0x400000;
+    fieldSceneState.m176_cameraDollyVar0 = 8;
+    fieldSceneState.m18C_opA0_var0 += direction * 0x200;
+}
+
 void updateCameraDolly(void) {
     s32 a;
 
@@ -403,15 +417,11 @@ void updateCameraDolly(void) {
         }
         if ((padButtonForScripts & 4) && !(fieldSceneState.m158_op99Var7 & 0x8000) && fieldSceneState.m176_cameraDollyVar0 == 0 &&
             !(fieldSceneState.m175_dollyStop & cameraDirectionToDollyBitmask[(fieldSceneState.m164_cameraRotationBetweenEyeAndAt.vy - 0x200 & 0xFFF) >> 9])) {
-            fieldSceneState.m16C_cameraDollyVar1 = -0x400000;
-            fieldSceneState.m176_cameraDollyVar0 = 8;
-            fieldSceneState.m18C_opA0_var0 -= 0x200;
+            pcStartPlayerDolly(-1);
         }
         if ((padButtonForScripts & 8) && !(fieldSceneState.m158_op99Var7 & 0x8000) && fieldSceneState.m176_cameraDollyVar0 == 0 &&
             !(fieldSceneState.m175_dollyStop & cameraDirectionToDollyBitmask[(fieldSceneState.m164_cameraRotationBetweenEyeAndAt.vy + 0x200 & 0xFFF) >> 9])) {
-            fieldSceneState.m16C_cameraDollyVar1 = 0x400000;
-            fieldSceneState.m176_cameraDollyVar0 = 8;
-            fieldSceneState.m18C_opA0_var0 += 0x200;
+            pcStartPlayerDolly(1);
         }
     }
     if (fieldSceneState.m176_cameraDollyVar0 != 0) {
@@ -876,6 +886,14 @@ static void pcFieldDrawRecord(const VECTOR* eye, const VECTOR* at) {
     pcDrawCam[1] = pcDrawCam[0];
     pcDrawCam[0].eye = *eye;
     pcDrawCam[0].at = *at;
+    /* The step belongs to this pair of points, not the next frame when
+     * they are drawn. Keep lookAtDivided and all gameplay on the chord. */
+    if (pcFieldSubFrames() > 1 && !g_updateAllEntitiesSub2Var0) {
+        pcFieldDrawOrbit(&pcDrawCam[0].eye, at,
+                         (double)pcFieldCamCarry[0] - pcFieldCamCarry[3],
+                         (double)pcFieldCamCarry[1] - pcFieldCamCarry[4],
+                         pcFieldSubIndex() + 1, pcFieldSubFrames());
+    }
     pcDrawCam[0].game = g_updateAllEntitiesSub2Var0 != 0 ? fieldSceneState.m110_cameraMatrix : g_cameraMatrix2;
     pcDrawCam[0].valid = 1;
 }
@@ -1321,6 +1339,9 @@ void renderObjects(void) {
     s32 stepX;
     s32 stepY;
     s32 stepZ;
+    double view[3][4];
+    s32 exact = 0;
+    s32 direct;
 
     fieldPolyCount = 0;
     fieldPolyCount2 = 0;
@@ -1338,6 +1359,10 @@ void renderObjects(void) {
     scale2.vz = fieldSceneState.m244_worldScaleFactor;
     ScaleMatrix(&fieldSceneState.m204_worldScaleMatrix, &scale2);
     CompMatrix(&fieldSceneState.m1E4_projectionMatrix, &renderModelRotationMatrix, &world);
+    if (pcFieldDrawPrecise && gtePrecisionEnabled()) {
+        s32 drawn = g_updateAllEntitiesSub2Var0 != 0 ? 0 : 1;
+        exact = pcFieldObjectView(view, &world, &pcDrawCam[drawn].eye, &pcDrawCam[drawn].at, &fieldSceneState.m20_cameraUp);
+    }
     objectClippingMask = 0;
     /* Enhanced (xg-hbc.19.3): the scene objects' drift (OP 0x80-family steps) is a native
      * frame's step: at 60 Hz each frame takes its part (pcFieldSplit; it went twice as fast) */
@@ -1350,6 +1375,7 @@ void renderObjects(void) {
     for (i = 0; i < totalObjects; i++) {
         fieldSceneState.m290_actorArray[i].m2C_matrixBackup = fieldSceneState.m290_actorArray[i].mC_matrix;
         force = 0;
+        direct = 0;
         if (fieldSceneState.m290_actorArray[i].m58_flags & 0x40) {
             continue;
         }
@@ -1415,6 +1441,7 @@ void renderObjects(void) {
                 force = 1;
             }
             gte_CompMatrix(&world, &e->mC_matrix, &proj);
+            direct = exact && !(e->m58_flags & 3);
             if (fieldSceneState.m290_actorArray[i].m58_flags & 3) {
                 if ((fieldSceneState.m290_actorArray[i].m58_flags & 3) == 1) {
                     MulMatrix0(&fieldSceneState.m204_worldScaleMatrix, &fieldSceneState.m290_actorArray[i].mC_matrix, &proj);
@@ -1441,6 +1468,11 @@ void renderObjects(void) {
             fieldModelDynamicVerticesUpdate_nodeIndex = 0;
             updateDynamicVertices(sub->m14_dynamicVertices);
         }
+        if (direct) {
+            double delta[3][4];
+            pcFieldObjectDelta(delta, view, &e->mC_matrix, &proj);
+            gtePrecisionObjectOffset(delta);
+        }
         gte_SetRotMatrix(&proj);
         gte_SetTransMatrix(&proj);
         if (isObjectOcluded(sub) == 0 || force == 1) {
@@ -1465,6 +1497,7 @@ void renderObjects(void) {
                                                        : pCurrentFieldRenderingContext->m40D0_secondaryOT);
             pcInterpolationObject(0, 0);
         }
+        if (direct) gtePrecisionViewOffset(pcDrawOffset);
         if (pcWideCull != 0 && i >= g_totalActors) {
             /* PC: a room whose wall stops short of its floor gets the wall's
              * mirror image in the wide picture (port/src/game/field/wide.c). */

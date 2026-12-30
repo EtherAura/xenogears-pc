@@ -221,8 +221,12 @@ def pack(shaders: list[tuple[str, array.array]]) -> bytes:
 
 def unpack(data: bytes) -> list[tuple[str, array.array]]:
     """The shaders of a pack at the start of data, checked as the program checks them."""
-    count, total, low, high, name_bytes, packed = struct.unpack_from("<IIQQII", data, len(MAGIC))
     at = len(MAGIC) + 32
+    if len(data) < at + 520:
+        raise ValueError("cut short")
+    count, total, low, high, name_bytes, packed = struct.unpack_from("<IIQQII", data, len(MAGIC))
+    if at + 520 + 4 * count + ((name_bytes + 3) & ~3) + ((packed + 3) & ~3) > len(data):
+        raise ValueError("cut short")
     props, table = data[at:at + 5], data[at + 8:at + 520]
     at += 520
     sizes = struct.unpack_from(f"<{count}I", data, at)
@@ -292,12 +296,10 @@ def write(out: Path, text: str) -> None:
 
 
 def main() -> int:
-    if lzma is None:
-        print("spv_pack: this Python has no lzma module (it was built without liblzma): use one that has it", file=sys.stderr)
-        return 1
+    errors = (OSError, ValueError) if lzma is None else (OSError, ValueError, lzma.LZMAError)
     try:
         return run(*sys.argv[1:])
-    except (OSError, ValueError, lzma.LZMAError) as error:
+    except errors as error:
         print(f"spv_pack: {error}", file=sys.stderr)
         return 1
 
@@ -306,6 +308,8 @@ def run(command: str = "", *args: str) -> int:
     if command == "words" and len(args) == 2:
         write(Path(args[1]), header(read(Path(args[0]))))
         return 0
+    if command in ("pack", "list") and lzma is None:
+        raise ValueError("this Python has no lzma module (it was built without liblzma): use one that has it")
     if command == "pack" and len(args) == 2:
         shaders = [(name, words) for _, name, words in read(Path(args[0]))]
         data = pack(shaders)

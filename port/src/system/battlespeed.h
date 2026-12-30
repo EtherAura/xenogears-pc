@@ -57,6 +57,7 @@ int battleSpeedStep(void);
  * them and it acted. */
 int battleSpeedKey(int scancode, int mod);
 /* The shared toggle (speed_key, Space by default). pad.c checks input ownership. */
+int gameSpeedToggle(void); /* also used directly by the touch shortcut */
 int gameSpeedToggleKey(int scancode, int mod);
 /* pad.c, each vblank: port 1's buttons (pad.c's active-high bits, before the
  * game's remapping); a control acts when its chord (battle_speed_button,

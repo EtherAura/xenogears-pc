@@ -140,7 +140,7 @@ void box(ImDrawList* dl, ImVec2 a, ImVec2 b) {
 void frameWindow(bool) {}
 void focusWindow() {}
 void selection(ImDrawList*, ImVec2, ImVec2) {}
-void pointerRow(ImGuiWindow*, float, float, float) {}
+void pointerRow(ImGuiWindow*, float, float, float, float) {}
 void pushOptionText(bool selected) {
     ImGui::PushStyleColor(ImGuiCol_Text, selected ? ImVec4(1.0f, 0.19f, 1.0f, 1.0f) : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
 }

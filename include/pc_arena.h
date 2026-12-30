@@ -50,6 +50,7 @@ unsigned char* pcVersusEnemyText(int entity, int name);
 unsigned char* pcVersusMoveText(int entity, int idx);
 void pcVersusRosterHideParty(void);
 int pcVersusRosterResult(unsigned mask);
+void pcVersusRevivePlace(int slot); /* item or ability, before it clears the knockout */
 int pcVersusInitCommandTargets(unsigned char actor, unsigned short flags, int attackRange);
 unsigned short pcVersusGroupTargets(unsigned char selected, unsigned short eligible, int rowOnly);
 int pcVersusRosterTargetOp(const unsigned char* op, int actor);

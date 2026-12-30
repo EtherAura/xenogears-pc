@@ -120,6 +120,18 @@ void pcGameTextBegin(const void* window, const u8* text);
 #define PC_GAMETEXT_WEAK __attribute__((weak))
 #endif
 
+/* Measure every page before opening. Widths exclude the portrait and borders. */
+s32 pcGameTextRoomWidth(u8* table, s32 line, s32 index, s32* x, s32 y, s32 width, s32 height,
+                        s32 portrait) PC_GAMETEXT_WEAK;
+s32 pcGameTextBoxWidth(u8* table, s32 line, s32 width, s32 most, s32 battle) PC_GAMETEXT_WEAK;
+
+/* Plan at a page clear, latch the visible prefix after each ordinary
+ * printer step and upload it just before drawing the matching sprites. */
+void pcGameTextLiveBegin(void* window) PC_GAMETEXT_WEAK;
+int pcGameTextLiveImage(void* window) PC_GAMETEXT_WEAK;
+void pcGameTextLiveDraw(void* window) PC_GAMETEXT_WEAK;
+void pcGameTextLiveArrow(void* window, s32* x, s32* y) PC_GAMETEXT_WEAK;
+
 /* Record the table (0: room, 1: battle event, 2: world map) and script line
  * opened in `window` at `text` so shared offsets and identical pack entries
  * keep their own line. */

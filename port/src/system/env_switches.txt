@@ -32,12 +32,12 @@ XG_ANDROID_CRASHED                handoff   text   the Android app: its processe
 XG_ANDROID_ENGINES                handoff   text   the Android app: the engines whose game libraries it carries (their names)
 XG_ANDROID_ENGINE_ASKED           handoff   text   the Android loader: the engine it was asked for (original, enhanced) when it loaded the other
 XG_ANDROID_FILES                  handoff   path   the Android app's files folder, where the packs are
-XG_ANDROID_IMAGES                 handoff   text   the Android loader: the descriptors of the disc images the app opened, comma separated (41,43), for left-out image reasons and finding the other release's discs beside a /proc/ image
+XG_ANDROID_IMAGES                 handoff   text   the Android loader: image descriptors, comma separated (41,43, negative for files that could not be opened), for left-out image reasons and finding the other release's discs beside a /proc/ image
 XG_ANDROID_KEYSTORE               tool      path   build_android.sh: the keystore that signs the APK (with its alias and passwords, XG_ANDROID_KEY_*)
 XG_ANDROID_KEYSTORE_PASSWORD      tool      text   build_android.sh: the keystore's password
 XG_ANDROID_KEY_ALIAS              tool      text   build_android.sh: the signing key's alias
 XG_ANDROID_KEY_PASSWORD           tool      text   build_android.sh: the signing key's password
-XG_ANDROID_NAME_<fd>              handoff   text   the Android loader: the name of the disc file the app opened as /proc/self/fd/<fd>
+XG_ANDROID_NAME_<fd>              handoff   text   the Android loader: the disc file name for /proc/self/fd/<fd> or a negative entry in XG_ANDROID_IMAGES
 XG_ANDROID_OUT                    tool      path   build_android.sh: build there instead of build/android
 XG_ANDROID_SYMBOLS                tool      path   android_symbolize.py: more folders of release symbols to name a crash report's frames from (the path separator between them)
 XG_APP_VERSION                    handoff   text   the Android app's versionName: a release's version, for the update check and save states
@@ -112,6 +112,7 @@ XG_EXPERIMENT_PRESENT_NEAREST     developer flag   the present pass's experiment
 XG_EXTRAS_AUDIO_DUMP              developer path   the extras' audio written to this file
 XG_EXTRAS_OPEN                    developer text   open this extras viewer when the extras first open (browser...)
 XG_EXTRAS_SCRIPT                  developer path   the extras driven from a script (headless runs; the clock from the frame count)
+XG_EXTRA_START                    handoff   text   an engine change before play: open the Debug menu or start the scene chosen in Extras once
 XG_FIELD                          developer text   a field id 0-729 (checked): the field mode starts there; alone it implies XG_BOOT_MODE=1
 XG_FINDS_DUMP                     developer path   write Disc 1's chest items, saved marks and unresolved item commands to this file at startup
 XG_FIXED_ADDRESSES                developer flag   the same addresses at every run (Linux: a position-independent build re-runs itself without randomisation; tools comparing memory across runs. Windows has no such switch: build with -DXG_PIE=OFF)

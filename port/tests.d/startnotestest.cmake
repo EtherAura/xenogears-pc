@@ -1,5 +1,4 @@
-# The start's two notes (system/startnotes.c, included whole with settings.c): how to open the settings, and a new
-# version; who sees them, how often, and which runs never do.
+# The start's update and pack notices.
 # test: planned
 # run: startnotestest {scratch}
 xg_port_test(startnotestest src/system/test/startnotestest.c DEFINES XG_UPDATER=1

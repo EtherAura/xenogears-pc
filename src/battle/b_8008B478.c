@@ -101,11 +101,9 @@ void setupComboMenuMoveGlyphs(u8 entity, u8* moves);
 extern u8 comboMenuMoveGlyphs[16];  /* combo menu: glyph per command slot */
 extern s32 comboMenuMoveGlyphX[16]; /* combo menu: glyph x per slot */
 extern s32 comboMenuMoveGlyphY[16]; /* combo menu: glyph y per slot */
-#if VERSION_JP
 #ifdef PLATFORM_PC
 POLY_FT4 pcBattleMenuGlyphs2[16 * 64][2];
 s32 pcBattleMenuGlyphs2Count;
-#endif
 #endif
 u16* allocateTextureRamForText(s32 n);
 void loadImageSync(RECT* rect, void* data);
@@ -1315,6 +1313,25 @@ extern s32 initMenuTiles6Sub(void* font, s32 glyphIndex, POLY_FT4 (*polys)[2], s
                              u8 flipX, u8 flipY);
 extern void* battleFont; /* battleFont */
 
+#ifdef PLATFORM_PC
+/* The retail list remains the one to draw and save whenever the pieces fit.
+ * Only the current display buffer has been written. */
+static void pcFinishMenuGlyphs2(s32 total) {
+    s32 i;
+    s32 odd = D_800CCB04.m30_battleOddOrEven;
+    if (total <= (s32)(sizeof(battleVar0->m1E68_menuGlyphs2) / sizeof(battleVar0->m1E68_menuGlyphs2[0]))) {
+        for (i = 0; i < total; i++) {
+            battleVar0->m1E68_menuGlyphs2[i][odd] = pcBattleMenuGlyphs2[i][odd];
+        }
+        battleVar1->mFC_countOF1E68 = total;
+        pcBattleMenuGlyphs2Count = 0;
+    } else {
+        battleVar1->mFC_countOF1E68 = 0;
+        pcBattleMenuGlyphs2Count = total;
+    }
+}
+#endif
+
 /* Noah: drawCircleMenuChi_updateSub0Sub0 (glyph 0x65 rows, 0x64 cap, title).
  * The coordinates are s16 locals initialised from the int parameters:
  * that is what puts retail's i = 0 ahead of the parameter copies. */
@@ -1325,18 +1342,25 @@ void drawCircleMenuChi_updateSub0Sub0(s32 arg0, s32 arg1, s32 arg2, s32 y2, s32 
     u8 count = n;
     s32 i;
 
-    battleVar1->mFC_countOF1E68 = 0;
-#if VERSION_JP
 #ifdef PLATFORM_PC
-    pcBattleMenuGlyphs2Count = 0;
-#endif
-#endif
+    s32 total = 0;
+    /* At most fourteen rows and two caps, each up to 64 pieces. */
+    for (i = 0; i < count && i < 14; i++) {
+        total += battleSetupStringInPolyFT4Large(0x65, &pcBattleMenuGlyphs2[total], x, y2 + i * 8);
+    }
+    total += battleSetupStringInPolyFT4Large(0x64, &pcBattleMenuGlyphs2[total], x, y);
+    total += initMenuTiles6Sub(battleFont, 0x64, &pcBattleMenuGlyphs2[total],
+                               D_800CCB04.m30_battleOddOrEven, x, x2, 0x1000, 0, 1);
+    pcFinishMenuGlyphs2(total);
+#else
+    battleVar1->mFC_countOF1E68 = 0;
     for (i = 0; i < count; i++) {
         battleVar1->mFC_countOF1E68 += battleSetupStringInPolyFT4Large(0x65, &battleVar0->m1E68_menuGlyphs2[battleVar1->mFC_countOF1E68], x, y2 + i * 8);
     }
     battleVar1->mFC_countOF1E68 += battleSetupStringInPolyFT4Large(0x64, &battleVar0->m1E68_menuGlyphs2[battleVar1->mFC_countOF1E68], x, y);
     battleVar1->mFC_countOF1E68 += initMenuTiles6Sub(battleFont, 0x64, &battleVar0->m1E68_menuGlyphs2[battleVar1->mFC_countOF1E68],
                                                      D_800CCB04.m30_battleOddOrEven, x, x2, 0x1000, 0, 1);
+#endif
     battleVar1->mA6_1E68OddOrEven = D_800CCB04.m30_battleOddOrEven;
     battleVar1->m9D_render1E68 = 1;
 }
@@ -1925,7 +1949,6 @@ void setupComboMenuMoveGlyphs(u8 entity, u8* moves) {
         (battleVar0->mA230_menuPanel->m638_apBarEmpty + i)->x3 = 0;
         (battleVar0->mA230_menuPanel->m638_apBarEmpty + i)->y3 = 0;
     }
-#if VERSION_JP
 #ifdef PLATFORM_PC
     {
         s32 total = 0;
@@ -1943,39 +1966,12 @@ void setupComboMenuMoveGlyphs(u8 entity, u8* moves) {
                     comboMenuMoveGlyphX[j], comboMenuMoveGlyphY[j]);
             }
         }
-        if (total <= 20) {
-            for (j = 0; j < total; j++) {
-                battleVar0->m1E68_menuGlyphs2[j][D_800CCB04.m30_battleOddOrEven] =
-                    pcBattleMenuGlyphs2[j][D_800CCB04.m30_battleOddOrEven];
-            }
-            battleVar1->mFC_countOF1E68 = total;
-            pcBattleMenuGlyphs2Count = 0;
-        } else {
-            battleVar1->mFC_countOF1E68 = 0;
-            pcBattleMenuGlyphs2Count = total;
-        }
+        pcFinishMenuGlyphs2(total);
     }
 #else
     battleVar1->mFC_countOF1E68 = 0;
     for (j = 0; j < 16; j++) {
         if (moves[j] != 0xFF) {
-            battleVar1->mFC_countOF1E68 += battleSetupStringInPolyFT4Large(comboMenuMoveGlyphs[j], &battleVar0->m1E68_menuGlyphs2[battleVar1->mFC_countOF1E68],
-                                                         comboMenuMoveGlyphX[j], comboMenuMoveGlyphY[j]);
-        }
-    }
-#endif
-#else
-    battleVar1->mFC_countOF1E68 = 0;
-    for (j = 0; j < 16; j++) {
-#ifdef PLATFORM_PC
-        /* moves is drawCircleMenuComboSelect's u8[7] (sp+0x20); the PS1 reads on into that frame (xg-fhc7).
-         * Slot 7 is a padding byte nothing writes (sp+0x27): the cursor's eighth cell, which executes the
-         * combo (setupComboMenu always names it), so its icon is meant to show. Slots 8-15 (the AP maximum,
-         * the button prompts, the title) read the zeroed unk28 (sp+0x28) and always draw. */
-        if (j >= 7 || moves[j] != 0xFF) {
-#else
-        if (moves[j] != 0xFF) {
-#endif
             battleVar1->mFC_countOF1E68 += battleSetupStringInPolyFT4Large(comboMenuMoveGlyphs[j], &battleVar0->m1E68_menuGlyphs2[battleVar1->mFC_countOF1E68],
                                                          comboMenuMoveGlyphX[j], comboMenuMoveGlyphY[j]);
         }

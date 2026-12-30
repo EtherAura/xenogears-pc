@@ -62,6 +62,10 @@ static const char* read(void) {
             else if (at->x != x) out[n++] = '?';
             out[n++] = signs[at->item];
             x = at->x + items[at->item].width;
+            if (at->hyphen) {
+                out[n++] = '-';
+                x += 2;
+            }
             if (x > made.width || at->row >= page->rows) out[n++] = '!';
         }
         for (; row + 1 < page->rows; row++) out[n++] = '/';
@@ -92,9 +96,9 @@ static void latin(void) {
     EXPECT(pagesAre("one two\nsix ten", 13, 4, "one/two/six/ten"));
     EXPECT(pagesAre("a b c d\ne f g h", 10, 4, "a b c/d e f/g h")); /* ...with its breaks as blanks */
     EXPECT(pagesAre("a b c d\n\ne f", 10, 4, "a b c/d//e f")); /* an empty line stays */
-    EXPECT(pagesAre("abcdefghij", 8, 4, "abcd/efgh/ij")); /* a word longer than the line is cut */
-    EXPECT(pagesAre("a bcdefghij", 8, 4, "a/bcde/fghi/j"));
-    EXPECT(pagesAre("  abcdefghij", 8, 4, "  ab/cdef/ghij"));
+    EXPECT(pagesAre("abcdefghij", 8, 4, "abc-/def-/ghij")); /* a word longer than the line is cut */
+    EXPECT(pagesAre("a bcdefghij", 8, 4, "a/bcd-/efg-/hij"));
+    EXPECT(pagesAre("  abcdefghij", 8, 4, "abc-/def-/ghij"));
     EXPECT(pagesAre("a\nb\nc\nd\ne\nf", 8, 3, "a/b/c|d/e/f")); /* six rows in a window of three */
     EXPECT(pagesAre("a b c d e f g", 4, 3, "a/b/c|d/e/f|g"));
     EXPECT(pagesAre("a\nb\nc\n\nd", 8, 3, "a/b/c|d")); /* the empty line is the page turn */
@@ -132,7 +136,9 @@ static void japanese(void) {
     EXPECT(pagesAre("_@@@@", 9, 3, "_@@/@@"));
     EXPECT(pagesAre("@@ab", 9, 3, "@@/ab")); /* between the two sorts of letters */
     EXPECT(pagesAre("ab@@", 9, 3, "ab@/@"));
-    EXPECT(pagesAre("33333", 9, 3, "333/33")); /* unknown and wide: Japanese */
+    SecondLine* jp = text("33333"); /* Japanese, even where the font has no map */
+    jp->unspaced = 1;
+    EXPECT(gtPagesMake(jp, 9, 3, &made) && !strcmp(read(), "333/33"));
     EXPECT(pagesAre("33 23 3", 11, 3, "33/23 3")); /* but for blanks between them */
     EXPECT(pagesAre("@@@", 8, 3, "@@/@"));
     EXPECT(pagesAre("<@@@@\n_@@", 12, 3, "<@@@/@@@")); /* a row set in under the bracket */
@@ -143,6 +149,91 @@ static void japanese(void) {
 static int lineIs(int fromEnd, int page, int first, int last) {
     int at[3] = {-1, -1, -1};
     return gtPagesLine(&made, fromEnd, &at[0], &at[1], &at[2]) && at[0] == page && at[1] == first && at[2] == last;
+}
+
+static void wordEdges(void) {
+    /* The TV filters only have the native-size path. */
+    EXPECT(choicePagesAre("abcde-fghijk", 8, 2, 0, "abc-/de-|fgh-/ijk"));
+    EXPECT(made.places[2].hyphen && !made.places[5].hyphen && !made.pages[0].small);
+    EXPECT(choicePagesAre("abc-defgh", 8, 2, 0, "abc-/def-|gh"));
+
+    /* A disc with a modified font need not supply a character map. */
+    SecondLine* line = text("abcde...");
+    for (int i = 5; i < 8; i++) {
+        items[i].character = 0;
+        memset(items[i].rows, 0, sizeof items[i].rows);
+        items[i].rows[9] = 0x30; /* full stop */
+    }
+    EXPECT(gtPagesFit(line, 10, 2, 0, &made) && !made.pages[0].small && !strcmp(read(), "abcde/..."));
+    line = text("PressXbutt");
+    items[5].character = 0xD7;
+    EXPECT(gtPagesFit(line, 10, 2, 0, &made) && !made.pages[0].small && !strcmp(read(), "Press/Xbutt"));
+    line = text("abcde^fghij");
+    items[5].character = 0x301;
+    EXPECT(gtPagesFit(line, 8, 2, 0, &made) && made.places[4].row == made.places[5].row && !made.places[4].hyphen);
+
+    EXPECT(gtPagesFit(text("abcdef-ghij"), 8, 2, 0, &made) && !strcmp(read(), "abcde-/f-ghij"));
+    EXPECT(gtPagesFit(text("-abcdefghij"), 8, 2, 0, &made) && !strcmp(read(), "-abcd-/efghij"));
+    EXPECT(gtPagesFit(text("doesn't,"), 10, 2, 0, &made) && made.pages[0].small);
+    /* At four units even a quote, a letter and a dash need their
+     * actual ink widths. The apostrophe joins the t and the s. */
+    line = text("\"Let's");
+    for (int i = 0; i < 6; i++) for (int y = 0; y < 11; y++)
+        items[i].rows[y] = i == 0 ? 0x78 : i == 4 ? 0x40 : 0x7C;
+    EXPECT(gtPagesMake(line, 4, 1, &made) == 3 && made.places[1].hyphen && made.places[2].hyphen &&
+           made.pages[2].count == 3);
+    BacklogEntry narrow;
+    EXPECT(gtPagesDraw(&made, 0, &narrow) && narrow.width == 16 && (narrow.pixels[6 * narrow.stride + 14] & 1));
+    EXPECT(gtPagesDraw(&made, 2, &narrow) && narrow.width <= 16);
+    line = text("Professor!!");
+    for (int i = 0; i < 9; i++) for (int y = 0; y < 11; y++) items[i].rows[y] = 0x7C;
+    memset(items[9].rows, 0, sizeof items[9].rows);
+    for (int row = 1; row < 10; row++) if (row != 7) items[9].rows[row] = 0x40;
+    items[10] = items[9];
+    EXPECT(gtPagesFit(line, 13, 1, 0, &made) == 1 && made.pages[0].count == 11);
+    EXPECT(made.places[10].outline && made.places[10].x < 20);
+    EXPECT(gtPagesFit(text("ab3cd"), 7, 2, 0, &made) && made.pages[0].small && !strcmp(read(), "ab3cd"));
+}
+
+static void longWords(void) {
+    BacklogEntry drawn;
+    /* The next letter after a printed dash may come from the next source row. */
+    EXPECT(pagesAre("xx abcde-\nfghijk", 16, 4, "xx/abcde-/fghijk"));
+    EXPECT(pagesAre("xx abcdef-\n ghi", 12, 4, "xx/abcde-/f-ghi"));
+    EXPECT(pagesAre("personality-\nchanging", 21, 4, "personali-/ty-/changing"));
+    EXPECT(gtPagesFit(text("personality-\nchanging"), 15, 4, 0, &made) && made.pages[0].small &&
+           !strcmp(read(), "personalit-/y-changing"));
+    SecondLine* accented = text("abcde");
+    for (int c = 0x483; c <= 0x489; c++) {
+        items[1].character = c;
+        EXPECT(gtPagesMake(accented, 6, 3, &made) && made.places[1].hyphen && !made.places[0].hyphen);
+    }
+    EXPECT(gtPagesFit(text("ok|abcdefghijk|end"), 8, 2, 0, &made) == 3);
+    EXPECT(!strcmp(read(), "ok|abcde-/fghijk|end"));
+    EXPECT(!made.pages[0].small && made.pages[1].small && !made.pages[2].small);
+    EXPECT(made.pages[1].latin == 11 && made.pages[1].count == 11);
+    EXPECT(gtPagesDraw(&made, 1, &drawn) && drawn.width <= 50);
+    EXPECT(drawn.pixels[6 * drawn.stride + 44] & 1); /* the mark at the end of the first row */
+    EXPECT(gtPagesFit(text("\"Something...smells"), 22, 3, 0, &made) == 1);
+    EXPECT(!strcmp(read(), "\"Something./..smells") && !made.pages[0].small);
+    EXPECT(gtPagesFit(text("abcde-fghijk"), 8, 2, 0, &made) == 1);
+    EXPECT(!strcmp(read(), "abcde-/fghijk") && !made.places[5].hyphen);
+    EXPECT(gtPagesFit(text("abcd-efghi"), 8, 2, 0, &made) == 1);
+    EXPECT(!strcmp(read(), "abcd-/efghi") && !made.places[4].hyphen);
+    EXPECT(gtPagesFit(text("    abcdef"), 8, 2, 0, &made) == 1);
+    EXPECT(!strcmp(read(), "abcdef") && !made.cut);
+    EXPECT(gtPagesFit(text("Go?\n  abcdefghij\n  no"), 8, 3, 2, &made) == 2);
+    EXPECT(!strcmp(read(), "Go?/  abc-/>def-/>ghij|  no"));
+    EXPECT(lineIs(0, 1, 0, 0) && lineIs(1, 0, 1, 3));
+
+    SecondLine* line = text("abcdefghijk");
+    line->unspaced = 1; /* even Latin letters in a Japanese line */
+    EXPECT(gtPagesFit(line, 8, 2, 0, &made) == 2);
+    EXPECT(!strcmp(read(), "abcd/efgh|ijk") && !made.pages[0].small);
+    static char full[4097];
+    memset(full, 'a', 4096);
+    EXPECT(gtPagesFit(text(full), 3, 1, 0, &made) == 4095);
+    EXPECT(made.pages[4094].count == 2 && made.places[4095].item == 4095 && !made.places[4095].hyphen);
 }
 
 /* Where the text's own lines are, and which pages the window's size made. */
@@ -156,7 +247,7 @@ static void places(void) {
     EXPECT(lineIs(2, 0, 0, 0) && lineIs(1, 1, 0, 0) && lineIs(0, 2, 0, 0) && gtPagesTurned(&made) == 1);
     EXPECT(pagesAre("a|b|c", 8, 1, "a|b|c") && gtPagesTurned(&made) == 0);
     EXPECT(pagesAre("one two", 6, 3, "one/two") && made.cut == 0);
-    EXPECT(pagesAre("on together", 8, 3, "on/toge/ther") && made.cut == 1);
+    EXPECT(pagesAre("on together", 8, 3, "on/tog-/eth-|er") && made.cut == 2);
     EXPECT(pagesAre("", 8, 1, "") && !lineIs(0, 0, 0, 0) && gtPagesTurned(&made) == 0);
     EXPECT(gtPagesMake(NULL, 8, 1, &made) == 0 && !lineIs(0, 0, 0, 0));
 
@@ -240,6 +331,7 @@ static void pixels(void) {
     /* two pages, up to the right border of a line of 80 units */
     char wide[2 * 40 + 1];
     for (int i = 0; i < 80; i++) wide[i] = (char)('a' + i % 23);
+    wide[39] = '-'; /* two exactly full rows with a natural break */
     wide[80] = '\0';
     char first[41], second[41];
     memcpy(first, wide, 40);
@@ -291,6 +383,8 @@ static void times(void) {
 
 int main(void) {
     latin();
+    longWords();
+    wordEdges();
     japanese();
     waits();
     places();

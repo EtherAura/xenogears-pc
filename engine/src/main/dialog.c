@@ -941,8 +941,14 @@ void updateAndRenderTextForDialogWindow(DialogWindow18* w, void* ot, s32 buf) {
             w->m28_perLineBuffer[line].m58_widthDiv4 = 0;
         }
         w->m10_flags &= ~0x21;
+#ifdef PLATFORM_PC
+        if (pcGameTextLiveBegin) pcGameTextLiveBegin(w);
+#endif
     }
 
+#ifdef PLATFORM_PC
+    if (pcGameTextLiveDraw) pcGameTextLiveDraw(w);
+#endif
     line = w->m16_firstLine;
     for (i = 0; i < w->mC_height; i++) {
         if (line >= w->mC_height) {
@@ -995,6 +1001,9 @@ void updateAndRenderTextForDialogWindow(DialogWindow18* w, void* ot, s32 buf) {
         w->m86_currentDelayForNextCharacter = w->m88_delayBetweenCharacters;
         if (!(w->m10_flags & 0x58)) {
             updateDialogTextImage(w);
+#ifdef PLATFORM_PC
+            if (!pcGameTextLiveImage || !pcGameTextLiveImage(w))
+#endif
             LoadImage(&w->m28_perLineBuffer[w->m2_cursorLine].m50_rect, w->m2C_inRamDialogTextImage);
             {
                 /* The text speed settings (off by default): more of the same
@@ -1004,7 +1013,8 @@ void updateAndRenderTextForDialogWindow(DialogWindow18* w, void* ot, s32 buf) {
                 while (extra-- > 0 && w->m84_delay == 0 && w->m88_delayBetweenCharacters == 0 &&
                        (w->m10_flags & 0x5C) == 4) {
                     updateDialogTextImage(w);
-                    LoadImage(&w->m28_perLineBuffer[w->m2_cursorLine].m50_rect, w->m2C_inRamDialogTextImage);
+                    if (!pcGameTextLiveImage || !pcGameTextLiveImage(w))
+                        LoadImage(&w->m28_perLineBuffer[w->m2_cursorLine].m50_rect, w->m2C_inRamDialogTextImage);
                 }
             }
         }

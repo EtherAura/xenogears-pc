@@ -616,6 +616,9 @@ static void testWaitVariableLatch(void) {
     fieldVars[varOffset / 2] = savedVar;
 }
 
+static int pickups;
+void pcRumblePickup(void) { pickups++; }
+
 static void testItemAwardAtCapacity(int lastSlotFree) {
     enum { startPC = 4, countPC = startPC + 3, outputOffset = 6, item = 151 };
     u8 script[] = {
@@ -655,7 +658,9 @@ static void testItemAwardAtCapacity(int lastSlotFree) {
     fieldExecuteVar1 = 0;
     currentScriptFinished = 1; /* Keep the one-opcode cycle budget. */
 
+    pickups = 0;
     executeFieldScript(1);
+    EXPECT(pickups == lastSlotFree);
     EXPECTF(memcmp(&inventory, &expectedInventory, sizeof(inventory)) == 0,
             "%s: unexpected inventory after OP_8C", scenario);
     EXPECTF(memcmp(fieldVars, expectedVars, sizeof(fieldVars)) == 0,
@@ -704,6 +709,16 @@ static void testItemRemovalAndStackCap(void) {
                 i + 1, addReturns[i], item, result, (unsigned)*count, (unsigned)*id);
     }
 
+    pickups = 0;
+    script[startPC] = 0x8C;
+    *count = 98;
+    executeFieldScript(1);
+    EXPECT(pickups == 1 && *count == 99);
+    actor.mCC_scriptPC = startPC;
+    executeFieldScript(1);
+    EXPECT(pickups == 1 && *count == 99);
+    actor.mCC_scriptPC = startPC;
+    script[startPC] = 0x8B;
     *count = 2;
     executeFieldScript(1);
     EXPECTF(actor.mCC_scriptPC == 13,
@@ -722,6 +737,7 @@ static void testItemRemovalAndStackCap(void) {
     script[startPC] = 0x8B;
     actor.mCC_scriptPC = startPC;
     executeFieldScript(1);
+    EXPECT(pickups == 1);
     EXPECTF(actor.mCC_scriptPC == jumpPC,
             "OP_8B after removal: expected PC 0x%04X, got 0x%04X",
             (unsigned)jumpPC, (unsigned)actor.mCC_scriptPC);

@@ -554,10 +554,13 @@ void rewindRows(const RewindStats& st) {
             hint("Off: nothing is kept and the game runs as without it. On, each capture costs a few milliseconds.");
         }
     }
-    opt::specRow("rewind_seconds", !st.on);
-    opt::specRow("rewind_interval", !st.on);
-    opt::specRow("rewind_budget", !st.on);
-    opt::specRow("rewind_lanes", !st.on);
+    opt::dependentRow("rewind_seconds", !st.on);
+    // Save states bypass the page-wide Simple filter so the slot grid
+    // and device controls stay accessible. Only hide the tuning rows.
+    if (simpleSettings()) return;
+    opt::dependentRow("rewind_interval", !st.on);
+    opt::dependentRow("rewind_budget", !st.on);
+    opt::dependentRow("rewind_lanes", !st.on);
 }
 
 bool beginModal(const char* name) {
@@ -1034,7 +1037,9 @@ void statesSection() {
                 // its key); every other is converted or refused (xg-89ft.5, xg-89ft.7). Where the image moves
                 // at every start (stateAddressesMove, xg-89ft.12), only those of this run.
                 const bool moves = stateAddressesMove() != 0;
-                if (canSave) hint(stateSlotsPortable()
+                if (canSave && stateSlotsPortable() && !opt::indexing()) {
+                    hint("Converted states may resume earlier. Loading leaves memory cards intact. Use cards for long-term saves.");
+                } else if (canSave) hint(stateSlotsPortable()
                          ? (moves ? N_("Loading never changes the memory cards: saves made since stay on them, and "
                                        "the game reads the cards again. A slot saves at once, anywhere. A state saved "
                                        "since the game was started loads exactly as it was. One saved before that, or "

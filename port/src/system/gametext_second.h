@@ -30,6 +30,7 @@ typedef struct {
     const SecondItem* items;
     int count;
     SecondReason reason;
+    int unspaced; /* Japanese or Chinese: no word hyphens, even among narrow signs */
 } SecondLine;
 
 /* One entry of the room's dialogue, from "disc", "other", "image" or "pack:<id>".

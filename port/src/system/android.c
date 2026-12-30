@@ -23,6 +23,7 @@
 #include "android.h"
 #include "cd/cd.h"
 #include "cd/setup.h"
+#include "gamedata.h"
 #include "gamestack.h"
 #include "savestate.h"
 #include "settings.h"
@@ -408,7 +409,8 @@ void androidPreparing(int on) {
 
 void androidRestart(void) {
     fflush(NULL);
-    if (!activityCall("restartApp", "()V", NULL, NULL)) {
+    const char* start = envText("XG_EXTRA_START");
+    if (!activityCall("restartApp", start ? "(Ljava/lang/String;)V" : "()V", start, NULL)) {
         fprintf(stderr, "android: the app cannot restart itself\n");
         return;
     }
@@ -468,12 +470,19 @@ const char* androidPathName(const char* path) {
     return named;
 }
 
-void androidImagesLeftOut(SDL_Window* window, const char* region) {
-    char text[8192]; /* CD_SETUP_SKIP_MAX lines, in a language of 3 bytes a character too */
-    if (cdSetupLeftOut(envText("XG_ANDROID_IMAGES"), region, androidPathName, text, sizeof text) == 0) return;
-    fprintf(stderr, "disc setup: %s\n", text);
-    if (envFlagOf(SDL_getenv("XG_HEADLESS"))) return;
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Xenogears", text, window);
+const char* androidImagesLeftOut(void) {
+    /* The activity's folder applies for this run. Recheck only when the menu language or the disc in the drive changes.
+     * With a disc in the drive, the other release's discs in the folder are welcome (regional.c, gametext.c). */
+    static char text[8192];
+    static int language = -1, playable = -1;
+    const int disc = cdDiscSectorCount() != 0;
+    if (language != l10nLanguage() || playable != disc) {
+        language = l10nLanguage();
+        playable = disc;
+        cdSetupLeftOut(envText("XG_ANDROID_IMAGES"), disc ? NULL : portDataRegionName(), androidPathName, text,
+                       sizeof text);
+    }
+    return text;
 }
 
 /* ---- the BIOS image ------------------------------------------------------------------

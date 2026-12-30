@@ -229,6 +229,8 @@ static void loadOptions(void) {
     }
 
     settingsDescribe("expanded_vertical", "expanded_vertical: 1 renders extra scene lines in fields and battles; 0 keeps original framing");
+    settingsDescribe("interface_messages", "interface_messages: 1 shows corner messages and hints, 0 logs them only");
+    presentSetMessages(settingsBool("interface_messages", 1));
     pr.expandedVertical = settingsBool("expanded_vertical", 0);
     pr.scale = SCALE_FIT;
     s = settingsGet("scale");
@@ -772,6 +774,7 @@ const char* l10nText(const char* english) __attribute__((weak, format_arg(1)));
 static struct {
     SDL_SpinLock lock;
     NoticeQueue q;
+    int muted;
     uint64_t pictures; /* presentVBlank's count */
     /* Only the game thread uses these fields, before handing off the picture. */
     int uiDraws; /* presentNoticeDrawer */
@@ -825,6 +828,11 @@ static unsigned post(int waits, int seconds, char* text, const char* why, char* 
     snprintf(n.text, sizeof(n.text), "%s", text);
     snprintf(n.why, sizeof(n.why), "%s", why != NULL ? why : "");
     SDL_LockSpinlock(&nt.lock);
+    if (nt.muted) {
+        SDL_UnlockSpinlock(&nt.lock);
+        fprintf(stderr, "present: %s\n", n.line);
+        return 0;
+    }
     nt.q.undrawn = pr.headless; /* (what a dump at a given vblank shows does not depend on the dumps before it) */
     int posted = noticePost(&nt.q, &n, noticeNow());
     unsigned number = posted == NOTICE_POSTED ? nt.q.numbers : 0;
@@ -876,6 +884,15 @@ void presentNoticeText(const char* text, const char* why) {
     snprintf(shown, sizeof(shown), "%s", translated(text));
     snprintf(english, sizeof(english), "%s", plain(text));
     post(0, 0, shown, why != NULL ? translated(why) : NULL, english, plain(why));
+}
+
+void presentSetMessages(int enabled) {
+    SDL_LockSpinlock(&nt.lock);
+    nt.muted = !enabled;
+    if (nt.muted) {
+        nt.q = (NoticeQueue){.begun = nt.q.begun, .numbers = nt.q.numbers};
+    }
+    SDL_UnlockSpinlock(&nt.lock);
 }
 
 void presentShowNote(const char* text) {

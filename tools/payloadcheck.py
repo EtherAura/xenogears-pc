@@ -24,7 +24,7 @@ executable's symbol at that place, else by the objects that hold its bytes):
               the image without objects of ours, as the NDK's libunwind)
 
 The reviewed Battling menu label counts as allowed where the audit attributes
-all 18 bytes to port/src/ui/l10n.cpp. Any other matched bytes use the usual rules.
+all 18 bytes to port/src/ui/l10n.cpp or the parts' shared catalog. Any other matched bytes use the usual rules.
 
 Link-time optimisation merges the platform layer's constants (vector lanes,
 bounds) into one pool, where two objects' constants can stand side by side
@@ -103,7 +103,8 @@ ALLOW = ROOT / "tools" / "payload_allow.txt"
 MIN_INFORMATIVE_BYTES = 4
 BATTLING_LABEL = b"PLAYER1 VS PLAYER2"
 # The menu's catalogs: l10n.cpp's own, or in an executable of parts the one copy they share.
-BATTLING_SOURCES = (("port", "port/src/ui/l10n.cpp"), ("port", "port/src/shared/l10n_shared.cpp"))
+SHARED_CATALOG = ("port", "port/src/shared/l10n_shared.cpp")
+BATTLING_SOURCES = (("port", "port/src/ui/l10n.cpp"), SHARED_CATALOG)
 
 # FreeBSD strips the symbols from .rodata. The first 16 hex digits and the
 # first few literal lengths tie with unrelated port objects on every window.
@@ -157,6 +158,7 @@ JP_PARTS = (("original-jp", "jp", engine_part.JP_PART_DIRS[0], "original"),
             ("enhanced-jp", "jp", engine_part.JP_PART_DIRS[1], "enhanced"))
 SHARED_TARGET = "xg_shared_data"  # the parts' one copy of what they share (port/CMakeLists.txt)
 SHARED_LABEL = "shared data, outside the parts"
+PART_SUFFIXES = tuple(".xg" + tag for tag in engine_part.TAGS)
 
 
 def both_releases(build: Path) -> bool:
@@ -264,10 +266,12 @@ def runs(offsets: list[int], n: int) -> list[tuple[int, int]]:
 POOL_SIZES = (32, 16, 8, 4)  # the constant sizes a merged pool holds, the largest (most telling) first
 
 
-def constant_pools(blob: bytes) -> list[tuple[int, bytes]]:
+def constant_pools(blob: bytes, *, strings: bool = False) -> list[tuple[int, bytes]]:
     """(entry size, contents) of an ELF object's mergeable constant sections (SHF_MERGE without
     SHF_STRINGS, entries of POOL_SIZES bytes: .rodata.cst4/8/16/32), whose entries the linker may
-    merge with other objects' into one pool. Nothing for any other file (COFF objects)."""
+    merge with other objects' into one pool. With strings=True, only the mergeable single-byte
+    strings (SHF_MERGE and SHF_STRINGS), returning their section alignment in place of the
+    entry size. Nothing for other files (COFF objects)."""
     if len(blob) < 52 or blob[:4] != b"\x7fELF" or blob[4] not in (1, 2) or blob[5] not in (1, 2):
         return []
     e = "<" if blob[5] == 1 else ">"
@@ -285,10 +289,15 @@ def constant_pools(blob: bytes) -> list[tuple[int, bytes]]:
         return []
     out = []
     for index in range(1, count):
-        _, kind, flags, _, start, size, _, _, _, entry = struct.unpack_from(layout, blob, offset + stride * index)
-        if kind == 1 and flags & 0x30 == 0x10 and entry in POOL_SIZES and size % entry == 0 and \
-                start + size <= len(blob):
-            out.append((entry, blob[start:start + size]))
+        _, kind, flags, _, start, size, _, _, align, entry = struct.unpack_from(layout, blob, offset + stride * index)
+        if kind != 1 or start + size > len(blob):
+            continue
+        if strings:
+            if flags & 0x32 != 0x32 or entry != 1 or not align:  # allocated, mergeable strings, not debug text
+                continue
+        elif flags & 0x30 != 0x10 or entry not in POOL_SIZES or size % entry:
+            continue
+        out.append((align if strings else entry, blob[start:start + size]))
     return out
 
 
@@ -350,15 +359,41 @@ def sections(exe: Path, objdump: str | None = None) -> list[tuple[int, int, int,
     return out
 
 
-def symbols(path: Path, nm: str) -> list[tuple[int, int, str]]:
-    """(address, size, name) of the sized symbols of an object or executable."""
+def symbols(path: Path, nm: str, tag: str = "") -> list[tuple[int, int, str, bool]]:
+    """(address, size, name, GNU unique binding) of the sized symbols of an object or executable."""
     out = []
     p = subprocess.run([nm, "-S", "--defined-only", str(path)], capture_output=True, text=True)
     for line in p.stdout.splitlines():
         parts = line.split()
         if len(parts) == 4 and int(parts[1], 16) > 0:
-            out.append((int(parts[0], 16), int(parts[1], 16), parts[3]))
+            # engine_part.py gives each GNU unique symbol a part-specific name at the relocatable link.
+            unique = parts[2] == "u"
+            name = parts[3] + (f".xg{tag}" if tag and unique else "")
+            out.append((int(parts[0], 16), int(parts[1], 16), name, unique))
     return sorted(out)
+
+
+def tagged_definition(obj: Path, objdump: str, name: str, size: int, unique: bool, offset: int, run: bytes) -> bool:
+    """Check the bytes at this definition, even if the linker discarded another definition of the same size."""
+    if offset < 0 or offset + len(run) > size:
+        return False
+    # Only a GNU unique symbol had the part's suffix added. A local can already have that spelling.
+    original = name.rsplit(".xg", 1)[0] if unique else name
+    table = subprocess.run([objdump, "-t", str(obj)], capture_output=True, text=True)
+    # Symbol table columns are value, binding, type, section, size, optional visibility and name.
+    definitions = [fields for line in table.stdout.splitlines()
+                   if len(fields := line.split()) >= 6 and fields[-1] == original and fields[2] == "O"
+                   and (fields[1] == "u") == unique and int(fields[4], 16) == size]
+    if table.returncode or len(definitions) != 1:
+        return False
+    value, _, _, section, *_ = definitions[0]
+    matches = [(pos, length) for pos, length, _, key, loaded in sections(obj, objdump) if loaded and section == key]
+    if len(matches) != 1:
+        return False
+    pos, length = matches[0]
+    start = int(value, 16)
+    at = pos + start + offset
+    return start + size <= length and obj.read_bytes()[at:at + len(run)] == run
 
 
 def load_allow(kind: str = "") -> list[tuple[str, int, str, bool]]:
@@ -466,9 +501,9 @@ def audit() -> int:
     # entries of their mergeable constant sections (for a pool that link-time optimisation merged).
     freebsd = data.startswith(b"\x7fELF\x02\x01\x01\x09") and not mapped_elf and n == 16
 
-    def evidence(folder: Path, objs):
+    def evidence(folder: Path, objs, tag: str = ""):
         tables: set[str] = set()
-        defined: dict[tuple[str, int], list[tuple[str, str]]] = {}
+        defined: dict[tuple[str, int, bool], list[tuple[str, str, Path]]] = {}
         holder: dict[bytes, list[tuple[str, str]]] = {}
         pooled: dict[tuple[int, bytes], list[tuple[str, str]]] = {}
         # A game module's objects bring into the executable what its linked object (modules/<m>.o)
@@ -480,8 +515,8 @@ def audit() -> int:
             if b"\0__gnu_lto_slim\0" in blob:
                 raise ValueError(f"{o} holds GCC's intermediate code alone, which explains no bytes of the image: "
                                  f"configure {folder} with -DXG_FAT_LTO=ON")
-            for _, size, name in symbols(o, nm):
-                defined.setdefault((name, size), []).append((cat, src))
+            for _, size, name, unique in symbols(o, nm, tag):
+                defined.setdefault((name, size, unique), []).append((cat, src, o))
             keep = None
             if target.startswith("game_"):
                 module = target[5:]
@@ -501,6 +536,8 @@ def audit() -> int:
                 w = blob[i:i + n]
                 if keep is None or w in keep:
                     holder.setdefault(w, []).append((cat, src))
+                    if catalog and (cat, src) != SHARED_CATALOG:
+                        competing.add(w)
             # (Not the game C's: it is never link-time optimised, so its windows find its constants.)
             if not target.startswith("game_"):
                 for size, pool in constant_pools(blob):
@@ -528,6 +565,9 @@ def audit() -> int:
     NONE: tuple[dict, dict, dict, set[str]] = ({}, {}, {}, set())
     scopes: list[tuple[str, list[tuple[int, int]] | None, tuple[dict, dict, dict, set[str]]]] = []
     part_texts: dict[str, tuple[str, Path]] = {}
+    catalog: dict[int, set[bytes]] = {}
+    competing: set[bytes] = set()
+    string_pools = []
     if both:
         image_map = build / ("xenogears.exe.map" if pe else "xenogears.map")
         if not image_map.is_file():
@@ -536,6 +576,26 @@ def audit() -> int:
         loaded = sorted((vma, vma + size) for _, size, vma, _, is_loaded in secs if is_loaded and vma)
         shared = engine_part.shared_data_ranges(map_text, loaded)
         shared_objs = [o for o in objs if o[3] == SHARED_TARGET]
+        if not pe:
+            # GNU ld pools the catalog's literals with a part's .rodata.str1.*. Its map gives the
+            # whole pool to that part, even the strings found only in the shared object. lld
+            # lists the pool as <internal>, outside all the parts.
+            for cat, src, obj, _ in shared_objs:
+                if (cat, src) == SHARED_CATALOG:
+                    for align, pool in constant_pools(obj.read_bytes(), strings=True):
+                        catalog.setdefault(align, set()).update(word for word in pool.split(b"\0") if len(word) >= n)
+            if catalog:
+                # The launcher is outside every scope. Its windows can rule out the catalog too.
+                for obj in (build / "CMakeFiles/xenogears.dir").rglob("engines.c.*"):
+                    if obj.suffix in (".o", ".obj"):
+                        blob = obj.read_bytes()
+                        competing.update(blob[i:i + n] for i in hits(blob, wanted, n))
+                parts = [part for part, *_ in engine_parts(build)]
+                for align in catalog:
+                    ranges = engine_part.input_ranges(
+                        map_text, lambda obj: obj == "<internal>" or any(engine_part.is_part(obj, p) for p in parts),
+                        loaded, section_name=f".rodata.str1.{align}")
+                    string_pools.extend((lo, hi, align) for lo, hi in ranges)
         for part, release, folder, engine in engine_parts(build):
             ranges = engine_part.part_ranges(map_text, part, loaded)
             its = [o for o in (objs if folder == build else objects(folder)) if o[3] != SHARED_TARGET]
@@ -546,7 +606,8 @@ def audit() -> int:
                 raise ValueError(f"the {engine} engine's part is not in {image_map.name}, or its objects are not in {folder}")
             if folder != build:
                 objs = objs + its
-            scopes.append((f"{part}, {release.upper()} release" if four else engine, ranges, evidence(folder, its)))
+            tag = ("j" if release == "jp" else "") + engine[0]
+            scopes.append((f"{part}, {release.upper()} release" if four else engine, ranges, evidence(folder, its, tag)))
             part_map = folder / f"engine-{engine}.o.map"
             # An ELF image's map names only the parts; their own maps place each input (xg-myq2r).
             if pe or (mapped_elf and part_map.is_file()):
@@ -570,7 +631,7 @@ def audit() -> int:
     starts = [s[0] for s in syms]
     longest = max((s[1] for s in syms), default=0)
 
-    def symbol_over(start: int, end: int) -> tuple[str, int] | None:
+    def symbol_over(start: int, end: int) -> tuple[str, int, bool, int] | None:
         """The executable's symbol that covers most of [start, end) (file offsets)."""
         for foff, size, vma, _, _ in secs:
             if foff <= start < foff + size:
@@ -579,10 +640,10 @@ def audit() -> int:
                 i = bisect.bisect_right(starts, lo) - 1
                 while i >= 0 and syms[i][0] > lo - longest:  # symbols that may reach into the run
                     i -= 1
-                for addr, sz, name in syms[max(i, 0):bisect.bisect_left(starts, hi)]:
+                for addr, sz, name, unique in syms[max(i, 0):bisect.bisect_left(starts, hi)]:
                     n_over = min(hi, addr + sz) - max(lo, addr)
                     if n_over > best_n:
-                        best, best_n = (name, sz), n_over
+                        best, best_n = (name, sz, unique, lo - addr), n_over
                 return best if best_n * 2 >= hi - lo else None
         return None
 
@@ -605,6 +666,25 @@ def audit() -> int:
                 stop = min(stop, ranges[at][0] - base)
         return -1, stop
 
+    def merged_catalog(start: int, end: int, sec, which: int) -> bool:
+        """A single complete literal in a matching pool, explained only by the shared catalog."""
+        if not string_pools or which == len(scopes) - 1 or sec is None or sec[3] != ".rodata":
+            return False
+        base = sec[2] - sec[0]
+        for low, high, align in string_pools:
+            lo, hi = low - base, high - base
+            if lo <= start < end < hi:
+                first = max(lo, data.rfind(b"\0", lo, start) + 1)
+                last = data.find(b"\0", start, hi)
+                if (last < end or (first + base) % align or data[first:last] not in catalog[align]
+                        or end - start < n or symbol_over(start, end)):
+                    return False
+                # The pool's nominal owner is arbitrary. Check every part and the other shared
+                # objects, and never use one catalog entry to explain two copies in the image.
+                return (data.count(data[first:last + 1], sec[0], sec[0] + sec[1]) == 1
+                        and not any(data[i:i + n] in competing for i in range(start, end - n + 1)))
+        return False
+
     def section_runs() -> Iterator[tuple[int, int, tuple | None, int]]:
         """Split at section, gap and scope boundaries before attribution and allowances."""
         for start, end in found:
@@ -617,6 +697,8 @@ def audit() -> int:
                 else:
                     stop = min(end, sec[0] + sec[1])
                 which, stop = scope_at(start, stop, sec)
+                if merged_catalog(start, stop, sec, which):
+                    which = len(scopes) - 1
                 yield start, stop, sec, which
                 start = stop
 
@@ -640,10 +722,20 @@ def audit() -> int:
             yield start, end, ("names", sec[3], "-")
             return
         sym = symbol_over(start, end)
-        if sym is not None and (sym[0], sym[1]) in defined:
-            cat, src = min(defined[(sym[0], sym[1])], key=lambda cs: (rank[cs[0]], cs[1]))
-            yield start, end, (cat, src, sym[0])
-            return
+        if sym is not None:
+            name, size, unique, offset = sym
+            candidates = defined.get((name, size, unique), ())
+            if both and name.endswith(PART_SUFFIXES):
+                candidates = [(cat, src, obj) for cat, src, obj in candidates
+                              if tagged_definition(obj, objdump, name, size, unique, offset, data[start:end])]
+                if not candidates:
+                    # A window elsewhere in the same object cannot establish the tagged definition.
+                    yield start, end, ("other", "no matching part definition", name)
+                    return
+            if candidates:
+                cat, src, _ = min(candidates, key=lambda cs: (rank[cs[0]], cs[1]))
+                yield start, end, (cat, src, name)
+                return
         # Bytes outside any symbol (merged strings and constants): each to the object that holds
         # the most of this run's windows among those holding a window over it.
         votes: dict[tuple[str, str], int] = {}

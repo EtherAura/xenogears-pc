@@ -30,7 +30,7 @@ static s32 pixel(const u16* row, s32 px, s32 under) {
 }
 
 static s32 drawLayer(OTag* ot, TILE* tiles, s32 used, s32 max, const u16* image, s32 stride, s32 end, s32 x, s32 y,
-                     s32 wideDx, s32 under) {
+                     s32 wideDx, s32 under, s32 skipHi) {
     TILE* above[ACROSS] = {0}; /* the last rectangle from each pixel: an equal run right below makes it a row higher */
     s32 row;
     s32 px;
@@ -69,18 +69,67 @@ static s32 drawLayer(OTag* ot, TILE* tiles, s32 used, s32 max, const u16* image,
             tiles[used].h = 1;
             pcTextureTextPrim(ot, &tiles[used]);
             pcWidePrim(&tiles[used], wideDx, 0);
+            if (skipHi) pcSkipHiPrim(&tiles[used]);
             used++;
         }
     }
     return used;
 }
 
+/* One host quad per name, status or digit. A full roster can exceed 64
+ * before DrawOTag consumes the list. Match the packet's 8-bit image pool. */
+enum { HUDTEXT_HOST_SLOTS = 256, HUDTEXT_HOST_MAX_W = 256 };
+static POLY_F4 hudTextHostQuads[HUDTEXT_HOST_SLOTS];
+static u32 hudTextHostNext;
+static unsigned long long hudTextHostRev;
+
+static int drawHostImage(OTag* ot, const u16* image, s32 stride, s32 end, s32 x, s32 y, s32 wideDx, int texClass) {
+    s32 w = end > HUDTEXT_HOST_MAX_W ? HUDTEXT_HOST_MAX_W : end;
+    s32 row, px, any = 0;
+    u32 slot;
+    u8 rgba[HUDTEXT_HOST_MAX_W * PC_HUDTEXT_ROWS * 4];
+    POLY_F4* q;
+
+    if (w <= 0) return 0;
+    for (row = 0; row < PC_HUDTEXT_ROWS && !any; row++) {
+        for (px = 0; px < w; px++) {
+            if (((image[row * stride + (px >> 2)] >> ((px & 3) * 4)) & 3) != 0) { any = 1; break; }
+        }
+    }
+    if (!any) return 0;
+    slot = hudTextHostNext++ & (HUDTEXT_HOST_SLOTS - 1);
+    for (row = 0; row < PC_HUDTEXT_ROWS; row++) {
+        for (px = 0; px < w; px++) {
+            s32 v = (image[row * stride + (px >> 2)] >> ((px & 3) * 4)) & 3;
+            u8* p = rgba + (row * w + px) * 4;
+            if (v == 0) {
+                p[0] = p[1] = p[2] = p[3] = 0;
+            } else {
+                u16 c = fontPalettes[v];
+                p[0] = colour(c, 0);
+                p[1] = colour(c, 5);
+                p[2] = colour(c, 10);
+                p[3] = 0xFF;
+            }
+        }
+    }
+    q = &hudTextHostQuads[slot];
+    setlen(q, 5);
+    setcode(q, 0x28);
+    setRGB0(q, 0x80, 0x80, 0x80);
+    setXYWH(q, x, y, w, PC_HUDTEXT_ROWS);
+    AddPrim(ot, q);
+    pcHostImagePrim(q, rgba, w, PC_HUDTEXT_ROWS, 1, texClass, wideDx, 0, ++hudTextHostRev);
+    return 1;
+}
+
 s32 pcHudTextDraw(OTag* ot, TILE* tiles, s32 used, s32 max, const u16* image, s32 stride, s32 width, s32 x, s32 y,
-                  s32 wideDx) {
+                  s32 wideDx, int texClass) {
     s32 end = width + 4 < stride * 4 ? width + 4 : stride * 4;
+    s32 useHost = pcPreLookSampled(texClass) && drawHostImage(ot, image, stride, end, x, y, wideDx, texClass);
 
     /* The letters are linked first, which puts them on top. The outline only where no letter is would come in more
      * than twice as many pieces, too many for a full Enemy info window in Japanese. */
-    used = drawLayer(ot, tiles, used, max, image, stride, end, x, y, wideDx, 0);
-    return drawLayer(ot, tiles, used, max, image, stride, end, x, y, wideDx, 1);
+    used = drawLayer(ot, tiles, used, max, image, stride, end, x, y, wideDx, 0, useHost);
+    return drawLayer(ot, tiles, used, max, image, stride, end, x, y, wideDx, 1, useHost);
 }

@@ -14,9 +14,11 @@ const char* spvUnpack(const uint32_t* pack, size_t packWords, uint32_t* out, siz
 
 /* This program's shaders. shaderWordsStart (main.c) begins to unpack them on a thread, beside the window's and the
  * driver's start; shaderWordsReady (vk.c gvkInit) waits until they are there, before the first one is made
- * (shaderModule), and is 0 when the pack is damaged, with a line in the log. A program that holds its shaders as
- * they are (without XG_PACK_SHADERS) has nothing to do. */
+ * (shaderModule). Concurrent callers share the wait. shaderWordsShutdown joins an outstanding thread even
+ * when the start ended before the GPU was ready. Plain shaders need none of this. */
+enum { SHADER_WORDS_DAMAGED, SHADER_WORDS_READY, SHADER_WORDS_NO_MEMORY };
 void shaderWordsStart(void);
-int shaderWordsReady(void);
+int shaderWordsReady(void); /* SHADER_WORDS_* above */
+void shaderWordsShutdown(void);
 
 #endif

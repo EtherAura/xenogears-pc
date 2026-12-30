@@ -658,14 +658,34 @@ static void cross3(const double a[3], const double b[3], double out[3]) {
     double r[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
     for (int k = 0; k < 3; k++) out[k] = r[k];
 }
-int pcFieldLookAtPrecise(MATRIX* m, double exactT[3], const VECTOR* eye, const VECTOR* at, const VECTOR* up) {
-    static int on = -1;
-    if (on < 0) on = envFlagOr("XG_PRECISE_CAMERA", 1);
-    if (!on) return 0;
+/* xg-jlq58: pcFieldCamAxis splits a native turn along a chord. Halfway
+ * in a steady L1/R1 turn the camera therefore pulls in by 1-cos(pi/64)
+ * and tilts down, then back out on the very next frame. Interpolate the
+ * two radii instead. Compute the correction from the follow step alone
+ * and apply it along the drawn heading, which may include a stick turn. */
+void pcFieldDrawOrbit(VECTOR* eye, const VECTOR* at, double dx, double dz, int k, int n) {
+    if (k <= 0 || k >= n || (dx == 0 && dz == 0)) return;
+    int mode = fieldSceneState.mB4_cameraInterpolationMode;
+    if (mode != 0 && mode != 2) return; /* scripted move */
+    double x = (double)fieldSceneState.m0_cameraEye.vx - fieldSceneState.m10_cameraAt.vx;
+    double z = (double)fieldSceneState.m0_cameraEye.vz - fieldSceneState.m10_cameraAt.vz;
+    double radius = hypot(x, z);
+    if (hypot(dx, dz) > radius / 4) return; /* a cut or a near-vertical view */
+    double f = (double)k / n;
+    double r0 = hypot(x - f * dx, z - f * dz);
+    double r1 = hypot(x + (1 - f) * dx, z + (1 - f) * dz);
+    double scale = ((1 - f) * r0 + f * r1) / radius;
+    double ex = at->vx + ((double)eye->vx - at->vx) * scale;
+    double ez = at->vz + ((double)eye->vz - at->vz) * scale;
+    if (ex < INT32_MIN || ex > INT32_MAX || ez < INT32_MIN || ez > INT32_MAX) return;
+    eye->vx = (s32)lround(ex);
+    eye->vz = (s32)lround(ez);
+}
+static int fieldBasis(double rows[3][3], double d[3], double e[3], const VECTOR* eye, const VECTOR* at, const VECTOR* up) {
     const s32* pe = &eye->vx;
     const s32* pa = &at->vx;
     const s32* pu = &up->vx;
-    double d[3], u[3], x[3], y[3], z[3], e[3];
+    double u[3], *x = rows[0], *y = rows[1], *z = rows[2];
     for (int k = 0; k < 3; k++) {
         d[k] = ((double)pa[k] - pe[k]) / 65536.0;
         u[k] = pu[k] >> 16;                    /* lookAtDivided's up, as it takes it */
@@ -678,16 +698,66 @@ int pcFieldLookAtPrecise(MATRIX* m, double exactT[3], const VECTOR* eye, const V
     if (!unit3(x, x)) return 0;
     cross3(z, x, y);
     if (!unit3(y, y)) return 0;
-    const double* rows[3] = {x, y, z};
+    return 1;
+}
+int pcFieldLookAtPrecise(MATRIX* m, double exactT[3], const VECTOR* eye, const VECTOR* at, const VECTOR* up) {
+    static int on = -1;
+    if (on < 0) on = envFlagOr("XG_PRECISE_CAMERA", 1);
+    double rows[3][3], d[3], e[3];
+    if (!on || !fieldBasis(rows, d, e, eye, at, up)) return 0;
     for (int r = 0; r < 3; r++)
         for (int c = 0; c < 3; c++) m->m[r][c] = (s16)lround(rows[r][c] * 4096);
     for (int r = 0; r < 3; r++) {
-        double t = 0;
-        for (int c = 0; c < 3; c++) t += m->m[r][c] * e[c];
-        exactT[r] = -t / 4096;
-        m->t[r] = (s32)lround(exactT[r]);
+        /* The 4.12 rotation's rounding error at the target moves the
+         * centre by a pixel at 4K during a steady turn (xg-jlq58).
+         * Cancel it in the precision offset alone. The integer matrix
+         * stays as before, including the translation from the eye. */
+        double t = 0, correction = 0;
+        for (int c = 0; c < 3; c++) {
+            double rotation = m->m[r][c] / 4096.0;
+            t -= rotation * e[c];
+            correction += (rows[r][c] - rotation) * d[c] * 3;
+        }
+        m->t[r] = (s32)lround(t);
+        exactT[r] = t + correction;
     }
     return 1;
+}
+
+/* On the first approach to Citan's house the camera turns smoothly, but
+ * distant points still move by uneven amounts. A point away from the view
+ * centre sees the 4.12 rounding of the rotation, and composing each model
+ * drops another fraction from its translation. Retain both for ordinary
+ * field geometry. A rotated, scaled or otherwise special projection keeps
+ * the camera's translation correction alone. */
+int pcFieldObjectView(double view[3][4], const MATRIX* world, const VECTOR* eye, const VECTOR* at, const VECTOR* up) {
+    double rows[3][3], d[3], e[3];
+    if (!fieldBasis(rows, d, e, eye, at, up)) return 0;
+    for (int r = 0; r < 3; r++) {
+        double t = 0;
+        view[r][3] = 0;
+        for (int c = 0; c < 3; c++) {
+            long q = lround(rows[r][c] * 4096);
+            if (world->m[r][c] != 3 * q) return 0;
+            t -= q * e[c] / 4096;
+            view[r][c] = rows[r][c] * 3;
+            view[r][3] -= rows[r][c] * e[c];
+        }
+        if (world->t[r] != lround(t)) return 0;
+    }
+    return 1;
+}
+void pcFieldObjectDelta(double delta[3][4], const double view[3][4], const MATRIX* object, const MATRIX* projected) {
+    for (int r = 0; r < 3; r++) {
+        /* gte_CompMatrix reads the low half of each translation as signed. */
+        delta[r][3] = view[r][3] - projected->t[r];
+        for (int k = 0; k < 3; k++) delta[r][3] += view[r][k] * (s16)object->t[k];
+        for (int c = 0; c < 3; c++) {
+            double m = -projected->m[r][c];
+            for (int k = 0; k < 3; k++) m += view[r][k] * object->m[k][c];
+            delta[r][c] = m / 4096;
+        }
+    }
 }
 
 /* ---- the world map (xg-ugy.5) -------------------------------------------------------------

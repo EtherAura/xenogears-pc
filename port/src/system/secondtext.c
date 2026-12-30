@@ -19,6 +19,7 @@
 #include "settings.h"
 #include "l10n.h"
 #include "gametext.h"
+#include "gametext_live.h"
 #include "hw.h"
 #include "netplay.h"
 #include "photo.h"
@@ -327,11 +328,21 @@ int secondTextReady(void) {
     return available() && secondTextFind(w) > 0;
 }
 
+/* Standalone control tests can link without the game's printer. */
+extern void gtLiveSwap(const void*, int, int, const char*, const char*) __attribute__((weak));
+
 static void swapLanguages(void) {
-    if (!gameTextSwapLanguage(secondTextSource())) {
+    /* Capture window identities before the setting change. The swap
+     * releases the previous text_second string, even on the way back. */
+    SecondWindow windows[SECOND_WINDOWS];
+    int count = gtLiveSwap ? secondTextFind(windows) : 0;
+    char source[80];
+    if (SDL_strlcpy(source, secondTextSource(), sizeof source) >= sizeof source || !gameTextSwapLanguage(source)) {
         presentNotice(N_("Language settings are locked"));
         return;
     }
+    for (int i = 0; i < count; i++)
+        gtLiveSwap(windows[i].text, windows[i].table, windows[i].line, source, settingsGet("text_second"));
     char name[200];
     uiTextLanguageName(name, sizeof name);
     presentNoticeValue(N_("Game text: %s"), name, NULL);
@@ -496,17 +507,11 @@ static int keep(int slot, SecondPages* pages) {
     return 1;
 }
 
-/* The game's pages where the window has the room. Else all of it in smaller letters, where that saves every turn, or
- * a word from being cut. */
 static int makePages(const SecondLine* line, SecondView* v, int small) {
     const SecondWindow* w = &v->window;
     const int keep = w->choice > 0 ? w->choice + w->under : 0;
-    if (!gtPagesMakeChoices(line, w->units, w->rows, keep, &v->pages)) return 0;
-    const int cut = v->pages.cut;
-    if (!small || w->boxless || (cut == 0 && gtPagesTurned(&v->pages) == 0)) return 1;
-    v->small = gtPagesMakeChoices(line, w->units * 3 / 2, w->rows * 3 / 2, keep, &v->pages) && v->pages.cut == 0 &&
-               (cut > 0 || gtPagesTurned(&v->pages) == 0);
-    return v->small || gtPagesMakeChoices(line, w->units, w->rows, keep, &v->pages);
+    if (small && !w->boxless) return gtPagesFit(line, w->units, w->rows, keep, &v->pages);
+    return gtPagesMakeChoices(line, w->units, w->rows, keep, &v->pages);
 }
 
 /* setupMultiChoiceColor's, by which the printer multiplies the chosen line. */

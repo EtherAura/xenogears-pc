@@ -23,19 +23,23 @@ static SecondPage pages[MAX_PLACES];
 typedef struct {
     uint16_t item;
     uint8_t width, blank;
+    uint16_t outline; /* pixel plus one for a tucked-in closing sign */
 } Letter;
 static Letter letters[MAX_PLACES];
 
 typedef struct {
     const SecondItem* items;
-    int width, rows;
+    int width, rows, count;
+    int repair; /* full-size output (including TV filters) also gets marks */
     int keepFrom;  /* item index from which line breaks stay (choice answers) */
     int placed, pages, waits;
     int open;      /* a page is being filled */
     int continued; /* it goes on from a full one */
     int ink;       /* letters with ink on it */
     int gapLatin, gapJapanese; /* blanks since the last ink: counted once more ink follows */
-    int cut;       /* words */
+    int cut;       /* rows with no normal break */
+    int split;     /* breaks between letters of a word */
+    int small;     /* retry at two thirds, with hyphens if still too long */
 } Setter;
 
 static int blank(const SecondItem* it) {
@@ -117,6 +121,7 @@ static SecondPage* newRow(Setter* s, int inked) {
     if (!s->open) {
         if (s->continued && !inked) return NULL; /* the gap between two lines is the page turn's */
         pages[s->pages] = (SecondPage){.first = (uint16_t)s->placed, .waits = (uint16_t)s->waits};
+        pages[s->pages].small = (uint8_t)s->small;
         s->open = 1;
         s->ink = s->gapLatin = s->gapJapanese = 0;
     }
@@ -141,12 +146,94 @@ static void placeRow(Setter* s, int from, int to, int x) {
             s->gapLatin = s->gapJapanese = 0;
             s->ink++;
         }
-        if (it != NULL && x + l->width <= s->width) {
-            places[s->placed++] = (SecondPlace){l->item, (uint8_t)(page->rows - 1), (uint8_t)x};
+        if (it != NULL && (l->outline || x + l->width <= s->width)) {
+            int at = l->outline ? (l->outline - 1) / 4 : x;
+            places[s->placed++] = (SecondPlace){l->item, (uint8_t)(page->rows - 1), (uint8_t)at, 0,
+                                                l->outline ? l->outline - at * 4 : 0};
             page->count++;
         }
         x += l->width;
     }
+}
+
+/* Reflow can join "word-\nnext" across a newline and one alignment
+ * blank. Check the neighbours on the joined line, never beyond it. */
+static int wordDash(const Setter* s, int i, int count) {
+    return i > 0 && i + 1 < count && !letters[i - 1].blank && !letters[i].blank && !letters[i + 1].blank &&
+           gtWordKind(&s->items[letters[i].item]) == GT_DASH &&
+           gtWordPart(s->items, s->count, letters[i - 1].item) &&
+           gtWordPart(s->items, s->count, letters[i + 1].item);
+}
+
+static int brokenAt(const Setter* s, int i, int count) {
+    if (wordDash(s, i, count)) return 1;
+    return !letters[i - 1].blank && !letters[i].blank && letters[i - 1].item + 1 == letters[i].item &&
+           gtWordBreak(s->items, s->count, letters[i].item);
+}
+
+/* Use only the empty space around the glyphs. The outer outlines
+ * can touch as in the proportional printer. No stroke is cut. */
+static int tuck(const Setter* s, int first, int to, int x, int reserve) {
+    int letter = 0;
+    if (to - first > SECOND_PAGE_WIDTH) return 0;
+    int positions[SECOND_PAGE_WIDTH], right = s->width * 4 - 1 - reserve;
+    for (int i = to; i-- > first;) {
+        const SecondItem* it = &s->items[letters[i].item];
+        int a, b;
+        if (!gtGlyphInk(it->rows, &a, &b)) return 0;
+        letter |= gtWordKind(it) == GT_LETTER;
+        x -= letters[i].width;
+        right -= b - a + 2;
+        if (right > x * 4 + a) right = x * 4 + a;
+        positions[i - first] = right;
+    }
+    if (!letter || right < x * 4) return 0;
+    for (int i = first; i < to; i++) letters[i].outline = positions[i - first] + 1;
+    return to;
+}
+
+/* On a page already being set smaller, a word can now fit but leave
+ * just its closing signs for a row of their own. */
+static int withClosingSigns(const Setter* s, int first, int end, int count, int x) {
+    int to = end;
+    while (to < count && !letters[to].blank) {
+        int kind = gtWordKind(&s->items[letters[to].item]);
+        if (kind != GT_SIGN && kind != GT_JOIN) return 0;
+        x += letters[to++].width;
+    }
+    return tuck(s, first, to, x, 0);
+}
+
+/* Prefer a hyphen within the word. A leading dash is not one. */
+static int splitWord(const Setter* s, int first, int end, int count, int x, int* mark) {
+    for (int i = end; i > first + 1; i--) {
+        if (wordDash(s, i - 1, count)) return i;
+    }
+    if (end <= first || !brokenAt(s, end, count)) return end;
+    int used = x;
+    for (int i = end; i > first; x -= letters[--i].width) {
+        int j = letters[i].item;
+        if (x + 2 <= s->width && gtWordMark(s->items, s->count, j)) {
+            *mark = 1;
+            return i;
+        }
+        if (!brokenAt(s, i, count) && i > first + 1) return i;
+    }
+    /* A quote and the first letter or an apostrophe and both of
+     * its neighbours may fill a very narrow window. Try their ink
+     * widths before giving up on a legal break. */
+    for (int i = end; i <= count && i - first <= SECOND_PAGE_WIDTH; i++) {
+        if (i == count || !brokenAt(s, i, count)) {
+            if (tuck(s, first, i, used, 0)) return i;
+            break;
+        }
+        if (gtWordMark(s->items, s->count, letters[i].item) && tuck(s, first, i, used, 4)) {
+            *mark = 2;
+            return i;
+        }
+        used += letters[i].width;
+    }
+    return end;
 }
 
 /* letters[0..count): one line of the text, broken where it is too long. */
@@ -156,28 +243,43 @@ static void setLine(Setter* s, int count) {
     if (blanks < 2 || in > s->width / 3) in = 0;
     do {
         const int from = start > 0 ? in : 0;
-        int x = from, end = start, inked = 0;
+        int x = from, end = start, inked = 0, mark = 0;
         while (end < count && x + letters[end].width <= s->width) x += letters[end++].width;
         if (end < count && !letters[end].blank) {
             int cut = end;
-            while (cut > start && !breaks(s, cut)) cut--;
+            while (cut > start && (!breaks(s, cut) || (s->repair && brokenAt(s, cut, count)))) cut--;
             for (int i = start; i < cut; i++) inked |= !letters[i].blank;
             if (inked) end = cut;
-            else s->cut++; /* one word fills the line */
+            else { /* one word fills the line */
+                if (s->repair) {
+                    /* Drop alignment blanks before splitting the first word.
+                     * A choice needs its indent for the hand. */
+                    if ((cut > start || from) && letters[cut].item < s->keepFrom) {
+                        start = cut;
+                        in = 0;
+                        continue;
+                    }
+                    int to = s->small ? withClosingSigns(s, cut, end, count, x) : 0;
+                    end = to ? to : splitWord(s, cut, end, count, x, &mark);
+                }
+                s->cut++;
+            }
         }
+        if (end > start && end < count && brokenAt(s, end, count)) s->split++;
         int shown = end;
         if (end < count) { /* the blanks at the break go */
             while (shown > start && letters[shown - 1].blank) shown--;
             while (end < count && letters[end].blank) end++;
         }
         placeRow(s, start, shown, from);
+        if (mark) places[s->placed - 1].hyphen = (uint8_t)mark;
         start = end;
     } while (start < count);
 }
 
 static int gather(const Setter* s, int from, int to, int count) {
     for (int i = from; i < to; i++) {
-        letters[count++] = (Letter){(uint16_t)i, s->items[i].width, (uint8_t)blank(&s->items[i])};
+        letters[count++] = (Letter){(uint16_t)i, s->items[i].width, (uint8_t)blank(&s->items[i]), 0};
     }
     return count;
 }
@@ -232,14 +334,14 @@ static void setParagraph(Setter* s, int from, int to) {
             count = 0;
         } else if (!letters[count - 1].blank && !hyphen(s, i, end) && !japanese(&s->items[end - 1]) &&
                    !japanese(&s->items[next])) {
-            letters[count++] = (Letter){JOINT, 2, 1};
+            letters[count++] = (Letter){JOINT, 2, 1, 0};
         }
         i = next ? next - 1 : end;
     }
     endPage(s);
 }
 
-int gtPagesMakeChoices(const SecondLine* line, int width, int rows, int keepLines, SecondPages* out) {
+static int make(const SecondLine* line, int width, int rows, int keepLines, int retry, SecondPages* out) {
     *out = (SecondPages){.line = line, .places = places, .pages = pages};
     if (line == NULL || line->items == NULL || line->count <= 0 || line->count > MAX_PLACES || width < 3 || rows < 1) {
         return 0;
@@ -260,20 +362,60 @@ int gtPagesMakeChoices(const SecondLine* line, int width, int rows, int keepLine
             }
         }
     }
-    Setter s = {.items = line->items, .width = width, .rows = rows, .keepFrom = keepFrom};
+    Setter s = {.items = line->items, .count = line->count, .width = width, .rows = rows, .keepFrom = keepFrom};
     words = wordsOf(line);
+    out->width = width;
     int from = 0;
     for (int i = 0; i <= line->count; i++) {
         if (i < line->count && line->items[i].kind != SECOND_WAIT && line->items[i].kind != SECOND_CLOSE) continue;
+        Setter before = s;
         setParagraph(&s, from, i);
+        if (retry && !line->unspaced && s.split > before.split) {
+            /* Only the text between these two waits needs resetting.
+             * An odd window ends halfway through a small unit. The other
+             * half and the outline fit in the window's margins. */
+            s = before;
+            s.repair = 1;
+            s.small = retry == 2;
+            s.width = s.small ? (width * 3 + 1) / 2 : width;
+            s.rows = s.small ? rows * 3 / 2 : rows;
+            if (s.width > SECOND_PAGE_WIDTH) s.width = SECOND_PAGE_WIDTH;
+            if (s.rows > SECOND_PAGE_ROWS) s.rows = SECOND_PAGE_ROWS;
+            out->width = s.width;
+            setParagraph(&s, from, i);
+            s.width = width;
+            s.rows = rows;
+            s.small = s.repair = 0;
+        }
         s.waits += i < line->count;
         from = i + 1;
     }
     out->count = s.pages;
     out->waits = s.waits;
-    out->width = width;
     out->cut = s.cut;
+    out->split = !line->unspaced && s.split;
     return s.pages;
+}
+
+int gtPagesMakeChoices(const SecondLine* line, int width, int rows, int keepLines, SecondPages* out) {
+    return make(line, width, rows, keepLines, 1, out);
+}
+
+/* Keep both successful layouts: the game's size, or the smaller one
+ * when it saves every turn or every cut. Only if a word still breaks
+ * do we retry each of the text's pages independently. */
+int gtPagesFit(const SecondLine* line, int width, int rows, int keepLines, SecondPages* out) {
+    if (!make(line, width, rows, keepLines, 0, out)) return 0;
+    int cut = out->cut, split = out->split;
+    width = out->width;
+    if (rows > SECOND_PAGE_ROWS) rows = SECOND_PAGE_ROWS;
+    if (!cut && !split && !gtPagesTurned(out)) return out->count;
+    if (make(line, width * 3 / 2, rows * 3 / 2, keepLines, 0, out) && !out->cut && !out->split &&
+        (cut || !gtPagesTurned(out))) {
+        for (int i = 0; i < out->count; i++) pages[i].small = 1;
+        return out->count;
+    }
+    return make(line, width, rows, keepLines, split ? 2 : 0, out);
 }
 
 int gtPagesMake(const SecondLine* line, int width, int rows, SecondPages* out) {
@@ -330,10 +472,22 @@ int gtPagesDraw(const SecondPages* p, int page, BacklogEntry* out) {
             const SecondItem* it = &p->line->items[at->item];
             int x = at->x * 4, first, last;
             /* as the printer: a letter clears its three units, then or's its body and outline in */
-            gtClearColumns(image, STRIDE / 4, 0, x, x + 11);
+            if (!at->outline) gtClearColumns(image, STRIDE / 4, 0, x, x + 11);
             if (!gtGlyphInk(it->rows, &first, &last)) continue;
+            if (at->outline) x += at->outline - 1 - first;
             gtDrawGlyph(image, STRIDE / 4, 0, x + first, it->rows, first, last, NULL);
             if (x + last + 3 > out->width) out->width = x + last + 3;
+            if (at->hyphen == 2) {
+                static const uint16_t shortDash[11] = {[5] = 0x70};
+                gtDrawGlyph(image, STRIDE / 4, 0, x + last + 2, shortDash, 1, 3, NULL);
+                if (x + last + 7 > out->width) out->width = x + last + 7;
+            } else if (at->hyphen) {
+                static const uint16_t dash[11] = {[5] = 0x7C};
+                x += it->width * 4;
+                gtClearColumns(image, STRIDE / 4, 0, x, x + 11);
+                gtDrawGlyph(image, STRIDE / 4, 0, x + 1, dash, 1, 5, NULL);
+                if (x + 8 > out->width) out->width = x + 8;
+            }
         }
         uint8_t* to = pixels + row * BACKLOG_LINE * STRIDE;
         for (int i = 0; i < BACKLOG_LINE * STRIDE; i++) to[i] = (uint8_t)(image[i / 4] >> ((i & 3) * 4) & 3);

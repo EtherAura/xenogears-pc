@@ -2,7 +2,7 @@
  * The touch pad (system/touch.c; xg-mrj.3.8, xg-mrj.3.20): a PS1 pad drawn
  * over the game for a touchscreen, its presses ORed into port 1 as the
  * keyboard's are, with a menu button (F1) and a row of the hotkeys' functions
- * (F2-F9 and, with Photo mode on, P). It shows over the settings menu too,
+ * (F2-F9, Photo mode and optional Fast forward). It shows over the settings menu too,
  * and moves about it as a controller does (touch.c).
  *
  *   touch_pad=auto|on|off   (settings.ini; XG_TOUCH_PAD) auto: shown from a
@@ -20,6 +20,10 @@
  *   touch_pad_size=N        60..140 percent (default 100); a pad that would
  *                           not fit the screen at that size is drawn at the
  *                           largest that does
+ *   touch_buttons=0123456789   Cross, Circle, Square, Triangle, L1, L2, R1,
+ *                              R2, Select, Start. A dash hides a position.
+ *   touch_shortcuts=012345678- Save, Load, Slot, Disc, Aspect, Scale, Filter,
+ *                              Fill, Photo, Fast forward (hidden by default)
  *
  * XG_TOUCH_SCRIPT=file: lines "<vblank> down|move|up <finger> <x> <y>" (x, y
  * from 0 to 1 across the window), through the same path as the system's
@@ -65,7 +69,8 @@ enum TouchControlKind {
 };
 
 typedef struct {
-    int kind;
+    int kind;       /* physical position, shape and gesture */
+    int action;     /* assigned PS1 button, or kind for a fixed control */
     int hotkey;
     float x, y;     /* centre, in the window's pixels */
     float w, h;     /* full size (a circle: w == h, the diameter) */
@@ -103,6 +108,12 @@ int touchControls(TouchControl* out, int max, float w, float h);
 /* A stick's reach, in the same pixels: how far from its centre its cap goes. */
 float touchStickTravel(const TouchControl* stick);
 float touchOpacity(void);
+/* Button positions run from Cross to Start. Shortcut positions run from Save to Fast forward.
+ * A slot contains an action of its own row, numbered from zero, or -1 to hide it. */
+enum { TOUCH_BUTTON_SLOTS = TOUCH_START - TOUCH_CROSS + 1, TOUCH_SHORTCUT_SLOTS = 10 };
+int touchAssignment(int shortcuts, int slot);
+void touchAssign(int shortcuts, int slot, int action);
+void touchResetAssignments(void);
 const char* touchHotkeyLabel(int hotkey); /* NULL past the last */
 
 /* The settings menu's rows (Controls). */

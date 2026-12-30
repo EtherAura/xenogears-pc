@@ -2,14 +2,13 @@ English | [日本語](bugfixes-ja.md)
 
 # Bug fixes
 
-**F1 → Gameplay → Original-game bug fixes** corrects bugs of the original
-game, on the US and Japanese discs. It is off by default: off, every one of
-them behaves as on the PlayStation. The **Boss camera fix** is a separate
-switch, on by default.
+Both engines always prevent a camera stall during one late-game boss fight
+on US and Japanese discs. You can turn the other fixes on or off under
+**F1 → Gameplay → Fixes → Original-game bug fixes**. This setting starts off.
 
-Each bug was reproduced first, in the original game or in its own code as the
-port runs it, and each fix is written for the port; no patch from another
-project is applied. A fix marked US or Japanese is a bug of that release only.
+Each bug was first reproduced in the original game or in its code running
+in the port. Each fix was written for the port. No patches from other
+projects are used. A fix marked US or Japanese applies only to that release.
 
 ## Battles
 
@@ -26,9 +25,10 @@ project is applied. A fix marked US or Japanese is a bug of that release only.
 - **Gear accessories in a Gear shop.** Opening the shop's Parts menu no longer
   drops the Ether amplification a Gear gets from its accessories: the shop's
   total shows it and battles use it.
-- **The first Deus attack** (**Boss camera fix**). The battle could stall
-  during one attack, its camera waiting for a move that never came. The
-  pending move now finishes first. Only that encounter's camera changes.
+- **The first battle with Deus** (always on). The battle could stall while
+  an attack waited for the camera to finish moving. The camera now finishes
+  that move before the attack takes control of it. Only the camera in this
+  encounter changes.
 - **Back to the field after Call Gear** (Japanese). On a map where Gears can
   walk, a battle begun on foot in which somebody called a Gear could end in a
   freeze: the field waited for a step of the walk that the Gear doesn't have.

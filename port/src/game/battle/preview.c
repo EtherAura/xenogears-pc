@@ -18,7 +18,9 @@ extern s32 fieldDrawEnvsInitialized;
 extern u16 abilityAnimationTable0[], abilityAnimationTable1[];
 extern s32 battlePartyFileMapping[][2];
 extern s8 battleDebugSelectorGearMapping[16], battleDebugSelectorOmniGearMapping[16];
-extern u8 drawBattleMode1Disabled;
+extern u8 drawBattleMode1Disabled, renderBattleSceneDisabled, battleMechaVar5;
+extern u8 battleCameraControlSpriteActiveCount;
+extern s32 battleRenderCount;
 extern s16 startJumpAnimationVar2;
 extern s32 allocateJumpAnimationStructVar0;
 extern sJumpAnimationControlStruct *jumpAnimationControlStruct;
@@ -33,27 +35,43 @@ struct XgSandbox;
 struct XgSandbox *xgSandboxCurrent(void);
 
 static s32 previewLoading, previewOwned, previewActor, previewFull, previewAbility = -1;
-static u8 previewVisibility[32];
+static u8 previewHidden[32], previewDrawGears;
 static void (*previewCapture)(void *, s32, s32);
 static void *previewCaptureData;
 void battlePreviewCapture(void (*capture)(void *, s32, s32), void *data) {
     previewCapture = capture;
     previewCaptureData = data;
 }
+static s32 previewSpriteOnly(void) {
+    return !previewFull && previewActor >= 0 && previewActor < 11 &&
+           !battleBssBlock.m4_visualEntities[previewActor].m4_isGear;
+}
 void battlePreviewBeginFrame(void) {
     s32 i;
     if (xgSandboxCurrent() == NULL)
         return;
-    if (previewOwned && !previewFull)
+    /* startJumpAnimation renders directly. A sprite can also enable Gear
+     * drawing just before another render inside this one. Hide the draw on
+     * every entry, keeping the outer setting and the summon animation. */
+    if (previewOwned && previewSpriteOnly()) {
+        if (battleRenderCount == 0)
+            previewDrawGears = battleMechaVar5;
+        battleMechaVar5 = 0;
+    } else if (previewOwned && !previewFull) {
         for (i = 0; i < 32; i++)
-            if (i != previewActor && battleMechas[i])
+            if (i != previewActor && battleMechas[i] && battleMechas[i]->m34_visible) {
+                previewHidden[i] = battleMechas[i]->m34_visible;
                 battleMechas[i]->m34_visible = 0;
+            }
+    }
     if (previewCapture)
         previewCapture(previewCaptureData, 0, 0);
 }
 void battlePreviewEndFrame(void) {
     if (xgSandboxCurrent() == NULL)
         return;
+    if (previewOwned && previewSpriteOnly())
+        battleMechaVar5 = battleRenderCount == 1 ? previewDrawGears : 0;
     if (previewCapture && battleBssBlock.m8C50_currentRenderStruct != NULL)
         previewCapture(previewCaptureData, 1, battleBssBlock.m8C50_currentRenderStruct->m0_drawEnv.ofs[1]);
 }
@@ -165,8 +183,7 @@ s32 battlePreviewStart(s32 character, s32 arena, s32 enemySet, s32 gear) {
     previewLoading = 1;
     battleMain();
     previewLoading = 0;
-    for (i = 0; i < 32; i++)
-        previewVisibility[i] = battleMechas[i] ? battleMechas[i]->m34_visible : 0;
+    __builtin_memset(previewHidden, 0, sizeof(previewHidden));
     previewOwned = 1;
     previewActor = previewFull = 0;
     drawBattleMode1Disabled = 1;
@@ -224,10 +241,13 @@ s32 battlePreviewPresentation(s32 slot, s32 full) {
         return 0;
     previewActor = slot;
     previewFull = full;
-    if (full)
-        for (i = 0; i < 32; i++)
-            if (battleMechas[i])
-                battleMechas[i]->m34_visible = previewVisibility[i];
+    /* Undo only the viewer's hides. A Gear summoned after startup needs
+     * its own visibility bit for animation events, even when actors change. */
+    for (i = 0; i < 32; i++) {
+        if (previewHidden[i] && battleMechas[i])
+            battleMechas[i]->m34_visible = previewHidden[i];
+        previewHidden[i] = 0;
+    }
     drawBattleMode1Disabled = !full;
     return 1;
 }
@@ -349,11 +369,16 @@ s32 battlePreviewActive(void) {
     return jumpAnimationControlStruct != NULL;
 }
 
-s32 battlePreviewFrame(void) {
-    if (!previewFull && previewActor >= 0 && previewActor < 32)
+void battlePreviewFrame(s32 countOnly) {
+    if (countOnly) {
+        battleMechaVar5 = 0;
+        renderBattleSceneDisabled = 1;
+    }
+    /* Recentring sets camera mode 1, deleting any running camera sprites.
+     * Their scripts also drive effects the attack waits for. */
+    if (!previewFull && !battleCameraControlSpriteActiveCount && previewActor >= 0 && previewActor < 32)
         setCameraVisibleEntities(1 << previewActor);
     battleRender();
-    return battleBssBlock.m8C50_currentRenderStruct->m0_drawEnv.ofs[1];
 }
 
 void battlePreviewDump(void) {

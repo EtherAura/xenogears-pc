@@ -388,6 +388,10 @@ void interpolationPoseDraw(const HiVertex* v, int n, int wide, int dx, int dy, c
                            const TextureSample* sample) {
     (void)v, (void)n, (void)wide, (void)dx, (void)dy, (void)palette, (void)sample;
 }
+void interpolationSampleDraw(const HiVertex* v, int n, int kind, int wide, int dx, int dy,
+                             const DecodedTexture* palette, const TextureSample* sample) {
+    (void)v, (void)n, (void)kind, (void)wide, (void)dx, (void)dy, (void)palette, (void)sample;
+}
 int interpCaptureRect(const HiVertex* v, VRect* rect) { return (void)rect, v == NULL; }
 int interpCaptureSteps(const HiVertex* v, const int32_t* rows, VRect box, uint32_t* map, int n, int* overlap) {
     (void)rows, (void)box, (void)map, (void)n, (void)overlap;
@@ -433,6 +437,7 @@ const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, un
     return &gpuSteps[step - 1];
 }
 int textureFilter(int kind) { return (void)kind, 0; }
+int textureTurnPortraitFilter(void) { return 0; }
 int textureInterfaceFilter(void) { return 0; }
 int textureHudScale(int kind) { return (void)kind, 0; }
 int textureUsePack(int kind) { return (void)kind, 0; }

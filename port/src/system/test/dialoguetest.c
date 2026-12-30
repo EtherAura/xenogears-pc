@@ -37,6 +37,19 @@ static int netplayHoldTerms(void) {
     static NpSession host, joiner;
     static const int selections[] = {0, 1, 5, 6, 7, 8};
     CHECK(!pcVersusPartyRulesSetting());
+    /* Keep the retired camera switch in its original wire position. A
+     * legacy profile cannot send Off, and a peer cannot negotiate it. */
+    settingsSetInt("deus_camera_fix", 0);
+    npTestCollectSettings(&host);
+    npTestCollectSettings(&joiner);
+    CHECK(host.terms.settings[2] == 1);
+    host.terms.settings[2] = 0;
+    uint8_t disabled[NP_PACKET];
+    NpTerms rejected = {0};
+    int pageIndex;
+    npPutSettings(&host, disabled, 0, 0);
+    CHECK(!npGetSettings(&joiner, disabled, &rejected, &pageIndex));
+    settingsUnset("deus_camera_fix");
     for (size_t i = 0; i < sizeof selections / sizeof selections[0]; i++) {
         int selected = selections[i];
         settingsSetInt("text_hold_fast", selected);

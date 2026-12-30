@@ -1007,13 +1007,19 @@ class FourPartGates(StandInBuilds):
         self.assertEqual(self.gates("four-part"), [self.LINKED])
         self.assertEqual(self.cmakes(), [self.CONFIGURE, self.BUILD, self.BUILD])
 
-    def test_an_old_default_build_is_made_position_independent_once(self):
-        for pie in ("", "XG_PIE:BOOL=OFF\n"):
-            with self.subTest(pie=pie):
-                self.cache(self.FOLDER, self.OLD_CACHE + pie)
+    def test_an_old_default_build_is_configured_again_once(self):
+        # not position-independent, or its shaders packed (no such option in the cache: as the platform has it)
+        pie, plain = "XG_PIE:BOOL=ON\n", "XG_PACK_SHADERS:BOOL=OFF\n"
+        for old in ("", "XG_PIE:BOOL=OFF\n", plain, "XG_PIE:BOOL=OFF\n" + plain,
+                    pie, pie + "XG_PACK_SHADERS:BOOL=ON\n"):
+            with self.subTest(old=old):
+                self.cache(self.FOLDER, self.OLD_CACHE + old)
                 self.assertEqual(self.gates("four-part"), [self.LINKED])
                 self.assertEqual(self.gates(self.COMPAT), [self.LINKED, self.CHECKED])
                 self.assertEqual(self.cmakes(), [self.CONFIGURE, self.BUILD, self.BUILD])
+        self.cache(self.FOLDER, self.OLD_CACHE + pie + plain)
+        self.assertEqual(self.gates("four-part"), [self.LINKED])
+        self.assertEqual(self.cmakes(), [self.BUILD])
 
     def test_a_failed_reconfigure_does_not_build_from_the_old_cache(self):
         self.cache(self.FOLDER, self.OLD_CACHE)

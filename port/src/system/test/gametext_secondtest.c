@@ -283,6 +283,7 @@ static int readings(void) {
     for (int i = 0; i < IMAGES; i++) {
         CHECK(gameTextSecondLine(names[i], 1, 0, 0, NULL, &line));
         CHECK(line.reason == SECOND_OK && line.count == 6);
+        CHECK(line.unspaced == !strcmp(gtImageRegion(&images[i]), "JP"));
         CHECK(glyph(line.items, i, 0x11 + i));
         CHECK(line.items[1].kind == SECOND_NEWLINE);
         CHECK(glyph(line.items + 2, i, LEAD));
@@ -400,7 +401,7 @@ static int makePacks(void) {
             put16(own + 14 + 22 * g + row * 2, rowBits(OWN, 0x10 + g, row));
     CHECK(packFile("ink", "font.bin", own, sizeof own));
     CHECK(packText("ink", "font.map", "0 A\n1 U+00E9\n2 <\n3 >\n4 @\n"));
-    CHECK(packText("ink", "pack.ini", "release=" OTHER_REGION "\nfont=pack\n"));
+    CHECK(packText("ink", "pack.ini", "language=fr\nrelease=" OTHER_REGION "\nfont=pack\n"));
     CHECK(packText("ink", "field.txt",
                    "@@ field/1/0/0\nAéC" FOREIGN "<lt><gt><at><g:8>\n<wait>\n<wait><box><close>C\n"
                    "@@ field/1/0/1\n<str 0 0><weapon 0><b24 0><b25 0><ref><button 0><button 1><str 4 0>\n"
@@ -442,7 +443,7 @@ static int packReadings(void) {
     CHECK(gameTextSecondLine("pack:test", 1, 0, 0, NULL, &line) && line.count == 3);
     CHECK(cfg.source[GT_DIALOGUE] == GT_SOURCE_OTHER);
     CHECK(gameTextSecondLine("pack:ink", 1, 0, 0, NULL, &line));
-    CHECK(line.reason == SECOND_OK && line.count == 13);
+    CHECK(line.reason == SECOND_OK && line.count == 13 && !line.unspaced);
     CHECK(picture(line.items, OWN, 0x10, 'A')); /* even though both releases have it */
     CHECK(picture(line.items + 1, OWN, 0x11, 0xE9));
     CHECK(glyph(line.items + 2, DISC, 0x10 + gtUnicodeGlyph(THIS_REGION, 'C', NULL)));
@@ -884,6 +885,10 @@ static int printerNotes(void) {
     state.used = 0;
     gametextStateIo(&state);
     CHECK(gameTextLineAt(twin, &table) == -1); /* the first one is open again, the newest note is the second's */
+    /* The saved text is enough to lay out the words again, even though
+     * we cannot say which twin the script picked. */
+    CHECK(gtLiveWindowLine(NULL, twin, &table) == 0 && table == SECOND_PLACE);
+    CHECK(gameTextLineAt(twin, &table) == -1);
     gameTextNotesBack();
     CHECK(gameTextLineAt(twin, &table) == 0);
     cfg.source[category] = source;

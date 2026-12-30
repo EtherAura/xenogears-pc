@@ -128,6 +128,9 @@ static void testGoldBranch(void) {
     }
 }
 
+static int pickups;
+void pcRumblePickup(void) { pickups++; }
+
 static void testGoldWrites(void) {
     static const struct {
         void (*run)(void);
@@ -136,6 +139,8 @@ static void testGoldWrites(void) {
         s32 gold;
         s32 expectedGold;
     } cases[] = {
+        { OP_ADD_GOLD, 0x8F, 0x8000, 123, 123 },
+        { OP_ADD_GOLD, 0x8F, 0x8001, 9999999, 9999999 },
         { OP_ADD_GOLD, 0x8F, 0x8001, 9999998, 9999999 },
         { OP_ADD_GOLD, 0x8F, 0x8002, 9999998, 9999999 },
         { OP_ADD_GOLD, 0x8F, 0xFFFF, 9999998, 9999999 },
@@ -151,7 +156,9 @@ static void testGoldWrites(void) {
         u8 script[] = { [startPC] = cases[i].opcode, operand & 0xFF, operand >> 8 };
 
         fixtureState.m1924_gold = cases[i].gold;
+        pickups = 0;
         runOpcode(cases[i].run, script);
+        EXPECT(pickups == (cases[i].expectedGold > cases[i].gold));
         EXPECTF(fixtureState.m1924_gold == cases[i].expectedGold,
                 "OP_%02X operand %04X starting gold %d: gold %d, expected %d",
                 (unsigned)cases[i].opcode, (unsigned)operand, cases[i].gold,

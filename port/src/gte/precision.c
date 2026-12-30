@@ -188,16 +188,31 @@ void gteCopySxy(void* dst, const void* src) {
 /* The field's drawn view's fraction (xg-ugy.9; include/gte_pc.h): the camera's translation
  * past its matrix's whole units, added to the shadow positions of what the field draws from the
  * camera, so the upscaled picture follows a camera that moves by fractions evenly. */
-static double viewOffset[3];
+static double viewOffset[3][4];
 static int viewOffsetOn;
 void gtePrecisionViewOffset(const double* offset) {
     viewOffsetOn = offset != NULL;
-    for (int k = 0; k < 3; k++) viewOffset[k] = offset ? offset[k] : 0;
+    for (int k = 0; k < 3; k++) viewOffset[k][3] = offset ? offset[k] : 0;
 }
 int gtePrecisionViewOffsetGet(double offset[3]) {
     if (!viewOffsetOn) return 0;
-    for (int k = 0; k < 3; k++) offset[k] = viewOffset[k];
+    for (int k = 0; k < 3; k++) offset[k] = viewOffset[k][3];
     return 1;
+}
+
+void gtePrecisionObjectOffset(const double delta[3][4]) {
+    memcpy(viewOffset, delta, sizeof viewOffset);
+    viewOffsetOn = 2;
+}
+void gtePrecisionOffsetAt(double offset[3], const s32 local[3]) {
+    if (viewOffsetOn != 2) {
+        gtePrecisionViewOffsetGet(offset);
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        const double* r = viewOffset[i];
+        offset[i] = r[0] * local[0] + r[1] * local[1] + r[2] * local[2] + r[3];
+    }
 }
 
 /* Save states (system/savestate.h): discard projections and preserve lit

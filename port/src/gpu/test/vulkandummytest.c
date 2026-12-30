@@ -17,6 +17,7 @@
 #include "common.h"
 #include "psyq.h"
 #include "gpu/gpu.h"
+#include "gpu/spv_pack.h"
 #include "gpu/gpu_internal.h"
 #include "gpu/vk_internal.h"
 #include "test/env.h"
@@ -63,7 +64,14 @@ bool SDLCALL __wrap_SDL_Vulkan_CreateSurface(SDL_Window* window, VkInstance inst
     return SDL_SetError("test surface failure");
 }
 
+static int shaderResult = SHADER_WORDS_READY;
+int __real_shaderWordsReady(void);
+int __wrap_shaderWordsReady(void) {
+    return shaderResult == SHADER_WORDS_READY ? __real_shaderWordsReady() : shaderResult;
+}
+
 static const char* translate(const char* text) {
+    if (!strcmp(text, "Out of memory")) return "translated memory";
     return !strcmp(text, "Vulkan could not start: the driver refused %s.") ? "translated %s" : text;
 }
 
@@ -79,6 +87,23 @@ static void failedStart(int missing, const char* operation) {
     snprintf(expected, sizeof expected, "translated %s\n\n", operation);
     EXPECTF(!strncmp(message, expected, strlen(expected)), "%s: %s", operation, message);
     if (started) gpuShutdown();
+}
+
+/* After the device and layouts are made but before the first pipeline. The ordinary gpuShutdown
+ * will not run. The next start must still be able to make a new device. */
+static int failedShaders(void) {
+    char message[1400];
+    shaderResult = SHADER_WORDS_DAMAGED;
+    CHECK(!gpuInit(NULL));
+    CHECK(gpuFailure()->kind == GPU_FAIL_DAMAGED);
+    CHECK(!vk.instance && !vk.device && !vk.surface && !vk.vram);
+    shaderResult = SHADER_WORDS_NO_MEMORY;
+    CHECK(!gpuInit(NULL));
+    gpuFailureMessage(message, sizeof message, translate);
+    CHECK(!strcmp(message, "translated memory"));
+    CHECK(!vk.instance && !vk.device && !vk.surface && !vk.vram);
+    shaderResult = SHADER_WORDS_READY;
+    return 0;
 }
 
 static int windowStartup(SDL_Window* window) {
@@ -115,6 +140,9 @@ static int withoutVulkan(void) {
     SDL_Window* window = SDL_CreateWindow("vulkandummytest", 320, 224, SDL_WINDOW_HIDDEN);
     CHECK(window != NULL);
 
+#ifdef XG_TEST_WINDOW_VULKAN
+    CHECK(failedShaders() == 0);
+#endif
     CHECK(gpuInit(window)); /* (the crash) */
     CHECK(vkDestroySurfaceKHR == NULL); /* the loader gives it only to an instance with VK_KHR_surface */
     gpuVBlank();

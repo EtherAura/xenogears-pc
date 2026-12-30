@@ -378,7 +378,7 @@ static void precisionProjected(u32 sxy2, const s64 row[3], s64 sx, s64 sy, int s
         (row[0] >> 12) == ir1 && (row[1] >> 12) == ir2) {
         /* the field's drawn view's fraction (gtePrecisionViewOffset), on the shadow only */
         double off[3] = {0, 0, 0};
-        gtePrecisionViewOffsetGet(off);
+        gtePrecisionOffsetAt(off, local);
         p->z = (double)row[2] / 4096.0 + off[2];
         double ratio = (double)h / p->z;
         p->x = (double)ofx / 65536.0 + ((double)row[0] / 4096.0 + off[0]) * ratio;

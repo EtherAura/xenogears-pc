@@ -6,8 +6,8 @@ English | [日本語](display-ja.md)
 
 Lahan at 16:9 and six times the PS1 resolution, with Expanded vertical framing.
 
-Open settings with F1, Guide or both stick clicks. Changed values show in
-purple. On desktop, click or scroll to enable the mouse when asked.
+Press F1 to open settings. By default, you can also press Guide or click
+both sticks together. Changed values show in purple. On desktop, click or scroll to enable the mouse when asked.
 To see more settings, choose **Advanced** under **F1 > System > This
 menu > Settings mode**. Changes go in `settings.ini`. Some need a restart.
 
@@ -29,17 +29,22 @@ give 4x EXP and gold in random battles and 4x Deathblow practice in all
 battles, and turn on Comfort buttons. The Undub choices need Japanese
 discs. To change just the picture, use **Display** and **Effects**.
 
+All four open fullscreen with Advanced menus. Press F1, the Guide button
+or both sticks together for settings. Circle confirms. The game uses the
+disc's text, with the other region's disc as the second language when
+available. Holding confirm shows text at 2x speed. Dialogue backlog and
+4x Photo mode are on. Tap Select in battle for the turn order.
+
 Depth of field and Tilt-shift are Strong, with a Narrow focus range and
 Battle focus on. Lamp halos, leaf shadows, light shafts, Keep contrast and
 Reflections are Medium, Particles Subtle and True blacks Deep. Matte and
 film grain keep your settings.
 
-If you haven’t set **Auto GPU limit**, these presets give a dedicated GPU
-12 ms per frame. Integrated graphics keep 8 ms. Your own choice, including
-Off, takes precedence. Auto tries to keep [pack](packs.md) pictures sharp
-at 2x or more. A slow field can drop lower. Menus and battles try again
-separately. A demanding battle can drop after about five seconds at normal
-speed, and later battles may start lower too.
+The four Enhanced presets use **Auto** for **GPU budget** unless you’ve
+already chosen a setting. Auto resolution aims for at least 2x to keep
+[pack](packs.md) pictures sharp. A slow field can drop lower. Menus and
+battles try again separately. A demanding battle can drop after about
+five seconds at normal speed, and later battles may start lower too.
 
 ## Widescreen
 
@@ -76,7 +81,7 @@ F1 > Display > Picture > Scale (also F4).
 
 ## Second screen
 
-On desktop, **F1 > Display > Second screen** shows your play time and
+On desktop, **F1 > Display > Picture > Second screen** shows your play time and
 money in another window or on a second display. It starts off. Closing
 the window turns it off again.
 
@@ -86,10 +91,23 @@ the window turns it off again.
 
 Choose **F1 > Display > Quality > Resolution**. Pick 1x to 12x the PS1
 resolution, within your graphics chip’s limits. **Fit to display** uses
-the window height. **Auto (GPU limit)** can also lower resolution when
+the window height. **Auto** can also lower resolution when
 the GPU is busy. Shift+F4 switches between 1x and your last higher setting
 outside Photo mode. To lower just the 3D detail, including Gears, use
 **3D scene resolution**. Text and sprites stay sharp.
+
+With Auto resolution, switch to **Advanced** and open
+**F1 > Display > Performance > GPU budget**. If the GPU repeatedly takes
+longer than this to draw a frame, the game lowers the resolution.
+
+- **Auto** allows 8 ms on integrated graphics or 12 ms on a dedicated GPU.
+- **Off** removes this limit. A dedicated GPU starts here before you
+  choose a budget or apply an Enhanced preset.
+- Choose **1–50 ms** to set your own limit. Lower values reduce resolution
+  sooner.
+
+This replaces **Auto GPU limit** and **GPU frame budget**. Your previous
+limit, including Off, carries over. Fixed resolutions ignore the budget.
 
 ![True colour, 15-bit, 15-bit fine and Raw 8-bit](img/display-colour.png)
 
@@ -141,7 +159,8 @@ pixels and leave text sharp. These effects run before shaders, so a CRT
 shader still goes on top. Under F1 > Display > Quality, set Resolution to
 at least 2x or turn on Steady 3D (subpixel).
 
-Set each effect for all ten parts at once under **All elements**, or
+**All pixelation**, **All blur** and **All PS1 colour** each apply to all
+ten parts of the picture. Open **Customize by element** to adjust them
 separately for 3D environments & models, field and battle sprites, dialogue,
 menu and battle portraits, the HUD, battle HUD, battle icons and text.
 
@@ -150,18 +169,24 @@ divide each PS1 pixel into 2×2 or 4×4 pixels. **Blur** works with or without
 Pixelate. Nearest (Crisp) adds no blur. For a softer picture, try Bilinear
 or either strength of Soft blur.
 
-With Pixelate on and Blur set to Nearest (Crisp) for 3D environments &
-models, **3D edge snap** fits diagonal edges to the grid too. It turns off
-Smooth edges (MSAA) while the grid is coarser than the current resolution.
+In **Customize by element**, turn on Pixelate for **3D environments &
+models** and set Blur to **Nearest (Crisp)** to use **3D edge snap**.
+It fits diagonal edges to the grid and turns off Smooth edges (MSAA)
+while the grid is coarser than the current resolution.
 
 **PS1 colour** brings back 15-bit colour with the PS1's 4×4 dither pattern
 on shaded areas. Subtle mixes it in halfway. Authentic (RGB555 + dither)
 applies it in full.
 
-Everything here starts off, leaving the picture exactly as before. Faithful
-and the four Enhanced presets turn it all off again. The other built-in
-presets keep your choices. The first time you use an option, the game may
-pause for a few seconds.
+These effects start off. The four Enhanced presets set **Blur** to
+**Bilinear** for dialogue, menu and battle portraits and for the Battle HUD.
+Battle portraits include enemies in the turn order. Battle HUD includes
+the numbers and command ring labels. The other effects here stay off.
+To keep faces sharp, choose **Nearest (Crisp)** for the portraits. Faithful, Crisp Widescreen, Performance and Phone performance
+turn all these effects off. Enhanced 60 Hz and Streaming keep your choices.
+
+The first time you use an effect, its shaders compile in the background.
+The game keeps running while the picture briefly stays unchanged.
 
 ## TV colour
 
@@ -188,9 +213,12 @@ play.
 The scene effects below, from Depth of field to Leaf shadows, need the
 **Enhanced** engine. Choose it under
 **F1 > System > Engine and updates > Engine**. **F1 > Effects > HD-2D
-preset > All effects** changes many effects together. At Medium or Strong,
-Vignette goes one step lower. Set Reflections, True blacks, matte and film
-grain separately.
+preset** changes many effects together. **Medium** matches the
+Enhanced presets. It sets Depth of field and Tilt-shift to Strong, Particles
+to Subtle, Metal sheen to Off and the other grouped effects to Medium.
+**Subtle** lowers each of those settings one step and **Strong** raises it
+one step, stopping at Off or Strong. Set Reflections, True blacks, matte
+and film grain separately.
 
 Hold **Shift+F12** during play to hide scene effects. Release either key to
 bring them back. Resolution, art packs and the interface stay the same.
@@ -318,8 +346,9 @@ how bright the place is. Each stays at its place in the room as the camera
 moves, behind the scenery and the characters in front of it, and as blurred
 as the depth of field makes things at its distance. Dialogue, portraits and
 the HUD are not touched.
-F1 > Effects > Atmosphere and colour > Particles (Off,
-Subtle, Medium, Strong) and Particle size (Small, Medium, Large).
+In **F1 > Effects > Atmosphere and colour > Particles**, choose Subtle,
+Medium or Strong to show the **Particle size** setting (Small, Medium,
+Large).
 
 With Particles on, characters also kick up dust where they walk on sand, dirt
 or a dusty floor, more when they run: soft clouds a step paler than the
@@ -503,6 +532,11 @@ F10 shows frame, CPU, GPU and audio timings. Shift+F10 starts or stops a
 log. Shift+F2 saves a diagnostic ZIP without logs. It includes recent
 timings only if the overlay or log is on.
 
+In **Advanced** mode, open **F1 > Display > Performance > Diagnostics**
+to record a performance log, save a diagnostic ZIP or check the audio
+queue, target and underruns. The **Performance overlay** switch stays
+on the **Performance** page.
+
 ## Defaults and keys
 
 These are the settings before applying a preset.
@@ -559,9 +593,25 @@ These are the settings before applying a preset.
 | Motion smoothing | On (needs Speedup) |
 | Motion display rate | 60 Hz |
 
-On desktop, F11 or Alt+Enter toggles fullscreen. **F1 > Display > Quality**
-also has Anisotropic filtering, Exact smooth edges (MSAA), Steady 3D
-(subpixel), Straight textures (perspective), Restore thin surfaces, Close
-surface gaps, Large surfaces and Pause blur. **F1 > Display > Performance**
-has Auto GPU limit, GPU ordering, Display lock, VSync wait, the performance
-overlay and the performance log.
+On desktop, F11 or Alt+Enter toggles fullscreen.
+
+Under **F1 > Display > Quality > Smooth edges (MSAA)**, choose Off, 2x or
+4x. Some GPUs use a faster way to smooth edges. On those GPUs, **Advanced**
+mode also offers **2x (Exact)** and **4x (Exact)** where supported. These
+use multisampling and can slow the game down. Other GPUs already use
+multisampling at 2x and 4x.
+
+In both **Simple** and **Advanced** mode, **F1 > Display > Quality** has
+**Steady 3D (subpixel)** to reduce wobble as the camera moves. With it on
+in **Advanced** mode, open **Geometry details** for **Straight textures
+(perspective)**, **Restore thin surfaces** and **Close surface gaps**.
+Anisotropic filtering and Pause blur stay on the Quality page.
+
+In **Advanced** mode, **F1 > Display > Performance** also has Large surfaces
+and GPU ordering. Open **Frame timing** on that page for two controls.
+
+- **CPU wait** chooses how the game waits between frames. **Sleep between
+  frames** saves power. **Spin (steady clock)** keeps one CPU core busy
+  for steadier timing. Both leave display synchronization unchanged.
+- **Display lock** matches the game's speed to the screen when its refresh
+  rate is close to 59.83 Hz. Turn it on to adjust **Lock tolerance**.

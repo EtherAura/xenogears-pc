@@ -264,6 +264,71 @@ int gtGlyphInk(const uint16_t* glyph, int* first, int* last) {
     return 1;
 }
 
+/* A changed font can leave its entire alphabet unmapped. A run of
+ * stops, quotes or dashes is not a very long word. Recognise their
+ * extent in the 11-row font, including the detached dot of ! and ?. */
+static int unmapped(const SecondItem* it) {
+    int first, last;
+    if (!gtGlyphInk(it->rows, &first, &last)) return GT_GAP;
+    int top = 0, bottom = 10;
+    while (!it->rows[top]) top++;
+    while (!it->rows[bottom]) bottom--;
+    if (bottom <= 4) return last - first < 2 ? GT_JOIN : GT_SIGN;
+    if (top >= 7) return GT_SIGN;
+    if (bottom - top <= 1) return last - first >= 2 ? GT_DASH : GT_SIGN;
+    if (bottom - top <= 3) return last - first >= 6 ? GT_JOIN : GT_SIGN;
+    if (bottom >= 7) {
+        int i = bottom;
+        while (i > top && it->rows[i - 1]) i--;
+        if (i > top && bottom - i <= 1) return GT_SIGN;
+    }
+    return GT_LETTER;
+}
+
+int gtWordKind(const SecondItem* it) {
+    if (it->kind != SECOND_LETTER) return GT_GAP;
+    uint32_t c = it->character;
+    if (!c) return unmapped(it);
+    if (c == ' ' || c == 0x3000) return GT_GAP;
+    if (c == '-' || c == 0x2010) return GT_DASH;
+    if (c == '\'' || c == 0x2019 || c == 0x02BC || c == '~' || c == 0xFF5E) return GT_JOIN;
+    if ((c >= 0x300 && c <= 0x36F) || (c >= 0x483 && c <= 0x489)) return GT_ACCENT;
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= 0xC0 && c <= 0x2AF && c != 0xD7 && c != 0xF7) ||
+        (c >= 0x391 && c <= 0x3F5 && c != 0x3A2) ||
+        (c >= 0x400 && c <= 0x52F && (c < 0x482 || c >= 0x48A))) return GT_LETTER;
+    return c >= 0x2E80 && c < 0xA000 ? GT_IDEOGRAPH : GT_SIGN;
+}
+
+/* Boundaries before item i. A combining mark stays attached to its
+ * base. An apostrophe within a word joins both sides, but is never
+ * itself the place to put a continuation mark. */
+int gtWordPart(const SecondItem* s, int n, int i) {
+    if (i < 0 || i >= n) return 0;
+    int kind = gtWordKind(&s[i]);
+    if (kind == GT_JOIN)
+        return i > 0 && i + 1 < n && gtWordKind(&s[i - 1]) == GT_LETTER && gtWordKind(&s[i + 1]) == GT_LETTER;
+    return kind == GT_LETTER || kind == GT_ACCENT;
+}
+
+int gtWordBreak(const SecondItem* s, int n, int i) {
+    if (i <= 0 || i >= n) return 0;
+    if (gtWordPart(s, n, i - 1)) {
+        if (gtWordPart(s, n, i)) return 1;
+        /* A real hyphen belongs at the end of a row, never alone at
+         * the head of the next part of a compound. */
+        return gtWordKind(&s[i]) == GT_DASH && gtWordPart(s, n, i + 1);
+    }
+    return gtWordKind(&s[i - 1]) == GT_DASH && !gtWordPart(s, n, i - 2) &&
+           (i == 1 || gtWordKind(&s[i - 2]) == GT_GAP) && gtWordPart(s, n, i);
+}
+
+int gtWordMark(const SecondItem* s, int n, int i) {
+    if (i <= 0 || i >= n || gtWordKind(&s[i]) != GT_LETTER) return 0;
+    int prev = gtWordKind(&s[i - 1]);
+    return prev == GT_LETTER || prev == GT_ACCENT;
+}
+
 int gtPenGlyph(GtPen* pen, const uint16_t* glyph, int units, int spacing, int space, int* first, int* last) {
     if (glyph == NULL || !gtGlyphInk(glyph, first, last)) {
         /* a blank: a line's leading ones keep their width (a choice's cursor room) */

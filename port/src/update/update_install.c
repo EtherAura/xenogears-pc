@@ -1314,6 +1314,30 @@ static void removeOldEngineExecutable(void) {
 }
 #endif
 
+#ifdef _WIN32
+/* The Windows installer's update page leaves one choice for its own user
+ * and executable. Consume it before setup opens, using the game's regular
+ * settings writer even for portable copies. A different user, a test
+ * profile or a launcher-managed game never inherits this opt-in. */
+static void takeSetupPreference(void) {
+    if (updateBlocked() || envTextOf(SDL_getenv("XG_SETTINGS")) || envTextOf(SDL_getenv("XG_DATA_DIR")) ||
+        settingsOverride("update_check") || settingsUnreadable()) return;
+    WCHAR exe[1024]; /* the installer's NSIS_MAX_STRLEN */
+    DWORD n = GetModuleFileNameW(NULL, exe, SDL_arraysize(exe));
+    if (!n || n >= SDL_arraysize(exe)) return;
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Xenogears PC\\Setup", 0,
+                      KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) return;
+    DWORD type, choice, size = sizeof choice;
+    if (RegQueryValueExW(key, exe, NULL, &type, (BYTE*)&choice, &size) == ERROR_SUCCESS &&
+        type == REG_DWORD && size == sizeof choice && choice <= 2 &&
+        RegDeleteValueW(key, exe) == ERROR_SUCCESS) {
+        updateSetSetting(choice == 0 ? UPDATE_ASK : choice == 1 ? UPDATE_ON : UPDATE_OFF);
+    }
+    RegCloseKey(key);
+}
+#endif
+
 void updateInstallCleanup(void) {
 #if defined(XG_ENGINE_BOTH) && !defined(__ANDROID__)
     removeOldEngineExecutable();
@@ -1321,6 +1345,9 @@ void updateInstallCleanup(void) {
     UpdateInstallPlace p;
     memset(&p, 0, sizeof p);
     p.kind = releaseKind();
+#ifdef _WIN32
+    if (p.kind == RELEASE_SETUP) takeSetupPreference();
+#endif
     if (p.kind == RELEASE_TARBALL || p.kind == RELEASE_ZIP) copyRoot(p.kind, p.root, sizeof p.root); /* what unpacks */
     char* pref = userFolder();
     if (pref == NULL) return;

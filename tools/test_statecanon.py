@@ -544,6 +544,651 @@ def heap_capacity_checks(d: Path, schema, check) -> None:
     check(body[after:] == sentinel, "exact-fit heap: the following chunk's bytes")
 
 
+def heap_growth_checks(d: Path, check) -> None:
+    """A full heap. A saved object's last field moves, as do its pointers and its mapping's requested size."""
+    exe = d / "stateconverttest"
+
+    def layout(name, size):
+        build = d / name
+        schema = {
+            "version": "us", "exe": str(exe), "parts": {}, "functions": [],
+            "sections": {"main.data": [0x1000, 0x1030]}, "regions": {"heapArena": [0x4000, 0x4100]},
+            "variables": [
+                {"name": "heapFirstBlockData", "addr": 4096, "size": 8, "tid": "p", "module": "main", "section": "data"},
+                {"name": "field", "addr": 4104, "size": 8, "tid": "p", "module": "main", "section": "data"},
+                {"name": "retailHeap", "addr": 4112, "size": 32, "tid": "table", "module": "main", "section": "data"}],
+            "types": {
+                "i": {"k": "int", "size": 4}, "p": {"k": "ptr", "size": 8, "to": "i"},
+                "item": {"k": "struct", "name": "Item", "size": size, "fields": [
+                    {"name": "value", "type": "i", "off": 0}, {"name": "tail", "type": "i", "off": size - 4}]},
+                "mapping": {"k": "struct", "size": 16, "fields": [
+                    {"name": "native", "type": "p", "off": 0}, {"name": "retailSize", "type": "i", "off": 8},
+                    {"name": "nativeSize", "type": "i", "off": 12}]},
+                "rows": {"k": "arr", "of": "mapping", "n": 2, "size": 32},
+                "table": {"k": "struct", "size": 32, "fields": [{"name": "mappings", "type": "rows", "off": 0}]}},
+            "type_names": {"Item": "item"}, "heap_types": {"1234abcd": {"name": "Item", "spec": {"tid": "item"}}}}
+        conv.write_schema(build, schema)
+        return cn.Schema(build), build / "state_schema.json"
+
+    writer, js = layout("small", 12)  # four bytes of allocator padding
+    reader, jt = layout("large", 36)  # 24 more bytes requested, 32 more allocated
+    src, dst, got, trace = (d / name for name in ("small.xgs", "large.xgs", "converted.xgs", "trace"))
+    for before, after, spare in ((64, 0, 0), (0, 64, 0), (16, 16, 0), (12, 20, 0),
+                                 (16, 32, 16), (16, 16, 32), (8, 8, 0)):
+        case = f"free before {before}, after {after}, spare {spare}"
+        item = 32 + before
+        end = item + 48 + after
+        heap = bytearray(end + spare)
+        for at, nxt, user, pct in ((16, item, 0, 0), (item, item + 32, 2, 0x1234abcd),
+                                   (item + 32, end, 0, 0), (end, end, 1, 0)):
+            struct.pack_into("<QII", heap, at - 16, 0x4000 + nxt, user << 21, pct)
+        struct.pack_into("<I4xI", heap, item, 13, 42)
+        data = struct.pack("<QQQIIQII", 0x4010, 0x4000 + item + 8, 0x4000 + item, 8, 12, 0, 7, 9)
+        src.write_bytes(state_bytes([("mem.main.data", data), ("mem.heap", heap)]))
+        dst.write_bytes(state_bytes([("mem.main.data", bytes(len(data))), ("mem.heap", bytes(len(heap)))]))
+        got.unlink(missing_ok=True)
+        r = conv.c_convert(exe, src, js, dst, jt, False, got, trace)[0]
+        if before + after + spare < 32:
+            check(r.returncode != 0 and not got.exists(), f"{case}: C refused insufficient free space")
+            try:
+                conv.reference(src, writer, dst, reader, False, {})
+            except SystemExit as e:
+                check("mem.heap" in str(e), f"{case}: Python refused insufficient free space")
+            else:
+                check(False, f"{case}: Python let the block grow past the end")
+            continue
+        check(r.returncode == 0, f"{case}: C accepted growth: {r.stderr}")
+        body, _, _, dec, _ = conv.reference(src, writer, dst, reader, False, {})
+        check(trace.read_bytes() == body * 2, f"{case}: C and Python agree before and after the guard")
+        blocks = dec.heap
+        chunks = {tag: body[o:o + n] for tag, o, n in cn.sc.chunks(body)}
+        new = blocks[1]["data"]
+        check(blocks[-1]["data"] == 0x4000 + len(heap) and blocks[0]["size"] + blocks[2]["size"] ==
+              before + after + spare - 32 and struct.unpack_from("<Q", chunks["mem.heap"], len(heap) - 16)[0] ==
+              blocks[-1]["data"], f"{case}: same memory, end points to itself")
+        check(struct.unpack_from("<I", chunks["mem.heap"], new - 0x4000 + 32)[0] == 42 and
+              struct.unpack("<QQQIIQII", chunks["mem.main.data"]) ==
+              (0x4010, new + 32, new, 8, 36, 0, 7, 9),
+              f"{case}: moved field, pointer and native request, untouched retail size and unused row")
+        if spare == 32:
+            check(new == 0x4000 + item, "a layout that already fit did not move")
+
+    # Rounded growth when the struct itself shrinks: a 24-byte block becomes 20 bytes, which rounds up to 32
+    # bytes (align16(20) + 24 % 8), needing 8 bytes from the 64-byte free block. Same for a cut 28-byte block.
+    for old_sz, new_sz, want_alloc in ((24, 20, 32), (28, 20, 36)):
+        w2, js2 = layout(f"shrink-{old_sz}", old_sz)
+        r2, jt2 = layout(f"shrink-{old_sz}-to-{new_sz}", new_sz)
+        item = 16
+        free_sz = 64 - old_sz % 8  # keep mem.heap an 8-byte multiple, as the game's heapArena is
+        free_at = item + old_sz + 16
+        end = free_at + free_sz + 16
+        heap = bytearray(end)
+        for at, nxt, user, pct in ((item, free_at, 2, 0x1234abcd), (free_at, end, 0, 0), (end, end, 1, 0)):
+            struct.pack_into("<QII", heap, at - 16, 0x4000 + nxt, user << 21, pct)
+        struct.pack_into("<I", heap, item, 13)
+        struct.pack_into("<I", heap, item + old_sz - 4, 42)
+        data = struct.pack("<QQQIIQII", 0x4010, 0x4000 + item + old_sz - 4, 0x4000 + item, 8, old_sz, 0, 0, 0)
+        src.write_bytes(state_bytes([("mem.main.data", data), ("mem.heap", heap)]))
+        dst.write_bytes(state_bytes([("mem.main.data", bytes(len(data))), ("mem.heap", bytes(len(heap)))]))
+        got.unlink(missing_ok=True)
+        r = conv.c_convert(exe, src, js2, dst, jt2, False, got, trace)[0]
+        check(r.returncode == 0, f"rounded growth {old_sz}->{new_sz}: C accepted with {free_sz} bytes free: {r.stderr}")
+        body, _, _, dec, _ = conv.reference(src, w2, dst, r2, False, {})
+        check(trace.read_bytes() == body * 2, f"rounded growth {old_sz}->{new_sz}: C == Python before and after guard")
+        check(dec.heap[0]["size"] == want_alloc and dec.heap[1]["size"] == free_sz - (want_alloc - old_sz) and
+              dec.heap[-1]["data"] == 0x4000 + end,
+              f"rounded growth {old_sz}->{new_sz}: allocated {dec.heap[0]['size']}, free {dec.heap[1]['size']}")
+
+    # nativeSize edge cases:
+    # (a) block 0 grows while block 1 shrinks (heap shrinks overall, no free block shrinks);
+    # (b) padded array: 3 x 8 bytes requested in a 32-byte block (tiled as 4 elements) growing 8->12 gives 36, not 40;
+    #     and 3 x 12 = 36 in a 48-byte block shrinking 12->8 gives 24;
+    # (c) field 0 removed or moved: C and Python agree on nativeSize, bytes, and warning counts.
+    def custom_layout(name, item_size, item_fields, other_size=16):
+        build = d / name
+        schema = {
+            "version": "us", "exe": str(exe), "parts": {}, "functions": [],
+            "sections": {"main.data": [0x1000, 0x1030]}, "regions": {"heapArena": [0x4000, 0x4200]},
+            "variables": [
+                {"name": "heapFirstBlockData", "addr": 0x1000, "size": 8, "tid": "p", "module": "main", "section": "data"},
+                {"name": "retailHeap", "addr": 0x1010, "size": 32, "tid": "table", "module": "main", "section": "data"}],
+            "types": {
+                "i": {"k": "int", "size": 4}, "p": {"k": "ptr", "size": 8, "to": "i"},
+                "item": {"k": "struct", "name": "Item", "size": item_size, "fields": item_fields},
+                "other": {"k": "struct", "name": "Other", "size": other_size, "fields": [
+                    {"name": "v", "type": "i", "off": 0}]},
+                "mapping": {"k": "struct", "size": 16, "fields": [
+                    {"name": "native", "type": "p", "off": 0}, {"name": "retailSize", "type": "i", "off": 8},
+                    {"name": "nativeSize", "type": "i", "off": 12}]},
+                "rows": {"k": "arr", "of": "mapping", "n": 2, "size": 32},
+                "table": {"k": "struct", "size": 32, "fields": [{"name": "mappings", "type": "rows", "off": 0}]}},
+            "type_names": {"Item": "item", "Other": "other"},
+            "heap_types": {
+                "1234abcd": {"name": "Item", "spec": {"tid": "item"}},
+                "2345bcde": {"name": "Other", "spec": {"tid": "other"}}}}
+        conv.write_schema(build, schema)
+        return cn.Schema(build), build / "state_schema.json"
+
+    # (a) block 0 grows 12->28 (alloc 16->32) while block 1 shrinks 48->16 (overall heap shrinks, no free shrink).
+    wa, jsa = custom_layout("ns-shrink-w", 12, [{"name": "a", "type": "i", "off": 0}, {"name": "b", "type": "i", "off": 8}], 48)
+    ra, jta = custom_layout("ns-shrink-r", 28, [{"name": "a", "type": "i", "off": 0}, {"name": "b", "type": "i", "off": 24}], 16)
+    heap = bytearray(112)
+    for at, nxt, user, pct in ((16, 48, 2, 0x1234abcd), (48, 112, 2, 0x2345bcde), (112, 112, 1, 0)):
+        struct.pack_into("<QII", heap, at - 16, 0x4000 + nxt, user << 21, pct)
+    data = struct.pack("<Q8xQIIQII", 0x4010, 0x4010, 8, 12, 0x4030, 40, 48)
+    src.write_bytes(state_bytes([("mem.main.data", data), ("mem.heap", heap)]))
+    dst.write_bytes(state_bytes([("mem.main.data", bytes(len(data))), ("mem.heap", bytes(len(heap)))]))
+    r, ce, cd, cr, guard, _ = conv.c_convert(exe, src, jsa, dst, jta, False, got, trace)
+    check(r.returncode == 0, f"nativeSize with shrinking neighbor: C ok: {r.stderr}")
+    body, ew, dw, dec, _ = conv.reference(src, wa, dst, ra, False, {})
+    check(trace.read_bytes() == body * 2 and ce == ew and cd == dw and cr == dec.applied and not guard,
+          f"nativeSize with shrinking neighbor: C == Python: {cd} {dw} {guard}")
+    chunks = {t: body[o:o + n] for t, o, n in cn.sc.chunks(body)}
+    _, n0, rs0, ns0, n1, rs1, ns1 = struct.unpack("<Q8xQIIQII", chunks["mem.main.data"])
+    check((rs0, ns0, rs1, ns1) == (8, 28, 40, 16),
+          f"nativeSize with shrinking neighbor: got ({rs0}, {ns0}, {rs1}, {ns1}), want (8, 28, 40, 16)")
+
+    # (b) padded array: 3 x 8 = 24 requested in a 32-byte block -> element grows 8->12 gives 36 (not 40);
+    #     and 3 x 12 = 36 requested in a 48-byte block -> element shrinks 12->8 gives 24.
+    for tag, w_es, r_es, blk_sz, w_req, want_req in (("grow", 8, 12, 32, 24, 36), ("shrink", 12, 8, 48, 36, 24)):
+        wb, jsb = custom_layout(f"ns-arr-{tag}-w", w_es, [{"name": "a", "type": "i", "off": 0}])
+        rb, jtb = custom_layout(f"ns-arr-{tag}-r", r_es, [{"name": "a", "type": "i", "off": 0}])
+        free_at = 16 + blk_sz + 16
+        end = free_at + 32 + 16
+        heap = bytearray(end)
+        for at, nxt, user, pct in ((16, free_at, 2, 0x1234abcd), (free_at, end, 0, 0), (end, end, 1, 0)):
+            struct.pack_into("<QII", heap, at - 16, 0x4000 + nxt, user << 21, pct)
+        data = struct.pack("<Q8xQIIQII", 0x4010, 0x4010, 12, w_req, 0, 0, 0)
+        src.write_bytes(state_bytes([("mem.main.data", data), ("mem.heap", heap)]))
+        dst.write_bytes(state_bytes([("mem.main.data", bytes(len(data))), ("mem.heap", bytes(len(heap)))]))
+        r, ce, cd, cr, guard, _ = conv.c_convert(exe, src, jsb, dst, jtb, False, got, trace)
+        check(r.returncode == 0, f"nativeSize padded array {tag}: C ok: {r.stderr}")
+        body, ew, dw, dec, _ = conv.reference(src, wb, dst, rb, False, {})
+        check(trace.read_bytes() == body * 2 and ce == ew and cd == dw and cr == dec.applied and not guard,
+              f"nativeSize padded array {tag}: C == Python: {cd} {dw} {guard}")
+        chunks = {t: body[o:o + n] for t, o, n in cn.sc.chunks(body)}
+        got_ns = struct.unpack_from("<I", chunks["mem.main.data"], 28)[0]
+        check(got_ns == want_req, f"nativeSize padded array {tag}: got {got_ns}, want {want_req}")
+
+    # (c) field 0 removed or moved: C and Python agree on nativeSize, bytes, and warning counts.
+    wc, jsc = custom_layout("ns-f0-w", 12, [{"name": "a", "type": "i", "off": 0}, {"name": "b", "type": "i", "off": 8}])
+    for tag, fields in (
+        ("removed", [{"name": "extra", "type": "i", "off": 0}, {"name": "b", "type": "i", "off": 32}]),
+        ("moved", [{"name": "extra", "type": "i", "off": 0}, {"name": "a", "type": "i", "off": 4},
+                   {"name": "b", "type": "i", "off": 32}]),
+    ):
+        rc, jtc = custom_layout(f"ns-f0-{tag}", 36, fields)
+        # block 0: free 48->16 (at 16..64), block 1: Item 16->48 (at 80..96 -> 48..96), end at 112
+        heap = bytearray(112)
+        for at, nxt, user, pct in ((16, 80, 0, 0), (80, 112, 2, 0x1234abcd), (112, 112, 1, 0)):
+            struct.pack_into("<QII", heap, at - 16, 0x4000 + nxt, user << 21, pct)
+        data = struct.pack("<Q8xQIIQII", 0x4010, 0x4050, 8, 12, 0, 0, 0)
+        src.write_bytes(state_bytes([("mem.main.data", data), ("mem.heap", heap)]))
+        dst.write_bytes(state_bytes([("mem.main.data", bytes(len(data))), ("mem.heap", bytes(len(heap)))]))
+        r, ce, cd, cr, guard, _ = conv.c_convert(exe, src, jsc, dst, jtc, False, got, trace)
+        check(r.returncode == 0, f"nativeSize field 0 {tag}: C ok: {r.stderr}")
+        body, ew, dw, dec, _ = conv.reference(src, wc, dst, rc, False, {})
+        check(trace.read_bytes() == body * 2 and ce == ew and cd == dw and cr == dec.applied and not guard,
+              f"nativeSize field 0 {tag}: C == Python (bytes and warnings): C={cd} Py={dw} guard={guard}")
+        chunks = {t: body[o:o + n] for t, o, n in cn.sc.chunks(body)}
+        got_ns = struct.unpack_from("<I", chunks["mem.main.data"], 28)[0]
+        check(got_ns == 36, f"nativeSize field 0 {tag}: got {got_ns}, want 36")
+
+    # (d) union inside heap block: inner field moves 4 -> 12; both C and Python map nativeSize 4 -> 12.
+    def union_layout(name, b_off, inner_sz):
+        build = d / name
+        schema = {
+            "version": "us", "exe": str(exe), "parts": {}, "functions": [],
+            "sections": {"main.data": [0x1000, 0x1030]}, "regions": {"heapArena": [0x4000, 0x4200]},
+            "variables": [
+                {"name": "heapFirstBlockData", "addr": 0x1000, "size": 8, "tid": "p", "module": "main", "section": "data"},
+                {"name": "retailHeap", "addr": 0x1010, "size": 32, "tid": "table", "module": "main", "section": "data"}],
+            "types": {
+                "i": {"k": "int", "size": 4}, "p": {"k": "ptr", "size": 8, "to": "i"},
+                "inner": {"k": "struct", "name": "Inner", "size": inner_sz, "fields": [
+                    {"name": "a", "type": "i", "off": 0}, {"name": "b", "type": "i", "off": b_off}]},
+                "u": {"k": "union", "name": "U", "size": inner_sz, "fields": [
+                    {"name": "raw", "type": "i", "off": 0}, {"name": "s", "type": "inner", "off": 0}]},
+                "item": {"k": "struct", "name": "Item", "size": inner_sz, "fields": [
+                    {"name": "u", "type": "u", "off": 0}]},
+                "mapping": {"k": "struct", "size": 16, "fields": [
+                    {"name": "native", "type": "p", "off": 0}, {"name": "retailSize", "type": "i", "off": 8},
+                    {"name": "nativeSize", "type": "i", "off": 12}]},
+                "rows": {"k": "arr", "of": "mapping", "n": 2, "size": 32},
+                "table": {"k": "struct", "size": 32, "fields": [{"name": "mappings", "type": "rows", "off": 0}]}},
+            "type_names": {"Item": "item", "Inner": "inner", "U": "u"},
+            "heap_types": {"1234abcd": {"name": "Item", "spec": {"tid": "item"}}}}
+        conv.write_schema(build, schema)
+        return cn.Schema(build), build / "state_schema.json"
+
+    wu, jsu = union_layout("ns-union-w", 4, 8)
+    ru, jtu = union_layout("ns-union-r", 12, 16)
+    # block 0: Item (8->16, in 16-byte block: 2 elements -> 32 bytes), block 1: free (64), end at 128
+    heap = bytearray(128)
+    for at, nxt, user, pct in ((16, 48, 2, 0x1234abcd), (48, 128, 0, 0), (128, 128, 1, 0)):
+        struct.pack_into("<QII", heap, at - 16, 0x4000 + nxt, user << 21, pct)
+    data = struct.pack("<Q8xQIIQII", 0x4010, 0x4010, 4, 4, 0, 0, 0)
+    src.write_bytes(state_bytes([("mem.main.data", data), ("mem.heap", heap)]))
+    dst.write_bytes(state_bytes([("mem.main.data", bytes(len(data))), ("mem.heap", bytes(len(heap)))]))
+    r, ce, cd, cr, guard, _ = conv.c_convert(exe, src, jsu, dst, jtu, False, got, trace)
+    check(r.returncode == 0, f"nativeSize union field move: C ok: {r.stderr}")
+    body, ew, dw, dec, _ = conv.reference(src, wu, dst, ru, False, {})
+    check(trace.read_bytes() == body * 2 and ce == ew and cd == dw and cr == dec.applied and not guard,
+          f"nativeSize union field move: C == Python: {cd} {dw} {guard}")
+    chunks = {t: body[o:o + n] for t, o, n in cn.sc.chunks(body)}
+    got_ns = struct.unpack_from("<I", chunks["mem.main.data"], 28)[0]
+    check(got_ns == 12, f"nativeSize union field move: got {got_ns}, want 12")
+
+    # Shrunk free block pointers: an old address in a free block's shrunk tail must not land in the next
+    # living block or its header, while in-bounds free addresses, headers, and heapFirstBlockData stay put.
+    def free_ptr_layout(name, item_size):
+        build = d / name
+        schema = {
+            "version": "us", "exe": str(exe), "parts": {}, "functions": [],
+            "sections": {"main.data": [0x1000, 0x1040]}, "regions": {"heapArena": [0x4000, 0x4200]},
+            "variables": [
+                {"name": "heapFirstBlockData", "addr": 0x1000, "size": 8, "tid": "p", "module": "main", "section": "data"},
+                {"name": "hdrPtr", "addr": 0x1008, "size": 8, "tid": "p", "module": "main", "section": "data"},
+                {"name": "inFree", "addr": 0x1010, "size": 8, "tid": "p", "module": "main", "section": "data"},
+                {"name": "hitHeader", "addr": 0x1018, "size": 8, "tid": "p", "module": "main", "section": "data"},
+                {"name": "hitLive", "addr": 0x1020, "size": 8, "tid": "p", "module": "main", "section": "data"},
+                {"name": "hitLink", "addr": 0x1028, "size": 8, "tid": "tag", "module": "main", "section": "data"},
+                {"name": "hitAddr", "addr": 0x1030, "size": 8, "tid": "addr", "module": "main", "section": "data"}],
+            "types": {
+                "i": {"k": "int", "size": 4}, "p": {"k": "ptr", "size": 8, "to": "i"},
+                "addr": {"k": "addr", "size": 8, "name": "uptr"},
+                "tag": {"k": "otag", "size": 8, "name": "OTag"},
+                "item": {"k": "struct", "name": "Item", "size": item_size, "fields": [
+                    {"name": "a", "type": "i", "off": 0}, {"name": "b", "type": "i", "off": item_size - 4}]}},
+            "type_names": {"Item": "item"},
+            "heap_types": {"1234abcd": {"name": "Item", "spec": {"tid": "item"}}}
+        }
+        conv.write_schema(build, schema)
+        return cn.Schema(build), build / "state_schema.json"
+
+    wf, jsf = free_ptr_layout("fp-w", 12)
+    rf, jtf = free_ptr_layout("fp-r", 56)  # alloc 16 -> 64 (+48 bytes taken from free block 0)
+    shrank_warn = "pointer into freed memory that shrank (not carried)"
+    link_warn = "link to nothing known (the list ends there)"
+    count5 = 5 << 56
+    for tag, free_sz, p_in, p_hdr, p_live, want_in, want_w in (
+        ("partial", 64, 0x4018, 0x4024, 0x4038, 0x4018, 3),  # free 64 -> 16: 0x4018 stays, 0x4024/0x4038/addr dropped
+        ("to-zero", 48, 0x4010, 0x4018, 0x4028, 0, 4),       # free 48 -> 0: even 0x4010 dropped (except heapFirstBlockData)
+    ):
+        item_at = 16 + free_sz + 16
+        end_at = item_at + 16 + 16
+        heap = bytearray(end_at)
+        for at, nxt, user, pct in ((16, item_at, 0, 0), (item_at, end_at, 2, 0x1234abcd), (end_at, end_at, 1, 0)):
+            struct.pack_into("<QII", heap, at - 16, 0x4000 + nxt, user << 21, pct)
+        data = struct.pack("<7Q8x", 0x4010, 0x4000, p_in, p_hdr, p_live, count5 | p_live, p_live)
+        src.write_bytes(state_bytes([("mem.main.data", data), ("mem.heap", heap)]))
+        dst.write_bytes(state_bytes([("mem.main.data", bytes(len(data))), ("mem.heap", bytes(len(heap)))]))
+        r, ce, cd, cr, guard, _ = conv.c_convert(exe, src, jsf, dst, jtf, False, got, trace)
+        check(r.returncode == 0, f"shrunk free ptr {tag}: C ok: {r.stderr}")
+        body, ew, dw, dec, _ = conv.reference(src, wf, dst, rf, False, {})
+        check(trace.read_bytes() == body * 2 and ce == ew and cd == dw and cr == dec.applied and not guard,
+              f"shrunk free ptr {tag}: C == Python (bytes and warnings): C={cd} Py={dw} guard={guard}")
+        chunks = {t: body[o:o + n] for t, o, n in cn.sc.chunks(body)}
+        got_vals = struct.unpack("<7Q8x", chunks["mem.main.data"])
+        want_vals = (0x4010, 0x4000, want_in, 0, 0, count5 | cn.PRIM_LINK, 0)
+        check(got_vals == want_vals and dw == {shrank_warn: want_w, link_warn: 1},
+              f"shrunk free ptr {tag}: got {tuple(map(hex, got_vals))}, warnings {dw}")
+
+
+def sprite_stack_checks(d: Path, check) -> None:
+    """SpriteActorCore.m8E_stack holds 24-bit offsets from portHeapStart() alongside loop counters and local bytes.
+    When a bytecode block moves, return slots move with it, data slots stay put, and un-relocatable stacks fail."""
+    exe = d / "stateconverttest"
+
+    def layout(name, item_size, heap_base=0x4000):
+        build = d / name
+        schema = {
+            "version": "us", "exe": str(exe), "parts": {}, "functions": [],
+            "sections": {"main.data": [0x1000, 0x1030]},
+            "regions": {"heapArena": [heap_base, heap_base + 0x10000]},
+            "variables": [
+                {"name": "heapFirstBlockData", "addr": 0x1000, "size": 8, "tid": "p", "module": "main", "section": "data"},
+                {"name": "staticCode", "addr": 0x1010, "size": 16, "tid": "code", "module": "main", "section": "data"}],
+            "types": {
+                "u8": {"k": "int", "size": 1}, "s8": {"k": "int", "size": 1, "signed": True},
+                "i": {"k": "int", "size": 4}, "p": {"k": "ptr", "size": 8, "to": "u8"},
+                "code": {"k": "arr", "of": "u8", "n": 16, "size": 16},
+                "item": {"k": "struct", "name": "Item", "size": item_size, "fields": [
+                    {"name": "v", "type": "i", "off": 0}]},
+                "actor": {"k": "struct", "name": "SpriteActorCore", "size": 32, "fields": [
+                    {"name": "m64_spriteByteCode", "type": "p", "off": 0, "retail": 100},
+                    {"name": "m8C_stackPosition", "type": "s8", "off": 8, "retail": 140},
+                    {"name": "m8E_stack", "type": "code", "off": 10, "retail": 142}]},
+                "p_actor": {"k": "ptr", "size": 8, "to": "actor"},
+                "fb_task": {"k": "struct", "name": "BattleSpriteDistanceTask", "size": 24, "fields": [
+                    {"name": "m1C_actor", "type": "p_actor", "off": 0, "retail": 28},
+                    {"name": "m30_bytecode", "type": "p", "off": 8, "retail": 48}]}},
+            "type_names": {"Item": "item", "SpriteActorCore": "actor", "BattleSpriteDistanceTask": "fb_task"},
+            "heap_types": {
+                "1234abcd": {"name": "Item", "spec": {"tid": "item"}},
+                "2234abcd": {"name": "SpriteActorCore", "spec": {"tid": "actor"}},
+                "3234abcd": {"name": "BattleSpriteDistanceTask", "spec": {"tid": "fb_task"}}}
+        }
+        conv.write_schema(build, schema)
+        return cn.Schema(build), build / "state_schema.json"
+
+    writer, js = layout("sp-small", 16, 0x4000)
+    reader, jt = layout("sp-large", 48, 0x4000)  # Item grows by +32, shifting blocks after it by +32
+    reader_shift, jts = layout("sp-shift", 16, 0x5000)  # heapArena moved +0x1000 relative to main.data
+
+    def u24(v):
+        return bytes((v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF))
+
+    def run_case(tag, bytecode, bc_off, sp, stack, *, order="item-first", static_bc=False, use_shift=False,
+                 task_bc_off=None, task_bc_addr=None):
+        src, dst, got, trace = (d / f"sp-{tag}-{n}" for n in ("src.xgs", "dst.xgs", "c.xgs", "trace"))
+        code_sz = max(64, (len(bytecode) + 7) & ~7)
+        has_task = task_bc_off is not None or task_bc_addr is not None
+        heap = bytearray(0x10000)
+        if order == "item-first":
+            # Block 0: Item (16 -> 48), Block 1: bytecode, Block 2: SpriteActorCore (32),
+            # [Block 3: BattleSpriteDistanceTask (24)], free (128), end
+            b_item = 0x10
+            b_code = b_item + 16 + 16
+            b_act = b_code + code_sz + 16
+            if has_task:
+                b_task = b_act + 32 + 16
+                b_free = b_task + 24 + 16
+                b_end = b_free + 128 + 16
+                hdrs = [(b_item, b_code, 2, 0x1234abcd), (b_code, b_act, 2, 0),
+                        (b_act, b_task, 2, 0x2234abcd), (b_task, b_free, 2, 0x3234abcd),
+                        (b_free, b_end, 0, 0), (b_end, b_end, 1, 0)]
+            else:
+                b_task = None
+                b_free = b_act + 32 + 16
+                b_end = b_free + 128 + 16
+                hdrs = [(b_item, b_code, 2, 0x1234abcd), (b_code, b_act, 2, 0),
+                        (b_act, b_free, 2, 0x2234abcd), (b_free, b_end, 0, 0), (b_end, b_end, 1, 0)]
+        else:
+            # Block 0: bytecode (does not move), Block 1: Item (16 -> 48), Block 2: SpriteActorCore (32), free (128), end
+            b_code = 0x10
+            b_item = b_code + code_sz + 16
+            b_act = b_item + 16 + 16
+            b_task = None
+            b_free = b_act + 32 + 16
+            b_end = b_free + 128 + 16
+            hdrs = [(b_code, b_item, 2, 0), (b_item, b_act, 2, 0x1234abcd),
+                    (b_act, b_free, 2, 0x2234abcd), (b_free, b_end, 0, 0), (b_end, b_end, 1, 0)]
+        for at, nxt, user, pct in hdrs:
+            struct.pack_into("<QII", heap, at - 16, 0x4000 + nxt, user << 21, pct)
+        heap[b_code:b_code + len(bytecode)] = bytecode
+        bc_addr = (0x1010 + bc_off) if static_bc else (0x4000 + b_code + bc_off)
+        struct.pack_into("<Qbx16s", heap, b_act, bc_addr, sp, bytes(stack))
+        if has_task:
+            t_bc = task_bc_addr if task_bc_addr is not None else (0x4000 + b_code + task_bc_off)
+            struct.pack_into("<QQ", heap, b_task, 0x4000 + b_act, t_bc)
+        data = bytearray(0x30)
+        struct.pack_into("<Q", data, 0, 0x4010)
+        if static_bc:
+            data[0x10:0x10 + len(bytecode)] = bytecode
+        src.write_bytes(state_bytes([("mem.main.data", data), ("mem.heap", heap)]))
+        dst.write_bytes(state_bytes([("mem.main.data", bytes(len(data))), ("mem.heap", bytes(len(heap)))]))
+        rd, rj = (reader_shift, jts) if use_shift else (reader, jt)
+        got.unlink(missing_ok=True)
+        r, ce, cd, cr, guard, _ = conv.c_convert(exe, src, js, dst, rj, False, got, trace)
+        return src, dst, got, trace, rd, r, ce, cd, cr, guard, b_code, b_act
+
+    # 1. Simple 0xE2 call + 0x85 return: bytecode moves +32.
+    # [0]: 0xE2 +6 -> [6]; [3]: 0x8E; [6]: 0x00, 0x85
+    code1 = bytes([0xE2, 6, 0, 0x8E, 0, 0, 0x00, 0x85])
+    st1 = bytearray(range(16))
+    st1[13:16] = u24(0x30 + 3)  # return to [3] (heap offset 0x33)
+    src, dst, got, trace, rd, r, ce, cd, cr, guard, _, _ = run_case("simple", code1, 6, 13, st1)
+    check(r.returncode == 0, f"sprite stack simple: C accepted: {r.stderr}")
+    body, ew, dw, dec, _ = conv.reference(src, writer, dst, rd, False, {})
+    check(trace.read_bytes() == body * 2 and ce == ew and cd == dw and cr == dec.applied and not guard,
+          f"sprite stack simple: C and Python agree: {ce} {cd} {guard}")
+    r_heap = next(body[o:o + n] for t, o, n in cn.sc.chunks(body) if t == "mem.heap")
+    want1 = bytearray(st1)
+    want1[13:16] = u24(0x30 + 3 + 32)
+    check(r_heap[0x80 + 32 + 10:0x80 + 32 + 26] == bytes(want1),
+          f"sprite stack simple: return shifted +32, rest untouched: {r_heap[0x80 + 32 + 10:0x80 + 32 + 26].hex()}")
+
+    # 2. Nested 0xE2 + loop counter (0xE4) + local byte (0xB8 -1) + fresh push (0xB4) + 0xBE (3B) + 0xF8 + helper call.
+    # Layout in bytecode block (base 0x30):
+    #   0: 0xE2 +8 (calls outer_sub at 8), ret at 3 -> 0x8E (end)
+    #   8: 0xB8 +1 (alloc local), 0xE2 +8 (calls inner_sub at 18), ret at 13 -> 0xB8 -1 (free local), 0x85 (outer ret)
+    #  18: 0xBE 0x01 0x02 (3-byte frame op), 0xE4 -3 (loop on saved counter at sp=8),
+    #      0xB4 0x02 (fresh push), 0xE4 0x00 (pop fresh), 0xF8 +5 0 (cond jump to 34),
+    #      0xE2 +10 (helper at 41), 0x85 (inner ret)
+    #  34: 0x85 (inner ret)
+    #  41: 0x01, 0x85 (helper returns cleanly)
+    code2 = bytearray(48)
+    code2[0:4] = bytes([0xE2, 8, 0, 0x8E])
+    code2[8:16] = bytes([0xB8, 1, 0xE2, 8, 0, 0xB8, 0xFF, 0x85])
+    code2[18:21] = bytes([0xBE, 1, 2])
+    code2[21:24] = bytes([0xE4, 0xFD, 0xFF])  # back -3 to 18
+    code2[24:29] = bytes([0xB4, 2, 0xE4, 0, 0])  # push fresh byte, pop it
+    code2[29:33] = bytes([0xF8, 5, 0, 0])  # cond jump +5 -> 34
+    code2[33:37] = bytes([0xE2, 8, 0, 0x85])  # call helper at 41, then ret
+    code2[37:38] = bytes([0x85])  # wait: 29+5 == 34, adjust jump to +8 -> 37
+    code2[30] = 8
+    code2[41:43] = bytes([0x01, 0x85])
+    st2 = bytearray(range(16))
+    st2[8] = 3  # loop counter (data)
+    st2[9:12] = u24(0x30 + 13)  # inner return (after 0xE2 at 10)
+    st2[12] = 0x55  # local byte (data, popped by 0xB8 -1)
+    st2[13:16] = u24(0x30 + 3)  # outer return (after 0xE2 at 0)
+    src, dst, got, trace, rd, r, ce, cd, cr, guard, _, _ = run_case("nested", code2, 18, 8, st2)
+    check(r.returncode == 0, f"sprite stack nested: C accepted: {r.stderr}")
+    body, ew, dw, dec, _ = conv.reference(src, writer, dst, rd, False, {})
+    check(trace.read_bytes() == body * 2 and ce == ew and cd == dw and cr == dec.applied and not guard,
+          f"sprite stack nested: C and Python agree: {ce} {cd} {guard}")
+    r_heap = next(body[o:o + n] for t, o, n in cn.sc.chunks(body) if t == "mem.heap")
+    want2 = bytearray(st2)
+    want2[9:12] = u24(0x30 + 13 + 32)
+    want2[13:16] = u24(0x30 + 3 + 32)
+    check(r_heap[0x80 + 32 + 10:0x80 + 32 + 26] == bytes(want2),
+          f"sprite stack nested: both returns moved, data untouched: {r_heap[0x80 + 32 + 10:0x80 + 32 + 26].hex()}")
+
+    # 3. Loop-only stack (0xE4 ... 0x8E, no 0x85): data byte must not change.
+    code3 = bytes([0x00, 0xE4, 0xFF, 0xFF, 0x8E])
+    st3 = bytearray([0xAA] * 15 + [4])
+    src, dst, got, trace, rd, r, ce, cd, cr, guard, _, _ = run_case("loop", code3, 0, 15, st3)
+    check(r.returncode == 0, f"sprite stack loop-only: C accepted: {r.stderr}")
+    body, ew, dw, dec, _ = conv.reference(src, writer, dst, rd, False, {})
+    check(trace.read_bytes() == body * 2 and ce == ew and cd == dw and not guard, "sprite stack loop-only: C == Python")
+    r_heap = next(body[o:o + n] for t, o, n in cn.sc.chunks(body) if t == "mem.heap")
+    check(r_heap[0x80 + 32 + 10:0x80 + 32 + 26] == bytes(st3), "sprite stack loop-only: loop counter untouched")
+
+    # 4. Bytecode block does not move (placed before growing Item): stack stays byte-identical.
+    st4 = bytearray(st1)
+    st4[13:16] = u24(0x10 + 3)
+    src, dst, got, trace, rd, r, ce, cd, cr, guard, _, _ = run_case("unmoved", code1, 6, 13, st4, order="code-first")
+    check(r.returncode == 0, f"sprite stack unmoved: C accepted: {r.stderr}")
+    body, ew, dw, dec, _ = conv.reference(src, writer, dst, rd, False, {})
+    check(trace.read_bytes() == body * 2, "sprite stack unmoved: C == Python")
+    r_heap = next(body[o:o + n] for t, o, n in cn.sc.chunks(body) if t == "mem.heap")
+    check(r_heap[0x80 + 32 + 10:0x80 + 32 + 26] == bytes(st4), "sprite stack unmoved: stack unchanged")
+
+    # 5. Un-relocatable stacks MUST be refused by both C and Python (never loaded silently).
+    # (a) return target not preceded by 0xE2
+    bad_ret = bytearray(st1)
+    bad_ret[13:16] = u24(0x30 + 4)  # byte at 0x31 is 6, not 0xE2
+    # (b) bad sp (-1)
+    # (c) dynamic 0xC8 0xB8 before 0x85
+    code_dyn = bytes([0xE2, 6, 0, 0x8E, 0, 0, 0xC8, 0xB8, 0x00, 0x85])
+    # (d) slot conflict: branch 1 uses slot 13 as 0xE4 data, branch 2 uses 13..15 as 0x85 return
+    code_conf = bytes([0xE2, 6, 0, 0x8E, 0, 0, 0xF8, 8, 0, 0, 0xE4, 0, 0, 0x8E, 0x85])
+    # (e) closed wait loop after 0xFB inside 0xE2 WITHOUT a live BattleSpriteDistanceTask -> unread stack must refuse
+    # [0]: 0xE2 +6 -> [6]; [3]: 0x8E; [6]: 0xFB +8, 1; [10]: 0x30; [11]: 0xE1 -1 (loop); [14]: 0x85
+    code_fb = bytes([0xE2, 6, 0, 0x8E, 0, 0, 0xFB, 8, 0, 1, 0x30, 0xE1, 0xFF, 0xFF, 0x85])
+    # (f) conditional stop + closed trap loop without reading stack -> unread stack in non-terminating bytecode must refuse
+    code_trap = bytes([0xE2, 6, 0, 0x8E, 0, 0, 0xFA, 0x80, 8, 0, 0x30, 0xE1, 0xFF, 0xFF, 0x8E])
+    refusal_cases = [
+        ("bad-ret", code1, 6, 13, bad_ret, {}),
+        ("bad-sp", code1, 6, -1, st1, {}),
+        ("dyn-sp", code_dyn, 6, 13, st1, {}),
+        ("conflict", code_conf, 6, 13, st1, {}),
+        ("non-heap", code1, 6, 13, st1, {"static_bc": True, "use_shift": True}),
+        ("fb-no-task", code_fb, 10, 13, st1, {}),
+        ("trap-loop", code_trap, 6, 13, st1, {}),
+        ("task-oob", code_fb, 10, 13, st1, {"task_bc_addr": 0x1010}),
+    ]
+    for tag, code, boff, sp, st, kw in refusal_cases:
+        src, dst, got, trace, rd, r, *_ = run_case(tag, code, boff, sp, st, **kw)
+        check(r.returncode != 0 and not got.exists(), f"sprite stack {tag}: C refused un-relocatable stack")
+        try:
+            conv.reference(src, writer, dst, rd, False, {})
+        except SystemExit:
+            pass
+        else:
+            check(False, f"sprite stack {tag}: Python refused un-relocatable stack")
+
+    # 6. Wait loop after 0xFB inside 0xE2 WITH a live BattleSpriteDistanceTask pointing to 0x85:
+    #    both C and Python must walk from the task's m30_bytecode and relocate m8E_stack[13..15].
+    src, dst, got, trace, rd, r, ce, cd, cr, guard, b_code, b_act = run_case(
+        "fb-task", code_fb, 10, 13, st1, task_bc_off=14)
+    check(r.returncode == 0, f"sprite stack fb-task: C accepted: {r.stderr}")
+    body, ew, dw, dec, _ = conv.reference(src, writer, dst, rd, False, {})
+    check(trace.read_bytes() == body * 2 and ce == ew and cd == dw and cr == dec.applied and not guard,
+          f"sprite stack fb-task: C and Python agree: {ce} {cd} {guard}")
+    r_heap = next(body[o:o + n] for t, o, n in cn.sc.chunks(body) if t == "mem.heap")
+    check(r_heap[b_act + 32 + 10:b_act + 32 + 26] == bytes(want1),
+          f"sprite stack fb-task: return shifted +32: {r_heap[b_act + 32 + 10:b_act + 32 + 26].hex()}")
+
+    # 7. Unread local bytes proved dead before stop (0xE4 loop -> 0xC8 0xA7 local[3] -> 0x8E):
+    #    every reachable state reaches 0x8E, so local slots 12..14 can never be popped by 0x85.
+    code_dead = bytes([0x31, 0xE4, 0xFF, 0xFF, 0xC8, 0xA7, 0x03, 0x8E])
+    st_dead = bytearray(range(16))
+    st_dead[11:16] = bytes([0x06, 0x25, 0x0A, 0x0C, 0x02])
+    src, dst, got, trace, rd, r, ce, cd, cr, guard, b_code, b_act = run_case("dead-locals", code_dead, 1, 11, st_dead)
+    check(r.returncode == 0, f"sprite stack dead-locals: C accepted: {r.stderr}")
+    body, ew, dw, dec, _ = conv.reference(src, writer, dst, rd, False, {})
+    check(trace.read_bytes() == body * 2 and ce == ew and cd == dw and not guard,
+          "sprite stack dead-locals: C and Python agree")
+    r_heap = next(body[o:o + n] for t, o, n in cn.sc.chunks(body) if t == "mem.heap")
+    check(r_heap[b_act + 32 + 10:b_act + 32 + 26] == bytes(st_dead),
+          "sprite stack dead-locals: local bytes untouched")
+
+    # 8. Real US Disc 1 animations that execute 0xFB + closed 0xE1 wait loop inside an 0xE2 subroutine
+    #    (table indices 3701, 3703, 3707, 3847): with live BattleSpriteDistanceTask -> relocated; without -> refused.
+    disc1 = ROOT / "bin/Xenogears (USA) (Disc 1)/Xenogears (USA) (Disc 1).bin"
+    if disc1.is_file():
+        import xenofs
+        with xenofs.Disc(disc1) as disc:
+            tbl = disc.table
+            for idx, call_off, loop_off, task_off in (
+                (3701, 0x92, 0x14F, 0x153),
+                (3703, 0x9E, 0x15D, 0x161),
+                (3707, 0x55, 0xA6, 0xAA),
+                (3847, 0x181, 0x4E7, 0x4F3),
+            ):
+                lba, size = tbl[idx]
+                raw = disc.read(lba, abs(size))
+                n_sub = struct.unpack_from("<I", raw, 0)[0]
+                offs = struct.unpack_from(f"<{n_sub}I", raw, 4)
+                b0 = raw[offs[0]:offs[1]]
+                st_d = bytearray(range(16))
+                st_d[13:16] = u24(0x30 + call_off + 3)
+                want_d = bytearray(st_d)
+                want_d[13:16] = u24(0x30 + call_off + 3 + 32)
+                src, dst, got, trace, rd, r, ce, cd, cr, guard, b_code, b_act = run_case(
+                    f"disc-{idx}-task", b0, loop_off, 13, st_d, task_bc_off=task_off)
+                check(r.returncode == 0, f"sprite stack disc {idx} with task: C accepted: {r.stderr}")
+                body, ew, dw, dec, _ = conv.reference(src, writer, dst, rd, False, {})
+                check(trace.read_bytes() == body * 2 and ce == ew and cd == dw and cr == dec.applied and not guard,
+                      f"sprite stack disc {idx} with task: C and Python agree: {ce} {cd} {guard}")
+                r_heap = next(body[o:o + n] for t, o, n in cn.sc.chunks(body) if t == "mem.heap")
+                check(r_heap[b_act + 32 + 10:b_act + 32 + 26] == bytes(want_d),
+                      f"sprite stack disc {idx} with task: return shifted +32: "
+                      f"{r_heap[b_act + 32 + 10:b_act + 32 + 26].hex()}")
+                src2, dst2, got2, trace2, rd2, r2, *_ = run_case(f"disc-{idx}-notask", b0, loop_off, 13, st_d)
+                check(r2.returncode != 0 and not got2.exists(),
+                      f"sprite stack disc {idx} without task: C refused unread stack")
+                try:
+                    conv.reference(src2, writer, dst2, rd2, False, {})
+                except SystemExit:
+                    pass
+                else:
+                    check(False, f"sprite stack disc {idx} without task: Python refused unread stack")
+
+    # 9. Sprite bytecode walk charges keep() against MAX_MEMORY: a build capped just above the initial
+    #    1 MiB pool chunk accepts an unmoved actor (no walk) and refuses a moved actor whose walk exceeds it.
+    low_mem_exe = d / "stateconverttest-lowmem"
+    sysdir = ROOT / "port/src/system"
+    built_low = subprocess.run(
+        ["cc", "-std=gnu17", "-O1", "-w", "-DXG_TRACE_STATE_GUARD", "-DMAX_MEMORY=1400000",
+         "-o", str(low_mem_exe), str(sysdir / "test/stateconverttest.c"),
+         *(str(sysdir / f) for f in ("stateconvert.c", "stateschema.c", "json.c", "statecodec.c"))],
+        capture_output=True, text=True)
+    check(built_low.returncode == 0, f"sprite stack lowmem build: {built_low.stderr[-400:]}")
+    if built_low.returncode == 0:
+        src_u, dst_u, got_u, trace_u = (d / f"sp-unmoved-{n}" for n in ("src.xgs", "dst.xgs", "low.xgs", "lowtrace"))
+        r_u, *_ = conv.c_convert(low_mem_exe, src_u, js, dst_u, jt, False, got_u, trace_u)
+        check(r_u.returncode == 0, f"sprite stack lowmem unmoved: accepted without walk: {r_u.stderr}")
+        src_m, dst_m, got_m, trace_m = (d / f"sp-simple-{n}" for n in ("src.xgs", "dst.xgs", "low.xgs", "lowtrace"))
+        got_m.unlink(missing_ok=True)
+        r_m, *_ = conv.c_convert(low_mem_exe, src_m, js, dst_m, jt, False, got_m, trace_m)
+        check(r_m.returncode != 0 and "more to keep" in r_m.stderr and not got_m.exists(),
+              f"sprite stack lowmem moved: refused via keep(): rc={r_m.returncode} err={r_m.stderr!r}")
+
+    # 10. Non-heap pointer forms (sound arena {'sb': 0, 'o': 0} and function {'fn': ...}) with sp != 16:
+    #     when delta == 0, both C and Python accept unchanged; when delta != 0, both refuse.
+    def arena_layout(name, heap_base=0x4000):
+        build = d / name
+        schema = {
+            "version": "us", "exe": str(exe), "parts": {},
+            "functions": [{"name": "func_a", "addr": 0x400000, "side": "game"}],
+            "symbols": [["func_a", 0x400000, 16, "T"]],
+            "sections": {"main.data": [0x1000, 0x1080]},
+            "regions": {"heapArena": [heap_base, heap_base + 0x200]},
+            "variables": [
+                {"name": "heapFirstBlockData", "addr": 0x1000, "size": 8, "tid": "p", "module": "main", "section": "data"},
+                {"name": "pcSoundArena", "addr": 0x1010, "size": 64, "tid": "arena", "module": "main", "section": "data"}],
+            "types": {
+                "u8": {"k": "int", "size": 1}, "s8": {"k": "int", "size": 1, "signed": True},
+                "p": {"k": "ptr", "size": 8, "to": "u8"},
+                "code": {"k": "arr", "of": "u8", "n": 16, "size": 16},
+                "arena": {"k": "arr", "of": "u8", "n": 64, "size": 64},
+                "actor": {"k": "struct", "name": "SpriteActorCore", "size": 32, "fields": [
+                    {"name": "m64_spriteByteCode", "type": "p", "off": 0, "retail": 100},
+                    {"name": "m8C_stackPosition", "type": "s8", "off": 8, "retail": 140},
+                    {"name": "m8E_stack", "type": "code", "off": 10, "retail": 142}]}},
+            "type_names": {"SpriteActorCore": "actor"},
+            "heap_types": {"2234abcd": {"name": "SpriteActorCore", "spec": {"tid": "actor"}}}
+        }
+        conv.write_schema(build, schema)
+        return cn.Schema(build), build / "state_schema.json"
+
+    wa_sb, jsa_sb = arena_layout("sp-sb-w", 0x4000)
+    ra_sb, jta_sb = arena_layout("sp-sb-r", 0x4000)
+    ra_sb_shift, jta_sb_shift = arena_layout("sp-sb-shift", 0x5000)
+    for tag, bc_addr in (("sb", 0x1010 + 32), ("fn", 0x400000)):
+        src_s, dst_s, got_s, trace_s = (d / f"sp-nonheap-{tag}-{n}" for n in ("src.xgs", "dst.xgs", "c.xgs", "trace"))
+        heap_s = bytearray(0x200)
+        for at, nxt, user, pct in ((0x10, 0x40, 2, 0x2234abcd), (0x40, 0x100, 0, 0), (0x100, 0x100, 1, 0)):
+            struct.pack_into("<QII", heap_s, at - 16, 0x4000 + nxt, user << 21, pct)
+        struct.pack_into("<Qbx16s", heap_s, 0x10, bc_addr, 13, bytes(st1))
+        data_s = bytearray(0x80)
+        struct.pack_into("<Q", data_s, 0, 0x4010)
+        # One sound arena block at pcSoundArena + 0: flags=1 (live), m2=0, m4=0, end=0x1010+64, next=0, pctype=0
+        struct.pack_into("<HHIQQI", data_s, 0x10, 1, 0, 0, 0x1010 + 64, 0, 0)
+        src_s.write_bytes(state_bytes([("mem.main.data", data_s), ("mem.heap", heap_s)]))
+        dst_s.write_bytes(state_bytes([("mem.main.data", bytes(len(data_s))), ("mem.heap", bytes(len(heap_s)))]))
+        # delta == 0: both C and Python must succeed identically.
+        r0, ce0, cd0, cr0, guard0, _ = conv.c_convert(exe, src_s, jsa_sb, dst_s, jta_sb, False, got_s, trace_s)
+        check(r0.returncode == 0, f"sprite stack {tag} delta==0: C accepted: {r0.stderr}")
+        body0, ew0, dw0, dec0, _ = conv.reference(src_s, wa_sb, dst_s, ra_sb, False, {})
+        check(trace_s.read_bytes() == body0 * 2 and ce0 == ew0 and cd0 == dw0 and cr0 == dec0.applied and not guard0,
+              f"sprite stack {tag} delta==0: C and Python agree: {cd0} {dw0} {guard0}")
+        # delta != 0: both C and Python must refuse.
+        got_s.unlink(missing_ok=True)
+        r1, *_ = conv.c_convert(exe, src_s, jsa_sb, dst_s, jta_sb_shift, False, got_s, trace_s)
+        check(r1.returncode != 0 and not got_s.exists(), f"sprite stack {tag} delta!=0: C refused")
+        try:
+            conv.reference(src_s, wa_sb, dst_s, ra_sb_shift, False, {})
+        except SystemExit:
+            pass
+        else:
+            check(False, f"sprite stack {tag} delta!=0: Python refused")
+
+
 def cut_heap_checks(d: Path, schema, check) -> None:
     """A loaded file the game cut at a multiple of 4 only (shrinkAllocation): the blocks made behind it keep their
     places between two multiples of 8, whether its own block stays as it was or its two Targets grow (8 bytes to 16)."""
@@ -1031,6 +1676,8 @@ def main() -> int:
         check(body == orig and not dec.warn, f"a round trip in one build changes nothing ({dict(dec.warn)}, {len(body)} {len(orig)} {diff} {[(body[i], orig[i]) for i in diff]})")
         write_state_checks(d, check)
         rules_checks(d, check)
+        heap_growth_checks(d, check)
+        sprite_stack_checks(d, check)
         guard_checks(d, states, a, check)
         camera_track_checks(d, check)
         end_packet_checks(d, check)

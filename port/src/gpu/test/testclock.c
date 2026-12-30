@@ -85,7 +85,6 @@ int diagnosticsOverlayText(char* out, int size) {
 }
 
 /* No start of the game either (system/startnotes.h). */
-void startNotesPicture(void) {}
 
 #ifdef __ANDROID__
 #include <dirent.h>

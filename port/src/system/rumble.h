@@ -48,7 +48,7 @@ void rumbleGameResetSounds(void); /* forget tracked field sounds when leaving en
  * via rumbleAdd. */
 void rumbleGamePoll(float* large, float* small);
 /* (and the game's PLATFORM_PC hooks, rumble_game.c: pcRumbleBattleDamage,
- * pcRumbleOffered) */
+ * pcRumblePickup, pcRumbleOffered) */
 int rumbleOffered(int port); /* rumble.c: the game may offer its own vibration option */
 void rumbleLog(const char* fmt, ...); /* XG_RUMBLE_LOG=1 */
 

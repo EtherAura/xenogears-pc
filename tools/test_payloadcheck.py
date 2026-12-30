@@ -1029,14 +1029,15 @@ class FourPartTests(unittest.TestCase):
 
     def tearDown(self): self.tmp.cleanup()
 
-    def compile(self, obj: Path, text: str) -> Path:
+    def compile(self, obj: Path, text: str, *flags: str, compiler='cc') -> Path:
         obj.parent.mkdir(parents=True, exist_ok=True)
         source = obj.with_suffix('.c')
         source.write_text(text)
-        subprocess.run(['cc', '-c', '-O0', str(source), '-o', str(obj)], check=True, capture_output=True)
+        subprocess.run([compiler, '-c', '-O0', *flags, str(source), '-o', str(obj)], check=True, capture_output=True)
         return obj
 
-    def link(self, four=True, missing=None, cache=None, shared=SHARED_PAYLOAD, source='spv_shared.c'):
+    def link(self, four=True, missing=None, cache=None, shared=SHARED_PAYLOAD, source='spv_shared.c',
+             catalog='', unique=False, linker=(), original=(), enhanced=(), first='', launcher='', shader=''):
         """The executable of parts and its link map; `missing`: a part's folder left out of the link; `shared`:
         what the parts' shared data holds, in port/src/shared/`source` (None: no shared data)."""
         inputs = []
@@ -1044,17 +1045,41 @@ class FourPartTests(unittest.TestCase):
             folder = self.build / sub if sub else self.build
             obj = self.compile(folder / f'CMakeFiles/platform.dir/src/{name}.c.o', c_array(f'{name}_table', content))
             part = folder / f'engine-{engine}.o'
-            subprocess.run(['cc', '-r', '-nostdlib', str(obj), '-o', str(part)], check=True, capture_output=True)
+            pieces = [str(obj)]
+            if not sub:
+                pieces.extend(map(str, original))
+            if sub == 'enhanced':
+                pieces.extend(map(str, enhanced))
+            if catalog and not sub:
+                pieces.append(str(self.compile(folder / 'CMakeFiles/platform.dir/src/first.c.o',
+                                               'const char* first = "a string in the first part";' + first, '-O2')))
+            if unique:
+                # Two objects contain the digits. Their symbol in the second is renamed by the part link.
+                digits = '0123456789ABCDEF'
+                ui = self.compile(folder / 'CMakeFiles/ui.dir/src/ui/report.cpp.o',
+                                  f'const char digits[] = "{digits}";\n__asm__(".type digits, @gnu_unique_object");',
+                                  compiler='gcc')
+                self.compile(folder / 'CMakeFiles/platform.dir/src/system/openurl.c.o',
+                             f'const char other[] = "{digits}";')
+                pieces.append(str(ui))
+            subprocess.run(['cc', *linker, '-r', '-nostdlib', *pieces, '-o', str(part)], check=True, capture_output=True)
+            if original and not sub:
+                subprocess.run(['objcopy', '--redefine-sym', 'u_blob=u_blob.xgo', str(part)], check=True)
+            if unique:
+                tag = ('j' if sub.startswith('jp') else '') + engine[0]
+                subprocess.run(['objcopy', '--redefine-sym', f'digits=digits.xg{tag}', str(part)], check=True)
             if sub != missing:
                 inputs.append(str(part))
         inputs.append(str(self.compile(self.build / 'CMakeFiles/xenogears.dir/src/launcher/engines.c.o',
-                                       'void entry(void) {}\n' + c_array('launcher_table', LAUNCHER_PAYLOAD))))
+                                       'void entry(void) {}\n' + c_array('launcher_table', LAUNCHER_PAYLOAD) + launcher)))
         shutil.rmtree(self.build / 'CMakeFiles/xg_shared_data.dir', ignore_errors=True)
         if source is not None:
             inputs.append(str(self.compile(self.build / f'CMakeFiles/xg_shared_data.dir/src/shared/{source}.o',
-                                           c_array('shared_table', shared))))
+                                           c_array('shared_table', shared) + catalog, '-O2' if catalog else '-O0')))
+        if shader:
+            inputs.append(str(self.compile(self.build / 'CMakeFiles/xg_shared_data.dir/src/shared/spv_shared.c.o', shader)))
         exe = self.build / 'xenogears'
-        subprocess.run(['cc', '-nostdlib', '-no-pie', '-Wl,-e,entry', '-Wl,--build-id=none', f'-Wl,-Map,{exe}.map',
+        subprocess.run(['cc', *linker, '-nostdlib', '-no-pie', '-Wl,-e,entry', '-Wl,--build-id=none', f'-Wl,-Map,{exe}.map',
                         *inputs, '-o', str(exe)], check=True, capture_output=True)
         (self.build / 'CMakeCache.txt').write_text('XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\n' +
                                                    ('XG_BOTH_RELEASES:BOOL=ON\n' if cache is None and four else cache or ''))
@@ -1148,6 +1173,91 @@ class FourPartTests(unittest.TestCase):
                 self.assertIn('reviewed Battling menu label', log)
                 exe = self.link(four=four, shared=b'\0' + label + b'\0')    # the same bytes in the shaders
                 self.assertEqual(self.audit(exe, label, ABSENT)[0], 1)
+
+    @unittest.skipUnless(shutil.which("gcc") and shutil.which("objcopy"), "GNU unique fixture needs gcc and objcopy")
+    def test_tagged_unique_symbol_precedes_a_window_tie(self):
+        self.allow.write_text('port/src/ui/report.cpp 16 # digits\n')
+        exe = self.link(unique=True)
+        code, log, _ = self.audit(exe, b'0123456789ABCDEF', ABSENT, '-v')
+        self.assertEqual(code, 0, log)
+        for tag in ('o', 'e', 'jo', 'je'):
+            self.assertIn(f'(digits.xg{tag})', log)
+        self.assertNotIn('openurl.c', log)
+
+    @unittest.skipUnless(shutil.which("g++") and shutil.which("objcopy"), "GNU unique fixture needs g++ and objcopy")
+    def test_tagged_name_cannot_borrow_another_definition(self):
+        self.allow.write_text('port/src/ui/report.cpp 32 # harmless definition\n')
+        table = ABSENT[:32]
+        for linker in ('bfd', 'lld'):
+            if not shutil.which('ld.' + linker):
+                continue
+            for case in ('comdat', 'decoy', 'local', 'generated'):
+                with self.subTest(linker=linker, case=case):
+                    self.build = Path(self.tmp.name) / linker / case
+                    cmake = self.build / 'CMakeFiles'
+                    flags = ('-x', 'c++', '-std=c++17', '-fgnu-unique')
+                    unique = 'inline __attribute__((used)) '
+                    # Only the first definition of each unique name survives the part link. In the
+                    # decoy case the allowed file holds the same bytes, but under the other name.
+                    harmless = unique + c_array('u_blob', bytes(32))
+                    first = unique + c_array('u_blob', table)
+                    if case == 'decoy':
+                        harmless += unique + c_array('decoy', table)
+                        first += unique + c_array('decoy', bytes(32))
+                    ui = self.compile(cmake / 'ui.dir/src/ui/report.cpp.o', harmless, *flags, compiler='g++')
+                    if case in ('comdat', 'decoy'):
+                        obj = self.compile(cmake / 'platform.dir/src/zz_evil.cpp.o', first, *flags, compiler='g++')
+                    else:
+                        path = 'gen_main.dir/gen/main.c.o' if case == 'generated' else 'platform.dir/src/zz_evil.c.o'
+                        obj = self.compile(cmake / path, 'static ' + c_array('bytes', table).replace(
+                            'bytes[]', 'bytes[] __asm__("u_blob.xgo") __attribute__((used))'))
+                    exe = self.link(linker=(f'-fuse-ld={linker}',), original=(obj, ui))
+                    self.assertEqual(exe.read_bytes().count(table), 1)
+                    code, log, _ = self.audit(exe, table, ABSENT[32:], '-v')
+                    self.assertEqual(code, 1, log)
+                    self.assertIn('gen/main.c' if case == 'generated' else 'zz_evil.c', log)
+
+    def test_extra_copy_of_a_catalog_string_fails(self):
+        # A second pool with a different alignment survives string merging on both linkers.
+        def aligned(text):
+            return (r'__asm__(".pushsection .rodata.str1.8,\"aMS\",@progbits,1\n.balign 8\n'
+                    r'.asciz \"' + text + r'\"\n.popsection");')
+
+        label = P.BATTLING_LABEL
+        copy = aligned(label.decode())
+        for linker in ('bfd', 'lld'):
+            if not shutil.which('ld.' + linker):
+                continue
+            for source in ('enhanced', 'game', 'launcher', 'shaders'):
+                with self.subTest(linker=linker, source=source):
+                    self.build = Path(self.tmp.name) / linker / source
+                    if source in ('enhanced', 'game'):
+                        path = ('game_main.dir/' + str(ROOT).lstrip('/') + '/src/main/second.c.o'
+                                if source == 'game' else 'platform.dir/src/second.c.o')
+                        extra = dict(enhanced=[self.compile(self.build / 'enhanced/CMakeFiles' / path, copy)])
+                    else:
+                        extra = dict(launcher=copy) if source == 'launcher' else dict(shader=copy)
+                    exe = self.link(catalog=f'const char* translated = "{label.decode()}";', source='l10n_shared.cpp',
+                                    linker=(f'-fuse-ld={linker}',), first=aligned('first pool'), **extra)
+                    self.assertEqual(exe.read_bytes().count(label), 2)
+                    code, log, _ = self.audit(exe, label, ABSENT, '-v')
+                    self.assertEqual(code, 1, log)
+
+    def test_merged_catalog_is_still_shared(self):
+        label = P.BATTLING_LABEL
+        literal = f'const char* translated = "{label.decode()}";'
+        exe = self.link(catalog=literal, source='l10n_shared.cpp')
+        code, log, _ = self.audit(exe, label, ABSENT, '-v')
+        self.assertEqual(code, 0, log)
+        self.assertIn('port/src/shared/l10n_shared.cpp [shared data, outside the parts]', log)
+        # A match in a different translation still fails and identifies its source.
+        text = 'A synthetic menu translation'
+        exe = self.link(catalog=f'const char* translated = "{text}";', source='l10n_shared.cpp')
+        code, log, _ = self.audit(exe, text.encode(), ABSENT, '-v')
+        self.assertEqual(code, 1, log)
+        self.assertIn('port/src/shared/l10n_shared.cpp [shared data, outside the parts]', log)
+        exe = self.link(catalog=literal)  # a different shared object cannot borrow the catalog's allowance
+        self.assertEqual(self.audit(exe, label, ABSENT)[0], 1)
 
     def test_parts_with_copies_of_their_own_stop(self):
         for four in (True, False):

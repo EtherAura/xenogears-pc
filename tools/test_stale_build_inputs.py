@@ -363,6 +363,7 @@ print("payload ok")
         rejects("missing metadata", "missing or mismatched CMake/Ninja build metadata")
 
     def test_android_gate_runs_independent_audits_and_reports_failures_in_order(self):
+        self.write("build/android/fixture-a/libxgshaders.so", "fixture")
         for suffix in ("a", "b", "stale"):
             self.write(f"build/android/fixture-{suffix}/libxenogears-{suffix}.so", "fixture")
         shutil.copyfile(ROOT / "tools/gates.sh", self.write("tools/gates.sh", ""))
@@ -375,6 +376,8 @@ import sys
 import time
 from pathlib import Path
 
+if Path(sys.argv[-1]).name == "libxgshaders.so":
+    sys.exit("fixture shader payload found")
 variant = Path(sys.argv[-1]).parent.name
 partners = {"fixture-a": "fixture-b", "fixture-b": "fixture-a"}
 Path(variant).touch()
@@ -395,7 +398,7 @@ print("payload ok")
                                "--no-ninja", "--no-tests", env=env)
         log = (out / "payload-android.txt").read_text()
         self.assertEqual(result.returncode, 1, result.stdout + log)
-        self.assertIn("FAIL  payload-android 1 of 3", result.stdout)
+        self.assertIn("FAIL  payload-android 1 of 4", result.stdout)
         self.assertIn("1 stale or unverifiable", result.stdout)
         self.assertEqual(log.splitlines(), [
             "== build/android/fixture-a/libxenogears-a.so",
@@ -404,6 +407,8 @@ print("payload ok")
             "fixture payload found",
             "== build/android/fixture-stale/libxenogears-stale.so",
             "stale or unverifiable Android library: build/android/fixture-stale/libxenogears-stale.so",
+            "== build/android/fixture-a/libxgshaders.so",
+            "fixture shader payload found",
         ])
 
     def test_yield_preserves_child_exit_status(self):

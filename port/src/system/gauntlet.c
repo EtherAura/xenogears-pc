@@ -45,7 +45,7 @@ typedef struct {
     char name[64];
     Fight fights[PC_GAUNTLET_MAX];
     int lastResult;
-    int autostarted;
+    int autostarted; /* reserved in the state layout, always zero */
 } GauntletRun;
 
 static GauntletRun R = {.lastResult = -1};
@@ -480,7 +480,7 @@ static void logFight(void) {
 }
 
 int pcGauntletState(void) {
-    if (launch.phase == LAUNCH_IDLE && R.state == PC_GAUNTLET_IDLE && !R.autostarted) {
+    if (launch.phase == LAUNCH_IDLE && R.state == PC_GAUNTLET_IDLE) {
         pcGauntletPoll(); /* XG_GAUNTLET_AUTOSTART */
     }
     return R.state;
@@ -1050,10 +1050,8 @@ int pcGauntletBootMode(void) {
 
 int pcGauntletStartState(void) {
     if (pcGauntletBootMode() < 0 || launch.phase == LAUNCH_RETURNING) return 0;
-    int autostarted = R.autostarted;
     R = launch.run;
     memset(launch.left, UINT8_MAX, sizeof launch.left);
-    R.autostarted = autostarted;
     launch.phase = LAUNCH_PLAYING;
     if (launch.fromRecord) {
         pcArenaPartyFromRecord(&launch.party, 1);
@@ -1101,19 +1099,24 @@ void pcGauntletRoster(PcGauntletRoster* out) {
 }
 
 void pcGauntletPoll(void) {
-    static int checked;
+    /* A capture can copy R after gauntletStateIo returns. Keep the process's
+     * one-shot trigger outside R, including between listing and copying. */
+    static enum { AUTO_UNCHECKED, AUTO_WAITING, AUTO_DONE } checked;
     static uint32_t when;
-    if (pcPhotoDrawing()) return; /* autostart is taken only once per process */
-    if (!checked) {
+    if (checked == AUTO_DONE || pcPhotoDrawing()) return;
+    if (checked == AUTO_UNCHECKED) {
         long at = envInt("XG_GAUNTLET_AUTOSTART", -1);
-        checked = 1;
-        R.autostarted = at < 0;
-        when = R.autostarted ? 0 : (uint32_t)at;
+        if (at < 0) {
+            checked = AUTO_DONE;
+            return;
+        }
+        checked = AUTO_WAITING;
+        when = (uint32_t)at;
     }
-    if (R.autostarted || R.state != PC_GAUNTLET_IDLE || hwVSyncCount() < when) {
+    if (R.state != PC_GAUNTLET_IDLE || hwVSyncCount() < when) {
         return;
     }
-    R.autostarted = 1;
+    checked = AUTO_DONE;
     XgGauntletScan* scan = xgGauntletScanBegin();
     PcGauntletBoss* bosses = NULL;
     int count = 0;
@@ -1173,11 +1176,9 @@ static void gauntletBoundJsonText(const XgState* s, char* text, size_t size, con
 /* The run in progress (no pointers); whether XG_GAUNTLET_AUTOSTART already
  * started one stays this process's. The records file is never rolled back. */
 void gauntletStateIo(XgState* s) {
-    int autostarted = R.autostarted;
-    R.autostarted = 0; /* not in the state */
     XG_STATE_VAR(s, R);
-    R.autostarted = autostarted;
     if (!XG_STATE_LEFT(s)) {
+        R.autostarted = 0; /* older captures could include the process's flag */
         XG_STATE_RANGE(s, R.state, PC_GAUNTLET_IDLE, PC_GAUNTLET_RUNNING);
         XG_STATE_RANGE(s, R.count, 0, PC_GAUNTLET_MAX);
         if (R.count == 0 && R.state != PC_GAUNTLET_IDLE) {

@@ -56,6 +56,8 @@ typedef struct {
     int slot;     /* a slot's save (1..STATE_SLOTS): the state it replaces is kept (replacedPath); else 0 */
     uint8_t* exact; /* a slot saved between safe points: the moment itself (body: the anchor, the safe point before) */
     StateHeader exactHeader;
+    const char* failure; /* a notice key for the game thread, NULL on success */
+    int showFolder;
 } Job;
 
 static SDL_AtomicInt serial; /* stateSerial */
@@ -65,7 +67,6 @@ static SDL_AtomicInt jobDone;
 static SDL_AtomicInt undone; /* undo direction when the two saves' timestamps are equal */
 static SDL_AtomicInt jobGivenUp; /* the quit stopped waiting for the job (stateWriteQuit): it writes no file */
 static char jobNote[400];
-static int jobSaved, jobOutOfMemory; /* how the last write ended: its notice (finishJob) */
 
 /* How long quitting waits for a write under way (stateWriteQuit): inside quit.c's QUIT_GRACE_MS (3 s),
  * which each step of the shutdown has to itself, with time to spare for the rest of this step. */
@@ -110,15 +111,19 @@ static int slotFile(int slot, char* out, size_t size) {
 static int keepReplaced(const Job* j, const char* fresh, char* why, size_t whySize) {
     char kept[1100], old[1100];
     if (!replacedName(j->slot, kept, sizeof kept)) {
-        snprintf(why, whySize, "no folder for save states, or its path is too long to keep the slot's state");
+        snprintf(why, whySize, "%s", stateDir() ? STATE_PATH_LONG : "no folder for save states");
         return 0;
     }
     if (!writeReplace(j->path, kept)) { /* (a state kept from this slot before is replaced) */
-        snprintf(why, whySize, "cannot keep the slot's state as %.200s: %.60s", kept, SDL_GetError());
+        const char* problem = stateWriteProblem(errno);
+        if (problem) snprintf(why, whySize, "%s", problem);
+        else snprintf(why, whySize, "cannot keep the slot's state as %.200s: %.60s", kept, SDL_GetError());
         return 0;
     }
     if (!writeReplace(fresh, j->path)) {
-        snprintf(why, whySize, "cannot replace %.200s: %.60s", j->path, SDL_GetError());
+        const char* problem = stateWriteProblem(errno);
+        if (problem) snprintf(why, whySize, "%s", problem);
+        else snprintf(why, whySize, "cannot replace %.200s: %.60s", j->path, SDL_GetError());
         writeReplace(kept, j->path); /* the slot as it was */
         return 0;
     }
@@ -147,6 +152,35 @@ static int cancelled(void) {
 
 static int recoverSlot(int slot);
 
+/* Never pass the worker's diagnostic to the overlay. It may include a path,
+ * an image ID, or system text in a different language from the game. */
+static const char* saveFailure(Job* j, const char* why, int preparing) {
+    if (!strcmp(why, "out of memory")) return N_("Out of memory");
+    if (!strcmp(why, STATE_NO_SPACE)) return N_("Not enough disk space");
+    if (!strcmp(why, STATE_NO_ACCESS) || !strcmp(why, STATE_READ_ONLY)) {
+        j->showFolder = 1;
+        return !strcmp(why, STATE_READ_ONLY) ? N_("The drive is read-only") : N_("Write access denied");
+    }
+    if (!strcmp(why, STATE_IN_USE)) return N_("The save file is in use");
+    if (!strcmp(why, STATE_PATH_LONG) || !strcmp(why, "the schema's path is too long"))
+        return N_("The file's path is too long");
+    if (!strcmp(why, "no folder for save states")) return N_("No folder for save states");
+    if (!strcmp(why, "cannot lock the save state folder")) return N_("Cannot lock the save folder");
+    if (!strcmp(why, "cannot finish the earlier save")) return N_("Could not finish the previous save");
+    if (!strcmp(why, "the game quit before it was written")) return N_("The game is closing");
+    if (!strcmp(why, "the save state is too large")) return N_("This save state file is too large.");
+    if (!strcmp(why, "cannot sign the save state")) return N_("Could not sign the save state");
+    if (preparing) {
+        if (strstr(why, "does not describe it:") || strstr(why, "it was read from another image"))
+            return N_("The save schema does not match this build");
+        if (strstr(why, "this build has no state schema")) return N_("This build has no state schema");
+        if (!strcmp(why, "it was not saved at a safe point")) return N_("No safe point to save at");
+        if (strncmp(why, "cannot write ", 13) && strncmp(why, "cannot replace ", 15))
+            return N_("Could not prepare the save state");
+    }
+    return N_("The file cannot be written");
+}
+
 static int workerMain(void* arg) {
     Job* j = arg;
     char why[300], fresh[1110];
@@ -160,10 +194,11 @@ static int workerMain(void* arg) {
     WriteLock lock;
     const char* dir = stateDir();
     int managed = j->slot > 0 || (dir && !strncmp(j->path, dir, strlen(dir)) && j->path[strlen(dir)] == '/');
-    int locked = managed && lockSlots(&lock);
     int ok = !j->portable || carried;
-    if (managed && !locked) {
-        snprintf(why, sizeof why, "cannot lock the save state folder");
+    int locked = ok && managed && lockSlots(&lock);
+    if (ok && managed && !locked) {
+        const char* problem = dir ? stateWriteProblem(errno) : "no folder for save states";
+        snprintf(why, sizeof why, "%s", problem ? problem : "cannot lock the save state folder");
         ok = 0;
     }
     if (cancelled()) {
@@ -211,10 +246,9 @@ static int workerMain(void* arg) {
             snprintf(jobNote, sizeof jobNote, "State saved (%s)", j->what);
         }
     } else {
+        j->failure = saveFailure(j, why, j->portable && !carried);
         snprintf(jobNote, sizeof jobNote, "State not saved (%s): %s", j->what, why);
     }
-    jobSaved = ok;
-    jobOutOfMemory = !ok && strcmp(why, "out of memory") == 0;
     if (carried) {
         statePortableFree(&portable);
     }
@@ -232,6 +266,25 @@ static void notSaved(int slot, const char* reason) {
     }
 }
 
+/* The notice is logged too. Name states/US or states/JP, or just a custom
+ * folder's last component. Keep account names and parent directories out. */
+static void folderFailure(const Job* j) {
+    char dir[sizeof j->path], name[64];
+    size_t n = writeFolderLength(j->path);
+    memcpy(dir, j->path, n);
+    while (n && (dir[n - 1] == '/' || dir[n - 1] == '\\')) --n;
+    dir[n] = 0;
+    const char* leaf = dir + writeFolderLength(dir);
+    if (n >= 9 && !strcmp(dir + n - 9, "states/" SLOT_REGION) &&
+        (n == 9 || dir[n - 10] == '/' || dir[n - 10] == '\\')) leaf = "states/" SLOT_REGION;
+    SDL_utf8strlcpy(name, *leaf ? leaf : ".", sizeof name);
+    for (char* p = name; *p; ++p) {
+        if ((unsigned char)*p < ' ') *p = ' ';
+    }
+    if (j->slot > 0) presentNoticeWhy(j->failure, N_("Cannot save to slot %d (%s)"), j->slot, name);
+    else presentNoticeWhy(j->failure, N_("State not saved (%s)"), name);
+}
+
 /* The last write done: its notice shown, its memory freed. */
 static void finishJob(int wait) {
     if (job == NULL || (!wait && SDL_GetAtomicInt(&jobDone) == 0)) {
@@ -243,12 +296,14 @@ static void finishJob(int wait) {
     }
     fprintf(stderr, "state: %s\n", jobNote);
     if (strcmp(job->what, "undo") != 0) {
-        if (jobSaved && job->slot > 0) {
+        if (job->showFolder) {
+            folderFailure(job);
+        } else if (job->failure) {
+            notSaved(job->slot, job->failure);
+        } else if (job->slot > 0) {
             presentNotice(N_("Saved to slot %d"), job->slot);
-        } else if (jobSaved) {
-            presentNotice(N_("State saved"));
         } else {
-            notSaved(job->slot, jobOutOfMemory ? N_("Out of memory") : N_("The file cannot be written"));
+            presentNotice(N_("State saved"));
         }
     }
     free(job->thumb);

@@ -194,9 +194,10 @@ void scrollBar(ImDrawList* dl, ImVec2 top, float height, float thumbTop, float t
 void pointer(ImDrawList* dl, ImVec2 at);
 // A setting's value: every drop-down (and slider) the same width, as wide as fits up to that.
 void setRowAvail(float avail);
-// Auto-stacking hook (options.cpp): when a combo or slider needs more room than column 1 has,
-// calling this stacks the row onto a full-width 1-column line and updates rowAvail.
-void setRowFit(void (*fn)(float need));
+// Room for a combo or slider that needs more than column 1 has (options.cpp): this moves the cursor left, over what
+// the row's label leaves free, or to a line of its own under the label, and returns the width the control has there.
+// `steady`: the control keeps one width whatever its value says (a slider), so it goes under the label at once.
+void setRowFit(float (*fn)(float need, bool steady));
 float valueWidth();
 // Distance from a drop-down's right edge to where its value text ends (arrow + inner padding).
 inline float valueRightInset(float u) {
@@ -220,8 +221,9 @@ void readRow(RowWords* words);
 // its chosen value drawn right-aligned beside the arrow, and its list flush beneath it.
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags flags = 0, float width = 0.0f);
 void endCombo();
-// A settings row (options.cpp): the pointer left of its label at x while the cursor is within y0..y1.
-void pointerRow(ImGuiWindow* w, float x, float y0, float y1);
+// A settings row (options.cpp): the pointer left of its label at x while the cursor is within y0..y1; on the
+// cursor's line, or on the label's own where that line is under it (labelY, the label's top).
+void pointerRow(ImGuiWindow* w, float x, float y0, float y1, float labelY = -FLT_MAX);
 // The same for a page of labels and controls drawn without rows (the gauntlet's), once its items are drawn: the
 // pointer left of x, whichever of them the cursor is on.
 void pointerColumn(float x);

@@ -18,6 +18,7 @@
 #include "pc_perfectworks.h"
 #include "pc_pwrules.h"
 #include "system/gameplay.h"
+#include "system/settings.h"
 #include "test/env.h"
 
 GameState gameState;
@@ -1059,12 +1060,13 @@ static int testDeusCamera(void) {
     const SVECTOR at = {1347, -430, 2991, 456};
     const SVECTOR eyeTarget = {1340, -1042, 984, 789};
     const SVECTOR atTarget = {1340, -430, 3000, 321};
+    /* Neither the old camera override nor the optional original-game
+     * fixes switch can leave the attack waiting for the camera. */
     const char* const overrides[] = {"", "off", "on"};
     for (size_t setting = 0; setting < sizeof(overrides) / sizeof(overrides[0]); ++setting)
     for (int scenario = 0; scenario < 8; ++scenario) {
-        int enabled = setting != 1;
         testSetEnv("XG_DEUS_CAMERA_FIX", overrides[setting]);
-        testSetEnv("XG_ORIGINAL_BUG_FIXES", enabled ? "off" : "on");
+        testSetEnv("XG_ORIGINAL_BUG_FIXES", setting == 1 ? "on" : "off");
         memset(&currentBattleConfig, 0, sizeof(currentBattleConfig));
         currentBattleConfig.m0_battleId = scenario == 1 ? 0x41 : 0x40;
         currentBattleConfig.m2_arenaId = scenario == 2 ? 0x32 : 0x33;
@@ -1083,7 +1085,7 @@ static int testDeusCamera(void) {
         int mode = battleCameraMode, interpolation = battleCameraModeInterpolation;
         sBattleConfig config = currentBattleConfig;
         BattleBss_800CCCE8 entities = battleEntities;
-        if (enabled && scenario == 0) {
+        if (scenario == 0) {
             expectedEye.vx = eyeTarget.vx; expectedEye.vy = eyeTarget.vy; expectedEye.vz = eyeTarget.vz;
             expectedAt.vx = atTarget.vx; expectedAt.vy = atTarget.vy; expectedAt.vz = atTarget.vz;
         }
@@ -2643,18 +2645,19 @@ int main(int argc, char** argv) {
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "off");
         pcGameplaySetOriginalBugFixes(1);
         CHECK(pcGameplayOriginalBugFixes());
-        CHECK(pcGameplayDeusCameraFix());
-        pcGameplaySetDeusCameraFix(0);
-        CHECK(!pcGameplayDeusCameraFix());
+        /* Simulate a preferences file saved before the switch was retired. */
+        settingsSetInt("deus_camera_fix", 0);
+        settingsSave();
     } else if (!strcmp(argv[2], "read")) {
         CHECK(pcGameplayOriginalBugFixes());
-        CHECK(!pcGameplayDeusCameraFix());
+        CHECK(settingsInt("deus_camera_fix", 1) == 0);
         pcGameplaySetOriginalBugFixes(0);
         CHECK(!pcGameplayOriginalBugFixes());
-        CHECK(!pcGameplayDeusCameraFix());
+#ifndef _WIN32
+        CHECK(testDeusCamera() == 0);
+#endif
     } else {
         CHECK(!pcGameplayOriginalBugFixes());
-        CHECK(pcGameplayDeusCameraFix());
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "true"); CHECK(pcGameplayOriginalBugFixes());
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "yes"); CHECK(pcGameplayOriginalBugFixes());
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "off"); CHECK(!pcGameplayOriginalBugFixes());

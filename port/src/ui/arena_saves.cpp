@@ -266,7 +266,9 @@ std::string placeOf(const CardGameSave& s) {
     return chapter != nullptr && chapter[0] != '\0' ? chapter : s.location;
 }
 
-std::string saveLabel(const CardGameSave& s, bool showTime = false) {
+} // namespace
+
+std::string saveLabel(const CardGameSave& s, bool showTime) {
     char label[256];
     std::string place = placeOf(s);
     if (s.number > 0) {
@@ -280,6 +282,8 @@ std::string saveLabel(const CardGameSave& s, bool showTime = false) {
     snprintf(time, sizeof time, " (%u:%02u)", minutes / 60, minutes % 60);
     return std::string(label) + time;
 }
+
+namespace {
 
 // The picker's list: the ready-made heroes, then the saves.
 void partyList(bool* chosenByNav) {

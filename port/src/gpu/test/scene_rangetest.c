@@ -3,7 +3,8 @@
  * brings the shown picture's ends and middle toward the game's, settles, and
  * does not depend on what was in view before: one made steep by a bright
  * desert once stayed so when a dark Gear came into it, and the Gear was black
- * all over. */
+ *  * all over. Nor does it follow a battle's impact light: it once turned the
+ * picture down against one, and left the night black after every hit. */
 #include <math.h>
 #include <string.h>
 
@@ -26,6 +27,8 @@ static const Point gear[] = {{0, 0, 0.001f}, {0.03f, 0, 0.002f}, {0.12f, 0.02f, 
                              {0.5f, 0.5f, 0.4f}, {0.98f, 0.8f, 0.5f}, {1, 0.9f, 0.55f}};
 /* A few lit leaves at night, blurred to a quarter of their middle; the black all round them is not measured. */
 static const Point leaves[] = {{0, 0, 0}, {0.02f, 0.0002f, 0.0001f}, {0.5f, 0.042f, 0.0108f}, {0.98f, 0.26f, 0.21f}, {1, 0.4f, 0.35f}};
+/* The night while a battle's impact light shines on it: the game's picture is the same. */
+static const Point struck[] = {{0, 0.0005f, 0.004f}, {0.02f, 0.001f, 0.01f}, {0.5f, 0.02f, 0.12f}, {0.98f, 0.3f, 0.4f}, {1, 0.5f, 0.6f}};
 static const Point *const views[] = {hazy, pale, night, same, desert, gear, leaves};
 enum { VIEWS = sizeof(views) / sizeof(views[0]) };
 
@@ -59,12 +62,12 @@ static void measure(const float *light, float *low, float *high, float *middle, 
     *middle = endAt(bins, 0.5f * PIXELS); *black = (float)bins[0] / PIXELS;
 }
 
-/* FRAMES frames of a view, on from `line`, at a share of the way (scene.c keepShare): the last one is returned,
- * the first is in frame[0]. moves: how far any pixel moved from a frame to the next over the last hundred, in
+/* `frames` frames (FRAMES at most) of a view, on from `line`, at a share of the way (scene.c keepShare), with a battle's
+ * impact light in them or not: the last one is returned, the first is in frame[0]. moves: how far any pixel moved from a frame to the next over the last hundred, in
  * 255ths. */
 typedef struct { float m[RANGE_MEASURES], used[4]; } Frame;
 static Frame frame[FRAMES];
-static Frame look(SceneRange *line, const Point *view, float share, float *moves) {
+static Frame lookFor(int frames, int impact, SceneRange *line, const Point *view, float share, float *moves) {
     static float game[PIXELS], effects[PIXELS], shown[PIXELS], last[PIXELS];
     *moves = 0;
     for (int i = 0; i < PIXELS; i++) {
@@ -75,9 +78,9 @@ static Frame look(SceneRange *line, const Point *view, float share, float *moves
         game[i] = stored(between(p->game, p[1].game, t));
         effects[i] = between(p->effects, p[1].effects, t);
     }
-    for (int f = 0; f < FRAMES; f++) {
+    for (int f = 0; f < frames; f++) {
         float before[3];
-        if (f >= DELAY) sceneRangeMove(line, frame[f - DELAY].m, frame[f - DELAY].used, before);
+        if (f >= DELAY) sceneRangeMove(line, frame[f - DELAY].m, frame[f - DELAY].used, impact, before);
         Frame *now = &frame[f];
         memset(now, 0, sizeof(*now));
         if (line->valid) {
@@ -91,12 +94,16 @@ static Frame look(SceneRange *line, const Point *view, float share, float *moves
             float l = effects[i];
             if (line->valid) l = now->used[3] + (l - now->used[0]) * (l < now->used[0] ? now->used[1] : now->used[2]);
             shown[i] = stored(l);
-            if (f >= FRAMES - 100) *moves = fmaxf(*moves, 255 * fabsf(sqrtf(shown[i]) - sqrtf(last[i])));
+            if (f >= frames - 100) *moves = fmaxf(*moves, 255 * fabsf(sqrtf(shown[i]) - sqrtf(last[i])));
         }
         measure(game, &now->m[RANGE_GAME_DARK], &now->m[RANGE_GAME_BRIGHT], &now->m[RANGE_GAME_MIDDLE], &now->m[RANGE_GAME_BLACK]);
         measure(shown, &now->m[RANGE_SHOWN_DARK], &now->m[RANGE_SHOWN_BRIGHT], &now->m[RANGE_SHOWN_MIDDLE], &now->m[RANGE_SHOWN_BLACK]);
     }
-    return frame[FRAMES - 1];
+    return frame[frames - 1];
+}
+
+static Frame look(SceneRange *line, const Point *view, float share, float *moves) {
+    return lookFor(FRAMES, 0, line, view, share, moves);
 }
 
 /* How far the shown middle is from the game's, in 255ths. */
@@ -139,12 +146,40 @@ int main(void) {
         }
     }
 
+    /* A hit at night: its light is shown as the effects drew it, and the first picture after it is the night again, no
+     * darker and no blacker than before the hit; the same for a second hit a few frames later. */
+    for (int s = 0; s < 3; s++) {
+        SceneRange line = {0};
+        Frame calm = look(&line, night, shares[s], &moves);
+        for (int hit = 0; hit < 2; hit++) {
+            Frame lit = lookFor(45, 1, &line, struck, shares[s], &moves);
+            CHECK(lit.m[RANGE_SHOWN_MIDDLE] >= 0.95f * frame[0].m[RANGE_SHOWN_MIDDLE] && lit.m[RANGE_SHOWN_MIDDLE] > 0.1f);
+            lookFor(5, 0, &line, night, shares[s], &moves);
+            for (int f = 0; f < 5; f++) {
+                CHECK(fabsf(sqrtf(frame[f].m[RANGE_SHOWN_MIDDLE]) - sqrtf(calm.m[RANGE_SHOWN_MIDDLE])) * 255 <= 1.5f);
+                CHECK(frame[f].m[RANGE_SHOWN_BLACK] <= calm.m[RANGE_SHOWN_BLACK] + 0.01f);
+            }
+        }
+        /* The camera turns to another view while the light shines: the line still settles as on its own there. */
+        SceneRange fresh = {0};
+        Frame own = look(&fresh, gear, shares[s], &moves);
+        lookFor(45, 1, &line, gear, shares[s], &moves);
+        Frame after = look(&line, gear, shares[s], &moves);
+        CHECK(fabsf(after.used[1] - own.used[1]) < 0.1f && fabsf(after.used[3] - own.used[3]) < 0.005f);
+        /* A battle that opens in such a light has nothing to go by but the picture. */
+        SceneRange first = {0};
+        lookFor(45, 1, &first, struck, shares[s], &moves);
+        CHECK(first.valid && !first.plain);
+        after = look(&first, night, shares[s], &moves);
+        CHECK(fabsf(after.used[1] - calm.used[1]) < 0.1f && fabsf(after.used[3] - calm.used[3]) < 0.005f);
+    }
+
     /* A picture with nothing drawn, and one of a single colour: left as they are. */
     float before[3], empty[RANGE_MEASURES] = {0}, flat[RANGE_MEASURES] = {0.2f, 0.21f, 0.3f, 0.31f, 0.205f, 0.305f, 0, 0};
     SceneRange none = {0}, plain = {0};
     const float off[4] = {0};
-    sceneRangeMove(&none, empty, off, before);
-    sceneRangeMove(&plain, flat, off, before);
+    sceneRangeMove(&none, empty, off, 0, before);
+    sceneRangeMove(&plain, flat, off, 0, before);
     CHECK(none.valid && none.dark == 1 && none.bright == 1 && none.middle == none.target);
     CHECK(plain.dark == 1 && plain.bright == 1 && plain.middle == plain.target);
     printf("scene_rangetest: %d checks\n", checks);

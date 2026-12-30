@@ -27,13 +27,16 @@
 #include <string.h>
 
 #include "common.h"
+#include "gametext.h"
 #include "gpu/gpu.h" /* gpuReadVram: a portrait's face */
 #include "gpu/portrait_pack.h" /* a portrait set's picture for it */
 #include "gpu/texture.h"       /* its keys */
 #include "main/dialog.h"
 #include "pc_backlog.h"
+#include "pc_gametext.h"
 #include "pc_photo.h"
 #include "pc_wide.h"
+#include "secondtext.h"
 #include "settings.h"
 #include "system.h"
 #include "uihooks.h" /* the settings menu, which shows the backlog: uiRequestBacklog */
@@ -65,11 +68,25 @@ void backlogSetChosen(int on) {
 
 /* ---- the entries ---- */
 
+#define MAX_ROWS 256 /* a text's: past it, the rest is not kept */
+
+/* The translated glyphs, including substitutions as they were at the
+ * time. The room or battle table may be long gone when the reader opens. */
+typedef struct {
+    char source[80]; /* source names travel with the text through live swaps */
+    SecondItem* items;
+    int count, unspaced;
+    int waits, before; /* page breaks in the printed text, and how many it passed */
+    uint8_t* pixels;   /* cached for the reviewer's width */
+    int rows, stride;
+} Reading;
+
 typedef struct {
     BacklogEntry info;
     uint8_t* pixels; /* capacity rows of BACKLOG_LINE lines, info.stride bytes each */
     char* text;
     int capacity;
+    Reading reading;
 } Entry;
 
 static Entry entries[BACKLOG_ENTRIES];
@@ -85,6 +102,8 @@ static Entry* bySerial(uint32_t s) {
 }
 
 static void release(Entry* e) {
+    free(e->reading.items);
+    free(e->reading.pixels);
     free(e->pixels);
     free(e->text);
     memset(e, 0, sizeof *e);
@@ -112,6 +131,10 @@ static int same(const Entry* a, const Entry* b) {
     if ((a->text != NULL) != (b->text != NULL) || (a->text != NULL && strcmp(a->text, b->text) != 0)) {
         return 0;
     }
+    /* One repeated label can have two distinct translations. */
+    const Reading *r = &a->reading, *s = &b->reading;
+    if (r->count != s->count || r->before != s->before || r->waits != s->waits || strcmp(r->source, s->source) ||
+        (r->count && memcmp(r->items, s->items, (size_t)r->count * sizeof *r->items))) return 0;
     for (int y = 0; y < a->info.rows * BACKLOG_LINE; y++) {
         if (memcmp(a->pixels + (size_t)y * a->info.stride, b->pixels + (size_t)y * b->info.stride,
                    (size_t)a->info.width) != 0) {
@@ -157,6 +180,55 @@ int backlogNewest(int back, BacklogEntry* out) {
     return back >= 0 && back < BACKLOG_NEWEST && backlogGet(count - 1 - back, out);
 }
 
+/* Lay out once per width, joining the pages into one scrollable entry.
+ * gtPagesDraw lends one page of pixels until the next draw. */
+static int layoutReading(Reading* r, int width) {
+    if (width < 16 || width > SECOND_PAGE_WIDTH * 4) return 0;
+    if (r->stride == width) return r->rows > 0;
+    SecondLine line = {.items = r->items, .count = r->count, .unspaced = r->unspaced};
+    SecondPages pages;
+    /* Leave a unit for the outline. Keep authored breaks between answers. */
+    if (!gtPagesMakeChoices(&line, width / 4 - 1, SECOND_PAGE_ROWS, line.count, &pages)) return 0;
+    /* Only through the current prompt. Where releases pause at different
+     * points, take the corresponding fraction of the translated script.
+     * A wrap within a prompt does not count as a new one. */
+    int parts = pages.pages[pages.count - 1].waits + 1;
+    int through = ((r->before + 1) * parts - 1) / (r->waits + 1);
+    int rows = 0, count = 0;
+    while (count < pages.count && rows < MAX_ROWS && pages.pages[count].waits <= through) {
+        rows += pages.pages[count++].rows;
+    }
+    if (!rows) return 0;
+    if (rows > MAX_ROWS) rows = MAX_ROWS;
+    uint8_t* pixels = realloc(r->pixels, (size_t)rows * BACKLOG_LINE * width);
+    if (!pixels) return 0;
+    r->pixels = pixels;
+    r->stride = width;
+    r->rows = rows;
+    int y = 0;
+    for (int i = 0; i < count; i++) {
+        BacklogEntry page;
+        gtPagesDraw(&pages, i, &page);
+        for (int j = 0; j < page.rows * BACKLOG_LINE && y < rows * BACKLOG_LINE; j++, y++) {
+            memcpy(pixels + (size_t)y * width, page.pixels + (size_t)j * page.stride, (size_t)width);
+        }
+    }
+    return 1;
+}
+
+int backlogRead(int index, const char* source, int width, BacklogEntry* out) {
+    if (!backlogGet(index, out)) return 0;
+    Reading* r = &bySerial(out->serial)->reading;
+    if (!r->items || !source || strcmp(source, r->source) || width <= 0) return 1;
+    if (out->face) width -= BACKLOG_FACE_TEXT;
+    if (layoutReading(r, width)) {
+        out->pixels = r->pixels;
+        out->rows = r->rows;
+        out->width = out->stride = r->stride;
+    }
+    return 1;
+}
+
 /* ---- the windows being printed ---- */
 
 #define TRACKS 8 /* the field's four, the battle's, the world map's two, one spare */
@@ -175,6 +247,8 @@ typedef struct {
     uint32_t entry;  /* its entry once a glyph came, else 0 */
     int line, x;     /* the last glyph's */
     Portrait portrait; /* the window's (pcBacklogPortrait) */
+    char second[80]; /* the other source when the text was queued */
+    int queued;
 } Track;
 static Track tracks[TRACKS];
 
@@ -347,6 +421,22 @@ static const uint32_t* face(const Portrait* p, int kind) {
     return out;
 }
 
+/* The screen's kind of text, or -1 for a screen whose text is not kept. */
+static int screenKind(void) {
+    if (hwInWorld()) return -1; /* the extras' sandboxes: not the game the player plays */
+    switch (pcWideGetMode()) {
+    case PC_WIDE_FIELD: return BACKLOG_FIELD;
+    case PC_WIDE_WORLDMAP: return BACKLOG_WORLDMAP;
+    case PC_WIDE_BATTLE: return BACKLOG_BATTLE;
+    default: return -1; /* menus, Battling, the kernel's screens */
+    }
+}
+
+static void noteSource(Track* t) {
+    const char* source = pcGameTextDiscDialogue() ? "" : secondTextSource();
+    SDL_strlcpy(t->second, source, sizeof t->second);
+}
+
 void pcBacklogPortrait(const void* window, int portrait, int u, int v, unsigned clut, unsigned tpage, int mirrored) {
     if (pcPhotoDrawing()) return;
     Track* t = track(window, backlogChosen());
@@ -358,12 +448,21 @@ void pcBacklogPortrait(const void* window, int portrait, int u, int v, unsigned 
     t->portrait.clut = clut;
     t->portrait.tpage = tpage;
     t->portrait.mirrored = mirrored != 0;
+    /* Field and battle call this just before fetching the string, even
+     * without a portrait. A swap during the opening animation must not
+     * change which language the printer's bytes belong to. */
+    t->queued = backlogChosen() && screenKind() >= 0;
+    if (t->queued) noteSource(t);
 }
 
 void backlogClear(void) {
     for (int i = 0; i < BACKLOG_ENTRIES; i++) release(&entries[i]);
     count = 0; /* (serial goes on: an old serial never names a new entry) */
-    for (int i = 0; i < TRACKS; i++) tracks[i].entry = 0;
+    for (int i = 0; i < TRACKS; i++) {
+        tracks[i].entry = 0;
+        tracks[i].queued = 0;
+        tracks[i].second[0] = '\0';
+    }
     clearFaces(); /* (no entry is left to name one) */
 }
 
@@ -377,17 +476,6 @@ void pcBacklogIgnore(const void* window) {
     }
 }
 
-/* The screen's kind of text, or -1 for a screen whose text is not kept. */
-static int screenKind(void) {
-    if (hwInWorld()) return -1; /* the extras' sandboxes: not the game the player plays */
-    switch (pcWideGetMode()) {
-    case PC_WIDE_FIELD: return BACKLOG_FIELD;
-    case PC_WIDE_WORLDMAP: return BACKLOG_WORLDMAP;
-    case PC_WIDE_BATTLE: return BACKLOG_BATTLE;
-    default: return -1; /* menus, Battling, the kernel's screens */
-    }
-}
-
 void pcBacklogText(const void* window) {
     if (pcPhotoDrawing()) return;
     Track* t = track(window, backlogChosen());
@@ -396,6 +484,8 @@ void pcBacklogText(const void* window) {
     t->entry = 0;
     t->line = t->x = -1;
     t->kind = t->ignored || !backlogChosen() ? -1 : screenKind();
+    if (t->kind >= 0 && !t->queued) noteSource(t);
+    t->queued = 0;
 }
 
 static int grow(Entry* e, int rows) {
@@ -411,7 +501,40 @@ static int grow(Entry* e, int rows) {
     return 1;
 }
 
-#define MAX_ROWS 256 /* a text's: past it, the rest is not kept */
+extern s32 fieldMapNumber;
+
+static void keepReading(Reading* r, const Track* t) {
+    if (!*t->second || pcGameTextDiscDialogue()) return;
+    const DialogWindow18* w = t->window;
+    const u8* start = gameTextWindowStart(w, NULL);
+    int table, line = gameTextWindowLine(w, start, &table);
+    if (line < 0) return;
+    SecondValues values;
+    memcpy(values.m70_vars, w->m70_vars, sizeof values.m70_vars);
+    values.m80_stringRef = w->m80_stringRef;
+    SecondLine text;
+    int read = table == SECOND_ROOM
+        ? gameTextSecondLine(t->second, gtCurrentDisc(), fieldMapNumber & 0x3FFF, line, &values, &text)
+        : gameTextSecondTable(t->second, table, line, &values, &text);
+    if (!read || text.count <= 0) return;
+    size_t bytes = (size_t)text.count * sizeof *text.items;
+    r->items = malloc(bytes);
+    if (!r->items) return;
+    memcpy(r->items, text.items, bytes);
+    r->count = text.count;
+    r->unspaced = text.unspaced;
+    strcpy(r->source, t->second);
+}
+
+static void readingProgress(Reading* r, const DialogWindow18* w) {
+    const u8* start = gameTextWindowStart(w, NULL);
+    if (!start) return;
+    const u8* at = w->m10_flags & 0x80 ? w->m20_savedString : w->m1C_currentStringToPrint;
+    int before;
+    r->waits = gameTextPageBreaks(start, at, &before);
+    if (r->before != before) r->stride = 0; /* another page is now visible */
+    r->before = before;
+}
 
 void pcBacklogLine(const void* window, const void* image, int stride, int x, int width, int line, int odd) {
     if (pcPhotoDrawing()) return;
@@ -430,6 +553,7 @@ void pcBacklogLine(const void* window, const void* image, int stride, int x, int
             e->info.face = face(&t->portrait, t->kind);
             if (e->info.face != NULL) e->info.portrait = t->portrait.id;
         }
+        keepReading(&e->reading, t);
         t->entry = e->info.serial;
         t->line = t->x = -1;
     }
@@ -439,6 +563,7 @@ void pcBacklogLine(const void* window, const void* image, int stride, int x, int
             return;
         }
         e->info.rows++;
+        if (e->reading.items) readingProgress(&e->reading, window);
     }
     t->line = line;
     t->x = x;

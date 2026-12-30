@@ -13,7 +13,8 @@ static int checks, failures;
 #else
 typedef unsigned long DWORD;
 enum { MAX_PATH = 260, MOVEFILE_REPLACE_EXISTING = 1, ERROR_ACCESS_DENIED = 5, ERROR_SHARING_VIOLATION = 32,
-       ERROR_LOCK_VIOLATION = 33, ERROR_ALREADY_EXISTS = 183, ERROR_USER_MAPPED_FILE = 1224 };
+       ERROR_LOCK_VIOLATION = 33, ERROR_ALREADY_EXISTS = 183, ERROR_USER_MAPPED_FILE = 1224,
+       ERROR_WRITE_PROTECT = 19, ERROR_DISK_FULL = 112, ERROR_HANDLE_DISK_FULL = 39, ERROR_FILENAME_EXCED_RANGE = 206 };
 static int wideName(const char* src, wchar_t* dest, int size) {
     int n = (int)strlen(src) + 1;
     if (dest && size >= n) {
@@ -52,7 +53,7 @@ static void checkMove(DWORD flags, DWORD error, unsigned held, int expectSuccess
     EXPECT(!!writeMove("new", "slot", flags) == expectSuccess);
     if (expectSuccess) {
         EXPECT(calls == held + 1 && waits > 0 && waits <= 1100);
-    } else if (error == ERROR_ALREADY_EXISTS) {
+    } else if (error == ERROR_ALREADY_EXISTS || error == ERROR_WRITE_PROTECT || error == ERROR_DISK_FULL) {
         EXPECT(calls == 1 && waits == 0);
     } else {
         EXPECT(calls > 1 && waits >= 900 && waits <= 1100);
@@ -74,6 +75,13 @@ int main(void) {
     checkMove(0, ERROR_SHARING_VIOLATION, 3, 1);
     checkMove(MOVEFILE_REPLACE_EXISTING, ERROR_ACCESS_DENIED, 2, 1);
     checkMove(MOVEFILE_REPLACE_EXISTING, ERROR_LOCK_VIOLATION, 100, 0);
+    EXPECT(errno == EBUSY);
+    checkMove(MOVEFILE_REPLACE_EXISTING, ERROR_ACCESS_DENIED, 100, 0);
+    EXPECT(errno == EACCES);
+    checkMove(MOVEFILE_REPLACE_EXISTING, ERROR_WRITE_PROTECT, 1, 0);
+    EXPECT(errno == EROFS);
+    checkMove(MOVEFILE_REPLACE_EXISTING, ERROR_DISK_FULL, 1, 0);
+    EXPECT(errno == ENOSPC);
     checkMove(0, ERROR_ALREADY_EXISTS, 1, 0);
     printf("winfiletest: %d checks, %d failures\n", checks, failures);
     return failures != 0;

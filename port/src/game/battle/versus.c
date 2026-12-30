@@ -1189,7 +1189,7 @@ static s32 append(s32 at, const u8* s) {
 }
 
 /* The active player picks a label. The title is optional. Returns the index,
- * -1 on cancel and -2 if the window could not open. */
+ * -1 on cancel and -2 to leave the turn to the game. */
 static s32 choose(const u8* title, u8 (*labels)[LABEL], s32 count, s32 canCancel) {
     s32 choice = 0;
     s32 first = -1;
@@ -1244,6 +1244,10 @@ static s32 choose(const u8* title, u8 (*labels)[LABEL], s32 count, s32 canCancel
             }
         }
         battleRenderDebugAndMain();
+        if (!com.on && !isControllerConnected(choosingPort)) {
+            closeWindow();
+            return -2;
+        }
         held = pcPadHeldRemappedPort(choosingPort);
         pressed = held & ~previous;
         previous = held;
@@ -1769,7 +1773,7 @@ static s32 comTargetStep(s32 cur, s32 want, const u8* focus, s32 count, s32 spat
 }
 
 /* Player 2 picks one of `count` outcomes (targetOf, their targets maskOf):
- * the outcome, or -1 for cancel. */
+ * the outcome, or -1 to return to the ring on cancel or a lost pad. */
 static s32 pickTarget(u8 entity, const s32* targetOf, const u16* maskOf, s32 count, s32 preferred) {
     u8 focus[MAX_CHOICES];
     u8 reached[MAX_CHOICES];
@@ -1842,6 +1846,10 @@ static s32 pickTarget(u8 entity, const s32* targetOf, const u16* maskOf, s32 cou
             shown = cur;
         }
         battleRenderDebugAndMain();
+        if (!com.on && !isControllerConnected(choosingPort)) {
+            removeTargetSelectionCursors();
+            return -1;
+        }
         pressed = padPressed(&previous);
         if (com.on) {
             s32 want = cur;
@@ -2541,6 +2549,43 @@ void pcVersusRosterSpaceTeams(void) {
     }
     pcArenaLog("custom arena: deployment anchors (%d,%d) and (%d,%d), each moved outward by (%d,%d)",
                a.vx, a.vy, b.vx, b.vy, dx, dz);
+}
+
+/* An item or ability is about to lift a knockout. Reclaim the foot
+ * position markEnemyDead freed, before the revival animation starts. */
+void pcVersusRevivePlace(int slot) {
+    if (slot < 3 || slot >= 11 || !(battleEntities.m0_entities[slot].m0_base.m7C_statusFlags[0] & 0x8000) ||
+        !(pcArenaRosterEnemyTeams() || pcArenaRosterMixed()) || pcVersusPartyRules(slot)) return;
+
+    sBattleVisualEntity* v = &battleVisualEntities[slot];
+    int side = pcArenaRosterSide(slot);
+    int row = v->m0_positionSlot, index = v->m1_indexInSlot;
+    int places = side ? 5 : 3;
+    if (v->m4_isGear || row >= 7 || index >= places) return;
+    sBattleSlotLayout* layout = &battleSlotLayout[row + 8 * side];
+    if (layout->m1_mask & (1 << index)) {
+        /* An ally moved here while this fighter was down. Move the
+         * sprite and its return position to the same free place. */
+        for (index = 0; index < places && (layout->m1_mask & (1 << index)); index++) {}
+        if (index == places) return;
+        const sBattleSlotPositions* positions = &battleMechaInitData->m4_slotPositions[row];
+        Vec2s16 place = side ? positions->mC_monsters[index] : positions->m0_party[index];
+        v->m1_indexInSlot = index;
+        v->mA_X = place.vx;
+        v->mC_Z = place.vy;
+        SpriteActorCore* core = battleBssBlock.m8C8C_spriteActorCores[slot];
+        if (core != NULL) {
+            core->m0_position.vx = place.vx * 65536;
+            core->m0_position.vz = place.vy * 65536;
+            sampleBattleTerrainHeight(core);
+            core->m0_position.vy = core->m84_maxY * 65536;
+            core->mA0_destination.vx = place.vx;
+            core->mA0_destination.vy = core->m84_maxY;
+            core->mA0_destination.vz = place.vy;
+        }
+    }
+    layout->m1_mask |= 1 << index;
+    layout->m0_count++;
 }
 
 /* Retail story scripts can force a turn on a fixed slot or modify the

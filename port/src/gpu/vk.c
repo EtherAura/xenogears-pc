@@ -781,6 +781,7 @@ void gvkGpuTimeReset(void) {
     autoTime.epoch++;
     autoTime.have = autoTime.readyFrames = 0;
     autoTime.sum = autoTime.readyMs = 0;
+    autoTime.shownAt = vk.framesShown;
 }
 
 static VkPhysicalDeviceType selectedDeviceType;
@@ -789,6 +790,8 @@ int gvkDeviceIntegrated(void) {
     if (vk.physical == VK_NULL_HANDLE) return 0;
     return selectedDeviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 1 : -1;
 }
+
+int gvkFastScale(void) { return vk.tileMaxScale; }
 
 int gvkDeviceDiscrete(void) {
     return vk.physical != VK_NULL_HANDLE && selectedDeviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
@@ -803,10 +806,12 @@ int gvkGpuTimeEnable(int on) {
     return on;
 }
 
-int gvkGpuTimeTake(double* ms, unsigned* frames, int* scale) {
+int gvkGpuTimeTake(double* ms, unsigned* frames, unsigned* shown, int* scale) {
     if (!autoTime.on || !autoTime.readyFrames) return 0;
     *ms = autoTime.readyMs;
     *frames = autoTime.readyFrames;
+    *shown = vk.framesShown - autoTime.shownAt;
+    autoTime.shownAt = vk.framesShown;
     *scale = autoTime.scale;
     autoTime.readyMs = 0;
     autoTime.readyFrames = 0;
@@ -1494,7 +1499,7 @@ static void compatFeatures(const DeviceChoice* c, VkPhysicalDeviceFeatures2* f2,
     f2->pNext = chain;
 }
 
-static void hiPreInit(void);
+static void hiPreInit(int headless);
 
 static int createDevice(int headless) {
     uint32_t n = 0;
@@ -1908,7 +1913,7 @@ static int createDevice(int headless) {
         vk.device = VK_NULL_HANDLE;
         return 0;
     }
-    hiPreInit();
+    hiPreInit(headless);
 #define VK_LOAD_DEVICE(name) name = (PFN_##name)gvkCompatDeviceProcAddr(vk.device, #name);
     VK_DEVICE_FUNCS(VK_LOAD_DEVICE)
     /* Coherent tile reads use single-sample colour attachments and require
@@ -2054,6 +2059,7 @@ static int deviceBuffer(VkBuffer* b, VkDeviceMemory* m, VkDeviceSize size, VkBuf
 static void hiMsaaPrepare(int ordered, int wait);
 
 static void roaaDestroy(void) {
+    gvkHiPreWait();
     for (size_t i = 0; i < SDL_arraysize(vk.roaa.cache); i++) {
         if (vk.roaa.cache[i].fb != VK_NULL_HANDLE)
             vkDestroyFramebuffer(vk.device, vk.roaa.cache[i].fb, NULL);
@@ -2691,10 +2697,19 @@ int gvkHiPreShaderCount(void) {
     return (int)(sizeof(hiPreShaders) / sizeof(*hiPreShaders));
 }
 
+typedef enum {
+    HI_PRE_IDLE = 0,
+    HI_PRE_QUEUED,
+    HI_PRE_BUILDING,
+    HI_PRE_READY,
+    HI_PRE_FAILED,
+} HiPreState;
+
 typedef struct {
     VkPipeline base;
     VkPipeline pre;
-    int failed;
+    uint64_t gen;
+    HiPreState state;
     const uint32_t* vs;
     size_t vsSize;
     const uint32_t* preFs;
@@ -2709,16 +2724,54 @@ typedef struct {
     int tileMaxScale;
 } HiPreEntry;
 
+enum { HI_PRE_MAX_WORKERS = 3 };
+
 static struct {
     SDL_Mutex* lock;
+    SDL_Condition* workCond;
+    SDL_Condition* doneCond;
     HiPreEntry* items;
     int count, cap;
+    uint64_t nextGen;
+    int async;
+    int pending;
+    int stopping;
+    int workersStarted;
+    SDL_Thread* workers[HI_PRE_MAX_WORKERS];
     int refuseLogged;
 } hiPre;
 
-static void hiPreInit(void) {
+static void hiPreInit(int headless) {
     (void)texturePreAnyActive(); /* ensure settings are loaded on the game thread before worker threads start */
     if (!hiPre.lock) hiPre.lock = SDL_CreateMutex();
+    if (!hiPre.workCond) hiPre.workCond = SDL_CreateCondition();
+    if (!hiPre.doneCond) hiPre.doneCond = SDL_CreateCondition();
+    const char* clk = envText("XG_CLOCK");
+    int stepped = clk != NULL && strcmp(clk, "step") == 0;
+    hiPre.async = envFlagOr("XG_VK_BACKGROUND_BUILD", !headless && !stepped);
+}
+
+void gvkHiPreSetAsync(int async) {
+    if (!hiPre.lock) return;
+    SDL_LockMutex(hiPre.lock);
+    hiPre.async = async != 0;
+    SDL_UnlockMutex(hiPre.lock);
+}
+
+int gvkHiPrePending(void) {
+    if (!hiPre.lock) return 0;
+    SDL_LockMutex(hiPre.lock);
+    int n = hiPre.pending;
+    SDL_UnlockMutex(hiPre.lock);
+    return n;
+}
+
+void gvkHiPreWait(void) {
+    if (!hiPre.lock || !hiPre.doneCond) return;
+    SDL_LockMutex(hiPre.lock);
+    while (hiPre.pending > 0 && !hiPre.stopping)
+        SDL_WaitCondition(hiPre.doneCond, hiPre.lock);
+    SDL_UnlockMutex(hiPre.lock);
 }
 
 static int hiBatchHasPreMod(const HiVertex* v, uint32_t count) {
@@ -2740,6 +2793,10 @@ static void hiPreRemember(VkPipeline base, const uint32_t* vs, size_t vsSize, co
         if (hiPre.items[i].base == base) { idx = i; break; }
     }
     if (idx >= 0) {
+        if (hiPre.items[idx].state == HI_PRE_QUEUED) {
+            --hiPre.pending;
+            if (hiPre.doneCond) SDL_BroadcastCondition(hiPre.doneCond);
+        }
         if (hiPre.items[idx].pre != VK_NULL_HANDLE && hiPre.items[idx].pre != base)
             stale = hiPre.items[idx].pre;
     } else {
@@ -2753,7 +2810,7 @@ static void hiPreRemember(VkPipeline base, const uint32_t* vs, size_t vsSize, co
         idx = hiPre.count++;
     }
     hiPre.items[idx] = (HiPreEntry){
-        .base = base, .pre = VK_NULL_HANDLE, .failed = 0,
+        .base = base, .pre = VK_NULL_HANDLE, .gen = ++hiPre.nextGen, .state = HI_PRE_IDLE,
         .vs = vs, .vsSize = vsSize, .preFs = preFs, .preFsSize = preFsSize,
         .vertices = vertices, .depth = depth, .variant = variant,
         .samples = samples, .priority = priority,
@@ -2770,6 +2827,10 @@ void hiPipelineForget(VkPipeline pipeline) {
     SDL_LockMutex(hiPre.lock);
     for (int i = 0; i < hiPre.count; ++i) {
         if (hiPre.items[i].base == pipeline) {
+            if (hiPre.items[i].state == HI_PRE_QUEUED) {
+                --hiPre.pending;
+                if (hiPre.doneCond) SDL_BroadcastCondition(hiPre.doneCond);
+            }
             if (hiPre.items[i].pre != VK_NULL_HANDLE && hiPre.items[i].pre != pipeline)
                 stale = hiPre.items[i].pre;
             hiPre.items[i] = hiPre.items[--hiPre.count];
@@ -2781,7 +2842,34 @@ void hiPipelineForget(VkPipeline pipeline) {
         vkDestroyPipeline(vk.device, stale, NULL);
 }
 
+static void hiPreStopWorkers(void) {
+    if (!hiPre.lock) return;
+    SDL_Thread* threads[HI_PRE_MAX_WORKERS];
+    int n = 0;
+    SDL_LockMutex(hiPre.lock);
+    hiPre.stopping = 1;
+    for (int i = 0; i < hiPre.count; ++i) {
+        if (hiPre.items[i].state == HI_PRE_QUEUED) {
+            hiPre.items[i].state = HI_PRE_IDLE;
+            --hiPre.pending;
+        }
+    }
+    if (hiPre.workCond) SDL_BroadcastCondition(hiPre.workCond);
+    if (hiPre.doneCond) SDL_BroadcastCondition(hiPre.doneCond);
+    n = hiPre.workersStarted;
+    for (int i = 0; i < n; ++i) {
+        threads[i] = hiPre.workers[i];
+        hiPre.workers[i] = NULL;
+    }
+    hiPre.workersStarted = 0;
+    SDL_UnlockMutex(hiPre.lock);
+    for (int i = 0; i < n; ++i) {
+        if (threads[i]) SDL_WaitThread(threads[i], NULL);
+    }
+}
+
 static void hiPreShutdown(void) {
+    hiPreStopWorkers();
     if (vk.device != VK_NULL_HANDLE) {
         for (int i = 0; i < hiPre.count; ++i) {
             if (hiPre.items[i].pre != VK_NULL_HANDLE && hiPre.items[i].pre != hiPre.items[i].base)
@@ -2789,6 +2877,8 @@ static void hiPreShutdown(void) {
         }
     }
     free(hiPre.items);
+    if (hiPre.doneCond) SDL_DestroyCondition(hiPre.doneCond);
+    if (hiPre.workCond) SDL_DestroyCondition(hiPre.workCond);
     if (hiPre.lock) SDL_DestroyMutex(hiPre.lock);
     memset(&hiPre, 0, sizeof(hiPre));
 }
@@ -2973,63 +3063,151 @@ static VkPipeline makeHiPipeline(const uint32_t* vs, size_t vsSize, const uint32
     return makeHiPipelineWithPre(vs, vsSize, fs, fsSize, NULL, 0, vertices, depth, variant, samples, priority);
 }
 
-VkPipeline hiPipelineFor(VkPipeline pipeline) {
-    if (!vk.hiPreDraw || pipeline == VK_NULL_HANDLE || !hiPre.lock) return pipeline;
-    HiPreEntry spec;
-    int found = 0;
-    SDL_LockMutex(hiPre.lock);
-    for (int i = 0; i < hiPre.count; ++i) {
-        if (hiPre.items[i].base == pipeline) {
-            if (hiPre.items[i].pre != VK_NULL_HANDLE) {
-                VkPipeline cached = hiPre.items[i].pre;
-                SDL_UnlockMutex(hiPre.lock);
-                return cached;
+static VkPipeline hiPreCompileOne(const HiPreEntry* spec, int background) {
+    if (closingDevice()) {
+        SDL_LockMutex(hiPre.lock);
+        --hiPre.pending;
+        for (int i = 0; i < hiPre.count; ++i) {
+            if (hiPre.items[i].base == spec->base && hiPre.items[i].gen == spec->gen &&
+                hiPre.items[i].state == HI_PRE_BUILDING) {
+                hiPre.items[i].state = HI_PRE_IDLE;
+                break;
             }
-            if (hiPre.items[i].failed) {
-                SDL_UnlockMutex(hiPre.lock);
-                return pipeline;
-            }
-            spec = hiPre.items[i];
-            found = 1;
-            break;
         }
+        if (hiPre.doneCond) SDL_BroadcastCondition(hiPre.doneCond);
+        SDL_UnlockMutex(hiPre.lock);
+        return spec->base;
     }
-    SDL_UnlockMutex(hiPre.lock);
-    if (!found) return pipeline;
     uint64_t t0 = SDL_GetTicksNS();
-    Making before = makingBegin(spec.step, 1);
-    VkPipeline made = makeHiPipelineInternal(spec.vs, spec.vsSize, spec.preFs, spec.preFsSize,
-                                             spec.vertices, spec.depth, spec.variant,
-                                             spec.samples, spec.priority,
-                                             spec.step, spec.tileRoaa, spec.tileMaxScale);
+    Making before = makingBegin(spec->step, 1);
+    VkPipeline made = makeHiPipelineInternal(spec->vs, spec->vsSize, spec->preFs, spec->preFsSize,
+                                             spec->vertices, spec->depth, spec->variant,
+                                             spec->samples, spec->priority,
+                                             spec->step, spec->tileRoaa, spec->tileMaxScale);
     VkResult refused = makingRefused();
     makingEnd(before);
     double ms = (double)(SDL_GetTicksNS() - t0) / 1e6;
-    VkPipeline discard = VK_NULL_HANDLE, result = pipeline;
+    VkPipeline discard = VK_NULL_HANDLE, result = spec->base;
     int logOk = 0, logRefuse = 0;
     SDL_LockMutex(hiPre.lock);
+    --hiPre.pending;
     int idx = -1;
     for (int i = 0; i < hiPre.count; ++i) {
-        if (hiPre.items[i].base == pipeline) { idx = i; break; }
+        if (hiPre.items[i].base == spec->base && hiPre.items[i].gen == spec->gen) { idx = i; break; }
     }
-    if (idx < 0) {
+    if (idx < 0 || hiPre.stopping || closingDevice()) {
         discard = made;
+        if (idx >= 0 && hiPre.items[idx].state == HI_PRE_BUILDING)
+            hiPre.items[idx].state = HI_PRE_IDLE;
     } else if (hiPre.items[idx].pre != VK_NULL_HANDLE) {
         result = hiPre.items[idx].pre;
+        hiPre.items[idx].state = HI_PRE_READY;
         discard = made;
     } else if (made != VK_NULL_HANDLE) {
         hiPre.items[idx].pre = made;
+        hiPre.items[idx].state = HI_PRE_READY;
         result = made;
         logOk = 1;
     } else {
-        hiPre.items[idx].failed = 1;
+        hiPre.items[idx].state = HI_PRE_FAILED;
         if (!hiPre.refuseLogged) { hiPre.refuseLogged = 1; logRefuse = 1; }
     }
+    if (hiPre.doneCond) SDL_BroadcastCondition(hiPre.doneCond);
     SDL_UnlockMutex(hiPre.lock);
-    if (discard != VK_NULL_HANDLE) vkDestroyPipeline(vk.device, discard, NULL);
-    if (logOk) gpuLog("vulkan: pre-shader look pipeline built in %.1f ms", ms);
+    if (discard != VK_NULL_HANDLE && vk.device != VK_NULL_HANDLE) vkDestroyPipeline(vk.device, discard, NULL);
+    if (logOk) gpuLog("vulkan: pre-shader look pipeline built in %.1f ms%s", ms, background ? " (background)" : "");
     if (logRefuse) gpuLog("vulkan: pre-shader look pipeline refused (VkResult %d): drawing without pre-shader look", (int)refused);
     return result;
+}
+
+static int SDLCALL hiPreWorker(void* unused) {
+    (void)unused;
+    for (;;) {
+        HiPreEntry spec;
+        int have = 0;
+        SDL_LockMutex(hiPre.lock);
+        while (!hiPre.stopping && !closingDevice()) {
+            int idx = -1;
+            for (int i = 0; i < hiPre.count; ++i) {
+                if (hiPre.items[i].state == HI_PRE_QUEUED) { idx = i; break; }
+            }
+            if (idx >= 0) {
+                hiPre.items[idx].state = HI_PRE_BUILDING;
+                spec = hiPre.items[idx];
+                have = 1;
+                break;
+            }
+            SDL_WaitCondition(hiPre.workCond, hiPre.lock);
+        }
+        SDL_UnlockMutex(hiPre.lock);
+        if (!have) break;
+        (void)hiPreCompileOne(&spec, 1);
+    }
+    return 0;
+}
+
+static int hiPreStartWorkersLocked(void) {
+    if (hiPre.workersStarted > 0) return 1;
+    if (hiPre.stopping || !hiPre.workCond || !hiPre.doneCond) return 0;
+    int want = vkParallelPipelines() ? SDL_GetNumLogicalCPUCores() - 1 : 1;
+    if (want < 1) want = 1;
+    if (want > HI_PRE_MAX_WORKERS) want = HI_PRE_MAX_WORKERS;
+    for (int i = 0; i < want; ++i) {
+        SDL_Thread* t = hostThreadCreate(hiPreWorker, "pre-shader look", NULL);
+        if (!t) break;
+        hiPre.workers[hiPre.workersStarted++] = t;
+    }
+    return hiPre.workersStarted > 0;
+}
+
+VkPipeline hiPipelineFor(VkPipeline pipeline) {
+    if (!vk.hiPreDraw || pipeline == VK_NULL_HANDLE || !hiPre.lock) return pipeline;
+    HiPreEntry spec;
+    int buildSync = 0;
+    SDL_LockMutex(hiPre.lock);
+    for (;;) {
+        int idx = -1;
+        for (int i = 0; i < hiPre.count; ++i) {
+            if (hiPre.items[i].base == pipeline) { idx = i; break; }
+        }
+        if (idx < 0 || hiPre.stopping) {
+            SDL_UnlockMutex(hiPre.lock);
+            return pipeline;
+        }
+        HiPreEntry* e = &hiPre.items[idx];
+        if (e->state == HI_PRE_READY && e->pre != VK_NULL_HANDLE) {
+            VkPipeline cached = e->pre;
+            SDL_UnlockMutex(hiPre.lock);
+            return cached;
+        }
+        if (e->state == HI_PRE_FAILED) {
+            SDL_UnlockMutex(hiPre.lock);
+            return pipeline;
+        }
+        if (e->state == HI_PRE_QUEUED || e->state == HI_PRE_BUILDING) {
+            if (hiPre.async || !hiPre.doneCond) {
+                SDL_UnlockMutex(hiPre.lock);
+                return pipeline; /* draw without the option until ready */
+            }
+            SDL_WaitCondition(hiPre.doneCond, hiPre.lock);
+            continue;
+        }
+        if (hiPre.async && hiPreStartWorkersLocked()) {
+            e->state = HI_PRE_QUEUED;
+            ++hiPre.pending;
+            SDL_SignalCondition(hiPre.workCond);
+            SDL_UnlockMutex(hiPre.lock);
+            return pipeline; /* draw without the option until ready */
+        }
+        e->state = HI_PRE_BUILDING;
+        ++hiPre.pending;
+        spec = *e;
+        buildSync = 1;
+        break;
+    }
+    SDL_UnlockMutex(hiPre.lock);
+    if (!buildSync) return pipeline;
+    return hiPreCompileOne(&spec, 0);
 }
 VkPipeline createHiPipelineDepth(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize,
                                         int vertices, int depth) {
@@ -3420,6 +3598,7 @@ void gvkHiresHold(int put) {
         uint64_t epoch = autoTime.epoch + 1;
         autoTime = heldHi.time;
         autoTime.epoch = epoch;
+        autoTime.shownAt = vk.framesShown;
     }
 }
 
@@ -4902,7 +5081,9 @@ static void finishBatch(int nativeOnly) {
     if (end || !hiShared.layout || keepWide || !drawHiSharedBatch(f, 0)) {
         if (vk.hiCount) drawHiBatch(f,0);
         if (vk.hiWideCount && !keepWide) drawHiBatch(f,1);
-        if (end) f->vertexUsed = end;
+        /* Keep the twins' reservation without rewinding past any extra
+         * vertices used to divide crossing Gear surfaces on the wide pass. */
+        if (end > f->vertexUsed) f->vertexUsed = end;
     }
     hiTwin.cuts = 0;
     if (hiTwin.mark) hiTwinMark(f->cmd);
@@ -11612,6 +11793,8 @@ static int hiSharedBatchSafe(const HiVertex* vertices, uint32_t count, int wide,
              (tpage & ~0x60u) != 0x8180u)) return 0;
         if (v->mode & DRAW_MOD_MASK) { *native = 0; *preMod = 1; }
         else if (v->sample[3]) *native = 0;
+        /* Sort Gear faces on the two CPU lists before they reach device memory. */
+        if (v->texWindow >> 20) return 0;
         if (wide && v->rasterShift) return 0;
         for (int j = 0; j < 3; ++j) {
             if (v[j].rasterShift != v->rasterShift || !isfinite(v[j].x) ||
@@ -12039,6 +12222,236 @@ static uint32_t hiFlatPrefix(FrameCtx* f, const HiVertex* src, uint32_t count, i
     return taken;
 }
 
+/* A battle Gear's ordering table uses one depth per polygon. In a close-up
+ * a long shoulder plate can sort in front of the chest for just one frame.
+ * Compare only the shared screen area. Where the plates cross, split the
+ * face at the intersection instead of making one win across both sides. */
+typedef struct {
+    double x, y;
+} GearPoint;
+
+static double gearSide(GearPoint a, GearPoint b, GearPoint p) {
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+typedef struct {
+    GearPoint p[3];
+    double area;
+    float x0, x1, y0, y1;
+    const HiVertex* v;
+} GearFace;
+
+static GearFace gearFace(const HiVertex* v) {
+    GearFace f = {.v = v, .x0 = v->x, .x1 = v->x, .y0 = v->y, .y1 = v->y};
+    for (int i = 0; i < 3; i++) {
+        f.p[i] = (GearPoint){v[i].x, v[i].y};
+        if (v[i].x < f.x0) f.x0 = v[i].x;
+        if (v[i].x > f.x1) f.x1 = v[i].x;
+        if (v[i].y < f.y0) f.y0 = v[i].y;
+        if (v[i].y > f.y1) f.y1 = v[i].y;
+    }
+    f.area = gearSide(f.p[0], f.p[1], f.p[2]);
+    return f;
+}
+
+/* Reciprocal view depth is linear in screen space. */
+static double gearInverse(const GearFace* f, GearPoint p) {
+    double sum = 0;
+    for (int i = 0; i < 3; i++) sum += gearSide(f->p[(i + 1) % 3], f->p[(i + 2) % 3], p) / f->v[i].w;
+    return sum / f->area;
+}
+
+/* Split a projected triangle where it passes through an earlier plate.
+ * hi-res UV is perspective correct, the vertex shade is screen linear, and
+ * the depth image interpolates 1/z. Keep the two shared vertices identical. */
+static HiVertex gearEdge(HiVertex a, HiVertex b, double t) {
+    double w = 1.0 / ((1 - t) / a.w + t / b.w), uv = t * w / b.w;
+    a.x += t * (b.x - a.x);
+    a.y += t * (b.y - a.y);
+    a.r += t * (b.r - a.r);
+    a.g += t * (b.g - a.g);
+    a.b += t * (b.b - a.b);
+    a.u += uv * (b.u - a.u);
+    a.v += uv * (b.v - a.v);
+    a.w = w;
+    if (a.z != b.z && a.z * b.z > 0) a.z = 1.0 / ((1 - t) / a.z + t / b.z);
+    return a;
+}
+
+static int gearSplit(const GearFace* a, const GearFace* b, HiVertex out[9]) {
+    double d[3];
+    for (int k = 0; k < 3; k++) {
+        d[k] = gearInverse(a, b->p[k]) - 1.0 / b->v[k].w;
+        if (!isfinite(d[k])) return 0;
+    }
+    /* Clip once into two convex polygons, far side first. */
+    HiVertex part[2][4];
+    int n[2] = {0};
+    for (int k = 0; k < 3; k++) {
+        int j = (k + 1) % 3;
+        if (d[k] >= 0) part[0][n[0]++] = b->v[k];
+        if (d[k] <= 0) part[1][n[1]++] = b->v[k];
+        if ((d[k] < 0 && d[j] > 0) || (d[k] > 0 && d[j] < 0)) {
+            HiVertex p = gearEdge(b->v[k], b->v[j], d[k] / (d[k] - d[j]));
+            part[0][n[0]++] = part[1][n[1]++] = p;
+        }
+    }
+    if (n[0] < 3 || n[1] < 3 || n[0] + n[1] > 7) return 0;
+    int count = 0;
+    for (int i = 0; i < 2; i++) {
+        for (int j = 2; j < n[i]; j++) {
+            out[count++] = part[i][0];
+            out[count++] = part[i][j - 1];
+            out[count++] = part[i][j];
+        }
+    }
+    return count;
+}
+
+/* 0: disjoint, 1: earlier face belongs on top, 2: split, -1: keep the given order.
+ * A convex triangle clipped by three half-planes has at most six corners. */
+static int gearOverlap(const GearFace* a, const GearFace* b) {
+    if (a->x1 <= b->x0 || b->x1 <= a->x0 || a->y1 <= b->y0 || b->y1 <= a->y0) return 0;
+    if (fabs(a->area) < 1e-6 || fabs(b->area) < 1e-6) return -1;
+    GearPoint poly[2][6];
+    memcpy(poly[0], a->p, sizeof a->p);
+    int n = 3;
+    for (int i = 0; i < 3; i++) {
+        const GearPoint* in = poly[i & 1];
+        GearPoint* out = poly[1 - (i & 1)];
+        GearPoint start = b->p[i], end = b->p[(i + 1) % 3], prev = in[n - 1];
+        double d = gearSide(start, end, prev) * b->area;
+        int m = 0;
+        for (int k = 0; k < n; k++) {
+            GearPoint next = in[k];
+            double e = gearSide(start, end, next) * b->area;
+            if ((d < 0 && e > 0) || (d > 0 && e < 0)) {
+                double u = d / (d - e);
+                if (m == 6) return -1;
+                out[m++] = (GearPoint){prev.x + u * (next.x - prev.x), prev.y + u * (next.y - prev.y)};
+            }
+            if (e >= 0) {
+                if (m == 6) return -1;
+                out[m++] = next;
+            }
+            prev = next;
+            d = e;
+        }
+        if (m < 3) return 0;
+        n = m;
+    }
+    const GearPoint* p = poly[1];
+    double area = 0;
+    for (int k = 2; k < n; k++) area += gearSide(p[0], p[k - 1], p[k]);
+    if (fabs(area) < 1e-6) return 0;
+    /* Keep nearly coplanar details and tiny slivers in game order. Allow
+     * for rounding along a shared edge (depth is measured in GTE units). */
+    double gap = 0, low = 0, high = 0;
+    for (int k = 0; k < n; k++) {
+        double dz = 4096.0 / gearInverse(b, p[k]) - 4096.0 / gearInverse(a, p[k]);
+        if (!isfinite(dz)) return -1;
+        if (dz < low) low = dz;
+        if (dz > high) high = dz;
+        gap += dz;
+    }
+    if (low < -0.01) return high > 0.75 && low < -0.25 && fabs(area) > 0.5 ? 2 : -1;
+    return gap > n * 0.25 ? 1 : -1;
+}
+
+/* Each face may have up to six triangles of seam coverage. Move them with
+ * it. Only search a short run of the same Gear, within one raster pass.
+ * An overlapping face we cannot move past ends the search. */
+uint32_t gearOrder(HiVertex* v, uint32_t count, uint32_t capacity, const uint8_t* cuts) {
+    enum { LIMIT = 128 };
+    struct {
+        unsigned at;
+        GearFace face;
+    } prev[LIMIT];
+    unsigned used = 0, group = 0, splitEnd = 0, splits = 0;
+    /* On the first split, park the unprocessed tail at the end of the
+     * available space. Read it back a face at a time, so subsequent splits
+     * never have to move the whole batch. "loaded" counts vertices. */
+    uint32_t loaded = count;
+    for (uint32_t i = 0; i + 2 < count;) {
+        if (loaded < count && loaded < i + 21) {
+            uint32_t next = count < i + 21 ? count : i + 21;
+            memmove(v + loaded, v + loaded + (capacity - count), (next - loaded) * sizeof *v);
+            loaded = next;
+        }
+        unsigned id = v[i].texWindow >> 20;
+        if (!id || (v[i].mode & DRAW_FRINGE)) {
+            used = 0;
+            i += 3;
+            continue;
+        }
+        if (group != id || (cuts && cuts[i / 3]) ||
+            (used && (v[i].rasterShift != v[prev[used - 1].at].rasterShift ||
+                      v[i].clipMin != v[prev[used - 1].at].clipMin || v[i].clipMax != v[prev[used - 1].at].clipMax)))
+            used = 0;
+        group = id;
+        uint32_t end = i + 3;
+        while (end + 2 < count && end - i < 21 && (v[end].mode & DRAW_FRINGE) && (v[end].texWindow >> 20) == id &&
+               !(cuts && cuts[end / 3]))
+            end += 3;
+        GearFace face = gearFace(v + i);
+        unsigned pos = used;
+        for (unsigned j = used; j; j--) {
+            int order = gearOverlap(&prev[j - 1].face, &face);
+            if (order == 2) {
+                /* Bound subdivision, even for a pile of crossing surfaces.
+                 * A compacted pass still needs its original run indices. */
+                if (i >= splitEnd) {
+                    splitEnd = i + 3;
+                    splits = 0;
+                }
+                if (splits < 3 && capacity >= count + 6 && !cuts) {
+                    HiVertex piece[9];
+                    int n = gearSplit(&prev[j - 1].face, &face, piece);
+                    if (n) {
+                        if (loaded == count && count > i + 21) {
+                            memmove(v + i + 3 + (capacity - count), v + i + 3, (count - i - 3) * sizeof *v);
+                            loaded = i + 3;
+                        }
+                        memmove(v + i + n, v + i + 3, (loaded - i - 3) * sizeof *v);
+                        memcpy(v + i, piece, n * sizeof *v);
+                        loaded += n - 3;
+                        count += n - 3;
+                        splitEnd += n - 3;
+                        splits++;
+                        end = i;
+                    }
+                }
+                break;
+            }
+            if (order < 0) break;
+            if (order) pos = j - 1;
+        }
+        if (end == i) continue;
+        unsigned at = i;
+        if (pos < used) {
+            at = prev[pos].at;
+            HiVertex keep[21];
+            memcpy(keep, v + i, (end - i) * sizeof *v);
+            memmove(v + at + (end - i), v + at, (i - at) * sizeof *v);
+            memcpy(v + at, keep, (end - i) * sizeof *v);
+            for (unsigned j = used; j > pos; j--) {
+                prev[j] = prev[j - 1];
+                prev[j].at += end - i;
+                prev[j].face.v = v + prev[j].at;
+            }
+        }
+        prev[pos].at = at;
+        prev[pos].face = face;
+        prev[pos].face.v = v + at;
+        if (++used == LIMIT) {
+            used = LIMIT / 2;
+            memmove(prev, prev + used, used * sizeof *prev);
+        }
+        i = end;
+    }
+    return count;
+}
+
 static void drawHiBatch(FrameCtx* f, int wide) {
     static uint8_t coarseMark[HI_MAX / 3];
     uint32_t count = wide ? vk.hiWideCount : vk.hiCount;
@@ -12070,6 +12483,20 @@ static void drawHiBatch(FrameCtx* f, int wide) {
     }
     if (n == 0 || tw == 0 || count == 0) {
         return;
+    }
+    for (uint32_t i = 0; i < count; i += 3) {
+        if (!(src[i].texWindow >> 20)) continue;
+        /* The frame already reserves this batch and any pending draws. Use
+         * only spare vertex space, at most 128 splits. Only the compacted
+         * 4:3 list has a cut map. The wide list may still grow. */
+        size_t used = f->vertexUsed + pendingBytes() + (size_t)count * sizeof(HiVertex);
+        size_t extra = used < frameVertexBytes ? (frameVertexBytes - used) / sizeof(HiVertex) : 0;
+        if (extra > 768) extra = 768;
+        if (extra > HI_MAX - count) extra = HI_MAX - count;
+        HiVertex* faces = wide ? hiWideBuf : hiBuf;
+        count = gearOrder(faces, count, count + (uint32_t)extra, !wide && hiTwin.cuts ? hiRunCut : NULL);
+        for (uint32_t j = 0; j < count; j++) faces[j].texWindow &= 0xfffffu;
+        break;
     }
     int prevPreDraw = vk.hiPreDraw;
     vk.hiPreDraw = hiBatchHasPreMod(src, count);
@@ -13440,19 +13867,24 @@ int gvkInit(void* sdlWindow) {
     VK_CHECK(vkCreateImageView(vk.device, &vi, NULL, &vk.wideView));
     createLayouts();
     writeEffectSet();
-    vk.shaderWords = shaderWordsReady();
-    if (!vk.shaderWords) {
+    int shaders = shaderWordsReady();
+    if (shaders != SHADER_WORDS_READY) {
+        if (shaders == SHADER_WORDS_NO_MEMORY) {
+            failSay(GPU_FAIL_NO_MEMORY, "", 0, "");
+        } else {
 #if defined(__ANDROID__)
-        failSay(GPU_FAIL_DAMAGED, "", 0, "libxgshaders.so");
+            failSay(GPU_FAIL_DAMAGED, "", 0, "libxgshaders.so");
 #elif defined(_WIN32)
-        failSay(GPU_FAIL_DAMAGED, "", 0, "xenogears.exe");
+            failSay(GPU_FAIL_DAMAGED, "", 0, "xenogears.exe");
 #else
-        failSay(GPU_FAIL_DAMAGED, "", 0, "xenogears");
+            failSay(GPU_FAIL_DAMAGED, "", 0, "xenogears");
 #endif
-        safeStartEnd();
-        preparingShow(0); /* (the player's message instead) */
+        }
+        /* gpuInit will not mark the GPU ready, so its caller will not shut it down. */
+        gvkShutdown();
         return 0;
     }
+    vk.shaderWords = 1;
     createDrawPipelines(); /* (first: a refused interlock is off for the rest) */
     if (vk.interlock) hiMsaaPrepare(0, 0); /* this backend is already known (its thread, beside the copy's) */
     backgroundStart(headless); /* the copy's pipelines, beside the start or now */
@@ -13514,6 +13946,8 @@ void gvkShutdown(void) {
     if (msaaBuild.thread) hiMsaaBuildFinish();
     gpuShutdownMark("scene pipeline join");
     sceneBuildCollect(1); /* stop/join startup scene compile before teardown */
+    gpuShutdownMark("pre-shader look join");
+    hiPreStopWorkers();
     bg.orderedPending = 0;
     preparingShow(0);
     if (bg.changed != NULL) SDL_DestroyCondition(bg.changed);

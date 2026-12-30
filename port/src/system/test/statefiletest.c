@@ -17,6 +17,7 @@
  * wins; a filed schema's MAC beside it, trusted until it changes. A key file,
  * a slots' folder or a name in it too long for its buffer is refused, and no
  * file or folder at the cut name is made or changed. */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1196,6 +1197,20 @@ static void slotPathCheck(const char* dir) {
     CHECK(stateSlotPath(10, path, sizeof path) == 1 && strcmp(path, expected) == 0);
     snprintf(expected, sizeof expected, "%s/slot%d.xgs", dir, STATE_SLOTS);
     CHECK(stateSlotPath(STATE_SLOTS, path, sizeof path) == 1 && strcmp(path, expected) == 0);
+    CHECK(!stateSlotPath(1, path, 4) && errno == ENAMETOOLONG);
+#ifndef _WIN32
+    /* The first portable save has to create schemas/ before it can open a file.
+     * A read-only slots folder must report the mkdir error, not a missing file. */
+    if (geteuid() && chmod(dir, 0555) == 0) {
+        if (access(dir, W_OK) != 0) {
+            char why[256];
+            CHECK(stateSchemaFilePath(1, path, sizeof path));
+            CHECK(!stateSchemaFileWrite(path, (const uint8_t*)"{}", 2, why, sizeof why));
+            CHECK(!strcmp(why, STATE_NO_ACCESS));
+        }
+        CHECK(chmod(dir, 0700) == 0);
+    }
+#endif
     CHECK(SDL_RemovePath(dir));
 }
 

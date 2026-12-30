@@ -201,6 +201,7 @@ const char* pcWideOptOut(int kind, int id);
  * paintings can supply true outpainted side wings while 4:3 stays untouched). */
 #define PC_WIDE_TEX_L 0x100
 #define PC_WIDE_TEX_R 0x200
+#define PC_WIDE_BATTLE_HUD_GLYPH 0x400 /* independent of aspect, set by pcBattleHudGlyphPrim */
 void pcWideFlags(void* prim, unsigned int flags);
 /* Expanded vertical framing: what the game parks outside its own picture (a
  * text window it keeps above the top row) stays unseen in the added rows.
@@ -234,6 +235,9 @@ void pcWidePrimTex2D(void* prim, int dx, unsigned int flags, int texDx, int texD
 #define PC_TEX_IS_PORTRAIT(kind) ((kind) == PC_TEX_PORTRAIT || (kind) == PC_TEX_BATTLE_PORTRAIT || (kind) == PC_TEX_MENU_PORTRAIT || (kind) == PC_TEX_MENU_THUMB_PORTRAIT)
 #define PC_TEX_PORTRAIT_SIZE(kind) (((kind) == PC_TEX_BATTLE_PORTRAIT || (kind) == PC_TEX_MENU_THUMB_PORTRAIT) ? 24 : (kind) == PC_TEX_MENU_PORTRAIT ? 48 : 64)
 void pcTextureClass(void* prim, int kind);
+/* A readout or command word keeps its Text artwork and native texel walk,
+ * with Battle HUD taking precedence for enabled pre-shader effects. */
+void pcBattleHudGlyphPrim(void* prim);
 /* Use the interface filter for this packet's artwork. Its texture class
  * still selects replacement art and upscaling. */
 void pcTextureInterface(void* prim);
@@ -253,6 +257,20 @@ void pcTextureClassDefault(void* prim, int kind);
 /* HUD/menu submitter: tag an unclassified packet HUD, then AddPrim. */
 void pcTextureHudPrim(void* ot, void* prim);
 void pcTextureTextPrim(void* ot, void* prim);
+/* Draw this packet in native 1x VRAM only; skip the hi-res display copy
+ * (replaced there by a hi-res host RGBA quad). */
+void pcSkipHiPrim(void* prim);
+/* Keep native 1x texel sampling (DRAW_NATIVE_TEXEL) on a flat UI primitive
+ * moved out of PC_TEX_TEXT so default-off pictures stay byte-identical. */
+void pcNativeTexelPrim(void* prim);
+/* Attach a host-owned RGBA8888 image (w x h texels at scale, i.e. w*scale x h*scale
+ * pixels) to a hi-res-only quad in texClass. revision must be nonzero and distinct
+ * per distinct image within a frame. */
+void pcHostImagePrim(void* prim, const void* rgba, int w, int h, int scale, int texClass,
+                     int dx, unsigned int flags, unsigned long long revision);
+/* Nonzero when a hi-res display copy needs a sampled image for this
+ * pre-shader look or for the turn column's Bilinear enemy portraits. */
+int pcPreLookSampled(int kind);
 #define pcWideOnly(prim) pcWidePrim((prim), 0, PC_WIDE_ONLY)
 #define pcWideAnchorLeft(prim) pcWidePrim((prim), -pcWideView, 0)
 #define pcWideAnchorRight(prim) pcWidePrim((prim), pcWideView, 0)

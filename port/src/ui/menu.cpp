@@ -62,7 +62,6 @@ extern "C" {
 #include "system/savestate.h"
 #include "system/secondtext.h"
 #include "system/settings.h"
-#include "system/startnotes.h"
 #include "system/sysinfo.h"
 #include "system/touch.h"
 #include "system/system.h"
@@ -473,7 +472,7 @@ void runStep(Step& s) {
     } else if (strcmp(s.cmd, "section") == 0) {
         if (st.setup && !st.preGameSettings) {
             // The setup's pages, or the first-launch wizard's steps by name.
-            const int count = st.wizard ? (int)WIZARD_STEPS : (int)SETUP_SECTIONS;
+            const int count = st.wizard ? (int)WIZARD_PAGES : (int)SETUP_SECTIONS;
             for (int i = 0; i < count; i++) {
                 if (SDL_strncasecmp(s.arg, st.wizard ? wizardStepNames[i] : setupSectionNames[i], strlen(s.arg)) == 0) {
                     st.section = i;
@@ -566,10 +565,10 @@ void runStep(Step& s) {
 // The script's steps due now: on menu frames while open, on vblanks (lines
 // "v<vblank> ...") while the game runs. all: every pending release of that
 // kind now (the menu closes: nothing it pressed stays held).
-void runScript(bool onVBlank, unsigned long now, bool all = false) {
+void runScript(bool onVBlank, unsigned long now, bool all = false, bool padOnly = false) {
     for (int i = 0; i < st.releaseCount;) {
         Release r = st.releases[i];
-        if (r.onVBlank != onVBlank || (r.at > now && !all)) {
+        if ((padOnly && r.kind != 2 && r.kind != 3) || r.onVBlank != onVBlank || (r.at > now && !all)) {
             i++;
             continue;
         }
@@ -596,7 +595,7 @@ void runScript(bool onVBlank, unsigned long now, bool all = false) {
     }
     for (int i = 0; i < st.stepCount && !all; i++) {
         Step& s = st.steps[i];
-        if (!s.done && s.onVBlank == onVBlank && s.at <= now) {
+        if (!s.done && s.onVBlank == onVBlank && s.at <= now && (!padOnly || !strcmp(s.cmd, "vpad"))) {
             runStep(s);
         }
     }
@@ -674,8 +673,9 @@ int drawNotice(ImDrawList* dl, int w, int h, const PresentNotice& n, float left 
     skin::setUnit(u);
     const bool compact = u < 3;
     float size = 14 * u, whySize = compact ? size : 14 * floorf(u * 3 / 4);
+    const bool pad = touchShown() && !st.photo && !st.askState;
     float wrap = std::max(32 * u, std::min((compact ? 336 : 264) * u,
-                                           (touchShown() && !st.photo ? w / 2 : w - 16 * u) - left - 40 * u));
+                                           (pad ? w / 2 : w - 16 * u) - left - 40 * u));
     ImVec2 text = font->CalcTextSizeA(size, FLT_MAX, wrap, n.text);
     ImVec2 why = n.why[0] ? font->CalcTextSizeA(whySize, FLT_MAX, wrap, n.why) : ImVec2(0, 0);
     float gap = n.why[0] ? 2 * u : 0;
@@ -684,6 +684,20 @@ int drawNotice(ImDrawList* dl, int w, int h, const PresentNotice& n, float left 
     float boxH = ceilf((text.y + gap + why.y + 14 * u) / u) * u;
     // Below the performance overlay's panel when it shows (present.c draws it in that corner).
     ImVec2 min(ceilf((left + 16 * u) / u) * u, std::max(16 * u, ceilf((n.below + 16 * u) / u) * u));
+    if (pad) {
+        // Leave the shoulders and shortcuts uncovered. Use the fitted positions
+        // after cutout adjustments, even if a shoulder has been reassigned.
+        TouchControl controls[32];
+        int count = touchControls(controls, IM_COUNTOF(controls), float(w), float(h));
+        float below = min.y;
+        for (int i = 0; i < count; ++i) {
+            const TouchControl& c = controls[i];
+            if (c.kind != TOUCH_L1 && c.kind != TOUCH_L2 && c.kind != TOUCH_HOTKEY && c.kind != TOUCH_HOTKEYS) continue;
+            if (c.x - c.w / 2 >= min.x + boxW + 8 * u || c.x + c.w / 2 <= min.x - 8 * u) continue;
+            below = std::max(below, ceilf((c.y + c.h / 2) / u) * u + 10 * u);
+        }
+        if (below + boxH + 8 * u <= h) min.y = below;
+    }
     float whole = std::max(boxW, boxH), k;
     bool contents = false;
     int64_t closing = int64_t(n.nowNs - n.endNs);
@@ -1731,10 +1745,7 @@ bool popSubmenu() {
 // The wizard's Back: the step before, or out of the wizard from its first.
 void wizardBack() {
     if (st.section > 0) {
-        st.section--;
-        st.resetScroll = true;
-        st.enterContent = true;
-        sfx::play(sfx::BACK);
+        backToWizardStep(st.section);
     } else {
         st.closing = true;
     }
@@ -2601,33 +2612,35 @@ void drawSetupScreen() {
 // before, and from the first leaves. No arc and no section keys.
 void drawWizardScreen() {
     const float u = skin::unit();
-    const Arc arc = screenArc(WIZARD_STEPS, 3);
+    st.section = std::clamp(st.section, 0, WIZARD_PAGES - 1);
     const bool pad = navPad();
     if (backClicked() || backPressed(pad, true)) wizardBack();
 
-    Layout L = layout(arc.entries);
+    Layout L = layout(WIZARD_STEPS + 3);
     st.pane = L.sheet;
     beginScreenWindow();
     st.arrowEntry = -1;
     st.focusSections = false;
     const float rightStick = rightStickY();
     char steps[24];
-    snprintf(steps, sizeof steps, "%d/%d", st.section + 1, (int)WIZARD_STEPS);
+    const int page = st.section;
+    const int step = page < WIZARD_STEPS ? page : wizardParent(page);
+    snprintf(steps, sizeof steps, "%d/%d", step + 1, (int)WIZARD_STEPS);
     const bool choosingMode = st.section == 0 && setupWizardChoosingMode();
     const char* title = tr(choosingMode ? N_("Settings mode") : wizardStepNames[st.section]);
     int headerStep = 0; // (no steppers)
     ImGuiWindow* content = beginPane(L.sheet, u, rightStick);
-    drawSetupSection(st.section, true);
+    drawSetupSection(page, true);
     helpText = settingsHelp.finish();
     finishRows(content, false);
     endPane(content, L.sheet, u,
-            {st.section == 0 ? tr("< Quit") : tr("< Back"), title, nullptr, choosingMode ? "" : steps}, &headerStep);
+            {page == 0 ? tr("< Quit") : tr("< Back"), title, nullptr, choosingMode ? "" : steps}, &headerStep);
     paneScrollBar(L.sheet, content, u);
     helpBox(true, L.help, u, rightStick, pad, title);
     drawSetupModals();
     mouseBox(pad);
     noteSettingsClick();
-    drawLegend(L.foot, u, {st.section == 0, true});
+    drawLegend(L.foot, u, {page == 0, true});
     ImGui::End();
 }
 
@@ -2784,7 +2797,7 @@ void drawSettingsScreen() {
     engineBox(pad);
     mouseBox(pad);
     noteSettingsClick();
-    const bool categoryList = showPane && opt::categoryPage(st.section) && !opt::inCategory(st.section);
+    const bool categoryList = showPane && opt::categoryPage(st.section) && !opt::inSubmenu(st.section);
     const bool inCat = showPane && opt::inCategory(st.section);
     const bool inRealSub = showPane && opt::inSubmenu(st.section) && !inCat;
     drawLegend(L.foot, u,
@@ -3250,7 +3263,6 @@ bool initializeOpen() {
     if (!skin::menuMouse()) st.mouse = ImVec2(-FLT_MAX, -FLT_MAX);
     st.lastNav = 0;
     st.openedAt = st.frames;
-    if (here) startNotesMenuOpened(); // the player knows how now
     // Keep the previous pane's submenu while visiting the requested page.
     return resume || (page && st.temporaryExtras && st.left.opened && st.left.section != EXTRAS && menuReopen());
 }
@@ -4081,6 +4093,12 @@ const char* menuButtonLegend(const char* button) {
     return key != nullptr ? key : "";
 }
 
+// A direct in-game viewer takes over the window before the script can let
+// go of its opening chord. Only advance the virtual device, never the menu.
+void stepVirtualPad(unsigned long frame) {
+    if (st.vpad) runScript(false, st.frames + frame, false, true);
+}
+
 bool menuUsesPad() {
     return usingPad();
 }
@@ -4366,7 +4384,7 @@ extern "C" void uiPhotoEnd(void) {
 
 extern "C" void uiRequestToggle(void) {
     if (st.open && capturing()) {
-        return; /* binding a gamepad button: Guide or L3+R3 are not a request */
+        return; /* ignore the menu shortcut while binding a gamepad button */
     }
     if (st.open) {
         st.closing = true;

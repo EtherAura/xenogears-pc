@@ -3,6 +3,7 @@
 #include "common.h"
 #include "psyq.h"
 #include "pc_wide.h"
+#include "gpu/budget.h"
 #include "gpu/shaderchain.h"
 #include "gpu/vk_internal.h"
 #include "system/photo.h"
@@ -18,7 +19,11 @@ static int checks;
 #include "test/check.h"
 
 static void samples(AutoResolution* a, int n, double ms, int frames) {
-    for (int i = 0; i < frames; ++i) autoResolutionSample(a, n, 12, ms, 1);
+    for (int i = 0; i < frames; ++i) autoResolutionSample(a, n, 12, ms, 1, 1);
+}
+/* `lost` of every 30 pictures are left out, `ms` over all the vblanks. */
+static void losing(AutoResolution* a, int n, double ms, int lost, int frames) {
+    for (int i = 0; i < frames; ++i) autoResolutionSample(a, n, 12, ms, 1, i % 30 >= lost);
 }
 static int policy(void) {
     AutoResolution a;
@@ -39,17 +44,17 @@ static int policy(void) {
     samples(&a, 4, 1, 30); CHECK(a.limit == 4); /* one spike never drops */
 
     AutoResolution before = a;
-    autoResolutionSample(&a, 4, 12, NAN, 1);
-    autoResolutionSample(&a, 4, 12, INFINITY, 1);
-    autoResolutionSample(&a, 4, 12, -1, 1);
-    autoResolutionSample(&a, 4, 12, 1, 0);
-    autoResolutionSample(&a, 4, 12, 1, 121);
-    autoResolutionSample(&a, 4, 0, 1, 1);
-    autoResolutionSample(&a, 0, 12, 1, 1);
+    autoResolutionSample(&a, 4, 12, NAN, 1, 1);
+    autoResolutionSample(&a, 4, 12, INFINITY, 1, 1);
+    autoResolutionSample(&a, 4, 12, -1, 1, 1);
+    autoResolutionSample(&a, 4, 12, 1, 0, 1);
+    autoResolutionSample(&a, 4, 12, 1, 121, 1);
+    autoResolutionSample(&a, 4, 0, 1, 1, 1);
+    autoResolutionSample(&a, 0, 12, 1, 1, 1);
     CHECK(!memcmp(&a, &before, sizeof(a)));
 
     autoResolutionReset(&a, 4);
-    for (int i = 0; i < 60; ++i) autoResolutionSample(&a, 4, 12, 36, 2);
+    for (int i = 0; i < 60; ++i) autoResolutionSample(&a, 4, 12, 36, 2, 1);
     CHECK(a.limit == 3); /* GPU total divided by video frames, not submissions */
     autoResolutionCeiling(&a, 2); CHECK(a.limit == 2);
     autoResolutionCeiling(&a, 8); CHECK(a.limit == 2); /* resize retains GPU cap */
@@ -131,6 +136,45 @@ static int policy(void) {
         autoResolutionSpeed(&a, 1); samples(&a, 1, 6, 360); CHECK(a.limit == 2 && !a.failed);
         samples(&a, 2, 6, 1200); CHECK(a.limit == 2);
     }
+    /* A brief floor holds over the budget as well, and goes when pictures keep missing, which the time per vblank does not
+     * show (measured on a phone: 13.1 ms and 48 of 60 pictures). One in 30 may. */
+    autoResolutionReset(&a, 2); autoResolutionBrief(&a, 1); autoResolutionFloor(&a, 2, 16);
+    samples(&a, 2, 15.9, 60 + 3000); losing(&a, 2, 13.2, 1, 1950); CHECK(a.limit == 2 && !a.failed && !a.lost);
+    losing(&a, 2, 13.1, 6, 30); CHECK(a.limit == 2 && a.lost == 5);
+    samples(&a, 2, 13.1, 150); CHECK(!a.lost); /* a short burst is forgotten */
+    losing(&a, 2, 13.1, 6, 59); CHECK(a.limit == 2);
+    losing(&a, 2, 13.1, 6, 1); CHECK(a.limit == 1 && a.failed == 1);
+    /* Where every picture is shown the game is slower instead. */
+    autoResolutionFloor(&a, 1, 16); autoResolutionFloor(&a, 2, 16); CHECK(a.limit == 2);
+    samples(&a, 2, 20, 59); CHECK(a.limit == 2);
+    samples(&a, 2, 20, 1); CHECK(a.limit == 1);
+    /* Not for what 1x would not help, or while nothing is shown, or when the GPU could do more. */
+    autoResolutionFloor(&a, 1, 16); autoResolutionFloor(&a, 2, 16);
+    samples(&a, 2, 12, 60); losing(&a, 2, 15, 27, 600); losing(&a, 2, 15, 30, 600); losing(&a, 2, 10, 15, 600);
+    CHECK(a.limit == 2 && !a.lost);
+    for (int i = 0; i < 600; ++i) autoResolutionSample(&a, 2, 12, 15, 1, 2); /* (a 120 Hz screen) */
+    CHECK(a.limit == 2 && !a.lost);
+    /* A battle at twice the speed shows a picture every other vblank, and both are its work. */
+    autoResolutionSpeed(&a, 2);
+    for (int i = 0; i < 1200; ++i) autoResolutionSample(&a, 2, 12, 7, 1, i & 1);
+    CHECK(a.limit == 2 && !a.lost);
+    for (int i = 0; i < 89; ++i) autoResolutionSample(&a, 2, 12, 7, 1, i % 30 < 10);
+    CHECK(a.limit == 2);
+    autoResolutionSample(&a, 2, 12, 7, 1, 0); CHECK(a.limit == 1 && !a.failed);
+    autoResolutionSpeed(&a, 1); samples(&a, 1, 11, 360); CHECK(a.limit == 2);
+    samples(&a, 2, 18, 210); CHECK(a.limit == 1 && a.failed == 1);
+    /* It is tried again after one minute, then two, then every four (and five seconds in a row). */
+    static const unsigned waits[] = {3600, 7200, 14400, 14400};
+    for (unsigned i = 0; i < 4; ++i) {
+        samples(&a, 1, 11, 60 + waits[i] + 240); CHECK(a.limit == 1 && a.failed == i + 1);
+        samples(&a, 1, 11, 30); CHECK(a.limit == 2);
+        samples(&a, 2, 18, 209); CHECK(a.limit == 2);
+        samples(&a, 2, 18, 1); CHECK(a.limit == 1);
+    }
+    samples(&a, 1, 11, 60 + 14400 + 270); CHECK(a.limit == 2);
+    samples(&a, 2, 13, 60 + 3600); CHECK(a.limit == 2 && !a.failed); /* it counts anew once it has lasted a minute */
+    a.failed = 2; autoResolutionBrief(&a, 1); CHECK(a.failed == 2);
+    autoResolutionBrief(&a, 0); CHECK(!a.failed && !a.brief);
     /* A small window, or a device without the room: the ceiling holds. */
     autoResolutionReset(&a, 1); autoResolutionFloor(&a, 2, 16); CHECK(a.limit == 1 && !a.constrained);
     autoResolutionSpeed(&a, 2); CHECK(a.limit == 1);
@@ -254,6 +298,7 @@ static int heldAuto(int device) {
         CHECK(!memcmp(&after.outside, &before.outside, sizeof(before.outside)) && after.kind == before.kind &&
               after.outsideKept == before.outsideKept && after.menuFailed == before.menuFailed &&
               after.fightCoarse == before.fightCoarse);
+        CHECK(!memcmp(after.screens, before.screens, sizeof(before.screens)));
         CHECK(after.pending == before.pending && after.pendingFor == before.pendingFor);
         CHECK(after.failedAt == before.failedAt && after.bare == before.bare);
         CHECK(gvkHiScale() == n && vk.hiFailN == fail);
@@ -299,6 +344,7 @@ static AutoResolution cost(const GpuDisplay* view, double low, double high, int 
         autoTime.scale = vk.hiN;
         autoTime.readyFrames = 1;
         autoTime.readyMs = vk.hiN > 1 ? high : low;
+        vk.framesShown++;
         hiresVBlank(view, 960, 720);
     }
     return hiresPolicy().automatic;
@@ -387,6 +433,56 @@ static int ownFloor(const GpuDisplay* view) {
     return 0;
 }
 
+/* A device that draws 2x quickly and nothing above it, and lowers its clock for a cheap picture (gvkFastScale): Auto
+ * stays at 2x, never goes higher, and leaves it only where 2x is too slow. */
+static int fastFloor(const GpuDisplay* view) {
+    CHECK(textureSetAppearance(PC_TEX_HUD, 0) && !texturePacksDrawn());
+    pcWideSetMode(PC_WIDE_FIELD);
+    /* Any other device: the budget decides, up to the window's 3x. */
+    hiresSetUpscale(HIRES_UPSCALE_AUTO);
+    AutoResolution field = cost(view, 11, 14, 1);
+    CHECK(field.ceiling == 3 && field.limit == 3 && field.floor == 1 && !field.brief);
+    CHECK(cost(view, 11, 14, 400).limit == 1);
+    vk.tileMaxScale = 2;
+    hiresSetUpscale(HIRES_UPSCALE_AUTO);
+    field = cost(view, 11, 13.7, 1);
+    CHECK(field.ceiling == 2 && field.limit == 2 && field.floor == 2 && field.brief);
+    CHECK(cost(view, 11, 13.7, 5000).limit == 2);
+    CHECK(cost(view, 0.5, 0.5, 5000).limit == 2);
+    /* A heavy fight goes to 1x after a few seconds. The field stays at 2x, at once, and the next fight starts at 1x. */
+    for (int fight = 0; fight < 3; ++fight) {
+        pcWideSetMode(PC_WIDE_BATTLE);
+        CHECK(cost(view, 12, 18, 1).limit == (fight ? 1 : 2));
+        CHECK(cost(view, 12, 18, 210).limit == 1);
+        pcWideSetMode(PC_WIDE_FIELD);
+        CHECK(cost(view, 11, 13, 1).limit == 2 && !hiresPolicy().pending);
+        CHECK(cost(view, 11, 13, 300).limit == 2 && !hiresPolicy().automatic.failed);
+        pcWideSetMode(PC_WIDE_MENU);
+        CHECK(cost(view, 9, 10, 300).limit == 2);
+    }
+    /* A minute of fights later 2x is tried again, and stays when it is quick enough now. */
+    pcWideSetMode(PC_WIDE_BATTLE);
+    CHECK(cost(view, 12, 13, 3900).limit == 2 && cost(view, 12, 13, 300).limit == 2);
+    /* Packs keep their longer patience there, and the ceiling. */
+    CHECK(textureSetAppearance(PC_TEX_HUD, 5));
+    field = cost(view, 9, 18, 200);
+    CHECK(field.ceiling == 2 && field.limit == 2 && !field.brief);
+    CHECK(cost(view, 9, 18, 300).limit == 1);
+    CHECK(textureSetAppearance(PC_TEX_HUD, 0));
+    pcWideSetMode(PC_WIDE_FIELD);
+    CHECK(cost(view, 11, 13, 1).limit == 2);
+    /* A load starts over, and a resolution that the player chose is left alone. */
+    hiresStateLoaded();
+    CHECK(!hiresPolicy().screens[2].ceiling && !hiresPolicy().automatic.ceiling);
+    vk.hiN = 3;
+    hiresSetUpscale(3);
+    hiresVBlank(view, 960, 720);
+    CHECK(vk.hiN == 3 && hiresFits(3) == 3);
+    vk.tileMaxScale = 0;
+    pcWideSetMode(PC_WIDE_KERNEL);
+    return 0;
+}
+
 /* At 1x nobody can tell a pack's pictures from the game's own, so Auto keeps to 2x while a kind of picture is drawn from
  * one and the graphics card keeps the game's speed there. A folder that no kind uses changes nothing. */
 static int packFloor(const char* scratch) {
@@ -437,6 +533,7 @@ static int packFloor(const char* scratch) {
     hiresVBlank(&view, 320, 240);
     CHECK(hiresPolicy().automatic.ceiling == 1 && hiresPolicy().automatic.limit == 1);
     CHECK(!ownFloor(&view));
+    CHECK(!fastFloor(&view));
     texturePackBeetleSetRoot("none");
     vk.hiN = 0;
     vk.limits = limits;
@@ -882,11 +979,16 @@ int main(int argc, char** argv) {
     if (argc == 3 && !policyOnly) {
         testSetEnv("XG_SETTINGS", argv[2]);
         int mode = strstr(argv[1], "-fit") ? HIRES_UPSCALE_FIT : HIRES_UPSCALE_AUTO;
+        /* Both a legacy numeric budget and Auto survive a restart. Fit keeps
+         * the choice for switching back to Auto resolution. */
+        int choice = mode == HIRES_UPSCALE_FIT ? HIRES_GPU_BUDGET_AUTO : 9;
         if (!strcmp(argv[1], "write") || !strcmp(argv[1], "write-fit")) {
-            hiresSetGpuBudget(9); hiresSetUpscale(mode);
+            hiresSetGpuBudget(choice); hiresSetUpscale(mode);
             CHECK(settingsSave());
         } else {
-            CHECK(hiresGpuBudget() == 9); CHECK(hiresUpscale() == mode);
+            CHECK(hiresGpuBudgetChoice() == choice);
+            CHECK(hiresGpuBudget() == (choice == HIRES_GPU_BUDGET_AUTO ? 12 : 9));
+            CHECK(hiresUpscale() == mode);
         }
         return 0;
     }
@@ -895,13 +997,25 @@ int main(int argc, char** argv) {
     CHECK(!speed());
     testSetEnv("XG_SETTINGS", "none");
     CHECK(hiresUpscale() == 1); CHECK(hiresGpuBudget() == 0);
-    hiresSetGpuBudget(-1); hiresSetGpuBudget(51); CHECK(hiresGpuBudget() == 0);
+    hiresSetGpuBudget(-2); hiresSetGpuBudget(51); CHECK(hiresGpuBudget() == 0);
+    for (int ms = 1; ms <= 50; ms++) {
+        hiresSetGpuBudget(ms);
+        CHECK(hiresGpuBudgetChoice() == ms && hiresGpuBudget() == ms);
+    }
+    hiresSetGpuBudget(HIRES_GPU_BUDGET_AUTO);
+    CHECK(hiresGpuBudgetChoice() == HIRES_GPU_BUDGET_AUTO && hiresGpuBudget() == 12);
+    CHECK(!strcmp(settingsGet("upscale_gpu_ms"), "auto"));
+    hiresSetGpuBudget(0);
+    CHECK(hiresGpuBudgetChoice() == 0 && hiresGpuBudget() == 0);
     CHECK(!heldAuto(0));
     puts("Auto photo policy and player load passed");
     CHECK(!packFloor(argc == 3 ? argv[2] : SDL_GetBasePath()));
     puts("Auto with a pack's pictures passed");
     if (policyOnly) return 0;
     CHECK(SDL_Init(SDL_INIT_VIDEO)); CHECK(gpuInit(NULL));
+    hiresSetGpuBudget(HIRES_GPU_BUDGET_AUTO);
+    CHECK(hiresGpuBudgetChoice() == HIRES_GPU_BUDGET_AUTO);
+    CHECK(hiresGpuBudget() == (gvkDeviceIntegrated() > 0 ? 8 : 12));
     hiresSetPrecision(0);
     DRAWENV env; SetDefDrawEnv(&env, 0, 0, 320, 224); PutDrawEnv(&env);
     DISPENV disp; SetDefDispEnv(&disp, 0, 0, 320, 224); PutDispEnv(&disp); SetDispMask(1);
@@ -910,12 +1024,12 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 150; ++i) { draw(); gpuVBlank(); }
     CHECK(gvkHiScale() == 3); /* fixed N ignores the budget */
     CHECK(factorReads == 0); /* ... and the game speed */
-    double ms; unsigned frames; int scale;
-    CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
+    double ms; unsigned frames, shown; int scale;
+    CHECK(!gvkGpuTimeTake(&ms, &frames, &shown, &scale));
     CHECK(hiresHasCopy());
     hiresSetUpscale(1); gpuVBlank(); CHECK(gvkHiScale() == 0);
     CHECK(!hiresHasCopy()); /* art packs have nothing to draw into, and the menu says so */
-    CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
+    CHECK(!gvkGpuTimeTake(&ms, &frames, &shown, &scale));
 
     hiresSetUpscale(HIRES_UPSCALE_FIT);
     CHECK(hiresGpuBudget() == 1); /* The budget is retained for switching back to Auto. */
@@ -931,7 +1045,7 @@ int main(int argc, char** argv) {
     CHECK(hiresHasCopy());
     hiresVBlank(view, 320, 240); CHECK(gvkHiScale() == 0 && !hiresHasCopy());
     hiresVBlank(view, 640, 480); CHECK(gvkHiScale() == 2 && hiresHasCopy());
-    CHECK(factorReads == 0 && !gvkGpuTimeTake(&ms, &frames, &scale));
+    CHECK(factorReads == 0 && !gvkGpuTimeTake(&ms, &frames, &shown, &scale));
     factorNow = 1;
 
     hiresSetGpuBudget(50); hiresSetUpscale(0); gpuVBlank();
@@ -944,7 +1058,9 @@ int main(int argc, char** argv) {
         draw(); StoreImage(&r, &pixel);
         draw(); StoreImage(&r, &pixel);
         CHECK((pixel & 0xffff) == 31); /* measurement never changes native VRAM */
-        if (gvkGpuTimeTake(&ms, &frames, &scale)) {
+        unsigned pictures = vk.framesShown - autoTime.shownAt;
+        if (gvkGpuTimeTake(&ms, &frames, &shown, &scale)) {
+            CHECK(shown == pictures && autoTime.shownAt == vk.framesShown);
             CHECK(isfinite(ms) && ms > 0 && frames > 0 && frames <= 120);
             CHECK(scale == (gvkHiScale() > 0 ? gvkHiScale() : 1));
             total += ms; elapsed += frames; measured++;
@@ -954,16 +1070,16 @@ int main(int argc, char** argv) {
     CHECK(!available || measured > 10);
     CHECK(!available || factorReads >= 90); /* Auto with a budget: every vblank */
     printf("Auto GPU timing: %d samples, %.3f ms over %u video frames\n", measured, total, elapsed);
-    gvkGpuTimeReset(); CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
-    hiresGpuTimePause(); CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
-    SetDispMask(0); gpuVBlank(); CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
+    gvkGpuTimeReset(); CHECK(!gvkGpuTimeTake(&ms, &frames, &shown, &scale));
+    hiresGpuTimePause(); CHECK(!gvkGpuTimeTake(&ms, &frames, &shown, &scale));
+    SetDispMask(0); gpuVBlank(); CHECK(!gvkGpuTimeTake(&ms, &frames, &shown, &scale));
     SetDispMask(1); disp.isrgb24 = 1; PutDispEnv(&disp); gpuVBlank();
-    CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
+    CHECK(!gvkGpuTimeTake(&ms, &frames, &shown, &scale));
     disp.isrgb24 = 0; PutDispEnv(&disp); gpuVBlank();
-    hiresStateLoaded(); CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
+    hiresStateLoaded(); CHECK(!gvkGpuTimeTake(&ms, &frames, &shown, &scale));
     int reads = factorReads;
     factorNow = 4;
-    hiresSetGpuBudget(0); gpuVBlank(); CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
+    hiresSetGpuBudget(0); gpuVBlank(); CHECK(!gvkGpuTimeTake(&ms, &frames, &shown, &scale));
     gpuVBlank(); CHECK(factorReads == reads); /* no budget: no timing, no speed */
     CHECK(hiresGpuBudget() == 0 && hiresUpscale() == 0);
     hiresSetGpuBudget(50); gpuVBlank();

@@ -1089,6 +1089,28 @@ bool finishVerb(const Args &a) {
             S->preview ? xgVgpuPrimCount(xgBattlePreviewGpu(S->preview)) : 0, m ? m->label.c_str() : "");
     return true;
 }
+// Time each party command in the requested range on a scene of its own.
+// The displayed preview and the player's Full battle setting stay as they were.
+bool timingsVerb(const Args &a) {
+    if (!S->preview || S->slot != 0)
+        return false;
+    const auto &s = S->shown;
+    for (const auto &m : S->moves) {
+        if (m.kind != 5 || m.id < a.i(0) || m.id > a.i(1))
+            continue;
+        auto time = [&](bool full, int limit) {
+            auto *p = xgBattlePreviewCreate(S->disc, s.character, s.arena, s.enemySet, s.gear, s.enemy);
+            int frames = xgBattlePreviewTime(p, m.id, full, limit);
+            xgBattlePreviewDestroy(p);
+            return frames;
+        };
+        int full = time(true, LIMIT);
+        int actor = time(false, full > 0 ? std::min(3 * full, LIMIT) : LIMIT);
+        fprintf(stderr, "battle timing: actor %d form %d enemy %d/%d command %d full %d short %d: %s\n",
+                s.character, s.gear, s.enemySet, s.enemy, m.id, full, actor, m.label.c_str());
+    }
+    return true;
+}
 bool infoVerb(const Args &) {
     xgBattlePreviewDump(S->preview);
     fprintf(stderr, "battle preview: %d moves, frame %d, %d primitives, screenY %d\n",
@@ -1153,6 +1175,7 @@ const Verb verbs[] = {
     {verb::step, stepVerb},
     {verbSpec("arena", args(anyInteger())), arenaVerb}, // the arena n backgrounds on
     {verbSpec("finish", atLeast(args(anyInteger()), 0)), finishVerb},
+    {verbSpec("timings", args(integer(0, 40), integer(0, 40))), timingsVerb},
     {verb::info, infoVerb},
     {verbSpec("catalog", noArgs), catalogVerb}, // the actor's moves, on stderr
     {verb::pause, pauseVerb},

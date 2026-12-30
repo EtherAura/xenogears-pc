@@ -43,6 +43,29 @@ void pcTextureTextPrim(void* ot, void* p) {
 }
 
 static int wideCalls, wideDx, wideFlags;
+static int skipHiCalls, hostCalls, hostW, hostH, hostScale, hostClass, hostDx, preSampled;
+static u8 hostRgbaBuf[256 * PC_HUDTEXT_ROWS * 4];
+static const u8* hostRgba;
+static void* hostPrim;
+void AddPrim(void* ot, void* p) {
+    (void)ot;
+    hostPrim = p;
+}
+void pcSkipHiPrim(void* p) { (void)p; skipHiCalls++; }
+void pcHostImagePrim(void* p, const void* rgba, int w, int h, int scale, int texClass, int dx, unsigned int flags,
+                     unsigned long long rev) {
+    size_t bytes = (size_t)w * (size_t)h * (size_t)scale * (size_t)scale * 4u;
+    (void)p; (void)flags; (void)rev;
+    hostCalls++;
+    if (rgba && bytes <= sizeof(hostRgbaBuf)) {
+        memcpy(hostRgbaBuf, rgba, bytes);
+        hostRgba = hostRgbaBuf;
+    } else {
+        hostRgba = NULL;
+    }
+    hostW = w; hostH = h; hostScale = scale; hostClass = texClass; hostDx = dx;
+}
+int pcPreLookSampled(int kind) { return kind == PC_TEX_TEXT ? preSampled == 1 : kind == PC_TEX_BATTLE_HUD && preSampled == 2; }
 void pcWidePrim(void* p, int dx, unsigned int flags) {
     (void)p;
     wideCalls++;
@@ -68,7 +91,7 @@ static int painted(const u16* image, s32 stride, s32 width) {
     static TILE tiles[2000];
     u8 seen[PC_HUDTEXT_ROWS][PC_HUDTEXT_STRIDE * 4] = {0};
     OTag ot[1];
-    s32 n = pcHudTextDraw(ot, tiles, 0, 2000, image, stride, width, 0, 0, 0);
+    s32 n = pcHudTextDraw(ot, tiles, 0, 2000, image, stride, width, 0, 0, 0, PC_TEX_TEXT);
     s32 i, x, y;
 
     for (i = n; i-- > 0;) {
@@ -134,7 +157,7 @@ static int blocks(void) {
     put(image, PC_HUDTEXT_STRIDE, 9, 5, 3);
     put(image, PC_HUDTEXT_STRIDE, 5, 12, 1);
     links = 0;
-    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 20, 100, -2, 0) == 10);
+    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 20, 100, -2, 0, PC_TEX_TEXT) == 10);
     CHECK(links == 10);
     CHECK(isBlock(&tiles[0], 105, -1, 2, 3, 0xF8, 0xF8, 0xF8));
     CHECK(isTile(&tiles[1], 109, 1, 1, 0xF8, 0, 0));
@@ -163,7 +186,7 @@ static int rectangles(void) {
     put(image, PC_HUDTEXT_STRIDE, 9, 12, 3);
     put(image, PC_HUDTEXT_STRIDE, 30, 12, 1); /* beyond the width */
 
-    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 20, 100, 50, 53) == 4);
+    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 20, 100, 50, 53, PC_TEX_TEXT) == 4);
     CHECK(isTile(&tiles[0], 102, 50, 5, 0xF8, 0xF8, 0xF8));
     CHECK(isTile(&tiles[1], 109, 62, 1, 0xF8, 0, 0));
     CHECK(isTile(&tiles[2], 102, 50, 6, 8, 8, 8));
@@ -174,18 +197,18 @@ static int rectangles(void) {
     /* behind what is taken already, and never past the caller's last one */
     links = 0;
     memset(&tiles[MAX], 0xA5, sizeof tiles[MAX]);
-    CHECK(pcHudTextDraw(ot, tiles, MAX - 2, MAX, image, PC_HUDTEXT_STRIDE, 20, 0, 0, 0) == MAX);
+    CHECK(pcHudTextDraw(ot, tiles, MAX - 2, MAX, image, PC_HUDTEXT_STRIDE, 20, 0, 0, 0, PC_TEX_TEXT) == MAX);
     CHECK(links == 2 && linked[0] == &tiles[MAX - 2] && ((u8*)&tiles[MAX])[0] == 0xA5);
-    CHECK(pcHudTextDraw(ot, tiles, MAX, MAX, image, PC_HUDTEXT_STRIDE, 20, 0, 0, 0) == MAX && links == 2);
+    CHECK(pcHudTextDraw(ot, tiles, MAX, MAX, image, PC_HUDTEXT_STRIDE, 20, 0, 0, 0, PC_TEX_TEXT) == MAX && links == 2);
 
     /* an empty image takes none */
     memset(image, 0, sizeof image);
-    CHECK(pcHudTextDraw(ot, tiles, 1, MAX, image, PC_HUDTEXT_STRIDE, 140, 0, 0, 0) == 1 && links == 2);
+    CHECK(pcHudTextDraw(ot, tiles, 1, MAX, image, PC_HUDTEXT_STRIDE, 140, 0, 0, 0, PC_TEX_TEXT) == 1 && links == 2);
 
     /* another image's own row length, whose end ends a run and the row */
     put(image, 2, 7, 1, 1);
     put(image, 2, 0, 2, 1);
-    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, 2, 8, 0, 0, 0) == 4);
+    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, 2, 8, 0, 0, 0, PC_TEX_TEXT) == 4);
     CHECK(isTile(&tiles[0], 7, 1, 1, 0xF8, 0xF8, 0xF8) && isTile(&tiles[1], 0, 2, 1, 0xF8, 0xF8, 0xF8));
     return 0;
 }
@@ -201,8 +224,47 @@ static int rendering(void) {
     return 0;
 }
 
+static int hostImage(void) {
+    static u16 image[PC_HUDTEXT_STRIDE * PC_HUDTEXT_ROWS];
+    static TILE tiles[MAX];
+    OTag ot[1];
+    fontPalettes[1] = 0x7FFF;
+    fontPalettes[2] = 0x0421;
+    fontPalettes[3] = 0x001F;
+    memset(image, 0, sizeof image);
+    put(image, PC_HUDTEXT_STRIDE, 2, 1, 1);
+    put(image, PC_HUDTEXT_STRIDE, 3, 1, 2);
+    put(image, PC_HUDTEXT_STRIDE, 4, 1, 3);
+
+    preSampled = 0;
+    skipHiCalls = hostCalls = 0;
+    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 8, 10, 20, 40, PC_TEX_TEXT) > 0);
+    CHECK(hostCalls == 0 && skipHiCalls == 0);
+
+    preSampled = 1;
+    skipHiCalls = hostCalls = 0;
+    s32 n = pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 8, 10, 20, 40, PC_TEX_TEXT);
+    CHECK(n > 0 && hostCalls == 1 && skipHiCalls == n);
+    CHECK(hostW == 12 && hostH == PC_HUDTEXT_ROWS && hostScale == 1 && hostClass == PC_TEX_TEXT && hostDx == 40);
+    CHECK(hostRgba != NULL);
+    /* (0,0) clear, (2,1) white body, (3,1) dark outline, (4,1) red body */
+    CHECK(hostRgba[3] == 0);
+    CHECK(hostRgba[(1 * hostW + 2) * 4 + 0] == 0xF8 && hostRgba[(1 * hostW + 2) * 4 + 3] == 0xFF);
+    CHECK(hostRgba[(1 * hostW + 3) * 4 + 0] == 0x08 && hostRgba[(1 * hostW + 3) * 4 + 3] == 0xFF);
+    CHECK(hostRgba[(1 * hostW + 4) * 4 + 0] == 0xF8 && hostRgba[(1 * hostW + 4) * 4 + 2] == 0x00 &&
+          hostRgba[(1 * hostW + 4) * 4 + 3] == 0xFF);
+    preSampled = 2;
+    hostCalls = skipHiCalls = 0;
+    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 8, 10, 20, 40, PC_TEX_TEXT) == n);
+    CHECK(hostCalls == 0 && skipHiCalls == 0);
+    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 8, 10, 20, 40, PC_TEX_BATTLE_HUD) == n);
+    CHECK(hostCalls == 1 && skipHiCalls == n && hostClass == PC_TEX_BATTLE_HUD);
+    preSampled = 0;
+    return 0;
+}
+
 int main(void) {
-    if (rectangles() || blocks() || layers() || rendering()) return 1;
+    if (rectangles() || blocks() || layers() || rendering() || hostImage()) return 1;
     printf("hudtexttest: %d checks passed\n", checks);
     return 0;
 }

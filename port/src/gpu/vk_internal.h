@@ -290,7 +290,7 @@ typedef struct {
     int on, available, have, valid, scale;
     uint64_t epoch, frame, sumFrame;
     double sum, readyMs;
-    unsigned readyFrames;
+    unsigned readyFrames, shownAt; /* vk.framesShown at the last sample taken */
 } GvkAutoTime;
 
 typedef struct {
@@ -1048,6 +1048,9 @@ VkPipeline createHiPipelineNativePre(const uint32_t* vs, size_t vsSize, const ui
 VkPipeline hiPipelineFor(VkPipeline pipeline);
 void hiPipelineForget(VkPipeline pipeline);
 int gvkHiPreShaderCount(void);
+void gvkHiPreSetAsync(int async);
+int gvkHiPrePending(void);
+void gvkHiPreWait(void);
 void writeMovieSet(FrameCtx* f);
 /* Barriers. */
 void fullBarrier(VkCommandBuffer cmd);

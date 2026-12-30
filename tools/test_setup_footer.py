@@ -48,10 +48,18 @@ def key_text_of(menu: Path, english: str) -> str:
     return key.msgstr
 
 
+SETUP_PROBE = r'''
+#include "@SECTIONS@"
+namespace menu {
+void setNoDisc(bool value) { setup.noDisc = value; }
+int returnLink() { return setup.returnToLink; }
+}
+'''
+
 PROBE = r'''
 #include "@MENU@"
 
-static bool nativeSkin, translated = true, noDisc = true, boundReset = true;
+static bool nativeSkin, translated = true, boundReset = true;
 static bool startTranslation = true;
 // The keyboard reset hint's Delete key (menu.cpp resetText): off, the catalog
 // gives nothing for it (as before); on, the real catalog's key entry (@KEY_TEXT@,
@@ -82,7 +90,8 @@ namespace ImGui {
 void MemFree(void* memory) { free(memory); }
 }
 namespace menu {
-bool discSetupNoDisc() { return noDisc; }
+void setNoDisc(bool);
+int returnLink();
 }
 namespace sfx {
 void play(Sound) {}
@@ -199,6 +208,7 @@ int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     using namespace menu;
     st.setup = true;
+    setNoDisc(true);
     inputUse.note(LegendInputEvent::Controller);
     Legend labels = legend();
     expect("configured choose", labels.choose, "Bouton retour");
@@ -223,7 +233,7 @@ int main() {
     boundReset = true;
 
     translated = true;
-    noDisc = false;
+    setNoDisc(false);
     labels = legend();
     expect("disc-loaded choose", labels.choose, "Bouton retour");
     expect("disc-loaded back", labels.back, "Rond");
@@ -234,7 +244,7 @@ int main() {
     expect("English disc-loaded back", labels.back, "Circle");
     expect("English disc-loaded reset", resetText(), "Options");
     translated = true;
-    noDisc = true;
+    setNoDisc(true);
     st.setup = false;
     labels = legend();
     expect("outside setup choose", labels.choose, "Bouton retour");
@@ -359,6 +369,15 @@ int main() {
     boundMenuKeys = false;
 
     st.wizard = true;
+    // Exercise the real Back action in sections.cpp from both parent steps.
+    for (int page : {WIZARD_LANGUAGE, WIZARD_ACCESSIBILITY, WIZARD_CONTROLS, WIZARD_ACHIEVEMENTS}) {
+        st.section = page;
+        st.closing = st.resetScroll = st.enterContent = false;
+        wizardBack();
+        expect("Submenu Back returns to its parent step", st.section == (page == WIZARD_ACHIEVEMENTS ? 1 : 0));
+        expect("Submenu Back remembers the link", returnLink() == page);
+        expect("Submenu Back re-enters the step", !st.closing && st.resetScroll && st.enterContent);
+    }
     st.section = 1; // Game setup
     st.closing = false;
     st.resetScroll = false;
@@ -369,6 +388,7 @@ int main() {
     expect("Game setup Back consumed", clicked);
     expect("Game setup Back consumed once", !backClicked());
     expect("Back returns to Discs and languages", st.section == 0);
+    expect("Step Back clears the submenu link", returnLink() == 0);
     expect("Back from Game setup keeps wizard open", !st.closing);
     expect("Back from Game setup requests scroll reset", st.resetScroll);
     expect("Back from Game setup requests content entry", st.enterContent);
@@ -470,7 +490,7 @@ int main() {
 '''
 
 
-def run_probe(build: Path, scratch: str, source: Path, probe: str) -> int:
+def run_probe(build: Path, scratch: str, source: Path, probe: str, *dependencies: Path) -> int:
     """Compile a probe that includes `source` with that file's own UI flags,
     drop the sections it does not reach, run it: its exit status."""
     compiler, _ = fx.statement(build, "ui", source)
@@ -478,7 +498,7 @@ def run_probe(build: Path, scratch: str, source: Path, probe: str) -> int:
     code.write_text(probe, encoding="utf-8")
     exe = code.with_suffix("")
     compiled = fx.run([fx.ROOT / "tools/yield.sh", *compiler, *fx.EXTRA_FLAGS,
-                       code, "-Wl,--gc-sections", "-o", exe], 900, cwd=build,
+                       code, *dependencies, "-Wl,--gc-sections", "-o", exe], 900, cwd=build,
                       env={**os.environ, "TMPDIR": scratch})
     if compiled.returncode:
         raise fx.Broken(compiled.stdout + compiled.stderr)
@@ -518,7 +538,9 @@ def main():
             shaders_probe = (SHADERS_PROBE.replace("@SHADERS@", shaders.as_posix())
                              .replace("@ESC_ID@", l10n.c_string(ESC_KEY))
                              .replace("@ESC_TEXT@", l10n.c_string(esc_text)))
-            results = [run_probe(build, scratch, menu, probe),
+            setup = Path(scratch) / "setup_probe.cpp"
+            setup.write_text(SETUP_PROBE.replace("@SECTIONS@", SECTIONS.as_posix()), encoding="utf-8")
+            results = [run_probe(build, scratch, menu, probe, setup),
                        run_probe(build, scratch, shaders, shaders_probe)]
             return next((code for code in results if code), 0)
     except (OSError, fx.Broken) as error:

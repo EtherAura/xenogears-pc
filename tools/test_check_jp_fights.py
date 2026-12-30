@@ -64,7 +64,9 @@ class JapaneseFights(unittest.TestCase):
             self.assertEqual(commands.count("do finish "), len(moves))
             if 8 in actors:
                 self.assertIn("do setup 8 0 0 0 0\n", commands)
-                self.assertIn("do move 0 3 5 22 0 1\n", commands)
+                self.assertIn("do move 0 3 5 23 0 0\n", commands)
+                self.assertEqual(commands.count("do move 0 3 5 22 0 0\n"), len(actors))
+                self.assertEqual([m for a, m in moves if a == 8], [22, 23])
             all_moves.extend(moves)
             log = "".join(f"battle finish: actor {actor} form 0 enemy 0/0 move 5 {move} 0: ended, frame 210, 12 primitives\n"
                           for actor, move in moves) + "extras: closed\n"

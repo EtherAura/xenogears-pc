@@ -785,7 +785,7 @@ int main(int argc, char** argv) {
     fixture(1, 0);
     image[23 * 2352 + 15] = 1;
     CHECK(save(bad));
-    CHECK(!cdVerifyImage(bad, &info[0], why, sizeof why) && strstr(why, "identity"));
+    CHECK(!cdVerifyImage(bad, &info[0], why, sizeof why) && strstr(why, "sector 23 as Mode 2"));
     /* A malformed ISO root or SYSTEM.CNF is refused, never read out of bounds (verify.c rootFile and boot): a record
      * too short, a name longer than its record, the root's sector past the image, a root of no bytes or over 128 KiB,
      * a record running past the root's length, SYSTEM.CNF of no bytes or over a sector, without "cdrom:", or with

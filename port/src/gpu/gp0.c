@@ -791,6 +791,16 @@ static VRect vramWrites(VRect box) {
 
 static int readsThisFrame(uint32_t tex, uint32_t uvMin, uint32_t uvMax);
 
+/* Battle readouts and wheel words are still glyphs for pack lookup,
+ * discovery and native texel sampling. Override only the pre-shader look. */
+static uint32_t packetPreModeBits(int kind) {
+    if (PC_TEX_IS_TEXT(kind) && gp.pkt && (gp.pkt->flags & PC_WIDE_BATTLE_HUD_GLYPH)) {
+        uint32_t hud = texturePreModeBits(PC_TEX_BATTLE_HUD);
+        if (hud) return hud;
+    }
+    return texturePreModeBits(kind);
+}
+
 /* Decode before this primitive is marked rendered. Self-feedback keeps
  * the ordered VRAM/twin path, rather than freezing its evolving source. */
 static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi, VRect box, const ReadSet* reads,
@@ -806,7 +816,7 @@ static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi
     if ((tex & 0xff9fu) == 0x8180u) return;
     if (!(mode & DRAW_TEXTURED) || !gvkHiScale() || gp.poseSkip) return;
     int kind = gp.pkt && gp.pkt->classified ? gp.pkt->texClass : PC_TEX_3D;
-    uint32_t preBits = texturePreModeBits(kind);
+    uint32_t preBits = packetPreModeBits(kind);
     if (preBits) {
         int activeWideTex = gp.wide ? gp.wideTex : gp.replayed ? gp.wideUv.wideTex : 0;
         if ((mode & (DRAW_FILL | DRAW_RESOLVED)) != 0u ||
@@ -997,7 +1007,7 @@ static void hiVertex(HiVertex* o, float x, float y, float u, float v, float r, f
     int is15Tex = (mode & DRAW_TEXTURED) != 0u && ((tex >> 7) & 3u) >= 2u;
     int redrawn = is15Tex && gp.sceneZ != SCENE_Z_NONE;
     int own15 = 0;
-    uint32_t preBits = (mode & (DRAW_FILL | DRAW_RESOLVED | DRAW_MOD_MASK)) == 0u ? texturePreModeBits(kind) : 0u;
+    uint32_t preBits = (mode & (DRAW_FILL | DRAW_RESOLVED | DRAW_MOD_MASK)) == 0u ? packetPreModeBits(kind) : 0u;
     if (preBits != 0u && (mode & DRAW_TEXTURED) == 0u) {
         /* Untextured primitives never take pixelate/blur sampling bits; only
          * classified or 3D surface draws with explicit PS1 colour carry PS1
@@ -1178,7 +1188,9 @@ int gp0SceneRects(VRect* narrow, VRect* wide, int inset[2]) {
  * does. Text at subpixel positions keeps the copy's own sampling. The live
  * draw (hiTriangle) and both recordings set it alike. */
 static uint32_t nativeTexelMode(uint32_t mode, int kind, int precise) {
-    return (mode & DRAW_TEXTURED) && PC_TEX_IS_TEXT(kind) && !precise ? mode | DRAW_NATIVE_TEXEL : mode;
+    return (mode & DRAW_TEXTURED) && (PC_TEX_IS_TEXT(kind) || (gp.pkt && gp.pkt->nativeTexel)) && !precise
+               ? mode | DRAW_NATIVE_TEXEL
+               : mode;
 }
 
 /* Own both the native sampled range and the enhanced projected pose. Native
@@ -1749,6 +1761,12 @@ static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uin
 
     const TextureSample* sample = gp.sampled && (mode & DRAW_TEXTURED) ? &gp.sample : NULL;
     const TexturePackMip* mips = sample && (gp.filter & TEXTURE_FILTER_ANISOTROPIC_PACK) ? &gp.packMips : NULL;
+    /* E2 has only 20 bits. The CPU removes the group before uploading any vertices.
+     * Keep mask operations, transparency, captures and affine faces in game order. */
+    if (gp.pkt && gp.pkt->gearGroup && preciseSurface && hiresPerspective() && gvkHiScale() > 1 &&
+        (mode & (DRAW_TEXTURED | DRAW_SEMI | DRAW_FADE | DRAW_CHECK_MASK | DRAW_SET_MASK | DRAW_FILL)) == DRAW_TEXTURED &&
+        ((tex >> 7) & 3) < 2 && a->depth > 0 && b->depth > 0 && c->depth > 0)
+        for (int i = 0; i < 3; i++) o[i].texWindow |= gp.pkt->gearGroup << 20;
     gvkHiFace(o, seal ? visibleSeams(o, perimeter) : 0, gp.sceneOn, gp.wide, sample, gp.filter, mips);
 }
 
@@ -4203,7 +4221,46 @@ static void turnBox(void) {
     gvkHiDrawFace(v, 6, gp.wide, NULL, 0, NULL);
 }
 
+/* A host-owned RGBA image quad (pcHostImagePrim: turnorder.c enemy portraits,
+ * hudtext.c enemy names/digits) rendered in the hi-res copy alone so Pre-shader
+ * look pixelate, blur and PS1 colour apply cleanly while native 1x VRAM keeps
+ * its flat TILE primitives unchanged. */
+static void hostImageQuad(void) {
+    const WideHostImage* img = wideHostImage(gp.pkt->hostImage);
+    if (!img || !img->rgba || !img->w || !img->h || !gvkHiScale()) return;
+    int dx = gp.offX + gp.wideShift, dy = gp.offY + gp.wideShiftY;
+    float x0 = (float)((s16)gp.cmd[1] + dx);
+    float y0 = (float)((s16)(gp.cmd[1] >> 16) + dy);
+    float x1 = (float)((s16)gp.cmd[4] + dx);
+    float y1 = (float)((s16)(gp.cmd[4] >> 16) + dy);
+    VRect box = {(int)x0 - 1, (int)y0 - 1, (int)x1 + 1, (int)y1 + 1};
+    if (!batchAddHi(box, &(ReadSet){0})) return;
+    uint32_t mode = DRAW_TEXTURED | DRAW_RAW | (gp.setMask ? DRAW_SET_MASK : 0) | (gp.checkMask ? DRAW_CHECK_MASK : 0);
+    uint32_t lo = uvWord(0, 0), hi = uvWord(img->w - 1, img->h - 1);
+    HiVertex v[6];
+    hiVertex(&v[0], x0, y0, 0.0f, 0.0f, 128.0f, 128.0f, 128.0f, mode, 0, lo, hi);
+    v[1] = v[0]; v[1].x = x1; v[1].u = (float)img->w;
+    v[2] = v[0]; v[2].y = y1; v[2].v = (float)img->h;
+    v[3] = v[1];
+    v[4] = v[2];
+    v[5] = v[1]; v[5].y = y1; v[5].v = (float)img->h;
+    TextureSample sample = {.rgba = img->rgba, .revision = img->rev, .u = 0, .v = 0,
+                            .w = img->w, .h = img->h, .scale = img->scale};
+    int filter = gp.pkt->texClass == PC_TEX_BATTLE_PORTRAIT ? textureTurnPortraitFilter() : TEXTURE_FILTER_NEAREST;
+    gvkHiDrawTexture(v, 6, gp.wide, &sample, filter);
+    if (interpolationRecording(gp.wide) && !interpolationCaptureSample()) {
+        DecodedTexture dummy = {0};
+        dummy.request.w = img->w;
+        dummy.request.h = img->h;
+        interpolationSampleDraw(v, 6, gp.pkt->texClass, gp.wide, gp.wideShift, gp.wideShiftY, &dummy, &sample);
+    }
+}
+
 static void polygon(void) {
+    if (gp.pkt && gp.pkt->hostImage && (gp.cmd[0] >> 24) == 0x28 && gp.pkt->geometry == PC_GEOMETRY_ONLY) {
+        hostImageQuad();
+        return;
+    }
     if (gp.pkt && gp.pkt->turnBox && (gp.cmd[0] >> 24) == 0x28 && gp.pkt->geometry == PC_GEOMETRY_ONLY &&
         !gp.sceneOn && !interpolationCapturing() && !probeSolid && gvkOrderedWrites()) {
         turnBox();
@@ -4317,7 +4374,11 @@ static void polygon(void) {
     int firstInvalid = triangleTooLarge(v);
     int secondInvalid = quad && triangleTooLarge(v + 1);
     int allInvalid = firstInvalid && (!quad || secondInvalid);
-    int oversized = (firstInvalid || secondInvalid) && wideOversizedWanted(v, n);
+    /* Recover missing solid scenery, never an additive layer discarded in
+     * the centre. Each oversized mist or rain quad (field 684) would light
+     * just the margins, leaving a flashing rectangle around the game. */
+    int additive = semi && (semiMode == 1 || semiMode == 3);
+    int oversized = (firstInvalid || secondInvalid) && !additive && wideOversizedWanted(v, n);
     if (allInvalid && !oversized) return;
     for (int k = 0; k < n; k++) {
         decodeXY(&v[k], raw_[k]);
@@ -4589,7 +4650,7 @@ static void rectangle(int x, int y, int w, int h, int u0, int v0, const PVertex*
         SelfDraw draw={.box=box,.mode=mode,.color=color};
         cacheSolidRect(&draw);
         vramDeferCpuDraw(box);
-        if(gvkHiScale()) hiQuad(x,y,x+w,y+h,u0,v0,w*du,h*dv,color,mode,tpage|clut<<16,0,0);
+        if(gvkHiScale() && !(gp.pkt && gp.pkt->skipHi)) hiQuad(x,y,x+w,y+h,u0,v0,w*du,h*dv,color,mode,tpage|clut<<16,0,0);
         return;
     }
     if ((mode & DRAW_FILL) && gp.wide) {
@@ -4645,7 +4706,7 @@ static void rectangle(int x, int y, int w, int h, int u0, int v0, const PVertex*
         gvkDraw(out, 6);
     }
     if (cached) cacheHiResolve(cacheBox);
-    else if (gvkHiScale() != 0) {
+    else if (gvkHiScale() != 0 && !(gp.pkt && gp.pkt->skipHi)) {
         /* Its texels one per 1x pixel from (u0, v0) at its corner. */
         uint32_t lo = 0, hi = 0;
         if (mode & DRAW_TEXTURED) {

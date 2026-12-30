@@ -50,24 +50,6 @@ static void copy(char* dst, size_t size, const char* src) {
     snprintf(dst, size, "%s", src != NULL ? src : "");
 }
 
-/* ---- the setting ------------------------------------------------------------------------------ */
-
-UpdateSetting updateSetting(void) {
-    const char* v = settingsGet("update_check");
-    if (v == NULL || SDL_strcasecmp(v, "ask") == 0) return UPDATE_ASK;
-    int on = settingsBool("update_check", -1);
-    return on == 1 ? UPDATE_ON : on == 0 ? UPDATE_OFF : UPDATE_ASK;
-}
-
-void updateSetSetting(UpdateSetting s) {
-    static const char* const WORDS[] = {"ask", "on", "off"};
-    settingsDescribe("update_check", "update_check: on checks for a new version of the port once a day (two small "
-                                     "files from GitHub, or from the project's site when GitHub has no answer; "
-                                     "nothing about you sent), off never, ask (default) asks before the game starts");
-    settingsSet("update_check", WORDS[s]);
-    settingsSave();
-}
-
 /* ---- the judgement ---------------------------------------------------------------------------- */
 
 #ifdef XG_UPDATER_TEST

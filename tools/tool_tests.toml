@@ -74,6 +74,7 @@ run = "tool-tests"
 [[test]]
 file = "test_spv_pack.py"
 run = "tool-tests"
+needs = ["cc"]
 
 [[test]]
 file = "test_retail_watch.py"
@@ -439,8 +440,18 @@ file = "test_pc_srcdata_metadata.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_menu_pieces.py"
+run = "tool-tests"
+needs = ["cc", "disc", "sdl3"]
+
+[[test]]
 file = "test_battle_camera.py"
 run = "tool-tests"
+
+[[test]]
+file = "test_battle_loader_bounds.py"
+run = "tool-tests"
+needs = ["cc"]
 
 [[test]]
 file = "test_battle_speed_device_loss.py"
@@ -452,6 +463,10 @@ run = "tool-tests"
 
 [[test]]
 file = "test_statecheck_engine.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_check_attack_viewer.py"
 run = "tool-tests"
 
 [[test]]
@@ -777,6 +792,11 @@ run = "tool-tests"
 private = true
 
 [[test]]
+file = "test_windows_online.py"
+run = "tool-tests"
+private = true
+
+[[test]]
 file = "test_publish_release_arch.py"
 run = "tool-tests"
 args = ["--ver", "us"]
@@ -903,6 +923,10 @@ needs = ["cc", "sdl3"]
 [[test]]
 file = "check_bss.py"
 run = "gate:check_bss"
+
+[[test]]
+file = "check_attack_viewer.py"
+run = "gate:attack-viewer"
 
 [[test]]
 file = "check_both_engines.py"

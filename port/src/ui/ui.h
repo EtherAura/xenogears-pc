@@ -34,7 +34,7 @@
  * Opening and closing:
  *   F1                      opens it; F1 or Esc closes it (Esc when nothing in
  *                           the menu takes it: a list or a key capture)
- *   gamepad Guide (Home, PS) or L3+R3 (both sticks clicked) open and close it;
+ *   the configured menu shortcut (Guide or L3+R3 by default) opens and closes it;
  *                           Start or the back button (from the section list)
  *                           close it too
  *

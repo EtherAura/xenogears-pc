@@ -16,7 +16,7 @@ int battlePreviewTurn(int slot, int target, const unsigned char* actions, int co
 int battlePreviewInfo(int slot, int* out);
 int battlePreviewCommands(int slot, int* types, int* flags);
 int battlePreviewActive(void);
-int battlePreviewFrame(void);
+void battlePreviewFrame(int countOnly);
 int battlePreviewPresentation(int slot, int full);
 void battlePreviewDump(void);
 void battlePreviewCapture(void (*capture)(void*, int, int), void* data);

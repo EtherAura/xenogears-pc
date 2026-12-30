@@ -134,6 +134,9 @@ bool row(const char* label, const char* keys, int flags, const char* clippedHint
 // (a status) belong to the row.
 // keyed false: the row names no setting (the setup wizard's: no changed marker, reset or override note).
 bool specRow(const char* key, bool disabled = false, bool keyed = true);
+// Dependent settings stay searchable while their parent is off.
+bool showDependent(const char* key, bool enabled);
+bool dependentRow(const char* key, bool disabled);
 // In place of a row's control: why there is nothing to choose (N_() text). Grey like a control that is off, but
 // the cursor can stand on it, so that the row's description can be read. noChoiceRow: a setting's row with it.
 void noChoice(const char* key, const char* why);
@@ -234,10 +237,10 @@ void noteHint(const char* text);
 // While indexing, for a row with a list of its own (not specRow, valueChoice or listChoice, whose names are
 // known): a value it offers, by its name (N_() text), and what the help box says of that value.
 void offers(const char* name, const char* about = nullptr);
-// While indexing, attach hidden English search terms (comma-separated) or an Extras jump target to the row just
-// registered by row() / settingRow() (call even when row() returned false due to clipping).
+// While indexing, attach hidden English search terms to the row just registered, even if clipped.
 void searchWords(const char* words);
-void rowTarget(const char* target);
+// Destination for the following Extras rows on this page (a viewer and its settings).
+void extrasDestination(const char* target);
 // Request opening Extras directly at `target` (e.g. "jukebox", "gallery").
 void jumpToExtras(const char* target);
 // The page is being indexed for the Search page, or read for the section

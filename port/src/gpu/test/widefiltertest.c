@@ -148,6 +148,33 @@ static int differNarrow(const Copy wide) {
     return n;
 }
 
+/* A rain layer discarded by the PS1 size rule cannot appear just in the
+ * margins (field 684). A normal-sized layer still reaches across the edge,
+ * and the recovery for oversized, solid scenery still fills the margins. */
+static int wideRain(const Place* at) {
+    static POLY_FT4 quad;
+    OTag table[2];
+    const Face small = {4, 4, 16, 16};
+    CHECK(!draw(at, SURFACES, &small) && !readShown(plain));
+    for (int pass = 0; pass < 4; ++pass) {
+        int blend = pass == 0 ? 1 : 3;
+        Face face = {-200, -50, pass == 2 ? 800 : 1100, 380};
+        CHECK(!draw(at, SURFACES, &small));
+        panel(&quad, face, at);
+        SetSemiTrans(&quad, pass != 3);
+        quad.tpage = GetTPage(0, blend, at->x, at->y & 256);
+        ClearOTagR(table, 2);
+        AddPrim(&table[1], &quad);
+        pcDrawSceneOTag(&table[1], &table[0]);
+        CHECK(!readShown(got));
+        int changed = differ(got, plain, NULL);
+        if (pass < 2) CHECK(!changed);
+        else CHECK(changed > 1000);
+        CHECK(!differNarrow(got));
+    }
+    return 0;
+}
+
 static int places(void) {
     const int x = fb.x, y = fb.y, right = x + FRAME_W, below = y + fb.h;
     const Place far = {"far away", 832, y ? 0 : 256, 960, 500};
@@ -166,6 +193,10 @@ static int places(void) {
     static char name[160];
     where = far.name;
     CHECK(!draw(&far, SURFACES, NULL) && !readShown(plain));
+    if (fb.isWide && fb.wide.edgeX0 && x == 0 && y == 0 && fb.h == 224) {
+        CHECK(!wideRain(&far));
+        CHECK(!draw(&far, SURFACES, NULL) && !readShown(plain));
+    }
     CHECK(!draw(&far, FILTERED, NULL) && !readShown(want));
     CHECK(differ(want, plain, NULL) > 10000);
     CHECK(!draw(&far, SPRITES, NULL) && !readShown(plain));

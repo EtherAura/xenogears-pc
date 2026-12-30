@@ -12,6 +12,8 @@
  *   - the screens: field, world map and battle kept, the menus, Battling and
  *     the extras' worlds not; the port's own prompts never;
  *   - captions: each new one once;
+ *   - the other reading of a room, battle or place, including through
+ *     a live swap, a page turn, missing counterparts and ring wrap;
  *   - portraits: a field window's face kept with its text, pixel for pixel
  *     from a synthetic VRAM page and CLUT (mirrored when drawn on the right,
  *     from the texel after the quad's u0, the first it draws), copied once
@@ -35,12 +37,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "common.h"
+#include "main/dialog.h"
 #include "pc_backlog.h"
 #include "pc_photo.h"
 #include "gpu/portrait_pack.h"
 #include "gpu/texture.h"
 #include "pc_wide.h"
 #include "system/backlog.h"
+#include "system/gametext.h"
+#include "system/secondtext.h"
 #include "system/selectchord.h"
 #include "system/settings.h"
 #include "system/statepad.h"
@@ -188,6 +194,7 @@ static int battleFaceMatches(const uint32_t* face, int picture, int mirrored) {
 
 #define STRIDE 16 /* halfwords a row: 64 pixels */
 typedef struct {
+    DialogWindow18 window;
     uint16_t image[13 * STRIDE];
 } Window;
 
@@ -219,6 +226,159 @@ static void text(Window* w, int rows, int glyphs, unsigned v) {
 
 static int newest(BacklogEntry* e) {
     return backlogGet(backlogCount() - 1, e);
+}
+
+/* The text reader lends one buffer, just like the game. The real page
+ * layout and drawing code runs on the captured copy. */
+s32 fieldMapNumber = 0x4000 + 123;
+static const char* second = "";
+static int online, reads, missing, scriptLine, wrong, waits, before;
+static u8 start[8];
+static SecondItem letters[96];
+const char* secondTextSource(void) { return second; }
+int pcGameTextDiscDialogue(void) { return online; }
+int gtCurrentDisc(void) { return 2; }
+const u8* gameTextWindowStart(const void* window, int* age) {
+    (void)window;
+    (void)age;
+    return start;
+}
+int gameTextWindowLine(const void* window, const u8* text, int* table) {
+    (void)window;
+    *table = kind == PC_WIDE_FIELD ? SECOND_ROOM : kind == PC_WIDE_BATTLE ? SECOND_BATTLE : SECOND_PLACE;
+    return text == start ? scriptLine : -1;
+}
+int gameTextPageBreaks(const u8* text, const u8* at, int* passed) {
+    if (text != start || at != start + before) wrong++;
+    *passed = before;
+    return waits;
+}
+static int translate(const char* source, int line, const SecondValues* values, SecondLine* out) {
+    reads++;
+    if (line != scriptLine || values->m70_vars[0] != 12345 || values->m70_vars[3] != -12 ||
+        values->m80_stringRef != 0x123) wrong++;
+    if (missing) return 0;
+    int n = !strcmp(source, "disc") ? 2 : 4;
+    if (line == 9) n = 84;
+    for (int i = 0; i < n; i++) {
+        letters[i] = (SecondItem){.width = 2, .character = 'A'};
+        letters[i].rows[4] = (uint16_t)(0x7C ^ (line & 3));
+    }
+    if (waits) letters[1] = (SecondItem){.kind = SECOND_WAIT};
+    *out = (SecondLine){.items = letters, .count = n};
+    return 1;
+}
+int gameTextSecondLine(const char* src, int disc, int room, int line, const SecondValues* v, SecondLine* out) {
+    if (disc != 2 || room != 123 || kind != PC_WIDE_FIELD) wrong++;
+    return translate(src, line, v, out);
+}
+int gameTextSecondTable(const char* src, int table, int line, const SecondValues* v, SecondLine* out) {
+    if (kind == PC_WIDE_FIELD || table != (kind == PC_WIDE_BATTLE ? SECOND_BATTLE : SECOND_PLACE)) wrong++;
+    return translate(src, line, v, out);
+}
+
+static int readings(void) {
+    static Window w;
+    w.window = (DialogWindow18){.m1C_currentStringToPrint = start, .m70_vars = {12345, 0, 0, -12},
+                                .m80_stringRef = 0x123};
+    BacklogEntry a, b, original;
+    kind = PC_WIDE_FIELD;
+    second = "other";
+    pcBacklogPortrait(&w, 2, 0x80, 0x80, FACE_CLUT(0xE2), FACE_TPAGE, 0);
+    second = "disc"; /* swap during the opening animation, before the first glyph */
+    text(&w, 1, 1, 1);
+    kind = PC_WIDE_BATTLE;
+    pcBacklogPortrait(&w, -1, 0, 0, 0, 0, 0);
+    text(&w, 1, 2, 2);
+    kind = PC_WIDE_WORLDMAP;
+    second = "other"; /* swap back */
+    text(&w, 1, 3, 1);
+    CHECK(reads == 3 && !wrong && backlogCount() == 3);
+    memset(letters, 0, sizeof letters);
+    unsigned revision = settingsRevision();
+    for (int i = 0; i < 3; i++) {
+        CHECK(backlogGet(i, &original));
+        CHECK(backlogRead(i, "disc", 288, &a) && backlogRead(i, "other", 288, &b));
+        CHECK((a.pixels == original.pixels) == (i != 1));
+        CHECK((b.pixels == original.pixels) == (i == 1));
+        const BacklogEntry* alt = i == 1 ? &a : &b;
+        CHECK(alt->made == original.made && alt->serial == original.serial && alt->kind == original.kind);
+        CHECK(alt->face == original.face && alt->body == original.body && alt->outline == original.outline);
+        CHECK(alt->rows == 1 && alt->stride == (i ? 288 : 288 - BACKLOG_FACE_TEXT));
+        CHECK(pixel(alt, 0, 5, 3) && (pixel(alt, 0, 5, 27) != 0) == (i != 1));
+        CHECK(backlogRead(i, "pack:unknown", 288, &a) && a.pixels == original.pixels);
+    }
+    CHECK(reads == 3 && settingsRevision() == revision);
+    CHECK(backlogNewest(1, &a) && backlogGet(1, &b) && a.pixels == b.pixels);
+    CHECK(!backlogRead(-1, "disc", 288, &a) && !backlogRead(3, "disc", 288, &a));
+
+    /* Nothing past the next wait, even with a swap mid-line. */
+    kind = PC_WIDE_FIELD;
+    waits = 1;
+    text(&w, 1, 1, 1);
+    CHECK(backlogRead(3, "other", 288, &a) && a.rows == 1 && a.stride == 288);
+    second = "disc";
+    before = 1;
+    w.window.m10_flags = 0x80;
+    w.window.m20_savedString = start + 1;
+    glyph(&w, 0, 2, 0, 0, 1);
+    CHECK(backlogRead(3, "other", 288, &a) && a.rows == 2 && pixel(&a, 1, 5, 3));
+    CHECK(backlogRead(3, "disc", 288, &a) && a.rows == 2 && a.stride == STRIDE * 4);
+    CHECK(reads == 4 && !wrong);
+    waits = before = w.window.m10_flags = 0;
+    scriptLine = 9;
+    second = "pack:sample";
+    text(&w, 1, 2, 1);
+    CHECK(backlogRead(4, second, 288, &a) && a.rows >= 3);
+    CHECK(backlogRead(4, second, 160, &b) && b.rows > a.rows);
+    CHECK(backlogRead(4, second, 288, &b) && b.rows == a.rows);
+
+    /* Unknown, absent or disabled translations leave the printer's copy. */
+    scriptLine = -1;
+    text(&w, 1, 3, 1);
+    scriptLine = 1;
+    missing = 1;
+    text(&w, 1, 4, 1);
+    missing = 0;
+    online = 1;
+    text(&w, 1, 5, 1);
+    online = 0;
+    backlogCaption("Caption");
+    CHECK(reads == 6 && backlogCount() == 9 && !wrong);
+    for (int i = 5; i < 9; i++) {
+        CHECK(backlogRead(i, second, 288, &a) && backlogGet(i, &b));
+        CHECK(a.pixels == b.pixels && a.text == b.text);
+    }
+    /* Three printed pages, two translated. Don't reveal the ending at
+     * the first prompt just because the number of breaks differs. */
+    waits = 2;
+    text(&w, 1, 1, 1);
+    CHECK(backlogRead(9, second, 288, &a) && a.rows == 1 && a.stride == 288);
+    before = 2;
+    w.window.m1C_currentStringToPrint = start + before;
+    glyph(&w, 0, 2, 0, 0, 1);
+    CHECK(backlogRead(9, second, 288, &a) && a.rows == 2 && !wrong);
+    waits = before = 0;
+    w.window.m1C_currentStringToPrint = start;
+    /* Identical printed lines may have different counterparts. A real
+     * repeat is still dropped, and the surviving pair wraps together. */
+    backlogClear();
+    for (int i = 0; i <= BACKLOG_ENTRIES; i++) {
+        scriptLine = i % 2;
+        text(&w, 1, 2, 1);
+    }
+    pcBacklogText(&w);
+    CHECK(backlogCount() == BACKLOG_ENTRIES && !wrong);
+    CHECK(backlogRead(0, second, 288, &a) && backlogRead(1, second, 288, &b));
+    CHECK(memcmp(a.pixels, b.pixels, (size_t)BACKLOG_LINE * a.stride));
+    backlogClear();
+    text(&w, 1, 2, 1);
+    text(&w, 1, 2, 1);
+    pcBacklogText(&w);
+    CHECK(backlogCount() == 1);
+    second = "";
+    backlogClear();
+    return 0;
 }
 
 int main(void) {
@@ -636,6 +796,7 @@ int main(void) {
     context = "";
     packOn = 0;
     backlogClear();
+    CHECK(readings() == 0);
 
     /* Square already equipped, sorted or attacked. Adding Select must
      * not claim that press, even a second time before Square comes up. */

@@ -357,7 +357,8 @@ static struct Scene {
      * of an older one are dropped). */
     int rangeRoomId, rangePlace, rangeGen;
     int rangeSeq, rangeApplied; /* the frames measured in this generation, and how many of their measures moved the line */
-    struct { int have; float measured[RANGE_MEASURES], used[4]; } rangeRing[8]; /* RANGE_RING: measures waiting for their turn */
+    /* RANGE_RING: measures waiting for their turn, and whether an impact light shone in their frame. */
+    struct { int have, impact; float measured[RANGE_MEASURES], used[4]; } rangeRing[8];
     uint32_t rangeVblank;
     SceneRange range; /* scene_range.h */
     int tiltShift;                           /* the tilt-shift's level, 0 off */
@@ -963,18 +964,18 @@ int sceneReflectionField(void) {
 }
 
 /* One frame's measure moves the line (called in frame order, rangeStep). */
-static void rangeApply(const float m[RANGE_MEASURES], const float used[4]) {
+static void rangeApply(const float m[RANGE_MEASURES], const float used[4], int impact) {
     float shown[3];
     SceneRange old = sc.range, *now = &sc.range;
-    sceneRangeMove(now, m, used, shown);
+    sceneRangeMove(now, m, used, impact, shown);
     look.moved = !old.valid ? 1.0f : fmaxf(fmaxf(fabsf(now->middle - old.middle), fabsf(now->target - old.target)),
                                            fmaxf(fabsf(now->dark - old.dark), fabsf(now->bright - old.bright)));
     if (sc.log)
         gpuLog("scene: range game %.4f..%.4f middle %.4f black %.3f shown %.4f..%.4f middle %.4f (measured %.4f..%.4f, %.4f, "
-               "black %.3f) line middle %.4f to %.4f gains %.3f below, %.3f above",
+               "black %.3f) line middle %.4f to %.4f gains %.3f below, %.3f above%s",
                m[RANGE_GAME_DARK], m[RANGE_GAME_BRIGHT], m[RANGE_GAME_MIDDLE], m[RANGE_GAME_BLACK], shown[0], shown[1],
                shown[2], m[RANGE_SHOWN_DARK], m[RANGE_SHOWN_BRIGHT], m[RANGE_SHOWN_MIDDLE], m[RANGE_SHOWN_BLACK],
-               sc.range.middle, sc.range.target, sc.range.dark, sc.range.bright);
+               sc.range.middle, sc.range.target, sc.range.dark, sc.range.bright, impact ? ", impact light" : "");
 }
 
 /* A frame's measure, whenever the device is done with it: kept until its turn. */
@@ -1015,7 +1016,8 @@ static void rangeStep(int keep) {
         sc.rangeApplied = turn; /* after the fetch: older measures are refused */
         if (sc.rangeRing[turn % RANGE_RING].have) {
             sc.rangeRing[turn % RANGE_RING].have = 0;
-            rangeApply(sc.rangeRing[turn % RANGE_RING].measured, sc.rangeRing[turn % RANGE_RING].used);
+            rangeApply(sc.rangeRing[turn % RANGE_RING].measured, sc.rangeRing[turn % RANGE_RING].used,
+                       sc.rangeRing[turn % RANGE_RING].impact);
         }
     }
 }
@@ -1422,7 +1424,10 @@ void sceneParams(SceneParams* p) {
     /* Keep contrast: this frame is measured, and shown with the line so far. */
     if (look.on && !hiresPhotoActive()) photo = 0; /* its line moves too (layLook) */
     int keep = sceneContrastKeep();
-    if (!photo) rangeStep(keep);
+    if (!photo) {
+        rangeStep(keep);
+        sc.rangeRing[sc.rangeSeq % RANGE_RING].impact = l->battleLight[1][3] > 0;
+    }
     if (keep) {
         l->rangeMeasure = !hiresPhotoActive(); /* a larger photo uses the screen's line */
         l->rangeGen = photo ? -1 : sc.rangeGen;

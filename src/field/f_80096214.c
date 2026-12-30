@@ -1,6 +1,7 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "field/field.h"
+#include "pc_pad.h"
 
 /* main: Noah pKernelGameState */
 extern GameState* pKernelGameState;
@@ -43,7 +44,11 @@ void OP_8B(void) {
 
 /* opcode 0x8C: add one item */
 void OP_8C(void) {
+#ifdef PLATFORM_PC
+    if (addItem(getImmediateOrVariableUnsigned(1)) > 0) pcRumblePickup();
+#else
     addItem(getImmediateOrVariableUnsigned(1));
+#endif
     pCurrentFieldScriptActor->mCC_scriptPC += 3;
 }
 

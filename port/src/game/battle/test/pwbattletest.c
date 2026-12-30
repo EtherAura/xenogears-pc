@@ -60,6 +60,10 @@ static u8 mirrorSlots[6];
 int pcVersusMirrorSlot(int entity) { return entity >= 3 && entity < 6 && mirrorSlots[entity]; }
 static int partyRules;
 int pcVersusPartyRules(int entity) { return partyRules && pcVersusMirrorSlot(entity); }
+static int revivedSlot;
+void pcVersusRevivePlace(int slot) {
+    if (battleEntities.m0_entities[slot].m0_base.m7C_statusFlags[0] & 0x8000) revivedSlot = slot;
+}
 int pcCheatShielded(int entity) { (void)entity; return 0; } /* cheats (cheats.c): off */
 sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) { (void)entity; (void)gear; return NULL; }
 int pcVersusPartySlot(int slot) { return slot; }
@@ -196,6 +200,59 @@ static int mirrorFootDamage(void) {
         CHECK(computeBattleDamageSub1() == 100 && draws == before + 1);
         nextRand = 9;
         CHECK(computeBattleDamageSub1() == 150 && draws == before + 2);
+    }
+    partyRules = 0;
+    return 0;
+}
+
+/* Defence accessories count the wearer's fallen party members, even when
+ * the attacker and the wearer have different party sizes. */
+static int mirrorAccessories(void) {
+    for (int slot = 3; slot < 6; slot++) {
+        setup();
+        sBattleEntity* team = battleEntities.m0_entities;
+        int ally = 3 + (slot + 1) % 3, other = 3 + (slot + 2) % 3;
+        startBattleAttackAnimationVar4 = slot;
+        startBattleAttackAnimationVar5 = &team[slot];
+        startBattleAttackAnimationVar6 = &team[slot].mA4_gear;
+        GameStateCharacter* wearer = &team[slot].m0_base;
+        wearer->m59_defence = wearer->m5C_etherDefence = 40;
+        wearer->m32_accessoryFlags = 2;
+        team[1].m0_base.m7C_statusFlags[0] = 0x8000;
+        partyRules = 1;
+        CHECK(computeBattleDamageSub2() == 60); /* story enemy */
+        mirrorSlots[slot] = mirrorSlots[ally] = 1;
+        partyRules = 0;
+        CHECK(computeBattleDamageSub2() == 60); /* old match */
+        partyRules = 1;
+        CHECK(computeBattleDamageSub2() == 40); /* fallen opponent */
+        team[other].m0_base.m7C_statusFlags[0] = 0x8000;
+        CHECK(computeBattleDamageSub2() == 40); /* monster or unused place */
+        team[1].m0_base.m7C_statusFlags[0] = 0;
+        team[ally].m0_base.m7C_statusFlags[0] = 0x8000;
+        CHECK(computeBattleDamageSub2() == 60);
+        mirrorSlots[other] = 1;
+        CHECK(computeBattleDamageSub2() == 80);
+        wearer->m32_accessoryFlags = 4;
+        CHECK(computeBattleDamageSub2() == 20);
+        row.mA_attackFlags = 0x100;
+        row.m1B_defenceFormula = 1;
+        CHECK(computeBattleDamageSub2() == 40);
+        wearer->m32_accessoryFlags = 1;
+        CHECK(computeBattleDamageSub2() == 80);
+        partyRules = 0;
+        CHECK(computeBattleDamageSub2() == 40);
+
+        /* Reverse the hit. Player 1 still counts slots 0 to 2. */
+        partyRules = 1;
+        startBattleAttackAnimationVar2 = slot;
+        startBattleAttackAnimationVar4 = 0;
+        startBattleAttackAnimationVar5 = &team[0];
+        team[0].m0_base.m5C_etherDefence = 40;
+        team[0].m0_base.m32_accessoryFlags = 1;
+        CHECK(computeBattleDamageSub2() == 40);
+        team[2].m0_base.m7C_statusFlags[0] = 0x8000;
+        CHECK(computeBattleDamageSub2() == 60);
     }
     partyRules = 0;
     return 0;
@@ -683,12 +740,16 @@ static int reviveCures(void) {
     revived.m84_statusFlags2[2] = 0;
     revived.m84_statusFlags2[4] = 0;
     setupCure();
+    revivedSlot = -1;
     startBattleAttackAnimationVar8_6();
+    CHECK(revivedSlot == 3); /* the KO is still visible when the place is reclaimed */
     CHECK(checkCureWords(&revived) == 0);
 
     setupCure();
+    revivedSlot = -1;
     battleEntities.m5518_items[7].mA.item.mA_flags = 0x100;
     applyBattleItemToEntity(3, 7);
+    CHECK(revivedSlot == 3);
     CHECK(checkCureWords(&revived) == 0);
     return 0;
 }
@@ -1484,7 +1545,7 @@ int main(void) {
         onHitCures() || etherAndItemCures() || reviveCures() || practiceEffects() ||
         partyDisableLimits() || stockStatusDispatch() || stockStatusTimers() || speedUpExpiration() || lockedSpeedUp() ||
         footStatusExpiration() || nibbleStatusExpiration() || crits() || party() || divvy() || gears() ||
-        deus() || rings() || mirrorGearAgility() || mirrorFootDamage() || buttonPictures()) {
+        deus() || rings() || mirrorGearAgility() || mirrorFootDamage() || mirrorAccessories() || buttonPictures()) {
         return 1;
     }
 #endif

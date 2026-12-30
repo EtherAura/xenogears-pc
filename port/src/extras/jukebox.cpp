@@ -118,7 +118,7 @@ struct Place {
     int disc = -1, dir = 0, file = 0, member = -1;
 };
 
-struct Wds {
+struct JukeboxBank {
     int bank;
     Place at;
     uint32_t addr, bytes;
@@ -195,7 +195,7 @@ struct Export {
 struct State {
     bool captureExportSources = false;
     std::vector<XgDisc*> discs;
-    std::vector<Wds> wds;
+    std::vector<JukeboxBank> wds;
     std::vector<Song> songs;
     int placeholders = 0;
     std::vector<EffectBank> effectBanks;
@@ -584,10 +584,10 @@ void feedMovie(XgJbEngine* e, MovieFeed& f, int ahead) {
 // of its own bundle (the game loads them together), then the resident banks
 // (01/02-05), then the one just before it, then its own directory (the
 // nearest before it), then the music directory, then any.
-const Wds* findBank(int bank, const Place& near) {
-    const Wds* best = nullptr;
+const JukeboxBank* findBank(int bank, const Place& near) {
+    const JukeboxBank* best = nullptr;
     int bestRank = 1 << 30;
-    for (const Wds& w : S->wds) {
+    for (const JukeboxBank& w : S->wds) {
         if (w.bank != bank) {
             continue;
         }
@@ -636,7 +636,7 @@ bool baseEffects(XgJbEngine* e) {
 // have them.
 bool haveBanks(XgJbEngine* e, const std::vector<int>& banks, const Place& near) {
     for (int b : banks) {
-        const Wds* w = findBank(b, near);
+        const JukeboxBank* w = findBank(b, near);
         if (w != nullptr && !xgJbHasBank(e, b, w->addr, w->bytes)) {
             return false;
         }
@@ -653,7 +653,7 @@ bool loadBanks(XgJbEngine* e, const std::vector<int>& banks, const Place& near, 
     }
     bool ok = true;
     for (int b : banks) {
-        const Wds* w = findBank(b, near);
+        const JukeboxBank* w = findBank(b, near);
         if (w != nullptr && w->at.disc == 0 && w->at.dir == 1 && w->at.member < 0) {
             continue; // resident: loadBase has it
         }
@@ -679,7 +679,7 @@ bool loadSongBanks(XgJbEngine* e, const Song& s) {
     bool ok = loadBase(e);
     std::vector<int> rest = s.banks;
     if (s.selector.disc >= 0 && !s.banks.empty()) {
-        for (const Wds& w : S->wds) {
+        for (const JukeboxBank& w : S->wds) {
             if (w.at.disc == s.selector.disc && w.at.dir == s.selector.dir && w.at.file == s.selector.file &&
                 w.at.member < 0 && w.bank == s.banks[0]) {
                 if (!xgJbHasBank(e, w.bank, w.addr, w.bytes)) {
@@ -1404,7 +1404,7 @@ void songDetail(int i) {
     }
     std::string banks;
     for (int b : s.banks) {
-        const Wds* w = findBank(b, s.at);
+        const JukeboxBank* w = findBank(b, s.at);
         char t[48];
         snprintf(t, sizeof(t), "%s%02X%s", banks.empty() ? "" : " ", b, w ? "" : "?");
         banks += t;
@@ -1542,7 +1542,7 @@ void songExport(int i) {
 std::string bankList(const std::vector<int>& banks, const Place& near) {
     std::string out;
     for (int k : banks) {
-        const Wds* w = findBank(k, near);
+        const JukeboxBank* w = findBank(k, near);
         char t[48];
         snprintf(t, sizeof(t), "%s%02X (%s)", out.empty() ? "" : ", ", k, w ? placeName(w->at).c_str() : tr("missing"));
         out += t;
@@ -1754,8 +1754,8 @@ void buildLibrary(XgDisc* only) {
         if (xgMusicGet(s.ids[0], &mi) && mi.wdsFile > 0) {
             s.selector = Place{0, MUSIC_DIR, mi.wdsFile, -1};
             s.selectorFlags = mi.flags;
-            const Wds* w = nullptr;
-            for (const Wds& x : S->wds) {
+            const JukeboxBank* w = nullptr;
+            for (const JukeboxBank& x : S->wds) {
                 if (x.at.disc == 0 && x.at.dir == MUSIC_DIR && x.at.file == mi.wdsFile && x.at.member < 0) {
                     w = &x;
                 }
@@ -2090,7 +2090,7 @@ bool listVerb(const Args&) {
         const Song& s = S->songs[(size_t)i];
         std::string banks;
         for (int b : s.banks) {
-            const Wds* w = findBank(b, s.at);
+            const JukeboxBank* w = findBank(b, s.at);
             char t[48];
             snprintf(t, sizeof(t), " %02X@%s", b, w ? placeName(w->at).c_str() : "missing");
             banks += t;
@@ -2106,7 +2106,7 @@ bool listVerb(const Args&) {
         const EffectBank& b = S->effectBanks[(size_t)i];
         std::string banks;
         for (int k : b.banks) {
-            const Wds* w = findBank(k, b.at);
+            const JukeboxBank* w = findBank(k, b.at);
             char t[48];
             snprintf(t, sizeof(t), " %02X@%s", k, w ? placeName(w->at).c_str() : "missing");
             banks += t;

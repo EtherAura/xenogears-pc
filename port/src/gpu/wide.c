@@ -1775,7 +1775,7 @@ void pcWidePrimTex2D(void* prim, int dx, unsigned int flags, int texDx, int texD
     /* XG_WIDE_NOSHIFT keeps 2D where the 4:3 picture has it; scratch pieces
      * (PC_WIDE_BELOW) are placed with dx, not laid out. */
     p->dx = wd.noShift && !(flags & PC_WIDE_BELOW) ? 0 : dx;
-    p->flags = flags;
+    p->flags = flags | (p->flags & PC_WIDE_BATTLE_HUD_GLYPH);
     p->texDx = texDx;
     p->texDy = texDy;
 }
@@ -1792,7 +1792,19 @@ void pcTextureClass(void* prim, int kind) {
         if (kind == PC_TEX_SPRITE) kind = PC_TEX_BATTLE_SPRITE;
     }
     WidePacket* p = packetSlot(prim);
-    if (p) { p->texClass = kind; p->classified = 1; }
+    if (p) {
+        p->texClass = kind;
+        p->classified = 1;
+        p->flags &= ~PC_WIDE_BATTLE_HUD_GLYPH;
+    }
+}
+
+void pcBattleHudGlyphPrim(void* prim) {
+    WidePacket* p = packetSlot(prim);
+    if (!p) return;
+    p->texClass = wd.kind == PC_WIDE_BATTLE ? PC_TEX_BATTLE_TEXT : PC_TEX_TEXT;
+    p->classified = 1;
+    p->flags |= PC_WIDE_BATTLE_HUD_GLYPH;
 }
 
 void pcTextureInterface(void* prim) {
@@ -1806,6 +1818,12 @@ void pcTextureInterface(void* prim) {
  * the wide frame. A quarter of what the table takes, and over four times the
  * most packets of every kind measured before one DrawOTag in a field (1789). */
 #define FIGURE_RESERVE (PACKETS / 8)
+
+void wideGearPrim(void* prim, unsigned group) {
+    if (wd.count >= PACKETS / 2 - FIGURE_RESERVE) return;
+    WidePacket* p = packetSlot(prim);
+    if (p) p->gearGroup = group;
+}
 
 void wideFigurePrim(void* prim) {
     if (wd.kind != PC_WIDE_FIELD || !wideActive()) return;
@@ -1878,17 +1896,83 @@ void pcWideParked(const void* ot, const void* head, int top, int bottom) {
     }
 }
 
+static WideHostImage hostImages[255];
+static uint32_t hostImageOff[255];
+static unsigned hostImageCount;
+static uint8_t* hostPixelBuf;
+static uint32_t hostPixelUsed, hostPixelCap;
+
+const WideHostImage* wideHostImage(unsigned idx) {
+    if (idx < 1 || idx > hostImageCount || !hostPixelBuf) return NULL;
+    hostImages[idx - 1].rgba = hostPixelBuf + hostImageOff[idx - 1];
+    return &hostImages[idx - 1];
+}
+
 void pcTurnBoxPrim(void* prim, unsigned left, unsigned top, unsigned right, unsigned bottom) {
     WidePacket* p = packetSlot(prim);
     if (!p) return;
     p->dx = wideActive() && !wd.noShift ? pcWideView : 0;
-    p->texClass = wd.kind == PC_WIDE_BATTLE ? PC_TEX_BATTLE_HUD : PC_TEX_HUD;
+    p->texClass = wd.kind == PC_WIDE_BATTLE ? PC_TEX_BATTLE_PORTRAIT : PC_TEX_HUD;
     p->classified = p->turnBox = 1;
     p->turnLeft = left;
     p->turnTop = top;
     p->turnRight = right;
     p->turnBottom = bottom;
     p->geometry = PC_GEOMETRY_ONLY;
+}
+
+void pcSkipHiPrim(void* prim) {
+    WidePacket* p = packetSlot(prim);
+    if (p) p->skipHi = 1;
+}
+
+void pcNativeTexelPrim(void* prim) {
+    WidePacket* p = packetSlot(prim);
+    if (p) p->nativeTexel = 1;
+}
+
+void pcHostImagePrim(void* prim, const void* rgba, int w, int h, int scale, int texClass,
+                     int dx, unsigned int flags, unsigned long long revision) {
+    if (!rgba || w < 1 || h < 1 || w > 256 || h > 256 || scale < 1 || scale > 8 ||
+        texClass < 0 || texClass >= PC_TEX_CLASSES || hostImageCount >= 255)
+        return;
+    WidePacket* p = packetSlot(prim);
+    if (!p) return;
+    if (wd.kind == PC_WIDE_BATTLE) {
+        if (texClass == PC_TEX_HUD) texClass = PC_TEX_BATTLE_HUD;
+        if (texClass == PC_TEX_TEXT) texClass = PC_TEX_BATTLE_TEXT;
+        if (texClass == PC_TEX_SPRITE) texClass = PC_TEX_BATTLE_SPRITE;
+    }
+    size_t bytes = (size_t)w * (size_t)h * (size_t)scale * (size_t)scale * 4u;
+    if (bytes > UINT32_MAX - hostPixelUsed) return;
+    if (hostPixelUsed + (uint32_t)bytes > hostPixelCap) {
+        size_t need = (size_t)hostPixelUsed + bytes;
+        size_t cap = hostPixelCap ? (size_t)hostPixelCap : 65536u;
+        while (cap < need) cap *= 2u;
+        uint8_t* grown = realloc(hostPixelBuf, cap);
+        if (!grown) return;
+        hostPixelBuf = grown;
+        hostPixelCap = (uint32_t)cap;
+    }
+    memcpy(hostPixelBuf + hostPixelUsed, rgba, bytes);
+    unsigned idx = ++hostImageCount;
+    hostImageOff[idx - 1] = hostPixelUsed;
+    hostPixelUsed += (uint32_t)bytes;
+    hostImages[idx - 1] = (WideHostImage){
+        .rgba = hostPixelBuf + hostImageOff[idx - 1],
+        .rev = (uint64_t)revision,
+        .w = (uint16_t)w,
+        .h = (uint16_t)h,
+        .scale = (uint8_t)scale,
+    };
+    if (wideActive()) {
+        p->dx = wd.noShift && !(flags & PC_WIDE_BELOW) ? 0 : dx;
+        p->flags = flags;
+    }
+    p->texClass = texClass;
+    p->classified = 1;
+    p->geometry = PC_GEOMETRY_ONLY;
+    p->hostImage = idx;
 }
 
 void pcGeometryPrim(void* prim, int treatment) {
@@ -1984,6 +2068,8 @@ void widePacketsDone(void) {
         ++poseCacheSerial;
     }
     poseGroupCount = 0;
+    hostImageCount = 0;
+    hostPixelUsed = 0;
     for (int i = 0; i < wd.count; i++) {
         wd.key[wd.used[i]] = NULL;
     }
@@ -2003,6 +2089,11 @@ static struct {
 }* wideStashed;
 static int wideStashedCount, wideStashedCap, wideStashedPoses;
 static PoseGroup wideStashedGroups[POSE_GROUPS];
+static unsigned wideStashedHostImageCount;
+static WideHostImage wideStashedHostImages[255];
+static uint32_t wideStashedHostImageOff[255];
+static uint8_t* wideStashedHostPixels;
+static uint32_t wideStashedHostPixelUsed, wideStashedHostPixelCap;
 
 void pcWideStash(int on) {
     if (on) {
@@ -2026,6 +2117,26 @@ void pcWideStash(int on) {
         wideStashedPoses = poseGroupCount;
         memcpy(wideStashedGroups, poseGroups, (size_t)poseGroupCount * sizeof(PoseGroup));
         poseGroupCount = 0;
+        wideStashedHostImageCount = hostImageCount;
+        wideStashedHostPixelUsed = hostPixelUsed;
+        if (hostImageCount) {
+            memcpy(wideStashedHostImages, hostImages, (size_t)hostImageCount * sizeof(WideHostImage));
+            memcpy(wideStashedHostImageOff, hostImageOff, (size_t)hostImageCount * sizeof(uint32_t));
+            if (hostPixelUsed > wideStashedHostPixelCap) {
+                uint8_t* grown = realloc(wideStashedHostPixels, hostPixelUsed);
+                if (grown) {
+                    wideStashedHostPixels = grown;
+                    wideStashedHostPixelCap = hostPixelUsed;
+                } else {
+                    wideStashedHostImageCount = 0;
+                    wideStashedHostPixelUsed = 0;
+                }
+            }
+            if (wideStashedHostPixelUsed && hostPixelBuf)
+                memcpy(wideStashedHostPixels, hostPixelBuf, wideStashedHostPixelUsed);
+        }
+        hostImageCount = 0;
+        hostPixelUsed = 0;
         return;
     }
     if (wideStashedCount < 0) {
@@ -2043,6 +2154,26 @@ void pcWideStash(int on) {
     wideStashedCount = 0;
     memcpy(poseGroups, wideStashedGroups, (size_t)wideStashedPoses * sizeof(PoseGroup));
     poseGroupCount = wideStashedPoses;
+    hostImageCount = 0;
+    hostPixelUsed = 0;
+    if (wideStashedHostImageCount) {
+        if (wideStashedHostPixelUsed > hostPixelCap) {
+            uint8_t* grown = realloc(hostPixelBuf, wideStashedHostPixelUsed);
+            if (grown) {
+                hostPixelBuf = grown;
+                hostPixelCap = wideStashedHostPixelUsed;
+            }
+        }
+        if (wideStashedHostPixelUsed <= hostPixelCap && hostPixelBuf && wideStashedHostPixels) {
+            memcpy(hostImages, wideStashedHostImages, (size_t)wideStashedHostImageCount * sizeof(WideHostImage));
+            memcpy(hostImageOff, wideStashedHostImageOff, (size_t)wideStashedHostImageCount * sizeof(uint32_t));
+            memcpy(hostPixelBuf, wideStashedHostPixels, wideStashedHostPixelUsed);
+            hostImageCount = wideStashedHostImageCount;
+            hostPixelUsed = wideStashedHostPixelUsed;
+        }
+    }
+    wideStashedHostImageCount = 0;
+    wideStashedHostPixelUsed = 0;
 }
 
 /* A frame buffer's wide picture kept aside and put back (the Enhanced
@@ -2331,8 +2462,13 @@ static void wideStateIoImpl(XgState* s, int fallback) {
             if (p) {
                 *p = live[i].val;
                 p->turnBox = 0; /* precisionStateLoaded discards the corresponding corners. */
+                p->skipHi = 0;
+                p->nativeTexel = 0;
+                p->hostImage = 0;
             }
         }
+        hostImageCount = 0;
+        hostPixelUsed = 0;
         if (strange) xgStateStrange("wd.packets");
     }
     free(live);

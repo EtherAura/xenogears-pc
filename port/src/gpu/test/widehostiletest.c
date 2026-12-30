@@ -243,20 +243,28 @@ static void figureRoom(void) {
 /* A fine turn portrait has the same treatment as a HUD quad shifted right.
  * Its cached fractions, like GTE corners, belong to this draw alone. */
 static void turnPortrait(void) {
-    OTag box = 0;
+    OTag box = 0, hostBox = 0;
+    uint8_t px[4 * 4 * 4] = {0};
     situation = MARGINS;
     play();
     widePacketsDone();
     pcWideSetMode(PC_WIDE_BATTLE);
     pcTurnBoxPrim(&box, 0, 1, 2, 0);
     const WidePacket* p = widePacket(&box);
-    EXPECT(p && p->dx == pcWideView && !p->flags && p->classified && p->texClass == PC_TEX_BATTLE_HUD);
+    EXPECT(p && p->dx == pcWideView && !p->flags && p->classified && p->texClass == PC_TEX_BATTLE_PORTRAIT);
     EXPECT(p && p->geometry == PC_GEOMETRY_ONLY && p->turnBox);
     EXPECT(p && !p->turnLeft && p->turnTop == 1 && p->turnRight == 2 && !p->turnBottom);
+    pcSkipHiPrim(&box);
+    pcHostImagePrim(&hostBox, px, 4, 4, 1, PC_TEX_TEXT, pcWideView, 0, 42);
+    const WidePacket* hp = widePacket(&hostBox);
+    EXPECT(hp && hp->classified && hp->texClass == PC_TEX_BATTLE_TEXT && hp->geometry == PC_GEOMETRY_ONLY &&
+           hp->hostImage == 1 && wideHostImage(hp->hostImage) != NULL && wideHostImage(hp->hostImage)->rev == 42);
     hostileTake(wideStateIo);
     EXPECT(hostileLoad(wideStateIo, 0));
     p = widePacket(&box);
-    EXPECT(p && p->geometry == PC_GEOMETRY_ONLY && !p->turnBox);
+    EXPECT(p && p->geometry == PC_GEOMETRY_ONLY && !p->turnBox && !p->skipHi);
+    hp = widePacket(&hostBox);
+    EXPECT(hp && hp->geometry == PC_GEOMETRY_ONLY && !hp->hostImage && wideHostImage(1) == NULL);
     gpuShutdown();
 }
 

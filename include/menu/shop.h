@@ -89,6 +89,30 @@ typedef struct MenuShop {
     /* 0x4786 */ u8 m4786[2];
 } MenuShop;
 
+#ifdef PLATFORM_PC
+/* A picture pack can give each of the four title glyphs up to 64 pieces.
+ * Save short lists in the original heap object. Return the number to draw
+ * from the shop overlay instead for long titles (the saved count is a byte). */
+static inline u8 pcShopTitle(MenuContext* menu, POLY_FT4 (*polys)[2], const u8* glyphs,
+                             const s32* x, const s32* y, s32 count) {
+    MenuShop* shop = menu->m450_shop;
+    s32 odd = menu->m308_oddOrEven;
+    s32 i, total = 0;
+    for (i = 0; i < count && total <= 4 * 64 - 64; i++) {
+        total += setupStringInPolyFT4(menu->m2DC_font, glyphs[i], &polys[total], odd, x[i], y[i], 0x1000);
+    }
+    if (total > (s32)(sizeof(shop->m5A0_textPolys) / sizeof(shop->m5A0_textPolys[0]))) {
+        shop->m46AB_textLength = 0;
+        return total > 255 ? 255 : (u8)total;
+    }
+    for (i = 0; i < total; i++) {
+        shop->m5A0_textPolys[i][odd] = polys[i][odd];
+    }
+    shop->m46AB_textLength = (u8)total;
+    return 0;
+}
+#endif
+
 /* gMenuContext->m454_gearShop, allocated by func_801C5664 (0x1F00 bytes) */
 typedef struct MenuGearShop {
     /* 0x0000 */ POLY_FT4 m0_poly[2];         /* 96x13 text strip at (0x10, 0x20) (func_801C6E74) */

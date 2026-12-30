@@ -17,6 +17,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "system/photo.h"
 #include "system/settings.h"
 #include "system/touch.h"
@@ -35,6 +36,8 @@ void uiRequestToggle(void) { menuToggles++; }
 int extrasIsOpen(void) { return extrasOpen; }
 void extrasRequestClose(void) { extrasCloses++; }
 void photoWant(void) { abort(); } /* the touch pad asks padHotkey */
+static int fast;
+int gameSpeedToggle(void) { ++fast; return 1; }
 void padHotkey(int scancode, int mod) {
     lastKey = scancode;
     lastMod = mod;
@@ -291,7 +294,10 @@ static int resumeLayoutChecks(void) {
     return 0;
 }
 
-/* Every control of this layout on a w x h screen: on it, and clear of the others. */
+/* Every control of this layout on a w x h screen: on it, and clear of the others.
+ * When the second-language button is present, toggling it off must leave every other
+ * control in the exact same place and size, and opening another line must put the
+ * button back in the exact same place and size. */
 static void layoutChecks(float w, float h) {
     TouchControl cs[32];
     int n = touchControls(cs, 32, w, h);
@@ -303,6 +309,36 @@ static void layoutChecks(float w, float h) {
                 "control %d (kind %d) at %.0f,%.0f size %.0f x %.0f", i, c->kind, c->x, c->y, c->w, c->h);
         for (int k = i + 1; k < n; k++)
             EXPECTF(!overlap(c, &cs[k]), "kinds %d and %d", c->kind, cs[k].kind);
+    }
+    if (secondTextReady()) {
+        int savedLine = lineOpen;
+        TouchControl without[32], again[32];
+        lineOpen = 0;
+        int nw = touchControls(without, 32, w, h);
+        EXPECT(find(without, nw, TOUCH_SECOND_TEXT) == NULL);
+        EXPECT(n == nw + 1);
+        int j = 0;
+        for (int i = 0; i < n; i++) {
+            if (cs[i].kind == TOUCH_SECOND_TEXT) continue;
+            EXPECTF(j < nw && cs[i].kind == without[j].kind && cs[i].hotkey == without[j].hotkey &&
+                    cs[i].x == without[j].x && cs[i].y == without[j].y &&
+                    cs[i].w == without[j].w && cs[i].h == without[j].h,
+                    "kind %d hotkey %d moved from (%.2f,%.2f %.2fx%.2f) to (%.2f,%.2f %.2fx%.2f)",
+                    cs[i].kind, cs[i].hotkey, j < nw ? without[j].x : 0.0f, j < nw ? without[j].y : 0.0f,
+                    j < nw ? without[j].w : 0.0f, j < nw ? without[j].h : 0.0f,
+                    cs[i].x, cs[i].y, cs[i].w, cs[i].h);
+            j++;
+        }
+        EXPECT(j == nw);
+        lineOpen = savedLine;
+        int na = touchControls(again, 32, w, h);
+        const TouchControl* first = find(cs, n, TOUCH_SECOND_TEXT);
+        const TouchControl* repeat = find(again, na, TOUCH_SECOND_TEXT);
+        EXPECT(first != NULL && repeat != NULL);
+        if (first != NULL && repeat != NULL)
+            EXPECTF(first->x == repeat->x && first->y == repeat->y && first->w == repeat->w && first->h == repeat->h,
+                    "second-language button moved between lines: (%.2f,%.2f %.2f) vs (%.2f,%.2f %.2f)",
+                    first->x, first->y, first->w, repeat->x, repeat->y, repeat->w);
     }
 }
 
@@ -336,6 +372,89 @@ static int photoRow(float w, float h, int on) {
     }
     CHECK(seen == (int)SDL_arraysize(labels) - !on);
     CHECK(fabsf(first + last - w) < 0.01f);
+    return 0;
+}
+
+static int assignmentChecks(void) {
+    TouchControl pad[32];
+    settingsSet("touch_buttons", "0000000000");
+    settingsSet("touch_shortcuts", "98");
+    CHECK(touchAssignment(0, 1) == 1 && touchAssignment(1, 0) == 0 && touchAssignment(1, 9) == -1);
+    touchResetAssignments();
+    for (int layout = 0; layout < 2; layout++) {
+        touchSetLayout(layout);
+        snprintf(context, sizeof context, "custom buttons, layout %d", layout);
+        /* A shoulder action in a round position still slides to its neighbour.
+         * The rectangular position stays put, including during menu navigation. */
+        touchAssign(0, 0, 4);
+        touchAssign(0, 1, 5);
+        CHECK(touchAssignment(0, 4) == 0 && touchAssignment(0, 5) == 1);
+        int n = controlsWithCutout(pad, W, "0,0.13,0.10,0.09");
+        layoutChecks(W, H);
+        const TouchControl* cross = find(pad, n, TOUCH_CROSS);
+        const TouchControl* circle = find(pad, n, TOUCH_CIRCLE);
+        const TouchControl* l1 = find(pad, n, TOUCH_L1);
+        CHECK(cross && circle && l1 && cross->action == TOUCH_L1 && l1->action == TOUCH_CROSS);
+        CHECK(!onRect(l1, 0, 0.13f * H, 0.10f * W, 0.22f * H));
+        finger(SDL_EVENT_FINGER_DOWN, 0, cross->x, cross->y);
+        CHECK(touchVBlank() == B_L1 && touchButtonHeld("l1") && !touchButtonHeld("cross"));
+        finger(SDL_EVENT_FINGER_MOTION, 0, circle->x, circle->y);
+        CHECK(touchButtonHeld("l2") && !touchButtonHeld("l1"));
+        finger(SDL_EVENT_FINGER_UP, 0, circle->x, circle->y);
+        menuOpen = 1;
+        CHECK(menuFinger(SDL_EVENT_FINGER_DOWN, 0, l1->x, l1->y));
+        CHECK(menuFinger(SDL_EVENT_FINGER_MOTION, 0, circle->x, circle->y));
+        CHECK(touchButtonHeld("cross") && !touchButtonHeld("l1"));
+        touchAssign(0, 0, -1);
+        menuOpen = 0;
+        n = controlsWithCutout(pad, W, "");
+        CHECK(!find(pad, n, TOUCH_CROSS) && touchVBlank() == 0);
+        touchResetAssignments();
+    }
+    touchSetLayout(0);
+    snprintf(context, sizeof context, "custom shortcuts");
+    int n = touchControls(pad, 32, W, H);
+    const TouchControl* opener = find(pad, n, TOUCH_HOTKEYS);
+    CHECK(opener);
+    const TouchControl row = *opener;
+    finger(SDL_EVENT_FINGER_DOWN, 0, row.x, row.y);
+    finger(SDL_EVENT_FINGER_UP, 0, row.x, row.y);
+    touchAssign(1, 9, 9);
+    photoModeSet(1);
+    layoutChecks(1080, 1080);
+    n = touchControls(pad, 32, W, H);
+    int shown = 0;
+    for (int i = 0; i < n; i++)
+        if (pad[i].kind == TOUCH_HOTKEY) CHECK(pad[i].hotkey == shown++);
+    CHECK(shown == TOUCH_SHORTCUT_SLOTS);
+    photoModeSet(0);
+    touchAssign(1, 0, 9);
+    CHECK(touchAssignment(1, 9) == 0);
+    n = touchControls(pad, 32, W, H);
+    const TouchControl* ff = find(pad, n, TOUCH_HOTKEY);
+    CHECK(ff && !strcmp(touchHotkeyLabel(ff->hotkey), "Fast"));
+    finger(SDL_EVENT_FINGER_DOWN, 0, ff->x, ff->y);
+    CHECK(!fast);
+    finger(SDL_EVENT_FINGER_UP, 0, ff->x, ff->y);
+    CHECK(fast == 1);
+    finger(SDL_EVENT_FINGER_DOWN, 0, ff->x, ff->y);
+    finger(SDL_EVENT_FINGER_CANCELED, 0, ff->x, ff->y);
+    finger(SDL_EVENT_FINGER_DOWN, 0, ff->x, ff->y);
+    finger(SDL_EVENT_FINGER_UP, 0, W / 2, H / 2);
+    extrasOpen = 1;
+    finger(SDL_EVENT_FINGER_DOWN, 0, ff->x, ff->y);
+    finger(SDL_EVENT_FINGER_UP, 0, ff->x, ff->y);
+    extrasOpen = 0;
+    menuOpen = 1;
+    CHECK(menuFinger(SDL_EVENT_FINGER_DOWN, 0, ff->x, ff->y));
+    CHECK(menuFinger(SDL_EVENT_FINGER_UP, 0, ff->x, ff->y));
+    menuOpen = 0;
+    CHECK(fast == 1 && !hotkeyPresses);
+    finger(SDL_EVENT_FINGER_DOWN, 0, row.x, row.y);
+    finger(SDL_EVENT_FINGER_UP, 0, row.x, row.y);
+    touchResetAssignments();
+    CHECK(touchAssignment(1, 0) == 0 && touchAssignment(1, 9) == -1 && touchAssignment(0, 0) == 0);
+    context[0] = '\0';
     return 0;
 }
 
@@ -386,7 +505,8 @@ static void settingChecks(void) {
     context[0] = '\0';
 }
 
-int main(void) {
+int main(int argc, char** argv) {
+    int showPositions = argc > 1 && SDL_strcmp(argv[1], "--positions") == 0;
     CHECK(testSetEnv("XG_SETTINGS", "none") == 0);
     CHECK(testSetEnv("XG_PHOTO_MODE", "") == 0);
     /* settingsGet ignores empty overrides. Update SDL's environment as well as the CRT's. */
@@ -394,6 +514,8 @@ int main(void) {
     CHECK(testSetEnv("XG_TOUCH_PAD_LAYOUT", "") == 0);
     CHECK(testSetEnv("XG_TOUCH_PAD_SIZE", "") == 0);
     CHECK(testSetEnv("XG_TOUCH_PAD_OPACITY", "") == 0);
+    CHECK(testSetEnv("XG_TOUCH_BUTTONS", "") == 0);
+    CHECK(testSetEnv("XG_TOUCH_SHORTCUTS", "") == 0);
     testSetEnv("SDL_VIDEO_DRIVER", "dummy");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -411,6 +533,8 @@ int main(void) {
     touchSetOpacityPercent(50);
     EXPECT(touchMode() == 1 && touchShown());
     EXPECT(touchLayout() == 0);
+
+    CHECK(!assignmentChecks());
 
     /* Only for a line in another language. The finger belongs to the
      * window until it lifts, with no PS1 button or further vblank needed. */
@@ -452,7 +576,7 @@ int main(void) {
     secondChosen = lineOpen = 1; /* on in all that follows */
 
     /* ---- the layouts, on phones, tablets and a square ---- */
-    static const float screens[][2] = {{2400, 1080}, {1920, 1080}, {1280, 800}, {1024, 768},
+    static const float screens[][2] = {{2400, 1080}, {2404, 1080}, {1920, 1080}, {1280, 800}, {1024, 768},
                                        {2208, 1840}, {1080, 1080}, {3120, 1440}, {800, 480}};
     static const int sizes[] = {60, 100, 140};
     for (int layout = 0; layout < 2; layout++) {
@@ -824,11 +948,28 @@ int main(void) {
      * in landscape, either way round), a notch at the top middle ---- */
     finger(SDL_EVENT_FINGER_DOWN, 0, row->x, row->y); /* the hotkeys' row closed again */
     finger(SDL_EVENT_FINGER_UP, 0, row->x, row->y);
-    static const char* const holes[] = {"0.010,0.46,0.034,0.08", "0.956,0.46,0.034,0.08", "0.44,0,0.12,0.06",
-                                        "0.010,0.46,0.034,0.08;0.956,0.46,0.034,0.08"};
-    static const float boxes[][2][4] = {{{0.010f, 0.46f, 0.044f, 0.54f}}, {{0.956f, 0.46f, 0.990f, 0.54f}},
-                                        {{0.44f, 0.0f, 0.56f, 0.06f}},
-                                        {{0.010f, 0.46f, 0.044f, 0.54f}, {0.956f, 0.46f, 0.990f, 0.54f}}};
+    static const char* const holes[] = {
+        "0.010,0.46,0.034,0.08",
+        "0.956,0.46,0.034,0.08",
+        "0.44,0,0.12,0.06",
+        "0.010,0.46,0.034,0.08;0.956,0.46,0.034,0.08",
+        "0,0.13,0.10,0.09",
+        "0.90,0.13,0.10,0.09",
+        "0,0.459,0.067,0.081",
+        "0.933,0.459,0.067,0.081",
+        "0,0.459,0.067,0.081;0.933,0.459,0.067,0.081",
+    };
+    static const float boxes[][2][4] = {
+        {{0.010f, 0.46f, 0.044f, 0.54f}},
+        {{0.956f, 0.46f, 0.990f, 0.54f}},
+        {{0.44f, 0.0f, 0.56f, 0.06f}},
+        {{0.010f, 0.46f, 0.044f, 0.54f}, {0.956f, 0.46f, 0.990f, 0.54f}},
+        {{0.0f, 0.13f, 0.10f, 0.22f}},
+        {{0.90f, 0.13f, 1.00f, 0.22f}},
+        {{0.0f, 0.459f, 0.067f, 0.540f}},
+        {{0.933f, 0.459f, 1.000f, 0.540f}},
+        {{0.0f, 0.459f, 0.067f, 0.540f}, {0.933f, 0.459f, 1.000f, 0.540f}},
+    };
     TouchControl plain[32];
     for (unsigned k = 0; k < sizeof holes / sizeof holes[0]; k++) {
         testSetEnv("XG_TOUCH_CUTOUT", holes[k]);
@@ -839,39 +980,53 @@ int main(void) {
         touchVBlank(); /* reads them */
         for (int layout = 0; layout < 2; layout++) {
             touchSetLayout(layout);
-            for (unsigned z = 0; z < sizeof sizes / sizeof sizes[0]; z++) {
-                touchSetSizePercent(sizes[z]);
-                for (unsigned sc = 0; sc < sizeof screens / sizeof screens[0]; sc++) {
-                    float sw = screens[sc][0], sh = screens[sc][1];
-                    snprintf(context, sizeof context, "cutout %s, layout %d size %d on %.0f x %.0f", holes[k], layout,
-                             sizes[z], sw, sh);
-                    layoutChecks(sw, sh);
-                    n = touchControls(cs, 32, sw, sh);
-                    for (int i = 0; i < n; i++)
-                        for (int b = 0; b < 2 && boxes[k][b][2] > 0; b++) {
-                            const float* c = boxes[k][b];
-                            EXPECTF(!onRect(&cs[i], c[0] * sw, c[1] * sh, c[2] * sw, c[3] * sh),
-                                    "kind %d at %.0f,%.0f on the cutout", cs[i].kind, cs[i].x, cs[i].y);
-                        }
+            for (features = 0; features < 4; features++) {
+                for (unsigned z = 0; z < sizeof sizes / sizeof sizes[0]; z++) {
+                    touchSetSizePercent(sizes[z]);
+                    for (unsigned sc = 0; sc < sizeof screens / sizeof screens[0]; sc++) {
+                        float sw = screens[sc][0], sh = screens[sc][1];
+                        snprintf(context, sizeof context, "cutout %s, layout %d features %d size %d on %.0f x %.0f",
+                                 holes[k], layout, features, sizes[z], sw, sh);
+                        layoutChecks(sw, sh);
+                        n = touchControls(cs, 32, sw, sh);
+                        for (int i = 0; i < n; i++)
+                            for (int b = 0; b < 2 && boxes[k][b][2] > 0; b++) {
+                                const float* c = boxes[k][b];
+                                EXPECTF(!onRect(&cs[i], c[0] * sw, c[1] * sh, c[2] * sw, c[3] * sh),
+                                        "kind %d at %.0f,%.0f on the cutout", cs[i].kind, cs[i].x, cs[i].y);
+                            }
+                    }
                 }
             }
         }
     }
+    features = 3;
     context[0] = '\0';
     /* ---- hotkey row open under display cutouts (left, right, top, both sides) ---- */
     {
-        static const float rowScreens[][2] = {{1024, 768}, {2400, 1080}, {2340, 1080}};
+        static const float rowScreens[][2] = {{1024, 768}, {2400, 1080}, {2404, 1080}, {2340, 1080}};
         static const int rowSizes[] = {75, 100, 150};
         static const char* const rowHoles[] = {
-            "0.010,0.46,0.034,0.08", "0.956,0.46,0.034,0.08", "0.44,0,0.12,0.06",
+            "0.010,0.46,0.034,0.08",
+            "0.956,0.46,0.034,0.08",
+            "0.44,0,0.12,0.06",
             "0.010,0.46,0.034,0.08;0.956,0.46,0.034,0.08",
-            "0,0.13,0.10,0.09", "0.90,0.13,0.10,0.09",
+            "0,0.13,0.10,0.09",
+            "0.90,0.13,0.10,0.09",
+            "0,0.459,0.067,0.081",
+            "0.933,0.459,0.067,0.081",
+            "0,0.459,0.067,0.081;0.933,0.459,0.067,0.081",
         };
         static const float rowBoxes[][2][4] = {
-            {{0.010f, 0.46f, 0.044f, 0.54f}}, {{0.956f, 0.46f, 0.990f, 0.54f}},
+            {{0.010f, 0.46f, 0.044f, 0.54f}},
+            {{0.956f, 0.46f, 0.990f, 0.54f}},
             {{0.44f, 0.0f, 0.56f, 0.06f}},
             {{0.010f, 0.46f, 0.044f, 0.54f}, {0.956f, 0.46f, 0.990f, 0.54f}},
-            {{0.0f, 0.13f, 0.10f, 0.22f}}, {{0.90f, 0.13f, 1.00f, 0.22f}},
+            {{0.0f, 0.13f, 0.10f, 0.22f}},
+            {{0.90f, 0.13f, 1.00f, 0.22f}},
+            {{0.0f, 0.459f, 0.067f, 0.540f}},
+            {{0.933f, 0.459f, 1.000f, 0.540f}},
+            {{0.0f, 0.459f, 0.067f, 0.540f}, {0.933f, 0.459f, 1.000f, 0.540f}},
         };
         testSetEnv("XG_TOUCH_CUTOUT", "");
         SDL_Event changed;
@@ -939,6 +1094,85 @@ int main(void) {
         finger(SDL_EVENT_FINGER_UP, 0, toggle->x, toggle->y);
     }
     context[0] = '\0';
+
+    /* Second-language button landing on the Pixel's screen (2404 x 1080, hole on the left
+     * or on the right, Buttons and Sticks) and fallback when all three primary places are blocked. */
+    {
+        const float pw = 2404.0f, ph = 1080.0f, u = 10.8f, margin = 1.5f * u;
+        static const struct {
+            const char* name;
+            const char* cutout;
+            float box[4];
+        } sides[] = {
+            {"left", "0,0.459,0.067,0.081", {0.0f, 0.459f, 0.067f, 0.540f}},
+            {"right", "0.933,0.459,0.067,0.081", {0.933f, 0.459f, 1.000f, 0.540f}},
+        };
+        SDL_Event changed;
+        SDL_zero(changed);
+        changed.type = SDL_EVENT_WINDOW_SAFE_AREA_CHANGED;
+        touchSetSizePercent(100);
+        for (int layout = 0; layout < 2; layout++) {
+            touchSetLayout(layout);
+            testSetEnv("XG_TOUCH_CUTOUT", "");
+            touchInputSeen(&changed);
+            touchVBlank();
+            int baseN = touchControls(plain, 32, pw, ph);
+            const TouchControl* baseBtn = find(plain, baseN, TOUCH_SECOND_TEXT);
+            const TouchControl* baseCross = find(plain, baseN, TOUCH_CROSS);
+            CHECK(baseBtn != NULL && baseCross != NULL);
+            for (unsigned s = 0; s < SDL_arraysize(sides); s++) {
+                snprintf(context, sizeof context, "Pixel %s hole, layout %d", sides[s].name, layout);
+                testSetEnv("XG_TOUCH_CUTOUT", sides[s].cutout);
+                touchInputSeen(&changed);
+                touchVBlank();
+                layoutChecks(pw, ph);
+                n = touchControls(cs, 32, pw, ph);
+                const TouchControl* btn = find(cs, n, TOUCH_SECOND_TEXT);
+                const TouchControl* cross = find(cs, n, TOUCH_CROSS);
+                CHECK(btn != NULL && cross != NULL);
+                EXPECT(btn->w == baseBtn->w && btn->h == baseBtn->h);
+                const float* b = sides[s].box;
+                EXPECT(!onRect(btn, b[0] * pw - margin, b[1] * ph - margin, b[2] * pw + margin, b[3] * ph + margin));
+                if (s == 0) {
+                    EXPECT(btn->x == baseBtn->x && btn->y == baseBtn->y);
+                    EXPECT(cross->x == baseCross->x && cross->y == baseCross->y);
+                } else if (layout == 0) {
+                    EXPECT(cross->x == baseCross->x && cross->y == baseCross->y);
+                    EXPECT(fabsf(btn->x - baseBtn->x) < 0.01f);
+                    EXPECT(btn->y < baseBtn->y && fabsf((baseBtn->y - btn->y) - 44.28f) < 0.5f);
+                } else {
+                    float rightShift = baseCross->x - cross->x;
+                    EXPECT(rightShift > 100.0f);
+                    EXPECT(fabsf((baseBtn->x - btn->x) - rightShift) < 0.01f && btn->y == baseBtn->y);
+                }
+                if (showPositions) {
+                    float shift = baseCross->x - cross->x;
+                    float move = hypotf(btn->x - (baseBtn->x - shift), btn->y - baseBtn->y);
+                    printf("pixel %s %-7s: second=(%.1f, %.1f) d=%.1f edge=%.1f move=%.1f cross=(%.1f, %.1f) rightShift=%.1f\n",
+                           sides[s].name, layout ? "sticks" : "buttons", btn->x, btn->y, btn->w,
+                           pw - btn->x, move, cross->x, cross->y, shift);
+                }
+            }
+        }
+        /* Wide right cutout at 140% size where above, below and inward of the hole are all blocked
+         * by R1, Circle and Triangle: the button still finds a free spot without moving others. */
+        snprintf(context, sizeof context, "fallback cutout 0.85,0.40,0.15,0.15");
+        touchSetLayout(0);
+        touchSetSizePercent(140);
+        testSetEnv("XG_TOUCH_CUTOUT", "0.85,0.40,0.15,0.15");
+        touchInputSeen(&changed);
+        touchVBlank();
+        layoutChecks(pw, ph);
+        n = touchControls(cs, 32, pw, ph);
+        const TouchControl* btn = find(cs, n, TOUCH_SECOND_TEXT);
+        CHECK(btn != NULL);
+        EXPECT(!onRect(btn, 0.85f * pw, 0.40f * ph, 1.00f * pw, 0.55f * ph));
+        testSetEnv("XG_TOUCH_CUTOUT", "");
+        touchInputSeen(&changed);
+        touchVBlank();
+        touchSetSizePercent(100);
+        context[0] = '\0';
+    }
 
     /* the Pixel's hole, a little lower, on the stick layout's D-pad arm: it moves (so the checks above
      * are not met by chance) and clears it */

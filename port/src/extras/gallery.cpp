@@ -52,6 +52,7 @@
 #include "ui/l10n.h"
 #include "ui/skin.h"
 #include "viewer.h"
+#include "search_pages.h"
 #include "bookmark_source.h"
 #include "bookmark_words.h"
 #include "entity_names.h"
@@ -1068,6 +1069,7 @@ void startScene() {
     }
     const char* problem = xgSceneStartProtection(selectedScenePreset(), &S->start, S->overrideStart);
     if (problem != nullptr) { error("%s", problem); return; }
+    if (!acceptSetupStart()) return;
     if (!portRequestStart(&S->start)) {
         error("Invalid start: check party IDs and field variables");
         return;
@@ -1927,5 +1929,12 @@ const Viewer viewer = {"gallery", "Gallery", "Movies, portraits, event pictures 
 XG_EXTRAS_VIEWER(viewer);
 
 namespace extras {
+void gallerySearchLinks(std::vector<SearchLink>& links) {
+    for (int i = 0; i < TAB_COUNT; ++i) {
+        links.push_back({std::string("gallery/") + tabNames[i], N_("Movies and pictures"), tabLabels[i],
+                         viewer.blurb, "media, gallery", {"gallery", {{"tab", tabNames[i]}}}});
+    }
+}
+
 bool galleryUsesTriangle() { return S != nullptr && S->tab == TAB_MOVIES && S->movieSel >= 0; }
 } // namespace extras

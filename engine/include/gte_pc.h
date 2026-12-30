@@ -68,6 +68,10 @@ void gteCopySxy(void* dst, const void* src);
  * field sets it around the world it draws from the camera (not the compass, not the UI). */
 void gtePrecisionViewOffset(const double* offset);
 int gtePrecisionViewOffsetGet(double offset[3]);
+/* A field mesh can also lose rotation precision. This local-space correction
+ * lasts until gtePrecisionViewOffset restores the ordinary translation. */
+void gtePrecisionObjectOffset(const double delta[3][4]);
+void gtePrecisionOffsetAt(double offset[3], const s32 local[3]);
 
 /* Command fields: fake_op << 20 | sf << 19 | mx << 17 | v << 15 | cv << 13 | lm << 10 | op. */
 #define GTE_RTPS 0x0180001

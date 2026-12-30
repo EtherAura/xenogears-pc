@@ -10,8 +10,9 @@
  * What is kept: every text the game's printer puts in a window on the field,
  * on the world map and in a battle's event dialogue (src/main/dialog.c, both
  * engines: include/pc_backlog.h), as the printed pixels of its lines (names,
- * numbers, Japanese, text packs and translations as they were shown), and a
- * movie's captions as text. Menus and the port's own prompts are not kept;
+ * numbers, Japanese, text packs and translations as they were shown), its
+ * counterpart in the second language when available, and a movie's captions
+ * as text. Menus and the port's own prompts are not kept;
  * nor are the extras' sandboxes. A text the same as the one before it (the
  * world map's place names, a line said again) is kept once.
  *
@@ -80,6 +81,11 @@ int backlogCount(void);
 /* index 0 the oldest kept, backlogCount() - 1 the newest; 0 past the end.
  * The pointers stay good until the next text comes or the backlog clears. */
 int backlogGet(int index, BacklogEntry* out);
+/* The reviewer asks for a source by name (gameTextDialogueSources) in a
+ * window of width pixels. Falls back to backlogGet's printed version. A
+ * translated image stays valid until the entry changes or is laid out again
+ * at another width. The Extras always use the original capture. */
+int backlogRead(int index, const char* source, int width, BacklogEntry* out);
 /* The same from the other end: the newest (0), the one before it (1), up to
  * BACKLOG_NEWEST - 1. */
 #define BACKLOG_NEWEST 24

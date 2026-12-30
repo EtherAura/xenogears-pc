@@ -28,6 +28,7 @@ extern "C" {
 #include "cd/cd.h"
 #include "cd/regional.h"
 #include "gpu/gpu.h"
+#include "gpu/budget.h"
 #include "gpu/interpolation.h"
 #include "gpu/moviepack.h"
 #include "gpu/portrait_pack.h"
@@ -55,9 +56,7 @@ extern "C" {
 #include "system/backlog.h"
 #include "system/gametext.h"
 #include "system/perfectworks.h"
-#ifdef XG_UPDATER
 #include "update/update_check.h"
-#endif
 int diagnosticsOverlay(void); /* port/src/ui/diagnostics.cpp: the performance overlay (perf_overlay) */
 void diagnosticsSetOverlay(int on);
 int pcFreeCameraEnabled(void); /* port/src/system/freecam.c */
@@ -113,6 +112,7 @@ struct Spec {
     std::string key;
     const char* label = nullptr; // N_(): the row's label, and the setting's name in a preset's confirmation
     const char* title = nullptr; // N_(): that name instead, where the label leans on its section
+    const char* brief = nullptr; // short message box text, with full instructions in Help and Search
     std::vector<const char*> about; // N_(): the row's description, a line each (specRow)
     const char* const* hints = nullptr; // N_(): a line more for each value (names' order), after about
     int flags = 0;                // RESTART, ENHANCED: what the row's description says first
@@ -145,6 +145,10 @@ struct Spec {
         simple = true;
         return *this;
     }
+    Spec& summarize(const char* text) {
+        brief = text;
+        return *this;
+    }
     Spec& describe(std::initializer_list<const char*> lines) {
         about.assign(lines);
         return *this;
@@ -167,6 +171,10 @@ struct Spec {
     }
     Spec& foundBy(const char* words) {
         searched = words;
+        return *this;
+    }
+    Spec& notInPresets() { // (Reset all still resets it)
+        mine = false;
         return *this;
     }
     Spec& rowOnly() { // reset by its row alone: not in My setup, nor reset by Reset all (resetAllChanges)
@@ -224,7 +232,8 @@ struct Spec {
             return "";
         }
         int v = byDefault ? fallback() : value();
-        return names != nullptr && indexOf(v) < 0 ? tr("Custom") : show(v);
+        // A slider with a unit may also name individual positions (Auto and Off).
+        return names != nullptr && !*unit && indexOf(v) < 0 ? tr("Custom") : show(v);
     }
     std::string showDefault() const { return text() ? showText(defText) : show(fallback()); }
 };
@@ -236,7 +245,7 @@ const char* const appearanceNames[] = {N_("Original"), N_("Linear"),        N_("
 const char* const prePixelateNames[4] = {N_("Off"), N_("1x (PS1)"), N_("2x (Hi-Bit)"), N_("4x")};
 const char* const preBlurNames[4] = {N_("Nearest (Crisp)"), N_("Bilinear"), N_("Soft blur"), N_("Soft blur (strong)")};
 const char* const prePs1ColorNames[3] = {N_("Off"), N_("Subtle"), N_("Authentic (RGB555 + dither)")};
-const char* const upscaleNames[] = {N_("Auto (GPU limit)"), N_("1x (PS1 resolution)"), N_("2x"), N_("3x"),
+const char* const upscaleNames[] = {N_("Auto"), N_("1x (PS1 resolution)"), N_("2x"), N_("3x"),
                                     N_("4x"), N_("5x"), N_("6x"), N_("7x"), N_("8x"), N_("9x"), N_("10x"),
                                     N_("11x"), N_("12x"), N_("Fit to display")};
 static_assert(IM_COUNTOF(upscaleNames) == HIRES_UPSCALE_FIT + 1);
@@ -389,9 +398,15 @@ std::vector<Spec>& table() {
         .mine = false;
     add("fullscreen", N_("Fullscreen"),
         [](int) {
-            return presentWindow() != NULL && (SDL_GetWindowFlags(presentWindow()) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
+            // SDL applies a fullscreen request asynchronously. Use the accepted
+            // preference until the window event arrives, also during setup.
+            return settingsBool("fullscreen", presentWindow() ? !!(SDL_GetWindowFlags(presentWindow()) &
+                                                                   SDL_WINDOW_FULLSCREEN) : PRESENT_FULLSCREEN_DEFAULT);
         },
-        [](int, int v) { presentSetFullscreen(v); }, PRESENT_FULLSCREEN_DEFAULT).inSimple()
+        [](int, int v) {
+            if (presentWindow()) presentSetFullscreen(v);
+            else keySet("fullscreen", v);
+        }, PRESENT_FULLSCREEN_DEFAULT).inSimple()
         .foundBy("windowed, borderless")
         .describe({N_("F11 or Alt+Enter too.")})
         .rowOnly(); // the window, as its size and position
@@ -431,7 +446,7 @@ std::vector<Spec>& table() {
         .mine = false;
     add("scene_msaa", N_("Smooth edges (MSAA)"), [](int) { return hiresSceneMsaa() / 2; },
         [](int, int v) { hiresSetSceneMsaa(v * 2); }, 0, sceneMsaaNames, IM_COUNTOF(sceneMsaaNames)).inSimple()
-        .foundBy("scene msaa, antialiasing, anti-aliasing, jaggies, jagged edges").mine = false;
+        .foundBy("scene msaa, exact scene msaa, exact smooth edges, antialiasing, anti-aliasing, jaggies, jagged edges").mine = false;
     add("scene_msaa_exact", N_("Exact smooth edges (MSAA)"), [](int) { return hiresSceneMsaaExact(); },
         [](int, int v) { hiresSetSceneMsaaExact(v); }, 0)
         .foundBy("scene msaa, exact scene msaa")
@@ -447,9 +462,12 @@ std::vector<Spec>& table() {
         .describe({N_("Reduces shimmer on angled 3D textures, including texture packs.")})
         .mine = false;
     {
-        Spec& s = add("upscale_gpu_ms", N_("Auto GPU limit"), [](int) { return hiresGpuBudget(); },
-                      [](int, int v) { hiresSetGpuBudget(v); }, 0, nullptr).foundBy("slow, low fps, lag");
-        s.def = [](int) { return gvkDeviceIntegrated() > 0 ? 8 : 0; };
+        static const char* const modes[] = {N_("Auto"), N_("Off")};
+        static const int values[] = {HIRES_GPU_BUDGET_AUTO, 0};
+        Spec& s = add("upscale_gpu_ms", N_("GPU budget"), [](int) { return hiresGpuBudgetChoice(); },
+                      [](int, int v) { hiresSetGpuBudget(v); }, 0, modes, 2, values)
+                      .foundBy("auto gpu limit, gpu frame budget, slow, low fps, lag");
+        s.def = [](int) { return gvkDeviceIntegrated() > 0 ? HIRES_GPU_BUDGET_AUTO : 0; };
         s.unit = " ms";
         s.mine = false; // the device's
     }
@@ -461,9 +479,10 @@ std::vector<Spec>& table() {
                       "ordered compute. The ordered fallback uses about 24 MiB of GPU memory.")})
         .mine = false;
     static const char* const waits[] = {N_("Sleep between frames"), N_("Spin (steady clock)")};
-    add("vsync_wait", N_("VSync wait"), [](int) { return hwSpinWait() != 0 ? 1 : 0; },
+    add("vsync_wait", N_("CPU wait"), [](int) { return hwSpinWait() != 0 ? 1 : 0; },
         [](int, int v) { hwSetSpinWait(v); }, 0, waits)
-        .foundBy("v-sync, stutter, battery")
+        .foundBy("vsync wait, v-sync, stutter, battery")
+        .summarize(N_("Sleep saves power. Spin keeps one CPU core busy for steadier timing."))
         .describe({N_("Sleep rests the game thread until its next event, so the CPU may clock down between frames. Spin "
                       "keeps it busy-waiting: a steady CPU clock and vblanks delivered on time, with one core always busy "
                       "and more power used.")});
@@ -476,6 +495,7 @@ std::vector<Spec>& table() {
         },
         0)
         .foundBy("vsync, v-sync, stutter, judder, lag, input lag")
+        .summarize(N_("Matches the game and audio to a display near 59.83 Hz. Smoother motion may add input lag."))
         .describe({N_("On: when the display refreshes within Lock tolerance of the game's 59.83 Hz, the game runs "
                       "at the display's rate instead (at most 0.4%% faster or slower, its sound too) and each picture is "
                       "shown exactly once, with no repeated or dropped frame. Adds the FIFO queue's latency. Off by "
@@ -742,7 +762,7 @@ std::vector<Spec>& table() {
         .foundBy("subpixel geometry, wobble, wobbly, jitter")
         .def = [](int) { return hiresUpscale() != 1 ? 1 : 0; };
     add("perspective_textures", N_("Straight textures (perspective)"), [](int) { return hiresPerspective(); },
-        [](int, int v) { hiresSetPerspective(v); }, 1).inSimple()
+        [](int, int v) { hiresSetPerspective(v); }, 1)
         .foundBy("texture swim, warping, warped, wobbly textures")
         .describe({N_("Keeps floor and wall patterns from bending as the camera moves. Needs Steady 3D (subpixel).")});
     add("geometry_slivers", N_("Restore thin surfaces"), [](int) { return hiresSlivers(); },
@@ -816,34 +836,34 @@ std::vector<Spec>& table() {
     } preClasses[] = {
         {"pre_pixelate_3d", "pre_blur_3d", "pre_ps1_color_3d",
          N_("3D environments & models: Pixelate"), N_("3D environments & models: Blur"), N_("3D environments & models: PS1 colour"),
-         "3d, environment, scenery, gear, model, pixelate, blur, dither", PC_TEX_3D},
+         "3d, environment, scenery, gear, model", PC_TEX_3D},
         {"pre_pixelate_sprite", "pre_blur_sprite", "pre_ps1_color_sprite",
          N_("Field sprites: Pixelate"), N_("Field sprites: Blur"), N_("Field sprites: PS1 colour"),
-         "field, sprite, character, npc, pixelate, blur, dither", PC_TEX_SPRITE},
+         "field, sprite, character, npc", PC_TEX_SPRITE},
         {"pre_pixelate_battle_sprite", "pre_blur_battle_sprite", "pre_ps1_color_battle_sprite",
          N_("Battle sprites: Pixelate"), N_("Battle sprites: Blur"), N_("Battle sprites: PS1 colour"),
-         "battle, sprite, enemy, pixelate, blur, dither", PC_TEX_BATTLE_SPRITE},
+         "battle, sprite, enemy", PC_TEX_BATTLE_SPRITE},
         {"pre_pixelate_portrait", "pre_blur_portrait", "pre_ps1_color_portrait",
          N_("Dialogue portraits: Pixelate"), N_("Dialogue portraits: Blur"), N_("Dialogue portraits: PS1 colour"),
-         "dialogue, portrait, face, pixelate, blur, dither", PC_TEX_PORTRAIT},
+         "dialogue, portrait, face", PC_TEX_PORTRAIT},
         {"pre_pixelate_menu_portrait", "pre_blur_menu_portrait", "pre_ps1_color_menu_portrait",
          N_("Menu portraits: Pixelate"), N_("Menu portraits: Blur"), N_("Menu portraits: PS1 colour"),
-         "menu, portrait, face, pixelate, blur, dither", PC_TEX_MENU_PORTRAIT},
+         "menu, portrait, face", PC_TEX_MENU_PORTRAIT},
         {"pre_pixelate_battle_portrait", "pre_blur_battle_portrait", "pre_ps1_color_battle_portrait",
          N_("Battle portraits: Pixelate"), N_("Battle portraits: Blur"), N_("Battle portraits: PS1 colour"),
-         "battle, portrait, face, pixelate, blur, dither", PC_TEX_BATTLE_PORTRAIT},
+         "battle, portrait, face", PC_TEX_BATTLE_PORTRAIT},
         {"pre_pixelate_hud", "pre_blur_hud", "pre_ps1_color_hud",
          N_("HUD: Pixelate"), N_("HUD: Blur"), N_("HUD: PS1 colour"),
-         "hud, ui, frame, window, pixelate, blur, dither", PC_TEX_HUD},
+         "hud, ui, frame, window", PC_TEX_HUD},
         {"pre_pixelate_battle_hud", "pre_blur_battle_hud", "pre_ps1_color_battle_hud",
          N_("Battle HUD: Pixelate"), N_("Battle HUD: Blur"), N_("Battle HUD: PS1 colour"),
-         "battle, hud, ui, gauge, pixelate, blur, dither", PC_TEX_BATTLE_HUD},
+         "battle, hud, ui, gauge", PC_TEX_BATTLE_HUD},
         {"pre_pixelate_icon", "pre_blur_icon", "pre_ps1_color_icon",
          N_("Battle icons: Pixelate"), N_("Battle icons: Blur"), N_("Battle icons: PS1 colour"),
-         "battle, icon, cursor, pixelate, blur, dither", PC_TEX_ICON},
+         "battle, icon, cursor", PC_TEX_ICON},
         {"pre_pixelate_text", "pre_blur_text", "pre_ps1_color_text",
          N_("Text: Pixelate"), N_("Text: Blur"), N_("Text: PS1 colour"),
-         "font, letters, dialogue, pixelate, blur, dither", PC_TEX_TEXT},
+         "font, letters, dialogue", PC_TEX_TEXT},
     };
     for (const auto& c : preClasses) {
         add(c.pixKey, N_("Pixelate"), [](int kind) { return texturePrePixelate(kind); },
@@ -867,7 +887,7 @@ std::vector<Spec>& table() {
             .titled(c.ps1Title)
             .inSimple()
             .foundBy(c.words)
-            .describe({N_("Off keeps full colour; Subtle mixes half with PS1 15-bit RGB555; Authentic applies full RGB555 with 4x4 dither on shaded draws."),
+            .describe({N_("Off uses the Colour setting as is; Subtle mixes half with PS1 15-bit RGB555; Authentic applies full RGB555 with 4x4 dither on shaded draws."),
                        N_("Matches the element's active Pixelate grid and runs before Display > Shaders.")})
             .arg = c.kind;
     }
@@ -875,8 +895,8 @@ std::vector<Spec>& table() {
         [](int, int v) { textureSetPreEdgeSnap3d(v); }, 0)
         .inSimple()
         .foundBy("pixelate, 3d, polygon, edge, jagged, ps1, grid")
-        .describe({N_("Snaps diagonal 3D polygon edges to the 3D pixelation grid when 3D Pixelate uses Nearest (Crisp)."),
-                   N_("Lowers 3D scene rasterisation to the active grid (up to the display copy scale) and turns off 3D smooth edges / MSAA while active.")});
+        .describe({N_("Snaps diagonal 3D polygon edges to the 3D pixelation grid when 3D Pixelate is on and 3D Blur is Nearest (Crisp)."),
+                   N_("Lowers 3D scene rasterisation to the active grid (up to the display copy scale) and turns off Smooth edges (MSAA) while active.")});
     addText("present_shader", N_("Shader"),
             [] {
                 shaderChainEdit(0);
@@ -988,22 +1008,59 @@ std::vector<Spec>& table() {
         .titled(N_("Auto-scroll descriptions"))
         .describe({N_("Long descriptions in the message box scroll gently on their own after a brief pause. The "
                       "right stick and mouse wheel scroll them at any time.")});
-    static const char* const reopenNames[] = {N_("On the section list"), N_("Where it was left")};
-    add("menu_reopen", N_("Menu opens"), [](int) { return menuReopen() ? 1 : 0; },
-        [](int, int v) { setMenuReopen(v != 0); }, 1, reopenNames, 2)
-        .describe({N_("Where it was left: F1 opens on the section and the row it was closed on, until the game is quit. "
-                      "On the section list: it always opens on the list of sections.")});
-    add("menu_on_startup", N_("Startup menu"), [](int) { return settingsBool("menu_on_startup", 0) != 0 ? 1 : 0; },
+    add("menu_reopen", N_("Remember menu position"), [](int) { return menuReopen() ? 1 : 0; },
+        [](int, int v) { setMenuReopen(v != 0); }, 1)
+        .foundBy("menu opens, where it was left, section list")
+        .describe({N_("F1 returns to the last row until you quit the game. Turn off to open the section list.")});
+    add("interface_messages", N_("Interface messages"), [](int) { return settingsBool("interface_messages", 1); },
+        [](int, int v) {
+            keySet("interface_messages", v);
+            presentSetMessages(settingsBool("interface_messages", 1));
+        }, 1)
+        .inSimple()
+        .describe({N_("Show messages and hints in the corner while playing.")})
+        .mine = false;
+    static const char* const levels[] = {N_("Simple"), N_("Advanced")};
+    add("menu_mode", N_("Settings mode"), [](int) { return simpleSettings() ? 0 : 1; },
+        [](int, int v) { settingsSet("menu_mode", v ? "advanced" : "simple"); settingsSave(); },
+        1, levels).inSimple().rowOnly();
+    static const char* const shortcuts[] = {N_("Guide or both sticks"), N_("Guide button"), N_("Both stick clicks"),
+                                            N_("Button combo")};
+    static_assert(IM_COUNTOF(shortcuts) == PAD_MENU_COUNT);
+    add("menu_shortcut", N_("Menu shortcut"), [](int) { return padMenuShortcut(); },
+        [](int, int v) {
+            settingsDescribe("menu_shortcut", "menu_shortcut: 0 Guide or both sticks, 1 Guide, 2 both sticks, 3 custom pair");
+            keySet("menu_shortcut", v);
+        }, PAD_MENU_EITHER, shortcuts, PAD_MENU_COUNT)
+        .inSimple()
+        .describe({N_("Choose how to open settings on the controller. F1 always works.")})
+        .mine = false;
+    add("treasure_shortcut", N_("Treasure shortcut"), [](int) { return settingsBool("treasure_shortcut", 0); },
+        [](int, int v) {
+            settingsDescribe("treasure_shortcut", "treasure_shortcut: 1 lets Select+Cross show or hide the area's items");
+            keySet("treasure_shortcut", v);
+        }, 0).inSimple()
+        .foundBy("select+cross, item list, area items")
+        .describe({N_("On the field, press Select+Cross to show or hide this area's items. You can always open "
+                      "Extras > Reference > Treasure.")});
+    add("treasure_show_names", N_("Show unfound item names"),
+        [](int) { return settingsBool("treasure_show_names", 0); },
+        [](int, int v) {
+            settingsDescribe("treasure_show_names", "treasure_show_names: 1 reveals names before finding the items");
+            keySet("treasure_show_names", v);
+        }, 0).inSimple()
+        .foundBy("spoilers, hidden items")
+        .describe({N_("Treasure and the field list show ? until you find an item. Turn this on to see its name in advance.")})
+        .mine = false; // Keep the player's spoiler preference when loading any preset.
+    add("menu_on_startup", N_("Show setup at launch"), [](int) { return settingsBool("menu_on_startup", 0) != 0 ? 1 : 0; },
         [](int, int v) {
             settingsDescribe("menu_on_startup",
                              "menu_on_startup: 1 opens the pre-game menu before the game starts (0, default: launch straight in)");
             keySet("menu_on_startup", v != 0 ? 1 : 0);
         },
         0)
-        .titled(N_("Show menu on startup"))
-        .describe({N_("On: opens the pre-game menu (Presets, Settings, Discs, BIOS, Start) before booting the game, so "
-                      "engine and restart-only settings apply immediately. Off (default): starts straight into the game "
-                      "after first-run setup (--menu opens it for one run).")});
+        .foundBy("startup menu, show menu on startup, --menu")
+        .describe({N_("Show the pre-game menu on every launch.")});
     // The interface's language (ui_language): the player's, kept by Reset all and out of My setup.
     // (Their lists name each language in that language.)
     static const char languages[] = "german, spanish, french, italian, japanese, portuguese, russian, chinese";
@@ -1210,8 +1267,8 @@ std::vector<Spec>& table() {
     known("text_image1", N_("Text images"));
     known("text_image2", N_("Text images"));
     // Controls
-    // Controls: the player's own convention, as the first setup chose it (sections.cpp controlSchemeRow), like the
-    // bindings: no preset sets it, My setup does not keep it and Reset all leaves it. Each release keeps a setting
+    // The four full Enhanced setups select Circle to confirm. The other presets, My setup and
+    // Reset all leave the player's choice alone. Each release keeps a setting
     // of its own, which brings in the other's buttons: so the same two names, its own buttons first. The page draws
     // the running release's (sections.cpp controlsSection).
     static const char* const schemesUs[] = {N_("US: Cross confirms"), N_("Japanese: Circle confirms")};
@@ -1374,11 +1431,13 @@ std::vector<Spec>& table() {
         [](int, int v) { photoModeSet(v); }, 0).inSimple()
         .foundBy("picture, screenshot")
 #ifdef __ANDROID__
+        .summarize(N_("Tap Photo or press Select + Circle to pause and take a picture. Photos go to the gallery."))
         .describe({N_("Tap Photo in the touch pad's top row, or press Select + Circle together on a gamepad: the game "
                       "stands still, text windows and menus go, and the camera is yours. Pictures go to the gallery. "
                       "In the Original engine the camera turns only as the game's own does. Not in movies, menus and "
                       "online play. While it is on, Select does its own job as you let it go.")});
 #else
+        .summarize(N_("Press P or Select + Circle to pause and hide the menus. Confirm saves a photo. Cancel resumes play."))
         .describe({N_("Press P, or Select + Circle together on a gamepad: the game stands still, text windows and menus "
                       "go, and the camera is yours. The confirm button saves the picture in your pictures folder, the "
                       "cancel button goes back to the same moment. In the Original engine the camera turns only as the "
@@ -1464,6 +1523,7 @@ std::vector<Spec>& table() {
                       "and audio stay at normal speed. Off: the original timing.")});
     add("ps1_frame_rate", N_("PS1 frame rate"), [](int) { return ps1timeFrameRateOn() != 0 ? 1 : 0; },
         [](int, int v) { ps1timeSetFrameRate(v); }, 0)
+        .summarize(N_("Recreates PS1 frame drops at normal game speed. Unavailable online or with speed boosts."))
         .describe({N_("Draws heavy scenes as slowly as the PS1 did: each picture takes the vblanks the console's CPU "
                       "needed for it, from a model of its time (an idle Gear battle shows a new picture every third "
                       "vblank). The game keeps its speed. Original engine only; Speedup, Battle speed, Field speed and "
@@ -1473,6 +1533,7 @@ std::vector<Spec>& table() {
     add("battle_speed", N_("Battle speed"), [](int) { return battleSpeedChosen(); },
         [](int, int v) { battleSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues).inSimple()
         .foundBy("fast forward, turbo")
+        .summarize(N_("Tab or Select + R2 cycles battle speed. Menus and dialogue stay at 1x. Off disables the shortcut."))
         .describe({N_("Character and Gear battles at 2x or 4x: the game runs that many of its own frames per picture, so "
                       "turns, damage and every random roll come as at 1x, only sooner. Music keeps its tempo; sound "
                       "effects keep their pitch. Menus, target selection, dialogue and the first moments of each attack "
@@ -1483,6 +1544,7 @@ std::vector<Spec>& table() {
     add("field_speed", N_("Field speed"), [](int) { return fieldSpeedChosen(); },
         [](int, int v) { fieldSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues).inSimple()
         .foundBy("fast forward, turbo")
+        .summarize(N_("Tab or Select + R2 speeds up travel, scenes and dialogue. Menus, movies and battles keep their own speed."))
         .describe({N_("The field and the world map at 2x or 4x, their scenes and dialogue included: the game runs that "
                       "many of its own frames per picture. Menus, movies and battles keep their own speed (Battle speed "
                       "is the battles'). On the field and the world map, Tab (or Select + R2 together on a "
@@ -1497,6 +1559,7 @@ std::vector<Spec>& table() {
     known("speed_key", N_("Game speed toggle"));
     add("speedup_transitions", N_("Speedup transitions"), [](int) { return transitionSpeedChosen() != 0 ? 1 : 0; },
         [](int, int v) { transitionSpeedSetChosen(v); }, 0)
+        .summarize(N_("Speeds up menu transitions, room changes and battle intros by 4x. Music stays at normal speed."))
         .describe({N_("Opening the main menu from the field or the world map and closing it, going from room to room on "
                       "the field, and the way into a battle (the wait after an encounter, the shatter and the battle's "
                       "loading), at 4x: the fades, the loads and the animations pass in a quarter of the time (with "
@@ -1505,12 +1568,14 @@ std::vector<Spec>& table() {
                       "other screen keep their speed; music keeps its tempo. Off: the original transitions.")});
     add("dialogue_backlog", N_("Dialogue backlog"), [](int) { return backlogChosen() != 0 ? 1 : 0; },
         [](int, int v) { backlogSetChosen(v); }, 0).inSimple()
+        .summarize(N_("H or Select + Square opens recent dialogue and captions. Triangle switches languages in the log."))
         .describe({N_("Keeps the text the game shows (the field's and the world map's windows, a battle's story lines and "
                       "a movie's captions), so a line passed too soon can be read again: H, or Select + Square together "
                       "on a gamepad, opens it over the paused game, in the game's own window and letters. Up and Down "
                       "scroll, L1 and R1 a page; the cancel button, H or Select + Square closes it. While it is on, "
                       "Select on the field, the world map and in battles does its own job as you let it go, and nothing "
-                      "when pressed with Square or a shoulder button. Off: nothing is kept.")});
+                      "when pressed with Square or a shoulder button. Off: nothing is kept."),
+                   N_("The log opens in your configured language. Press Triangle to switch languages in the log only.")});
     static const char* const hz60[] = {N_("Off: 30 frames per second"), N_("On: 60 frames per second")};
     add("field60", N_("60 Hz fields"), [](int) { return pcGameplayField60(); },
         [](int, int v) { pcGameplaySetField60(v); }, 0, hz60).inSimple()
@@ -1565,8 +1630,8 @@ std::vector<Spec>& table() {
                       "rate. VRR depends on your display and desktop.")});
     add("original_bug_fixes", N_("Original-game bug fixes"), [](int) { return pcGameplayOriginalBugFixes(); },
         [](int, int v) { pcGameplaySetOriginalBugFixes(v); }, 0).inSimple()
-        .describe({N_("Mends mistakes of the original game in its shops, menus, portraits, battles and field sounds. "
-                      "Off: exactly as on the PlayStation."),
+        .summarize(N_("Mends mistakes of the original game in its shops, menus, portraits, battles and field sounds."))
+        .describe({N_("Mends mistakes of the original game in its shops, menus, portraits, battles and field sounds."),
                    N_("Fixes Gear-shop Ether amp, Billy's ammo elements on equipment/status refresh, Billy's item shop "
                       "attack preview, missing/stray portrait pixels on the next portrait load, Def UP, a name's "
                       "final 's' (US), the shop's Buy/Sell/Exit arrow (US), MP for EP in the party menu, field sound "
@@ -1588,9 +1653,6 @@ std::vector<Spec>& table() {
         .describe({N_("Where Perfect Works' own program does not do what its documents describe, plays it as they "
                       "describe. Off: as Perfect Works ships.")})
         .rowOnly();
-    add("deus_camera_fix", N_("Boss camera fix"), [](int) { return pcGameplayDeusCameraFix(); },
-        [](int, int v) { pcGameplaySetDeusCameraFix(v); }, 1)
-        .describe({N_("Prevents a camera stall during one late-game boss attack.")});
     add("uninterrupted_combos", N_("Uninterrupted combos"), [](int) { return pcGameplayUninterruptedCombos(); },
         [](int, int v) { pcGameplaySetUninterruptedCombos(v); }, 0).inSimple()
         .describe({N_("A Combo's deathblows follow one another without a break: no charge-up pose before each one after "
@@ -1650,6 +1712,7 @@ std::vector<Spec>& table() {
     static const char* const enemyInfo[] = {N_("Off"), N_("Always"), N_("HP once beaten")};
     add("enemy_info", N_("Enemy info"), [](int) { return pcGameplayEnemyInfoMode(); },
         [](int, int v) { pcGameplaySetEnemyInfoMode(v); }, 0, enemyInfo, 3).inSimple()
+        .summarize(N_("Tap Select to see enemy HP and status. When targeting, only the selected enemy appears."))
         .describe({N_("Select, pressed and released on its own, opens and closes a window at the bottom center of the "
                       "battle with each enemy's name, HP and active statuses, named as the game names them; while you "
                       "choose a target, only the enemy under the cursor. Hidden enemies are not listed; weaknesses stay "
@@ -1720,7 +1783,7 @@ std::vector<Spec>& table() {
                       "for you.")});
     add("chest_messages", N_("Chest item messages"), [](int) { return pcGameplayChestMessages(); },
         [](int, int v) { pcGameplaySetChestMessages(v); }, 1).inSimple()
-        .foundBy("treasure, chest notifications, loot, pickup")
+        .foundBy("chest notifications, loot, pickup")
         .describe({N_("Show what you found in the game's dialogue window. Turn this off to collect items from chests "
                       "without pressing confirm. You'll still see a warning if your inventory is full.")});
     // Saves
@@ -1748,16 +1811,17 @@ std::vector<Spec>& table() {
         },
         [](int, int v) { rewindSetSeconds(v); }, 30, secondNames, 4, secondValues)
         .describe({N_("The seconds of play rewind keeps (with Rewind on). 30 s by default.")});
-    static const char* const intervalNames[] = {"1", "2", "4"};
+    static const char* const smoothness[] = {N_("Smoothest"), N_("Balanced"), N_("Best performance")};
     static const int intervalValues[] = {1, 2, 4};
-    add("rewind_interval", N_("Capture every N frames"),
+    add("rewind_interval", N_("Rewind smoothness"),
         [](int) {
             RewindStats s;
             rewindStats(&s);
             return s.interval;
         },
-        [](int, int v) { rewindSetInterval(v); }, 2, intervalNames, 3, intervalValues)
-        .describe({N_("A capture every N frames: 1 goes back most smoothly, 4 costs least. 2 by default.")});
+        [](int, int v) { rewindSetInterval(v); }, 2, smoothness, 3, intervalValues)
+        .foundBy("capture every n frames, rewind interval")
+        .describe({N_("Capture every 1, 2 or 4 frames. More frequent captures make rewind smoother but use more CPU.")});
     add("rewind_budget", N_("Rewind memory"),
         [](int) {
             RewindStats s;
@@ -1767,15 +1831,15 @@ std::vector<Spec>& table() {
         [](int, int v) { rewindSetBudget(v); }, 256, budgetNames, 4, budgetValues)
         .describe({N_("The memory rewind takes at most: when it is full, the oldest captures go first. 256 MB by "
                       "default.")});
+    static const char* const threadCounts[] = {"1", "2", "4"};
     add("rewind_lanes", N_("Compare threads"),
         [](int) {
             RewindStats s;
             rewindStats(&s);
             return s.lanes;
         },
-        [](int, int v) { rewindSetLanes(v); }, 4, intervalNames, 3, intervalValues)
-        .describe({N_("Threads comparing the game's memory at a capture (the game's own thread one of them): more "
-                      "make a capture shorter on a CPU with cores to spare. 4 by default.")})
+        [](int, int v) { rewindSetLanes(v); }, 4, threadCounts, 3, intervalValues)
+        .describe({N_("More threads can speed up rewind captures on CPUs with spare cores.")})
         .mine = false;
     // The memory cards in the slots and the discs (images chosen; Memory cards, System > Discs and BIOS).
     known("card1", N_("Image"));
@@ -1800,14 +1864,15 @@ std::vector<Spec>& table() {
         0)
         .describe({N_("While the window is minimised the game waits as while this menu is open: its clock stands still "
                       "and the sound fades out and back. A handheld's suspend and an app switch always pause it.")});
-    // The update check (updates.cpp, a build with the updater): the player's choice of contact, which
-    // Reset all and My setup leave; and the version skipped.
-#ifdef XG_UPDATER
+    // The player's choice of contact is independent of presets and Reset all.
+    // Only releases with the updater can act on the preference.
     static const char* const updateNames[] = {N_("Ask at the next start"), N_("Once a day"), N_("Never")};
     add("update_check", N_("Check for updates"), [](int) { return (int)updateSetting(); },
         [](int, int v) {
             updateSetSetting((UpdateSetting)v);
+#ifdef XG_UPDATER
             if (v == UPDATE_ON) updateStart(0); // due at once when never checked (or a day ago)
+#endif
         },
         UPDATE_ASK, updateNames, 3).inSimple()
         .describe({N_("Once a day at most, the game asks GitHub for the latest release's update file and its signature "
@@ -1815,14 +1880,12 @@ std::vector<Spec>& table() {
                       "nothing about you is sent. A new version shows here and in a corner note. Ask: the question "
                       "before the game, at the next start.")})
         .rowOnly();
-#else
-    known("update_check", N_("Check for updates")).inSimple();
-#endif
     known("update_skip", N_("New version")).inSimple();
-    // Achievements (achievements.cpp): casual mode only, off by default and off in every preset.
+    // Achievements (achievements.cpp): casual mode only, off by default. The player's account, not a look: no preset
+    // sets it, nor My setup, so the preset chosen stays the active one with it on.
     static const char* const achievementNames[] = {N_("Off"), N_("Casual")};
     add("achievements", N_("Achievements"), [](int) { return achievementsSetting(); },
-        [](int, int v) { achievementsSetSetting(v); }, 0, achievementNames, 2).inSimple()
+        [](int, int v) { achievementsSetSetting(v); }, 0, achievementNames, 2).inSimple().notInPresets()
         .describe({N_("Earn this game's achievements on your RetroAchievements account (retroachievements.org) "
                       "in its casual mode. Off: nothing is sent. Casual: the game sends your user name and "
                       "sign-in key, which disc you play, what you earn and when, how long you play and roughly "
@@ -1929,17 +1992,22 @@ struct Page {
     bool rowChanged;
     bool aligned;     // the row's controls are in a group: right-aligned to the pane's edge
     bool rowLeft;     // this row starts at the column's left edge even when single-line (paths, boxes, plainValue)
-    bool fullRow;     // fullWidth() opened a 1-column table for this row (closed on emitTail)
+    bool fullRow;     // underLabel() opened a 1-column table for this row (closed on emitTail)
     PathCols pathCols; // page/group column widths for pathLine()
     ImGuiID alignId;
     float alignAvail; // full right-column width for this row (invalidates stale rowWidths on resize)
     float alignShift; // x shift applied this frame (0 on an unshifted measurement pass)
+    ImVec2 labelEnd;  // the lower right corner of the row's label
+    float controlX;   // where a line of its controls starts
+    bool reached;     // one of them starts left of that, over what the label leaves free (reachLeft)
     std::string rowLabel;
     std::vector<const Spec*> rowSpecs;
     int changedInGroup;
     std::string submenu;         // submenu currently being traversed (empty at root)
     std::string submenuLabel;
     std::string activeSubmenu;   // submenu open in this section (MODE_NORMAL)
+    bool visitedSubmenu;         // the open category still offers this submenu
+    std::string extrasTarget;    // current viewer, also for Only changed without an index
     bool inActiveSubmenu;        // currently inside activeSubmenu's body
     bool activeSubmenuSimple;    // that submenu says SIMPLE (Simple settings draw its plain() blocks)
     bool headingPending;         // a part's heading, or in Simple settings the group's, waits for its first shown row
@@ -1953,6 +2021,7 @@ struct RowRecord {
     float labelX; // where the label starts: the cursor's pointer goes left of it
     std::vector<const Spec*> specs;
     bool plain = false; // not a row: a plain() block's start (no label to point at)
+    float controlY = -FLT_MAX; // where its control's line starts, when that is under the label's
     float endY = FLT_MAX; // a Search heading can end the row before the next row starts
 };
 std::vector<RowRecord> rowsNow;
@@ -1974,13 +2043,12 @@ std::map<ImGuiID, bool> rowNoAlign;
 
 // The Search page's index: each row's words.
 struct Entry {
-    int section;
+    int section = -1;
     std::string submenu, submenuLabel, group, label, text, keys, part;
     std::string about;  // what its help box says (text has every value's lines)
     std::string values; // its values' names: the table's, or the page's own list (offers)
     std::string hidden; // its settings' Spec::searched
     std::string wish;   // the words of the wish it grants
-    std::string extrasTarget; // EXTRAS search entry target id ("jukebox", "gallery", ...)
     bool ownValues = false;
     // For matchOf, in lower case: the label and group, the keys, values, hidden words and wish, all the text.
     std::string lowName, lowKeys, lowValues, lowHidden, lowWish, lowText;
@@ -2037,6 +2105,7 @@ struct SearchTestRowLayout {
     float paneLeft = 0, paneRight = 0;
     float paneTop = 0, paneBottom = 0;
     float colLeft = 0, colRight = 0;
+    float reachLeft = FLT_MAX; // where a drop-down wider than the column starts
     float fullLeft = 0, fullRight = 0;
     float fullRowY = FLT_MAX;
     bool stacked = false;
@@ -2198,7 +2267,7 @@ std::string submenuKey(int section, const std::string& id) {
 
 bool hiddenBySubmenu() {
     if (mode != MODE_NORMAL) return false;
-    if (pg.categories) return pg.activeCategory.empty() || pg.group != pg.activeCategory;
+    if (pg.categories && (pg.activeCategory.empty() || pg.group != pg.activeCategory)) return true;
     return !pg.activeSubmenu.empty() && !pg.inActiveSubmenu;
 }
 
@@ -2207,8 +2276,40 @@ static float fontScaleUp() {
     return fs > 1.0f ? fs : 1.0f;
 }
 
-static void fitRowWidth(float) {
-    fullWidth();
+// From here on column 1 is drawn over what the label (ending at `labelEnd`) leaves free of its own column too.
+static void pushReach(float labelEnd) {
+    const ImGuiWindow* win = ImGui::GetCurrentWindow(); // (the column's own clip starts at the column)
+    ImGui::PushClipRect(ImVec2(std::max(labelEnd, win->InnerClipRect.Min.x), win->ClipRect.Min.y), win->ClipRect.Max,
+                        false);
+}
+
+// A value wider than its column stays on its label's line where the label leaves it the room: it starts further
+// left. The width it has then, or 0 without that room (or behind another control).
+static float reachLeft(float need) {
+    if (!pg.aligned || indexing()) return 0.0f;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    if (fabsf(at.x - pg.controlX) > 0.5f) return 0.0f;
+    const float right = pg.controlX - pg.alignShift + pg.alignAvail;
+    const float left = floorf(right - ceilf(need));
+    if (left < pg.labelEnd.x + ImGui::GetStyle().ItemSpacing.x) return 0.0f;
+    if (!pg.reached) pushReach(pg.labelEnd.x); // (until endAligned)
+    pg.reached = true;
+    ImGui::SetCursorScreenPos(ImVec2(left, at.y));
+#ifdef XG_UI_SEARCH_TEST
+    if (searchTestCaptureRows && searchTestCurRow.active)
+        searchTestCurRow.reachLeft = std::min(searchTestCurRow.reachLeft, left);
+#endif
+    return right - left;
+}
+
+static void underLabel();
+
+// Room for a drop-down or slider that needs more than its column (skin::setRowFit): the width it has now.
+static float fitRowWidth(float need, bool steady) {
+    const float reach = steady ? 0.0f : reachLeft(need);
+    if (reach > 0.0f) return reach;
+    underLabel();
+    return skin::valueWidth();
 }
 
 static float maxWordWidth(const char* text) {
@@ -2295,7 +2396,15 @@ void closeTable(bool keepGroupId = false) {
     if (!keepGroupId) pg.groupTableId = 0;
 }
 
-static bool openFullTable() {
+// The next table starts right below `under`, where a row's label ends, not below the row's whole height: its value
+// stands nearer to it than to the next row's.
+static void startUnder(float under) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(at.x, std::min(at.y, under + ImGui::GetStyle().ItemSpacing.y)));
+}
+
+// `under`: what of the row is above it ends there (0: nothing is).
+static bool openFullTable(float under = 0.0f) {
     closeTable(true);
     if (pg.stacked || indexing()) return pg.tableOpen;
     if (pg.groupTableId == 0) {
@@ -2303,6 +2412,7 @@ static bool openFullTable() {
         snprintf(rid, sizeof rid, "##rows%d", pg.tables++);
         pg.groupTableId = ImGui::GetID(rid);
     }
+    if (under > 0.0f) startUnder(under);
     // A 1-column table keeps left and right CellPadding matching the surrounding 2-column rows,
     // so stacked boxes start directly under column 0's labels and end at column 1's right edge.
     char id[32];
@@ -2328,6 +2438,8 @@ static bool openFullTable() {
 void endAligned() {
     if (!pg.aligned) return;
     pg.aligned = false;
+    if (pg.reached) ImGui::PopClipRect();
+    pg.reached = false;
     ImGui::EndGroup();
     skin::setRowAvail(0.0f);
     skin::setRowFit(nullptr);
@@ -2340,6 +2452,44 @@ void endAligned() {
         rowNoAlign[pg.alignId] = true;
     } else {
         rowNoAlign.erase(pg.alignId);
+    }
+}
+
+// The row's controls go on a line of their own under its label, as wide as the page's rows.
+static void underLabel() {
+    if (!pg.active || !pg.tail || pg.fullRow) return; // (no row shown, or already there)
+#ifdef XG_UI_SEARCH_TEST
+    if (searchTestCaptureRows && searchTestCurRow.active) searchTestScanDrawList();
+#endif
+    // Preserve any PushID() scopes opened inside the row before switching tables.
+    ImGuiWindow* idWin = GImGui != nullptr ? GImGui->CurrentWindow : nullptr;
+    ImVector<ImGuiID> savedIds;
+    if (idWin != nullptr && pg.tableOpen && pg.tableIdDepth > 0 && idWin->IDStack.Size > pg.tableIdDepth) {
+        const int extra = idWin->IDStack.Size - pg.tableIdDepth;
+        savedIds.resize(extra);
+        for (int i = 0; i < extra; ++i) savedIds[i] = idWin->IDStack[pg.tableIdDepth + i];
+        idWin->IDStack.resize(pg.tableIdDepth);
+    }
+    float under = 0.0f;
+    if (pg.aligned) {
+        endAligned(); // its lines (the tail's too) still the row's
+        under = std::max(pg.labelEnd.y, ImGui::GetItemRectMax().y);
+    }
+    if (openFullTable(under)) {
+        rowsNow.back().controlY = ImGui::GetCursorScreenPos().y;
+#ifdef XG_UI_SEARCH_TEST
+        if (searchTestCaptureRows && searchTestCurRow.active) {
+            ImGuiWindow* win = ImGui::GetCurrentWindow();
+            searchTestCurRow.fullRow = true;
+            searchTestCurRow.fullLeft = ImGui::GetCursorScreenPos().x;
+            searchTestCurRow.fullRight = searchTestCurRow.fullLeft + ImGui::GetContentRegionAvail().x;
+            searchTestCurRow.fullRowY = ImGui::GetCursorScreenPos().y;
+            searchTestCurRow.idxStart = win->DrawList->IdxBuffer.Size;
+        }
+#endif
+    }
+    if (idWin != nullptr) {
+        for (int i = 0; i < savedIds.Size; ++i) idWin->IDStack.push_back(savedIds[i]);
     }
 }
 
@@ -2356,6 +2506,7 @@ void emitTail() {
 #endif
     endAligned();
     if (pg.fullRow) {
+        ImGui::Dummy(ImVec2(0, 0)); // (a gap: the next label further from this value than its own is)
         closeTable(true);
         pg.fullRow = false;
     }
@@ -2401,6 +2552,8 @@ void lowerWords(Entry& e) {
     const char *label = e.label.c_str(), *group = e.group.c_str();
     e.lowName = std::string(tr(label)) + "\n" + l10nPlain(label) + "\n" + tr(group) + "\n" + l10nPlain(group) +
                 "\n" + tr(e.part.c_str()) + "\n" + l10nPlain(e.part.c_str());
+    if (e.section == EXTRAS) e.lowName += std::string("\nExtras\n") + tr(sectionNames[EXTRAS]);
+    if (!e.submenuLabel.empty()) e.lowName += "\n" + e.submenuLabel + "\n" + tr(e.submenuLabel.c_str());
     e.lowKeys = e.keys;
     e.lowValues = e.values;
     e.lowHidden = e.hidden;
@@ -2477,9 +2630,11 @@ const Entry* entryOf(const char* key) {
 std::string placeOf(int section, const std::string& submenuLabel, const std::string& group,
                     const std::string& part = std::string()) {
     std::string place = tr(sectionNames[section]);
-    if (!submenuLabel.empty()) place = place + " > " + tr(submenuLabel.c_str());
+    bool nested = !submenuLabel.empty() && categoryPage(section);
+    if (!submenuLabel.empty() && !nested) place = place + " > " + tr(submenuLabel.c_str());
     if (!group.empty() && group != submenuLabel && group != sectionNames[section]) // (named as its page: titleGroup)
         place = place + " > " + tr(group.c_str());
+    if (nested) place = place + " > " + tr(submenuLabel.c_str());
     if (!part.empty()) place = place + " > " + tr(part.c_str());
     return place;
 }
@@ -2561,6 +2716,13 @@ void resultHeading(const char* label, const std::string& extrasTarget = std::str
     blockBegun = false;
     ImGui::PushID(heading.c_str());
     ImGui::PushStyleColor(ImGuiCol_Text, skin::textHint);
+    // Nested paths can exceed the pane, especially with a large menu font.
+    const float width = ImGui::GetContentRegionAvail().x;
+    if (ImGui::CalcTextSize(heading.c_str()).x > width) {
+        char wrapped[1024];
+        wrapText(heading.c_str(), width, wrapped, sizeof wrapped);
+        heading = wrapped;
+    }
     if (skin::selectable(heading.c_str(), false))
         jumpTo(pg.section, pg.submenu, pg.submenuLabel, pg.group, label, pg.part, extrasTarget);
     ImGui::PopStyleColor();
@@ -2618,7 +2780,8 @@ void filterSimple(bool simple) { simpleFilter = simple; }
 // The submenus that said SIMPLE (submenuKey), as their root rows were drawn: one open when
 // Simple settings come on stays open only if it is one of them.
 static std::set<std::string> simpleSubmenus;
-static std::set<std::string> knownSubmenus; // every beginSubmenu()'s (a category is none of them)
+// The parent category, or "" for a submenu directly off the section.
+static std::map<std::string, std::string> knownSubmenus;
 
 // Simple settings show a row that says SIMPLE, or whose setting (its first key) the table marks.
 static bool simpleRow(const char* keys, int flags) {
@@ -2658,6 +2821,7 @@ void beginPage(const char* id, int section, bool stacked) {
     pg.tables = 0;
     pg.splitTables = 0;
     pg.group.clear();
+    pg.extrasTarget.clear();
     pg.groupFlags = 0;
     pg.groupOpen = true;
     pg.part.clear();
@@ -2665,6 +2829,7 @@ void beginPage(const char* id, int section, bool stacked) {
     pg.tail = false;
     pg.rowChanged = false;
     pg.aligned = false;
+    pg.reached = false;
     pg.rowLeft = false;
     pg.fullRow = false;
     pg.pathCols = {};
@@ -2678,6 +2843,7 @@ void beginPage(const char* id, int section, bool stacked) {
         !simpleSubmenus.count(submenuKey(section, sectionSubmenu[section])))
         clearSubmenu(section);
     pg.activeSubmenu = mode == MODE_NORMAL ? sectionSubmenu[section] : std::string();
+    pg.visitedSubmenu = false;
     pg.inActiveSubmenu = false;
     pg.activeSubmenuSimple = false;
     pg.headingPending = false;
@@ -2696,13 +2862,18 @@ static std::map<int, std::vector<Category>> lastCategories;
 void categories() {
     pg.categories = true;
     categorySections.insert(pg.section);
-    // The menu's submenu of this section is the category open.
-    pg.activeCategory = pg.activeSubmenu;
-    pg.activeSubmenu.clear();
+    const auto parent = knownSubmenus.find(submenuKey(pg.section, pg.activeSubmenu));
+    if (parent != knownSubmenus.end() && !parent->second.empty()) {
+        pg.activeCategory = parent->second;
+    } else {
+        pg.activeCategory = pg.activeSubmenu;
+        pg.activeSubmenu.clear();
+    }
 }
 
 bool inCategory(int section) {
-    return categorySections.count(section) && inSubmenu(section);
+    return categorySections.count(section) && inSubmenu(section) &&
+           !knownSubmenus.count(submenuKey(section, sectionSubmenu[section]));
 }
 
 bool categoryPage(int section) {
@@ -2824,6 +2995,7 @@ void endPage() {
             bool any = false;
             for (const Category& c : pg.cats) any |= c.id == pg.activeCategory && c.rows > 0;
             if (!any) clearSubmenu(pg.section);
+            else if (!pg.activeSubmenu.empty() && !pg.visitedSubmenu) popSubmenu(pg.section);
         }
     }
     pg.active = false;
@@ -2919,7 +3091,7 @@ float resetReserve() {
 bool beginSubmenu(const char* id, const char* label, const char* summary, const char* about, int flags) {
     emitTail();
     if (!pg.active) return true;
-    knownSubmenus.insert(submenuKey(pg.section, id));
+    knownSubmenus[submenuKey(pg.section, id)] = pg.categories ? pg.group : "";
     if (flags & SIMPLE) simpleSubmenus.insert(submenuKey(pg.section, id));
     if (simpleFilter && !(flags & SIMPLE)) return false;
     if (mode != MODE_NORMAL) {
@@ -2928,8 +3100,10 @@ bool beginSubmenu(const char* id, const char* label, const char* summary, const 
         pg.changedInSubmenu = 0;
         return true;
     }
+    if (pg.categories && pg.activeCategory != pg.group) return false;
     if (!pg.activeSubmenu.empty()) {
         if (pg.activeSubmenu != id) return false;
+        pg.visitedSubmenu = true;
         sectionSubmenuLabel[pg.section] = label;
         closeTable();
         pg.submenu = id;
@@ -2967,7 +3141,8 @@ bool beginSubmenu(const char* id, const char* label, const char* summary, const 
         ImGui::TextUnformatted(labelText);
     }
     skin::popOptionText();
-    const float labelEndY = std::max(ImGui::GetItemRectMax().y, rowStart.y + skin::rowHeight());
+    const ImVec2 labelEnd = ImGui::GetItemRectMax();
+    const float labelEndY = std::max(labelEnd.y, rowStart.y + skin::rowHeight());
     float rowRightX = rowStart.x + col0Width;
     if (!pg.stacked) {
         ImGui::TableSetColumnIndex(1);
@@ -2985,12 +3160,19 @@ bool beginSubmenu(const char* id, const char* label, const char* summary, const 
     } else {
         snprintf(right, sizeof right, "%s  >", tr("Open"));
     }
-    bool stackedSub = false;
+    bool stackedSub = false, reaches = false;
     const float rightW = ImGui::CalcTextSize(right).x;
     if (!pg.stacked) {
         const float col1Avail = ImGui::GetContentRegionAvail().x;
-        if (col1Avail > 0.0f && rightW > col1Avail) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float left = at.x + floorf(col1Avail - rightW);
+        if (col1Avail > 0.0f && rightW > col1Avail && left >= labelEnd.x + ImGui::GetStyle().ItemSpacing.x) {
+            pushReach(labelEnd.x); // on the label's line, as a row's wide value (reachLeft)
+            ImGui::SetCursorScreenPos(ImVec2(left, at.y));
+            reaches = true;
+        } else if (col1Avail > 0.0f && rightW > col1Avail) {
             closeTable(true);
+            startUnder(labelEnd.y);
             char fid[32];
             snprintf(fid, sizeof fid, "##full%d", pg.splitTables++);
             pg.tableOpen = ImGui::BeginTable(fid, 1, ImGuiTableFlags_SizingStretchSame);
@@ -3019,12 +3201,18 @@ bool beginSubmenu(const char* id, const char* label, const char* summary, const 
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+    if (mode != MODE_INDEX && ImGui::GetCursorScreenPos().y > rowStart.y + 1.0f)
+        rowsNow.back().controlY = ImGui::GetCursorScreenPos().y; // (under its label: the pointer stays there)
     bool entered = ImGui::Selectable(right, false, 0, ImGui::CalcTextSize(right));
     ImGui::PopStyleColor(3);
     skin::popOptionText();
     ImGui::PopID();
+    if (reaches) ImGui::PopClipRect();
     const float rowEndY = std::max(labelEndY, ImGui::GetItemRectMax().y);
-    if (stackedSub) closeTable(true);
+    if (stackedSub) {
+        ImGui::Dummy(ImVec2(0, 0)); // (emitTail's gap)
+        closeTable(true);
+    }
     if (!entered && rowRightX > rowStart.x &&
         touchRowTapped(subRowId, ImRect(rowStart.x, rowStart.y, rowRightX, rowEndY))) {
         entered = true;
@@ -3074,12 +3262,15 @@ bool popSubmenu(int section) {
     auto it = sectionSubmenu.find(section);
     if (it == sectionSubmenu.end() || it->second.empty()) return false;
     returnSubmenu[section] = it->second;
-    it->second.clear();
-    sectionSubmenuLabel[section].clear();
+    const auto parent = knownSubmenus.find(submenuKey(section, it->second));
+    it->second = parent == knownSubmenus.end() ? "" : parent->second;
+    sectionSubmenuLabel[section] = it->second;
+    if (jump.section == section) jump = {};
     return true;
 }
 
 void clearSubmenu(int section) {
+    if (jump.section == section && !(section == EXTRAS && jump.scroll)) jump = {};
     sectionSubmenu.erase(section);
     sectionSubmenuLabel.erase(section);
     returnSubmenu.erase(section);
@@ -3199,6 +3390,7 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
         // it: searchable even when this pass cannot open the row's table (the menu drawn transparent
         // as it fades in), and read from the table alone, so no row's body runs for it (xg-lnkr).
         for (const Spec* s : specs) {
+            if (s->brief) noteLine(e.text, hintText(tr(s->brief)).c_str());
             for (const char* text : s->about) noteLine(e.text, hintText(tr(text)).c_str());
             for (int i = 0; s->hints != nullptr && i < s->count; i++) noteLine(e.text, hintText(tr(s->hints[i])).c_str());
             for (int i = 0; s->names != nullptr && i < s->count; i++) noteValue(e, s->names[i]);
@@ -3217,12 +3409,23 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
         if (shown && match == DESCRIPTION_MATCH) described |= 1u << pg.section;
         if (shown && (match == DESCRIPTION_MATCH) != inDescriptions) shown = false; // among the other results
         if (shown) {
-            const std::string target = entry != nullptr ? entry->extrasTarget : std::string();
+            const std::string& target = pg.extrasTarget;
             matches++;
 #ifdef XG_UI_SEARCH_TEST
             searchTestMatches.push_back({true, pg.section, pg.submenu, pg.submenuLabel, pg.group, label, pg.part, target});
 #endif
-            if (!firstMatch.set)
+            // Enter on a viewer's name still opens that viewer when a shortcut
+            // setting (Treasure shortcut, for example) also matches earlier.
+            bool exactViewer = false;
+            if (!target.empty() && !allTerms.empty()) {
+                std::string name = tr(label);
+                lower(name);
+                exactViewer = allTerms == name || allTerms == target;
+                const size_t slash = target.find('/');
+                if (slash != std::string::npos && allTerms == target.substr(0, slash) + " " + name)
+                    exactViewer = true;
+            }
+            if (!firstMatch.set || exactViewer)
                 firstMatch = {true, pg.section, pg.submenu, pg.submenuLabel, pg.group, label, pg.part, target};
             resultHeading(label, target);
         }
@@ -3276,6 +3479,7 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
     const ImVec2 labelStart = ImGui::GetCursorScreenPos();
     const float col0Width = ImGui::GetContentRegionAvail().x;
     float labelEndY = labelStart.y + skin::rowHeight();
+    pg.labelEnd = ImVec2(labelStart.x - ImGui::GetStyle().ItemSpacing.x, labelStart.y); // (none: all of its column is free)
     if (!nameless) {
         if (!pg.stacked && !pg.fullRow) ImGui::AlignTextToFramePadding();
         skin::pushOptionText(focused);
@@ -3286,7 +3490,8 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
             ImGui::TextUnformatted(labelText);
         }
         skin::popOptionText();
-        labelEndY = std::max(labelEndY, ImGui::GetItemRectMax().y);
+        pg.labelEnd = ImGui::GetItemRectMax();
+        labelEndY = std::max(labelEndY, pg.labelEnd.y);
     }
     const bool labelTapped = !nameless && GImGui != nullptr && col0Width > 0.0f &&
                              touchRowTapped(ImGui::GetID(label),
@@ -3313,12 +3518,17 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
             }
             ImGui::BeginGroup();
             pg.aligned = true;
+            pg.controlX = ImGui::GetCursorScreenPos().x;
         }
     } else if (!indexing()) {
         skin::setRowAvail(ImGui::GetContentRegionAvail().x);
         skin::setRowFit(nullptr);
+        if (!nameless) rowsNow.back().controlY = ImGui::GetCursorScreenPos().y;
     }
     // Before the description, of which the help box shows three lines: whether the row does anything now.
+    // Start uses the engine and battle voices chosen in setup, before either is locked in.
+    if ((flags & RESTART) && (keyList == "engine" || keyList == "japanese_battle_voices") && !lookAvailable())
+        flags &= ~RESTART;
     auto sayWhen = [flags] {
         if ((flags & ENHANCED) && engineThis() != ENGINE_ENHANCED)
             hint("Only the Enhanced engine has this (System > Engine and updates).");
@@ -3493,13 +3703,13 @@ void stackIfTooWide(std::initializer_list<const char*> labels) {
     if (colW <= 0.0f) return;
     for (const char* label : labels) {
         if (label != nullptr && buttonMinWidth(label) > colW) {
-            fullWidth();
+            underLabel();
             return;
         }
     }
 }
 
-bool actionButton(const char* label, float width) {
+static bool drawActionButton(const char* label, float width) {
     const float avail = ImGui::GetContentRegionAvail().x;
     if (width <= 0.0f || avail <= 0.0f) return ImGui::Button(label);
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -3517,7 +3727,7 @@ bool actionButton(const char* label, float width) {
 #endif
         return pressed;
     }
-    // Extreme case (narrow pane + large text + long translation): wrap centered inside the box.
+    // A narrow pane or long translation can need several lines in the same box.
     const float innerW = std::max(1.0f, width - style.FramePadding.x * 2.0f);
     std::string display(label, end);
     char wrapped[512] = "";
@@ -3562,12 +3772,27 @@ bool actionButton(const char* label, float width) {
         float y = mn.y + floorf((mx.y - mn.y - (float)lines.size() * lineH) * 0.5f);
         for (const std::string& line : lines) {
             const float lw = ImGui::CalcTextSize(line.c_str()).x;
-            const float x = mn.x + floorf(std::max(style.FramePadding.x, (width - lw) * 0.5f));
+            const float room = std::max(0.0f, width - 2 * style.FramePadding.x - lw);
+            const float x = mn.x + floorf(style.FramePadding.x + room * style.ButtonTextAlign.x);
             dl->AddText(ImVec2(x, y), textCol, line.c_str());
             y += lineH;
         }
         dl->PopClipRect();
     }
+    return pressed;
+}
+
+bool actionButton(const char* label, float width) {
+    // Keep the whole target tappable. Only the caption moves. The Slang editor
+    // keeps its Defaults button centred under its full-width parameter sliders.
+    if (pg.tail && !pg.rowSpecs.empty()) {
+        const auto& key = pg.rowSpecs.front()->key;
+        if (key == "present_shader_params" || key == "present_movie_shader_params")
+            return drawActionButton(label, width);
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(1, 0.5f));
+    const bool pressed = drawActionButton(label, width);
+    ImGui::PopStyleVar();
     return pressed;
 }
 
@@ -3591,7 +3816,7 @@ int actionRow(std::initializer_list<Action> actions) {
     for (const Action& a : actions) maxNeed = std::max(maxNeed, buttonMinWidth(a.label));
     float colW = pg.aligned ? pg.alignAvail : ImGui::GetContentRegionAvail().x;
     if (colW > 0.0f && maxNeed > colW && pg.active && pg.tail && !pg.stacked && !pg.fullRow && !indexing()) {
-        fullWidth();
+        underLabel();
         colW = ImGui::GetContentRegionAvail().x;
     }
     if (colW <= 0.0f) {
@@ -3646,7 +3871,7 @@ PathLineResult pathLine(const char* inputId, char* buf, size_t size, ImGuiInputT
 
     float avail = pg.aligned ? pg.alignAvail : ImGui::GetContentRegionAvail().x;
     if (avail > 0.0f && maxBtn > avail && pg.active && pg.tail && !pg.stacked && !pg.fullRow && !indexing()) {
-        fullWidth();
+        underLabel();
         avail = ImGui::GetContentRegionAvail().x;
     }
 
@@ -3867,7 +4092,7 @@ void plainValue(const char* text, bool disabled) {
         const float colRoom = std::max(0.0f, colAvail - skin::valueRightInset(scale()));
         const float tw = ImGui::CalcTextSize(text).x;
         if (colAvail > 0.0f && tw > colRoom && (colRoom < 96.0f * scale() || maxWordWidth(text) > colRoom)) {
-            fullWidth();
+            underLabel();
         }
     }
     const float startX = ImGui::GetCursorScreenPos().x;
@@ -3912,7 +4137,7 @@ void noChoice(const char* key, const char* why) {
         const float colRoom = std::max(0.0f, colAvail - skin::valueRightInset(scale()));
         const float tw = ImGui::CalcTextSize(text).x;
         if (colAvail > 0.0f && tw > colRoom && (colRoom < 96.0f * scale() || maxWordWidth(text) > colRoom)) {
-            fullWidth();
+            underLabel();
         }
     }
     const float startX = ImGui::GetCursorScreenPos().x;
@@ -3948,12 +4173,20 @@ void noChoice(const char* key, const char* why) {
     ImGui::PopStyleColor(3);
 }
 
+// Keep the complete instructions for the full Help page and index, even
+// when a compact description fits the message box better.
+static void describeRow(const Spec& s) {
+    if (s.brief && !indexing()) {
+        hint("%s", hintText(tr(s.brief)).c_str());
+        return;
+    }
+    for (const char* text : s.about) hint("%s", hintText(tr(text)).c_str());
+}
+
 bool noChoiceRow(const char* key, const char* why) {
     if (!settingRow(key)) return false;
     noChoice(key, why);
-    if (const Spec* s = findSpec(key)) {
-        for (const char* text : s->about) hint("%s", hintText(tr(text)).c_str());
-    }
+    if (const Spec* s = findSpec(key)) describeRow(*s);
     return true;
 }
 
@@ -3971,10 +4204,24 @@ bool specRow(const char* key, bool disabled, bool keyed) {
     }
     // The table's lines are formats without arguments ("%%" a percent sign), as hint() takes them.
     auto line = [](const char* text) { hint("%s", hintText(tr(text)).c_str()); };
-    for (const char* text : s->about) line(text);
+    describeRow(*s);
     if (at >= 0 && s->hints != nullptr && !reading()) line(s->hints[at]); // (readHelp lists every value's)
     if (keyed) pg.tailNote = s->key.c_str();
     return true;
+}
+
+// Keep dependent rows in Search (and its jump destination), Help and the
+// preview's changed counts. Merely hiding a control never resets its value.
+bool showDependent(const char* key, bool enabled) {
+    if (enabled || mode != MODE_NORMAL) return true;
+    if (jump.label.empty() || jump.section != pg.section || jump.group != pg.group ||
+        jump.submenu != pg.submenu || jump.part != pg.part) return false;
+    const Spec* s = findSpec(key);
+    return jump.label == (s && s->label ? s->label : key); // plain rows use their label
+}
+
+bool dependentRow(const char* key, bool disabled) {
+    return showDependent(key, !disabled) && specRow(key, disabled);
 }
 
 const char* const* namesOf(const char* key, int* count) {
@@ -4010,35 +4257,9 @@ bool plain() {
 }
 
 void fullWidth() {
-    if (!pg.active || !pg.tail || pg.fullRow) return; // (no row shown, or already full-width)
-#ifdef XG_UI_SEARCH_TEST
-    if (searchTestCaptureRows && searchTestCurRow.active) searchTestScanDrawList();
-#endif
-    // Preserve any PushID() scopes opened inside the row before switching tables.
-    ImGuiWindow* idWin = GImGui != nullptr ? GImGui->CurrentWindow : nullptr;
-    ImVector<ImGuiID> savedIds;
-    if (idWin != nullptr && pg.tableOpen && pg.tableIdDepth > 0 && idWin->IDStack.Size > pg.tableIdDepth) {
-        const int extra = idWin->IDStack.Size - pg.tableIdDepth;
-        savedIds.resize(extra);
-        for (int i = 0; i < extra; ++i) savedIds[i] = idWin->IDStack[pg.tableIdDepth + i];
-        idWin->IDStack.resize(pg.tableIdDepth);
-    }
-    endAligned(); // its lines (the tail's too) still the row's
-    if (openFullTable()) {
-#ifdef XG_UI_SEARCH_TEST
-        if (searchTestCaptureRows && searchTestCurRow.active) {
-            ImGuiWindow* win = ImGui::GetCurrentWindow();
-            searchTestCurRow.fullRow = true;
-            searchTestCurRow.fullLeft = ImGui::GetCursorScreenPos().x;
-            searchTestCurRow.fullRight = searchTestCurRow.fullLeft + ImGui::GetContentRegionAvail().x;
-            searchTestCurRow.fullRowY = ImGui::GetCursorScreenPos().y;
-            searchTestCurRow.idxStart = win->DrawList->IdxBuffer.Size;
-        }
-#endif
-    }
-    if (idWin != nullptr) {
-        for (int i = 0; i < savedIds.Size; ++i) idWin->IDStack.push_back(savedIds[i]);
-    }
+    underLabel();
+    // The pointer stands by each of its controls, not by the label.
+    if (pg.active && pg.tail && !indexing() && !rowsNow.empty()) rowsNow.back().controlY = -FLT_MAX;
 }
 
 void noteHint(const char* text) {
@@ -4107,10 +4328,12 @@ bool finishPage(float cursorY, bool resetWanted) {
     searchTestCursor = currentRow >= 0 ? rowsNow[currentRow].specs : std::vector<const Spec*>();
 #endif
     if (currentRow >= 0 && !rowsNow[currentRow].plain) {
-        // The cursor's pointer left of the row's label, not of its control.
-        float y0 = rowsNow[currentRow].y;
-        float y1 = currentRow + 1 < (int)rowsNow.size() ? rowsNow[currentRow + 1].y : y0 + skin::rowHeight();
-        skin::pointerRow(ImGui::GetCurrentWindow(), rowsNow[currentRow].labelX, y0, std::min(y1, y0 + skin::rowHeight()));
+        // The cursor's pointer left of the row's label, not of its control (on the label's line, or the first under it).
+        const RowRecord& row = rowsNow[currentRow];
+        const bool under = row.controlY > row.y;
+        const float end = (under ? row.controlY : row.y) + skin::rowHeight();
+        const float next = currentRow + 1 < (int)rowsNow.size() ? rowsNow[currentRow + 1].y : end;
+        skin::pointerRow(ImGui::GetCurrentWindow(), row.labelX, row.y, std::min(next, end), under ? row.y : -FLT_MAX);
     }
     box.reset = 0; // (one that its box did not take)
     bool done = false;
@@ -4132,10 +4355,8 @@ void searchWords(const char* words) {
     }
 }
 
-void rowTarget(const char* target) {
-    if (mode == MODE_INDEX && pg.indexedRow && target != nullptr && target[0] != '\0' && !entries.empty()) {
-        entries.back().extrasTarget = target;
-    }
+void extrasDestination(const char* target) {
+    pg.extrasTarget = target;
 }
 
 void jumpToExtras(const char* target) {
@@ -4146,7 +4367,14 @@ void jumpToExtras(const char* target) {
 bool takeJump(int* section, std::string* extrasTarget) {
     if (!jump.pending) return false;
     jump.pending = false;
-    jump.scroll = true;
+    // Extras links open a viewer. Only a setting inside it has a row to
+    // focus. The viewer's name is in the search breadcrumb, not on its page.
+    jump.scroll = jump.section != EXTRAS || !jump.part.empty();
+    if (jump.section == EXTRAS) jump.part.clear();
+    // The Original engine can show the preset but cannot change it. Focus the
+    // switch above it so navigation doesn't skip to the next category instead.
+    if (jump.section == EFFECTS && jump.group.empty() && jump.label == "HD-2D preset" && engineThis() == ENGINE_ORIGINAL)
+        jump.label = "Engine";
     *section = jump.section;
     if (extrasTarget != nullptr) *extrasTarget = jump.extrasTarget;
     if (!jump.submenu.empty()) {
@@ -4335,7 +4563,7 @@ void readHelp(void (*drawPage)(int section), const HelpRow& row, bool reset, Hel
     if (settings != 1) s = nullptr;
     if (s != nullptr && !r.noChoice && r.specs.front() == s) {
         std::string byDefault = s->words(true);
-        if (!r.control.format.empty()) {
+        if (!r.control.format.empty() && s->names == nullptr) {
             char text[64];
             snprintf(text, sizeof text, r.control.format.c_str(), s->fallback());
             byDefault = text;
@@ -4503,11 +4731,11 @@ struct Preset {
     std::vector<PresetValue> values;
     bool requiresJapaneseDiscs = false;
     const char* brief = nullptr; // N_(): one sentence, where about is a long list (presetText)
-    int discreteGpuMs = 0;
+    bool startAutoBudget = false;
 
     // A device default, not a required preset value. Even a saved Off is the player's choice.
     int initialGpuLimit(bool discrete, const char* saved) const {
-        return discrete && !saved ? discreteGpuMs : 0;
+        return startAutoBudget && discrete && !saved ? HIRES_GPU_BUDGET_AUTO : 0;
     }
 };
 
@@ -4518,6 +4746,39 @@ struct Preset {
 // shipped (faithfulValues), and for the port's own settings, where the game as shipped has no
 // value, the table's default (faithfulAtDefault).
 //
+#define PRE_LOOK_VALUES(enhancedBlur)                    \
+    {"pre_pixelate_3d", 0, nullptr},                     \
+    {"pre_blur_3d", 0, nullptr},                         \
+    {"pre_ps1_color_3d", 0, nullptr},                    \
+    {"pre_pixelate_sprite", 0, nullptr},                 \
+    {"pre_blur_sprite", 0, nullptr},                     \
+    {"pre_ps1_color_sprite", 0, nullptr},                \
+    {"pre_pixelate_battle_sprite", 0, nullptr},          \
+    {"pre_blur_battle_sprite", 0, nullptr},              \
+    {"pre_ps1_color_battle_sprite", 0, nullptr},         \
+    {"pre_pixelate_portrait", 0, nullptr},               \
+    {"pre_blur_portrait", enhancedBlur, nullptr},        \
+    {"pre_ps1_color_portrait", 0, nullptr},              \
+    {"pre_pixelate_menu_portrait", 0, nullptr},          \
+    {"pre_blur_menu_portrait", enhancedBlur, nullptr},   \
+    {"pre_ps1_color_menu_portrait", 0, nullptr},         \
+    {"pre_pixelate_battle_portrait", 0, nullptr},        \
+    {"pre_blur_battle_portrait", enhancedBlur, nullptr}, \
+    {"pre_ps1_color_battle_portrait", 0, nullptr},       \
+    {"pre_pixelate_hud", 0, nullptr},                    \
+    {"pre_blur_hud", 0, nullptr},                        \
+    {"pre_ps1_color_hud", 0, nullptr},                   \
+    {"pre_pixelate_battle_hud", 0, nullptr},             \
+    {"pre_blur_battle_hud", enhancedBlur, nullptr},      \
+    {"pre_ps1_color_battle_hud", 0, nullptr},            \
+    {"pre_pixelate_icon", 0, nullptr},                   \
+    {"pre_blur_icon", 0, nullptr},                       \
+    {"pre_ps1_color_icon", 0, nullptr},                  \
+    {"pre_pixelate_text", 0, nullptr},                   \
+    {"pre_blur_text", 0, nullptr},                       \
+    {"pre_ps1_color_text", 0, nullptr},                  \
+    {"pre_3d_edge_snap", 0, nullptr}
+
 // faithfulValues: each is the table's default too, except where a comment says why not.
 constexpr PresetValue faithfulValues[] = {
     {"engine", ENGINE_ORIGINAL, nullptr}, // the default is the engine that runs
@@ -4557,37 +4818,7 @@ constexpr PresetValue faithfulValues[] = {
     {"portrait_set", 0, "original"},
     {"menu_portrait_set", 0, "original"},
     {"battle_portrait_set", 0, "original"},
-    {"pre_pixelate_3d", 0, nullptr},
-    {"pre_blur_3d", 0, nullptr},
-    {"pre_ps1_color_3d", 0, nullptr},
-    {"pre_pixelate_sprite", 0, nullptr},
-    {"pre_blur_sprite", 0, nullptr},
-    {"pre_ps1_color_sprite", 0, nullptr},
-    {"pre_pixelate_battle_sprite", 0, nullptr},
-    {"pre_blur_battle_sprite", 0, nullptr},
-    {"pre_ps1_color_battle_sprite", 0, nullptr},
-    {"pre_pixelate_portrait", 0, nullptr},
-    {"pre_blur_portrait", 0, nullptr},
-    {"pre_ps1_color_portrait", 0, nullptr},
-    {"pre_pixelate_menu_portrait", 0, nullptr},
-    {"pre_blur_menu_portrait", 0, nullptr},
-    {"pre_ps1_color_menu_portrait", 0, nullptr},
-    {"pre_pixelate_battle_portrait", 0, nullptr},
-    {"pre_blur_battle_portrait", 0, nullptr},
-    {"pre_ps1_color_battle_portrait", 0, nullptr},
-    {"pre_pixelate_hud", 0, nullptr},
-    {"pre_blur_hud", 0, nullptr},
-    {"pre_ps1_color_hud", 0, nullptr},
-    {"pre_pixelate_battle_hud", 0, nullptr},
-    {"pre_blur_battle_hud", 0, nullptr},
-    {"pre_ps1_color_battle_hud", 0, nullptr},
-    {"pre_pixelate_icon", 0, nullptr},
-    {"pre_blur_icon", 0, nullptr},
-    {"pre_ps1_color_icon", 0, nullptr},
-    {"pre_pixelate_text", 0, nullptr},
-    {"pre_blur_text", 0, nullptr},
-    {"pre_ps1_color_text", 0, nullptr},
-    {"pre_3d_edge_snap", 0, nullptr},
+    PRE_LOOK_VALUES(PRE_BLUR_NEAREST),
     // The disc's movies: on by default, an installed pack's movies play instead (moviepack.c).
     {"movie_replacements", 0, nullptr},
     {"depth_of_field", 0, nullptr},
@@ -4642,6 +4873,7 @@ constexpr PresetValue faithfulValues[] = {
     {"cutscene_sound_captions", 0, nullptr},
     {"cutscene_lyrics", 0, nullptr},
     {"auto_run", 0, nullptr},
+    {"treasure_shortcut", 0, nullptr},
     {"equip_pages", 0, nullptr},
     {"menu_comfort", 0, nullptr},
     {"party_change_anywhere", 0, nullptr},
@@ -4693,8 +4925,8 @@ constexpr const char* faithfulAtDefault[] = {
     "mouse_game", "mouse_point", "mouse_target", "mouse_camera",
     "free_camera_wall_transparency", "first_person_navigation", "camera_invert_x", "camera_invert_y",
     "camera_turn_speed", "camera_tilt_speed", "camera_stick_deadzone", "vibration_strength",
-    "field60slow", "interpolation_hz", "deus_camera_fix",
-    "rewind", "rewind_seconds", "rewind_interval", "rewind_budget", "disc_swap", "pause_minimized", "achievements",
+    "field60slow", "interpolation_hz",
+    "rewind", "rewind_seconds", "rewind_interval", "rewind_budget", "disc_swap", "pause_minimized",
 };
 
 // Enhanced (Normal Mode); Hard Mode and the Undub ones change a few of its values.
@@ -4775,37 +5007,7 @@ constexpr PresetValue enhancedValues[] = {
     {"portrait_set", 0, "original"},
     {"menu_portrait_set", 0, "original"},
     {"battle_portrait_set", 0, "original"},
-    {"pre_pixelate_3d", 0, nullptr},
-    {"pre_blur_3d", 0, nullptr},
-    {"pre_ps1_color_3d", 0, nullptr},
-    {"pre_pixelate_sprite", 0, nullptr},
-    {"pre_blur_sprite", 0, nullptr},
-    {"pre_ps1_color_sprite", 0, nullptr},
-    {"pre_pixelate_battle_sprite", 0, nullptr},
-    {"pre_blur_battle_sprite", 0, nullptr},
-    {"pre_ps1_color_battle_sprite", 0, nullptr},
-    {"pre_pixelate_portrait", 0, nullptr},
-    {"pre_blur_portrait", 0, nullptr},
-    {"pre_ps1_color_portrait", 0, nullptr},
-    {"pre_pixelate_menu_portrait", 0, nullptr},
-    {"pre_blur_menu_portrait", 0, nullptr},
-    {"pre_ps1_color_menu_portrait", 0, nullptr},
-    {"pre_pixelate_battle_portrait", 0, nullptr},
-    {"pre_blur_battle_portrait", 0, nullptr},
-    {"pre_ps1_color_battle_portrait", 0, nullptr},
-    {"pre_pixelate_hud", 0, nullptr},
-    {"pre_blur_hud", 0, nullptr},
-    {"pre_ps1_color_hud", 0, nullptr},
-    {"pre_pixelate_battle_hud", 0, nullptr},
-    {"pre_blur_battle_hud", 0, nullptr},
-    {"pre_ps1_color_battle_hud", 0, nullptr},
-    {"pre_pixelate_icon", 0, nullptr},
-    {"pre_blur_icon", 0, nullptr},
-    {"pre_ps1_color_icon", 0, nullptr},
-    {"pre_pixelate_text", 0, nullptr},
-    {"pre_blur_text", 0, nullptr},
-    {"pre_ps1_color_text", 0, nullptr},
-    {"pre_3d_edge_snap", 0, nullptr},
+    PRE_LOOK_VALUES(PRE_BLUR_BILINEAR),
     {"text_smooth", 0, nullptr},
     {"present_shader", 0, ""},
     {"present_movie_shader", 0, "builtin:movie-smooth.slangp"},
@@ -4827,6 +5029,7 @@ constexpr PresetValue enhancedValues[] = {
     {"cutscene_lyrics", 0, nullptr},
     {"cutscene_invented_language", 0, nullptr},
     {"auto_run", 0, nullptr},
+    {"treasure_shortcut", 1, nullptr},
     {"equip_pages", 0, nullptr},
     {"menu_comfort", 1, nullptr},
     {"party_change_anywhere", 0, nullptr},
@@ -4839,6 +5042,8 @@ constexpr PresetValue enhancedValues[] = {
     {"mouse_camera", 0, nullptr},
     {"free_camera", 1, nullptr},
     {"battle_camera", 1, nullptr},
+    {"photo_mode", 1, nullptr},
+    {"photo_size", 4, nullptr},
     {"free_camera_wall_transparency", 0, nullptr},
     {"first_person_look", 1, nullptr},
     {"first_person_navigation", 1, nullptr},
@@ -4854,7 +5059,7 @@ constexpr PresetValue enhancedValues[] = {
     {"battle_speed", 0, nullptr},
     {"field_speed", 0, nullptr},
     {"speedup_transitions", 0, nullptr},
-    {"dialogue_backlog", 0, nullptr},
+    {"dialogue_backlog", 1, nullptr},
     {"field60", 1, nullptr},
     {"worldmap60", 1, nullptr},
     {"battle60", 1, nullptr},
@@ -4862,7 +5067,6 @@ constexpr PresetValue enhancedValues[] = {
     {"interpolation", 1, nullptr},
     {"interpolation_hz", 60, nullptr},
     {"original_bug_fixes", 1, nullptr},
-    {"deus_camera_fix", 1, nullptr},
     {"uninterrupted_combos", 0, nullptr},
     {"disable_battle_flashes", 0, nullptr},
     {"difficulty", 0, nullptr},
@@ -4880,6 +5084,7 @@ constexpr PresetValue enhancedValues[] = {
     {"scripted_gold_multiplier", 100, nullptr},
     {"deathblow_learning", 400, nullptr}, // per attack in either kind of battle
     {"enemy_info", GAMEPLAY_ENEMY_INFO_BEATEN, nullptr},
+    {"turn_order", GAMEPLAY_TURN_ORDER_SELECT, nullptr},
     {"battle_retry", 1, nullptr},
     {"cheat_invincible", 0, nullptr},
     {"cheat_infinite_ep", 0, nullptr},
@@ -4887,7 +5092,7 @@ constexpr PresetValue enhancedValues[] = {
     {"cheat_keep_items", 0, nullptr},
     {"cheat_one_hit_kills", 0, nullptr},
     {"text_speed", 1, nullptr},
-    {"text_hold_fast", 0, nullptr},
+    {"text_hold_fast", 2, nullptr},
     {"text_auto_advance", 0, nullptr},
     {"chest_messages", 1, nullptr},
     {"rewind", 1, nullptr},
@@ -4896,7 +5101,26 @@ constexpr PresetValue enhancedValues[] = {
     {"rewind_budget", 1024, nullptr},
     {"disc_swap", 1, nullptr},
     {"pause_minimized", 0, nullptr},
-    {"achievements", 0, nullptr},
+};
+// The full Enhanced presets also configure the window, controls and text
+// sources. These are independent of the Faithful rendering/gameplay reset.
+// Keep them in the regular change list for confirmation, matching and Undo.
+constexpr PresetValue enhancedSetup[] = {
+    {"fullscreen", 1, nullptr},
+    {"menu_mode", 1, nullptr},
+    {"menu_shortcut", PAD_MENU_EITHER, nullptr},
+#if VERSION_JP
+    {"us_controls_jp", 0, nullptr},
+#else
+    {"jp_controls_us", 1, nullptr},
+#endif
+    {"text_dialogue", 0, "disc"},
+    {"text_battle", 0, "disc"},
+    {"text_battle_pictures", 0, nullptr},
+    {"text_menus", 0, "disc"},
+    {"text_menus_pictures", 0, nullptr},
+    {"text_names", 0, "disc"},
+    {"text_second", 0, "other"},
 };
 // Hard Mode changes enemy difficulty, keeping the same encounter and reward balance.
 constexpr PresetValue enhancedHard[] = {
@@ -4915,6 +5139,7 @@ constexpr PresetValue crispValues[] = {
     {"upscale", 0, nullptr},
     {"present_filter", 0, nullptr},
     {"tv_color", 0, nullptr},
+    PRE_LOOK_VALUES(PRE_BLUR_NEAREST),
     {"field60", 1, nullptr},
     {"field60slow", 1, nullptr},
     {"worldmap60", 1, nullptr},
@@ -4971,6 +5196,7 @@ constexpr PresetValue phonePerformanceValues[] = {
     {"present_movie_filter", 0, nullptr},
     {"present_shader", 0, ""},
     {"present_movie_shader", 0, "same"},
+    PRE_LOOK_VALUES(PRE_BLUR_NEAREST),
     {"interpolation", 0, nullptr},
     {"interpolation_hz", 60, nullptr},
     {"vsync_wait", 1, nullptr},
@@ -5013,6 +5239,7 @@ constexpr PresetValue performanceValues[] = {
     {"upscale_large", 1, nullptr},
     {"upscale_cpu_effects", 0, nullptr},
     {"present_shader", 0, ""},
+    PRE_LOOK_VALUES(PRE_BLUR_NEAREST),
     {"interpolation_hz", 60, nullptr},
     {"vsync_wait", 0, nullptr},
     {"depth_of_field", 0, nullptr},
@@ -5041,6 +5268,7 @@ constexpr PresetValue performanceValues[] = {
     {"film_grain_characters", SCENE_GRAIN_MATTE, nullptr},
     {"particles", 0, nullptr},
 };
+#undef PRE_LOOK_VALUES
 constexpr PresetValue streamingValues[] = {
     {"audio_latency", 100, nullptr},
     {"audio_latency_max", 250, nullptr},
@@ -5118,6 +5346,10 @@ constexpr int valueIn(const PresetValue (&list)[N], const char* key) {
 constexpr bool enhancedSets(const char* key, int value) {
     return valueIn(enhancedValues, key) == value && !sets(enhancedHard, key) && !sets(enhancedUndub, key);
 }
+static_assert(enhancedSets("pre_blur_portrait", PRE_BLUR_BILINEAR) &&
+                  enhancedSets("pre_blur_menu_portrait", PRE_BLUR_BILINEAR) &&
+                  enhancedSets("pre_blur_battle_portrait", PRE_BLUR_BILINEAR),
+              "the four Enhanced presets use Bilinear on portraits");
 static_assert(enhancedSets("true_blacks", 2), "the Enhanced presets use Deep for True blacks");
 static_assert(enhancedSets("depth_of_field_battle", 1) && enhancedSets("reflections", 2),
               "the Enhanced presets enable Battle focus and Medium reflections");
@@ -5141,7 +5373,7 @@ static_assert(faithfulCovers(enhancedValues) && faithfulCovers(crispValues) && f
               "(faithfulValues), or the table's default for a setting of the port's own (faithfulAtDefault)");
 static_assert(changesOnly(enhancedHard, enhancedValues) && changesOnly(enhancedUndub, enhancedValues),
               "Hard Mode and Undub change only settings Enhanced sets");
-static_assert(faithfulOnce() && once(enhancedValues) && once(enhancedHard) && once(enhancedUndub) &&
+static_assert(faithfulOnce() && once(enhancedSetup) && once(enhancedValues) && once(enhancedHard) && once(enhancedUndub) &&
                   once(crispValues) && once(enhanced60Values) && once(phonePerformanceValues) && once(performanceValues) &&
                   once(streamingValues),
               "a built-in preset names a setting twice");
@@ -5177,6 +5409,7 @@ std::vector<PresetValue> enhanced(bool hard, bool undub) {
             }
         }
     };
+    out.insert(out.end(), enhancedSetup, enhancedSetup + IM_COUNTOF(enhancedSetup));
     if (hard) change(enhancedHard, IM_COUNTOF(enhancedHard));
     if (undub) change(enhancedUndub, IM_COUNTOF(enhancedUndub));
     return out;
@@ -5199,7 +5432,7 @@ const std::vector<Preset>& presets() {
                     "is 25%. Random battles give 4x EXP and gold. Story rewards stay the same. Deathblow practice is "
                     "4x in all battles. Enemy HP appears after you beat that type."),
                  enhanced(false, false), false,
-                 N_("Normal difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold."), 12});
+                 N_("Normal difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold."), true});
     p.push_back({N_("Enhanced (Hard Mode)"),
                  N_("Hard difficulty. 16:9 widescreen with expanded vertical framing, Auto resolution, 4x MSAA, "
                     "CRT colours, original artwork (a pack in use stays), 60 Hz, HD-2D effects, free and battle "
@@ -5207,15 +5440,15 @@ const std::vector<Preset>& presets() {
                     "is 25%. Random battles give 4x EXP and gold. Story rewards stay the same. Deathblow practice is "
                     "4x in all battles. Enemy HP appears after you beat that type."),
                  enhanced(true, false), false,
-                 N_("Hard difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold."), 12});
+                 N_("Hard difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold."), true});
     p.push_back({N_("Enhanced (Normal Mode, Undub)"),
                  N_("Enhanced (Normal Mode) with Japanese battle voices, Japanese cutscene audio and "
                     "Japanese-translation subtitles."),
-                 enhanced(false, true), true, nullptr, 12});
+                 enhanced(false, true), true, nullptr, true});
     p.push_back({N_("Enhanced (Hard Mode, Undub)"),
                  N_("Enhanced (Hard Mode) with Japanese battle voices, Japanese cutscene audio and "
                     "Japanese-translation subtitles."),
-                 enhanced(true, true), true, nullptr, 12});
+                 enhanced(true, true), true, nullptr, true});
     p.push_back({N_("Crisp Widescreen"),
                  N_("Clean modern presentation without post-processing: the Enhanced engine, 16:9 widescreen with "
                     "expanded vertical framing, Auto resolution, Nearest filter, 60 Hz modes, Speedup, and all "
@@ -5390,8 +5623,8 @@ std::vector<Change> changesOf(int preset, bool keepVoices = false) {
         const Preset& p = presets()[preset];
         for (const PresetValue& v : p.values)
             if (!leaves(preset, v.key)) consider(findSpec(v.key), v.value, v.text);
-        const int ms = p.initialGpuLimit(gvkDeviceDiscrete(), settingsGet("upscale_gpu_ms"));
-        if (ms) consider(findSpec("upscale_gpu_ms"), ms, nullptr);
+        const int budget = p.initialGpuLimit(gvkDeviceDiscrete(), settingsGet("upscale_gpu_ms"));
+        if (budget) consider(findSpec("upscale_gpu_ms"), budget, nullptr);
     } else {
         // Old My setup snapshots stored one level for the whole picture.
         const auto saved = mine();

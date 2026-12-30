@@ -18,8 +18,6 @@ system/ps1start.c * host a checked room start for one boot, discarded on a nativ
 system/loadsave.c * host a checked card block for one boot, discarded on a native load
 system/achievements.c * host the achievements client, its worker thread and queued HTTP calls (never in a state)
 
-system/startnotes.c * host the start's notes on a new version and on how to open the settings
-
 system/gamedata.c retailHeapStarts host original boot-header boundaries from the current disc image
 system/gamedata.c report host what the disc in use changes from the release (the start notice, xg-mrj.4.9)
 system/perfectworks.c * host Perfect Works Build's parts on the disc in use and the cached settings (xg-mrj.4)
@@ -122,6 +120,7 @@ cd/regional.c known host whether the disc in use's movies have pictures of their
 cd/regional.c knownFor host whether the disc in use's movies have pictures of their own, read from the image once per disc (keyed by its size)
 cd/regional.c movie state its head (fadeOut lives inside one sector's mixing)
 cd/regional.c packCaption host the movie captions' reader, installed once at startup (a function)
+cd/regional.c settled host battle voice choice locked for this run after the first file read, kept with battle across state loads
 cd/regional.c sources host voice bundles' files and settings
 cd/stream.c endCallback state
 cd/stream.c endFrame state
@@ -139,7 +138,9 @@ cd/stream.c ringSize state
 cd/stream.c startFrame state
 cd/stream.c typeBits state
 cd/stream.c writeSlot state
+cd/setup.c launch host the rejected launch path and its reason, for the first setup search
 cd/setup.c recording host collect skipped images only during a setup folder scan
+cd/setup.c reportFrom host minimum file size for warnings in the current setup search
 cd/setup.c skipped host setup screen's list of images left out of the last search
 cd/setup.c skippedCount host number of entries in skipped
 cd/setup.c skippedMore host skipped images beyond the list's capacity
@@ -167,6 +168,7 @@ extras/models.c * host the extras (their own worlds; states wait until they are 
 extras/observe.c * host the extras (their own worlds; states wait until they are left)
 extras/preview.c * host the extras (their own worlds; states wait until they are left)
 extras/replace.c * host the extras (their own worlds; states wait until they are left)
+extras/save_vars.c * host fields seen by each game, filtered by the selected save's clock
 extras/sandbox.c * host the extras (their own worlds; states wait until they are left)
 extras/tables.c * host the extras (their own worlds; states wait until they are left)
 extras/tables_battle.c * host the extras (their own worlds; states wait until they are left)
@@ -246,6 +248,7 @@ gpu/secondwindow.c * host the second window, renderer and last picture
 gpu/prim.c timCursor state
 gpu/shaderchain.c * host shader presets
 gpu/split.c * host comparison view and line position for this run
+gpu/spv_pack.c words host the thread that unpacks the shaders at the start, and its time (only where they are stored compressed)
 gpu/texture.c * host decoded texture cache (reset on load)
 gpu/texture_dump.c * host texture dumps
 gpu/texture_filter.c * host settings
@@ -323,6 +326,18 @@ gpu/wide.c poseGroups derived sprite pose groups of the frame being drawn
 gpu/wide.c poseSerial derived counts drawn ordering tables for pose timing
 gpu/wide.c heldPoseSerial host the game's pose time across a photo
 gpu/wide.c poseCacheSerial host actual draws including photos, for the lifetime of cached poses
+gpu/wide.c hostImages derived per-DrawOTag host RGBA image attachments (pcHostImagePrim), cleared on DrawOTag and state load
+gpu/wide.c hostImageOff derived byte offsets into hostPixelBuf for hostImages, cleared on DrawOTag and state load
+gpu/wide.c hostImageCount derived per-DrawOTag count of hostImages, cleared on DrawOTag and state load
+gpu/wide.c hostPixelBuf derived host-side pixel arena backing hostImages, lazily grown and reset on DrawOTag and state load
+gpu/wide.c hostPixelUsed derived used bytes in hostPixelBuf, cleared on DrawOTag and state load
+gpu/wide.c hostPixelCap derived allocated capacity of hostPixelBuf
+gpu/wide.c wideStashedHostImages derived pcWideStash: empty between frames
+gpu/wide.c wideStashedHostImageOff derived pcWideStash: empty between frames
+gpu/wide.c wideStashedHostImageCount derived pcWideStash: empty between frames
+gpu/wide.c wideStashedHostPixels derived pcWideStash: empty between frames
+gpu/wide.c wideStashedHostPixelUsed derived pcWideStash: empty between frames
+gpu/wide.c wideStashedHostPixelCap derived pcWideStash: empty between frames
 gte/gte.c cmdIrMin derived only inside a command
 gte/gte.c cmdShift derived only inside a command
 gte/gte.c ctrlRegs state
@@ -489,7 +504,9 @@ system/bios.c * host host files for the extras' sandbox
 system/parcopy.c * host the captures' copy helpers: their threads, their lock and the call under way
 system/cores.c fastMask host the game thread's fast cores (fast_cores), set once at the start
 system/cores.c pinnedToFast host the game thread's fast cores (fast_cores), set once at the start
+system/cores.c raisedPriority host the process's nice value before coresPlayerPriority lowered it, restored before execve
 system/cores.c startMask host the game thread's fast cores (fast_cores), set once at the start
+system/cores.c startNice host the process's nice value before coresPlayerPriority lowered it, restored before execve
 system/cputime.c * host XG_CPU_TIMING
 system/displaylock.c * host the display lock
 system/gameplay.c dialogStepSkip derived set and cleared within one field frame (xg-hbc.11)
@@ -527,6 +544,7 @@ system/gametext.c arenaFull derived reset on load
 system/gametext.c arenaHash derived rebuilt from arenaTexts on load
 system/gametext.c arenaTexts state the texts the game was given
 system/gametext.c arenaUsed state the texts the game was given
+system/gametext.c gtLiveGeneration derived invalidate live page plans on load
 system/gametext.c oa derived scratch
 system/gametext.c ob derived scratch
 system/gametext.c pcGameTextProportionalOn derived set from the restored texts on load
@@ -539,6 +557,7 @@ system/gametext_font.c * host text sources' fonts
 system/gametext_font.c glyphSnapshots state immutable glyph pixels referenced by encoded strings
 system/gametext_font.c glyphSnapshotCount state number of glyph snapshots
 system/gametext_font.c glyphSnapshotHash derived rebuilt from glyphSnapshots on load
+system/gametext_live_window.c * derived page plans rebuilt from the window and text after load
 system/gametext_pack.c * host text packs
 system/gametext_pages.c * host the last second-language line as pages, made for display and never given to the game
 system/gametext_names.c * host the player's spellings of names (settings.ini) and a text's scratch tokens; the texts made are the arena's (gametext.c)
@@ -633,6 +652,7 @@ system/options.c debugMenu host the live Extras request and active flag for a ke
 system/options.c softResetPending host the live F1 reset request
 system/options.c session host an online session's start (netplay.c): the session's terms, never a state's (states are off in a session)
 system/options.c start state
+system/options.c text host the outgoing engine's copy of a pending Extras request for the next process
 system/overlay_cd.c * host XG_OVERLAY_CD (states refused in that mode)
 system/pad.c actuator state
 system/pad.c bind host devices, bindings, scripts (re-positioned on load)

@@ -134,17 +134,11 @@ typedef struct {
     /* 0xA2B2 */ u16 mA2B2_hasteTimeBarClut;
 } sBattleVar0;
 
-#if VERSION_JP
 #ifdef PLATFORM_PC
-/* An intentional PC divergence for the Japanese build: with pictures from
- * another source (port/src/system/gametext_picture.c) each of the 16
- * Combo-menu glyphs (setupComboMenuMoveGlyphs) can be a word sprite of up
- * to 64 pieces, more than retail JP's m1E68_menuGlyphs2[20][2]. Kept in
- * battle's BSS (b_8008B478.c) with its own count so sBattleVar0's heap
- * layout stays compatible with earlier Japanese battle save states. */
+/* Picture packs can use 64 pieces per glyph. Keep long Combo and scroll
+ * lists in battle's BSS so old saves retain their sBattleVar0 layout. */
 extern POLY_FT4 pcBattleMenuGlyphs2[16 * 64][2];
 extern s32 pcBattleMenuGlyphs2Count;
-#endif
 #endif
 
 /* Noah: sBattleVar1 (size 0x10C); battleVar1 = battleVar1 */

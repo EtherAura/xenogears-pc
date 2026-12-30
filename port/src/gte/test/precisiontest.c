@@ -323,8 +323,36 @@ static int timeTable(void) {
     return 0;
 }
 
+/* A local rotation and translation residual belongs to one mesh. The
+ * GTE's integer screen words do not see it, nor do subsequent draws. */
+static int objectProjection(void) {
+    const double delta[3][4] = {{0, 0, .0005, .25}, {-.001, 0, 0, -.5}, {0, .0005, 0, .25}};
+    const double base[3] = {.5, 0, 0};
+    u32 before, word;
+    GtePrecise p;
+    vertex(0, -40, 20, 1000);
+    gte_rtps(); gte_stsxy(&before);
+    gtePrecisionObjectOffset(delta);
+    gte_rtps(); gte_stsxy(&word);
+    CHECK(word == before && gtePrecisionLookup(&word, word, &p));
+    CHECK(fabs(p.z - 1000.26) < 1e-10);
+    CHECK(fabs(p.x - (160.5 - 39.25 * 256 / p.z)) < 1e-10);
+    CHECK(fabs(p.y - (100.5 + 19.54 * 256 / p.z)) < 1e-10);
+    gtePrecisionViewOffset(base);
+    gte_rtps(); gte_stsxy(&word);
+    CHECK(word == before && gtePrecisionLookup(&word, word, &p));
+    CHECK(fabs(p.x - (160.5 - 39.5 * .256)) < 1e-10 && p.z == 1000);
+    gtePrecisionObjectOffset(delta);
+    precisionStateLoaded();
+    gte_rtps(); gte_stsxy(&word);
+    CHECK(word == before && gtePrecisionLookup(&word, word, &p));
+    CHECK(fabs(p.x - (160.5 - 40 * .256)) < 1e-10 && p.z == 1000);
+    return 0;
+}
+
 int main(void) {
     setup(); gtePrecisionEnable(1);
+    if (objectProjection()) return 1;
     u32 xy[4], copied, fake;
     GtePrecise p;
     vertex(0, 1, 2, 1000); gte_rtps(); gte_stsxy(&xy[0]);

@@ -1,9 +1,9 @@
 /* The setup screen's discovery (cd/setup.c) on synthetic images in scratch
  * folders: images in a folder and in the folders in it (three levels down),
- * .cue before .bin, a sheet naming its file in another case, region and disc
- * order, the starting/other pick, the BIOS search by name and size, the text
- * for images given as descriptors (the Android app's), and the unattended
- * rule. */
+ * links to folders, .cue before .bin, a sheet naming its file in another case,
+ * region and disc order, the starting/other pick, the BIOS search by name and
+ * size, the text for images given as descriptors (the Android app's), and the
+ * unattended rule. */
 #include "cd/setup.h"
 #include "cd/cd.h"
 #include <SDL3/SDL.h>
@@ -25,7 +25,7 @@ static int checks, failures;
 #include "test/check.h"
 
 /* The interface's translations (ui/l10n.cpp) are not linked here: the search's
- * line for an image it left out (cd/verify.h cdExplainRefusedImage) in English,
+ * line for an image it left out (cd/setup.h cdSetupSkipLine) in English,
  * but for the not-Xenogears reason: a stand-in translation, so the setup
  * screen's line (cdSetupSkipLine) is seen to take the interface's text. While
  * `translating` is set, the checks' own reasons (`reasons`) have one too: the
@@ -101,7 +101,7 @@ const char* l10nText(const char* english);
 const char* l10nText(const char* english) {
     enum { FIXED = REASONS + CONTAINER_REASONS };
     static char translated[FIXED + PAIR_REASONS][256];
-    if (strstr(english, "it is not Xenogears")) return FOREIGN_TRANSLATED;
+    if (strstr(english, "Not a Xenogears disc")) return FOREIGN_TRANSLATED;
     for (int i = 0; translating && i < FIXED + PAIR_REASONS; i++) {
         const char* reason = i < REASONS ? reasons[i] : i < FIXED ? containerReasons[i - REASONS] : pairReasons[i - FIXED];
         if (strcmp(english, reason) != 0) continue;
@@ -268,7 +268,11 @@ static int leftOutListChecks(void) {
     /* The files' names, not their folders or the descriptors' paths; each once, whatever is between them. */
     CHECK(cdSetupLeftOut("60001", "US", givenName, out, sizeof out) == 1 && !strcmp(out, UNREADABLE("One.iso")));
     CHECK(cdSetupLeftOut(",60001,,x,60003,-7,60001,060003,99999999999,", NULL, givenName, out, sizeof out) == 2);
-    CHECK(!strcmp(out, UNREADABLE("One.iso") "\n\n" UNREADABLE("3.img")));
+    CHECK(!strcmp(out, UNREADABLE("One.iso") "\n" UNREADABLE("3.img")));
+
+    give(-1, "Sub/Locked.img");
+    CHECK(cdSetupLeftOut("-1,-1,60001", "US", givenName, out, sizeof out) == 2);
+    CHECK(!strcmp(out, UNREADABLE("Locked.img") "\n" UNREADABLE("One.iso")));
 
     /* CD_SETUP_SKIP_MAX of them, then how many more. */
     CHECK(cdSetupLeftOut("60001,60002,60003,60004,60005,60006,60007,60008", "US", givenName, out, sizeof out) == 8);
@@ -276,7 +280,7 @@ static int leftOutListChecks(void) {
     CHECK(cdSetupLeftOut("60001,60002,60003,60004,60005,60006,60007,60008,60009,60010", "US", givenName, whole,
                          sizeof whole) == 10);
     size_t full = strlen(whole), n = strlen(out);
-    CHECK(!strncmp(whole, out, n) && !strcmp(whole + n, "\n\n(+2)"));
+    CHECK(!strncmp(whole, out, n) && !strcmp(whole + n, "\n(+2)"));
 
     /* Any size: as much of that text as fits, in whole characters, NUL-terminated, nothing past the buffer. */
     for (size_t size = 1; size <= full + 1; size++) {
@@ -393,7 +397,7 @@ static int leftOutFileChecks(const char* root) {
     for (int extra = 0; extra <= 100; extra += 100) {
         CHECK(save(path, 24 * 2048 + (size_t)extra));
         CHECK(leftOutOf(path, "xg/Disc 1.iso", "US", out, sizeof out) == 1);
-        CHECK(!strncmp(out, "Disc 1.iso was left out: it is a 2048-byte ISO image", 52));
+        CHECK(strstr(out, "Disc 1.iso: Incomplete 2048-byte ISO") && strstr(out, "raw CUE/BIN copy (2352"));
     }
 
     /* MODE2/2336 sectors, cut short: still Xenogears. */
@@ -573,11 +577,11 @@ static int cueFolderChecks(const char* root) {
     int paired = cdFindImageBeside(opening, "US", 2, out, sizeof out);
     EXPECTF(paired == 1 && !strcmp(out, end), "expected end.img, found %s", paired ? out : "nothing");
 
-    /* A sheet for Disc 1 hides both loose images, leaving no Disc 2 to pair. */
+    /* A sheet for Disc 1 covers its own track only. Disc 2 is still a loose image. */
     snprintf(cue, sizeof cue, "%s/opening.cue", dir); CHECK(writeCue(cue, "opening.bin"));
     n = cdSetupFindImages(dir, found, 3);
-    EXPECT(n == 1 && !strcmp(found[0].info.region, "US") && found[0].info.disc == 1 && !strcmp(found[0].path, cue));
-    EXPECT(cdFindImageBeside(opening, "US", 2, out, sizeof out) == 0);
+    EXPECT(n == 2 && !strcmp(found[0].path, cue) && !strcmp(found[1].path, end));
+    EXPECT(cdFindImageBeside(opening, "US", 2, out, sizeof out) && !strcmp(out, end));
 
     CHECK(SDL_RemovePath(cue) && SDL_RemovePath(opening) && SDL_RemovePath(end));
     CHECK(SDL_RemovePath(folder) && SDL_RemovePath(dir) && SDL_RemovePath(parent));
@@ -707,6 +711,42 @@ static int crowdChecks(const char* root) {
     return 0;
 }
 
+/* ---- links to folders ---- */
+
+/* A folder a link leads to is searched once: root/linked/{a/{d1.bin, again (a link to a)}, b (a link to root/apart, which
+ * holds d2.bin), up (a link to root/linked)}, valid US discs. Each disc is found once, by the first path to it, however
+ * often the links would lead there again. Removed afterwards. */
+static int linkChecks(const char* root) {
+#ifndef _WIN32 /* (making one needs a right there that a test hasn't) */
+    static CdSetupImage found[32];
+    char linked[1024], apart[1024], path[1100], to[1100];
+    snprintf(linked, sizeof linked, "%s/linked", root);
+    snprintf(apart, sizeof apart, "%s/apart", root); CHECK(SDL_CreateDirectory(apart));
+    snprintf(to, sizeof to, "%s/a", linked); CHECK(SDL_CreateDirectory(to));
+    fixture(1, 0);
+    snprintf(path, sizeof path, "%s/a/d1.bin", linked); CHECK(save(path, sizeof image));
+    fixture(2, 0);
+    snprintf(path, sizeof path, "%s/d2.bin", apart); CHECK(save(path, sizeof image));
+    snprintf(path, sizeof path, "%s/a/again", linked); CHECK(symlink(to, path) == 0);
+    snprintf(path, sizeof path, "%s/b", linked); CHECK(symlink(apart, path) == 0);
+    snprintf(path, sizeof path, "%s/up", linked); CHECK(symlink(linked, path) == 0);
+    int n = cdSetupFindImages(linked, found, 32);
+    EXPECTF(n == 2 && strstr(found[0].path, "/linked/a/d1.bin") && strstr(found[1].path, "/linked/b/d2.bin"),
+            "links to folders: %d found, first %s", n, n > 0 ? found[0].path : "none");
+    n = cdSetupFindTextImages(linked, found, 32);
+    EXPECTF(n == 2, "links to folders, for text: %d found", n);
+    const char* made[] = {"linked/up", "linked/b", "linked/a/again", "linked/a/d1.bin", "linked/a", "linked",
+                          "apart/d2.bin", "apart"};
+    for (size_t i = 0; i < sizeof made / sizeof made[0]; i++) {
+        snprintf(path, sizeof path, "%s/%s", root, made[i]); CHECK(SDL_RemovePath(path));
+    }
+    CHECK(failures == 0);
+#else
+    (void)root;
+#endif
+    return 0;
+}
+
 /* ---- the images left out, and why ---- */
 
 /* What the folder search says of images it leaves out (cdSetupSkipped): a Xenogears image is told as one however it is
@@ -716,7 +756,6 @@ static int crowdChecks(const char* root) {
  * root/copies/N/..., are removed afterwards. */
 static int leftOutCopyChecks(const char* root) {
 #define CUT "The image is incomplete or malformed."
-    enum { NOT_LISTED = -1 };
     static const struct {
         const char* name;
         int bytes, at, clear;
@@ -731,8 +770,7 @@ static int leftOutCopyChecks(const char* root) {
         {"raw short.iso", 2352, 0, 0, 45 * 2352, CD_REFUSED_OTHER,
          "A file-table entry extends beyond the image. Check that all .cue BINARY files are complete."},
         {"raw cut.img", 2352, 0, 0, 80 * 2352 - 100, CD_REFUSED_OTHER, CUT},
-        {"raw cut.bin", 2352, 0, 0, 80 * 2352 - 100, NOT_LISTED, ""},
-        {"foreign cut.iso", 2352, 0, 23, 80 * 2352 - 100, CD_REFUSED_FOREIGN, ""},
+        {"raw cut.bin", 2352, 0, 0, 80 * 2352 - 100, CD_REFUSED_OTHER, CUT},
     };
     enum { COPIES = sizeof copies / sizeof copies[0] };
 #ifdef __linux__
@@ -758,12 +796,11 @@ static int leftOutCopyChecks(const char* root) {
         const CdSetupSkip* skip = NULL;
         int more = -1;
         translating = 1; /* (what the search keeps is English in every language) */
-        EXPECT(cdSetupFindImages(dir, found, 2) == 0);
+        EXPECT(cdSetupScan(dir, found, 2, 0) == 0);
         translating = 0;
-        int skips = cdSetupSkipped(&skip, &more), wanted = 0;
+        int skips = cdSetupSkipped(&skip, &more);
         for (int i = 0; i < COPIES; i++) {
-            int times = 0, listed = copies[i].kind != NOT_LISTED;
-            wanted += listed;
+            int times = 0;
             snprintf(path, sizeof path, "%s/%s", dir, copies[i].name);
             for (int k = 0; k < skips; k++) {
                 if (strcmp(skip[k].path, path) != 0) continue;
@@ -780,7 +817,7 @@ static int leftOutCopyChecks(const char* root) {
                 snprintf(want, sizeof want, "%s: %s%s", copies[i].name, REASON_TRANSLATED, copies[i].why);
                 EXPECTF(!strcmp(line, want), "%d folders down, translated: \"%s\"", levels, line);
             }
-            EXPECTF(times == listed, "%d folders down, %s: listed %d times", levels, copies[i].name, times);
+            EXPECTF(times == 1, "%d folders down, %s: listed %d times", levels, copies[i].name, times);
             CHECK(SDL_RemovePath(path));
         }
         int cut = 0;
@@ -792,8 +829,7 @@ static int leftOutCopyChecks(const char* root) {
         }
         EXPECTF(cut == 1, "%d folders down, cut.pbp: listed %d times", levels, cut);
         CHECK(SDL_RemovePath(pbp));
-        wanted++;
-        EXPECTF(skips == wanted && more == 0, "%d folders down: %d listed, %d more", levels, skips, more);
+        EXPECTF(skips == COPIES + 1 && more == 0, "%d folders down: %d listed, %d more", levels, skips, more);
         for (int i = 0; i < levels + 2; i++) { /* up to root/copies */
             CHECK(SDL_RemovePath(dir));
             *strrchr(dir, '/') = '\0';
@@ -959,12 +995,14 @@ static int containerReasonChecks(const char* root) {
     }
     snprintf(dir, sizeof dir, "%s/unread", root); CHECK(SDL_CreateDirectory(dir));
     for (size_t i = 0; i < SDL_arraysize(cases); i++) {
-        const char *why = cases[i].why ? cases[i].why : containerReasons[reasonOf(cases[i].which)];
-        const char *name = strstr(why, ".chd") ? "bad.chd" : "bad.pbp", *mark = cases[i].why ? "" : REASON_TRANSLATED;
+        const char *why = cases[i].why ? "Cannot read the tracks in this CHD. Make a raw BIN image from your disc."
+                                      : containerReasons[reasonOf(cases[i].which)];
+        const char* name = strstr(why, ".pbp") ? "bad.pbp" : "bad.chd";
+        const char* mark = cases[i].why ? "" : REASON_TRANSLATED;
         snprintf(path, sizeof path, "%s/%s", dir, name);
         CHECK(refusedContainer(path, cases[i].which));
         translating = 1; /* (what the search keeps is English in every language) */
-        EXPECT(cdSetupFindImages(dir, found, 2) == 0);
+        EXPECT(cdSetupScan(dir, found, 2, 0) == 0);
         int skips = cdSetupSkipped(&skip, &more);
         CHECK(skips == 1 && more == 0 && !strcmp(skip->path, path) && skip->kind == CD_REFUSED_OTHER);
         EXPECTF(!strcmp(skip->why, why), "%s: \"%s\", not \"%s\"", name, skip->why, why);
@@ -980,22 +1018,22 @@ static int containerReasonChecks(const char* root) {
         CHECK(SDL_RemovePath(path));
     }
 
-    /* Each disc of a .pbp of two is told by itself, "#2" the second: the disc reader's message has the file's path
-     * without it. The first is another game's, the second (its place in the file's list) no PSISOIMG0000. */
+    /* As on Android, one good disc is enough to use a .pbp. When both fail, report the file once. */
     uint8_t at[4] = {0};
     snprintf(path, sizeof path, "%s/two.pbp", dir); CHECK(pbpOfTwo(path));
+    EXPECT(cdSetupScan(dir, found, 2, 0) == 1 && strstr(found[0].path, "two.pbp#2"));
+    CHECK(cdSetupSkipped(&skip, &more) == 0 && more == 0);
     FILE* f = fopen(path, "rb");
     CHECK(f != NULL);
     int have = fseek(f, 0x100 + 0x204, SEEK_SET) == 0 && fread(at, sizeof at, 1, f) == 1;
     CHECK(fclose(f) == 0 && have);
     CHECK(patch(path, 0x100 + (long)(at[0] | at[1] << 8 | at[2] << 16), "NPUMDIMG0000", 12));
     translating = 1;
-    EXPECT(cdSetupFindImages(dir, found, 2) == 0);
-    CHECK(cdSetupSkipped(&skip, &more) == 2 && more == 0);
+    EXPECT(cdSetupScan(dir, found, 2, 0) == 0);
+    CHECK(cdSetupSkipped(&skip, &more) == 1 && more == 0);
     EXPECTF(!strcmp(skip[0].why, reasons[NO_IDENTITY]), "two.pbp: \"%s\"", skip[0].why);
-    EXPECTF(!strcmp(skip[1].why, containerReasons[PSP_GAME]), "two.pbp#2: \"%s\"", skip[1].why);
-    cdSetupSkipLine(skip[1].path, skip[1].kind, skip[1].why, line, sizeof line);
-    snprintf(want, sizeof want, "two.pbp#2: %s%s", REASON_TRANSLATED, containerReasons[PSP_GAME]);
+    cdSetupSkipLine(skip[0].path, skip[0].kind, skip[0].why, line, sizeof line);
+    snprintf(want, sizeof want, "two.pbp: %s%s", REASON_TRANSLATED, reasons[NO_IDENTITY]);
     EXPECTF(!strcmp(line, want), "\"%s\"", line);
     translating = 0;
     CHECK(SDL_RemovePath(path) && SDL_RemovePath(dir));
@@ -1034,15 +1072,16 @@ static int containerRefusedWith(const char* first, const char* other, const char
     return refusedWith(first, other, NULL, log, start, reason, known);
 }
 
-/* A message of the disc reader's own about the image at `path`, which it names: shown as it is in every language. */
-static int shownAsItIs(const char* path, const char* words) {
+/* A message of the disc reader's own about the image at `path`, which it names: the file and the translated diagnosis. */
+static int shownWithName(const char* path, const char* words, const char* shown) {
     CdImageInfo info;
     char why[CD_ERROR_SIZE], text[CD_ERROR_SIZE];
     translating = 1;
     int refused = !cdVerifyImage(path, &info, why, sizeof why);
     cdSetupRefusalText(path, NULL, NULL, why, NULL, text, sizeof text);
     translating = 0;
-    if (refused && !strncmp(why, "cd: ", 4) && strstr(why, words) && !strcmp(text, why)) return 1;
+    if (refused && !strncmp(why, "cd: ", 4) && strstr(why, words) && !strncmp(text, strrchr(path, '/') + 1, strlen(strrchr(path, '/') + 1)) &&
+        strstr(text, shown) && !strstr(text, "cd: ")) return 1;
     fprintf(stderr, "%s, refused %d: \"%s\" shown as \"%s\"\n", path, refused, why, text);
     return 0;
 }
@@ -1077,7 +1116,8 @@ static int refusalChecks(const char* root) {
         {at[US1], at[EMPTY], "JP", reasons[US_DISC]},
     };
     for (size_t i = 0; i < SDL_arraysize(own); i++)
-        EXPECTF(refusedWith(own[i].first, own[i].other, own[i].region, own[i].reason, "", own[i].reason, 1),
+        EXPECTF(refusedWith(own[i].first, own[i].other, own[i].region, own[i].reason,
+                            i < 3 ? "" : i == 6 ? "us1.bin: " : "damaged.bin: ", own[i].reason, 1),
                 "the verifier's own, case %d", (int)i);
 
     /* A container by its file's name, that of the one refused. */
@@ -1096,9 +1136,8 @@ static int refusalChecks(const char* root) {
     EXPECT(containerRefusedWith(at[HURT], NULL, at[HURT], "hurt.chd", containerReasons[DAMAGED_CHD], 1));
     EXPECT(containerRefusedWith(at[US1], at[CHILD], at[CHILD], "child.chd", containerReasons[CHILD_CHD], 1));
     EXPECT(containerRefusedWith(at[US1], at[NEWER], at[NEWER], "newer.chd", containerReasons[OTHER_CHD], 1));
-    /* A reason with a value in it stays English. */
-    EXPECT(containerRefusedWith(at[US1], at[VALUE], at[VALUE], "value.chd",
-                                "the .chd's track 1 is of type MODE9, which the port does not read", 0));
+    /* A reason with a value in it uses the translated diagnosis for this kind of error. */
+    EXPECT(shownWithName(at[VALUE], "track 1 is of type MODE9", "Cannot read the tracks"));
 
 #ifdef __linux__
     /* A path longer than 1023 bytes: the reason is whole, so it is found. (The folders: 6 of 200 characters.) */
@@ -1111,7 +1150,7 @@ static int refusalChecks(const char* root) {
     EXPECT(containerRefusedWith(at[US1], file, file, "part.pbp", part, 1));
     CHECK(SDL_RemovePath(file));
     snprintf(file, sizeof file, "%s/gone.bin", deep);
-    EXPECT(shownAsItIs(file, "/gone.bin: ")); /* (whole too) */
+    EXPECT(shownWithName(file, "/gone.bin: ", "cannot be read")); /* (whole too) */
     for (int i = 0; i < 6; i++) {
         CHECK(SDL_RemovePath(deep));
         *strrchr(deep, '/') = '\0';
@@ -1120,18 +1159,18 @@ static int refusalChecks(const char* root) {
 
     /* The disc reader's own messages, two of them worded as a container's are ("cd: FILE: ..."). */
     snprintf(path, sizeof path, "%s/gone.bin", dir);
-    EXPECT(shownAsItIs(path, "cannot open "));
-    EXPECT(shownAsItIs(at[CUT], "/chosen/cut.bin"));
-    EXPECT(shownAsItIs(at[SHEET], "sheet.cue: track 1 has no INDEX 01"));
+    EXPECT(shownWithName(path, "cannot open ", "cannot be read"));
+    EXPECT(shownWithName(at[CUT], "/chosen/cut.bin", "incomplete"));
+    EXPECT(shownWithName(at[SHEET], "sheet.cue: track 1 has no INDEX 01", "Check the CUE"));
     snprintf(path, sizeof path, "%s#7", at[TWO]);
-    EXPECT(shownAsItIs(path, "two.pbp: no disc 7 "));
+    EXPECT(shownWithName(path, "two.pbp: no disc 7 ", "selected disc"));
 
     /* Any other reason as it is, never a format; and no more than fits. */
     static const char* const unknown[] = {"100%s of %d%n, 5%", "%", "", "cd: ", "cd: /xg/b.pbp", "cd: /xg/b.pbp:"};
     char line[1024];
     translating = 1;
     for (size_t i = 0; i < SDL_arraysize(unknown); i++) {
-        cdSetupRefusalText("/xg/b.pbp", NULL, NULL, unknown[i], NULL, line, sizeof line);
+        cdSetupRefusalText(NULL, NULL, NULL, unknown[i], NULL, line, sizeof line);
         EXPECTF(!strcmp(line, unknown[i]), "\"%s\" shown as \"%s\"", unknown[i], line);
     }
     cdSetupRefusalText(NULL, NULL, NULL, pairReasons[NO_PATH], NULL, line, sizeof line);
@@ -1139,7 +1178,7 @@ static int refusalChecks(const char* root) {
     memset(text_, 'x', sizeof text_);
     cdSetupRefusalText("/xg/b.pbp", NULL, NULL, "cd: /xg/b.pbp: 100%s", NULL, text_, 9);
     EXPECT(!strcmp(text_, "b.pbp: 1") && text_[9] == 'x');
-    cdSetupRefusalText("/xg/b.pbp", NULL, NULL, "100%s", NULL, text_, 3);
+    cdSetupRefusalText(NULL, NULL, NULL, "100%s", NULL, text_, 3);
     EXPECT(!strcmp(text_, "10") && text_[3] == 'b'); /* (what the call before left there) */
 
     /* A file with no name in its path (the Android app's) by the name it was given. */
@@ -1237,15 +1276,16 @@ int main(int argc, char** argv) {
     CHECK(cdSetupFindImages("/no/such/folder", found, 8) == 0);
 
     /* What the search left out, for the setup screen: root/leftout/{other.iso (2048-byte sectors, no disc in them),
-     * foreign.img (raw length, not a disc), zero.bin (not a disc: a .bin is never named)}. */
+     * foreign.img (raw length, not a disc), zero.bin (too small even for these miniature discs)}. */
     snprintf(dir, sizeof dir, "%s/leftout", root); CHECK(SDL_CreateDirectory(dir));
     memset(image, 0, sizeof image);
     snprintf(path, sizeof path, "%s/leftout/other.iso", root); CHECK(save(path, 80 * 2048));
     snprintf(path, sizeof path, "%s/leftout/foreign.img", root); CHECK(save(path, sizeof image));
-    snprintf(path, sizeof path, "%s/leftout/zero.bin", root); CHECK(save(path, sizeof image));
+    snprintf(path, sizeof path, "%s/leftout/zero.bin", root); CHECK(save(path, 1));
     const CdSetupSkip* skip = NULL;
     int more = -1;
-    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    CHECK(cdSetupFindImages(dir, found, 8) == 0 && cdSetupSkipped(NULL, NULL) == 0);
+    CHECK(cdSetupScan(dir, found, 8, 2) == 0);
     int skips = cdSetupSkipped(&skip, &more);
     CHECK(skips == 2 && more == 0 && skip != NULL);
     int iso = 0, img = 0, bin = 0;
@@ -1284,7 +1324,7 @@ int main(int argc, char** argv) {
     cdSetupFindTextImages(dir, found, 8);
     CHECK(cdSetupSkipped(&skip, &more) == 2);
     snprintf(dir, sizeof dir, "%s/empty", root);
-    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    CHECK(cdSetupScan(dir, found, 8, 0) == 0);
     CHECK(cdSetupSkipped(&skip, &more) == 0 && more == 0);
 
     /* The list keeps at most CD_SETUP_SKIP_MAX and counts the rest in `more`: root/many/skipNN.img, two more
@@ -1297,7 +1337,7 @@ int main(int argc, char** argv) {
         snprintf(path, sizeof path, "%s/many/skip%02d.img", root, i); CHECK(save(path, sizeof image));
     }
     more = -1;
-    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    CHECK(cdSetupScan(dir, found, 8, 0) == 0);
     skips = cdSetupSkipped(&skip, &more);
     CHECK(skips == CD_SETUP_SKIP_MAX && more == MANY - CD_SETUP_SKIP_MAX && skip != NULL);
     int listed = 0;
@@ -1305,7 +1345,7 @@ int main(int argc, char** argv) {
         if (strstr(skip[i].path, "/many/skip") && skip[i].kind == CD_REFUSED_FOREIGN) listed++;
     CHECK(listed == CD_SETUP_SKIP_MAX);
     snprintf(dir, sizeof dir, "%s/empty", root);
-    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    CHECK(cdSetupScan(dir, found, 8, 0) == 0);
     more = -1;
     CHECK(cdSetupSkipped(&skip, &more) == 0 && more == 0);
     for (int i = 0; i < MANY; i++) {
@@ -1339,30 +1379,29 @@ int main(int argc, char** argv) {
     snprintf(path, sizeof path, "%s/cooking/cookedcue/cooked.cue", root);
     CHECK(!cdVerifyImage(path, &refused, refusedWhy, sizeof refusedWhy) && cdRefusedImageKind(path) == CD_REFUSED_COOKED);
     snprintf(dir, sizeof dir, "%s/cooking/cooked", root);
-    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    CHECK(cdSetupScan(dir, found, 8, 0) == 0);
     skips = cdSetupSkipped(&skip, &more);
     CHECK(skips == 1 && more == 0 && skip != NULL);
     int cookedIso = 0;
     for (int i = 0; skip && i < skips; i++)
         if (strstr(skip[i].path, "cooked/disc.iso")) cookedIso += skip[i].kind == CD_REFUSED_COOKED ? 1 : 100;
     CHECK(cookedIso == 1); /* once, as cooked */
-    /* Beside a cue sheet the search takes sheets alone: the valid one is found, and neither the .iso nor the sheet
-     * naming it (refused, cooked) is listed. */
+    /* The sheet naming the cooked file is listed once, in place of the track. */
     snprintf(dir, sizeof dir, "%s/cooking/cookedcue", root);
-    CHECK(cdSetupFindImages(dir, found, 8) == 1 && strstr(found[0].path, "cookedcue/good.cue"));
+    CHECK(cdSetupScan(dir, found, 8, 0) == 1 && strstr(found[0].path, "cookedcue/good.cue"));
     skips = cdSetupSkipped(&skip, &more);
     int besideIso = 0, besideCue = 0;
     for (int i = 0; skip && i < skips; i++) {
         if (strstr(skip[i].path, "cookedcue/disc.iso")) besideIso++;
         if (strstr(skip[i].path, "cookedcue/cooked.cue")) besideCue++;
     }
-    CHECK(skips == 0 && more == 0 && besideIso == 0 && besideCue == 0);
+    CHECK(skips == 1 && more == 0 && besideIso == 0 && besideCue == 1 && skip[0].kind == CD_REFUSED_COOKED);
     if (reasonChecks(root) != 0) return 1;
     if (containerReasonChecks(root) != 0) return 1;
     if (refusalChecks(root) != 0) return 1;
     if (leftOutCopyChecks(root) != 0) return 1;
 
-    /* A .chd or .pbp its reader refused is listed as other, with the reader's reason, in a folder without sheets
+    /* Zero-filled .chd and .pbp files have no disc or container signature, in a folder without sheets
      * and beside a cue sheet alike: root/containers/sheetless/bad.chd and root/containers/withcue/{good.cue +
      * good.bin (a raw disc), bad.pbp}, the bad ones zero-filled (no container magic: one disc, refused). */
     snprintf(dir, sizeof dir, "%s/containers/sheetless", root); CHECK(SDL_CreateDirectory(dir));
@@ -1376,24 +1415,24 @@ int main(int argc, char** argv) {
     snprintf(path, sizeof path, "%s/containers/withcue/bad.pbp", root); CHECK(save(path, 4096));
     snprintf(dir, sizeof dir, "%s/containers/sheetless", root);
     more = -1;
-    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    CHECK(cdSetupScan(dir, found, 8, 0) == 0);
     skips = cdSetupSkipped(&skip, &more);
     CHECK(skips == 1 && more == 0 && skip != NULL);
     int badChd = 0;
     for (int i = 0; skip && i < skips; i++)
         if (strstr(skip[i].path, "sheetless/bad.chd"))
-            badChd += skip[i].kind == CD_REFUSED_OTHER && skip[i].why[0] != 0 ? 1 : 100;
-    CHECK(badChd == 1); /* once, as other, with a reason */
+            badChd += skip[i].kind == CD_REFUSED_FOREIGN ? 1 : 100;
+    CHECK(badChd == 1); /* once, as a different disc */
     snprintf(dir, sizeof dir, "%s/containers/withcue", root);
     more = -1;
-    CHECK(cdSetupFindImages(dir, found, 8) == 1 && strstr(found[0].path, "withcue/good.cue"));
+    CHECK(cdSetupScan(dir, found, 8, 0) == 1 && strstr(found[0].path, "withcue/good.cue"));
     skips = cdSetupSkipped(&skip, &more);
     CHECK(skips == 1 && more == 0 && skip != NULL);
     int badPbp = 0;
     for (int i = 0; skip && i < skips; i++)
         if (strstr(skip[i].path, "withcue/bad.pbp"))
-            badPbp += skip[i].kind == CD_REFUSED_OTHER && skip[i].why[0] != 0 ? 1 : 100;
-    CHECK(badPbp == 1); /* once, as other, with a reason, while the sheet beside it is found */
+            badPbp += skip[i].kind == CD_REFUSED_FOREIGN ? 1 : 100;
+    CHECK(badPbp == 1); /* once, as a different disc, while the sheet beside it is found */
 
     /* A file with a .pbp's magic that its reader refuses is listed with the reason too: an encrypted Store copy, a
      * disc cut short and a PSP game, each in a folder without sheets, root/refused/NAME/bad.pbp, and beside a cue
@@ -1421,7 +1460,7 @@ int main(int argc, char** argv) {
         snprintf(path, sizeof path, "%s/refused/%s%s/bad.pbp", root, name, beside);
         CHECK(refusedPbp(path, refusals[i / 2].magic, refusals[i / 2].size));
         more = -1;
-        n = cdSetupFindImages(dir, found, 8);
+        n = cdSetupScan(dir, found, 8, 0);
         CHECK(*beside ? n == 1 && strstr(found[0].path, "-cue/good.cue") : n == 0);
         skips = cdSetupSkipped(&skip, &more);
         if (skips == 1 && more == 0 && !strcmp(skip[0].path, path) && skip[0].kind == CD_REFUSED_OTHER &&
@@ -1484,6 +1523,7 @@ int main(int argc, char** argv) {
     CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
 
     if (crowdChecks(root) != 0) return 1;
+    if (linkChecks(root) != 0) return 1;
     if (cueFolderChecks(root) != 0) return 1;
 
     /* Hidden names (a leading dot) are left out of the search, files and folders alike: root/hidden/{visible.bin

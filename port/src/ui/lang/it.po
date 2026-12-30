@@ -609,15 +609,31 @@ msgstr "Origine dell'effetto sconosciuta"
 msgid "Effect %s unavailable"
 msgstr "Effetto %s non disponibile"
 
-#: port/src/main.c
+#: port/src/cd/setup.c
 #, c-format
-msgid "%s was left out: it is a 2048-byte ISO image that does not hold the whole disc. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc: it also keeps all the sound of the movies and cutscenes."
-msgstr "%s è stato escluso: è un'immagine ISO a settori da 2048 byte che non contiene l'intero disco. Occorre creare un'immagine .cue/.bin (settori grezzi da 2352 byte) dal disco di Xenogears: conserva anche tutto l'audio dei filmati e delle scene di intermezzo."
+msgid "%s: Incomplete 2048-byte ISO. Make a raw CUE/BIN copy (2352 bytes per sector) to keep all the video and sound in movies and cutscenes."
+msgstr "%s: immagine ISO incompleta da 2048 byte per settore. Crea una copia grezza CUE/BIN (2352 byte per settore) per conservare per intero le immagini e l'audio dei filmati e delle scene."
 
-#: port/src/main.c
+#: port/src/cd/setup.c
 #, c-format
-msgid "%s was left out: it is not Xenogears (it has no Xenogears disc identity)."
-msgstr "%s è stato escluso: non è Xenogears (manca l'identità del disco di Xenogears)."
+msgid "%s: Not a Xenogears disc. Choose a Xenogears CUE or BIN file."
+msgstr "%s: non è un disco di Xenogears. Scegli un file CUE o BIN di Xenogears."
+
+#: port/src/cd/setup.c
+msgid "Check the CUE sheet and put the BIN files it names beside it."
+msgstr "Controlla il file CUE e metti i file BIN che elenca nella stessa cartella."
+
+#: port/src/cd/setup.c
+msgid "Cannot read the tracks in this CHD. Make a raw BIN image from your disc."
+msgstr "Impossibile leggere le tracce di questo file CHD. Crea un'immagine grezza BIN del disco."
+
+#: port/src/cd/setup.c
+msgid "This image does not contain the selected disc. Choose another disc."
+msgstr "Questa immagine non contiene il disco selezionato. Scegli un altro disco."
+
+#: port/src/cd/verify.c
+msgid "Cannot read sector 23 as Mode 2. Make a raw BIN image (2352 bytes per sector) from your disc."
+msgstr "Impossibile leggere il settore 23 in modalità 2. Crea un'immagine grezza BIN del disco (2352 byte per settore)."
 
 #: port/src/main.c
 #, c-format
@@ -4391,6 +4407,10 @@ msgstr "Stop"
 msgid "%s is a hotkey: choose another key."
 msgstr "%s è un tasto rapido: scegli un altro tasto."
 
+#: port/src/ui/sections.cpp
+msgid "Guide is reserved. Choose another button."
+msgstr "Il tasto Guide è riservato. Scegli un altro tasto."
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "Segnalibro eliminato"
@@ -7200,6 +7220,17 @@ msgstr ""
 "pacchetti. Tasto rapido: %s (perf_overlay_key)."
 
 #: port/src/ui/diagnostics.cpp
+#, c-format
+msgid ""
+"Show frame times, CPU, GPU and audio statistics while playing. Hotkey: %s"
+msgstr ""
+"Mostra tempi dei fotogrammi e dati di CPU, GPU e audio in gioco. Tasto: %s"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Diagnostics"
+msgstr "Diagnostica"
+
+#: port/src/ui/diagnostics.cpp
 msgid "Performance log"
 msgstr "Registro prestazioni"
 
@@ -7248,6 +7279,14 @@ msgstr ""
 #: port/src/ui/diagnostics.cpp
 msgid "Diagnostic ZIP"
 msgstr "ZIP diagnostico"
+
+#: port/src/ui/diagnostics.cpp
+msgid ""
+"Shift+F2 saves system, settings and performance details locally. No logs "
+"are included."
+msgstr ""
+"Shift+F2 salva in locale dati di sistema, impostazioni e prestazioni, senza "
+"registri."
 
 #: port/src/ui/diagnostics.cpp
 msgid "Field textures"
@@ -8491,9 +8530,8 @@ msgstr "Sfocatura leggera"
 msgid "Soft blur (strong)"
 msgstr "Sfocatura leggera (forte)"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Auto (GPU limit)"
-msgstr "Auto (limite GPU)"
+#~ msgid "Auto (GPU limit)"
+#~ msgstr "Auto (limite GPU)"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Fit to display"
@@ -8664,9 +8702,8 @@ msgstr "Risoluzione"
 msgid "Anisotropic filtering"
 msgstr "Filtro anisotropico"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Auto GPU limit"
-msgstr "Limite GPU per Auto"
+#~ msgid "Auto GPU limit"
+#~ msgstr "Limite GPU per Auto"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto"
@@ -8692,13 +8729,31 @@ msgstr "Sospensione tra i fotogrammi"
 msgid "Spin (steady clock)"
 msgstr "Attesa attiva (clock stabile)"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "VSync wait"
-msgstr "Attesa VSync"
+#: port/src/ui/options.cpp
+msgid "CPU wait"
+msgstr "Attesa CPU"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Sleep saves power. Spin keeps one CPU core busy for steadier timing."
+msgstr ""
+"La sospensione risparmia energia. L'attesa attiva tiene occupato un core "
+"della CPU per un ritmo più regolare."
+
+#~ msgid "VSync wait"
+#~ msgstr "Attesa VSync"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Display lock"
 msgstr "Aggancio allo schermo"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Matches the game and audio to a display near 59.83 Hz. Smoother motion may "
+"add input lag."
+msgstr ""
+"Sincronizza gioco e audio con schermi vicini a 59,83 Hz. Movimenti più "
+"fluidi possono ritardare i comandi."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Lock tolerance"
@@ -8998,21 +9053,17 @@ msgstr "Modalità scura"
 msgid "Auto-scroll descriptions"
 msgstr "Scorrimento automatico delle descrizioni"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "On the section list"
-msgstr "Sull'elenco delle sezioni"
+#~ msgid "On the section list"
+#~ msgstr "Sull'elenco delle sezioni"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Where it was left"
-msgstr "Dov'era rimasto"
+#~ msgid "Where it was left"
+#~ msgstr "Dov'era rimasto"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Menu opens"
-msgstr "Il menu si apre"
+#~ msgid "Menu opens"
+#~ msgstr "Il menu si apre"
 
-#: port/src/ui/options.cpp
-msgid "Show menu on startup"
-msgstr "Mostra il menu all'avvio"
+#~ msgid "Show menu on startup"
+#~ msgstr "Mostra il menu all'avvio"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Sprite preload"
@@ -9176,6 +9227,14 @@ msgstr "Modalità foto"
 
 #: port/src/ui/options.cpp
 msgid ""
+"Tap Photo or press Select + Circle to pause and take a picture. Photos go "
+"to the gallery."
+msgstr ""
+"Tocca Photo o premi Select + Cerchio per mettere in pausa e scattare una "
+"foto. La trovi nella galleria."
+
+#: port/src/ui/options.cpp
+msgid ""
 "Tap Photo in the touch pad's top row, or press Select + Circle together on "
 "a gamepad: the game stands still, text windows and menus go, and the camera "
 "is yours. Pictures go to the gallery. In the Original engine the camera "
@@ -9188,6 +9247,14 @@ msgstr ""
 "galleria. Con il motore Originale la telecamera ruota solo nei limiti del "
 "gioco. Non disponibile nei filmati, nei menu e nelle partite online. Finché "
 "è attiva, Select svolge la sua funzione quando lo rilasci."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Press P or Select + Circle to pause and hide the menus. Confirm saves a "
+"photo. Cancel resumes play."
+msgstr ""
+"P o Select + Cerchio mette in pausa e nasconde i menu. Conferma per salvare "
+"la foto, annulla per riprendere."
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -9271,21 +9338,61 @@ msgstr "Accelerazione"
 msgid "PS1 frame rate"
 msgstr "Frame rate PS1"
 
+#: port/src/ui/options.cpp
+msgid ""
+"Recreates PS1 frame drops at normal game speed. Unavailable online or with "
+"speed boosts."
+msgstr ""
+"Riproduce i cali di fotogrammi della PS1 a velocità normale. Non "
+"disponibile online o con accelerazione."
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Battle speed"
 msgstr "Velocità di battaglia"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Tab or Select + R2 cycles battle speed. Menus and dialogue stay at 1x. Off "
+"disables the shortcut."
+msgstr ""
+"Tab o Select + R2 cambia la velocità in battaglia. Menu e dialoghi restano "
+"a 1x. Disattivato esclude il comando rapido."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Field speed"
 msgstr "Velocità nelle aree"
 
+#: port/src/ui/options.cpp
+msgid ""
+"Tab or Select + R2 speeds up travel, scenes and dialogue. Menus, movies and "
+"battles keep their own speed."
+msgstr ""
+"Tab o Select + R2 accelera spostamenti, scene e dialoghi. Menu, filmati e "
+"battaglie mantengono la loro velocità."
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Speedup transitions"
 msgstr "Accelera le transizioni"
 
+#: port/src/ui/options.cpp
+msgid ""
+"Speeds up menu transitions, room changes and battle intros by 4x. Music "
+"stays at normal speed."
+msgstr ""
+"Porta a 4x le transizioni dei menu, i cambi di stanza e l'inizio delle "
+"battaglie. La musica mantiene il ritmo."
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Dialogue backlog"
 msgstr "Registro dei dialoghi"
+
+#: port/src/ui/options.cpp
+msgid ""
+"H or Select + Square opens recent dialogue and captions. Triangle switches "
+"languages in the log."
+msgstr ""
+"H o Select + Quadrato mostra i dialoghi e i sottotitoli recenti. Triangolo "
+"cambia lingua nella cronologia."
 
 #: port/src/ui/options.cpp
 msgid "60 Hz fields"
@@ -9315,9 +9422,16 @@ msgstr "Frequenza del movimento"
 msgid "Original-game bug fixes"
 msgstr "Correggi bug del gioco"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Boss camera fix"
-msgstr "Correzione telecamera"
+#: port/src/ui/options.cpp
+msgid ""
+"Mends mistakes of the original game in its shops, menus, portraits, battles "
+"and field sounds."
+msgstr ""
+"Corregge errori del gioco originale in negozi, menu, ritratti, battaglie e "
+"suoni delle aree."
+
+#~ msgid "Boss camera fix"
+#~ msgstr "Correzione telecamera"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Uninterrupted combos"
@@ -9399,6 +9513,14 @@ msgstr "HP dopo la sconfitta"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Enemy info"
 msgstr "Info sui nemici"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Tap Select to see enemy HP and status. When targeting, only the selected "
+"enemy appears."
+msgstr ""
+"Premi Select per vedere HP e stato dei nemici. Quando scegli un bersaglio "
+"vedi solo il nemico selezionato."
 
 #: port/src/ui/options.cpp
 msgid "Turn order"
@@ -9507,9 +9629,8 @@ msgstr "Riavvolgimento"
 msgid "How far back"
 msgstr "Quanto indietro"
 
-#: port/src/ui/options.cpp port/src/ui/states.cpp
-msgid "Capture every N frames"
-msgstr "Fotogrammi per cattura"
+#~ msgid "Capture every N frames"
+#~ msgstr "Fotogrammi per cattura"
 
 #: port/src/ui/options.cpp port/src/ui/states.cpp
 msgid "Rewind memory"
@@ -9518,6 +9639,12 @@ msgstr "Memoria riavvolgimento"
 #: port/src/ui/options.cpp port/src/ui/states.cpp
 msgid "Compare threads"
 msgstr "Thread di confronto"
+
+#: port/src/ui/options.cpp
+msgid "More threads can speed up rewind captures on CPUs with spare cores."
+msgstr ""
+"Se ci sono core liberi, più thread possono accelerare le acquisizioni per "
+"il riavvolgimento."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Automatic disc swap"
@@ -10190,11 +10317,16 @@ msgstr ""
 "dell'immagine che il gioco non legge mai. I filmati restano come sono."
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Fits the window and can reduce the scale to meet the Auto GPU limit."
+msgid "Fits the window and can lower resolution to meet the GPU budget."
 msgstr ""
-"Adatta la risoluzione alla finestra e può ridurla per rispettare il limite "
-"GPU per Auto."
+"Si adatta alla finestra e può ridurre la risoluzione per rispettare il "
+"budget GPU."
+
+#~ msgid ""
+#~ "Fits the window and can reduce the scale to meet the Auto GPU limit."
+#~ msgstr ""
+#~ "Adatta la risoluzione alla finestra e può ridurla per rispettare il limite "
+#~ "GPU per Auto."
 
 #: port/src/ui/sections.cpp
 msgid "Fits the window within the GPU's resolution limits."
@@ -10358,6 +10490,14 @@ msgstr ""
 "Copia per lo schermo %dx. Auto e il suo budget GPU ne determinano comunque "
 "la risoluzione."
 
+#: port/src/ui/sections.cpp
+msgid "2x (Exact)"
+msgstr "2x (Esatto)"
+
+#: port/src/ui/sections.cpp
+msgid "4x (Exact)"
+msgstr "4x (Esatto)"
+
 #: port/src/ui/options.cpp
 msgid ""
 "GPUs that cannot order pixels themselves, such as every Radeon, smooth "
@@ -10376,6 +10516,10 @@ msgid "Reduces shimmer on angled 3D textures, including texture packs."
 msgstr ""
 "Riduce lo sfarfallio sulle texture 3D inclinate, comprese quelle dei "
 "pacchetti di texture."
+
+#: port/src/ui/options.cpp
+msgid "GPU budget"
+msgstr "Budget GPU"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10442,6 +10586,14 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Integer scale keeps it sharp (nearest)."
 msgstr "La scala intera lo mantiene nitido (più vicino)."
+
+#: port/src/ui/sections.cpp
+msgid "Geometry details"
+msgstr "Dettagli della geometria"
+
+#: port/src/ui/sections.cpp
+msgid "Needs Steady 3D (subpixel)."
+msgstr "Richiede 3D stabile (subpixel)."
 
 #: port/src/ui/sections.cpp
 msgid "Textures and art"
@@ -10618,9 +10770,9 @@ msgstr "Colori PS1"
 
 #: port/src/ui/options.cpp
 msgid ""
-"Off keeps full colour; Subtle mixes half with PS1 15-bit RGB555; Authentic "
-"applies full RGB555 with 4x4 dither on shaded draws."
-msgstr "Disattivato mantiene il colore pieno; Leggero miscela al 50% con RGB555 a 15 bit PS1; Autentico applica RGB555 completo con dithering 4x4 sulle superfici ombreggiate."
+"Off uses the Colour setting as is; Subtle mixes half with PS1 15-bit RGB555; "
+"Authentic applies full RGB555 with 4x4 dither on shaded draws."
+msgstr "Disattivato mantiene l'impostazione Colore così com'è; Leggero miscela al 50% con RGB555 a 15 bit PS1; Autentico applica RGB555 completo con dithering 4x4 sulle superfici ombreggiate."
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -10635,14 +10787,14 @@ msgstr "Allinea bordi 3D"
 #: port/src/ui/options.cpp
 msgid ""
 "Snaps diagonal 3D polygon edges to the 3D pixelation grid when 3D Pixelate "
-"uses Nearest (Crisp)."
-msgstr "Allinea i bordi diagonali dei poligoni 3D alla griglia di pixelatura 3D quando Pixelatura 3D usa Più vicino (Nitido)."
+"is on and 3D Blur is Nearest (Crisp)."
+msgstr "Allinea i bordi diagonali dei poligoni 3D alla griglia di pixelatura 3D quando Pixelatura 3D è attiva e Sfocatura 3D è su Più vicino (Nitido)."
 
 #: port/src/ui/options.cpp
 msgid ""
 "Lowers 3D scene rasterisation to the active grid (up to the display copy "
-"scale) and turns off 3D smooth edges / MSAA while active."
-msgstr "Abbassa la rasterizzazione della scena 3D alla griglia attiva (fino alla scala di copia) e disattiva Bordi lisci (MSAA) per il 3D finché attivo."
+"scale) and turns off Smooth edges (MSAA) while active."
+msgstr "Abbassa la rasterizzazione della scena 3D alla griglia attiva (fino alla scala di copia) e disattiva Bordi lisci (MSAA) finché attivo."
 
 #: port/src/ui/sections.cpp
 msgid "Shaders"
@@ -10650,26 +10802,31 @@ msgstr "Shader"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Auto lowers resolution after sustained GPU load and restores it when there "
-"is headroom. Off by default on a discrete GPU; 8 ms on an integrated one "
-"(handhelds, laptops), where 12x battles cannot hold the frame rate."
+"Auto uses 8 ms on integrated graphics and 12 ms on a dedicated GPU. Off "
+"keeps the scale fixed as GPU load changes."
 msgstr ""
-"Auto riduce la risoluzione dopo un carico prolungato della GPU e la "
-"ripristina quando c'è margine. Disattivato per impostazione predefinita con "
-"una GPU dedicata; 8 ms con una integrata (console portatili, laptop), dove "
-"le battaglie a 12x non reggono il frame rate."
+"Auto usa 8 ms con la grafica integrata e 12 ms con una GPU dedicata. Con "
+"Disattivato la scala non varia con il carico della GPU."
 
-#: port/src/ui/sections.cpp
-msgid "GPU frame budget"
-msgstr "Budget GPU a fotogramma"
+#~ msgid ""
+#~ "Auto lowers resolution after sustained GPU load and restores it when there "
+#~ "is headroom. Off by default on a discrete GPU; 8 ms on an integrated one "
+#~ "(handhelds, laptops), where 12x battles cannot hold the frame rate."
+#~ msgstr ""
+#~ "Auto riduce la risoluzione dopo un carico prolungato della GPU e la "
+#~ "ripristina quando c'è margine. Disattivato per impostazione predefinita con "
+#~ "una GPU dedicata; 8 ms con una integrata (console portatili, laptop), dove "
+#~ "le battaglie a 12x non reggono il frame rate."
 
-#: port/src/ui/sections.cpp
-msgid ""
-"The budget covers GPU work per video frame. CPU or display waits can still "
-"limit speed."
-msgstr ""
-"Il budget copre il lavoro della GPU per fotogramma video. Le attese della "
-"CPU o dello schermo possono comunque limitare la velocità."
+#~ msgid "GPU frame budget"
+#~ msgstr "Budget GPU a fotogramma"
+
+#~ msgid ""
+#~ "The budget covers GPU work per video frame. CPU or display waits can still "
+#~ "limit speed."
+#~ msgstr ""
+#~ "Il budget copre il lavoro della GPU per fotogramma video. Le attese della "
+#~ "CPU o dello schermo possono comunque limitare la velocità."
 
 #: port/src/ui/sections.cpp
 msgid "Large surfaces"
@@ -10727,6 +10884,10 @@ msgid "Using exact split batches because ordered rendering is unavailable."
 msgstr ""
 "Vengono usati i batch divisi esatti perché il rendering ordinato non è "
 "disponibile."
+
+#: port/src/ui/sections.cpp
+msgid "Frame timing"
+msgstr "Temporizzazione dei fotogrammi"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10925,23 +11086,29 @@ msgid "HD-2D preset"
 msgstr "Preset HD-2D"
 
 #: port/src/ui/sections.cpp
-msgid "All effects"
-msgstr "Tutti gli effetti"
-
-#: port/src/ui/sections.cpp
 msgid ""
-"Sets every HD-2D effect together (depth of field, tilt-shift, lighting, "
-"glow, lamp halos, shadows, lamp shadows, cloud shadows, leaf shadows, light "
-"shafts, sun glare, fog, colour grade, vignette, keep contrast, bokeh, metal "
-"sheen, water glints and particles). Each effect has its own row in the "
-"other categories."
+"Sets all effects together. Subtle costs as much as Strong. Turn off "
+"individual effects to improve performance."
 msgstr ""
-"Imposta insieme tutti gli effetti HD-2D (profondità di campo, tilt-shift, "
-"illuminazione, bagliore, aloni delle lampade, ombre, ombre delle lampade, "
-"ombre delle nuvole, ombre delle foglie, fasci di luce, abbaglio del sole, "
-"nebbia, gradazione colore, vignettatura, mantieni il contrasto, bokeh, "
-"lucentezza metallica, scintillii sull'acqua e particelle). Ogni effetto ha "
-"la sua riga nelle altre categorie."
+"Regola tutti gli effetti. Tenue richiede le stesse risorse di Forte. "
+"Disattiva singoli effetti per migliorare le prestazioni."
+
+#~ msgid "All effects"
+#~ msgstr "Tutti gli effetti"
+
+#~ msgid ""
+#~ "Sets every HD-2D effect together (depth of field, tilt-shift, lighting, "
+#~ "glow, lamp halos, shadows, lamp shadows, cloud shadows, leaf shadows, light "
+#~ "shafts, sun glare, fog, colour grade, vignette, keep contrast, bokeh, metal "
+#~ "sheen, water glints and particles). Each effect has its own row in the "
+#~ "other categories."
+#~ msgstr ""
+#~ "Imposta insieme tutti gli effetti HD-2D (profondità di campo, tilt-shift, "
+#~ "illuminazione, bagliore, aloni delle lampade, ombre, ombre delle lampade, "
+#~ "ombre delle nuvole, ombre delle foglie, fasci di luce, abbaglio del sole, "
+#~ "nebbia, gradazione colore, vignettatura, mantieni il contrasto, bokeh, "
+#~ "lucentezza metallica, scintillii sull'acqua e particelle). Ogni effetto ha "
+#~ "la sua riga nelle altre categorie."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -12210,11 +12377,9 @@ msgstr "Premi un tasto del gamepad o un grilletto per %s."
 
 #: port/src/ui/sections.cpp
 #, c-format
-msgid ""
-"Esc cancels (or wait %d s). Guide opens the menu: it cannot be bound."
+msgid "Esc cancels (or wait %d s). Guide cannot be bound."
 msgstr ""
-"Esc annulla (oppure attendi %d s). Guide apre il menu: non può essere "
-"assegnato."
+"Esc annulla (oppure attendi %d s). Non puoi assegnare il tasto Guide."
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -12307,6 +12472,30 @@ msgid "Drawn at %d%%: the largest this layout fits the screen at."
 msgstr ""
 "Disegnato al %d%%: la dimensione massima con cui questa disposizione entra "
 "nello schermo."
+
+#: port/src/ui/sections.cpp
+msgid "Customize buttons"
+msgstr "Personalizza pulsanti"
+
+#: port/src/ui/sections.cpp
+msgid "Reset touch buttons"
+msgstr "Ripristina tasti touch"
+
+#: port/src/ui/sections.cpp
+msgid "Restore the default buttons and shortcuts."
+msgstr "Ripristina i tasti e le scorciatoie predefiniti."
+
+#: port/src/ui/sections.cpp
+msgid "Second button"
+msgstr "Secondo tasto"
+
+#: port/src/ui/sections.cpp
+msgid "First button"
+msgstr "Primo tasto"
+
+#: port/src/ui/sections.cpp
+msgid "Press both buttons together. F1 always works."
+msgstr "Premi entrambi i tasti insieme. F1 funziona sempre."
 
 #: port/src/ui/sections.cpp
 msgid "Controller"
@@ -13105,11 +13294,10 @@ msgstr ""
 "aree interrotti da un menu e un salto premuto proprio mentre arriva una "
 "battaglia casuale (la battaglia inizia allora quando atterri)."
 
-#: port/src/ui/sections.cpp
-msgid "Prevents a camera stall during one late-game boss attack."
-msgstr ""
-"Impedisce un blocco della telecamera durante un attacco di un boss delle "
-"fasi finali del gioco."
+#~ msgid "Prevents a camera stall during one late-game boss attack."
+#~ msgstr ""
+#~ "Impedisce un blocco della telecamera durante un attacco di un boss delle "
+#~ "fasi finali del gioco."
 
 #: port/src/ui/sections.cpp
 msgid "60 Hz & motion"
@@ -13554,32 +13742,63 @@ msgstr "Le finestre di questo menu nel grigio semitrasparente del gioco."
 msgid "Auto-scroll"
 msgstr "Scorrimento automatico"
 
-#: port/src/ui/sections.cpp
-msgid "Startup menu"
-msgstr "Menu all'avvio"
+#~ msgid "Startup menu"
+#~ msgstr "Menu all'avvio"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"On: opens the pre-game menu (Presets, Settings, Discs, BIOS, Start) before "
-"booting the game, so engine and restart-only settings apply immediately. "
-"Off (default): starts straight into the game after first-run setup (--menu "
-"opens it for one run)."
-msgstr ""
-"Attivato: apre il menu iniziale (Preset, Impostazioni, Dischi, BIOS, Avvia) "
-"prima di avviare il gioco, così il motore e le impostazioni che richiedono "
-"un riavvio si applicano subito. Disattivato (predefinito): dopo la "
-"configurazione iniziale avvia direttamente il gioco (--menu lo apre per una "
-"sola esecuzione)."
+#~ msgid ""
+#~ "On: opens the pre-game menu (Presets, Settings, Discs, BIOS, Start) before "
+#~ "booting the game, so engine and restart-only settings apply immediately. "
+#~ "Off (default): starts straight into the game after first-run setup (--menu "
+#~ "opens it for one run)."
+#~ msgstr ""
+#~ "Attivato: apre il menu iniziale (Preset, Impostazioni, Dischi, BIOS, Avvia) "
+#~ "prima di avviare il gioco, così il motore e le impostazioni che richiedono "
+#~ "un riavvio si applicano subito. Disattivato (predefinito): dopo la "
+#~ "configurazione iniziale avvia direttamente il gioco (--menu lo apre per una "
+#~ "sola esecuzione)."
 
-#: port/src/ui/sections.cpp
-msgid ""
-"Where it was left: F1 opens on the section and the row it was closed on, "
-"until the game is quit. On the section list: it always opens on the list of "
-"sections."
+#~ msgid ""
+#~ "Where it was left: F1 opens on the section and the row it was closed on, "
+#~ "until the game is quit. On the section list: it always opens on the list of "
+#~ "sections."
+#~ msgstr ""
+#~ "Dov'era rimasto: F1 si apre sulla sezione e sulla riga su cui era stato "
+#~ "chiuso, finché non esci dal gioco. Sull'elenco delle sezioni: si apre "
+#~ "sempre sull'elenco delle sezioni."
+
+#: port/src/ui/options.cpp
+msgid "Interface messages"
+msgstr "Messaggi dell'interfaccia"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Show messages and hints in the corner while playing."
 msgstr ""
-"Dov'era rimasto: F1 si apre sulla sezione e sulla riga su cui era stato "
-"chiuso, finché non esci dal gioco. Sull'elenco delle sezioni: si apre "
-"sempre sull'elenco delle sezioni."
+"Mostra messaggi e suggerimenti in un angolo dello schermo durante il gioco."
+
+#: port/src/ui/options.cpp
+msgid "Guide or both sticks"
+msgstr "Guide o entrambe le levette"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Guide button"
+msgstr "Tasto Guide"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Both stick clicks"
+msgstr "Premi entrambe le levette"
+
+#: port/src/ui/options.cpp
+msgid "Button combo"
+msgstr "Combinazione di tasti"
+
+#: port/src/ui/options.cpp
+msgid "Menu shortcut"
+msgstr "Scorciatoia per il menu"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Choose how to open settings on the controller. F1 always works."
+msgstr ""
+"Scegli come aprire le impostazioni con il controller. F1 funziona sempre."
 
 #: port/src/ui/sections.cpp
 msgid "Discs and BIOS"
@@ -13936,6 +14155,10 @@ msgstr "Immagini disco"
 #: port/src/ui/sections.cpp
 msgid "Game setup"
 msgstr "Configurazione del gioco"
+
+#: port/src/ui/sections.cpp
+msgid "Accessibility"
+msgstr "Accessibilità"
 
 #: port/src/ui/sections.cpp
 msgid "Save titles on the memory card screens"
@@ -14444,13 +14667,36 @@ msgstr ""
 "I secondi di gioco che il riavvolgimento conserva (con Riavvolgimento "
 "attivo). 30 s per impostazione predefinita."
 
-#: port/src/ui/states.cpp
+#: port/src/ui/options.cpp
+msgid "Smoothest"
+msgstr "Massima fluidità"
+
+#: port/src/ui/options.cpp
+msgid "Balanced"
+msgstr "Bilanciato"
+
+#: port/src/ui/options.cpp
+msgid "Best performance"
+msgstr "Massime prestazioni"
+
+#: port/src/ui/options.cpp
+msgid "Rewind smoothness"
+msgstr "Fluidità del riavvolgimento"
+
+#: port/src/ui/options.cpp
 msgid ""
-"A capture every N frames: 1 goes back most smoothly, 4 costs least. 2 by "
-"default."
+"Capture every 1, 2 or 4 frames. More frequent captures make rewind smoother "
+"but use more CPU."
 msgstr ""
-"Una cattura ogni N fotogrammi: con 1 si torna indietro nel modo più fluido, "
-"4 costa meno. 2 per impostazione predefinita."
+"Salva ogni 1, 2 o 4 fotogrammi. Più salvataggi rendono il riavvolgimento "
+"più fluido ma richiedono più CPU."
+
+#~ msgid ""
+#~ "A capture every N frames: 1 goes back most smoothly, 4 costs least. 2 by "
+#~ "default."
+#~ msgstr ""
+#~ "Una cattura ogni N fotogrammi: con 1 si torna indietro nel modo più fluido, "
+#~ "4 costa meno. 2 per impostazione predefinita."
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -14460,15 +14706,14 @@ msgstr ""
 "La memoria massima usata dal riavvolgimento: quando è piena, le catture più "
 "vecchie vengono eliminate per prime. 256 MB per impostazione predefinita."
 
-#: port/src/ui/states.cpp
-msgid ""
-"Threads comparing the game's memory at a capture (the game's own thread one "
-"of them): more make a capture shorter on a CPU with cores to spare. 4 by "
-"default."
-msgstr ""
-"I thread che confrontano la memoria del gioco a ogni cattura (il thread del "
-"gioco è uno di essi): più thread abbreviano una cattura su una CPU con core "
-"liberi. 4 per impostazione predefinita."
+#~ msgid ""
+#~ "Threads comparing the game's memory at a capture (the game's own thread one "
+#~ "of them): more make a capture shorter on a CPU with cores to spare. 4 by "
+#~ "default."
+#~ msgstr ""
+#~ "I thread che confrontano la memoria del gioco a ogni cattura (il thread del "
+#~ "gioco è uno di essi): più thread abbreviano una cattura su una CPU con core "
+#~ "liberi. 4 per impostazione predefinita."
 
 #: port/src/ui/states.cpp
 msgid "New save"
@@ -14513,6 +14758,14 @@ msgstr ""
 "Scegli uno slot per caricarlo, salvarci o eliminarlo. Lo slot con la "
 "cornice è quello selezionato, in cui F7 salva e che F8 carica; l'angolo "
 "dorato indica lo stato più recente."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Converted states may resume earlier. Loading leaves memory cards intact. "
+"Use cards for long-term saves."
+msgstr ""
+"Gli stati convertiti possono riprendere da prima. Il caricamento non "
+"modifica le schede di memoria. Usale per i salvataggi duraturi."
 
 msgid ""
 "Loading never changes the memory cards: saves made since stay on them, and "
@@ -14746,6 +14999,44 @@ msgstr "I dispositivi per cui hai scelto Accetta sempre questo dispositivo si ca
 #: port/src/ui/states.cpp
 msgid "Load"
 msgstr "Carica"
+
+#: port/src/ui/sections.cpp
+msgid "Save slot"
+msgstr "Slot di salvataggio"
+
+#: port/src/ui/sections.cpp
+msgid "Fast forward"
+msgstr "Avanzamento rapido"
+
+#: port/src/ui/sections.cpp
+msgid "Shortcut position"
+msgstr "Posizione della scorciatoia"
+
+#: port/src/ui/sections.cpp
+msgid "Button position"
+msgstr "Posizione del tasto"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose a position, then an action. Off hides it. Choosing an action already "
+"in use swaps the two."
+msgstr ""
+"Scegli una posizione e poi un'azione. «Disattivato» nasconde il tasto. Se "
+"scegli un'azione già assegnata, le due azioni si scambiano di posto."
+
+#: port/src/ui/sections.cpp
+msgid "Shortcut action"
+msgstr "Azione della scorciatoia"
+
+#: port/src/ui/sections.cpp
+msgid "Button action"
+msgstr "Azione del tasto"
+
+#: port/src/ui/sections.cpp
+msgid "Fast forward switches between normal speed and the last fast speed."
+msgstr ""
+"L'avanzamento rapido alterna la velocità normale e l'ultima velocità "
+"accelerata usata."
 
 #: port/src/ui/states.cpp
 msgid "Share"
@@ -17019,6 +17310,60 @@ msgid "This save state file is too large."
 msgstr "Questo file di stato salvato è troppo grande."
 
 #: port/src/system/stateslots.c
+msgid "Not enough disk space"
+msgstr "Spazio su disco insufficiente"
+
+#: port/src/system/stateslots.c
+msgid "The drive is read-only"
+msgstr "L'unità è di sola lettura"
+
+#: port/src/system/stateslots.c
+msgid "Write access denied"
+msgstr "Accesso in scrittura negato"
+
+#: port/src/system/stateslots.c
+msgid "The save file is in use"
+msgstr "Il file di salvataggio è in uso"
+
+#: port/src/system/stateslots.c
+msgid "Cannot lock the save folder"
+msgstr "Impossibile bloccare la cartella dei salvataggi"
+
+#: port/src/system/stateslots.c
+msgid "Could not finish the previous save"
+msgstr "Impossibile completare il salvataggio precedente"
+
+#: port/src/system/stateslots.c
+msgid "The game is closing"
+msgstr "Chiusura del gioco in corso"
+
+#: port/src/system/stateslots.c
+msgid "Could not sign the save state"
+msgstr "Impossibile firmare lo stato"
+
+#: port/src/system/stateslots.c
+msgid "The save schema does not match this build"
+msgstr "Lo schema degli stati non corrisponde a questa build"
+
+#: port/src/system/stateslots.c
+msgid "No safe point to save at"
+msgstr "Nessun momento sicuro per salvare"
+
+#: port/src/system/stateslots.c
+msgid "Could not prepare the save state"
+msgstr "Impossibile preparare lo stato"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Cannot save to slot %d (%s)"
+msgstr "Impossibile salvare nello slot %d (%s)"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "State not saved (%s)"
+msgstr "Stato non salvato (%s)"
+
+#: port/src/system/stateslots.c
 msgid "State not saved"
 msgstr "Stato non salvato"
 
@@ -17936,15 +18281,14 @@ msgstr ""
 "Avanzate: tutte le impostazioni. La configurazione chiede anche di voci, "
 "sottotitoli e comandi."
 
-#: port/src/ui/sections.cpp
-msgid ""
-"All effects together can take more work than the rest of the picture, and "
-"Subtle takes as much as Strong: on a weak graphics card, turn off those you "
-"can do without."
-msgstr ""
-"Tutti gli effetti insieme possono richiedere più lavoro del resto "
-"dell'immagine, e Leggero pesa quanto Forte: su una scheda grafica poco "
-"potente, disattiva quelli di cui puoi fare a meno."
+#~ msgid ""
+#~ "All effects together can take more work than the rest of the picture, and "
+#~ "Subtle takes as much as Strong: on a weak graphics card, turn off those you "
+#~ "can do without."
+#~ msgstr ""
+#~ "Tutti gli effetti insieme possono richiedere più lavoro del resto "
+#~ "dell'immagine, e Leggero pesa quanto Forte: su una scheda grafica poco "
+#~ "potente, disattiva quelli di cui puoi fare a meno."
 
 #: port/src/ui/sections.cpp
 msgid "Any shape 4:3 or wider, such as 32:9 (or 1:1). Type it, then choose Use."
@@ -17971,10 +18315,6 @@ msgstr "Immagini testo: battaglia"
 #: port/src/ui/options.cpp
 msgid "Bigger menu text"
 msgstr "Testo del menu più grande"
-
-#: port/src/system/startnotes.c
-msgid "Both stick clicks: settings"
-msgstr "Clic di entrambe le levette: impostazioni"
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -18035,14 +18375,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Choose the folder your disc images are in."
 msgstr "Scegli la cartella in cui si trovano le tue immagini disco."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Click both sticks, or press Guide, to open the settings while you play: "
-"picture, speed, save states and more."
-msgstr ""
-"Fai clic con entrambe le levette, o premi Guide, per aprire le impostazioni "
-"mentre giochi: immagine, velocità, stati salvati e altro."
 
 #: port/src/ui/options.cpp
 msgid "Costs some speed at high resolutions."
@@ -18111,17 +18443,6 @@ msgstr "Bordi lisci esatti (MSAA)"
 #: port/src/ui/sections.cpp
 msgid "F1 > Controls changes it later."
 msgstr "F1 > Comandi lo cambia più tardi."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"F1 opens the settings while you play: picture, speed, save states and more."
-msgstr ""
-"F1 apre le impostazioni mentre giochi: immagine, velocità, stati salvati e "
-"altro."
-
-#: port/src/system/startnotes.c
-msgid "F1: settings"
-msgstr "F1: impostazioni"
 
 #: port/src/ui/sections.cpp
 msgid "F1; Guide or both stick clicks"
@@ -18326,21 +18647,28 @@ msgstr ""
 "dopo una breve pausa. La levetta destra e la rotellina del mouse le "
 "scorrono in qualsiasi momento."
 
+#: port/src/ui/options.cpp
+msgid "Remember menu position"
+msgstr "Ricorda posizione nel menu"
+
+#: port/src/ui/options.cpp
+msgid ""
+"F1 returns to the last row until you quit the game. Turn off to open the "
+"section list."
+msgstr ""
+"F1 torna all'ultima riga finché non esci dal gioco. Disattiva per aprire "
+"l'elenco delle sezioni."
+
 #: port/src/ui/sections.cpp
 msgid "Memory"
 msgstr "Memoria"
 
-#: port/src/ui/options.cpp
-msgid ""
-"Mends mistakes of the original game in its shops, menus, portraits, battles "
-"and field sounds. Off: exactly as on the PlayStation."
-msgstr ""
-"Corregge errori del gioco originale in negozi, menu, ritratti, battaglie e "
-"suoni delle aree. Disattivato: esattamente come su PlayStation."
-
-#: port/src/system/startnotes.c
-msgid "Menu button: settings"
-msgstr "Tasto Menu: impostazioni"
+#~ msgid ""
+#~ "Mends mistakes of the original game in its shops, menus, portraits, battles "
+#~ "and field sounds. Off: exactly as on the PlayStation."
+#~ msgstr ""
+#~ "Corregge errori del gioco originale in negozi, menu, ritratti, battaglie e "
+#~ "suoni delle aree. Disattivato: esattamente come su PlayStation."
 
 #: port/src/ui/options.cpp
 msgid "Menu pictures with text"
@@ -18442,10 +18770,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "PS1 resolution, with Steady 3D (subpixel) in the displayed picture."
 msgstr "Risoluzione PS1, con 3D stabile (subpixel) nell'immagine mostrata."
-
-#: port/src/system/startnotes.c
-msgid "Picture, speed, save states and more"
-msgstr "Immagine, velocità, stati salvati e altro"
 
 #: port/src/ui/options.cpp
 msgid "Put your Japanese discs in the disc folder on the page before."
@@ -18576,6 +18900,14 @@ msgstr "Bordi lisci (MSAA)"
 #: port/src/ui/sections.cpp
 msgid "Smooth edges (MSAA) is unavailable on this renderer."
 msgstr "Bordi lisci (MSAA) non è disponibile con questo renderer."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Exact uses more GPU time to smooth edges with multiple samples. The other "
+"levels use geometry on this GPU."
+msgstr ""
+"La modalità esatta richiede più tempo alla GPU per smussare i bordi con più "
+"campioni. Su questa GPU gli altri livelli usano la geometria."
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -18763,6 +19095,10 @@ msgid ""
 msgstr "Viene eseguito prima di Schermo > Shader così i preset CRT si sovrappongono in modo pulito."
 
 #: port/src/ui/sections.cpp
+msgid "Customize by element"
+msgstr "Regola per elemento"
+
+#: port/src/ui/sections.cpp
 msgid ""
 "Active when 3D environments & models uses Pixelate with Nearest (Crisp)."
 msgstr "Attivo quando Ambienti e modelli 3D usa Pixelatura con Più vicino (Nitido)."
@@ -18910,14 +19246,13 @@ msgstr ""
 "e incontri casuali restano come su PlayStation; le scene della storia "
 "restano a 30. Ha effetto subito."
 
-#: port/src/ui/sections.cpp
-msgid ""
-"This GPU smooths scene edges from the geometry. Display > Quality (in "
-"Advanced settings) also has Exact smooth edges (MSAA)."
-msgstr ""
-"Questa GPU ammorbidisce i bordi della scena a partire dalla geometria. "
-"Schermo > Qualità (in impostazioni avanzate) ha anche Bordi lisci esatti "
-"(MSAA)."
+#~ msgid ""
+#~ "This GPU smooths scene edges from the geometry. Display > Quality (in "
+#~ "Advanced settings) also has Exact smooth edges (MSAA)."
+#~ msgstr ""
+#~ "Questa GPU ammorbidisce i bordi della scena a partire dalla geometria. "
+#~ "Schermo > Qualità (in impostazioni avanzate) ha anche Bordi lisci esatti "
+#~ "(MSAA)."
 
 #: port/src/ui/arena.cpp
 msgid ""
@@ -19452,3 +19787,89 @@ msgctxt "photo"
 msgid "Caption"
 msgstr "Testo"
 
+#: port/src/ui/options.cpp
+msgid "The log opens in your configured language. Press Triangle to switch languages in the log only."
+msgstr "Il registro si apre nella lingua impostata. Premi Triangolo per cambiare lingua solo nel registro."
+
+#: port/src/extras/save_choice.cpp
+msgid "No game is running and there is no save on the memory cards."
+msgstr "Nessuna partita in corso e nessun salvataggio sulle Memory Card."
+
+#: port/src/extras/treasure.cpp
+msgid "Elsewhere"
+msgstr "Altrove"
+
+#: port/src/extras/treasure.cpp
+msgid "Chests"
+msgstr "Forzieri"
+
+#: port/src/extras/treasure.cpp
+msgid "Gifts"
+msgstr "Doni"
+
+#: port/src/extras/treasure.cpp
+msgid "Only finds with a clear save mark count. Pickups count as chests and each gift counts once. Money is excluded. You may not be able to return or get every gift."
+msgstr "Contano solo i ritrovamenti con un segno chiaro nel salvataggio. Gli oggetti a terra valgono come forzieri e ogni dono conta una volta. Il denaro è escluso. Potrebbe essere impossibile tornare o ricevere tutti i doni."
+
+#: port/src/extras/treasure.cpp
+msgid "Current area"
+msgstr "Zona attuale"
+
+#, c-format
+#~ msgid "Places with nothing found yet (%d)"
+#~ msgstr "Luoghi senza ritrovamenti (%d)"
+
+#~ msgid "Show them"
+#~ msgstr "Mostra"
+
+#~ msgid "Not received yet"
+#~ msgstr "Non ancora ricevuto"
+
+#~ msgid "Closed"
+#~ msgstr "Chiuso"
+
+#~ msgid "Gift"
+#~ msgstr "Dono"
+
+#~ msgid "Chest"
+#~ msgstr "Forziere"
+
+#: port/src/extras/treasure.cpp
+msgid "The list is read from Disc 1. Its image was not found."
+msgstr "L'elenco viene letto dal disco 1. Immagine del disco non trovata."
+
+#: port/src/extras/treasure.cpp
+msgid "No treasure records could be read from Disc 1."
+msgstr "Impossibile leggere i tesori dal disco 1."
+
+#: port/src/extras/treasure.cpp port/src/ui/sections.cpp
+msgid "Treasure"
+msgstr "Tesori"
+
+#: port/src/extras/treasure.cpp
+msgid "Chests, gifts and completion by area in this game or a memory card save"
+msgstr "Forzieri, doni e progressi per zona nella partita in corso o in un salvataggio su Memory Card"
+
+#: port/src/ui/options.cpp
+msgid "Treasure shortcut"
+msgstr "Scorciatoia per i tesori"
+
+#: port/src/ui/options.cpp
+msgid "On the field, press Select+Cross to show or hide this area's items. You can always open Extras > Reference > Treasure."
+msgstr "Sul campo, premi Select+Cross per mostrare o nascondere gli oggetti di questa zona. Puoi sempre aprire Extra > Consultazione > Tesori."
+
+#: port/src/ui/sections.cpp
+msgid "show or hide this area's items"
+msgstr "mostra o nasconde gli oggetti di questa zona"
+
+#: port/src/extras/treasure.cpp port/src/ui/options.cpp
+msgid "Show unfound item names"
+msgstr "Mostra i nomi degli oggetti da trovare"
+
+#: port/src/ui/options.cpp
+msgid "Treasure and the field list show ? until you find an item. Turn this on to see its name in advance."
+msgstr "In Tesori e nell'elenco dell'area compare un ? finché non trovi l'oggetto. Attiva questa opzione per vederne prima il nome."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Show setup at launch"
+msgstr "Mostra configurazione all'avvio"

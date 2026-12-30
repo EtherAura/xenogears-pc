@@ -7,6 +7,11 @@ Reference, Tools or Debug menu. On desktop, `xenogears --extras` opens the
 disc browser and viewers without starting a game. Use F1 for matches.
 Extras need a build with `-DXG_EXTRAS=ON`.
 
+Use **F1 → Search** to open a page by name. Try **Attack viewer** or
+**Battle Gear models** to go straight to a page in the Visual library.
+You can also open the Gallery’s **Movies**, **Pictures** and **Scenes**
+tabs directly. **Bookmarks** appears once you’ve saved a bookmark.
+
 ![The extras](img/extras-home.png)
 
 ## Debug menu
@@ -122,6 +127,28 @@ won or lost carries over.
 
 An attack played in the attack viewer.
 
+## Treasure
+
+While exploring the field, press **Select + Cross** to pause and see
+the current area's items. Press the same buttons again to resume.
+The four full Enhanced presets enable **Controls → Controller → Treasure
+shortcut**. You can turn it off and still use **F1 → Extras → Reference
+→ Treasure** or search for **Treasure**.
+
+In Extras, choose **This game** or a save on either memory card. The list
+shows areas you’ve reached. Open one to see all its rooms with treasure,
+including rooms you haven’t entered. The count and percentage include
+both chests and one-time gifts.
+
+Both lists show **?** in place of an item’s name until you find it.
+To see names in advance, turn on **Show unfound item names** on the
+Treasure page. You can also find this setting in **F1 → Search** by
+typing **unfound**. Applying a preset keeps your choice.
+
+The list needs your Disc 1 image, even on Disc 2. Loose items count as
+chests. Money and finds without a clear mark in the save are excluded.
+Some places and rewards may no longer be accessible.
+
 ## Tables and scripts
 
 ![Playback rates](img/extras-tables.png)
@@ -193,6 +220,11 @@ follows the player whose turn it is. **Opponent's HP and EP** starts off.
 Turn it on and tap Select for the opponent's HP and, where there's room,
 EP for fighters on foot who have it. **Battle stage** offers 18 locations.
 **Battle music** previews a song as you highlight it.
+
+**Equal party rules** in Mirror match, Party vs party and Mixed teams starts
+off. Turn it on to give player 2's party the same attack bonuses as player
+1's. Called Gears then take free spots, and fallen members keep theirs.
+Online, the host's choice counts for both.
 
 Set **Side 1 fights by** or **Side 2 fights by** to **COM** to let the
 computer play either or both sides. Enemies use their usual moves. Party

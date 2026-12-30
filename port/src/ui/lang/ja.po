@@ -587,15 +587,31 @@ msgstr "不明なエフェクトの素材です"
 msgid "Effect %s unavailable"
 msgstr "エフェクト %s は使えません"
 
-#: port/src/main.c
+#: port/src/cd/setup.c
 #, c-format
-msgid "%s was left out: it is a 2048-byte ISO image that does not hold the whole disc. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc: it also keeps all the sound of the movies and cutscenes."
-msgstr "%s は使いません: 2048バイトのセクタのISOイメージで、ディスク全体が入っていません。ゼノギアスのディスクから .cue/.bin イメージ（2352バイトのRAWセクタ）を作ってください。ムービーとイベントシーンの音声もすべて入ります。"
+msgid "%s: Incomplete 2048-byte ISO. Make a raw CUE/BIN copy (2352 bytes per sector) to keep all the video and sound in movies and cutscenes."
+msgstr "%s：このISOイメージ（1セクタ2048バイト）は不完全です。ムービーやイベントシーンの映像と音声をすべて残すには、ディスクからRAW形式（1セクタ2352バイト）でCUE/BINを作成してください。"
 
-#: port/src/main.c
+#: port/src/cd/setup.c
 #, c-format
-msgid "%s was left out: it is not Xenogears (it has no Xenogears disc identity)."
-msgstr "%s は使いません: ゼノギアスではありません（ゼノギアスのディスクIDがありません）。"
+msgid "%s: Not a Xenogears disc. Choose a Xenogears CUE or BIN file."
+msgstr "%s：ゼノギアスのディスクではありません。ゼノギアスのCUEまたはBINファイルを選んでください。"
+
+#: port/src/cd/setup.c
+msgid "Check the CUE sheet and put the BIN files it names beside it."
+msgstr "CUEファイルの内容を確認し、そこに記載されているBINファイルをすべて同じフォルダに入れてください。"
+
+#: port/src/cd/setup.c
+msgid "Cannot read the tracks in this CHD. Make a raw BIN image from your disc."
+msgstr "このCHDのトラックを読み取れません。ディスクからRAW形式のBINイメージを作成してください。"
+
+#: port/src/cd/setup.c
+msgid "This image does not contain the selected disc. Choose another disc."
+msgstr "このイメージに選んだディスクは入っていません。別のディスクを選んでください。"
+
+#: port/src/cd/verify.c
+msgid "Cannot read sector 23 as Mode 2. Make a raw BIN image (2352 bytes per sector) from your disc."
+msgstr "セクタ23をモード2で読み取れません。ディスクからRAW形式（1セクタ2352バイト）のBINイメージを作成してください。"
 
 #: port/src/main.c
 #, c-format
@@ -4206,6 +4222,10 @@ msgstr "Stopキー"
 msgid "%s is a hotkey: choose another key."
 msgstr "%sはホットキーです。別のキーを選んでください。"
 
+#: port/src/ui/sections.cpp
+msgid "Guide is reserved. Choose another button."
+msgstr "ガイドボタンは予約済みです。別のボタンを選んでください。"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "ブックマークを削除しました"
@@ -6816,6 +6836,16 @@ msgstr ""
 "の時間とその待ち、サウンドのキュー、アンダーラン、パックのデコード。ホットキー: %s(perf_overlay_key)。"
 
 #: port/src/ui/diagnostics.cpp
+#, c-format
+msgid ""
+"Show frame times, CPU, GPU and audio statistics while playing. Hotkey: %s"
+msgstr "プレイ中にフレーム時間とCPU、GPU、音声の情報を表示します。キー: %s"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Diagnostics"
+msgstr "診断"
+
+#: port/src/ui/diagnostics.cpp
 msgid "Performance log"
 msgstr "パフォーマンスのログ"
 
@@ -6859,6 +6889,12 @@ msgstr ""
 #: port/src/ui/diagnostics.cpp
 msgid "Diagnostic ZIP"
 msgstr "診断 ZIP"
+
+#: port/src/ui/diagnostics.cpp
+msgid ""
+"Shift+F2 saves system, settings and performance details locally. No logs "
+"are included."
+msgstr "Shift+F2でシステム情報、設定、動作状況を端末に保存します。ログは含みません。"
 
 #: port/src/ui/diagnostics.cpp
 msgid "Field textures"
@@ -7989,9 +8025,8 @@ msgstr "ソフトぼかし"
 msgid "Soft blur (strong)"
 msgstr "ソフトぼかし(強)"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Auto (GPU limit)"
-msgstr "自動(GPU 上限)"
+#~ msgid "Auto (GPU limit)"
+#~ msgstr "自動(GPU 上限)"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Fit to display"
@@ -8160,9 +8195,8 @@ msgstr "解像度"
 msgid "Anisotropic filtering"
 msgstr "異方性フィルタリング"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Auto GPU limit"
-msgstr "自動 GPU 上限"
+#~ msgid "Auto GPU limit"
+#~ msgstr "自動 GPU 上限"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto"
@@ -8188,13 +8222,27 @@ msgstr "フレーム間はスリープ"
 msgid "Spin (steady clock)"
 msgstr "スピン(クロック安定)"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "VSync wait"
-msgstr "VSync待機"
+#: port/src/ui/options.cpp
+msgid "CPU wait"
+msgstr "CPU 待機"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Sleep saves power. Spin keeps one CPU core busy for steadier timing."
+msgstr "スリープは省電力。スピンは CPU の 1 コアを動かし続けてタイミングを安定させます。"
+
+#~ msgid "VSync wait"
+#~ msgstr "VSync待機"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Display lock"
 msgstr "ディスプレイ同期"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Matches the game and audio to a display near 59.83 Hz. Smoother motion may "
+"add input lag."
+msgstr "約 59.83 Hz の画面にゲームと音を同期します。動きがなめらかになる一方、入力が遅れることがあります。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Lock tolerance"
@@ -8486,21 +8534,17 @@ msgstr "ダークモード"
 msgid "Auto-scroll descriptions"
 msgstr "説明の自動スクロール"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "On the section list"
-msgstr "セクションの一覧"
+#~ msgid "On the section list"
+#~ msgstr "セクションの一覧"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Where it was left"
-msgstr "閉じたところ"
+#~ msgid "Where it was left"
+#~ msgstr "閉じたところ"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Menu opens"
-msgstr "メニューを開く場所"
+#~ msgid "Menu opens"
+#~ msgstr "メニューを開く場所"
 
-#: port/src/ui/options.cpp
-msgid "Show menu on startup"
-msgstr "起動時にメニューを表示"
+#~ msgid "Show menu on startup"
+#~ msgstr "起動時にメニューを表示"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Sprite preload"
@@ -8661,6 +8705,12 @@ msgstr "フォトモード"
 
 #: port/src/ui/options.cpp
 msgid ""
+"Tap Photo or press Select + Circle to pause and take a picture. Photos go "
+"to the gallery."
+msgstr "Photo をタップするか Select + ○ で一時停止して写真をとります。写真はギャラリーに保存されます。"
+
+#: port/src/ui/options.cpp
+msgid ""
 "Tap Photo in the touch pad's top row, or press Select + Circle together on "
 "a gamepad: the game stands still, text windows and menus go, and the camera "
 "is yours. Pictures go to the gallery. In the Original engine the camera "
@@ -8669,6 +8719,12 @@ msgid ""
 msgstr ""
 "タッチパッドの上段の Photo をタップするか、ゲームパッドで Select と ○ "
 "を同時に押します。ゲームが一時停止し、文字ウィンドウとメニューが消え、カメラを操作できます。写真はギャラリーに保存されます。オリジナルエンジンではゲーム本来の範囲でのみカメラを回せます。ムービーやメニュー、オンライン対戦では使えません。オンの間、Select は離したときに本来の働きをします。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Press P or Select + Circle to pause and hide the menus. Confirm saves a "
+"photo. Cancel resumes play."
+msgstr "P または Select + ○ で一時停止し、メニューを隠します。決定で写真を保存、キャンセルで再開します。"
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -8747,21 +8803,51 @@ msgstr "高速化"
 msgid "PS1 frame rate"
 msgstr "PS1 のフレームレート"
 
+#: port/src/ui/options.cpp
+msgid ""
+"Recreates PS1 frame drops at normal game speed. Unavailable online or with "
+"speed boosts."
+msgstr "通常速度で PS1 の処理落ちを再現します。オンラインや高速化中は使えません。"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Battle speed"
 msgstr "戦闘速度"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Tab or Select + R2 cycles battle speed. Menus and dialogue stay at 1x. Off "
+"disables the shortcut."
+msgstr "Tab または Select + R2 でバトル速度を切り替えます。メニューと会話は 1 倍のまま。オフでショートカットは無効です。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Field speed"
 msgstr "フィールド速度"
 
+#: port/src/ui/options.cpp
+msgid ""
+"Tab or Select + R2 speeds up travel, scenes and dialogue. Menus, movies and "
+"battles keep their own speed."
+msgstr "Tab または Select + R2 で移動、イベント、会話を早送りします。メニュー、ムービー、バトルの速度は変わりません。"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Speedup transitions"
 msgstr "切り替えの高速化"
 
+#: port/src/ui/options.cpp
+msgid ""
+"Speeds up menu transitions, room changes and battle intros by 4x. Music "
+"stays at normal speed."
+msgstr "メニューの開閉、部屋の移動、バトル開始時の演出を 4 倍速にします。音楽の速さは変わりません。"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Dialogue backlog"
 msgstr "会話ログ"
+
+#: port/src/ui/options.cpp
+msgid ""
+"H or Select + Square opens recent dialogue and captions. Triangle switches "
+"languages in the log."
+msgstr "H または Select + □ で最近の会話と字幕を表示します。ログでは △ で言語を切り替えます。"
 
 #: port/src/ui/options.cpp
 msgid "60 Hz fields"
@@ -8791,9 +8877,14 @@ msgstr "動きの表示レート"
 msgid "Original-game bug fixes"
 msgstr "原作の不具合修正"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Boss camera fix"
-msgstr "ボス戦のカメラ修正"
+#: port/src/ui/options.cpp
+msgid ""
+"Mends mistakes of the original game in its shops, menus, portraits, battles "
+"and field sounds."
+msgstr "店、メニュー、顔グラフィック、バトル、フィールドの音にある原作の不具合を修正します。"
+
+#~ msgid "Boss camera fix"
+#~ msgstr "ボス戦のカメラ修正"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Uninterrupted combos"
@@ -8873,6 +8964,12 @@ msgstr "倒した敵の HP だけ"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Enemy info"
 msgstr "敵の情報"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Tap Select to see enemy HP and status. When targeting, only the selected "
+"enemy appears."
+msgstr "Select を短く押すと敵の HP と状態を表示します。対象選択中は選んだ敵だけを表示します。"
 
 #: port/src/ui/options.cpp
 msgid "Turn order"
@@ -8975,9 +9072,8 @@ msgstr "巻きもどし"
 msgid "How far back"
 msgstr "もどる長さ"
 
-#: port/src/ui/options.cpp port/src/ui/states.cpp
-msgid "Capture every N frames"
-msgstr "N フレームごとに記録"
+#~ msgid "Capture every N frames"
+#~ msgstr "N フレームごとに記録"
 
 #: port/src/ui/options.cpp port/src/ui/states.cpp
 msgid "Rewind memory"
@@ -8986,6 +9082,10 @@ msgstr "巻きもどしのメモリー"
 #: port/src/ui/options.cpp port/src/ui/states.cpp
 msgid "Compare threads"
 msgstr "くらべるスレッド数"
+
+#: port/src/ui/options.cpp
+msgid "More threads can speed up rewind captures on CPUs with spare cores."
+msgstr "CPUのコアに余裕があれば、スレッドを増やすと巻きもどし用の記録が速くなります。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Automatic disc swap"
@@ -9595,9 +9695,12 @@ msgid ""
 msgstr "ゲームが読むことのない絵のコピーに PS1 の %d 倍の解像度で描きます。ムービーはそのままです。"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Fits the window and can reduce the scale to meet the Auto GPU limit."
-msgstr "ウィンドウの大きさに合わせ、自動 GPU 上限に応じて倍率を下げます。"
+msgid "Fits the window and can lower resolution to meet the GPU budget."
+msgstr "ウィンドウに合わせ、必要なら GPU の時間上限を守るために解像度を下げます。"
+
+#~ msgid ""
+#~ "Fits the window and can reduce the scale to meet the Auto GPU limit."
+#~ msgstr "ウィンドウの大きさに合わせ、自動 GPU 上限に応じて倍率を下げます。"
 
 #: port/src/ui/sections.cpp
 msgid "Fits the window within the GPU's resolution limits."
@@ -9740,6 +9843,14 @@ msgstr "3D シーン %dx%d(%d 倍)、出力 %dx%d。"
 msgid "Display copy %dx. Auto and its GPU budget still set its resolution."
 msgstr "表示用画像 %d 倍。解像度は自動設定と GPU の時間上限に従います。"
 
+#: port/src/ui/sections.cpp
+msgid "2x (Exact)"
+msgstr "2 倍(正確)"
+
+#: port/src/ui/sections.cpp
+msgid "4x (Exact)"
+msgstr "4 倍(正確)"
+
 #: port/src/ui/options.cpp
 msgid ""
 "GPUs that cannot order pixels themselves, such as every Radeon, smooth "
@@ -9754,6 +9865,10 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Reduces shimmer on angled 3D textures, including texture packs."
 msgstr "テクスチャパックを含め、斜めから見た 3D テクスチャのちらつきを抑えます。"
+
+#: port/src/ui/options.cpp
+msgid "GPU budget"
+msgstr "GPU の時間上限"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9808,6 +9923,14 @@ msgstr "ドット絵の縁をなめらかに(xBR): ななめや曲線の段差�
 #: port/src/ui/sections.cpp
 msgid "Integer scale keeps it sharp (nearest)."
 msgstr "整数倍の拡大ではくっきりしたままです(ニアレスト)。"
+
+#: port/src/ui/sections.cpp
+msgid "Geometry details"
+msgstr "ジオメトリの詳細"
+
+#: port/src/ui/sections.cpp
+msgid "Needs Steady 3D (subpixel)."
+msgstr "「3D の揺れを抑える(サブピクセル)」が必要です。"
 
 #: port/src/ui/sections.cpp
 msgid "Textures and art"
@@ -9983,9 +10106,9 @@ msgstr "PS1 カラー"
 
 #: port/src/ui/options.cpp
 msgid ""
-"Off keeps full colour; Subtle mixes half with PS1 15-bit RGB555; Authentic "
-"applies full RGB555 with 4x4 dither on shaded draws."
-msgstr "「オフ」はフルカラー維持、「弱」はPS1 15ビットRGB555を半分混合、「実機風」は陰影描画に4x4ディザ付きの完全RGB555を適用します。"
+"Off uses the Colour setting as is; Subtle mixes half with PS1 15-bit RGB555; "
+"Authentic applies full RGB555 with 4x4 dither on shaded draws."
+msgstr "「オフ」は「色」の設定のまま、「弱」はPS1 15ビットRGB555を半分混合、「実機風」は陰影描画に4x4ディザ付きの完全RGB555を適用します。"
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -10000,14 +10123,14 @@ msgstr "3D エッジスナップ"
 #: port/src/ui/options.cpp
 msgid ""
 "Snaps diagonal 3D polygon edges to the 3D pixelation grid when 3D Pixelate "
-"uses Nearest (Crisp)."
-msgstr "3Dのピクセル化がニアレスト(くっきり)の時、斜めの3Dポリゴン辺を3Dのピクセル化格子に合わせます。"
+"is on and 3D Blur is Nearest (Crisp)."
+msgstr "3Dのピクセル化がオンで、3Dのぼかしがニアレスト(くっきり)の時、斜めの3Dポリゴン辺を3Dのピクセル化格子に合わせます。"
 
 #: port/src/ui/options.cpp
 msgid ""
 "Lowers 3D scene rasterisation to the active grid (up to the display copy "
-"scale) and turns off 3D smooth edges / MSAA while active."
-msgstr "有効時は3Dシーンの描画格子を現在のピクセル化格子(表示コピー倍率まで)に下げ、3Dの「りんかくをなめらかに(MSAA)」を無効にします。"
+"scale) and turns off Smooth edges (MSAA) while active."
+msgstr "有効時は3Dシーンの描画格子を現在のピクセル化格子(表示コピー倍率まで)に下げ、「りんかくをなめらかに(MSAA)」を無効にします。"
 
 #: port/src/ui/sections.cpp
 msgid "Shaders"
@@ -10015,22 +10138,25 @@ msgstr "シェーダー"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Auto lowers resolution after sustained GPU load and restores it when there "
-"is headroom. Off by default on a discrete GPU; 8 ms on an integrated one "
-"(handhelds, laptops), where 12x battles cannot hold the frame rate."
-msgstr ""
-"解像度が「自動」のとき、GPU に重い処理が続くと解像度を下げ、余力ができると元にもどします。初期設定は単体の GPU ではオフ、内蔵 "
-"GPU(ハンドヘルド機、ノート PC)では 8 ミリ秒です。内蔵 GPU では 12 倍のバトルでフレームレートを保てないためです。"
+"Auto uses 8 ms on integrated graphics and 12 ms on a dedicated GPU. Off "
+"keeps the scale fixed as GPU load changes."
+msgstr "自動では内蔵 GPU は 8 ms、専用 GPU は 12 ms です。オフでは GPU の負荷が変わっても倍率は変わりません。"
 
-#: port/src/ui/sections.cpp
-msgid "GPU frame budget"
-msgstr "GPU の時間上限"
+#~ msgid ""
+#~ "Auto lowers resolution after sustained GPU load and restores it when there "
+#~ "is headroom. Off by default on a discrete GPU; 8 ms on an integrated one "
+#~ "(handhelds, laptops), where 12x battles cannot hold the frame rate."
+#~ msgstr ""
+#~ "解像度が「自動」のとき、GPU に重い処理が続くと解像度を下げ、余力ができると元にもどします。初期設定は単体の GPU ではオフ、内蔵 "
+#~ "GPU(ハンドヘルド機、ノート PC)では 8 ミリ秒です。内蔵 GPU では 12 倍のバトルでフレームレートを保てないためです。"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"The budget covers GPU work per video frame. CPU or display waits can still "
-"limit speed."
-msgstr "上限はゲームの 1 フレームあたりの GPU 処理時間です。CPU や表示の待ち時間でも速度が下がることがあります。"
+#~ msgid "GPU frame budget"
+#~ msgstr "GPU の時間上限"
+
+#~ msgid ""
+#~ "The budget covers GPU work per video frame. CPU or display waits can still "
+#~ "limit speed."
+#~ msgstr "上限はゲームの 1 フレームあたりの GPU 処理時間です。CPU や表示の待ち時間でも速度が下がることがあります。"
 
 #: port/src/ui/sections.cpp
 msgid "Large surfaces"
@@ -10084,6 +10210,10 @@ msgstr "描画順序を保つためにバッチ分割を使用しています。
 #: port/src/ui/sections.cpp
 msgid "Using exact split batches because ordered rendering is unavailable."
 msgstr "順序制御による描画を利用できないため、描画順序を保つバッチ分割を使用しています。"
+
+#: port/src/ui/sections.cpp
+msgid "Frame timing"
+msgstr "フレームのタイミング"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10253,19 +10383,23 @@ msgid "HD-2D preset"
 msgstr "HD-2D プリセット"
 
 #: port/src/ui/sections.cpp
-msgid "All effects"
-msgstr "すべてのエフェクト"
-
-#: port/src/ui/sections.cpp
 msgid ""
-"Sets every HD-2D effect together (depth of field, tilt-shift, lighting, "
-"glow, lamp halos, shadows, lamp shadows, cloud shadows, leaf shadows, light "
-"shafts, sun glare, fog, colour grade, vignette, keep contrast, bokeh, metal "
-"sheen, water glints and particles). Each effect has its own row in the "
-"other categories."
-msgstr ""
-"HD-2D "
-"のエフェクトをまとめて設定します(ピントの奥行き、ティルトシフト、ライティング、グロー、ランプの光輪、影、ランプの影、雲の影、葉の影、光の筋、太陽のまぶしさ、フォグ、カラーグレード、ビネット、コントラストを保つ、ボケ、金属のつや、水面のきらめき、パーティクル)。個々のエフェクトはほかのカテゴリーにそれぞれの行があります。"
+"Sets all effects together. Subtle costs as much as Strong. Turn off "
+"individual effects to improve performance."
+msgstr "全効果をまとめて設定します。弱と強の負荷は同じです。重い場合は効果を個別にオフにしてください。"
+
+#~ msgid "All effects"
+#~ msgstr "すべてのエフェクト"
+
+#~ msgid ""
+#~ "Sets every HD-2D effect together (depth of field, tilt-shift, lighting, "
+#~ "glow, lamp halos, shadows, lamp shadows, cloud shadows, leaf shadows, light "
+#~ "shafts, sun glare, fog, colour grade, vignette, keep contrast, bokeh, metal "
+#~ "sheen, water glints and particles). Each effect has its own row in the "
+#~ "other categories."
+#~ msgstr ""
+#~ "HD-2D "
+#~ "のエフェクトをまとめて設定します(ピントの奥行き、ティルトシフト、ライティング、グロー、ランプの光輪、影、ランプの影、雲の影、葉の影、光の筋、太陽のまぶしさ、フォグ、カラーグレード、ビネット、コントラストを保つ、ボケ、金属のつや、水面のきらめき、パーティクル)。個々のエフェクトはほかのカテゴリーにそれぞれの行があります。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11411,9 +11545,8 @@ msgstr "%s にするゲームパッドのボタンを押すか、トリガーを
 
 #: port/src/ui/sections.cpp
 #, c-format
-msgid ""
-"Esc cancels (or wait %d s). Guide opens the menu: it cannot be bound."
-msgstr "Esc で取り消し(または %d 秒待つ)。ガイドボタンはメニューを開くので割り当てられません。"
+msgid "Esc cancels (or wait %d s). Guide cannot be bound."
+msgstr "Esc で取り消します（または %d 秒待ちます）。ガイドボタンは割り当てられません。"
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -11495,6 +11628,30 @@ msgstr "タッチパッドのサイズ"
 #, c-format
 msgid "Drawn at %d%%: the largest this layout fits the screen at."
 msgstr "%d%% で表示しています: この配置が画面に収まる一番大きなサイズです。"
+
+#: port/src/ui/sections.cpp
+msgid "Customize buttons"
+msgstr "ボタンの設定"
+
+#: port/src/ui/sections.cpp
+msgid "Reset touch buttons"
+msgstr "タッチボタンをリセット"
+
+#: port/src/ui/sections.cpp
+msgid "Restore the default buttons and shortcuts."
+msgstr "ボタンとショートカットを初期設定に戻します。"
+
+#: port/src/ui/sections.cpp
+msgid "Second button"
+msgstr "2 つ目のボタン"
+
+#: port/src/ui/sections.cpp
+msgid "First button"
+msgstr "1 つ目のボタン"
+
+#: port/src/ui/sections.cpp
+msgid "Press both buttons together. F1 always works."
+msgstr "両方のボタンを同時に押します。F1 はいつでも使えます。"
 
 #: port/src/ui/sections.cpp
 msgid "Controller"
@@ -12181,9 +12338,8 @@ msgstr ""
 "UP、名前の最後の「s」(US 版)、ショップの買う/売る/出るの矢印(US 版)、パーティメニューの EP が MP "
 "になる表示、メニューで途切れるフィールドのループ音、ランダムバトルが始まる時に押したジャンプ(バトルは着地してから始まります)を修正します。"
 
-#: port/src/ui/sections.cpp
-msgid "Prevents a camera stall during one late-game boss attack."
-msgstr "後半のボス戦で、特定の攻撃中にカメラが止まって戦闘が進まなくなる不具合を修正します。"
+#~ msgid "Prevents a camera stall during one late-game boss attack."
+#~ msgstr "後半のボス戦で、特定の攻撃中にカメラが止まって戦闘が進まなくなる不具合を修正します。"
 
 #: port/src/ui/sections.cpp
 msgid "60 Hz & motion"
@@ -12551,27 +12707,56 @@ msgstr "このメニューのウィンドウをゲーム本来の、背景がす
 msgid "Auto-scroll"
 msgstr "自動スクロール"
 
-#: port/src/ui/sections.cpp
-msgid "Startup menu"
-msgstr "起動時のメニュー"
+#~ msgid "Startup menu"
+#~ msgstr "起動時のメニュー"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"On: opens the pre-game menu (Presets, Settings, Discs, BIOS, Start) before "
-"booting the game, so engine and restart-only settings apply immediately. "
-"Off (default): starts straight into the game after first-run setup (--menu "
-"opens it for one run)."
-msgstr ""
-"オン: "
-"ゲームを起動する前にゲーム開始前のメニュー(プリセット、設定、ディスク、BIOS、スタート)を開くので、エンジンや再起動が必要な設定がすぐに反映されます。オフ(標準): 最初の設定のあとは、すぐにゲームを始めます(--menu で 1 回だけ開けます)。"
+#~ msgid ""
+#~ "On: opens the pre-game menu (Presets, Settings, Discs, BIOS, Start) before "
+#~ "booting the game, so engine and restart-only settings apply immediately. "
+#~ "Off (default): starts straight into the game after first-run setup (--menu "
+#~ "opens it for one run)."
+#~ msgstr ""
+#~ "オン: "
+#~ "ゲームを起動する前にゲーム開始前のメニュー(プリセット、設定、ディスク、BIOS、スタート)を開くので、エンジンや再起動が必要な設定がすぐに反映されます。オフ(標準): 最初の設定のあとは、すぐにゲームを始めます(--menu で 1 回だけ開けます)。"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"Where it was left: F1 opens on the section and the row it was closed on, "
-"until the game is quit. On the section list: it always opens on the list of "
-"sections."
-msgstr ""
-"閉じたところ: ゲームを終えるまで、F1 は閉じたときのセクションと行で開きます。セクションの一覧: いつもセクションの一覧で開きます。"
+#~ msgid ""
+#~ "Where it was left: F1 opens on the section and the row it was closed on, "
+#~ "until the game is quit. On the section list: it always opens on the list of "
+#~ "sections."
+#~ msgstr ""
+#~ "閉じたところ: ゲームを終えるまで、F1 は閉じたときのセクションと行で開きます。セクションの一覧: いつもセクションの一覧で開きます。"
+
+#: port/src/ui/options.cpp
+msgid "Interface messages"
+msgstr "画面メッセージ"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Show messages and hints in the corner while playing."
+msgstr "プレイ中に画面のすみにメッセージやヒントを表示します。"
+
+#: port/src/ui/options.cpp
+msgid "Guide or both sticks"
+msgstr "ガイドか両スティック押し込み"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Guide button"
+msgstr "ガイドボタン"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Both stick clicks"
+msgstr "両スティック押し込み"
+
+#: port/src/ui/options.cpp
+msgid "Button combo"
+msgstr "ボタンの組み合わせ"
+
+#: port/src/ui/options.cpp
+msgid "Menu shortcut"
+msgstr "メニューのショートカット"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Choose how to open settings on the controller. F1 always works."
+msgstr "コントローラーで設定を開く方法を選びます。F1 はいつでも使えます。"
 
 #: port/src/ui/sections.cpp
 msgid "Discs and BIOS"
@@ -12909,6 +13094,10 @@ msgstr "ディスクイメージ"
 #: port/src/ui/sections.cpp
 msgid "Game setup"
 msgstr "ゲーム設定"
+
+#: port/src/ui/sections.cpp
+msgid "Accessibility"
+msgstr "アクセシビリティ"
 
 #: port/src/ui/sections.cpp
 msgid "Save titles on the memory card screens"
@@ -13379,11 +13568,32 @@ msgstr "オフ: 何も残さず、ゲームはないときと同じに動きま�
 msgid "The seconds of play rewind keeps (with Rewind on). 30 s by default."
 msgstr "巻きもどしで残すプレイの秒数です(「巻きもどし」がオンのとき)。初期設定は 30 秒です。"
 
-#: port/src/ui/states.cpp
+#: port/src/ui/options.cpp
+msgid "Smoothest"
+msgstr "最もなめらか"
+
+#: port/src/ui/options.cpp
+msgid "Balanced"
+msgstr "バランス"
+
+#: port/src/ui/options.cpp
+msgid "Best performance"
+msgstr "速度優先"
+
+#: port/src/ui/options.cpp
+msgid "Rewind smoothness"
+msgstr "巻きもどしのなめらかさ"
+
+#: port/src/ui/options.cpp
 msgid ""
-"A capture every N frames: 1 goes back most smoothly, 4 costs least. 2 by "
-"default."
-msgstr "N フレームごとに記録します: 1 がいちばんなめらかにもどり、4 がいちばん処理が少なく済みます。初期設定は 2 です。"
+"Capture every 1, 2 or 4 frames. More frequent captures make rewind smoother "
+"but use more CPU."
+msgstr "1、2、4フレームごとに記録します。間隔が短いほどなめらかになり、CPU負荷が増えます。"
+
+#~ msgid ""
+#~ "A capture every N frames: 1 goes back most smoothly, 4 costs least. 2 by "
+#~ "default."
+#~ msgstr "N フレームごとに記録します: 1 がいちばんなめらかにもどり、4 がいちばん処理が少なく済みます。初期設定は 2 です。"
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -13391,14 +13601,13 @@ msgid ""
 "first. 256 MB by default."
 msgstr "巻きもどしが使うメモリーの上限です: いっぱいになると、いちばん古い記録から消えます。初期設定は 256 MB です。"
 
-#: port/src/ui/states.cpp
-msgid ""
-"Threads comparing the game's memory at a capture (the game's own thread one "
-"of them): more make a capture shorter on a CPU with cores to spare. 4 by "
-"default."
-msgstr ""
-"記録のときにゲームのメモリーをくらべるスレッドの数です(ゲーム自身のスレッドもその 1 つ): コアのあまっている CPU "
-"では、多いほど記録が短く済みます。初期設定は 4 です。"
+#~ msgid ""
+#~ "Threads comparing the game's memory at a capture (the game's own thread one "
+#~ "of them): more make a capture shorter on a CPU with cores to spare. 4 by "
+#~ "default."
+#~ msgstr ""
+#~ "記録のときにゲームのメモリーをくらべるスレッドの数です(ゲーム自身のスレッドもその 1 つ): コアのあまっている CPU "
+#~ "では、多いほど記録が短く済みます。初期設定は 4 です。"
 
 #: port/src/ui/states.cpp
 msgid "New save"
@@ -13438,6 +13647,12 @@ msgid ""
 msgstr ""
 "スロットを選ぶと、ロード、セーブ、削除ができます。わくのあるスロットが選んだスロットで、F7 でセーブ、F8 "
 "でロードします。金色の角は最新のステートです。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"Converted states may resume earlier. Loading leaves memory cards intact. "
+"Use cards for long-term saves."
+msgstr "変換したステートは少し前から再開することがあります。ロードしてもメモリーカードは変わりません。長期保存にはカードを使ってください。"
 
 msgid ""
 "Loading never changes the memory cards: saves made since stay on them, and "
@@ -13633,6 +13848,40 @@ msgstr "「この機器を常に許可」を選んだ機器からのステート
 #: port/src/ui/states.cpp
 msgid "Load"
 msgstr "ロード"
+
+#: port/src/ui/sections.cpp
+msgid "Save slot"
+msgstr "セーブスロット"
+
+#: port/src/ui/sections.cpp
+msgid "Fast forward"
+msgstr "早送り"
+
+#: port/src/ui/sections.cpp
+msgid "Shortcut position"
+msgstr "ショートカットの位置"
+
+#: port/src/ui/sections.cpp
+msgid "Button position"
+msgstr "ボタンの位置"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose a position, then an action. Off hides it. Choosing an action already "
+"in use swaps the two."
+msgstr "位置を選んでから機能を選びます。オフにするとボタンを隠します。別の位置に割り当てた機能を選ぶと、両方の機能が入れ替わります。"
+
+#: port/src/ui/sections.cpp
+msgid "Shortcut action"
+msgstr "ショートカットの機能"
+
+#: port/src/ui/sections.cpp
+msgid "Button action"
+msgstr "ボタンの機能"
+
+#: port/src/ui/sections.cpp
+msgid "Fast forward switches between normal speed and the last fast speed."
+msgstr "早送りを押すたびに、通常の速度と前回の早送り速度が切り替わります。"
 
 #: port/src/ui/states.cpp
 msgid "Share"
@@ -15764,6 +16013,60 @@ msgid "This save state file is too large."
 msgstr "このステートセーブのファイルは大きすぎます。"
 
 #: port/src/system/stateslots.c
+msgid "Not enough disk space"
+msgstr "ディスクの空き容量が足りません"
+
+#: port/src/system/stateslots.c
+msgid "The drive is read-only"
+msgstr "ドライブは読み取り専用です"
+
+#: port/src/system/stateslots.c
+msgid "Write access denied"
+msgstr "書き込みが許可されていません"
+
+#: port/src/system/stateslots.c
+msgid "The save file is in use"
+msgstr "セーブファイルは使用中です"
+
+#: port/src/system/stateslots.c
+msgid "Cannot lock the save folder"
+msgstr "セーブフォルダをロックできません"
+
+#: port/src/system/stateslots.c
+msgid "Could not finish the previous save"
+msgstr "前回のセーブを完了できませんでした"
+
+#: port/src/system/stateslots.c
+msgid "The game is closing"
+msgstr "ゲームを終了しています"
+
+#: port/src/system/stateslots.c
+msgid "Could not sign the save state"
+msgstr "ステートに署名できませんでした"
+
+#: port/src/system/stateslots.c
+msgid "The save schema does not match this build"
+msgstr "ステートのスキーマがこのビルドと一致しません"
+
+#: port/src/system/stateslots.c
+msgid "No safe point to save at"
+msgstr "安全にセーブできる時点がありません"
+
+#: port/src/system/stateslots.c
+msgid "Could not prepare the save state"
+msgstr "ステートを準備できませんでした"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Cannot save to slot %d (%s)"
+msgstr "スロット %d にセーブできません（%s）"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "State not saved (%s)"
+msgstr "ステートをセーブできませんでした（%s）"
+
+#: port/src/system/stateslots.c
 msgid "State not saved"
 msgstr "ステートをセーブできませんでした"
 
@@ -16593,14 +16896,13 @@ msgid ""
 "controls."
 msgstr "詳細設定: すべての設定を表示します。セットアップでは音声、字幕、操作についてもたずねます。"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"All effects together can take more work than the rest of the picture, and "
-"Subtle takes as much as Strong: on a weak graphics card, turn off those you "
-"can do without."
-msgstr ""
-"エフェクトをすべて合わせると、ほかの描画全体より負荷が高くなることがあり、「弱」でも「強」と同じ負荷がかかります。性能の低いグラフィックカードでは、不要"
-"なものをオフにしてください。"
+#~ msgid ""
+#~ "All effects together can take more work than the rest of the picture, and "
+#~ "Subtle takes as much as Strong: on a weak graphics card, turn off those you "
+#~ "can do without."
+#~ msgstr ""
+#~ "エフェクトをすべて合わせると、ほかの描画全体より負荷が高くなることがあり、「弱」でも「強」と同じ負荷がかかります。性能の低いグラフィックカードでは、不要"
+#~ "なものをオフにしてください。"
 
 #: port/src/ui/sections.cpp
 msgid "Any shape 4:3 or wider, such as 32:9 (or 1:1). Type it, then choose Use."
@@ -16623,10 +16925,6 @@ msgstr "バトルの文字入りの絵"
 #: port/src/ui/options.cpp
 msgid "Bigger menu text"
 msgstr "メニューの文字を大きくする"
-
-#: port/src/system/startnotes.c
-msgid "Both stick clicks: settings"
-msgstr "両スティック押し込み: 設定"
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -16680,12 +16978,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Choose the folder your disc images are in."
 msgstr "ディスクイメージがあるフォルダを選んでください。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Click both sticks, or press Guide, to open the settings while you play: "
-"picture, speed, save states and more."
-msgstr "プレイ中に両スティックを押し込むかガイドボタンを押すと、設定を開けます: 絵、速さ、ステートセーブなど。"
 
 #: port/src/ui/options.cpp
 msgid "Costs some speed at high resolutions."
@@ -16752,15 +17044,6 @@ msgstr "正確なりんかくのなめらかさ(MSAA)"
 #: port/src/ui/sections.cpp
 msgid "F1 > Controls changes it later."
 msgstr "あとで F1 > 操作 で変えられます。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"F1 opens the settings while you play: picture, speed, save states and more."
-msgstr "プレイ中に F1 を押すと、設定を開けます: 絵、速さ、ステートセーブなど。"
-
-#: port/src/system/startnotes.c
-msgid "F1: settings"
-msgstr "F1: 設定"
 
 #: port/src/ui/sections.cpp
 msgid "F1; Guide or both stick clicks"
@@ -16937,19 +17220,24 @@ msgid ""
 "brief pause. The right stick and mouse wheel scroll them at any time."
 msgstr "説明ウィンドウに入りきらない長い説明が、少し待ってからゆっくり自動でスクロールします。右スティックやマウスホイールではいつでも動かせます。"
 
+#: port/src/ui/options.cpp
+msgid "Remember menu position"
+msgstr "メニューの位置を記憶"
+
+#: port/src/ui/options.cpp
+msgid ""
+"F1 returns to the last row until you quit the game. Turn off to open the "
+"section list."
+msgstr "ゲームを終了するまでF1で前回の行に戻ります。オフでは項目一覧を開きます。"
+
 #: port/src/ui/sections.cpp
 msgid "Memory"
 msgstr "メモリー"
 
-#: port/src/ui/options.cpp
-msgid ""
-"Mends mistakes of the original game in its shops, menus, portraits, battles "
-"and field sounds. Off: exactly as on the PlayStation."
-msgstr "店、メニュー、顔グラフィック、バトル、フィールドの音にある原作の不具合を修正します。オフ: PlayStation とまったく同じ動作になります。"
-
-#: port/src/system/startnotes.c
-msgid "Menu button: settings"
-msgstr "メニューボタン: 設定"
+#~ msgid ""
+#~ "Mends mistakes of the original game in its shops, menus, portraits, battles "
+#~ "and field sounds. Off: exactly as on the PlayStation."
+#~ msgstr "店、メニュー、顔グラフィック、バトル、フィールドの音にある原作の不具合を修正します。オフ: PlayStation とまったく同じ動作になります。"
 
 #: port/src/ui/options.cpp
 msgid "Menu pictures with text"
@@ -17038,10 +17326,6 @@ msgstr "「オリジナル」は PlayStation と同じように動きます。�
 #: port/src/ui/sections.cpp
 msgid "PS1 resolution, with Steady 3D (subpixel) in the displayed picture."
 msgstr "PS1 の解像度で、表示する絵には「3D の揺れを抑える(サブピクセル)」を使います。"
-
-#: port/src/system/startnotes.c
-msgid "Picture, speed, save states and more"
-msgstr "絵、速さ、ステートセーブなど"
 
 #: port/src/ui/options.cpp
 msgid "Put your Japanese discs in the disc folder on the page before."
@@ -17149,6 +17433,14 @@ msgstr "りんかくをなめらかに(MSAA)"
 #: port/src/ui/sections.cpp
 msgid "Smooth edges (MSAA) is unavailable on this renderer."
 msgstr "現在のレンダラーでは「りんかくをなめらかに(MSAA)」を使えません。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Exact uses more GPU time to smooth edges with multiple samples. The other "
+"levels use geometry on this GPU."
+msgstr ""
+"「正確」を選ぶと、複数のサンプルでりんかくをなめらかにするため、GPU の処理時間が長くなります。この GPU "
+"では、ほかの設定は形状をもとにりんかくをなめらかにします。"
 
 #: port/src/ui/options.cpp
 msgid ""
@@ -17314,6 +17606,10 @@ msgid ""
 msgstr "画面 > シェーダーより前段で処理されるため、CRT プリセットをきれいに重ねられます。"
 
 #: port/src/ui/sections.cpp
+msgid "Customize by element"
+msgstr "要素ごとに設定"
+
+#: port/src/ui/sections.cpp
 msgid ""
 "Active when 3D environments & models uses Pixelate with Nearest (Crisp)."
 msgstr "「3D 背景・モデル」でピクセル化とニアレスト(くっきり)を使う時に有効です。"
@@ -17438,13 +17734,12 @@ msgstr ""
 "ワールドマップが毎秒 30 フレームではなく 60 フレームで動きます。移動の速さとエンカウントは PlayStation "
 "と同じままで、ストーリーのシーンは 30 のままです。すぐに反映されます。"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"This GPU smooths scene edges from the geometry. Display > Quality (in "
-"Advanced settings) also has Exact smooth edges (MSAA)."
-msgstr ""
-"この GPU は形状から 3D シーンのりんかくをなめらかにしています。「画面 > "
-"画質」(詳細設定)に「正確なりんかくのなめらかさ(MSAA)」もあります。"
+#~ msgid ""
+#~ "This GPU smooths scene edges from the geometry. Display > Quality (in "
+#~ "Advanced settings) also has Exact smooth edges (MSAA)."
+#~ msgstr ""
+#~ "この GPU は形状から 3D シーンのりんかくをなめらかにしています。「画面 > "
+#~ "画質」(詳細設定)に「正確なりんかくのなめらかさ(MSAA)」もあります。"
 
 #: port/src/ui/arena.cpp
 msgid ""
@@ -17926,3 +18221,89 @@ msgctxt "photo"
 msgid "Caption"
 msgstr "文字"
 
+#: port/src/ui/options.cpp
+msgid "The log opens in your configured language. Press Triangle to switch languages in the log only."
+msgstr "会話ログは設定した言語で開きます。△ボタンでログ内だけの言語を切り替えます。"
+
+#: port/src/extras/save_choice.cpp
+msgid "No game is running and there is no save on the memory cards."
+msgstr "プレイ中のゲームもメモリーカードのセーブもありません。"
+
+#: port/src/extras/treasure.cpp
+msgid "Elsewhere"
+msgstr "その他の場所"
+
+#: port/src/extras/treasure.cpp
+msgid "Chests"
+msgstr "宝箱"
+
+#: port/src/extras/treasure.cpp
+msgid "Gifts"
+msgstr "もらい物"
+
+#: port/src/extras/treasure.cpp
+msgid "Only finds with a clear save mark count. Pickups count as chests and each gift counts once. Money is excluded. You may not be able to return or get every gift."
+msgstr "セーブに記録が残る物だけを数えます。落ちている物は宝箱に含め、もらい物は一度にいくつもらっても1件です。お金は含みません。戻れない場所もあり、もらい物もすべて手に入るとは限りません。"
+
+#: port/src/extras/treasure.cpp
+msgid "Current area"
+msgstr "現在の場所"
+
+#, c-format
+#~ msgid "Places with nothing found yet (%d)"
+#~ msgstr "まだ何も見つけていない場所 (%d)"
+
+#~ msgid "Show them"
+#~ msgstr "表示する"
+
+#~ msgid "Not received yet"
+#~ msgstr "まだもらっていない"
+
+#~ msgid "Closed"
+#~ msgstr "未開封"
+
+#~ msgid "Gift"
+#~ msgstr "もらい物"
+
+#~ msgid "Chest"
+#~ msgstr "宝箱"
+
+#: port/src/extras/treasure.cpp
+msgid "The list is read from Disc 1. Its image was not found."
+msgstr "一覧はディスク1から読みます。ディスク1のイメージが見つかりません。"
+
+#: port/src/extras/treasure.cpp
+msgid "No treasure records could be read from Disc 1."
+msgstr "ディスク1から宝の記録を読み取れませんでした。"
+
+#: port/src/extras/treasure.cpp port/src/ui/sections.cpp
+msgid "Treasure"
+msgstr "宝"
+
+#: port/src/extras/treasure.cpp
+msgid "Chests, gifts and completion by area in this game or a memory card save"
+msgstr "このゲームやメモリーカードのセーブの宝箱、もらい物、場所ごとの達成率"
+
+#: port/src/ui/options.cpp
+msgid "Treasure shortcut"
+msgstr "宝のショートカット"
+
+#: port/src/ui/options.cpp
+msgid "On the field, press Select+Cross to show or hide this area's items. You can always open Extras > Reference > Treasure."
+msgstr "フィールドで Select+Cross を押すと、このエリアのアイテム一覧を表示・非表示にできます。おまけ > 資料 > 宝 はいつでも開けます。"
+
+#: port/src/ui/sections.cpp
+msgid "show or hide this area's items"
+msgstr "このエリアのアイテム一覧を表示・非表示"
+
+#: port/src/extras/treasure.cpp port/src/ui/options.cpp
+msgid "Show unfound item names"
+msgstr "未入手のアイテム名を表示"
+
+#: port/src/ui/options.cpp
+msgid "Treasure and the field list show ? until you find an item. Turn this on to see its name in advance."
+msgstr "「宝」とフィールドの一覧では、入手するまでアイテム名が「?」になります。オンにすると入手前でも名前が表示されます。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Show setup at launch"
+msgstr "起動時に設定画面を表示"

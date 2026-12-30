@@ -433,7 +433,9 @@ static int bootName(const Source* src, char* out, size_t size) {
     for (uint32_t at = 0; at < rootSize && at < 16 * 2048; at += 2048) {
         if (!readUser(src, root + at / 2048, s)) return 0;
         for (int i = 0; i < 2048 && s[i] != 0; i += s[i]) {
+            if (s[i] < 33 || s[i] > 2048 - i) return 0;
             int len = s[i + 32];
+            if (len > s[i] - 33) return 0;
             if (len >= 10 && memcmp(s + i + 33, "SYSTEM.CNF", 10) == 0) {
                 uint32_t lba = s[i + 2] | s[i + 3] << 8 | s[i + 4] << 16 | (uint32_t)s[i + 5] << 24;
                 unsigned char cnf[2049];
@@ -489,9 +491,26 @@ static struct {
 static int givenCount;
 static char givenList[GIVEN_MAX * 12 + 1];
 
+/* A file with no descriptor: a negative list entry has a name only. The other disc search
+ * accepts positive descriptors only and never tries to open this one. */
+static void unreadableImage(const char* name) {
+    if (!*name || givenCount == GIVEN_MAX) return;
+    int id = -(++givenCount);
+    char key[40];
+    snprintf(key, sizeof key, "XG_ANDROID_NAME_%d", id);
+    setenv(key, name, 1);
+    size_t at = strlen(givenList);
+    snprintf(givenList + at, sizeof givenList - at, "%s%d", at ? "," : "", id);
+}
+
 static void giveImage(int fd, const char* arg) {
     struct stat st;
-    if (givenCount == GIVEN_MAX || fstat(fd, &st) != 0) return;
+    if (givenCount == GIVEN_MAX) return;
+    if (fstat(fd, &st) != 0) {
+        const char* name = strchr(arg, ':');
+        if (name) unreadableImage(name + 1);
+        return;
+    }
     for (int i = 0; i < givenCount; i++) {
         if (given[i].dev == st.st_dev && given[i].ino == st.st_ino) return;
     }
@@ -811,6 +830,9 @@ int SDL_main(int argc, char* argv[]) {
             region = argv[++i];
         } else if (strcmp(argv[i], "--env") == 0 && i + 1 < argc) {
             setOptions(argv[++i]);
+        } else if (strcmp(argv[i], "--extra-start") == 0 && i + 1 < argc) {
+            SDL_setenv_unsafe("XG_EXTRA_START", argv[++i], 1);
+            SDL_setenv_unsafe("XG_STARTUP_DONE", "1", 1);
         } else if (strcmp(argv[i], "--netplay-options") == 0 && i + 5 < argc) {
             setenv("XG_NETPLAY_CODE", argv[++i], 1);
             setenv("XG_NETPLAY_ROSTER", argv[++i], 1);
@@ -822,6 +844,8 @@ int SDL_main(int argc, char* argv[]) {
             setenv("XG_NETPLAY_INTRO_FILE", argv[++i], 1);
         } else if (strcmp(argv[i], "--image") == 0 && i + 1 < argc) {
             addImage(argv[++i]);
+        } else if (strcmp(argv[i], "--unreadable-image") == 0 && i + 1 < argc) {
+            unreadableImage(argv[++i]);
         } else if (strcmp(argv[i], "--app-version") == 0 && i + 1 < argc) {
             i++;
             if (getenv("XG_APP_VERSION") == NULL) setenv("XG_APP_VERSION", argv[i], 1);

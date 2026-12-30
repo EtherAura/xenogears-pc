@@ -23,6 +23,7 @@ int main() {
     entries[1].rows = 2;
     entries[3].text = caption;
     entries[4].rows = 1;
+    for (int i = 0; i < 6; ++i) entries[i].made = i + 1;
     auto get = [&entries](int index, BacklogEntry* out) {
         *out = entries[index];
         return true;
@@ -34,12 +35,18 @@ int main() {
     assert(items[0].top == 0 && items[0].height == 28);
     assert(items[1].top == 36 && items[1].height == 14);
     assert(items[2].top == 58 && items[2].height == 14);
+    Anchor last = anchor(items, 58);
+    Anchor gap = anchor(items, 54);
 
     assert(layout(items, font, narrow, 6, get) == 100);
     assert(items.size() == 3);
     assert(items[0].top == 0 && items[0].height == 28);
     assert(items[1].top == 36 && items[1].height == 42);
     assert(items[2].top == 86 && items[2].height == 14);
+    assert(restore(items, last, -1) == 86 && restore(items, gap, -1) == 82);
+    Anchor inside = anchor(items, 64);
+    assert(layout(items, font, wide, 6, get) == 72);
+    assert(restore(items, inside, -1) == 36); // The caption shrank to one line.
 
     assert(layout(items, font, narrow, 0, get) == 0);
     assert(items.empty());

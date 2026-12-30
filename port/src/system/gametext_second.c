@@ -495,6 +495,9 @@ static int secondLine(const char* source, int disc, int room, int table, int lin
     free(src.owned);
     if (out->reason == SECOND_OK && table != SECOND_ROOM && !hasInk(r.count)) out->reason = SECOND_NO_LINE;
     if (out->reason != SECOND_OK) return 0;
+    const char* lang = src.pack ? gtPackLanguage(src.pack) : gtImageLanguage(src.image);
+    out->unspaced = lang && *lang ? !SDL_strncasecmp(lang, "ja", 2) || !SDL_strncasecmp(lang, "zh", 2)
+                                 : !strcmp(gtImageRegion(src.image), "JP");
     out->items = items;
     out->count = r.count;
     return 1;

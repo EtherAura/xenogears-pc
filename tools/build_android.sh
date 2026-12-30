@@ -343,7 +343,6 @@ check_native() {
     echo "== $b/$lib"
     # Use the unstripped library for symbol attribution and verify the matching portable schema.
     "$PY" tools/payloadcheck.py $DIST_CHECK --build "$b" --exe "$b/$lib" || return
-    "$PY" tools/payloadcheck.py $DIST_CHECK --build "$b" --exe "$b/libxgshaders.so" || return
     "$PY" tools/state_schema.py --verify "$b/${lib%.so}.xgschema" --image "$b/$lib" --portable
 }
 
@@ -379,18 +378,26 @@ declare -A shaders=()
 for i in "${!native_libs[@]}"; do
     b=${native_builds[i]}
     abi=${native_abis[i]}
-    [ -n "${shaders[$abi]:-}" ] || shaders[$abi]="$b/libxgshaders.so"
-    if ! cmp "${shaders[$abi]}" "$b/libxgshaders.so" >&2; then
+    if [ -z "${shaders[$abi]:-}" ]; then
+        shaders[$abi]="$b/libxgshaders.so"
+    elif ! cmp "${shaders[$abi]}" "$b/libxgshaders.so" >&2; then
         echo "build_android.sh: $abi: the game libraries' builds made different shaders (above); nothing packed" >&2
         exit 1
     fi
+done
+# Audit the exact copy that will ship, once per ABI, before staging anything.
+for lib in "${shaders[@]}"; do
+    echo "== $lib"
+    "$PY" tools/payloadcheck.py $DIST_CHECK --build "${lib%/*}" --exe "$lib"
+done
+for abi in "${!shaders[@]}"; do
+    cp -f "${shaders[$abi]}" "$OUT/jniLibs/$abi/"
 done
 for i in "${!native_libs[@]}"; do
     b=${native_builds[i]}
     lib=${native_libs[i]}
     abi=${native_abis[i]}
     cp -f "$b/$lib" "$b/libxgloader.so" "$OUT/jniLibs/$abi/"
-    cp -f "${shaders[$abi]}" "$OUT/jniLibs/$abi/"
     cp -f "$b/${lib%.so}.xgschema" "$OUT/apk-assets/$abi/schemas/$abi/"
 done
 [ "$NATIVE_ONLY" = 1 ] && exit 0

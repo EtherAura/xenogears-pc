@@ -13,7 +13,9 @@
 #include "system/release.h"
 #include "system/settings.h"
 #include "system/statefile.h"
+#include "system/stateportable.h"
 #include "ui/ui.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,12 +32,15 @@ static const char* activeRelease;
 static int bothReleases;
 static int settingsAbandoned;
 static int windowCalls;
+static int noSDL, shaders;
 static int noWindow, noVulkan; /* the "window" command: what this PC lacks */
 static const char* gpuOperation; /* a window, but the GPU cannot start */
 static int gpuAttempts, gpuDialogs;
 static int playlistLaunch;
 static int setupLaunch; /* the "setup" command: the setup screen opens and starts, the other engine chosen on it */
 static int setupPrepared;
+static int switchWithExtra, resumed, pendingLoad;
+static const char* pending;
 static int extrasStarted, saveAsked, saveStarted;
 static const char* dataPath;
 
@@ -63,7 +68,11 @@ int settingsSave(void) {
     printf("%s saved setup_request_seen\n", activeRelease);
     return 1;
 }
-bool SDLCALL __wrap_SDL_Init(SDL_InitFlags flags) { (void)flags; ++windowCalls; return true; }
+bool SDLCALL __wrap_SDL_Init(SDL_InitFlags flags) {
+    (void)flags;
+    ++windowCalls;
+    return !noSDL || SDL_SetError("test SDL failure");
+}
 SDL_Window* presentCreateWindow(const char* title) {
     (void)title;
     if (noWindow) SDL_SetError("no window on this PC");
@@ -145,12 +154,15 @@ int engineReleasePass(void) {
 }
 void engineRedirect(void) {}
 void engineWaitForStarter(void) {}
+#if defined(__linux__) && !defined(__ANDROID__)
+void engineNotePtracer(void) { abort(); } /* debug_attach is off in every playlist case */
+#endif
 int engineSetting(void) { if (!setupLaunch) abort(); return ENGINE_ENHANCED; }
-int engineThis(void) { if (!setupLaunch) abort(); return ENGINE_ORIGINAL; }
+int engineThis(void) { if (!setupLaunch && !pendingLoad) abort(); return ENGINE_ORIGINAL; }
 int engineRestart(int engine) {
     if (!setupLaunch) abort();
     printf("restart %d\n", engine);
-    return 0; /* no executable to start: the game goes on here */
+    return switchWithExtra; /* other tests: no executable to start, the game goes on here */
 }
 void engineForgetDisc(void) {
     if (!setupLaunch) abort();
@@ -172,7 +184,12 @@ int netplayConnect(const char* path) {
     return 1;
 }
 void quitShutdown(int gpu) { (void)gpu; }
-void quitNow(void) { abort(); }
+void quitNow(void) {
+    if (!switchWithExtra) abort();
+    const char* start = envText("XG_EXTRA_START");
+    printf("handed over %s\n", start ? start : "nothing");
+    exit(0);
+}
 int cardCommand(int argc, char** argv) { (void)argc; (void)argv; abort(); }
 /* The optional finds dump needs a real disc. */
 XgDisc* xgDiscOpen(const char* path, const char** why) { (void)path; (void)why; abort(); }
@@ -223,6 +240,10 @@ int uiDiscSetup(const char* region, int flags, char* chosen, unsigned long size)
     (void)chosen; (void)size;
     if (gpuOperation || saveAsked) abort();
     if (setupLaunch) {
+        if (switchWithExtra) {
+            if (!(flags & UI_SETUP_STARTUP)) abort();
+            pending = "debug";
+        }
         printf("setup screen %s %d\nfirst %s\nother %s\n", region, flags, cdSwapPath(0), cdSwapPath(1));
         return 1;
     }
@@ -237,8 +258,17 @@ void coresPlayerPriority(void) {}
 void portModulesInit(void) {}
 void kromInit(const char* path) { (void)path; }
 const char* kromPath(void) { return playlistLaunch ? NULL : "synthetic BIOS"; }
+void statePortablePin(void) {}
 void stateRememberBoot(void) {}
-int statePendingConsume(StatePendingLoad* out) { (void)out; return 0; }
+int statePendingConsume(StatePendingLoad* out) {
+    if (!pendingLoad) return 0;
+    *out = (StatePendingLoad){.targetEngine = ENGINE_ORIGINAL};
+    return 1;
+}
+void stateRequestApprovedLoad(const StatePendingLoad* load) {
+    if (!pendingLoad || load->targetEngine != ENGINE_ORIGINAL) abort();
+    puts("queued state");
+}
 void gpuPrepareSceneMsaa(void) {}
 int extrasMain(void) {
     if (saveAsked) abort();
@@ -255,8 +285,16 @@ int loadSaveEnv(void) {
     return saveStarted;
 }
 /* Setup, Extras and a save each need preparation once. */
+const char* portStartHandoff(void) { return pending; }
+int portRestoreStart(const char* value) {
+    if (!resumed || strcmp(value, "debug") || pending) abort();
+    pending = "debug";
+    return 1;
+}
 void portStartPrepare(void) {
-    if (gpuOperation || !saveAsked || setupPrepared || !(setupLaunch || extrasStarted || saveStarted)) abort();
+    if (resumed && pending) printf("prepared %s\n", pending);
+    if (resumed && saveStarted) puts("prepared save");
+    if (gpuOperation || !saveAsked || setupPrepared || !(setupLaunch || extrasStarted || saveStarted || resumed)) abort();
     setupPrepared = 1;
 }
 void portSoftReset(void) { abort(); }
@@ -268,12 +306,14 @@ int uiAskCrash(void) { abort(); }
 void uiAchievementsInit(void) {}
 void achievementsStartup(void) {}
 void coresPinGameThread(void) {}
-void shaderWordsStart(void) {}
+void shaderWordsStart(void) { ++shaders; }
+void shaderWordsShutdown(void) { --shaders; }
 void hwGameStart(void) {}
 void kernelMain(void) { abort(); }
 void gameStackRun(void (*entry)(void)) {
     (void)entry;
-    if (gpuOperation || !saveAsked || setupPrepared != (setupLaunch || extrasStarted || saveStarted)) abort();
+    if (resumed && (envTextOf(SDL_getenv("XG_EXTRA_START")) || envText("XG_EXTRA_START"))) abort();
+    if (gpuOperation || !saveAsked || setupPrepared != (setupLaunch || extrasStarted || saveStarted || pending)) abort();
 }
 
 double hwNow(void) { return 0; }
@@ -294,7 +334,7 @@ static int driveNumber(void) {
 static int desktop(const char* region, const char* headless, int argc, char** argv) {
     bothReleases = !strcmp(region, "handoff");
     SDL_setenv_unsafe("XG_HEADLESS", headless, 1);
-    SDL_setenv_unsafe("XG_STARTUP_DONE", "0", 1);
+    SDL_setenv_unsafe("XG_STARTUP_DONE", resumed ? "1" : "0", 1);
     activeRelease = bothReleases ? "US" : region;
     if (!bothReleases) return !strcmp(region, "JP") ? desktopJP(argc, argv) : desktopUS(argc, argv);
 
@@ -342,7 +382,7 @@ static int launch(int argc, char** argv, const char* headless) {
     char* args[] = {argv[0], argv[5], NULL, NULL};
     int count = 2;
     if (setupLaunch) {
-        args[1] = "--setup";
+        args[1] = switchWithExtra ? "--menu" : "--setup";
         args[count++] = argv[5];
     }
     int result = desktop(argv[2], headless, count, args);
@@ -367,14 +407,37 @@ static int launch(int argc, char** argv, const char* headless) {
 /* A PC where no window can be made: "driver" has a Vulkan driver, "none" has none, and the player must read that. */
 static int window(int argc, char** argv) {
     if (argc != 5) return 2;
+    noSDL = !strcmp(argv[2], "sdl");
     noWindow = 1;
     noVulkan = !strcmp(argv[2], "none");
     SDL_setenv_unsafe("XG_HEADLESS", argv[3], 1);
     SDL_setenv_unsafe("XG_STARTUP_DONE", "0", 1);
     char* args[] = {argv[0], argv[4], NULL};
     int result = desktopUS(2, args);
-    if (dataPath) abort(); /* the game went on without a window */
+    if (dataPath || (noSDL && shaders)) abort(); /* a failed SDL start must join the worker itself */
     return result;
+}
+
+/* Count the search's reads without depending on a drive's speed. Refuse a sheet even under root. */
+static int countReads, opens, sheets, folders;
+FILE* __real_fopen(const char* path, const char* mode);
+FILE* __wrap_fopen(const char* path, const char* mode) {
+    if (countReads) {
+        opens++;
+        size_t n = strlen(path);
+        if (n > 4 && !strcmp(path + n - 4, ".cue")) sheets++;
+        if (strstr(path, "/locked.cue")) {
+            errno = EACCES;
+            return NULL;
+        }
+    }
+    return __real_fopen(path, mode);
+}
+FILE* __wrap_fopen64(const char* path, const char* mode) { return __wrap_fopen(path, mode); }
+bool SDLCALL __real_SDL_EnumerateDirectory(const char* path, SDL_EnumerateDirectoryCallback fn, void* data);
+bool SDLCALL __wrap_SDL_EnumerateDirectory(const char* path, SDL_EnumerateDirectoryCallback fn, void* data) {
+    if (countReads) folders++;
+    return __real_SDL_EnumerateDirectory(path, fn, data);
 }
 
 static int discover(int argc, char** argv) {
@@ -387,7 +450,14 @@ static int discover(int argc, char** argv) {
         if (end == argv[3] || *end || limit < 0 || limit > max) return 2;
         max = (int)limit;
     }
-    int count = cdSetupFindImages(argv[2], found, max);
+    countReads = !strcmp(argv[1], "reads");
+    int count = !strcmp(argv[1], "miniatures") ? cdSetupScan(argv[2], found, max, 0)
+                                                : cdSetupFindImages(argv[2], found, max);
+    if (countReads) {
+        int more;
+        int shown = cdSetupSkipped(NULL, &more);
+        printf("%d %d %d %d %d\n", opens, sheets, folders, shown, more);
+    }
     if (count < 0 || count > max) return 1;
     for (int i = 0; i < count; i++)
         printf("%s: %s Disc %d\n", found[i].path, found[i].info.region, found[i].info.disc);
@@ -400,11 +470,19 @@ int main(int argc, char** argv) {
     if (!strcmp(argv[1], "start")) return start(argc, argv);
     if (!strcmp(argv[1], "launch")) return launch(argc, argv, "0");
     if (!strcmp(argv[1], "image")) return launch(argc, argv, "1");
-    if (!strcmp(argv[1], "setup")) {
+    if (!strncmp(argv[1], "resume", 6)) {
+        resumed = 1;
+        setupLaunch = !strcmp(argv[1], "resume-setup");
+        pendingLoad = !strcmp(argv[1], "resume-state");
+        return launch(argc, argv, "0");
+    }
+    switchWithExtra = !strcmp(argv[1], "switch");
+    if (switchWithExtra || !strcmp(argv[1], "setup")) {
         setupLaunch = 1;
         return launch(argc, argv, "0");
     }
     if (!strcmp(argv[1], "window")) return window(argc, argv);
-    if (!strcmp(argv[1], "discover")) return discover(argc, argv);
+    if (!strcmp(argv[1], "discover") || !strcmp(argv[1], "miniatures") || !strcmp(argv[1], "reads"))
+        return discover(argc, argv);
     return cdVerifyCommand(argc - 2, argv + 2, strcmp(argv[1], "any") == 0 ? NULL : argv[1]);
 }

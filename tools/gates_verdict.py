@@ -50,7 +50,7 @@ TABLE = (
         configure configure-jp configure-updater configure-enhanced configure-enhanced-jp configure-both
         configure-four-part configure-pie configure-pie-enhanced configure-pie-jp configure-pie-jp-enhanced"""),
     # Each builds its executable first, and fails when that does not link.
-    (HOLD, "game test", "port-tests port-tests-jp jp-fights both-engines four-part-start"),
+    (HOLD, "game test", "port-tests port-tests-jp jp-fights attack-viewer both-engines four-part-start"),
     (HOLD, "save state", """
         state-compat state-compat-four-part state-sweep state-untyped state-schema stateschema-c statevars statevars-updater"""),
 

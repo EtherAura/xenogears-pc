@@ -34,6 +34,9 @@ void interpolationDraw(const HiVertex* vertices, int count, int texClass,
  * palette of `palette`) in place of a lookup, one face per actor. */
 void interpolationPoseDraw(const HiVertex* vertices, int count, int wide, int shiftX, int shiftY,
                            const DecodedTexture* palette, const TextureSample* sample);
+/* Same as interpolationPoseDraw for an explicit texture class (e.g. host RGBA HUD/portrait). */
+void interpolationSampleDraw(const HiVertex* vertices, int count, int texClass, int wide, int shiftX, int shiftY,
+                             const DecodedTexture* palette, const TextureSample* sample);
 void interpolationClear(VRect rect, uint32_t rgb);
 void interpolationTransfer(VRect rect);
 void interpolationCopy(int wide, int sx, int sy, int dx, int dy, int w, int h);

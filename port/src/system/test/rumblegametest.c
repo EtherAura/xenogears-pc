@@ -146,6 +146,24 @@ static void fieldSounds(SoundTrack* t) {
     rumbleGamePoll(&large, &small);
     EXPECT(sounds == before);
 
+    /* Lahan: one pulse per shot, not the reverb, the other layer or the burst's loop. */
+    for (int shot = 0; shot < 2; ++shot) {
+        t[1].m8.m8_id = shot ? 0xC1 : 0xE7;
+        t[1].m76_volume = shot ? 4960 : 12096;
+        fieldMapNumber = 3;
+        rumbleGameKeyOn(pair);
+        EXPECT(sounds == before);
+        fieldMapNumber = 2;
+        rumbleGameKeyOn(pair);
+        EXPECT(sounds == ++before && !strcmp(lastSound, "gunshot") && lastSmall > 0.25f);
+        spuUpdateCounter += 15;
+        rumbleGameKeyOn(pair);
+        spuUpdateCounter -= 15;
+        t[1].m8.m8_id = 0xC2;
+        rumbleGameKeyOn(pair);
+        EXPECT(sounds == before);
+    }
+    t[1].m76_volume = 0x3000;
     fieldMapNumber = 314;
     t[1].m8.m8_id = 0x26;
     rumbleGameKeyOn(pair);
@@ -396,6 +414,19 @@ int main(void) {
     EXPECT(deathblows == 2);
     EXPECT(sounds == 0);
     soundEffects();
+    int before = sounds;
+    mode = RUMBLE_OFF;
+    pcRumblePickup();
+    mode = RUMBLE_GAME;
+    pcRumblePickup();
+    mode = RUMBLE_ENHANCED;
+    drawing = 1;
+    pcRumblePickup();
+    EXPECT(sounds == before);
+    drawing = 0;
+    pcRumblePickup();
+    EXPECT(sounds == before + 1 && !strcmp(lastSound, "pickup"));
+    EXPECT(!lastAttack && lastSmall > lastLarge && lastLarge > 0 && lastDecay == 5);
     thunder();
     bootSplash();
     printf("Game rumble: %d checks, %d failures\n", checks, failures);

@@ -31,6 +31,17 @@ static inline SecondRect secondTextPanel(const SecondWindow* w) {
     return r;
 }
 
+/* A half-unit rounded up on a retry can put the outline one or two
+ * pixels into a room window's frame. Use that much of its left margin.
+ * A battle window already has four pixels free on the right. */
+static inline int secondTextLeft(const SecondWindow* w, int small, int pixels) {
+    if (!small || !(w->units & 1) || pixels <= w->units * 6) return w->x;
+    SecondRect panel = secondTextPanel(w);
+    int start = panel.right - (pixels * 2 + 2) / 3;
+    if (start >= w->x) return w->x;
+    return start < panel.left ? panel.left : start;
+}
+
 /* The top of a row of the page. */
 static inline int secondTextRow(const SecondWindow* w, int row) { return w->y + row * w->lineHeight; }
 

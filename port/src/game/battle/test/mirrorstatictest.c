@@ -56,6 +56,9 @@ u8 startCharacterJumpToEnemyVar0;
 sMonsterTurnDisplay previousEntityTurn;
 
 static int primAdds;
+static int connected = 1, com;
+s32 isControllerConnected(s32 port) { return port == 0 || connected; }
+int pcComTurnOn(void) { return com; }
 void pcArenaLog(const char* fmt, ...) { (void)fmt; }
 unsigned int hwVSyncCount(void) { return 0; }
 static int versusMirror = 1;
@@ -76,7 +79,11 @@ int pcVersusPrivateSelection(void) { return 0; }
 int pcVersusPerspective(void) { return 0; }
 void pcVersusWord(u8* out, const char* s) { (void)s; out[0] = 0; }
 void pcVersusGameText(u8* out, const u8* s, s32 max) { (void)s, (void)max; out[0] = 0; }
+static int rosterGaugeHudClasses;
+void pcTextureClass(void* p, int kind) { (void)p; if (kind == PC_TEX_HUD) rosterGaugeHudClasses++; }
+void pcNativeTexelPrim(void* p) { (void)p; }
 void battleRenderPolyArray(POLY_FT4* p, s32 n, s32 odd) { (void)p, (void)n, (void)odd; }
+void pcBattleRenderDigits(POLY_FT4* p, s32 n, s32 odd) { (void)p, (void)n, (void)odd; }
 void AddPrim(void* ot, void* p) { (void)ot, (void)p; primAdds++; }
 u16 bitmaskCharacterCheck(u16 m, u8 i) { return (u16)(m & (1u << (i & 15))); }
 void initPartyBattleStats(void) {}
@@ -305,6 +312,29 @@ static void gearStartWaitCases(void) {
     CHECK((battleEntities.m0_entities[3].m15A_flags & 0x80) == 0);
 }
 
+static void lostController(void) {
+    static const u8 attacks[] = {5, 100, 25, 101};
+    battleVar2 = &var2;
+    var2.m2DD_currentActiveBattleMenu = 1;
+    var2.m2E1_waitBeforeNextAttackInput = 0;
+    CHECK(!skipUnattendedRing());
+    connected = 0;
+    CHECK(skipUnattendedRing());
+    var2.m2DD_currentActiveBattleMenu = 16;
+    CHECK(skipUnattendedRing());
+    com = 1;
+    CHECK(!skipUnattendedRing());
+    com = 0;
+    var2.m2E1_waitBeforeNextAttackInput = 1;
+    CHECK(!skipUnattendedRing());
+    var2.m2E1_waitBeforeNextAttackInput = 0;
+    for (int i = 0; i < 4; i++) {
+        var2.m2DD_currentActiveBattleMenu = attacks[i];
+        CHECK(!skipUnattendedRing());
+    }
+    connected = 1;
+}
+
 int main(void) {
     static OTag ot[8];
 
@@ -381,11 +411,14 @@ int main(void) {
     /* Out-of-range m97_apMarkCount (> 6) and m98_apMarksOddOrEven (> 1) must not read past m908_apMarks[12]. */
     battleVar0 = &p2Hud0;
     battleVar1 = &p2Hud1;
+    p2Hud1.m74_timeBarsLengths[3] = 2;
+    p2Hud1.m84_timeBarsOddOrEven[3] = 0;
     p2Hud1.m97_apMarkCount = 250;
     p2Hud1.m98_apMarksOddOrEven = 250;
     primAdds = 0;
+    rosterGaugeHudClasses = 0;
     drawRosterTurnGauge();
-    CHECK(primAdds == 6);
+    CHECK(primAdds == 6 && rosterGaugeHudClasses == 2);
 
     /* Out-of-range slot in pcVersusMirrorGearHud must not write outside m835C_apFuelLabels[3]. */
     p2HudReady = 1;
@@ -397,6 +430,7 @@ int main(void) {
 
     reviveCases();
     gearStartWaitCases();
+    lostController();
 
     printf("mirrorstatictest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

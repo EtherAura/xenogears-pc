@@ -308,6 +308,27 @@ int main(int argc, char** argv) {
     CHECK(chanR(baseSkin) == 240 && chanG(baseSkin) == 210 && chanB(baseSkin) == 170);
     CHECK(chanR(baseInk) == 18 && chanG(baseInk) == 16 && chanB(baseInk) == 20);
 
+    /* 2a2. Async background compilation: when async is enabled, the very first modified draw
+     *      queues the _pre pipeline on a background thread and draws immediately with the base
+     *      pipeline (no render-thread pause); once gvkHiPreWait() completes, the next draw
+     *      uses the newly compiled _pre pipeline. */
+    gvkHiPreSetAsync(1);
+    textureSetPrePixelate(PC_TEX_3D, PRE_PIXELATE_1X);
+    textureSetPreBlur(PC_TEX_3D, PRE_BLUR_NEAREST);
+    makeQuad(&q, 20, 10, 8, 8, tp, clut, 0, 0, 8, 8);
+    pcTextureClass(&q, PC_TEX_3D);
+    DrawPrim(&q);
+    uint32_t asyncFirstInk = hiPixel(160 + 19, 80 + 36);
+    CHECK(chanR(asyncFirstInk) == 18 && chanG(asyncFirstInk) == 16 && chanB(asyncFirstInk) == 20);
+    gvkHiPreWait();
+    CHECK(gvkHiPrePending() == 0);
+    makeQuad(&q, 20, 10, 8, 8, tp, clut, 0, 0, 8, 8);
+    pcTextureClass(&q, PC_TEX_3D);
+    DrawPrim(&q);
+    uint32_t asyncReadyInk = hiPixel(160 + 19, 80 + 36);
+    CHECK(chanR(asyncReadyInk) >= 195 && chanR(asyncReadyInk) <= 220);
+    gvkHiPreSetAsync(0);
+
     /* 2b. PS1-native linear-light 1x pixelation (PRE_PIXELATE_1X + PRE_BLUR_NEAREST) at (20, 10) -> x=160..223:
      *     Verify ALL 8 vertical 1px phases AND ALL 8 horizontal 1px phases produce consistent,
      *     balanced linear-light shading (no black-crushing < 65, darker than pure skin 240),
@@ -521,6 +542,55 @@ int main(int argc, char** argv) {
     uint32_t semiAuth = hiPixel(110 * 8 + 4, 10 * 8 + 4);
     CHECK(chanR(semiAuth) == 123 && chanG(semiAuth) == 123 && chanB(semiAuth) == 123);
 
+    /* A dialogue frame has three operations on one sheet: subtract the
+     * shadow, keep the background, paint the rim. Neither transition may
+     * borrow the other operation's colour. An actor part stops one texel
+     * before the sheet's padding, including with the seam guard disabled. */
+    {
+        uint16_t edgePal[16] = {0, 0x800a, 0x7fff, 0x001f, 0x7c00};
+        uint16_t edges[32];
+        for (int y = 0; y < 8; ++y) {
+            edges[2*y] = 0x0011;
+            edges[2*y+1] = 0x1122;
+            edges[16+2*y] = y == 7 ? 0x4444 : 0x3333;
+            edges[17+2*y] = y == 7 ? 0x4444 : 0x4333;
+        }
+        RECT edgeRect = {640, 288, 2, 16}, edgeClut = {976, 482, 16, 1};
+        LoadImage(&edgeRect, edges);
+        LoadImage(&edgeClut, edgePal);
+        int palId = GetClut(976, 482);
+        for (int blur = PRE_BLUR_BILINEAR; blur <= PRE_BLUR_SOFT_STRONG; ++blur) {
+            resetAllPre();
+            textureSetPreBlur(PC_TEX_HUD, blur);
+            textureSetPreBlur(PC_TEX_SPRITE, blur);
+            POLY_F4 tile;
+            SetPolyF4(&tile); setRGB0(&tile, 160, 160, 160);
+            setXYWH(&tile, 220, 32, 24, 8);
+            DrawPrim(&tile);
+            makeQuad(&q, 220, 32, 8, 8, GetTPage(0, 2, 640, 256), palId, 0, 32, 8, 8);
+            SetSemiTrans(&q, 1);
+            pcTextureClass(&q, PC_TEX_HUD);
+            DrawPrim(&q);
+            for (int x = 0; x < 64; ++x) {
+                uint32_t rgb = hiPixel(220*8 + x, 36*8);
+                if (x < 16 || x >= 48) {
+                    CHECK(chanR(rgb) >= 70 && chanR(rgb) <= 90 && chanG(rgb) >= 155 && chanG(rgb) <= 166);
+                } else if (x < 32) {
+                    CHECK(chanR(rgb) >= 155 && chanR(rgb) <= 166 && chanG(rgb) == chanR(rgb));
+                } else {
+                    CHECK(rgb == 0xffffffu);
+                }
+            }
+            makeQuad(&q, 232, 32, 8, 8, tp, palId, 0, 40, 7, 7);
+            pcTextureClass(&q, PC_TEX_SPRITE);
+            pcSpritePosePart(&tile, &q, &q.x0, &q.x1, &q.x2, tp, palId, 0, 40, 8, 8);
+            DrawPrim(&q);
+            CHECK(hiPixel(232*8 + 63, 36*8) == 0x0000ffu);
+            CHECK(hiPixel(236*8, 32*8 + 63) == 0x0000ffu);
+            widePacketsDone();
+        }
+    }
+
     /* 4e. Full 32-level native 15-bit grey ramp (0..31), raw and unshaded:
      *     Authentic and Subtle PS1 colour must return EVERY native level exact
      *     (e.g. 0x4210 -> 0x848484, never +1 to 0x8c8c8c). */
@@ -633,7 +703,7 @@ int main(int argc, char** argv) {
         char spriteRoot[3200], posesDir[3400];
         snprintf(spriteRoot, sizeof(spriteRoot), "%s/sprites", scratch);
         CHECK(packDir(spriteRoot));
-        snprintf(posesDir, sizeof(posesDir), "%s/SLUS-00664/poses", spriteRoot);
+        snprintf(posesDir, sizeof(posesDir), "%s/%s/poses", spriteRoot, texturePackVersion());
         CHECK(SDL_CreateDirectory(posesDir));
 
         /* 4-bit cel at (640, 288) -> tpage ty=256, v=32! */
@@ -660,6 +730,16 @@ int main(int argc, char** argv) {
         CHECK(onat != NULL);
         DecodedTexture od = *onat;
 
+        /* Third 4-bit source at (640, 320) -> v=64, for 3-line conflicting palettes.tsv rejection. */
+        RECT clashRect = {640, 320, 2, 8};
+        uint16_t clashTex[16];
+        for (int i = 0; i < 16; ++i) clashTex[i] = 0x2211;
+        LoadImage(&clashRect, clashTex);
+        TextureRequest creq = {stp, sclut, 0, 0, 64, 8, 8, 0, 0};
+        const DecodedTexture* cnat = textureCacheGet(creq);
+        CHECK(cnat != NULL);
+        DecodedTexture cd = *cnat;
+
         /* Write parts.tsv + palettes.tsv ONLY (no npcs.tsv, no poses.tsv!). */
         char partsPath[3400], palPath[3400];
         snprintf(partsPath, sizeof(partsPath), "%s/parts.tsv", spriteRoot);
@@ -667,11 +747,12 @@ int main(int argc, char** argv) {
         char partsText[512];
         snprintf(partsText, sizeof(partsText),
                  "hero256 %016" PRIx64 " 8 8 4\n"
-                 "small16 %016" PRIx64 " 8 8 8\n",
-                 sd.texelKey, od.texelKey);
+                 "small16 %016" PRIx64 " 8 8 8\n"
+                 "clash3 %016" PRIx64 " 8 8 4\n",
+                 sd.texelKey, od.texelKey, cd.texelKey);
         CHECK(writeTextFile(partsPath, partsText));
 
-        char palText[6000];
+        char palText[8192];
         int pos = snprintf(palText, sizeof(palText), "hero256");
         for (int i = 1; i <= 255; ++i) {
             uint32_t rgb = 0x010101;
@@ -683,6 +764,13 @@ int main(int argc, char** argv) {
         pos += snprintf(palText + pos, sizeof(palText) - (size_t)pos, "\nsmall16");
         for (int i = 1; i <= 15; ++i)
             pos += snprintf(palText + pos, sizeof(palText) - (size_t)pos, " %06x", 0x102030);
+        /* Three conflicting lines for clash3: the 2nd clears it and the 3rd must stay rejected too. */
+        const uint32_t clashCols[3] = {0x112233, 0x445566, 0x778899};
+        for (int cl = 0; cl < 3; ++cl) {
+            pos += snprintf(palText + pos, sizeof(palText) - (size_t)pos, "\nclash3");
+            for (int i = 1; i <= 15; ++i)
+                pos += snprintf(palText + pos, sizeof(palText) - (size_t)pos, " %06x", clashCols[cl]);
+        }
         pos += snprintf(palText + pos, sizeof(palText) - (size_t)pos, "\n");
         CHECK(writeTextFile(palPath, palText));
 
@@ -695,9 +783,19 @@ int main(int argc, char** argv) {
                 p[3] = 255;
             }
         }
+        static uint8_t clashPng[64 * 64 * 4];
+        for (int y = 0; y < 64; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                uint8_t idx = x < 32 ? 1 : 2;
+                uint8_t* p = clashPng + (y * 64 + x) * 4;
+                p[0] = p[1] = p[2] = idx;
+                p[3] = 255;
+            }
+        }
         CHECK(packPng(spriteRoot, &sd, 1, 64, 64, idxPng));
         /* Same 240-index PNG on small16 (whose owned palette only has 16 entries): MUST be rejected! */
         CHECK(packPng(spriteRoot, &od, 1, 64, 64, idxPng));
+        CHECK(packPng(spriteRoot, &cd, 1, 64, 64, clashPng));
 
         /* Also write two .pose fixtures with DIFFERENT owned 256-colour palettes to verify
          * both .pose loading AND texturePoseStep copying the sampled endpoint's palette (#9). */
@@ -748,6 +846,9 @@ int main(int argc, char** argv) {
         CHECK(foundImg.palette != NULL && foundImg.paletteSize == 256);
         /* OOB 240-index PNG against 16-entry owned palette MUST be rejected by decoder! */
         CHECK(texturePackFind(TEXTURE_FIND_CEL, od.texelKey, 0, 8, 8, 256, &foundImg) == 0);
+        /* Part with 3 conflicting lines in palettes.tsv MUST stay without an owned palette! */
+        CHECK(texturePackFind(TEXTURE_FIND_CEL, cd.texelKey, 0, 8, 8, 16, &foundImg) == 1);
+        CHECK(foundImg.palette == NULL && foundImg.paletteSize == 0);
 
         /* Normal CLUT draw at v=32 -> owned 256-colour palette applies (even without npcs.tsv)! */
         makeQuad(&q, 10, 50, 8, 8, stp, sclut, 0, 32, 8, 8);
@@ -944,6 +1045,151 @@ int main(int argc, char** argv) {
         CHECK(baseCount > 0 && preCount == baseCount);
         CHECK(gvkHiPreShaderCount() + 6 == preCount);
     }
+
+    /* 8d. Host RGBA image quads (pcHostImagePrim + pcSkipHiPrim):
+     *     - 3x opaque Battle portrait (enemy turn picture) blurs under Battle portraits Soft blur
+     *       and pixelates cleanly under 1x without changing native 1x VRAM;
+     *     - 1x transparent Text bitmap (Enemy info name/digits) blurs softly over background under
+     *       Text Soft blur while pcSkipHiPrim keeps the flat TILE out of the hi-res copy. */
+    resetAllPre();
+    {
+        static uint8_t port3x[16 * 3 * 16 * 3 * 4];
+        for (int y = 0; y < 48; ++y) {
+            for (int x = 0; x < 48; ++x) {
+                uint8_t* p = port3x + (y * 48 + x) * 4;
+                if (x < 24) { p[0] = 240; p[1] = 240; p[2] = 240; }
+                else        { p[0] = 16;  p[1] = 16;  p[2] = 220; }
+                p[3] = 255;
+            }
+        }
+        static uint8_t txt1x[16 * 12 * 4];
+        memset(txt1x, 0, sizeof(txt1x));
+        for (int y = 2; y < 10; ++y) {
+            for (int x = 4; x < 8; ++x) {
+                uint8_t* p = txt1x + (y * 16 + x) * 4;
+                p[0] = 248; p[1] = 248; p[2] = 248; p[3] = 255;
+            }
+        }
+        RECT hclr = {160, 140, 64, 32};
+        ClearImage(&hclr, 0, 0, 0);
+        textureSetPreBlur(PC_TEX_BATTLE_PORTRAIT, PRE_BLUR_SOFT_STRONG);
+        textureSetPreBlur(PC_TEX_TEXT, PRE_BLUR_SOFT_STRONG);
+        CHECK(pcPreLookSampled(PC_TEX_BATTLE_PORTRAIT) && pcPreLookSampled(PC_TEX_TEXT));
+
+        OTag hot;
+        ClearOTagR(&hot, 1);
+        TILE nativeOnly;
+        setlen(&nativeOnly, 3);
+        setcode(&nativeOnly, 0x60);
+        setRGB0(&nativeOnly, 0, 240, 0);
+        nativeOnly.x0 = 190; nativeOnly.y0 = 144; nativeOnly.w = 16; nativeOnly.h = 12;
+        AddPrim(&hot, &nativeOnly);
+        pcSkipHiPrim(&nativeOnly);
+
+        POLY_F4 pq, tq;
+        setlen(&pq, 5); setcode(&pq, 0x28); setRGB0(&pq, 128, 128, 128);
+        setXYWH(&pq, 164, 144, 16, 16);
+        AddPrim(&hot, &pq);
+        pcHostImagePrim(&pq, port3x, 16, 16, 3, PC_TEX_BATTLE_PORTRAIT, 0, 0, 9001);
+
+        setlen(&tq, 5); setcode(&tq, 0x28); setRGB0(&tq, 128, 128, 128);
+        setXYWH(&tq, 190, 144, 16, 12);
+        AddPrim(&hot, &tq);
+        pcHostImagePrim(&tq, txt1x, 16, 12, 1, PC_TEX_TEXT, 0, 0, 9002);
+
+        DrawOTag(&hot);
+        gvkBarrier();
+
+        /* Portrait boundary at x = 164 + 8 = 172 (hi x = 172*8): Soft blur mixes white (240) and blue (16,16,220). */
+        uint32_t pb = hiPixel(172 * 8, 152 * 8);
+        CHECK(chanR(pb) > 40 && chanR(pb) < 210 && chanB(pb) > 150);
+        /* Text edge at x = 190 + 3 (1px left of white bar, hi x = 193*8 + 7): soft halo over black, NO green native tile! */
+        uint32_t te = hiPixel(193 * 8 + 7, 150 * 8);
+        CHECK(chanR(te) > 15 && chanR(te) < 230 && chanG(te) == chanR(te) && chanB(te) == chanR(te));
+        /* Far transparent area at x = 190 + 13 (hi x = 203*8 + 4): stays black (skipped green native tile). */
+        uint32_t tf = hiPixel(203 * 8 + 4, 150 * 8);
+        CHECK(tf == 0);
+        /* Native 1x VRAM still received the green TILE at (203, 150)! */
+        uint32_t nv = 0;
+        RECT nr = {203, 150, 2, 1};
+        StoreImage(&nr, &nv);
+        DrawSync(0);
+        uint16_t nv0 = (uint16_t)(nv & 0xffffu);
+        CHECK(((nv0 >> 5) & 31) >= 28 && (nv0 & 31) == 0);
+
+        /* The turn column can use either the ordinary portrait filter or
+         * the pre-shader Bilinear choice. Test the actual generated image
+         * at 3x (finer picture) and 1x (original engine, smaller sprite). */
+        resetAllPre();
+        textureSetFilter(PC_TEX_BATTLE_PORTRAIT, TEXTURE_FILTER_NEAREST);
+        CHECK(!pcPreLookSampled(PC_TEX_BATTLE_PORTRAIT));
+        for (int pass = 0; pass < 2; ++pass) {
+            textureSetFilter(PC_TEX_BATTLE_PORTRAIT, pass ? TEXTURE_FILTER_NEAREST : TEXTURE_FILTER_LINEAR);
+            textureSetPreBlur(PC_TEX_BATTLE_PORTRAIT, pass ? PRE_BLUR_BILINEAR : PRE_BLUR_NEAREST);
+            CHECK(pcPreLookSampled(PC_TEX_BATTLE_PORTRAIT));
+            for (int sc = 1; sc <= 3; sc += 2) {
+                uint8_t small[16 * 16 * 4];
+                for (int y = 0; y < 16; ++y)
+                    for (int x = 0; x < 16; ++x)
+                        memcpy(&small[4 * (y * 16 + x)], &port3x[4 * (y * 3 * 48 + x * 3)], 4);
+                ClearImage(&hclr, 0, 0, 0);
+                ClearOTagR(&hot, 1);
+                AddPrim(&hot, &pq);
+                pcHostImagePrim(&pq, sc == 1 ? small : port3x, 16, 16, sc, PC_TEX_BATTLE_PORTRAIT,
+                                0, 0, 9010 + pass * 4 + sc);
+                DrawOTag(&hot);
+                uint32_t edge = hiPixel(172 * 8, 152 * 8);
+                CHECK(chanR(edge) > 45 && chanR(edge) < 206 && chanB(edge) > 200);
+            }
+        }
+
+        /* Half-scale PC_TEX_BATTLE_HUD quad with pcNativeTexelPrim matches PC_TEX_BATTLE_TEXT
+         * pixel-for-pixel when all options are off, and blurs under Battle HUD when on. */
+        resetAllPre();
+        ClearImage(&hclr, 0, 0, 0);
+        POLY_FT4 hqA, hqB;
+        makeQuad(&hqA, 164, 144, 4, 4, tp, clut, 0, 16, 8, 8);
+        pcTextureClass(&hqA, PC_TEX_BATTLE_TEXT);
+        DrawPrim(&hqA);
+        makeQuad(&hqB, 180, 144, 4, 4, tp, clut, 0, 16, 8, 8);
+        pcTextureClass(&hqB, PC_TEX_BATTLE_HUD);
+        pcNativeTexelPrim(&hqB);
+        DrawPrim(&hqB);
+        for (int dy = 0; dy < 32; ++dy) {
+            for (int dx = 0; dx < 32; ++dx) {
+                CHECK(hiPixel(164 * 8 + dx, 144 * 8 + dy) == hiPixel(180 * 8 + dx, 144 * 8 + dy));
+            }
+        }
+    }
+
+    /* 8e. A command word/digit and ordinary text share a native red-blue
+     * glyph. Only the marked glyph follows the Battle HUD filter. */
+    pcWideSetMode(PC_WIDE_BATTLE);
+    LoadImage(&natRect, natTex);
+    LoadImage(&palRect, pal);
+    for (int pass = 0; pass < 4; ++pass) {
+        resetAllPre();
+        if (pass == 1) textureSetPreBlur(PC_TEX_BATTLE_HUD, PRE_BLUR_BILINEAR);
+        if (pass == 2) textureSetPreBlur(PC_TEX_BATTLE_HUD, PRE_BLUR_SOFT);
+        if (pass == 3) textureSetPreBlur(PC_TEX_TEXT, PRE_BLUR_BILINEAR);
+        POLY_FT4 glyph, label;
+        makeQuad(&glyph, 164, 144, 8, 8, tp, clut, 0, 16, 8, 8);
+        pcBattleHudGlyphPrim(&glyph);
+        pcTextureClassDefault(&glyph, PC_TEX_TEXT);
+        pcWidePrim(&glyph, 0, PC_WIDE_NOEXTEND);
+        CHECK(widePacket(&glyph) && widePacket(&glyph)->texClass == PC_TEX_BATTLE_TEXT);
+        CHECK(widePacket(&glyph)->flags & PC_WIDE_BATTLE_HUD_GLYPH);
+        DrawPrim(&glyph);
+        makeQuad(&label, 180, 144, 8, 8, tp, clut, 0, 16, 8, 8);
+        pcTextureClass(&label, PC_TEX_TEXT);
+        DrawPrim(&label);
+        uint32_t a = hiPixel(164 * 8 + 31, 148 * 8);
+        uint32_t b = hiPixel(180 * 8 + 31, 148 * 8);
+        if (pass == 0 || pass == 3) CHECK(a == b);
+        if (pass != 0) CHECK(chanR(a) > 50 && chanB(a) > 50);
+        if (pass != 3) CHECK(chanR(b) > 220 && chanB(b) == 0);
+    }
+    pcWideSetMode(PC_WIDE_FIELD);
 
     /* 9. Save distinct non-default settings across all 10 classes + pre_3d_edge_snap=1 for restart pass. */
     resetAllPre();

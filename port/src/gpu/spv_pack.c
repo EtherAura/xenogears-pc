@@ -20,6 +20,8 @@ enum {
     MODULE_WORDS = 5,   /* a SPIR-V module's own header */
 };
 
+static const char noMemory[] = "no memory";
+
 static void* take(ISzAllocPtr unused, size_t size) {
     (void)unused;
     return malloc(size);
@@ -75,7 +77,7 @@ const char* spvUnpack(const uint32_t* pack, size_t packWords, uint32_t* out, siz
     ELzmaStatus status;
     SRes result = LzmaDecode((Byte*)out, &made, (const Byte*)(sizes + shaders + nameWords), &read,
                              (const Byte*)(pack + 10), LZMA_PROPS_SIZE, LZMA_FINISH_END, &status, &memory);
-    if (result == SZ_ERROR_MEM) return "no memory";
+    if (result == SZ_ERROR_MEM) return noMemory;
     if (result != SZ_OK || made != (SizeT)outWords * 4) return "damaged";
 
     size_t at = 0;
@@ -101,7 +103,7 @@ const char* spvUnpack(const uint32_t* pack, size_t packWords, uint32_t* out, siz
 
 static struct {
     SDL_Thread* thread;
-    int started, ready;
+    SDL_InitState started, ready;
     const char* wrong;
     uint64_t from, took; /* ns */
 } words;
@@ -115,34 +117,53 @@ static int SDLCALL unpackRun(void* unused) {
 }
 
 void shaderWordsStart(void) {
-    if (words.started) return;
-    words.started = 1;
+    if (!SDL_ShouldInit(&words.started)) return;
     words.from = SDL_GetTicksNS(); /* (not on the thread: SDL_Init, beside it, must not start SDL's clock at the same time) */
     words.thread = hostThreadCreate(unpackRun, "xg-shaders", NULL);
+    SDL_SetInitialized(&words.started, true);
+}
+
+/* The caller owns ready. Only one caller can join the thread or unpack in its place. */
+static void joinWorker(void) {
+    if (words.thread != NULL) SDL_WaitThread(words.thread, NULL);
+    words.thread = NULL;
+}
+
+void shaderWordsShutdown(void) {
+    if (!SDL_ShouldInit(&words.ready)) return; /* already joined */
+    if (SDL_ShouldQuit(&words.started)) {
+        joinWorker(); /* no thread: no reason to unpack on the way out */
+        SDL_SetInitialized(&words.started, false);
+    }
+    SDL_SetInitialized(&words.ready, false);
 }
 
 int shaderWordsReady(void) {
-    if (words.ready) return 1;
+    if (!SDL_ShouldInit(&words.ready)) return SHADER_WORDS_READY;
     uint64_t from = SDL_GetTicksNS();
     shaderWordsStart();
-    if (words.thread != NULL) SDL_WaitThread(words.thread, NULL);
+    if (words.thread != NULL) joinWorker();
     else unpackRun(NULL);
-    words.thread = NULL;
     if (words.wrong != NULL) {
-        words.started = 0;
+        int result = words.wrong == noMemory ? SHADER_WORDS_NO_MEMORY : SHADER_WORDS_DAMAGED;
         gpuLog("vulkan: the program's shaders cannot be unpacked: %s", words.wrong);
-        return 0;
+        if (SDL_ShouldQuit(&words.started)) SDL_SetInitialized(&words.started, false);
+        SDL_SetInitialized(&words.ready, false); /* allow another try */
+        return result;
     }
-    words.ready = 1;
     gpuLog("vulkan: the shaders unpacked in %.0f ms beside the start (waited %.0f ms)", (double)words.took / 1e6,
            (double)(SDL_GetTicksNS() - from) / 1e6);
-    return 1;
+    SDL_SetInitialized(&words.ready, true);
+    return SHADER_WORDS_READY;
 }
 #else
 void shaderWordsStart(void) {
 }
 
+void shaderWordsShutdown(void) {
+}
+
 int shaderWordsReady(void) {
-    return 1;
+    return SHADER_WORDS_READY;
 }
 #endif

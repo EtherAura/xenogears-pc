@@ -152,6 +152,30 @@ def run_cases(work, exe):
     guess_other = images / "Disc 2.bin"
     write_image(guess_first, 1, "SLUS_006.64")
     write_image(guess_other, 2, "SLUS_006.69")
+    # --menu, another engine, Extras > Debug menu. Run main again with the departing engine's request.
+    def switch(command, env):
+        result = subprocess.run([str(exe), command, "US", str(guess_other), "auto", str(guess_first)],
+                                env=env, cwd=work, timeout=10, capture_output=True, encoding="utf-8")
+        assert result.returncode == 0, result
+        return result.stdout.splitlines()
+
+    sent = switch("switch", os.environ)
+    assert sent[-1] == "handed over debug", sent
+    received = switch("resume", dict(os.environ, XG_EXTRA_START=sent[-1].split()[-1]))
+    assert received.count("prepared debug") == 1, received
+    # The inherited choice must yield even to a timed save, or a setup reopened by the new engine.
+    unexpected = []
+    for command, options, wanted in (
+        ("resume", {"XG_LOAD_SAVE": "1.07"}, "prepared save"),
+        ("resume", {"XG_LOAD_SAVE": "200:1.07"}, None),
+        ("resume", {"XG_SLOWDOWN": "replay.log"}, None),
+        ("resume-state", {}, "queued state"),
+        ("resume-setup", {}, "setup screen US 0"),
+    ):
+        rows = switch(command, dict(os.environ, XG_EXTRA_START="debug", **options))
+        if "prepared debug" in rows or (wanted and wanted not in rows):
+            unexpected.append((command, options, rows[:4]))
+    assert not unexpected, unexpected
     guess_entry = guess_first.relative_to(library).as_posix()
     utf8.write_bytes(f"\ufeff# album\r\n\r\n{guess_entry}\r\n{second_entry}".encode())
     launch(utf8, first=guess_first, other=second)
@@ -324,8 +348,7 @@ def run_raw_image_cases(work, exe):
     (folder / "cooked.iso").write_bytes(cooked)
     (folder / "one sector.iso").write_bytes(bytes(2048))
     (folder / "wrong.img").write_bytes(bytes(80 * 2352))  # sector-aligned, no identity
-    discover((first, "US", 1), (second, "US", 2),
-             reason=f"{folder / 'cooked.iso'} is not a disc image")
+    discover((first, "US", 1), (second, "US", 2))
 
     # Beside the CUE/BIN and loose BIN discoveries already supported, in release order, within the limit.
     cue_folder = folder / "cue"
@@ -385,7 +408,7 @@ def run_raw_beside_cases(work, exe):
             write_image(second, 2, boots[region][1])
             launch(first, region, second)
 
-    # Cue sheets still take a folder alone, and a .bin and an .iso are taken in name order.
+    # Cue sheets still take precedence, and a .bin and an .iso are taken in name order.
     images = work / "raw beside sheets" / "images"
     images.mkdir(parents=True)
     first = images / "opening.iso"
@@ -445,18 +468,18 @@ def run_image_diagnostic_cases(work, exe):
         for text in unwanted:
             assert text not in result.stderr, (text, result)
 
-    english_cooked = ("2048-byte ISO image", "movies and cutscenes", "Make a .cue/.bin image")
+    english_cooked = ("2048-byte ISO", "movies and cutscenes", "raw CUE/BIN", "2352")
     for path in (cooked, aligned):
-        refused(path, "en", "was left out", *english_cooked, unwanted=("not Xenogears",))
-        refused(path, "ja", "は使いません", "2048バイト", "ムービーとイベントシーンの音声", ".cue/.bin",
-                unwanted=(*english_cooked, "not Xenogears"))
-        refused(path, "fr", "a été écarté", "2048 octets", ".cue/.bin", unwanted=english_cooked)
-    refused(foreign, "en", "was left out", "it is not Xenogears", unwanted=english_cooked)
-    refused(foreign, "ja", "は使いません", "ゼノギアスではありません", unwanted=("not Xenogears", ".cue/.bin"))
+        refused(path, "en", *english_cooked, unwanted=("not Xenogears",))
+        refused(path, "ja", "2048バイト", "ムービーやイベントシーンの映像と音声", "CUE/BIN",
+                unwanted=("2048-byte ISO", "Not a Xenogears disc"))
+        refused(path, "fr", "2048 octets", "CUE/BIN", unwanted=("2048-byte ISO",))
+    refused(foreign, "en", "Not a Xenogears disc", "CUE or BIN", unwanted=("2048-byte ISO",))
+    refused(foreign, "ja", "ゼノギアスのディスクではありません", unwanted=("not Xenogears", "CUE/BIN"))
     for path in (missing, unreadable):
         refused(path, "en", "was left out", "cannot be read",
-                unwanted=("not Xenogears", "2048-byte ISO", ".cue/.bin"))
-        refused(path, "ja", "は使いません", "読み取れません", unwanted=("ゼノギアスではありません", "2048バイト"))
+                unwanted=("not Xenogears", "2048-byte ISO", "CUE/BIN"))
+        refused(path, "ja", "は使いません", "読み取れません", unwanted=("ゼノギアスのディスクではありません", "2048バイト"))
 
     # A cue sheet whose relative FILE names a cooked image: the sheet is named, with the cooked image's reason.
     sheets = folder / "sheets"
@@ -469,10 +492,10 @@ def run_image_diagnostic_cases(work, exe):
         sheet.write_text(f'FILE "{file}" BINARY\n  TRACK 01 {track}\n    INDEX 01 00:00:00\n', encoding="utf-8")
         cooked_sheets.append(sheet)
     for sheet in cooked_sheets:
-        refused(sheet, "en", "was left out", *english_cooked, unwanted=("not Xenogears",))
-        refused(sheet, "ja", "は使いません", "2048バイト", "ムービーとイベントシーンの音声", ".cue/.bin",
-                unwanted=(*english_cooked, "not Xenogears"))
-        refused(sheet, "fr", "a été écarté", "2048 octets", ".cue/.bin", unwanted=english_cooked)
+        refused(sheet, "en", *english_cooked, unwanted=("not Xenogears",))
+        refused(sheet, "ja", "2048バイト", "ムービーやイベントシーンの映像と音声", "CUE/BIN",
+                unwanted=("2048-byte ISO", "Not a Xenogears disc"))
+        refused(sheet, "fr", "2048 octets", "CUE/BIN", unwanted=("2048-byte ISO",))
 
     # A sheet naming a foreign or missing image keeps its own reason, never the cooked-image advice.
     for name, file in (("other game.cue", "../other game.img"), ("absent.cue", "absent disc.bin")):
@@ -484,7 +507,7 @@ def run_image_diagnostic_cases(work, exe):
                                     env=dict(os.environ, XG_UI_LANGUAGE=language))
             assert result.returncode == 1, result
             assert result.stdout.splitlines() == ["startup 1, drive 0"], result
-            for text in (*english_cooked, ".cue/.bin", "2048バイト", "2048-byte"):
+            for text in ("movies and cutscenes", "2048バイト", "2048-byte"):
                 assert text not in result.stderr, (sheet, text, result)
 
     # A valid raw image named .iso or .img, or a cue sheet of one, starts as before, with nothing said against it.
@@ -550,7 +573,7 @@ def small_chd(at=0, data=b"", track=b"MODE2_RAW"):
 
 def run_chd_refusal_cases(work, exe):
     """The .chd files the folder search leaves out, each with its reason in every language of the catalogs; one with a
-    value in it is English in all of them."""
+    track number keeps the technical detail in the reader's log."""
     folder = work / "searched chds"
     folder.mkdir()
     files = {
@@ -562,14 +585,113 @@ def run_chd_refusal_cases(work, exe):
     for name, chd in files.items():
         (folder / name).write_bytes(chd)
     for language in ("en", *sorted(po.stem for po in (CD.parent / "ui/lang").glob("*.po"))):
-        result = subprocess.run([str(exe), "discover", str(folder)], cwd=work, timeout=10, capture_output=True,
+        result = subprocess.run([str(exe), "miniatures", str(folder)], cwd=work, timeout=10, capture_output=True,
                                 encoding="utf-8", env=dict(os.environ, XG_UI_LANGUAGE=language))
         assert result.returncode == 0 and not result.stdout, result
         lines = sorted(row for row in result.stderr.splitlines() if row.startswith("disc setup: "))
         reasons = {name: catalog_text(language, reason) for name, reason in CHD_REASONS.items()}
-        reasons["track.chd"] = "the .chd's track 1 is of type MODE9, which the port does not read"
-        wanted = sorted(f"disc setup: {folder / name} was left out: {reason}" for name, reason in reasons.items())
+        reasons["track.chd"] = catalog_text(language, "Cannot read the tracks in this CHD. Make a raw BIN image from your disc.")
+        wanted = sorted(f"disc setup: {folder / name}: {reason}" for name, reason in reasons.items())
         assert lines == wanted, (language, wanted, lines)
+
+
+def run_scan_reads(work, exe):
+    """Count file opens and directory listings, including the reader's case corrections."""
+    def scan(folder):
+        result = subprocess.run([str(exe), "reads", str(folder)], cwd=work, timeout=60, check=True,
+                                capture_output=True, text=True, env=dict(os.environ, XG_UI_LANGUAGE="en"))
+        counts, *found = result.stdout.splitlines()
+        print(folder.name, "opens, sheets, listings, shown, extra:", counts)
+        return tuple(map(int, counts.split())), found, result.stderr.splitlines()
+
+    # Each oversized file is one byte short of a whole sector. A real disc sorts after them.
+    loose = work / "loose"
+    loose.mkdir()
+    for i in range(1000):
+        with (loose / f"{i:04}.iso").open("wb") as f:
+            f.truncate(50000 * 2048 - 1)
+    late = loose / "last.bin"
+    write_image(late, 2, "SLUS_006.69")
+    (opens, _, _, shown, more), found, messages = scan(loose)
+    assert found == [f"{late}: US Disc 2"] and (shown, more) == (8, 992)
+
+    # Whole sectors require a probe, even beyond the eighth warning. Reuse that open file.
+    aligned = work / "aligned"
+    aligned.mkdir()
+    for i in range(32):
+        with (aligned / f"{i:02}.bin").open("wb") as f:
+            f.truncate(50000 * 2352)
+    partner = aligned / "last.iso"
+    write_image(partner, 2, "SLUS_006.69")
+    (probes, _, _, shown, more), found, _ = scan(aligned)
+    assert found == [f"{partner}: US Disc 2"] and (shown, more) == (8, 24)
+
+    # Nine FILE lines per failed sheet, each resolved by a case-insensitive directory lookup.
+    library = work / "sheets"
+    library.mkdir()
+    for i in range(100):
+        files = []
+        for j in range(9):
+            stem = f"{i:03}-{j}"
+            (library / (stem + ".bin")).write_bytes(bytes(2352))
+            files.append(f'FILE "{stem}.BIN" BINARY\nTRACK {j+1:02} MODE2/2352\nINDEX 01 00:00:00\n')
+        (library / f"{i:03}.cue").write_text("".join(files))
+    (_, sheets, listings, listed, extra), discs, warnings = scan(library)
+    assert not discs and (listed, extra) == (8, 92)
+
+    # One readable sheet with tracks below it, one unreadable sheet and a genuinely loose disc.
+    mixed = work / "subfolder"
+    tracks = mixed / "tracks"
+    tracks.mkdir(parents=True)
+    (mixed / "locked.cue").touch()
+    sheet = mixed / "game.cue"
+    sheet.write_text('FILE "tracks/DATA.BIN" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n'
+                     'FILE "tracks/audio.bin" BINARY\nTRACK 02 AUDIO\nINDEX 01 00:00:00\n')
+    write_image(tracks / "data.bin", 1, "SLUS_006.64")
+    with (tracks / "audio.bin").open("wb") as f:
+        f.truncate(50000 * 2352)
+    second = tracks / "extra.img"
+    write_image(second, 2, "SLUS_006.69")
+    _, names, refused = scan(mixed)
+    problems = []
+    if probes > 33 + 8:
+        problems.append(("repeated raw probes", probes))
+    if opens > 8 * 2 + 1 or len(messages) != 8:
+        problems.append(("refusals past the limit", opens, len(messages)))
+    if sheets != 100 or listings > 903 or len(warnings) != 8:
+        problems.append(("repeated sheets", sheets, listings, len(warnings)))
+    if names != [f"{sheet}: US Disc 1", f"{second}: US Disc 2"] or any("audio.bin" in row for row in refused):
+        problems.append(("sheet tracks treated as loose images", names, refused))
+    if not any("locked.cue" in row and "cannot be read" in row for row in refused):
+        problems.append(("unreadable sheet", refused))
+    assert not problems, problems
+
+
+def run_mixed_folder(work, exe):
+    """One cue, its track, a loose partner and bad images on both sides of the scan's size limit."""
+    folder = work / "mixed" / "discs"
+    folder.mkdir(parents=True)
+    cue = folder / "opening.cue"
+    cue.write_text('FILE "OPENING.ISO" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n', encoding="ascii")
+    write_image(folder / "opening.iso", 1, "SLUS_006.64")
+    second = folder / "ending.IMG"
+    write_image(second, 2, "SLUS_006.69")
+    for name, length in (("tiny.img", 99_999_999), ("broken.bin", 100_000_000), ("lost.iso", 100_000_001)):
+        path = folder / name
+        write_cooked(path, 80)
+        with path.open("r+b") as f:
+            f.truncate(length)
+    for language in ("ja", "en"):
+        result = subprocess.run([str(exe), "discover", str(folder)], cwd=work, timeout=10,
+                                capture_output=True, encoding="utf-8", env=dict(os.environ, XG_UI_LANGUAGE=language))
+        assert result.returncode == 0, result
+        assert result.stdout.splitlines() == [f"{cue}: US Disc 1", f"{second}: US Disc 2"], result
+        lines = result.stderr.splitlines()
+        assert len(lines) == 2 and all(("2048バイト" if language == "ja" else "2048-byte") in line
+                                      and "2352" in line and "CUE/BIN" in line for line in lines), result
+        for name in ("broken.bin", "lost.iso"):
+            assert sum(name in line for line in lines) == 1, result
+        assert "tiny.img" not in result.stderr, result
 
 
 def run_discovery_refusal_cases(work, exe):
@@ -590,8 +712,8 @@ def run_discovery_refusal_cases(work, exe):
     raw[15::2352] = b"\x02" * 80
     raw[23 * 2352 + 24:23 * 2352 + 38] = b"DS01_XENOGEARS"
     damaged.write_bytes(raw)
-    (folder / "unrelated.bin").write_bytes(bytes(80 * 2352))  # a .bin left out stays quiet (a BIOS is one)
-    # A folder with a cue sheet is taken by it alone: its cooked .iso is not examined, so not named.
+    (folder / "unrelated.bin").write_bytes(bytes(80 * 2352))
+    # A separate .iso beside a sheet is examined too.
     sheet = folder / "sheet"
     sheet.mkdir()
     cue = sheet / "encore.cue"
@@ -621,48 +743,46 @@ def run_discovery_refusal_cases(work, exe):
 
     def discover(language):
         env = dict(os.environ, XG_UI_LANGUAGE=language)
-        result = subprocess.run([str(exe), "discover", str(folder)], cwd=work, timeout=10,
+        result = subprocess.run([str(exe), "miniatures", str(folder)], cwd=work, timeout=10,
                                 capture_output=True, encoding="utf-8", env=env)
         assert result.returncode == 0, result
         assert result.stdout.splitlines() == [f"{valid}: US Disc 1", f"{cue}: US Disc 2"], result
         lines = [row for row in result.stderr.splitlines() if row.startswith("disc setup: ")]
-        for quiet in (valid, cue, beside_cue, folder / "unrelated.bin"):
+        for quiet in (valid, cue, cue.with_suffix(".bin")):
             assert not any(str(quiet) in row for row in lines), (quiet, result)
         found = {}
-        for path in (cooked, foreign, damaged, *refused):
+        for path in (cooked, foreign, damaged, beside_cue, folder / "unrelated.bin", *refused):
             rows = [row for row in lines if str(path) in row]
             assert len(rows) == 1, (path, language, result)
             found[path] = rows[0]
-        assert len(lines) == 6, result
+        assert len(lines) == 8, result
         # A container reader's reason, whole and without the path said twice, in the player's language.
         for path, reason in refused.items():
-            wanted = f"disc setup: {path} was left out: {catalog_text(language, reason)}"
+            wanted = f"disc setup: {path}: {catalog_text(language, reason)}"
             assert found[path] == wanted, (language, wanted, found[path])
         # The verifier's own reason, in the player's language; never that it is another game's.
-        start, _, reason = found[damaged].partition(" was left out: ")
-        assert start == f"disc setup: {damaged}" and reason.strip(), (language, found[damaged])
         wanted = catalog_text(language, "Cannot read SYSTEM.CNF from the ISO directory. "
                                         "The image is incomplete or malformed.")
-        assert reason == wanted, (language, wanted, found[damaged])
-        assert "not Xenogears" not in found[damaged] and "ゼノギアスではありません" not in found[damaged], found[damaged]
+        assert found[damaged] == f"disc setup: {damaged}: {wanted}", (language, wanted, found[damaged])
+        assert "not Xenogears" not in found[damaged] and "ゼノギアスのディスクではありません" not in found[damaged], found[damaged]
         return found[cooked], found[foreign]
 
-    english_cooked = ("2048-byte ISO image", "movies and cutscenes", "Make a .cue/.bin image")
+    english_cooked = ("2048-byte ISO", "movies and cutscenes", "raw CUE/BIN", "2352")
     cooked_line, foreign_line = discover("en")
-    for text in ("was left out", *english_cooked):
+    for text in english_cooked:
         assert text in cooked_line, (text, cooked_line)
     assert "not Xenogears" not in cooked_line, cooked_line
-    assert "was left out" in foreign_line and "it is not Xenogears" in foreign_line, foreign_line
-    assert ".cue/.bin" not in foreign_line, foreign_line
+    assert "Not a Xenogears disc" in foreign_line and "CUE or BIN" in foreign_line, foreign_line
+    assert "CUE/BIN" not in foreign_line, foreign_line
     cooked_line, foreign_line = discover("ja")
-    for text in ("は使いません", "2048バイト", "ムービーとイベントシーンの音声", ".cue/.bin"):
+    for text in ("2048バイト", "ムービーやイベントシーンの映像と音声", "CUE/BIN"):
         assert text in cooked_line, (text, cooked_line)
-    assert not any(text in cooked_line for text in english_cooked), cooked_line
-    assert "ゼノギアスではありません" in foreign_line and "not Xenogears" not in foreign_line, foreign_line
+    assert "2048-byte ISO" not in cooked_line, cooked_line
+    assert "ゼノギアスのディスクではありません" in foreign_line and "not Xenogears" not in foreign_line, foreign_line
     cooked_line, foreign_line = discover("fr")
-    for text in ("a été écarté", "2048 octets", ".cue/.bin"):
+    for text in ("2048 octets", "CUE/BIN"):
         assert text in cooked_line, (text, cooked_line)
-    assert "a été écarté" in foreign_line and "not Xenogears" not in foreign_line, foreign_line
+    assert "disque de Xenogears" in foreign_line and "not Xenogears" not in foreign_line, foreign_line
 
 
 def run_window_cases(work, exe):
@@ -673,9 +793,12 @@ def run_window_cases(work, exe):
     def start(vulkan, headless):
         result = subprocess.run([str(exe), "window", vulkan, headless, str(disc)], capture_output=True, text=True,
                                 env={**os.environ, "SDL_VIDEODRIVER": "dummy"})
-        assert "SDL_CreateWindow: no window on this PC" in result.stderr, result
+        why = "SDL_Init: test SDL failure" if vulkan == "sdl" else "SDL_CreateWindow: no window on this PC"
+        assert why in result.stderr, result
         return result
 
+    init = start("sdl", "0")
+    assert init.returncode == 1 and not init.stdout, init
     shown = start("none", "0")
     assert shown.returncode == 3 and shown.stdout == "message box: translated reason\n", shown
     assert "xenogears: English reason" in shown.stderr, shown
@@ -720,6 +843,62 @@ def build_containers(work):
     return objects
 
 
+
+def run_android_reader(work, cc, entries, flags):
+    """Compile the loader's disc reader on Linux, without the Android lifecycle or JNI."""
+    loader = (ROOT / "port/android/loader/xgloader.c").read_text(encoding="utf-8")
+    reader = loader[loader.index("#define SECTOR 2352"):loader.index("/* ---- the game library")]
+    harness = work / "loader.c"
+    harness.write_text(r"""
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "cd/cd_internal.h"
+""" + reader + r"""
+int main(int argc, char** argv) {
+    assert(argc == 5);
+    char arg[100], list[100] = "", key[40];
+    for (int i = 1; i < argc; i++) {
+        FILE* f = fopen(argv[i], "rb");
+        assert(f);
+        int fd = fileno(f);
+        snprintf(arg, sizeof arg, "%d:%s", fd, argv[i]);
+        addImage(arg);
+        giveImage(fd, arg);
+        snprintf(key, sizeof key, "XG_ANDROID_NAME_%d", fd);
+        assert(!strcmp(getenv(key), argv[i]));
+        size_t at = strlen(list);
+        snprintf(list + at, sizeof list - at, "%s%d", at ? "," : "", fd);
+    }
+    assert(imageCount == 3 && imageFor(0, 1) && imageFor(0, 2) && imageFor(1, 1) && !imageFor(1, 2));
+    assert(givenCount == 4 && !strcmp(givenList, list));
+    unreadableImage("gone.iso");
+    giveImage(-1, "99:denied.bin");
+    assert(!strcmp(givenList + strlen(list), ",-5,-6"));
+    assert(!strcmp(getenv("XG_ANDROID_NAME_-5"), "gone.iso"));
+    assert(!strcmp(getenv("XG_ANDROID_NAME_-6"), "denied.bin"));
+    return 0;
+}
+""", encoding="utf-8")
+    exe = work / "reader"
+    subprocess.run([*cc, "-Wno-unused-function", "-Wno-unused-variable", str(harness), str(CD / "container.c"),
+                    *entries, *flags, "-Wl,--gc-sections", "-lm", "-lstdc++", "-o", str(exe)], check=True)
+    folder = work / "android"
+    folder.mkdir()
+    write_image(folder / "one.iso", 1, "SLUS_006.64")
+    write_image(folder / "two.img", 2, "SLUS_006.69")
+    write_image(folder / "jp.iso", 1, "SLPS_011.60")
+    raw = bytearray((folder / "jp.iso").read_bytes())
+    (folder / "jp.iso").write_bytes(b"".join(raw[i+24:i+2072] for i in range(0, len(raw), 2352)))
+    raw[44 * 2352 + 24] = 32  # Truncated record. Its name no longer belongs to the record.
+    (folder / "short.bin").write_bytes(raw)
+    subprocess.run([str(exe), "one.iso", "two.img", "jp.iso", "short.bin"], cwd=folder, check=True)
+
+
 def main():
     flags = shlex.split(subprocess.check_output(
         ["pkg-config", "--cflags", "--libs", "sdl3"], text=True))
@@ -730,7 +909,10 @@ def main():
         # (main.c's own headers name one of the game's: card/party.h, main/game_state.h)
         cc = ["cc", "-std=c11", "-Wall", "-Wextra", "-DPLATFORM_PC", "-I", str(CD.parent),
               "-I", str(ROOT / "include"), "-ffunction-sections", "-fdata-sections"]
-        entries = build_l10n(work, flags) + build_containers(work)
+        entries = build_containers(work)
+        if Path("/proc/self/fd").is_dir():
+            run_android_reader(work, cc, entries, flags)
+        entries += build_l10n(work, flags)
         for region in ("US", "JP"):
             obj = work / f"desktop{region}.o"
             subprocess.run([*cc, *flags, f"-DVERSION_{region}", f"-DXG_ENGINE_ENTRY=desktop{region}",
@@ -741,9 +923,12 @@ def main():
                         str(CD / "test/playlisttest.c"), str(CD / "setup.c"),
                         str(CD / "verify.c"), str(CD / "disc.c"), str(CD / "container.c"), str(CD / "drive.c"),
                         str(CD / "swap.c"), *flags, "-Wl,--gc-sections,--wrap=SDL_Init"
-                        ",--wrap=SDL_Vulkan_LoadLibrary,--wrap=SDL_ShowSimpleMessageBox", "-lm", "-lstdc++",
+                        ",--wrap=SDL_Vulkan_LoadLibrary,--wrap=SDL_ShowSimpleMessageBox"
+                        ",--wrap=fopen,--wrap=fopen64,--wrap=SDL_EnumerateDirectory", "-lm", "-lstdc++",
                         "-o", str(exe)],
                        check=True)
+        run_scan_reads(work, exe)
+        run_mixed_folder(work, exe)
         run_start_cases(work, exe)
         run_cases(work, exe)
         run_discovery_cases(work, exe)

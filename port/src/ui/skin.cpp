@@ -77,7 +77,7 @@ struct State {
     ImVector<Hidden> hidden;
     float unit = 1.0f; // ImGui units per game pixel (the menu works in window pixels)
     float rowAvail = 0.0f; // full right-column width for the current settings row (0 outside a row)
-    void (*rowFit)(float need) = nullptr; // auto-stacks a 2-col row when a combo/slider needs more room
+    float (*rowFit)(float need, bool steady) = nullptr; // room for a combo/slider wider than column 1 (setRowFit)
     bool rowChanged = false; // the current settings row differs from its default (setRowChanged)
     ImGuiID comboCursor = 0; // the open list's highlighted ID, or 0 for its selected entry
     ImGuiID comboHover = 0; // a row or button under the mouse, for the next frame
@@ -1173,6 +1173,26 @@ bool consumeRowTap() {
     return tapped;
 }
 
+// ImGui centres the slider caption. Leave its input and grab alone and draw
+// the current value against the right edge, as on the other settings rows.
+// Slang parameters use sliderFloat and keep their centred name and value.
+static bool drawIntSlider(const char* label, int* value, int min, int max, const char* format, ImGuiSliderFlags flags) {
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    if (win->SkipItems) return false;
+    const float width = ImGui::CalcItemWidth();
+    const bool edited = ImGui::SliderInt(label, value, min, max, "", flags);
+    if (ImGui::IsItemVisible() && !ImGui::TempInputIsActive(ImGui::GetItemID())) {
+        char text[128];
+        ImFormatString(text, IM_COUNTOF(text), format, *value);
+        const float pad = ImGui::GetStyle().FramePadding.x;
+        ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        b.x = a.x + width - pad;
+        a.x += pad;
+        if (b.x > a.x) ImGui::RenderTextClipped(a, b, text, nullptr, nullptr, ImVec2(1, 0.5f));
+    }
+    return edited;
+}
+
 bool sliderInt(const char* label, int* value, int min, int max, const char* format, ImGuiSliderFlags flags, int step,
                bool snap, const char* widest) {
     if (st.words != nullptr) {
@@ -1197,8 +1217,7 @@ bool sliderInt(const char* label, int* value, int min, int max, const char* form
             if (widest != nullptr) textW = std::max(textW, ImGui::CalcTextSize(widest).x);
             const float need = std::max(ceilf(textW) + 24.0f * st.unit, 96.0f * st.unit);
             if (need > valueWidth()) {
-                st.rowFit(need);
-                ImGui::SetNextItemWidth(valueWidth());
+                ImGui::SetNextItemWidth(st.rowFit(need, true));
                 win = ImGui::GetCurrentWindow();
             }
         }
@@ -1209,7 +1228,7 @@ bool sliderInt(const char* label, int* value, int min, int max, const char* form
         st.touchSliderRestoreId = 0;
         st.touchSliderId = 0;
         pushOptionText(changedValue() && !ImGui::TempInputIsActive(id));
-        ImGui::SliderInt(label, value, min, max, format, flags);
+        drawIntSlider(label, value, min, max, format, flags);
         popOptionText();
         return true;
     }
@@ -1220,7 +1239,7 @@ bool sliderInt(const char* label, int* value, int min, int max, const char* form
     int before = *value;
     if (int dir = sliderDirection(label)) *value = stepInt(*value, dir, min, max, step, snap);
     pushOptionText(changedValue() && !ImGui::TempInputIsActive(id));
-    bool edited = ImGui::SliderInt(label, value, min, max, format, flags);
+    bool edited = drawIntSlider(label, value, min, max, format, flags);
     popOptionText();
     ImGuiContext& g = *GImGui;
     if (g.ActiveId == id && g.ActiveIdIsJustActivated && g.IO.MouseSource == ImGuiMouseSource_TouchScreen) {
@@ -1248,8 +1267,7 @@ bool sliderFloat(const char* label, float* value, float min, float max, const ch
                                           ImGui::CalcTextSize(curText).x});
             const float need = std::max(ceilf(textW) + 24.0f * st.unit, 96.0f * st.unit);
             if (need > valueWidth()) {
-                st.rowFit(need);
-                ImGui::SetNextItemWidth(valueWidth());
+                ImGui::SetNextItemWidth(st.rowFit(need, true));
                 win = ImGui::GetCurrentWindow();
             }
         }
@@ -1535,7 +1553,7 @@ void setRowAvail(float avail) {
     st.rowAvail = avail > 0.0f ? avail : 0.0f;
 }
 
-void setRowFit(void (*fn)(float need)) {
+void setRowFit(float (*fn)(float need, bool steady)) {
     st.rowFit = fn;
 }
 
@@ -1567,19 +1585,22 @@ static void wholeRows(ImGuiWindow* list, float pitch) {
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags flags, float width) {
     if (st.words != nullptr) return rowValue(preview, ImGui::FindRenderedTextEnd(preview)); // (open: its choices follow)
     ImGuiWindow* win = ImGui::GetCurrentWindow();
-    if (!win->SkipItems && st.rowFit != nullptr && width <= 0.0f && preview != nullptr && preview[0] != '\0') {
-        const ImGuiStyle& s = ImGui::GetStyle();
-        const float h = ImGui::GetFrameHeight();
-        const bool showArrow = (flags & ImGuiComboFlags_NoArrowButton) == 0;
-        const float arrowW = showArrow ? std::max(h, 15.0f * st.unit) : 0.0f;
-        const char* end = ImGui::FindRenderedTextEnd(preview);
-        const float need = ceilf(ImGui::CalcTextSize(preview, end).x) + s.FramePadding.x * 2.0f + arrowW;
-        if (need > valueWidth()) {
-            st.rowFit(need);
-            win = ImGui::GetCurrentWindow();
+    if (width <= 0.0f) {
+        width = valueWidth();
+        if (!win->SkipItems && st.rowFit != nullptr && preview != nullptr && preview[0] != '\0') {
+            const ImGuiStyle& s = ImGui::GetStyle();
+            const float h = ImGui::GetFrameHeight();
+            const bool showArrow = (flags & ImGuiComboFlags_NoArrowButton) == 0;
+            const float arrowW = showArrow ? std::max(h, 15.0f * st.unit) : 0.0f;
+            const char* end = ImGui::FindRenderedTextEnd(preview);
+            const float need = ceilf(ImGui::CalcTextSize(preview, end).x) + s.FramePadding.x * 2.0f + arrowW;
+            if (need > width) {
+                width = st.rowFit(need, false);
+                win = ImGui::GetCurrentWindow();
+            }
         }
     }
-    float w = IM_TRUNC(width > 0.0f ? width : valueWidth());
+    float w = IM_TRUNC(width);
     ImGui::SetNextItemWidth(w);
     const ImGuiID comboId = win->GetID(id);
     const ImGuiID popupId = ImHashStr("##ComboPopup", 0, comboId);
@@ -1665,11 +1686,11 @@ void endCombo() {
 // cursor is on that row's control. Set each frame, used once by endFrame.
 struct PointerRow {
     ImGuiWindow* window;
-    float x, y0, y1;
+    float x, y0, y1, labelY;
 } pointerRowNow;
 
-void pointerRow(ImGuiWindow* w, float x, float y0, float y1) {
-    pointerRowNow = {w, x, y0, y1};
+void pointerRow(ImGuiWindow* w, float x, float y0, float y1, float labelY) {
+    pointerRowNow = {w, x, y0, y1, labelY};
 }
 
 void pointerColumn(float x) {
@@ -1697,14 +1718,15 @@ void endFrame(ImGuiID skipWindow) {
     // over its own left end); a popup's beside it. Not for an item scrolled
     // away.
     bool popup = (w->Flags & ImGuiWindowFlags_Popup) != 0;
-    float x = r.Min.x - 16 * u;
+    float x = r.Min.x - 16 * u, y = r.Min.y;
     if (!popup && rowAt.window == w && r.GetCenter().y >= rowAt.y0 && r.GetCenter().y < rowAt.y1) {
         x = rowAt.x - 12 * u;
+        if (rowAt.labelY >= clip.Min.y) y = rowAt.labelY; // (a label scrolled out: by its control)
     }
     if (!popup && x < clip.Min.x + u) {
         x = clip.Min.x + u;
     }
-    ImVec2 at(x, r.Min.y + 3 * u);
+    ImVec2 at(x, y + 3 * u);
     if (r.Max.y <= clip.Min.y || r.Min.y >= clip.Max.y) {
         return;
     }

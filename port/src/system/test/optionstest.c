@@ -325,6 +325,35 @@ static void sessionBoot(void) {
     portStartPrepare();
 }
 
+static void extraHandoff(void) {
+    EXPECT(!portStartHandoff() && !portRestoreStart(NULL));
+    EXPECT(!portRestoreStart("scene,1,2") && !portRestoreStart("scene,13,2,55,1,0,0,255,1"));
+    EXPECT(!portRestoreStart("scene,13,2,55,1,0,1,255,1,5") && !portRestoreStart("debug!"));
+    online = 1;
+    EXPECT(!portRestoreStart("debug"));
+    online = 0;
+    EXPECT(portRestoreStart("debug") && !strcmp(portStartHandoff(), "debug"));
+    portStartPrepare();
+    EXPECT(!portStartHandoff() && portTakeDebugMenu());
+    portStartPrepare();
+
+    PortStartRequest scene = {.field = 13, .entry = 2, .progress = 55, .disc = 1, .party = {0, 1, 255},
+                              .variableCount = 2, .variables = {{5, -2}, {511, 65535}}, .music = 1};
+    EXPECT(portRequestStart(&scene));
+    const char* handoff = portStartHandoff();
+    EXPECT(handoff && !strcmp(handoff, "scene,13,2,55,1,0,1,255,1,5,-2,511,65535"));
+    PortSessionStart match = {.mode = 4};
+    portSetSessionStart(&match); // clear the outgoing start
+    EXPECT(!portStartHandoff() && !portRestoreStart(handoff));
+    portSetSessionStart(NULL);
+    EXPECT(portRestoreStart(handoff) && !portRestoreStart("debug"));
+    portStartPrepare();
+    portStartState();
+    EXPECT(!portStartHandoff() && portSceneReplayActive() && gameState.m231A_fieldID == 13);
+    EXPECT(gameState.m1930_fieldVarsBackup[5] == 65534 && gameState.m1930_fieldVarsBackup[511] == 65535);
+    portStartPrepare();
+}
+
 int main(void) {
     testSetEnv("XG_BOOT_MODE", "1");
     for (int i = 0; i < COUNT(parties); i++) {
@@ -346,6 +375,7 @@ int main(void) {
                 presets[i].value, gameState.m1930_fieldVarsBackup[82]);
     }
     testSetEnv("XG_BOOT_MODE", "");
+    extraHandoff();
     debugMenuBoot();
     softResetRequest();
     startOrder();

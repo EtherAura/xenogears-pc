@@ -27,6 +27,9 @@ enum {
 typedef struct {
     int valid;                          /* measured at least once since it started over */
     float middle, target, dark, bright; /* its middle, where that goes, the gains below and above it */
+    int plain;                          /* a picture without a battle's impact light was measured since then: */
+    float game[3], effects[3];          /* the dark end, middle and bright end of the last one, as the game drew it and
+                                         * as the effects left it before the line */
 } SceneRange;
 
 /* A light as it was before the line (middle, dark gain (0: none), bright gain, target) it was shown through. */
@@ -39,9 +42,24 @@ static inline float sceneRangeGain(float gain) {
     return gain < RANGE_GAIN_LEAST ? RANGE_GAIN_LEAST : gain > RANGE_GAIN_MOST ? RANGE_GAIN_MOST : gain;
 }
 
+/* What the effects make of a light the game drew, as they did in the last picture without an impact light. */
+static inline float sceneRangePlain(const SceneRange *line, float light) {
+    const float *from = line->game, *to = line->effects;
+    int end = light < from[1] ? 0 : 2;
+    float run = from[end] - from[1], out = to[1] + (light - from[1]) * (run * run > 1e-8f ? (to[end] - to[1]) / run : 1);
+    return out > 0 ? out : 0;
+}
+
 /* One frame's measure, and the line that frame was shown with, move the line a sixth of the way (called in frame
- * order). shown: the ends and the middle before that line, for the log. */
-static inline void sceneRangeMove(SceneRange *line, const float m[RANGE_MEASURES], const float used[4], float shown[3]) {
+ * order). impact: a battle's impact light (scene_battle.h) shone in it. shown: the ends and the middle before that
+ * line, for the log.
+ *
+ * An impact light is no part of the range to keep. At night it lifts the picture's middle to eight times its light,
+ * and the line took that back: the light sank to two thirds while it shone, and when it went out the line cut
+ * everything below that middle to black, the fighters too, for most of a second (xg-rgcf.5.71). The game's own picture
+ * has no such light, so while one shines the line goes by that picture, and by what the effects did before the hit. */
+static inline void sceneRangeMove(SceneRange *line, const float m[RANGE_MEASURES], const float used[4], int impact,
+                                  float shown[3]) {
     float lo0 = m[RANGE_GAME_DARK], hi0 = m[RANGE_GAME_BRIGHT], mid0 = m[RANGE_GAME_MIDDLE];
     float lo1 = sceneRangeUndo(m[RANGE_SHOWN_DARK], used), hi1 = sceneRangeUndo(m[RANGE_SHOWN_BRIGHT], used);
     float mid1 = sceneRangeUndo(m[RANGE_SHOWN_MIDDLE], used);
@@ -53,6 +71,12 @@ static inline void sceneRangeMove(SceneRange *line, const float m[RANGE_MEASURES
     float cut = RANGE_CUT_RATE * (m[RANGE_SHOWN_BLACK] - black);
     if (cut > 0 && lo1 > 0) lo1 *= 1 - (cut < RANGE_CUT_MOST ? cut : RANGE_CUT_MOST);
     if (lo1 < 0) lo1 = 0; /* (a light under black: only the measure's steps) */
+    if (!line->valid) line->plain = 0;
+    if (impact && line->plain) {
+        lo1 = sceneRangePlain(line, lo0);
+        mid1 = sceneRangePlain(line, mid0);
+        hi1 = sceneRangePlain(line, hi0);
+    }
     float target = mid1, dark = 1.0f, bright = 1.0f;
     if (hi0 - lo0 >= RANGE_LEAST && hi1 - lo1 >= RANGE_LEAST && mid1 > lo1 && mid1 < hi1) {
         float low = lo0 < lo1 ? lo0 : lo1, high = hi0 > hi1 ? hi0 : hi1;
@@ -64,7 +88,12 @@ static inline void sceneRangeMove(SceneRange *line, const float m[RANGE_MEASURES
         dark = sceneRangeGain((target - low) / (mid1 - lo1));
         bright = sceneRangeGain((high - target) / (hi1 - mid1));
     }
-    if (!line->valid) *line = (SceneRange){1, mid1, mid1, 1.0f, 1.0f};
+    if (!line->valid) *line = (SceneRange){.valid = 1, .middle = mid1, .target = mid1, .dark = 1.0f, .bright = 1.0f};
+    if (!impact) {
+        line->plain = 1;
+        line->game[0] = lo0; line->game[1] = mid0; line->game[2] = hi0;
+        line->effects[0] = lo1; line->effects[1] = mid1; line->effects[2] = hi1;
+    }
     line->middle += (mid1 - line->middle) / RANGE_EASE;
     line->target += (target - line->target) / RANGE_EASE;
     line->dark += (dark - line->dark) / RANGE_EASE;

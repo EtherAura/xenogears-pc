@@ -4,7 +4,7 @@
 #include <stdint.h>
 /* Original runtime regional options. Images are always opened read-only. */
 void regionalInit(void);
-int regionalBattleEnabled(void); /* fixed at launch: allocations cannot change mid-load */
+int regionalBattleEnabled(void); /* fixed once the game reads a file: allocations cannot change mid-load */
 int regionalMovieEnabled(void);
 void regionalSetBattle(int on);
 void regionalSetMovie(int on);

@@ -1380,19 +1380,46 @@ static uint8_t* exactPack(const StateHeader* h, const uint8_t* body, size_t* siz
     return out;
 }
 
+const char* stateWriteProblem(int error) {
+    if (error == EACCES || error == EPERM) return STATE_NO_ACCESS;
+    if (error == EROFS) return STATE_READ_ONLY;
+    if (error == ENOSPC) return STATE_NO_SPACE;
+#ifdef EDQUOT
+    if (error == EDQUOT) return STATE_NO_SPACE;
+#endif
+    if (error == EBUSY) return STATE_IN_USE;
+    if (error == ENAMETOOLONG) return STATE_PATH_LONG;
+    if (error == ENOMEM) return "out of memory";
+    return NULL;
+}
+
 /* A failed create leaves no name for this writer to remove. */
 static int finishWrite(FILE* f, int ok, const char* tmp, const char* path, StateSlotWrite* slot,
                        char* why, size_t whySize) {
-    if (f && !writeFlushClose(f)) ok = 0;
+    /* Keep the first failure. A flush, close or staging-file cleanup can change errno. */
+    int error = ok ? 0 : errno;
+    if (f && !writeFlushClose(f) && ok) {
+        error = errno;
+        ok = 0;
+    }
 #ifdef XG_STATE_SLOTS_TEST
     int stateSlotsTestPublish(const char* path);
-    if (ok) ok = stateSlotsTestPublish(path);
+    if (ok && !stateSlotsTestPublish(path)) {
+        error = errno;
+        ok = 0;
+    }
 #endif
-    if (slot && slot->cancelled && slot->cancelled()) ok = 0;
-    if (!ok) {
-        snprintf(why, whySize, "cannot write %s", path);
+    if (ok && slot && slot->cancelled && slot->cancelled()) {
+        snprintf(why, whySize, "the game quit before it was written");
+        ok = 0;
+    } else if (!ok) {
+        const char* problem = stateWriteProblem(error);
+        if (problem) snprintf(why, whySize, "%s", problem);
+        else snprintf(why, whySize, "cannot write %s", path);
     } else if (!writeReplace(tmp, path)) {
-        snprintf(why, whySize, "cannot replace %s: %s", path, SDL_GetError());
+        const char* problem = stateWriteProblem(errno);
+        if (problem) snprintf(why, whySize, "%s", problem);
+        else snprintf(why, whySize, "cannot replace %s: %s", path, SDL_GetError());
         ok = 0;
     } else {
         stateFileSyncFolder(path);
@@ -2517,13 +2544,16 @@ const char* stateDir(void) {
         }
         if (tooLong != NULL) {
             dir[0] = 0;
+            known = -1; /* remember why there is no folder on later requests too */
             fprintf(stderr, "state: no folder for save states: %s is too long (more than %d bytes)\n", tooLong,
                     (int)sizeof dir - 1);
         } else if (dir[0] != 0 && !SDL_CreateDirectory(dir)) {
             fprintf(stderr, "state: cannot make %s: %s\n", dir, SDL_GetError());
         }
     }
-    return dir[0] != 0 ? dir : NULL;
+    if (dir[0] != 0) return dir;
+    errno = known < 0 ? ENAMETOOLONG : ENOENT;
+    return NULL;
 }
 
 int stateSlotPath(int slot, char* out, size_t size) {
@@ -2531,10 +2561,10 @@ int stateSlotPath(int slot, char* out, size_t size) {
     if (dir == NULL) {
         return 0;
     }
-    if (slot == 0) {
-        return pathWhole(snprintf(out, size, "%s/undo.xgs", dir), size);
-    }
-    return pathWhole(snprintf(out, size, "%s/slot%d.xgs", dir, slot), size);
+    int n = slot == 0 ? snprintf(out, size, "%s/undo.xgs", dir) : snprintf(out, size, "%s/slot%d.xgs", dir, slot);
+    if (pathWhole(n, size)) return 1;
+    errno = ENAMETOOLONG;
+    return 0;
 }
 
 /* ---- the schemas of portable slots ------------------------------------------------ */
@@ -2667,7 +2697,23 @@ int stateSchemaFileWrite(const char* path, const uint8_t* json, size_t n, char* 
     char* slash = strrchr(dir, '/');
     if (slash != NULL) {
         *slash = 0;
-        SDL_CreateDirectory(dir); /* (fails when it is there) */
+        /* On a first save even schemas/ may be missing. If the parent is
+         * protected, a later open would hide the refusal behind ENOENT. */
+        errno = 0;
+#ifdef _WIN32
+        SetLastError(ERROR_SUCCESS);
+#endif
+        if (!SDL_CreateDirectory(dir)) {
+#ifdef _WIN32
+            const char* problem = stateWriteProblem(writeWindowsError(GetLastError()));
+#else
+            const char* problem = stateWriteProblem(errno);
+#endif
+            if (problem && !SDL_GetPathInfo(dir, NULL)) {
+                snprintf(why, whySize, "%s", problem);
+                return 0;
+            }
+        }
     }
     uint8_t* packed = malloc(16 + statePackBound(n));
     if (packed == NULL) {

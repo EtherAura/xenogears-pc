@@ -529,6 +529,7 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
         flags = 0x400;
     }
 #ifdef PLATFORM_PC
+    s32 clockWidth = 0;
     /* the player's spellings of names may lengthen a line: the window widens to it about its middle (a script's
      * place stays), within the screen as the clamps above keep it (system/gametext.h "names") */
     if (pcGameTextOn) {
@@ -551,14 +552,24 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
                 boxX = 0x124 - width * 4;
             }
         }
+        if (pcGameTextRoomWidth) {
+            s32 wanted = pcGameTextRoomWidth(rawFieldDialogBundle, dialogIndex, windowIndex,
+                                             &boxX, boxY, width, height, portrait);
+            if (wanted > width) {
+                clockWidth = width;
+                wideWidth = width = wanted;
+                wideWantX = boxX;
+            }
+        }
     }
 #endif
     createDialogWindow(boxX, boxY, dialogIndex, windowIndex, width, height, currentFieldActorId, actorId, mode, flags, flagFromScript);
 #ifdef PLATFORM_PC
+    if (clockWidth) gDialogWindows[windowIndex].m18_text.mA_width1 = clockWidth | 1;
     if (pcChest) gDialogWindows[windowIndex].m40C_flags |= PC_DIALOG_CHEST;
     if (pcGameTextWrapOn) {
         pcGameTextFieldWindow(&gDialogWindows[windowIndex].m18_text,
-                             width - (gDialogWindows[windowIndex].m494_hasPortrait ? 0x11 : 0));
+                             (clockWidth ? clockWidth : width) - (gDialogWindows[windowIndex].m494_hasPortrait ? 0x11 : 0));
     }
     pcFieldDialogWide(windowIndex, boxX, wideWantX, wideWidth);
 #endif

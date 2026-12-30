@@ -220,6 +220,13 @@ int textureFilter(int kind) {
     if(PC_TEX_IS_PORTRAIT(kind) && portraitPackClassEnabled(kind))return TEXTURE_FILTER_NEAREST;
     int a=appearance[k];return a>=0?(a==1?1:a==2?2:mixFilter[k]):filters[k];
 }
+/* The turn column builds its enemy pictures from live sprites, even if
+ * a pack supplies party portraits. The pack's Nearest override is for
+ * its artwork alone. These generated pictures can always use Bilinear. */
+int textureTurnPortraitFilter(void) {
+    load();
+    return filters[PC_TEX_BATTLE_PORTRAIT] == TEXTURE_FILTER_LINEAR ? TEXTURE_FILTER_LINEAR : TEXTURE_FILTER_NEAREST;
+}
 void textureSetFilter(int kind,int filter) {
     load();int k=filterClass(kind);
     if(k<0 || k>=PC_TEX_CLASSES || !keys[k] || filter<0 || filter>=TEXTURE_FILTER_COUNT)return;
@@ -452,6 +459,12 @@ uint32_t texturePreModeBits(int kind) {
     return ((uint32_t)prePixelate[k] << DRAW_MOD_PIX_SHIFT) |
            ((uint32_t)preBlur[k] << DRAW_MOD_BLUR_SHIFT) |
            ((uint32_t)prePs1Color[k] << DRAW_MOD_PS1_SHIFT);
+}
+int pcPreLookSampled(int kind) {
+    if (!hiresHasCopy()) return 0;
+    if (kind == PC_TEX_BATTLE_PORTRAIT && textureTurnPortraitFilter() == TEXTURE_FILTER_LINEAR) return 1;
+    if (PC_TEX_IS_PORTRAIT(kind)) return texturePreModeBits(kind) != 0u;
+    return texturePrePixelate(kind) != PRE_PIXELATE_OFF || texturePreBlur(kind) != PRE_BLUR_NEAREST;
 }
 int texturePre3dRasterScale(void) {
     if (!loaded) load();

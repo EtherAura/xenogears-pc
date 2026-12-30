@@ -12,7 +12,7 @@ It’s a free, open-source fan port and part of Project Exodus. The game logic c
 
 Accuracy and preservation come first. The decompilation preserves both PlayStation releases as readable source that anyone with the discs can rebuild and verify. The port starts in the Original engine with the original game rules, timing, artwork and sound, at 4:3 and the PlayStation’s internal resolution.
 
-The F1 menu offers widescreen, replacement art, faster battles and, in the Enhanced engine, HD-2D effects. These start off. The **Boss camera fix** starts on to prevent a stall during one late-game fight. In **Advanced** mode you can turn it off under **F1 → Gameplay → Fixes**. [Display defaults](display.md#defaults-and-keys) · [Bug fixes](bugfixes.md)
+The F1 menu offers widescreen, replacement art, faster battles and, in the Enhanced engine, HD-2D effects. These start off. Both engines always prevent a camera stall during one late-game boss fight, even when **Original-game bug fixes** is off. [Display defaults](display.md#defaults-and-keys) · [Bug fixes](bugfixes.md)
 
 ## Why don’t the existing Xenogears projects work together instead?
 
@@ -32,9 +32,15 @@ If desktop setup has trouble finding a disc, check that the `.cue` names the `.b
 
 ## How do I open the settings, and find the one I want?
 
-Press `F1` in the game. On a controller, press the Guide button or click both sticks together; on Android, tap the menu button on the touch pad. The game pauses while the menu is open. A preview pane beside the section list shows what each section holds, with settings you have changed shown in purple. On desktop, the mouse starts off in the menu and your first click or scroll asks once whether to turn it on (**F1 → Controls → Mouse → Mouse in F1 menu** changes it later).
+Press `F1` in the game. On Android, tap the three bars on the touch pad. The controller defaults to Guide or both stick clicks. In setup, open **Controls → Menu shortcut** to use just Guide, just both stick clicks, or **Button combo**. For a combo, choose two different buttons on the same controller and press them together. You can change this later in **F1 → Controls → Controller**. F1 always works.
+
+In setup, **Accessibility → Interface messages** turns the corner messages and hints on or off. During play, use **F1 → System → This menu → Interface messages**. Dialogue and subtitles have separate settings.
+
+The game pauses while the menu is open. A preview pane beside the section list shows what each section holds, with settings you have changed shown in purple. On desktop, the mouse starts off in the menu and your first click or scroll asks once whether to turn it on (**F1 → Controls → Mouse → Mouse in F1 menu** changes it later).
 
 **F1 → Presets** changes several settings at once. During the same run, **Undo** reverses the last preset or reset, keeping any settings you changed since. To find one setting, open **F1 → Search** (or press `Ctrl+F`): it searches names and descriptions, and lists common wishes before you type. **Only changed** lists every setting you have changed, and pressing `Start` on a controller (or `Delete` on a keyboard) resets a setting to its default. **F1 → System → This menu → Settings mode** switches between **Simple** (the settings most players change) and **Advanced** (all of them). **F1 → Hotkeys** lists the menu keys and the in-game shortcuts that are currently active.
+
+In **Advanced** mode, open **F1 → System → This menu**. **Show setup at launch** opens setup before the game starts. **Remember menu position** makes F1 return to the last row you used during this session. Turn it off to start at the section list each time. Search still finds these settings by their old names, **Startup menu** and **Menu opens**.
 
 ## What if Windows warns about the setup?
 
@@ -52,7 +58,7 @@ On a Steam Deck with SteamOS 3.8 or later, take the `steamdeck-x86_64` download.
 
 If you raised the resolution, try **F1 → Presets → Performance**. It sets Resolution to 2x and turns off Smooth edges and HD-2D effects. **Phone performance** uses 1x and the Enhanced engine with widescreen and 60 Hz.
 
-Press `F10` to see how each change affects frame times. Under **F1 → Display → Quality**, lower **Resolution** or turn off **Smooth edges (MSAA)**. In Enhanced, try **F1 → Effects → HD-2D preset → All effects → Off**. Some effects, including Reflections, have separate switches. In **Advanced** mode, try turning off **Close surface gaps** under **Quality**. If you use Motion smoothing, keep **F1 → Gameplay → 60 Hz & motion → Motion display rate** at or below your screen’s refresh rate.
+Press `F10` to see how each change affects frame times. Under **F1 → Display → Quality**, lower **Resolution** or turn off **Smooth edges (MSAA)**. In Enhanced, set **F1 → Effects → HD-2D preset** to **Off**. Some effects, including Reflections, have separate switches. If **Steady 3D (subpixel)** is on, switch to **Advanced** mode, open **Geometry details** on the **Quality** page and try turning off **Close surface gaps**. If you use Motion smoothing, keep **F1 → Gameplay → 60 Hz & motion → Motion display rate** at or below your screen’s refresh rate.
 
 ## Can I bring my PS1 or emulator save and move it back?
 

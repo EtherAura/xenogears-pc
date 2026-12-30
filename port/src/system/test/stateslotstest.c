@@ -111,7 +111,12 @@ const char* engineExecutable(int e) {
     (void)e;
     return NULL;
 }
+static const char* portableFailure;
 int statePortableMake(const uint8_t* body, size_t size, StatePortable* out, char* why, size_t whySize) {
+    if (portableFailure) {
+        snprintf(why, whySize, "%s", portableFailure);
+        return 0;
+    }
     if (!exactBody || size != BODY_SIZE) abort();
     *out = (StatePortable){.schemaHash = 1, .safePoint = 2};
     return 1;
@@ -745,6 +750,43 @@ static uint8_t* bodyCopy(const uint8_t* body) {
     return copy;
 }
 
+/* Exercise both the worker handoff and the synchronous fallback. No path
+ * from the schema diagnostic may reach the notice or its English log line. */
+static void checkSaveFailures(const char* dir, const char* slot) {
+    uint8_t body[BODY_SIZE] = {0};
+    const char* cases[][2] = {
+        {"this build's state schema (/private/game.xgschema) does not describe it: it was read from another image "
+         "(abcd; this one is ef01)", "The save schema does not match this build"},
+        {"its encoding failed: /private/game.xgschema", "Could not prepare the save state"},
+        {"it was not saved at a safe point", "No safe point to save at"},
+        {"out of memory", "Out of memory"},
+    };
+    for (size_t i = 0; i < SDL_arraysize(cases); ++i) {
+        portableFailure = cases[i][0];
+        stateWrite(slot, "slot 5", bodyCopy(body), BODY_SIZE, 0, STATE_FLAG_PORTABLE, 5);
+        stateWriteFinish(1);
+        CHECK(!strcmp(lastNotice, "Cannot save to slot 5"));
+        CHECK(!strcmp(lastNoticeWhy, cases[i][1]));
+        CHECK(!SDL_GetPathInfo(slot, NULL));
+    }
+    portableFailure = NULL;
+    const struct { int error; const char* reason; int folder; } disk[] = {
+        {ENOSPC, "Not enough disk space", 0}, {ENAMETOOLONG, "The file's path is too long", 0},
+        {EACCES, "Write access denied", 1}, {EROFS, "The drive is read-only", 1},
+        {EBUSY, "The save file is in use", 0}, {EIO, "The file cannot be written", 0},
+    };
+    char withFolder[128];
+    snprintf(withFolder, sizeof withFolder, "Cannot save to slot 5 (%s)", dir);
+    for (size_t i = 0; i < SDL_arraysize(disk); ++i) {
+        failPublish = disk[i].error;
+        stateWrite(slot, "slot 5", bodyCopy(body), BODY_SIZE, 1, 0, 5);
+        CHECK(!strcmp(lastNotice, disk[i].folder ? withFolder : "Cannot save to slot 5"));
+        CHECK(!strcmp(lastNoticeWhy, disk[i].reason));
+        CHECK(!SDL_GetPathInfo(slot, NULL));
+    }
+    failPublish = 0;
+}
+
 static void checkFacts(int slot, const char* path, const StateAbout* expected) {
     XgStateInfo info;
     usablePath = path;
@@ -877,7 +919,7 @@ static void checkSaveOverSlotWriteFailure(const char* dir, const char* slot, con
         lastNotice[0] = '\0';
         lastNoticeWhy[0] = '\0';
 
-        failPublish = 1;
+        failPublish = EIO;
         stateWrite(slot, "slot 2", bodyCopy(newBody), BODY_SIZE, 1, 0, 2);
         failPublish = 0;
 
@@ -1219,6 +1261,14 @@ static void checkMissingLocks(const char* slot, const char* ini) {
         CHECK(fileIs(ini, line, n));
     }
     lockError = EIO; /* a real error still stops the transaction */
+    uint8_t body[BODY_SIZE] = {0};
+    stateWrite(slot, "slot 1", bodyCopy(body), BODY_SIZE, 1, 0, 1);
+    CHECK(!strcmp(lastNoticeWhy, "Cannot lock the save folder"));
+    lockError = EACCES;
+    stateWrite(slot, "slot 1", bodyCopy(body), BODY_SIZE, 1, 0, 1);
+    CHECK(!strcmp(lastNoticeWhy, "Write access denied") && strstr(lastNotice, stateDir()));
+    CHECK(!SDL_GetPathInfo(slot, NULL));
+    lockError = EIO;
     settingsSetInt("volume", 15);
     CHECK(!settingsSave() && fileIs(ini, "volume=12\n", 10));
     lockError = 0;
@@ -1263,7 +1313,10 @@ static void checkLateRecovery(const char* slot, const char* fresh, const char* k
  * (such as an export) must never touch the paused writer's staging file. */
 static const char* competing;
 int stateSlotsTestPublish(const char* path) {
-    if (failPublish) return 0;
+    if (failPublish) {
+        errno = failPublish;
+        return 0;
+    }
     if (competing) {
         const char* args[] = {competing, "--fail", path, stateDir(), NULL};
         competing = NULL;
@@ -1294,7 +1347,7 @@ int main(int argc, char** argv) {
         StateHeader h;
         stateFillHeader(&h, sizeof body, body);
         char why[256];
-        failPublish = 1;
+        failPublish = EIO;
         return stateFileWrite(argv[2], &h, NULL, body, why, sizeof why) || strncmp(why, "cannot write", 12) || failures;
     }
     checkSlotSelection();
@@ -1505,6 +1558,7 @@ int main(int argc, char** argv) {
     checkDeleteFailure(STATE_UNDO, undo);
     checkDeleteFailure(STATE_REPLACED, keptD); /* (no other state is kept here) */
     checkAbout(dir, slotD, keptD, undo);
+    checkSaveFailures(dir, slotE);
     checkSaveOverSlot(dir, slotB, newB, keptB, keptA, oldB, nextB);
     checkSaveOverSlotWriteFailure(dir, slotB, newB, keptB, partB, nextB, oldB, nextD);
     checkMissingAndEmptySlotInfo(4, slotD);

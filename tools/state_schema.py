@@ -1728,7 +1728,8 @@ def strings_of(value, out: list[str]) -> list[str]:
 # test_state_schema checks coverage against the C, including the exceptions
 # for raw chunks and local copies which partTarget deliberately does not find.
 CONVERTER_GAME = {"heapFirstBlockData": ("main", 8), "pcSoundArena": ("main", 50688),
-                  "pcStateRanges": ("main", 65544), "mechaEventAnimTracks": ("battle", 72)}
+                  "pcStateRanges": ("main", 65544), "retailHeap": ("main", 196640),
+                  "mechaEventAnimTracks": ("battle", 72)}
 CONVERTER_REGIONS = {"gameStack": 8388608, "heapArena": 8388608, "pcScratchpad": 4096}
 CONVERTER_TABLES = {"pad.strings", "gametext.arenaBytes", "gametextfont.glyphSnapshots"}
 CONVERTER_PARTS = {
@@ -2539,16 +2540,21 @@ def main() -> int:
     # Every named struct and union of this repository's files, reachable from a static or not: the heap's
     # blocks are typed by name (the allocation site's type; P2)
     named_types = {}
+    # A private typedef can shadow a game type in another compilation unit. Heap annotations
+    # name the type without its file, so a different size must never win by link order.
+    named_sizes = defaultdict(set)
     for off, d in dies.items():
         if d["tag"] in ("DW_TAG_structure_type", "DW_TAG_union_type") and d["children"] and \
                 "DW_AT_declaration" not in d["attrs"]:
             n = d["attrs"].get("DW_AT_name")
             if n:
                 named_types.setdefault(n, off)
+                named_sizes[n].add(types.size(off))
         elif d["tag"] == "DW_TAG_typedef":
             n = d["attrs"].get("DW_AT_name"); t = types.strip(d["attrs"].get("DW_AT_type"))
             if n and t in dies and dies[t]["tag"] in ("DW_TAG_structure_type", "DW_TAG_union_type") and dies[t]["children"]:
                 named_types.setdefault(n, d["attrs"]["DW_AT_type"])
+                named_sizes[n].add(types.size(t))
     type_names = {n: tid(off) for n, off in named_types.items()}
 
     # ---- what the heap's blocks hold (include/pc_state.h), from the source this build compiles ---------
@@ -2580,7 +2586,10 @@ def main() -> int:
             if spec == "otags":
                 table.setdefault("OTag", {"k": "otag", "size": 8, "name": "OTag"})
         elif bare.removeprefix("struct").removeprefix("union") in any_named:
-            t = tid(any_named[bare.removeprefix("struct").removeprefix("union")])
+            key = bare.removeprefix("struct").removeprefix("union")
+            if len(named_sizes[key]) > 1:
+                heap_problems.append(f"{name} ({wheres[0]}): conflicting sizes for {key}: {sorted(named_sizes[key])}")
+            t = tid(any_named[key])
             k = table.get(t, {}).get("k")
             spec = {"tid": t} if k in ("struct", "union") else "otags" if k == "otag" else \
                 "ptrs" if k in ("addr", "ptr") else None  # scalars: bytes, the same in every build
