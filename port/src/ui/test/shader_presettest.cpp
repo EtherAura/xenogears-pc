@@ -332,7 +332,7 @@ static int checkModifiedEntry(unsigned index, const char* name, const std::strin
 static int checkFailedSave(const std::string& ini, const std::string& file) {
     const char* const results[] = {"NoPicture", "Rejected", "WriteFailed", "Saved"}; // SaveShaderResult's order
     const std::string name = "After a full disk", unsaved = "Never written", overrides = "MASK=0.25;GAMMA=1.75";
-    const std::string temp = ini + ".tmp";
+    const std::string temp = ini + ".lock";
     int wrong = 0;
     auto check = [&](int point, const std::string& what, const std::string& got, const std::string& want) {
         if (got == want) return;
@@ -360,6 +360,7 @@ static int checkFailedSave(const std::string& ini, const std::string& file) {
     native = 0;
     settingsSet("present_shader_params", overrides.c_str());
 
+    SDL_RemovePath(temp.c_str()); // No writer is running in the test folder.
     CHECK(SDL_CreateDirectory(temp.c_str()));
     check(1, "save without room", save(name), "WriteFailed");
     check(1, "row 5", row(5), "no row");
@@ -376,6 +377,7 @@ static int checkFailedSave(const std::string& ini, const std::string& file) {
     check(3, "times listed", std::to_string(listed), "1");
     check(3, "row 5", row(5), name + " | " + file + " | " + overrides + " | 0");
 
+    SDL_RemovePath(temp.c_str()); // No writer is running in the test folder.
     CHECK(SDL_CreateDirectory(temp.c_str()));
     check(4, "save without room", save(unsaved), "WriteFailed");
     CHECK(SDL_RemovePath(temp.c_str()));
@@ -436,7 +438,8 @@ static int checkModify(const std::string& ini, const std::string& file) {
     CHECK(checkModifiedEntry(3, originalName, file, overrides, 1) == 0);
     CHECK(checkModifiedEntry(4, "PS1 defaults", file, "", 1) == 0);
 
-    const std::string temp = ini + ".tmp";
+    const std::string temp = ini + ".lock";
+    SDL_RemovePath(temp.c_str()); // No writer is running in the test folder.
     CHECK(SDL_CreateDirectory(temp.c_str()));
     CHECK(modifyPictureShader(original, renamed) == SaveShaderResult::WriteFailed);
     CHECK(checkOtherSelected() == 0);
@@ -538,7 +541,8 @@ static int checkRestart(const char* executable, const std::string& ini, const st
     settingsSet("present_shader_params", "MASK=0.5");
     CHECK(settingsSave());
     CHECK(reopenSelection(executable, ini, folder, renamed) == 0);
-    const std::string temp = ini + ".tmp";
+    const std::string temp = ini + ".lock";
+    SDL_RemovePath(temp.c_str()); // No writer is running in the test folder.
     CHECK(SDL_CreateDirectory(temp.c_str()));
     CHECK(deleteSavedShader(renamed) == DeleteShaderResult::WriteFailed);
     CHECK(settingsShaderPresetSelected(renamed));
@@ -562,7 +566,8 @@ static int checkDelete(const char* executable, const std::string& ini, const std
     CHECK(chooseSavedShader(folder, target) == SavedShaderResult::Missing);
     const unsigned revision = settingsRevision();
     CHECK(deleteSavedShader("Unknown preset") == DeleteShaderResult::Rejected);
-    const std::string temp = ini + ".tmp";
+    const std::string temp = ini + ".lock";
+    SDL_RemovePath(temp.c_str()); // No writer is running in the test folder.
     CHECK(SDL_CreateDirectory(temp.c_str()));
     CHECK(deleteSavedShader(target.name) == DeleteShaderResult::WriteFailed);
     CHECK(settingsShaderPresetSelected("PS1 defaults"));
@@ -987,6 +992,7 @@ int main(int argc, char** argv) {
         CHECK(!error);
     }
     CHECK(SDL_RemovePath(ini.c_str()));
+    CHECK(SDL_RemovePath((ini + ".lock").c_str()));
     CHECK(SDL_RemovePath(shader.c_str()));
     CHECK(SDL_RemovePath(folder.c_str()));
     if (result == 0) std::printf("ui_shader_presettest: %d checks passed\n", checks);

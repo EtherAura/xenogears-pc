@@ -105,13 +105,23 @@ static unsigned cachedRevision;
 /* A scripted battle's own speed (host: a choice of the player's like the
  * setting, never in a state and never saved). It ends at the next battle
  * start (even a retry), a soft reset or a state load (the battle loaded
- * may be another one). Read and written on the game's thread only, as the
- * rest of this file. */
+ * may be another one). Returning from an extra mode resumes the same
+ * battle. Read and written on the game's thread only. */
 static struct {
     int speed;  /* 2 or 4 once the control stepped it there; else 1x */
     int noted;  /* the battle's corner note was asked for */
     int exempt; /* XG_BATTLE_SPEED holds every battle at its speed (read with cachedChosen) */
 } story;
+
+/* The environment override belongs to the current settings cache. */
+BattleSpeedKept battleSpeedKeep(void) {
+    return (BattleSpeedKept){story.speed, story.noted};
+}
+
+void battleSpeedReturn(BattleSpeedKept kept) {
+    story.speed = kept.speed;
+    story.noted = kept.noted;
+}
 
 static int clampChosen(int v) {
     return v <= 0 ? 0 : v == 1 ? 1 : v <= 3 ? 2 : 4;
@@ -501,16 +511,17 @@ static int chordDown(unsigned chord, unsigned buttons, unsigned down) {
     /* (not inside the soft reset's L1+R1+Select+Start) */
     return chord != 0 && (buttons & chord) == chord && (down & chord) && (buttons & 0x0900) != 0x0900;
 }
-void battleSpeedPad(unsigned buttons) {
+unsigned battleSpeedPad(unsigned buttons) {
     loadControl();
     unsigned down = buttons & ~lastButtons;
     lastButtons = buttons;
     if (chordDown(control.battle.button, buttons, down) && battleSpeedStep()) {
-        return;
+        return control.battle.button;
     }
-    if (fieldSpeedStep != NULL && chordDown(control.field.button, buttons, down)) {
-        fieldSpeedStep();
+    if (fieldSpeedStep != NULL && chordDown(control.field.button, buttons, down) && fieldSpeedStep()) {
+        return control.field.button;
     }
+    return 0;
 }
 
 /* A press can begin and end between two reads of the battle display. */

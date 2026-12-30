@@ -89,7 +89,7 @@ int secondTextOpen(SecondView out[SECOND_WINDOWS], int small); /* small 0: never
  * uiRequestSecondText); the first gives back the buttons it took, which are
  * not the game's until one is let go. */
 const GameControl* secondTextControl(void);
-unsigned secondTextPad(unsigned buttons);
+unsigned secondTextPad(unsigned buttons, unsigned stepped);
 int secondTextHoldsSelect(void); /* selectchord.h: Select is one of its buttons */
 int secondTextKey(int scancode, int mod);
 

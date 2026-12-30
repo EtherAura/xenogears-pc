@@ -23,6 +23,7 @@ const char* portOption(const char* name);
 int portBootMode(void);
 /* Only the kernel menu started by Extras has a way back to the hub. */
 int portTakeDebugMenu(void);
+int portTitleWithoutMovie(int prevMode, int mode); /* a return to the title from Extras */
 void portRequestExtras(void);
 int portStartPending(void);
 int portSoftResetPending(void);

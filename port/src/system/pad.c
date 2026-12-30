@@ -15,7 +15,8 @@
  * on Gear 2, a versus battle whose player 2 is not the COM, a minigame match
  * for two players; the keyboard or a script on pad 2). A receiver that shows
  * up as a controller with its own pad off takes pad 1 when it connects first;
- * the one played then takes it over.
+ * the one played then takes it over. With a second player in the party,
+ * the first controller played keeps pad 1 until it disconnects.
  *
  * Keyboard:  arrows      D-pad          X  Cross       C  Circle
  *            Z  Square   S  Triangle    Q  L1          E  R1
@@ -85,8 +86,8 @@
  *
  * padSetKeyboardPort(1): the keyboard plays on port 2 instead of port 1 (the
  * Battle arena's second player on the keyboard while the first has the
- * gamepad); port 2 is connected then. Not saved; padSetKeyboardPort(0) puts
- * it back.
+ * gamepad). Story battles can also give it to player 2 (pcPartyKeyboard2).
+ * Port 2 is connected then. Keys held across a move wait for release.
  *
  * XG_SLOWDOWN_PAD=file: while the slowdown replay is lined up with its log
  * (port/src/system/slowdown.c), port 1 reads this script instead, on the
@@ -144,6 +145,9 @@ extern int pcArenaPadsHeld(void) __attribute__((weak));
 extern int pcArenaMatchOn(void) __attribute__((weak));
 extern int pcArenaSession(void) __attribute__((weak));
 extern int pcVersusSession(void) __attribute__((weak));
+/* partylead.c (weak): a second player in the story party */
+extern int pcPartyPad2Playing(void) __attribute__((weak));
+extern int pcPartyKeyboard2(void) __attribute__((weak));
 extern int pcGameplayStickWalk(void) __attribute__((weak));
 /* freecam.c (weak, as above): the free camera works on the world map with either engine */
 extern int pcFreeCameraEnabled(void) __attribute__((weak));
@@ -198,6 +202,7 @@ static void padLogOpen(void) {
 static u8* actuator[2];
 static SDL_Gamepad* gamepads[2];
 static u16 gamepadHeld[2]; /* each pad's controller's buttons at the last vblank (0xFFFF: just connected) */
+static bool gamepadPlayed[2]; /* a new press since this controller connected */
 static int sessionWindowOpen;
 static enum { PAD_HERE, PAD_IN_SESSION, PAD_WAIT_RELEASE } padOwner;
 static int returnTaken; /* One bit per Enter key used for fullscreen, until that key comes up. */
@@ -235,7 +240,9 @@ typedef struct {
 static Script script;       /* XG_PAD_SCRIPT, on this run's vblanks */
 static Script replayScript; /* XG_SLOWDOWN_PAD, on the replayed log's vblanks */
 static Script script2;      /* XG_PAD_SCRIPT2: port 2, on this run's vblanks */
-static int keyboardPort;    /* the port the keyboard plays on (padSetKeyboardPort) */
+static int keyboardPort;    /* the port the keyboard plays on now */
+static bool arenaKeyboard;  /* the arena's own request, independent of the party */
+static bool keysAtPortChange[SDL_SCANCODE_COUNT];
 
 static int replayPadActive(int64_t* logNow) {
     return replayScript.count > 0 && slowdownLogVBlank(logNow);
@@ -1068,6 +1075,7 @@ static void removeGamepad(SDL_JoystickID id) {
     closeGamepad(gamepads[port]);
     gamepads[port] = NULL;
     gamepadHeld[port] = 0;
+    gamepadPlayed[port] = false;
     while (spareCount && gamepads[port] == NULL) {
         SDL_JoystickID spare = sparePads[0];
         removeSpare(0);
@@ -1086,9 +1094,11 @@ static void followPlayedPad(int quiet, StickSample sticks[2]) {
         u16 now = gamepads[i] != NULL ? readGamepad(gamepads[i], &profiles[i], &sticks[i]) : 0;
         pressed[i] = now & ~gamepadHeld[i];
         gamepadHeld[i] = now;
+        if (!quiet && pressed[i]) gamepadPlayed[i] = true;
     }
     if (quiet || gamepads[1] == NULL || pressed[1] == 0 || pressed[0] != 0 || keyboardPort || script2.count > 0 ||
-        (pcArenaPad2Playing != NULL && pcArenaPad2Playing())) {
+        (pcArenaPad2Playing != NULL && pcArenaPad2Playing()) ||
+        (gamepadPlayed[0] && pcPartyPad2Playing && pcPartyPad2Playing())) {
         return;
     }
     rumbleStopAll(); /* each motor stops on the controller it ran on */
@@ -1101,6 +1111,9 @@ static void followPlayedPad(int quiet, StickSample sticks[2]) {
     u16 held = gamepadHeld[0];
     gamepadHeld[0] = gamepadHeld[1];
     gamepadHeld[1] = held;
+    bool played = gamepadPlayed[0];
+    gamepadPlayed[0] = gamepadPlayed[1];
+    gamepadPlayed[1] = played;
     StickSample stick = sticks[0];
     sticks[0] = sticks[1];
     sticks[1] = stick;
@@ -1166,7 +1179,7 @@ int padDeviceEvent(const SDL_Event* event) {
  * button (weak: pad tests link this file without it). */
 extern int battleSpeedKey(int scancode, int mod) __attribute__((weak));
 extern int gameSpeedToggleKey(int scancode, int mod) __attribute__((weak));
-extern void battleSpeedPad(unsigned buttons) __attribute__((weak));
+extern unsigned battleSpeedPad(unsigned buttons) __attribute__((weak));
 /* selectchord.c: a live Select chord of the port's is kept from the game
  * (weak, as battlespeed.c's). */
 extern unsigned selectChordFilter(unsigned live) __attribute__((weak));
@@ -1182,7 +1195,7 @@ extern int backlogKey(int scancode, int mod) __attribute__((weak));
 extern void backlogPad(unsigned buttons) __attribute__((weak));
 /* secondtext.c: hold T or R2 for one line, Ctrl+T or Select+Triangle to swap languages. */
 extern int secondTextKey(int scancode, int mod) __attribute__((weak));
-extern unsigned secondTextPad(unsigned buttons) __attribute__((weak));
+extern unsigned secondTextPad(unsigned buttons, unsigned stepped) __attribute__((weak));
 extern unsigned secondTextSwapPad(unsigned buttons) __attribute__((weak));
 extern void secondTextWatch(void) __attribute__((weak));
 /* statepad.c: save states' chords (Select+R1 saves, Select+L1 loads). */
@@ -1242,7 +1255,7 @@ static void keyDown(SDL_Scancode key, SDL_Keymod mod) {
         !uiIsOpen() && !keyBound(key) && gameSpeedToggleKey((int)key, (int)mod)) {
         return;
     }
-    if (battleSpeedKey != NULL && battleSpeedKey((int)key, (int)mod)) {
+    if (battleSpeedKey != NULL && !keyBound(key) && battleSpeedKey((int)key, (int)mod)) {
         return; /* the speed controls (battlespeed.c): in a battle, on the field and the world map */
     }
     if (backlogKey != NULL && !(mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_SHIFT | SDL_KMOD_GUI)) &&
@@ -1415,6 +1428,7 @@ void padPumpEvents(void) {
         touchInputSeen(&e); /* a key or a controller hides an automatic touch pad */
         if (e.type == SDL_EVENT_KEY_UP) {
             returnTaken &= ~enterBit(e.key.scancode); /* The menu takes the release if Alt came up first. */
+            if ((unsigned)e.key.scancode < SDL_SCANCODE_COUNT) keysAtPortChange[e.key.scancode] = false;
         }
         if (held) {
             /* Only the photo takes input. Leave shutdown to the host
@@ -1598,8 +1612,20 @@ void padInit(void) {
     }
 }
 
+/* Remember physical keys, so a second binding for the same button still works. */
+static void routeKeyboard(int port) {
+    if (port == keyboardPort) return;
+    keyboardPort = port;
+    const bool* keys = SDL_GetKeyboardState(NULL);
+    if (keys == NULL) return;
+    memcpy(keysAtPortChange, keys, sizeof(keysAtPortChange));
+    /* Losing the keyboard must not turn a deferred Select into a tap on pad 1. */
+    if (port && selectChordTaken && (padKeyboardButtons(keys) & BTN_SELECT)) selectChordTaken();
+}
+
 void padSetKeyboardPort(int port) {
-    keyboardPort = port == 1;
+    arenaKeyboard = port == 1;
+    routeKeyboard(arenaKeyboard);
 }
 
 int padKeyboardPort(void) {
@@ -1725,7 +1751,7 @@ void pcPadAttackPositions(int positions[4]) {
     }
 }
 
-Uint16 padKeyboardButtons(const bool* keys) {
+static u16 keyboardButtons(const bool* keys, bool* waitForRelease) {
     u16 buttons = 0;
 
     if (keys == NULL) {
@@ -1735,7 +1761,10 @@ Uint16 padKeyboardButtons(const bool* keys) {
     for (int i = 0; i < PAD_BUTTONS; i++) {
         for (int k = 0; k < PAD_KEYS; k++) {
             SDL_Scancode key = bind.keys[i][k];
-            if (key != SDL_SCANCODE_UNKNOWN && keys[key] && !(returnTaken & enterBit(key))) {
+            if (key == SDL_SCANCODE_UNKNOWN) continue;
+            if (waitForRelease && waitForRelease[key]) {
+                waitForRelease[key] = keys[key];
+            } else if (keys[key] && !(returnTaken & enterBit(key))) {
                 buttons |= buttonInfo[i].bit;
             }
         }
@@ -1743,8 +1772,12 @@ Uint16 padKeyboardButtons(const bool* keys) {
     return buttons;
 }
 
+Uint16 padKeyboardButtons(const bool* keys) {
+    return keyboardButtons(keys, NULL);
+}
+
 static u16 readKeyboard(void) {
-    return padKeyboardButtons(SDL_GetKeyboardState(NULL));
+    return keyboardButtons(SDL_GetKeyboardState(NULL), keysAtPortChange);
 }
 
 /* The free field camera's input (port/src/system/freecam.c): the right stick (a gamepad's,
@@ -2209,6 +2242,10 @@ void padVBlank(void) {
     u16 logMouse = 0, logKbd = 0, logPad = 0;
     StickSample sticks[2] = {0};
     int replaying = replayPadActive(&logNow);
+    /* Recheck after device events and any load or rewind. A script on either
+     * port keeps its usual routing, including a live pad 1 beside script 2. */
+    int partyKeyboard = pcPartyKeyboard2 && pcPartyKeyboard2();
+    routeKeyboard(arenaKeyboard || (partyKeyboard && !replaying && !script.count && !script2.count));
     int scripted = 1;
     if (replaying) {
         port1 = readScript(&replayScript, logNow, &sticks[0]); /* the reference run's pad, on its clock */
@@ -2283,16 +2320,14 @@ void padVBlank(void) {
      * Even a swap rebound to a single button owns that button. */
     padPartyChangeSample(intro ? 0 : port1 | live1, cameraInUse);
     partyInput.chorded |= taken;
-    if (battleSpeedPad != NULL) {
-        battleSpeedPad(controls); /* the speed controls' chords (battlespeed.c) */
-    }
+    unsigned stepped = battleSpeedPad != NULL ? battleSpeedPad(controls) : 0;
     if (backlogPad != NULL) {
         backlogPad(controls); /* the dialogue backlog's (backlog.c) */
     }
     watchSquare((unsigned)(port1 | live1));
     if (secondTextPad != NULL) {
         /* the second language's (secondtext.c): a press it takes stops the game, and is not the game's */
-        taken |= secondTextPad(controls);
+        taken |= secondTextPad(controls, stepped);
     }
     if (statePad != NULL) {
         statePad((unsigned)(port1 | live1) & ~taken); /* save states' (statepad.c) */

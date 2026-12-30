@@ -172,6 +172,7 @@ int ps1StartRequestOnDisc(const Ps1StateBytes* file, const char* image, const ch
     reason = ps1StateInspectWith(file, boot, bytes, readRoom, &src);
     free(boot);
     if (reason) return refuse(why, size, reason);
+    if (portStartWaiting()) return refuse(why, size, PORT_START_WAITING);
 
     start.room = src.room;
     start.pending = 1;
@@ -192,6 +193,10 @@ int ps1StartRequest(const char* path, char* why, size_t size) {
         ok = ps1StartRequestOnDisc(&file, image, info.exe, why, size);
     free(file.data);
     return ok;
+}
+
+int ps1StartPending(void) {
+    return start.pending;
 }
 
 void ps1StartPrepare(void) {

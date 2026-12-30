@@ -102,12 +102,32 @@ endif()
 # another checkout would name that one's: the state schema tells an executable's two engines apart
 # by it. So it is named from the repository, the same in every checkout, and ccache counts it so.
 # At GCC's link too, as above. OFF, the cache must tell the folders apart (ccache's hash_dir).
+#
+# One checkout's builds share them too: half of the port's files read the same after the preprocessor in a US and a
+# Japanese build and with either engine, whatever the -D options say, and there ccache can take one build's object for
+# the next. So every build calls its folder by one name, "shared" beside it (build/pc/shared for build/pc/gates-jp), and
+# a part built inside another build by that build's name and its own folder's (build/pc/shared/enhanced), which still
+# tells the parts apart. (GCC's preprocessor writes the folder's own name into its output too: the cache's launcher
+# keeps it out of what the cache compares, with -fno-working-directory. Not here: a distributed compiler that is given
+# the preprocessed file has the folder from that line.)
 option(XG_SHARED_OBJECTS "the debug information names the build folder from the repository (a compile cache shared by checkouts)" OFF)
+set(XG_SHARED_BUILD_NAME "" CACHE STRING
+    "XG_SHARED_OBJECTS: the build folder's name in the debug information (empty: \"shared\" beside it; a part's is set by the build around it)")
+mark_as_advanced(XG_SHARED_BUILD_NAME)
 set(XG_COMPILED_IN "${CMAKE_BINARY_DIR}")
 if(XG_SHARED_OBJECTS AND NOT XG_DIST)
     get_filename_component(xg_shared_root "${XG_ROOT}" REALPATH)
     get_filename_component(xg_shared_build "${CMAKE_BINARY_DIR}" REALPATH)
     file(RELATIVE_PATH XG_COMPILED_IN "${xg_shared_root}" "${xg_shared_build}")
+    if(XG_SHARED_BUILD_NAME)
+        set(XG_COMPILED_IN "${XG_SHARED_BUILD_NAME}")
+    else()
+        cmake_path(REPLACE_FILENAME XG_COMPILED_IN "shared")
+    endif()
+    if(NOT XG_COMPILED_IN MATCHES "^\\.\\./")
+        # (It exists, empty: a debugger finds build/pc/shared/../../../port/src/main.c through it.)
+        file(MAKE_DIRECTORY "${xg_shared_root}/${XG_COMPILED_IN}")
+    endif()
     # As spelled and resolved (a checkout reached through a symbolic link), and both where they are the same: the cache
     # counts the options, and SHELL: keeps CMake from leaving a second one out.
     add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fdebug-prefix-map=${CMAKE_BINARY_DIR}=${XG_COMPILED_IN}>"
@@ -772,10 +792,14 @@ xg_port_test(statefiletest src/system/test/statefiletest.c PORT src/system/state
 xg_port_test(stateportabletest src/system/test/stateportabletest.c PORT src/system/statefile.c src/system/statecodec.c
     src/system/stateconvert.c src/system/stateschema.c src/system/json.c src/system/settings.c src/system/release.c
     third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c LIBS SDL3::SDL3 m)
-xg_port_test(stateslotstest src/system/test/stateslotstest.c src/system/stateslots.c
+xg_port_test(stateslotstest src/system/test/stateslotstest.c src/system/stateslots.c src/system/statefile.c
     DEFINES XG_STATE_SLOTS_TEST PORT
-    src/system/stateabout.c src/system/statefile.c src/system/statecodec.c src/system/settings.c src/system/release.c
+    src/system/stateabout.c src/system/statecodec.c src/system/settings.c src/system/release.c
     third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c LIBS SDL3::SDL3 m)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(stateslotstest PRIVATE -Wl,--wrap=fcntl)
+    target_compile_definitions(stateslotstest PRIVATE TEST_FILE_LOCKS)
+endif()
 # Which release a copy is (release.c, xg-4oq.14.1): versions, release files, the state header's version.
 xg_port_test(releasetest src/system/test/releasetest.c PORT src/system/release.c src/system/statefile.c
     src/system/statecodec.c src/system/settings.c third_party/monocypher/monocypher.c
@@ -995,7 +1019,7 @@ xg_port_test(fieldmoviesoundcursortest src/game/field/test/fieldmoviesoundcursor
 # a load resets. The game's own soft reset runs for a restart asked for while the game still boots (xg-eifpv).
 xg_gameplay_code(softreboot_code "${XG_GAME_ROOT}/src/main/kernel.c" "${XG_GAME_ROOT}/src/main/sound.c")
 xg_port_test(staterequesttest src/system/test/staterequesttest.c $<TARGET_OBJECTS:softreboot_code>
-    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS SDL3::SDL3)
+    PORT src/system/options.c GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS SDL3::SDL3)
 # The sprite arena's clear on the PC (shape_transfer.c) leaves a freed arena alone (xg-ux8up): the real file,
 # with the heap and the state's typed ranges recorded.
 xg_gameplay_code(shapetransfer_code "${XG_GAME_ROOT}/src/main/shape_transfer.c")
@@ -2076,7 +2100,7 @@ xg_port_test(gametext_namestest src/system/test/gametext_namestest.c PORT src/sy
 # A growing window's size (system/gametext.c, included whole) on a made-up font, table and pack, no disc. What the
 # checks never reach is not linked, so on ELF hosts only (as seamreusetest).
 xg_port_test(gametext_windowtest src/system/test/gametext_windowtest.c GC PORT src/system/gametext_font.c
-    src/system/gametext_disc.c src/system/gametext_pack.c src/system/gametext_names.c src/extras/gallery_refs.c
+    src/system/gametext_pack.c src/system/gametext_names.c src/extras/gallery_refs.c
     src/cd/verify.c ${XG_DISC_PORT} src/system/settings.c LIBS SDL3::SDL3)
 # Which of the other release's discs are its own, unpatched, while their files change (system/gametext.c, included
 # whole) on made-up images, no disc. ELF hosts only, as gametext_windowtest.
@@ -2872,7 +2896,8 @@ if(XG_ENGINE STREQUAL "both")
         foreach(name IN LISTS xg_cache_names)
             get_property(type CACHE "${name}" PROPERTY TYPE)
             get_property(help CACHE "${name}" PROPERTY HELPSTRING)
-            if(type MATCHES "^(INTERNAL|STATIC)$" OR name MATCHES "^(XG_ENGINE|XG_ENGINE_PART|XG_DIST_BUILD_NAME|XG_VERSION)$")
+            if(type MATCHES "^(INTERNAL|STATIC)$" OR
+                    name MATCHES "^(XG_ENGINE|XG_ENGINE_PART|XG_DIST_BUILD_NAME|XG_SHARED_BUILD_NAME|XG_VERSION)$")
                 continue()
             endif()
             if(name MATCHES "^XG_" OR help MATCHES "specified on the command line" OR name MATCHES "_DIR$" OR
@@ -2888,6 +2913,8 @@ if(XG_ENGINE STREQUAL "both")
             "set(XG_ENGINE_PART ON CACHE BOOL \"\" FORCE)\n")
         if(XG_DIST)
             string(APPEND xg_other_cache "set(XG_DIST_BUILD_NAME [==[${XG_DIST_BUILD_NAME}/${xg_dir}]==] CACHE STRING \"\" FORCE)\n")
+        elseif(XG_SHARED_OBJECTS)
+            string(APPEND xg_other_cache "set(XG_SHARED_BUILD_NAME [==[${XG_COMPILED_IN}/${xg_dir}]==] CACHE STRING \"\" FORCE)\n")
         endif()
         set(xg_other_cache_file "${CMAKE_BINARY_DIR}/${xg_dir}-options.cmake")
         file(GENERATE OUTPUT "${xg_other_cache_file}" CONTENT "${xg_other_cache}")

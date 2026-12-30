@@ -61,6 +61,7 @@ int pcGauntletFight(int idx, unsigned char* table, unsigned char* party, int* ge
     return fakeGauntletCfg;
 }
 void pcGauntletFinish(int cleared) { (void)cleared; }
+void pcGauntletAlone(unsigned char config[0x20]) { (void)config; }
 int pcGauntletQuitting(void) { return 0; }
 int pcGauntletRecovery(void) { return 0; }
 int pcGauntletFitParty(int fight) { (void)fight; return 0; }

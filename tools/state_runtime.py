@@ -141,18 +141,27 @@ def target_session(target: str, config: dict):
     """Run optional per-target start/stop lifecycle commands so only one guest or emulator runs at a time."""
     start_cmd = config.get("start")
     stop_cmd = config.get("stop")
-    if start_cmd:
-        proc = subprocess.run(start_cmd, capture_output=True, text=True,
-                              timeout=int(config.get("start_timeout", 600)), check=False)
+
+    def run(command, action, timeout):
+        proc = subprocess.run(command, capture_output=True, text=True,
+                              timeout=int(config.get(f"{action}_timeout", timeout)), check=False)
         if proc.returncode:
             detail = (proc.stderr or proc.stdout).strip()[-600:]
-            raise cs.CorpusError(f"{target}: start command failed ({proc.returncode}): {detail}")
+            raise cs.CorpusError(f"{target}: {action} command failed ({proc.returncode}): {detail}")
+
     try:
+        if start_cmd:
+            try:
+                run(start_cmd, "start", 600)
+            except (cs.CorpusError, subprocess.TimeoutExpired) as error:   # one that hangs at its start holds up no release
+                print(f"{target}: {error}; it is started again", flush=True)
+                if stop_cmd:
+                    run(stop_cmd, "stop", 180)
+                run(start_cmd, "start", 600)
         yield
     finally:
-        if stop_cmd:
-            subprocess.run(stop_cmd, capture_output=True, text=True,
-                           timeout=int(config.get("stop_timeout", 180)), check=False)
+        if stop_cmd:   # even a start that timed out can have left the guest on
+            run(stop_cmd, "stop", 180)
 
 
 class Windows:

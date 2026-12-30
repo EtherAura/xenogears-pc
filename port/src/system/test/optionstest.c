@@ -24,6 +24,8 @@ int cardSaveActive(void) { return writing; }
 int netplayActive(void) { return online; }
 int netplayRefuses(const char* what) { return online || waiting; }
 int stateKept(void) { return keptGame; }
+static int practice;
+int pcArenaPractice(void) { return practice; }
 int slowdownLogVBlank(int64_t* vblank) {
     if (vblank) *vblank = 0;
     return replaying;
@@ -35,34 +37,49 @@ int portTakeSoftReset(void);
 static int checks, failures;
 #include "test/check.h"
 
-static int ps1, gauntlet, arena, prepared;
+static int ps1, card, gauntlet, heroes, arena, prepared, cardPrepared, taken;
+int ps1StartPending(void) { return ps1; }
+int loadSavePending(void) { return card; }
 void ps1StartPrepare(void) { if (ps1) prepared++; }
-int ps1StartBootMode(void) { return ps1 ? 1 : -1; }
-int pcGauntletBootMode(void) { return gauntlet ? 2 : -1; }
-int pcArenaBootMode(void) { return arena ? 4 : -1; }
+void loadSavePrepare(void) { taken = 0; if (card) cardPrepared++; }
+int ps1StartBootMode(void) { return ps1 || taken == 42 ? 1 : -1; }
+int loadSaveBootMode(void) { return card || taken == 43 ? 3 : -1; }
+int pcGauntletBootMode(void) { return gauntlet || taken == 44 ? 2 : -1; }
+int pcHeroMenuBootMode(void) { return heroes || taken == 45 ? 5 : -1; }
+int pcArenaBootMode(void) { return arena || taken == 46 ? 4 : -1; }
 
 static int take(int* pending, int field) {
     if (!*pending) return 0;
     *pending = 0;
+    taken = field;
     gameState.m231A_fieldID = field;
     return 1;
 }
 
 int ps1StartState(void) { return take(&ps1, 42); }
-int pcGauntletStartState(void) { return take(&gauntlet, 43); }
-int pcArenaStartState(void) { return take(&arena, 44); }
+int loadSaveStartState(void) { return take(&card, 43); }
+int pcGauntletStartState(void) { return take(&gauntlet, 44); }
+int pcHeroMenuStartState(void) { return take(&heroes, 45); }
+int pcArenaStartState(void) { return take(&arena, 46); }
 
 static void startOrder(void) {
     PortStartRequest scene = {.field = 41, .disc = 1, .party = {0, 255, 255}};
-    ps1 = gauntlet = arena = 1;
     EXPECT(portRequestStart(&scene));
-    const int modes[] = {1, 1, 2, 4};
-    for (int i = 0; i < 4; i++) {
+    writing = 1;
+    EXPECT(!portStartPending() && portStartWaiting());
+    EXPECT(!portRequestStart(&scene) && !portRequestDebugMenu());
+    writing = 0;
+    /* Force all hooks on to check priority independently of the request guard. */
+    ps1 = card = gauntlet = heroes = arena = 1;
+    const int modes[] = {1, 1, 3, 2, 5, 4};
+    for (int i = 0; i < 6; i++) {
         portStartPrepare();
         EXPECT(portBootMode() == modes[i]);
         portStartState();
+        EXPECT(portBootMode() == modes[i]);
         EXPECT(gameState.m231A_fieldID == 41 + i);
         EXPECT(prepared == (i != 0));
+        EXPECT(cardPrepared == (i < 3 ? i + 1 : 3));
         EXPECT(portSceneReplayActive() == (i == 0));
     }
     portStartPrepare();
@@ -123,11 +140,13 @@ static void debugMenuBoot(void) {
 
     /* A launch before play: the kernel asks twice, then enters the menu. */
     EXPECT(portRequestDebugMenu() && !portStartPending() && !portDebugMenuActive());
+    EXPECT(portStartWaiting() && !portRequestDebugMenu());
     portStartPrepare();
     EXPECT(portBypassBootSplash() && portBootMode() == 0 && portDebugMenuActive());
     portStartState();
     EXPECT(portBootMode() == 0 && !portSceneReplayActive() && portDebugMenuActive());
     EXPECT(portTakeDebugMenu()); /* Cancel is available to that invocation only. */
+    EXPECT(!portStartWaiting());
     EXPECT(!portTakeDebugMenu() && portDebugMenuActive());
     /* Re-requesting while already active keeps the session marked until reset. */
     EXPECT(portRequestDebugMenu() && portDebugMenuPending() && portDebugMenuActive());
@@ -168,7 +187,13 @@ static void debugMenuBoot(void) {
     /* Entering the title screen (mode 1, field 490: Game Over, Movie, Field, or
      * cancelled Load Game) clears the mark for normal play. */
     gameState.m231A_fieldID = 490 | 0x4000;
+    EXPECT(portTitleWithoutMovie(5, 1) && !portTitleWithoutMovie(5, 3));
+    EXPECT(!portTitleWithoutMovie(6, 1) && portTitleWithoutMovie(2, 1));
     portDebugMenuOnMode(6, 1);
+    EXPECT(!portTitleWithoutMovie(5, 1) && !portTitleWithoutMovie(2, 1));
+    practice = 1;
+    EXPECT(portTitleWithoutMovie(2, 1) && !portTitleWithoutMovie(6, 1));
+    practice = 0;
     EXPECT(!portDebugMenuActive());
 
     /* A card load outside the Debug menu (e.g. Gauntlet) does not survive into
@@ -180,6 +205,7 @@ static void debugMenuBoot(void) {
     portStartPrepare(); /* cleared at boot too */
     EXPECT(portDebugMenuActive());
     gameState.m231A_fieldID = 2;
+    EXPECT(!portTitleWithoutMovie(5, 1));
     portDebugMenuOnMode(5, 1);
     EXPECT(portDebugMenuActive());
 
@@ -187,6 +213,9 @@ static void debugMenuBoot(void) {
      * (mode 1) and world map (mode 3) saves, only when the mode actually starts. */
     portDebugMenuCardLoaded();
     EXPECT(portDebugMenuActive()); /* still active until mode transition */
+    gameState.m231A_fieldID = 490;
+    EXPECT(!portTitleWithoutMovie(5, 1)); /* a card load, not Cancel */
+    gameState.m231A_fieldID = 2;
     portDebugMenuOnMode(5, 1);
     EXPECT(!portDebugMenuActive());
 
@@ -217,6 +246,8 @@ static void debugMenuBoot(void) {
     EXPECT(!portSoftResetPending() && portBootMode() == 0);
     portStartPrepare();
     EXPECT(portBootMode() == 2 && !portTakeDebugMenu() && !portDebugMenuActive());
+    gameState.m231A_fieldID = 490;
+    EXPECT(portTitleWithoutMovie(2, 1) && !portTitleWithoutMovie(5, 1));
 
     testSetEnv("XG_BOOT_MODE", "0");
     portStartPrepare();

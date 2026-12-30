@@ -294,7 +294,7 @@ void applyChangeToHpOrMp(u8 arg0) {
                     battleEntities.m0_entities[i].m0_base.m4C_HP = 0;
                     battleBssBlock.mA38_performAttackSub3_var0 |= characterIdToTargetBitmask(i);
                     battleEntities.m0_entities[i].m0_base.m7C_statusFlags[0] |= 0x8000;
-                    if (i >= 3) {
+                    if (i >= 3 && !pcVersusPartyRules(i)) {
                         markEnemyDead(i);
                     }
                 }
@@ -307,7 +307,7 @@ void applyChangeToHpOrMp(u8 arg0) {
                     battleBssBlock.mA38_performAttackSub3_var0 |= characterIdToTargetBitmask(i);
                     battleEntities.m0_entities[i].mA4_gear.m7C_statusFlags |= 0x8000;
                     battleEntities.m0_entities[i].m0_base.m7C_statusFlags[0] |= 0x8000;
-                    if (i >= 3) {
+                    if (i >= 3 && !pcVersusPartyRules(i)) {
                         markEnemyDead(i);
                     }
                 }

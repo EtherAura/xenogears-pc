@@ -276,11 +276,36 @@ int textureUsePack(int kind) {
     if(PC_TEX_IS_PORTRAIT(k))return portraitClassUsesTexturePack(kind); /* portrait_set=texture-pack */
     return (appearance[k]<0 && packChosen()) || appearance[k]==5 || mixPack[k] || (k==PC_TEX_3D && appearance[k]==9); /* 3D Cel 8x: the field texture library; the legacy default only a chosen pack */
 }
-/* Whether some kind of picture is drawn from a pack. */
+static int drawsPack(int k) {
+    return (PC_TEX_IS_PORTRAIT(k) && portraitPackClassEnabled(k)) || (textureUsePack(k) && texturePackActive());
+}
+/* Auto follows the selection even during an F12 comparison. */
 int texturePacksDrawn(void) {
-    for(int k=0;k<PC_TEX_CLASSES;k++)
-        if((PC_TEX_IS_PORTRAIT(k) && portraitPackClassEnabled(k)) || (textureUsePack(k) && texturePackActive()))return 1;
+    for(int k=0;k<PC_TEX_CLASSES;k++)if(drawsPack(k))return 1;
     return 0;
+}
+/* The display copy follows what is visible. The folders, their order and the categories
+ * matter here, not the arrival of individual pictures from a background load. */
+uint64_t textureVisiblePack(void) {
+    if (!textureReplacementsShown()) return 0;
+    unsigned kinds = 0;
+    for (int k = 0; k < PC_TEX_CLASSES; ++k) if (drawsPack(k)) kinds |= 1u << k;
+    if (!kinds) return 0;
+    static unsigned lastKinds;
+    static int lastFirst;
+    static uint64_t lastPack, lastPortraits, revision;
+    PortraitPackStats portraits;
+    portraitPackStats(&portraits);
+    uint64_t pack = texturePackGeneration();
+    int first = texturePackBeetleFirst();
+    if (kinds != lastKinds || first != lastFirst || pack != lastPack || portraits.generation != lastPortraits) {
+        lastKinds = kinds;
+        lastFirst = first;
+        lastPack = pack;
+        lastPortraits = portraits.generation;
+        ++revision;
+    }
+    return revision;
 }
 int textureUseSpriteCel(int kind) {
     load();return filterClass(kind)==PC_TEX_SPRITE && appearance[PC_TEX_SPRITE]==9;

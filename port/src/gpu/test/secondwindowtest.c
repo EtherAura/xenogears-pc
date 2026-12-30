@@ -167,6 +167,65 @@ static int events(SDL_WindowID id, int other) {
     return 0;
 }
 
+/* When given a retired window ID, also check that both its events get through. */
+static int pollQuits(SDL_WindowID old) {
+    SDL_Event e;
+    int quits = 0, closes = 0, exposes = 0;
+    while (SDL_PollEvent(&e)) {
+        if (secondWindowEvent(&e)) continue;
+        if (e.type == SDL_EVENT_QUIT) quits++;
+        if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == old) closes++;
+        if (e.type == SDL_EVENT_WINDOW_EXPOSED && e.window.windowID == old) exposes++;
+    }
+    if (old) EXPECT(closes == 1 && exposes == 1);
+    return quits;
+}
+
+static int queuedCloses(SDL_WindowID old) {
+    SDL_Event mainClose = {.window = {.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED, .windowID = SDL_GetWindowID(game)}};
+    enum { SECOND_FIRST, MAIN_FIRST, WITH_UNRELATED, SECOND_ONLY, CASES };
+    int quits[CASES];
+    for (int order = 0; order < CASES; order++) {
+        secondScreenSetMode(SECOND_SCREEN_WINDOW);
+        secondScreenAfterEvents();
+        SDL_Window* other;
+        CHECK(secondScreenOpen() && windows(2, &other) == 0);
+        /* Try the previous window's events both before and behind the close. */
+        SDL_Event stale = {.window = {.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED, .windowID = old}};
+        SDL_Event expose = {.window = {.type = SDL_EVENT_WINDOW_EXPOSED, .windowID = old}};
+        CHECK(SDL_PushEvent(&stale) && SDL_PushEvent(&expose));
+        CHECK(pollQuits(old) == 0 && secondScreenOpen());
+
+        /* Both requests arrive while SDL still sees two windows. */
+        SDL_Event close = {.window = {.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED, .windowID = SDL_GetWindowID(other)}};
+        if (order == MAIN_FIRST) CHECK(SDL_PushEvent(&mainClose));
+        CHECK(SDL_PushEvent(&close));
+        if (order == SECOND_FIRST) CHECK(SDL_PushEvent(&mainClose));
+        if (order == WITH_UNRELATED) CHECK(SDL_PushEvent(&stale) && SDL_PushEvent(&expose));
+        CHECK(!SDL_HasEvent(SDL_EVENT_QUIT));
+        quits[order] = pollQuits(order == WITH_UNRELATED ? old : 0);
+        CHECK(!secondScreenOpen() && secondScreenMode() == SECOND_SCREEN_OFF);
+        old = close.window.windowID;
+    }
+    EXPECTF(quits[SECOND_FIRST] == 1 && quits[MAIN_FIRST] == 1, "secondary first %d, main first %d",
+            quits[SECOND_FIRST], quits[MAIN_FIRST]);
+    CHECK(quits[WITH_UNRELATED] == 0 && quits[SECOND_ONLY] == 0);
+
+    /* A later close of the last window comes with SDL's own quit. */
+    SDL_Event quit = {.type = SDL_EVENT_QUIT};
+    CHECK(SDL_PushEvent(&mainClose) && SDL_PushEvent(&quit));
+    CHECK(pollQuits(0) == 1);
+
+    secondScreenSetMode(SECOND_SCREEN_WINDOW);
+    secondScreenAfterEvents();
+    CHECK(secondScreenOpen() && pollQuits(0) == 0);
+    secondScreenSetMode(SECOND_SCREEN_OFF);
+    secondScreenAfterEvents();
+    CHECK(!secondScreenOpen() && pollQuits(0) == 0);
+    CHECK(!secondWindowEvent(&mainClose) && mainClose.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED);
+    return 0;
+}
+
 static SDL_Color pixels[224][320];
 
 /* Check every output pixel, including all four edges of the black bars. */
@@ -274,6 +333,7 @@ int main(int argc, char** argv) {
     SDL_free(saved);
     secondScreenVBlank();
     CHECK(windows(1, NULL) == 0);
+    CHECK(queuedCloses(close.window.windowID) == 0);
 
     /* The dummy driver has only the game's display. Switch in both
      * directions, checking SDL's window list after each choice. */

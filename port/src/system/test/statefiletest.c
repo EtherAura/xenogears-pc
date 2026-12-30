@@ -24,6 +24,8 @@
 #include <SDL3/SDL.h>
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <sys/resource.h>
+#include <signal.h>
 #include <unistd.h>
 #endif
 
@@ -281,6 +283,14 @@ static void longPathCheck(const char* base, const StateHeader* h, const uint8_t*
     SDL_free(bytes);
     CHECK(!SDL_GetPathInfo(tmp, NULL));
 
+    /* A 250-byte name had room for .tmp, but not a process ID and
+     * timestamp too. Use a short sibling in the same folder. */
+    char leaf[251], longName[1400];
+    memset(leaf, 'x', 250);
+    leaf[250] = 0;
+    snprintf(longName, sizeof longName, "%s/%s", base, leaf);
+    CHECK(stateFileWrite(longName, h, NULL, body, why, sizeof why));
+    CHECK(SDL_RemovePath(longName));
     SDL_RemovePath(tmp);
     SDL_RemovePath(neighbor);
     CHECK(SDL_RemovePath(path));
@@ -288,14 +298,11 @@ static void longPathCheck(const char* base, const StateHeader* h, const uint8_t*
 }
 
 /* A save that cannot be written leaves the slot's previous save as it was: stateFileWriteExact
- * writes <path>.tmp and renames it over the slot only after a full write. With the .tmp a
- * directory, slot B's write fails and slot A still reads back whole, and trusted. */
+ * renames over the slot only after a full write. Force the actual flush to fail. */
 static void keptSlotCheck(const char* base, const StateHeader* h, const uint8_t* thumb) {
-    char path[1100], tmp[1200], why[256];
+    char path[1100], why[256];
     snprintf(path, sizeof path, "%s-kept.xgs", base);
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
     SDL_RemovePath(path); /* an earlier run's, if any */
-    SDL_RemovePath(tmp);
 
     uint8_t slotA[64], slotB[64];
     size_t sizeA = appendChunk(slotA, "test.slot", "kept slot A body", sizeof "kept slot A body" - 1);
@@ -311,13 +318,23 @@ static void keptSlotCheck(const char* base, const StateHeader* h, const uint8_t*
     CHECK(written);
     if (!written) return;
 
-    CHECK(SDL_CreateDirectory(tmp));
+    struct rlimit saved;
+    if (getrlimit(RLIMIT_FSIZE, &saved) != 0) {
+        CHECK(0 && "read file size limit");
+        return;
+    }
+    struct rlimit limit = saved;
+    limit.rlim_cur = 16;
+    void (*previous)(int) = signal(SIGXFSZ, SIG_IGN);
+    CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
     StateHeader b = *h;
     snprintf(b.label, sizeof b.label, "Lost slot B");
     b.bodySize = sizeB;
     b.bodyHash = stateHash(slotB, sizeB, 0);
     why[0] = '\0';
     CHECK(stateFileWrite(path, &b, thumb, slotB, why, sizeof why) == 0);
+    CHECK(setrlimit(RLIMIT_FSIZE, &saved) == 0);
+    signal(SIGXFSZ, previous);
     CHECK(strncmp(why, "cannot write ", 13) == 0);
 
     /* Slot A, as it was written. */
@@ -337,7 +354,6 @@ static void keptSlotCheck(const char* base, const StateHeader* h, const uint8_t*
     }
 
     CHECK(SDL_RemovePath(path));
-    SDL_RemovePath(tmp); /* the failed write may have removed it already */
 }
 #endif
 

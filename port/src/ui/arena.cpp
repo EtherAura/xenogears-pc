@@ -1027,6 +1027,17 @@ void comSideOptions() {
     hint("On, a COM fighter opens its command ring and makes its choices at a player's pace. Off, it acts at once.");
 }
 
+void partyRulesOption() {
+    opt::row(N_("Equal party rules"));
+    bool equal = pcVersusPartyRulesSetting() != 0;
+    if (skin::checkbox("##party-rules", &equal)) {
+        sfx::play(sfx::CHOOSE);
+        pcVersusSetPartyRules(equal);
+    }
+    hint("Give Player 2's party the same attack bonuses as Player 1's. Called Gears take free spots and fallen allies "
+         "keep theirs. Leave off for older replays.");
+}
+
 void versusGearOptions() {
     opt::row(N_("Start in Gear"));
     bool startsInGear = pcVersusGearsSetting() != 0;
@@ -1133,6 +1144,7 @@ void versusBlock(void (*resumeGame)()) {
         opponentHpOption();
         stagePicker();
         versusGearOptions();
+        partyRulesOption();
         mirrorBlock(resumeGame);
         opt::endSubmenu();
     }
@@ -1143,6 +1155,7 @@ void versusBlock(void (*resumeGame)()) {
         opponentHpOption();
         stagePicker();
         versusGearOptions();
+        partyRulesOption();
         partyBlock(resumeGame);
         opt::endSubmenu();
     }
@@ -1150,6 +1163,7 @@ void versusBlock(void (*resumeGame)()) {
                           N_("Fight on foot with characters and enemies on either team."))) {
         comSideOptions();
         musicPicker();
+        partyRulesOption();
         rosterBlock(false, resumeGame, true);
         opt::endSubmenu();
     }
@@ -1619,6 +1633,7 @@ void onlineBlock(OnlineMatch mode) {
         break;
     case OnlineParty:
         if (O.host) {
+            partyRulesOption();
             stagePicker();
             opponentHpOption();
             versusGearOptions();
@@ -1640,6 +1655,7 @@ void onlineBlock(OnlineMatch mode) {
         }
         break;
     case OnlineMixed:
+        if (O.host) partyRulesOption();
         rosterBlock(true, nullptr, true, O.host ? 0 : 1, &O.record);
         partyOk = O.record.m3_count != 0;
         break;
@@ -2105,11 +2121,11 @@ void captureBattleMenuOnRender() {
     needsArenaPicture = true;
 }
 
-bool arenaStartFight(const unsigned char (&config)[0x20], bool gears, void (*resumeGame)()) {
+bool arenaStartFight(const unsigned char (&config)[0x20], bool gears, int music, void (*resumeGame)()) {
     PcArenaFight fight = {};
     memcpy(fight.config, config, sizeof fight.config);
     fight.gears = gears;
-    fight.music = -1;
+    fight.music = music;
     XgPartyRecord party;
     return battleAsked(pcArenaGameParty(&party, nullptr) && pcArenaMatchStartFight(&fight, &party), resumeGame);
 }

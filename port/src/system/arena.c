@@ -528,6 +528,13 @@ int pcArenaAllGears(void) {
     return (pcArenaSession() == PC_ARENA_IN || pcArenaMatchKind() == ARENA_MATCH_BATTLING) && pcArenaAllGearsSetting();
 }
 
+int pcVersusPartyRulesSetting(void) { return settingsBool("arena_versus_party_rules", 0); }
+
+void pcVersusSetPartyRules(int on) {
+    settingsSetInt("arena_versus_party_rules", on != 0);
+    settingsSave();
+}
+
 int pcVersusGearsSetting(void) {
     settingsDescribe("arena_versus_gears", "Battle arena: in a versus battle the party fights in its Gears (0/1)");
     return settingsBool("arena_versus_gears", 0);

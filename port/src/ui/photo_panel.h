@@ -14,6 +14,7 @@ struct PhotoLine {
     void (*enter)();                     /* confirm on this line. nullptr: confirm takes the picture */
     const PhotoLine* (*list)(int* count); /* right or confirm opens it. nullptr: no list */
     const struct PhotoPage* page = nullptr; /* confirm opens it, left and right still change the value */
+    const char* (*inactive)() = nullptr;  /* why the value has no effect now. It can still be changed */
 };
 
 /* What a line can open under itself, in place of the others. */

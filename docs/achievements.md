@@ -2,12 +2,10 @@ English | [日本語](achievements-ja.md)
 
 # Achievements
 
-The port can earn the achievements of the PlayStation game on your own
-[RetroAchievements](https://retroachievements.org) account, in its **casual**
-mode. The feature is **off** by default and contacts no server until you turn
-it on and sign in.
-
-Hardcore mode and leaderboards are not available to ports.
+Earn PlayStation achievements on your
+[RetroAchievements](https://retroachievements.org) account in **Casual**
+mode. Achievements start **Off**. This port has no hardcore mode or
+leaderboards.
 
 ## Setup and discs
 
@@ -19,86 +17,78 @@ In **Game setup**, choose your preset first. Set **Achievements** to
 achievements on during play in **F1 → System → Achievements**. You can
 keep playing without restarting the game.
 
-After you turn achievements on, the game shows a progress summary or a
-service notice once. Future launches stay quiet. You still get a
-notification when you earn an achievement. **View achievements** shows
-unlocked, in-progress, locked and unsynced entries with their points and
-progress.
+The first time the list loads after you switch to **Casual**, you see a
+summary or a service notice. **View achievements** shows what you've earned,
+what's in progress, what's locked and what's waiting to sync. You also get a
+notice when you earn one.
 
-Your display language and game text can stay: a translation chosen under
-**F1 → Language & text → Language** ([Translations and mods](translations.md))
-works on top of the original US discs, though one achievement reads dialogue
-window widths and may behave differently with translated text. Japanese discs
-(SLPS-01160) and most patched discs have no RetroAchievements set yet; on
-those discs the menu notes that achievements require the original US discs.
+You can keep your display language and choose a translation under
+**F1 → Language & text → Language** ([Translations and mods](translations.md)).
+Start from the original US discs. Japanese discs (SLPS-01160) are
+unsupported. If a patched disc isn't recognised, the game asks for the
+original US discs.
 
-Achievements also need the build's state schema (included in every release
-package). Self-built copies compiled with `-DXG_STATE_SCHEMA=OFF` keep
-achievements disabled and note that they are not available in that build.
+If you build the game yourself, you need HTTPS support and the matching
+`.xgschema` file. Building with `-DXG_STATE_SCHEMA=OFF` disables achievements.
 
 ## Privacy and what is sent
 
-- **While off, or while you are not signed in:** nothing is sent.
-- **While on and signed in:** the port sends RetroAchievements your user name
-  and sign-in key, a fingerprint (hash) of your disc's program, the
-  achievements you earn and when, a ping every two minutes showing that you
-  are playing, and a short line on where you are in the story if the set
-  includes one. RetroAchievements also sees your IP address, the port's
-  version and your operating system, and shows your play on your profile.
+- **Off:** the game sends nothing to RetroAchievements.
+- **Casual:** signing in sends your user name and password or saved key.
+  The service receives a fingerprint of the disc's program, what you earn
+  and when, and a message every two minutes while you play. This can include
+  your place in the story. The service also sees your IP address, the port's
+  version and your operating system.
+
 - **This project receives none of this.** RetroAchievements'
   [terms](https://retroachievements.org/terms) apply.
-- **Updates stay separate.** The opt-in update check
-  ([Updates](building.md#updates)) sends nothing about you or your account.
+- The optional [update check](building.md#updates) is separate and sends
+  no achievement account details.
 
 ## Sign-in key, backups and portable copies
 
-Your password is sent once over HTTPS to `retroachievements.org` when you sign
-in and is never saved. The port stores only your user name and a sign-in key
-in a dedicated file, `achievements.key`, inside your
-[save folder](gameplay.md#where-your-files-are) (owner-readable only, mode
-`0600`, on Linux, FreeBSD and Android) until you choose **Sign out** under
-**F1 → System → Achievements**. Signing out deletes `achievements.key` from
-your device while leaving your RetroAchievements account and earned
-achievements untouched.
+Your password goes to `retroachievements.org` over HTTPS at sign-in and is
+never saved. The game saves your user name and a sign-in key in
+`achievements.key` in your [save folder](gameplay.md#where-your-files-are)
+(owner access only on Linux, FreeBSD and Android). Turning achievements off
+keeps the key. To remove it, choose **Sign out** under
+**F1 → System → Achievements**. If the game says the key is still there,
+choose **Sign out** again. You keep your account and earned achievements.
 
-- **Saves backups** (**Memory cards → Backup**) leave out `achievements.key`, pending
-  unlocks (`achievements-pending.txt`) and cached badge pictures
-  (`achievements-badges/`), both when exporting and when restoring.
-- **Logs and crash reports** never include your password, sign-in key or user
-  name.
-- **Portable copies** (`portable.txt` / `userdata/`) keep `achievements.key`
-  inside that portable folder; sign out or remove the file before sharing the
-  folder.
-- **Android** keeps `achievements.key` inside the app's private internal
-  storage (`allowBackup` is off) and uses non-suggestion username and hidden
-  password keyboard modes for sign-in.
+- On Android, **Memory cards → Backup** skips `achievements.key`, unsent unlocks
+  (`achievements-pending.txt`) and badge pictures (`achievements-badges/`)
+  when saving and restoring.
+- The game leaves sign-in details out of achievement logs. Check reports
+  before sharing them.
+- **Portable copies** keep the key in the portable save folder (normally
+  `userdata/`). Sign out before sharing a copy. Pending unlocks also
+  contain your user name.
+- **Android** stores the key in private app storage with automatic backup
+  disabled. The sign-in form asks the keyboard to skip suggestions and hides
+  your password.
 
 ## Playing, save states and offline play
 
-- **Extra modes and online play:** achievements pause automatically while you
-  play Battle arena, versus battles, Boss gauntlet, standalone minigames,
-  gallery scene replays or online matches, and resume where they left off when
-  you return to your game.
-- **Save states, rewind and battle retry:** in-progress achievement state is
-  stored inside save states and rewind snapshots and restored on battle retry.
-  Loading an older state without that data resets in-flight counters cleanly.
-- **Lost connection:** starting a session requires an internet connection. If
-  your connection drops while you are already playing, unlocks are saved
-  locally in `achievements-pending.txt` and sent once you reconnect or at your
-  next sign-in (up to 14 days).
+- **Extra modes and online play:** progress pauses during Battle arena,
+  versus battles, Practice battle, Bestiary fights, Boss gauntlet, standalone
+  minigames, scene replays and online matches. It resumes when you return to
+  your game. Achievements also pause in the Debug menu and games started
+  from it, until you reach the title screen, load a card save or restart.
+- **Save states, rewind and battle retry** restore progress saved with them.
+  A state without this data resets the counters.
+- **Lost connection:** you need a connection to start. If it drops during
+  play, the game keeps unsent unlocks in `achievements-pending.txt`. It
+  retries when you reconnect or sign in to the same account within 14 days.
 
 ## Reporting problems
 
-If an achievement does not unlock or unlocks unexpectedly, report it on
-[our issue tracker](https://github.com/EtherAura/xenogears-pc/issues), not as
-a RetroAchievements ticket: the RetroAchievements team cannot fix problems in
-this port.
+If an achievement fails to unlock or unlocks unexpectedly, please report it
+on [our issue tracker](https://github.com/EtherAura/xenogears-pc/issues).
 
 ## Third-party library
 
 Achievements use [rcheevos](https://github.com/RetroAchievements/rcheevos)
-under the MIT licence. Its licence text is included in
-**F1 → System → About** and shipped as `LICENSE-rcheevos.txt` with every
-release package.
+under the MIT licence. Read it in **F1 → System → About → Licences**.
+The Windows and Linux archives also include `LICENSE-rcheevos.txt`.
 
 This port is not affiliated with or endorsed by RetroAchievements.

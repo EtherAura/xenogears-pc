@@ -59,6 +59,8 @@ u8 openItemMenu(void) {
     itemLoop:
         pcMenuKeep(PC_SAFE_SUB_ITEM, 6, PC_LOCAL(first), PC_LOCAL(page), PC_LOCAL(prevPage), PC_LOCAL(cursor), PC_LOCAL(prevCursor), PC_LOCAL(swap));
         pcSafePoint(pcMenuSafeId(PC_SAFE_SUB_ITEM)); /* between frames: a canonical state's place */
+        /* menuDraw reads the button before F1 can change the layout at VSync. */
+        s32 square = pcPadMenuSquare();
 #endif
         menuDraw();
         if (page != prevPage) {
@@ -80,7 +82,7 @@ u8 openItemMenu(void) {
         }
         updateMenuPointerGlyph(swap, page, 1, 1);
 #ifdef PLATFORM_PC
-        if (pcGameplayMenuComfort() && gMenuContext->m325_menuButton == pcPadMenuSquare()) {
+        if (pcGameplayMenuComfort() && gMenuContext->m325_menuButton == square) {
             if (pcComfortSortItems()) {
                 swap = 0xFF;
                 computeItemListScrollBar();

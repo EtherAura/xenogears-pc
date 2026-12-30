@@ -11,6 +11,9 @@
 #include "pc_camera.h"
 #include "main/dialog.h"
 #include "worldmap/worldmap.h"
+#ifdef PLATFORM_PC
+#include "pc_gameplay.h"
+#endif
 
 extern s32 worldmapFadeRunning; /* Fade transition active flag. */
 
@@ -201,6 +204,9 @@ s32 worldmapUpdatePlayerControls(sWorldmapStateEntry* p) {
         break;
     }
     if (worldmapInput1_0 & 0xF000) {
+#ifdef PLATFORM_PC
+        p->m48_direction = pcWorldWalkAngle(worldmapInput1_0, worldmapRotation.vy, p->m48_direction);
+#endif
         p->m38_step.vx = getAngleCos(p->m48_direction);
         p->m38_step.vz = -getAngleSin(p->m48_direction);
     }
@@ -250,6 +256,9 @@ s32 worldmapUpdatePlayerGearsControls(sWorldmapStateEntry* p) {
         break;
     }
     if (worldmapInput1_0 & 0xF000) {
+#ifdef PLATFORM_PC
+        p->m48_direction = pcWorldWalkAngle(worldmapInput1_0, worldmapRotation.vy, p->m48_direction);
+#endif
         p->m38_step.vx = getAngleCos(p->m48_direction);
         p->m38_step.vz = -getAngleSin(p->m48_direction);
     }
@@ -297,6 +306,9 @@ s32 processYggdrasilInputs_mode4(sWorldmapStateEntry* p) {
         break;
     }
     if (worldmapInput1_0 & 0xF000) {
+#ifdef PLATFORM_PC
+        p->m48_direction = pcWorldWalkAngle(worldmapInput1_0, worldmapRotation.vy, p->m48_direction);
+#endif
         p->m38_step.vx = getAngleCos(p->m48_direction);
         p->m38_step.vz = -getAngleSin(p->m48_direction);
     }

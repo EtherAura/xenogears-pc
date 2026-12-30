@@ -183,6 +183,10 @@ int pcGameplayAutoRun(void);
 int pcFieldRunHeld(void);
 /* XG_STICK_WALK (0 off, 1 and 2 enable the round dead zone). Off online. */
 int pcGameplayStickWalk(void);
+/* The world map's camera-relative stick angle, or the digital course. */
+s32 pcWorldWalkAngle(u16 held, s32 yaw, s32 direction);
+/* The field's stick angle or the table's rotation, before the camera turn. */
+s32 pcFieldWalkAngle(s32 port, u16 held, s32 rotation);
 /* Open equipment lists show eight rows. first and last are the first
  * visible line and its maximum, independent of the cursor row. */
 int pcGameplayEquipPagesSetting(void);
@@ -241,6 +245,7 @@ int pcGauntletState(void);
 int pcGauntletTakeStart(void); /* 1: the first fight starts now */
 int pcGauntletFight(int index, unsigned char* table, unsigned char* party, int* gear); /* config, -1 past the end */
 int pcGauntletFightMusic(int index); /* the theme the story plays before it, -1 none */
+void pcGauntletAlone(unsigned char config[0x20]); /* play this battle without its story event or substitute party */
 int pcGauntletCurrent(void);
 void pcGauntletNext(void);
 void pcGauntletRetried(void);
@@ -266,6 +271,8 @@ int pcGauntletGameRoster(unsigned char* ids, unsigned char* hasGear, unsigned ch
 int pcGauntletBootMode(void);
 int pcGauntletRestoreSave(const unsigned char* block);
 void pcGauntletStartMusic(int id);
+/* A prepared card start skips the boot logo. */
+int loadSaveBootMode(void);
 /* Restore an 8 KB card block for entry into its room or the world map.
  * Returns 0 on refusal, leaving the running game unchanged. */
 int pcLoadSaveState(const unsigned char* block);

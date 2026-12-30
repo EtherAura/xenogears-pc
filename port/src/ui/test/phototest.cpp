@@ -311,8 +311,9 @@ static PhotoSheet sheet(int count, int others = 0) {
         block[i] = int(p - drawings);
         const uint8_t tile[] = {0, uint8_t(i * 16), 0, 16, 32};
         std::copy_n(tile, 5, p);
+        // A missing top left corner makes both flips visible.
         for (int y = 0; y < 32; y++)
-            for (int x = 0; x < 4; x++) vramShadow[256 + y][320 + 4 * i + x] = uint16_t((i + 1) * 0x1111);
+            for (int x = 0; x < 4; x++) vramShadow[256 + y][320 + 4 * i + x] = y < 8 && x < 2 ? 0 : uint16_t((i + 1) * 0x1111);
     }
     p++; // drawings start at even places
     half(drawings, count | 0x8000);
@@ -334,11 +335,13 @@ static void stand(PhotoFigure figure, double x, double y) {
 
 enum { WALKER = 10, GEAR = 11, CHILD = 12 }; // from left to right
 static int walkerPoses = 5, walkerOwn = 2;
-static void crowd() {
+static void crowd(int flipY = 0) {
     const PhotoLens lens = {0, 0, 1, 0, 0, 320, 224};
     photoFiguresBegin(&lens);
     stand({.id = CHILD, .sides = 2, .poses = 3, .own = 1, .ownMirrored = 1, .sheet = sheet(3, OTHERS)}, 280, 100);
-    stand({.id = WALKER, .sides = 8, .poses = walkerPoses, .own = walkerOwn, .sheet = sheet(walkerPoses)}, 200, 100);
+    PhotoSheet walker = sheet(walkerPoses);
+    walker.flipY = flipY;
+    stand({.id = WALKER, .sides = 8, .poses = walkerPoses, .own = walkerOwn, .sheet = walker}, 200, 100);
     stand({.id = GEAR, .gear = 1, .sides = 8}, 240, 100);
 }
 
@@ -478,6 +481,7 @@ struct Cell {
     ImVec2 min, max, middle;
     int drawing;
     bool mirrored, chosen;
+    int emptyCorners; // bits from top left to bottom right, as seen on the page
 };
 static std::vector<Cell> page() {
     std::vector<Cell> cells;
@@ -494,7 +498,12 @@ static std::vector<Cell> page() {
             const int u = int((a.uv.x + b.uv.x) / 2 * t->Width), v = int((a.uv.y + b.uv.y) / 2 * t->Height);
             const uint8_t* c = (const uint8_t*)&card[size_t(v) * t->Width + u];
             const int word = c[0] >> 3 | c[1] >> 3 << 5 | c[2] >> 3 << 10;
-            Cell cell = {a.pos, b.pos, ImLerp(a.pos, b.pos, .5f), 0, a.uv.x > b.uv.x, (a.col & 255) == 255};
+            Cell cell = {a.pos, b.pos, ImLerp(a.pos, b.pos, .5f), 0, a.uv.x > b.uv.x, (a.col & 255) == 255, 0};
+            for (int k = 0; k < 4; k++) {
+                const int x = int(ImLerp(a.uv.x, b.uv.x, k & 1 ? .6f : .4f) * t->Width);
+                const int y = int(ImLerp(a.uv.y, b.uv.y, k & 2 ? .84f : .16f) * t->Height);
+                if (!card[size_t(y) * t->Width + x]) cell.emptyCorners |= 1 << k;
+            }
             for (int n = 1; n <= MOST; n++)
                 if (c[3] == 255 && colourOf(n) == word) cell.drawing = n;
             EXPECT(cmd.ClipRect.x >= window->Pos.x && cmd.ClipRect.z <= window->Pos.x + window->Size.x &&
@@ -591,6 +600,18 @@ static void poses() {
     frame();
     cells = wholePage(6);
     EXPECT(cells[0].drawing == 4 && !cells[0].mirrored && chosenCell(cells) == 3);
+    // Same figure, same drawings. Changing just the vertical flip must repaint
+    // the first cell and all the poses, each keeping its own mirror side.
+    for (int flipY : {0, 1, 0}) {
+        crowd(flipY);
+        EXPECT(frame() == PHOTO_SAME);
+        cells = wholePage(6);
+        for (int i = 0; i < 6; i++) {
+            EXPECT(cells[i].drawing == (i ? i : 4) && cells[i].mirrored == (i > 0));
+            EXPECTF(cells[i].emptyCorners == 1 << (2 * flipY + (i > 0)),
+                    "cell %d, flipY %d: empty corners %d", i, flipY, cells[i].emptyCorners);
+        }
+    }
 
     // Somebody else in the picture, and a Gear, which has no poses.
     EXPECT(tap(280, 80) == PHOTO_SAME && shows(photoFigureLine, "3 of 3"));
@@ -1152,6 +1173,78 @@ static void captions() {
     EXPECT(caption() == Lines{"Lahan Village, 3:47"} && key(ImGuiKey_C) == PHOTO_SAME && !photo::frameShown());
 }
 
+static bool windowSays(const char* name, const char* text) {
+    const ImGuiWindow* window = ImGui::FindWindowByName(name);
+    if (window && window->Active)
+        for (const TextRow& row : listText(*window->DrawList))
+            if (row.text.find(text) != std::string::npos) return true;
+    return false;
+}
+
+static void wideFrames() {
+    ImGuiIO& io = ImGui::GetIO();
+    begin();
+    EXPECT(key(ImGuiKey_UpArrow) == PHOTO_SAME && key(ImGuiKey_RightArrow) == PHOTO_SAME);
+    for (int kind = photo::FRAME_NONE; kind < photo::FRAME_COUNT; kind++) {
+        for (int width : {1149, 1150, 1151}) {
+            io.DisplaySize = ImVec2(float(width + 20), 540); // the visible picture is width by 500
+            EXPECT(frame() == PHOTO_SAME);
+            const bool marked = kind == photo::FRAME_BARS && width >= 1150;
+            EXPECT(windowSays("##photo", "Already wide enough") == marked);
+            if (kind == photo::FRAME_BARS) {
+                EXPECT(windowSays("##photo", "Black bars"));
+                EXPECT(onScreen().Size == (marked ? 0 : 8)); // two rectangles, or none
+            }
+        }
+        EXPECT(key(ImGuiKey_RightArrow) == PHOTO_SAME);
+    }
+}
+
+static void unsupportedLine() {
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(640, 480);
+    begin();
+    int count;
+    const PhotoLine& own = photoFrameLine.list(&count)[3];
+    auto edit = [&] {
+        own.enter();
+        for (int i = 0; i < 3; i++) EXPECT(frame() == PHOTO_SAME);
+    };
+    auto warning = [] { return windowSays("##photo-line", "These characters cannot be shown."); };
+    const char* emoji = "\xF0\x9F\x98\x80";
+    edit();
+    type("Before");
+    EXPECT(key(ImGuiKey_Enter) == PHOTO_SAME && !writing());
+    const Lines before = caption();
+    EXPECT(before.size() == 2 && before.back() == "Before");
+    edit();
+    type(emoji);
+    const std::string entered = typed();
+    EXPECT(!entered.empty() && photo::frameLine(entered.c_str()).empty() && !warning());
+    EXPECT(key(ImGuiKey_Enter) == PHOTO_SAME && writing() && warning());
+    EXPECT(frame() == PHOTO_SAME && typed() == entered && warning());
+    EXPECT(key(ImGuiKey_Escape) == PHOTO_SAME && !writing() && caption() == before);
+
+    io.DisplaySize = ImVec2(360, 176); // too little space above the caption for the keyboard hint
+    edit();
+    EXPECT(!windowSays("##photo-line", "A keyboard is needed"));
+    type(emoji);
+    EXPECT(key(ImGuiKey_GamepadFaceDown) == PHOTO_SAME && writing() && warning());
+    EXPECT(frame() == PHOTO_SAME && warning());
+    type("After");
+    EXPECT(writing() && !warning());
+    EXPECT(key(ImGuiKey_Enter) == PHOTO_SAME && !writing());
+    EXPECT(caption().size() == 2 && caption().back() == "After");
+    edit();
+    type("One \xF0\x9F\x98\x80word");
+    EXPECT(key(ImGuiKey_Enter) == PHOTO_SAME && !writing());
+    EXPECT(caption().size() == 2 && caption().back() == "One word");
+    edit();
+    type(" \xC2\xA0\xE3\x80\x80 ");
+    EXPECT(key(ImGuiKey_Enter) == PHOTO_SAME && !writing() && caption().size() == 1);
+    EXPECT(key(ImGuiKey_C) == PHOTO_SAME && !photo::frameShown());
+}
+
 // The caption's window stays free: the panel is above it on every page, and so is the field for the player's own
 // line, which keeps to the upper half as a phone's keyboard covers the lower one. The borders reach 8 pixels out.
 static void frameLayout(ImVec2 size) {
@@ -1368,6 +1461,8 @@ int main() {
     figures();
     poses();
     pictures();
+    wideFrames();
+    unsupportedLine();
     captions();
     EXPECT(l10nLanguageCount() >= 11);
     for (int lang = 0; lang < l10nLanguageCount(); lang++) {

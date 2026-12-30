@@ -1,9 +1,13 @@
 #include "../setup.h"
 #include "../cd.h"
 #include "../cd_internal.h"
+#include "extras/bestiary_data.h"
+#include "extras/finds.h"
 #include "system/engine.h"
+#include "system/env.h"
 #include "system/gamedata.h"
 #include "system/hw.h"
+#include "system/loadsave.h"
 #include "system/ps1state.h"
 #include "system/ps1start.h"
 #include "system/release.h"
@@ -32,6 +36,7 @@ static int gpuAttempts, gpuDialogs;
 static int playlistLaunch;
 static int setupLaunch; /* the "setup" command: the setup screen opens and starts, the other engine chosen on it */
 static int setupPrepared;
+static int extrasStarted, saveAsked, saveStarted;
 static const char* dataPath;
 
 /* No real settings store or window. The drive, resolver and swap code are
@@ -169,6 +174,20 @@ int netplayConnect(const char* path) {
 void quitShutdown(int gpu) { (void)gpu; }
 void quitNow(void) { abort(); }
 int cardCommand(int argc, char** argv) { (void)argc; (void)argv; abort(); }
+/* The optional finds dump needs a real disc. */
+XgDisc* xgDiscOpen(const char* path, const char** why) { (void)path; (void)why; abort(); }
+int xgDiscNumber(const XgDisc* d) { (void)d; abort(); }
+void xgDiscClose(XgDisc* d) { (void)d; abort(); }
+XgFindsScan* xgFindsBegin(XgDisc* d) { (void)d; abort(); }
+int xgFindsStep(XgFindsScan* s, int n) { (void)s; (void)n; abort(); }
+int xgFindsCount(const XgFindsScan* s) { (void)s; abort(); }
+const XgFind* xgFindsGet(const XgFindsScan* s, int i) { (void)s; (void)i; abort(); }
+int xgFindsUncertain(const XgFindsScan* s) { (void)s; abort(); }
+const XgFindUncertain* xgFindsUncertainGet(const XgFindsScan* s, int i) { (void)s; (void)i; abort(); }
+void xgFindsFree(XgFindsScan* s) { (void)s; abort(); }
+int xgBeastItemName(XgDisc* d, int category, int item, char* out, int size) {
+    (void)d; (void)category; (void)item; (void)out; (void)size; abort();
+}
 /* PS1 state options, which no case here runs. */
 const char* ps1StateRead(const char* path, Ps1StateBytes* file) { (void)path; (void)file; abort(); }
 const char* ps1StateInspect(const Ps1StateBytes* state, const uint8_t* exe, size_t exeSize, Ps1StateFacts* out) {
@@ -202,7 +221,7 @@ int uiIsOpen(void) { return 0; }
 void uiVulkanShutdown(void) {}
 int uiDiscSetup(const char* region, int flags, char* chosen, unsigned long size) {
     (void)chosen; (void)size;
-    if (gpuOperation) abort();
+    if (gpuOperation || saveAsked) abort();
     if (setupLaunch) {
         printf("setup screen %s %d\nfirst %s\nother %s\n", region, flags, cdSwapPath(0), cdSwapPath(1));
         return 1;
@@ -221,9 +240,23 @@ const char* kromPath(void) { return playlistLaunch ? NULL : "synthetic BIOS"; }
 void stateRememberBoot(void) {}
 int statePendingConsume(StatePendingLoad* out) { (void)out; return 0; }
 void gpuPrepareSceneMsaa(void) {}
-/* Start on the setup screen prepares the game once. A failed GPU must never get here. */
+int extrasMain(void) {
+    if (saveAsked) abort();
+    puts("extras");
+    extrasStarted = 1;
+    return 1;
+}
+/* Only the fixture's immediate save needs preparation at startup. */
+int loadSaveEnv(void) {
+    if (gpuOperation || saveAsked) abort();
+    saveAsked = 1;
+    const char* spec = envText("XG_LOAD_SAVE");
+    saveStarted = spec && !strcmp(spec, "1.07");
+    return saveStarted;
+}
+/* Setup, Extras and a save each need preparation once. */
 void portStartPrepare(void) {
-    if (gpuOperation || !setupLaunch || setupPrepared) abort();
+    if (gpuOperation || !saveAsked || setupPrepared || !(setupLaunch || extrasStarted || saveStarted)) abort();
     setupPrepared = 1;
 }
 void portSoftReset(void) { abort(); }
@@ -240,7 +273,7 @@ void hwGameStart(void) {}
 void kernelMain(void) { abort(); }
 void gameStackRun(void (*entry)(void)) {
     (void)entry;
-    if (gpuOperation || setupPrepared != setupLaunch) abort();
+    if (gpuOperation || !saveAsked || setupPrepared != (setupLaunch || extrasStarted || saveStarted)) abort();
 }
 
 double hwNow(void) { return 0; }

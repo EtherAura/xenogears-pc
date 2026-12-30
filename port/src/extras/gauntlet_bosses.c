@@ -178,6 +178,17 @@ static int battleStory(const XgFieldScript* fs, const uint8_t* marks, int config
     return best;
 }
 
+int xgGauntletFieldMusic(XgDisc* disc, int field, int config) {
+    XgFieldScript fs;
+    if (config < 0 || config >= 16 || !xgFieldScriptRead(disc, field, &fs)) return -1;
+    int music = -1;
+    uint8_t* marks = xgFieldScriptWalk(&fs);
+    if (marks != NULL) battleStory(&fs, marks, config, &music);
+    free(marks);
+    xgFieldScriptFree(&fs);
+    return music;
+}
+
 /* Room for one more of count elements in *arr (capacity *cap, doubled from
  * 64): 1, or 0 with *arr and *cap as they were when realloc fails. */
 static int grow(void** arr, int* cap, size_t elem, int count) {
@@ -299,12 +310,29 @@ int xgGauntletScanStep(XgGauntletScan* s, int budget) {
     return s->done;
 }
 
-static const XgBeast* beastOf(const XgGauntletScan* s, int disc, int set, int type) {
-    for (int i = 0; i < s->beastCount; i++) {
-        const XgBeast* b = &s->beastList[i];
+static const XgBeast* beastOf(const XgBeast* beasts, int count, int disc, int set, int type) {
+    for (int i = 0; i < count; i++) {
+        const XgBeast* b = &beasts[i];
         if (b->disc == disc && b->set == set && b->type == type) return b;
     }
     return NULL;
+}
+
+static int beastHp(const XgBeast* beasts, int count, int disc, int set, int type) {
+    const XgBeast* b = beastOf(beasts, count, disc, set, type);
+    return b != NULL ? b->hp : -1;
+}
+
+void xgGauntletDropActors(unsigned char config[0x20], int disc, const XgBeast* beasts, int count) {
+    if (!(config[1] & 0x20)) return;
+    /* Story actors with no HP can stay counted as live targets. Set
+     * 68's unnamed 99999-HP record also only runs scripted scenes. */
+    for (int i = 8; i < 16; i++) {
+        int type = config[i] & 0x7F;
+        if (type == 0x7F) continue;
+        int hp = beastHp(beasts, count, disc, config[0], type);
+        if (hp == 0 || (config[0] == 68 && type == 0 && hp == 99999)) config[i] = 0xFF;
+    }
 }
 
 /* The identities of the enemies of random battles (their records'). */
@@ -313,7 +341,7 @@ static void randomIdentities(XgGauntletScan* s) {
     s->identified = 1;
     for (int i = 0; i < s->randomCount; i++) {
         uint64_t k = s->random[i];
-        const XgBeast* r = beastOf(s, (int)(k >> 16), (int)(k >> 8 & 0xFF), (int)(k & 0xFF));
+        const XgBeast* r = beastOf(s->beastList, s->beastCount, (int)(k >> 16), (int)(k >> 8 & 0xFF), (int)(k & 0xFF));
         if (r == NULL) continue;
         int dup = 0;
         for (int j = 0; j < n && !dup; j++) dup = s->random[j] == r->identity;
@@ -389,20 +417,14 @@ int xgGauntletScanResult(XgGauntletScan* s, PcGauntletBoss** out) {
         if (set == 0) continue;
         unsigned char cfg[sizeof sc->cfg];
         memcpy(cfg, sc->cfg, sizeof cfg);
+        xgGauntletDropActors(cfg, sc->disc, s->beastList, s->beastCount);
         /* Where nobody can call a Gear (0x40), a large enemy is fought on foot too: Sufal Mass. Not so with a battle
-         * event (0x20): the gauntlet fights Rankar in Gears without his (main/gauntlet.c). */
+         * event (0x20): the gauntlet fights Rankar in Gears without his (pcGauntletAlone). */
         int onFoot = (cfg[1] & 0x60) == 0x40;
         for (int k = 0; k < 8; k++) {
             int t = cfg[8 + k];
             if ((t & 0x7F) == 0x7F) continue;
-            const XgBeast* b = beastOf(s, sc->disc, set, t & 0x7F);
-            /* Story actors with no HP can stay counted as live targets. Set
-             * 68's unnamed 99999-HP record also only runs scripted scenes. */
-            if (b != NULL && (cfg[1] & 0x20) &&
-                (b->hp == 0 || (set == 68 && (t & 0x7F) == 0 && b->hp == 99999))) {
-                cfg[8 + k] = 0xFF;
-                continue;
-            }
+            const XgBeast* b = beastOf(s->beastList, s->beastCount, sc->disc, set, t & 0x7F);
             gear |= (t & 0x80) != 0 && !onFoot;
             if (b == NULL || b->hp == 0) continue;
             boss |= !inRandom(s, b);

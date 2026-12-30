@@ -163,6 +163,7 @@
     X(vkCmdBlitImage)                   \
     X(vkCmdCopyBuffer)                  \
     X(vkCmdClearColorImage)             \
+    X(vkCmdClearAttachments)            \
     X(vkCreateQueryPool)                \
     X(vkDestroyQueryPool)               \
     X(vkCmdResetQueryPool)              \
@@ -463,6 +464,8 @@ typedef struct {
     unsigned hiSetsStale; /* contexts whose hi set still names a replaced canvas (hiCopyWideAndRetire) */
     struct { VkImage image; VkDeviceMemory memory; VkImageView view; unsigned pending; } hiRetired[4];
     int hiWideQuiet, hiWideQuietH; /* trim windows in a row with unused rows, and the most they used */
+    uint64_t hiPack; /* visible pack selection when the copy was drawn, zero without one */
+    int hiWideLastH; /* the rows used in the last whole trim window (hiWideRecentH: in the one under way) */
     int hiWideKept; /* unused rows kept resident for want of heap pressure, logged once */
     int memoryBudget; /* VK_EXT_memory_budget: the device heaps' usage and budget (deviceHeapPercent) */
     int frozenLocalLogged; /* the interpolation's frozen captures took device memory: logged once */

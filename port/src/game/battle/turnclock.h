@@ -25,7 +25,7 @@ extern u8 bBattleTickMode1;       /* who a script has made next: slot + 1, 0 nob
 extern u8 battleTickMain_var2;    /* whose turn it is; m2D3_currentEntityTurn names a monster while it answers */
 extern u16 party1C_InitialValues[16]; /* a member's commands' bits: 7 calls the Gear */
 extern s16 spriteCallback2Var4;       /* the clock's steps in this picture beside the first, up to 4 */
-int ps1timeFrameRateOn(void);         /* the pictures come as slowly as the PS1's (system/ps1time.c) */
+int ps1timeFrameRateActive(void);         /* the pictures come as slowly as the PS1's (system/ps1time.c) */
 
 /* Whether a member can use a row's command: an empty row only holds leftovers, and an Ether has to be learned. */
 static inline s32 pcTurnUsable(s32 slot, s32 gear, const sBattle800CDD40Sub* rows, s32 row) {
@@ -85,14 +85,15 @@ static inline void pcTurnAfter(PcTurnClock* clock, s32 slot) {
 }
 
 static inline void pcTurnClockRead(PcTurnClock* clock) {
+    s32 paced = ps1timeFrameRateActive();
     s32 i;
 
     clock->entry = isBattleSlotFilled.mB_currentEntryInRandomTurnOrder;
     /* A picture that is late for once is none of the rule: the PS1 frame rate makes them so, or a slow device
      * (pcTurnHold). */
     clock->extra = spriteCallback2Var4 > 0 ? spriteCallback2Var4 : 0;
-    clock->late = ps1timeFrameRateOn() ? clock->extra : 0;
-    clock->mostLate = ps1timeFrameRateOn() ? PC_TURN_MOST_LATE : 0;
+    clock->late = paced ? clock->extra : 0;
+    clock->mostLate = paced ? PC_TURN_MOST_LATE : 0;
     clock->acting = makeBattleTimeProgress ? -1 : battleTickMain_var2;
     if (clock->acting >= PC_TURN_SLOTS) {
         clock->acting = -1;

@@ -2,7 +2,35 @@
  * Hold the writer so the queue checks do not depend on how fast it is.
  * picturefiletest_gallery is this test with a phone's way to the gallery
  * (PICTURE_GALLERY=1), and answers for the app's activity. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1 /* renameat2 */
+#endif
 #include <SDL3/SDL.h>
+#ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+/* The volume accepts exclusive creation, but no exclusive rename or hard links. */
+static int noLinks;
+static int testLink(const char* from, const char* to) {
+    if (!noLinks) return link(from, to);
+    errno = noLinks;
+    return -1;
+}
+#define link testLink
+#if defined(__linux__) && defined(RENAME_NOREPLACE)
+static int testRenameAt(int src, const char* from, int dst, const char* to, unsigned flags) {
+    if (!noLinks) return renameat2(src, from, dst, to, flags);
+    errno = EINVAL;
+    return -1;
+}
+#define renameat2 testRenameAt
+#endif
+#endif
+#include "system/filewrite.h"
+#undef link
+#undef renameat2
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,18 +62,18 @@ static void testDelay(Uint32 ms) {
 static int apart; /* no file can be renamed from one folder into another */
 static bool testRename(const char* from, const char* to) {
     size_t folder = strrchr(from, '/') + 1 - from;
-    return (!apart || (!strncmp(from, to, folder) && !strchr(to + folder, '/'))) && SDL_RenamePath(from, to);
+    return (!apart || (!strncmp(from, to, folder) && !strchr(to + folder, '/'))) && writePublishNew(from, to);
 }
 #define SDL_GetTicks testTicks
 #define SDL_Delay testDelay
-#define SDL_RenamePath testRename
+#define writePublishNew testRename
 #endif
 #define pngWriteFile writeFile
 #include "../picturefile.c"
 #undef pngWriteFile
 #undef SDL_GetTicks
 #undef SDL_Delay
-#undef SDL_RenamePath
+#undef writePublishNew
 
 /* The rest of the dump code is idle in this test. */
 uint16_t vramShadow[VRAM_H][VRAM_W];
@@ -327,7 +355,7 @@ static int galleryTest(const char* scratch, const char* data, const char* day) {
     memset(&writer, 0, sizeof(writer));
     CHECK(handOver() && pictureSave(copy(), W, H));
     Picture* unfinished = writer.last;
-    CHECK(SDL_GetPathInfo(unfinished->path, NULL) && SDL_GetPathInfo(unfinished->tmp, NULL));
+    CHECK(!SDL_GetPathInfo(unfinished->path, NULL) && SDL_GetPathInfo(unfinished->tmp, NULL));
     Uint64 start = ticks;
     pictureWriteQuit();
     CHECK(ticks - start == 2500 && !checkPicture(given[15]));
@@ -361,6 +389,8 @@ int main(int argc, char** argv) {
         CHECK(!label[0]);
     }
     CHECK(pictureSave(copy(), W, H));
+    /* A crash at the gate can strand only a staging file. */
+    CHECK(!SDL_GetPathInfo(file[1], NULL) && SDL_GetPathInfo(writer.last->tmp, NULL));
     CHECK(finish(1) == 0 && !checkPicture(file[1]));
     const char* result = pictureResult();
     CHECK(result && strstr(result, "Saved ") == result && strstr(result, "001.png") && !strstr(result, argv[1]));
@@ -369,6 +399,7 @@ int main(int argc, char** argv) {
     CHECK(!pictureBusy() && !pictureResult());
     CHECK(pictureSave(copy(), W, H) && !pictureBusy() && pictureSaveSized(copy(), W, H) && picturesPending() == 2);
     CHECK(pictureBusy());
+    CHECK(!SDL_GetPathInfo(file[4], NULL) && !SDL_GetPathInfo(file[5], NULL));
     result = pictureResult();
     CHECK(result && !strcmp(result, "Two pictures are still being saved") && !pictureResult());
     CHECK(!pictureSaveSized(NULL, 0, 0));
@@ -417,6 +448,33 @@ int main(int argc, char** argv) {
     pictureVBlank();
     CHECK(notices == 3 && !strcmp(note, "The picture could not be saved") && !pictureResult());
     failWrite = 0;
+    /* Someone creates the final name after we have taken the staging
+     * name. Even the last-resort copy must leave that picture alone. */
+#ifndef _WIN32
+    int errors[] = {0, EOPNOTSUPP, EPERM};
+    for (size_t i = 0; i < SDL_arraysize(errors); ++i) {
+        noLinks = errors[i];
+        if (noLinks) {
+            CHECK(pictureSave(copy(), W, H) && !SDL_GetPathInfo(file[6], NULL) && !finish(1));
+            result = pictureResult();
+            CHECK(result && strstr(result, "006.png") && !checkPicture(file[6]));
+            CHECK(SDL_RemovePath(file[6]));
+        }
+#else
+    {
+#endif
+        CHECK(pictureSave(copy(), W, H) && SDL_SaveFile(file[6], "other", 5));
+        CHECK(!finish(1) && !SDL_GetPathInfo(old, NULL));
+        result = pictureResult();
+        CHECK(result && !strcmp(result, "The picture could not be saved"));
+        keep = SDL_LoadFile(file[6], &length);
+        CHECK(keep && length == 5 && !memcmp(keep, "other", 5));
+        SDL_free(keep);
+        CHECK(SDL_RemovePath(file[6]));
+    }
+#ifndef _WIN32
+    noLinks = 0;
+#endif
     /* A stranded temporary file belongs to someone else. */
     CHECK(SDL_SaveFile(old, "old", 3));
     CHECK(pictureSave(copy(), W, H) && picturesPending() == 1);

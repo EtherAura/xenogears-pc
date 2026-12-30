@@ -11,6 +11,7 @@ u8* pcHeapBlockEnd(const void* p) {
 }
 u8 *rawFieldDialogBundle, *battleEventVarDialogueBundle, *worldmapFile1Buffer_1C;
 s32 fieldMapNumber;
+s32 worldmapFile1;
 int pcWideGetMode(void) { return PC_WIDE_FIELD; }
 static uint8_t font[14 + 22 * 0xC0];
 

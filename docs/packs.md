@@ -2,41 +2,38 @@ English | [日本語](packs-ja.md)
 
 # Packs
 
-Packs replace the game's pictures on screen. The game's data is not touched,
-and the port ships no artwork: you install packs yourself. They are drawn
-above 1x (F1 > Display > Quality > Resolution).
+Packs change the pictures on screen and leave your discs untouched. Install
+your own packs and use **F1 > Display > Quality > Resolution** above 1x to
+see the extra detail.
 
-F1 > Packs > Pack folders: one folder for each library, with Browse, Use,
-Reload, and an Off/On switch that remembers your chosen folder when turned
-off. Each row's status says whether the pack is active or why it does not show
-yet (such as Resolution still at 1x, or no kind of picture using it yet), and
-when a pack is found but unused, **Use it for all pictures** assigns it to
-every kind of picture it covers. F1 > Packs > Memory holds Sprite preload and
-Pack GPU memory.
+In **F1 > Packs > Pack folders**, choose **Browse...** and **Use** for the
+library you want. Off remembers the folder. Each row shows what’s in use
+or why it isn’t showing. **Use it for all pictures**, when available,
+assigns the pack to every kind of picture it supports. If you have several
+portrait sets, choose one yourself.
+
+For **F1 > Packs > Memory** and **For pack makers**, select **Advanced**
+under **F1 > System > This menu > Settings mode**. Memory has **Sprite
+preload** and **Pack GPU memory**. Restart after changing the memory limit.
 
 ## Choosing what uses a pack
 
-Each kind of picture has its own choice: 3D textures, Sprites, HUD, Battle
-HUD, Text, Battle icons, Dialogue portraits, Menu portraits, Battle portraits.
-All start at Original. F1 > Display > Textures and art.
+Open **F1 > Display > Textures and art**. Each row starts at Original and
+offers Linear, Edge and Texture pack. Choices marked **(no pack)** need
+a matching library.
 
-3D textures: Original and Cel 8x (the field texture library).
+- **3D textures** and **Sprites** also offer Cel 8x for field textures
+  and sprites respectively. Enhanced can draw a pose as one whole figure.
+  Sprite packs can replace the game’s palette with up to 256 colours
+  including transparency.
+- **HUD**, **Battle HUD**, **Battle icons** and **Text** can enlarge the
+  original art with Upscaled 2x or Upscaled 4x. The first three also offer
+  Cel 2x, Cel 4x and Cel 8x. Text has Enhanced text for a glyph pack.
+- **Dialogue portraits**, **Menu portraits** and **Battle portraits** can
+  each use a different set. Compare them in **Extras > Media > Visual
+  library > Gallery > Pictures**.
 
-Under Sprites, choose Original, Linear, Edge, Texture pack or Cel 8x (the
-field sprite library). The Enhanced engine draws each pose from the library
-as one whole figure. Cels and poses use the game's live palette unless the
-sprite pack supplies its own, with up to 256 colours including transparency.
-
-Battle HUD: Original, Edge, Upscaled 4x (the game's own art, enlarged) and
-Cel 4x (the HUD library).
-
-Text: Original, Upscaled 4x and Enhanced text (the glyph library).
-
-Portrait sets are chosen per kind (dialogue, menu, battle). The gallery
-compares a set with the original. Extras > Media > Visual library > Gallery >
-Pictures.
-
-F12 hides every replacement in place, to compare with the original art.
+Press F12 to compare with the original art. Press it again to return.
 
 ## Installing a pack
 
@@ -49,22 +46,22 @@ F12 hides every replacement in place, to compare with the original art.
 | Field sprites | `sprite-packs` | Sprite packs |
 | Glyphs | `glyph-packs` | Glyph packs |
 
-A pack folder holds a version folder: `SLUS-00664` (US) or `SLPS-01160`
-(Japanese). Texture, sprite, portrait and glyph pictures are named by the
-texture they replace, so when a pack has only one of the two, the other disc
-uses it too: the releases share every field, sprite and portrait, and a
-picture only one release has stays original. HUD artwork and movie frames are
-read only from their own disc's folder. Put the pack in the default folder, or
-choose it in F1 > Packs > Pack folders, then set the kinds of picture that
-should use it in F1 > Display > Textures and art (or choose **Use it for all
-pictures**).
+On Android, use **Copy in a pack** in Pack folders for texture, HUD,
+portrait, sprite or glyph packs. Reload the pack or restart the game.
+
+Texture, sprite and glyph packs contain a folder for each release they
+cover, `SLUS-00664` (US) or `SLPS-01160` (Japanese). Each portrait set
+uses the same layout. If your release’s folder is missing, the game tries
+the other folder. Pictures without a match stay original. HUD packs put
+the release folder inside `cel-2x`, `cel-4x` or `cel-8x`. HUD art and movies
+need the folder for your release.
 
 ## Making a texture pack
 
-F1 > Packs > For pack makers > Discovery: choose an empty folder and play.
-The same category also has Uncompressed discovery PNGs, Compare replacements,
-and each library's loaded pack details and reload button. Each texture the
-game draws is written there once:
+In **Advanced** mode, open **F1 > Packs > For pack makers > Discovery**.
+Choose an empty folder, select **Start** and play. The game records up to
+65,536 different textures per run. The same group has
+Uncompressed discovery PNGs and Compare replacements.
 
 - `<texel-key>-<palette-key>.png`: an RGBA picture for one palette;
 - `<texel-key>.indices.png`: a greyscale index map (R = G = B = the palette
@@ -73,8 +70,10 @@ game draws is written there once:
 Copy the ones you edit into your pack's version folder. A replacement is the
 original size times a whole number from 1 to 8, at most 2048 pixels a side.
 Alpha below 64 is clear, 64 to 191 sets the PS1's semi-transparency flag,
-192 and up is opaque. `pack.ini` can give `name=` and `author=`. Movie frames
-go in `movies/d<disc>s<stream>/<frame>.png`, or an AV1 `d<disc>s<stream>.webm`.
+192 and up is opaque. `pack.ini` can give `name=` and `author=`. Inside the release
+folder, use two digits for the movie stream and five for the frame, as in
+`movies/d1s03/00001.png`. An AV1 movie goes in `movies/d1s03.webm` or
+`movies/d1s03.mkv`.
 
 ## Sprite pack palettes
 
@@ -92,34 +91,36 @@ falls outside its palette.
 
 Packs made for Beetle PSX HW work as well. Choose the pack's
 `<game>-texture-replacements` folder, or the folder you unpacked it into, in
-F1 > Packs > Pack folders > Beetle PSX pack. If no picture uses a pack yet,
-every kind of picture that shows the original uses this one from then on.
-Otherwise your choices stay: the pack is drawn wherever F1 > Display > Textures
-and art is set to Texture pack (portraits: their Texture pack choice), the row
-lists the kinds it is not used for, and **Use it for all pictures** gives it to
-those too. Where both packs have a picture, ours is drawn first; Beetle pack
-first swaps them. Text pictures from Beetle packs (menu names, dialogue) don't
-match the port's and are not drawn.
+F1 > Packs > Pack folders > Beetle PSX pack. If you choose it under
+Texture pack by mistake, the game moves it to the right row.
 
-The pack's pictures appear shortly after you load a save state or choose the
-pack during play. If they stay original, look at the row's status: Resolution
-must be above 1x, and the kind of picture must use the pack. Choosing the pack
-while Resolution is 1x raises it to 4x (2x on phones, less where the graphics
-card has no room for it). A note says so, and you can set it back in F1 >
-Display > Quality.
+If no picture uses Texture pack yet, choosing this folder assigns it to
+pictures still using the original art, including Linear and Edge. Otherwise
+your choices stay. Choose **Use it for all pictures** to include the rest.
+The pack can replace menus, battle displays and portraits too. Its text
+images don’t match the port’s lettering.
 
-At 1x a pack's pictures have as few pixels as the original ones and look like
-them. Resolution on Auto therefore stays at 2x or more while a pack is in use.
-It goes to 1x only when the graphics card can't keep the game at full speed at
-2x, for example in battles at a high battle speed, and comes back when the card
-has room again. To see the pack anyway, set Resolution to 2x or more yourself.
+When two packs have the same picture, check **Our texture pack first** or
+**Beetle pack first** in the Beetle PSX pack row. Assigning pictures to
+the latter can put it first automatically.
+
+Pictures may take a moment to appear after a state loads or you pick a pack
+during play. If they stay original, check the row’s status. At 1x, choosing
+a pack in this row or using **Use it for all pictures** tries to raise
+Resolution to 4x (2x on Android), as far as graphics memory permits.
+You can change it back under **F1 > Display > Quality**.
+
+**Auto** aims for at least 2x while a pack is in use. Even if a field drops
+to 1x, menus and battles can start at 2x. At normal speed a demanding
+battle can drop back after about five seconds. Later fights may then start
+at 1x. To keep the detail, choose 2x or higher yourself.
 
 If you chose the pack in an older version of the port and some pictures are
 still on Original, the first start after the update gives them the pack and
 says so. This happens once: a kind you set back to Original stays there.
 
-An Enhanced preset leaves the pictures a pack draws as they are. Faithful sets
-every kind of picture back to Original; choose **Use it for all pictures**
+The four Enhanced difficulty presets keep pictures already using a pack.
+Faithful sets them back to Original. Choose **Use it for all pictures**
 again afterwards.
 
 ## Portrait sets
@@ -131,5 +132,6 @@ portrait-packs/
     SLUS-00664/<texel-key>-<palette-key>.png
 ```
 
-Square RGBA PNGs, 1 to 8 times the original 64x64. Alpha 0 is clear, 128 the
-semi-transparency flag, 255 opaque.
+Use square RGBA PNGs at 1 to 8 times the original size. Dialogue portraits
+are 64×64, menu portraits 48×48, and menu thumbnails and battle portraits
+24×24. Alpha 0 is clear, 128 sets the semi-transparency flag and 255 is opaque.

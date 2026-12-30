@@ -47,6 +47,7 @@
 #include "../cd/cd_internal.h"
 #include "../gpu/gpu.h"
 #include "../gpu/gpu_internal.h"
+#include "battlespeed.h"
 #include "cputime.h"
 #include "gamedata.h"
 #include "gamestack.h"
@@ -56,6 +57,7 @@
 #include "statecodec.h"
 #include "statefile.h"
 #include "stateimage.h"
+#include "start.h"
 #include "parcopy.h"
 #include "photo.h"
 #include "rewind.h"
@@ -91,6 +93,7 @@ void portModuleTouchAll(void) __attribute__((weak));
 int32_t portOverlayCd(void);
 void cardImageStateIo(XgState* s);
 extern u8 g_playTimeHours, g_playTimeMinutes, g_playTimeSeconds;
+extern s32 fieldMapNumber;
 extern u8 kernelAndFieldStatesSynced; /* src/field: 1 while gameState holds the next/loaded field before initField */
 extern s16 musicStatusFlag; /* the sound driver's (src/main/sound.c): 0 before initSoundSystem and after its shutdown */
 
@@ -909,6 +912,7 @@ static const char* serialOf(int disc) {
 #endif
 }
 
+#ifndef XG_STATE_RESTART_TEST /* loadsavetest.c supplies the parked game's disc, header, picture and bytes. */
 /* The disc a state is made on (StateHeader.discId, xg-mrj.4.10): FNV-1a 64 of the disc's file and directory
  * tables (16 sectors at LBA 0x18, one at 0x28: the same on every copy of one release's disc, another wherever a mod
  * moved or resized a file) and the session's module fingerprint (gamedata.h: a mod that changed a module in place).
@@ -986,15 +990,18 @@ void stateFillHeader(StateHeader* h, size_t bodySize, const uint8_t* body) {
 void stateFillAbout(StateAbout* about) {
     /* Even outside the field, its id still says which room or world map
      * the game left. The field copies its variables back on leaving,
-     * kernelAndFieldStatesSynced stays 1 after Continue or a field change
-     * until initFieldData copies m1930_fieldVarsBackup into fieldVars, and
+     * but Continue can still be displaying Finished in the title field
+     * after the card has replaced gameState, before the sync flag changes.
+     * Use live variables only for the field that owns them. The high two
+     * bits are flags. During a change the sync flag also guards the copy.
+     *
      * portResetGameMode(1) zeroes fieldVars, kernelAndFieldStatesSynced and
      * rawFieldScriptData until initFieldData finishes that copy. */
     int mode;
     stateMadeIn(1, gameState.m231A_fieldID, &mode, &about->room);
-    about->step = portGameMode() == 1 && rawFieldScriptData != NULL && kernelAndFieldStatesSynced != 1
-                      ? fieldVars[0]
-                      : gameState.m1930_fieldVarsBackup[0];
+    int live = portGameMode() == 1 && rawFieldScriptData != NULL && kernelAndFieldStatesSynced != 1 &&
+               (fieldMapNumber & 0x3FFF) == (gameState.m231A_fieldID & 0x3FFF);
+    about->step = live ? fieldVars[0] : gameState.m1930_fieldVarsBackup[0];
     unsigned mask = gameState.m1D30_partyMemberBitField & gameState.m1D32_partyFrameMask & 0x7FFu;
     for (int i = 0; i < 3; i++) {
         unsigned member = gameState.m1D34_currentParty[i];
@@ -1101,6 +1108,7 @@ uint8_t* stateCaptureBeside(size_t* size, uint32_t flags) {
     return capturePlain(size, flags, 1);
 }
 #endif
+#endif
 
 int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, char* why, size_t whySize) {
     XgState s;
@@ -1176,7 +1184,12 @@ int stateVerified(const StateHeader* h, const uint8_t* body, char* why, size_t s
     memset(&s, 0, sizeof s);
     s.mode = MODE_VERIFY;
     stateChunkBegin(&s.in, body, (size_t)h->bodySize);
+#ifdef XG_STATE_RESTART_TEST
+    s.part = "test";
+    parkedGameIo(&s);
+#else
     walk(&s);
+#endif
     if (!s.failed && s.in.pos != s.in.size) {
         fail(&s, "the state has more than this build reads");
     }
@@ -1273,6 +1286,7 @@ int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_
     return 1;
 }
 
+#ifndef XG_STATE_RESTART_TEST /* loadsavetest.c restores its own parked game. */
 static void restore(const StateHeader* h, const uint8_t* body, int converted) {
     XgState s;
     stateLateFinish();
@@ -1292,6 +1306,7 @@ static void restore(const StateHeader* h, const uint8_t* body, int converted) {
     }
     loadedHooks(h->dumpFrames);
 }
+#endif
 
 /* A stackless power-on image for online play. The local timelines can be
  * different when their menus open. Start both from the untouched machine
@@ -1357,10 +1372,20 @@ int stateBootAvailable(void) {
     return bootPacked != NULL && bootPackedSize != 0;
 }
 
-void stateRestoreBoot(void) {
-    bootPackFinish();
+static uint8_t* bootImage(size_t* size) {
+    if (!stateBootAvailable()) return NULL;
     uint8_t* raw = malloc(bootRawSize);
-    if (!raw || !stateUnpack(bootPacked, bootPackedSize, raw, bootRawSize)) abort();
+    if (!raw || !stateUnpack(bootPacked, bootPackedSize, raw, bootRawSize)) {
+        free(raw);
+        return NULL;
+    }
+    if (size) *size = bootRawSize;
+    return raw;
+}
+
+void stateRestoreBoot(void) {
+    uint8_t* raw = bootImage(NULL);
+    if (!raw) abort();
     restore(&bootHeader, raw, 0);
     free(raw);
     stackless = 0; /* the caller starts kernelMain on its fresh stack */
@@ -1376,12 +1401,13 @@ static struct {
     char path[1100];
     int sync;            /* write before going on (the harness) */
     int followSymlink;   /* 1 ONLY for explicit CLI --state FILE */
+    int fromDebug;       /* keep the load isolated even if the menu exits while a card is busy */
     int rewind;          /* REQ_REWIND: REWIND_CAPTURE or REWIND_BACK */
     int safe;            /* REQ_SAVE: only at a safe point (stateSafePark: a canonical state's) */
     int exact;           /* ... a slot's, taken now between safe points with the anchor (stateVBlankPoint) */
     uint32_t notifyAt;   /* tell the player if a slot is still waiting at this vblank */
     int notifyPending;
-    int keep;            /* REQ_RESTART: the game kept in memory first (stateimage.h) */
+    int keep;            /* REQ_RESTART: discard, keep in memory or write undo (stateimage.h) */
     void (*entry)(void); /* REQ_RESTART: where the game starts again */
 } req;
 
@@ -1399,6 +1425,7 @@ static struct {
     StatePrompt info;
     uint8_t rawDigest[STATE_MAC_SIZE];
     int followSymlink;
+    int fromDebug;
     uint8_t* ownedThumb;
 } promptState;
 
@@ -1426,6 +1453,7 @@ void statePromptDecide(int accept, int alwaysAccept) {
     int kind = promptState.info.kind;
     int slot = promptState.info.slot;
     int follow = promptState.followSymlink;
+    int fromDebug = promptState.fromDebug;
     int targetEngine = promptState.info.targetEngine;
     char path[1100];
     snprintf(path, sizeof path, "%s", promptState.info.path);
@@ -1481,6 +1509,7 @@ void statePromptDecide(int accept, int alwaysAccept) {
         queued = request(REQ_LOAD, -1, path);
     }
     if (queued) {
+        req.fromDebug |= fromDebug;
         approvedLoad.active = 1;
         memcpy(approvedLoad.fileDigest, rawDigest, STATE_MAC_SIZE);
         approvedLoad.cacheSchema = cacheSchema;
@@ -1488,12 +1517,14 @@ void statePromptDecide(int accept, int alwaysAccept) {
     }
 }
 
-/* The game kept in memory while a Battle arena match runs (stateimage.h,
- * system/arena.c): a whole state, as a save writes it, never on disk. */
-static struct {
+/* An extra mode suspends the whole game. Keep its temporary battle speed
+ * alongside the state, outside the bytes a save writes. */
+typedef struct {
     uint8_t* body;
     StateHeader header;
-} kept;
+    BattleSpeedKept battleSpeed;
+} KeptGame;
+static KeptGame kept;
 
 /* A picture of a match must leave the game kept for its return alone. */
 static struct {
@@ -1528,12 +1559,15 @@ void statePhotoDrop(void) {
 int netplayWaiting(void) __attribute__((weak)); /* netplay.c, absent from standalone tools */
 int portDebugMenuActive(void) __attribute__((weak)); /* options.c, absent from standalone tools */
 void portDebugMenuClear(void) __attribute__((weak)); /* options.c, absent from standalone tools */
+int portStartWaiting(void) __attribute__((weak));
+void loadSaveCancel(void) __attribute__((weak));
+void loadSaveVBlank(uint32_t vblank) __attribute__((weak));
 
 static int sessionBusy(void) {
     return (netplayActive && netplayActive()) || (netplayWaiting && netplayWaiting());
 }
 
-int stateAvailable(const char** why) {
+static int available(int loadSlot, const char** why) {
     if (req.kind == REQ_PHOTO) {
         if (why) *why = "Save states are off";
         return 0;
@@ -1549,8 +1583,8 @@ int stateAvailable(const char** why) {
         if (why) *why = "Save states are off while your game is suspended for an extra mode";
         return 0;
     }
-    if (portDebugMenuActive != NULL && portDebugMenuActive()) {
-        if (why) *why = "Save states are off in the Debug menu";
+    if ((!loadSlot || !portDebugMenuClear) && portDebugMenuActive && portDebugMenuActive()) {
+        if (why) *why = "In the Debug menu, you can only load a slot";
         return 0;
     }
 #if defined(__x86_64__) || defined(__aarch64__)
@@ -1566,6 +1600,14 @@ int stateAvailable(const char** why) {
 #endif
 }
 
+int stateAvailable(const char** why) {
+    return available(0, why);
+}
+
+int stateLoadAvailable(const char** why) {
+    return available(1, why);
+}
+
 int stateBusy(void) {
     return req.kind != REQ_NONE;
 }
@@ -1574,6 +1616,10 @@ int stateBusy(void) {
 
 int stateRestartAvailable(const char** why) {
     if (why) *why = NULL;
+    if (portStartWaiting && portStartWaiting()) {
+        if (why) *why = PORT_START_WAITING;
+        return 0;
+    }
     if (sessionBusy()) {
         if (why) *why = "Not in an online session's window.";
         return 0;
@@ -1655,16 +1701,32 @@ int stateRestartPending(void) {
     return req.kind == REQ_RESTART || req.kind == REQ_RETURN;
 }
 
+void stateDropCardRestart(void) {
+    /* The restart's own reset runs after stateServe clears req.kind. */
+    if (req.kind != REQ_RESTART || req.keep != STATE_KEEP_UNDO) return;
+    req.kind = REQ_NONE;
+    if (loadSaveCancel) loadSaveCancel();
+}
+
 void stateKeptDrop(void) {
     free(kept.body);
-    kept.body = NULL;
+    kept = (KeptGame){0};
 }
 
 #ifndef XG_STATE_SERVE_TEST /* outputtest.c supplies the work done with the game parked. */
 static void serveRestart(void) {
-    if (req.keep) {
+    if (req.keep == STATE_KEEP_UNDO) {
+        /* A Debug menu run must not come back as a normal game via Undo.
+         * Otherwise capture before the disc changes, as in serveLoad. */
+        char undo[1100];
+        if ((!portDebugMenuActive || !portDebugMenuActive()) && stateSlotPath(STATE_UNDO, undo, sizeof undo)) {
+            size_t size;
+            uint8_t* body = stateCapture(&size, 0);
+            if (body) stateWrite(undo, "undo", body, size, 0, 0, 0);
+        }
+    } else if (req.keep) {
         size_t size;
-        free(kept.body);
+        stateKeptDrop();
         kept.body = stateCapture(&size, 0);
         if (kept.body == NULL) {
             /* Not optional: the restart would lose the player's game. */
@@ -1672,6 +1734,7 @@ static void serveRestart(void) {
             abort();
         }
         stateFillHeader(&kept.header, size, kept.body);
+        kept.battleSpeed = battleSpeedKeep();
         fprintf(stderr, "state: the game kept in memory (%zu bytes) at vblank %u\n", size, kept.header.vblank);
     }
     rewindReset(); /* the history is the timeline left behind */
@@ -1680,17 +1743,18 @@ static void serveRestart(void) {
 }
 
 static void serveReturn(void) {
-    uint8_t* body = kept.body;
-    kept.body = NULL; /* (stateAvailable while the hooks run) */
+    KeptGame game = kept;
+    kept = (KeptGame){0}; /* stateAvailable while the hooks run */
     stackless = 0;
-    restore(&kept.header, body, 0);
-    free(body);
+    restore(&game.header, game.body, 0);
+    battleSpeedReturn(game.battleSpeed); /* after the ordinary load reset */
+    free(game.body);
     if (stackless) {
         gameStackRestart(pcResumeGame); /* (cannot happen: the kept game has its frames) */
         stackless = 0;
     }
     rewindReset();
-    fprintf(stderr, "state: the kept game is back (vblank %u)\n", kept.header.vblank);
+    fprintf(stderr, "state: the kept game is back (vblank %u)\n", game.header.vblank);
 }
 #endif
 
@@ -1748,7 +1812,7 @@ static int request(int kind, int slot, const char* path) {
         return 0;
     }
     const char* why;
-    if (!stateAvailable(&why)) {
+    if (!available(kind == REQ_LOAD && slot >= 1 && slot <= STATE_SLOTS, &why)) {
         stateLog("%s", why);
         presentNoticeText(why, NULL); /* (ui/states.cpp offReasons has them for the catalogs) */
         return 0;
@@ -1761,6 +1825,7 @@ static int request(int kind, int slot, const char* path) {
     req.slot = slot;
     req.sync = 0;
     req.followSymlink = 0;
+    req.fromDebug = kind == REQ_LOAD && portDebugMenuActive && portDebugMenuActive();
     req.safe = 0;
     req.exact = 0;
     req.notifyPending = 0;
@@ -1908,6 +1973,7 @@ void stateVBlankPoint(void) {
     safeAuditVBlank();
     stateWriteFinish(0);
     stateHarnessCheck(hwVSyncCount());
+    if (loadSaveVBlank) loadSaveVBlank(hwVSyncCount());
     if (req.kind == REQ_SAVE && req.safe) {
         /* A slot, and no safe point lately: the game is between safe points (a movie, an event, a
          * prompt). Saved now, with the last safe point's state for other builds (the anchor). */
@@ -1948,8 +2014,9 @@ static int parkAllowed(void) {
     int quiet = req.kind == REQ_REWIND || req.kind == REQ_ANCHOR || req.kind == REQ_PHOTO;
     /* While connecting, only the session's own restart may take the
      * game. A local request made just before the connection gives way. */
+    int sessionRestart = req.kind == REQ_RESTART && req.keep != STATE_KEEP_UNDO;
     int online = (netplayActive && netplayActive()) ||
-                 (req.kind != REQ_RESTART && req.kind != REQ_RETURN && netplayWaiting && netplayWaiting());
+                 (!sessionRestart && req.kind != REQ_RETURN && netplayWaiting && netplayWaiting());
     if (envText("XG_SLOWDOWN") != NULL || portOverlayCd() || online) {
         if (!quiet) {
             stateLog("Save states are off during the slowdown replay, XG_OVERLAY_CD and online sessions");
@@ -1963,6 +2030,7 @@ static int parkAllowed(void) {
             approvedLoad.active = 0;
             approvedLoad.cacheSchema = 0;
         }
+        stateDropCardRestart();
         req.kind = REQ_NONE;
         return 0;
     }
@@ -2022,7 +2090,7 @@ void stateSafePark(void) {
     }
 }
 
-#ifndef XG_STATE_SERVE_TEST
+#if !defined(XG_STATE_SERVE_TEST) && !defined(XG_STATE_RESTART_TEST)
 static int serveSave(void) {
     if (req.exact) {
         req.exact = 0;
@@ -2047,6 +2115,9 @@ static int serveSave(void) {
     return 1;
 }
 
+#endif
+
+#ifndef XG_STATE_SERVE_TEST
 /* A load refused (serveLoad): its notice, reason a few words marked N_(). */
 static void loadRefused(const char* reason) {
     if (req.slot > 0) {
@@ -2109,6 +2180,7 @@ static void serveLoad(void) {
     char why[400];
     uint64_t t0 = SDL_GetTicksNS();
     const char* what = req.slot == STATE_UNDO ? "the game before the last load" : req.path;
+    int fromDebug = req.fromDebug || (portDebugMenuActive && portDebugMenuActive());
 
     /* A save still being written finishes first (xg-89ft.31): F7 then F8 loads what F7 saved. */
     const char* writing = stateWritePending();
@@ -2223,6 +2295,7 @@ static void serveLoad(void) {
         promptState.info.slot = req.slot;
         snprintf(promptState.info.path, sizeof promptState.info.path, "%s", req.path);
         promptState.followSymlink = req.followSymlink;
+        promptState.fromDebug = fromDebug;
         memcpy(promptState.rawDigest, file.rawDigest, STATE_MAC_SIZE);
         promptState.info.deviceKind = file.signStatus == STATE_SIGN_VALID ? file.signKind : STATE_DEVICE_OTHER;
         if (file.signStatus == STATE_SIGN_VALID) {
@@ -2313,10 +2386,12 @@ static void serveLoad(void) {
     } else if (sameBuild && !trusted) {
         fprintf(stderr, "state: %s is this build's without this installation's MAC: converted\n", req.path);
     }
-    /* The game as it is now becomes "before the last load" (Shift+F8); for another build's state it
-     * gives the converted one its chunks too (stateportable.h). */
+    /* Normally the current game becomes Undo and supplies the layout for
+     * conversion. A Debug menu run must never be captured for either use.
+     * Only the clean boot can supply a template then. Keep the existing
+     * Undo file and leave Debug active until the load has been verified. */
     char undo[1100];
-    int keepUndo = stateSlotPath(STATE_UNDO, undo, sizeof undo);
+    int keepUndo = !fromDebug && stateSlotPath(STATE_UNDO, undo, sizeof undo);
     uint8_t* now = NULL;
     size_t nowSize = 0;
     StateConvertResult conv;
@@ -2330,10 +2405,10 @@ static void serveLoad(void) {
     }
     /* Step 6: Convert, guard, stateVerified, restore & pcResumeGame. */
     if (how == LOADS_CONVERTED) {
-        now = stateCapture(&nowSize, 0);
+        now = fromDebug ? bootImage(&nowSize) : stateCapture(&nowSize, 0);
         if (now == NULL) {
-            stateLog("Cannot load %s: out of memory", what);
-            loadRefused(N_("Out of memory"));
+            stateLog("Cannot load %s: %s", what, fromDebug ? "no clean boot image" : "out of memory");
+            loadRefused(fromDebug ? N_("This version cannot convert it") : N_("Out of memory"));
             free(body);
             stateFileImageFree(&file);
             return;

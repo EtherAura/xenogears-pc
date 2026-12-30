@@ -27,6 +27,7 @@
 #endif
 
 #include "settings.h"
+#include "filewrite.h"
 #include "env.h"
 #ifdef PLATFORM_PC
 #include "pc_wide.h"
@@ -853,13 +854,6 @@ void settingsDescribe(const char* key, const char* comment) {
 }
 
 #ifdef _WIN32
-typedef SDL_IOStream SaveFile;
-
-static int writeText(SaveFile* f, const char* text) {
-    size_t n = strlen(text);
-    return SDL_WriteIO(f, text, n) == n;
-}
-
 /* SDL_GetPathInfo fails both for a missing file and for denied access.
  * Only a missing file lets us skip the read, as with ENOENT below. */
 static char* saveTarget(int* mode) {
@@ -883,12 +877,6 @@ static char* saveTarget(int* mode) {
     return copyText(st.path);
 }
 #else
-typedef FILE SaveFile;
-
-static int writeText(SaveFile* f, const char* text) {
-    return fputs(text, f) != EOF;
-}
-
 /* readlink can fill the buffer without saying whether it cut the name. A relative
  * name starts in the link's own folder, which may itself be reached through links. */
 static char* followLink(char* path) {
@@ -936,21 +924,6 @@ static char* saveTarget(int* mode) {
     }
     free(path);
     return NULL;
-}
-
-/* Start with a fresh file, even after a crash left a .tmp with other permissions.
- * Only a first save takes its mode from the umask. */
-static FILE* openTemp(const char* tmp, int mode) {
-    struct stat info;
-    if (lstat(tmp, &info) == 0 && (!S_ISREG(info.st_mode) || unlink(tmp) != 0)) return NULL;
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode < 0 ? 0666 : 0);
-    if (fd < 0) return NULL;
-    FILE* f = fdopen(fd, "wb");
-    if (f == NULL) {
-        close(fd);
-        unlink(tmp);
-    }
-    return f;
 }
 
 /* A write can clear mode bits, and a successful chmod can still leave some unset. */
@@ -1010,7 +983,11 @@ static void mergeLines(Lines* disk, Lines* out, Key** different) {
     }
 }
 
-static int writeSettings(SaveFile* f, const Lines* file) {
+static int writeText(FILE* f, const char* text) {
+    return fputs(text, f) != EOF;
+}
+
+static int writeSettings(FILE* f, const Lines* file) {
     if (file->marked && !writeText(f, byteOrderMark)) return 0;
     for (int i = 0; i < file->count; i++) {
         const Line* l = &file->lines[i];
@@ -1025,30 +1002,24 @@ static int writeSettings(SaveFile* f, const Lines* file) {
 }
 
 static int replaceFile(const char* path, int mode, const Lines* file) {
-    char* tmp = join(path, ".tmp");
-#ifdef _WIN32
-    (void)mode;
-    SDL_IOStream* f = SDL_IOFromFile(tmp, "wb");
-#else
-    FILE* f = openTemp(tmp, mode);
-#endif
+    size_t size = strlen(path) + WRITE_SUFFIX;
+    char* tmp = need(malloc(size));
+    /* Only a first save takes its mode from the umask. */
+    FILE* f = writeStage(path, tmp, size, mode < 0 ? 0666 : 0);
     int ok = 0;
     if (f != NULL) {
         ok = writeSettings(f, file);
-#ifdef _WIN32
-        if (!SDL_CloseIO(f)) ok = 0;
-#else
+#ifndef _WIN32
         if (ok) ok = finishTemp(f, mode);
-        if (fclose(f) != 0) ok = 0;
 #endif
-        /* Replace the file in one step, so a crash never leaves half of it. */
-        if (!ok || !SDL_RenamePath(tmp, path)) {
+        if (!writeFlushClose(f)) ok = 0;
+        if (!ok || !writeReplace(tmp, path)) {
             fprintf(stderr, "settings: cannot replace %s\n", st.path);
-            SDL_RemovePath(tmp);
+            writeRemoveStage(tmp);
             ok = 0;
         }
     } else {
-        fprintf(stderr, "settings: cannot write %s.tmp\n", st.path);
+        fprintf(stderr, "settings: cannot write %s\n", st.path);
     }
     free(tmp);
     return ok;
@@ -1075,9 +1046,24 @@ int settingsSave(void) {
         st.saveFailed = 1;
         return 0;
     }
+    /* Lock beside the resolved file so links share the same lock. A
+     * concurrent first save may have made the file while we waited. */
+    WriteLock lock;
+    char* sibling = join(path, ".lock");
+    /* A custom name may have room for .tmp but not .lock. In that
+     * case share the folder's ordinary settings lock. */
+    size_t at = writeFolderLength(path);
+    if (strlen(sibling + at) > 255) strcpy(sibling + at, "settings.ini.lock");
+    int locked = writeLock(&lock, sibling, 1);
+    free(sibling);
+    char* now = locked ? saveTarget(&mode) : NULL;
+    int same = now != NULL && strcmp(now, path) == 0;
+    free(now);
     Key* different = NULL;
     int ok = 0;
-    if (mode < 0) {
+    if (!same) {
+        fprintf(stderr, "settings: cannot lock %s\n", st.path);
+    } else if (mode < 0) {
         ok = replaceFile(path, mode, &st.live);
     } else {
         Lines disk = {0}, merged = {0};
@@ -1094,6 +1080,7 @@ int settingsSave(void) {
         for (int i = 0; i < disk.count; i++) freeLine(&disk.lines[i]);
         free(disk.lines);
     }
+    if (locked) writeUnlock(lock);
     free(path);
     if (!ok) {
         discardKeys(&different, NULL);

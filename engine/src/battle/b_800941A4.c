@@ -1136,7 +1136,7 @@ s16 computeBattleDamageSub1(void) {
         }
         break;
     }
-    if (startBattleAttackAnimationVar2 < 3) {
+    if (startBattleAttackAnimationVar2 < 3 || pcVersusPartyRules(startBattleAttackAnimationVar2)) {
         if (battleGetSlotStatusSub_currentBattleEntity->m0_base.m56_battleCommandLoadout == 7) {
             applyPinchAndCriticalBonus(&damage);
         }
@@ -1542,6 +1542,21 @@ void battleStartPartyFixups(void) {
             }
             if (battleGetSlotStatusSub_currentBattleEntityGear->m98_agility > 16) {
                 battleGetSlotStatusSub_currentBattleEntityGear->m98_agility = 16;
+            }
+        }
+    }
+    /* mirror.c already saved player 2's masks. Keep the current entity pointers on player 1. */
+    for (i = 3; i < 6; i++) {
+        if (pcVersusMirrorSlot(i)) {
+            GameStateGear* gear = &pBattleEntities->m0_entities[i].mA4_gear;
+            for (j = 0; j < 4; j++) {
+                if (battleEntities.m6028_terrainAgility[j] != 0) {
+                    gear->m98_agility -= battleEntities.m6028_terrainAgility[j];
+                    gear->m98_agility += gear->m50_terrainAgility[j];
+                }
+            }
+            if (gear->m98_agility > 16) {
+                gear->m98_agility = 16;
             }
         }
     }
@@ -2751,8 +2766,11 @@ void applyPinchAndCriticalBonus(u16* damage) {
     s32 mul;
     u16 bits;
 
+    /* Only actual teammates can add to Chu-Chu's bonus in a mixed team. */
+    u8 first = pcVersusPartyRules(startBattleAttackAnimationVar2) ? 3 : 0;
     count = 0;
-    for (i = 0; i < 3; i++) {
+    for (i = first; i < first + 3; i++) {
+        if (first && !pcVersusMirrorSlot(i)) continue;
         e = &pBattleEntities->m0_entities[i];
         gear = &e->mA4_gear;
         if (e->m0_base.m56_battleCommandLoadout == 0) {

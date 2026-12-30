@@ -37,10 +37,16 @@ TOOLS = ROOT / "tools"
 MATCHING = "ninja check_bss busywait uninit scratchpad hostcheck declcheck heapsizes argorder cuttables xmodcheck"
 FORK = "fork-drift fork-verify"
 PROGRAMS = "port-tests port-jp both-engines statevars payload tailcheck stubcheck"
-STATES = "state-compat state-schema-tests state-compat-tests statecanon-tests state-runner"
+STATES = "state-sweep state-compat state-schema-tests state-compat-tests statecanon-tests state-runner"
+WINDOWS_BUILD = r"port/(CMakeLists\.txt|cmake/|src/.*\.cmake)|tools/(build_windows\.sh|windows_syntax\.py|pc_sources\.py)"
+WINDOWS_SOURCE = r"port/src/(?!.*/test/).*\.(c|cpp)$"
+WINDOWS_HEADER = r"((engine/)?include|port/(src|third_party))/(?!.*/test/).*\.(h|hh|hpp|hxx|inc|inl)$"
 # (path from the repository's root, the gates): every rule that matches counts. A file with none is "everything".
 RULES = [
     (r"(src|include)/", f"{MATCHING} {FORK} darwin-plans envcheck l10n {PROGRAMS}"),
+    (r"(engine/)?(src|include)/(battle\w*/|main/(battle|sprite|pad|game_state)|pc_(pad|gear_cost|pwbattle)\.)|"
+     r"config/jp/(symbols/)?battle|port/src/extras/(battle[._]|shell\.)|"
+     r"port/src/(game/battle/|system/(pad|sweeplog|battlespeed|settings|quit_at)\.|cd/drive\.)", "jp-fights"),
     (r"include/|port/src/game/", "hostcheck-game hostcheck-enhanced declcheck-game declcheck-enhanced enhanced-jp"),
     (r"config/", f"ninja check_bss cuttables xmodcheck modsig {PROGRAMS}"),
     (r"asm/", f"ninja check_bss cuttables xmodcheck {PROGRAMS}"),
@@ -49,11 +55,15 @@ RULES = [
     (r"port/src/(?!.*/test/|ui/lang/|update/)", f"envcheck l10n scratchpad busywait {PROGRAMS}"),
     (r"port/src/ui/lang/", "l10n port-tests"),
     (r"port/src/.*/test/", "envcheck port-tests"),
+    (WINDOWS_BUILD, "windows-syntax"),
+    (WINDOWS_SOURCE, "windows-syntax"),
+    (WINDOWS_HEADER, "windows-syntax"),
     (r"port/src/game/(field|battle)/|port/src/system/test/macos_modules/", "darwin-plans darwin-link"),
     (r"port/src/system/(memory\.c|savestate\.h|portmodules\.h)$|tools/darwin/sdk/", "darwin-link"),
     (r"port/src/update/", "envcheck l10n port-tests updater statevars-updater payload-updater"),
     (r"port/src/ui/updates\.cpp", "updater statevars-updater payload-updater"),
     (r"port/src/(system/(state|savestate)|game/main/state)", STATES),
+    (r"port/src/(system|ui)/(gametext|secondtext|options)|include/pc_gametext", "state-sweep"),
     (r"port/(src/.*\.cmake|CMakeLists\.txt|cmake/)",
      f"port-runner engine-part-tests both-engines-config-jp enhanced-jp updater deb-package {PROGRAMS}"),
     (r"port/(tests\.d/|tests\.txt)", "port-runner port-tests"),

@@ -118,7 +118,7 @@ int pcGameplayEquipPages(void) {
 }
 
 void pcGameplaySetEquipPages(int enabled) {
-    settingsDescribe("equip_pages", "L1 and R1 page through open equipment lists. Off by default and always off online.");
+    settingsDescribe("equip_pages", "L1 and R1 page through lists on the Equip screens and in shops. Off by default and always off online.");
     settingsSetInt("equip_pages", enabled != 0);
     settingsSave();
 }

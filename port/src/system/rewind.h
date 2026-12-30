@@ -3,11 +3,13 @@
 
 /*
  * Rewind (rewind.c): the last seconds of play kept as reverse deltas of
- * save-state captures; hold R (F10 when R plays a PS1 button) or Select+L2 on
- * a gamepad to go back. Off by default (settings.ini rewind=1, F1 > Save
- * states).
+ * save-state captures. Hold the first free key of R and End, or Select+L2
+ * on a gamepad, to go back. Off by default (settings.ini rewind=1, F1 >
+ * Save states).
  */
 
+#include <SDL3/SDL_scancode.h>
+#include <stdbool.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -23,6 +25,9 @@ typedef struct {
 
 int rewindEnabled(void);
 int rewindWaitsForSelect(void); /* Select+L2 is available here */
+SDL_Scancode rewindKey(void); /* SDL_SCANCODE_UNKNOWN when only Select+L2 is available */
+/* Sample on key events and at the park. A modifier cancels this press until key-up. */
+int rewindKeyHeld(const bool* keys);
 void rewindShutdown(void); /* join the packing worker before SDL_Quit */
 void rewindStats(RewindStats* out);
 void rewindSetOn(int on);

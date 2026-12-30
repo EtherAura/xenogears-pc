@@ -1,4 +1,5 @@
 #include "entity_names.h"
+#include "battling_gears.h"
 #include "field_assets.h"
 #include "field_locations.h"
 #include "viewer.h"
@@ -63,21 +64,11 @@ EntityNames::EntityNames(XgDisc* d) : disc(d), region(tablesRegionOf(d)), defaul
         spriteFiles.push_back(dword(loader, table + 8 * i));
         specialFiles.push_back(dword(loader, table + 8 * i + 4));
     }
-    auto battling = read(d, 1, 0x0D, true);
-    unsigned base = region == 'U' ? 0x8006FAF0 : 0x8006F180;
-    table = (region == 'U' ? 0x80091964 : 0x80090FA0) - base;
-    auto ascii = [&](unsigned p) -> std::string {
-        if (p < base || p - base >= battling.size()) return {};
-        size_t at = p - base, end = at;
-        while (end < battling.size() && end - at < 80 && battling[end] >= 32 && battling[end] < 127) ++end;
-        return end < battling.size() && battling[end] == 0 ? std::string(battling.begin() + at, battling.begin() + end) : "";
-    };
-    fighters.resize(49); fighterCodes.resize(49);
-    for (int i = 0; i < 49 && table + 12 * (i + 1) <= battling.size(); i++) {
-        int id = dword(battling, table + 12 * i);
-        if (id < 0 || id >= 49) continue;
-        fighters[id] = ascii(dword(battling, table + 12 * i + 8));
-        fighterCodes[id] = ascii(dword(battling, table + 12 * i + 4));
+    XgBattlingGear gears[49];
+    int count = xgBattlingGearNames(d, gears);
+    for (int i = 0; i < count; i++) {
+        fighters.emplace_back(gears[i].name);
+        fighterCodes.emplace_back(gears[i].model);
     }
 }
 std::string EntityNames::party(int id) const {

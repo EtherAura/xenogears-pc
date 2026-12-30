@@ -1196,10 +1196,9 @@ msgstr "Ещё не встречен."
 
 #: port/src/extras/bestiary.cpp
 msgid ""
-"Only a story event brings it. Its fight cannot be played on its own yet."
+"Only a story event brings it. Its fight cannot be played on its own."
 msgstr ""
-"Он появляется только в сюжетном событии. Отдельно сыграть этот бой пока "
-"нельзя."
+"Он появляется только в сюжетном событии. Сыграть этот бой отдельно нельзя."
 
 #: port/src/extras/bestiary.cpp
 msgid "Load your game first: its party fights."
@@ -1213,6 +1212,10 @@ msgstr "В Гирах"
 #, c-format
 msgid "Against: %s"
 msgstr "Против: %s"
+
+#: port/src/extras/bestiary.cpp
+msgid "Without the story's scenes."
+msgstr "Без сюжетных сцен."
 
 #: port/src/extras/bestiary.cpp
 msgid "Nobody in your party has a Gear: you fight on foot."
@@ -5578,6 +5581,16 @@ msgstr "Этот состав нельзя просмотреть с текущ�
 #: port/src/ui/arena.cpp
 msgid "Stage"
 msgstr "Поле боя"
+
+#: port/src/ui/arena.cpp
+msgid "Equal party rules"
+msgstr "Равные правила для отрядов"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Give Player 2's party the same attack bonuses as Player 1's. Called Gears "
+"take free spots and fallen allies keep theirs. Leave off for older replays."
+msgstr "Отряд игрока 2 получает те же бонусы к атаке, что и отряд игрока 1. Вызванные Гиры занимают свободные места, а павшие союзники сохраняют свои. Для старых повторов оставьте эту настройку выключенной."
 
 #: port/src/ui/arena.cpp
 msgid "Start in Gear"
@@ -12146,12 +12159,20 @@ msgstr "Снаряжение по страницам"
 
 #: port/src/ui/options.cpp
 msgid ""
-"On the Equip screens, L1 and R1 move a page at a time through the open "
-"list, as in the item list. Off: the original, one line at a time."
+"On the Equip screens and in shops, L1 and R1 move a page at a time through "
+"a list, as in the item list. Off: the original, one line at a time."
 msgstr ""
-"На экранах снаряжения кнопки L1 и R1 перелистывают открытый список по "
-"страницам, как в списке предметов. Если отключить эту настройку, список "
-"прокручивается по одной строке, как в оригинале."
+"На экранах снаряжения и в магазинах кнопки L1 и R1 перелистывают список "
+"по страницам, как в списке предметов. Если отключить эту настройку, "
+"список прокручивается по одной строке, как в оригинале."
+
+#~ msgid ""
+#~ "On the Equip screens, L1 and R1 move a page at a time through the open "
+#~ "list, as in the item list. Off: the original, one line at a time."
+#~ msgstr ""
+#~ "На экранах снаряжения кнопки L1 и R1 перелистывают открытый список по "
+#~ "страницам, как в списке предметов. Если отключить эту настройку, список "
+#~ "прокручивается по одной строке, как в оригинале."
 
 #: port/src/ui/options.cpp
 msgid "Comfort buttons"
@@ -14191,10 +14212,10 @@ msgstr "Слот %d нельзя загрузить: %s."
 
 #: port/src/ui/states.cpp
 msgid ""
-"Hold R (F10 when R plays a button) or Select+L2 on a gamepad to go back; "
+"Hold R (End when R plays a button) or Select+L2 on a gamepad to go back; "
 "let go to play on from there."
 msgstr ""
-"Удерживайте R (F10, если R назначена на кнопку) или Select+L2 на геймпаде, "
+"Удерживайте R (End, если R назначена на кнопку) или Select+L2 на геймпаде, "
 "чтобы перемотать назад; отпустите, чтобы продолжить игру с этого момента."
 
 #: port/src/ui/states.cpp
@@ -15687,8 +15708,11 @@ msgstr ""
 "бонусного режима"
 
 #: port/src/ui/states.cpp
-msgid "Save states are off in the Debug menu"
-msgstr "Сохранённые состояния отключены в меню отладки"
+msgid "In the Debug menu, you can only load a slot"
+msgstr "В меню отладки можно только загрузить состояние из слота"
+
+msgid "Loading leaves the Debug menu and cannot be undone."
+msgstr "Загрузка завершит сеанс отладки. Отменить эту загрузку нельзя."
 
 #: port/src/ui/states.cpp
 msgid "Save states need the game on its own stack (not in this build)"
@@ -16692,6 +16716,26 @@ msgstr "Невозможно отменить загрузку"
 #: port/src/system/savestate.c
 msgid "Cannot load the state"
 msgstr "Невозможно загрузить состояние"
+
+#: port/src/system/start.h
+msgid "Another start is already waiting."
+msgstr "Другой запуск уже ожидает выполнения."
+
+#: port/src/system/loadsave.c
+msgid "This save is damaged."
+msgstr "Это сохранение повреждено."
+
+#: port/src/system/loadsave.c
+msgid "Disc 1 is not set up."
+msgstr "Диск 1 не настроен."
+
+#: port/src/system/loadsave.c
+msgid "Disc 2 is not set up."
+msgstr "Диск 2 не настроен."
+
+#: port/src/system/loadsave.c
+msgid "Could not load this save"
+msgstr "Не удалось загрузить это сохранение"
 
 #: port/src/system/savestate.c
 msgid "The file is damaged"
@@ -18995,6 +19039,10 @@ msgid "Rounded"
 msgstr "Скруглённый"
 
 #: port/src/ui/photo_look.cpp
+msgid "Set by TV shader"
+msgstr "Задаёт ТВ-шейдер"
+
+#: port/src/ui/photo_look.cpp
 msgid "As in your settings"
 msgstr "Как в настройках"
 
@@ -19097,6 +19145,10 @@ msgid "Game window"
 msgstr "Окно игры"
 
 #: port/src/ui/photo_frame.cpp
+msgid "Already wide enough"
+msgstr "Кадр уже достаточно широк"
+
+#: port/src/ui/photo_frame.cpp
 msgctxt "photo"
 msgid "%s, %s"
 msgstr "%s, %s"
@@ -19117,6 +19169,10 @@ msgstr "Время игры"
 #: port/src/ui/photo_frame.cpp
 msgid "My own line"
 msgstr "Своя строка"
+
+#: port/src/ui/photo_frame.cpp
+msgid "These characters cannot be shown."
+msgstr "Эти символы нельзя отобразить."
 
 #: port/src/ui/photo_frame.cpp
 msgid "A keyboard is needed; a phone shows its own."

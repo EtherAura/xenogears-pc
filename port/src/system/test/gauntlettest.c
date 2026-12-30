@@ -1,7 +1,7 @@
 /* Gauntlets: the plan, settings and records (port/src/system/gauntlet.c) and
  * the game's side (port/src/game/main/gauntlet.c) with synthetic game state:
  * the parties, the skips, the chain from fight to fight, a retry, the run's
- * end putting everything back, the recoveries and the items carried. */
+ * end putting everything back, the recoveries, items and loaded rounds. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -255,6 +255,49 @@ static int autostart(void) {
     CHECK(pcGauntletFight(1, NULL, NULL, NULL) < 0);
     CHECK(pcGauntletOver(0x40, 0, 0, 0) && pcGauntletBattleEnd() == 1 && !resume);
     CHECK(pcGauntletState() == PC_GAUNTLET_IDLE && scans == 1);
+    return 0;
+}
+
+/* Compare every byte of the standalone fight and the gauntlet's setup.
+ * Only the gauntlet adds the flag that skips the rewards window. */
+static int standalone(void) {
+    static const struct {
+        u8 set, flags, event, first, expectedFlags, rankar;
+    } cases[] = {
+        {12, 0xC1, 4, 0x80, 0xC1, 0},
+        {11, 0x90, 4, 0x80, 0x80, 0}, /* the right set and event number, no event flag */
+        {12, 0xB8, 4, 0x80, 0x88, 0},
+        {11, 0xA0, 3, 0x80, 0x80, 0},
+        {11, 0xA0, 4, 0x81, 0x80, 0},
+        {11, 0xA0, 4, 0x80, 0x80, 1},
+        {11, 0xF7, 4, 0x80, 0xC7, 1},
+    };
+    PcGauntletRoster roster;
+    pcGauntletRoster(&roster);
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        PcGauntletBoss b = bosses[0];
+        u8* cfg = b.table + 0x20 * b.config;
+        for (int j = 0; j < 0x20; j++) cfg[j] = (u8)(j + 1);
+        cfg[0] = cases[i].set;
+        cfg[1] = cases[i].flags;
+        cfg[3] = cases[i].event;
+        cfg[8] = cases[i].first;
+        u8 alone[0x20], want[0x20];
+        memcpy(alone, cfg, sizeof alone);
+        memcpy(want, cfg, sizeof want);
+        want[1] = cases[i].expectedFlags;
+        if (cases[i].rankar) {
+            want[8] = 0x84;
+            want[9] = want[10] = want[11] = 0xFF;
+        }
+        pcGauntletAlone(alone);
+        CHECK(!memcmp(alone, want, sizeof want));
+        CHECK(pcGauntletBegin("story", &b, (int[]){0}, 1, &roster) == 1 && pcGauntletStartBattle());
+        pcGauntletBattleSetup();
+        want[1] |= 0x08;
+        CHECK(!memcmp(battleConfigs + 0x20 * b.config, want, sizeof want));
+        CHECK(pcGauntletOver(0x40, 0, 0, 0) && pcGauntletBattleEnd() == 1);
+    }
     return 0;
 }
 
@@ -768,7 +811,10 @@ static int launchRecord(const char* dir, const char* records_) {
 
 /* Win the fight on hand: the next one is set up. */
 static int nextFight(u32 knockedOut) {
+    u8 ammo[sizeof gameState.m22B8_ammoCounts];
+    memcpy(ammo, gameState.m22B8_ammoCounts, sizeof ammo);
     CHECK(pcGauntletOver(1, 0, 0, knockedOut) == 1 && pcGauntletBattleEnd() == 2);
+    CHECK(!memcmp(gameState.m22B8_ammoCounts, ammo, sizeof ammo)); /* before fitting can change ammo ids */
     battleInitVar0 = 0;
     pcGauntletBattleSetup();
     return 0;
@@ -948,7 +994,11 @@ static int launchHeroes(const char* dir, const char* records_) {
     CHECK(gameStateAmmoByWeaponItem[0x33] == 19 && gameStateAmmoByWeaponItem[0x40] == 0);
     gameState.m1F90_inventory0Counts[1] = 0;
     gameState.m2026_inventory0Ids[1] = 0;
-    if (nextFight(0) || nextFight(0)) return 1;
+    gameState.m1D38_inventory1Counts[0]--; /* reload from a spare box */
+    gameStateAmmoByWeaponItem[0x33] = 94;
+    if (nextFight(0)) return 1;
+    CHECK(rounds(0, 0x32, 3) && gameStateAmmoByWeaponItem[0x32] == 94);
+    if (nextFight(0)) return 1;
     CHECK(item(1, 6, 0)); /* used up, even if the battle cleared its id */
     pcGauntletLeave();
     kept = resume = 0;
@@ -1026,14 +1076,25 @@ static int followingBosses(const char* dir, const char* records_) {
         restart = 0;
         world();
         CHECK(pcGauntletStartState() && !strcmp(pcGauntletPlainName(pcGauntletName(), &marked), name) && marked == on);
+        gameStateAmmoByWeaponItem[0x33] = 8;
+        GameState before = gameState;
         for (int i = 0; i < 4; i++) {
             pcGauntletBattleSetup();
             CHECK(follows(on && i != 2 ? 10 + (i < 3 ? 10 * i : 47) : 0, i & 1 ? "\4\2\377" : "\4\2\7", i & 1, &ask));
             CHECK(pcGauntletFightLevel(i) == 0 && gameState.m26C_party[7].m62_Level == 60); /* the heroes stay */
+            if (i == 0) {
+                gameState.m1D38_inventory1Counts[0]--;
+                gameStateAmmoByWeaponItem[0x33] = 91; /* loaded a spare box on foot */
+            } else {
+                CHECK(rounds(0, 0x33, 8) && gameStateAmmoByWeaponItem[0x33] == 91);
+            }
+            if (i == 1) gameStateAmmoByGearItem[0x34] = 0;
+            if (i >= 2) CHECK(gameStateAmmoByGearItem[0x34] == 0);
             clock_ += 100 - 10 * on;
             CHECK(pcGauntletOver(1, 0, 0, 0) && pcGauntletBattleEnd() == (i < 3 ? 2 : 1));
             battleInitVar0 = 0;
         }
+        CHECK(!memcmp(&gameState, &before, sizeof before));
         CHECK(follows(0, NULL, 0, NULL));
         kept = resume = 0;
         pcGauntletVBlank();
@@ -1045,8 +1106,14 @@ static int followingBosses(const char* dir, const char* records_) {
         restart = 0;
         world();
         CHECK(pcGauntletStartState() && !strcmp(pcGauntletPlainName(pcGauntletName(), &marked), "saved-story") && marked == on);
+        gameStateAmmoByWeaponItem[0x32] = 60;
+        gameStateAmmoByWeaponItem[0x40] = 7;
         pcGauntletBattleSetup();
         CHECK(follows(on ? 10 : 0, "\4\377\377", 0, NULL));
+        gameStateAmmoByWeaponItem[0x32] = 12;
+        gameStateAmmoByWeaponItem[0x40] = 98;
+        if (nextFight(0)) return 1;
+        CHECK(gameStateAmmoByWeaponItem[0x32] == 12 && gameStateAmmoByWeaponItem[0x40] == 98);
         clock_ += 100;
         pcGauntletLeave();
         kept = resume = 0;
@@ -1306,7 +1373,7 @@ int main(int argc, char** argv) {
         boss(2, 1, 24, 15, 0, 0x12);
         boss(3, 2, 654, 12, 1, 0x13);
         world();
-        if (autostart() || plan()) return 1;
+        if (autostart() || standalone() || plan()) return 1;
         for (int k = 0; k < PC_GAUNTLET_RECOVERIES; k++) {
             if (run(k)) return 1;
         }

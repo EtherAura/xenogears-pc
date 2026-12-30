@@ -487,6 +487,8 @@ static void localOnlyFiles(const char* base) {
         "states/US/schemas/0123456789abcdef.xgschema.mac",
         "states/US/slot1.xgs.tmp",
         "states/US/slot1.xgs.new",
+        "states/US/slots.lock",
+        "settings.ini.lock",
     };
     Case c;
     char path[1300], why[1200] = "";
@@ -518,7 +520,12 @@ static void localOnlyFiles(const char* base) {
     put(path, "own-key-bytes", 13);
     snprintf(path, sizeof path, "%s/states/US/schemas/a.xgschema.mac", dest);
     put(path, "own-mac-bytes", 13);
+    snprintf(path, sizeof path, "%s/states/US/slots.lock", dest);
+    put(path, "held", 4);
+    snprintf(path, sizeof path, "%s/settings.ini.lock", dest);
+    put(path, "busy", 4);
     static const char* const mixedCases[][4] = {
+        {"settings.ini", "settings.ini.lock", "states/US/slots.lock", "other.INI.LOCK"},
         {"settings.ini", "state.key", "STATE.KEY", "states/US/schemas/a.xgschema.mac"},
         {"settings.ini", "devices", "Devices", "states/US/schemas/b.xgschema.MAC"},
         {"settings.ini", "states-own", "pending-load.bin", "PENDING-LOAD"},
@@ -532,6 +539,9 @@ static void localOnlyFiles(const char* base) {
     }
     CHECK(holds(dest, "settings.ini", "speedup=0\n"));
     CHECK(holds(dest, "state.key", "own-key-bytes"));
+    CHECK(holds(dest, "settings.ini.lock", "busy"));
+    CHECK(holds(dest, "states/US/slots.lock", "held"));
+    CHECK(!there(dest, "other.INI.LOCK"));
     CHECK(holds(dest, "states/US/schemas/a.xgschema.mac", "own-mac-bytes"));
     CHECK(!there(dest, "STATE.KEY"));
     CHECK(!there(dest, "devices"));

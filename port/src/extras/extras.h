@@ -76,6 +76,9 @@ void extrasRequestClose(void);
  * End before resuming the game's SPU, or shutting down the audio device. */
 void extrasJukeboxTick(void);
 void extrasJukeboxEnd(void);
+/* A volume slider moved (0 music, 1 effect, 2 voice, 3 movie). Its sample
+ * shares the tick and end above. Pass -1 to silence it immediately. */
+void extrasVolumeSample(int kind, int percent);
 /* The jukebox's scores for a picker elsewhere (the Battle arena's battle
  * music): how many (the library made from the discs at the first call);
  * each one's title (the chosen OST title language's, else the score's own

@@ -13,6 +13,8 @@
 #include "extras/bookmarks.h"
 #include "extras/picker.h"
 #include "extras/viewer.h"
+#include "system/start.h"
+#include "pc_host.h"
 #endif
 #ifdef XG_UI_SEARCH_JUKEBOX
 #include "extras/jukebox.cpp"
@@ -914,7 +916,7 @@ std::string stateBytes(int slot) {
 // A made-up state of no build's: its slot is filled, and cannot be loaded. room: the field it was made in (-1: none).
 // own: this build's, which the slot list takes for one that loads. mode: when outside a field.
 bool writeState(const std::string& path, int number, const char* region, int engine, int disc, int room = -1,
-                bool own = false, int mode = 0) {
+                bool own = false, int mode = 0, const StateAbout* about = nullptr) {
     uint8_t body[512];
     memset(body, number, sizeof body);
     StateHeader h{};
@@ -929,9 +931,12 @@ bool writeState(const std::string& path, int number, const char* region, int eng
     h.bodySize = sizeof body;
     h.bodyHash = stateHash(body, sizeof body, 0);
     char why[256] = "";
-    const bool written = stateFileWrite(path.c_str(), &h, nullptr, body, why, sizeof why) != 0;
-    if (!written) printf("  %s: %s\n", path.c_str(), why);
-    return written;
+    StateSlotWrite slot{};
+    if (!stateFileWriteSlot(path.c_str(), &h, nullptr, body, nullptr, nullptr, nullptr, &slot, why, sizeof why)) {
+        printf("  %s: %s\n", path.c_str(), why);
+        return false;
+    }
+    return !about || stateAboutWrite(stateDir(), path.c_str(), stateAboutKey(slot.header), about);
 }
 
 bool writeState(int slot) {
@@ -961,7 +966,8 @@ std::string oneLine(const std::string& text) {
 }
 
 // One frame of the menu, and the text it drew.
-std::string menuText(SDL_Window* window) {
+template <typename Draw>
+std::string menuText(SDL_Window* window, Draw draw) {
     ImGuiContextHook logHook{};
     logHook.Type = ImGuiContextHookType_NewFramePost;
     logHook.Callback = [](ImGuiContext* context, ImGuiContextHook*) {
@@ -969,11 +975,15 @@ std::string menuText(SDL_Window* window) {
         context->LogWindow = nullptr; // Keep the buffer through the end of the frame.
     };
     const ImGuiID hookId = ImGui::AddContextHook(GImGui, &logHook);
-    menu::searchTestToggleFrame(window);
+    draw(window);
     ImGui::RemoveContextHook(GImGui, hookId);
     const std::string log = GImGui->LogBuffer.c_str();
     ImGui::LogFinish();
     return log;
+}
+
+std::string menuText(SDL_Window* window) {
+    return menuText(window, menu::searchTestToggleFrame);
 }
 
 // The text without its spaces and line ends: a box breaks its lines where they are full.
@@ -1101,8 +1111,7 @@ void checkStateDescriptions() {
                         const std::string& extra, int fieldRoom = 1) {
             page.close();
             const int room = mode == 1 ? fieldRoom : -1;
-            expect(writeState(path, 3, here, engineThis(), disc, room, true, mode) &&
-                       (!about || stateAboutWrite(stateDir(), path.c_str(), about)),
+            expect(writeState(path, 3, here, engineThis(), disc, room, true, mode, about),
                    "write slot 3 and its optional description");
             page.reopen();
             for (int n = 0; n < 3; ++n) page.draw();
@@ -1175,8 +1184,7 @@ void checkStateDescriptions() {
             stateStoryName = [](int step) { return step == 209 ? "Into Solaris" : ""; };
             const StateAbout solaris{451, 209, {0, 2, 1}, {63, 62, 61}};
             page.close();
-            expect(writeState(path, 3, here, engineThis(), disc, 451, true, 1) &&
-                       stateAboutWrite(stateDir(), path.c_str(), &solaris),
+            expect(writeState(path, 3, here, engineThis(), disc, 451, true, 1, &solaris),
                    "write slot 3 for 100% three-line description check");
             page.reopen();
             for (int n = 0; n < 3; ++n) page.draw();
@@ -1378,6 +1386,26 @@ void checkOtherVersionsStates() {
 // What the Save states page was doing when the menu closed is over when it opens again.
 void checkStatesReopen() {
     using namespace menu;
+#ifdef XG_UI_SEARCH_EXTRAS
+    withStatesPage(1, [](StatesPage& page) {
+        page.close();
+        expect(portRequestDebugMenu(), "queue the Debug menu");
+        portStartPrepare();
+        expect(portTakeDebugMenu() && portDebugMenuActive(), "enter the Debug menu");
+        page.reopen();
+        for (int i = 0; i < 3; ++i) page.draw();
+        const auto shown = page.text();
+        expect(!StatesPage::saysSave(shown, 4) && shown.find(tr("New save")) == std::string::npos &&
+                   shown.find(tr("Last load")) == std::string::npos && shown.find(tr("Last save")) == std::string::npos,
+               "the Debug menu offers neither saving nor Undo");
+        page.openBox();
+        page.confirm(); // This made-up slot cannot load. Back must be safe.
+        page.draw();
+        expect(!modalOpen("##stateask") && page.kept(3) && !stateBusy() && portDebugMenuActive(),
+               "confirm on an unusable slot leaves the Debug menu and its files alone");
+        portDebugMenuClear();
+    });
+#endif
     // Enter from the commands. With menu_reopen on, F1 deliberately restores
     // the old cursor, which need not be on the current F7/F8 slot.
     withStatesPage(0, [](StatesPage& page) {
@@ -1468,9 +1496,24 @@ void checkStatesReopen() {
     }
 }
 
+#ifdef XG_UI_SEARCH_SHADER_PROBE
+// The engines as the menu sees them (the __wrap_ functions below): no test starts another program.
+struct {
+    int running = -1;       // engineThis; -1: this build's own
+    bool alone = false;     // the other engine is not there (engineExecutable)
+    bool online = false;    // netplayActive
+    int restarts = 0, into; // engineRestart's calls, and the last one's engine
+} engines;
+#endif
+
 // System > Discs and BIOS > Setup: the question comes before the restart, Escape leaves it, and it is over when the
 // menu that closed over it opens again, on its page or (menu_reopen=0) on the commands.
 void checkSetupQuestion() {
+#ifdef XG_UI_SEARCH_SHADER_PROBE
+    // This test target can be built before the executable that Setup would restart.
+    const auto savedEngines = engines;
+    engines.running = ENGINE_ORIGINAL;
+#endif
     for (int reopen : {1, 0}) {
         withMenuWindow([&](SDL_Window* window) {
             using namespace menu;
@@ -1522,6 +1565,9 @@ void checkSetupQuestion() {
             else settingsUnset("menu_reopen");
         });
     }
+#ifdef XG_UI_SEARCH_SHADER_PROBE
+    engines = savedEngines;
+#endif
 }
 
 // Unique suffix for scratch folders (PID + monotonic counter, never clock-only).
@@ -3012,7 +3058,9 @@ void checkRowBoxes() {
             {SYSTEM, "Discs and BIOS", "System > Discs and BIOS", {"Current disc", "Other disc", "BIOS (kanji)"}, true, false},
             {SYSTEM, "This menu", "System > This menu", {"Settings file"}, false, false},
             {AUDIO, "Sound", "Audio > Sound", {"Output"}, false, false},
+#ifndef VERSION_JP
             {AUDIO, "Japanese audio", "Audio > Japanese audio", {"Japanese Disc 1", "Japanese Disc 2"}, true, false},
+#endif
             {GAMEPLAY, "60 Hz & motion", "Gameplay > 60 Hz & motion", {"60 Hz fields"}, false, false},
             {EFFECTS, "HD-2D preset", "Effects > HD-2D preset",
              {engineThis() == ENGINE_ORIGINAL ? "Engine" : "All effects"}, false, false},
@@ -6821,6 +6869,16 @@ void checkExtrasInput(const std::string& scratch) {
     auto returns = menu::opt::returnSubmenu;
     const bool entered = menu::opt::submenuEntered;
     checkExtrasTypingKeys(scratch);
+    withMenuWindow([](SDL_Window* window) {
+        expect(portRequestDebugMenu(), "queue a start before opening Extras");
+        extras::searchTestOpenExtras(window, "debug-menu");
+        const std::string text = menuText(window, extras::searchTestExtrasFrame);
+        expect(portDebugMenuPending() && text.find(tr(PORT_START_WAITING)) != std::string::npos,
+               "the Debug menu shows the waiting start and leaves it alone");
+        extras::searchTestCloseExtras(window, true);
+        portStartPrepare();
+        portDebugMenuClear();
+    });
     for (bool background : {false, true}) {
         withMenuGamepad("Extras stick fixture", [&](SDL_Window* window, SDL_Joystick* joystick) {
             expect(SDL_SetWindowSize(window, 480, 200), "give the Extras options a short pane");
@@ -6829,6 +6887,27 @@ void checkExtrasInput(const std::string& scratch) {
             extras::searchTestCloseExtras(window, true);
         }, SDL_GAMEPAD_AXIS_COUNT);
     }
+    withMenuWindow([](SDL_Window* window) {
+        const KeepSettings keep{"menu_font_scale"};
+        expect(SDL_SetWindowSize(window, 640, 480), "give Practice battle a small window");
+        for (int scale : {85, 100, 125, 150}) {
+            settingsSetInt("menu_font_scale", scale);
+            extras::searchTestOpenExtras(window, "versus-battle");
+            for (int i = 0; i < 3; ++i) extras::searchTestExtrasFrame(window);
+            ImGuiWindow* pane = GImGui->NavWindow;
+            expect(pane && pane->ParentWindow, "the Versus battle list has focus");
+            if (pane && pane->ParentWindow) {
+                // The untitled list starts one unit above the top of the submenu heading.
+                const float top = pane->Pos.y + skin::unit();
+                menu::opt::openCategory(menu::EXTRAS, "practice");
+                for (int i = 0; i < 3; ++i) extras::searchTestExtrasFrame(window);
+                expect(menu::opt::inSubmenu(menu::EXTRAS) && pane == GImGui->NavWindow &&
+                           pane->InnerClipRect.Min.y >= top + ImGui::GetFontSize(),
+                       "the scrolling rows start below the whole fixed heading");
+            }
+            extras::searchTestCloseExtras(window, true);
+        }
+    });
     withMenuGamepad("Extras Left fixture", checkExtrasLeft);
     withMenuGamepad("Extras picker fixture", [&](SDL_Window* window, SDL_Joystick* joystick) {
         checkExtrasPickerClose(window, joystick, scratch);
@@ -7039,13 +7118,6 @@ void checkHeroMenuResetQuestion() {
     });
 }
 
-// The engines as the menu sees them (the __wrap_ functions below): no test starts another program.
-struct {
-    int running = -1;       // engineThis; -1: this build's own
-    bool alone = false;     // the other engine is not there (engineExecutable)
-    bool online = false;    // netplayActive
-    int restarts = 0, into; // engineRestart's calls, and the last one's engine
-} engines;
 constexpr const char* ENGINE_CATEGORY = "Engine and updates"; // System's category that has the setting
 
 // F1 over a running game on the Original engine; settings and stubs as they were at the end.
@@ -7417,8 +7489,10 @@ void checkEngineNotes() {
         };
         const auto says = [&](const char* text) { return words(keys).find(text) != std::string::npos; };
         const char *engine = "Only the Enhanced engine has this", *restart = "Takes effect the next time the game starts.";
+#ifndef VERSION_JP
         const char* const voices = settingsGet("japanese_battle_voices");
         const auto voicesBefore = voices ? std::optional<std::string>(voices) : std::nullopt;
+#endif
         settingsSet("menu_mode", "advanced");
 
         openPage(keys, CAMERA, "camera\004View");
@@ -7433,11 +7507,13 @@ void checkEngineNotes() {
         // Engine now starts with its plain description after the restart and changed lines.
         inOrder({restart, "Changed from the default (Original)", "Original plays as the PlayStation did."},
                 "System > Engine says first when a change takes effect");
+#ifndef VERSION_JP
         settingsSet("japanese_battle_voices", "1");
         openPage(keys, AUDIO, "Japanese audio");
         // Battle voices now uses English / Japanese instead of Off / On.
         inOrder({restart, "Changed from the default (English)", "Uses your Japanese discs."}, "Battle voices says it first");
         expect(!says("Restart the game"), "and once");
+#endif
         openPage(keys, GAMEPLAY, "60 Hz & motion");
         int at = 0;
         for (const char* row : {"60 Hz fields", "20 and 15 fps rooms", "60 Hz world map", "60 Hz battles"}) {
@@ -7463,8 +7539,10 @@ void checkEngineNotes() {
         keys.tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // and to Wall transparency
         expect(says("Fade walls and scenery") && !says(engine), "Enhanced: a row of its own needs no such sentence");
 
+#ifndef VERSION_JP
         if (voicesBefore) settingsSet("japanese_battle_voices", voicesBefore->c_str());
         else settingsUnset("japanese_battle_voices");
+#endif
     });
 
     // Search shows its results so too, but its index leaves the sentences out: they are no setting's words.
@@ -10580,9 +10658,15 @@ void checkAudioLanguageWords() {
     opt::invalidateSearchIndex();
     for (const char* word : {"english", "japanese"}) {
         frame(SEARCH, word);
+#ifdef VERSION_JP
+        expect(!matched(AUDIO, "Japanese audio", "Battle voices") &&
+                   !matched(AUDIO, "Japanese audio", "Cutscene audio"),
+               (std::string("Audio language Search: ") + word + " leaves out the hidden Japanese audio page").c_str());
+#else
         expect(matched(AUDIO, "Japanese audio", "Battle voices") &&
                    matched(AUDIO, "Japanese audio", "Cutscene audio"),
                (std::string("Audio language Search: ") + word + " finds Battle voices and Cutscene audio").c_str());
+#endif
     }
 
     // Presets' review list shows English -> Japanese for Undub.
@@ -15616,18 +15700,29 @@ void checkHotkeysPage() {
             expect(has(boundHelp, "hold R2:") && !has(boundHelp, "T, R2") &&
                        has(boundHelp, "Press Select+Triangle to swap") && !has(boundHelp, "Ctrl+T"),
                    ("Second language help omits game-bound T (" + boundHelp + ")").c_str());
-            // When R is bound to a game button, rewind falls back to F10 (rewind.c).
+            // When R is bound to a game button, rewind falls back to End (rewindkey.c).
             padSetKey(r2, 0, SDL_SCANCODE_R);
             const std::string rewindFallbackText = drawCategoryText("In the game");
-            expect(has(rewindFallbackText, "| F10, Select+L2 | held: rewind") &&
-                       !has(rewindFallbackText, "| R, Select+L2 |"),
-                   ("Hotkeys > In the game shows F10 for rewind when R is bound to a game button (" +
+            expect(has(rewindFallbackText, "| End, Select+L2 | held: rewind") &&
+                       !has(rewindFallbackText, "| R, Select+L2 |") &&
+                       !has(rewindFallbackText, "| F10, Select+L2 |"),
+                   ("Hotkeys > In the game shows End for rewind when R is bound to a game button (" +
                     rewindFallbackText + ")")
+                       .c_str());
+            padSetKey(l2, 0, SDL_SCANCODE_END);
+            const std::string rewindPadOnlyText = drawCategoryText("In the game");
+            expect(has(rewindPadOnlyText, "| Select+L2 | held: rewind") &&
+                       !has(rewindPadOnlyText, "| R, Select+L2 |") &&
+                       !has(rewindPadOnlyText, "| End, Select+L2 |") &&
+                       !has(rewindPadOnlyText, "| F10, Select+L2 |"),
+                   ("Hotkeys > In the game shows only Select+L2 for rewind when R and End are bound (" +
+                    rewindPadOnlyText + ")")
                        .c_str());
             padSetKey(r2, 0, origR2);
             padSetKey(l2, 0, origL2);
             const std::string rewindDefaultText = drawCategoryText("In the game");
             expect(has(rewindDefaultText, "| R, Select+L2 | held: rewind") &&
+                       !has(rewindDefaultText, "| End, Select+L2 |") &&
                        !has(rewindDefaultText, "| F10, Select+L2 |"),
                    ("Hotkeys > In the game restores R for rewind when R is unbound (" + rewindDefaultText + ")")
                        .c_str());
@@ -15899,6 +15994,75 @@ void checkChangedList() {
     }
     expect(report.find("player") == std::string::npos, "a bug report's text holds no path or name of the player's");
     restore();
+}
+
+void checkRequestExtras() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const KeepSettings keep{"menu_mode", "menu_reopen"};
+        settingsSet("menu_mode", "full");
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        auto f1 = [&] {
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+            const int section = draw();
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+            expect(draw() == section, "F1 release leaves the menu as it was");
+            return section;
+        };
+        auto arena = [&] {
+            return draw() == EXTRAS && searchTestOpened() && searchTestExtrasTarget() == "battle-arena";
+        };
+
+        resetSearchTestMenu();
+        uiRequestExtras(nullptr);
+        uiRequestExtras("");
+        expect(draw() == -1 && !uiTextSwapBlocked(), "a missing Extras id queues nothing");
+#ifdef XG_UI_SEARCH_SHADER_PROBE
+        engines.online = true;
+        uiRequestExtras("battle-arena");
+        engines.online = false;
+        expect(draw() == -1 && !uiTextSwapBlocked(), "an online Extras request stays ignored after disconnect");
+#endif
+        for (int reopen : {1, 0}) {
+            settingsSetInt("menu_reopen", reopen);
+            resetSearchTestMenu();
+            expect(f1() == STATES && !searchTestOpened(), "F1 starts at the list");
+            showSetupSection(DISPLAY);
+            expect(draw() == DISPLAY && searchTestOpened(), "open the Display pane before the arena");
+            uiRequestExtras("gallery");
+            expect(draw() == DISPLAY && searchTestExtrasTarget().empty(), "an open menu ignores an Extras request");
+            expect(f1() == -1 && draw() == -1, "no ignored request opens after F1 closes the menu");
+
+            char id[] = "battle-arena";
+            uiRequestExtras(id);
+            id[0] = 'X';
+            expect(!uiIsOpen() && uiTextSwapBlocked() && arena(), "the next frame opens the copied arena id");
+            uiRequestExtras("gallery");
+            expect(arena(), "an open arena keeps its original target");
+            expect(f1() == -1 && !uiTextSwapBlocked(), "closing the requested page leaves no request");
+            expect(f1() == (reopen ? DISPLAY : STATES) && searchTestOpened() == (reopen != 0) &&
+                       searchTestExtrasTarget().empty(),
+                   reopen ? "F1 resumes Display after the arena" : "F1 returns to the list after the arena");
+            expect(f1() == -1, "close F1 before the next request");
+        }
+
+        settingsSetInt("menu_reopen", 1);
+        resetSearchTestMenu();
+        uiRequestExtras("battle-arena");
+        uiRequestBacklog();
+        expect(draw() == STATES && !searchTestOpened() && searchTestExtrasTarget().empty() &&
+                   ImGui::FindWindowByName("##backlog") != nullptr,
+               "the backlog opens first without the Extras target");
+        uiRequestBacklog();
+        expect(draw() == -1 && uiTextSwapBlocked(), "the request still waits when the backlog closes");
+        searchTestOpenAs(true, false, false);
+        expect(searchTestExtrasTarget().empty(), "setup leaves the waiting target alone");
+        searchTestOpenAs(false, false, true);
+        expect(searchTestExtrasTarget().empty(), "a question leaves the waiting target alone");
+        expect(arena(), "the next ordinary frame opens the waiting arena page");
+        expect(f1() == -1 && f1() == STATES && !searchTestOpened(), "a fresh F1 still starts at the list");
+        resetSearchTestMenu();
+    });
 }
 
 // F1 Search indexes Extras pages (in both Simple and Advanced, never under Only changed or online)
@@ -17323,6 +17487,7 @@ int main(int argc, char** argv) {
     checkSubtitlesOff();
     if (!movieOnly) {
         checkMenuReopen();
+        checkRequestExtras();
         checkOpenedOnce();
         checkStatePromptAndDevices();
         checkStateDelete();
@@ -17436,6 +17601,7 @@ int main(int argc, char** argv) {
     checkArrangement();
     checkCleanupEdges();
     checkMenuReopen();
+    checkRequestExtras();
     checkOpenedOnce();
     checkStatePromptAndDevices();
     checkStateDelete();

@@ -132,7 +132,8 @@ int photoSheetParts(const PhotoSheet* sheet, int drawing, uint16_t* vram, PhotoP
         /* The bend that stands when the drawing ends counts for the whole group. */
         const double turn = bends[part.group].turn * 6.283185307179586 / 4096, c = cos(turn), s = sin(turn);
         for (int k = 0; k < 3; k++) {
-            const double x = part.x[k], y = part.y[k];
+            /* The actor flips the local corners before the group's bend and translation. */
+            const double x = part.x[k], y = sheet->flipY ? -part.y[k] : part.y[k];
             part.x[k] = (float)(x * c - y * s + bends[part.group].x);
             part.y[k] = (float)(x * s + y * c + bends[part.group].y);
         }

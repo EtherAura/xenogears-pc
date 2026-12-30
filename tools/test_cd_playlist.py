@@ -187,9 +187,10 @@ def run_start_cases(work, exe):
     folder = work / "first start"
     folder.mkdir()
 
-    def start(*args, region="handoff", request="none", saved="", expected):
+    def start(*args, region="handoff", request="none", saved="", save="", expected):
         result = subprocess.run([str(exe), "start", region, request, str(saved), *map(str, args)],
-                                cwd=folder, timeout=10, capture_output=True, encoding="utf-8")
+                                cwd=folder, timeout=10, capture_output=True, encoding="utf-8",
+                                env=dict(os.environ, XG_LOAD_SAVE=save))
         assert result.returncode == 0, result
         rows = result.stdout.splitlines()
         assert rows == expected, (rows, expected)
@@ -217,6 +218,9 @@ def run_start_cases(work, exe):
     write_image(folder / "encore.bin", 2, "SLUS_006.69")
     start(expected=["US setup", us_start])
     start(request="new", saved=us, expected=["US saved setup_request_seen", "US setup", us_start])
+    start(region="US", saved=us, save="1.07", expected=[us_start])
+    start(region="US", saved=us, save="25:1.07", expected=[us_start])
+    start("--extras", us, region="US", expected=["extras", us_start])
     start("--netplay", "host", us, expected=[f"US connect {us}", us_start])
 
 

@@ -59,7 +59,8 @@ static int primAdds;
 void pcArenaLog(const char* fmt, ...) { (void)fmt; }
 unsigned int hwVSyncCount(void) { return 0; }
 static int versusMirror = 1;
-static int versusGears;
+static int versusGears, equalRules;
+int pcVersusPartyRulesSetting(void) { return equalRules; }
 int pcVersusMirror(void) { return versusMirror; }
 int pcVersusPartyMatch(void) { return 0; }
 static int rosterActive; /* a custom match is on */
@@ -309,6 +310,33 @@ int main(void) {
 
     D_800CCB04.m0_pCurrentBattleOT = ot;
     D_800CCB04.m30_battleOddOrEven = 0;
+
+    /* The match reads its rule once, including for a COM. Old states held
+     * 1 in mirrorOn. Loading that value cannot opt a match into new rules. */
+    pcVersusMirrorSetup();
+    mirrorChar[0] = 10;
+    CHECK(mirrorOn == 1 && pcVersusMirrorSlot(3) && !pcVersusPartyRules(3));
+    equalRules = 1;
+    CHECK(!pcVersusPartyRules(3));
+    pcVersusMirrorSetup();
+    mirrorChar[0] = 10;
+    equalRules = 0;
+    CHECK(pcVersusPartyRules(3) && !pcVersusPartyRules(4) && !pcVersusPartyRules(2));
+    partyOn = 1;
+    u32 equalHash = pcVersusPartyHash();
+    s32 saved = mirrorOn;
+    mirrorOn = 1;
+    equalRules = 1;
+    CHECK(pcVersusMirrorSlot(3) && !pcVersusPartyRules(3));
+    CHECK(pcVersusPartyHash() != equalHash);
+    mirrorOn = saved;
+    CHECK(pcVersusPartyRules(3) && pcVersusPartyHash() == equalHash);
+    versusMirror = 0;
+    pcVersusMirrorSetup();
+    mirrorChar[0] = 10;
+    CHECK(!pcVersusMirrorSlot(3) && !pcVersusPartyRules(3));
+    versusMirror = 1;
+    equalRules = 0;
 
     /* Out-of-range mirrorChar (>= 11) must be skipped by slot check, swapRows, buildNames, and saved portrait. */
     mirrorOn = 1;

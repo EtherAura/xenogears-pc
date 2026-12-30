@@ -450,7 +450,10 @@ void startDebugMenu() {
         st.leaving = true; // let setup show what is missing
         return;
     }
-    if (!portRequestDebugMenu()) return;
+    if (!portRequestDebugMenu()) {
+        if (portStartWaiting()) error(PORT_START_WAITING);
+        return;
+    }
     if (running) portRequestSoftReset();
     leaveIntoGame();
 }
@@ -458,6 +461,7 @@ void startDebugMenu() {
 bool openViewer(const char* id) {
     if (!strcmp(id, "debug-menu")) {
         if (netplayBusy()) error("Not in an online session's window.");
+        else if (portStartWaiting()) error(PORT_START_WAITING);
         else if (!cdSwapPath(0)) error("No disc image.");
         else if (stateKept()) error("Return to your game before starting another extra mode.");
         else if (stateBusy()) error("Please wait for the current save, load or mode change.");
@@ -2261,7 +2265,8 @@ bool beginPane(const char* id, ImVec2 min, ImVec2 max, const char* title, bool s
     if (title != nullptr) {
         // Over the rows (12 in: inner and the padding below), clear of the scroll bar on the frame's left edge.
         dl->AddText(ImVec2(min.x + 12 * u, min.y + 3 * u), ImGui::GetColorU32(ImGuiCol_Text), tr(title));
-        inner.y += 18 * u;
+        // The child clips its scrolling rows at this edge. Leave room for a full line even at the largest font.
+        inner.y += std::max(18.0f * u, skin::rowHeight());
     }
     ImGui::SetCursorScreenPos(inner);
     ImVec2 size(fmaxf(max.x - inner.x - 3 * u, 8), fmaxf(max.y - inner.y - 2 * u, 8));

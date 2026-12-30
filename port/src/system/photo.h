@@ -95,6 +95,7 @@ typedef struct {
     int layered;         /* the higher groups stand in front */
     const short* pages;  /* x and y of the pages where its texels are. NULL: from x on */
     const short* shared; /* and of those that all sheets share */
+    int flipY;           /* the actor turns every drawing upside down */
 } PhotoSheet;
 typedef struct {
     int id;
@@ -106,9 +107,11 @@ typedef struct {
     PhotoPoint feet, head;
 } PhotoFigure;
 
-/* The drawing side. Begin forgets the last picture's list. Add takes the
- * feet and head as the camera sees them (right, down, away) and leaves out
- * whoever is behind it or outside the picture. */
+/* The drawing side. Frame records the drawing before the sprite upload.
+ * Begin forgets the last picture's list. Add takes the feet and head as
+ * the camera sees them (right, down, away) and leaves out whoever is
+ * behind it or outside the picture. */
+void photoFigureFrame(int id, int drawing, int mirrored, int flipY);
 void photoFiguresBegin(const PhotoLens* lens);
 void photoFigureAdd(PhotoFigure figure, const double feet[3], const double head[3]);
 

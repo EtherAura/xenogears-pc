@@ -822,9 +822,10 @@ const char* l10nTextIn(const char* context, const char* english) {
 }
 Card cards[2]{};
 int stateAvailable(const char** why) {
-    if (!statesAvailable) *why = "Synthetic unavailable state";
+    if (!statesAvailable && why) *why = "Synthetic unavailable state";
     return statesAvailable;
 }
+int stateLoadAvailable(const char** why) { return stateAvailable(why); }
 int stateSelectedSlot() { return 1; }
 void rewindStats(RewindStats* stats) { *stats = {}; }
 int cardBusy(int) { return cardInUse; }

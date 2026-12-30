@@ -15,6 +15,7 @@ system/invariants.c * host the XG_INVARIANT_LOG file (tools/engine_diff.py): nev
 system/retailmem.c * host where the reads by PS1 address find their bytes, looked up again after a load (retailMemForget)
 system/ps1state.c * host the reader borrowing PS1 RAM during inspection
 system/ps1start.c * host a checked room start for one boot, discarded on a native load
+system/loadsave.c * host a checked card block for one boot, discarded on a native load
 system/achievements.c * host the achievements client, its worker thread and queued HTTP calls (never in a state)
 
 system/startnotes.c * host the start's notes on a new version and on how to open the settings
@@ -244,6 +245,7 @@ gpu/present.c * host presentation settings
 gpu/secondwindow.c * host the second window, renderer and last picture
 gpu/prim.c timCursor state
 gpu/shaderchain.c * host shader presets
+gpu/split.c * host comparison view and line position for this run
 gpu/texture.c * host decoded texture cache (reset on load)
 gpu/texture_dump.c * host texture dumps
 gpu/texture_filter.c * host settings
@@ -636,13 +638,16 @@ system/pad.c actuator state
 system/pad.c bind host devices, bindings, scripts (re-positioned on load)
 system/pad.c gamepads host devices, bindings, scripts (re-positioned on load)
 system/pad.c gamepadHeld host each pad's controller's buttons at the last vblank (the controller played last takes pad 1): live, never loaded
+system/pad.c gamepadPlayed host each controller's first press since connection, kept across loads
 system/pad.c heldAfterMenu host devices, bindings, scripts (re-positioned on load)
 system/pad.c heldForFight state wait for a release at the first battle frame
 system/pad.c heldForShortcuts host live buttons held across a fight intro, released with heldAfterMenu on load
 system/pad.c stickHistory host live left stick samples and release waits, cleared on load
 system/pad.c menuSquare host whether Select was held as port 1's Square went down: live, never loaded
 system/pad.c partyInput host port 1 since the last field frame, discarded on load
-system/pad.c keyboardPort derived set from the restored arena session on load
+system/pad.c keyboardPort derived from the arena session and the party's request each vblank
+system/pad.c arenaKeyboard host the arena's request for the keyboard on pad 2
+system/pad.c keysAtPortChange host live keys awaiting release after the keyboard changed ports
 system/pad.c padBuffer state
 system/pad.c padLength state
 system/pad.c padStarted state
@@ -672,6 +677,7 @@ system/pad.c padOwner host which process's window owns the gamepads now (focus a
 system/pad.c sessionWindowOpen host whether a separate session window is open now (padSessionWindow): live, never loaded
 system/pad.c sparePads host the controllers waiting for a free port: live, never loaded
 system/pad.c spareCount host how many controllers wait for a free port: live, never loaded
+system/partylead.c * host the choice of controller per party place for this run
 system/quit.c * host quitting
 system/quit_at.c * host XG_QUIT_AT (its event handled by quitAtStateIo)
 system/photo.c * host the wish, held picture, step function and draw deadline
@@ -680,6 +686,7 @@ system/photo_mode.c taken host the photo chord's buttons, kept from the game unt
 system/photo_view.c * host what is asked of a held moment and what its place allows
 system/picturefile.c * host pictures being written and their notices survive a load or rewind
 system/rewind.c * host rewind's history: captures of the game kept by the host, never in a state
+system/rewindkey.c * host cached keyboard shortcuts and a modified key waiting for release
 system/wide_room_note.c loadedRoom host a note of the room on screen, never in a state, cleared after a load
 system/workers.c * host helper threads for work the game thread splits into parts (the Battling between's page compares), never in a state
 system/rumble.c * host vibration devices

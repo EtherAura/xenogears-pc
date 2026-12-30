@@ -404,7 +404,7 @@ int secondTextSettled(void) {
 /* A chord completes in either order. Keep Select's other actions and the
  * game's L2+R2 and Square+R2. On the world map the ship's throttle
  * can also be Triangle, and R2 with it is reverse. */
-unsigned secondTextPad(unsigned buttons) {
+unsigned secondTextPad(unsigned buttons, unsigned stepped) {
     static unsigned last, taken;
     unsigned down = buttons & ~last;
     last = buttons;
@@ -414,7 +414,8 @@ unsigned secondTextPad(unsigned buttons) {
      * with R2 still down must not count as a fresh press of R2. */
     if (!down || second.taken) return 0;
     unsigned chord = secondTextControl()->button;
-    if (!(down & chord) || (buttons & chord) != chord || (buttons & PAD_START)) return 0;
+    /* See the real edges even when a speed step already used this press. */
+    if ((stepped & chord) || !(down & chord) || (buttons & chord) != chord || (buttons & PAD_START)) return 0;
     unsigned extra = buttons & ~chord;
     if ((extra & PAD_SELECT) || ((chord & PAD_R2) && (extra & (PAD_L2 | PAD_SQUARE)))) return 0;
     if ((chord & PAD_R2) && (extra & CONTROL_TRIANGLE) && pcWideGetMode() == PC_WIDE_WORLDMAP) return 0;

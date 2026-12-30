@@ -50,6 +50,8 @@
 #include <windows.h>
 #endif
 
+#include "filewrite.h"
+
 #define CLIENT_NAME "ProjectExodus-Xenogears"
 #define HTTP_RESPONSE_LIMIT (4u * 1024u * 1024u)
 #define MAX_REFUSED_LOG 128
@@ -619,11 +621,7 @@ static int safeSingleToken(const char* s) {
  * file, even when the queue empties. The OS drops the lock on process exit. */
 typedef struct {
     char path[1200];
-#ifdef _WIN32
-    HANDLE lock;
-#else
-    int lock;
-#endif
+    WriteLock lock;
     PendingUnlock rows[PENDING_MAX_ENTRIES];
     int count;
 } PendingFile;
@@ -631,37 +629,11 @@ typedef struct {
 static int pendingLock(PendingFile* file) {
     char path[sizeof file->path + sizeof ".lock"];
     snprintf(path, sizeof path, "%s.lock", file->path);
-#ifdef _WIN32
-    wchar_t wide[sizeof path];
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, SDL_arraysize(wide))) return 0;
-    file->lock = CreateFileW(wide, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                             NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file->lock == INVALID_HANDLE_VALUE) return 0;
-    OVERLAPPED offset = {0};
-    if (LockFileEx(file->lock, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset)) return 1;
-    CloseHandle(file->lock);
-    return 0;
-#else
-    file->lock = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (file->lock < 0) return 0;
-    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_len = 1};
-    while (fcntl(file->lock, F_SETLKW, &lock) != 0) {
-        if (errno == EINTR) continue;
-        close(file->lock);
-        return 0;
-    }
-    return 1;
-#endif
+    return writeLock(&file->lock, path, 0);
 }
 
 static void pendingClose(PendingFile* file) {
-#ifdef _WIN32
-    OVERLAPPED offset = {0};
-    UnlockFileEx(file->lock, 0, 1, 0, &offset);
-    CloseHandle(file->lock);
-#else
-    close(file->lock);
-#endif
+    writeUnlock(file->lock);
     free(file);
 }
 

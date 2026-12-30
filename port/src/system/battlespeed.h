@@ -61,8 +61,8 @@ int gameSpeedToggleKey(int scancode, int mod);
 /* pad.c, each vblank: port 1's buttons (pad.c's active-high bits, before the
  * game's remapping); a control acts when its chord (battle_speed_button,
  * field_speed_button) completes (all of it held, one of it down this
- * vblank). */
-void battleSpeedPad(unsigned buttons);
+ * vblank). Returns the buttons that stepped the speed, or zero. */
+unsigned battleSpeedPad(unsigned buttons);
 /* selectchord.c, each vblank: whether a chord of the controls' with Select
  * can start on this screen (field_speed_button holds Select, the option is
  * on, the field or the world map, not online), so a live Select is kept from
@@ -80,6 +80,14 @@ void battleSpeedBattleFrame(int wait, unsigned text);
 void battleSpeedBattleStart(void);
 /* reset.c: the battle and its name holds end with the soft reset. */
 void battleSpeedReset(void);
+
+/* savestate.c keeps these on the game thread while an extra mode runs.
+ * They belong to the suspended battle and never enter a save state. */
+typedef struct {
+    int speed, noted;
+} BattleSpeedKept;
+BattleSpeedKept battleSpeedKeep(void);
+void battleSpeedReturn(BattleSpeedKept kept);
 
 /* hw.c's vblank, before the GPU's: the factor of the frame this vblank
  * starts (hwSetGameSpeed) and whether its picture is shown. */

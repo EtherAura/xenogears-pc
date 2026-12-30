@@ -51,6 +51,8 @@
 #include <unistd.h>
 #endif
 
+#include "filewrite.h"
+
 #define MAGIC "XGSTATE"
 #define HEADER_SIZE 256
 #define STATE_THUMB_MAX_W 320
@@ -653,38 +655,6 @@ static FILE* openRegularRead(const char* path, int* errOut) {
     return openRegularReadEx(path, 0, errOut);
 }
 
-/* Creates a fresh temporary file for writing without following an existing symlink. */
-static FILE* openTempWrite(const char* tmp) {
-#if !defined(_WIN32) && !defined(XG_STATE_FUZZ_IO) && !defined(fopen)
-    (void)unlink(tmp);
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) {
-        return NULL;
-    }
-    FILE* f = fdopen(fd, "wb");
-    if (f == NULL) {
-        close(fd);
-    }
-    return f;
-#else
-    return fopen(tmp, "wb");
-#endif
-}
-
-/* ---- writing to disk: flushed before a file takes its name ------------------------------ */
-
-/* The file's bytes on the disk before it is renamed over a state (xg-89ft.32): a crash or a
- * power loss after the rename then finds the whole new file, not an empty one. Closes f. */
-static int flushClose(FILE* f) {
-    int ok = fflush(f) == 0;
-#ifdef _WIN32
-    ok = ok && FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)));
-#else
-    ok = ok && fsync(fileno(f)) == 0;
-#endif
-    return fclose(f) == 0 && ok;
-}
-
 void stateFileSyncFolder(const char* path) {
 #ifdef _WIN32
     (void)path; /* (NTFS journals a rename itself; a folder cannot be flushed through a handle there) */
@@ -961,13 +931,12 @@ static void keyLoad(void) {
             mac.persistent = 1;
         } else if (randomBytes(mac.key, KEY_SIZE)) {
             char tmp[1150];
-            snprintf(tmp, sizeof tmp, "%s.%lu.tmp", path, (unsigned long)GetCurrentProcessId());
-            FILE* f = openTempWrite(tmp);
+            FILE* f = writeStage(path, tmp, sizeof tmp, 0600);
             int ok = f != NULL && fwrite(mac.key, 1, KEY_SIZE, f) == KEY_SIZE;
-            ok = f != NULL && flushClose(f) && ok;
-            mac.persistent = ok && SDL_RenamePath(tmp, path);
-            if (!mac.persistent) {
-                SDL_RemovePath(tmp);
+            ok = f != NULL && writeFlushClose(f) && ok;
+            mac.persistent = ok && writeReplace(tmp, path);
+            if (!mac.persistent && tmp[0]) {
+                writeRemoveStage(tmp);
             }
             if (data != NULL) {
                 fprintf(stderr, "state: the state key file was damaged: a new key\n");
@@ -1411,38 +1380,49 @@ static uint8_t* exactPack(const StateHeader* h, const uint8_t* body, size_t* siz
     return out;
 }
 
-/* Writes raw bytes atomically via openTempWrite + flushClose + SDL_RenamePath + stateFileSyncFolder. */
-int stateFileWriteRawBytes(const char* path, const uint8_t* data, size_t size, char* why, size_t whySize) {
-    char tmp[1100 + sizeof ".tmp" - 1];
-    if (!pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", path), sizeof tmp)) {
-        snprintf(why, whySize, "the save path is too long");
-        return 0;
-    }
-    FILE* f = openTempWrite(tmp);
-    int ok = f != NULL && (size == 0 || fwrite(data, 1, size, f) == size);
-    if (f != NULL && !flushClose(f)) {
-        ok = 0;
-    }
+/* A failed create leaves no name for this writer to remove. */
+static int finishWrite(FILE* f, int ok, const char* tmp, const char* path, StateSlotWrite* slot,
+                       char* why, size_t whySize) {
+    if (f && !writeFlushClose(f)) ok = 0;
+#ifdef XG_STATE_SLOTS_TEST
+    int stateSlotsTestPublish(const char* path);
+    if (ok) ok = stateSlotsTestPublish(path);
+#endif
+    if (slot && slot->cancelled && slot->cancelled()) ok = 0;
     if (!ok) {
-        snprintf(why, whySize, "cannot write %s", tmp);
-    } else if (!SDL_RenamePath(tmp, path)) {
+        snprintf(why, whySize, "cannot write %s", path);
+    } else if (!writeReplace(tmp, path)) {
         snprintf(why, whySize, "cannot replace %s: %s", path, SDL_GetError());
         ok = 0;
     } else {
         stateFileSyncFolder(path);
     }
-    if (!ok) {
-        SDL_RemovePath(tmp);
-    }
+    if (!ok && tmp[0]) writeRemoveStage(tmp);
     return ok;
+}
+
+int stateFileWriteRawBytes(const char* path, const uint8_t* data, size_t size, char* why, size_t whySize) {
+    char tmp[1152 + WRITE_SUFFIX]; /* also used for descriptions and schema tags */
+    if (strlen(path) >= 1152) {
+        snprintf(why, whySize, "the save path is too long");
+        return 0;
+    }
+    FILE* f = writeStage(path, tmp, sizeof tmp, 0600);
+    int ok = f != NULL && (size == 0 || fwrite(data, 1, size, f) == size);
+    return finishWrite(f, ok, tmp, path, NULL, why, whySize);
 }
 
 int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
                         const StatePortable* portable, const StateHeader* exact, const uint8_t* exactBody, char* why,
                         size_t whySize) {
-    char tmp[1100 + sizeof ".tmp" - 1]; /* room for the suffix even with a full slot path */
-    int n = snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    if (n < 0 || (size_t)n >= sizeof tmp) {
+    return stateFileWriteSlot(path, h, thumb, body, portable, exact, exactBody, NULL, why, whySize);
+}
+
+int stateFileWriteSlot(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
+                       const StatePortable* portable, const StateHeader* exact, const uint8_t* exactBody,
+                       StateSlotWrite* slot, char* why, size_t whySize) {
+    char tmp[1120 + WRITE_SUFFIX], staging[1120];
+    if (strlen(path) >= (slot ? 1110 : 1100)) {
         snprintf(why, whySize, "the save path is too long");
         return 0;
     }
@@ -1526,26 +1506,19 @@ int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* t
             size_t sizes[] = {HEADER_SIZE, tp, exactSize, signSize, MAC_SECTION, bp, trailerSize};
             macOf(key, MAC_STATE, parts, sizes, 7, macSection + MAC_TAG_AT);
         }
-        FILE* f = openTempWrite(tmp);
+        /* Only the slot writer holds the folder lock, so recovery can
+         * recognize and discard its abandoned writes without touching exports. */
+        if (slot) {
+            memcpy(slot->header, head, sizeof head);
+            snprintf(staging, sizeof staging, "%s.saving", path);
+        }
+        FILE* f = writeStage(slot ? staging : path, tmp, sizeof tmp, 0600);
         ok = f != NULL && fwrite(head, 1, HEADER_SIZE, f) == HEADER_SIZE && fwrite(packedThumb, 1, tp, f) == tp &&
              (section == NULL || fwrite(section, 1, exactSize, f) == exactSize) &&
              (signSize == 0 || fwrite(signSection, 1, signSize, f) == signSize) &&
              fwrite(macSection, 1, macSize, f) == macSize && fwrite(packedBody, 1, bp, f) == bp &&
              (trailer == NULL || fwrite(trailer, 1, trailerSize, f) == trailerSize);
-        if (f != NULL && !flushClose(f)) {
-            ok = 0;
-        }
-        if (!ok) {
-            snprintf(why, whySize, "cannot write %s", tmp);
-        } else if (!SDL_RenamePath(tmp, path)) {
-            snprintf(why, whySize, "cannot replace %s: %s", path, SDL_GetError());
-            ok = 0;
-        } else {
-            stateFileSyncFolder(path);
-        }
-        if (!ok) {
-            SDL_RemovePath(tmp);
-        }
+        ok = finishWrite(f, ok, tmp, path, slot, why, whySize);
     } else {
         snprintf(why, whySize, "out of memory");
     }
@@ -1568,8 +1541,8 @@ int stateFileWriteShared(const char* path, const StateHeader* h, const uint8_t* 
         snprintf(why, whySize, "this installation has no device key");
         return 0;
     }
-    char tmp[1100 + sizeof ".tmp" - 1];
-    if (!pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", path), sizeof tmp)) {
+    char tmp[1100 + WRITE_SUFFIX];
+    if (strlen(path) >= 1100) {
         snprintf(why, whySize, "the save path is too long");
         return 0;
     }
@@ -1629,26 +1602,13 @@ int stateFileWriteShared(const char* path, const StateHeader* h, const uint8_t* 
             return 0;
         }
 
-        FILE* f = openTempWrite(tmp);
+        FILE* f = writeStage(path, tmp, sizeof tmp, 0600);
         ok = f != NULL && fwrite(head, 1, HEADER_SIZE, f) == HEADER_SIZE && fwrite(packedThumb, 1, tp, f) == tp &&
              fwrite(signHead, 1, SIGN_HEAD, f) == SIGN_HEAD &&
              fwrite(packedSchema, 1, packedSchemaLen, f) == packedSchemaLen &&
              fwrite(signTail, 1, sizeof signTail, f) == sizeof signTail &&
              fwrite(packedBody, 1, bp, f) == bp && fwrite(trailer, 1, trailerSize, f) == trailerSize;
-        if (f != NULL && !flushClose(f)) {
-            ok = 0;
-        }
-        if (!ok) {
-            snprintf(why, whySize, "cannot write %s", tmp);
-        } else if (!SDL_RenamePath(tmp, path)) {
-            snprintf(why, whySize, "cannot replace %s: %s", path, SDL_GetError());
-            ok = 0;
-        } else {
-            stateFileSyncFolder(path);
-        }
-        if (!ok) {
-            SDL_RemovePath(tmp);
-        }
+        ok = finishWrite(f, ok, tmp, path, NULL, why, whySize);
     } else {
         snprintf(why, whySize, "out of memory");
     }
@@ -2586,10 +2546,9 @@ int stateSlotPath(int slot, char* out, size_t size) {
 
 static int schemaMacWrite(const char* path, const uint8_t* bytes, size_t n) {
     const uint8_t* key = stateKey();
-    char macPath[1120], tmp[1130];
+    char macPath[1120], why[128];
     uint8_t out[SCHEMA_MAC_SIZE];
-    if (key == NULL || !pathWhole(snprintf(macPath, sizeof macPath, "%s.mac", path), sizeof macPath) ||
-        !pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", macPath), sizeof tmp)) {
+    if (key == NULL || !pathWhole(snprintf(macPath, sizeof macPath, "%s.mac", path), sizeof macPath)) {
         return 0;
     }
     memset(out, 0, sizeof out);
@@ -2598,14 +2557,7 @@ static int schemaMacWrite(const char* path, const uint8_t* bytes, size_t n) {
     const uint8_t* parts[] = {bytes};
     size_t sizes[] = {n};
     macOf(key, MAC_SCHEMA, parts, sizes, 1, out + 16);
-    FILE* f = openTempWrite(tmp);
-    int ok = f != NULL && fwrite(out, 1, sizeof out, f) == sizeof out;
-    ok = f != NULL && flushClose(f) && ok;
-    ok = ok && SDL_RenamePath(tmp, macPath);
-    if (!ok) {
-        SDL_RemovePath(tmp);
-    }
-    return ok;
+    return stateFileWriteRawBytes(macPath, out, sizeof out, why, sizeof why);
 }
 
 static int schemaMacValid(const char* path, const uint8_t* bytes, size_t n) {
@@ -2669,8 +2621,8 @@ int stateSchemaFileWriteForeign(const char* path, const uint8_t* packed, size_t 
     if (SDL_GetPathInfo(path, NULL)) {
         return 1; /* never overwrite an existing file */
     }
-    char dir[1100], tmp[sizeof dir + sizeof ".tmp" - 1];
-    if (!pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", path), sizeof tmp)) {
+    char dir[1100];
+    if (strlen(path) >= sizeof dir) {
         snprintf(why, whySize, "the schema's path is too long");
         return 0;
     }
@@ -2680,23 +2632,24 @@ int stateSchemaFileWriteForeign(const char* path, const uint8_t* packed, size_t 
         *slash = 0;
         SDL_CreateDirectory(dir);
     }
-    FILE* f = openTempWrite(tmp);
+    char tmp[1100 + WRITE_SUFFIX];
+    FILE* f = writeStage(path, tmp, sizeof tmp, 0600);
     int ok = f != NULL && fwrite(packed, 1, packedLen, f) == packedLen;
-    if (f != NULL && !flushClose(f)) {
+    if (f != NULL && !writeFlushClose(f)) {
         ok = 0;
     }
     if (!ok) {
-        snprintf(why, whySize, "cannot write %s", tmp);
+        snprintf(why, whySize, "cannot write %s", path);
     } else if (SDL_GetPathInfo(path, NULL)) {
         /* Raced with another writer: keep the existing file. */
-        SDL_RemovePath(tmp);
+        writeRemoveStage(tmp);
         return 1;
-    } else if (!SDL_RenamePath(tmp, path)) {
+    } else if (!writeReplace(tmp, path)) {
         snprintf(why, whySize, "cannot replace %s: %s", path, SDL_GetError());
         ok = 0;
     }
     if (!ok) {
-        SDL_RemovePath(tmp);
+        if (tmp[0]) writeRemoveStage(tmp);
     } else {
         stateFileSyncFolder(path);
     }
@@ -2705,12 +2658,12 @@ int stateSchemaFileWriteForeign(const char* path, const uint8_t* packed, size_t 
 }
 
 int stateSchemaFileWrite(const char* path, const uint8_t* json, size_t n, char* why, size_t whySize) {
-    char dir[1100], tmp[sizeof dir + sizeof ".tmp" - 1]; /* room for the suffix even with a full schema path */
-    if (!pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", path), sizeof tmp)) {
+    char dir[1100];
+    if (strlen(path) >= sizeof dir) {
         snprintf(why, whySize, "the schema's path is too long");
         return 0;
     }
-    snprintf(dir, sizeof dir, "%s", path); /* (it fits: with its suffix it fits tmp) */
+    snprintf(dir, sizeof dir, "%s", path);
     char* slash = strrchr(dir, '/');
     if (slash != NULL) {
         *slash = 0;
@@ -2724,27 +2677,12 @@ int stateSchemaFileWrite(const char* path, const uint8_t* json, size_t n, char* 
     memcpy(packed, SCHEMA_MAGIC, 8);
     put64(packed + 8, n);
     size_t size = 16 + statePack(json, n, packed + 16);
-    FILE* f = openTempWrite(tmp);
-    int ok = f != NULL && fwrite(packed, 1, size, f) == size;
-    if (f != NULL && !flushClose(f)) {
-        ok = 0;
-    }
-    if (!ok) {
-        snprintf(why, whySize, "cannot write %s", tmp);
-    } else if (!SDL_RenamePath(tmp, path)) {
-        snprintf(why, whySize, "cannot replace %s: %s", path, SDL_GetError());
-        ok = 0;
-    }
-    if (!ok) {
-        SDL_RemovePath(tmp);
-    } else if (!schemaMacWrite(path, packed, size)) {
+    int ok = stateFileWriteRawBytes(path, packed, size, why, whySize);
+    if (ok && !schemaMacWrite(path, packed, size)) {
         /* (the schema is filed: without its MAC, this installation trusts it when a release's or its own) */
         fprintf(stderr, "state: cannot write %s's MAC\n", path);
     }
     free(packed);
-    if (ok) {
-        stateFileSyncFolder(path);
-    }
     return ok;
 }
 
@@ -2978,12 +2916,11 @@ int stateDevicesLoad(StateDeviceEntry* out, int max, int* countOut, int* corrupt
 }
 
 static int devicesWrite(const StateDeviceEntry* list, int count) {
-    char path[1100], tmp[1100 + sizeof ".tmp" - 1];
+    char path[1100], why[128];
     if (count < 0 || count > STATE_DEVICES_MAX || stateKey() == NULL || !mac.persistent || !mac.signAllowed) {
         return 0;
     }
-    if (!privateFilePath(DEVICES_FILE, path, sizeof path) ||
-        !pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", path), sizeof tmp)) {
+    if (!privateFilePath(DEVICES_FILE, path, sizeof path)) {
         return 0;
     }
     char* buf = malloc(STATE_DEVICES_FILE_MAX + 1);
@@ -3015,12 +2952,7 @@ static int devicesWrite(const StateDeviceEntry* list, int count) {
     }
     at += 69;
 
-    FILE* f = openTempWrite(tmp);
-    int ok = f != NULL && fwrite(buf, 1, at, f) == at;
-    if (f != NULL && !flushClose(f)) ok = 0;
-    if (ok && !SDL_RenamePath(tmp, path)) ok = 0;
-    if (!ok) SDL_RemovePath(tmp);
-    else stateFileSyncFolder(path);
+    int ok = stateFileWriteRawBytes(path, (const uint8_t*)buf, at, why, sizeof why);
     free(buf);
     return ok;
 }
@@ -3081,19 +3013,10 @@ int stateAcceptedFile(const uint8_t digest[STATE_MAC_SIZE]) {
 }
 
 int stateRememberFile(const uint8_t digest[STATE_MAC_SIZE]) {
-    char path[1100], tmp[1100 + sizeof ".tmp"];
+    char path[1100], why[128];
     uint8_t tag[STATE_MAC_SIZE];
     if (!acceptanceTag(digest, tag, path, sizeof path, 1)) return 0;
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE* f = openTempWrite(tmp);
-    if (f == NULL) return 0;
-    int ok = fwrite(tag, 1, sizeof tag, f) == sizeof tag;
-    if (!flushClose(f) || !ok || !SDL_RenamePath(tmp, path)) {
-        SDL_RemovePath(tmp);
-        return 0;
-    }
-    stateFileSyncFolder(path);
-    return 1;
+    return stateFileWriteRawBytes(path, tag, sizeof tag, why, sizeof why);
 }
 
 int stateDevicesAdd(const uint8_t pk[STATE_PK_SIZE], uint32_t kind, const char* version) {
@@ -3177,9 +3100,8 @@ int statePendingWrite(uint32_t targetEngine, uint32_t slot, const char* path,
         snprintf(why, whySize, "this installation has no device key");
         return 0;
     }
-    char pendingPath[1100], tmp[1100 + sizeof ".tmp" - 1];
-    if (!privateFilePath(PENDING_FILE, pendingPath, sizeof pendingPath) ||
-        !pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", pendingPath), sizeof tmp)) {
+    char pendingPath[1100];
+    if (!privateFilePath(PENDING_FILE, pendingPath, sizeof pendingPath)) {
         snprintf(why, whySize, "the pending load path is too long");
         return 0;
     }
@@ -3207,19 +3129,7 @@ int statePendingWrite(uint32_t targetEngine, uint32_t slot, const char* path,
     size_t sizes[] = {PENDING_HEAD + pathLen};
     macOf(mac.key, MAC_PENDING, parts, sizes, 1, buf + PENDING_HEAD + pathLen);
 
-    FILE* f = openTempWrite(tmp);
-    int ok = f != NULL && fwrite(buf, 1, total, f) == total;
-    if (f != NULL && !flushClose(f)) ok = 0;
-    if (!ok) {
-        snprintf(why, whySize, "cannot write %s", tmp);
-    } else if (!SDL_RenamePath(tmp, pendingPath)) {
-        snprintf(why, whySize, "cannot replace %s: %s", pendingPath, SDL_GetError());
-        ok = 0;
-    } else {
-        stateFileSyncFolder(pendingPath);
-    }
-    if (!ok) SDL_RemovePath(tmp);
-    return ok;
+    return stateFileWriteRawBytes(pendingPath, buf, total, why, whySize);
 }
 
 int statePendingConsume(StatePendingLoad* out) {

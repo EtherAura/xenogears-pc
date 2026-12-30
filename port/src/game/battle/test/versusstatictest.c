@@ -630,6 +630,83 @@ static void gearCases(void) {
     rosterActive = 0;
 }
 
+/* A party Gear keeps its texture column even when another Gear moved onto
+ * its usual position. The first side still uses the game's relocation. */
+u8 battleCharacters[4];
+static int partyRules, relocated;
+int pcVersusPartyRules(int slot) { return partyRules && slot >= 3 && slot < 6; }
+void updateCharacterBlinkingTask(u16 mask) { (void)mask; }
+void initGearHpFromCharacterHp(u8 slot, sBattleEntity* e) { (void)slot; (void)e; }
+void callGearRelocateSlot(u8 slot) { relocated = slot; }
+void callGearSwapSprite(s32 slot) { (void)slot; }
+void createGearLoadingFileRequests(s32 slot) { (void)slot; }
+s32 waitReadCompletion(s32 mode) { (void)mode; return 0; }
+void setCameraVisibleEntities(s32 mask) { (void)mask; }
+void pcVersusMirrorGearHud(int slot, int inGear) { (void)slot; (void)inGear; }
+void finalizeBattleMechaLoadingCommands(s32 slot, s16 x, s16 y, s16 cx, s16 cy) {
+    (void)y; (void)cx; (void)cy;
+    mecha.meshes++;
+    mecha.slot = slot;
+    mecha.x = x;
+}
+
+static void partyBoard(int slot, int position) {
+    sBattleVisualEntity* v = &battleVisualEntities[slot];
+    const Vec2s16* place = &positions.m100_gearPositions[position][ENEMY_SIDE];
+    rows[8 + FOOT_ROW].m0_count--;
+    rows[8 + FOOT_ROW].m1_mask &= ~SLOT(slot - 3);
+    row(GEAR_ROW(position), 1, 1);
+    memset(&mecha, 0, sizeof mecha);
+    boardPartyGear(slot);
+    CHECK(v->m4_isGear && apConfigArray[slot].m1_gearState == 2);
+    CHECK(v->m0_positionSlot == position && v->m1_indexInSlot == 0);
+    CHECK(v->mA_X == place->vx && v->mC_Z == place->vy);
+    CHECK(mecha.meshes == 1 && mecha.slot == slot && mecha.x == 0x140 + (slot - 3) * 64);
+    CHECK(rowsRight());
+}
+
+static void partyGearCases(void) {
+    static sBattleVar0 hud;
+    static sBattleVar2 menus;
+    battleVar0 = &hud;
+    battleVar2 = &menus;
+    partyRules = 1;
+    relocated = -1;
+    gearScene();
+    partyBoard(3, 0);
+    partyBoard(4, 1);
+    partyBoard(5, 2);
+
+    for (partyRules = 0; partyRules <= 1; partyRules++) {
+        gearScene();
+        partyBoard(4, 1);
+        moveGear(4, 0);
+        row(GEAR_ROW(1), 0, 0);
+        row(GEAR_ROW(0), 1, 1);
+        partyBoard(3, partyRules ? 1 : 0);
+    }
+    partyRules = 1;
+    gearScene();
+    partyBoard(3, 0);
+    partyBoard(5, 2);
+    moveGear(5, 1);
+    row(GEAR_ROW(2), 0, 0);
+    row(GEAR_ROW(1), 1, 1);
+    partyBoard(4, 2);
+
+    gearScene();
+    partyBoard(4, 1);
+    moveGear(4, 2);
+    row(GEAR_ROW(1), 0, 0);
+    row(GEAR_ROW(2), 1, 1);
+    partyBoard(5, 0);
+    CHECK(relocated == -1);
+    battleVisualEntities[1].m1_indexInSlot = 1;
+    boardPartyGear(1);
+    row(0, 2, 5);
+    CHECK(relocated == 1 && rowsRight());
+}
+
 int main(void) {
     static const s32 bad[] = {INT_MIN, -100, -1, MAX_DRAWS, MAX_DRAWS + 50, 10000, INT_MAX};
     u32 i;
@@ -666,6 +743,7 @@ int main(void) {
     itemCases();
     targetCases();
     gearCases();
+    partyGearCases();
 
     printf("versusstatictest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

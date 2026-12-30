@@ -48,7 +48,7 @@ static char ini[128], block[128], report[2][128], writing[2][128];
 
 static void paths(const char* dir) {
     snprintf(ini, sizeof ini, "%s/settings.ini", dir);
-    snprintf(block, sizeof block, "%s/settings.ini.tmp", dir);
+    snprintf(block, sizeof block, "%s/settings.ini.lock", dir);
     for (int i = 0; i < 2; i++) {
         snprintf(report[i], sizeof report[i], "%s/child%d", dir, i);
         snprintf(writing[i], sizeof writing[i], "%s/child%d.tmp", dir, i);
@@ -90,7 +90,7 @@ static int record(int argc, char** argv, const char* dir) {
         CHECK(testSetEnv("RELEASEDISCTEST_NEXT", "second") == 0);
         CHECK(restart(release) == 0);
     }
-    settingsAbandon(); /* no exit-time write after the parent removes the .tmp directory */
+    settingsAbandon(); /* no exit-time write after the parent removes the lock directory */
     CHECK(SDL_RenamePath(writing[second], report[second]));
     return 0;
 }

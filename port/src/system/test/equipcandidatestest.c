@@ -745,7 +745,8 @@ static int checkSquareHint(u8 isGear) {
     }
     /* Changing the button scheme with the Equip page open updates the pictured button on both buffers. */
     {
-        const u8 stay[] = { NO_INPUT, NO_INPUT, NO_INPUT, NO_INPUT, CANCEL };
+        /* The pending Triangle was decoded before the layout changed. */
+        const u8 stay[] = { NO_INPUT, NO_INPUT, squareButton == 7 ? 6 : 7, NO_INPUT, CANCEL };
         const int savedSquare = squareButton;
         const int otherPicture = picture == 0xFB ? 0xFA : 0xFB;
         startSquareGame(OTHER_CHARACTER, 10, rows);
@@ -753,6 +754,7 @@ static int checkSquareHint(u8 isGear) {
         CHECK(runSquare(frames, isGear, 1, stay, sizeof(stay)) == 0);
         flipSquareAt = -1;
         squareButton = savedSquare;
+        CHECK(frames[3].sounds == 0 && weaponInUse(&frames[3].game, OTHER_CHARACTER, isGear) == 10);
         CHECK(frames[1].hintQuads == 1 + TEXT_LINES && frames[1].hintPicture == picture);
         CHECK(frames[2].hintQuads == 1 + TEXT_LINES && frames[2].hintPicture == otherPicture);
         CHECK(frames[3].hintQuads == 1 + TEXT_LINES && frames[3].hintPicture == otherPicture);

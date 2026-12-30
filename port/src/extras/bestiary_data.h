@@ -111,11 +111,15 @@ int xgBeastWorldStory(int world);
 int xgBeastRangeStory(int range);
 
 /* The battle an enemy's Fight button plays, of the count places it appears
- * in: never one with a battle event (flag 0x20); first those whose every
- * enemy the player has met (allMet), then the fewest enemies, then a random
- * battle before a scripted one, then the lowest story progress (story, -1
+ * in: try battles without an event (flag 0x20) before those with one.
+ * Within each group prefer those whose every enemy the player has met
+ * (allMet), then the fewest enemies, then a random battle before a
+ * scripted one, then the lowest story progress (story, -1
  * unknown: after the known ones), then the first. -1: none. */
 int xgBeastFightPlace(const XgBeastPlace* places, const int* story, const unsigned char* allMet, int count);
+/* Set up the party in the standalone config: 1 in Gears (allow them in the
+ * config), 0 on foot, -1 no enemies left. Pass the place's original flags. */
+int xgBeastFightGears(unsigned char config[0x20], int originalFlags);
 
 /* Every enemy type of every set on this disc, appended to *out (realloc'd);
  * returns the new count, -1 on a read error. */

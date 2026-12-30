@@ -183,6 +183,7 @@ typedef struct {
     uint8_t done;
     const StUnion* ur;  /* PC_STATE_UNION */
     int32_t sel, mem;   /* the first fields named the selector and the member (-1 none) */
+    int32_t cameraView; /* sMechaInitVar2Sub.m4.v (-1 none) */
     const StCounted* cr; /* counted_rule: NULL when it is None */
     int32_t ca, cc;     /* the array's and the count's fields (cc -1: PC_STATE_TAIL) */
 } Rules;
@@ -246,6 +247,8 @@ typedef struct {
     int32_t n;
     uint64_t* starts;
     int64_t first;
+    uint64_t cameraTracks[9]; /* offsets in mem of the battle camera's tracks */
+    int nCameraTracks;
 } AHeap;
 
 typedef struct {
@@ -700,6 +703,12 @@ static const Rules* rulesOf(Side* s, int32_t tid) {
     r->ur = u;
     r->sel = u ? fieldNamed(t, u->selector) : -1;
     r->mem = u ? fieldNamed(t, u->member) : -1;
+    r->cameraView = -1;
+    if (r->mem >= 0 && strcmp(u->member, "m4") == 0 &&
+        (strcmp(t->name, "sMechaInitVar2Sub") == 0 || (tn && strcmp(tn, "sMechaInitVar2Sub") == 0))) {
+        const StType* member = ty(s, t->fields[r->mem].type);
+        if (member && member->kind == ST_UNION) r->cameraView = fieldNamed(member, "v");
+    }
     const StCounted* k = stateSchemaCounted(s->s, tid);
     if (!k && t->name[0]) k = stateSchemaCountedNamed(s->s, t->name);
     if (!k && tn) k = stateSchemaCountedNamed(s->s, tn);
@@ -1341,6 +1350,13 @@ static void guardViews(Ctx* c, int enter);
 static int32_t selectedView(Ctx* c, int32_t tid, const Mem* m, int64_t off) {
     const StType* t = ty(&c->a, tid);
     const Rules* r = rulesOf(&c->a, tid);
+    /* The camera borrows bone tracks, but its type describes movement. Only an exact entry
+     * address selects the six numbers, even when the type has flags outside the bone rule. */
+    if (r->cameraView >= 0 && m == &c->heap.mem && off >= 0 && off <= m->n - t->size) {
+        for (int i = 0; i < c->heap.nCameraTracks; i++) {
+            if ((uint64_t)off == c->heap.cameraTracks[i]) return r->cameraView;
+        }
+    }
     if (r->sel < 0 || r->mem < 0 || t->fields[r->sel].bits) return -1;
     const StField* sf = &t->fields[r->sel];
     int64_t n = tsize(&c->a, sf->type);
@@ -2750,6 +2766,28 @@ static int32_t sectionChunk(const Ctx* c, int32_t sec) {
     return lastChunk(c, tag);
 }
 
+/* Read the slots once from this walk's body. The guard walks the result with the reader's
+ * heap base and relocated slots. Never follow a slot or round it to an entry boundary. */
+static void cameraTracks(Ctx* c) {
+    const StateSchema* s = c->a.s;
+    const StVar* v = stateSchemaVarAt(s, stateSchemaVarNamed(s, "mechaEventAnimTracks"));
+    if (!v) return;
+    int32_t sec = sectionHolding(s, v->addr);
+    int32_t ci = sec >= 0 ? sectionChunk(c, sec) : -1;
+    if (ci < 0) return;
+    const Mem* data = &c->acMem[ci];
+    StRange section = stateSchemaSectionAt(s, sec);
+    uint64_t base = v->addr - section.lo;
+    if (base > (uint64_t)data->n) return;
+    AHeap* heap = &c->heap;
+    for (int i = 0; i < 9; i++) {
+        int end = 8 * (i + 1);
+        if (end > v->size || end > data->n - (int64_t)base || (uint64_t)end > section.hi - v->addr) break;
+        uint64_t at = memU(data, (int64_t)base + 8 * i, 8);
+        if (at && heap->lo <= at && at < heap->hi) heap->cameraTracks[heap->nCameraTracks++] = at - heap->lo;
+    }
+}
+
 /* heap_blocks: the heap's blocks from heapFirstBlockData, in their chain. */
 static int heapBlocks(Ctx* c) {
     const StateSchema* s = c->a.s;
@@ -3288,6 +3326,7 @@ static Recorded* stateRanges(Ctx* c, int32_t* count, uint32_t* over) {
  * in them, bytes), and the sound arena's. */
 static int encodeHeap(Ctx* c) {
     if (!heapBlocks(c)) return 0;
+    cameraTracks(c);
     int32_t nr;
     uint32_t over;
     Recorded* ranges = stateRanges(c, &nr, &over);
@@ -4156,7 +4195,8 @@ static void emit(Ctx* c, Buf* out, const uint8_t* tag, int tagLen, const uint8_t
     int64_t at = out->n, head = (int64_t)STATE_CHUNK_HEAD(tagLen);
     if (!bufGrow(c, out, at + head + n)) return;
     stateChunkHead(out->p + at, tag, tagLen, (size_t)n);
-    copyTo(out->p + at + head, data, n);
+    if (data) copyTo(out->p + at + head, data, n);
+    else memset(out->p + at + head, 0, (size_t)n);
     out->n = at + head + n;
 }
 
@@ -4697,11 +4737,34 @@ static int64_t guardCounter(const Ctx* c, const char* tag) {
     return value;
 }
 
-/* The texts the game's windows print (gametext.c gametextStateIo): saved under another name than their variable's and
- * only as far as they are used, so partTarget does not find them. The windows keep pointers into them. */
-#define TEXT_PART "gametext"
-#define TEXT_BYTES STATE_TAG(TEXT_PART, "bytes")
-#define TEXT_VARIABLE "arenaBytes"
+/* A part can save the used prefix of a buffer under a name of its own.
+ * These chunks still travel as raw bytes, not as the whole typed variable
+ * partTarget looks for. A pointer may name only bytes the chunk saved. */
+#define SAVED_PREFIX(part, chunk, variable) {STATE_TAG(part, chunk), part, variable}
+static const struct {
+    const char* tag;
+    const char* part;
+    const char* variable;
+} savedPrefixes[] = {
+    SAVED_PREFIX("gametext", "bytes", "arenaBytes"),
+    SAVED_PREFIX("gametextfont", "glyphs", "glyphSnapshots"),
+};
+#undef SAVED_PREFIX
+
+static int guardPrefix(Ctx* c, Guard* g, const Chunk* k) {
+    for (size_t i = 0; i < sizeof savedPrefixes / sizeof savedPrefixes[0]; i++) {
+        if (!tagIs(k->tag, k->tagLen, savedPrefixes[i].tag)) continue;
+        const char* file = stateSchemaPartFile(c->a.s, savedPrefixes[i].part);
+        int32_t vi = file ? stateSchemaPlatformVar(c->a.s, file, savedPrefixes[i].variable) : ST_NONE;
+        const StVar* v = stateSchemaVarAt(c->a.s, vi);
+        if (v && k->size <= v->size) {
+            g->saved[g->nsaved][0] = v->addr;
+            g->saved[g->nsaved++][1] = v->addr + (uint64_t)k->size;
+        }
+        return 1;
+    }
+    return 0;
+}
 
 /* Platform tables filled identically from the start of every process and handed to the game's windows (not saved in a
  * state, and kept writable so states from older releases match their variable in the schema). */
@@ -4735,16 +4798,7 @@ static void guardParts(Ctx* c, Guard* g) {
     for (int32_t i = 0; i < c->nac; i++) {
         const Chunk* k = &c->ac[i];
         PartTarget pt;
-        if (tagIs(k->tag, k->tagLen, TEXT_BYTES)) {
-            const char* file = stateSchemaPartFile(c->a.s, TEXT_PART);
-            int32_t vi = file ? stateSchemaPlatformVar(c->a.s, file, TEXT_VARIABLE) : ST_NONE;
-            const StVar* texts = stateSchemaVarAt(c->a.s, vi);
-            if (texts && k->size <= texts->size) {
-                g->saved[g->nsaved][0] = texts->addr;
-                g->saved[g->nsaved++][1] = texts->addr + (uint64_t)k->size;
-            }
-            continue;
-        }
+        if (guardPrefix(c, g, k)) continue;
         if ((k->tagLen >= 4 && memcmp(k->tag, "mem.", 4) == 0) || !partTarget(&c->a, k->tag, k->tagLen, &pt)) continue;
         const StType* t = ty(&c->a, pt.tid);
         int64_t size = tsize(&c->a, pt.tid);
@@ -4894,6 +4948,18 @@ int stateConvertTemplate(const uint8_t* reader, size_t readerSize, const StateSc
         for (int32_t i = 0; i < nr && !c->failed; i++) {
             const Chunk* k = &rc[i];
             if (tagIs(k->tag, k->tagLen, WIDE_TARGET)) continue;
+            /* The clean boot used when leaving Debug predates sign-in.
+             * Reserve space for the writer's optional hit counters even
+             * when the reader has none. They precede the story chunks. */
+            if (tagIs(k->tag, k->tagLen, "storyend.copySize")) {
+                static const uint8_t progress[] = "achievements.progress";
+                int len = sizeof progress - 1;
+                int32_t saved = findChunk(wc, nw, progress, len, 0);
+                if (saved >= 0 && findChunk(rc, nr, progress, len, 0) < 0) {
+                    emit(c, &body, progress, len, NULL, wc[saved].size);
+                    if (c->failed) break;
+                }
+            }
             int32_t source = findChunk(wc, nw, k->tag, k->tagLen, chunkOccurrence(rc, i));
             /* Leave optional trailing parts absent for older saves. In particular,
              * the live game might have a story copy that the save predates. */

@@ -238,7 +238,10 @@ void batteLoaderPhase3_0_sub1(void);
 #define RING_DY 16            /* the ring under the name label (versus.c) */
 #define STATS_ROWS 38         /* m1058_partyBattleStats' entries a member */
 
-static s32 mirrorOn;     /* this battle is a mirror match */
+/* Keep the saved word and its old values. A match restored with 1 keeps
+ * the old damage, random draws and positions whatever the menu says now. */
+enum { MIRROR_OFF, MIRROR_LEGACY, MIRROR_EQUAL };
+static s32 mirrorOn;
 static u8 mirrorChar[3]; /* the copy's character ids (entity 3 + k), 0x7F none */
 static void* mirrorSprite[3];
 static s32 p2Turn;       /* the entity whose turn player 2 plays now, 0 none */
@@ -317,6 +320,10 @@ static void swapBytes(u8* a, u8* b, s32 n);
 
 int pcVersusMirrorSlot(s32 entity) {
     return mirrorOn && entity >= 3 && entity < 6 && mirrorChar[entity - 3] < 11;
+}
+
+int pcVersusPartyRules(int entity) {
+    return mirrorOn == MIRROR_EQUAL && pcVersusMirrorSlot(entity);
 }
 
 int pcVersusGearPartSlot(int owner, int part) {
@@ -417,6 +424,7 @@ u32 pcVersusPartyHash(void) {
     if (!mirrorOn || !partyOn) {
         return 0;
     }
+    if (mirrorOn == MIRROR_EQUAL) h = hashBytes(h, &mirrorOn, sizeof(mirrorOn));
     h = hashBytes(h, p2Record, sizeof(p2Record));
     h = hashBytes(h, p2Party, sizeof(p2Party));
     h = hashBytes(h, p2Abilities, sizeof(p2Abilities));
@@ -471,7 +479,10 @@ void pcVersusMirrorSetup(void) {
     s32 i;
 
     int mixed = pcArenaRosterMixed();
-    mirrorOn = pcVersusMirror() || mixed;
+    mirrorOn = MIRROR_OFF;
+    if (pcVersusMirror() || mixed) {
+        mirrorOn = pcVersusPartyRulesSetting() ? MIRROR_EQUAL : MIRROR_LEGACY;
+    }
     forfeit = 0;
     p2Turn = 0;
     labelOn = 0;
@@ -998,7 +1009,7 @@ void pcVersusMirrorEnd(void) {
             battleBssBlock.m8D24_visualBuffers[3 + k].m0_spriteData = NULL;
         }
     }
-    mirrorOn = 0;
+    mirrorOn = MIRROR_OFF;
     p2Turn = 0;
     labelOn = 0;
     p2HudReady = 0;

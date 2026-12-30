@@ -224,6 +224,7 @@ s32 worldmapUpdatePlayerControls(sWorldmapStateEntry* p) {
         break;
     }
     if (worldmapInput1_0 & 0xF000) {
+        p->m48_direction = pcWorldWalkAngle(worldmapInput1_0, pcWm60ControlYaw(), p->m48_direction);
         p->m38_step.vx = getAngleCos(p->m48_direction);
         p->m38_step.vz = -getAngleSin(p->m48_direction);
     }
@@ -276,6 +277,7 @@ s32 worldmapUpdatePlayerGearsControls(sWorldmapStateEntry* p) {
         break;
     }
     if (worldmapInput1_0 & 0xF000) {
+        p->m48_direction = pcWorldWalkAngle(worldmapInput1_0, pcWm60ControlYaw(), p->m48_direction);
         p->m38_step.vx = getAngleCos(p->m48_direction);
         p->m38_step.vz = -getAngleSin(p->m48_direction);
     }
@@ -326,6 +328,7 @@ s32 processYggdrasilInputs_mode4(sWorldmapStateEntry* p) {
         break;
     }
     if (worldmapInput1_0 & 0xF000) {
+        p->m48_direction = pcWorldWalkAngle(worldmapInput1_0, pcWm60ControlYaw(), p->m48_direction);
         p->m38_step.vx = getAngleCos(p->m48_direction);
         p->m38_step.vz = -getAngleSin(p->m48_direction);
     }

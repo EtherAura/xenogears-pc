@@ -1151,8 +1151,8 @@ msgstr "尚未遭遇。"
 
 #: port/src/extras/bestiary.cpp
 msgid ""
-"Only a story event brings it. Its fight cannot be played on its own yet."
-msgstr "它只在剧情事件中出现，目前还不能单独进行这场战斗。"
+"Only a story event brings it. Its fight cannot be played on its own."
+msgstr "它只在剧情事件中出现，无法单独进行这场战斗。"
 
 #: port/src/extras/bestiary.cpp
 msgid "Load your game first: its party fights."
@@ -1166,6 +1166,10 @@ msgstr "乘机甲出战"
 #, c-format
 msgid "Against: %s"
 msgstr "对手：%s"
+
+#: port/src/extras/bestiary.cpp
+msgid "Without the story's scenes."
+msgstr "不含剧情过场。"
 
 #: port/src/extras/bestiary.cpp
 msgid "Nobody in your party has a Gear: you fight on foot."
@@ -5333,6 +5337,16 @@ msgstr "当前光盘无法查看此阵容。"
 #: port/src/ui/arena.cpp
 msgid "Stage"
 msgstr "场地"
+
+#: port/src/ui/arena.cpp
+msgid "Equal party rules"
+msgstr "双方队伍规则一致"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Give Player 2's party the same attack bonuses as Player 1's. Called Gears "
+"take free spots and fallen allies keep theirs. Leave off for older replays."
+msgstr "玩家 2 的队伍享有与玩家 1 相同的攻击加成。呼叫的机甲会占用空位，倒下的成员会保留原位。播放旧版回放时请关闭此选项。"
 
 #: port/src/ui/arena.cpp
 msgid "Start in Gear"
@@ -11403,10 +11417,16 @@ msgstr "装备列表翻页"
 
 #: port/src/ui/options.cpp
 msgid ""
-"On the Equip screens, L1 and R1 move a page at a time through the open "
-"list, as in the item list. Off: the original, one line at a time."
+"On the Equip screens and in shops, L1 and R1 move a page at a time through "
+"a list, as in the item list. Off: the original, one line at a time."
 msgstr ""
-"在装备界面打开列表后，可以像在物品列表中一样，按 L1 或 R1 一次翻一页。关闭后和原版一样，一次只能移动一行。"
+"在装备界面或商店中打开列表后，可以像在物品列表中一样，按 L1 或 R1 一次翻一页。关闭后和原版一样，一次只能移动一行。"
+
+#~ msgid ""
+#~ "On the Equip screens, L1 and R1 move a page at a time through the open "
+#~ "list, as in the item list. Off: the original, one line at a time."
+#~ msgstr ""
+#~ "在装备界面打开列表后，可以像在物品列表中一样，按 L1 或 R1 一次翻一页。关闭后和原版一样，一次只能移动一行。"
 
 #: port/src/ui/options.cpp
 msgid "Comfort buttons"
@@ -13208,9 +13228,9 @@ msgstr "无法读取槽位 %d：%s。"
 
 #: port/src/ui/states.cpp
 msgid ""
-"Hold R (F10 when R plays a button) or Select+L2 on a gamepad to go back; "
+"Hold R (End when R plays a button) or Select+L2 on a gamepad to go back; "
 "let go to play on from there."
-msgstr "按住 R（R 被用作游戏按键时为 F10）或手柄上的 Select+L2 进行倒带；松开后从该处继续游戏。"
+msgstr "按住 R（R 被用作游戏按键时为 End 键）或手柄上的 Select+L2 进行倒带；松开后从该处继续游戏。"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -14544,8 +14564,11 @@ msgid "Save states are off while your game is suspended for an extra mode"
 msgstr "游戏因附加模式而暂停时，不能使用即时存档"
 
 #: port/src/ui/states.cpp
-msgid "Save states are off in the Debug menu"
-msgstr "调试菜单中不能使用即时存档"
+msgid "In the Debug menu, you can only load a slot"
+msgstr "调试菜单中只能读取槽位中的即时存档"
+
+msgid "Loading leaves the Debug menu and cannot be undone."
+msgstr "读取后将退出调试菜单，且无法撤销此次读取。"
 
 #: port/src/ui/states.cpp
 msgid "Save states need the game on its own stack (not in this build)"
@@ -15492,6 +15515,26 @@ msgstr "无法撤销读取"
 #: port/src/system/savestate.c
 msgid "Cannot load the state"
 msgstr "无法读取即时存档"
+
+#: port/src/system/start.h
+msgid "Another start is already waiting."
+msgstr "已有其他启动请求在等待。"
+
+#: port/src/system/loadsave.c
+msgid "This save is damaged."
+msgstr "此存档已损坏。"
+
+#: port/src/system/loadsave.c
+msgid "Disc 1 is not set up."
+msgstr "尚未设置光盘 1。"
+
+#: port/src/system/loadsave.c
+msgid "Disc 2 is not set up."
+msgstr "尚未设置光盘 2。"
+
+#: port/src/system/loadsave.c
+msgid "Could not load this save"
+msgstr "无法读取此存档"
 
 #: port/src/system/savestate.c
 msgid "The file is damaged"
@@ -17503,6 +17546,10 @@ msgid "Rounded"
 msgstr "边缘平滑"
 
 #: port/src/ui/photo_look.cpp
+msgid "Set by TV shader"
+msgstr "由电视着色器决定"
+
+#: port/src/ui/photo_look.cpp
 msgid "As in your settings"
 msgstr "按你的设置"
 
@@ -17603,6 +17650,10 @@ msgid "Game window"
 msgstr "游戏窗口"
 
 #: port/src/ui/photo_frame.cpp
+msgid "Already wide enough"
+msgstr "画面已经够宽了"
+
+#: port/src/ui/photo_frame.cpp
 msgctxt "photo"
 msgid "%s, %s"
 msgstr "%s，%s"
@@ -17623,6 +17674,10 @@ msgstr "游戏时间"
 #: port/src/ui/photo_frame.cpp
 msgid "My own line"
 msgstr "自己的一行字"
+
+#: port/src/ui/photo_frame.cpp
+msgid "These characters cannot be shown."
+msgstr "无法显示这些字符。"
 
 #: port/src/ui/photo_frame.cpp
 msgid "A keyboard is needed; a phone shows its own."

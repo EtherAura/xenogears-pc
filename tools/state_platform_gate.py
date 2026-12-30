@@ -13,11 +13,20 @@ The Wine runner keeps a client in its prefix for the batch so the desktop surviv
 On a windows-x64 Wine runner, set "relocation_preload" in its runner configuration to the absolute path
 of the XG_HOLD preload library (hold.so) to replay the current zip's own slots again away from its
 preferred base. The ordinary capture, verification, card and cross-release runs use the normal launcher.
+
+The sampled gate runs one platform after another. "place" in a platform's runner configuration names the computer
+that its guest or emulator keeps busy: platforms of different places then run beside each other, one guest at a time
+in each place (an adb runner reaches another computer's emulator through that computer's adb server). --wait lets it
+run beside the checks before it: a place's guests start once the named file says ok, and the loads that need the
+release's Linux corpus once --wait linux=FILE says so. A computer that may be off: "ready" is a command that says, before
+anything starts, whether the platform can run there, and "otherwise" holds the fields that are different when it cannot.
+Use the same place name for every way of running on one computer. Give each start command a matching stop command.
 """
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
 import fcntl
 import functools
 import hashlib
@@ -29,6 +38,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from dataclasses import dataclass, field, replace
@@ -45,11 +55,13 @@ TARGETS = ("windows-x64", "freebsd-amd64", *ABIS)
 ALL_PLATFORMS = ("linux-x86_64", *TARGETS)
 SCRATCH = Path("/mnt/Games/scratch/xg-platform-gate")
 SAMPLE_BASE = ("field", "menu", "battle", "worldmap")
+# state_corpus.RELEASE_CONFIGS is a set, whose order changes from run to run: the same release would get other pairs each time.
+CONFIGS = tuple(f"{region}-{engine}" for region in ("us", "jp") for engine in cs.ENGINES)
 
 
 def target_configs(target: str) -> tuple[str, ...]:
     """Ordered release configurations shipped by target."""
-    return tuple(c for c in cs.RELEASE_CONFIGS if target != "windows-x64" or c.startswith("us-"))
+    return tuple(c for c in CONFIGS if target != "windows-x64" or c.startswith("us-"))
 
 
 def shared_configs(writer: str, reader: str) -> tuple[str, ...]:
@@ -743,70 +755,210 @@ def execute_planned_load(spec: LoadSpec, writer_corpus: Path, reader_build: cs.B
     return cs.Loaded(False, problems, second.notes, how=second.how, seconds=first.seconds + second.seconds)
 
 
+def places(config: dict) -> list[tuple[str, ...]]:
+    """The platforms in the groups that run beside each other. A runner's `place` names the computer (or the part of one) that
+    its guest, emulator or Wine keeps busy: the platforms of one place run one after another in the usual order, the places
+    beside each other. Platforms without a `place` share one, so settings without any run everything one after another."""
+    groups: dict[str, list[str]] = {}
+    for target in TARGETS:
+        groups.setdefault(config[target].get("place", ""), []).append(target)
+    return [tuple(group) for group in groups.values()]
+
+
+def beside(groups: list[tuple[str, ...]], step, stopped=lambda: False, *, failed: threading.Event | None = None) -> None:
+    """step(platform) for each: one after another in a group, the groups beside each other. After an error, or once stopped()
+    says so, no further platform starts. Those at work finish first, so that their guests are shut down, and then the first
+    error is raised."""
+    if failed is None:
+        failed = threading.Event()
+
+    def walk(group: tuple[str, ...]) -> None:
+        for target in group:
+            if failed.is_set() or stopped():
+                return
+            try:
+                step(target)
+            except BaseException:
+                failed.set()
+                raise
+
+    if len(groups) == 1:
+        return walk(groups[0])
+    with concurrent.futures.ThreadPoolExecutor(len(groups)) as workers:
+        walks = [workers.submit(walk, group) for group in groups]
+    errors = [error for done in walks if (error := done.exception()) is not None]
+    if errors:
+        raise next((e for e in errors if not isinstance(e, InterruptedWait)), errors[0])
+
+
+class Session:
+    """A place's guest or emulator, one at a time. use(target, keep=True) leaves it on for the next use of the same target,
+    which saves a boot between a place's last platform in phase 1 and the same platform's loads in phase 2."""
+
+    def __init__(self, config: dict):
+        self.config, self.target, self.on = config, None, None
+
+    @contextlib.contextmanager
+    def use(self, target: str, keep: bool = False):
+        if self.target != target:
+            self.close()
+            on = target_session(target, self.config[target])
+            on.__enter__()
+            self.target, self.on = target, on
+        try:
+            yield
+        finally:
+            if not keep:
+                self.close()
+
+    def close(self) -> None:
+        on, self.target, self.on = self.on, None, None
+        if on is not None:
+            on.__exit__(None, None, None)
+
+
+class WholeLines:
+    """Standard output for several platforms at once: whole lines only, whichever thread prints them."""
+
+    def __init__(self, out):
+        self.out, self.parts, self.lock = out, threading.local(), threading.Lock()
+
+    def write(self, text: str) -> int:
+        lines = (getattr(self.parts, "rest", "") + text).split("\n")
+        self.parts.rest = lines.pop()
+        if lines:
+            with self.lock:
+                self.out.write("\n".join(lines) + "\n")
+                self.out.flush()
+        return len(text)
+
+    def flush(self) -> None:
+        """A line is written once it is whole."""
+
+    def __getattr__(self, name: str):
+        return getattr(self.out, name)
+
+
+def mark_of(path: Path) -> str:
+    """What the check that a --wait names has said: "" while it is at work, "ok", or why it failed."""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except FileNotFoundError:
+        return ""
+
+
+class InterruptedWait(cs.CorpusError):
+    """A check beside this one was interrupted, so this gate had to stop too."""
+
+
+def check_word(name: str, said: str) -> None:
+    if said and said != "ok":
+        error = InterruptedWait if said.startswith("interrupted: ") else cs.CorpusError
+        raise error(f"the check that {name} waits for failed: {said[:300]}")
+
+
+def check_marks(marks: dict[str, Path]) -> None:
+    for name, path in marks.items():
+        check_word(name, mark_of(path))
+
+
+def waited(marks: dict[str, Path], name: str, limit: float = 3 * 3600, stopped=lambda: False) -> None:
+    """Until the other check that --wait names for this place (or for the Linux corpus) has ended well."""
+    if name not in marks:
+        return
+    end = time.monotonic() + limit
+    while not (said := mark_of(marks[name])):
+        check_marks(marks)
+        if stopped():
+            return
+        if time.monotonic() > end:
+            raise cs.CorpusError(f"{name}: no word in {marks[name]} for {limit / 3600:.0f} h")
+        time.sleep(2)
+    check_word(name, said)
+
+
+def wait_option(text: str) -> tuple[str, Path]:
+    name, equals, path = text.partition("=")
+    if not (name and equals and path):
+        raise argparse.ArgumentTypeError(f"{text}: expected NAME=FILE")
+    return name, Path(path)
+
+
+def replay_reader(reader_target: str, specs: list[LoadSpec], session, corpora_by_key: dict[tuple[str, str], Path],
+                  readers_by_key: dict[tuple[str, str], dict[str, cs.Build]], platforms: dict[str, Platform],
+                  config: dict, work: Path, discs: Path | None) -> list[dict]:
+    """One platform's planned loads (Parts 2-5), in its session."""
+    is_linux = reader_target == "linux-x86_64"
+    results = []
+    with _noop_ctx() if is_linux else session:
+        if not is_linux:
+            platforms[reader_target].connect()
+        try:
+            wine = not is_linux and config[reader_target]["backend"] == "wine"
+            with wine_session(config[reader_target]) if wine else _noop_ctx():
+                t_reader = time.monotonic()
+                try:
+                    for idx, spec in enumerate(specs):
+                        writer_corpus = corpora_by_key.get((spec.writer_target, spec.writer_release))
+                        reader_corpus = corpora_by_key.get((spec.reader_target, spec.reader_release))
+                        reader_map = readers_by_key.get((spec.reader_target, spec.reader_release), {})
+                        reader_build = reader_map.get(spec.config)
+                        if writer_corpus is None or reader_build is None:
+                            loaded = cs.Loaded(False, [f"missing corpus or reader for {spec.label}"], [])
+                        else:
+                            run_dir = work / "sample" / f"p{spec.part}" / f"{idx:03d}-{spec.reader_target}"
+                            loaded = execute_planned_load(spec, writer_corpus, reader_build, reader_corpus, run_dir, discs)
+                        results.append({
+                            "part": spec.part, "label": spec.label, "ok": loaded.ok,
+                            "how": loaded.how, "seconds": round(loaded.seconds, 1),
+                            "problems": loaded.problems, "notes": loaded.notes,
+                        })
+                        if loaded.notes:
+                            print(f"NOTE  {spec.label}: {'; '.join(loaded.notes)}", flush=True)
+                        if loaded.ok:
+                            print(f"PASS  {spec.label} ({loaded.how}, {loaded.seconds:.1f}s)", flush=True)
+                        else:
+                            print(f"FAIL  {spec.label}: {'; '.join(loaded.problems)}", flush=True)
+                finally:
+                    print(f"state-platform: {reader_target} phase 2 ({len(specs)} loads) in "
+                          f"{time.monotonic() - t_reader:.1f}s", flush=True)
+        finally:
+            if not is_linux:
+                platforms[reader_target].disconnect()
+    return results
+
+
 def replay_sampled_plan(plan: GatePlan, corpora_by_key: dict[tuple[str, str], Path],
                         readers_by_key: dict[tuple[str, str], dict[str, cs.Build]],
                         platforms: dict[str, Platform], config: dict, work: Path,
-                        discs: Path | None) -> dict:
-    """Run all planned loads (Parts 2-5), grouped by reader_target so at most one guest/emulator runs at a time."""
+                        discs: Path | None, sessions: dict[str, Session] | None = None,
+                        marks: dict[str, Path] | None = None) -> dict:
+    """Run all planned loads (Parts 2-5), grouped by reader_target so at most one guest/emulator runs at a time in a place."""
     by_reader: dict[str, list[LoadSpec]] = {}
     for spec in plan.loads:
         by_reader.setdefault(spec.reader_target, []).append(spec)
+    found = {}
+    groups = places(config)
+    if sessions is None:
+        sessions = {target: Session(config) for group in groups for target in group}
 
-    results = []
-    failures = []
-    for reader_target in ALL_PLATFORMS:
-        specs = by_reader.get(reader_target, [])
-        if not specs:
-            continue
-        is_linux = reader_target == "linux-x86_64"
-        ctx = target_session(reader_target, config[reader_target]) if not is_linux else None
-        if ctx is not None:
-            ctx.__enter__()
-        try:
-            if not is_linux:
-                platforms[reader_target].connect()
-                if config[reader_target]["backend"] == "wine":
-                    wine_ctx = wine_session(config[reader_target])
-                    wine_ctx.__enter__()
-                else:
-                    wine_ctx = None
-            else:
-                wine_ctx = None
-            t_reader = time.monotonic()
-            try:
-                for idx, spec in enumerate(specs):
-                    writer_corpus = corpora_by_key.get((spec.writer_target, spec.writer_release))
-                    reader_corpus = corpora_by_key.get((spec.reader_target, spec.reader_release))
-                    reader_map = readers_by_key.get((spec.reader_target, spec.reader_release), {})
-                    reader_build = reader_map.get(spec.config)
-                    if writer_corpus is None or reader_build is None:
-                        loaded = cs.Loaded(False, [f"missing corpus or reader for {spec.label}"], [])
-                    else:
-                        run_dir = work / "sample" / f"p{spec.part}" / f"{idx:03d}-{spec.reader_target}"
-                        loaded = execute_planned_load(spec, writer_corpus, reader_build, reader_corpus, run_dir, discs)
-                    rec = {
-                        "part": spec.part, "label": spec.label, "ok": loaded.ok,
-                        "how": loaded.how, "seconds": round(loaded.seconds, 1),
-                        "problems": loaded.problems, "notes": loaded.notes,
-                    }
-                    results.append(rec)
-                    if loaded.notes:
-                        print(f"NOTE  {spec.label}: {'; '.join(loaded.notes)}", flush=True)
-                    if loaded.ok:
-                        print(f"PASS  {spec.label} ({loaded.how}, {loaded.seconds:.1f}s)", flush=True)
-                    else:
-                        failures.append(rec)
-                        print(f"FAIL  {spec.label}: {'; '.join(loaded.problems)}", flush=True)
-            finally:
-                print(f"state-platform: {reader_target} phase 2 ({len(specs)} loads) in "
-                      f"{time.monotonic() - t_reader:.1f}s", flush=True)
-                if wine_ctx is not None:
-                    wine_ctx.__exit__(None, None, None)
-                if not is_linux:
-                    platforms[reader_target].disconnect()
-        finally:
-            if ctx is not None:
-                ctx.__exit__(None, None, None)
+    def one(target: str) -> None:
+        if target in by_reader:
+            check_marks(marks or {})
+            session = None if target == "linux-x86_64" else sessions[target].use(target)
+            found[target] = replay_reader(target, by_reader[target], session, corpora_by_key, readers_by_key,
+                                          platforms, config, work, discs)
+
+    try:
+        if len(groups) == 1:
+            beside([ALL_PLATFORMS], one)
+        else:   # each place's guest that is still on from phase 1 comes first; Linux needs no guest
+            beside([("linux-x86_64",), *(tuple(reversed(group)) for group in groups)], one)
+    except InterruptedWait:
+        if not any(not rec["ok"] for batch in found.values() for rec in batch):
+            raise
+    results = [rec for target in ALL_PLATFORMS for rec in found.get(target, [])]
+    failures = [rec for rec in results if not rec["ok"]]
 
     summary = {
         "mode": "sample",
@@ -849,7 +1001,7 @@ def replay_current(writer: Path, readers: dict[str, cs.Build], work: Path, jobs:
     return len(records), failures, notes
 
 
-def replay_matrix(tag: str, runtimes: dict, work: Path, discs: Path | None):
+def replay_matrix(tag: str, runtimes: dict, work: Path, discs: Path | None, *, use=None):
     # Compare every pair that shares a region and engine. Each historical
     # corpus has the platform's own slot, schema and continuation logs.
     totals = {}
@@ -859,6 +1011,8 @@ def replay_matrix(tag: str, runtimes: dict, work: Path, discs: Path | None):
         for writer, (source, corpus, _) in runtimes.items():
             if source is None and platform is None:
                 continue  # Linux already passed the upstream gate.
+            if use:
+                use(reader)
             pair = f"{writer} to {reader}"
             at = work / "matrix" / reader / writer
             pair_failures = []
@@ -886,9 +1040,23 @@ def replay_matrix(tag: str, runtimes: dict, work: Path, discs: Path | None):
             if previous:
                 # Backward loads run on the writer's runner, forward loads on
                 # the reader's. A dedicated mobile runner must stay serial.
-                result = compat.run(history, new_corpus=candidate, new_builds=readers, new_release=tag,
-                                    work=at / "history", reader_for=source.reader if source else None,
-                                    discs=discs, jobs=min(jobs, source.jobs) if source else jobs)
+                run = functools.partial(compat.run, history, new_corpus=candidate, new_builds=readers, new_release=tag,
+                                        work=at / "history", reader_for=source.reader if source else None,
+                                        discs=discs, jobs=min(jobs, source.jobs) if source else jobs)
+                if use and reader != writer:
+                    # A full comparison normally mixes the two directions. Finish with one guest before booting the other.
+                    forward = run(directions=("forward",))
+                    use(writer)
+                    result = run(directions=("backward",))
+                    if forward.earlier != result.earlier:
+                        result.errors.append("the earlier releases changed between directions")
+                    result.loads[:0] = forward.loads
+                    result.errors[:0] = forward.errors
+                    result.left_out.extend(x for x in forward.left_out if x not in result.left_out)
+                    result.uncovered.extend(x for x in forward.uncovered if x not in result.uncovered)
+                    result.seconds += forward.seconds
+                else:
+                    result = run()
                 try:
                     require_result(result, allowed_uncovered="windows-x64" in (writer, reader))
                 except cs.CorpusError as error:
@@ -973,10 +1141,12 @@ def replay_memory_cards(runtimes: dict, fixtures: dict, work: Path, discs: Path 
 def background(args) -> int:
     if not re.fullmatch(r"[0-9a-f]{64}", args.background):
         raise cs.CorpusError("expected the draft artifact fingerprint")
-    folder = (args.work / "jobs" / args.tag / args.background).resolve()
+    # The check before the tag can leave a sampled pass here for the very same files.
+    suffix = "-full" if args.full else ""
+    folder = (args.work / "jobs" / args.tag / (args.background + suffix)).resolve()
     folder.mkdir(parents=True, exist_ok=True)
     receipt, log = folder / "result.json", folder / "gate.log"
-    unit = f"xg-platform-gate-{args.tag}-{args.background[:16]}"
+    unit = f"xg-platform-gate-{args.tag}-{args.background[:16]}{suffix}"
     status = subprocess.run(["systemctl", "--user", "show", "--value", "--property=ActiveState", unit],
                             capture_output=True, text=True, check=False).stdout.strip()
     if receipt.is_file():
@@ -1068,6 +1238,60 @@ def check_fields(where: str, data: dict, **fields: type) -> None:
             raise cs.CorpusError(f"{where}.{key}: expected {expected}")
 
 
+def check_runner(where: str, target: str, runner: dict) -> None:
+    check_fields(where, runner, backend=str)
+    backend = runner["backend"]
+    if backend == "adb" and target in ABIS:
+        check_fields(where, runner, serial=str)
+        if "adb" in runner:
+            check_fields(where, runner, adb=str)
+        if "timeout" in runner:
+            check_fields(where, runner, timeout=int)
+        if "picker_gone" in runner:
+            check_fields(where, runner, picker_gone=int)
+    elif backend == "ssh-freebsd" and target == "freebsd-amd64":
+        check_fields(where, runner, ssh=list, discs=str, work=str)
+        if "launcher" in runner:
+            check_fields(where, runner, launcher=list)
+    elif backend == "ssh-windows" and target == "windows-x64":
+        check_fields(where, runner, ssh=list, scp=list, host=str, discs=str, work=str)
+        if runner.get("vulkan_driver"):
+            check_fields(where, runner, vulkan_driver=str)
+    elif (backend == "wine" and target == "windows-x64") or backend == "command":
+        check_fields(where, runner, command=list)
+        if backend == "wine":
+            check_fields(where, runner, prefix=str)
+        if "jobs" in runner:
+            check_fields(where, runner, jobs=int)
+    else:
+        raise cs.CorpusError(f"{where}.backend: unsupported runtime backend {backend}")
+    if "start" in runner:
+        check_fields(where, runner, start=list, stop=list)
+    elif "stop" in runner:
+        check_fields(where, runner, stop=list)
+    for key in ("start_timeout", "stop_timeout"):
+        if key in runner:
+            check_fields(where, runner, **{key: int})
+            if int(runner[key]) <= 0:
+                raise cs.CorpusError(f"{where}.{key}: expected a positive timeout")
+    if "place" in runner:
+        check_fields(where, runner, place=str)
+        if not runner["place"] or runner["place"] != runner["place"].strip():
+            raise cs.CorpusError(f"{where}.place: expected a name without leading or trailing spaces")
+    relocation_preload(runner, where)
+
+
+def otherwise(runner: dict) -> dict:
+    """The runner for when its `ready` says no: its own fields, with those of `otherwise` in their place."""
+    fields = {key: value for key, value in runner.items() if key not in ("ready", "otherwise")}
+    return {**fields, **runner["otherwise"]}
+
+
+def choices(runner: dict) -> tuple[dict, ...]:
+    """Both ways a platform may run, without asking either computer to do anything."""
+    return (runner, otherwise(runner)) if "otherwise" in runner else (runner,)
+
+
 def read_runners(path: Path) -> dict:
     # The runner constructors can contact their guests immediately. Check all targets first.
     config = read_config(path)
@@ -1076,39 +1300,16 @@ def read_runners(path: Path) -> dict:
             raise cs.CorpusError(f"{path}: missing runtime configuration for {target} (expected an object)")
         runner = config[target]
         where = f"{path}: {target}"
-        check_fields(where, runner, backend=str)
-        backend = runner["backend"]
-        if backend == "adb" and target in ABIS:
-            check_fields(where, runner, serial=str)
-            if "adb" in runner:
-                check_fields(where, runner, adb=str)
-            if "timeout" in runner:
-                check_fields(where, runner, timeout=int)
-            if "picker_gone" in runner:
-                check_fields(where, runner, picker_gone=int)
-        elif backend == "ssh-freebsd" and target == "freebsd-amd64":
-            check_fields(where, runner, ssh=list, discs=str, work=str)
-            if "launcher" in runner:
-                check_fields(where, runner, launcher=list)
-        elif backend == "ssh-windows" and target == "windows-x64":
-            check_fields(where, runner, ssh=list, scp=list, host=str, discs=str, work=str)
-            if runner.get("vulkan_driver"):
-                check_fields(where, runner, vulkan_driver=str)
-        elif (backend == "wine" and target == "windows-x64") or backend == "command":
-            check_fields(where, runner, command=list)
-            if backend == "wine":
-                check_fields(where, runner, prefix=str)
-            if "jobs" in runner:
-                check_fields(where, runner, jobs=int)
-        else:
-            raise cs.CorpusError(f"{where}.backend: unsupported runtime backend {backend}")
-        if "start" in runner:
-            check_fields(where, runner, start=list)
-        if "stop" in runner:
-            check_fields(where, runner, stop=list)
-        relocation_preload(runner, where)
-    if (all(config[t]["backend"] == "adb" for t in ABIS)
-            and len({config[t]["serial"] for t in ABIS}) != len(ABIS)):
+        check_runner(where, target, runner)
+        if "ready" in runner or "otherwise" in runner:   # one without the other would do nothing, or fail only on that day
+            check_fields(where, runner, ready=list, otherwise=dict)
+            if nested := runner["otherwise"].keys() & {"ready", "otherwise"}:
+                raise cs.CorpusError(f"{where}.otherwise: {', '.join(sorted(nested))}: there is only one other way")
+            if "place" in runner:   # else the other computer would seem to be as free as the one that is off
+                check_fields(f"{where}.otherwise", runner["otherwise"], place=str)
+            check_runner(f"{where}.otherwise", target, otherwise(runner))
+    serials = [{r["serial"] for r in choices(config[t]) if r["backend"] == "adb"} for t in ABIS]
+    if set.intersection(*serials):
         fields = ", ".join(f"{t}.serial" for t in ABIS)
         raise cs.CorpusError(f"{path}: {fields}: Android ABIs require separate dedicated device serials")
     cards = config.get("memory_cards")
@@ -1123,9 +1324,38 @@ def read_runners(path: Path) -> dict:
     return config
 
 
-def discover_history(tag: str, linux_corpora: Path, archive: Path,
-                     assets_from: Path | None) -> tuple[dict[str, list[str]], dict[tuple[str, str], set[str]], dict[tuple[str, str], set[str]]]:
-    """Discover available canonical earlier releases per platform from local archives (and Linux history)."""
+def where_they_run(config: dict, limit: int = 120) -> dict:
+    """The runners for this run: each `ready` is asked once, and a platform that cannot run in its place runs `otherwise`."""
+    chosen = dict(config)
+    for target in TARGETS:
+        runner = config[target]
+        if "ready" not in runner:
+            continue
+        try:
+            asked = subprocess.run(runner["ready"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, errors="replace", timeout=limit)
+            no = (asked.stdout.strip().splitlines() or [f"exit {asked.returncode}"])[-1] if asked.returncode else ""
+        except (OSError, subprocess.TimeoutExpired) as error:
+            no = str(error)
+        if no:
+            chosen[target] = otherwise(runner)
+            print(f"{target}: not in its place {runner.get('place', '')!r} ({no[:200]}); this time in "
+                  f"{chosen[target].get('place', '')!r}", flush=True)
+    return chosen
+
+
+def published_tags(assets_from: Path | None) -> set[str]:
+    if assets_from is None:
+        return cs.ReleaseCache().published_tags()
+    return {p.name for p in assets_from.iterdir() if p.is_dir()}
+
+
+def discover_history(tag: str, linux_corpora: Path, archive: Path, assets_from: Path | None,
+                     published: set[str] | None = None
+                     ) -> tuple[dict[str, list[str]], dict[tuple[str, str], set[str]], dict[tuple[str, str], set[str]]]:
+    """A withdrawn release can still have canonical corpora in the archive. Only published releases count."""
+    if published is None:
+        published = published_tags(assets_from)
     history: dict[str, list[str]] = {}
     avail_cfgs: dict[tuple[str, str], set[str]] = {}
     avail_cases: dict[tuple[str, str], set[str]] = {}
@@ -1133,7 +1363,7 @@ def discover_history(tag: str, linux_corpora: Path, archive: Path,
     if linux_corpora.is_dir():
         for d, m in cs.corpora(linux_corpora):
             rel = m["release"]
-            if rel != tag and cs.TAG.fullmatch(rel) and cs.release_order(rel) < cs.release_order(tag):
+            if rel in published and cs.TAG.fullmatch(rel) and cs.release_order(rel) < cs.release_order(tag):
                 linux_tags.append(rel)
                 avail_cfgs[("linux-x86_64", rel)] = set(m["configs"])
                 avail_cases[("linux-x86_64", rel)] = {r["case"] for r in m["cases"]}
@@ -1144,7 +1374,7 @@ def discover_history(tag: str, linux_corpora: Path, archive: Path,
         if t_dir.is_dir():
             for d, m in cs.corpora(t_dir):
                 rel = m["release"]
-                if rel != tag and cs.TAG.fullmatch(rel) and cs.release_order(rel) < cs.release_order(tag):
+                if rel in published and cs.TAG.fullmatch(rel) and cs.release_order(rel) < cs.release_order(tag):
                     found.append(rel)
                     avail_cfgs[(target, rel)] = set(m["configs"])
                     avail_cases[(target, rel)] = {r["case"] for r in m["cases"]}
@@ -1205,14 +1435,23 @@ def gate_sampled(args) -> int:
                 raise cs.CorpusError(f"{args.draft_assets}: digests.{name}: expected a string")
     linux = args.linux_corpora.resolve()
     archive = args.archive.resolve()
-    current_dir, current = current_linux_corpus(linux, args.tag, draft, args.draft_assets)
-    published = cs.ReleaseCache().published_tags() if args.assets_from is None else {
-        p.name for p in args.assets_from.iterdir() if p.is_dir()}
+    waits = getattr(args, "wait", ())
+    marks = dict(waits)
+    if len(marks) != len(waits):
+        raise cs.CorpusError("--wait: give only one file for each name")
+    names = {runner.get("place") for t in TARGETS for runner in choices(config[t])}
+    if "linux" in marks and "linux" in names:
+        raise cs.CorpusError("--wait: linux names the Linux gate and cannot name a place too")
+    if unknown := marks.keys() - {"linux"} - names:
+        raise cs.CorpusError(f"--wait: {', '.join(sorted(unknown))}: no such place in {args.runners}")
+    config = where_they_run(config)
+    linux_now = None if "linux" in marks else current_linux_corpus(linux, args.tag, draft, args.draft_assets)
+    published = published_tags(args.assets_from)
     cs.require_release_history(linux, before=args.tag, published=published)
     linux_by_rel = {m["release"]: (d, m) for d, m in cs.corpora(linux)
                     if m["release"] in published and m["order"] < cs.release_order(args.tag)}
     history, avail_cfgs, avail_cases = discover_history(
-        args.tag, linux, archive, args.assets_from.resolve() if args.assets_from else None)
+        args.tag, linux, archive, args.assets_from.resolve() if args.assets_from else None, published)
     plan = build_plan(args.tag, history, available_configs=avail_cfgs, available_cases=avail_cases)
     print(plan.summary_line(), flush=True)
 
@@ -1232,15 +1471,21 @@ def gate_sampled(args) -> int:
             digests[target] = digest
 
         cache = cs.ReleaseCache()
-        linux_readers = {}
-        for key, info in current["configs"].items():
-            exe = cache.executable(args.tag, info["executable"], current_dir)
-            if cs.image_id(exe) != info.get("image_id", info["build"]):
-                raise cs.CorpusError(f"{args.tag}: wrong Linux executable for {key}")
-            linux_readers[key] = cs.record_build(info, exe)
+        corpora_by_key: dict[tuple[str, str], Path] = {}
+        readers_by_key: dict[tuple[str, str], dict[str, cs.Build]] = {}
 
-        corpora_by_key: dict[tuple[str, str], Path] = {("linux-x86_64", args.tag): current_dir}
-        readers_by_key: dict[tuple[str, str], dict[str, cs.Build]] = {("linux-x86_64", args.tag): linux_readers}
+        def take_linux(current_dir: Path, current: dict) -> None:
+            linux_readers = {}
+            for key, info in current["configs"].items():
+                exe = cache.executable(args.tag, info["executable"], current_dir)
+                if cs.image_id(exe) != info.get("image_id", info["build"]):
+                    raise cs.CorpusError(f"{args.tag}: wrong Linux executable for {key}")
+                linux_readers[key] = cs.record_build(info, exe)
+            corpora_by_key[("linux-x86_64", args.tag)] = current_dir
+            readers_by_key[("linux-x86_64", args.tag)] = linux_readers
+
+        if linux_now is not None:
+            take_linux(*linux_now)
         for old_rel in plan.history_releases.get("linux-x86_64", []):
             old_dir, old_m = linux_by_rel[old_rel]
             corpora_by_key[("linux-x86_64", old_rel)] = old_dir
@@ -1251,22 +1496,26 @@ def gate_sampled(args) -> int:
             readers_by_key[("linux-x86_64", old_rel)] = old_readers
 
         platforms = {target: Platform(target, config[target], work / target,
-                                      defer_connect="start" in config[target]) for target in TARGETS}
+                                      defer_connect=bool(marks) or "start" in config[target]) for target in TARGETS}
         # Pre-validate all draft release artifacts and their schemas before booting any VM or emulator.
         for target in TARGETS:
             platforms[target].builds(args.tag, dest / asset_name(args.tag, target), digests[target])
-        runtimes: dict[str, tuple[Platform | None, Path, dict[str, cs.Build]]] = {
-            "linux-x86_64": (None, current_dir, linux_readers)
-        }
+        runtimes: dict[str, tuple[Platform | None, Path, dict[str, cs.Build]]] = {}
         capture_failures = []
         card_results: dict[str, int] = {}
         card_failures: list[str] = []
+        groups = places(config)
+        sessions = {target: session for group in groups for session in [Session(config)] for target in group}
 
-        # Phase 1: capture each platform's draft + needed history and run its memory cards, ONE platform at a time.
-        for target in TARGETS:
+        def phase_one(target: str) -> None:
+            """A platform's draft and needed history captured, and its memory cards run."""
+            waited(marks, config[target].get("place", ""), stopped=stopped)
+            if stopped():
+                return
             needed_rels = [(r, linux_by_rel[r][1]) for r in plan.history_releases.get(target, []) if r in linux_by_rel]
             t_phase1 = time.monotonic()
-            with target_session(target, config[target]):
+            last = len(groups) > 1 and any(group[-1] == target for group in groups)
+            with sessions[target].use(target, keep=last):
                 platforms[target].connect()
                 with wine_session(config[target]) if config[target]["backend"] == "wine" else _noop_ctx():
                     try:
@@ -1299,23 +1548,51 @@ def gate_sampled(args) -> int:
                         print(f"state-platform: {target} phase 1 (capture + cards) in "
                               f"{time.monotonic() - t_phase1:.1f}s", flush=True)
                         platforms[target].disconnect()
-            if capture_failures:
-                break
 
-        failures = [f"could not capture the complete corpus on {', '.join(capture_failures)}"] if capture_failures else []
-        failures.extend(card_failures)
+        failed = threading.Event()
+
+        def stopped() -> bool:
+            """No further platform starts: one could not be captured, or a check that this gate runs beside failed."""
+            return failed.is_set() or bool(capture_failures) or any(mark_of(path) not in ("", "ok") for path in marks.values())
+
+        def problems():
+            errors = [f"could not capture the complete corpus on {', '.join(capture_failures)}"] if capture_failures else []
+            return errors + card_failures
+
         results = {}
-        if not capture_failures:
-            # Refresh plan against exact available configs and cases of captured historical corpora.
-            actual_cfgs = {k: set(cs.read_manifest(p)["configs"]) for k, p in corpora_by_key.items()}
-            actual_cases = {k: {r["case"] for r in cs.read_manifest(p)["cases"]} for k, p in corpora_by_key.items()}
-            plan = build_plan(args.tag, {t: [r for (tt, r) in corpora_by_key if tt == t and r != args.tag]
-                                         for t in ALL_PLATFORMS},
-                              cases=plan.cases, available_configs=actual_cfgs, available_cases=actual_cases)
-            try:
-                results = replay_sampled_plan(plan, corpora_by_key, readers_by_key, platforms, config, work, args.discs)
-            except cs.CorpusError as error:
-                failures.append(str(error))
+        try:
+            with contextlib.redirect_stdout(WholeLines(sys.stdout)) if len(groups) > 1 else _noop_ctx():
+                beside(groups, phase_one, stopped, failed=failed)
+                failures = problems()
+                if not capture_failures:
+                    for name in marks:   # also one that failed while the platforms were at work
+                        waited(marks, name)
+                    if linux_now is None:
+                        take_linux(*current_linux_corpus(linux, args.tag, draft, args.draft_assets))
+                    # Refresh plan against exact available configs and cases of captured historical corpora.
+                    actual_cfgs = {k: set(cs.read_manifest(p)["configs"]) for k, p in corpora_by_key.items()}
+                    actual_cases = {k: {r["case"] for r in cs.read_manifest(p)["cases"]} for k, p in corpora_by_key.items()}
+                    plan = build_plan(args.tag, {t: [r for (tt, r) in corpora_by_key if tt == t and r != args.tag]
+                                                 for t in ALL_PLATFORMS},
+                                      cases=plan.cases, available_configs=actual_cfgs, available_cases=actual_cases)
+                    try:
+                        results = replay_sampled_plan(plan, corpora_by_key, readers_by_key, platforms, config, work, args.discs,
+                                                      sessions, marks)
+                    except InterruptedWait:
+                        raise
+                    except cs.CorpusError as error:
+                        failures.append(str(error))
+                    if not failures:
+                        check_marks(marks)
+        except InterruptedWait:
+            failures = problems()   # a machine going away cannot turn a known failure into a retry
+            if not failures:
+                raise
+        finally:
+            # One stop can time out. Give every other place its turn to stop too.
+            with contextlib.ExitStack() as closing:
+                for session in dict.fromkeys(sessions.values()):
+                    closing.callback(session.close)
         if failures:
             raise cs.CorpusError("; ".join(failures))
         for target in TARGETS:
@@ -1336,10 +1613,7 @@ def gate_sampled(args) -> int:
     return 0
 
 
-from contextlib import contextmanager
-
-
-@contextmanager
+@contextlib.contextmanager
 def _noop_ctx():
     yield
 
@@ -1347,7 +1621,7 @@ def _noop_ctx():
 def gate(args) -> int:
     if not getattr(args, "full", False):
         return gate_sampled(args)
-    config = read_runners(args.runners.expanduser())
+    config = where_they_run(read_runners(args.runners.expanduser()))
     draft = None
     if args.draft_assets is not None:
         assets = read_config(args.draft_assets)
@@ -1360,14 +1634,14 @@ def gate(args) -> int:
                 raise cs.CorpusError(f"{args.draft_assets}: digests.{name}: expected a string")
     linux = args.linux_corpora.resolve()
     current_dir, current = current_linux_corpus(linux, args.tag, draft, args.draft_assets)
-    published = cs.ReleaseCache().published_tags() if args.assets_from is None else {
-        p.name for p in args.assets_from.iterdir() if p.is_dir()}
+    published = published_tags(args.assets_from)
     cs.require_release_history(linux, before=args.tag, published=published)
     releases = [(m["release"], m) for _, m in cs.corpora(linux)
                 if m["release"] in published and m["order"] < cs.release_order(args.tag)]
     work = Path(tempfile.mkdtemp(prefix=f"{args.tag}-", dir=args.work))
     try:
-        platforms = {target: Platform(target, config[target], work / target) for target in TARGETS}
+        managed = any("start" in config[t] or "stop" in config[t] for t in TARGETS)
+        platforms = {target: Platform(target, config[target], work / target, defer_connect=managed) for target in TARGETS}
         if args.assets_from is None:
             # Every platform's artifact is the draft's: the FreeBSD package too, which the release cutter's
             # FreeBSD step built (tools/freebsd_release_vm.py) and uploaded before this gate runs.
@@ -1390,9 +1664,28 @@ def gate(args) -> int:
                 raise cs.CorpusError(f"{args.tag}: wrong Linux executable for {key}")
             readers[key] = cs.record_build(info, exe)
         runtimes = {"linux-x86_64": (None, current_dir, readers)}
-        with wine_session(config["windows-x64"]):
+        with contextlib.ExitStack() as running:
+            current_target = None
+
+            def use(target):
+                """The full gate runs one guest at a time, including when the second choice is this computer."""
+                nonlocal current_target
+                if not managed or current_target == target:
+                    return
+                running.close()
+                if target in platforms:
+                    running.enter_context(target_session(target, config[target]))
+                    platforms[target].connect()
+                    running.callback(platforms[target].disconnect)
+                    if config[target]["backend"] == "wine":
+                        running.enter_context(wine_session(config[target]))
+                current_target = target
+
+            if not managed:
+                running.enter_context(wine_session(config["windows-x64"]))
             capture_failures = []
             for target in TARGETS:
+                use(target)
                 try:
                     runtimes[target] = run_target(platforms[target], args.tag, dest / asset_name(args.tag, target),
                                                   args.archive.resolve(), releases, work, args.assets_from, args.discs,
@@ -1401,12 +1694,16 @@ def gate(args) -> int:
                     capture_failures.append(target)
                     print(f"FAIL  {target}: {error}", flush=True)
             failures = [f"could not capture the complete corpus on {', '.join(capture_failures)}"] if capture_failures else []
+            card_results = {}
+            batches = [{t: runtime} for t, runtime in runtimes.items()] if managed else [runtimes]
+            for batch in batches:
+                use(next(iter(batch)))
+                try:
+                    card_results.update(replay_memory_cards(batch, config["memory_cards"], work, args.discs))
+                except cs.CorpusError as error:
+                    failures.append(str(error))
             try:
-                card_results = replay_memory_cards(runtimes, config["memory_cards"], work, args.discs)
-            except cs.CorpusError as error:
-                failures.append(str(error))
-            try:
-                results = replay_matrix(args.tag, runtimes, work, args.discs)
+                results = replay_matrix(args.tag, runtimes, work, args.discs, use=use if managed else None)
             except cs.CorpusError as error:
                 failures.append(str(error))
             if failures:
@@ -1442,6 +1739,9 @@ def main() -> int:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--sample", action="store_true", help="sampled cross-platform gate (~370 loads; default)")
     mode.add_argument("--full", action="store_true", help="full cartesian cross-platform matrix")
+    ap.add_argument("--wait", metavar="NAME=FILE", type=wait_option, action="append", default=[],
+                    help="run beside another check: this place's guests (its name in the runners file), or for `linux` the loads "
+                         "that need the Linux corpus, start once FILE says ok; any other word in it fails this gate")
     ap.add_argument("--plan", action="store_true", help="print the planned sampled schedule and exit without running")
     ap.add_argument("--background", metavar="FINGERPRINT", help="run as a user service keyed to the draft artifacts")
     ap.add_argument("--result-file", type=Path, help=argparse.SUPPRESS)
@@ -1449,6 +1749,8 @@ def main() -> int:
     try:
         if not cs.TAG.fullmatch(args.tag):
             raise cs.CorpusError(f"invalid release tag: {args.tag}")
+        if args.full and args.wait:
+            raise cs.CorpusError("--wait goes with the sampled gate only")
         if args.plan:
             result = print_plan(args)
         elif args.runners is None:
@@ -1463,7 +1765,7 @@ def main() -> int:
     except (cs.CorpusError, OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError,
             zipfile.BadZipFile) as error:
         print(f"state-platform: FAIL: {error}", file=sys.stderr)
-        result = 1
+        result = os.EX_TEMPFAIL if isinstance(error, InterruptedWait) else 1
     if args.result_file is not None:
         cs.write_json(args.result_file, {"exit": result})
     return result

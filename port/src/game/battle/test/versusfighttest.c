@@ -1,7 +1,7 @@
 /* The battle's side of a match with its own formation. The table, party and
- * file system are stand-ins. Only the usual versus start should read a file.
+ * file system are stand-ins. Only the usual versus start reads a formation file.
  * At the end, read the result sent to the dialogue window above Rematch / Leave.
- * And the movement tracks the match's Gears share, for each kind of match. */
+ * Also check the tracks shared by Gears and HP on boarding and dismounting. */
 #include <setjmp.h>
 #include <string.h>
 
@@ -58,7 +58,13 @@ int pcArenaApplyMatchParty(void) {
 }
 
 static u8 table[0x200], buffer[0x200];
-static int fileCalls, directory, offset;
+static int fileCalls, directory, offset, spriteFile;
+static SubSprite parts[0x300 / sizeof(SubSprite)];
+
+static void checkFile(s32 file) {
+    if (spriteFile) EXPECT(directory == 0x2C && offset == 1 && file == spriteFile);
+    else EXPECT(directory == 0x20 && offset == 3 && file == 19);
+}
 
 s32 getCurrentDirectory(s32* dir, s32* sub) {
     fileCalls++;
@@ -76,7 +82,7 @@ s32 setCurrentDirectory(s32 dir, s32 sub) {
 
 s32 getFileSizeAligned(s32 file) {
     fileCalls++;
-    EXPECT(directory == 0x20 && offset == 3 && file == 19);
+    checkFile(file);
     return sizeof table;
 }
 
@@ -88,7 +94,7 @@ void* allocateBattleHeap(s32 size, s32 flags) {
 
 s32 readFile(s32 file, void* dest, s32 a2, s32 a3) {
     fileCalls++;
-    EXPECT(directory == 0x20 && offset == 3 && file == 19);
+    checkFile(file);
     EXPECT(dest == buffer && a2 == 0 && a3 == 0x80);
     memcpy(dest, table, sizeof table);
     return 0;
@@ -102,7 +108,8 @@ s32 waitReadCompletion(s32 mode) {
 
 s32 freeHeap(void* ptr) {
     fileCalls++;
-    EXPECT(ptr == buffer);
+    if (spriteFile) EXPECT(ptr == parts);
+    else EXPECT(ptr == buffer);
     return 0;
 }
 
@@ -248,16 +255,15 @@ static void gearHome(void) {
 
 /* Player 2's Gears stand up after the loader chose the targets: who found none on foot finds one now, the
  * others keep theirs. */
-sBattleVar2* battleVar2;
+static sBattleVar2 menus;
+sBattleVar2* battleVar2 = &menus;
 sBattleVisualEntity battleVisualEntities[11];
 u8 getEntityToFace(u8 entity) { return entity < 3 ? 4 : 1; }
 s32 getDirectionBetween2BattleEntities(u8 a, u8 b) { return a == 2 && b == 4; }
 
 static void firstTargets(void) {
-    static sBattleVar2 menus;
     static const u8 want[6] = {3, 3, 4, 0, 0, 1};
 
-    battleVar2 = &menus;
     for (int i = 0; i < 6; i++) {
         menus.m0_entityMenus[i].m3C_currentTarget = i == 2 || i == 5 ? 0xFF : want[i];
         battleVisualEntities[i].m6_direction = 9;
@@ -267,6 +273,137 @@ static void firstTargets(void) {
         EXPECT(menus.m0_entityMenus[i].m3C_currentTarget == want[i]);
         EXPECT(battleVisualEntities[i].m6_direction == (i == 2 ? 1 : i == 5 ? 0 : 9));
     }
+}
+
+/* Party Gear changes. The game places the fighters and converts HP. Check the
+ * incoming HP even during the sprite swap, which renders frames of its own. */
+BattleBss_800CCCE8* pBattleEntities = &battleEntities;
+BattleBss_800C3EB0 battleBssBlock;
+sApStruct apConfigArray[11];
+u8 battleCharacters[4];
+sBattleSlotLayout battleSlotLayout[32];
+u16 bitmaskCharacter[16] = {1}; /* one fighter per position */
+u16 battleMechaTextureSlotsUsed;
+s32 battlePartyFileMapping[14][2];
+static sBattleVar0 hud;
+sBattleVar0* battleVar0 = &hud;
+static sBattleMechaInitData positions;
+sBattleMechaInitData* battleMechaInitData = &positions;
+static int nextHp;
+
+int pcArenaRosterSide(int slot) { return slot >= 3; }
+int pcVersusMirrorSlot(int slot) { return twoParties && slot >= 3 && slot < 6; }
+int pcVersusPartyRules(int slot) { return pcVersusMirrorSlot(slot); }
+int pcVersusGearPartSlot(int owner, int part) { return 32 + (owner - 3) * 2 + part; }
+void updateCharacterBlinkingTask(u16 mask) { (void)mask; }
+void clearBattleAnimationData(void) {}
+void freeMecha_battle(s32 slot) { (void)slot; }
+void releaseSpriteActor(s32 slot) { (void)slot; }
+void setCameraVisibleEntities(s32 mask) { (void)mask; }
+void sampleBattleTerrainHeight(SpriteActorCore* actor) { (void)actor; }
+void initMechaForBattle(u32 slot) { (void)slot; }
+void finalizeBattleMechaLoadingCommands(s32 slot, s16 x, s16 y, s16 cx, s16 cy) {
+    (void)slot; (void)x; (void)y; (void)cx; (void)cy;
+}
+void* allocateHeap(s32 size, s32 flags) {
+    EXPECT(flags == 0 && (size == sizeof buffer || size == sizeof parts));
+    if (size == sizeof parts) return parts;
+    return buffer;
+}
+
+static void checkIncomingHp(int slot, int inGear) {
+    sBattleEntity* e = &battleEntities.m0_entities[slot];
+    int hp = inGear ? e->mA4_gear.m60_hp : e->m0_base.m4C_HP;
+    EXPECTF(hp == nextHp, "slot %d, %s HP %d, expected %d", slot, inGear ? "Gear" : "foot", hp, nextHp);
+}
+
+void callGearSwapSprite(s32 slot) { checkIncomingHp(slot, 1); }
+void createGearLoadingFileRequests(s32 slot) { checkIncomingHp(slot, 1); }
+void pcVersusMirrorGearHud(int slot, int inGear) {
+    EXPECT(battleVar2->m2EB_hpChanged[slot]);
+    checkIncomingHp(slot, inGear);
+}
+void createBattleSpriteActor(u32 slot, s32 index, s32 animation) {
+    static SpriteObject object = {.m2C_subSpriteBuffer = parts};
+    static SpriteActorExtra extra;
+    static SpriteActorCore actor = {.m20_object = &object, .m7C_extra = &extra};
+    (void)index; (void)animation;
+    checkIncomingHp(slot, 0);
+    battleBssBlock.m8C8C_spriteActorCores[slot] = &actor;
+}
+
+static void changeForm(int slot, int inGear, int footHp, int gearHp, int gearMax) {
+    sBattleEntity* e = &battleEntities.m0_entities[slot];
+    nextHp = inGear ? gearHp : footHp;
+    battleVar2->m2EB_hpChanged[slot] = 0;
+    EXPECT(pcVersusCallPartyGear(slot) == 1);
+    EXPECT(battleVisualEntities[slot].m4_isGear == inGear);
+    EXPECT(!!(e->m15A_flags & 0x80) == inGear);
+    EXPECT(apConfigArray[slot].m1_gearState == (inGear ? 2 : 0));
+    EXPECT(battleVar2->m2EB_hpChanged[slot] == 1);
+    EXPECT(e->m0_base.m7C_statusFlags[0] == 0x1000);
+    EXPECT(e->m0_base.m4C_HP == footHp);
+    EXPECT(e->mA4_gear.m60_hp == gearHp);
+    EXPECT(e->mA4_gear.m64_maxHp == gearMax);
+}
+
+static void partyGearHp(int slot, int character) {
+    sBattleEntity* e = &battleEntities.m0_entities[slot];
+    sBattleSlotLayout* row = &battleSlotLayout[slot < 3 ? 0 : 8];
+    supplied = NULL;
+    twoParties = slot >= 3;
+    requestedBattleConfig = 0;
+    memset(battleConfigs, 0, sizeof battleConfigs);
+    row->m0_count = row->m1_mask = 1;
+    spriteFile = battlePartyFileMapping[character][0] = character + 1;
+    if (slot < 3) battleCharacters[slot] = gameState.m1D34_currentParty[slot] = character;
+    battleVisualEntities[slot].m2_characterId = character;
+    e->m0_base.m56_battleCommandLoadout = character;
+    e->m0_base.mA0_gearNum = character;
+    e->m0_base.m7C_statusFlags[0] = 0x1000; /* Slow survives a Versus form change. */
+    e->m0_base.m4C_HP = e->m0_base.m4E_MaxHP = 300;
+    e->mA4_gear.m60_hp = e->mA4_gear.m64_maxHp = 15000;
+
+    if (character == 7) {
+        if (twoParties) { /* Start in Gear uses the HP already set by the loader. */
+            nextHp = 15000;
+            pcVersusDeployMirrorGears();
+            EXPECT(battleVisualEntities[slot].m4_isGear && e->mA4_gear.m60_hp == 15000 && e->mA4_gear.m64_maxHp == 15000);
+            changeForm(slot, 0, 300, 15000, 15000);
+        }
+        e->m0_base.m4C_HP -= 20;
+        changeForm(slot, 1, 280, 14000, 15000);
+        e->mA4_gear.m60_hp = 12949; /* the +1 carries into the next point */
+        changeForm(slot, 0, 259, 12949, 15000);
+        for (int i = 0; i < 3; i++) {
+            changeForm(slot, 1, 259, 12950, 15000);
+            changeForm(slot, 0, 259, 12950, 15000);
+        }
+        e->m0_base.m4C_HP += 10; /* healed on foot */
+        changeForm(slot, 1, 269, 13450, 15000);
+        e->mA4_gear.m60_hp = 1234;
+        changeForm(slot, 0, 24, 1234, 15000);
+        changeForm(slot, 1, 24, 1200, 15000);
+        e->mA4_gear.m60_hp = 17;
+        changeForm(slot, 0, 1, 17, 15000);
+
+        /* Synthetic limits beyond the loader's usual 999 HP. */
+        e->m0_base.m4E_MaxHP = 2200;
+        changeForm(slot, 1, 1, 50, 99999);
+        changeForm(slot, 0, 1, 50, 99999);
+        e->m0_base.m4C_HP = 2100;
+        changeForm(slot, 1, 2100, 99999, 99999);
+        e->m0_base.m4E_MaxHP = 300;
+        changeForm(slot, 0, 300, 99999, 99999);
+    } else { /* A separate Gear retains its own damage across another call. */
+        e->m0_base.m4C_HP -= 20;
+        changeForm(slot, 1, 280, 15000, 15000);
+        e->mA4_gear.m60_hp = 1234;
+        changeForm(slot, 0, 280, 1234, 15000);
+        changeForm(slot, 1, 280, 1234, 15000);
+        changeForm(slot, 0, 280, 1234, 15000);
+    }
+    spriteFile = twoParties = 0;
 }
 
 static void gearPools(void) {
@@ -313,6 +450,10 @@ int main(void) {
     gearHome();
     firstTargets();
     gearPools();
+    partyGearHp(1, 7);
+    partyGearHp(5, 7);
+    partyGearHp(1, 0);
+    partyGearHp(5, 0);
     printf("versusfighttest: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

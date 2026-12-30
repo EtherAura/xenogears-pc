@@ -719,6 +719,8 @@ void runEquipMenu(u8 slot, u8 arg1, u8 isGear) {
     equipLoop:
         pcMenuKeep(pcMenuChildNow(), 24, PC_LOCAL(slot), PC_LOCAL(arg1), PC_LOCAL(isGear), PC_LOCAL(gear), PC_LOCAL(redraw), PC_LOCAL(isSlot), PC_LOCAL(prevSlot), PC_LOCAL(kind), PC_LOCAL(pos), PC_LOCAL(page), PC_LOCAL(changed), PC_LOCAL(ret), PC_LOCAL(cont), PC_LOCAL(boxes), PC_LOCAL(described), PC_LOCAL(drawList), PC_LOCAL(pressEnter), PC_LOCAL(listMode), PC_LOCAL(prevKind), PC_LOCAL(prevPos), PC_LOCAL(prevPage), PC_LOCAL(count), PC_LOCAL(y), PC_LOCAL(h));
         pcSafePoint(pcMenuSafeId(pcMenuChildNow())); /* between frames: a canonical state's place */
+        /* menuDraw reads the button before F1 can change the layout at VSync. */
+        s32 square = pcPadMenuSquare();
         menuDraw();
         if (redraw || slot != prevSlot) {
             setupStatusScreenEquipNames(slot, isSlot + 1, listMode, gear);
@@ -782,6 +784,7 @@ void runEquipMenu(u8 slot, u8 arg1, u8 isGear) {
                 processLoadSaveMenuSub1();
                 processLoadSaveMenuSub2(0, 0);
                 while (gMenuContext->m329_animationState != 0) {
+                    PC_ONLY(square = pcPadMenuSquare());
                     menuDraw();
                 }
             }
@@ -797,7 +800,7 @@ void runEquipMenu(u8 slot, u8 arg1, u8 isGear) {
         }
         if (!listMode) {
             /* Square puts the strongest weapon owned into use, from any row of the page */
-            if (pcGameplayMenuComfort() && gMenuContext->m325_menuButton == pcPadMenuSquare()) {
+            if (pcGameplayMenuComfort() && gMenuContext->m325_menuButton == square) {
                 u8 strongest = pcComfortStrongestWeapon(slot, gear);
                 if (strongest == 0) {
                     playMenuSoundEffect(4);

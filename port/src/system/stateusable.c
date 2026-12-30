@@ -24,7 +24,7 @@
 
 /* Whether the image for `disc` can be put in (the one in the drive, or the
  * other configured one). */
-static int discAvailable(int disc) {
+int discAvailable(int disc) {
     if (cdBootDiscNumber() == disc) {
         return 1;
     }

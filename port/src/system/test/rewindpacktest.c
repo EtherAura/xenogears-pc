@@ -201,11 +201,10 @@ void presentNoticeText(const char* text, const char* why) {
 static int rewindCombo, waitingForGuest, stubDebugMenu;
 int padRewindComboHeld(void) { return rewindCombo; }
 int portDebugMenuActive(void) { return stubDebugMenu; }
-SDL_Scancode padKey(int button, int slot) {
-    (void)button;
-    (void)slot;
-    if (!dueCaptureEnabled && !heldRewind.enabled) notReached("padKey");
-    return SDL_SCANCODE_UNKNOWN;
+int rewindKeyHeld(const bool* keys) {
+    (void)keys;
+    if (!dueCaptureEnabled && !heldRewind.enabled) notReached("rewindKeyHeld");
+    return 0;
 }
 void padPumpEvents(void) {
     if (!heldRewind.enabled) notReached("padPumpEvents");
@@ -1652,7 +1651,7 @@ static int checkWrappedRingGrowth(void) {
 }
 
 static int checkRefusedNotice(void) {
-    static const char debugMsg[] = "Save states are off in the Debug menu";
+    static const char debugMsg[] = "In the Debug menu, you can only load a slot";
     static const char onlineMsg[] = "Save states are off during an online session";
     static const char keptMsg[] = "Save states are off while your game is suspended for an extra mode";
     rewindReset();

@@ -1107,18 +1107,17 @@ void hiresDump(const GpuDisplay* d, uint32_t vblank, int frameWritten) {
     }
 }
 
-/* ---- save states (system/savestate.h) ---- */
-
-/* After a load: the copy holds the old timeline's detail; it is made again
- * from the restored 1x pictures (replicated until the game draws again),
- * and nothing in it counts as more than its 1x picture any more. */
-void hiresStateLoaded(void) {
+/* A different pack or a restored timeline invalidates even the stashed pictures. */
+void hiresForgetDetail(void) {
     hr.effectScale = 0;
     gvkHiEffectReset();
-    autoReset();
     tilesClear(&hr.detail);
-    for (int i = 0; i < HI_STASH_SLOTS; i++) {
-        hr.stash[i].used = 0;
-    }
+    for (int i = 0; i < HI_STASH_SLOTS; i++) hr.stash[i].used = 0;
+}
+
+/* After a load, rebuild the copy from the restored 1x pictures. */
+void hiresStateLoaded(void) {
+    autoReset();
+    hiresForgetDetail();
     gvkHiRefill();
 }

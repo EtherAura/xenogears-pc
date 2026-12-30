@@ -50,7 +50,7 @@ int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_
 
 /* The Battle arena's matches (system/arena.c; xg-htn.35.144): at the next
  * park the game starts again from entry, on a fresh game stack (a soft reset:
- * the game's softReboot), with keep first the whole game kept in memory (a
+ * the game's softReboot), with keep 1 first the whole game kept in memory (a
  * state as a save takes it; save states are then off: stateAvailable); at a
  * later park the kept game is put back (stateRequestReturn: it goes on where
  * it was parked, on the disc it was on). stateRestartAvailable: 0 with why
@@ -60,6 +60,10 @@ int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_
  * stateRestartPending: a restart or the return is asked for and its park has
  * not come yet (another restart asked now would be dropped); a save, a load,
  * a rewind capture or an anchor, which a restart replaces, does not count. */
+/* A card start writes the old game to the undo slot if possible, keeping
+ * nothing in memory. A player reset before the park cancels this restart. */
+#define STATE_KEEP_UNDO 2
+void stateDropCardRestart(void);
 int stateRestartAvailable(const char** why);
 void stateRequestRestart(int keep, void (*entry)(void));
 void stateRequestReturn(void);

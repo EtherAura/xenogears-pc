@@ -61,6 +61,8 @@
  *                          with FIFO as the synchronized fallback)
  *   XG_VK_ACQUIRE_US=<n>   how long a vblank may wait for a swapchain image
  *                          (default 1000; a busy swapchain skips the frame)
+ *   XG_SPLIT=1             show the PS1 picture on the left (1,30 for the
+ *                          left 30%), or 2 for the whole picture
  *   XG_PRESENT_LOG=1       a line per vblank on stderr: what the game handed
  *                          over since the last one (DrawOTag, DrawPrim,
  *                          PutDispEnv, the display area), the acquire and
@@ -403,6 +405,8 @@ int presentDisplayToWindow(float dx, float dy, float* x, float* y);
 /* Visible part of the picture in target pixels (x,y,w,h), after clipping
  * a zoomed picture. Returns 0 when there is no visible picture. */
 int presentPictureRect(int rect[4]);
+/* The last window picture actually used integer scaling (it had room for a whole step). */
+int presentPictureInteger(void);
 
 /* The aspect setting (aspect=, XG_ASPECT): its kind, and w:h (4:3, 1:1 or
  * the wide shape asked for, e.g. 16:9). The widescreen renderer reads it. */

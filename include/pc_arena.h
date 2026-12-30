@@ -178,6 +178,10 @@ void pcVersusBattleLoaded(void);
 int pcVersusMirrorTurn(unsigned char entity);
 int pcVersusMirrorPad2(void);
 int pcVersusMirrorSlot(int entity);
+/* Equal party rules: the host's setting, then the battle's choice for a
+ * player 2 character (on-foot bonuses and reserved formation positions). */
+int pcVersusPartyRulesSetting(void);
+int pcVersusPartyRules(int entity);
 void pcVersusMirrorSprites(void);
 /* drawBattleMode1 (versus.c): player 2's status bar built in a mirror match */
 void pcVersusMirrorGearHud(int slot, int inGear);

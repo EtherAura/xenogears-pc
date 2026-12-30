@@ -1049,6 +1049,10 @@ const XgScenePreset* selectedScenePreset() {
 }
 
 void startScene() {
+    if (portStartWaiting()) {
+        error(PORT_START_WAITING);
+        return;
+    }
     if (stateKept() || stateBusy()) {
         error("Return to your game before starting another extra mode.");
         return;

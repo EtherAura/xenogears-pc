@@ -78,6 +78,9 @@ void stateSoftReset(void);
 
 /* ---- stateusable.c ---- */
 
+/* In the drive or available as the other image of this release. */
+int discAvailable(int disc);
+
 /* Whether a state loads here (stateUsable): as it is, by conversion, or not at all. */
 enum { LOADS_NOT, LOADS_RAW, LOADS_CONVERTED };
 /* Checks a state against this build and the discs: LOADS_RAW when it loads as it is (with a body:

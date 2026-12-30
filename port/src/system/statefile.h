@@ -219,13 +219,22 @@ int stateFileWritePortable(const char* path, const StateHeader* h, const uint8_t
 int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
                         const StatePortable* portable, const StateHeader* exact, const uint8_t* exactBody, char* why,
                         size_t whySize);
+/* The slot worker needs the actual packed header for its description,
+ * and can give up a write while waiting for the disk at quit. */
+typedef struct {
+    uint8_t header[256];
+    int (*cancelled)(void);
+} StateSlotWrite;
+int stateFileWriteSlot(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
+                       const StatePortable* portable, const StateHeader* exact, const uint8_t* exactBody,
+                       StateSlotWrite* slot, char* why, size_t whySize);
 /* Writes a scrubbed, self-contained shared save state with embedded packed "XGSCHEMA" inside XGSIGN
  * (n > 0), no XGEXACT, no XGMAC, zeroed dumpFrames, and preserved writer imageBias. Requires a
  * persistent installation key (stateDevicePublicKey). 0 with why on failure. */
 int stateFileWriteShared(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
                          const StatePortable* portable, const uint8_t* packedSchema, size_t packedSchemaLen,
                          char* why, size_t whySize);
-/* Writes raw bytes atomically via openTempWrite + flushClose + SDL_RenamePath + stateFileSyncFolder. */
+/* Writes raw bytes atomically through the same flushed staging file as a save. */
 int stateFileWriteRawBytes(const char* path, const uint8_t* data, size_t size, char* why, size_t whySize);
 /* Scrubs host-private data from a stored body for cross-device export: empties mem.stack, zeroes
  * mem.stack.sp/low/guard and cardimage.hash, and invokes scrubModule(ctx, secName, bytes, len) on

@@ -237,24 +237,24 @@ static void finding(void) {
 static void presses(void) {
     enum { L2 = 1, R2 = 2, SQUARE = 0x80, SELECT = 0x100, RIGHT = 0x2000, T = 23 /* SDL_SCANCODE_T */ };
     noWindows();
-    secondTextPad(R2); /* before there is a line... */
+    secondTextPad(R2, 0); /* before there is a line... */
     window(0, 1, 0, 12, 16, 40, 4, FACE_NONE);
-    EXPECT(secondTextPad(R2) == 0); /* ...and still held */
+    EXPECT(secondTextPad(R2, 0) == 0); /* ...and still held */
     EXPECT(asked == 0);
-    secondTextPad(0);
-    EXPECT(secondTextPad(R2) == R2); /* taken from the game */
+    secondTextPad(0, 0);
+    EXPECT(secondTextPad(R2, 0) == R2); /* taken from the game */
     EXPECT(asked == 1);
-    EXPECT(secondTextPad(R2 | RIGHT) == R2); /* for as long as it is held */
+    EXPECT(secondTextPad(R2 | RIGHT, 0) == R2); /* for as long as it is held */
     EXPECT(asked == 1);
-    secondTextPad(RIGHT);
-    secondTextPad(R2 | RIGHT);
+    secondTextPad(RIGHT, 0);
+    secondTextPad(R2 | RIGHT, 0);
     EXPECT(asked == 2);
     static const int others[] = {L2, SQUARE, SELECT};
     for (int i = 0; i < 3; i++) {
-        secondTextPad((unsigned)others[i]);
-        EXPECT(secondTextPad((unsigned)others[i] | R2) == 0);
-        secondTextPad(R2); /* the other one let go first: no new press */
-        secondTextPad(0);
+        secondTextPad((unsigned)others[i], 0);
+        EXPECT(secondTextPad((unsigned)others[i] | R2, 0) == 0);
+        secondTextPad(R2, 0); /* the other one let go first: no new press */
+        secondTextPad(0, 0);
         EXPECT(asked == 2);
     }
     EXPECT(secondTextKey(T, 0) && asked == 3);
@@ -264,16 +264,16 @@ static void presses(void) {
         *no[i] = 1;
         EXPECT(!secondTextSwapButton() && !secondTextSwapPad(CONTROL_SWAP));
         secondTextSwapPad(0);
-        secondTextPad(R2);
-        secondTextPad(0);
+        secondTextPad(R2, 0);
+        secondTextPad(0, 0);
         EXPECT(!secondTextReady() && !secondTextKey(T, 0) && asked == 3);
         *no[i] = 0;
     }
     match = 2; /* a minigame match */
     EXPECT(!secondTextSwapButton() && !secondTextSwapPad(CONTROL_SWAP));
     secondTextSwapPad(0);
-    secondTextPad(R2);
-    secondTextPad(0);
+    secondTextPad(R2, 0);
+    secondTextPad(0, 0);
     EXPECT(!secondTextReady() && asked == 3);
     match = -1;
     EXPECT(secondTextReady());

@@ -5,7 +5,7 @@
  * game wrote, as on the PS1). Online and for the debug menu it restores
  * main's data and BSS. The order is
  * regionalMovieEnd, main's reset, memorySoftReset, etcSoftReset, apiSoftReset,
- * pcWideSetMode(PC_WIDE_KERNEL), portStartPrepare, pcArenaSoftReset (which
+ * pcWideSetMode(PC_WIDE_KERNEL), stateDropCardRestart, portStartPrepare, pcArenaSoftReset (which
  * may swap back to disc 1 after the start's swap), transitionSpeedReset,
  * pcGameplayBattleReset, battleSpeedReset, precisionStateLoaded,
  * pcGameplaySetSpritePrecise(0), retailMemForget.
@@ -77,6 +77,7 @@ void portStartPrepare(void) { note("start"); }
 /* reset.c's weak hooks, made strong */
 int netplayActive(void) { return online; }
 int portDebugMenuPending(void) { return debugPending; }
+void stateDropCardRestart(void) { note("drop-card"); }
 void pcArenaSoftReset(void) { note("arena"); }
 void transitionSpeedReset(void) { note("transition"); }
 void pcGameplayBattleReset(void) { note("battle"); }
@@ -285,13 +286,13 @@ int main(void) {
 
     /* The hooks' order, both ways */
     runReset(0);
-    if (strcmp(record, "movie bss:main memory etc kernel start arena transition battle battlespeed "
+    if (strcmp(record, "movie bss:main memory etc kernel drop-card start arena transition battle battlespeed "
                        "sprites:off retail state") != 0) {
         fprintf(stderr, "resettest: offline order \"%s\"\n", record);
         orderFailures++;
     }
     runReset(1);
-    if (strcmp(record, "movie reset:main memory etc kernel start arena transition battle battlespeed "
+    if (strcmp(record, "movie reset:main memory etc kernel drop-card start arena transition battle battlespeed "
                        "sprites:off retail state") != 0) {
         fprintf(stderr, "resettest: online order \"%s\"\n", record);
         orderFailures++;

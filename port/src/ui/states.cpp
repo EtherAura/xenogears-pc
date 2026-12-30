@@ -578,7 +578,7 @@ bool beginModal(const char* name) {
 [[maybe_unused]] const char* const offReasons[] = {
     N_("Save states are off during an online session"),
     N_("Save states are off while your game is suspended for an extra mode"),
-    N_("Save states are off in the Debug menu"),
+    N_("In the Debug menu, you can only load a slot"),
     N_("Save states need the game on its own stack (not in this build)"),
     N_("Save states are not available on this platform yet")};
 [[maybe_unused]] const char* const restartReasons[] = {
@@ -897,7 +897,7 @@ void statesOpened() {
 }
 
 bool statesPreview(std::vector<PreviewLine>& lines) {
-    if (!stateAvailable(nullptr)) {
+    if (!stateLoadAvailable(nullptr)) {
         lines.clear();
         return true;
     }
@@ -935,7 +935,7 @@ bool statesPreview(std::vector<PreviewLine>& lines) {
 void statesSection() {
     opt::group("Save states");
     const char* why = nullptr;
-    if (!stateAvailable(&why)) {
+    if (!stateLoadAvailable(&why)) {
         if (opt::row("Save states")) {
             ImGui::PushStyleColor(ImGuiCol_Text, skin::textWarning);
             wrappedText("%s", tr(why));
@@ -943,6 +943,7 @@ void statesSection() {
         }
         return;
     }
+    const bool canSave = stateAvailable(nullptr) != 0;
     int frame = ImGui::GetFrameCount();
     // (Not for the Search page's index: it needs no slot, and Search opens without waiting for their files.)
     if (!opt::previewing() && !opt::indexing()) {
@@ -978,7 +979,7 @@ void statesSection() {
     const char* const newSaveHint =
         N_("F7 saves to the selected slot and F8 loads it; F9 and Shift+F9 choose the slot. Shift+F7 undoes the "
            "last save over a slot, Shift+F8 the last load.");
-    if (opt::row("New save", nullptr, 0, newSaveHint)) {
+    if (canSave && opt::row("New save", nullptr, 0, newSaveHint)) {
         const NewStateSave newSave(STATE_SLOTS, filled, [](int slot) { return S.slot[slot].info.savedAt; });
         const int next = newSave.destination();
         snprintf(label, sizeof label, tr("Save to slot %d"), next);
@@ -1018,8 +1019,8 @@ void statesSection() {
                 int row = (i - 1) / GRID_COLUMNS;
                 int shown = preview.shownInRow(row, GRID_COLUMNS);
                 hint("%s", details(shown, shown == newest).c_str());
-                hint(saveStateIntro);
-                hint(pad ? (padBtns
+                hint(canSave ? saveStateIntro : N_("Loading leaves the Debug menu and cannot be undone."));
+                if (canSave) hint(pad ? (padBtns
                                 ? N_("Choose a slot to load it, save to it or delete it. The framed slot is the "
                                      "selected one, which Select+R1 saves to and Select+L1 loads; the gold corner "
                                      "marks the newest state.")
@@ -1033,7 +1034,7 @@ void statesSection() {
                 // its key); every other is converted or refused (xg-89ft.5, xg-89ft.7). Where the image moves
                 // at every start (stateAddressesMove, xg-89ft.12), only those of this run.
                 const bool moves = stateAddressesMove() != 0;
-                hint(stateSlotsPortable()
+                if (canSave) hint(stateSlotsPortable()
                          ? (moves ? N_("Loading never changes the memory cards: saves made since stay on them, and "
                                        "the game reads the cards again. A slot saves at once, anywhere. A state saved "
                                        "since the game was started loads exactly as it was. One saved before that, or "
@@ -1096,7 +1097,7 @@ void statesSection() {
 
     const char* const lastLoadHint =
         N_("Loading a state keeps the game as it was just before; this goes back to it. Shift+F8.");
-    if (opt::row("Last load", nullptr, 0, lastLoadHint)) {
+    if (canSave && opt::row("Last load", nullptr, 0, lastLoadHint)) {
         const Slot& undo = S.slot[STATE_UNDO];
         const UndoLastStateLoad lastLoad(undo.known, undo.info.exists != 0, undo.info.usable != 0);
         const bool canUndo = lastLoad.available();
@@ -1119,7 +1120,7 @@ void statesSection() {
     const char* const lastSaveHint =
         N_("A save over a slot keeps the state it replaces, until the next such save. This puts that "
            "state back in its slot. Shift+F7.");
-    if (opt::row("Last save", nullptr, 0, lastSaveHint)) {
+    if (canSave && opt::row("Last save", nullptr, 0, lastSaveHint)) {
         const Slot& kept = S.slot[STATE_REPLACED];
         const UndoLastStateSave undo(S.replacedSlot, kept.known, kept.info.exists != 0);
         const bool canUndo = undo.available();
@@ -1259,9 +1260,9 @@ void statesSection() {
         bool loads = availability.allows(StateSlotAction::Load);
         const bool canShare = filled(selected) && cur.info.canShare != 0 && !exportBusy && !dialogBusy;
         const int pick = dialogButtons({{tr("Load"), !loads, loads},
-                                        {tr("Save"), false, !loads},
+                                        {tr("Save"), !canSave, canSave && !loads},
                                         {tr("Delete"), !availability.allows(StateSlotAction::Delete)},
-                                        {tr("Back")}});
+                                        {tr("Back"), false, !loads && !canSave}});
 #ifdef __ANDROID__
         const int sharePick = dialogButtons({{tr("Share"), !canShare}, {tr("Save as file"), !canShare}});
 #else
@@ -1272,7 +1273,7 @@ void statesSection() {
             activate(StateSlotAction::Load);
             closeMenu();
             ImGui::CloseCurrentPopup();
-        } else if (pick == 1) {
+        } else if (pick == 1 && canSave) {
             sfx::play(sfx::CHOOSE);
             activate(StateSlotAction::Save);
             closeMenu(); // taken as the game goes on: the picture under the menu

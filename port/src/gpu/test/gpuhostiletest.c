@@ -138,6 +138,25 @@ static void loaded(int in) {
     run();
 }
 
+static void pictureScale(void) {
+    PresentConstants pc;
+    uint32_t note[256];
+    const int filter = presentFilter();
+    presentSetFilter(PRESENT_FILTER_LINEAR);
+    presentSetScale(1);
+    presentConstants(&g.display, 1280, 720, &pc, note, 256);
+    EXPECT(presentPictureInteger() && pc.filterMode == PRESENT_FILTER_NEAREST);
+    /* A size query alone leaves the picture in the window unchanged. */
+    presentConstants(&g.display, 160, 120, &pc, NULL, 0);
+    EXPECT(presentPictureInteger() && pc.filterMode == PRESENT_FILTER_LINEAR);
+    presentConstants(&g.display, 160, 120, &pc, note, 256);
+    EXPECT(presentScaleMode() == 1 && !presentPictureInteger() && pc.filterMode == PRESENT_FILTER_LINEAR);
+    presentSetScale(0);
+    presentConstants(&g.display, 1280, 720, &pc, note, 256);
+    EXPECT(!presentPictureInteger() && pc.filterMode == PRESENT_FILTER_LINEAR);
+    presentSetFilter(filter);
+}
+
 int main(void) {
     static const int values[] = {INT32_MIN, -1000, -109, -4, -1, 0, 1, 3, 4, 11, 239, 289, 292, 297, 593, 697, 1024, 2683, INT32_MAX};
     static const size_t fields[] = {
@@ -154,6 +173,7 @@ int main(void) {
     for (situation = 0; situation < SITUATIONS; situation++) {
         seed = 0;
         play();
+        if (situation == NTSC_43) pictureScale();
         EXPECT(stateSame(io));
         ranges();
         hostileTake(io);

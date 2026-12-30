@@ -257,6 +257,17 @@ void pcPhotoWorldBegin(PcPhotoWorld* saved) {
     saved->up = worldmapCameraVector.m10_up;
     saved->matrix = worldmapMainMatrix2;
     saved->figures = saved->models[0] = saved->models[1] = 0;
+    /* Between upload and the ground task a party task can show a hidden
+     * walker or change its facing. Keep the uploaded drawing if another
+     * one is already waiting. The map turns and steps again after drawing. */
+    if (currentWorldmapMode < 8) {
+        s32 i;
+        for (i = 0; i < 64; i++) {
+            const sWorldmapStateEntry* e = &gWorldmapState->m0_entries[i];
+            const SpriteActorCore* sprite = e->m4C_sprite;
+            if (!e->m24_hidden && figurePoses(sprite) && !sprite->m40_draw.bits.x11) figureFrame(sprite, i, 0);
+        }
+    }
     figuresBegin(216);
     if (worldmapMatrixMode == 0) mapView();
     else flightView();

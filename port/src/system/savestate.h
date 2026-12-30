@@ -283,8 +283,10 @@ void stateRequestApprovedLoad(const StatePendingLoad* pending) XG_STATE_WEAK;
 int stateSelectedSlot(void) XG_STATE_WEAK;
 void stateSelectSlot(int slot) XG_STATE_WEAK;          /* wraps around (F9 past the last slot is 1) */
 void stateNoteSlot(void) XG_STATE_WEAK;                /* a corner note: the selected slot's contents */
-/* Whether states can be used at all; else why not (a sentence). */
+/* Captures (saving, rewind, anchors) and Undo require stateAvailable.
+ * The Debug menu also allows loading a numbered slot, without Undo. */
 int stateAvailable(const char** why);
+int stateLoadAvailable(const char** why);
 /* A save, load or restart is pending. Portable slot saves wait for a safe point. While one is, another
  * save or load asked is refused with a note (a restart or the return to the kept game is never replaced;
  * a restart replaces a pending save or load, saying so). */

@@ -22,7 +22,7 @@ set(XG_EXTRAS_DIR "${CMAKE_CURRENT_LIST_DIR}")
 # (xg-89ft.52).
 set(XG_EXTRAS_READERS)
 foreach(reader disc files sandbox vgpu tables tables_battle tables_sound sprites_enemy bestiary_data
-        gallery_refs field_marks gallery_scan gallery_battle talk_next versus_list gauntlet_bosses)
+        gallery_refs field_marks gallery_scan gallery_battle finds talk_next versus_list battling_gears gauntlet_bosses)
     list(APPEND XG_EXTRAS_READERS "${XG_EXTRAS_DIR}/${reader}.c")
 endforeach()
 target_sources(platform PRIVATE ${XG_EXTRAS_READERS})

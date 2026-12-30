@@ -60,6 +60,7 @@ void ps1timeTimeRead(void);          /* a root counter read (GetRCnt) */
 void ps1timeMode(int mode);          /* bootGame starts a game mode */
 /* The PS1 frame rate (setting ps1_frame_rate): whether it is chosen, and choose it (saves). */
 int ps1timeFrameRateOn(void);
+int ps1timeFrameRateActive(void);    /* the model is pacing the game now */
 void ps1timeSetFrameRate(int enabled);
 void ps1timeGpuQueued(char what);    /* a GPU job queued: 'O' DrawOTag, 'P' DrawPrim, 'L' LoadImage,
                                       * 'M' MoveImage, 'C' ClearImage, 'S' StoreImage */

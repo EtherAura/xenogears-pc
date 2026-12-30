@@ -9,6 +9,9 @@
  * headers here.
  */
 
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #define XG_STATE_DEFINE /* this file defines some: not weak here (savestate.h) */
 #include "savestate.h"
 #include "savestate_internal.h"
@@ -22,6 +25,7 @@
 #include "../gpu/gpu.h"
 #include "cores.h"
 #include "engine.h"
+#include "filewrite.h"
 #include "l10n.h" /* N_: the notices (gpu.h presentNotice) */
 #include "release.h"
 #include "statecodec.h"
@@ -109,13 +113,13 @@ static int keepReplaced(const Job* j, const char* fresh, char* why, size_t whySi
         snprintf(why, whySize, "no folder for save states, or its path is too long to keep the slot's state");
         return 0;
     }
-    if (!SDL_RenamePath(j->path, kept)) { /* (a state kept from this slot before is replaced) */
+    if (!writeReplace(j->path, kept)) { /* (a state kept from this slot before is replaced) */
         snprintf(why, whySize, "cannot keep the slot's state as %.200s: %.60s", kept, SDL_GetError());
         return 0;
     }
-    if (!SDL_RenamePath(fresh, j->path)) {
+    if (!writeReplace(fresh, j->path)) {
         snprintf(why, whySize, "cannot replace %.200s: %.60s", j->path, SDL_GetError());
-        SDL_RenamePath(kept, j->path); /* the slot as it was */
+        writeReplace(kept, j->path); /* the slot as it was */
         return 0;
     }
     for (int slot = 1; slot <= STATE_SLOTS; slot++) { /* one kept state: another slot's goes */
@@ -127,6 +131,22 @@ static int keepReplaced(const Job* j, const char* fresh, char* why, size_t whySi
     return 1;
 }
 
+/* Undo and the single kept state span slots. All their writers, including
+ * recovery, use one lock for the folder. No lock across a worker join. */
+static int lockSlots(WriteLock* lock) {
+    const char* dir = stateDir();
+    char path[1120];
+    if (dir == NULL) return 0;
+    snprintf(path, sizeof path, "%s/slots.lock", dir);
+    return writeLock(lock, path, 1);
+}
+
+static int cancelled(void) {
+    return SDL_GetAtomicInt(&jobGivenUp) != 0;
+}
+
+static int recoverSlot(int slot);
+
 static int workerMain(void* arg) {
     Job* j = arg;
     char why[300], fresh[1110];
@@ -135,17 +155,31 @@ static int workerMain(void* arg) {
         j->header.bodyHash = stateHash(j->body, (size_t)j->header.bodySize, 0); /* the anchor's, left for here */
     }
     int carried = j->portable && statePortableMake(j->body, (size_t)j->header.bodySize, &portable, why, sizeof why);
-    /* A slot that holds a state: the new one is written beside it first, and only then takes its
-     * place (keepReplaced). */
-    int over = j->slot >= 1 && SDL_GetPathInfo(j->path, NULL);
-    snprintf(fresh, sizeof fresh, "%s.new", j->path);
-    int givenUp = SDL_GetAtomicInt(&jobGivenUp) != 0; /* (no file begun once the quit has stopped waiting) */
-    if (givenUp) {
-        snprintf(why, sizeof why, "the game quit before it was written");
+    /* A named file outside the slots folder can still be saved with
+     * settings disabled. Only a slot or the undo state needs the lock. */
+    WriteLock lock;
+    const char* dir = stateDir();
+    int managed = j->slot > 0 || (dir && !strncmp(j->path, dir, strlen(dir)) && j->path[strlen(dir)] == '/');
+    int locked = managed && lockSlots(&lock);
+    int ok = !j->portable || carried;
+    if (managed && !locked) {
+        snprintf(why, sizeof why, "cannot lock the save state folder");
+        ok = 0;
     }
-    int ok = (!j->portable || carried) && !givenUp &&
-             stateFileWriteExact(over ? fresh : j->path, &j->header, j->thumb, j->body, carried ? &portable : NULL,
-                                 j->exact != NULL ? &j->exactHeader : NULL, j->exact, why, sizeof why);
+    if (cancelled()) {
+        snprintf(why, sizeof why, "the game quit before it was written");
+        ok = 0;
+    }
+    /* A different process may have crashed since our startup recovery. */
+    if (ok && j->slot > 0 && recoverSlot(j->slot) < 0) {
+        snprintf(why, sizeof why, "cannot finish the earlier save");
+        ok = 0;
+    }
+    int over = ok && j->slot > 0 && SDL_GetPathInfo(j->path, NULL);
+    snprintf(fresh, sizeof fresh, "%s.new", j->path);
+    StateSlotWrite written = {.cancelled = cancelled};
+    ok = ok && stateFileWriteSlot(over ? fresh : j->path, &j->header, j->thumb, j->body, carried ? &portable : NULL,
+                                 j->exact ? &j->exactHeader : NULL, j->exact, &written, why, sizeof why);
     if (ok && over) {
         if (keepReplaced(j, fresh, why, sizeof why)) {
             SDL_SetAtomicInt(&undone, 0);
@@ -154,12 +188,11 @@ static int workerMain(void* arg) {
             ok = 0;
         }
     }
+    if (ok && managed && !cancelled() && !stateAboutWrite(dir, j->path, stateAboutKey(written.header), &j->about)) {
+        fprintf(stderr, "state: cannot write the description for %s\n", j->what);
+    }
+    if (locked) writeUnlock(lock);
     if (ok) {
-        /* The final name and the actual packed header are both in place now.
-         * A missing description has no bearing on the save or its notice. */
-        if (!SDL_GetAtomicInt(&jobGivenUp) && !stateAboutWrite(stateDir(), j->path, &j->about)) {
-            fprintf(stderr, "state: cannot write the description for %s\n", j->what);
-        }
         if (j->exact != NULL) {
             /* The moment loads where this build's addresses are: in this run alone when they move (and
              * any later start loads the safe point before it, as another version does). Each fits the
@@ -233,10 +266,8 @@ static void finishJob(int wait) {
  * has run SDL_Quit by then, after which SDL3 treats the thread as an invalid object and SDL_WaitThread
  * returns at once (workers.c). That is how the exit used to cut a slot's write short, leaving only its
  * .tmp, after printing the job's note before the worker had written it (an empty "state: " line) and
- * freeing the job under it. A write still under way when the wait ends is given up: it begins no
- * file, its partial one goes (the worker's rename of it then fails, or came first and the slot is
- * whole; a .tmp left anyway, open on Windows or begun just after, goes at the next start:
- * stateSlotsRecover), and the slot keeps what it held. */
+ * freeing the job under it. The worker checks for cancellation again after
+ * flushing. Only it knows its staging name. Recovery drops a leftover. */
 static void exportQuitWait(void);
 
 void stateWriteQuit(void) {
@@ -254,11 +285,6 @@ void stateWriteQuit(void) {
         unsigned long long waited = (unsigned long long)(SDL_GetTicks() - t0);
         if (SDL_GetAtomicInt(&jobDone) == 0) {
             SDL_SetAtomicInt(&jobGivenUp, 1);
-            char part[1120];
-            snprintf(part, sizeof part, "%s.tmp", job->path);
-            SDL_RemovePath(part);
-            snprintf(part, sizeof part, "%s.new.tmp", job->path);
-            SDL_RemovePath(part);
             fprintf(stderr, "state: %s still being written after %llu ms: given up\n", job->what, waited);
             if (strcmp(job->what, "undo") != 0) {
                 stateLog("State not saved (%s): the game quit before it was written", job->what);
@@ -393,9 +419,10 @@ void stateWriteFinish(int wait) {
  * (keepReplaced). A crash or a power loss between those steps leaves the new state beside the slot:
  * with the slot's state still there, or with the slot empty and its state already kept. Either way
  * the save is finished now (the slot's state, if still there, becomes the kept one: Shift+F7 brings
- * it back), once per run before the slots are first looked at or written. Nothing is removed: a .new
+ * it back), before first use and again before changing a slot. Nothing is removed: a .new
  * that is no state file stays (the next save over the slot replaces it), and so does a state kept
- * from another slot (the next save over a slot drops it). 1 when the slot changed. */
+ * from another slot (the next save over a slot drops it). 1 when the slot changed, -1 if a whole save
+ * could not be installed: never overwrite it while it is waiting to be recovered. */
 static int recoverSlot(int slot) {
     char path[1100], fresh[1110], kept[1100];
     if (!stateSlotPath(slot, path, sizeof path) || !replacedName(slot, kept, sizeof kept)) {
@@ -431,16 +458,16 @@ static int recoverSlot(int slot) {
         return 0;
     }
     int had = SDL_GetPathInfo(path, NULL);
-    if (had && !SDL_RenamePath(path, kept)) {
+    if (had && !writeReplace(path, kept)) {
         fprintf(stderr, "state: %s: the save a crash cut short stays beside it: %s\n", path, SDL_GetError());
-        return 0;
+        return -1;
     }
-    if (!SDL_RenamePath(fresh, path)) {
+    if (!writeReplace(fresh, path)) {
         fprintf(stderr, "state: %s: cannot finish the save a crash cut short: %s\n", path, SDL_GetError());
         if (had) {
-            SDL_RenamePath(kept, path); /* the slot as it was */
+            writeReplace(kept, path); /* the slot as it was */
         }
-        return 0;
+        return -1;
     }
     stateFileSyncFolder(path);
     fprintf(stderr, "state: slot %d: the save a crash cut short is finished (%s)\n", slot,
@@ -448,38 +475,65 @@ static int recoverSlot(int slot) {
     return 1;
 }
 
-/* A write a crash, a power loss or a quit that stopped waiting cut short (stateWriteQuit) leaves its
- * partial file, slot<n>.xgs.tmp (slot<n>.xgs.new.tmp for a save over a state; undo.xgs.tmp): never
- * renamed into place, it is no state, and it goes here, before this run writes any. */
-static void dropPartial(int slot) {
-    char path[1100], part[1120];
-    if (!stateSlotPath(slot, path, sizeof path)) {
-        return;
+/* The folder lock excludes live slot writers. Remove just their staging
+ * names (including those used before unique names), never an export. */
+static SDL_EnumerationResult SDLCALL dropPartial(void* unused, const char* dir, const char* name) {
+    (void)unused;
+    const char* p = name;
+    if (!strncmp(p, "undo.xgs", 8)) {
+        p += 8;
+    } else {
+        if (strncmp(p, "slot", 4)) return SDL_ENUM_CONTINUE;
+        p += 4;
+        size_t n = strspn(p, "0123456789");
+        if (!n || n > 2 || p[0] == '0' || atoi(p) > STATE_SLOTS || strncmp(p + n, ".xgs", 4)) return SDL_ENUM_CONTINUE;
+        p += n + 4;
     }
-    for (int k = 0; k < 2; k++) {
-        snprintf(part, sizeof part, k == 0 ? "%s.tmp" : "%s.new.tmp", path);
-        if (SDL_GetPathInfo(part, NULL) && SDL_RemovePath(part)) {
-            fprintf(stderr, "state: removed %s, a write cut short\n", part);
-        }
+    if (!strncmp(p, ".new", 4)) p += 4;
+    if (!strncmp(p, ".saving.", 8)) {
+        p += 8;
+        size_t n = strspn(p, "0123456789");
+        if (!n || p[n] != '.') return SDL_ENUM_CONTINUE;
+        p += n + 1;
+        n = strspn(p, "0123456789");
+        if (!n) return SDL_ENUM_CONTINUE;
+        p += n;
     }
+    if (strcmp(p, ".tmp")) return SDL_ENUM_CONTINUE;
+    char part[1200];
+    int n = snprintf(part, sizeof part, "%s%s", dir, name);
+    SDL_PathInfo info;
+    if (n > 0 && (size_t)n < sizeof part && SDL_GetPathInfo(part, &info) && info.type == SDL_PATHTYPE_FILE &&
+        SDL_RemovePath(part)) {
+        fprintf(stderr, "state: removed %s, a write cut short\n", part);
+    }
+    return SDL_ENUM_CONTINUE;
+}
+
+/* Cleanup runs once. A second copy may have died in keepReplaced since
+ * then. Check again under the lock before choosing an empty slot or
+ * changing either half of the saved pair, even for a delete or Undo. */
+static int recovered;
+static int lockForChange(WriteLock* lock) {
+    if (!lockSlots(lock)) return 0;
+    int cleanup = !recovered && *lock != WRITE_UNLOCKED;
+    recovered = 1;
+    if (cleanup) SDL_EnumerateDirectory(stateDir(), dropPartial, NULL);
+    int changed = 0, ok = 1;
+    for (int slot = 1; slot <= STATE_SLOTS; slot++) {
+        int result = recoverSlot(slot);
+        if (result < 0) ok = 0;
+        if (result > 0) changed = 1;
+    }
+    if (cleanup) stateAboutSweep(stateDir());
+    if (changed) SDL_AddAtomicInt(&serial, 1);
+    if (!ok) writeUnlock(*lock);
+    return ok;
 }
 
 void stateSlotsRecover(void) {
-    static int done;
-    if (done) {
-        return;
-    }
-    done = 1;
-    int changed = 0;
-    dropPartial(0); /* (the undo state's) */
-    for (int slot = 1; slot <= STATE_SLOTS; slot++) {
-        dropPartial(slot);
-        changed |= recoverSlot(slot);
-    }
-    stateAboutSweep(stateDir());
-    if (changed) {
-        SDL_AddAtomicInt(&serial, 1);
-    }
+    WriteLock lock;
+    if (!recovered && !job && lockForChange(&lock)) writeUnlock(lock);
 }
 
 /* ---- the slots ------------------------------------------------------------------------- */
@@ -1046,6 +1100,12 @@ int stateSlotImport(const char* srcPath, int targetSlot, int* outSlot, char* why
         snprintf(why, whySize, "%s", N_("This file is not a valid save state for this version of the game."));
         return 0;
     }
+    WriteLock lock;
+    if (!lockForChange(&lock)) {
+        stateFileImageFree(&img);
+        snprintf(why, whySize, "%s", N_("The file cannot be written"));
+        return 0;
+    }
     int chosen = targetSlot;
     if (chosen < 1 || chosen > STATE_SLOTS) {
         chosen = 0;
@@ -1057,6 +1117,7 @@ int stateSlotImport(const char* srcPath, int targetSlot, int* outSlot, char* why
             }
         }
         if (chosen == 0) {
+            writeUnlock(lock);
             stateFileImageFree(&img);
             snprintf(why, whySize, "%s", N_("All save state slots are full. Delete a slot first."));
             return 0;
@@ -1064,12 +1125,14 @@ int stateSlotImport(const char* srcPath, int targetSlot, int* outSlot, char* why
     }
     char dest[1100];
     if (!stateSlotPath(chosen, dest, sizeof dest)) {
+        writeUnlock(lock);
         stateFileImageFree(&img);
         snprintf(why, whySize, "%s", N_("No folder for save states."));
         return 0;
     }
     char writeErr[256] = "";
     int ok = stateFileWriteRawBytes(dest, img.bytes, img.size, writeErr, sizeof writeErr);
+    writeUnlock(lock);
     stateFileImageFree(&img);
     if (ok) {
         if (outSlot != NULL) *outSlot = chosen;
@@ -1088,20 +1151,26 @@ void stateInfoFree(XgStateInfo* info) {
 
 /* The states that only another version loads (XgStateInfo.otherVersionOnly): how many there are, or with
  * `remove` how many were deleted. */
+static int deleteSlotLocked(int slot);
+
 static int otherVersionStates(int remove) {
     int count = 0;
     for (int slot = 0; slot <= STATE_REPLACED; slot++) {
         XgStateInfo info;
         int only = stateSlotInfo(slot, &info) && info.otherVersionOnly;
         stateInfoFree(&info);
-        count += only && (!remove || stateDeleteSlot(slot));
+        count += only && (!remove || deleteSlotLocked(slot));
     }
     return count;
 }
 
 int stateDeleteOtherVersions(void) {
     finishJob(1); /* (a save over one of them: the new state is no other version's) */
-    return otherVersionStates(1);
+    WriteLock lock;
+    if (!lockForChange(&lock)) return 0;
+    int count = otherVersionStates(1);
+    writeUnlock(lock);
+    return count;
 }
 
 int stateUpdateNote(const char* before, const char* now, char* out, size_t size,
@@ -1129,14 +1198,20 @@ int stateUpdateNote(const char* before, const char* now, char* out, size_t size,
 }
 
 int stateDeleteSlot(int slot) {
+    finishJob(1);
+    WriteLock lock;
+    if (!lockForChange(&lock)) return 0;
+    int ok = deleteSlotLocked(slot);
+    writeUnlock(lock);
+    return ok;
+}
+
+static int deleteSlotLocked(int slot) {
     char path[1100];
     if (!slotFile(slot, path, sizeof path)) {
         return 0;
     }
     stateRequestDropSave(slot);
-    if (job != NULL && strcmp(job->path, path) == 0) {
-        finishJob(1);
-    }
     int ok = SDL_RemovePath(path);
     if (!ok && slot >= 1 && slot <= STATE_SLOTS) {
         stateLog("Cannot delete slot %d: %s", slot, SDL_GetError());
@@ -1156,13 +1231,11 @@ int stateReplacedSlot(void) {
 bool stateSlotsTestRename(const char* from, const char* to);
 #define undoRename stateSlotsTestRename
 #else
-#define undoRename SDL_RenamePath
+#define undoRename writeReplace
 #endif
 
-int stateUndoSave(void) {
+static int undoSaveLocked(void) {
     char kept[1100], path[1100], aside[1108];
-    finishJob(1);
-    stateSlotsRecover();
     int slot = replacedPath(kept, sizeof kept);
     if (slot == 0 || !stateSlotPath(slot, path, sizeof path)) {
         stateLog("No save to undo");
@@ -1215,3 +1288,14 @@ int stateUndoSave(void) {
     return slot;
 }
 
+int stateUndoSave(void) {
+    finishJob(1);
+    WriteLock lock;
+    if (!lockForChange(&lock)) {
+        presentNotice(N_("The file cannot be written"));
+        return 0;
+    }
+    int slot = undoSaveLocked();
+    writeUnlock(lock);
+    return slot;
+}

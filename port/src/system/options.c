@@ -177,9 +177,24 @@ static struct {
     int card;    /* pcCardSaveLoadOk passed a save; taken at the next mode entry */
 } debugMenu;
 
+int ps1StartPending(void) __attribute__((weak));
+int loadSavePending(void) __attribute__((weak));
+
+int portStartWaiting(void) {
+    /* portStartPending masks a scene during a card write. It still owns the next start. */
+    return start.pending || debugMenu.pending || debugMenu.boot ||
+           (ps1StartPending && ps1StartPending()) || (loadSavePending && loadSavePending());
+}
+
+static int startFree(void) {
+    if (!portStartWaiting()) return 1;
+    fprintf(stderr, "options: %s\n", PORT_START_WAITING);
+    return 0;
+}
+
 int portRequestDebugMenu(void) {
     if (netplayRefuses != NULL && netplayRefuses("the debug menu")) return 0;
-    if (session.set || start.pending) return 0;
+    if (session.set || !startFree()) return 0;
     debugMenu.pending = 1;
     return 1;
 }
@@ -210,6 +225,17 @@ void portDebugMenuCardLoaded(void) {
 
 int stateKept(void) __attribute__((weak)); /* system/savestate.c: suspended game kept in memory */
 
+int pcArenaPractice(void) __attribute__((weak));
+
+/* Asked before portDebugMenuOnMode clears the mark on the way back to the title. */
+int portTitleWithoutMovie(int prevMode, int mode) {
+    if (mode != PC_WIDE_FIELD || (gameState.m231A_fieldID & 0x3FFF) != 490) return 0;
+    if (prevMode == PC_WIDE_MENU) return debugMenu.active && !debugMenu.card;
+    /* A defeat can lead straight from a battle start to the first field too. */
+    return prevMode == PC_WIDE_BATTLE && (debugMenu.active || portBootMode() == PC_WIDE_BATTLE ||
+                                         (pcArenaPractice != NULL && pcArenaPractice()));
+}
+
 void portDebugMenuOnMode(int prevMode, int mode) {
     int card = debugMenu.card;
     debugMenu.card = 0;
@@ -227,6 +253,7 @@ void portDebugMenuOnMode(int prevMode, int mode) {
 
 int portRequestStart(const PortStartRequest* request) {
     if (netplayRefuses != NULL && netplayRefuses("a start from the extras")) return 0; /* one side alone: apart */
+    if (!startFree()) return 0;
     if (request == NULL || request->field < 0 || request->field > START_FIELD_MAX ||
         request->entry < 0 || request->entry > 255 || request->progress < 0 || request->progress > 0x7fff ||
         request->disc < 1 || request->disc > 2 || request->variableCount < 0 ||
@@ -325,11 +352,15 @@ int cdBootDiscNumber(void);
 int cdSwapForReset(void);
 void cdBootTablesReload(void);
 
-/* system/ps1start.c, absent from tests of the other starts. */
+/* system/ps1start.c and loadsave.c, absent from tests of the other starts. */
 void ps1StartPrepare(void) __attribute__((weak));
 int ps1StartBootMode(void) __attribute__((weak));
 int ps1StartState(void) __attribute__((weak));
 void ps1StartCancel(void) __attribute__((weak));
+void loadSavePrepare(void) __attribute__((weak));
+int loadSaveBootMode(void) __attribute__((weak));
+int loadSaveStartState(void) __attribute__((weak));
+void loadSaveCancel(void) __attribute__((weak));
 
 void portStartPrepare(void) {
     softResetPending = 0; /* a soft reset served by checkSoftReboot is now done */
@@ -344,6 +375,7 @@ void portStartPrepare(void) {
         debugMenu.active = debug;
     }
     start.active = 0;
+    if (loadSavePrepare != NULL) loadSavePrepare();
     if (!start.pending) {
         if (ps1StartPrepare != NULL) ps1StartPrepare();
         return;
@@ -372,6 +404,10 @@ int portBootMode(void) {
     }
     if (ps1StartBootMode != NULL) {
         int mode = ps1StartBootMode();
+        if (mode >= 0) return mode;
+    }
+    if (loadSaveBootMode != NULL) {
+        int mode = loadSaveBootMode();
         if (mode >= 0) return mode;
     }
     if (pcGauntletBootMode != NULL && pcGauntletBootMode() >= 0) {
@@ -470,6 +506,7 @@ void portStartState(void) {
     }
     start.music = 0;
     if ((ps1StartState != NULL && ps1StartState()) ||
+        (loadSaveStartState != NULL && loadSaveStartState()) ||
         (pcGauntletStartState != NULL && pcGauntletStartState()) ||
         (pcHeroMenuStartState != NULL && pcHeroMenuStartState()) ||
         (pcArenaStartState != NULL && pcArenaStartState())) {
@@ -558,6 +595,7 @@ void optionsStateIo(XgState* s) {
     XG_STATE_VAR(s, start);
     if (!XG_STATE_LEFT(s)) {
         if (ps1StartCancel != NULL) ps1StartCancel();
+        if (loadSaveCancel != NULL) loadSaveCancel();
         XG_STATE_RANGE(s, start.request.variableCount, 0, PORT_START_VARIABLES);
         for (int i = 0; i < start.request.variableCount; i++) {
             XG_STATE_RANGE(s, start.request.variables[i].index, 0,

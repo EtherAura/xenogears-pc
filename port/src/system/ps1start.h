@@ -11,6 +11,7 @@ int ps1StartRequestOnDisc(const Ps1StateBytes* file, const char* image, const ch
 
 /* options.c: prepare the disc, select field mode, then apply the room
  * after initGameState. A port save state load supersedes the request. */
+int ps1StartPending(void);
 void ps1StartPrepare(void);
 int ps1StartBootMode(void);
 int ps1StartState(void);

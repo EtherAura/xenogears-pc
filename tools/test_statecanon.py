@@ -797,6 +797,110 @@ def guard_checks(d: Path, states, a, check) -> None:
           f"decoded and guarded links compared separately: {result.stdout} {result.stderr}")
 
 
+def camera_track_checks(d: Path, check) -> None:
+    """One track pool shared by the camera and bones, in processes with different load biases."""
+    exe = d / "stateconverttest"
+    kinds = (0, 1, 2, 3, 0x31, 1, 1, 0x31)
+    stride = 32
+    numbers = [struct.pack("<6h", 470 + i, -123, 800, 7, -91, 4) for i in range(5)]
+    unknown = "pointer to nothing known (kept as a number: same build only)"
+    dropped = "pointer to nothing known (not carried)"
+    every = "union TrackData encoded through every view"
+    name = "sMechaInitVar2Sub"
+    schema = {
+        "version": "us", "exe": str(exe), "parts": {}, "functions": [],
+        "sections": {"main.data": [0x1000, 0x1010], "battle.bss": [0x2000, 0x2050]},
+        "regions": {"heapArena": [0x4000, 0x4200]},
+        "variables": [
+            {"name": "heapFirstBlockData", "addr": 0x1000, "size": 8, "tid": "p", "module": "main", "section": "data"},
+            {"name": "samples", "addr": 0x1008, "size": 8, "tid": "bytes", "module": "main", "section": "data"},
+            {"name": "mechaEventAnimTracks", "addr": 0x2008, "size": 72, "tid": "slots", "module": "battle", "section": "bss"}],
+        "types": {
+            "byte": {"k": "int", "size": 1}, "short": {"k": "int", "size": 2, "signed": True},
+            "bytes": {"k": "arr", "of": "byte", "n": 8, "size": 8},
+            "p": {"k": "ptr", "size": 8, "to": "byte"}, "trackPtr": {"k": "ptr", "size": 8, "to": "track"},
+            "slots": {"k": "arr", "of": "trackPtr", "n": 9, "size": 72},
+            "stream": {"k": "struct", "size": 16, "fields": [
+                {"name": "start", "type": "p", "off": 0}, {"name": "cursor", "type": "p", "off": 8}]},
+            "values": {"k": "struct", "size": 12, "fields": [
+                {"name": f"x{i}", "type": "short", "off": 2 * i} for i in range(6)]},
+            "u": {"k": "union", "name": "TrackData", "size": 16, "fields": [
+                {"name": "stream", "type": "stream", "off": 0}, {"name": "v", "type": "values", "off": 0}]},
+            "track": {"k": "struct", "name": name, "size": stride, "fields": [
+                {"name": "m2_type", "type": "byte", "off": 2}, {"name": "m4", "type": "u", "off": 8}]}},
+        "type_names": {name: "track"}, "heap_types": {"1234abcd": {"name": name, "spec": {"tid": "track"}}},
+        "unions": {"track": {"name": name, "member": "m4", "selector": "m2_type", "views": ["stream"] * 3 + ["v"] * 6}},
+        "symbols": [["samples", 0x1008, 8, "d"]], "ro": [[0x3000, 0x3010, 0]],
+    }
+
+    def state(path, bias, case):
+        pool = bias + 0x4010
+        end = pool + len(kinds) * stride + 16
+        heap = bytearray(512)
+        struct.pack_into("<QII", heap, 0, end, 2 << 21, 0x1234ABCD)
+        struct.pack_into("<QII", heap, 16 + len(kinds) * stride, end, 1 << 21, 0)
+        for i, kind in enumerate(kinds):
+            off = 16 + i * stride
+            heap[off + 2] = kind
+            if i < 5:
+                heap[off + 8:off + 20] = numbers[i]
+            elif i == 6:
+                struct.pack_into("<Q", heap, off + 8, 0xBAD000000)
+            else:
+                struct.pack_into("<QQ", heap, off + 8, bias + 0x1008, bias + 0x100B)
+        slots = [pool + i * stride for i in (2, 0, 3, 4)] + [0] * 4 + [pool + stride]
+        if case == "damaged":
+            slots[4:8] = [pool, pool - 16, pool + 6 * stride + 8, 0xFFFF0000000040B0]
+        chunks = [("mem.heap", heap), ("mem.main.data", struct.pack("<Q8s", pool, b"abcdefgh"))]
+        if case != "no section":
+            bss = struct.pack("<8x9Q", *slots)
+            if case == "short slot" and path == src:
+                bss = bss[:-1]  # zero-extending the last seven bytes would name track 1
+            chunks.append(("mem.battle.bss", bss))
+        path.write_bytes(state_bytes(chunks))
+        conv.with_bias(path, bias, path)
+
+    build = d / "tracks"
+    src, dst, js = build / "src.xgs", build / "dst.xgs", build / "state_schema.json"
+    got, trace, ref = build / "c.xgs", build / "guard.trace", build / "ref.xgs"
+    for case in ("camera", "damaged", "short slot", "no section", "no slots", "other struct", "no v"):
+        layout = copy.deepcopy(schema)
+        if case == "no slots":
+            layout["variables"][-1]["name"] = "spare"
+        if case == "other struct":
+            layout["types"]["track"]["name"] = layout["unions"]["track"]["name"] = "Other"
+            layout["type_names"] = {"Other": "track"}
+            layout["heap_types"]["1234abcd"]["name"] = "Other"
+        if case == "no v":
+            layout["types"]["u"]["fields"][1]["name"] = "other"
+        conv.write_schema(build, layout)
+        writer, reader = cn.Schema(build, conv.BIAS_R), cn.Schema(build, conv.BIAS_W)
+        state(src, writer.bias, case)
+        state(dst, reader.bias, case)
+        body, ew, dw, dec, doc = conv.reference(src, writer, dst, reader, False, {})
+        tracks = doc["heap"]["blocks"][0]["parts"][0]["v"]
+        views = [t["pc:m4"].get("sel") for t in tracks]
+        camera = case in ("camera", "damaged", "short slot")
+        want = ["v"] * 5 if camera else ["stream"] * 3 + ["v" if case != "no v" else None, None]
+        if case == "short slot":
+            want[1] = "stream"
+        want += ["stream", "stream", None]
+        check(views == want, f"{case}: selected views for types {kinds}: {views}")
+        heap = next(body[o:o + n] for tag, o, n in cn.sc.chunks(body) if tag == "mem.heap")
+        values = [heap[o + 8:o + 24] for o in range(16, 16 + len(kinds) * stride, stride)]
+        live = struct.pack("<QQ", reader.bias + 0x1008, reader.bias + 0x100B)
+        check(values == [v + bytes(4) if want[i] == "v" else bytes(16) for i, v in enumerate(numbers)] +
+              [live, bytes(16), live], f"{case}: camera numbers and bone streams: {values}")
+        lost = 1 + (case == "damaged") + 2 * sum(v != "v" for v in want[:5])
+        check(ew == {unknown: lost, every: want.count(None)} and dw == {dropped: lost},
+              f"{case}: only unknown pointers and unselected unions warn: {ew}, {dw}")
+        cn.write_state(dst, body, ref)
+        r, ce, cd, cr, guard, _ = conv.c_convert(exe, src, js, dst, js, False, got, trace)
+        check(r.returncode == 0 and ce == ew and cd == dw and cr == dec.applied and not guard and
+              trace.read_bytes() == body * 2 and got.read_bytes() == ref.read_bytes(),
+              f"{case}: C bytes before and after the guard and warnings agree with Python: {r.stderr} {ce} {cd} {guard}")
+
+
 def end_packet_checks(d: Path, check) -> None:
     """Compare both stages and the final file to Python. The unknown link accounts for the one loss."""
     exe = d / "stateconverttest"
@@ -928,6 +1032,7 @@ def main() -> int:
         write_state_checks(d, check)
         rules_checks(d, check)
         guard_checks(d, states, a, check)
+        camera_track_checks(d, check)
         end_packet_checks(d, check)
         chunk_checks(d, a, check)
         hardening_checks(a, check)

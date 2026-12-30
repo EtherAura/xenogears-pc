@@ -3,6 +3,7 @@
 #include "pc_retail_heap.h"
 #include "pc_speedup.h"
 #include "pc_minigame.h"
+#include "pc_gameplay.h"
 #include "psyq.h"
 #include "pc_camera.h"
 #include "main/memory.h"
@@ -653,6 +654,7 @@ void OP_UPDATE_CHARACTER(void) {
             } else {
                 rotation = updateCharacterRotationOrder2[(padButtonForScripts >> 12) ^ 0xF];
             }
+            rotation = pcFieldWalkAngle(0, padButtonForScripts, rotation);
             if (!(rotation & 0x8000)) {
                 rotation = (rotation - pcFirstPersonMovementHeading(camera2Tan)) & 0xFFF;
             }
@@ -681,6 +683,7 @@ void OP_UPDATE_CHARACTER(void) {
             } else {
                 rotation = updateCharacterRotationOrder2[(held2 >> 12) ^ 0xF];
             }
+            rotation = pcFieldWalkAngle(1, held2, rotation);
             if (!(rotation & 0x8000)) {
                 rotation = (rotation - camera2Tan) & 0xFFF;
             }

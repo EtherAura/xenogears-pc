@@ -136,6 +136,7 @@ static struct {
     int lastTargetW, lastTargetH;
     PresentMap map; /* where the last picture went */
     int32_t clip[4]; /* the part of the target where it may show */
+    int integer;
 } pr;
 
 /* ---- options -------------------------------------------------------------------- */
@@ -1109,9 +1110,9 @@ void presentSetTvDrive(int beam, int percent) {
     }
 }
 
-/* Both a window and a file use this layout. Only the window changes the
+/* Returns whether the layout used integer scaling. Only the window changes the
  * mapping for the mouse, the hotkeys' last target and the notice timer. */
-static void pictureConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc) {
+static int pictureConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc) {
     loadOptions();
     tvRead();
     memset(pc, 0, sizeof(*pc));
@@ -1138,23 +1139,25 @@ static void pictureConstants(const GpuDisplay* d, int W, int H, PresentConstants
     }
     memcpy(pc->dest, lay.dest, sizeof(pc->dest));
     memcpy(pc->clip, lay.clip, sizeof(pc->clip));
-    /* Integer scaling stays exact: the smoothing filters are nearest there
-     * (sharp is by itself); xbr is a whole-multiple scaler and stays. */
+    /* At integer scale only xbr keeps its own filter. */
+    const int integer = lay.sx != 0;
     int filter = d->rgb24 && pr.movieFilter != PRESENT_FILTER_SAME ? pr.movieFilter : pr.filter;
     if (tried.filter >= 0) filter = tried.filter;
-    if (lay.sx != 0 && filter != PRESENT_FILTER_XBR) {
+    if (integer && filter != PRESENT_FILTER_XBR) {
         filter = PRESENT_FILTER_NEAREST;
     }
     pc->filterMode = filter;
     pc->picture = pc->codes = -1; /* vk.c: the picture prepass */
+    return integer;
 }
 
 int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, uint32_t* bits, int cap) {
-    pictureConstants(d, W, H, pc);
+    const int integer = pictureConstants(d, W, H, pc);
     /* Only a target pass supplies a bitmap buffer. A size query can be
      * the last call before a skipped acquire, so keep the previous layout. */
     if (bits == NULL) return 0;
 
+    pr.integer = pc->enabled && integer;
     memcpy(pr.map.dest, pc->dest, sizeof(pr.map.dest));
     memcpy(pr.clip, pc->clip, sizeof(pr.clip));
     if (!pc->enabled) pr.clip[2] = pr.clip[3] = 0;
@@ -1256,6 +1259,10 @@ static int visibleRect(const int32_t dest[4], const int32_t clip[4], int w, int 
 
 int presentPictureRect(int rect[4]) {
     return visibleRect(pr.map.dest, pr.clip, pr.lastTargetW, pr.lastTargetH, rect);
+}
+
+int presentPictureInteger(void) {
+    return pr.integer;
 }
 
 int presentPictureLayout(const GpuDisplay* d, int w, int h, int times, int maxW, int maxH,

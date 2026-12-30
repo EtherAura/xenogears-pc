@@ -1027,7 +1027,8 @@ void gpuWarnOnce(const char* key, const char* fmt, ...);
 
 /* vk.c: the hi-res copies made again from the 1x VRAM and wide target. */
 void gvkHiRefill(void);
-/* hires.c: the copy's bookkeeping forgotten and the copy refilled. */
+/* hires.c: forget detail and stashes. A state load also refills the copy. */
+void hiresForgetDetail(void);
 void hiresStateLoaded(void);
 /* vram.c: VRAM as the last save took it (its thumbnail). */
 const uint16_t* vramSaved(void);

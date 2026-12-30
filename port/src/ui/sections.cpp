@@ -71,6 +71,7 @@ extern "C" {
 #include "system/pad.h"
 #include "system/photo.h"
 #include "system/release.h"
+#include "system/rewind.h"
 #include "system/secondscreen.h"
 #include "system/settings.h"
 #include "system/sysinfo.h"
@@ -3028,7 +3029,13 @@ void hotkeysSection() {
         addCamPair(SDL_SCANCODE_I, "I", SDL_SCANCODE_K, "K", "I/K");
         addCamPair(SDL_SCANCODE_U, "U", SDL_SCANCODE_O, "O", "U/O");
         if (!padKeyBound(SDL_SCANCODE_HOME)) addCam(trc("key", "Home"));
-        const char* rewindKeys = padKeyBound(SDL_SCANCODE_R) ? "F10, Select+L2" : "R, Select+L2";
+        const SDL_Scancode rewind = rewindKey();
+        std::string rewindKeys;
+        if (rewind != SDL_SCANCODE_UNKNOWN) {
+            rewindKeys = keyLabel(rewind);
+            rewindKeys += ", ";
+        }
+        rewindKeys += "Select+L2";
         const char* backlogKeys = padKeyBound(SDL_SCANCODE_H) ? "Select+Square" : "H, Select+Square";
         const char* photoKeys = padKeyBound(SDL_SCANCODE_P) ? "Select+Circle" : "P, Select+Circle";
         const char* firstPersonKeys = padKeyBound(SDL_SCANCODE_V) ? "L2+L3" : "V, L2+L3";
@@ -3049,7 +3056,7 @@ void hotkeysSection() {
         gameKeys.push_back({"Shift+F8", N_("undo the last load")});
         gameKeys.push_back({"F9, Shift+F9", N_("the next and the previous save state slot")});
         gameKeys.push_back({"Select+R1, Select+L1", N_("save a state to the selected slot, and load it (Save states > Save state buttons on)")});
-        gameKeys.push_back({rewindKeys, N_("held: rewind (Save states > Rewind on)")});
+        gameKeys.push_back({rewindKeys.c_str(), N_("held: rewind (Save states > Rewind on)")});
         if (overlayHk.key != SDL_SCANCODE_UNKNOWN)
             gameKeys.push_back({overlayKey.text, N_("performance overlay")});
         if (logHk.key != SDL_SCANCODE_UNKNOWN)

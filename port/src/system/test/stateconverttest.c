@@ -1031,6 +1031,98 @@ static void cutBlock(uint8_t* heap, uint64_t base, int at, int next, uint32_t bi
     put32(heap + at - 4, type);
 }
 
+/* Five camera tracks and three bone tracks in one allocation. Only the camera's slots distinguish
+ * the two uses of m4, including when the type has flags the selector does not cover. */
+static void cameraTrackChecks(void) {
+    static const char json[] =
+        "{\"version\":\"us\", \"sections\":{\"main.data\":[4096,4184]}, \"regions\":{\"heapArena\":[65536,65792]},"
+        " \"variables\":["
+        "  {\"name\":\"heapFirstBlockData\",\"addr\":4096,\"module\":\"main\",\"section\":\"data\",\"size\":8,\"tid\":\"p\"},"
+        "  {\"name\":\"samples\",\"addr\":4104,\"module\":\"main\",\"section\":\"data\",\"size\":8,\"tid\":\"bytes\"},"
+        "  {\"name\":\"mechaEventAnimTracks\",\"addr\":4112,\"module\":\"main\",\"section\":\"data\",\"size\":72,\"tid\":\"slots\"}],"
+        " \"types\":{"
+        "  \"byte\":{\"k\":\"int\",\"size\":1}, \"short\":{\"k\":\"int\",\"size\":2,\"signed\":true},"
+        "  \"bytes\":{\"k\":\"arr\",\"of\":\"byte\",\"size\":8,\"n\":8},"
+        "  \"p\":{\"k\":\"ptr\",\"size\":8,\"to\":\"byte\"}, \"trackPtr\":{\"k\":\"ptr\",\"size\":8,\"to\":\"track\"},"
+        "  \"slots\":{\"k\":\"arr\",\"of\":\"trackPtr\",\"size\":72,\"n\":9},"
+        "  \"ptrs\":{\"k\":\"arr\",\"of\":\"p\",\"size\":16,\"n\":2},"
+        "  \"values\":{\"k\":\"arr\",\"of\":\"short\",\"size\":12,\"n\":6},"
+        "  \"u\":{\"k\":\"union\",\"name\":\"TrackData\",\"size\":16,\"fields\":["
+        "    {\"name\":\"stream\",\"off\":0,\"type\":\"ptrs\"},{\"name\":\"v\",\"off\":0,\"type\":\"values\"}]},"
+        "  \"track\":{\"k\":\"struct\",\"name\":\"sMechaInitVar2Sub\",\"size\":24,\"fields\":["
+        "    {\"name\":\"m2_type\",\"off\":2,\"type\":\"byte\"},{\"name\":\"m4\",\"off\":8,\"type\":\"u\"}]}},"
+        " \"type_names\":{\"sMechaInitVar2Sub\":\"track\"},"
+        " \"heap_types\":{\"1234abcd\":{\"name\":\"sMechaInitVar2Sub\",\"spec\":{\"tid\":\"track\"}}},"
+        " \"unions\":{\"track\":{\"name\":\"sMechaInitVar2Sub\",\"selector\":\"m2_type\",\"member\":\"m4\","
+        "   \"views\":[\"stream\",\"stream\",\"stream\",\"v\",\"v\",\"v\",\"v\",\"v\",\"v\"]}}}";
+    const uint64_t from = UINT64_C(0x500000000), to = UINT64_C(0x7200000000);
+    const uint64_t pool = from + 0x10010, dead = UINT64_C(0xBAD000000);
+    static const uint8_t types[] = {0, 1, 2, 3, 0x31, 1, 1, 0x31};
+    enum { STRIDE = 24, END = 16 + 8 * STRIDE + 16 };
+    char err[300] = {0};
+    StateSchema* a = stateSchemaParseAt(json, strlen(json), from, err, sizeof err);
+    StateSchema* b = stateSchemaParseAt(json, strlen(json), to, err, sizeof err);
+    check(a && b, "camera track layouts");
+    if (a && b) {
+        Bytes src = {0}, dst = {0};
+        uint8_t data[88] = {0}, heap[256] = {0};
+        chunk(&dst, "mem.main.data", data, sizeof data);
+        chunk(&dst, "mem.heap", heap, sizeof heap);
+        size_t first = dst.n - sizeof heap + 16;
+        put64(data, pool);
+        cutBlock(heap, from + 0x10000, 16, END, 2u << 21, 0x1234abcd);
+        cutBlock(heap, from + 0x10000, END, END, 1u << 21, 0);
+        for (int i = 0; i < 8; i++) heap[16 + STRIDE * i + 2] = types[i];
+        for (int i = 0; i < 5; i++) {
+            put64(data + 16 + 8 * (i == 4 ? 8 : i), pool + STRIDE * i);
+            for (int j = 0; j < 12; j++) heap[16 + STRIDE * i + 8 + j] = (uint8_t)(0x81 + 12 * i + j);
+        }
+        put64(data + 16 + 4 * 8, pool);                  /* duplicate */
+        put64(data + 16 + 5 * 8, pool - 16);             /* outside the pool */
+        put64(data + 16 + 6 * 8, pool + 6 * STRIDE + 8); /* inside a bone track */
+        put64(data + 16 + 7 * 8, UINT64_MAX);
+        put64(heap + 16 + 5 * STRIDE + 8, from + 0x1008);
+        put64(heap + 16 + 5 * STRIDE + 16, from + 0x100B);
+        put64(heap + 16 + 6 * STRIDE + 8, dead);
+        put64(heap + 16 + 7 * STRIDE + 8, from + 0x1009);
+        chunk(&src, "mem.heap", heap, sizeof heap);
+        chunk(&src, "mem.main.data", data, sizeof data);
+        StateConvertSide wa = {src.p, src.n, a, {0}}, wb = {dst.p, dst.n, b, {0}};
+        StateConvertResult r;
+        int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+        check(ok && r.size == dst.n, "camera and bone tracks convert together");
+        if (ok && r.size == dst.n) {
+            uint8_t* tracks = r.body + first;
+            for (int i = 0; i < 5; i++) {
+                char what[100];
+                snprintf(what, sizeof what, "camera type %#x keeps six numbers after the guard", types[i]);
+                check(!memcmp(tracks + STRIDE * i, heap + 16 + STRIDE * i, STRIDE), what);
+            }
+            check(get64(tracks + 5 * STRIDE + 8) == to + 0x1008 && get64(tracks + 5 * STRIDE + 16) == to + 0x100B &&
+                      get64(tracks + 6 * STRIDE + 8) == 0 && get64(tracks + 7 * STRIDE + 8) == to + 0x1009,
+                  "live streams move, including the flagged bone's, and a dead stream is cleared");
+            check(r.encodeWarningCount == 2 &&
+                      warningCount(r.encodeWarnings, 2, "pointer to nothing known (kept as a number: same build only)") == 2 &&
+                      warningCount(r.encodeWarnings, 2, "union TrackData encoded through every view") == 1 &&
+                      r.decodeWarningCount == 1 && warningCount(r.decodeWarnings, 1, "pointer to nothing known (not carried)") == 2,
+                  "only the dead stream, wild slot and flagged bone warn");
+            StateConvertResult held;
+            put64(tracks + 6 * STRIDE + 8, dead);
+            check(stateConvertGuard(r.body, r.size, b, 0, &held, err, sizeof err) &&
+                      !memcmp(tracks, heap + 16, 5 * STRIDE) && !get64(tracks + 6 * STRIDE + 8) &&
+                      held.decodeWarningCount == 1 && warningCount(held.decodeWarnings, 1, "pointer to nothing known (not carried)") == 1,
+                  "the reader's guard keeps the camera and still rejects a dead bone stream");
+            stateConvertResultFree(&held);
+        }
+        stateConvertResultFree(&r);
+        free(src.p);
+        free(dst.p);
+    }
+    if (*err) printf("  %s\n", err);
+    stateSchemaFree(a);
+    stateSchemaFree(b);
+}
+
 /* What shrinkAllocation leaves (stateconvert.c HEAP_STEP): a block that ends 4 bytes past a multiple of 8, and
  * blocks behind it at such places, up to the end, which has its old one. The reader has each where the writer had it. */
 static void cutHeapChecks(const StateSchema* sa, const StateSchema* sb) {
@@ -1337,6 +1429,23 @@ static void convertChecks(void) {
         check(ok && r.size == want.n - 2 && memcmp(r.body, "\x06zz.raw\x03\0\0\0abc", 14) == 0 &&
                   memcmp(r.body + 14, want.p + 16, want.n - 16) == 0,
               "converted through it: the writer's raw bytes whole");
+        if (ok) stateConvertResultFree(&r);
+        free(tp);
+
+        /* The clean boot used to leave a Debug menu run predates sign-in.
+         * The converted body must carry the slot's exact hit counters. */
+        const uint8_t progress[] = {9, 8, 7};
+        uint64_t noCopy = 0;
+        size_t tail = a.n;
+        chunk(&a, "achievements.progress", progress, sizeof progress);
+        chunk(&a, "storyend.copySize", &noCopy, sizeof noCopy);
+        chunk(&t, "storyend.copySize", &noCopy, sizeof noCopy);
+        ok = stateConvertTemplate(t.p, t.n, sb, a.p, a.n, &tp, &tn, err, sizeof err);
+        wa = (StateConvertSide){a.p, a.n, sa, stateRoStrings(stra)};
+        wb = (StateConvertSide){tp, tn, sb, stateRoStrings(strb)};
+        ok = ok && stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+        check(ok && r.size == want.n - 2 + a.n - tail && !memcmp(r.body + want.n - 2, a.p + tail, a.n - tail),
+              "conversion from boot keeps the saved progress ahead of story completion");
         if (ok) stateConvertResultFree(&r);
         free(tp);
         free(a.p);
@@ -2117,10 +2226,12 @@ static void repeatedChunkChecks(void) {
     stateSchemaFree(schema);
 }
 
-/* The texts the game's windows print (gametext.c): the state holds as many of their bytes as are used, under a name of
- * their own. A window's pointer into those moves with them to the loading game's memory; any other place near them
- * is the platform's own. */
-static void textPointerChecks(void) {
+/* Text and glyph storage: each chunk names a prefix of a differently named variable.
+ * Only pointers inside the prefix move with the bytes to the loading game's memory. */
+static void textPointerChecks(int glyphs) {
+    const char* tag = glyphs ? "gametextfont.glyphs" : "gametext.bytes";
+    const char* length = glyphs ? "gametextfont.count" : "gametext.used";
+    const char* file = glyphs ? "system/gametext_font.c" : "system/gametext.c";
     enum { TEXTS = 0x9000, SIZE = 64, NO_PART = -1 };
     static const struct {
         int used, at, stays;
@@ -2140,14 +2251,15 @@ static void textPointerChecks(void) {
     };
     char* json = insertAfter(schemaText(0, 0), "\"types\": {",
                              "\"texts\": {\"k\": \"arr\", \"of\": \"60\", \"n\": 64, \"size\": 64}, ");
-    if (json) json = insertAfter(json, "\"variables\": [",
-                                 "{\"name\": \"before\", \"addr\": 36860, \"size\": 4,"
-                                 " \"platform\": \"system/gametext.c\", \"tid\": \"20\"},"
-                                 "{\"name\": \"arenaBytes\", \"addr\": 36864, \"size\": 64,"
-                                 " \"platform\": \"system/gametext.c\", \"tid\": \"texts\"},"
-                                 "{\"name\": \"behind\", \"addr\": 36928, \"size\": 4,"
-                                 " \"platform\": \"system/gametext.c\", \"tid\": \"20\"},");
-    if (json) json = insertAfter(json, "\"parts\": {", "\"gametext\": \"system/gametext.c\", ");
+    char vars[512];
+    snprintf(vars, sizeof vars,
+             "{\"name\": \"before\", \"addr\": 36860, \"size\": 4, \"platform\": \"%s\", \"tid\": \"20\"},"
+             "{\"name\": \"%s\", \"addr\": 36864, \"size\": 64, \"platform\": \"%s\", \"tid\": \"texts\"},"
+             "{\"name\": \"behind\", \"addr\": 36928, \"size\": 4, \"platform\": \"%s\", \"tid\": \"20\"},",
+             file, glyphs ? "glyphSnapshots" : "arenaBytes", file, file);
+    if (json) json = insertAfter(json, "\"variables\": [", vars);
+    if (json) json = insertAfter(json, "\"parts\": {", glyphs ? "\"gametextfont\": \"system/gametext_font.c\", "
+                                                            : "\"gametext\": \"system/gametext.c\", ");
     char err[300] = {0};
     StateSchema* a = json ? stateSchemaParse(json, strlen(json), err, sizeof err) : NULL;
     StateSchema* b = json ? stateSchemaParseAt(json, strlen(json), SHIFT, err, sizeof err) : NULL;
@@ -2160,8 +2272,8 @@ static void textPointerChecks(void) {
         Bytes src = {0}, live = {0}, want = {0};
         chunk(&live, "mem.main.data", data, sizeof data); /* the loading game shows no text yet */
         if (rows[i].used != NO_PART) {
-            chunk(&live, "gametext.used", used, sizeof used);
-            chunk(&live, "gametext.bytes", texts, 0);
+            chunk(&live, length, used, sizeof used);
+            chunk(&live, tag, texts, 0);
         }
         put32(data + 48, 5);
         put64(data + 40, (uint64_t)(TEXTS + rows[i].at));
@@ -2171,8 +2283,8 @@ static void textPointerChecks(void) {
         if (rows[i].used != NO_PART) {
             put64(used, (uint64_t)rows[i].used);
             for (int k = 0; k < 2; k++) {
-                chunk(k ? &want : &src, "gametext.used", used, sizeof used);
-                chunk(k ? &want : &src, "gametext.bytes", texts, (uint32_t)rows[i].used);
+                chunk(k ? &want : &src, length, used, sizeof used);
+                chunk(k ? &want : &src, tag, texts, (uint32_t)rows[i].used);
             }
         }
         uint8_t* body = NULL;
@@ -2184,7 +2296,7 @@ static void textPointerChecks(void) {
             ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
         }
         char what[200];
-        snprintf(what, sizeof what, "%s: %s", rows[i].what, rows[i].stays ? "moves with them" : "taken out");
+        snprintf(what, sizeof what, "%s: %s: %s", tag, rows[i].what, rows[i].stays ? "moves with them" : "taken out");
         check(ok && r.size == want.n && !memcmp(r.body, want.p, want.n) &&
                   warningCount(r.decodeWarnings, r.decodeWarningCount, "pointer to what is not the game's (not carried)") ==
                       !rows[i].stays,
@@ -2940,13 +3052,15 @@ int main(int argc, char** argv) {
     convertOptionChecks();
     noMemberUnionChecks();
     selectedUnionChecks();
+    cameraTrackChecks();
     stringChecks();
     rulesChecks();
     historyChecks();
     reshapeChecks();
     bssGapChecks();
     repeatedChunkChecks();
-    textPointerChecks();
+    textPointerChecks(0);
+    textPointerChecks(1);
     buttonTextPointerChecks();
     securityHardeningChecks();
     if (failures) {

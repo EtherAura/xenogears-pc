@@ -41,6 +41,8 @@ void computeBattleDamageSub3(u16*, u16*, s8*);
 void spendBillyAmmo(void);
 static int practice;
 int pcArenaPractice(void) { return practice; }
+int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
+int pcVersusPartyRules(int entity) { (void)entity; return 0; }
 void initPartyBattleStats(void);
 void backupEquipment(u8, u8);
 void restoreEquipment(u8, u8);

@@ -2,16 +2,30 @@
 #include "system/engine.h"
 #include "system/l10n.h"
 #include "system/savestate.h"
+#include "system/settings.h"
+#include <errno.h>
 #include "system/savestate_internal.h"
 #include "system/statecodec.h"
 #include "system/stateportable.h"
 #include "system/uihooks.h"
 
 #include <SDL3/SDL.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef VERSION_JP
+#define THIS_REGION "JP"
+#define OTHER_REGION "US"
+#else
+#define THIS_REGION "US"
+#define OTHER_REGION "JP"
+#endif
 
 /* Capture notices without the live game or UI. */
 static char lastNotice[256];
@@ -68,7 +82,7 @@ void stateFillAbout(StateAbout* about) { *about = current; }
 /* stateWrite's header and picture: what writeSave below fills, and no thumbnail (a file may have none). */
 void stateFillHeader(StateHeader* h, size_t size, const uint8_t* body) {
     memset(h, 0, sizeof *h);
-    memcpy(h->region, "US", 3);
+    memcpy(h->region, THIS_REGION, 3);
     h->bodySize = size;
     h->bodyHash = stateHash(body, size, 0);
     if (exactBody) {
@@ -168,7 +182,7 @@ static int failures;
 
 static int writeSaveWithMetadata(const char* path, const uint8_t* body, StateHeader h) {
     char why[256];
-    memcpy(h.region, "US", 3);
+    memcpy(h.region, THIS_REGION, 3);
     h.bodySize = BODY_SIZE;
     h.bodyHash = stateHash(body, BODY_SIZE, 0);
     if (!stateFileWrite(path, &h, NULL, body, why, sizeof why)) {
@@ -205,6 +219,7 @@ static int fileIs(const char* path, const void* expected, size_t size) {
     return same;
 }
 
+static int failPublish;
 static int injectUndoFailure;
 static int undoRenames;
 
@@ -539,7 +554,10 @@ static void checkExactSlotPlace(int slot, const char* path, int sameBuild) {
          * fields still refer to the moment that build loads. */
         StateAbout pictured = current;
         pictured.room = 650;
-        CHECK(stateAboutWrite(stateDir(), path, &pictured));
+        StateFileImage img;
+        CHECK(stateFileImageRead(path, &img, why, sizeof why));
+        CHECK(stateAboutWrite(stateDir(), path, stateAboutKey(img.bytes), &pictured));
+        stateFileImageFree(&img);
         CHECK(stateSlotInfo(slot, &info) && info.exact == sameBuild);
         CHECK(info.step == pictured.step && info.aboutRoom == 650 && !info.aboutWorld);
         CHECK(info.mode == (sameBuild ? moments[i].mode : 1) && info.room == (sameBuild ? moments[i].room : 15));
@@ -859,7 +877,9 @@ static void checkSaveOverSlotWriteFailure(const char* dir, const char* slot, con
         lastNotice[0] = '\0';
         lastNoticeWhy[0] = '\0';
 
+        failPublish = 1;
         stateWrite(slot, "slot 2", bodyCopy(newBody), BODY_SIZE, 1, 0, 2);
+        failPublish = 0;
 
         CHECK(strcmp(lastNotice, "Cannot save to slot 2") == 0);
         CHECK(strcmp(lastNoticeWhy, "The file cannot be written") == 0);
@@ -949,7 +969,7 @@ static void checkSaveToEmptySlot(const char* dir, const char* slot, const char* 
  * failing after its job was made (path2): no job is left and no file is written either time. */
 static void checkWriteExactOutOfMemory(const char* path, const char* path2, const uint8_t* body) {
     StateHeader safe = {0};
-    memcpy(safe.region, "US", 3);
+    memcpy(safe.region, THIS_REGION, 3);
     safe.bodySize = BODY_SIZE;
     safe.bodyHash = stateHash(body, BODY_SIZE, 0);
 
@@ -1011,21 +1031,21 @@ static void checkSharingSlots(const char* dir) {
     CHECK(strcmp(name, "Xenogears - Field 14.xgs") == 0);
 
     /* Import into first free slot; refuse bad-sig and wrong-region files. */
-    char extGood[1100], extBadSig[1100], extJp[1100], outSlotPath[1100];
+    char extGood[1100], extBadSig[1100], extOther[1100], outSlotPath[1100];
     snprintf(extGood, sizeof extGood, "%s/ext-good.xgs", dir);
     snprintf(extBadSig, sizeof extBadSig, "%s/ext-badsig.xgs", dir);
-    snprintf(extJp, sizeof extJp, "%s/ext-jp.xgs", dir);
+    snprintf(extOther, sizeof extOther, "%s/ext-other.xgs", dir);
     uint8_t body[BODY_SIZE] = {0x77, 0x88, 0x99};
     CHECK(writeSave(extGood, body, "imported"));
 
-    /* Wrong region (JP) refused on US build. */
-    StateHeader jpH = {0};
-    memcpy(jpH.region, "JP", 3);
-    jpH.bodySize = BODY_SIZE;
-    jpH.bodyHash = stateHash(body, BODY_SIZE, 0);
-    CHECK(stateFileWrite(extJp, &jpH, NULL, body, why, sizeof why));
+    /* A state from the other release must be refused in either program. */
+    StateHeader otherHeader = {0};
+    memcpy(otherHeader.region, OTHER_REGION, 3);
+    otherHeader.bodySize = BODY_SIZE;
+    otherHeader.bodyHash = stateHash(body, BODY_SIZE, 0);
+    CHECK(stateFileWrite(extOther, &otherHeader, NULL, body, why, sizeof why));
     int outSlot = -1;
-    CHECK(!stateSlotImport(extJp, 0, &outSlot, why, sizeof why) && outSlot == 0);
+    CHECK(!stateSlotImport(extOther, 0, &outSlot, why, sizeof why) && outSlot == 0);
 
     /* Bad signature and truncated body both refused on import. */
     size_t gn = 0;
@@ -1054,7 +1074,7 @@ static void checkSharingSlots(const char* dir) {
             memcpy(raw, "XGSTATE\0", 8);
             raw[8] = STATE_FORMAT;
             raw[13] = 1; /* headerSize = 256 */
-            memcpy(raw + 32, "US", 2);
+            memcpy(raw + 32, THIS_REGION, 2);
             raw[36] = 1;
             uint8_t packed[BODY_SIZE + 64];
             size_t pn = statePack(body, BODY_SIZE, packed);
@@ -1160,10 +1180,123 @@ static void checkSharingSlots(const char* dir) {
 
     SDL_RemovePath(extGood);
     SDL_RemovePath(extBadSig);
-    SDL_RemovePath(extJp);
+    SDL_RemovePath(extOther);
 }
 
-int main(void) {
+#ifdef TEST_FILE_LOCKS
+/* A shared save folder where the server has no record-lock service. */
+static int lockError;
+int __real_fcntl(int fd, int cmd, ...);
+int __wrap_fcntl(int fd, int cmd, ...) {
+    if (cmd == F_GETFL) return __real_fcntl(fd, cmd);
+    if (cmd == F_SETLKW && lockError) {
+        errno = lockError;
+        return -1;
+    }
+    va_list args;
+    va_start(args, cmd);
+    int result = cmd == F_SETFL ? __real_fcntl(fd, cmd, va_arg(args, int))
+                                : __real_fcntl(fd, cmd, va_arg(args, struct flock*));
+    va_end(args);
+    return result;
+}
+
+static void checkMissingLocks(const char* slot, const char* ini) {
+    const int errors[] = {ENOLCK, EOPNOTSUPP, ENOSYS};
+    for (int i = 0; i < 3; ++i) {
+        uint8_t body[BODY_SIZE] = {0};
+        body[0] = i + 1;
+        lockError = errors[i];
+        stateWrite(slot, "slot 1", bodyCopy(body), BODY_SIZE, 1, 0, 1);
+        CHECK(bodyIs(slot, body));
+        dropSavePath = slot;
+        CHECK(stateDeleteSlot(1) && !SDL_GetPathInfo(slot, NULL));
+        dropSavePath = NULL;
+        settingsSetInt("volume", 10 + i);
+        CHECK(settingsSave());
+        char line[32];
+        int n = snprintf(line, sizeof line, "volume=%d\n", 10 + i);
+        CHECK(fileIs(ini, line, n));
+    }
+    lockError = EIO; /* a real error still stops the transaction */
+    settingsSetInt("volume", 15);
+    CHECK(!settingsSave() && fileIs(ini, "volume=12\n", 10));
+    lockError = 0;
+    CHECK(settingsSave() && SDL_RemovePath(ini));
+    char sibling[120];
+    snprintf(sibling, sizeof sibling, "%s.lock", ini);
+    CHECK(SDL_RemovePath(sibling));
+}
+#endif
+
+/* Startup recovery has already run. A second copy dies after keeping the
+ * old slot but before moving its complete .new into place. */
+static void checkLateRecovery(const char* slot, const char* fresh, const char* kept, const char* source) {
+    uint8_t old[BODY_SIZE] = {1}, next[BODY_SIZE] = {2}, imported[BODY_SIZE] = {3};
+    CHECK(writeSave(source, imported, "import"));
+    for (int i = 0; i < 3; ++i) {
+        CHECK(writeSaveWithMetadata(slot, old, (StateHeader){.savedAt = 1}));
+        CHECK(writeSaveWithMetadata(fresh, next, (StateHeader){.savedAt = 2}));
+        CHECK(SDL_RenamePath(slot, kept));
+        if (i == 0) {
+            char why[256], dest[1100];
+            int chosen;
+            CHECK(stateSlotImport(source, 0, &chosen, why, sizeof why));
+            CHECK(chosen > 1 && stateSlotPath(chosen, dest, sizeof dest) && bodyIs(dest, imported) && SDL_RemovePath(dest));
+            CHECK(bodyIs(slot, next) && bodyIs(kept, old));
+        } else if (i == 1) {
+            CHECK(stateUndoSave() == 1);
+            CHECK(bodyIs(slot, old) && bodyIs(kept, next));
+        } else {
+            dropSavePath = slot;
+            CHECK(stateDeleteSlot(1) && !SDL_GetPathInfo(slot, NULL));
+            dropSavePath = NULL;
+            CHECK(bodyIs(kept, old));
+        }
+        CHECK(!SDL_GetPathInfo(fresh, NULL));
+    }
+    CHECK(SDL_RemovePath(source));
+}
+
+/* Pause a writer after it has flushed, before its rename. Another process writes
+ * to the same destination and fails there. Even a writer without the slot lock
+ * (such as an export) must never touch the paused writer's staging file. */
+static const char* competing;
+int stateSlotsTestPublish(const char* path) {
+    if (failPublish) return 0;
+    if (competing) {
+        const char* args[] = {competing, "--fail", path, stateDir(), NULL};
+        competing = NULL;
+        SDL_Process* child = SDL_CreateProcess(args, false);
+        CHECK(child != NULL);
+        if (child) {
+            int code;
+            CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
+            SDL_DestroyProcess(child);
+        }
+    }
+    return 1;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 4 && !strcmp(argv[1], "--fail")) {
+#ifndef _WIN32
+        /* The parent must also exclude other slot transactions through
+         * the last rename, including recovery in a freshly started game. */
+        char path[128];
+        snprintf(path, sizeof path, "%s/slots.lock", argv[3]);
+        int fd = open(path, O_RDWR);
+        struct flock owner = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_len = 1};
+        if (fd < 0 || fcntl(fd, F_GETLK, &owner) != 0 || owner.l_type != F_WRLCK) failures++;
+        if (fd >= 0) close(fd);
+#endif
+        uint8_t body[BODY_SIZE] = {85};
+        StateHeader h;
+        stateFillHeader(&h, sizeof body, body);
+        char why[256];
+        failPublish = 1;
+        return stateFileWrite(argv[2], &h, NULL, body, why, sizeof why) || strncmp(why, "cannot write", 12) || failures;
+    }
     checkSlotSelection();
 
     char dir[80], key[100], slotA[100], slotB[100], newA[120], newB[120], keptA[120], keptB[120];
@@ -1181,6 +1314,12 @@ int main(void) {
         fprintf(stderr, "stateslotstest: cannot create %s\n", dir);
         return 1;
     }
+#ifdef TEST_FILE_LOCKS
+    char ini[100];
+    snprintf(ini, sizeof ini, "%s/settings.ini", dir);
+    CHECK(SDL_SaveFile(ini, "volume=50\n", 10));
+    CHECK(SDL_setenv_unsafe("XG_SETTINGS", ini, 1) == 0);
+#endif
     void* original = NULL;
     void* staged = NULL;
     void* junkSlotE = NULL;
@@ -1281,6 +1420,11 @@ int main(void) {
     CHECK(SDL_SaveFile(partA, partial, sizeof partial - 1));
     CHECK(SDL_SaveFile(partB, partial, sizeof partial - 1));
     CHECK(SDL_SaveFile(partUndo, partial, sizeof partial - 1));
+    char abandoned[160], exporting[160];
+    snprintf(abandoned, sizeof abandoned, "%s.new.saving.123.456.tmp", slotB);
+    snprintf(exporting, sizeof exporting, "%s.123.456.tmp", slotB);
+    CHECK(SDL_SaveFile(abandoned, partial, sizeof partial - 1));
+    CHECK(SDL_SaveFile(exporting, partial, sizeof partial - 1));
     CHECK(!SDL_GetPathInfo(slotC, NULL));
     static const char junk[] = "junk";
     junkSlotE = SDL_LoadFile(slotE, &junkSlotESize);
@@ -1315,6 +1459,8 @@ int main(void) {
     CHECK(!SDL_GetPathInfo(partA, NULL));
     CHECK(!SDL_GetPathInfo(partB, NULL));
     CHECK(!SDL_GetPathInfo(partUndo, NULL));
+    CHECK(!SDL_GetPathInfo(abandoned, NULL));
+    CHECK(fileIs(exporting, partial, sizeof partial - 1) && SDL_RemovePath(exporting));
     CHECK(!SDL_GetPathInfo(undo, NULL));
 
     CHECK(bodyIs(slotA, nextA));
@@ -1380,6 +1526,16 @@ int main(void) {
     checkSlotMetadata(slotA, slotB, keptB);
     checkSharingSlots(dir);
 
+    competing = argv[0];
+    stateWrite(slotA, "slot 1", bodyCopy(nextA), BODY_SIZE, 1, 0, 1);
+    CHECK(!competing && !strcmp(lastNotice, "Saved to slot 1"));
+    CHECK(bodyIs(slotA, nextA));
+    checkFacts(1, slotA, &current);
+    checkLateRecovery(slotA, newA, keptA, undo);
+#ifdef TEST_FILE_LOCKS
+    checkMissingLocks(slotA, ini);
+#endif
+
 cleanup:
     SDL_free(untrustedI);
     SDL_free(originalI);
@@ -1400,6 +1556,8 @@ cleanup:
     stateAboutSweep(dir);
     char folder[120];
     snprintf(folder, sizeof folder, "%s/about", dir);
+    CHECK(SDL_RemovePath(folder));
+    snprintf(folder, sizeof folder, "%s/slots.lock", dir);
     CHECK(SDL_RemovePath(folder));
     CHECK(SDL_RemovePath(dir));
     if (!failures) {

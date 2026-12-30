@@ -215,6 +215,7 @@ static void noteHook(const char* name) {
 }
 int portGameMode(void) { return gameMode; }
 GameState gameState;
+extern s32 fieldMapNumber;
 s16 fieldVars[0x400];
 u8 kernelAndFieldStatesSynced;
 FieldScriptData* rawFieldScriptData;
@@ -1030,13 +1031,15 @@ static void checkNoFolderRefusesSlots(int slot) {
 
 /* An online session (netplay.c's netplayActive, weak in savestate_internal.h): save states stay
  * off so both players' games stay the same. Off by default, so every other check runs offline. */
-static int online, connecting, debugMenuActive;
+static int online, connecting;
 int netplayActive(void) { return online; }
 int netplayWaiting(void) { return connecting; }
-int portDebugMenuActive(void) { return debugMenuActive; }
+int cdBootDiscNumber(void) { return 1; }
+int cdSwapForReset(void) { abort(); }
+void cdBootTablesReload(void) {}
 
 static const char onlineOff[] = "Save states are off during an online session";
-static const char debugMenuOff[] = "Save states are off in the Debug menu";
+static const char debugMenuOff[] = "In the Debug menu, you can only load a slot";
 
 /* A player's load or save asked while online is refused with the notice and leaves nothing
  * pending; nothing parks at the next VSync or safe point. */
@@ -1424,14 +1427,29 @@ static void checkPhotoPriority(int slot) {
     stateKeptDrop();
 }
 
-static void checkDebugMenuRefusesRequests(int saveSlot, int loadSlot) {
+static void checkWaitingStart(void) {
+    const PortStartRequest scene = {.field = 12, .disc = 1, .party = {0, 255, 255}};
+    const char* why;
+    CHECK(stateRestartAvailable(NULL));
+    CHECK(portRequestStart(&scene));
+    CHECK(!stateRestartAvailable(&why) && why && !strcmp(why, "Another start is already waiting."));
+    portStartPrepare();
+    CHECK(!stateRestartAvailable(NULL));
+    portStartState();
+    CHECK(portSceneReplayActive() && stateRestartAvailable(&why) && !why);
+    portStartPrepare();
+}
+
+static void checkDebugMenuRequests(int saveSlot, int loadSlot) {
     const int priorFailures = failures;
     const char* why = NULL;
     notices = parks = 0;
     pathSlot = -2;
     stackActive = 1;
     CHECK(!stateBusy());
-    debugMenuActive = 1;
+    CHECK(portRequestDebugMenu());
+    portStartPrepare();
+    CHECK(portTakeDebugMenu() && portDebugMenuActive());
 
     CHECK(!stateAvailable(&why) && why != NULL && strcmp(why, debugMenuOff) == 0);
     CHECK(stateRestartAvailable(&why) && why == NULL);
@@ -1441,12 +1459,26 @@ static void checkDebugMenuRefusesRequests(int saveSlot, int loadSlot) {
     CHECK(!stateBusy() && pathSlot == -2);
 
     stateRequestLoad(loadSlot);
+    CHECK(notices == 1 && stateBusy() && req.kind == REQ_LOAD && pathSlot == loadSlot && portDebugMenuActive());
+    req.kind = REQ_NONE;
+    pathSlot = -2;
+    stateRequestLoadFile("named.state");
     CHECK(notices == 2 && strcmp(notice, debugMenuOff) == 0 && strcmp(reason, "") == 0);
     CHECK(!stateBusy() && pathSlot == -2);
 
     stateRequestLoad(STATE_UNDO);
     CHECK(notices == 3 && strcmp(notice, debugMenuOff) == 0 && strcmp(reason, "") == 0);
     CHECK(!stateBusy() && pathSlot == -2);
+
+    online = 1;
+    stateRequestLoad(loadSlot);
+    CHECK(!stateBusy() && pathSlot == -2 && !strcmp(notice, onlineOff));
+    online = 0;
+    stackActive = 0;
+    stackBase = NULL;
+    stateRequestLoad(loadSlot);
+    CHECK(!stateBusy() && pathSlot == -2 && portDebugMenuActive());
+    stackActive = 1;
 
     /* Photo mode remains allowed while the Debug menu runs and does not ask
      * rewindWanted when save states are already off. */
@@ -1456,10 +1488,10 @@ static void checkDebugMenuRefusesRequests(int saveSlot, int loadSlot) {
     req.kind = REQ_NONE;
     rewindDue = 0;
 
-    debugMenuActive = 0;
+    portDebugMenuClear();
     CHECK(stateAvailable(&why) && why == NULL);
     if (failures != priorFailures) {
-        fprintf(stderr, "Debug menu save-state refusal failed\n");
+        fprintf(stderr, "Debug menu slot request checks failed\n");
     }
 }
 
@@ -1823,7 +1855,8 @@ int main(void) {
 #endif
 
     checkPhotoPriority(saveSlot);
-    checkDebugMenuRefusesRequests(saveSlot, loadSlot);
+    checkWaitingStart();
+    checkDebugMenuRequests(saveSlot, loadSlot);
     checkSoftReset(saveSlot, loadSlot);
 
     /* stateFillAbout filters m1D34_currentParty by m1D30_partyMemberBitField & m1D32_partyFrameMask,
@@ -1834,7 +1867,7 @@ int main(void) {
         gameMode = FIELD_MODE;
         rawFieldScriptData = &loadedFieldScript;
         kernelAndFieldStatesSynced = 0;
-        gameState.m231A_fieldID = 199;
+        fieldMapNumber = gameState.m231A_fieldID = 199;
         fieldVars[0] = 105;
         gameState.m1930_fieldVarsBackup[0] = 77;
         gameState.m1D34_currentParty[0] = 0;
@@ -1869,6 +1902,21 @@ int main(void) {
         stateFillAbout(&about);
         CHECK(about.room == 199 && about.step == 105);
         kernelAndFieldStatesSynced = 0;
+
+        /* Title > Continue > Load still says Finished. The title script
+         * remains live while the card has already replaced gameState. */
+        fieldMapNumber = 490;
+        stateFillAbout(&about);
+        CHECK(about.room == 199 && about.step == 105 && about.level[0] == 33);
+        gameState.m231A_fieldID = 0x400;
+        stateFillAbout(&about);
+        CHECK(about.room == -1 && about.step == 105);
+        /* Only the field flags changed: live script progress still wins. */
+        fieldMapNumber = 199 | 0xC000;
+        gameState.m231A_fieldID = 199;
+        fieldVars[0] = 106;
+        stateFillAbout(&about);
+        CHECK(about.room == 199 && about.step == 106);
 
         /* Nothing masked: all three members appear in order. */
         gameState.m1D34_currentParty[0] = 0;

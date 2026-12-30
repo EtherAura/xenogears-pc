@@ -43,6 +43,7 @@
 //   image <path>         use scores and banks from this exact image alone
 //   play <what>          play a score: its name, #<music ID>, or @<n> (the n-th listed)
 //   effect <bank> <n>   play effect n of effect bank <bank> (its index here)
+//   sample <music|effect|voice|movie> <percent>   try a volume slider's sample
 //   stop                 stop
 //   loop on|off          loop
 //   playback once|next|repeat|all   completion policy, saved with settings
@@ -83,7 +84,9 @@
 #include "bookmark_source.h"
 #include "bookmark_words.h"
 #include "export_provenance.h"
+#include "extras.h"
 #include "jukebox_titles.h"
+#include "volume_sample.h"
 
 extern "C" {
 #include "cd/cd.h"
@@ -206,6 +209,7 @@ struct State {
     double meterTime = 0;
 
     SDL_AudioStream* stream = nullptr;
+    bool pausedForSample = false;
     bool active = false; // the player renders (something plays, or a tail)
     int tailFrames = 0, silentFrames = 0; // rendered samples after the sequencer ends
     int song = -1;       // the Jukebox score playing (or last chosen)
@@ -1986,6 +1990,11 @@ bool movieWavVerb(const Args& a) {
     stepExport(true);
     return true;
 }
+const char* const sampleIds[] = {"music", "effect", "voice", "movie"};
+bool sampleVerb(const Args& a) {
+    extrasVolumeSample(a.i(), a.i(1));
+    return true;
+}
 bool stopVerb(const Args&) {
     stop();
     return true;
@@ -2128,6 +2137,7 @@ const Verb verbs[] = {
     {verb::image, imageVerb},
     {kept::jukebox::play, playVerb},
     {verbSpec("effect", repeat(anyInteger(), 2)), effectVerb},  // bank, effect
+    {verbSpec("sample", args(word(sampleIds), integer(0, 100))), sampleVerb},
     {verbSpec("movie", args(anyInteger())), movieVerb},
     {verbSpec("moviewav", args(anyInteger())), movieWavVerb},
     {kept::jukebox::stop, stopVerb},
@@ -2166,7 +2176,24 @@ const Viewer viewer = {"jukebox", "Jukebox", "Music, sound effects and movie mus
 XG_EXTRAS_VIEWER(viewer);
 
 extern "C" void extrasJukeboxTick(void) {
-    if (S) { pump(); runJobs(); }
+    bool sampling = extras::volumeSampleTick();
+    if (!S) return;
+    if (sampling) {
+        // Keep even the music already queued on the jukebox's own device.
+        // A recording has no device to pause. Mute its queue until pump
+        // restores its gain and starts feeding it again.
+        if (S->stream && !S->pausedForSample) {
+            S->pausedForSample = SDL_GetAudioStreamDevice(S->stream) && SDL_PauseAudioStreamDevice(S->stream);
+            if (!S->pausedForSample) SDL_SetAudioStreamGain(S->stream, 0);
+        }
+    } else {
+        pump();
+        if (S->pausedForSample) {
+            SDL_ResumeAudioStreamDevice(S->stream);
+            S->pausedForSample = false;
+        }
+    }
+    runJobs();
 }
 
 // The scores for a picker elsewhere (the Battle arena's battle music,
@@ -2210,6 +2237,7 @@ extern "C" void extrasJukeboxPreview(int musicId) {
     startSong(i, true);
 }
 extern "C" void extrasJukeboxEnd(void) {
+    extras::volumeSampleEnd();
     if (!S) return;
     releaseResources(); delete S; S = nullptr;
 }

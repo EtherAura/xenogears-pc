@@ -30,6 +30,7 @@
 #include "../../third_party/monocypher/monocypher.h"
 #include "backup.h"
 #include "cores.h"
+#include "filewrite.h"
 #include "release.h"
 #include "settings.h"
 #include "statefile.h"
@@ -216,7 +217,7 @@ static SDL_EnumerationResult SDLCALL listOne(void* user, const char* dirname, co
         SDL_free(name);
     } else if (localOnly(name)) {
         /* Local trust anchors (state.key, devices, states-own, pending-load*, *.mac), private
-         * achievements credentials/pending queue/badge cache, and temporary write files (*.tmp, *.new)
+         * achievements credentials/pending queue/badge cache, lock files and temporary writes (*.tmp, *.new)
          * belong to this installation alone: never exported in a backup. */
         SDL_free(name);
     } else if (info.type == SDL_PATHTYPE_DIRECTORY) {
@@ -338,7 +339,7 @@ int backupWriteReportFiles(const char* zip, const BackupReportFile* files, int c
     ok = ok && zipFinish(out, entries, (unsigned)count, at);
     ok = SDL_CloseIO(out) && ok;
     if (tmp != NULL) {
-        if (ok) ok = SDL_RenamePath(tmp, zip);
+        if (ok) ok = writeReplace(tmp, zip);
         if (!ok) SDL_RemovePath(tmp);
         SDL_free(tmp);
     }
@@ -463,7 +464,10 @@ static int localOnly(const char* name) {
         while (n > 0 && (p[n - 1] == '.' || p[n - 1] == ' ')) {
             n--;
         }
-        if ((n == 9 && SDL_strncasecmp(p, "state.key", 9) == 0) ||
+        /* Even opening and closing a lock file can release this process's
+         * record lock. Restoring one would replace the locked inode. */
+        if ((n >= 5 && SDL_strncasecmp(p + n - 5, ".lock", 5) == 0) ||
+            (n == 9 && SDL_strncasecmp(p, "state.key", 9) == 0) ||
             (n == 7 && SDL_strncasecmp(p, "devices", 7) == 0) ||
             (n == 10 && SDL_strncasecmp(p, "states-own", 10) == 0) ||
             (n >= 12 && SDL_strncasecmp(p, "pending-load", 12) == 0) ||
@@ -576,7 +580,7 @@ static int replaceFiles(const char* dir, const Uint8* central, const Uint32* mad
              * (backupWrite's order never does this; an archive packed by hand can). */
             SDL_RemovePath(temp);
             doubles++;
-        } else if (SDL_RenamePath(temp, path)) {
+        } else if (writeReplace(temp, path)) {
             replaced++;
         } else if (!SDL_GetPathInfo(temp, NULL) && named(central, made, 0, i, name, n, 1)) {
             /* The archive names the file twice (or in capitals too, one file on Windows and macOS): both were

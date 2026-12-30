@@ -450,6 +450,314 @@ static int packFloor(const char* scratch) {
     return 0;
 }
 
+/* The RGB value of a pixel of the copy, or -1 where it has none (its wide half keeps only the rows in use). */
+static int rgbAt(int wide, int x, int y) {
+    uint32_t pixel = 0;
+    int n = gvkHiScale();
+    return gvkHiRead(wide, &pixel, x * n, y * n, 1, 1) ? (int)(pixel & 0xffffff) : -1;
+}
+
+static int redAt(int wide, int x, int y) {
+    int rgb = rgbAt(wide, x, y);
+    return rgb < 0 ? -1 : rgb & 255;
+}
+
+static void redPart(int wide, int x, int y) {
+    HiVertex part[3];
+    for (int i = 0; i < 3; ++i)
+        part[i] = (HiVertex){.x = x + (i == 1) * 15, .y = y + (i == 2) * 15, .w = 1, .r = 240,
+                             .mode = DRAW_PRECISE | DRAW_RAW, .clipMax = 1023u | (2047u << 16)};
+    if (wide) gvkHiDrawWide(part, 3);
+    else gvkHiDraw(part, 3);
+}
+
+/* A pack's red is only in the display copy. Use green underneath to distinguish a refill from an empty image. */
+static int markPack(int capture) {
+    uint16_t green[16 * 16];
+    for (unsigned i = 0; i < SDL_arraysize(green); ++i) green[i] = 31u << 5;
+    RECT r = {64, 64, 16, 16};
+    LoadImage(&r, green);
+    DrawSync(0);
+    gvkUploadWide((VRect){64, 64, 79, 79}, green, 16);
+    gvkUploadWide((VRect){64, capture, 79, capture + 15}, green, 16);
+    redPart(0, 64, 64);
+    redPart(1, 64, 64);
+    redPart(1, 64, capture);
+    hiresMarkDetail((VRect){64, 64, 79, 79});
+    CHECK(redAt(0, 67, 67) > 200 && redAt(1, 67, 67) > 200 && redAt(1, 67, capture + 3) > 200);
+    return 0;
+}
+
+/* Change what the player wants while Auto is waiting for 4x. The old pack must not show up in the
+ * new frame buffers or behind the menu, even when a replacement folder needs the same number of rows. */
+static int packChanges(const char* dir, int capture) {
+    char other[1100], file[1200];
+    snprintf(other, sizeof(other), "%s-other", dir);
+    snprintf(file, sizeof(file), "%s/123abc-567def.png", other);
+    CHECK(SDL_CreateDirectory(other) && SDL_SaveFile(file, "", 0));
+    int failures = 0;
+    enum { OFF, REPLACE, CATEGORY, HIDE, COMPARE, RELOAD };
+    for (int change = OFF; change <= RELOAD; ++change) {
+        texturePackBeetleSetRoot(dir);
+        CHECK(textureSetAppearance(PC_TEX_HUD, 5) && texturePacksDrawn());
+        gvkHiConfigure(0, HIRES_COLOR_RAW);
+        CHECK(gvkHiConfigure(2, HIRES_COLOR_RAW) == 2);
+        CHECK(!markPack(capture));
+        deviceIdle(DEVICE_IDLE_FLUSH);
+        gvkHiPrepareScale(4);
+        switch (change) {
+        case OFF: texturePackBeetleSetRoot("none"); break;
+        case REPLACE: texturePackBeetleSetRoot(other); break;
+        case CATEGORY: CHECK(textureSetAppearance(PC_TEX_HUD, 0)); break;
+        case HIDE: textureReplacementsShow(0); break;
+        case COMPARE:
+            textureReplacementsShow(0);
+            CHECK(texturePacksDrawn() && !textureReplacementsShown()); /* Auto's floor is unchanged */
+            CHECK(gvkHiConfigure(2, HIRES_COLOR_RAW) == 2); /* a vblank in the settling period */
+            EXPECT(redAt(1, 67, capture + 3) < 40);
+            break;
+        case RELOAD: hiresStateLoaded(); break;
+        }
+        CHECK(gvkHiConfigure(4, HIRES_COLOR_RAW) == 4);
+        int narrow = redAt(0, 67, 67), wide = redAt(1, 67, 67), menu = redAt(1, 67, capture + 3);
+        EXPECTF(narrow >= 0 && narrow < 40 && wide >= 0 && wide < 40 && menu < 40,
+                "change %d, red in frame buffers %d and %d, capture %d", change, narrow, wide, menu);
+        textureReplacementsShow(1);
+        if (change == COMPARE) {
+            CHECK(gvkHiConfigure(4, HIRES_COLOR_RAW) == 4);
+            CHECK(!markPack(capture));
+            CHECK(gvkHiConfigure(1, HIRES_COLOR_RAW) == 1);
+            EXPECT(redAt(0, 67, 67) > 200 && redAt(1, 67, capture + 3) > 200);
+        }
+    }
+    SDL_RemovePath(file);
+    SDL_RemovePath(other);
+    return failures;
+}
+
+/* There was no capture in the last whole window. Do not read the image between steps:
+ * the read itself would mark the rows in use again. */
+static int immediateSteps(int capture) {
+    CHECK(gvkHiConfigure(2, HIRES_COLOR_RAW) == 2);
+    CHECK(!markPack(capture));
+    vk.hiWideLastH = 0;
+    CHECK(gvkHiConfigure(1, HIRES_COLOR_RAW) == 1);
+    CHECK(gvkHiConfigure(2, HIRES_COLOR_RAW) == 2);
+    CHECK(redAt(1, 67, capture + 3) > 200);
+    return 0;
+}
+
+/* 700 MiB of 1 GiB: the capture alone fits below 70%, the new set alongside the old one does not. */
+static VKAPI_ATTR void VKAPI_CALL nearLimit(VkPhysicalDevice device, VkPhysicalDeviceMemoryProperties2* props) {
+    (void)device;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT* budget = props->pNext;
+    props->memoryProperties.memoryHeapCount = 1;
+    props->memoryProperties.memoryHeaps[0].flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+    budget->heapUsage[0] = 700ull << 20;
+    budget->heapBudget[0] = 1024ull << 20;
+}
+
+static int packBudget(const char* heap, int capture) {
+    int failures = 0;
+    for (int known = 0; known <= 1; ++known) {
+        CHECK(testSetEnv(heap, "10") == 0);
+        CHECK(gvkHiConfigure(2, HIRES_COLOR_RAW) == 2);
+        CHECK(!markPack(capture));
+        CHECK(testSetEnv(heap, NULL) == 0);
+        int was = vk.memoryBudget;
+        PFN_vkGetPhysicalDeviceMemoryProperties2 get = vkGetPhysicalDeviceMemoryProperties2;
+        vk.memoryBudget = known;
+        vkGetPhysicalDeviceMemoryProperties2 = nearLimit;
+        CHECK(deviceHeapPercent(0) == (known ? 68 : -1));
+        CHECK(gvkHiConfigure(4, HIRES_COLOR_RAW) == 4);
+        vkGetPhysicalDeviceMemoryProperties2 = get;
+        vk.memoryBudget = was;
+        EXPECTF(vk.hiWideH == VRAM_H, "known budget %d, kept %d rows", known, vk.hiWideH);
+        CHECK(redAt(0, 67, 67) > 200 && redAt(1, 67, 67) > 200);
+        EXPECT(redAt(1, 67, capture + 3) < 40);
+    }
+    return failures;
+}
+
+/* Fail selected allocations in hiConfigure, in order (VRAM, wide if present, stash).
+ * The asynchronous jobs own their allocations. Only count calls on the game thread. */
+static PFN_vkAllocateMemory allocateMemory;
+static unsigned allocations, failMask;
+static VKAPI_ATTR VkResult VKAPI_CALL limitedMemory(VkDevice device, const VkMemoryAllocateInfo* info,
+                                                     const VkAllocationCallbacks* callbacks, VkDeviceMemory* memory) {
+    if (SDL_GetCurrentThreadID() == vk.thread) {
+        unsigned i = allocations++;
+        if (i < 32 && (failMask & (1u << i))) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+    return allocateMemory(device, info, callbacks, memory);
+}
+
+static int resizeWithFailures(int to, int prepare, unsigned fail) {
+    allocateMemory = vkAllocateMemory;
+    allocations = 0;
+    failMask = fail;
+    vkAllocateMemory = limitedMemory;
+    if (prepare) gvkHiPrepareScale(to);
+    if (prepare == 2) gvkRestoreWideWidth(384);
+    int got = gvkHiConfigure(to, HIRES_COLOR_RAW);
+    vkAllocateMemory = allocateMemory;
+    return got;
+}
+
+static int resizeRetries(int pack, int capture) {
+    enum { KEEP, REFILL, OFF, NARROW_SYSTEM, WIDE_SYSTEM, KEEP_SYSTEM };
+    const struct {
+        int from, to, wide, prepare;
+        unsigned fail, calls;
+        int result;
+    } cases[] = {
+        /* Failure on the first attempt, then success. */
+        {2, 1, 1, 0, 1, 4, pack ? REFILL : NARROW_SYSTEM}, /* VRAM */
+        {1, 2, 1, 0, 1, 4, pack ? REFILL : NARROW_SYSTEM},
+        {2, 1, 1, 0, 4, pack ? 6 : 3, pack ? REFILL : OFF}, /* stash */
+        {2, 3, 1, 0, 1, 4, REFILL}, /* above 1x, with or without a pack */
+        {2, 3, 1, 0, 4, 6, REFILL},
+        {2, 3, 1, 0, 1 | 2, 5, NARROW_SYSTEM}, /* fallback after retry */
+        {2, 3, 1, 0, 1 | 4, 5, WIDE_SYSTEM},
+        /* Release everything when the retry also fails, including a system fallback. */
+        {2, 3, 1, 0, 1 | 2 | 4, 3, OFF}, /* VRAM */
+        {2, 3, 1, 0, 1 | 4 | 8, 4, OFF}, /* wide */
+        {2, 3, 1, 0, 1 | 8, 4, OFF},     /* stash */
+        {2, 3, 0, 0, 0, 2, KEEP},         /* no wide image */
+        {2, 3, 0, 0, 2, 4, REFILL},
+        {2, 3, 0, 0, 2 | 8, 4, OFF},
+        {2, 3, 1, 1, 0, 0, KEEP},         /* entire set made ahead */
+        {2, 3, 1, 2, 0, pack ? 3 : 2, KEEP}, /* width changed after preparation */
+        /* The old pack competes for local memory. Without it the existing fallback stays intact. */
+        {2, 1, 1, 0, 2, pack ? 5 : 4, pack ? REFILL : WIDE_SYSTEM},
+        {2, 3, 1, 0, 2, pack ? 5 : 4, pack ? REFILL : KEEP_SYSTEM},
+        {2, 3, 1, 2, pack ? 2 : 1, pack ? 5 : 3, pack ? REFILL : KEEP_SYSTEM},
+        {2, 3, 0, 1, 0, 0, KEEP}, /* width fell to zero, old frames still have descriptors */
+    };
+    int failures = 0, width = gvkWideUsedWidth();
+    for (unsigned i = 0; i < SDL_arraysize(cases); ++i) {
+        int from = cases[i].from, to = cases[i].to, want = cases[i].result;
+        if (cases[i].prepare && (!gvkDeviceDiscrete() || vk.safeLevel)) continue;
+        gvkHiConfigure(0, HIRES_COLOR_RAW);
+        gvkRestoreWideWidth(448);
+        CHECK(gvkHiConfigure(from, HIRES_COLOR_RAW) == from);
+        CHECK(!markPack(capture));
+        VkImage oldWide = vk.hiWide;
+        if (!cases[i].wide) gvkRestoreWideWidth(0);
+        deviceIdle(DEVICE_IDLE_FLUSH);
+        if (cases[i].prepare && !cases[i].wide) redPart(0, 64, 64);
+        int got = resizeWithFailures(to, cases[i].prepare, cases[i].fail);
+        if (cases[i].prepare && !cases[i].wide) {
+            int retired = 0;
+            for (unsigned j = 0; j < SDL_arraysize(vk.hiRetired); ++j) retired |= vk.hiRetired[j].image == oldWide;
+            EXPECTF(retired, "case %u, pack %d, old wide image freed before frame completion", i, pack);
+        }
+        EXPECTF(allocations == cases[i].calls, "case %u, pack %d, %u allocations", i, pack, allocations);
+        EXPECTF(got == (want == OFF ? 0 : to), "case %u, pack %d, scale %d", i, pack, got);
+        if (!got) {
+            CHECK(!vk.hiVram && !vk.hiWide && !vk.hiStash && !gvkHiVramPreserved());
+            CHECK(gvkHiConfigure(to, HIRES_COLOR_RAW) == to);
+            continue;
+        }
+        CHECK(vk.hiVram && vk.hiStash && !!vk.hiWide == cases[i].wide);
+        int keep = want == KEEP || want == KEEP_SYSTEM;
+        EXPECTF(gvkHiVramPreserved() == keep && vk.hiVramSystem == (want == NARROW_SYSTEM) &&
+                vk.hiWideSystem == (want == WIDE_SYSTEM || want == KEEP_SYSTEM),
+                "case %u, pack %d, preserved %d, system %d/%d", i, pack, gvkHiVramPreserved(), vk.hiVramSystem, vk.hiWideSystem);
+        int rgb = keep ? 240 : 0xff00;
+        EXPECTF(rgbAt(0, 67, 67) == rgb, "case %u, pack %d, VRAM", i, pack);
+        if (cases[i].wide) {
+            int wide = rgbAt(1, 67, 67), menu = rgbAt(1, 67, capture + 3);
+            EXPECTF(wide == rgb && menu == (keep && pack ? 240 : 0xff00),
+                    "case %u, pack %d, wide %06x, capture %06x", i, pack, wide, menu);
+        }
+    }
+    gvkHiConfigure(0, HIRES_COLOR_RAW);
+    gvkRestoreWideWidth(width);
+    return failures;
+}
+
+/* An 8x state restore can use sparse backing for the wide frame buffers and
+ * captures. The same source can retire normally or be dropped by a retry. */
+static int restoredWide(int pack, int capture) {
+    int side;
+    uint64_t heap;
+    gvkHiLimits(&side, &heap);
+    if (!gvkDeviceDiscrete() || side < WIDE_W * 8 || heap < (1ull << 30)) return 0;
+    int width = gvkWideUsedWidth();
+    for (int retry = 0; retry <= pack; ++retry) {
+        gvkHiConfigure(0, HIRES_COLOR_RAW);
+        gvkRestoreWideWidth(448);
+        CHECK(gvkHiConfigure(8, HIRES_COLOR_RAW) == 8);
+        gvkRestoreWideState(448, WIDE_VIEW_Y);
+        CHECK(!markPack(capture));
+        int sparse = vk.hiWide && !vk.hiWideMemory;
+        deviceIdle(DEVICE_IDLE_FLUSH);
+        int got = resizeWithFailures(1, 0, retry ? 2 : 0);
+        CHECK(got == 1 && allocations == (retry ? 5 : 3));
+        int narrow = rgbAt(0, 67, 67), wide = rgbAt(1, 67, 67), menu = rgbAt(1, 67, capture + 3);
+        int rgb = pack && !retry ? 240 : 0xff00;
+        printf("Auto after 8x restore (%s, pack %d, retry %d): %06x %06x %06x\n",
+               sparse ? "sparse" : "dense", pack, retry, narrow, wide, menu);
+        CHECK(narrow == rgb && wide == rgb && menu == rgb);
+        if (sparse && pack && !retry) CHECK(rgbAt(1, 160, 530) == 0); /* untouched page */
+    }
+    gvkHiConfigure(0, HIRES_COLOR_RAW);
+    gvkRestoreWideWidth(width);
+    return 0;
+}
+
+/* A change of scale takes along what the copy has drawn from a pack, from 1x and to 1x as well: VRAM holds the game's
+ * own pictures. So it does with a capture in use, the picture behind an open menu. */
+static int packSteps(const char* scratch) {
+    char dir[1024], file[1100];
+    snprintf(dir, sizeof(dir), "%sautoresolutiontest-steps", scratch);
+    snprintf(file, sizeof(file), "%s/1a2b3c-4d5e6f.png", dir);
+    CHECK(SDL_CreateDirectory(dir) && SDL_SaveFile(file, "", 0)); /* (only its name is read here) */
+    static const int steps[] = {2, 1, 2, 3, 2};
+    const int capture = 600; /* (a row of a capture, below the frame buffers') */
+    const char* heap = "XG_TEST_HI_HEAP_PERCENT";
+    const char* before = getenv(heap);
+    char* saved = before ? SDL_strdup(before) : NULL;
+    CHECK(!before || saved);
+    CHECK(testSetEnv(heap, "10") == 0); /* independent of this device's actual load */
+    int failures = 0;
+    for (int pack = 0; pack < 2; ++pack) {
+        texturePackBeetleSetRoot(pack ? dir : "none");
+        textureFreezeAppearances();
+        CHECK(textureSetAppearance(PC_TEX_HUD, pack ? 5 : 0) && texturePacksDrawn() == pack);
+        gvkHiConfigure(0, HIRES_COLOR_RAW);
+        failures += resizeRetries(pack, capture);
+        failures += restoredWide(pack, capture);
+        CHECK(gvkHiConfigure(1, HIRES_COLOR_RAW) == 1);
+        CHECK(!markPack(capture));
+        for (unsigned i = 0; i < SDL_arraysize(steps); ++i) {
+            int above = steps[i] > 1 && i > 0 && steps[i - 1] > 1; /* (kept without a pack too) */
+            if (above) gvkHiPrepareScale(steps[i]); /* made ahead, as Auto does */
+            CHECK(gvkHiConfigure(steps[i], HIRES_COLOR_RAW) == steps[i] && gvkHiVramPreserved() == (pack || above));
+            const int red[] = {redAt(0, 67, 67), redAt(1, 67, 67), redAt(1, 67, capture + 3)};
+            for (unsigned k = 0; k < SDL_arraysize(red); ++k) CHECK(pack ? red[k] > 200 : red[k] < 40);
+            redPart(1, 96, capture); /* the game goes on drawing the capture */
+        }
+    }
+    CHECK(testSetEnv(heap, "95") == 0); /* no room: the frame buffers' picture alone */
+    CHECK(gvkHiConfigure(1, HIRES_COLOR_RAW) == 1 && gvkHiVramPreserved());
+    CHECK(redAt(0, 67, 67) > 200 && redAt(1, 67, 67) > 200 && redAt(1, 67, capture + 3) < 40);
+    CHECK(testSetEnv(heap, "10") == 0);
+    failures += packChanges(dir, capture);
+    failures += immediateSteps(capture);
+    failures += packBudget(heap, capture);
+    CHECK(testSetEnv(heap, saved) == 0);
+    CHECK(saved ? getenv(heap) && !strcmp(getenv(heap), saved) : !getenv(heap));
+    CHECK(saved ? SDL_getenv(heap) && !strcmp(SDL_getenv(heap), saved) : !SDL_getenv(heap));
+    SDL_free(saved);
+    CHECK(textureSetAppearance(PC_TEX_HUD, 0));
+    texturePackBeetleSetRoot("none");
+    SDL_RemovePath(file);
+    SDL_RemovePath(dir);
+    return failures;
+}
+
 static int photoLimits(void) {
     /* Device limits can be tighter than the one running this test. */
     const uint64_t plenty = 16ull << 30;
@@ -662,6 +970,7 @@ int main(int argc, char** argv) {
     CHECK(!heldAuto(1));
     CHECK(!largePhotos(view));
     if (available) CHECK(!settledResize(view));
+    CHECK(!packSteps(SDL_GetBasePath()));
     gpuShutdown(); SDL_Quit();
     printf("Auto resolution: %d checks passed\n", checks);
     return 0;

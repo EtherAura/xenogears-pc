@@ -825,7 +825,7 @@ int main(int argc, char** argv) {
         fieldSpeedSetChosen(0);
         CHECK(fieldSpeedStep() == 0 && battleSpeedKey(SDL_SCANCODE_TAB, 0) == 0 && fieldSpeedChosen() == 0); /* off */
         battleSpeedPad(0);
-        battleSpeedPad(SEL | R2);
+        CHECK(battleSpeedPad(SEL | R2) == 0);
         CHECK(fieldSpeedChosen() == 0);
         battleSpeedPad(0);
         fieldSpeedSetChosen(1);
@@ -836,7 +836,7 @@ int main(int argc, char** argv) {
         fieldSpeedSetChosen(1);
         battleSpeedPad(SEL); /* Select, then R2 */
         CHECK(fieldSpeedChosen() == 1);
-        battleSpeedPad(SEL | R2);
+        CHECK(battleSpeedPad(SEL | R2) == (SEL | R2));
         CHECK(fieldSpeedChosen() == 2);
         battleSpeedPad(SEL | R2); /* held: once */
         CHECK(fieldSpeedChosen() == 2);

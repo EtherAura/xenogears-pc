@@ -102,7 +102,7 @@ void arenaFinishMenuFrame();
 // The running game's party against one battle, by its config's bytes (the Bestiary's Fight button); gears:
 // the members with a Gear start in it. The page shatters into it as the versus page does. True when it
 // started, resumeGame called; else the refusal's sound alone.
-bool arenaStartFight(const unsigned char (&config)[0x20], bool gears, void (*resumeGame)());
+bool arenaStartFight(const unsigned char (&config)[0x20], bool gears, int music, void (*resumeGame)());
 void gauntletSection(void (*resumeGame)());
 void openExtrasNext(const char* target); // at the next vblank, as if chosen in the menu (heropage.cpp)
 // The pre-game / setup screen (ui.h uiDiscSetup): pages on the commands' arc,

@@ -422,6 +422,7 @@ int pcArenaRosterActive(void) { return 0; }
 int pcArenaPractice(void) { return 0; }
 int pcArenaRosterSide(int entity) { (void)entity; return 0; }
 int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
+int pcVersusPartyRules(int entity) { (void)entity; return 0; }
 int pcCheatShielded(int entity) { (void)entity; return 0; }
 sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) { (void)entity, (void)gear; return NULL; }
 

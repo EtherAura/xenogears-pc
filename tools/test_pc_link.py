@@ -69,7 +69,7 @@ class GameHostImports(unittest.TestCase):
         for provider, definitions in providers:
             symbols[(provider,)] = (set(definitions), {}, set(), {}, {})
             objects.append(provider)
-        self.nm.side_effect = lambda objs: symbols[tuple(objs)]
+        self.nm.side_effect = lambda objs, **kwargs: symbols[tuple(objs)]
         out = self.root / "gen"
         layer = ["--platform", host]
         if by_names:
@@ -216,14 +216,14 @@ class GameHostImports(unittest.TestCase):
             (game,): ({"requestedFunction", "unrelatedFunction"}, {}, set(), {}, {}),
             tuple(platform): (set(), requested, set(), {}, requested),
         }
-        self.nm.side_effect = lambda objs: symbols[tuple(objs)]
+        self.nm.side_effect = lambda objs, **kwargs: symbols[tuple(objs)]
         out = self.root / "gen"
         argv = ["pc_link.py", str(out), game, "--platform", *platform]
         with patch("sys.argv", argv), patch.object(pc_link, "GAME_FLAGS", ["-Iinclude"]), \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(pc_link.link(), 0)
 
-        self.nm.assert_any_call(platform)
+        self.nm.assert_any_call(platform, platform=True)
         self.assertEqual((out / "main.exports").read_bytes(),
                          b"xg_no_exports\nrequestedFunction\nxgDataCopies_main\n")
 
@@ -257,6 +257,47 @@ class PlatformNames(unittest.TestCase):
         self.assertLessEqual({"gameData", "gameCall"}, undefined)
         self.assertFalse(undefined & {"shared", "two"})  # (used by one object, defined by another)
         self.assertNotIn("inside", defined | undefined)
+
+    def test_weak_imports_are_platform_requests_only(self):
+        src = ("extern int pad2(void) __attribute__((weak));\n"
+               "extern int optional(void) __attribute__((weak));\n"
+               "int readpad(void) {return (pad2 ? pad2() : 0) + (optional ? optional() : 0); }\n")
+        obj = self.compile("input", src)
+        local = self.compile("other", "int optional(void) { return 1; }\n")
+        defined, used = self.read([obj, local])
+        self.assertIn("pad2", used)
+        self.assertIn("optional", defined)
+        self.assertNotIn("optional", used)
+        self.assertNotIn("pad2", pc_link.nm([obj])[1])  # a weak game import gets no stub
+
+    def test_weak_imports_and_module_exports(self):
+        for compiler, flags, suffix in [(self.cc, [], "o"),
+                                        ("clang", ["-target", "arm64-apple-macos11"], "o"),
+                                        ("x86_64-w64-mingw32-gcc", [], "obj")]:
+            with self.subTest(compiler=compiler):
+                if not shutil.which(compiler) or (compiler == "clang" and not shutil.which("llvm-nm")):
+                    self.skipTest(f"no cross tools for {compiler}")
+                root = self.root / Path(compiler).name
+
+                def compile_at(path, source):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    subprocess.run([compiler, *flags, "-c", "-x", "c", "-", "-o", path], input=source,
+                                   text=True, check=True)
+
+                caller = root / f"CMakeFiles/platform.dir/pad.{suffix}"
+                provider = root / f"CMakeFiles/game_arena.dir/arena.{suffix}"
+                linked = root / "modules/arena.o"
+                compile_at(caller, "extern int pad2(void) __attribute__((weak)); int other(void);"
+                           "int readpad(void) { return pad2 ? pad2() : other(); }")
+                compile_at(provider, "int pad2(void) { return 1; }")
+                compile_at(linked, "static int pad2(void) { return 1; } int (*keep)(void) = pad2;")
+                self.assertLessEqual({"pad2", "other"}, self.read([str(caller)])[1])
+                game = pc_link.nm([str(caller)])[1]
+                self.assertIn("other", game)
+                self.assertNotIn("pad2", game)
+                self.assertEqual(stubcheck.missing_exports(root), ["pad2"])
+                shutil.copy(provider, linked)
+                self.assertEqual(stubcheck.missing_exports(root), [])
 
     def test_the_file_changes_with_the_names_alone(self):
         self.read([self.compile("a", "int one(void) { return 1; }\n")])

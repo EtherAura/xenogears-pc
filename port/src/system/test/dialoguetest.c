@@ -5,6 +5,7 @@
 #include <string.h>
 #include <SDL3/SDL.h>
 #include "pc_gameplay.h"
+#include "system/arena.h"
 #include "system/gameplay.h"
 #include "system/netplay_core.h"
 #include "system/settings.h"
@@ -35,10 +36,15 @@ static int timed(const char* bytes, int n, int lead) {
 static int netplayHoldTerms(void) {
     static NpSession host, joiner;
     static const int selections[] = {0, 1, 5, 6, 7, 8};
+    CHECK(!pcVersusPartyRulesSetting());
     for (size_t i = 0; i < sizeof selections / sizeof selections[0]; i++) {
         int selected = selections[i];
         settingsSetInt("text_hold_fast", selected);
+        /* Opposite local party rules. Both settings travel in the host's pages. */
+        int equal = selected & 1;
+        settingsSetInt("arena_versus_party_rules", equal);
         npTestCollectSettings(&host);
+        settingsSetInt("arena_versus_party_rules", !equal);
         settingsSetInt("text_hold_fast", 4);
         CHECK(pcGameplayTextHold() == 4);
         npTestCollectSettings(&joiner);
@@ -54,14 +60,17 @@ static int netplayHoldTerms(void) {
         settingsSetInt("battle_camera", 1);
         settingsSetInt("chest_messages", 0);
         npTestApplySettings(&received);
+        CHECK(settingsPinned("arena_versus_party_rules") && pcVersusPartyRulesSetting() == equal);
         CHECK(settingsPinned("chest_messages") && pcGameplayChestMessages());
         CHECK(settingsPinned("battle_camera") && settingsInt("battle_camera", 1) == 0);
         settingsSetInt("battle_camera", 1);
         CHECK(settingsInt("battle_camera", 1) == 0);
         int applied = pcGameplayTextHold();
         settingsUnpinAll();
+        CHECK(!settingsPinned("arena_versus_party_rules") && pcVersusPartyRulesSetting() == !equal);
         CHECK(!settingsPinned("chest_messages") && !pcGameplayChestMessages());
         CHECK(!settingsPinned("battle_camera") && settingsInt("battle_camera", 0) == 1);
+        settingsSetInt("arena_versus_party_rules", 0);
         CHECK(applied == selected);
         CHECK(pcGameplayTextHold() == 4);
     }
@@ -98,20 +107,21 @@ int main(int argc, char** argv) {
         pcGameplaySetTextAutoAdvance(4);
         CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() == 1 && pcGameplayTextAutoAdvance() == 4);
 
-        char tmp[sizeof path + sizeof ".tmp"];
-        snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+        char lock[sizeof path + sizeof ".lock"];
+        snprintf(lock, sizeof(lock), "%s.lock", path);
         size_t beforeSize, afterSize;
         void* before = SDL_LoadFile(path, &beforeSize);
         CHECK(before != NULL && beforeSize > 0);
-        /* A directory in place of the temporary file blocks opening it for writing. */
-        CHECK(SDL_CreateDirectory(tmp));
+        /* Block just this fixture's next save before it can merge or replace. */
+        CHECK(SDL_RemovePath(lock));
+        CHECK(SDL_CreateDirectory(lock));
         settingsSet("dialogue_test_retry", "saved");
         int failedSave = settingsSave();
         void* after = SDL_LoadFile(path, &afterSize);
         int unchanged = after != NULL && beforeSize == afterSize && memcmp(before, after, beforeSize) == 0;
         SDL_free(after);
         SDL_free(before);
-        int removed = SDL_RemovePath(tmp);
+        int removed = SDL_RemovePath(lock);
         CHECK(failedSave == 0);
         CHECK(unchanged);
         CHECK(removed);

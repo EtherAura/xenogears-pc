@@ -320,6 +320,10 @@ int ps1timeFrameRateOn(void) {
     return wanted();
 }
 
+int ps1timeFrameRateActive(void) {
+    return on;
+}
+
 void ps1timeSetFrameRate(int enabled) {
     settingsDescribe("ps1_frame_rate", "ps1_frame_rate: 1 draws heavy scenes as slowly as the PS1 did (its CPU's time "
                                        "for each frame's work, modelled); the game keeps its speed. Original "

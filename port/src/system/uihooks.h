@@ -24,6 +24,8 @@ union SDL_Event;
 /* ui/menu.cpp: opening, closing and running the menu (system/pad.c, touch.c,
  * backlog.c) */
 void uiRequestToggle(void);             /* F1, gamepad Guide or L3+R3, the touch pad's menu button */
+void uiRequestExtras(const char* viewer); /* copy a page id for the next vblank, keeping F1's place.
+                                           * Ignored while open, online or without an id. */
 void portRequestExtras(void);             /* Cancel from the kernel menu opened by Extras */
 void uiRequestBacklog(void);            /* the dialogue backlog (system/backlog.h): opens it, or closes it */
 void uiRequestSecondText(void);         /* two languages at once (system/secondtext.h): the line in the second one,

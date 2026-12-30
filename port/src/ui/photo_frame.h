@@ -19,8 +19,9 @@ struct Caption {
 };
 
 // What of a typed line goes on the picture: no control characters, no line ends, no blanks at its ends, and at most
-// 60 characters and 180 bytes, cut between two characters.
-std::string frameLine(const char* typed);
+// 60 characters and 180 bytes, cut between two characters. An empty result sets unshown only if it lost characters
+// the interface cannot display.
+std::string frameLine(const char* typed, bool* unshown = nullptr);
 
 // Over [at, at + size], whose sampler has to be the nearest one. `screen` is the picture's size on the screen: a
 // picture of twice that size gets the same layout and letters twice as fine, not letters half as large. The caption

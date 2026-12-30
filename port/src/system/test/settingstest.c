@@ -71,7 +71,7 @@
  *   settingstest DIR other-keys   unset a key, run change-keys and save
  *   settingstest DIR change-keys  add, remove and change a key
  *   settingstest DIR same-key     change volume on both sides of a set-volume
- *   settingstest DIR retry        block the temporary file after set-volume, then retry
+ *   settingstest DIR retry        block the write lock after set-volume, then retry
  *   settingstest DIR bad-reread   try to save over a NUL, then leave a readable file for exit
  *   settingstest DIR presets      run delete-first, check rollback and both windows' lists
  *   settingstest DIR delete-first delete and save the selected preset
@@ -500,6 +500,12 @@ static int caseLongFile(const char* executable, const char* scratch) {
     EXPECT(fileIs(other, longOther));
     EXPECT(!SDL_GetPathInfo(tmp, NULL));
     EXPECT(!SDL_GetPathInfo(otherTmp, NULL));
+
+    /* A single component with room for the old .tmp, but not .lock. */
+    CHECK(SDL_snprintf(path, sizeof path, "%s/%0251d", f.folder, 1) < (int)sizeof path);
+    CHECK(SDL_SaveFile(path, longBefore, strlen(longBefore)));
+    EXPECT(runChildAt(executable, path, "by-file") == 0);
+    EXPECT(fileIs(path, longAfter));
     return 0;
 }
 
@@ -870,10 +876,14 @@ static int checkTwoWindows(const char* executable, const char* folder) {
     const char* volume = settingsGet("volume");
     CHECK(volume != NULL && strcmp(volume, "75") == 0);
     CHECK(settingsInt("audio_latency", -1) == 40);
+    char tmp[1200];
+    CHECK(SDL_snprintf(tmp, sizeof tmp, "%s.tmp", settingsPath()) < (int)sizeof tmp);
+    CHECK(SDL_SaveFile(tmp, "busy", 4));
     CHECK(runChildAt(executable, folder, "set-volume") == 0);
     settingsSetInt("audio_latency", 80);
     CHECK(settingsSave() == 1);
     CHECK(runChildAt(executable, folder, "read-audio") == 0);
+    CHECK(fileIs(tmp, "busy") && SDL_RemovePath(tmp));
     CHECK(settingsGet("volume") == volume && strcmp(volume, "75") == 0);
     return 0;
 }
@@ -927,11 +937,12 @@ static int caseSameKey(const char* executable, const char* scratch) {
 
 static int checkRetry(const char* executable, const char* folder, const char* path) {
     char tmp[1200];
-    CHECK(SDL_snprintf(tmp, sizeof tmp, "%s.tmp", path) < (int)sizeof tmp);
+    CHECK(SDL_snprintf(tmp, sizeof tmp, "%s.lock", path) < (int)sizeof tmp);
     CHECK(settingsInt("volume", -1) == 75);
     settingsSetInt("audio_latency", 80);
     settingsUnset(firstKey);
     CHECK(runChildAt(executable, folder, "set-volume") == 0);
+    CHECK(SDL_RemovePath(tmp)); /* the child has exited */
     CHECK(SDL_CreateDirectory(tmp));
     EXPECT(settingsSave() == 0);
     CHECK(SDL_RemovePath(tmp));
@@ -978,11 +989,12 @@ static int caseBadReread(const char* executable, const char* scratch) {
 
 static int checkPresets(const char* executable, const char* folder, const char* path) {
     char tmp[1200];
-    CHECK(SDL_snprintf(tmp, sizeof tmp, "%s.tmp", path) < (int)sizeof tmp);
+    CHECK(SDL_snprintf(tmp, sizeof tmp, "%s.lock", path) < (int)sizeof tmp);
     CHECK(settingsShaderPresetSelected("First"));
     settingsSetInt("audio_latency", 80);
     CHECK(runChildAt(executable, folder, "delete-first") == 0);
     unsigned revision = settingsRevision();
+    CHECK(SDL_RemovePath(tmp)); /* the child has exited */
     CHECK(SDL_CreateDirectory(tmp));
     EXPECT(settingsShaderPresetDeleteAndSave("First") == -1);
     CHECK(SDL_RemovePath(tmp));

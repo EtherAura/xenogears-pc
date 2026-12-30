@@ -31,6 +31,9 @@ static u32 stringBanks[] = {53}; /* the text bundle's count, as the game's; noth
 static int banksLoaded = 1;
 u32* getTextBundle(void) { return banksLoaded ? stringBanks : NULL; }
 u8* rawFieldDialogBundle;
+s32 worldmapFile1;
+u8 *battleEventVarDialogueBundle, *worldmapFile1Buffer_1C;
+int pcWideGetMode(void) { return PC_WIDE_MENU; }
 const char* regionalSourcePath(int disc) { (void)disc; return NULL; }
 
 int hobScriptOnDisc(void) { return 1; }

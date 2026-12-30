@@ -10,6 +10,7 @@ static int checks;
 
 GameState gameState;
 s32 fieldMapNumber;
+s32 worldmapFile1;
 u8 *rawFieldDialogBundle, *battleEventVarDialogueBundle, *worldmapFile1Buffer_1C;
 static int screen = PC_WIDE_FIELD;
 int pcWideGetMode(void) { return screen; }
@@ -758,6 +759,7 @@ static int tableReadings(void) {
     second.info.disc = 2;
     retail.image[1] = &second;
     retail.tried[1] = 1;
+    worldmapFile1 = world.file;
     worldmapFile1Buffer_1C = gtImageTable(&images[DISC], &world, &bytes);
     battleEventVarDialogueBundle = gtImageTable(&images[DISC], &event, &bytes);
     CHECK(worldmapFile1Buffer_1C && battleEventVarDialogueBundle);

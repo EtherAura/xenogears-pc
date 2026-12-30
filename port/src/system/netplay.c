@@ -408,6 +408,7 @@ static void logicList(NpSession* s) {
     logicAdd(s, "arena_p2_com", 0, 1, K_BOOL, pcVersusComSetting(1) != 0);
     logicAdd(s, "arena_com_level", 0, 2, K_INT, pcArenaComLevelSetting());
     logicAdd(s, "arena_com_show", 0, 1, K_BOOL, pcArenaComShowSetting() != 0);
+    logicAdd(s, "arena_versus_party_rules", 0, 1, K_BOOL, pcVersusPartyRulesSetting() != 0);
 }
 
 /* A stage setting's value is one of this game's list (system/arena.c). */

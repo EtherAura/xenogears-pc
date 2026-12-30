@@ -30,6 +30,7 @@ void portClearModuleBss(const char* name);
 void portResetModule(const char* name);
 int netplayActive(void) __attribute__((weak));
 int portDebugMenuPending(void) __attribute__((weak)); /* options.c: Extras asked for a fresh kernel menu */
+void stateDropCardRestart(void) __attribute__((weak)); /* savestate.c: a card start still waiting to park */
 void portStartPrepare(void); /* options.c: a start the extras asked for (its disc) */
 void pcArenaSoftReset(void) __attribute__((weak)); /* arena.c: a Battle arena match starts again (its disc) */
 void pcHeroMenuSoftReset(void) __attribute__((weak)); /* heromenu.c: from the heroes' menu back to its page */
@@ -58,6 +59,7 @@ void portSoftReset(void) {
     etcSoftReset();
     apiSoftReset();
     pcWideSetMode(PC_WIDE_KERNEL); /* Field speed must not hurry the loads or the boot logo. */
+    if (stateDropCardRestart != NULL) stateDropCardRestart();
     portStartPrepare();
     if (pcArenaSoftReset != NULL) {
         pcArenaSoftReset();

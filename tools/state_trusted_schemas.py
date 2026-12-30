@@ -7,6 +7,7 @@
     tools/state_trusted_schemas.py stage-draft TAG
     tools/state_trusted_schemas.py list
     tools/state_trusted_schemas.py check
+    tools/state_trusted_schemas.py names PACKAGE [PACKAGE ...]
 
 A portable save state names the schema of the build that wrote it, filed in the save folder
 (statefile.h). The converter reads the writer's bytes through that schema, so it takes only this
@@ -28,6 +29,8 @@ admit    register a public release's checksum-verified packages and gated corpus
 stage-draft  move a still-draft release's canonical corpus (work/state-corpus/TAG) to
          work/state-corpus/.TAG.pending, out of source verification until admit.
 list     the entries, one a line.
+names    read-only check of the converter's variable names and sizes in each packaged layout
+         (.zip, .apk, .tar.gz, .deb, .pkg, or a .xgschema itself). No change to the trusted list.
 check    the file is as this tool writes it (the gate tool-tests runs test_state_trusted_schemas.py).
 
 Releases published before this list existed are in it from their packages; an entry is never
@@ -208,6 +211,33 @@ def schemas_of(source: Path, what: str | None):
         yield from package_schemas(source, what or source.name)
     else:
         yield what or source.name, source.read_bytes()
+
+
+def check_names(sources: list[Path]) -> int:
+    import state_schema
+
+    failed = 0
+    for path in sources:
+        count = 0
+        try:
+            for name, data in schemas_of(path, None):
+                count += 1
+                if not data.startswith(statecheck.SCHEMA_MAGIC):
+                    raise ValueError(f"{name} is not a packed schema")
+                schema = json.loads(statecheck.schema_text(data))
+                if not isinstance(schema, dict):
+                    raise ValueError(f"{name} is not a layout object")
+                errors = state_schema.converter_names(schema)
+                for error in errors:
+                    print(f"{name} ({schema.get('version', '?')}): {error}", file=sys.stderr)
+                failed += bool(errors)
+            if not count:
+                raise ValueError("no schemas")
+            print(f"{path}: checked {count} layouts")
+        except (ValueError, OSError, EOFError, tarfile.TarError, zipfile.BadZipFile, subprocess.CalledProcessError) as e:
+            print(f"{path}: {e}", file=sys.stderr)
+            failed += 1
+    return int(failed != 0)
 
 
 def add(sources: list[Path], what: str | None) -> int:
@@ -457,9 +487,12 @@ def main(argv=None) -> int:
     automatic.add_argument("--cache", type=Path, default=CACHE)
     stage = sub.add_parser("stage-draft")
     stage.add_argument("tag")
+    sub.add_parser("names").add_argument("sources", nargs="+", type=Path)
     sub.add_parser("list")
     sub.add_parser("check")
     args = ap.parse_args(argv)
+    if args.cmd == "names":
+        return check_names(args.sources)
     if args.cmd == "add":
         return add(args.sources, args.what)
     if args.cmd == "release":

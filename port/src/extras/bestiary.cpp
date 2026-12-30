@@ -66,6 +66,7 @@ extern "C" {
 #include "cd/cd.h"
 #include "disc.h"
 #include "system/arena.h"
+#include "system/gauntlet.h"
 #include "system/settings.h"
 #include "tables.h"
 #include "tables_int.h"
@@ -104,9 +105,11 @@ struct Row {
 // The battle an enemy's Fight button starts, and the paused game's party for it.
 struct Fight {
     bool offered = false;   // the enemy is in the player's record: its page has the button
-    int place = -1;         // State::places; -1: only story events bring the enemy
+    unsigned char config[0x20] = {}; // the battle as it will be played
+    bool story = false;     // the story event has been removed
+    int music = -1;         // the theme the room plays before the battle
     std::string against;    // the group's names, as the list shows them
-    bool gears = false;     // one of the group is a Gear, and the battle allows Gears
+    int gears = -1;         // 1 in Gears, 0 on foot, -1 no opponent
     bool game = false;      // a game is being played
     std::string refused;    // why its party cannot fight ("": it can)
     bool partyGear = false; // one of its party has a Gear
@@ -509,12 +512,23 @@ Fight fightOf(const Entry& e) {
     }
     int chosen = xgBeastFightPlace(places.data(), story.data(), allMet.data(), (int)places.size());
     if (chosen < 0) return f;
-    f.place = e.places[chosen];
     const XgBeastPlace& p = places[chosen];
+    memcpy(f.config, p.raw, sizeof f.config);
+    f.story = (p.flags & 0x20) != 0;
+    if (f.story) {
+        xgGauntletDropActors(f.config, p.disc, S->beasts.data(), (int)S->beasts.size());
+        pcGauntletAlone(f.config);
+    }
+    f.gears = xgBeastFightGears(f.config, p.flags);
+    if (f.gears < 0) return f;
+    if (f.story && p.kind != XG_PLACE_WORLD) {
+        f.music = xgGauntletFieldMusic(S->discs[p.disc - 1], p.field, p.config);
+        if (f.music >= ARENA_MUSIC_IDS) f.music = -1;
+    }
     std::vector<std::pair<std::string, int>> names; // in the battle's order, a repeated one counted
-    for (int t : p.types) {
+    for (int i = 8; i < 16; i++) {
+        int t = f.config[i];
         if ((t & 0x7F) == 0x7F) continue;
-        if ((t & 0x80) && !(p.flags & 0x40)) f.gears = true;
         int b = beastAt(p, t);
         std::string name = b >= 0 && (!S->progress || beastRecorded(b)) ? beastName(S->beasts[b]) : "???";
         auto same = std::find_if(names.begin(), names.end(), [&](const auto& n) { return n.first == name; });
@@ -1102,7 +1116,7 @@ void picturePane(ImVec2 min, ImVec2 max, bool focused) {
 // Why the enemy's fight cannot start now, in the menu's language; nullptr when it can.
 const char* fightOff() {
     const Fight& f = S->fight;
-    if (f.place < 0) return tr("Only a story event brings it. Its fight cannot be played on its own yet.");
+    if (f.gears < 0) return tr("Only a story event brings it. Its fight cannot be played on its own.");
     if (!f.game) return tr("Load your game first: its party fights.");
     const char* why = nullptr;
     if (!pcArenaMatchAvailable(&why)) return why != nullptr ? tr(why) : "";
@@ -1112,10 +1126,11 @@ const char* fightOff() {
 // Under the buttons: whom the fight is against, and what it means or why it is off.
 void fightLines(const char* off) {
     const Fight& f = S->fight;
-    if (f.place >= 0) {
+    if (f.gears >= 0) {
         bool onFoot = f.gears && f.game && f.refused.empty() && !f.partyGear;
         std::string gears = f.gears && !onFoot ? std::string(" - ") + tr("In Gears") : "";
         wrappedText((std::string(tr("Against: %s")) + "%s").c_str(), f.against.c_str(), gears.c_str());
+        if (f.story) hint("Without the story's scenes.");
         if (onFoot) hint("Nobody in your party has a Gear: you fight on foot.");
     }
     if (off != nullptr) hint("%s", off);
@@ -1158,7 +1173,7 @@ void infoPane(ImVec2 min, ImVec2 max) {
             ImGui::BeginDisabled(off != nullptr);
             // leaveIntoGame closes the bestiary after this frame, which is drawn whole for the shatter.
             if (ImGui::Button(tr("Fight")))
-                menu::arenaStartFight(S->places[S->fight.place].p.raw, S->fight.gears, leaveIntoGame);
+                menu::arenaStartFight(S->fight.config, S->fight.gears, S->fight.music, leaveIntoGame);
             ImGui::EndDisabled();
             besideButton(tr("Attack viewer"));
         }

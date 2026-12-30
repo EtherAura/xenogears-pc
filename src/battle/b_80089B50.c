@@ -10,6 +10,7 @@
 #ifdef PLATFORM_PC
 #include "pc_arena.h"
 #include "pc_camera.h"
+#include "pc_partylead.h"
 #endif
 
 extern sBattle800cdd40 partyBattleStats[3];
@@ -287,6 +288,10 @@ void battleHandleInput(u8 arg0) {
                     /* Player 2 owns the current battle menu. */
                     newPadButtonForField = newPadButtonForField2;
                     newPadButtonForDialogs = newPadButtonForDialogs2;
+                } else if (pcPartyTurnPad2()) {
+                    /* In a story battle player 1 keeps Start for pause and resume. */
+                    newPadButtonForField = newPadButtonForField2;
+                    newPadButtonForDialogs = (newPadButtonForDialogs2 & ~0x800) | (newPadButtonForDialogs & 0x800);
                 }
                 if (pcComTurnOn()) {
                     /* A COM owns it (port/src/game/battle/com.c): the pads keep Start, the pause. */

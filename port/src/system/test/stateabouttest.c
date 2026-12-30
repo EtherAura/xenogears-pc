@@ -45,7 +45,12 @@ static void checkReader(const char* dir, const char* path, const uint8_t* header
     uint64_t key = stateAboutKey(header);
     StateAbout got;
     CHECK(!stateAboutRead(dir, key, &got));
-    CHECK(stateAboutWrite(dir, path, &first));
+    /* An external replacement between publication and description cannot
+     * redirect these facts to a different state. */
+    uint8_t other[256] = {42};
+    CHECK(SDL_SaveFile(path, other, sizeof other));
+    CHECK(stateAboutWrite(dir, path, key, &first));
+    CHECK(!stateAboutRead(dir, stateAboutKey(other), &got));
     CHECK(contents(text, written));
     CHECK(stateAboutRead(dir, key, &got));
     CHECK(got.room == first.room && got.step == first.step);
@@ -56,7 +61,7 @@ static void checkReader(const char* dir, const char* path, const uint8_t* header
     CHECK(stateAboutRead(dir, key, &got) && got.room == 0 && got.step == 0);
     for (int i = 0; i < 3; i++) CHECK(got.party[i] == -1 && got.level[i] == 0);
     StateAbout next = {.room = -1, .step = 65534, .party = {7, 1, 3}, .level = {1, 9, 30}};
-    CHECK(stateAboutWrite(dir, path, &next));
+    CHECK(stateAboutWrite(dir, path, key, &next));
     CHECK(contents(text, "format=1\nroom=world\nstep=65534\nparty=7:1,1:9,3:30\nname=旅=100%\r\nother=two\n"));
     CHECK(stateAboutRead(dir, key, &got) && got.room == -1 && got.step == 65534);
     CHECK(!memcmp(got.party, next.party, sizeof got.party) && !memcmp(got.level, next.level, sizeof got.level));
@@ -117,7 +122,7 @@ static void checkSweep(const char* dir) {
         keys[i] = stateAboutKey(header);
         snprintf(path, sizeof path, "%s/%s", dir, states[i]);
         CHECK(SDL_SaveFile(path, header, sizeof header));
-        CHECK(stateAboutWrite(dir, path, &first));
+        CHECK(stateAboutWrite(dir, path, keys[i], &first));
     }
     CHECK(SDL_RemovePath(path)); /* deleted.xgs */
     for (size_t i = 0; i < SDL_arraysize(foreign); i++) {
@@ -153,9 +158,9 @@ int main(int argc, char** argv) {
     state[256] = 9;
     snprintf(path, sizeof path, "%s-other.xgs", dir);
     CHECK(SDL_SaveFile(path, state, sizeof state));
-    CHECK(stateAboutWrite(dir, path, &first));
+    CHECK(stateAboutWrite(dir, path, stateAboutKey(state), &first));
     snprintf(path, sizeof path, "%s/../states-other.xgs", dir);
-    CHECK(stateAboutWrite(dir, path, &first));
+    CHECK(stateAboutWrite(dir, path, stateAboutKey(state), &first));
     CHECK(!SDL_GetPathInfo(folder, NULL));
     snprintf(path, sizeof path, "%s/slot1.xgs", dir);
     CHECK(SDL_SaveFile(path, state, sizeof state));

@@ -75,8 +75,8 @@
  * (battleMechaPartyTextureLocations), has one Gear command ring and cockpit
  * HUD, and moves enemies only through their set's monster scripts.
  *
- * Without a versus battle every hook returns at once (executeMonsterScript is
- * called as before): normal battles are unchanged.
+ * Story battles use the party's command loop marker below to tell when a
+ * second controller leads a party member (pc_partylead.h).
  */
 #include "common.h"
 #include "psyq.h"
@@ -87,6 +87,7 @@
 #include "battle/battle.h"
 #include "pc_arena.h"
 #include "pc_gameplay.h"
+#include "pc_partylead.h"
 #include "pc_backlog.h"
 #include "../../system/arena_roster.h"
 #include "versus.h"
@@ -1086,6 +1087,19 @@ void pcVersusPartySelection(int player) {
     partySelection = player;
 }
 
+int pcPartyTurnPlace(void) {
+    s32 place;
+    /* Between command loops the slot can still hold the last member's place. */
+    if (partySelection != 1 || pcVersusSession() != PC_VERSUS_IDLE || battleVar2 == NULL) return -1;
+    place = battleVar2->m2D3_currentEntityTurn;
+    return place < 3 ? place : -1;
+}
+
+int pcPartyTurnPad2(void) {
+    s32 place = pcPartyTurnPlace();
+    return place >= 0 && pcPartyLead(place) == PC_LEAD_PLAYER2 && isControllerConnected(1);
+}
+
 int pcVersusEnemyRing(void) {
     return enemyRingShown;
 }
@@ -1285,6 +1299,7 @@ void mechaInitEnvironmentMechaMesh(s32 entity, u16 flags, void* controls, void* 
 extern sBattleMechaInitData* battleMechaInitData;
 
 void callGearRelocateSlot(u8 slot);
+void initGearHpFromCharacterHp(u8 idx, sBattleEntity* e);
 void callGearSwapSprite(s32 slot);
 void createGearLoadingFileRequests(s32 slot);
 void markEnemyDead(u8 slot);
@@ -1359,7 +1374,23 @@ static void setPartyGearForm(int slot, int inGear) {
     }
 }
 
+/* An attack can move a Gear onto another fighter's usual position.
+ * Prefer that fighter's position if still free, then the first open one. */
+static s32 freeEnemyGearPosition(s32 own, s32 places) {
+    const sBattleSlotLayout* rows = &battleSlotLayout[0x18];
+    s32 i;
+    if (rows[own].m0_count == 0) return own;
+    for (i = 0; i < places; i++) {
+        if (rows[i].m0_count == 0) return i;
+    }
+    return own; /* A party has at most three members, an enemy team at most five. */
+}
+
 static void boardPartyGear(int slot) {
+    sBattleEntity* entity = &battleEntities.m0_entities[slot];
+
+    /* Chu-Chu grows with her current HP. The sprite swap itself renders frames. */
+    if (entity->m0_base.m56_battleCommandLoadout == 7) initGearHpFromCharacterHp(slot, entity);
     updateCharacterBlinkingTask(0);
     markEnemyDead(slot); /* Free the old foot position before choosing a Gear position. */
     if (slot < 3) {
@@ -1367,7 +1398,8 @@ static void boardPartyGear(int slot) {
         callGearSwapSprite(slot);
     } else {
         sBattleVisualEntity* visual = &battleVisualEntities[slot];
-        s32 position = slot - 3;
+        s32 column = slot - 3;
+        s32 position = pcVersusPartyRules(slot) ? freeEnemyGearPosition(column, 3) : column;
         sBattleSlotLayout* layout = &battleSlotLayout[0x18 + position];
         visual->m0_positionSlot = position;
         visual->m1_indexInSlot = 0;
@@ -1377,7 +1409,7 @@ static void boardPartyGear(int slot) {
         releaseSpriteActor(slot);
         createGearLoadingFileRequests(slot);
         waitReadCompletion(0);
-        finalizeBattleMechaLoadingCommands(slot, 0x140 + position * 64, 0x100, 0, slot + 0x1C0);
+        finalizeBattleMechaLoadingCommands(slot, 0x140 + column * 64, 0x100, 0, slot + 0x1C0);
         initMechaForBattle(slot);
     }
     setPartyGearForm(slot, 1);
@@ -1388,6 +1420,7 @@ static void boardPartyGear(int slot) {
 static void dismountPartyGear(int slot) {
     s32 dir, sub, file, index;
     void* sprite;
+    sBattleEntity* entity = &battleEntities.m0_entities[slot];
     sBattleVisualEntity* visual;
     sBattleSlotLayout* layout;
     Vec2s16* position;
@@ -1401,6 +1434,13 @@ static void dismountPartyGear(int slot) {
     layout = &battleSlotLayout[footSlot + 8 * secondSide];
     for (index = 0; layout->m1_mask & (1 << index); index++) {}
 
+    /* As in transferCharStatsBackToField, before the switch exposes her foot HP. */
+    if (entity->m0_base.m56_battleCommandLoadout == 7) {
+        u32 hp = ((u32)entity->mA4_gear.m60_hp + 1) / 50;
+        if (hp == 0) hp = 1;
+        if (hp > entity->m0_base.m4E_MaxHP) hp = entity->m0_base.m4E_MaxHP;
+        entity->m0_base.m4C_HP = hp;
+    }
     updateCharacterBlinkingTask(0);
     markEnemyDead(slot); /* Release the Gear's position. */
     clearBattleAnimationData();
@@ -1455,17 +1495,6 @@ int pcVersusCallPartyGear(int slot) {
     return 1;
 }
 
-/* Where an enemy's Gear stands: its own position while no Gear is on it, else the lowest free one of the 8. */
-static s32 freeEnemyGearPosition(s32 own) {
-    const sBattleSlotLayout* rows = &battleSlotLayout[0x18];
-    s32 i;
-    if (rows[own].m0_count == 0) return own;
-    for (i = 0; i < 8; i++) {
-        if (rows[i].m0_count == 0) return i;
-    }
-    return own; /* never: at most five enemies fight */
-}
-
 static int mountEnemyGear(u8 slot) {
     const u8* controls;
     const u8* model;
@@ -1495,7 +1524,7 @@ static int mountEnemyGear(u8 slot) {
     entity->mA4_gear.m60_hp = entity->mA4_gear.m64_maxHp;
     entity->m15A_flags |= 0x80;
     visual->m4_isGear = 0x80;
-    position = freeEnemyGearPosition(position);
+    position = freeEnemyGearPosition(position, 8);
     visual->m0_positionSlot = position;
     visual->m1_indexInSlot = 0;
     visual->mA_X = battleMechaInitData->m100_gearPositions[position][side].vx;
@@ -1664,9 +1693,9 @@ int pcVersusActionPromptActive(void) {
     return choosing;
 }
 
-/* Mouse targeting stays with the party while player 2 owns a prompt. */
+/* Player 1's mouse cannot choose a target for player 2. */
 int pcVersusChoosing(void) {
-    return choosing || pcVersusMirrorPad2();
+    return choosing || pcVersusMirrorPad2() || pcPartyTurnPad2();
 }
 
 /* Keep the battle's directional cursor for choosing individual targets. */

@@ -39,6 +39,7 @@
 #include "gpu/displayread.h"
 #include "gpu/gpu.h"
 #include "gpu/gpu_internal.h"
+#include "gpu/split.h"
 #include "gpu/tvcolor.h"
 #include "gpu/shaderchain.h"
 #include "test/env.h"
@@ -659,10 +660,97 @@ static int takePicture(DISPENV* env, int wide, int filter) {
     return 0;
 }
 
+static int splitCaptures(void) {
+    static uint16_t menu[160 * 120], capture[160 * 120];
+    int w, h;
+    testPanel = 1;
+    CHECK(gpuCaptureMenu15(menu, 160, 120));
+    uint8_t* plain = gpuPictureTake(1, &w, &h);
+    CHECK(plain && w > 0 && h > 0);
+    const SplitView views[] = {SPLIT_LINE, SPLIT_OLD, SPLIT_OFF};
+    for (int i = 0; i < 3; ++i) {
+        splitSetView(views[i]);
+        CHECK(gpuCaptureMenu15(capture, 160, 120));
+        EXPECT(!memcmp(capture, menu, sizeof(menu)));
+        int width, height;
+        uint8_t* file = gpuPictureTake(1, &width, &height);
+        CHECK(file && w == width && h == height);
+        EXPECT(!memcmp(file, plain, (size_t)w * h * 3));
+        free(file);
+    }
+    free(plain);
+    testPanel = 0;
+    return 0;
+}
+
+/* Draw once. After dropping the larger copy, the very same VRAM supplies
+ * an independent Sharp reference for both comparison modes. */
+static int splitPictures(void) {
+    static const struct { int side, column, width, filter, tv; } cases[] = {
+        {1024, 512, 3, PRESENT_FILTER_NEAREST, 0},
+        {900, 450, 3, PRESENT_FILTER_XBR, 1},
+        {200, 100, 2, PRESENT_FILTER_LINEAR, 0},
+    };
+    int filter = presentFilter(), tv = presentTvColorOn();
+    CHECK(splitView() == SPLIT_OFF && splitPlace() == 0.5 && !gvkHiScale());
+    hiresSetUpscale(2);
+    CHECK(gvkHiConfigure(2, HIRES_COLOR_TRUE) == 2);
+    load(SOLID);
+    POLY_F3 t;
+    SetPolyF3(&t);
+    setRGB0(&t, 203, 89, 35);
+    t.x0 = 3, t.y0 = 9, t.x1 = 252, t.y1 = 19, t.x2 = 121, t.y2 = 244;
+    DrawPrim(&t);
+
+    uint8_t *now[3], *line[3], *old[3];
+    for (int i = 0; i < 3; ++i) {
+        int side = cases[i].side, f = cases[i].filter;
+        presentSetTvColorOn(cases[i].tv);
+        now[i] = shot(f, side);
+        splitSetView(SPLIT_LINE);
+        line[i] = shot(f, side);
+        splitSetView(SPLIT_OLD);
+        old[i] = shot(f, side);
+        splitSetView(SPLIT_OFF);
+        EXPECT(presentFilter() == f && presentTvColorOn() == cases[i].tv && gvkHiScale() == 2);
+        uint8_t* after = shot(f, side);
+        CHECK(now[i] && line[i] && old[i] && after);
+        EXPECTF(!memcmp(now[i], after, (size_t)side * side * 3), "view off at %d", side);
+        free(after);
+    }
+    CHECK(!splitCaptures());
+    hiresSetUpscale(1);
+    CHECK(gvkHiConfigure(0, HIRES_COLOR_TRUE) == 0);
+    for (int i = 0; i < 3; ++i) {
+        int side = cases[i].side, left = cases[i].column, right = left + cases[i].width;
+        presentSetTvColorOn(cases[i].tv);
+        uint8_t* exact = shot(PRESENT_FILTER_SHARP, side);
+        CHECK(exact && maxDiff(exact, now[i], side) > 0);
+        EXPECTF(!memcmp(old[i], exact, (size_t)side * side * 3), "whole PS1 picture at %d", side);
+        int wrong = 0;
+        for (int y = 0; y < side; ++y) {
+            int row = y * side * 3;
+            wrong += memcmp(line[i] + row, exact + row, left * 3) != 0;
+            for (int x = left * 3; x < right * 3; ++x) wrong += line[i][row + x] != 255;
+            int at = row + right * 3;
+            wrong += memcmp(line[i] + at, now[i] + at, (side - right) * 3) != 0;
+        }
+        EXPECTF(!wrong, "split at %d", side);
+        free(exact);
+        free(now[i]);
+        free(line[i]);
+        free(old[i]);
+    }
+    presentSetFilter(filter);
+    presentSetTvColorOn(tv);
+    return 0;
+}
+
 static int pictures(void) {
     static const GpuOverlay menu = {.ready = menuReady, .record = drawMenu, .isOpen = menuOpen};
     gpuOverlayAdd(&menu);
     CHECK(mark);
+    CHECK(!splitPictures());
     CHECK(SDL_SetWindowSize(window, 800, 480) && SDL_SyncWindow(window));
     DISPENV env;
     SetDefDispEnv(&env, 0, 0, 320, 224);

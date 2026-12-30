@@ -108,8 +108,8 @@ void padResetGamepad(void);
 /* Resolve a SDL_SCANCODE_COUNT keyboard snapshot using the current bindings. */
 Uint16 padKeyboardButtons(const bool* keys);
 
-/* The port the keyboard plays on: 0 (port 1, the default) or 1 (port 2: the
- * Battle arena's second player, port/src/system/arena.h). Not saved. */
+/* The arena requests port 1 (0, the default) or port 2 (1). The getter also
+ * reflects story battles. On a change, held keys wait for release. Not saved. */
 void padSetKeyboardPort(int port);
 int padKeyboardPort(void);
 

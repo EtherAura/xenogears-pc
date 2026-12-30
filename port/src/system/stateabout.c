@@ -146,15 +146,14 @@ int stateAboutRead(const char* dir, uint64_t key, StateAbout* out) {
     return 1;
 }
 
-int stateAboutWrite(const char* dir, const char* path, const StateAbout* a) {
+int stateAboutWrite(const char* dir, const char* path, uint64_t key, const StateAbout* a) {
     /* stateSlotPath and replacedName put a single name after dir and '/'. */
     if (dir == NULL) return 1;
     size_t len = strlen(dir);
     if (strncmp(path, dir, len) != 0 || path[len] != '/' || strpbrk(path + len + 1, "/\\")) return 1;
 
-    uint64_t key;
     char dest[PATH_BYTES], folder[PATH_BYTES];
-    if (!fileKey(path, &key) || !aboutPath(dir, key, dest)) return 0;
+    if (!aboutPath(dir, key, dest)) return 0;
     snprintf(folder, sizeof folder, "%s/about", dir);
     if (!SDL_CreateDirectory(folder)) return 0;
 

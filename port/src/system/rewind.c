@@ -1,7 +1,8 @@
 /*
- * Rewind (rewind.h): hold R (F10 when R plays a PS1 button) or Select+L2 on a
- * gamepad and the game steps back through its last seconds; let go and it
- * plays on from there, exactly as from a loaded state.
+ * Rewind (rewind.h): hold R or, if taken, End (rewindkey.c skips game
+ * buttons and plain hotkeys), or Select+L2 on a gamepad. The game steps
+ * back through its last seconds. Let go to play on from there, exactly as
+ * from a loaded state.
  *
  * While rewind is on, the game is captured at its park point (savestate.h:
  * its VSync wait, after a vblank) every `interval` vblanks. One full
@@ -57,7 +58,6 @@
 #include "../gpu/gpu.h"
 #include "cputime.h"
 #include "l10n.h" /* N_: the notices (gpu.h presentNotice) */
-#include "pad.h"
 #include "settings.h"
 #include "statecodec.h"
 #include "savestate.h"
@@ -90,8 +90,8 @@ static void loadSettings(void) {
         return;
     }
     cfg.loaded = 1;
-    settingsDescribe("rewind", "rewind: 1 to keep the last seconds for rewinding (hold R, or Select+L2 on a "
-                               "gamepad); 0 (default) off");
+    settingsDescribe("rewind", "rewind: 1 to keep the last seconds for rewinding (hold the first free key of R and "
+                               "End, or Select+L2 on a gamepad); 0 (default) off");
     settingsDescribe("rewind_seconds", "rewind_seconds: how far back rewind goes (5..600, default 30)");
     settingsDescribe("rewind_interval", "rewind_interval: vblanks between rewind captures (1..10, default 2)");
     settingsDescribe("rewind_budget", "rewind_budget: MB of memory rewind may use (32..4096, default 256)");
@@ -1387,17 +1387,6 @@ static int stepBack(void) {
     return 1;
 }
 
-static SDL_Scancode rewindKey(void) {
-    for (int b = 0; b < PAD_BUTTONS; b++) {
-        for (int k = 0; k < PAD_KEYS; k++) {
-            if (padKey(b, k) == SDL_SCANCODE_R) {
-                return SDL_SCANCODE_F10; /* R plays a PS1 button */
-            }
-        }
-    }
-    return SDL_SCANCODE_R;
-}
-
 /* Both script forms require an unsigned vblank followed immediately by ':'. */
 static const char* scriptVblank(const char* e, uint32_t* at) {
     if (e == NULL) {
@@ -1425,8 +1414,7 @@ static struct {
 } hold; /* XG_REWIND_HOLD */
 
 static int liveHeld(void) {
-    const bool* keys = SDL_GetKeyboardState(NULL);
-    if (keys != NULL && keys[rewindKey()]) {
+    if (rewindKeyHeld(SDL_GetKeyboardState(NULL))) {
         return 1;
     }
     return padRewindComboHeld != NULL && padRewindComboHeld();
@@ -1541,7 +1529,7 @@ int rewindWanted(uint32_t vblank) {
         int down = liveHeld();
         if (down && !run.waitRelease && why != NULL &&
             portDebugMenuActive != NULL && portDebugMenuActive() &&
-            strcmp(why, "Save states are off in the Debug menu") == 0) {
+            strcmp(why, "In the Debug menu, you can only load a slot") == 0) {
             note(why);
         }
         run.waitRelease = down;

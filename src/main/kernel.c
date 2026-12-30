@@ -358,7 +358,8 @@ void kernelMain(void) {
 #endif
 #if !VERSION_JP
 #ifdef PLATFORM_PC
-    if (!arenaIntro && pcGauntletBootMode() < 0 && pcHeroMenuBootMode() < 0 && !portBypassBootSplash()) {
+    if (!arenaIntro && loadSaveBootMode() < 0 && pcGauntletBootMode() < 0 && pcHeroMenuBootMode() < 0 &&
+        !portBypassBootSplash()) {
 #endif
     showBootLogo();
     postBootLogoNop();
@@ -567,6 +568,13 @@ void bootGame(s32 errNo) {
             ExitCriticalSection();
             resetHeap((HeapBlock*)portHeapStart());
         }
+    }
+    /* The first field converts the last movie picture from 24 bits. A menu or a
+     * practice fight left only 320 words of picture, then textures. Give the
+     * converter a black picture across all 480 words it will read. */
+    if (!fieldBootedOnce && portTitleWithoutMovie(pcWideGetMode(), bootMode)) {
+        RECT picture = {0, 0, 480, 224};
+        ClearImage(&picture, 0, 0, 0);
     }
     /* Every mode, the kernel menu's and the menu's too: the slowdown
      * replay's mode mark, then the overlay's fresh data (memory.c). */

@@ -8,7 +8,7 @@
 #include "ui/photo_panel.h"
 #include "ui/sfx.h"
 #include "ui/skin.h"
-#include "imgui_internal.h"
+#include "ui/test/list_text.h"
 #include <cfloat>
 #include <iterator>
 #include <map>
@@ -34,6 +34,7 @@ void skin::frameWindow(bool) {}
 void skin::pushOptionText(bool) {}
 void skin::popOptionText() {}
 void skin::selection(ImDrawList*, ImVec2, ImVec2) {}
+const ImVec4 skin::textHint(.71f, .71f, .71f, 1);
 void sfx::play(sfx::Sound) { sounds++; }
 unsigned sfx::plays() { return sounds; }
 bool menu::menuUsesPad() { return false; }
@@ -47,7 +48,7 @@ float photo::captionTop() { return FLT_MAX; }
 
 static std::map<std::string, int> set, tried; // the effects' levels
 static int filter, tvColor, shader;           // tried, or -1
-static int engine, unsettled, chain, passes = 2;
+static int engine, unsettled, chain, passes = 2, integer;
 
 extern "C" {
 void padCameraMouse(float*, float*) {}
@@ -66,11 +67,13 @@ void sceneTryLevel(const char* key, int level) {
 }
 int sceneTrySettling() { return unsettled > 0 && unsettled--; }
 int presentFilter() { return PRESENT_FILTER_SHARP; }
+int presentPictureInteger() { return integer; }
 int presentTvColorOn() { return 0; }
 void presentTry(int a, int b, int c) { filter = a, tvColor = b, shader = c; }
 void presentTried(int* a, int* b, int* c) { *a = filter, *b = tvColor, *c = shader; }
 void shaderChainEdit(int which) { chain = which; }
 int shaderChainPasses() { return chain ? 0 : passes; }
+int shaderChainPictureActive() { return passes > 0 && shader < 0; }
 }
 
 static Uint64 clockNs;
@@ -254,6 +257,83 @@ static void original() {
     passes = 2;
 }
 
+// The selected value and its reason are the only grey letters here.
+static std::string greyValue() {
+    ImDrawList value(ImGui::GetDrawListSharedData());
+    const ImU32 grey = ImGui::GetColorU32(skin::textHint);
+    for (const ImDrawVert& v : ImGui::FindWindowByName("##photo")->DrawList->VtxBuffer)
+        if (v.col == grey) value.VtxBuffer.push_back(v);
+    const auto rows = listText(value);
+    EXPECT(rows.size() <= 1);
+    return rows.empty() ? "" : rows[0].text;
+}
+
+static void filters(int which) {
+    auto cycle = [](bool scaled, bool preset) {
+        const char* names[] = {"Pixels", "Soft", "Sharp", "Smooth", "Rounded"};
+        for (int step = 0; step < PRESENT_FILTER_COUNT; step++) {
+            const int index = (presentFilter() + step) % PRESENT_FILTER_COUNT;
+            EXPECT(value("Filter", names[index]) && filter == (step ? index : -1));
+            std::string expected;
+            if (preset) expected = std::string(names[index]) + " (Set by TV shader)";
+            else if (scaled && index != PRESENT_FILTER_NEAREST && index != PRESENT_FILTER_XBR)
+                expected = std::string(names[index]) + " (Not in integer scale)";
+            const std::string drawn = greyValue();
+            EXPECTF(drawn == expected, "%s: grey '%s', expected '%s'", names[index], drawn.c_str(), expected.c_str());
+            EXPECT(right() == PHOTO_SAME);
+        }
+        EXPECT(filter == -1);
+    };
+
+    passes = 0;
+    open(which);
+    EXPECT(to("Filter"));
+    cycle(false, false);
+    integer = 1;
+    frame();
+    cycle(true, false);
+    passes = 2;
+    open(which);
+    EXPECT(to("Filter"));
+    cycle(true, true); // the shader decides even at integer scale
+    integer = 0;
+    frame();
+    cycle(false, true);
+    EXPECT(left() == PHOTO_SAME && filter == PRESENT_FILTER_LINEAR);
+    EXPECT(to("TV shader") && right() == PHOTO_SAME && shader == 0);
+    EXPECT(filter == PRESENT_FILTER_LINEAR && value("Filter", "Soft") && greyValue().empty());
+    EXPECT(key(ImGuiKey_UpArrow) == PHOTO_SAME && key(ImGuiKey_UpArrow) == PHOTO_SAME);
+    EXPECT(right() == PHOTO_SAME && filter == -1);
+    cycle(false, false);
+}
+
+// At large text sizes the whole explanation still fits on the same row.
+static void translatedFilter() {
+    ImGuiStyle& style = ImGui::GetStyle();
+    const float usual = style.FontSizeBase;
+    style.FontSizeBase = 19;
+    passes = 0;
+    for (int lang = 0; lang < l10nLanguageCount(); lang++) {
+        l10nSetLanguage(lang);
+        open(ENGINE_ENHANCED);
+        EXPECT(to("Filter"));
+        const ImGuiWindow* panel = ImGui::FindWindowByName("##photo");
+        const float height = panel->Size.y;
+        integer = 1;
+        frame();
+        const std::string full = std::string(tr("Sharp")) + " (" + tr("Not in integer scale") + ")";
+        // The test font uses a fallback glyph for some letters. Count them either way.
+        const std::string drawn = greyValue();
+        EXPECTF(panel->Size.y == height &&
+                    ImTextCountCharsFromUtf8(drawn.c_str(), nullptr) == ImTextCountCharsFromUtf8(full.c_str(), nullptr),
+                "%s: '%s' for '%s'", l10nLanguageCode(lang), drawn.c_str(), full.c_str());
+        integer = 0;
+    }
+    l10nSetLanguage(0);
+    passes = 2;
+    style.FontSizeBase = usual;
+}
+
 static bool oneMoment() {
     const ImGuiWindow* window = ImGui::FindWindowByName("##taking");
     return window && window->Active;
@@ -291,6 +371,9 @@ int main() {
     single();
     follow();
     original();
+    filters(ENGINE_ORIGINAL);
+    filters(ENGINE_ENHANCED);
+    translatedFilter();
     waits();
     ImGui::DestroyContext();
     printf("ui_photo_looktest: %d checks, %d failed\n", checks, failures);

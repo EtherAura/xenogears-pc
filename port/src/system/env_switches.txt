@@ -113,6 +113,7 @@ XG_EXTRAS_AUDIO_DUMP              developer path   the extras' audio written to 
 XG_EXTRAS_OPEN                    developer text   open this extras viewer when the extras first open (browser...)
 XG_EXTRAS_SCRIPT                  developer path   the extras driven from a script (headless runs; the clock from the frame count)
 XG_FIELD                          developer text   a field id 0-729 (checked): the field mode starts there; alone it implies XG_BOOT_MODE=1
+XG_FINDS_DUMP                     developer path   write Disc 1's chest items, saved marks and unresolved item commands to this file at startup
 XG_FIXED_ADDRESSES                developer flag   the same addresses at every run (Linux: a position-independent build re-runs itself without randomisation; tools comparing memory across runs. Windows has no such switch: build with -DXG_PIE=OFF)
 XG_FIXTURE_EXIT                   tool      int    check_deb_container.py: its fixture's exit status
 XG_FIXTURE_LOG                    tool      path   check_deb_container.py: its fixture's log
@@ -164,6 +165,7 @@ XG_LIGHT_GAIN                     developer number the light's gain
 XG_LIGHT_RANGE_GROUPS             developer flag   0: Keep contrast measures the picture with one compute group, as before (64 groups by default)
 XG_LLVM_BIN                       tool      path   android_symbolize.py: the folder of llvm-symbolizer and llvm-objcopy, before the newest NDK's
 XG_LOAD_ADDRESS                   developer int    the Android loader: a fixed address for the game library (hexadecimal, 0x optional); unset or 0: the system's choice
+XG_LOAD_SAVE                      developer text   [<vblank>:]<card>.<number> start from a save on card 1 or 2 at boot or once at the given vblank
 XG_LTO_CACHE                      tool      text   yield.sh: a test build's folder for what its links have optimised (relative: in the build)
 XG_MALIOC                         tool      path   check_mali_shaders.py: Arm's Mali Offline Compiler (malioc), before work/tools' copy
 XG_MENU_WIDE_LOG                  developer flag   the menu's parts on screen logged (wide-screen work)
@@ -192,6 +194,8 @@ XG_PACK_MISSES                    developer path   texture pack misses appended 
 XG_PAD_SCRIPT                     developer path   replaces live input, even with just <vblank> stick <x> <y> (-1..1, held alongside buttons until the next valid stick line, ignored by the replay pad)
 XG_PAD_SCRIPT2                    developer path   replaces pad 2 input, even with just <vblank> stick <x> <y> (-1..1, held alongside buttons until the next valid stick line, ignored by the replay pad)
 XG_PARTY                          developer text   a,b,c: the party at a development start (character ids 0-10, 255 an empty slot)
+XG_PARTY_COM_STORY                developer flag   let the computer take its assigned places in scripted battles and the gauntlet too
+XG_PARTY_LEAD                     developer text   one sign per party place in story battles (y for you, 2 for player 2, c for the computer in random battles, default yyy)
 XG_PERF_HINT_LOG                  developer flag   Android's performance hints logged
 XG_PERF_HINT_MS                   developer number Android's performance hints: the target work time in ms (default 4)
 XG_PHOTO_AT                       developer text   <vblank>:<pictures>: draw one moment repeatedly as photo_<n>.png, then resume
@@ -246,6 +250,7 @@ XG_SLANG_TRY_NOSAVE               test      flag   slangtest: no pictures writte
 XG_SLOWDOWN                       developer path   the slowdown replay: the VSync log (tools/beetle.py) the run follows
 XG_SLOWDOWN_LOG                   developer path   the slowdown replay's log written to this file
 XG_SLOWDOWN_PAD                   developer path   the slowdown replay's pad script
+XG_SPLIT                          developer text   1: PS1 pixels left of a line (1,30 at 30% of the picture), 2: PS1 pixels throughout
 XG_SPRITE_CORNERS                 developer flag   sprite corner handling in texture packs (on unless 0)
 XG_SPU_LOG                        developer level  1: SPU transfers, key on/off and reverb on stderr; 2: the voices' envelopes too
 XG_SRCDATA                        tool      text   pc_srcdata.py: off takes neither option
@@ -273,6 +278,7 @@ XG_STATE_SAVE_SAFE                developer text   <vblank>:<file>[,...]: the sa
 XG_STATE_SCHEMA                   developer path   this build's state schema (none: none)
 XG_STATE_SLOT_LOAD                developer text   [<vblank>:]<slot>: load the slot as F8 does
 XG_STATE_SLOT_SAVE                developer text   <vblank>:<slot>[,...]: save to the slot from that vblank
+XG_STATE_SWEEP                    tool      text   gates.sh: all runs every scene with translated text, a generated pack and extra options on all four builds
 XG_STATE_UNTYPED_SAMPLE           tool      text   gates.sh: the untyped state gate's sample (all: every case)
 XG_STICK_WALK                     developer int    1 or 2 enables a round left stick dead zone in the game (default 0, off online, in replays, versus and the arena)
 XG_STUB_ARTIFACT                  tool      path   test_mingw_archive_paths.py: the file its stub build makes

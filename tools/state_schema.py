@@ -34,7 +34,9 @@ file name, not the build machine's path, and its read-only ranges' file offsets 
 PE's sections move), in the packed form the game reads ("XGSCHEMA", the JSON's size, the JSON packed by
 statePack). The game names a schema by the hash of its JSON, so the packed form keeps the name of those bytes.
 --verify checks such a file against the image it ships with: it unpacks, it was read from that image (the
-identity), its file offsets are the image's stripped, and no string in it is an absolute path. With --stripped
+identity), its file offsets are the image's stripped, and no string in it is an absolute path. Game layouts
+also have to supply the converter's named variables at their expected sizes (checked at --ship for distribution
+builds too). To check completed packages, use tools/state_trusted_schemas.py names PACKAGE ... . With --stripped
 the image must also carry no debug information. --verify-apk checks every game library of an Android APK
 (lib/<abi>/libxenogears*.so) with its schema, assets/schemas/<abi>/<library>.xgschema
 (tools/build_android.sh), and requires no other schema there.
@@ -1719,6 +1721,190 @@ def strings_of(value, out: list[str]) -> list[str]:
     return out
 
 
+# stateconvert.c and the saved parts' typed chunks. Sizes in bytes, common to the
+# 64-bit builds we ship. For a member this is its own size, not the enclosing
+# struct's (that can change independently). A variable-length chunk may name
+# the pointer or array that owns it: these are storage sizes, not chunk lengths.
+# test_state_schema checks coverage against the C, including the exceptions
+# for raw chunks and local copies which partTarget deliberately does not find.
+CONVERTER_GAME = {"heapFirstBlockData": ("main", 8), "pcSoundArena": ("main", 50688),
+                  "pcStateRanges": ("main", 65544), "mechaEventAnimTracks": ("battle", 72)}
+CONVERTER_REGIONS = {"gameStack": 8388608, "heapArena": 8388608, "pcScratchpad": 4096}
+CONVERTER_TABLES = {"pad.strings", "gametext.arenaBytes", "gametextfont.glyphSnapshots"}
+CONVERTER_PARTS = {
+    ("api", "system/libapi.c"): {4: "critical testMisses", 96: "counters", 1024: "events"},
+    ("arena", "system/arena.c"): {4: "pending versusConfig versusMirror versusPending versusTable"},
+    ("battlespeed", "system/battlespeed.c"): {
+        4: "battleText battleWait hidden lastBattleFrame lastCdAudio seenBattle seenCdAudio sinceShown "
+         "textHold"},
+    ("battlespeed", "system/fieldspeed.c"): {
+        4: "fieldMovie transitionBattle transitionIdle transitionMenu transitionRoom"},
+    ("boot", "cd/boot.c"): {4: "reload tablesDone"},
+    ("bosslevel", "system/boss_level.c"): {244: "match", 480: "slots"},
+    ("card", "card/bu.c"): {
+        4: "instant powerOnScanDone started timeoutSlot turn",
+        32: "search",
+        304: "accesses",
+        1344: "files"},
+    ("drive", "cd/drive.c"): {
+        1: "filterChannel filterFile mode sizeBits",
+        4: "activity afterSeek eventCount eventSeq fifoPos fifoSize fifoStart haveLastHeader headLba "
+         "lastReadLba motorOn muted paused seekTarget setlocPending setlocTarget shellLatch shellOpen "
+         "streaming",
+        8: "lastAckAt lastHeader replayDone replayFirst",
+        2048: "events",
+        2352: "sector"},
+    ("etc", "system/libetc.c"): {4: "countBase lastVSync started videoMode", 8: "lastVSyncTime", 64: "callbacks"},
+    ("gameid", "system/gameid.c"): {4: "gameCleared gameFresh gameId"},
+    ("gameplay", "system/gameplay.c"): {
+        4: "battleClass dialogueNext pendingRandomConfig retryKeepsClass",
+        8: "autoSince autoWaiting",
+        128: "dialogueWindows practiceCarry",
+        1152: "enemyScriptStats"},
+    ("gametext", "system/gametext.c"): {4: "printingAge", 1024: "printing", 16777216: "arenaBytes"},
+    ("gametextfont", "system/gametext_font.c"): {362880: "glyphSnapshots"},
+    ("gauntlet", "system/gauntlet.c"): {112744: "R"},
+    ("gp0", "gpu/gp0.c"): {
+        4: "cacheDirty cacheMaybeStaleCount cachePendUsed gp.checkMask gp.clipX0 gp.clipX1 gp.clipY0 "
+         "gp.clipY1 gp.clutKey gp.count gp.e1 gp.loadH gp.loadPos gp.loadTotal gp.loadW gp.loadX "
+         "gp.loadY gp.loading gp.needed gp.offX gp.offY gp.polyCmd gp.polyColor gp.polyGouraud "
+         "gp.polyWantColor gp.polyline gp.setMask gp.texKey gp.texWindow",
+        8: "cachePend",
+        48: "gp.polyPrev",
+        64: "gp.cmd",
+        128: "gp.cmdAddr",
+        256: "cacheMaybeStale cacheTiles",
+        512: "gp.clut",
+        3072: "gp.tex"},
+    ("gpu", "gpu/libgpu.c"): {
+        4: "g.callbackScheduled g.debug g.drawPending g.lastDrawVBlank g.vblanks",
+        8: "g.drawSyncCallback terminator",
+        20: "g.dispEnv",
+        44: "g.display",
+        104: "g.drawEnv"},
+    ("gte", "gte/gte.c"): {128: "ctrlRegs dataRegs", 144: "precise"},
+    ("hw", "system/hw.c"): {
+        4: "delivering dotClocks gameSpeed interlacedVideo maskDepth palVideo queueCount vblankCount",
+        8: "audioBaseA audioBaseV clockDeferred deliveringFrame nextVBlank queue queueSeq"},
+    ("libc", "system/libc.c"): {4: "seed"},
+    ("libcd", "cd/libcd.c"): {
+        1: "dataEndIntr lastCom lastMode readyIntr status status1 syncIntr",
+        4: "debugLevel dmaPending irqDepth lastPos mix",
+        8: "cbData cbRead cbReady cbSync dataEndResult readyResult syncResult"},
+    ("libgte", "gte/libgte.c"): {4: "matrixStackTop", 640: "matrixStack"},
+    ("mdec", "mdec/mdec.c"): {
+        2: "counter",
+        4: "blockNo coefIndex colour command control depth feedLeft highNext kind paramsLeft qscale "
+         "tableIndex word",
+        8: "feed",
+        128: "iq scaleTable",
+        256: "coef",
+        384: "planes"},
+    ("memory", "system/memory.c"): {4: "gameModeNow", 64: "loadedModules", 65536: "savedModule"},
+    ("options", "system/options.c"): {112: "start"},
+    ("pad", "system/pad.c"): {
+        4: "heldForFight padStarted",
+        8: "padLength",
+        16: "actuator padBuffer",
+        192: "strings"},
+    ("press", "mdec/libpress.c"): {
+        4: "cmdActive generation outBusy outBytes spillLen spillPos stageFill tablesReady",
+        8: "cmdEndAt decodeAt inAddr inCallback outAddr outCallback outDst outEndAt stage",
+        132: "dctCommand iqCommand",
+        768: "spill"},
+    ("prim", "gpu/prim.c"): {8: "timCursor"},
+    ("regional", "cd/regional.c"): {44: "movie"},
+    ("spu", "system/spu.c"): {
+        4: "powered spuEvent started transferAddr transferMode",
+        8: "irqCallback lastSample mallocTable transferCallback",
+        20: "reverb",
+        512: "portSpuRegisters",
+        3084: "headphones"},
+    ("spucd", "spu/cdin.c"): {
+        1: "frac",
+        4: "lead queueCount queueHead taken",
+        256: "ring",
+        16384: "queueStep",
+        65536: "queue"},
+    ("spucore", "spu/core.c"): {528448: "spu"},
+    ("storyend", "system/storyend.c"): {4: "lastRoom reached"},
+    ("stream", "cd/stream.c"): {
+        4: "endFrame expectSector frameNumber frameStart headerless lastFrame lastLoc masked readSlot "
+         "ringSize startFrame typeBits writeSlot",
+        8: "endCallback frameCallback ring"},
+    ("swap", "cd/swap.c"): {4: "afterStop pending polls"},
+    ("vlc", "mdec/vlc.c"): {4: "limit1 limit2", 48: "state1 state2"},
+    ("vram", "gpu/vram.c"): {
+        4: "owned.now uploadNext",
+        8: "captureAge generation",
+        48: "captures",
+        256: "owned.written renderedTiles",
+        1536: "uploads",
+        8192: "owned.read",
+        16384: "generations",
+        1048576: "vramShadow"},
+    ("wide", "gpu/wide.c"): {
+        4: "pcVerticalCull pcWideCull pcWideOnlyScope pcWideView wd.arena wd.count wideSlotsLive",
+        24: "wd.arenaUsed",
+        6291456: "wd.arenaMem"},
+    ("xa", "cd/xa.c"): {8: "history"},
+}
+
+
+def converter_names(schema: dict) -> list[str]:
+    """Repeat the converter's lookups on a packed layout. In particular, a name
+    somewhere in the image does not suffice: partTarget uses only the part's
+    files, and the guard's window tables use only its first file."""
+    import statecanon as cn
+    from types import SimpleNamespace
+
+    errors = []
+    try:
+        # As in stateschema.c loadVars: one typed entry per address, larger first.
+        variables, _ = cn.keyed_variables([dict(v) for v in schema["variables"]])
+        layout = SimpleNamespace(parts=schema["parts"], part_more=schema.get("part_more", {}),
+                                 types=schema["types"], platform={})
+        by_name = {}
+        for v in variables:
+            by_name.setdefault(v["name"], v)
+            if v.get("platform"):
+                layout.platform[v["platform"], v["name"]] = v
+
+        def check_size(label, v, tid, offset, size):
+            actual = layout.types.get(tid, {}).get("size")
+            if not v["addr"] or v["size"] != layout.types.get(v["tid"], {}).get("size") or \
+                    actual != size or offset < 0 or offset + size > v["size"]:
+                errors.append(f"{label}: expected {size} bytes, type {actual}, storage {v['size']} at offset {offset}")
+
+        for name, (module, size) in CONVERTER_GAME.items():
+            v = by_name.get(name)
+            if not v or v.get("module") != module:
+                errors.append(f"missing {module}:{name}")
+            else:
+                check_size(name, v, v["tid"], 0, size)
+        for name, size in CONVERTER_REGIONS.items():
+            lo, hi = schema["regions"].get(name, (0, 0))
+            if not lo or hi - lo != size:
+                errors.append(f"{name}: expected region of {size} bytes, got {hi - lo}")
+        for (part, file), groups in CONVERTER_PARTS.items():
+            for size, names in groups.items():
+                for name in names.split():
+                    tag = f"{part}.{name}"
+                    pt = cn.part_target(layout, tag)
+                    if not pt or pt[0]["platform"] != file or pt[0].get("module"):
+                        errors.append(f"missing {tag} ({file}, {size} bytes)")
+                        continue
+                    v, _, tid, offset = pt
+                    if tag in CONVERTER_TABLES and layout.parts[part] != file:
+                        errors.append(f"{tag}: {file} must be the part's own file")
+                    if tag == "gpu.terminator" and v["id"] != "pc:gpu/libgpu.c:terminator":
+                        errors.append(f"{tag}: wrong identity {v['id']}")
+                    check_size(tag, v, tid, offset, size)
+    except (AttributeError, KeyError, TypeError, ValueError) as e:
+        errors.append(f"invalid save-state layout: {e}")
+    return errors
+
+
 def verify(shipped: Path, image: Path, stripped: bool, portable: bool = False, *,
            schema_label: str | None = None, image_label: str | None = None) -> int:
     """--verify: a schema to hand out against the image it ships with; --portable: one whose states convert."""
@@ -1735,6 +1921,9 @@ def verify(shipped: Path, image: Path, stripped: bool, portable: bool = False, *
     except ValueError as e:
         print(f"state_schema: {schema_label or shipped}: {e}", file=sys.stderr)
         return 1
+    # The verifier also handles tiny programs with no game modules or saved parts.
+    if schema.get("parts") or (isinstance(schema.get("sections"), dict) and "main.data" in schema["sections"]):
+        problems.extend(converter_names(schema))
     want = image_identity(image)
     if schema.get("image") != want:
         problems.append(f"it was read from another image ({schema.get('image')}; {image.name} is {want})")
@@ -2579,6 +2768,12 @@ def main() -> int:
           "own, by their abstract entries")
     print(f"  functions a state's pointers may name: {len(pointable)}")
     report.close()
+    if args.ship and re.search(r"^XG_DIST:BOOL=ON$", cache, re.M):
+        errors = converter_names(schema)
+        for error in errors:
+            print(f"state_schema: {args.ship}: {error}", file=sys.stderr)
+        if errors:
+            return 1
     text = json.dumps(schema).encode()  # (json.dumps: the C encoder; the same bytes as json.dump)
     write_new(out, gzip.compress(text, mtime=0))
     # the same, plain, for the game's own reader (port/src/system/stateschema.c: the port has no inflate)

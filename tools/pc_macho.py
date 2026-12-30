@@ -62,17 +62,20 @@ class Object:
                 self.dysymtab = pos + 8
             pos += size
 
-    def symbols(self, sections=None):
+    def symbols(self, sections=None, *, weak_refs_only=False):
         """name -> (section index, address) for each defined symbol, None for one that is only
         referenced or is a tentative definition (common). With sections (indices), only the
-        symbols defined in those: modules linked together repeat each other's private names."""
+        symbols defined in those: modules linked together repeat each other's private names.
+        With weak_refs_only, only undefined weak references (N_WEAK_REF)."""
         sym, count, strings, size = struct.unpack_from("<4I", self.data, self.symtab)
         strings_end = strings + size
         if strings_end > len(self.data):
             raise ValueError("Mach-O string table extends beyond the file")
         out = {}
         for i in range(count):
-            strx, kind, sect, _, value = struct.unpack_from("<IBBHQ", self.data, sym + 16 * i)
+            strx, kind, sect, desc, value = struct.unpack_from("<IBBHQ", self.data, sym + 16 * i)
+            if weak_refs_only and (kind & 0x0e or value or not desc & 0x40):
+                continue
             if kind & 0xe0:  # debugger entries
                 continue
             defined = (kind & 0x0e) == 0x0e

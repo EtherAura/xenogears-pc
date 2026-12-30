@@ -798,16 +798,19 @@ def write_changed(path: Path, text: str) -> None:
 MACHO = bytes.fromhex("cffaedfe0c000001")
 
 
+def nm_tool(head: bytes) -> list[str]:
+    if head == MACHO and sys.platform != "darwin":
+        return ["llvm-nm"]
+    if sys.platform.startswith("freebsd"):  # its nm prefers the addressless bitcode symbols in fat LTO objects
+        return ["/usr/bin/nm", "--no-llvm-bc"]
+    return ["nm"]
+
+
 def object_symbols(obj: str) -> tuple[bytes, str]:
     """An object's first bytes, and its symbols as nm lists them."""
     with open(obj, "rb") as f:
         head = f.read(8)
-    if head == MACHO and sys.platform != "darwin":
-        tool = ["llvm-nm"]
-    elif sys.platform.startswith("freebsd"):  # its nm prefers the addressless bitcode symbols in fat LTO objects
-        tool = ["/usr/bin/nm", "--no-llvm-bc"]
-    else:
-        tool = ["nm"]
+    tool = nm_tool(head)
     out = subprocess.run([*tool, obj], capture_output=True, text=True, check=True).stdout
     if re.search(r" C __gnu_lto_slim$", out, re.M):  # (nm shows this name alone where it has no plugin to read more)
         raise SystemExit(f"pc_link: nm cannot read {obj}: it holds GCC's intermediate code alone, and nm has no plugin "
@@ -815,23 +818,29 @@ def object_symbols(obj: str) -> tuple[bytes, str]:
     return head, out
 
 
-def nm(objs: list[str]) -> tuple[set[str], dict[str, list[str]], set[str], DataObjects, dict[str, list[str]]]:
+def nm(objs: list[str], *, platform: bool = False) -> tuple[
+        set[str], dict[str, list[str]], set[str], DataObjects, dict[str, list[str]]]:
     """(defined names, undefined name -> objects referencing it, common names, defined data name ->
     where it is (DataObjects, including the section index for ELF); and
-    every name any of the objects references, those the others define included)."""
+    every name any of the objects references, those the others define included).
+    The platform's weak references need a module export if a module defines
+    them. A game object's weak references must never request a stub."""
     defined, undefined, common, data = set(), {}, set(), {}
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         listed = list(pool.map(object_symbols, objs))
     for o, (head, out) in zip(objs, listed):
         macho = head == MACHO
+        # Mach-O nm reports weak imports as U. Only the game scan must tell
+        # them apart. Use the object's N_WEAK_REF flag, before removing '_'.
+        weak = pc_macho.Object(Path(o).read_bytes()).symbols(weak_refs_only=True) if macho and not platform else {}
         sections = None
         for line in out.splitlines():
             parts = line.split()
             if macho:
-                if not parts or not parts[-1].startswith("_"):
+                if not parts or not parts[-1].startswith("_") or parts[-1] in weak:
                     continue
                 parts[-1] = parts[-1][1:]
-            if len(parts) == 2 and parts[0] == "U":
+            if len(parts) == 2 and (parts[0] == "U" or (platform and parts[0] in ("w", "v"))):
                 undefined.setdefault(parts[1], []).append(o)
             elif len(parts) == 3 and parts[1].isupper():
                 if parts[1] == "C":
@@ -853,7 +862,7 @@ def nm(objs: list[str]) -> tuple[set[str], dict[str, list[str]], set[str], DataO
 def write_platform_names(path: Path, objs: list[str]) -> None:
     """What of the platform layer the link needs: "D <name>" for a name the objects define, "U <name>" for one they only
     use."""
-    defined, undefined, _, _, _ = nm(objs)
+    defined, undefined, _, _, _ = nm(objs, platform=True)
     write_changed(path, "".join(f"{kind} {name}\n" for kind, names in (("D", defined), ("U", undefined))
                                 for name in sorted(names)))
 
@@ -1811,7 +1820,7 @@ def link() -> int:
     if args.platform_names:
         platform_defined, platform_undefined = read_platform_names(args.platform_names)
     else:
-        platform_defined, platform_undefined = nm(args.platform)[:2] if args.platform else (set(), set())
+        platform_defined, platform_undefined = nm(args.platform, platform=True)[:2] if args.platform else (set(), set())
 
     def is_function(name: str) -> bool:
         info = syms_all.get(name)

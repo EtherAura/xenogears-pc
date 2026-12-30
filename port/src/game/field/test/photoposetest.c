@@ -23,8 +23,11 @@ u8* portHeapStart(void) { return NULL; }
 
 void addToSpriteTransferList(SpriteActorCore* actor, s32 frame) {
     actor->m34_currentSpriteFrame = (s16)frame;
+    actor->m40_draw.raw |= 0x20000;
     sent++;
 }
+
+void executeSpriteBytecode2Sub1(SpriteActorCore* actor);
 
 /* A table of drawings for each side that was drawn, then the program: the
  * side's next drawing, three times over. Offsets count from themselves. */
@@ -176,6 +179,91 @@ static void pictures(void) {
     }
 }
 
+/* One made-up part per drawing. The transfer changes the part, queuing
+ * another step changes only the actor's request. */
+static void upload(SpriteActorCore* a, SubSprite* part) {
+    part->m0_offsetX = a->m34_currentSpriteFrame;
+    a->m20_object->m30_subSprites = part;
+    a->m40_draw.bits.x2_subSpriteCount = 1;
+    a->m40_draw.raw &= ~0x20000;
+    a->m20_object->mC_matrix.t[2] = 512;
+}
+
+static void walker(void) {
+    SpriteActorCore held = person(2, 2);
+    SubSprite part = {0};
+    int turn, flipped, pass;
+    /* One step before the table's mirrored drawing. */
+    held.m64_spriteByteCode--;
+    held.mA8_x16_bytecodeStep--;
+    held.mA8_xB_frame = STEPS - 2;
+    executeSpriteBytecode2Sub1(&held);
+    held.m3C_x4 = 1;
+    photoWishes(0);
+    for (turn = 0; turn <= 1; turn++)
+        for (flipped = 0; flipped <= 1; flipped++)
+            for (pass = 0; pass < 3; pass++) {
+                /* Every redraw starts at the same point, including taking a pose back. */
+                SpriteActorCore a = held, own = held;
+                const PhotoFigure* f;
+                const int pose = pass == 1 ? 9 : 0;
+                if (turn) setSpriteActorAngle(&own, own.m80_angle + 0x200);
+                photoSetPose(PERSON, (PhotoPose){.turn = turn, .pose = pose, .mirrored = !turn});
+                figureStand(&a, PERSON, flipped);
+                upload(&a, &part);
+                EXPECT(part.m0_offsetX == (pose ? pose : own.m34_currentSpriteFrame));
+                if (!pose) {
+                    /* The room draws, then steps the animation, then reports its figures. */
+                    a.mA8_xB_frame++;
+                    executeSpriteBytecode2Sub1(&a);
+                    if (flipped) a.m3C_x4 = 0; /* a next step can also turn it upright */
+                    EXPECT(a.m40_draw.bits.x11 && a.m34_currentSpriteFrame != part.m0_offsetX);
+                }
+                figuresBegin(224);
+                figureShown(&a, PERSON, flipped);
+                f = photoFigure(0);
+                EXPECTF(f && f->own == own.m34_currentSpriteFrame && f->ownMirrored == (own.m3C_x3_flipX ^ flipped),
+                        "turn %d, mirror %d, pass %d: expected %d/%d, got %d/%d", turn, flipped, pass,
+                        own.m34_currentSpriteFrame, own.m3C_x3_flipX ^ flipped, f ? f->own : -1, f ? f->ownMirrored : -1);
+                EXPECT(f && f->sheet.flipY);
+                if (!pose) {
+                    /* Now the queued step really reaches the picture. */
+                    photoSetPose(PERSON, (PhotoPose){0});
+                    figureStand(&a, PERSON, flipped);
+                    upload(&a, &part);
+                    figuresBegin(224);
+                    figureShown(&a, PERSON, flipped);
+                    f = photoFigure(0);
+                    EXPECT(f && f->own == part.m0_offsetX && f->ownMirrored == (a.m3C_x3_flipX ^ flipped));
+                    EXPECT(f && f->sheet.flipY == a.m3C_x4);
+                }
+            }
+    /* On the map the party task can change the side before the ground
+     * task draws, and the turn after drawing can change it back. */
+    {
+        SpriteActorCore a = person(2, 1);
+        photoSetPose(PERSON, (PhotoPose){0});
+        figureStand(&a, PERSON, 0);
+        upload(&a, &part);
+        EXPECT(!a.m3C_x3_flipX);
+        setSpriteActorAngle(&a, 0x600);
+        EXPECT(a.m3C_x3_flipX);
+        figureFrame(&a, PERSON, 0);
+        figuresBegin(216);
+        setSpriteActorAngle(&a, 0x200);
+        EXPECT(!a.m40_draw.bits.x11 && !a.m3C_x3_flipX);
+        figureShown(&a, PERSON, 0);
+        EXPECT(photoFigure(0) && photoFigure(0)->ownMirrored && !photoFigure(0)->sheet.flipY);
+        /* One prepared but out of sight. Its old side must not linger. */
+        figureStand(&a, PERSON, 0);
+        figuresBegin(216);
+        setSpriteActorAngle(&a, 0x600);
+        figuresBegin(216);
+        figureShown(&a, PERSON, 0);
+        EXPECT(photoFigure(0) && photoFigure(0)->ownMirrored);
+    }
+}
+
 /* Nothing of the actor changes. */
 static void kept(SpriteActorCore a, PhotoPose pose) {
     SpriteActorCore before;
@@ -193,6 +281,7 @@ int main(void) {
     turns();
     poses();
     pictures();
+    walker();
     a = person(2, 0);
     EXPECT(figurePoses(&a) == SHEET);
     kept(a, (PhotoPose){0});

@@ -15,6 +15,7 @@
 #include "battle/battle.h"
 #include "battle_fx_screen_ripple/battle_fx_screen_ripple.h"
 #include "pc_modelportrait.h"
+#include "pc_partylead.h"
 #include "pc_perfectworks.h"
 #include "pc_pwbattle.h"
 #include "pc_turnorder.h"
@@ -149,6 +150,9 @@ int pcArenaPractice(void) { return info.practice; }
 int pcComSide(int s) { (void)s; return 1; }
 int pcComLevel(void) { return 1; }
 int pcComShow(void) { return 0; }
+int pcPartyLead(int place) { (void)place; return PC_LEAD_YOU; }
+int pcPartyTurnPlace(void) { return -1; }
+void updateCharacterBlinkingTask(u16 mask) { (void)mask; }
 int pcVersusMirrorSlot(int e) { (void)e; return 0; }
 sBattle800CDD40Sub* pcVersusMirrorRows(int e, int g) { (void)e, (void)g; return NULL; }
 int pcVersusPartyCanExitGear(int s) { (void)s; return 0; }
@@ -205,7 +209,7 @@ u8 makeBattleTimeProgress;
 u8 bBattleTickMode1;
 u8 battleTickMain_var2;
 s16 spriteCallback2Var4;
-int ps1timeFrameRateOn(void) { return 0; }
+int ps1timeFrameRateActive(void) { return 0; }
 static struct {
     int limit, always, reads, drawn, readied, logs, holds, empty;
     u16 held;
@@ -963,14 +967,20 @@ static void enemyRows(void) {
     CHECK(drawn.height == 40);
     CHECK(names.battleCount == 1 && names.battle[0] == 7);
 
-    /* A story battle has no EP line to drop: where two columns don't fit, the eighth enemy goes. */
+    /* Keep all eight names and HP even where two columns do not fit. */
     rowsFrame(0, 8, 8, 0);
     CHECK(rowsDrawn(8, 0));
     CHECK(drawn.height == 68);
     textWidth = 52;
-    rowsFrame(0, 8, 8, 0);
-    CHECK(rowsDrawn(7, 0));
-    CHECK(drawn.height == 110);
+    turnOrder.held = 8;
+    for (int beside = 0; beside <= 1; beside++) {
+        turnOrder.limit = beside * 8;
+        rowsFrame(0, 8, 8, 0);
+        CHECK(rowsDrawn(8, 0) && drawn.lines == 8);
+        CHECK(drawn.y == 0x48 && drawn.height == 116);
+        for (int i = 0; i < 8; i++) CHECK(drawn.lineY[i] == drawn.y + 6 + 13 * i);
+    }
+    turnOrder.limit = turnOrder.held = 0;
     textWidth = 24;
 }
 

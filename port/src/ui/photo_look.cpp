@@ -153,6 +153,14 @@ int filterNow() {
     return tried < 0 ? presentFilter() : tried;
 }
 
+const char* filterInactive() {
+    if (shaderChainPictureActive()) return tr("Set by TV shader");
+    const int filter = filterNow();
+    if (filter != PRESENT_FILTER_NEAREST && filter != PRESENT_FILTER_XBR && presentPictureInteger())
+        return tr("Not in integer scale");
+    return nullptr;
+}
+
 void changeFilter(int step) {
     Shown shown;
     const int wanted = next(std::size(filters), filterNow(), step);
@@ -205,7 +213,8 @@ std::vector<PhotoLine> makeLines(std::index_sequence<L...>, std::index_sequence<
         {looks[L].name, offered<L>, isOn<L>, nullptr, chosen(looks[L]) ? nullptr : choose<L>, nullptr}...,
         {N_("Effects"), enhanced, all, changeAll, nullptr, nullptr},
         {singles[I].name, enhanced, single<I>, changeSingle<I>, nullptr, nullptr}...,
-        {N_("Filter"), nullptr, [] { return tr(filters[filterNow()]); }, changeFilter, nullptr, nullptr},
+        {N_("Filter"), nullptr, [] { return tr(filters[filterNow()]); }, changeFilter, nullptr, nullptr, nullptr,
+         filterInactive},
         {NC_("photo", "TV colour"), nullptr, tvColor, changeTvColor, nullptr, nullptr},
         {N_("TV shader"), hasShader, [] { return onOff(Shown().shader < 0); }, changeShader, nullptr, nullptr},
     };

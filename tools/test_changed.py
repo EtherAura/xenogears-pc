@@ -148,6 +148,33 @@ class RuleTests(unittest.TestCase):
         chosen, _ = changed.gates(["port/src/ui/test/menutest.cpp"])
         self.assertEqual(set(chosen), {"envcheck", "port-tests", *changed.ALWAYS.split()})
 
+    def test_japanese_fights(self):
+        for path in ("src/battle/b_800B3E04.c", "engine/src/battle/b_800B3E04.c", "include/battle/battle.h",
+                     "engine/src/main/sprite.c", "include/pc_pad.h", "src/battle_debug_selector/s.c",
+                     "config/jp/symbols/battle.txt", "port/src/extras/battle.cpp", "port/src/extras/battle_preview.c",
+                     "port/src/game/battle/sweep.c", "port/src/system/pad.c", "tools/check_jp_fights.py",
+                     "tools/state_corpus.py"):
+            with self.subTest(path=path):
+                self.assertIn("jp-fights", changed.gates([path])[0])
+        for path in ("src/battling/b.c", "src/field/f.c", "port/src/ui/menu.cpp"):
+            self.assertNotIn("jp-fights", changed.gates([path])[0])
+
+    def test_text_and_state_changes_run_the_restart_check(self):
+        for path in ("port/src/system/stateconvert.c", "port/src/system/gametext_font.c",
+                     "port/src/system/secondtext.c", "port/src/ui/options.cpp",
+                     "tools/state_corpus.py", "tools/state_sweep.py"):
+            with self.subTest(path=path):
+                self.assertIn("state-sweep", changed.gates([path])[0])
+
+    def test_windows_program_and_build_inputs_run_windows_syntax(self):
+        for name in ("port/src/system/a.c", "port/src/ui/b.cpp", "port/src/update/a.c",
+                     "engine/include/a.h", "include/a.h",
+                     "port/src/game/field/a.h", "port/third_party/lib/b.hpp", "port/cmake/mingw-w64-x86_64.cmake",
+                     "port/CMakeLists.txt", "tools/build_windows.sh", "tools/windows_syntax.py"):
+            self.assertIn("windows-syntax", changed.gates([name])[0], name)
+        for name in ("port/src/ui/test/a.cpp", "port/third_party/lib/a.cpp", "src/main/a.c"):
+            self.assertNotIn("windows-syntax", changed.gates([name])[0], name)
+
     def test_darwin_module_inputs_run_their_checks(self):
         for path in ("port/src/game/field/partychange.c", "port/src/game/battle/new.c",
                      "port/src/system/test/macos_modules/us-original/field.json"):

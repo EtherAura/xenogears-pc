@@ -122,7 +122,7 @@ struct {
     ImTextureData* sheet; // the pictures that were painted, w x h pixels each
     Slot slots[1024];
     PhotoBook* book;
-    int id, own, w, h, frame, cell, turn;
+    int id, own, flipY, w, h, frame, cell, turn;
     float scroll;
 } page;
 
@@ -233,11 +233,12 @@ void drawPage(float x, float y, float width, float height, int down, bool locked
     // Another figure, or closed in the meantime: what it knew is out of date.
     const int w = std::clamp(int(g.across - 2 * u), 1, SHEET_W / 8), h = std::clamp(int(g.down - 2 * u), 1, SHEET_H / 7);
     const bool fresh = !page.book || page.id != figure->id || page.w != w || page.h != h;
-    if (fresh) {
+    if (fresh || page.flipY != figure->sheet.flipY) {
         photoBookClose(page.book);
         page.book = photoBookOpen(&figure->sheet, figure->poses);
         for (Slot& slot : page.slots) slot = {-1, -1, false};
         page.id = figure->id, page.w = w, page.h = h, page.turn = -1;
+        page.flipY = figure->sheet.flipY;
     }
     page.frame = now;
     if (page.own != figure->own) // the camera went round it

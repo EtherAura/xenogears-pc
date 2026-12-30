@@ -707,6 +707,8 @@ class Encoder:
         self.section_chunks = set()  # the document names a section's variables, not the chunk they came from
         self.heap = None      # the heap's blocks (encode_heap), for pointers into them
         self.heap_lo = []
+        self.heap_mem = None
+        self.camera_tracks = ()  # offsets in heap_mem, read once per state
         self.arena = None     # the sound arena's (arena_blocks)
         self.current = ""
         self.unknown = Counter()  # (holder, value's symbol) of pointers to nothing known
@@ -911,7 +913,10 @@ class Encoder:
                     out[key] = (raw >> (bit % 8)) & ((1 << nb) - 1)
                     continue
                 if ur is not None and f["name"] == ur["member"]:
-                    view = selected_view(self.s, t, ur, mem, off)
+                    tracks = ()
+                    if mem is self.heap_mem and "sMechaInitVar2Sub" in (t.get("name"), self.s.tid_name.get(tid)):
+                        tracks = self.camera_tracks
+                    view = selected_view(self.s, t, ur, mem, off, tracks)
                     if view is not None:  # the live view on the bytes (the others' bytes are leftovers)
                         n = self.s.size(f["type"])
                         out[key] = {"x": bytes(mem[off + f["off"]:off + f["off"] + n]).hex(), "sel": view["name"],
@@ -1477,10 +1482,16 @@ def typed_bytes(schema: "Schema", tid, depth=0) -> int:
     return 0
 
 
-def selected_view(schema: "Schema", t: dict, rule: dict, mem, off: int):
+def selected_view(schema: "Schema", t: dict, rule: dict, mem, off: int, camera_tracks=()):
     """The union member's view its selector names (PC_STATE_UNION), or None (another value: every view)."""
     sf = next((f for f in t["fields"] if f["name"] == rule["selector"]), None)
     mf = next((f for f in t["fields"] if f["name"] == rule["member"]), None)
+    if (off in camera_tracks and 0 <= off <= len(mem) - t["size"] and mf and mf["name"] == "m4"
+            and schema.types.get(mf["type"], {}).get("k") == "union"):
+        # Camera types describe movement, including values outside the bone track selector.
+        view = field_named(schema, mf["type"], "v")
+        if view is not None:
+            return view
     if sf is None or mf is None or sf.get("bits") is not None:
         return None
     n = schema.size(sf["type"])
@@ -2460,6 +2471,24 @@ def encode_part(enc: "Encoder", mem, off, p) -> dict:
     return out
 
 
+def camera_tracks(schema: Schema, chunks: dict) -> tuple:
+    """The battle camera's slots as offsets from this state's rebased heap. Compare them only
+    with typed entries we visit, without following a saved pointer or rounding its address."""
+    v = schema.by_name.get("mechaEventAnimTracks")
+    if v is None:
+        return ()
+    sec = next((k for k, (lo, hi) in schema.sections.items() if lo <= v["addr"] < hi), None)
+    if sec is None or "mem." + sec not in chunks:
+        return ()
+    data = chunks["mem." + sec]
+    lo, hi = schema.sections[sec]
+    base = v["addr"] - lo
+    size = min(9 * 8, v["size"], hi - v["addr"], len(data) - base)
+    heap_lo, heap_hi = schema.regions["heapArena"]
+    slots = (struct.unpack_from("<Q", data, base + 8 * i)[0] for i in range(size // 8))
+    return tuple(at - heap_lo for at in slots if at and heap_lo <= at < heap_hi)
+
+
 def encode_heap(schema: Schema, chunks: dict, enc: "Encoder", infer: bool = False) -> dict:
     """The game heap as its blocks in order (the canonical heap, phase P2): free blocks by size, live ones
     with owner, flags, the allocation site, and their contents as typed parts: the type the allocation named
@@ -2504,6 +2533,8 @@ def encode_heap(schema: Schema, chunks: dict, enc: "Encoder", infer: bool = Fals
             b["part_lo"] = [p["off"] for p in b["parts"]]
     enc.heap = blocks
     enc.heap_lo = starts
+    enc.heap_mem = mem
+    enc.camera_tracks = camera_tracks(schema, chunks)
     if arena is not None:  # the sound arena: typed by what its allocations named, else bytes
         amem = memoryview(chunks["mem." + arena["sec"]])
         for j, b in enumerate(arena["blocks"]):
@@ -2529,6 +2560,7 @@ def encode_heap(schema: Schema, chunks: dict, enc: "Encoder", infer: bool = Fals
         enc.current = f"heap block {i} ({b['site'][0]})"
         rec["parts"] = [encode_part(enc, mem, off + p["off"], p) for p in b["parts"]]
         out.append(rec)
+    enc.heap_mem = None
     return {"first": blocks[0]["data"] - heap_lo if blocks else 0, "blocks": out}
 
 

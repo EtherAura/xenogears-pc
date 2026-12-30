@@ -1159,8 +1159,8 @@ msgstr "まだ出会っていません。"
 
 #: port/src/extras/bestiary.cpp
 msgid ""
-"Only a story event brings it. Its fight cannot be played on its own yet."
-msgstr "ストーリーのイベントにだけ出てくる敵です。このバトルだけを遊ぶことはまだできません。"
+"Only a story event brings it. Its fight cannot be played on its own."
+msgstr "ストーリーのイベントにだけ出てくる敵です。このバトルだけを遊ぶことはできません。"
 
 #: port/src/extras/bestiary.cpp
 msgid "Load your game first: its party fights."
@@ -1174,6 +1174,10 @@ msgstr "ギアで戦います"
 #, c-format
 msgid "Against: %s"
 msgstr "相手: %s"
+
+#: port/src/extras/bestiary.cpp
+msgid "Without the story's scenes."
+msgstr "ストーリーのシーンはありません。"
 
 #: port/src/extras/bestiary.cpp
 msgid "Nobody in your party has a Gear: you fight on foot."
@@ -5373,6 +5377,16 @@ msgstr "この編成は現在のディスクでは確かめられません。"
 #: port/src/ui/arena.cpp
 msgid "Stage"
 msgstr "ステージ"
+
+#: port/src/ui/arena.cpp
+msgid "Equal party rules"
+msgstr "両パーティに同じルールを適用"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Give Player 2's party the same attack bonuses as Player 1's. Called Gears "
+"take free spots and fallen allies keep theirs. Leave off for older replays."
+msgstr "プレイヤー2のパーティにもプレイヤー1と同じ攻撃ボーナスを適用します。呼び出したギアは空いている場所に入り、倒れたメンバーの場所は確保されます。以前のリプレイを再生するときはオフにしてください。"
 
 #: port/src/ui/arena.cpp
 msgid "Start in Gear"
@@ -11501,11 +11515,18 @@ msgstr "装備リストのページ送り"
 
 #: port/src/ui/options.cpp
 msgid ""
-"On the Equip screens, L1 and R1 move a page at a time through the open "
-"list, as in the item list. Off: the original, one line at a time."
+"On the Equip screens and in shops, L1 and R1 move a page at a time through "
+"a list, as in the item list. Off: the original, one line at a time."
 msgstr ""
-"装備画面でリストを開いているときに、アイテムリストと同じように L1 と R1 で 1 ページずつ移動できます。オフでは原作どおり 1 "
+"装備画面やショップでリストを開いているときに、アイテムリストと同じように L1 と R1 で 1 ページずつ移動できます。オフでは原作どおり 1 "
 "行ずつ移動します。"
+
+#~ msgid ""
+#~ "On the Equip screens, L1 and R1 move a page at a time through the open "
+#~ "list, as in the item list. Off: the original, one line at a time."
+#~ msgstr ""
+#~ "装備画面でリストを開いているときに、アイテムリストと同じように L1 と R1 で 1 ページずつ移動できます。オフでは原作どおり 1 "
+#~ "行ずつ移動します。"
 
 #: port/src/ui/options.cpp
 msgid "Comfort buttons"
@@ -13336,10 +13357,10 @@ msgstr "スロット %d はロードできません: %s。"
 
 #: port/src/ui/states.cpp
 msgid ""
-"Hold R (F10 when R plays a button) or Select+L2 on a gamepad to go back; "
+"Hold R (End when R plays a button) or Select+L2 on a gamepad to go back; "
 "let go to play on from there."
 msgstr ""
-"R(R がボタンに使われているときは F10)かゲームパッドの Select+L2 を押し続けるともどります。はなすとそこから続きます。"
+"R(R がボタンに使われているときは Endキー)かゲームパッドの Select+L2 を押し続けるともどります。はなすとそこから続きます。"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -14704,8 +14725,11 @@ msgid "Save states are off while your game is suspended for an extra mode"
 msgstr "おまけモードのために元のゲームを止めているあいだは、ステートセーブを使えません"
 
 #: port/src/ui/states.cpp
-msgid "Save states are off in the Debug menu"
-msgstr "デバッグメニューではステートセーブを使えません"
+msgid "In the Debug menu, you can only load a slot"
+msgstr "デバッグメニューではスロットの読み込みのみ可能です"
+
+msgid "Loading leaves the Debug menu and cannot be undone."
+msgstr "読み込むとデバッグメニューを終了します。この読み込みは取り消せません。"
 
 #: port/src/ui/states.cpp
 msgid "Save states need the game on its own stack (not in this build)"
@@ -15669,6 +15693,26 @@ msgstr "ロードを取り消せません"
 #: port/src/system/savestate.c
 msgid "Cannot load the state"
 msgstr "ステートをロードできません"
+
+#: port/src/system/start.h
+msgid "Another start is already waiting."
+msgstr "別の起動がすでに待機中です。"
+
+#: port/src/system/loadsave.c
+msgid "This save is damaged."
+msgstr "このセーブは壊れています。"
+
+#: port/src/system/loadsave.c
+msgid "Disc 1 is not set up."
+msgstr "ディスク 1 が設定されていません。"
+
+#: port/src/system/loadsave.c
+msgid "Disc 2 is not set up."
+msgstr "ディスク 2 が設定されていません。"
+
+#: port/src/system/loadsave.c
+msgid "Could not load this save"
+msgstr "このセーブを読み込めませんでした"
 
 #: port/src/system/savestate.c
 msgid "The file is damaged"
@@ -17730,6 +17774,10 @@ msgid "Rounded"
 msgstr "丸み"
 
 #: port/src/ui/photo_look.cpp
+msgid "Set by TV shader"
+msgstr "テレビシェーダーが優先"
+
+#: port/src/ui/photo_look.cpp
 msgid "As in your settings"
 msgstr "設定どおり"
 
@@ -17831,6 +17879,10 @@ msgid "Game window"
 msgstr "ゲームのウィンドウ"
 
 #: port/src/ui/photo_frame.cpp
+msgid "Already wide enough"
+msgstr "すでに十分な横幅です"
+
+#: port/src/ui/photo_frame.cpp
 msgctxt "photo"
 msgid "%s, %s"
 msgstr "%s、%s"
@@ -17851,6 +17903,10 @@ msgstr "プレイ時間"
 #: port/src/ui/photo_frame.cpp
 msgid "My own line"
 msgstr "自分のひとこと"
+
+#: port/src/ui/photo_frame.cpp
+msgid "These characters cannot be shown."
+msgstr "これらの文字は表示できません。"
 
 #: port/src/ui/photo_frame.cpp
 msgid "A keyboard is needed; a phone shows its own."

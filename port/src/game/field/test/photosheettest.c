@@ -199,7 +199,8 @@ static PhotoSheet sheetOf(void) {
     return (PhotoSheet){.data = (const u8*)sheet, .x = is.vram.m4_vramLocation.vx, .y = is.vram.m4_vramLocation.vy,
                         .clutX = is.vram.m8_clut.vx, .clutY = is.vram.m8_clut.vy, .blend = is.actor.m3C_x5_blendMode,
                         .hidden = is.actor.m3C_x8, .layered = is.actor.m3C_x1B,
-                        .pages = is.actor.mA8_x0 ? is.extra.m18_vramLocations : NULL, .shared = &tpageLocationTable[0].vx};
+                        .pages = is.actor.mA8_x0 ? is.extra.m18_vramLocations : NULL, .shared = &tpageLocationTable[0].vx,
+                        .flipY = is.actor.m3C_x4};
 }
 
 static int near(float a, int b, float most) { return fabsf(a - (float)b) <= most; }
@@ -231,15 +232,28 @@ static void asked(const PhotoSheet* s, int n, const POLY_FT4* const* order, int 
     pack.libraries = 0;
 }
 
-static void drawings(int ready) {
+static int submit(const POLY_FT4* order[FULL]) {
     static POLY_FT4 quads[FULL + 1];
+    OTag ot[8] = {0};
+    int i, count = 0;
+    shapeTransfertTableCurrentEntry = (u8*)quads;
+    shapeTransfertTableEnd = (u8*)(quads + FULL + 1);
+    submitSpriteActorToRendering(&is.actor, &ot[7]);
+    for (i = 7; i >= 0; i--) {
+        const POLY_FT4* q = (const POLY_FT4*)getaddr(&ot[i]);
+        for (; q; q = (const POLY_FT4*)getaddr(q)) order[count++] = q;
+    }
+    return count;
+}
+
+static void drawings(int flipY) {
     const POLY_FT4* order[FULL];
     PhotoPart parts[PHOTO_PARTS];
-    OTag ot[8];
     int n, i, count, shown, turned = 0;
     for (n = 0; n <= DRAWINGS + 1; n++) {
         PhotoSheet s;
         person();
+        is.actor.m3C_x4 = flipY;
         s = sheetOf();
         shown = photoSheetParts(&s, n, mine, parts);
         if (n == 0 || n > DRAWINGS) {
@@ -250,15 +264,7 @@ static void drawings(int ready) {
         uploadCharacterSprite(&is.actor, n, &is.vram);
         upload(games);
         EXPECTF(memcmp(mine, games, sizeof mine) == 0, "drawing %d: other texels", n);
-        memset(ot, 0, sizeof ot);
-        shapeTransfertTableCurrentEntry = (u8*)quads;
-        shapeTransfertTableEnd = (u8*)(quads + FULL + 1);
-        submitSpriteActorToRendering(&is.actor, &ot[7]);
-        count = 0;
-        for (i = 7; i >= 0; i--) {
-            const POLY_FT4* q = (const POLY_FT4*)getaddr(&ot[i]);
-            for (; q; q = (const POLY_FT4*)getaddr(q)) order[count++] = q;
-        }
+        count = submit(order);
         EXPECTF(shown == count, "drawing %d: %d parts, the game draws %d", n, shown, count);
         if (shown != count) continue;
         for (i = 0; i < count; i++) {
@@ -280,6 +286,18 @@ static void drawings(int ready) {
             EXPECT(((q->code & 2) != 0) == part->clear);
         }
         if (n % 8 == 3) asked(&s, n, order, count);
+        /* The panel mirrors the finished picture about its middle. */
+        is.actor.m3C_x3_flipX = 1;
+        EXPECT(submit(order) == shown);
+        for (i = 0; i < shown; i++) {
+            const POLY_FT4* q = order[shown - 1 - i];
+            const PhotoPart* part = &parts[i];
+            const float most = is.bends[part->group].m6_rotateZ ? 1.1f : 0;
+            EXPECTF(near(-part->x[0], q->x0, most) && near(part->y[0], q->y0, most) &&
+                    near(-part->x[1], q->x1, most) && near(part->y[1], q->y1, most) &&
+                    near(-part->x[2], q->x2, most) && near(part->y[2], q->y2, most),
+                    "mirrored drawing %d, part %d, flipY %d", n, i, flipY);
+        }
     }
     EXPECT(turned > 0);
 }
@@ -521,6 +539,30 @@ static void book(int loose) {
     photoBookClose(b);
 }
 
+/* An off-centre drawing exactly 92% of a cell high. Check every pixel,
+ * including the air above and below, as both parts cross the origin. */
+static void upsideDown(void) {
+    static const Box boxes[] = {{-10, -90, 8, 9, 1}, {-10, -81, 20, 37, 2}, {0}};
+    PhotoSheet s = plain(boxes, 1, 0);
+    u8 out[W * H * 4];
+    int x, y;
+    for (s.flipY = 0; s.flipY <= 1; s.flipY++) {
+        PhotoBook* b = photoBookOpen(&s, 1);
+        EXPECT(photoBookPaint(b, 1, out, W, H, W) == 1);
+        for (y = 0; y < H; y++) {
+            const int row = s.flipY ? H - 1 - y : y;
+            for (x = 0; x < W; x++) {
+                const int top = row >= 2 && row < 11 && x >= 10 && x < 18;
+                const int bottom = row >= 11 && row < 48 && x >= 10 && x < 30;
+                const int c = top ? 1 : bottom ? 2 : 0;
+                EXPECTF(looks(&out[4 * (y * W + x)], bright(c), bright(c), bright(2 * c), c ? 255 : 0),
+                        "pixel %d,%d, flipY %d", x, y, s.flipY);
+            }
+        }
+        photoBookClose(b);
+    }
+}
+
 static void artPack(void) {
     static u8 out[W * H * 4], image[64 * 128 * 4];
     static const Box boxes[] = {{-10, -40, 20, 20, 1}, {-10, -20, 20, 20, 2}, {0}};
@@ -600,12 +642,16 @@ int main(void) {
     SetGeomOffset(0, 0);
     for (i = 0; i < 40; i++) {
         draw(i & 1);
-        drawings(i & 1);
+        unsigned before = seed;
+        drawings(0);
+        seed = before; /* same actors, same sheets, upside down */
+        drawings(1);
     }
     painting();
     turning();
     book(0);
     book(1);
+    upsideDown();
     artPack();
     printf("photo sheets: %d checks, %d failed\n", checks, failures);
     return failures != 0;

@@ -12,6 +12,7 @@ namespace game {
 #include "pc_photo.h"
 }
 #include <cstdio>
+#include <string>
 
 extern "C" {
 int texturePackDrewLoading(void); // gpu/texture.h
@@ -188,15 +189,29 @@ void letters(float size, ImVec2 pos, float end, ImU32 ink, const char* label) {
 
 // The same layout for every translation. Fit a long label to its own part
 // of the row without shortening the target a finger can press.
-void text(const char* label, ImVec2 pos, float width, float height, bool middle, bool selected = false) {
+void text(const char* label, ImVec2 pos, float width, float height, bool middle, bool selected = false,
+          bool hint = false) {
     if (width <= 0 || height <= 0) return;
-    skin::pushOptionText(selected);
+    skin::pushOptionText(selected && !hint);
     const float size = sizeFor(std::min(height, ImGui::GetFontSize()), width, [&](float at) { return widthAt(label, at); });
     const float end = pos.x + width;
     if (middle) pos.x += std::max(0.0f, (width - widthAt(label, size)) * 0.5f);
     pos.y += (height - size) * 0.5f;
-    letters(size, pos, end, ImGui::GetColorU32(ImGuiCol_Text), label);
+    letters(size, pos, end, hint ? ImGui::GetColorU32(skin::textHint) : ImGui::GetColorU32(ImGuiCol_Text), label);
     skin::popOptionText();
+}
+
+// Measure the same words we draw, including the reason a value has no effect.
+const char* valueOf(const PhotoLine& line, std::string& explained) {
+    explained.clear();
+    const char* value = line.value ? line.value() : nullptr;
+    const char* reason = value && line.inactive ? line.inactive() : nullptr;
+    if (!reason) return value;
+    explained = value;
+    explained += " (";
+    explained += reason;
+    explained += ')';
+    return explained.c_str();
 }
 
 bool button(const char* id, const char* label, ImVec2 at, float width, float height) {
@@ -295,8 +310,9 @@ bool panel(Input& input, Commands& cmd) {
         need = std::max(need, hintsWidth(main, 2, low));
     }
     float names = 0, values = 0, plain = 0; // the widest beside two arrows, and the widest line without them
+    std::string explained;
     for (const PhotoLine* line : lines) {
-        const char* value = line->value ? line->value() : nullptr;
+        const char* value = valueOf(*line, explained);
         const float name = widthAt(tr(line->name), low) + 2 * gap, shown = value ? widthAt(value, low) + gap : 0;
         if (line->change) names = std::max(names, name), values = std::max(values, shown);
         else plain = std::max(plain, name + (value ? gap + shown : 0) + (line->list ? row : 0));
@@ -374,7 +390,7 @@ bool panel(Input& input, Commands& cmd) {
             cmd.open = line.list || line.page;
             cmd.enter = line.enter != nullptr;
         }
-        const char* value = line.value ? line.value() : nullptr;
+        const char* value = valueOf(line, explained);
         float nameWidth = left, before = gap; // (an arrow has some room in its own button)
         if (!line.change && value) { // both at full size where they fit, else in one size
             const float name = widthAt(tr(line.name), full) + 2 * gap, other = widthAt(value, full) + gap;
@@ -402,7 +418,7 @@ bool panel(Input& input, Commands& cmd) {
                     (line.page ? cmd.open : cmd.enter) = true;
                 }
             }
-            text(value, {at, y}, end - at, row - gap, true, selected);
+            text(value, {at, y}, end - at, row - gap, true, selected, !explained.empty());
         }
         const char* next = shoulders ? menu::menuButtonLegend("r1") : "→";
         if ((line.change || line.list) && button("##right", next, {right + gap, y}, row - gap, row - gap)) {

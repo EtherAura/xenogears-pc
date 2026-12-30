@@ -127,7 +127,7 @@ static u8 swapGlyphAtDraw[sizeof(swapScript)];
 /* useItemOnParty's recipient path: its window (index 2) and party cards. */
 static int recipientWindowHits, partyCardHits;
 static const u8 quantityScript[] = { RIGHT, RIGHT, CANCEL };
-static int menuComfort, menuSquare, soundCount, lastSound, thumbUpdates;
+static int flipSquare, menuComfort, menuSquare, soundCount, lastSound, thumbUpdates;
 static s32 descriptionId;
 static struct {
     size_t frame;
@@ -180,6 +180,7 @@ void __wrap_menuDraw(void) {
                sizeof(gameState.m1F90_inventory0Counts));
     }
     menu.m325_menuButton = inputs[nextInput++];
+    if (flipSquare && nextInput == 1) menuSquare = menuSquare == 6 ? 7 : 6;
 }
 
 /* Observe only allocations made by the native menu-box initializer. */
@@ -2051,6 +2052,17 @@ static int runItemSort(u8 square) {
     GameState before;
     menuSquare = square;
     menuComfort = 1;
+
+    /* Triangle was decoded before F1 changed the layout during the draw. */
+    const u8 change[] = { square == 6 ? 7 : 6, CANCEL };
+    setupItemListSwap("Triangle during a layout change", change, sizeof change, ids, counts);
+    observeItemPage();
+    flipSquare = 1;
+    CHECK(openItemMenu() == 1 && nextInput == inputCount);
+    flipSquare = 0;
+    menuSquare = square;
+    CHECK(soundCount == 0 && !memcmp(gameState.m2026_inventory0Ids, ids, SLOTS));
+    CHECK(!memcmp(gameState.m1F90_inventory0Counts, counts, SLOTS));
 
     /* The other layout's number does nothing. One Cancel exits only if Square put the item down. */
     setupItemListSwap("Square with an item picked up", first, sizeof first, ids, counts);

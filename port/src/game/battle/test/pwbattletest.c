@@ -56,7 +56,10 @@ static int practice;
 int pcArenaPractice(void) { return practice; }
 int pcArenaRosterSide(int entity) { (void)entity; return 0; }
 u8 initBattleAttackStatusArray0[11];
-int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
+static u8 mirrorSlots[6];
+int pcVersusMirrorSlot(int entity) { return entity >= 3 && entity < 6 && mirrorSlots[entity]; }
+static int partyRules;
+int pcVersusPartyRules(int entity) { return partyRules && pcVersusMirrorSlot(entity); }
 int pcCheatShielded(int entity) { (void)entity; return 0; } /* cheats (cheats.c): off */
 sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) { (void)entity; (void)gear; return NULL; }
 int pcVersusPartySlot(int slot) { return slot; }
@@ -71,6 +74,7 @@ static u16 ring18[] = {6, 214, 110, 0x2002, 0x4018, 193, 68, 0x2002, 0x4019, 199
                        0xE, 176, 96, 0x2001, 0xFFFF};
 u16* battleMenuGraphicConfigs2[19] = {[4] = ring4, [18] = ring18};
 
+s16 computeBattleDamageSub1(void);
 s16 computeBattleDamageSub2(void);
 void characterPerformDefendAction(u8 idx);
 void startBattleAttackAnimationVar8_0(void);
@@ -104,6 +108,7 @@ static sBattle800CDD40Sub row;
 static void setup(void) {
     memset(&battleEntities, 0, sizeof(battleEntities));
     memset(&battleBssBlock, 0, sizeof(battleBssBlock));
+    memset(mirrorSlots, 0, sizeof(mirrorSlots));
     memset(&row, 0, sizeof(row));
     features = 0;
     fixes = 0;
@@ -115,6 +120,85 @@ static void setup(void) {
     startBattleAttackAnimationVar5 = &battleEntities.m0_entities[3];
     startBattleAttackAnimationVar6 = &battleEntities.m0_entities[3].mA4_gear;
     currentEntityBattleStats = &row;
+}
+
+/* The attack before defence. Use the same row in either direction. */
+static int mirrorFootDamage(void) {
+    for (int slot = 0; slot <= 6; slot++) {
+        setup();
+        int target = slot < 3 ? 3 : 0;
+        sBattleEntity* actor = &battleEntities.m0_entities[slot];
+        sBattleEntity* victim = &battleEntities.m0_entities[target];
+        startBattleAttackAnimationVar2 = slot;
+        startBattleAttackAnimationVar4 = target;
+        battleGetSlotStatusSub_currentBattleEntity = actor;
+        battleGetSlotStatusSub_currentBattleEntityGear = &actor->mA4_gear;
+        startBattleAttackAnimationVar5 = victim;
+        startBattleAttackAnimationVar6 = &victim->mA4_gear;
+        mirrorSlots[3] = mirrorSlots[4] = mirrorSlots[5] = 1;
+
+        actor->m0_base.m56_battleCommandLoadout = 10; /* adult Emeralda */
+        actor->m0_base.m58_attack = 50;
+        partyRules = 0;
+        CHECK(computeBattleDamageSub1() == (slot < 3 ? 60 : 50));
+        partyRules = 1;
+        CHECK(computeBattleDamageSub1() == (slot < 6 ? 60 : 50));
+
+        actor->m0_base.m56_battleCommandLoadout = 8; /* Maria */
+        actor->mA4_gear.m9E_etherAmp = 6;
+        actor->m0_base.m5B_ether = 40;
+        row.m1A_attackFormula = 1;
+        row.mA_attackFlags = 0x100;
+        CHECK(computeBattleDamageSub1() == (slot < 6 ? 60 : 40));
+        actor->m15A_flags = 0x80;
+        CHECK(computeBattleDamageSub1() == 40);
+        actor->m15A_flags = 0;
+
+        actor->m0_base.m56_battleCommandLoadout = 4; /* Billy */
+        victim->m0_base.m38_weaknessFlags = 0x20;
+        CHECK(computeBattleDamageSub1() == (slot < 6 ? 50 : 40));
+        actor->m0_base.m56_battleCommandLoadout = 1;
+        row.m22_elementFlags = 0x20;
+        victim->m0_base.m38_weaknessFlags = 0x60;
+        CHECK(computeBattleDamageSub1() == (slot < 6 ? 62 : 40));
+        row.m22_elementFlags = victim->m0_base.m38_weaknessFlags = 0x10;
+        CHECK(computeBattleDamageSub1() == (slot < 6 ? 62 : 40));
+
+        /* Chu-Chu counts Fei on foot and Bart in his Gear on her side alone.
+         * An enemy in an unused party slot can have the same loadout number. */
+        row.m22_elementFlags = 0;
+        actor->m0_base.m56_battleCommandLoadout = 7;
+        int before = draws;
+        if (slot >= 3) {
+            mirrorSlots[3] = mirrorSlots[4] = mirrorSlots[5] = 0;
+            CHECK(computeBattleDamageSub1() == 40 && draws == before);
+            if (slot == 6) continue;
+            mirrorSlots[slot] = 1;
+        }
+        int side = slot < 3 ? 0 : 3;
+        int fei = side + (slot + 1) % 3, bart = side + (slot + 2) % 3;
+        victim->m0_base.m4E_MaxHP = 100; /* fallen opponent */
+        battleEntities.m0_entities[fei].m0_base.m4E_MaxHP = 100;
+        battleEntities.m0_entities[fei].m0_base.m4C_HP = 30;
+        battleEntities.m0_entities[bart].m0_base.m56_battleCommandLoadout = 3;
+        battleEntities.m0_entities[bart].m15A_flags = 0x80;
+        battleEntities.m0_entities[bart].mA4_gear.m64_maxHp = 1000;
+        battleEntities.m0_entities[bart].mA4_gear.m60_hp = 200;
+        if (side) {
+            mirrorSlots[fei] = 1;
+            CHECK(computeBattleDamageSub1() == 60 && draws == before + 1);
+            before++;
+            mirrorSlots[bart] = 1;
+            partyRules = 0;
+            CHECK(computeBattleDamageSub1() == 40 && draws == before); /* old replay: no critical roll */
+            partyRules = 1;
+        }
+        CHECK(computeBattleDamageSub1() == 100 && draws == before + 1);
+        nextRand = 9;
+        CHECK(computeBattleDamageSub1() == 150 && draws == before + 2);
+    }
+    partyRules = 0;
+    return 0;
 }
 
 static int defence(void) {
@@ -1136,6 +1220,71 @@ static int party(void) {
     return 0;
 }
 
+static int mirrorGearAgility(void) {
+    sBattleEntity* e = battleEntities.m0_entities;
+    sBattleEntity expected[3];
+    int failures = 0;
+    int i;
+
+    /* Identical Gears on both sides. Only parts for active terrain count, and the cap comes last. */
+    setup();
+    battleEntities.m6028_terrainAgility[0] = 2;
+    battleEntities.m6028_terrainAgility[2] = 1;
+    battleEntities.m6028_terrainAgility[3] = 3;
+    e[0].mA4_gear.m98_agility = 14;
+    e[1].mA4_gear.m98_agility = 15;
+    e[1].mA4_gear.m50_terrainAgility[0] = 1;
+    e[1].mA4_gear.m50_terrainAgility[1] = 7;
+    e[1].mA4_gear.m50_terrainAgility[3] = 2;
+    e[2].mA4_gear.m98_agility = 19;
+    for (i = 0; i < 3; i++) {
+        battleCharacters[i] = i;
+        e[i].m0_base.m7A_commandEnabledBF = 0x100 + i;
+        e[3 + i] = e[i];
+        mirrorSlots[3 + i] = 1;
+        partySavedCommandEnabledBF[3 + i] = 0x200 + i;
+    }
+    battleStartPartyFixups();
+    EXPECT(e[0].mA4_gear.m98_agility == 8);
+    EXPECT(e[1].mA4_gear.m98_agility == 12);
+    EXPECT(e[2].mA4_gear.m98_agility == 13);
+    for (i = 0; i < 3; i++) {
+        EXPECTF(e[3 + i].mA4_gear.m98_agility == e[i].mA4_gear.m98_agility, "slot %d got %d, expected %d",
+                3 + i, e[3 + i].mA4_gear.m98_agility, e[i].mA4_gear.m98_agility);
+        EXPECT(partySavedCommandEnabledBF[i] == 0x100 + i);
+        EXPECT(partySavedCommandEnabledBF[3 + i] == 0x200 + i);
+    }
+    EXPECT(battleGetSlotStatusSub_currentBattleEntity == &e[2]);
+    EXPECT(battleGetSlotStatusSub_currentBattleEntityGear == &e[2].mA4_gear);
+
+    /* Even without terrain, cap above 16 and leave the rest alone. */
+    setup();
+    mirrorSlots[3] = mirrorSlots[4] = mirrorSlots[5] = 1;
+    e[3].mA4_gear.m98_agility = 20;
+    e[4].mA4_gear.m98_agility = 12;
+    e[5].mA4_gear.m98_agility = 16;
+    battleStartPartyFixups();
+    EXPECT(e[3].mA4_gear.m98_agility == 16);
+    EXPECT(e[4].mA4_gear.m98_agility == 12);
+    EXPECT(e[5].mA4_gear.m98_agility == 16);
+
+    /* A normal battle, then a second party with just slot 4 and no counterpart in slot 1. */
+    for (int mirror = 0; mirror <= 1; mirror++) {
+        setup();
+        battleCharacters[1] = battleCharacters[2] = 0x7F;
+        mirrorSlots[4] = mirror;
+        battleEntities.m6028_terrainAgility[1] = 4;
+        for (i = 3; i < 6; i++) e[i].mA4_gear.m98_agility = 15 + i;
+        memcpy(expected, &e[3], sizeof(expected));
+        if (mirror) expected[1].mA4_gear.m98_agility = 15; /* 19 - 4 */
+        battleStartPartyFixups();
+        EXPECTF(memcmp(&e[3], expected, sizeof(expected)) == 0, "slot 4 mirror flag %d", mirror);
+        EXPECT(battleGetSlotStatusSub_currentBattleEntity == &e[0]);
+        EXPECT(battleGetSlotStatusSub_currentBattleEntityGear == &e[0].mA4_gear);
+    }
+    return failures != 0;
+}
+
 static int divvy(void) {
     sBattle800CDD40Sub* bart = battleEntities.m1058_partyBattleStats[0];
     sBattle800CDD40Sub* flat = &battleEntities.m1058_partyBattleStats[0][0];
@@ -1335,7 +1484,7 @@ int main(void) {
         onHitCures() || etherAndItemCures() || reviveCures() || practiceEffects() ||
         partyDisableLimits() || stockStatusDispatch() || stockStatusTimers() || speedUpExpiration() || lockedSpeedUp() ||
         footStatusExpiration() || nibbleStatusExpiration() || crits() || party() || divvy() || gears() ||
-        deus() || rings() || buttonPictures()) {
+        deus() || rings() || mirrorGearAgility() || mirrorFootDamage() || buttonPictures()) {
         return 1;
     }
 #endif

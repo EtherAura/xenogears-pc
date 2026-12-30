@@ -62,8 +62,10 @@ int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
 u8 pcBattleCharacter(u32 entity) { return (u8)(9 - entity); } /* not the slot's own number */
 sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) { (void)entity; (void)gear; return NULL; }
 void pcVersusSpeedLog(int entity, int wait) { (void)entity; (void)wait; }
-static int slowRate; /* the PS1 frame rate is on */
-int ps1timeFrameRateOn(void) { return slowRate; }
+static int slowRate; /* the PS1 frame rate is active */
+static int suspended;
+int ps1timeFrameRateOn(void) { return slowRate || suspended; }
+int ps1timeFrameRateActive(void) { return slowRate; }
 
 /* The test's own numbers: rand() is the game's. */
 static u32 seed = 0x2545F491;
@@ -751,6 +753,18 @@ static int slowDevice(void) {
     quiet(&now);
     waits(&now, 0, 21, 97, 100, 104);
     waits(&now, 1, 20, 97, 100, 104);
+    /* A saved preference on a fast device must not dim either turn while pacing is suspended. */
+    for (int active = 0; active <= 1; active++) {
+        PcTurnClock read;
+        slowRate = active;
+        suspended = !active;
+        spriteCallback2Var4 = 2;
+        pcTurnClockRead(&read);
+        now.mostLate = read.mostLate;
+        CHECK(ps1timeFrameRateOn() && listIs(&now, "10", active ? "--" : "++"));
+        CHECK(read.late == (active ? 2 : 0));
+    }
+    slowRate = suspended = spriteCallback2Var4 = now.mostLate = 0;
     if (runs(&now, 59, 0, 0)) return 1;
     CHECK(seenClock.mostLate == 0);
     if (runs(&now, 59, 5, 0)) return 1; /* 12 of 60 */

@@ -1204,9 +1204,9 @@ msgstr "Noch nicht begegnet."
 
 #: port/src/extras/bestiary.cpp
 msgid ""
-"Only a story event brings it. Its fight cannot be played on its own yet."
+"Only a story event brings it. Its fight cannot be played on its own."
 msgstr ""
-"Er kommt nur in einem Story-Ereignis vor. Sein Kampf lässt sich noch nicht "
+"Er kommt nur in einem Story-Ereignis vor. Sein Kampf lässt sich nicht "
 "einzeln spielen."
 
 #: port/src/extras/bestiary.cpp
@@ -1221,6 +1221,10 @@ msgstr "In Gears"
 #, c-format
 msgid "Against: %s"
 msgstr "Gegen: %s"
+
+#: port/src/extras/bestiary.cpp
+msgid "Without the story's scenes."
+msgstr "Ohne Story-Szenen."
 
 #: port/src/extras/bestiary.cpp
 msgid "Nobody in your party has a Gear: you fight on foot."
@@ -5619,6 +5623,16 @@ msgstr "Diese Aufstellung lässt sich mit der aktuellen Disc nicht ansehen."
 #: port/src/ui/arena.cpp
 msgid "Stage"
 msgstr "Schauplatz"
+
+#: port/src/ui/arena.cpp
+msgid "Equal party rules"
+msgstr "Gleiche Gruppenregeln"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Give Player 2's party the same attack bonuses as Player 1's. Called Gears "
+"take free spots and fallen allies keep theirs. Leave off for older replays."
+msgstr "Die Gruppe von Spieler 2 erhält dieselben Angriffsboni wie die von Spieler 1. Gerufene Gears nehmen freie Plätze ein und gefallene Verbündete behalten ihren Platz. Für ältere Wiederholungen ausgeschaltet lassen."
 
 #: port/src/ui/arena.cpp
 msgid "Start in Gear"
@@ -12277,12 +12291,20 @@ msgstr "Ausrüstung durchblättern"
 
 #: port/src/ui/options.cpp
 msgid ""
-"On the Equip screens, L1 and R1 move a page at a time through the open "
-"list, as in the item list. Off: the original, one line at a time."
+"On the Equip screens and in shops, L1 and R1 move a page at a time through "
+"a list, as in the item list. Off: the original, one line at a time."
 msgstr ""
-"Im Ausrüstungsmenü blätterst du mit L1 und R1 wie in der Gegenstandsliste "
-"seitenweise durch die geöffnete Liste. Ist die Option aus, scrollst du wie "
-"im Original Zeile für Zeile."
+"Im Ausrüstungsmenü und in Läden blätterst du mit L1 und R1 seitenweise "
+"durch die Liste, wie in der Gegenstandsliste. Ist die Option aus, "
+"scrollst du wie im Original Zeile für Zeile."
+
+#~ msgid ""
+#~ "On the Equip screens, L1 and R1 move a page at a time through the open "
+#~ "list, as in the item list. Off: the original, one line at a time."
+#~ msgstr ""
+#~ "Im Ausrüstungsmenü blätterst du mit L1 und R1 wie in der Gegenstandsliste "
+#~ "seitenweise durch die geöffnete Liste. Ist die Option aus, scrollst du wie "
+#~ "im Original Zeile für Zeile."
 
 #: port/src/ui/options.cpp
 msgid "Comfort buttons"
@@ -14339,10 +14361,10 @@ msgstr "Slot %d kann nicht geladen werden: %s."
 
 #: port/src/ui/states.cpp
 msgid ""
-"Hold R (F10 when R plays a button) or Select+L2 on a gamepad to go back; "
+"Hold R (End when R plays a button) or Select+L2 on a gamepad to go back; "
 "let go to play on from there."
 msgstr ""
-"Halte R (F10, wenn R mit einer Taste belegt ist) oder Select+L2 auf einem "
+"Halte R (Ende, wenn R mit einer Taste belegt ist) oder Select+L2 auf einem "
 "Gamepad, um zurückzuspulen; lass los, um von dort weiterzuspielen."
 
 #: port/src/ui/states.cpp
@@ -15855,8 +15877,11 @@ msgstr ""
 "ist"
 
 #: port/src/ui/states.cpp
-msgid "Save states are off in the Debug menu"
-msgstr "Savestates sind im Debug-Menü aus"
+msgid "In the Debug menu, you can only load a slot"
+msgstr "Im Debug-Menü kannst du nur einen Slot laden"
+
+msgid "Loading leaves the Debug menu and cannot be undone."
+msgstr "Beim Laden verlässt du das Debug-Menü. Das lässt sich nicht rückgängig machen."
 
 #: port/src/ui/states.cpp
 msgid "Save states need the game on its own stack (not in this build)"
@@ -16877,6 +16902,26 @@ msgstr "Kann Laden nicht rückgängig machen"
 #: port/src/system/savestate.c
 msgid "Cannot load the state"
 msgstr "Kann den Savestate nicht laden"
+
+#: port/src/system/start.h
+msgid "Another start is already waiting."
+msgstr "Ein anderer Start steht bereits aus."
+
+#: port/src/system/loadsave.c
+msgid "This save is damaged."
+msgstr "Dieser Spielstand ist beschädigt."
+
+#: port/src/system/loadsave.c
+msgid "Disc 1 is not set up."
+msgstr "Disc 1 ist nicht eingerichtet."
+
+#: port/src/system/loadsave.c
+msgid "Disc 2 is not set up."
+msgstr "Disc 2 ist nicht eingerichtet."
+
+#: port/src/system/loadsave.c
+msgid "Could not load this save"
+msgstr "Dieser Spielstand konnte nicht geladen werden"
 
 #: port/src/system/savestate.c
 msgid "The file is damaged"
@@ -19198,6 +19243,10 @@ msgid "Rounded"
 msgstr "Abgerundet"
 
 #: port/src/ui/photo_look.cpp
+msgid "Set by TV shader"
+msgstr "Vom TV-Shader bestimmt"
+
+#: port/src/ui/photo_look.cpp
 msgid "As in your settings"
 msgstr "Wie eingestellt"
 
@@ -19300,6 +19349,10 @@ msgid "Game window"
 msgstr "Fenster des Spiels"
 
 #: port/src/ui/photo_frame.cpp
+msgid "Already wide enough"
+msgstr "Bild schon breit genug"
+
+#: port/src/ui/photo_frame.cpp
 msgctxt "photo"
 msgid "%s, %s"
 msgstr "%s, %s"
@@ -19320,6 +19373,10 @@ msgstr "Spielzeit"
 #: port/src/ui/photo_frame.cpp
 msgid "My own line"
 msgstr "Eigene Zeile"
+
+#: port/src/ui/photo_frame.cpp
+msgid "These characters cannot be shown."
+msgstr "Diese Zeichen sind nicht darstellbar."
 
 #: port/src/ui/photo_frame.cpp
 msgid "A keyboard is needed; a phone shows its own."

@@ -18,6 +18,7 @@
 #include "gpu/vk_internal.h" /* vk.interpolatedPictures: the replays so far */
 #include "gpu/interpolation.h"
 #include "gpu/shaderchain.h"
+#include "gpu/split.h"
 #include "pack_fixture.h"
 #include "glyph_fixture.h"
 #include "test/env.h"
@@ -108,6 +109,34 @@ static int run(void) {
     interpolationSetEnabled(0); CHECK(shot(150)); CHECK(red(50) && !red(49));
     return 0;
 }
+/* Switch at a midpoint. With the comparison up, even a fresh pair of
+ * compatible frames shows the latest draw. Closing it resumes smoothing. */
+static int splitReplay(void) {
+    base += 1000;
+    interpolationSetEnabled(1);
+    DRAWENV env; SetDefDrawEnv(&env, 0, display.y, 320, 224); PutDrawEnv(&env);
+    const SplitView views[] = {SPLIT_LINE, SPLIT_OLD};
+    for (int i = 0; i < 2; ++i) {
+        unsigned t = 100 + i * 20;
+        draw(40); draw(40); CHECK(shot(t));
+        draw(50); CHECK(shot(t + 2)); CHECK(red(40) && !red(60));
+        uint64_t replayed = vk.interpolatedPictures;
+        splitSetView(views[i]);
+        CHECK(interpolationSetting() && !interpolationEnabled());
+        CHECK(shot(t + 3)); CHECK(red(50) && !red(49));
+        draw(40); CHECK(shot(t + 4));
+        draw(50); CHECK(shot(t + 6)); CHECK(shot(t + 7));
+        CHECK(red(50) && !red(49) && vk.interpolatedPictures == replayed);
+        splitSetView(SPLIT_OFF);
+        CHECK(interpolationSetting() && interpolationEnabled());
+        draw(40); draw(40); CHECK(shot(t + 8));
+        draw(50); CHECK(shot(t + 10)); CHECK(shot(t + 11));
+        CHECK(red(45) && !red(44) && !red(65) && vk.interpolatedPictures > replayed);
+    }
+    interpolationSetEnabled(0);
+    return 0;
+}
+
 /* A hidden game can resume between two endpoints. F1 has already discarded
  * that history, so it can also drop the images, including frozen versions. */
 static int pauseReplay(void) {
@@ -2564,6 +2593,7 @@ int main(int argc, char** argv) {
         CHECK(gvkHiConfigure(2, HIRES_COLOR_DITHER_1X) == 2);
         display.y = 0; failed = run();
     }
+    if (!failed) failed = splitReplay();
     if (!failed) failed = pauseReplay();
     if (!failed) { flip = 1; failed = run(); }
     if (!failed) { flip = 0; display.y = 0; failed = enteringGround(); flip = 1; }

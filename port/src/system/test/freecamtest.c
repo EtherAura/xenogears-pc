@@ -150,6 +150,9 @@ static void testSettings(void) {
     }
     settingsAbandon(); /* the remaining tests change settings after this directory is gone */
     if (seededFile) CHECK(SDL_RemovePath(path));
+    char lock[sizeof path + sizeof ".lock"];
+    snprintf(lock, sizeof lock, "%s.lock", path);
+    if (SDL_GetPathInfo(lock, NULL)) CHECK(SDL_RemovePath(lock));
     CHECK(SDL_RemovePath(dir));
 }
 

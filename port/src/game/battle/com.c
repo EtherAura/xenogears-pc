@@ -1,7 +1,7 @@
 /*
- * COM sides of the Extras battle modes (xg-9rjj; include/pc_arena.h): a side
- * of a versus battle (or the party of an Auto boss gauntlet) fights by
- * itself.
+ * The computer can play a side of a versus battle, the party of an Auto
+ * boss gauntlet (include/pc_arena.h) or individual places in the story
+ * party in random battles (include/pc_partylead.h).
  *
  * An enemy on a COM side takes its turn as the game's enemies do: its own
  * script (versus.c pcVersusMonsterTurn leaves the turn to the game, or with
@@ -12,9 +12,10 @@
  * random hit, now and then a random Ether, at anyone), so this is the
  * port's own, in two parts.
  *
- * The plan, made once when the fighter's command loop starts, from the
- * battle's own numbers and the game's rand() (so two games of a session plan
- * the same): by the COM's level (Easy, Normal, Hard), the first that applies
+ * In versus and Auto the plan is made when the fighter's command loop
+ * starts, from the battle's own numbers and the game's rand() (so two
+ * games of a session plan the same). The COM takes the first option that
+ * applies at its level (Easy, Normal, Hard).
  *   - on foot (Normal, Hard): revive a fallen ally, or heal one who is low,
  *     with an Ether it has learned and can pay for, else with an item of its
  *     side's inventory (the smallest that restores what is missing); call
@@ -34,6 +35,13 @@
  *     attack level then lets a Deathblow follow (at the infinity level, the
  *     strongest learned infinity Deathblow); Charge when the fuel pays for
  *     none.
+ *
+ * A story party member acts at once, with the selection hidden. It aims
+ * at the first enemy with the least HP. On foot it spends its AP on the
+ * strongest plain hits it can afford. In a Gear it makes one attack at the
+ * lowest fuel cost. Otherwise it defends or charges. It spends no EP or
+ * items. The choice draws no random number so that deciding for the player
+ * leaves the game's random sequence alone.
  *
  * The turn itself is the player's own (setupTurnRenderLoop; mirror.c's
  * turnLoop): the COM presses the battle's buttons. battleHandleInput asks
@@ -62,9 +70,11 @@
  *
  * A plan that does not get anywhere (a menu this file does not know, a
  * command the battle refuses) is given up: cancel back to the ring, then
- * Defend (a Gear: Charge), which every fighter can always do.
+ * Defend (a Gear: Charge). A story turn that still stalls goes back to
+ * the player for the rest of that turn.
  *
- * Outside a COM's turn every hook returns at once.
+ * On loading a story battle with new assignments, the computer can take
+ * over at the ring. The player finishes any selection already under way.
  */
 #include "common.h"
 #include "psyq.h"
@@ -72,6 +82,7 @@
 #include "battle/battle.h"
 #include "pc_arena.h"
 #include "pc_host.h"
+#include "pc_partylead.h"
 
 u8 selectNewSlotByDirection(u8 inputSlot, u8 direction);
 u16 bitmaskCharacterCheck(u16 mask, u8 i);
@@ -205,10 +216,10 @@ static struct {
     u8 tries;     /* moves of the ring made, */
     u8 confirms;  /* and confirms on it */
     u8 held;      /* the ring's menu a confirm waits on (0 none) */
-    u8 bail;      /* 1 cancelling out of a plan given up, 2 defending instead */
+    u8 bail;      /* 1 cancelling out of a plan given up, 2 defending instead, 3 player's turn until it ends */
     s16 grace;    /* frames waited for a list to open */
     s16 wait;     /* frames before the next press */
-    s16 idle;     /* frames since the plan began */
+    s16 idle;     /* frames since the plan began (story party: every input request since the turn began) */
 } T;
 
 /* ---- who ---- */
@@ -221,16 +232,23 @@ static int comEntity(int entity) {
     if (pcVersusSession() == PC_VERSUS_IN) {
         return pcComSide(sideOf(entity));
     }
-    return entity < 3 && pcComSide(0); /* an Auto gauntlet's party (the platform says) */
+    return entity < 3 && (pcComSide(0) || pcPartyLead(entity) == PC_LEAD_COMPUTER);
+}
+
+/* A saved turn can resume with a different assignment. The Auto gauntlet
+ * owns the whole party and follows the same rules as a versus side. */
+static int storyTurn(void) {
+    return pcVersusSession() != PC_VERSUS_IN && !pcComSide(0);
 }
 
 int pcComTurnOn(void) {
-    return T.on;
+    /* battleHandleInput filters the pads before asking for the COM's button. */
+    return T.on && (!storyTurn() || pcPartyLead(T.entity) == PC_LEAD_COMPUTER);
 }
 
 /* versus.c pcVersusPrivateSelection: a COM's selection that is not shown. */
 int pcComTurnHidden(void) {
-    return T.on && !T.show;
+    return pcComTurnOn() && !T.show;
 }
 
 /* setupTurnRenderLoop and mirror.c's turnLoop, as the command loop's turn begins. */
@@ -241,8 +259,13 @@ void pcComTurnBegin(int entity) {
     }
     T.on = 1;
     T.entity = (u8)entity;
-    T.level = (u8)pcComLevel();
-    T.show = pcComShow() != 0;
+    if (storyTurn()) {
+        T.level = LEVEL_HARD; /* first weakest target, no random hits */
+        T.show = 0;
+    } else {
+        T.level = (u8)pcComLevel();
+        T.show = pcComShow() != 0;
+    }
     T.wait = T.show ? PACE_FIRST : 1;
     pcArenaLog("COM: entity %d's turn (level %d%s)", entity, T.level, T.show ? ", shown" : "");
 }
@@ -548,15 +571,17 @@ static int gearCost(int count) {
     return D_800D2C0A.m0_fuelCosts[(battleVar2->m2CC_comboInput[0] + 1) * 3 + count];
 }
 
-/* The Gear attack to press now (its AP, 1-3; 0 none): the strongest the fuel
- * pays for, at most `most` AP. At level 4 (infinity) an attack is its
- * infinity Deathblow and has to be learned: isGearComboAttackAvailable asks
- * that only once the combo input has begun, so before then it is asked here. */
-static int gearAttack(int e, int most) {
+/* The Gear attack to press now (its AP, 1-3, or 0 for none) is the strongest
+ * the fuel pays for up to `most` AP, or the cheapest in a story turn.
+ * At level 4 (infinity) an attack is its infinity Deathblow and has to be
+ * learned. isGearComboAttackAvailable checks that only once the combo input
+ * has begun, so before then it is checked here. */
+static int gearAttack(int e, int most, int cheapest) {
     static const u8 can[4] = {0, C_TRIANGLE, C_SQUARE, C_CROSS};
     int fuel = battleEntities.m0_entities[e].mA4_gear.m38_fuel;
     int infinity = D_800D2C0A.m2A_mode == 4 && battleVar2->m2D6_comboInputLength == 0;
     u16 learned = gameState.m16C0_abilities[BATTLE_CHARACTER(e)].m0_unlockedAbilitiesBitField[2];
+    int best = 0;
     int count;
 
     for (count = most; count >= 1; count--) {
@@ -564,10 +589,11 @@ static int gearAttack(int e, int most) {
             continue;
         }
         if (CAN(e, can[count]) && fuel >= gearCost(count) && isGearComboAttackAvailable(count - 1, (u8)e) != 0) {
-            return count;
+            if (!cheapest) return count;
+            if (!best || gearCost(count) < gearCost(best)) best = count;
         }
     }
-    return 0;
+    return best;
 }
 
 /* A Gear's first attack of `first` AP at the attack level now: 1 when a
@@ -659,13 +685,24 @@ static void planInGear(int e) {
             return;
         }
     }
-    attack = canAttack(e) && gearAttack(e, 3) != 0;
+    attack = canAttack(e) && gearAttack(e, 3, 0) != 0;
     if (CAN(e, C_GEAR_CHI) && (!attack || rand() % 100 < (T.level == LEVEL_EASY ? 8 : T.level == LEVEL_NORMAL ? 20 : 30)) &&
         (i = bestEther(e, KIND_DAMAGE, 0xFF)) >= 0) {
         planEther(e, i, 0xFF, 0);
         return;
     }
     T.plan = attack ? PLAN_ATTACK : PLAN_DEFEND;
+}
+
+static void planStory(int e) {
+    int ap = battleVar2->m2D4_remainingAP;
+    T.plan = PLAN_DEFEND;
+    if (!canAttack(e)) return;
+    if (inGear(e)) {
+        if (gearAttack(e, 3, 1)) T.plan = PLAN_ATTACK;
+    } else if ((ap >= 3 && CAN(e, C_CROSS)) || (ap >= 2 && CAN(e, C_SQUARE)) || (ap >= 1 && CAN(e, C_TRIANGLE))) {
+        T.plan = PLAN_ATTACK;
+    }
 }
 
 static void plan(void) {
@@ -675,11 +712,15 @@ static void plan(void) {
 
     T.planned = 1;
     T.target = 0xFF;
-    T.idle = 0;
-    if (inGear(e)) {
-        planInGear(e);
+    if (!storyTurn()) {
+        T.idle = 0;
+        if (inGear(e)) {
+            planInGear(e);
+        } else {
+            planOnFoot(e);
+        }
     } else {
-        planOnFoot(e);
+        planStory(e);
     }
     if (inGear(e)) {
         const GameStateGear* g = &battleEntities.m0_entities[e].mA4_gear;
@@ -698,9 +739,6 @@ static void makeString(int e) {
     static const u8 button[4] = {0, B_TRIANGLE, B_SQUARE, B_CROSS};
     static const u8 can[4] = {0, C_TRIANGLE, C_SQUARE, C_CROSS};
     int ap = battleVar2->m2D4_remainingAP;
-    u32 loadout = battleEntities.m0_entities[e].m0_base.m56_battleCommandLoadout;
-    const u8* ids = deathblowAbilityIdsByLoadout[loadout < 10 ? loadout : 0];
-    u16 learned = gameState.m16C0_abilities[BATTLE_CHARACTER(e)].m0_unlockedAbilitiesBitField[0];
     int best = -1;
     int bestCost = 0;
     int k;
@@ -708,7 +746,10 @@ static void makeString(int e) {
 
     T.strung = 1;
     T.pressCount = T.pressAt = 0;
-    if (CAN(e, C_CROSS) && (T.level != LEVEL_EASY || rand() % 100 < 35)) {
+    if (!storyTurn() && CAN(e, C_CROSS) && (T.level != LEVEL_EASY || rand() % 100 < 35)) {
+        u32 loadout = battleEntities.m0_entities[e].m0_base.m56_battleCommandLoadout;
+        const u8* ids = deathblowAbilityIdsByLoadout[loadout < 10 ? loadout : 0];
+        u16 learned = gameState.m16C0_abilities[BATTLE_CHARACTER(e)].m0_unlockedAbilitiesBitField[0];
         for (k = 0; k < 13; k++) {
             const u8* seq = deathblowInputSequences[k];
             int cost = 3; /* the finisher */
@@ -944,8 +985,13 @@ static u8 stepAttack(int e) {
     if (gear) {
         static const u8 button[4] = {0, B_TRIANGLE, B_SQUARE, B_CROSS};
         int most = 3;
+        int story = storyTurn();
+        /* At infinity the target menu counts a dummy input before the first real hit. */
+        if (story && battleVar2->m2E7_gearAttackCount > (D_800D2C0A.m2A_mode == 4)) {
+            return press(B_CANCEL);
+        }
         /* the first attack: the strongest a learned Deathblow can follow at this attack level (Easy: the strongest) */
-        if (battleVar2->m2D6_comboInputLength == 0 && T.level != LEVEL_EASY) {
+        if (!story && battleVar2->m2D6_comboInputLength == 0 && T.level != LEVEL_EASY) {
             for (i = 3; i >= 1; i--) {
                 if (gearDeathblowAfter(e, i)) {
                     most = i;
@@ -953,7 +999,7 @@ static u8 stepAttack(int e) {
                 }
             }
         }
-        i = gearAttack(e, most);
+        i = gearAttack(e, most, story);
         if (i == 0) {
             return press(B_CANCEL); /* nothing more the fuel pays for: the attack ends (or the ring comes back) */
         }
@@ -1143,12 +1189,16 @@ static u8 stepDefend(int e) {
     return ring(e, inGear(e) ? M_GEAR_CHARGE : M_DEFEND, B_LEFT);
 }
 
+static int attackInProgress(void) {
+    int menu = battleVar2->m2DD_currentActiveBattleMenu;
+    return menu == M_TARGET || menu == 100 || menu == M_GEAR_TARGET || menu == 0x65;
+}
+
 /* A plan given up: cancel until the ring listens again, then Defend. */
 static u8 stepBail(int e) {
     if (T.bail == 1) {
-        int menu = battleVar2->m2DD_currentActiveBattleMenu;
         /* out of a list, and out of an attack's target (which ends an attack begun) */
-        if (!battleVar1->mCB_drawCommandRing || menu == M_TARGET || menu == 100 || menu == M_GEAR_TARGET || menu == 0x65) {
+        if (!battleVar1->mCB_drawCommandRing || attackInProgress()) {
             return press(B_CANCEL);
         }
         T.bail = 2;
@@ -1157,18 +1207,78 @@ static u8 stepBail(int e) {
     return stepDefend(e);
 }
 
+/* A load can resume inside setupTurnRenderLoop, past pcComTurnBegin. Only
+ * take over at the ring. A player who has gone further finishes the turn. */
+static void takeOver(void) {
+    int e = pcPartyTurnPlace();
+    if (e < 0 || pcPartyLead(e) != PC_LEAD_COMPUTER || !storyTurn()) {
+        return;
+    }
+    if (!battleVar1->mCB_drawCommandRing || battleVar1->mB7_openMenuType || battleVar1->mC6_isTargetSelectionCursorVisible ||
+        attackInProgress() || battleVar2->m2E0_isBattleMenuDisabled || battleVar2->m2E9_targetConfirmed ||
+        battleVar2->m2E1_waitBeforeNextAttackInput || battleVar2->m2DE_actionDone || battleVar2->m2DB_turnEnded) {
+        T.bail = 3;
+        return;
+    }
+    /* Start on Attack or Ether even if the player left the ring on Escape. */
+    if (inGear(e)) {
+        battleVar2->m2DD_currentActiveBattleMenu = CAN(e, C_ATTACK) ? M_GEAR_ATTACK : M_GEAR_CHI;
+    } else {
+        battleVar2->m2DD_currentActiveBattleMenu = CAN(e, C_ATTACK) ? M_ATTACK : M_CHI;
+    }
+    previousNewBattleInputButton[0] = previousNewBattleInputButton[1] = 0xFF;
+    battleVar2->m2F6_doublePressPending = 0;
+    /* A hidden selection stops updating the colour of an existing blink. */
+    updateCharacterBlinkingTask(0);
+    pcComTurnBegin(e);
+}
+
+static void giveBack(int e) {
+    T.on = 0;
+    T.bail = 3;
+    if (!battleVar2->m2E9_targetConfirmed) {
+        u8 target = attackInProgress() ? battleVar2->m2E8_currentTarget : battleVar2->m0_entityMenus[e].m3C_currentTarget;
+        /* Recreate the task with the selection visible, leaving the menus in place. */
+        updateCharacterBlinkingTask(0);
+        if (target <= 10) updateCharacterBlinkingTask(characterIdToTargetBitmask(target));
+    }
+}
+
+static void watchPlan(int e) {
+    if (++T.idle > WATCHDOG && !T.bail) {
+        giveUp(e, "the plan took too long");
+    }
+}
+
 /* battleHandleInput, with the frame's button from the pads (none but Start
  * in a COM's turn): the COM's. */
 u8 pcComBattleButton(u8 button) {
-    int e = T.entity;
+    int e;
+    int story;
 
-    if (!T.on || T.entity > 10 || button == B_OVER || button == B_PAUSE) {
+    if (!T.on && T.bail != 3) {
+        takeOver();
+    }
+    if (!T.on || T.entity > 10) {
+        return button;
+    }
+    e = T.entity;
+    story = storyTurn();
+    if (story) {
+        /* Count even a silent menu, a lost button or a Defend that never arrives. */
+        watchPlan(e);
+        if (T.idle >= 2 * WATCHDOG || pcPartyLead(e) != PC_LEAD_COMPUTER) {
+            giveBack(e);
+            return button;
+        }
+    }
+    if (button == B_OVER || button == B_PAUSE) {
         return button;
     }
     if (battleVar2->m2DB_turnEnded != 0 || battleVar2->m2DE_actionDone != 0) {
         return B_NONE;
     }
-    if (!T.planned) {
+    if (!T.planned && !T.bail) {
         if (!battleVar1->mCB_drawCommandRing) {
             return B_NONE; /* the command loop has not begun (the time bar's flight to the gauge) */
         }
@@ -1183,8 +1293,8 @@ u8 pcComBattleButton(u8 button) {
         }
         giveUp(e, "the target was refused");
     }
-    if (T.bail == 0 && ++T.idle > WATCHDOG) {
-        giveUp(e, "the plan took too long");
+    if (!story && !T.bail) {
+        watchPlan(e);
     }
     if (T.held != 0 && battleVar2->m2DD_currentActiveBattleMenu != T.held) {
         T.held = 0; /* the confirm was taken */

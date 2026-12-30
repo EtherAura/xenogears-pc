@@ -35,6 +35,7 @@ extern u8* rawFieldDialogBundle;
 extern s32 fieldMapNumber;
 extern u8* battleEventVarDialogueBundle;
 extern u8* worldmapFile1Buffer_1C;
+extern s32 worldmapFile1; /* initWorldMap's base + 1, the file that supplies worldmapFile1Buffer */
 
 int pcGameTextOn;
 
@@ -712,6 +713,16 @@ static struct {
     } src[SRC_COUNT];
 } fonts;
 
+/* gtFontUnpackJ2c changes only the lead-page offset (+6) in the header.
+ * The game keeps the packed glyphs, while gtImageFont returns 22-byte glyphs. */
+static int sameFontHeader(const GtImage* image, const u8* game, const uint8_t* disc, int size) {
+    if (disc == NULL || size < 14) return 0;
+    if (!memcmp(game, disc, 14)) return 1;
+    if (!gtImageJ2cChinese(image) || memcmp(game, disc, 6) || memcmp(game + 8, disc + 8, 6)) return 0;
+    int lead = rd16(game + 4), first = rd16(game + 12);
+    return pcFontPacked(lead, rd16(game + 6), first) && rd16(disc + 6) == (lead - first) * 22;
+}
+
 /* The font the game prints with: its own disc's (read from the image, which
  * gives its size; the game's copy in memory must be the same). Decided once,
  * when the game has its font: NULL before (a menu opened before it starts). */
@@ -722,7 +733,7 @@ static const GtFont* runningFont(void) {
         fonts.runningTried = 1;
         GtImage* r = retailImage(currentDisc());
         fonts.runningData = r ? gtImageFont(r, &fonts.runningSize) : NULL;
-        if (fonts.runningData == NULL || memcmp(game, fonts.runningData, 14) ||
+        if (!sameFontHeader(r, game, fonts.runningData, fonts.runningSize) ||
             !gtFontParse(fonts.runningData, fonts.runningSize, &fonts.running)) {
             fprintf(stderr, "gametext: the game's font is not its disc's: no text from elsewhere\n");
             free(fonts.runningData);
@@ -1695,28 +1706,37 @@ static void buildKnown(void) {
     }
 }
 
-/* Tables the game asked about, by fingerprint (its tables come and go on
- * the heap: a pointer says nothing; the fingerprint is cheap, 400 bytes). */
+/* Tables come and go on the heap. Use their fingerprint, and for the active
+ * place list also its file. Several maps can share even the whole kernel
+ * list while a pack or another disc gives each map different names. */
 #define SEEN 64
 static struct {
     uint64_t fingerprint;
-    int disc, known; /* index in known, -1 none */
+    int disc, worldFile, known; /* index in known, -1 none */
 } seen[SEEN];
 static int seenNext, seenUsed;
 
 static KnownTable* knownTable(const u8* table) {
     uint64_t fp = gtFingerprint(table, -1);
-    int disc = currentDisc();
+    int disc = currentDisc(), active = -1;
+    int worldFile = screenTable(&active) == table && active == SECOND_PLACE ? worldmapFile1 : 0;
     for (int i = 0; i < seenUsed; i++) {
-        if (seen[i].fingerprint == fp && seen[i].disc == disc) return seen[i].known >= 0 ? &known[seen[i].known] : NULL;
+        if (seen[i].fingerprint == fp && seen[i].disc == disc && seen[i].worldFile == worldFile)
+            return seen[i].known >= 0 ? &known[seen[i].known] : NULL;
     }
     buildKnown();
-    int found = -1;
+    int found = -1, place = -1;
     for (int i = 0; i < knownCount; i++) {
-        if (known[i].fingerprint == fp && (found < 0 || known[i].disc == disc)) found = i;
+        const KnownTable* k = &known[i];
+        if (k->fingerprint != fp) continue;
+        if (found < 0 || k->disc == disc) found = i;
+        if (worldFile > 0 && k->key.kind == GT_KIND_WORLD && k->key.file == worldFile &&
+            (place < 0 || k->disc == disc)) place = i;
     }
+    if (place >= 0) found = place;
     seen[seenNext].fingerprint = fp;
     seen[seenNext].disc = disc;
+    seen[seenNext].worldFile = worldFile;
     seen[seenNext].known = found;
     seenNext = (seenNext + 1) % SEEN;
     if (seenUsed < SEEN) seenUsed++;

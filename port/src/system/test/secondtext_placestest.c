@@ -156,11 +156,11 @@ static int battle(void) {
     CHECK(secondTextFind(found) && found->mark[0].right == 0);
     battle.mC9_dialog = 0;
     CHECK(!secondTextReady() && !secondTextOpen(view, 1));
-    secondTextPad(2);
+    secondTextPad(2, 0);
     battle.mC9_dialog = 1;
-    secondTextPad(2);
+    secondTextPad(2, 0);
     CHECK(!asked); /* already held */
-    secondTextPad(0);
+    secondTextPad(0, 0);
     return 0;
 }
 
@@ -207,8 +207,8 @@ static int places(void) {
     CHECK(secondTextFind(found) && found->line == INFO);
     unsigned others[] = {1, 0x80, 0x100}; /* L2, Square, Select */
     for (int i = 0; i < 3; i++) {
-        secondTextPad(others[i] | 2);
-        secondTextPad(0);
+        secondTextPad(others[i] | 2, 0);
+        secondTextPad(0, 0);
         CHECK(!asked);
     }
     online = 1;
@@ -224,17 +224,17 @@ static int places(void) {
     CHECK(!secondTextReady());
     photo = 0;
     /* Reverse with a place name up. Triangle or Square is the throttle. */
-    CHECK(!secondTextPad(0x10) && !secondTextPad(0x12) && !secondTextPad(0));
-    CHECK(!secondTextPad(0x80) && !secondTextPad(0x82) && !secondTextPad(0));
+    CHECK(!secondTextPad(0x10, 0) && !secondTextPad(0x12, 0) && !secondTextPad(0, 0));
+    CHECK(!secondTextPad(0x80, 0) && !secondTextPad(0x82, 0) && !secondTextPad(0, 0));
     CHECK(!asked);
-    secondTextPad(2);
-    secondTextPad(0);
+    secondTextPad(2, 0);
+    secondTextPad(0, 0);
     CHECK(asked == 1);
     screen = PC_WIDE_MENU;
     CHECK(!secondTextReady());
     screen = PC_WIDE_WORLDMAP;
     worldmapInfoDialogWindow.m10_flags = 0;
-    secondTextPad(2);
+    secondTextPad(2, 0);
     CHECK(asked == 1 && !secondTextReady());
     return 0;
 }

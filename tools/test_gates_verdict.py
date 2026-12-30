@@ -30,8 +30,8 @@ GATES = ROOT / "tools" / "gates.sh"
 TOOL = ROOT / "tools" / "gates_verdict.py"
 # A run with a line for every gate of the hold class that a full run always records.
 HOLD_GATES = ("ninja", "port-jp", "updater", "enhanced", "enhanced-jp", "both-engines-config-jp", "port-tests",
-              "both-engines", "state-compat", "state-untyped", "state-schema", "stateschema-c", "statevars",
-              "statevars-updater")
+              "port-tests-jp", "jp-fights", "both-engines", "state-compat", "state-sweep", "state-untyped",
+              "state-schema", "stateschema-c", "statevars", "statevars-updater", "windows-syntax")
 
 
 def summary(*rows: tuple[str, str, str], last: str | None = None) -> str:
@@ -103,9 +103,9 @@ class Verdicts(ToolCase):
     def test_each_kind_of_game_check_holds(self):
         for kind, gates in (
                 ("build", ("ninja", "configure", "configure-pie-jp", "port-jp", "updater", "enhanced", "enhanced-jp",
-                           "both-engines-config-jp", "android-compile", "four-part", "configure-four-part")),
-                ("game test", ("port-tests", "both-engines", "four-part-start")),
-                ("save state", ("state-compat", "state-compat-four-part", "state-untyped", "state-schema",
+                           "both-engines-config-jp", "android-compile", "windows-syntax", "four-part", "configure-four-part")),
+                ("game test", ("port-tests", "port-tests-jp", "jp-fights", "both-engines", "four-part-start")),
+                ("save state", ("state-compat", "state-compat-four-part", "state-sweep", "state-untyped", "state-schema",
                                 "stateschema-c", "statevars", "statevars-updater"))):
             for gate in gates:
                 with self.subTest(gate=gate):

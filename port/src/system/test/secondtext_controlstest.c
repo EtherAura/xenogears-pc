@@ -109,7 +109,7 @@ void displayPlace(int* x, int* y) { *x = *y = 0; }
 static unsigned live(unsigned buttons) {
     unsigned taken = photoPad(buttons);
     taken |= secondTextSwapPad(buttons & ~taken);
-    taken |= secondTextPad(buttons & ~taken);
+    taken |= secondTextPad(buttons & ~taken, 0);
     unsigned game = selectChordFilter(buttons);
     if (taken & 0x100) selectChordTaken();
     return game & ~taken;
@@ -260,21 +260,25 @@ int main(int argc, char** argv) {
 
     settingsSet("text_second", "other");
     enum { R2 = 2, L1 = 4, R1 = 8, SELECT = 0x100 };
+    settingsSet("text_second_button", "select+r2");
+    CHECK(!secondTextPad(SELECT | R2, SELECT | R2));
+    CHECK(!secondTextPad(SELECT | R2, 0) && !secondTextPad(R2, 0));
+    secondTextPad(0, 0);
     settingsSet("text_second_button", "L1");
-    secondTextPad(R2);
+    secondTextPad(R2, 0);
     CHECK(!requests);
-    secondTextPad(L1);
-    secondTextPad(L1);
+    secondTextPad(L1, 0);
+    secondTextPad(L1, 0);
     CHECK(requests == 1);
     settingsSet("text_second_button", "select + r1");
-    secondTextPad(SELECT);
+    secondTextPad(SELECT, 0);
     CHECK(requests == 1);
-    secondTextPad(SELECT | R1);
-    secondTextPad(R1);
-    secondTextPad(SELECT | R1);
+    secondTextPad(SELECT | R1, 0);
+    secondTextPad(R1, 0);
+    secondTextPad(SELECT | R1, 0);
     CHECK(requests == 3);
     /* Select in it is not the game's: neither in the chord nor as it is let go. Alone it still is, then. */
-    secondTextPad(0);
+    secondTextPad(0, 0);
     online = 1;
     CHECK(!secondTextHoldsSelect() && !secondTextSwapButton());
     CHECK(live(SELECT) == SELECT && live(SELECT | L1) == (SELECT | L1) && !live(0));
@@ -284,9 +288,9 @@ int main(int argc, char** argv) {
     CHECK(selectChordFilter(SELECT) == 0 && selectChordFilter(0) == SELECT);
     while (selectChordFilter(0)) {}
     settingsSet("text_second_button", "select");
-    CHECK(secondTextPad(SELECT) == SELECT && requests == 4 && selectChordFilter(SELECT) == 0);
+    CHECK(secondTextPad(SELECT, 0) == SELECT && requests == 4 && selectChordFilter(SELECT) == 0);
     selectChordTaken(); /* pad.c, for a press that was taken */
-    CHECK(selectChordFilter(0) == 0 && !secondTextPad(0));
+    CHECK(selectChordFilter(0) == 0 && !secondTextPad(0, 0));
     requests = 3;
     settingsSet("text_second", "");
     CHECK(!secondTextHoldsSelect() && selectChordFilter(SELECT) == SELECT && selectChordFilter(0) == 0);
@@ -297,15 +301,15 @@ int main(int argc, char** argv) {
     CHECK(secondTextKey(SDL_SCANCODE_G, SDL_KMOD_RCTRL | SDL_KMOD_LSHIFT) && requests == 4);
     settingsSet("text_second_button", "none");
     settingsSet("text_second_key", "none");
-    secondTextPad(R2);
-    secondTextPad(0);
+    secondTextPad(R2, 0);
+    secondTextPad(0, 0);
     CHECK(!secondTextKey(SDL_SCANCODE_T, 0) && requests == 4);
     settingsSet("text_second_button", "select+wrong");
     settingsSet("text_second_key", "Shift+wrong");
-    secondTextPad(SELECT | R2);
-    secondTextPad(0);
+    secondTextPad(SELECT | R2, 0);
+    secondTextPad(0, 0);
     CHECK(requests == 4 && !secondTextKey(SDL_SCANCODE_T, SDL_KMOD_SHIFT));
-    secondTextPad(R2);
+    secondTextPad(R2, 0);
     CHECK(requests == 5 && secondTextKey(SDL_SCANCODE_T, 0) && requests == 6);
     settingsSet("text_second_key", "wrong+G");
     CHECK(!secondTextKey(SDL_SCANCODE_G, 0) && secondTextKey(SDL_SCANCODE_T, 0));

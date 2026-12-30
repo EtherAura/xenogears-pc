@@ -3332,6 +3332,7 @@ static int hiDirectSet(VkImageView view, VkImageView depthView) {
 }
 
 static int recycleCapture(VkImage* image, VkDeviceMemory* memory, VkImageView* view);
+static void destroyReplacedCanvas(VkImage* image, VkDeviceMemory* memory, VkImageView* view);
 
 /* A canvas replaced without idling the device (growth or Auto resize):
  * each frame context's set names it until that context records again, and
@@ -3344,7 +3345,7 @@ static void hiFrameDone(int frame) {
         if (!vk.hiRetired[i].pending) {
             if (vk.recycleWide && !closingDevice() &&
                 recycleCapture(&vk.hiRetired[i].image, &vk.hiRetired[i].memory, &vk.hiRetired[i].view)) continue;
-            destroyImage(&vk.hiRetired[i].image, &vk.hiRetired[i].memory, &vk.hiRetired[i].view);
+            destroyReplacedCanvas(&vk.hiRetired[i].image, &vk.hiRetired[i].memory, &vk.hiRetired[i].view);
         }
     }
     for (int i = 0; i < (int)(sizeof(vk.direct.retired) / sizeof(vk.direct.retired[0])); i++) {
@@ -7612,7 +7613,7 @@ static void hiReplicate(int target, int srcKind, VRect r, int sx, int sy) {
 #define WIDE_PAGE_CHUNK 64
 #define WIDE_CAPTURE_LOCAL_COLUMNS 64
 enum {WIDE_PAGE_UNBOUND, WIDE_PAGE_BOUND, WIDE_PAGE_PENDING_LOCAL, WIDE_PAGE_PENDING_SYSTEM};
-static struct {
+static struct WidePages {
     VkImage image;
     VkDeviceMemory *chunks, *coldChunks;
     unsigned char *pages;
@@ -7620,20 +7621,28 @@ static struct {
     unsigned typeBits;
     VkDeviceSize alignment;
     int cols, pageW, pageH;
-} widePages;
+} widePages, rescalePages;
 
-static void freeWidePages(void) {
-    for (unsigned i = 0; i < widePages.chunkCount; i++) vkFreeMemory(vk.device, widePages.chunks[i], NULL);
-    for (unsigned i = 0; i < widePages.coldChunkCount; i++) vkFreeMemory(vk.device, widePages.coldChunks[i], NULL);
-    free(widePages.coldChunks);
-    free(widePages.chunks);
-    free(widePages.pages);
-    memset(&widePages, 0, sizeof(widePages));
+static void freeWidePages(struct WidePages* p) {
+    for (unsigned i = 0; i < p->chunkCount; i++) vkFreeMemory(vk.device, p->chunks[i], NULL);
+    for (unsigned i = 0; i < p->coldChunkCount; i++) vkFreeMemory(vk.device, p->coldChunks[i], NULL);
+    free(p->coldChunks);
+    free(p->chunks);
+    free(p->pages);
+    memset(p, 0, sizeof(*p));
+}
+
+/* The sparse source owns its bindings until the rescale finishes, or until
+ * an allocation retry abandons the copy before it has been recorded. */
+static void destroyReplacedCanvas(VkImage* image, VkDeviceMemory* memory, VkImageView* view) {
+    int sparse = *image && *image == rescalePages.image;
+    destroyImage(image, memory, view);
+    if (sparse) freeWidePages(&rescalePages);
 }
 
 static void destroyHiWide(void) {
     destroyImage(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView);
-    freeWidePages();
+    freeWidePages(&widePages);
 }
 
 /* Bind only new pages. Flush earlier accesses before updating the sparse
@@ -7794,7 +7803,7 @@ static int sparseWideImage(int columns, VkImage *image, VkImageView *view) {
         }
     }
     vkDestroyImage(vk.device, *image, NULL);
-    freeWidePages();
+    freeWidePages(&widePages);
     return 0;
 }
 
@@ -8221,7 +8230,7 @@ int deviceHeapPercent(VkDeviceSize extra) {
     VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
     VkPhysicalDeviceMemoryProperties2 props = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &budget};
     vkGetPhysicalDeviceMemoryProperties2(vk.physical, &props);
-    int worst = 0;
+    int worst = -1;
     for (uint32_t i = 0; i < props.memoryProperties.memoryHeapCount; i++) {
         if (!(props.memoryProperties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) || budget.heapBudget[i] == 0) continue;
         int p = (int)((budget.heapUsage[i] + extra) * 100 / budget.heapBudget[i]);
@@ -8265,11 +8274,43 @@ static void hiColdSpare(void) {
  * The StoreImage slots are separate: both are needed at the same scale,
  * before the first stash copy, regardless of any wide canvas resize. */
 static ImageJob spareAhead, stashAhead, vramAhead, wideAhead;
-static int resizeAhead;
+static int resizeAhead, resizeRows; /* the scale being prepared, and the rows of its wide copy */
 
 static int hiInitialWidth(void) {
     int ww = (vk.wideExtent + 63) & ~63;
     return ww > WIDE_W ? WIDE_W : ww;
+}
+
+/* The rows that fit into the wide copy's first image at scale n. */
+static int hiSplitRows(int n) {
+    int rows = hiMaxDimension() / n;
+    return rows >= WIDE_H ? WIDE_H : rows / WIDE_SLOT_H * WIDE_SLOT_H;
+}
+
+/* The rows that a new wide copy at scale n starts with: the frame buffers',
+ * and with a pack's pictures in it those of the captures that the game still
+ * draws. The picture behind an open menu is one, and is captured only once.
+ * On tight VRAM they stay behind and come from the native picture. */
+static int hiInitialRows(int n) {
+    if (n <= 0 || !vk.hiWide || (widePages.image && n != 1) || !vk.hiPack) return VRAM_H;
+    int rows = vk.hiWideRecentH > vk.hiWideLastH ? vk.hiWideRecentH : vk.hiWideLastH, fit = hiSplitRows(n);
+    if (rows > vk.hiWideH) rows = vk.hiWideH;
+    rows = (rows + 63) & ~63;
+    if (rows > fit) rows = fit;
+    return rows > VRAM_H ? rows : VRAM_H;
+}
+
+/* The old images stay live while we make the new ones. A prepared set
+ * already counts towards heap usage. Without a budget, keep the native
+ * captures and leave the ordinary frame buffers to the allocation retry. */
+static VkDeviceSize hiResizeBytes(int n, int rows) {
+    return (VkDeviceSize)n * n * 4 *
+        (VRAM_W * VRAM_H + hiInitialWidth() * rows + HI_STASH_W * HI_STASH_SLOTS * HI_STASH_H);
+}
+
+static int hiResizeFits(VkDeviceSize extra) {
+    int fill = deviceHeapPercent(extra);
+    return fill >= 0 && fill < HI_TRIM_HEAP_PERCENT;
 }
 
 static void cancelResize(void) {
@@ -8288,14 +8329,12 @@ void gvkHiPrepareScale(int n) {
     if (n < 2 || vk.hiN < 2 || n == vk.hiN || !gvkDeviceDiscrete() || vk.safeLevel ||
         vk.hiVramSystem || vk.hiWideSystem || vramAhead.thread || stashAhead.thread ||
         envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM") || hiScaleAllowed(n) != n) return;
-    int ww = hiInitialWidth();
-    VkDeviceSize bytes = (VkDeviceSize)n * n * 4 *
-        ((VRAM_W + ww) * VRAM_H + HI_STASH_W * HI_STASH_SLOTS * HI_STASH_H);
-    int fill = deviceHeapPercent(bytes);
-    if (fill < 0 || fill >= HI_TRIM_HEAP_PERCENT) return;
+    int ww = hiInitialWidth(), rows = hiInitialRows(n);
+    if (!hiResizeFits(hiResizeBytes(n, rows))) return;
     resizeAhead = n;
+    resizeRows = rows;
     imageJobStartMemory(&vramAhead, "resize canvas", VRAM_W * n, VRAM_H * n, 0);
-    imageJobStartMemory(&wideAhead, "resize wide", ww * n, VRAM_H * n, 0);
+    imageJobStartMemory(&wideAhead, "resize wide", ww * n, rows * n, 0);
     imageJobStart(&stashAhead, "resize stash", HI_STASH_W * n, HI_STASH_SLOTS * HI_STASH_H * n);
 }
 
@@ -9129,14 +9168,14 @@ static void bindHiSource(VkDescriptorSet set, VkImageView view) {
  * queue order. A previous resize must have retired (including its
  * source descriptors). Split, sparse and trimmed images use the full
  * teardown, as do partial allocations and changes of width. */
-static int resizeReady(int n) {
+static int resizeReady(int n, int rows) {
     if (!resizeAhead || resizeAhead != n || vk.hiSetsStale || widePages.image ||
-        vk.hiWideCold || vk.hiWideTail || vk.hiWideSpare || spareAhead.thread) return 0;
+        vk.hiWideCold || vk.hiWideTail || vk.hiWideSpare || spareAhead.thread || rows != resizeRows) return 0;
     for (int i = 0; i < (int)SDL_arraysize(vk.hiRetired); ++i)
         if (vk.hiRetired[i].image) return 0;
     int ww = hiInitialWidth();
     return imageJobReady(&vramAhead, VRAM_W * n, VRAM_H * n) &&
-           (!ww || imageJobReady(&wideAhead, ww * n, VRAM_H * n)) &&
+           (!ww || imageJobReady(&wideAhead, ww * n, resizeRows * n)) &&
            imageJobReady(&stashAhead, HI_STASH_W * n, HI_STASH_SLOTS * HI_STASH_H * n);
 }
 
@@ -9145,13 +9184,25 @@ static int hiConfigure(int n, int color) {
     int oldColor = vk.hiColor;
     if (vk.hiColor != color) gvkHiEffectReset();
     vk.hiColor = color;
-    if (vk.device == VK_NULL_HANDLE || n == vk.hiN) {
-        return vk.hiN;
+    if (vk.device == VK_NULL_HANDLE) return vk.hiN;
+    uint64_t pack = n > 0 ? textureVisiblePack() : 0;
+    if (n > 0 && vk.hiPack && vk.hiPack != pack) {
+        /* A pack was hidden, removed or replaced. Even during Auto's settling
+         * interval a menu may still be reading its one-time capture. */
+        cancelResize();
+        hiresForgetDetail();
+        vk.hiWideRecentH = vk.hiWideLastH = 0;
+        if (n == vk.hiN) {
+            vramFlushCpuWrites((VRect){0, 0, VRAM_W - 1, VRAM_H - 1});
+            gvkWidePictureReset();
+            gvkHiRefill();
+        }
     }
+    vk.hiPack = pack;
+    if (n == vk.hiN) return vk.hiN;
     /* Auto remains at zero during blank startup frames. Only a real
      * scale choice can invalidate the prepared images. */
-    if (resizeAhead && (n != resizeAhead || deviceHeapPercent(0) >= HI_TRIM_HEAP_PERCENT))
-        cancelResize();
+    if (resizeAhead && n != resizeAhead) cancelResize();
     if (vramAhead.thread && vramAhead.w != VRAM_W * n) imageJobCancel(&vramAhead);
     if (stashAhead.thread && stashAhead.w != HI_STASH_W * n) imageJobCancel(&stashAhead);
     int oldN = vk.hiN;
@@ -9160,7 +9211,16 @@ static int hiConfigure(int n, int color) {
     vramFlushCpuWrites((VRect){0,0,VRAM_W-1,VRAM_H-1});
     gvkGpuTimeReset();
     gvkHiEffectReset();
-    int queued = resizeReady(n);
+    int rows = hiInitialRows(n);
+    int queued = resizeReady(n, rows);
+    if (resizeAhead && !hiResizeFits(0)) {
+        cancelResize();
+        queued = 0;
+    }
+    if (!queued && rows > VRAM_H) {
+        cancelResize(); /* do not count a partial set twice */
+        if (!hiResizeFits(hiResizeBytes(n, rows))) rows = VRAM_H;
+    }
     if (queued) {
         /* The scratch images are sized on demand. Leave them and their
          * descriptors intact while the old frame finishes. */
@@ -9174,17 +9234,19 @@ static int hiConfigure(int n, int color) {
         vk.hiEffectW=vk.hiEffectH=0;
     }
     vk.direct.priorityRefused = 0;
-    /* Keep the previous hi-res VRAM (and non-sparse wide target) while changing
+    /* Keep the previous hi-res VRAM and wide target while changing
      * between scales > 1 when it has drawn detail, so static HD screens (e.g.
      * boot logo during Auto's initial scale settle or window resize) resample
-     * smoothly instead of snapping back to 1x replicated pixels. On tight VRAM,
-     * drop them and retry. */
+     * smoothly instead of snapping back to 1x replicated pixels. With a pack's
+     * pictures in it, do so from and to a copy at 1x too: VRAM holds the game's
+     * own, which would show until both frame buffers are drawn again. On tight
+     * VRAM, drop them and retry. */
     VkImage oldHiVram = VK_NULL_HANDLE, oldHiWide = VK_NULL_HANDLE;
     VkDeviceMemory oldHiVramMemory = VK_NULL_HANDLE, oldHiWideMemory = VK_NULL_HANDLE;
     VkImageView oldHiVramView = VK_NULL_HANDLE, oldHiWideView = VK_NULL_HANDLE;
     int oldWideW = 0, oldWideH = 0;
-    int keepHi = oldN > 1 && n > 1 && oldColor == color && vk.hiVram != VK_NULL_HANDLE &&
-                 hiresHasDetail((VRect){0, 0, VRAM_W - 1, VRAM_H - 1});
+    int keepHi = ((oldN > 1 && n > 1) || (oldN > 0 && n > 0 && pack)) && oldColor == color &&
+                 vk.hiVram != VK_NULL_HANDLE && hiresHasDetail((VRect){0, 0, VRAM_W - 1, VRAM_H - 1});
     if (keepHi) {
         oldHiVram = vk.hiVram;
         oldHiVramMemory = vk.hiVramMemory;
@@ -9199,7 +9261,17 @@ static int hiConfigure(int n, int color) {
     }
     if (!queued) destroyImage(&vk.widePicture, &vk.widePictureMemory, &vk.widePictureView);
     gvkWidePictureReset();
-    if (keepHi && vk.hiWide != VK_NULL_HANDLE && !widePages.image && vk.hiWideW > 0 && vk.hiWideH > 0) {
+    /* A state can restore zero columns while a frame still refers to the old
+     * wide image. With no destination it retires with that frame. */
+    if (keepHi && hiInitialWidth() && vk.hiWide && vk.hiWideW > 0 && vk.hiWideH > 0 &&
+        (!widePages.image || (n == 1 && hiResizeFits(hiResizeBytes(n, rows))))) {
+        if (widePages.image) {
+            /* Only the small 1x destination. Reuse the existing bindings, including
+             * strict zero reads from untouched pages. Both creating a sparse image
+             * and replacing one wait for all older frames, so one source suffices. */
+            rescalePages = widePages;
+            widePages = (struct WidePages){0};
+        }
         oldHiWide = vk.hiWide;
         oldHiWideMemory = vk.hiWideMemory;
         oldHiWideView = vk.hiWideView;
@@ -9239,8 +9311,8 @@ static int hiConfigure(int n, int color) {
     if (n > 0) {
         /* Both halves fit wherever the 1024-wide VRAM does. Keep every
          * capture in one image so its coordinates and readbacks stay exact. */
-        int rows = hiMaxDimension() / n;
-        vk.hiWideSplit = rows >= WIDE_H ? WIDE_H : rows / WIDE_SLOT_H * WIDE_SLOT_H;
+        vk.hiWideSplit = hiSplitRows(n);
+        if (!queued && oldHiWide == VK_NULL_HANDLE) rows = VRAM_H; /* nothing to take along */
         int ww = hiInitialWidth();
         int ok = 0;
         for (int attempt = 0; attempt < 2; attempt++) {
@@ -9278,10 +9350,17 @@ static int hiConfigure(int n, int color) {
             vk.hiVramSystem = narrow == 2;
             int made = !ww;
             if (ww && narrow) {
-                made = imageJobTake(&wideAhead, ww * n, VRAM_H * n, &vk.hiWide, &vk.hiWideMemory, &vk.hiWideView);
+                made = imageJobTake(&wideAhead, ww * n, rows * n, &vk.hiWide, &vk.hiWideMemory, &vk.hiWideView);
                 if (!made) {
                     cancelResize();
-                    made = createNativeImage32(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView, ww * n, VRAM_H * n);
+                    /* A pack can keep both old images live through 1x. Release them and
+                     * retry locally before falling back to a system-backed wide target. */
+                    if (pack && oldHiVram) {
+                        if (!envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM"))
+                            made = createImage32(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView, ww * n, rows * n);
+                    } else {
+                        made = createNativeImage32(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView, ww * n, rows * n);
+                    }
                 }
             }
             vk.hiWideSystem = made == 2;
@@ -9296,16 +9375,17 @@ static int hiConfigure(int n, int color) {
             destroyImage(&vk.hiStash, &vk.hiStashMemory, &vk.hiStashView);
             if (oldHiVram == VK_NULL_HANDLE && oldHiWide == VK_NULL_HANDLE) break;
             destroyImage(&oldHiVram, &oldHiVramMemory, &oldHiVramView);
-            destroyImage(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
+            destroyReplacedCanvas(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
+            rows = VRAM_H;
         }
         if (!ok) {
             gpuLog("hires: no room for the copy at %dx; upscaling off", n);
             destroyImage(&oldHiVram, &oldHiVramMemory, &oldHiVramView);
-            destroyImage(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
+            destroyReplacedCanvas(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
             n = 0;
         } else {
             vk.hiWideW = vk.hiWide != VK_NULL_HANDLE ? ww : 0;
-            vk.hiWideH = vk.hiWideW ? VRAM_H : 0;
+            vk.hiWideH = vk.hiWideW ? rows : 0;
         }
     }
     vk.hiN = n;
@@ -9358,8 +9438,8 @@ static int hiConfigure(int n, int color) {
                 }
             }
         }
-        /* RESCALE overwrites its entire rectangle, including the flags. */
-        if (vk.hiWideW > 0 && (oldWideW < vk.hiWideW || oldWideH < vk.hiWideH)) {
+        /* RESCALE covers the old rectangle only if its source survived the allocation retry. */
+        if (vk.hiWideW > 0 && (!oldHiWide || oldWideW < vk.hiWideW || oldWideH < vk.hiWideH)) {
             hiReplicate(1, 1, (VRect){0, 0, vk.hiWideW - 1, vk.hiWideH - 1}, 0, 0);
         }
         if (oldHiVram != VK_NULL_HANDLE) {
@@ -9370,6 +9450,9 @@ static int hiConfigure(int n, int color) {
             if (vk.hiWide != VK_NULL_HANDLE && vk.hiWideW > 0 && vk.hiWideH > 0) {
                 int rw = oldWideW < vk.hiWideW ? oldWideW : vk.hiWideW;
                 int rh = oldWideH < vk.hiWideH ? oldWideH : vk.hiWideH;
+                /* A second resize can come before the next draw. Count the
+                 * captures just copied as used in this new trim window. */
+                if (rh > VRAM_H) vk.hiWideRecentH = rh;
                 bindHiSource(vk.rescaleSet[1], oldHiWideView);
                 HiUtilConstants u = {0};
                 u.n = n;
@@ -9381,12 +9464,12 @@ static int hiConfigure(int n, int color) {
                 hiUtil(&u, 0, 0, rw * n, rh * n);
                 hiRetire(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
             } else {
-                destroyImage(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
+                destroyReplacedCanvas(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
             }
         }
     } else {
         destroyImage(&oldHiVram, &oldHiVramMemory, &oldHiVramView);
-        destroyImage(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
+        destroyReplacedCanvas(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
     }
     double mb = ((double)VRAM_W * VRAM_H + (double)HI_STASH_W * HI_STASH_SLOTS * HI_STASH_H +
                  (double)vk.hiWideW * vk.hiWideH) * n * n * 4 / 1048576.0;
@@ -13640,7 +13723,7 @@ void gvkShutdown(void) {
     destroyImage(&vk.hiWideCold,&vk.hiWideColdMemory,&vk.hiWideColdView);
     releasePreparedImages();
     hiSpareFree();
-    vk.hiWideColdW=vk.hiWideColdH=vk.hiWideColdY=vk.hiWideRecentH=vk.hiWideTrimClock=0;
+    vk.hiWideColdW=vk.hiWideColdH=vk.hiWideColdY=vk.hiWideRecentH=vk.hiWideLastH=vk.hiWideTrimClock=0;
     vk.hiWideColdPxW=vk.hiWideColdPxH=vk.hiWideSpareW=vk.hiWideSpareH=0;
     hiFrameDone(-1); /* canvases retired during growth or trimming */
     vk.hiWideQuiet=vk.hiWideQuietH=vk.hiWideKept=0;

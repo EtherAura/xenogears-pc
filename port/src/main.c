@@ -35,9 +35,12 @@
 #include "cd/verify.h"
 #include "cd/cd.h"
 #include "cd/regional.h"
+#include "extras/bestiary_data.h"
+#include "extras/finds.h"
 #include "system/gamedata.h"
 #include "system/ps1state.h"
 #include "system/ps1start.h"
+#include "system/loadsave.h"
 #include "system/gametext.h"
 #include "system/env.h"
 #include "system/cores.h"
@@ -462,6 +465,59 @@ static void noticeCrash(void) {
     }
 }
 
+/* Use a reader of our own, whichever image the game starts on. */
+static void dumpFinds(void) {
+    const char* path = envTextOf(SDL_getenv("XG_FINDS_DUMP"));
+    if (!path) return;
+    XgDisc* disc = NULL;
+    for (int i = 0; i < 2; i++) {
+        const char* image = cdSwapPath(i);
+        if (!image) continue;
+        disc = xgDiscOpen(image, NULL);
+        if (disc && xgDiscNumber(disc) == 1) break;
+        xgDiscClose(disc);
+        disc = NULL;
+    }
+    if (!disc) {
+        fprintf(stderr, "finds: no readable Disc 1\n");
+        return;
+    }
+    XgFindsScan* scan = xgFindsBegin(disc);
+    int done;
+    do {
+        done = xgFindsStep(scan, 32);
+    } while (done == 0);
+    FILE* out = done > 0 ? fopen(path, "w") : NULL;
+    if (done < 0) {
+        fprintf(stderr, "finds: scan failed\n");
+    } else if (!out) {
+        fprintf(stderr, "finds: cannot open %s\n", path);
+    } else {
+        for (int i = 0; i < xgFindsCount(scan); i++) {
+            const XgFind* f = xgFindsGet(scan, i);
+            fprintf(out, "%s room=%d room2=%d actor=%d mark=%d.%d", f->kind == XG_FIND_CHEST ? "chest" : "gift",
+                    f->room, f->room2, f->actor, f->variable, f->bit);
+            for (int j = 0; j < f->itemCount; j++) {
+                int item = f->items[j];
+                char name[128];
+                xgBeastItemName(disc, item >> 8, item & 255, name, sizeof(name));
+                for (char* p = name; *p; p++) if (*p == '\n' || *p == '\r') *p = ' ';
+                fprintf(out, " item=%04X %s", item, name);
+            }
+            fputc('\n', out);
+        }
+        for (int i = 0; i < xgFindsUncertain(scan); i++) {
+            const XgFindUncertain* u = xgFindsUncertainGet(scan, i);
+            fprintf(out, "uncertain room=%d actor=%d pc=%04X 8C variable=%d\n", u->room, u->actor, u->pc, u->variable);
+        }
+        fprintf(out, "finds=%d uncertain=%d\n", xgFindsCount(scan), xgFindsUncertain(scan));
+        int error = ferror(out);
+        if (fclose(out) || error) fprintf(stderr, "finds: error writing %s\n", path);
+    }
+    xgFindsFree(scan);
+    xgDiscClose(disc);
+}
+
 #ifdef XG_SHARED_LIBRARY
 /* A shared-library build (port/CMakeLists.txt XG_SHARED): the launcher
  * (port/src/launcher) calls this, the library's only export. */
@@ -834,7 +890,7 @@ int main(int argc, char** argv) {
             return mainEnd(0);
         }
     }
-    if (extras || setup || ps1) portStartPrepare(); /* the pre-game settings also open Extras */
+    if (loadSaveEnv() || extras || setup || ps1) portStartPrepare(); /* the pre-game settings also open Extras */
     startNotesPost(!netplay && !extras && state == NULL && !ps1);
     uiAchievementsInit();
     achievementsStartup();
@@ -866,6 +922,7 @@ int main(int argc, char** argv) {
     if (texturePackLibraries()) {
         gpuPackPrepare(); /* and their GPU cache and upload room */
     }
+    dumpFinds();
     uiPrepare(); /* the touch pad's first picture's set-up now, not in that vblank */
     gpuPrepareSceneMsaa();
     fprintf(stderr, "xenogears: entering kernelMain\n");

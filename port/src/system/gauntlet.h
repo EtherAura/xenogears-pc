@@ -46,6 +46,7 @@
  */
 
 #include "card/heroes.h"
+#include "extras/bestiary_data.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -92,8 +93,13 @@ int xgGauntletScanResult(XgGauntletScan* s, PcGauntletBoss** out);
 void xgGauntletScanFree(XgGauntletScan* s);
 /* A gameState name (the game's text) as UTF-8, for the running version. */
 int xgGauntletName(const unsigned char* text, int size, char* out, int outSize);
+/* A single battle from the same discs. Remove scene actors while the event
+ * flag is still set, then let pcGauntletAlone prepare the remaining fight. */
+void xgGauntletDropActors(unsigned char config[0x20], int disc, const XgBeast* beasts, int count);
+int xgGauntletFieldMusic(XgDisc* disc, int field, int config); /* the theme before this battle, -1 none */
 
 /* ---- the platform (gauntlet.c) ---- */
+void pcGauntletAlone(unsigned char config[0x20]);
 void pcGauntletKey(const PcGauntletBoss* b, char* out, int size); /* "D-FFF-C" */
 int pcGauntletPresetOf(const char* name);       /* -1 unknown */
 const char* pcGauntletPresetName(int preset);   /* settings value */

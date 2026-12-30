@@ -71,6 +71,9 @@
 #               ld64 955.13 (tools/darwin_link.py; the linker from
 #               tools/build_ld64.sh), and its checks short of running it:
 #               skipped without that linker
+#   windows-syntax  the Windows release's port/src files with MinGW, both engines,
+#               without linking. With --changed, the changed sources and users of
+#               changed headers. Skipped without the cross compiler or its dependencies.
 #   state-schema the canonical states' schema (tools/state_schema.py, xg-htn.60) of the
 #               build with debug information $XG_SCHEMA_BUILD (default build/pc/schema,
 #               cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo; read as it is, not rebuilt): its
@@ -98,6 +101,8 @@
 #               build/pc/gates-jp, configured on first use like the US one):
 #               tools/pc_link.py with the JP symbol files and layouts, which the
 #               US build never runs; skipped when an explicit one is missing
+#   port-tests-jp the same port tests in the Japanese build, with separate logs
+#               and scratch. --only port-tests selects both releases.
 #   payload-jp  the payload gate on that JP executable
 #   updater     the US executable with the update check (-DXG_UPDATER=ON:
 #               port/src/update, ui/updates.cpp), which no other build has
@@ -121,6 +126,10 @@
 #               build/pc/gates-enhanced-jp, configured on first use like the US one): it
 #               links; skipped when an explicit one is missing
 #   payload-enhanced-jp  the payload gate on that executable
+#   jp-fights   Japanese Disc 1 on both builds above: attack on foot and in Gears, including
+#               Yamikei, Yang Power and Yin Power. With Extras, each party member's first Deathblow
+#               and Ether in the Attack viewer. Headless Vulkan (a software driver works).
+#               Skipped without the disc image or when an explicit build is missing.
 #   both-engines the executable a release hands out (-DXG_ENGINE=both: one xenogears with
 #               both engines), in $XG_BOTH_BUILD (default build/pc/gates-both, configured
 #               on first use like the US one): it links, and started headless on the
@@ -186,6 +195,12 @@
 #               four-part did not pass, the executable is not position-independent or it has no
 #               state schema. --only 'state-*' also selects this gate and its build, even with
 #               --no-tests
+#   state-sweep translated dialogue after a restart (tools/state_sweep.py). Save, restart at
+#               another address, load and compare 600 vblanks with the other release's text,
+#               a generated text pack and optional settings. Compare pictures while printing
+#               and holding the second language too. Needs both releases' discs, no release
+#               history. --changed runs the sample on US Original, otherwise on all four builds.
+#               XG_STATE_SWEEP=all runs every scene in each set on all four (overnight).
 #   state-untyped pointers no annotation types (tools/state_untyped.py, xg-ety3): each corpus
 #               case (tools/state_corpus.py's) saved twice by each of the state gates' builds,
 #               each run at an address of its own (--aslr: the shift is the difference of the
@@ -579,15 +594,18 @@ state_compat_args() {
 
 # pie_builds: the state gates' builds (PIE_BUILD, PIE_BUILD_ENHANCED, PIE_BUILD_JP, PIE_BUILD_JP_ENHANCED) made
 # ready for the state gates that run: none where nothing is randomised (kernel.randomize_va_space 0, setarch -R:
-# statecheck.py randomisation_off), where both skip, and none for state-compat alone without release corpora
+# statecheck.py randomisation_off), where all skip, and none for state-compat alone without release corpora
 # ($corpora).
 pie_builds() {
     pie_skip=$(state_aslr) || return 0
-    if want state-untyped || state_corpora > /dev/null; then
+    if want state-untyped || { want state-compat && state_corpora > /dev/null; } ||
+            { want state-sweep && [ -z "${sweep_skip:-}" ] && [ "${sweep_one:-}" != 1 ]; }; then
         pie_build "" "$PIE_BUILD" -DXG_VERSION=US
         pie_build -enhanced "$PIE_BUILD_ENHANCED" -DXG_VERSION=US -DXG_ENGINE=enhanced
         pie_build -jp "$PIE_BUILD_JP" -DXG_VERSION=JP
         pie_build -jp-enhanced "$PIE_BUILD_JP_ENHANCED" -DXG_VERSION=JP -DXG_ENGINE=enhanced
+    elif want state-sweep && [ -z "${sweep_skip:-}" ]; then
+        pie_build "" "$PIE_BUILD" -DXG_VERSION=US
     fi
 }
 
@@ -665,6 +683,7 @@ done
 # there makes them stale, and only that run would see it.
 gate darwin-plans "$PY" tools/darwin_plans.py check
 gate darwin-link "$PY" tools/darwin_link.py
+gate windows-syntax "$PY" -B tools/windows_syntax.py "${changed[@]}"
 # The release's code fingerprints a modified disc is compared with (port/src/system/modsig.c, xg-mrj.4.9):
 # what the extracted modules give, where they are.
 if [ -f disc/us/main.exe ] && [ -f disc/jp/main.exe ]; then
@@ -764,13 +783,23 @@ fi
 
 # The JP executable: pc_link with the JP symbol files and layouts (only a JP
 # build runs it), then its payload.
-if [ "$TESTS" = 1 ] && [ -z "${XG_TEST_BUILD_JP:-}" ] && want port-jp payload-jp tailcheck tool-tests; then
+jp_linked=0
+if [ "$TESTS" = 1 ] && [ -z "${XG_TEST_BUILD_JP:-}" ] && want port-jp payload-jp port-tests-jp tailcheck tool-tests jp-fights; then
     configure_default configure-jp "$TEST_BUILD_JP" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=JP -DXG_EXTRAS=ON
 fi
-if [ "$TESTS" = 1 ] && [ -f "$TEST_BUILD_JP/CMakeCache.txt" ] && want port-jp payload-jp; then
+if [ "$TESTS" = 1 ] && want port-tests-jp; then
+    if [ -f "$TEST_BUILD_JP/CMakeCache.txt" ]; then
+        gate port-tests-jp env XG_PORT_TESTS_OUT="${XG_PORT_TESTS_OUT:-$OUT/port_tests}-jp" \
+            "$PY" tools/port_tests.py --build "$TEST_BUILD_JP" "${changed[@]}"
+    else
+        skip port-tests-jp "$(no_build "$TEST_BUILD_JP" -jp)"
+    fi
+fi
+if [ "$TESTS" = 1 ] && [ -f "$TEST_BUILD_JP/CMakeCache.txt" ] && want port-jp payload-jp jp-fights; then
     locked "$TEST_BUILD_JP" cmake --build "$TEST_BUILD_JP" --target xenogears > "$OUT/port-jp.txt" 2>&1
     st=$?
     if [ "$st" = 0 ]; then
+        jp_linked=1
         record port-jp 0 "JP executable linked in ${TEST_BUILD_JP#"$ROOT"/}"
         gate payload-jp "$PY" tools/payloadcheck.py --build "$TEST_BUILD_JP"
     else
@@ -833,15 +862,17 @@ fi
 
 # The JP Enhanced engine: engine/'s VERSION_JP code, which no other build compiles. It links, then the
 # payload gate on it.
-if [ "$TESTS" = 1 ] && [ -z "${XG_ENHANCED_BUILD_JP:-}" ] && want enhanced-jp payload-enhanced-jp; then
+enhanced_jp_linked=0
+if [ "$TESTS" = 1 ] && [ -z "${XG_ENHANCED_BUILD_JP:-}" ] && want enhanced-jp payload-enhanced-jp jp-fights; then
     configure_default configure-enhanced-jp "$ENHANCED_BUILD_JP" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=JP \
         -DXG_EXTRAS=ON -DXG_ENGINE=enhanced
 fi
-if [ "$TESTS" = 1 ] && [ -f "$ENHANCED_BUILD_JP/CMakeCache.txt" ] && want enhanced-jp payload-enhanced-jp; then
+if [ "$TESTS" = 1 ] && [ -f "$ENHANCED_BUILD_JP/CMakeCache.txt" ] && want enhanced-jp payload-enhanced-jp jp-fights; then
     if ! grep -q '^XG_ENGINE:STRING=enhanced$' "$ENHANCED_BUILD_JP/CMakeCache.txt" ||
         ! grep -q '^XG_VERSION:STRING=JP$' "$ENHANCED_BUILD_JP/CMakeCache.txt"; then
         record enhanced-jp 1 "$ENHANCED_BUILD_JP is not configured with -DXG_VERSION=JP -DXG_ENGINE=enhanced"
     elif locked "$ENHANCED_BUILD_JP" cmake --build "$ENHANCED_BUILD_JP" --target xenogears > "$OUT/enhanced-jp.txt" 2>&1; then
+        enhanced_jp_linked=1
         record enhanced-jp 0 "Enhanced JP executable linked in ${ENHANCED_BUILD_JP#"$ROOT"/}"
         gate payload-enhanced-jp "$PY" tools/payloadcheck.py --build "$ENHANCED_BUILD_JP" \
             --exe "$ENHANCED_BUILD_JP/xenogears-enhanced"
@@ -852,6 +883,15 @@ if [ "$TESTS" = 1 ] && [ -f "$ENHANCED_BUILD_JP/CMakeCache.txt" ] && want enhanc
     fi
 elif [ "$TESTS" = 1 ]; then
     skip enhanced-jp "$(no_build "$ENHANCED_BUILD_JP" -enhanced-jp)"
+fi
+
+# Never play a previous build left in the folder after a failed link.
+if [ "$TESTS" = 1 ] && want jp-fights; then
+    if [ "$jp_linked" = 1 ] && [ "$enhanced_jp_linked" = 1 ]; then
+        gate jp-fights "$PY" tools/check_jp_fights.py "$TEST_BUILD_JP" "$ENHANCED_BUILD_JP" --work "$OUT/jp-fights"
+    else
+        skip jp-fights "needs both Japanese builds (port-jp and enhanced-jp)"
+    fi
 fi
 
 # The executable a release hands out (-DXG_ENGINE=both: one xenogears with both engines, the Enhanced built
@@ -990,7 +1030,20 @@ PIE_BUILD_JP_ENHANCED=build/pc/gates-pie-jp-enhanced
 pie_ready=()
 pie_skip=""
 pie_fail=""
-if [ "$TESTS" = 1 ] && want state-compat state-untyped; then
+sweep_skip=""
+sweep_one=0
+if [ "$TESTS" = 1 ] && want state-sweep; then
+    if [[ $OSTYPE = linux* && ! -d /dev/dri && -z ${XG_VK_DEVICE:-}${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-} ]]; then
+        sweep_skip="no graphics device (set XG_VK_DEVICE to select one)"
+    elif ! "$PY" -c 'import sys
+from pathlib import Path
+from tools.xgrun import DISCS
+sys.exit(not all(Path(p).is_file() for p in DISCS.values()))'; then
+        sweep_skip="needs disc 1 and 2 of both releases"
+    fi
+    if [ -n "${CHANGED:-}" ] && [ "${XG_STATE_SWEEP:-}" != all ]; then sweep_one=1; fi
+fi
+if [ "$TESTS" = 1 ] && want state-compat state-untyped state-sweep; then
     pie_builds
 fi
 
@@ -1015,6 +1068,21 @@ if [ "$TESTS" = 1 ] && want state-compat; then
     else
         state_compat_args state-compat "${compat_new[@]}"
         gate state-compat "$PY" tools/state_compat.py "${compat_args[@]}"
+    fi
+fi
+
+# These same-build cases need no history. In particular the generated packs
+# and their paths never become part of an older release's obligations.
+if [ "$TESTS" = 1 ] && want state-sweep; then
+    if [ -n "$sweep_skip" ]; then
+        skip state-sweep "$sweep_skip"
+    elif pie_unready state-sweep; then
+        :
+    else
+        sweep_args=("${pie_ready[@]}")
+        [ "$sweep_one" = 1 ] && sweep_args=("$PIE_BUILD")
+        [ "${XG_STATE_SWEEP:-}" = all ] && sweep_args+=(--full)
+        gate state-sweep "$PY" tools/state_sweep.py "${sweep_args[@]}" --work "$OUT/state-sweep"
     fi
 fi
 

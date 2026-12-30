@@ -33,6 +33,7 @@ import state_compat  # noqa: E402
 import state_corpus as cs  # noqa: E402
 import state_platform_gate as sp  # noqa: E402
 import state_runtime as sr  # noqa: E402
+import state_sweep as sweep  # noqa: E402
 
 BOTH = ["original", "enhanced"]  # an executable record's "engines" when its executable holds both
 
@@ -944,9 +945,17 @@ class CacheTest(TestCase):
                                        io.StringIO(json.dumps([{"tag_name": self.TAG, "draft": True},
                                                                {"tag_name": "v2027.01.100", "draft": False}]))]):
             self.assertEqual(cs.ReleaseCache().published_tags(), {f"v2027.01.{i}" for i in range(101)})
-        with patch.object(cs.urllib.request, "urlopen", side_effect=OSError("network unavailable")):
-            with self.assertRaisesRegex(cs.CorpusError, "cannot verify published save-state history"):
-                cs.ReleaseCache().published_tags()
+        one = json.dumps([{"tag_name": self.TAG, "draft": False}])
+        for tries, answers, asked in ((3, [OSError("no answer")] * 3, 3), (1, [OSError("no answer")], 1),
+                                      (3, [OSError("no answer"), io.StringIO("{"), io.StringIO(one)], 3)):
+            with (self.subTest(tries=tries), patch.object(cs.time, "sleep") as pause,
+                  patch.object(cs.urllib.request, "urlopen", side_effect=answers) as ask):
+                if isinstance(answers[-1], OSError):
+                    with self.assertRaisesRegex(cs.CorpusError, "cannot verify published save-state history"):
+                        cs.ReleaseCache().published_tags(tries)
+                else:
+                    self.assertEqual(cs.ReleaseCache().published_tags(tries), {self.TAG})
+                self.assertEqual((ask.call_count, pause.call_count), (asked, asked - 1))
 
     def assets(self, root: Path, sum_text: str | None = "good", digest: str | None = "good") -> Path:
         name = cs.tarball_name(self.TAG)
@@ -3176,6 +3185,19 @@ class GateTest(TestCase):
             self.assertIn("no backward loads", fwd_only.sampled)
             self.assertEqual(len(fwd_only.loads), 11)
 
+    def test_a_withdrawn_release_does_not_count(self):
+        """Its corpus can still be there. It must not stand in for the newest release that players have."""
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            releases = [f"v2026.12.{i}" for i in range(4)]
+            for release in releases:
+                write_corpus(root / "corpora", release, {"us-original": ("aa" * 16, self.ROTATION_CASES)})
+            for public in (releases[:3], releases):
+                r, loads = self.night(root, backward_recent=1, published=set(public))
+                self.assertTrue(r.passed, r.line())
+                self.assertEqual(r.earlier, public)
+                self.assertEqual({release for way, release, _ in loads if way == "backward"}, {public[-1]})
+
     def test_bounds_cli_validation(self):
         for bad in (("--max-older", "-1"), ("--backward-recent", "-2"),
                     ("--forward-only", "--backward-recent", "1"),
@@ -4796,6 +4818,32 @@ class KeptExecutablesTest(TestCase):
             self.assertIn(missing, said)
             self.assertEqual(self.made, [])
 
+    def test_production_gate_counts_only_public_releases(self):
+        with TemporaryDirectory() as t:
+            root, public = Path(t), {cs.FIRST_CANONICAL_RELEASE}
+            self.tarball(root / "assets" / self.TAG, "us")
+            jp = self.tarball(root / "local", "jp")
+            for tag in (*public, "v2026.12.02.1"):
+                write_corpus(root / "corpora", tag, {c: ("aa" * 16, ["field"]) for c in cs.RELEASE_CONFIGS})
+            with patch.object(cs.ReleaseCache, "published_tags", return_value=public):
+                code, said = self.release(root, "--build", str(jp), gate_passes=True, rehearsal=False)
+            self.assertEqual(code, 0, said)
+            self.assertEqual(self.gate.call_args.kwargs["published"], public)
+
+    def test_production_gate_takes_a_list_of_the_public_releases(self):
+        """The run before the tag has one list for all its checks: GitHub is not asked for another one in between."""
+        with TemporaryDirectory() as t:
+            root, public = Path(t), {cs.FIRST_CANONICAL_RELEASE}
+            self.tarball(root / "assets" / self.TAG, "us")
+            jp = self.tarball(root / "local", "jp")
+            write_corpus(root / "corpora", cs.FIRST_CANONICAL_RELEASE, {c: ("aa" * 16, ["field"]) for c in cs.RELEASE_CONFIGS})
+            (root / "public.json").write_text(json.dumps(sorted(public)))
+            with patch.object(cs.ReleaseCache, "published_tags", side_effect=AssertionError("asked again")):
+                code, said = self.release(root, "--build", str(jp), "--published", str(root / "public.json"), gate_passes=True,
+                                          rehearsal=False)
+            self.assertEqual(code, 0, said)
+            self.assertEqual(self.gate.call_args.kwargs["published"], public)
+
     def test_what_a_build_given_must_be(self):
         with TemporaryDirectory() as t:
             root = Path(t)
@@ -5099,6 +5147,90 @@ class ReleaseTest(TestCase):
             self.assertTrue(cs.portable_off(exe))
             exe.write_bytes(b"\x7fELF ... slots that other builds load ...")
             self.assertFalse(cs.portable_off(exe))
+
+
+class SweepTest(TestCase):
+    def test_repeat_only_named_cases(self):
+        us, jp = [cs.Build(region, engine, Path("game"), Path("schema"))
+                  for region, engine in (("us", "original"), ("jp", "enhanced"))]
+        with (TemporaryDirectory() as t, patch.object(cs, "resolve_builds", return_value=[us, jp]),
+              patch.object(cs, "disc_path", return_value=Path(__file__)),
+              patch.object(sweep.sc, "randomisation_off", return_value=""),
+              patch.object(sweep.sc, "position_independent", return_value=True),
+              patch.object(cs.Build, "image_id"), patch.object(sweep.Randomised, "problems", return_value=[]),
+              patch.object(sweep, "make_pack") as pack, patch.object(sweep, "replay", return_value="ok") as play,
+              patch.object(sweep, "second_language", return_value="ok") as second,
+              contextlib.redirect_stdout(io.StringIO()) as log, contextlib.redirect_stderr(io.StringIO()) as errors):
+            argv = ["state_sweep.py", "build", "--work", t, "--jobs", "1", "--case", "pack/us-original/f240",
+                    "--case", "second/jp-enhanced", "--case", "pack/us-original/f240"]
+            with patch.object(sys, "argv", argv + ["--case", "other/jp-enhanced/no-such-case"]):
+                self.assertEqual(sweep.main(), 1)
+            self.assertIn("unknown sweep case: other/jp-enhanced/no-such-case", errors.getvalue())
+            with patch.object(sys, "argv", argv):
+                self.assertEqual(sweep.main(), 0)
+            self.assertEqual([c.args[0] for c in pack.call_args_list], [us])
+            self.assertEqual([c.args[0] for c in second.call_args_list], [jp])
+            play.assert_called_once()
+            build, case, profile, *_ = play.call_args.args
+            self.assertEqual((build, case.id, profile), (us, "f240", "pack"))
+            self.assertIn("ok   pack/us-original/f240:", log.getvalue())
+            self.assertIn("ok   second/jp-enhanced:", log.getvalue())
+            self.assertIn("2/2 after restart", log.getvalue())
+
+    def test_text_sources_and_controls(self):
+        for region, other in (("us", "jp"), ("jp", "us")):
+            for profile, source in (("other", "other"), ("pack", f"pack:swap-{region}")):
+                env = sweep.settings(profile, region, Path("packs"), None)
+                for key in ("DIALOGUE", "NAMES", "BATTLE", "MENUS"):
+                    self.assertEqual(env[f"XG_TEXT_{key}"], source)
+                self.assertEqual(env["XG_TEXT_SECOND"], "disc")
+                for d in "12":
+                    self.assertEqual(env[f"XG_TEXT_OTHER_DISC{d}"], str(cs.disc_path(other, d)))
+            extras = sweep.settings("extras", region, Path("packs"), None)
+            self.assertNotIn("XG_TEXT_DIALOGUE", extras)
+            self.assertEqual(extras["XG_REWIND"], "1")
+            self.assertEqual("XG_JAPANESE_DISC2" in extras, region == "us")
+            self.assertEqual({c.id for c in cs.find_cases(sweep.SAMPLE["other"], region)},
+                             {"f4", "f406", "f423", "f389", "b-foot"})
+
+    def test_pack_preserves_commands_and_window_headers(self):
+        def export(out, image, quit_at, env):
+            folder = Path(env["XG_PACK_DIR"]) / "test"
+            put(folder / "pack.ini", "name=Test\nrelease=US\n")
+            put(folder / "field.txt", "# Same\n@@ field/1/4/2 w=12 h=3\n<name 0> said <wait>あ\n")
+            put(out / "port.log", "gametext: export done: 1 text\n")
+            return 0
+
+        with TemporaryDirectory() as t:
+            work = Path(t)
+            sweep.make_pack(SimpleNamespace(region="us", play=export), work, None)
+            pack = work / "packs/swap-us"
+            self.assertEqual((pack / "field.txt").read_text(),
+                             "# Same\n@@ field/1/4/2 w=12 h=3\n<name 0> seod <wait>い\n")
+            self.assertEqual((pack / "pack.ini").read_text(), "name=swap-us\nrelease=US\n")
+
+    def test_slot_needs_the_requested_text(self):
+        slot = Path("slot1.xgs")
+        with patch.object(sweep.sc, "read_state", return_value=({"vblank": 753}, b"")), \
+             patch.object(sweep.sc, "chunks") as chunks:
+            chunks.return_value = [("gametext.bytes", 0, 0), ("gametextlines.entries", 0, 0)]
+            with self.assertRaisesRegex(cs.CorpusError, "no translated text"):
+                sweep.text_slot(slot, "pack")
+            chunks.return_value = [("gametext.bytes", 0, 61), ("gametextlines.entries", 61, 0)]
+            self.assertEqual(sweep.text_slot(slot, "pack"), 753)
+            with self.assertRaisesRegex(cs.CorpusError, "unexpected saved lines"):
+                sweep.text_slot(slot, "other")
+
+    def test_raw_load_cannot_pass(self):
+        with patch.object(cs, "make_case", return_value={"verified": {"how": "raw"}}) as make:
+            with self.assertRaisesRegex(cs.CorpusError, "loaded raw"):
+                sweep.replay(cs.Build("us", "original", Path("game"), None),
+                             cs.find_cases(["f4"], "us")[0], "other", Path("work"), None)
+            case = make.call_args.args[1]
+            self.assertEqual(case.boot_env()["XG_FIELD"], "4")
+            self.assertNotIn("XG_FIELD", case.reader_env())
+            self.assertEqual(case.reader_env()["XG_TEXT_DIALOGUE"], "other")
+            self.assertTrue(make.call_args.kwargs["verify"])
 
 
 class CasesTest(TestCase):

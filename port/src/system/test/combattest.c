@@ -919,8 +919,10 @@ sBattleMechaInitData* battleLoadDataVar2 = &nativeMechaInitData;
 void batteLoaderPhase1_1(void);
 #endif
 
-/* Mirror stats and logging are inactive. */
-int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
+/* Only the formation cases put party members on the second side. */
+static int mirrorParty, partyRules;
+int pcVersusMirrorSlot(int entity) { return mirrorParty && entity >= 3 && entity < 6; }
+int pcVersusPartyRules(int entity) { return partyRules && pcVersusMirrorSlot(entity); }
 sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) {
     (void)entity;
     (void)gear;
@@ -3134,6 +3136,37 @@ static int formationRelease(void) {
     CHECK(formationRowIs(ENEMY_GEAR, 0, 0));
     CHECK(formationRowIs(PARTY, 1, 1));
     CHECK(formationRowIs(ENEMY, 1, 1));
+
+    /* In older matches, or for enemies, a knockout still frees the place. */
+    enum { MONSTERS, LEGACY_PARTY, EQUAL_PARTY };
+    for (int mode = MONSTERS; mode <= EQUAL_PARTY; mode++) {
+        mirrorParty = mode != MONSTERS;
+        partyRules = mode != LEGACY_PARTY;
+        int reserve = mirrorParty && partyRules;
+        for (int slot = 3; slot <= 5; slot++) {
+            loadFormation(ROSTER_STORY, 3, -1);
+            CHECK(formationRowIs(ENEMY, 3, 7));
+            CHECK(knockOutMonster(slot) == 0);
+            CHECK(formationRowIs(ENEMY, reserve ? 3 : 2, reserve ? 7 : (7 ^ (1 << (slot - 3)))));
+            if (reserve && slot == 3) {
+                battleEntities.m0_entities[slot].m0_base.m7C_statusFlags[0] &= ~0x8000;
+                battleBssBlock.mA38_performAttackSub3_var0 = 0;
+                CHECK(knockOutMonster(slot) == 0);
+                CHECK(formationRowIs(ENEMY, 3, 7));
+            }
+        }
+        loadFormation(ROSTER_STORY, 3, 4);
+        CHECK(formationRowIs(ENEMY_GEAR, 1, 1));
+        CHECK(knockOutMonster(4) == 0);
+        CHECK(battleEntities.m0_entities[4].mA4_gear.m7C_statusFlags & 0x8000);
+        CHECK(formationRowIs(ENEMY_GEAR, reserve, reserve));
+        CHECK(formationRowIs(ENEMY, 2, 3));
+    }
+    loadFormation(ROSTER_STORY, 4, -1);
+    CHECK(formationRowIs(ENEMY, 4, 15));
+    CHECK(knockOutMonster(6) == 0);
+    CHECK(formationRowIs(ENEMY, 3, 7));
+    mirrorParty = partyRules = 0;
     return 0;
 }
 

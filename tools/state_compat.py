@@ -272,7 +272,7 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         keep: bool = False, quiet: bool = False, out=sys.stdout, full: int = -1,
         reader_for: Callable[[str, dict, Path], cs.Build] | None = None, *, history: str = "all",
         max_older: int = 0, backward_recent: int = -1, rotate: tuple[int, int] | None = None,
-        max_sampled: int = 0, now: datetime.datetime | None = None) -> Result:
+        max_sampled: int = 0, now: datetime.datetime | None = None, published: set[str] | None = None) -> Result:
     """The gate. new_builds: configuration -> state_corpus.Build of the new side; new_corpus: its corpus (made
     in work when None and the backward direction is asked). sample: cases per release, configuration and
     direction (0: all); with full >= 0 only the releases between the first canonical one and the full most
@@ -282,7 +282,8 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
     of that part (rotation_part) get every case too, beside those of full; it takes a sample for the others, and
     leaves none out, so no max_older. max_sampled: with rotate, at most M of those others are sampled, the ones
     backward_recent asks for first and then by turns (sampling_order), and the rest not loaded (0: every one is
-    sampled). now: the time that says which night it is, for max_sampled (the clock's when None)."""
+    sampled). now: the time that says which night it is, for max_sampled (the clock's when None). published:
+    only these releases count (a withdrawn one can still have its corpus)."""
     t0 = time.monotonic()
     result = Result(corpora_root)
     scoped = history != "all"
@@ -308,7 +309,7 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         if 0 < max_sampled <= asked_beyond_full(backward_recent if "backward" in directions else 0, full):
             raise cs.CorpusError("max_sampled must be more than the releases backward_recent asks for beside those "
                                  "of full")
-        everything = cs.corpora(corpora_root)
+        everything = [(d, m) for d, m in cs.corpora(corpora_root) if published is None or m["release"] in published]
         if scoped:
             if (history not in ("latest", "representative") or new_release or set(directions) != {"forward", "backward"}
                     or max_older > 0 or backward_recent >= 0):

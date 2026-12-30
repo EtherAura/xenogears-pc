@@ -24,10 +24,10 @@
  *     the first, at its level (system/gauntlet.c pcGauntletFitParty). They
  *     keep the share of HP, EP, Gear HP and fuel that the last fight and the
  *     recovery left them.
- *   - battle_boot: the next fight starts from the state before the run with
- *     what is carried (the HP, EP, Gear HP and fuel as the battle left them,
- *     with the recovery; the items, never more of one than before the run);
- *     the run's end puts everything back and returns to the field or the
+ *   - battle_boot starts the next fight from the state before the run with
+ *     HP, EP, Gear HP and fuel after recovery, the rounds left in each gun
+ *     and the remaining items (never more of one than before the run).
+ *     The run's end puts everything back and returns to the field or the
  *     world map (mode 1 or 3 by D_8006F94E, as after a battle). Nothing is
  *     won: EXP, gold, drops and learning go with the state they were added to.
  */
@@ -46,12 +46,11 @@ extern u8 battleInitVar1;
 extern u16 D_8006F94E;
 void pcGauntletCarry(GameState* g, const GameState* now, s32 recovery, u32 knockedOut);
 int pcGauntletFitParty(int fight);
-int pcGauntletFightLevel(int fight);
 
 /* port/src/system/gauntlet.h's recoveries */
 enum { RECOVER_FULL, RECOVER_NONE, RECOVER_25, RECOVER_50, RECOVER_REVIVE };
 enum { AFTER_NONE, AFTER_CHAIN, AFTER_END };
-enum { BATTLE_SKIP_RESULTS = 0x08, BATTLE_FORCED_GEAR_PARTY = 0x10, BATTLE_STORY_EVENT = 0x20 };
+enum { BATTLE_SKIP_RESULTS = 0x08 };
 enum { TRANSITION_SHATTER = 0, TRANSITION_WAVE = 2 };
 
 static GameState origin;
@@ -159,19 +158,10 @@ void pcGauntletBattleSetup(void) {
     if (config < 0 || config >= (s32)(sizeof(battleConfigs) / sizeof(sBattleConfig))) {
         return;
     }
-    sBattleConfig* encounter = (sBattleConfig*)(battleConfigs + config * sizeof(*encounter));
-    if (encounter->m0_battleId == 11 && (encounter->m1_flags & BATTLE_STORY_EVENT) &&
-        encounter->m3_eventDataIndex == 4 && encounter->m4_entityIds[4] == 0x80) {
-        /* The story's Rankar has 99999 HP and three scene actors, including
-         * Elly. Use the same set's 800-HP combat record for the standalone fight. */
-        encounter->m4_entityIds[4] = 0x84;
-        for (i = 5; i <= 7; ++i) encounter->m4_entityIds[i] = 0xFF;
-    }
-    /* Load the selected party through its usual on-foot/Gear flags, without
-     * the story's substitute Gear party or its opening and ending scenes. */
-    encounter->m1_flags &= ~(BATTLE_FORCED_GEAR_PARTY | BATTLE_STORY_EVENT);
+    u8* encounter = battleConfigs + config * sizeof(sBattleConfig);
+    pcGauntletAlone(encounter);
     /* Skip the rewards window and its fade while keeping the party updates. */
-    encounter->m1_flags |= BATTLE_SKIP_RESULTS;
+    encounter[1] |= BATTLE_SKIP_RESULTS;
     /* Shatter the opening menu; between battles, Gear fights use the wave. */
     battleTransitionEffect = fight > 0 && gear ? TRANSITION_WAVE : TRANSITION_SHATTER;
     for (i = 0; i < 3; i++) {
@@ -273,6 +263,8 @@ void pcGauntletCarry(GameState* g, const GameState* now, s32 recovery, u32 knock
     carryItems(g->m1F90_inventory0Counts, g->m2026_inventory0Ids, now->m1F90_inventory0Counts, now->m2026_inventory0Ids, 150);
     carryItems(g->m20BC_inventory3Counts, g->m2120_inventory3Ids, now->m20BC_inventory3Counts, now->m2120_inventory3Ids, 100);
     carryItems(g->m2184_inventory4Counts, g->m221A_inventory4Ids, now->m2184_inventory4Counts, now->m221A_inventory4Ids, 150);
+    /* Reloading from a spare box can leave a gun with more rounds than it started with. */
+    __builtin_memcpy(g->m22B8_ammoCounts, now->m22B8_ammoCounts, sizeof g->m22B8_ammoCounts);
     for (i = 0; i < 11; i++) {
         GameStateCharacter* c = &g->m26C_party[i];
         max = c->m4E_MaxHP;
@@ -315,10 +307,6 @@ int pcGauntletBattleEnd(void) {
         __builtin_memcpy(&last, &gameState, sizeof(last));
         __builtin_memcpy(&gameState, &origin, sizeof(gameState));
         pcGauntletCarry(&gameState, &last, pcGauntletRecovery(), knocked);
-        if (pcGauntletFightLevel(pcGauntletCurrent())) {
-            /* keepUsed needs the rounds left in each gun when fitting the next party. */
-            __builtin_memcpy(gameState.m22B8_ammoCounts, last.m22B8_ammoCounts, sizeof gameState.m22B8_ammoCounts);
-        }
         restoreOrigin();
         pcGauntletNext();
         return 2;

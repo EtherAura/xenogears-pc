@@ -15,6 +15,7 @@ s32 worldmapUpdatePlayerControls(sWorldmapStateEntry* player);
 s32 worldmapUpdatePlayerGearsControls(sWorldmapStateEntry* player);
 
 /* Movement is neutral in every case. */
+s32 pcWorldWalkAngle(u16 held, s32 yaw, s32 direction) { abort(); }
 s32 getAngleCos(s32 angle) { abort(); }
 s32 getAngleSin(s32 angle) { abort(); }
 

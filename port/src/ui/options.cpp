@@ -1242,7 +1242,7 @@ std::vector<Spec>& table() {
                       "and online play uses the original. Off: the original, hold the button to run.")});
     add("equip_pages", N_("Page through equipment"), [](int) { return pcGameplayEquipPagesSetting(); },
         [](int, int v) { pcGameplaySetEquipPages(v); }, 0).inSimple()
-        .describe({N_("On the Equip screens, L1 and R1 move a page at a time through the open list, as in the item list. "
+        .describe({N_("On the Equip screens and in shops, L1 and R1 move a page at a time through a list, as in the item list. "
                       "Off: the original, one line at a time.")});
     add("menu_comfort", N_("Comfort buttons"), [](int) { return pcGameplayMenuComfort(); },
         [](int, int v) { pcGameplaySetMenuComfort(v); }, 0).inSimple()
@@ -1736,7 +1736,7 @@ std::vector<Spec>& table() {
             return s.on != 0 ? 1 : 0;
         },
         [](int, int v) { rewindSetOn(v); }, 0)
-        .describe({N_("Hold R (F10 when R plays a button) or Select+L2 on a gamepad to go back; let go to play on "
+        .describe({N_("Hold R (End when R plays a button) or Select+L2 on a gamepad to go back; let go to play on "
                       "from there.")});
     static const char* const secondNames[] = {"10 s", "30 s", "60 s", "120 s"};
     static const int secondValues[] = {10, 30, 60, 120};

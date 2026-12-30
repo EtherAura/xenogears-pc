@@ -24,6 +24,7 @@ u16 newPadButtonForField, newPadButtonForField2, newPadButtonForDialogs, newPadB
 static int pad2, pending, sound;
 int pcVersusMirrorPad2(void) { return pad2 == 1; }
 int pcVersusEnemyItemPad2(void) { return pad2 == 2; }
+int pcPartyTurnPad2(void) { return 0; }
 int pcComTurnOn(void) { return 0; }
 u8 pcComBattleButton(u8 b) { return b; }
 s32 isControllerConnected(s32 port) { return 1; }

@@ -144,6 +144,12 @@ void secondWindowShow(const void* rgba, int w, int h) {
     redraw();
 }
 
+static bool SDLCALL mainCloseToQuit(void* data, SDL_Event* e) {
+    const SDL_WindowID* id = data;
+    if (e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e->window.windowID == *id) e->type = SDL_EVENT_QUIT;
+    return true;
+}
+
 int secondWindowEvent(SDL_Event* e) {
     if (e->type == SDL_EVENT_DISPLAY_ADDED || e->type == SDL_EVENT_DISPLAY_REMOVED) {
         displaysChanged = 1;
@@ -162,14 +168,18 @@ int secondWindowEvent(SDL_Event* e) {
         e->type == SDL_EVENT_WINDOW_FOCUS_GAINED || e->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
         return 0; /* Focus still drives rumble and touch. */
     }
-    if (e->window.windowID != SDL_GetWindowID(window)) {
-        /* SDL only sends QUIT for the last window. */
-        if (e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-            SDL_Window* main = presentWindow();
-            if (main && e->window.windowID == SDL_GetWindowID(main)) e->type = SDL_EVENT_QUIT;
+    int second = e->window.windowID == SDL_GetWindowID(window);
+    if (e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+        /* SDL only sends QUIT for the last window. Before closing the second,
+         * translate any main close already queued while both were open. */
+        SDL_Window* main = presentWindow();
+        if (main) {
+            SDL_WindowID id = SDL_GetWindowID(main);
+            if (second) SDL_FilterEvents(mainCloseToQuit, &id);
+            else mainCloseToQuit(&id, e);
         }
-        return 0;
     }
+    if (!second) return 0;
     switch (e->type) {
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
         secondWindowClose();

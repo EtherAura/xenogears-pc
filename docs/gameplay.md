@@ -2,50 +2,56 @@ English | [日本語](gameplay-ja.md)
 
 # Gameplay
 
-The boss camera fix is on by default. Other gameplay options default to the original values.
+**Boss camera fix** starts on. Presets can change the defaults below.
+**F1 > Hotkeys** lists your active shortcuts.
 
-![F1 > Gameplay](img/gameplay-menu.png)
+![F1 > Gameplay > Speed](img/gameplay-menu.png)
 
 ## Battle speed
 
 ![The same battle at 1x and 4x](img/clip-battle-speed.webp)
 
-The same battle at 1x and 4x. Turns, damage and random rolls are the same,
-only sooner; music keeps its tempo. Menus, target selection and dialogue
-stay at 1x. F1 > Gameplay > Speed > Battle speed: Off, 1x, 2x, 4x.
+**F1 > Gameplay > Speed > Battle speed** starts **Off**. Choose **1x**,
+**2x** or **4x** to enable the shortcut. At 4x the same turns, damage
+and rolls come sooner. Music keeps its tempo. Menus, targeting, dialogue
+and the start of each attack name stay at 1x.
 
 ![Battle speed stepped to 2x](img/gameplay.png)
 
-In a battle, Tab (or Select + R2) steps 1x, 2x, 4x, with a note in the corner.
-Space toggles Battle speed and Field speed together.
+Tab or Select + R2 cycles through 1x, 2x and 4x in battle. Random battles
+use your saved speed. Story and boss fights start at 1x and a change with
+Tab or Select + R2 lasts only for that fight. Space switches Battle speed
+and Field speed off together or restores their last fast speeds (2x at
+first). Online play stays at 1x.
 
 ## Battles
 
-![F1 > Battles](img/gameplay-menu-battles.png)
+![F1 > Battles > Difficulty](img/gameplay-menu-battles.png)
 
-F1 > Battles. **Difficulty** sets Normal or Hard, Retry lost battles and, in
-Advanced settings, a multiplier for each enemy stat (25% to 400%).
-**Encounters and rewards** sets Random encounters and multipliers for EXP and
-gold, random and story battles apart (0% to 1000%). **In battle** holds Enemy
-info, Turn order, Turns shown, Deathblow learning, Deathblow hints,
+Under **F1 > Battles**, **Difficulty** offers Normal, Hard and Retry lost
+battles. In Advanced settings you can adjust six enemy stats (25% to 400%
+on top of Normal or Hard). Changes apply to the next fight.
+**Encounters and rewards** sets the random encounter rate and EXP and gold
+(0% to 1000%, separately for random and story fights in Advanced settings).
+**In battle** includes Enemy info, Turn order, Deathblow learning and hints,
 Uninterrupted combos and Disable battle flashes.
 
-The **Enhanced** presets (Normal, Hard and both Undub versions) set random
-encounters to 25% of the original rate. Each random battle gives four times
-the EXP and gold. Story and boss battles keep their original rewards.
-Each attack gives four times the usual Deathblow practice in every battle.
-Enemy HP appears only after you have defeated that type of enemy.
+**Enhanced (Normal Mode)**, **Enhanced (Hard Mode)** and their Undub
+versions set random encounters to 25% and random battle EXP and gold to
+400%. Story and boss rewards stay at 100%. Normal attacks give four times
+the usual Deathblow practice. These presets enable Retry lost battles
+and set Enemy info to **HP once beaten**.
 
 ![Enemy info at Normal and Hard](img/gameplay-enemy-info.png)
 
 With **Enemy info** on, tap Select alone to show or hide enemy names, HP
 and statuses at the bottom center of the battle in up to two columns.
-Hidden enemies stay off the list. When you target a single enemy, only
-that enemy appears. With **HP once beaten**, HP stays hidden until you've
+Hidden and defeated enemies stay off the list. When you target a single
+enemy, only that enemy appears. With **HP once beaten**, HP stays hidden until you've
 beaten that kind of enemy. Here is the same enemy at Normal and at Hard.
 F1 > Battles > In battle > Enemy info
 (Off, Always, HP once beaten) and F1 > Battles > Difficulty > Difficulty
-(Normal, Hard).
+(Normal, Hard). Versus matches use **Opponent's HP and EP** instead.
 
 ![The purple frame in the column on the right marks the enemy under the arrow](img/gameplay-turn-order.png)
 
@@ -79,28 +85,28 @@ F1 > Battles > Encounters and rewards > EXP from random battles.
 
 ![Retry or Game over](img/gameplay-retry.webp)
 
-Retry lost battles: fight again from the battle's start, with the items, HP
-and Gears you had. F1 > Battles > Difficulty > Retry lost battles.
+**F1 > Battles > Difficulty > Retry lost battles** lets you retry a fight
+that would end your game, with the items, HP and Gears you started with.
+You can change Difficulty before choosing Retry. Scripted losses still happen.
 
 Random encounters: a slider from 0% (off) to 400% (100% is the original rate).
 Story battles still happen. F1 > Battles > Encounters and rewards > Random
 encounters.
 
-Cheats, each off by default: Invincible party (no damage on foot or in a
-Gear, and no status knocks anyone out), Infinite EP and Infinite Gear fuel
-(full in every battle, and nothing uses them up), Items not used up (in
-battle and from the menu) and One-hit kills (in random battles or in all
-battles). Story battles you are meant to lose stay as they are, and no cheat
-applies in a versus match. Online, both players use the host's.
-F1 > Battles > Cheats.
+**F1 > Battles > Cheats**. All start off. **Invincible party** prevents
+damage and knockouts on foot and in Gears. **One-hit kills** defeats an
+enemy with a damaging hit in random or all battles. These two leave
+scripted defeats alone. **Infinite EP** and **Infinite Gear fuel** keep
+both full in battle. **Items not used up** also works in the menu.
+Versus matches disable cheats even when the host has them on.
 
 ## Changing discs
 
-The game asks for Disc 2 at the end of Disc 1, and for the other disc when
-you load a save made on it. The port puts the other disc in by itself. It
-looks beside the disc you started with: in its folder, the folder above it,
-and the folders in that. It reads what is on each image, so file names do not
-matter. A `.pbp` that holds both discs gives the other disc itself.
+With **Automatic disc swap** on (the default), the game inserts Disc 2
+at the end of Disc 1 and switches discs when a save needs it. A two-disc
+`.pbp` supplies both. On desktop the game also looks beside your starting
+image, one folder up and in that folder's subfolders. It checks the disc
+contents and region, so the file names can differ.
 
 If none is there, a box over the game's insert-disc screen asks for it:
 **Choose its image...** picks the `.cue`, `.bin`, `.iso`, `.chd` or `.pbp`, and **Search a folder...**
@@ -108,25 +114,20 @@ looks through a folder. The disc goes in at once and is used again at the next
 start. **Not now** leaves the game waiting: F1 > System > Discs and BIOS sets
 the image later, and F2 swaps discs while the game asks for one. On Android,
 the other disc is found in the disc folder; if it is not there, **Choose its
-image...** opens the system's file picker: choose the disc's `.bin`, `.iso`, `.chd` or `.pbp`.
+image...** opens the system's file picker: choose the disc's `.bin`, `.iso`, `.img`, `.chd` or `.pbp`.
 
 ## Memory cards
 
-The port uses raw 128 KB PlayStation memory card images (`.mcd`, `.mcr`, `.mc`,
-`.srm`): the same format as DuckStation, Mednafen/Beetle PSX, PCSX-Redux and
-original hardware dumps. Saves are compatible both ways — a card or save made in
-the port loads back in an emulator or on a PlayStation (rename `.mcd` to `.mcr`
-if another tool expects it). US builds use US saves (`BASLUS-00664...`) and
-Japanese builds use Japanese saves (`BISLPS-01160...`).
+Use raw 128 KB PlayStation memory card images (`.mcd`, `.mcr`, `.mc`,
+`.srm`). Match your saves to the discs you play, US (`BASLUS-00664...`)
+or Japanese (`BISLPS-01160...`).
 
-Default cards are `card1.mcd` and `card2.mcd` in `~/.local/share/xenogears/`
-(Windows: `%APPDATA%\xenogears\`). F1 > Memory cards swaps the image in
-either slot while the game is paused, lists saves on the card, imports and
-exports single saves (`.mcs`, plus import of 54-byte header saves such as
-Xploder/Action Replay), and restores from the last ten automatic backups kept
-beside each image (`<image>.backups/`). Container formats with extra headers
-(`.gme`, `.vmp`, `.psv`) need to be converted to a raw 128 KB image or `.mcs`
-first.
+The default cards are `card1.mcd` and `card2.mcd` in your save folder.
+**F1 > Memory cards** lets you change either card, list its saves, import
+and export individual saves (`.mcs`), and restore up to ten earlier versions
+of each card from `<image>.backups/`. You can also import individual saves
+with a 54-byte header. Convert other formats such as `.gme`, `.vmp` or
+`.psv` to a raw image or `.mcs` first.
 
 The command line manages cards without starting the game:
 
@@ -146,14 +147,13 @@ variables, set the card paths.
 
 ![F1 > Save states](img/gameplay-states.png)
 
-There are 30 slots, each with a picture. F7 saves and F8 loads. F9 moves to
-the next slot and Shift+F9 to the previous one. Shift+F8 undoes the last load.
+There are 30 slots, each with a picture. F7 saves, even during an attack.
+F8 loads. F9 moves to the next slot and Shift+F9 to the previous one. Shift+F8 undoes the last load.
 Shift+F7 undoes the last save over a slot. The state it replaced is kept
 until the next such save. Memory cards are never changed by a state.
 
-Scroll through the pictures in F1 > Save states. Each says where it was made,
-in which chapter, and who was in the party at which level (older states keep
-showing the place only).
+In **F1 > Save states**, each slot shows its location. New states also
+show the chapter and active party's levels when available.
 Choose one to load it, save to it or delete it. New save takes the first empty
 slot, or the oldest when all are full. On a gamepad, with Save state buttons on
 there, Select+R1 saves to the selected slot and Select+L1 loads it.
@@ -161,27 +161,27 @@ there, Select+R1 saves to the selected slot and Select+L1 loads it.
 **Sharing between devices.** To move a portable slot to another device, open
 F1 > Save states, pick the slot, and choose **Share save state...** (on
 Android, **Share** or **Save as file**). This writes one self-contained `.xgs`
-file with host-specific details removed. On the other device, choose **Bring
-in a save state...** to copy it into an empty slot without loading it. Both
-devices must use the same disc region; if the state was made with the other
-engine (Original or Enhanced), the game offers to switch engines, restart, and
-load it after you accept it. Slots marked **This version only** need the build
-that saved them. If you sync files between your own devices with a sync tool,
-sync only `states/`, `schemas/`, and `card*.mcd` — never share `state.key` or
-`devices` between devices.
+file. On the other device, **Bring in a save state...** copies it into
+an empty slot without loading it. Both devices need the same disc region.
+If the state needs the other engine and it's installed, the game can
+offer to switch, restart and load it. **This version only** needs the
+same installation and build. **This run only** expires when you quit.
+If you sync files between your devices, sync only `states/`, `schemas/`
+and `card*.mcd`. Never share `state.key` or `devices`.
 
 When you sync or copy state files, include the `about/` folder inside `states/`
 to see the chapter and party on the other device. A state loads without this
 folder. The shared `.xgs` file leaves it out.
 
-**Trust and safety.** The first time you load a save state from another device,
-the game shows its device kind and version as reported in the file and asks
-whether to **Do not load**, **Load once**, or **Always accept this device**.
-You can remove accepted devices at any time under **F1 > Save states >
-Accepted devices**. States saved by your own installation load exactly as they
-were; states from another device or version are checked and converted to resume
-from the last safe point before they were saved (one saved during a movie, a
-prompt or a memory card access cannot be converted and is refused).
+**Trust and safety.** The first time you load a signed state from another
+device, check the device and version reported by the file. Choose **Do not
+load**, **Load once** or **Always accept this device**. Remove devices
+under **F1 > Save states > Accepted devices**.
+
+Your own states can resume at the exact moment you saved. After a restart
+on some systems, or on a different device or version, the game may resume
+a little earlier, even before a movie or a long scene. If it can't convert
+the state, it tells you why. Keep long-term progress on memory cards.
 
 For an **unsigned save state**, the game cannot verify who made it. If you
 trust the file, choose **Load once** or **Load and remember**. The latter
@@ -189,65 +189,58 @@ remembers only that exact file on this installation. If the file changes,
 the game asks again. You cannot share an unsigned save state through the
 game, even after you have approved it.
 
-Before you choose to load a shared save state, the port checks the file,
-signature and layout carefully. Once you choose to load it, however, the
-original 1998 game engine resumes directly on that file's memory and scripts; a
-deliberately crafted save state can crash the game or harm your computer (or
-your data inside the app on Android). Treat a `.xgs` save state from someone
-else like an untrusted program: load save states only from your own devices or
-people you trust. To share progress with people you do not know, share a memory
-card save (`.mcs`) instead.
+**Only load states from your own devices or people you trust.** Even a
+file that passes the game's checks can crash it or harm your computer
+(or your app data on Android). To share progress with strangers, use a
+memory card save (`.mcs`).
 
 ![Rewind](img/clip-rewind.webp)
 
-Hold R or Select + L2 to rewind. Release to play on from there.
-**F1 > Save states > Rewind** starts off and remembers up to 30 seconds
-when first enabled. The four Enhanced presets turn it on and keep up to
-two minutes, capturing every other frame with a 1 GB memory limit. Save states
-and rewind are off while connecting or in an online session.
+Hold R or Select + L2 to rewind. Release to play from there. If R is
+already assigned, try End. **F1 > Hotkeys** shows which key is available.
+**F1 > Save states > Rewind** starts off. When enabled it keeps up to 30
+seconds by default. The four Enhanced presets above enable up to two
+minutes with a 1 GB limit, capturing every other frame. Restarting clears
+rewind history. Save states and rewind are unavailable while connecting
+or playing online, in the Debug menu and while an extra mode has your
+game on hold.
 
 ## Where your files are
 
-Everything the game writes goes in one save folder: `settings.ini`, the
-memory cards and their backups, save states, the shader cache, language files,
-update downloads, optional achievements files (`achievements.key`, kept out of
-saves backups and logs; see [Achievements](achievements.md)) and logs.
+Your save folder holds `settings.ini`, the default memory cards and their
+backups, save states and optional [Achievements](achievements.md) files.
+Photos and exports can go elsewhere.
 
 | System | Save folder |
 |---|---|
 | Windows | `%APPDATA%\xenogears\` |
-| Linux and FreeBSD | `~/.local/share/xenogears/` |
-| Android | the app's own storage (F1 > Memory cards > Backup copies it to a `.zip` file); the logs are in another folder, named below |
+| Linux and FreeBSD | `$XDG_DATA_HOME/xenogears/` (usually `~/.local/share/xenogears/`) |
+| Android | Private app storage. **Before uninstalling**, use **F1 > Memory cards > Backup** to save a ZIP elsewhere. Uninstalling removes your saves. |
 
-**F1 > Memory cards > Save folder** shows where it is, with a button that
-opens it. The game writes nothing in its install folder or the registry, and
-uninstalling leaves the save folder alone. To go through the first-run setup
-again without touching your saves, choose **Run the setup again...** under
-**F1 > System > Discs and BIOS > Setup** (on desktop), or start with
-`--setup`. To start again with an empty save folder, quit the game and rename
-or delete it (copy `card1.mcd` and `card2.mcd` somewhere else first if you
-want to keep your saves).
+**F1 > Memory cards > Save folder** shows the location. On desktop you
+can open it here. To repeat setup without losing saves, choose **Run
+the setup again...** under **F1 > System > Discs and BIOS > Setup** or
+start with `--setup`. To start fresh on desktop, quit and rename the save
+folder so you can get your old files back.
 
 **Portable copy.** An empty file named `portable.txt` beside `xenogears.exe`
 (on Linux, beside `bin/xenogears` from the `.tar.gz`) makes the game keep
-everything in a `userdata` folder there instead. A line in `portable.txt`
-naming a folder, a full path or one relative to the game's folder, uses that
-folder; lines starting with `#` are ignored. The Windows setup offers this as
-its **Portable** component. A portable copy can't be in Program Files, which
-only administrators may write, so the setup proposes `C:\Games\Xenogears PC`.
-If the folder can't be written, the game says so at every start and uses the
-usual save folder. Saves don't move by themselves: copy the save folder's
-contents into `userdata`. The `XG_DATA_DIR` environment variable names a save
-folder for one run. RecompLauncher uses it to keep the save folder in
-`recompdata` inside the game's folder
+your saves and settings in a `userdata` folder there. To choose a different
+folder, put its full path or a path relative to the program in `portable.txt`.
+Lines starting with `#` are ignored. The Windows installer's **Portable**
+component requires a writable location outside Program Files and suggests
+`C:\Games\Xenogears PC` on drive C. If the folder isn't writable, the game
+warns you and uses the usual save folder. To move your saves, copy the
+save folder's contents to `userdata`. The `XG_DATA_DIR` environment variable
+can also set the folder for one run
 ([Desktop release packages](building.md#desktop-release-packages)).
 
-**If the game crashes.** At its next start it asks whether to make a report: a
-ZIP with the game's log, saved in the save folder's `reports` folder, and the
-bug report form opened in your browser with the facts filled in.
-**F1 > System > Report a problem** does the same at any time, for any problem.
-Nothing is sent by itself: opening the form passes the filled-in facts to
-GitHub, and a file is public as soon as you add it there.
+**If the game crashes on desktop**, it can offer to make a report next
+time. You can also open **F1 > System > Report a problem**. **Save only**
+keeps a ZIP with the log in the save folder's `reports` folder. **Save
+and open the form** also sends the filled-in details to GitHub to open
+a report in your browser. Check the ZIP before attaching it to a public
+issue.
 
 On Windows, Linux and FreeBSD the logs themselves are in the save folder:
 `last-crash.log` is the run that crashed, with where it did at the end,
@@ -265,94 +258,92 @@ network addresses too.
 
 ![Boss gauntlet setup](img/gameplay-gauntlet.png)
 
-The story's bosses one after another. The party comes from a memory card
-save or from **Ready-made heroes** at the level you choose. With a save you
-fight the bosses up to where you saved. With heroes, **Fight up to** lets
-you choose the last chapter to include or **Every boss**. The number of
-fights appears under the list. Afterwards the game is put back as it was.
+**F1 > Extras > Battle modes > Boss gauntlet** pits you against the bosses
+on the discs you've set up. A memory card save gives you its party and
+the bosses up to that point in the story. With **Ready-made heroes**, use
+**Fight up to** to pick the last chapter or **Every boss**. Bosses with
+no known place in the story are left out. Check the fight count below
+the list. Afterwards you return to your game as you left it.
 
-The heroes' **Level** can also be **Fits the boss**: each fight is then fought
-at the level a party has at that point of the story, with the equipment, Gears
-and items that go with it. Rico, and Id and Grahf in their first fights, are
-far too strong for that party, so the heroes meet these three at a higher
-level. When the level changes, everybody keeps the same share of HP, EP, Gear
-HP and fuel, and you keep as many items of each kind as you had left. A hero
-can still have a level of their own. **Change equipment** and **Change Gear
-frames, engines and armor** open the game's own menu and Gear shop with the
-heroes, as for a versus battle.
+Set the heroes' **Level** to **Fits the boss** to start each fight with
+a level, equipment, Gears and items suited to that part of the story.
+You get a higher level for Rico and the first fights with Id and Grahf.
+When levels change you keep the same share of HP, EP, Gear HP and fuel.
+You keep the number of items left of each kind, though some may improve.
+You can set a hero's level separately. **Change equipment** and **Change
+Gear frames, engines and armor** open the game's own menu and Gear shop,
+as in a versus battle.
 
-Or let the bosses fit your party: **Bosses** defaults to **As in the story**,
-and **Follow the party's level** makes every boss stronger or weaker with it
-(when heroes use **Fits the boss**, bosses stay as in the story). At level 90 as at level 5
-a boss then takes about as many turns as in the story, and its blows about the
-same share of your HP. With ready-made heroes only their level counts, so
-better equipment still helps; a save's party counts with everything it wears.
-The difficulty comes on top. At high levels a few bosses would need larger
-numbers than the game can hold; those are easier than they should be. Rico, on
-the other hand, takes very long to beat with a party below level 20.
+**Bosses** starts at **As in the story**. Unless you're using **Fits the
+boss**, choose **Follow the party's level** to make bosses stronger or
+weaker with your party. The aim is a similar challenge. For a saved party,
+equipment counts too. For ready-made heroes, only level counts, so better
+equipment gives you an edge. Difficulty still applies. At high levels,
+some bosses hit the game's limits and may be easier than expected.
 
-Choose Boss gauntlet from Battle modes in F1 > Extras. Set **Party fights by**
-to COM to watch the COM fight with your party. Its clears are not kept as
-records.
+Set **Party fights by** to **COM** to watch the computer fight. Runs with
+COM or cheats enabled aren't recorded. Skip a fight and the run can go in
+your history but won't count towards a best time.
 
-**Show the timer** puts a stopwatch in the corner: the time since the run
-began, with your best time for the same run beside it.
-At the end a note gives your time, or says it is a new best.
+**Show the timer** displays your time in the corner. If the run counts
+and you have a best time under the same rules, it appears alongside.
+When you finish, a note gives your time or announces a new best.
 
 ![Weltall against the Musha Mk100s](img/gameplay-gauntlet-fight.webp)
 
-Recovery between fights: full, 25%, 50%, revive only or none. A lost fight can
-be retried. **Best times** shows your fastest clear for each recovery,
-difficulty and number of fights, with its retries. With ready-made heroes, the
-**Level**, **Equipment** and **Items** settings also count. Changing a hero's
-level or equipment by hand puts the run in a separate category. Runs whose
-bosses follow the party's level have best times of their own.
-Here a Gear fight, Weltall against the Musha Mk100s.
+**Recovery** between fights starts at **Full**, restoring HP, EP, Gear HP
+and fuel. You can restore 25% or 50% of each maximum, choose **Revive only**
+(bring fallen members back at 10% HP) or **None**. Used items stay used.
+You can retry a lost fight. **Best times** shows your fastest clear for
+each recovery, difficulty and number of fights, with its retries. With
+ready-made heroes, the **Level**, **Equipment** and **Items** settings
+also count. Changing a hero's level or equipment by hand puts the run
+in a separate category. Runs whose bosses follow the party's level have
+best times of their own.
 
 ## Controls and audio
 
-![F1 > Controls](img/gameplay-controls.png)
+![F1 > Controls > Controller](img/gameplay-controls.png)
 
-**Control scheme** (F1 > Controls > Controller > Control scheme) switches
-between US (Cross confirms) and Japanese (Circle confirms) buttons; key and
-gamepad bindings, vibration and mouse settings are in F1 > Controls. The first
-setup asks which buttons confirm and cancel, starting on Circle for Japanese
-discs or a Japanese system; presets leave your choice alone. In the F1 menu
-the mouse starts off; clicking or scrolling with it asks once whether to turn
-it on, and **F1 > Controls > Mouse > Mouse in F1 menu** changes it later.
+Under **F1 > Controls > Controller > Control scheme**, choose **US: Cross
+confirms** or **Japanese: Circle confirms**. First setup offers this choice
+in **Advanced** settings. It starts on Circle for Japanese discs or a
+Japanese system. Presets leave your choice alone.
+
+**F1 > Controls** also has key and gamepad bindings, vibration and mouse
+settings. The mouse starts off in F1. Click or scroll to get a prompt to
+turn it on, or use **F1 > Controls > Mouse > Mouse in F1 menu**.
 
 With two controllers, the one you last pressed a button on is pad 1, the pad
 the game reads; the other is pad 2. While a second player plays (Battling's
 PLAYER1 VS PLAYER2, versus battles), each controller keeps its pad.
 
-**Auto-run**, on the same page: the party runs in fields without a button held,
-on foot or in a Gear. Hold the run button (the game's Cancel) to walk, and to
-make the shorter jump. Rooms where the game allows no running stay as they are.
-It starts off: hold the button to run, as on the PlayStation.
+With **Auto-run**, you run in fields without holding a button, on foot or in
+a Gear. Hold Cancel to walk and make shorter jumps. You still can't run
+in rooms that forbid it.
 
-**Page through equipment**, on the same page: with a list open on the Equip
-screens, L1 and R1 move a page at a time, as they do in the item list. It starts off.
+**Page through equipment** lets L1 and R1 move a page at a time through
+lists on the Equip screens and in shops. Both settings are off by default
+and always off online.
 
-**Comfort buttons**, on the same page: in the game's own menu, Square does more.
-On the Item page it puts the items in order by kind, pressed again by name. On
-the Equip screens it gives the member or the Gear shown the strongest weapon you
-have; accessories, and guns with their ammunition, stay your choice. Both pages
-show the button and what it does, in the language of the page itself: English on
-the US discs, Japanese on the Japanese release. On the Equip screens that is in
-the box at the lower left while no description needs it. The setting starts off.
-The four Enhanced presets turn it on.
+**Comfort buttons** gives Square two jobs in the game's menu. On the Item
+page, press it to sort by kind and again to sort by name. Your save keeps
+the new order. On the Equip screens it gives the member or Gear shown your
+strongest weapon by attack power. You still choose accessories, guns and
+ammunition. Both screens show a hint when there's room. This starts off.
+The four Enhanced presets above turn it on.
 
-**Party change (experimental)** is the next setting. It starts off and is
-always off online. With it on, hold L2 alone for half a second while on foot
-in a field to open Party Change. Save first. The shortcut works during
+**Party change (experimental)** starts off and is always off online.
+Save first. With it on, hold L2 alone for half a second on foot in a field
+to open Party Change. The shortcut works during
 certain visits to Margie's cabin on the Yggdrasil, the guest lounge in
 Shevat palace and the area around the rendezvous in Krelian's laboratory.
 You must be free to move and have a reserve member who can join. After
 you pick a character, dimmed cards show who can't swap with them. Elsewhere on
 foot, holding L2 shows a note that party change isn't possible here.
 
-**Button symbols**, on the same page: the symbols the game's prompts and the
-menus show for the buttons. **Automatic** shows the controller's own, so an Xbox
+**Button symbols** changes the buttons shown in prompts and menus.
+**Automatic** shows the controller's own, so an Xbox
 controller shows A, B, X and Y. **PlayStation**, **Xbox** or **Nintendo** shows
 that family's symbols on any controller, each for the button in its place: with
 PlayStation, the bottom button shows the game's own Cross. Xbox and Nintendo
@@ -363,11 +354,11 @@ to the buttons, drawn as keys. The first setup offers the choice too, with
 
 ![The touch pad over the game](img/gameplay-touch.webp)
 
-The touch pad draws a PlayStation pad over the game, for touch screens.
-F1 > Controls > Touch pad: Off, On, or Automatic (from your first touch until
-you use a controller or a keyboard; Android's default). Layout: Buttons, or
-Buttons and sticks. On a computer the rows show with a touchscreen, or once
-`touch_pad` is set in `settings.ini`.
+Under **F1 > Controls > Touch pad**, choose Off, On or Automatic. Automatic
+(Android's default) shows the pad from your first touch until you use a
+controller or keyboard. **Layout** offers **Buttons** or **Buttons and
+sticks**. On a computer the touch pad starts off. Its settings appear with
+a touch screen or with `touch_pad=on` or `touch_pad=auto` in `settings.ini`.
 
 With the Enhanced engine (F1 → System → Engine and updates → Engine), turn on
 **First-person look** under **F1 → Camera → View**. In a field or while
@@ -391,20 +382,22 @@ around where the arena allows it. Elsewhere the camera slows to a stop
 before it would reveal an unfinished edge. Attacks and other scripted
 shots keep their original camera moves, then your view returns.
 
-Applying an **Enhanced** preset (Normal or Hard, including both Undub
-versions) selects **Right stick**. The default and the **Faithful** preset
-use **The game's**. Online play always uses the game's camera.
+The four Enhanced presets above select **Right stick** and turn on **Free
+camera**, **First-person look** and **First-person move**. The default and
+the **Faithful** preset use **The game's** battle camera. Online play always
+uses the game's camera.
 
 Both cameras start and stop gently. Turn and tilt with the right stick.
 Hold **L2** and move it up or down to zoom. On a keyboard, use **J/L** to
 turn, **I/K** to tilt and **U/O** to zoom. **R3** or **Home** resets the
 view even if you're holding the stick. Let it centre before moving again.
 
-**Photo mode** is off at first. Turn it on under **F1 → Camera → View** in
-either engine. In a room, in battle or on the world map, press **P**, or hold
-**Select** and press **Circle** on a controller. The game pauses and text
-windows and menus disappear. You can hide the party or everyone in the scene.
-While Photo mode is on, **Select** does its own job as you let it go.
+Turn on **Photo mode** under **F1 → Camera → View** in either engine.
+It starts off. In a room, in battle or on the world map, press **P**
+unless it's bound to a game button, or hold **Select** and press **Circle**.
+On the touch pad, tap the four squares, then **Photo**. The game pauses
+and hides text windows and menus. You can hide the party or everyone.
+With Photo mode enabled, **Select** does its usual job on release.
 
 In the Enhanced engine, turn and tilt with the right stick, **J/L** and
 **I/K**, or a left mouse drag; hold **L2** and move the right stick up or down
@@ -426,26 +419,25 @@ the story). In the same list you choose what it says and can write a line of
 your own. **H**, or **Triangle** on a controller, hides and shows the Photo
 mode panel.
 
-You can also change how the people in the picture stand. Choose a
-**Figure** on its line or by clicking it in the picture; a small arrow
-marks it. Turn it (**Facing**) and go through every **Pose** the game
-has a drawing of. The confirm button on **Pose** shows them all on one
-page. A pose has two sides; Gears can only be turned. Everyone stands as
-before when you resume the game.
+Choose a **Figure** in the list or click one in the picture. A small arrow
+marks it. Use **Facing** to turn it. Where **Pose** is available, press
+confirm to see a grid of poses. You can also mirror a pose. Gears can
+only turn. Everyone returns to their original pose when you resume.
 
-Choose **Take the picture** (or press confirm when the panel is hidden or on a
-row that does not open a list) to save the picture in the `Xenogears` folder
-inside your pictures folder, or in your phone's gallery on Android. **Photo
-size** defaults to **Screen size** and can save twice or four times as large.
-With **Resolution** above 1x, larger pictures are also drawn finer, up to 12
-times the PlayStation's resolution on desktop (up to 4 times on Android); at
-1x they keep the PlayStation's pixels. With a TV shader, a picture always has
-the size of the screen. Press the cancel button to resume the game at the very
-moment you paused it. Photo mode is unavailable in movies, menus and online
-play.
+Choose **Take the picture** or press confirm with the panel hidden or on a
+row that doesn't open a list. Look in `Xenogears` under Pictures, or in
+the gallery on Android. If the game can't save there, it tries `pictures`
+in your save folder.
+
+**Photo size** starts at **Screen size**. You can also choose twice or four
+times that size unless you use a TV shader. With **Resolution** above 1x,
+larger photos can show finer detail, up to 12x the PlayStation resolution
+on desktop or 4x on Android, if your device allows. At 1x they keep the
+PlayStation's pixels. Press cancel to resume. Photo mode is unavailable
+in movies, menus and online play.
 
 Under **F1 → Controls → Vibration**, choose **Off**, **The game's** or
-**Enhanced**. **The game's** reproduces the DualShock feedback in the
+**Enhanced**. The default, **The game's**, reproduces DualShock feedback in the
 Battling arena when the arena's own Vibration option is on. **Enhanced**
 also responds to hits taken and dealt, knock-outs, Gear impacts, deathblows
 and camera shakes in battles and fields. It pulses in time with heartbeats
@@ -455,8 +447,9 @@ low rumble, machinery jolts as it engages and lifts give a gentle pulse
 when they start and stop. Gunshots and cannon fire give a sharp kick.
 You can also feel thunder roll during the storm in the Aveh transport
 scene, and the opening logo splash vibrates in time with its effects.
-Use **Vibration strength** to adjust the intensity and **Test**
-to try a short pulse. You'll need a controller with motors on pad 1.
+**Vibration strength** runs from 0% to 100% (the default). With vibration
+on and a controller with motors on pad 1, press **Test** for a short pulse.
+Vibration stops when you switch away from the game.
 
 **F1 > Audio > Sound > Binaural audio** places instruments and panned sound
 effects across a frontal soundstage. Switch it on or off while playing to
@@ -468,28 +461,32 @@ map. Where a place has only wind, cave or factory sounds, and in a few other
 places, the battle song plays as usual. Bosses, story battles and online play
 always keep their music. It defaults to **The game's**.
 
-![F1 > Audio](img/gameplay-audio.png)
+![F1 > Audio > Japanese audio](img/gameplay-audio.png)
 
-Battle voices and cutscene audio from your Japanese discs, in the US version.
-F1 > Audio > Japanese audio.
+In the US version, open **F1 > Audio > Japanese audio** and select your
+Japanese disc images. Set **Battle voices** or **Cutscene audio** to
+**Japanese**. Battle voices change the next time you start the game.
+Cutscene audio changes at the next cutscene. If you're missing one image,
+that disc keeps the US audio. Online, cutscenes use the disc you're playing.
 
 ## Other settings
 
 | Setting | What it does |
 |---|---|
-| Speedup | Shorter memory card and loading waits; turns on smoothed motion |
-| Field speed | Fields and the world map at 2x or 4x, their scenes and dialogue included; menus, movies and battles keep their own speed. There Tab (or Select + R2) steps 1x, 2x, 4x; while it is on, Select does its own job there (the area map, the minimap) as you let it go |
-| Speedup transitions | Opening the main menu from the field or the world map and closing it, going from room to room on the field, and the way into a battle, at 4x: the fades, the loads, the menu's own animation, and a battle's shatter and loading; the menu itself, the field, the battle and every other screen keep their speed |
-| Dialogue backlog | Keeps the text the game shows (field, world map, a battle's story lines, movie captions); H, or holding Select and pressing Square, opens it over the paused game in the game's own window and letters, Up and Down scroll, L1 and R1 page |
-| Second language | Choose another disc's text, a text image or a text pack in [Language & text](translations.md#two-languages-at-once). While someone speaks in a room or in battle, or a place name appears on the world map, hold R2, T or the A/ア touch button to read it in that language. The game pauses and pages turn automatically, or with Left and Right. Release to switch back. To swap the two languages and save the change, hold Select and press Triangle, or press Ctrl+T. Press again to swap back. Change the controls in `settings.ini` with `text_second_button` and `text_second_key` for one line, or `text_swap_button` and `text_swap_key` for the swap. Both are off during an online session. |
-| PS1 frame rate | Heavy scenes drawn as slowly as on the PlayStation: each picture takes the time the console's CPU needed for it (a model of it); the game keeps its speed. Original engine |
-| Original-game bug fixes | Fixes a list of bugs in the original game: [Bug fixes](bugfixes.md) |
+| Speedup | Shortens card and loading waits and turns on Motion smoothing. Play, music and movies keep their speed |
+| Field speed | Off by default. Choose 1x, 2x or 4x to let Tab or Select + R2 cycle through those speeds in fields and on the world map, including scenes and dialogue. Select alone acts on release. Menus, movies and battles keep their own speed |
+| Speedup transitions | Runs at 4x when you open or close the main menu from a field or the world map, walk into another room or enter battle. Room changes during scenes keep their speed |
+| Dialogue backlog | Off by default. Keep dialogue from fields, the world map and battle scenes, and movie captions. H or Select + Square pauses play to show the log. Up and Down scroll, L1 and R1 turn pages. Press cancel to close |
+| Second language | Choose another disc's text, a text image or a text pack in [Language & text](translations.md#two-languages-at-once). While someone speaks in a room or in battle, or a place name appears on the world map, hold R2, T or the A/ア touch button to read it in that language if a matching line is available. The game pauses and pages turn automatically, or with Left and Right. Release to switch back. To swap the two languages and save the change, hold Select and press Triangle, or press Ctrl+T. Press again to swap back. Change the controls in `settings.ini` with `text_second_button` and `text_second_key` for one line, or `text_swap_button` and `text_swap_key` for the swap. Both are off online and in minigames started from Extras. |
+| PS1 frame rate | In the Original engine, heavy scenes draw fewer pictures to match the PlayStation. Off online, with Speedup or while the game runs faster than 1x |
+| Original-game bug fixes | Includes a fix for a freeze after using Call Gear on Japanese discs. See [Bug fixes](bugfixes.md) |
 | Boss camera fix | Prevents a camera stall during one late-game boss attack |
-| Text speed | Original, 2x, 3x, 4x, 8x, Instant |
-| Text speed while holding confirm | Holding confirm shows the rest of a page faster, or at once |
-| Auto-advance text | A finished page goes on by itself after 1 to 8 s |
-| Deathblow learning | Practice per attack, 0% to 1000% |
+| Text speed | Original, 2x, 3x, 4x, 8x or Instant. Pauses stay. Slow or timed lines keep their pace |
+| Text speed while holding confirm | Off, 2x through 8x or Instant. The faster of the two text speeds applies. Press again to turn the page |
+| Auto-advance text | In fields and battles, finished pages advance after 1, 2, 3, 5 or 8 seconds. Choices wait for you |
+| Chest item messages | Turn off to collect items without pressing confirm. You'll still see a warning if your inventory is full |
+| Deathblow learning | Practice per normal attack on foot, 0% to 1000% |
 | Deathblow hints | Off by default. On the Skills page in the game's menu, hints replace the progress bar. The percentage stays. The hints cycle through the button strings you still need and how many more times to use each. They also show the required level if yours is too low. Only attacks on foot count. A hidden Deathblow shows ?????? in place of its name. The hints are off when Deathblow learning is at 0% |
 | Uninterrupted combos | A Combo's deathblows back to back: no charge-up pose before each after the first, and the jump back into the ready stance only where a deathblow needs it (to start on the enemy's far side, or well away from where the last one ended) |
 | Disable battle flashes | Removes the white flash when a battle starts and the screen shatters, and the full-screen flashes when performing attacks; fades to and from black stay as they are |
-| Achievements | Off by default. Casual-mode [Achievements](achievements.md) on your RetroAchievements account with the original US discs (**F1 → System → Achievements**); pauses automatically during extra modes and online play |
+| Achievements | Off by default. Use [Achievements](achievements.md) in Casual mode with original US discs under **F1 → System → Achievements**. Progress pauses in extra modes, online and in games started from the Debug menu |

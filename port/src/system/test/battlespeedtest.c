@@ -744,7 +744,7 @@ int main(void) {
     battleSpeedPad(0);
     battleSpeedPad(0x0100); /* Select alone: nothing */
     CHECK(battleSpeedChosen() == 2);
-    battleSpeedPad(0x0102); /* Select held, then R2: the chord */
+    CHECK(battleSpeedPad(0x0102) == 0x0102); /* Select held, then R2: the chord */
     CHECK(battleSpeedChosen() == 4);
     battleSpeedPad(0x0102); /* held on: once */
     CHECK(battleSpeedChosen() == 4);

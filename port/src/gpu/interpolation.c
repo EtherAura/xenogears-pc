@@ -1,6 +1,7 @@
 /* Optional display snapshots. Borrowed game/decoder pointers are resolved
  * while constructing a frame; presentation reads only owned immutable data. */
 #include "interpolation.h"
+#include "split.h"
 #include "pc_interpolation.h"
 #include "pc_wide.h"
 #include "gte_pc.h"
@@ -221,7 +222,11 @@ int interpolationStandsAside(void) {
     return 0;
 #endif
 }
-int interpolationEnabled(void) { return interpolationSetting() && !interpolationStandsAside(); }
+/* The exact pixels and the larger copy must show the same native frame. */
+extern SplitView splitView(void) __attribute__((weak));
+int interpolationEnabled(void) {
+    return interpolationSetting() && !interpolationStandsAside() && (!splitView || splitView() == SPLIT_OFF);
+}
 int pcInterpolationHighRate(void) { return presentationRate() > 60 && interpolationSetting(); }
 int interpolationCapturing(void) { return ip.loaded && ip.building >= 0 && ip.captureReady && ip.frames[ip.building].valid; }
 int pcInterpolationBuilding(void) { return interpolationCapturing(); }

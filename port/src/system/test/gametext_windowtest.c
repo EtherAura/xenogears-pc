@@ -2,8 +2,10 @@
  * that of the text asked for: a text that gets another one's address after a load, a name that became longer, texts
  * asked in turn, the most a window may be wide. Also the running font (runningFont): asked for before the game has its
  * font, and refused when the game's is not its disc's. And the escapes' lengths where a text is measured, counted and
- * wrapped. gametext.c is included whole; the font, the field's table, the pack and the state are made up here, no
- * disc. */
+ * wrapped. The world map's place list can be shared by maps with different texts in a pack. gametext.c is included
+ * whole. The font, tables, pack and state are made up here, no disc. */
+#include "../gametext_disc.c" /* GtImage and the disc flags read on a font or state load */
+static uint8_t* discFont(GtImage* image, int* size);
 #define gtImageFont discFont /* the disc's font is the made-up one (below) */
 #define gtNamesEntry discNamesEntry
 #include "../gametext.c"
@@ -18,6 +20,10 @@ static int checks, failures;
 GameState gameState;
 s32 fieldMapNumber = 7;
 u8* rawFieldDialogBundle;
+s32 worldmapFile1;
+u8 *worldmapFile1Buffer_1C, *battleEventVarDialogueBundle;
+static int screen = PC_WIDE_FIELD;
+int pcWideGetMode(void) { return screen; }
 u16 crossedBoxGlyph[12];
 
 int cdBootDiscNumber(void) { return 1; }
@@ -29,16 +35,17 @@ static int online;
 int netplayActive(void) { return online; }
 static u8* gameFont; /* the game's font in memory: none yet */
 u8* getFontData(void) { return gameFont; }
-u32* getTextBundle(void) { return NULL; } /* no text here names a string bank */
+static u32* textBundle;
+u32* getTextBundle(void) { return textBundle; }
 u8* getDeathblowName(s32 bank, s32 idx) { (void)bank; (void)idx; return NULL; }
 u8* getWeaponName(s32 idx) { (void)idx; return NULL; }
 u8* getTextBank24String(s32 idx) { (void)idx; return NULL; }
 u8* getTextBank25String(s32 idx) { (void)idx; return NULL; }
 
-/* gtImageFont: a copy of the made-up font, the caller's to free. */
+/* gtImageFont returns the unpacked font even when the game loads packed glyphs. */
 static const uint8_t* madeFont;
 static int madeFontSize, fontReads;
-uint8_t* discFont(GtImage* image, int* size) {
+static uint8_t* discFont(GtImage* image, int* size) {
     (void)image;
     fontReads++;
     uint8_t* copy = malloc((size_t)madeFontSize);
@@ -145,7 +152,7 @@ static int makeField(void) {
     return 0;
 }
 
-static int writePack(const char* ini, const char* field, const char* battle) {
+static int writePack(const char* ini, const char* field, const char* battle, const char* world) {
     FILE* file = fopen(ini, "wb");
     CHECK(file != NULL);
     fputs("name=Window test\nrelease=" THIS_REGION "\nwindows=grow\n", file);
@@ -161,6 +168,10 @@ static int writePack(const char* ini, const char* field, const char* battle) {
     fputs("@@ battle/event/1/2/0\nAbcdefgh\n"
           "@@ battle/event/1/2/1\nAbcdefgh\nIjklmnop\n"
           "@@ battle/event/1/2/2\nA\nB\nC\nD\nE\n", file);
+    CHECK(fclose(file) == 0);
+    file = fopen(world, "wb");
+    CHECK(file != NULL);
+    fputs("@@ world/1/44/1\nHill\n@@ world/1/55/1\nBay\n", file);
     CHECK(fclose(file) == 0);
     return 0;
 }
@@ -230,9 +241,9 @@ static void expectSize(const char* what, int index, int width, int height) {
 }
 
 static int partyOverride(void) {
-    static char disc;
+    static GtImage disc;
     retail.tried[0] = 1;
-    retail.image[0] = releaseSeen[0].image = (GtImage*)&disc;
+    retail.image[0] = releaseSeen[0].image = &disc;
     strcpy(releaseSeen[0].region, THIS_REGION);
     releaseSeen[0].is = 1;
     CHECK(gameTextNamesRelease() >= 0);
@@ -388,6 +399,74 @@ static int battleWindows(void) {
     return 0;
 }
 
+static void expectPlace(u8* list, const char* expected) {
+    GtSecondSource second;
+    char name[32];
+    const u8* printed = pcGameTextString(list, 1);
+    const char* shown = printed && gtTextToUtf8(THIS_REGION, printed, sizeof name, name, sizeof name) ? name : "(none)";
+    SecondReason result = gtSecondSource("pack:windows", 1, -1, SECOND_PLACE, 1, &second);
+    const char* reading = result == SECOND_OK && second.packText ? second.packText : "(none)";
+    EXPECTF(!strcmp(shown, expected), "printer for file %d gave %s, expected %s", (int)worldmapFile1, shown, expected);
+    EXPECTF(!strcmp(reading, expected), "second language for file %d gave %s, expected %s",
+            (int)worldmapFile1, reading, expected);
+}
+
+/* The same kernel list stays at the same address across maps. The pack names each map's places separately. */
+static int worldPlaces(void) {
+    static GtImage image;
+    static struct {
+        u32 offsets[GT_J2C_WORLD_MEMBER + 1];
+        u8 list[12];
+    } kernel = {{GT_J2C_WORLD_MEMBER}, {1, 0, 0, 0, 8, 0, 10, 0, 0x11, 0, 0x12, 0}};
+    static u8 local[] = {1, 0, 0, 0, 8, 0, 10, 0, 0x11, 0, 0x13, 0};
+    u8 event[] = {0, 0, 0, 0, 6, 0, 0x14, 0};
+    int disc = 1, pair = 2, kind;
+    GtKey a = {GT_KIND_WORLD, 44, 0}, b = {GT_KIND_WORLD, 55, 0}, battle = {GT_KIND_BATTLE_EVENT, 2, 4};
+    addKnown(&disc, &a, kernel.list, sizeof kernel.list);
+    addKnown(&disc, &b, kernel.list, sizeof kernel.list);
+    addKnown(&disc, &battle, event, sizeof event);
+    addKnown(&pair, &a, event, sizeof event); /* the battle table's fingerprint on another disc */
+    addKnown(&pair, &b, kernel.list, sizeof kernel.list);
+    GtImage* old = retail.image[0];
+    image.info.j2cChinese = 1;
+    retail.image[0] = &image;
+    kernel.offsets[GT_J2C_WORLD_MEMBER] = sizeof kernel.offsets;
+    textBundle = kernel.offsets;
+    screen = PC_WIDE_WORLDMAP;
+    worldmapFile1Buffer_1C = local;
+    CHECK(screenTable(&kind) == kernel.list && kind == SECOND_PLACE);
+    worldmapFile1 = a.file;
+    expectPlace(kernel.list, "Hill");
+    worldmapFile1 = b.file;
+    expectPlace(kernel.list, "Bay");
+    worldmapFile1 = a.file;
+    expectPlace(kernel.list, "Hill");
+
+    /* Only the screen's list gets the file preference, even when the first entry is the same. */
+    CHECK(gtFingerprint(local, sizeof local) == gtFingerprint(kernel.list, sizeof kernel.list));
+    const KnownTable* k = knownTable(local);
+    EXPECT(k && k->key.file == b.file);
+    screen = PC_WIDE_BATTLE;
+    battleEventVarDialogueBundle = event;
+    k = knownTable(event);
+    EXPECT(k && k->disc == disc && k->key.kind == GT_KIND_BATTLE_EVENT && k->key.member == battle.member);
+    battleEventVarDialogueBundle = NULL;
+    screen = PC_WIDE_WORLDMAP;
+    worldmapFile1 = 0;
+    expectPlace(kernel.list, "Bay");
+    worldmapFile1 = 66;
+    expectPlace(kernel.list, "Bay");
+    image.info.j2cChinese = 0;
+    worldmapFile1 = a.file;
+    expectPlace(local, "Hill");
+    worldmapFile1 = 0;
+    worldmapFile1Buffer_1C = NULL;
+    screen = PC_WIDE_FIELD;
+    textBundle = NULL;
+    retail.image[0] = old;
+    return 0;
+}
+
 /* Asked before the game has its font (an export from the pre-game menu): no font then, the disc's once it is there. */
 static void beforeTheGame(void) {
     gameFont = NULL;
@@ -410,20 +489,55 @@ static void anotherFont(void) {
     EXPECT(fontReads == 1);
 }
 
-/* The two above, each with no font read yet and a disc in the drive; the window cases' font is put back after. */
+static void usePackedHeader(void) {
+    static u8 header[14];
+    memcpy(header, madeFont, sizeof header);
+    put16(header + 6, (rd16(header + 4) - rd16(header + 12)) * 13);
+    gameFont = header;
+    retail.image[0]->info.j2cChinese = 1;
+}
+
+static void samePackedFont(void) {
+    usePackedHeader();
+    const GtFont* f = runningFont();
+    EXPECT(f != NULL);
+    if (f) EXPECT(f->bits == fonts.runningData + rd16(madeFont + 2) && rd16(f->data + 6) == rd16(madeFont + 6));
+}
+
+static void anotherPackedFont(void) {
+    usePackedHeader();
+    gameFont[8] ^= 1; /* different narrow count */
+    EXPECT(runningFont() == NULL);
+}
+
+static void wrongPackedOffset(void) {
+    usePackedHeader();
+    gameFont[7] ^= 1;
+    EXPECT(runningFont() == NULL);
+}
+
+static void packedOnRetail(void) {
+    usePackedHeader();
+    retail.image[0]->info.j2cChinese = 0;
+    EXPECT(runningFont() == NULL);
+}
+
+/* Each case starts with no font read yet and a disc in the drive. Put the window cases' font back after. */
 static void runningFontCases(void) {
-    static void (*const cases[])(void) = {beforeTheGame, anotherFont};
+    static void (*const cases[])(void) = {
+        beforeTheGame, anotherFont, samePackedFont, anotherPackedFont, wrongPackedOffset, packedOnRetail};
     static unsigned char keptFonts[sizeof fonts];
-    static char disc; /* only its address is used */
+    static GtImage disc;
     GtImage* keptImage = retail.image[0];
     int keptTried = retail.tried[0];
     memcpy(keptFonts, &fonts, sizeof fonts);
     madeFont = fonts.runningData;
     madeFontSize = fonts.runningSize;
     retail.tried[0] = 1;
-    retail.image[0] = (GtImage*)&disc;
+    retail.image[0] = &disc;
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         memset(&fonts, 0, sizeof fonts);
+        disc.info.j2cChinese = 0;
         cases[i]();
         free(fonts.runningData);
     }
@@ -526,6 +640,7 @@ static int allCases(void) {
     inTurn();
     widest();
     CHECK(battleWindows() == 0);
+    CHECK(worldPlaces() == 0);
     escapesMeasured();
     escapesCounted();
     escapesWrapped();
@@ -536,21 +651,23 @@ static int allCases(void) {
 int main(void) {
     char* cwd = SDL_GetCurrentDirectory();
     CHECK(cwd != NULL);
-    char dir[1024], pack[1100], ini[1200], field[1200], battle[1200];
+    char dir[1024], pack[1100], ini[1200], field[1200], battle[1200], world[1200];
     snprintf(dir, sizeof dir, "%sxg-gametext_windowtest-%u", cwd, (unsigned)SDL_GetTicksNS());
     SDL_free(cwd);
     snprintf(pack, sizeof pack, "%s/windows", dir);
     snprintf(ini, sizeof ini, "%s/pack.ini", pack);
     snprintf(field, sizeof field, "%s/field.txt", pack);
     snprintf(battle, sizeof battle, "%s/battle.txt", pack);
+    snprintf(world, sizeof world, "%s/world.txt", pack);
     CHECK(SDL_setenv_unsafe("XG_SETTINGS", "none", 1) == 0 && SDL_setenv_unsafe("XG_PACK_DIR", dir, 1) == 0);
     CHECK(SDL_CreateDirectory(pack));
 
-    int stopped = writePack(ini, field, battle) || allCases();
+    int stopped = writePack(ini, field, battle, world) || allCases();
 
     SDL_RemovePath(ini);
     SDL_RemovePath(field);
     SDL_RemovePath(battle);
+    SDL_RemovePath(world);
     SDL_RemovePath(pack);
     SDL_RemovePath(dir);
     CHECK(!SDL_GetPathInfo(dir, NULL));

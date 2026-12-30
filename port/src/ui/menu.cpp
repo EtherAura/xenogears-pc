@@ -57,6 +57,7 @@ extern "C" {
 #include "system/mouse.h"
 #include "system/netplay.h"
 #include "system/pad.h"
+#include "system/rewind.h"
 #include "system/rumble.h"
 #include "system/savestate.h"
 #include "system/secondtext.h"
@@ -154,6 +155,7 @@ struct State {
     bool wantExtras;      // Cancel in the kernel menu: open the hub at the next vblank
     std::string extrasTarget; // viewer target when opened from Search ("jukebox", "gallery", ...)
     std::string extrasNext;   // the same, for the next opening of the menu (openExtrasNext)
+    bool temporaryExtras;     // uiRequestExtras, from request to close: keep F1's place
     bool startupMenu;    // opened via UI_SETUP_STARTUP (menu_on_startup / --menu)
     bool wizard;         // first-launch step-by-step setup wizard (when !startupMenu)
     bool helpWanted, backWanted; // the legend's help and back, clicked
@@ -3175,6 +3177,21 @@ void suspend(PauseMemory* menu) {
     st.lastVBlankNs = 0;
 }
 
+// F1 wins over the two dialogue controls. A requested page alone leaves them
+// and the disc question (uiVBlank) first in line.
+enum class Opening { None, Settings, Backlog, Second };
+
+Opening nextOpening() {
+    if (st.want) return Opening::Settings;
+    if (st.wantBacklog) return Opening::Backlog;
+    if (st.wantSecond) return Opening::Second;
+    return st.extrasNext.empty() ? Opening::None : Opening::Settings;
+}
+
+bool ordinaryMenu() {
+    return !st.photo && !st.setup && !st.backlog && !st.second && !st.ask;
+}
+
 bool initializeOpen() {
     sceneHideEffects(0); // A different input loop may receive the release.
     skin::clearTouchSlider();
@@ -3210,7 +3227,7 @@ bool initializeOpen() {
     // Where it was left (menu_reopen): the section, and with its pane open the pane as it was,
     // its scroll and its cursor (ImGui still has them: nothing ran while the menu was closed).
     // Not into the Extras, which would start at once: the cursor on their entry.
-    const bool here = !st.photo && !st.setup && !st.backlog && !st.second && !st.ask;
+    const bool here = ordinaryMenu();
     const bool page = here && !st.extrasNext.empty(); // openExtrasNext
     const bool resume = here && !page && st.left.valid && menuReopen();
     if (page || (here && st.wantExtras)) {
@@ -3233,8 +3250,9 @@ bool initializeOpen() {
     if (!skin::menuMouse()) st.mouse = ImVec2(-FLT_MAX, -FLT_MAX);
     st.lastNav = 0;
     st.openedAt = st.frames;
-    if (!st.photo && !st.setup && !st.backlog && !st.second && !st.ask) startNotesMenuOpened(); // the player knows how now
-    return resume;
+    if (here) startNotesMenuOpened(); // the player knows how now
+    // Keep the previous pane's submenu while visiting the requested page.
+    return resume || (page && st.temporaryExtras && st.left.opened && st.left.section != EXTRAS && menuReopen());
 }
 
 void stopTextInput(SDL_Window* window) {
@@ -3276,7 +3294,10 @@ void finishClose() {
     cancelMenuTouch();
     st.open = false;
     st.arcWheel = 0;
-    if (!st.photo && !st.setup && !st.backlog && !st.second && !st.ask) {
+    if (!ordinaryMenu()) return;
+    if (st.temporaryExtras) {
+        st.temporaryExtras = false;
+    } else {
         st.left = {true, st.section, st.opened || opt::inSubmenu(st.section), st.arcTop};
     }
 }
@@ -3503,9 +3524,12 @@ int searchTestMenuFrame(SDL_Window* window) {
 int searchTestToggleFrame(SDL_Window* window) {
     padPumpEvents();
     if (!st.open) {
-        if (!st.want) return -1;
-        st.want = false;
+        const Opening opening = nextOpening();
+        if (opening == Opening::None || opening == Opening::Second) return -1;
+        st.backlog = opening == Opening::Backlog;
+        st.want = st.wantBacklog = st.wantSecond = false;
         const bool resume = initializeOpen(); // (this and the next two as run() does)
+        if (st.backlog) backlogOpened();
         ImGui::SetNavCursorVisible(!st.backlog);
         if (!st.backlog) sectionsOpened(resume && st.opened);
         // Draw the settled menu without waiting for the opening animation.
@@ -3514,6 +3538,7 @@ int searchTestToggleFrame(SDL_Window* window) {
         stopTextInput(window);
         achievementsMenuClosed();
         finishClose();
+        st.backlog = false;
         return -1;
     }
     frame(window);
@@ -4082,9 +4107,14 @@ bool takeDebugMenuReturn() {
     return returning;
 }
 
-void openExtrasNext(const char* target) {
+static void openExtrasNext(const char* target, bool temporary) {
     st.extrasNext = target;
-    st.want = true;
+    st.temporaryExtras = temporary;
+    if (!temporary) st.want = true; // returning from the heroes' menu has F1's priority
+}
+
+void openExtrasNext(const char* target) {
+    openExtrasNext(target, false);
 }
 
 void askEngineRestart(int engine, EngineAsk by) {
@@ -4358,7 +4388,12 @@ extern "C" void uiRequestSecondText(void) {
 }
 
 extern "C" int uiTextSwapBlocked(void) {
-    return st.open || st.want || st.wantBacklog || st.wantSecond;
+    return st.open || nextOpening() != Opening::None;
+}
+
+extern "C" void uiRequestExtras(const char* viewer) {
+    if (st.open || !viewer || !*viewer || netplayBusy()) return;
+    openExtrasNext(viewer, true);
 }
 
 extern "C" void portRequestExtras(void) {
@@ -4387,7 +4422,12 @@ extern "C" int uiEvent(const SDL_Event* e) {
     const bool keyEvent = (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) &&
                           e->key.scancode < SDL_SCANCODE_COUNT;
     if (keyEvent) {
-        if (!e->key.repeat) keyHeld[e->key.scancode] = e->key.down;
+        if (!e->key.repeat) {
+            keyHeld[e->key.scancode] = e->key.down;
+            // A chord and the release of its modifier can arrive in one batch.
+            // Remember it before the rewind poll sees just the remaining key.
+            if (!st.open && rewindEnabled()) rewindKeyHeld(keyHeld);
+        }
         if (!e->key.down) consumedKeyHeld[e->key.scancode] = false;
     }
     // Handle release before any menu or modal can take the event. Releasing
@@ -4608,11 +4648,9 @@ extern "C" int uiVBlank(void) {
         st.want = false;
         return 1;
     }
-    if (!st.want && !st.wantBacklog && !st.wantSecond) {
-        return 0;
-    }
-    bool backlog = st.wantBacklog && !st.want; // F1 wins
-    bool second = !st.want && !st.wantBacklog;
+    const Opening opening = nextOpening();
+    if (opening == Opening::None) return 0;
+    bool second = opening == Opening::Second;
     if (second && !secondTextSettled()) return 0; // the press waits for the screen
     st.want = st.wantBacklog = st.wantSecond = false;
     if (!begin()) {
@@ -4628,7 +4666,7 @@ extern "C" int uiVBlank(void) {
             return 0;
         }
     }
-    st.backlog = backlog;
+    st.backlog = opening == Opening::Backlog;
     st.second = second;
     run();
     st.backlog = st.second = false;

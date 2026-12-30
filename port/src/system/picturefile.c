@@ -1,5 +1,8 @@
 /* The game thread chooses a name and keeps the results in order. One
  * writer takes the pixels, even while the game clock stands still. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1 /* renameat2 */
+#endif
 #include "picturefile.h"
 
 #include <SDL3/SDL.h>
@@ -12,6 +15,7 @@
 
 #include "cores.h"
 #include "env.h"
+#include "filewrite.h"
 #include "gpu/gpu_internal.h"
 #include "settings.h"
 #include "ui/l10n.h"
@@ -38,6 +42,7 @@ typedef struct Picture {
     char* tmp;
     FILE* file;
     char name[192]; /* the folder and file for the notice, never the path to them */
+    atomic_int claimed; /* either the writer publishes, or quit discards the temporary file */
     atomic_int result;
     struct Picture* next;
 #if PICTURE_GALLERY
@@ -99,24 +104,23 @@ static int reserve(Picture* p, const char* dir, const char* label, Day day) {
         char file[80];
         snprintf(file, sizeof(file), "%s%03u.png", day.prefix, ++day.highest);
         if (SDL_asprintf(&p->path, "%s/%s", dir, file) < 0) return 0;
-        FILE* f = fopen(p->path, "wbx");
-        if (!f) {
-            int taken = errno == EEXIST;
-            SDL_free(p->path);
-            p->path = NULL;
-            if (taken) continue;
-            return 0;
-        }
+        /* The staging name reserves this number. A crash cannot leave
+         * an empty PNG, and another writer may still win the final name. */
         int taken = 0;
-        if (!fclose(f) && SDL_asprintf(&p->tmp, "%s.tmp", p->path) >= 0) {
-            p->file = fopen(p->tmp, "wbx");
+        if (SDL_asprintf(&p->tmp, "%s.tmp", p->path) >= 0) {
+            p->file = writeExclusive(p->tmp, 0666);
             if (p->file) {
-                snprintf(p->name, sizeof(p->name), "%s%s%s", label, *label ? "/" : "", file);
-                return 1;
+                if (!SDL_GetPathInfo(p->path, NULL)) {
+                    snprintf(p->name, sizeof(p->name), "%s%s%s", label, *label ? "/" : "", file);
+                    return 1;
+                }
+                fclose(p->file);
+                writeRemoveStage(p->tmp);
+                taken = 1;
+            } else {
+                taken = errno == EEXIST;
             }
-            taken = errno == EEXIST;
         }
-        remove(p->path);
         SDL_free(p->path);
         SDL_free(p->tmp);
         p->path = p->tmp = NULL;
@@ -193,9 +197,39 @@ static int namePicture(Picture* p) {
     return ok;
 }
 
-static void removeFiles(Picture* p) {
-    remove(p->tmp);
-    remove(p->path);
+#if PICTURE_GALLERY || !defined(_WIN32)
+static int copyPicture(const char* from, FILE* file) {
+    SDL_IOStream* src = SDL_IOFromFile(from, "rb");
+    int ok = 0;
+    if (src) {
+        uint8_t buf[16384];
+        size_t n;
+        while ((n = SDL_ReadIO(src, buf, sizeof buf)) != 0) {
+            if (fwrite(buf, 1, n, file) != n) break;
+        }
+        ok = !n && SDL_GetIOStatus(src) == SDL_IO_STATUS_EOF;
+        if (!SDL_CloseIO(src)) ok = 0;
+    }
+    return writeFlushClose(file) && ok;
+}
+#endif
+
+static int publishPicture(const char* tmp, const char* path) {
+    if (writePublishNew(tmp, path)) return 1;
+#ifndef _WIN32
+    /* Some volumes (e.g. FAT without exclusive rename) cannot give a
+     * whole file a new name atomically. Only here is the final copy
+     * visible while it is written. Never truncate an existing picture. */
+    if (errno != EEXIST) {
+        FILE* file = writeExclusive(path, 0666);
+        if (file) {
+            int ok = copyPicture(tmp, file);
+            SDL_RemovePath(ok ? tmp : path);
+            return ok;
+        }
+    }
+#endif
+    return 0;
 }
 
 #if PICTURE_GALLERY
@@ -209,16 +243,17 @@ static void keepPicture(Picture* p) {
     char *saves = userFolder(), *dir = NULL;
     int ok = 0;
     if (saves && SDL_asprintf(&dir, "%spictures", saves) >= 0 && reserve(&kept, dir, "pictures", day)) {
-        fclose(kept.file);
-        /* A phone may count the space of the two folders apart, and then
-         * refuses to rename a file from one into the other. */
-        ok = SDL_RenamePath(p->path, kept.path) ||
-             (SDL_CopyFile(p->path, kept.tmp) && SDL_RenamePath(kept.tmp, kept.path));
-        if (ok) {
-            remove(p->path);
-            remove(kept.tmp);
+        /* A phone may count the space of the two folders apart, and
+         * refuse to rename a file from one into the other. In that case
+         * copy into the reserved file before publishing in its folder. */
+        if (writePublishNew(p->path, kept.path)) {
+            ok = 1;
+            fclose(kept.file);
+            writeRemoveStage(kept.tmp);
         } else {
-            removeFiles(&kept);
+            ok = copyPicture(p->path, kept.file) && publishPicture(kept.tmp, kept.path);
+            if (ok) SDL_RemovePath(p->path);
+            else writeRemoveStage(kept.tmp);
         }
     }
     SDL_free(kept.tmp);
@@ -245,10 +280,10 @@ static int SDLCALL writePictures(void* unused) {
         }
 #endif
         int ok = pngWriteFile(p->file, p->tmp, p->w, p->h, p->rgb);
-        if (fclose(p->file)) ok = 0;
-        if (writer.stop) return 0; /* quit has already removed both names */
-        if (ok) ok = SDL_RenamePath(p->tmp, p->path);
-        if (!ok) removeFiles(p);
+        if (!writeFlushClose(p->file)) ok = 0;
+        if (atomic_exchange(&p->claimed, 1)) return 0; /* quit took the name */
+        if (ok) ok = publishPicture(p->tmp, p->path);
+        if (!ok) writeRemoveStage(p->tmp);
         free(p->rgb);
         p->rgb = NULL;
 #if PICTURE_GALLERY
@@ -444,7 +479,7 @@ void pictureWriteQuit(void) {
 #if PICTURE_GALLERY
             if (p->gallery > OFFERED) continue; /* its file is whole; a later start clears it (PictureSave.clean) */
 #endif
-            if (!p->result) removeFiles(p);
+            if (!atomic_exchange(&p->claimed, 1)) writeRemoveStage(p->tmp);
         }
         SDL_DetachThread(writer.thread);
         return;

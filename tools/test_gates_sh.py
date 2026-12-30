@@ -6,7 +6,7 @@ are taken from the script unchanged and run by bash over stand-in tools: a skipp
 counted, never ok; a required gate that skips fails; a tool that says "<tool>: skipped: <why>" is a skip;
 --only runs the gates it names, with or without their -us/-jp, and its patterns are never file names.
 The state gates' builds (pie_builds) are position-independent, built only for a state gate that runs and
-never where address randomisation is off: both gates then skip (a required one fails); they fail when one
+never where address randomisation is off: the gates then skip (a required one fails). They fail when one
 of the builds does not link.
 The executable of four parts (four-part, payload-four-part, four-part-start, state-compat-four-part) is built
 only for a run that names one of those gates. Only a build that holds every part can be audited or started.
@@ -619,6 +619,26 @@ class StandInBuilds(unittest.TestCase):
         return p.stdout.splitlines()
 
 
+class PortTests(StandInBuilds):
+    def test_both_releases_keep_their_own_results(self):
+        launcher = self.dir / "tools/gates.sh"
+        launcher.write_text(GATES.read_text())
+        (self.dir / "tools/port_tests.py").write_text(
+            'import os, sys\nprint("port-tests:", sys.argv[2], os.environ["XG_PORT_TESTS_OUT"])\n')
+        for build in ("us", "jp"):
+            (self.dir / build).mkdir()
+            (self.dir / build / "CMakeCache.txt").touch()
+        out = self.dir / "out"
+        env = {**self.env, "XG_TEST_BUILD": "us", "XG_TEST_BUILD_JP": "jp", "XG_PORT_TESTS_OUT": "results",
+               "XG_GATES_OUT": str(out), "XG_GATES_ONLY": "", "XG_GATES_REQUIRE": ""}
+        p = subprocess.run(["bash", str(launcher), "--only", "port-tests"], cwd=self.dir, env=env,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual((out / "port-tests.txt").read_text().strip(), "port-tests: us results")
+        self.assertTrue((out / "port-tests-jp.txt").is_file(), p.stdout)
+        self.assertEqual((out / "port-tests-jp.txt").read_text().strip(), "port-tests: jp results-jp")
+
+
 class ConfigureDefault(StandInBuilds):
     """configure_default: the gates' own build is configured (tools/pc_sources.py, then cmake through
     locked()) when it has no cache; a failure is a FAIL of its own gate, and the gates on that build
@@ -675,6 +695,27 @@ class ConfigureDefault(StandInBuilds):
         self.assertEqual(self.run_gates(self.PIE, only="state-compat")[0],
                          "ready=build/pie build/pie-enhanced build/pie-jp build/pie-jp-enhanced")
         self.assertEqual(self.run_gates(self.PIE, only="state-untyped", ASLR_OFF="")[0][:15], "ready=build/pie")
+
+    def test_state_sweep_without_history(self):
+        (self.dir / "tools/xgrun.py").write_text("DISCS = {'jp2': 'bin/disc'}\n")
+        (self.dir / "tools/state_sweep.py").write_text("import sys\nprint(' '.join(sys.argv[1:]))\n")
+        block = re.search(r'(?ms)^PIE_BUILD=.*?^if \[ "\$TESTS" = 1 \] && want state-sweep; then\n'
+                          r'    if \[ -n "\$sweep_skip" \]; then\n.*?^fi$', GATES.read_text())
+        self.assertIsNotNone(block)
+
+        def run(**env):
+            return self.run_gates("TESTS=1\n" + block.group(), only="state-sweep", require="state-sweep",
+                                  XG_VK_DEVICE="0", **env)
+
+        self.assertIn("required, but skipped: needs disc", run()[0])
+        self.assertFalse((self.dir / "build/pc/gates-pie.args").exists())
+        (self.dir / "bin/disc").touch()
+        self.assertIn("build/pc/gates-pie --work ", run(CHANGED="main", XG_STATE_SWEEP="")[0])
+        self.assertFalse((self.dir / "build/pc/gates-pie-enhanced.args").exists())
+        builds = " ".join("build/pc/gates-pie" + k for k in ("", "-enhanced", "-jp", "-jp-enhanced"))
+        self.assertIn(builds + " --work ", run(CHANGED="", XG_STATE_SWEEP="")[0])
+        self.assertIn(builds + " --full --work ", run(CHANGED="main", XG_STATE_SWEEP="all")[0])
+        self.assertIn("failed=1", run(ASLR_OFF="disabled")[-1])
 
     def test_state_compat_dispatches_the_selected_history(self):
         (self.dir / "corpora/r1").mkdir(parents=True)

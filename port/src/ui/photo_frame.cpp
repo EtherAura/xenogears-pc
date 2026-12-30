@@ -50,7 +50,7 @@ struct State {
     float top = FLT_MAX; // of the caption on the screen
 
     // The field.
-    bool writing = false, armed = false;
+    bool writing = false, armed = false, unshown = false;
     int fields = 0;
     char text[MAX_BYTES + 1] = "";
 } st;
@@ -72,6 +72,8 @@ void trimEnd(std::string& s) {
 }
 
 // ---- drawing ----
+
+bool barsFit(ImVec2 screen) { return screen.x < 2.3f * screen.y; }
 
 struct Line {
     std::string text;
@@ -116,7 +118,7 @@ float frameDraw(ImDrawList* dl, ImVec2 at, ImVec2 size, ImVec2 screen, int frame
         dl->AddRectFilled(ImVec2(at.x, at.y + low), ImVec2(at.x + left, end.y - low), IM_COL32_WHITE);
         dl->AddRectFilled(ImVec2(end.x - left, at.y + low), ImVec2(end.x, end.y - low), IM_COL32_WHITE);
         dl->AddRectFilled(ImVec2(at.x, end.y - low), end, IM_COL32_WHITE);
-    } else if (frame == FRAME_BARS && w < 2.3f * h) {
+    } else if (frame == FRAME_BARS && barsFit(screen)) {
         low = length(roundf((h - w / 2.39f) / 2));
         dl->AddRectFilled(at, ImVec2(end.x, at.y + low), IM_COL32_BLACK);
         dl->AddRectFilled(ImVec2(at.x, end.y - low), end, IM_COL32_BLACK);
@@ -164,8 +166,9 @@ float frameDraw(ImDrawList* dl, ImVec2 at, ImVec2 size, ImVec2 screen, int frame
     return top;
 }
 
-std::string frameLine(const char* typed) {
+std::string frameLine(const char* typed, bool* unshown) {
     std::string line;
+    bool invalid = false;
     const char* end = typed + strlen(typed);
     int characters = 0;
     while (typed < end && characters < MAX_CHARACTERS) {
@@ -173,11 +176,16 @@ std::string frameLine(const char* typed) {
         const char* from = typed;
         typed += ImTextCharFromUtf8(&c, typed, end);
         const bool control = c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0x2028 || c == 0x2029;
-        if (control || c == IM_UNICODE_CODEPOINT_INVALID || (line.empty() && blank(c))) continue;
+        if (c == IM_UNICODE_CODEPOINT_INVALID) {
+            invalid = true;
+            continue;
+        }
+        if (control || (line.empty() && blank(c))) continue;
         line.append(from, typed);
         characters++;
     }
     trimEnd(line);
+    if (unshown) *unshown = invalid && line.empty();
     return line;
 }
 
@@ -208,6 +216,7 @@ void openField() {
     snprintf(st.text, sizeof st.text, "%s", st.line.c_str());
     st.writing = true;
     st.armed = false;
+    st.unshown = false;
     st.fields++;
     sfx::play(sfx::CHOOSE);
 }
@@ -219,6 +228,9 @@ const char* frameName() {
     static const char* const names[FRAME_COUNT] = {NC_("photo", "None"), N_("White border"), N_("Black bars"),
                                                    N_("Game window")};
     return tr(names[st.frame]);
+}
+const char* frameInactive() {
+    return st.frame == FRAME_BARS && st.screen.y > 0 && !barsFit(st.screen) ? tr("Already wide enough") : nullptr;
 }
 void changeFrame(int step) { st.frame = (st.frame + step + FRAME_COUNT) % FRAME_COUNT; }
 
@@ -250,7 +262,7 @@ void changeOwn(int) {
 
 const PhotoLine* tools(int* count) {
     static const PhotoLine lines[] = {
-        {NC_("photo", "Frame"), nullptr, frameName, changeFrame, nullptr, nullptr},
+        {NC_("photo", "Frame"), nullptr, frameName, changeFrame, nullptr, nullptr, nullptr, frameInactive},
         {N_("Place"), inStory, placeShown, changePlace, nullptr, nullptr},
         {N_("Play time"), inStory, timeShown, changeTime, nullptr, nullptr},
         {N_("My own line"), nullptr, ownShown, changeOwn, openField, nullptr},
@@ -276,7 +288,8 @@ void field() {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float u = skin::unit(), border = 8 * u; // as far as a window's reaches out
     const float w = std::min(display.x - 24 * u, 360 * u), row = std::max(skin::rowHeight() + 2 * u, 22 * u);
-    const char* hint = tr("A keyboard is needed; a phone shows its own.");
+    const char* hint = st.unshown ? tr("These characters cannot be shown.")
+                                  : tr("A keyboard is needed; a phone shows its own.");
     const float hintHeight =
         ImGui::CalcTextSize(hint, nullptr, false, w - 2 * style.WindowPadding.x).y + style.ItemSpacing.y;
     float h = 2 * (style.WindowPadding.y + style.ItemSpacing.y) + ImGui::GetTextLineHeight() + ImGui::GetFrameHeight() +
@@ -290,7 +303,9 @@ void field() {
     ImGui::Begin("##photo-line", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
                                               ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav);
     skin::frameWindow();
-    ImGui::TextUnformatted(tr("My own line"));
+    // In a short window the warning takes the title's place.
+    if (st.unshown && !hinted) ImGui::TextWrapped("%s", hint);
+    else ImGui::TextUnformatted(tr("My own line"));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, std::max(1.0f, floorf(u)));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.04f, 0.62f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.75f, 0.75f, 0.85f, 0.55f));
@@ -299,6 +314,7 @@ void field() {
     ImGui::SetNextItemWidth(-FLT_MIN);
     bool keep = ImGui::InputText("##line", st.text, sizeof st.text,
                                  ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackEdit, limit);
+    if (ImGui::IsItemEdited()) st.unshown = false;
     ImGui::PopID();
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar();
@@ -321,12 +337,17 @@ void field() {
                         ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
     ImGui::End();
     if (!keep && !cancel) return;
-    st.writing = false;
     if (!cancel) {
-        st.line = frameLine(st.text);
+        const std::string line = frameLine(st.text, &st.unshown);
+        if (st.unshown) {
+            sfx::play(sfx::BUZZ);
+            return;
+        }
+        st.line = line;
         st.own = !st.line.empty();
         st.shown |= st.own;
     }
+    st.writing = false;
     sfx::play(cancel ? sfx::BACK : sfx::CHOOSE);
 }
 

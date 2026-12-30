@@ -630,6 +630,17 @@ void runGearShopSellMenu(s32 count, u8* ids, u8* counts, u8 category, u8 arg4, u
             dirty = 0;
         }
         switch (gMenuContext->m325_menuButton) {
+#ifdef PLATFORM_PC
+        case 9:
+        case 10: {
+            s32 next = pcListPage(scroll, numEntries > 8 ? numEntries - 8 : 0, gMenuContext->m325_menuButton);
+            if (next != scroll) {
+                scroll = next;
+                playMenuSoundEffect(1);
+            }
+            break;
+        }
+#endif
         case 4:
             if (total != 0) {
                 playMenuSoundEffect(2);
@@ -1466,6 +1477,17 @@ s32 runGearShopBuyMenu(u8 group, u8 isPart) {
             dirty = 0;
         }
         switch (gMenuContext->m325_menuButton) {
+#ifdef PLATFORM_PC
+        case 9:
+        case 10: {
+            s32 next = pcListPage(scroll, numEntries > 8 ? numEntries - 8 : 0, gMenuContext->m325_menuButton);
+            if (next != scroll) {
+                scroll = next;
+                playMenuSoundEffect(1);
+            }
+            break;
+        }
+#endif
         case 4:
             if (total != 0) {
                 playMenuSoundEffect(2);

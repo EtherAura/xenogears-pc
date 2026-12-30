@@ -24,6 +24,11 @@ static inline int figurePoses(const SpriteActorCore* actor) {
     return *(const u16*)actor->m24_vramData->m0_spriteData & 0x1FF;
 }
 
+/* A drawing's two flips can change even when the parts stay the same. */
+static inline void figureFrame(const SpriteActorCore* actor, int id, int flipped) {
+    photoFigureFrame(id, actor->m34_currentSpriteFrame, actor->m3C_x3_flipX ^ !!flipped, actor->m3C_x4);
+}
+
 /* flipped: this place draws the actor's other side (pcBattleCameraMirrored). */
 static inline void figureStand(SpriteActorCore* actor, int id, int flipped) {
     PhotoPose wish = photoPose(id);
@@ -45,6 +50,9 @@ static inline void figureStand(SpriteActorCore* actor, int id, int flipped) {
         setSpriteActorStaticFrame(actor, wish.pose, mirrored, actor->m3C_x4);
         actor->mAC_x2_facing = mirrored;
     }
+    /* This is the request the upcoming upload will use. The field and
+     * world map can already have stepped again by figureShown(). */
+    figureFrame(actor, id, flipped);
 }
 
 /* A sprite's place in the view is made anew each time it is drawn. */
@@ -70,7 +78,7 @@ static inline PhotoSheet figureSheet(const SpriteActorCore* actor) {
     PhotoSheet sheet = {(const u8*)vram->m0_spriteData, vram->m4_vramLocation.vx, vram->m4_vramLocation.vy,
                         vram->m8_clut.vx, vram->m8_clut.vy, actor->m3C_x5_blendMode, actor->m3C_x8, actor->m3C_x1B,
                         actor->mA8_x0 && actor->m7C_extra ? actor->m7C_extra->m18_vramLocations : NULL,
-                        &tpageLocationTable[0].vx};
+                        &tpageLocationTable[0].vx, actor->m3C_x4};
     /* A room draws some of its people in two halves, all but group 4 left
      * out and then all but group 3. */
     if (sheet.hidden == 0xF7) sheet.hidden = 0xE7;

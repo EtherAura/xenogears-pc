@@ -1384,8 +1384,19 @@ class ReleaseCache:
         self.notes: list[str] = []
         self.lock = threading.Lock()
 
-    def published_tags(self) -> set[str]:
-        """The public release list, independently of the local corpus."""
+    def published_tags(self, tries: int = 3) -> set[str]:
+        """The public release list, independently of the local corpus. GitHub is asked `tries` times, ten seconds apart: one
+        answer that does not come must not end a check of two hours."""
+        for left in reversed(range(tries)):
+            try:
+                return self._published_tags()
+            except CorpusError:
+                if not left:
+                    raise
+                time.sleep(10)
+        raise ValueError("tries: 1 or more")
+
+    def _published_tags(self) -> set[str]:
         tags = set()
         page = 1
         while True:
@@ -1764,6 +1775,8 @@ def cmd_release(argv: list[str]) -> int:
                     "releases between the first canonical one and the --full newest (0: every earlier release)")
     ap.add_argument("--backward-recent", type=int, default=-1, metavar="B", help="with --gate: load the new release's "
                     "states backward only into the B newest earlier releases (-1: every checked release, 0: none)")
+    ap.add_argument("--published", type=Path, metavar="FILE", help="with --gate: the tags of the public releases, a JSON "
+                    "list, in place of asking GitHub")
     ap.add_argument("--defer-admission", action="store_true",
                     help="stage a passed release corpus until the published schemas have been registered")
     ap.add_argument("--case", action="append", default=[])
@@ -1822,8 +1835,10 @@ def cmd_release(argv: list[str]) -> int:
             missing = RELEASE_CONFIGS - {b.config for b in builds}
             if missing:
                 raise CorpusError(f"{args.tag}: the release gate needs builds for {', '.join(sorted(missing))}")
-            if args.assets_from is None:
-                require_release_history(args.corpora, before=args.tag, published=cache.published_tags())
+            published = (set(json.loads(args.published.read_text(encoding="utf-8"))) if args.published else
+                         cache.published_tags() if args.assets_from is None else None)
+            if published is not None:
+                require_release_history(args.corpora, before=args.tag, published=published)
         dest = args.corpora / (f".{args.tag}.pending" if args.defer_admission else args.tag)
         if dest.exists() and not args.replace:
             raise CorpusError(f"{dest} exists (--replace makes it again)")
@@ -1840,7 +1855,7 @@ def cmd_release(argv: list[str]) -> int:
             gate = state_compat.run(args.corpora, new_corpus=staged, new_builds={b.config: b for b in builds},
                                     new_release=args.tag, cache=cache, jobs=args.jobs, discs=args.discs,
                                     work=args.cache / args.tag / "gate", sample=args.sample, full=args.full,
-                                    max_older=args.max_older, backward_recent=args.backward_recent)
+                                    max_older=args.max_older, backward_recent=args.backward_recent, published=published)
             gate.errors.extend(gate.uncovered + gate.left_out)
             m["gate"] = gate.summary()
             print(gate.line())

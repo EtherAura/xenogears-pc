@@ -19,6 +19,8 @@ static const char* caseName = "fuzz";
 static uint32_t vsync = 100;
 static int gameSpeed = 1;
 static int wideMode = PC_WIDE_BATTLE;
+static int battleClass = GAMEPLAY_BATTLE_RANDOM;
+static int online;
 
 uint32_t hwVSyncCount(void) { return vsync; }
 int pcPhotoDrawing(void) { return 0; }
@@ -30,9 +32,10 @@ void hwSetGameSpeed(int factor) { gameSpeed = factor < 1 ? 1 : factor > HW_GAME_
 int hwGameSpeed(void) { return gameSpeed; }
 uint32_t spuCdQueued(void) { return 0; }
 int slowdownLogVBlank(int64_t* replay) { (void)replay; return 0; }
-int netplayActive(void) { return 0; }
+int netplayActive(void) { return online; }
 int pcWideGetMode(void) { return wideMode; }
-int pcGameplayBattleIsRandom(void) { return 1; }
+int pcGameplayBattleClass(void) { return battleClass; }
+int pcGameplayBattleIsRandom(void) { return battleClass == GAMEPLAY_BATTLE_RANDOM; }
 const char* settingsGet(const char* key) {
     if (strcmp(key, "battle_speed") == 0) return "4";
     if (strcmp(key, "field_speed") == 0) return "2";
@@ -92,6 +95,38 @@ static void loadSinceShown(const char* name, int bad) {
     exercise();
 }
 
+static void storyResets(void) {
+    caseName = "story";
+    battleClass = GAMEPLAY_BATTLE_SCRIPTED;
+    battleSpeedReset();
+    battleSpeedBattleFrame(0, 0);
+    EXPECT(battleSpeedStep());
+    battleSpeedVBlank();
+    EXPECT(gameSpeed == 2 && story.noted);
+
+    /* An ordinary load resets the choice without changing any saved bytes. */
+    EXPECT(stateSame(battleSpeedStateIo));
+    battleSpeedVBlank();
+    EXPECT(gameSpeed == 1 && !story.noted);
+
+    EXPECT(battleSpeedStep());
+    online = 1;
+    battleSpeedVBlank();
+    EXPECT(gameSpeed == 1 && battleSpeedStep());
+    online = 0;
+    battleSpeedVBlank();
+    EXPECT(gameSpeed == 2);
+
+    battleSpeedBattleStart(); /* a new fight or retry */
+    battleSpeedVBlank();
+    EXPECT(gameSpeed == 1 && !story.noted);
+    EXPECT(battleSpeedStep());
+    battleSpeedReset();
+    battleSpeedBattleFrame(0, 0);
+    battleSpeedVBlank();
+    EXPECT(gameSpeed == 1 && story.noted);
+}
+
 int main(void) {
     battleSpeedBattleFrame(0, 0);
     battleSpeedVBlank();
@@ -130,6 +165,7 @@ int main(void) {
         EXPECT(shown == 1 && gameSpeed == 4);
     }
 
+    storyResets();
     printf("battlespeedhostiletest: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

@@ -1037,6 +1037,12 @@ static void linkFrame(OTag* ot) {
     AddPrim(ot, &frame.m408_drawMode[odd]);
 }
 
+/* With all eight names in one column, omit the spare pixel between lines.
+ * Eight full glyphs and the padding then fit between the name and message boxes. */
+static s32 rowHeight(const RowColumn* column) {
+    return column->end - column->first == ENEMIES ? ROWS : ROW_H;
+}
+
 /* The room the rows first..end-1 take one below the other: the names at the left, the readouts at the right edge,
  * EP and statuses under their name. */
 static RowColumn measureRows(const Row* rows, s32 first, s32 end) {
@@ -1058,7 +1064,7 @@ static RowColumn measureRows(const Row* rows, s32 first, s32 end) {
         for (j = 0; j < r->statusCount; j++) {
             if (STATUS_INDENT + r->text->statusWidth[j] > c.width) c.width = STATUS_INDENT + r->text->statusWidth[j];
         }
-        c.height += (r->epShown ? 2 : 1) * ROW_H + r->statusCount * STATUS_H;
+        c.height += (r->epShown ? 2 : 1) * rowHeight(&c) + r->statusCount * STATUS_H;
     }
     if (hpWidth) nameWidth += WIN_GAP + hpWidth;
     if (nameWidth > c.width) c.width = nameWidth;
@@ -1439,11 +1445,11 @@ void pcBattleEnemyInfo(void) {
             if (r->hpShown) {
                 used = drawHp(ot, odd, used, &r->hp, &slashPolys[j], endX - hpWidthOf(r), textY);
             }
-            textY += ROW_H;
+            textY += rowHeight(column);
             if (r->epShown) { /* "EP", its readout under the HP's */
                 used = drawText(ot, used, epImage, epWidth, textX + STATUS_INDENT, textY);
                 used = drawHp(ot, odd, used, &r->ep, &epSlashPolys[j], endX - readoutWidth(&r->ep), textY);
-                textY += ROW_H;
+                textY += rowHeight(column);
             }
             for (s = 0; s < r->statusCount; s++, textY += STATUS_H) {
                 used = drawText(ot, used, t->statusImage[s], t->statusWidth[s], textX + STATUS_INDENT, textY);

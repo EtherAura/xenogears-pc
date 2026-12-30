@@ -19,7 +19,9 @@
 #include "common.h"
 #include "psyq.h"
 #include "gpu/gpu.h"
+#include "gpu/gpu_internal.h"
 #include "gpu/shaderchain.h"
+#include "gpu/split.h"
 #include "system/settings.h"
 #include "test/env.h"
 
@@ -100,6 +102,51 @@ static SDL_EnumerationResult SDLCALL removeDump(void* user, const char* dirname,
 
 static int near(int a, int b, int tol) {
     return abs(a - b) <= tol;
+}
+
+/* invert.slang on the 320 x 240 picture and on a 3x copy with different reds.
+ * The two white input columns come out black, six columns at native input. */
+static int splitPreset(const uint8_t* exact, int w, int h) {
+    CHECK(exact && w == 960 && h == 720 && !gvkHiScale());
+    int scale = hiresUpscale(), native = shaderChainNative();
+    hiresSetUpscale(3);
+    CHECK(gvkHiConfigure(3, HIRES_COLOR_TRUE) == 3);
+    static uint16_t copy[240][320];
+    for (int y = 0; y < 240; ++y)
+        for (int x = 0; x < 320; ++x) copy[y][x] = image[y][x] ^ 31;
+    gvkHiLoad((VRect){0, 0, 319, 239}, copy[0], 320, HI_LOAD_REPLICATE, 0, NULL, 0);
+    splitSetPlace(0.3);
+    for (int n = 0; n <= 1; ++n) {
+        shaderChainSetNative(n);
+        CHECK(shaderChainNative() == n);
+        int width, height;
+        uint8_t* now = present(&width, &height);
+        CHECK(now && width == w && height == h && memcmp(now, exact, (size_t)w * h * 3));
+        splitSetView(SPLIT_LINE);
+        uint8_t* line = present(&width, &height);
+        CHECK(line && width == w && height == h);
+        int wrong = 0, right = n ? 294 : 290;
+        for (int y = 0; y < h; ++y) {
+            int row = y * w * 3;
+            wrong += memcmp(line + row, exact + row, 288 * 3) != 0;
+            for (int x = 288 * 3; x < right * 3; ++x) wrong += line[row + x] != 0;
+            int at = row + right * 3;
+            wrong += memcmp(line + at, now + at, (w - right) * 3) != 0;
+        }
+        EXPECTF(!wrong, "split through invert, native %d", n);
+        splitSetView(SPLIT_OFF);
+        uint8_t* after = present(&width, &height);
+        CHECK(after && width == w && height == h);
+        EXPECT(!memcmp(after, now, (size_t)w * h * 3));
+        free(after);
+        free(line);
+        free(now);
+    }
+    splitSetPlace(0.5);
+    shaderChainSetNative(native);
+    hiresSetUpscale(scale);
+    CHECK(gvkHiConfigure(0, HIRES_COLOR_TRUE) == 0);
+    return 0;
 }
 
 int main(int argc, char** argv) {
@@ -218,6 +265,7 @@ int main(int argc, char** argv) {
         }
     }
     EXPECT(ok);
+    CHECK(!splitPreset(inv, w, h));
     free(inv);
 
     /* two passes, a named pass, a LUT (128, 255, 64), a parameter */

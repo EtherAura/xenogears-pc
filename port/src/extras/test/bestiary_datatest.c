@@ -904,8 +904,8 @@ typedef struct {
 /* Where a case is about one rule, the places passed over are the better ones by the rules after it. */
 static const FightCase fightCases[] = {
     {"no places", -1, 0, {{0}}},
-    {"story events alone", -1, 2, {{1, 1, ROOM, 0, 0x20}, {1, 1, SCENE, 0, 0xE0}}},
-    {"never a story event", 1, 3, {{1, 1, ROOM, 0, 0x20}, {0, 8, SCENE, -1, 0}, {1, 1, SCENE, 0, 0xA0}}},
+    {"story events alone", 0, 2, {{1, 1, ROOM, 0, 0x20}, {1, 1, SCENE, 0, 0xE0}}},
+    {"any ordinary battle first", 1, 3, {{1, 1, ROOM, 0, 0x20}, {0, 8, SCENE, -1, 0}, {1, 1, SCENE, 0, 0xA0}}},
     {"no Gears and no escape are no story event", 1, 2, {{1, 3, ROOM, 1, 0}, {1, 2, ROOM, 1, 0xC0}}},
     {"every enemy met first", 1, 3, {{0, 1, ROOM, 0, 0}, {1, 8, SCENE, -1, 0}, {0, 1, MAP, 0, 0}}},
     {"then the fewest enemies", 2, 3, {{1, 4, ROOM, 0, 0}, {1, 3, ROOM, 0, 0}, {1, 2, SCENE, -1, 0}}},
@@ -925,10 +925,12 @@ static void checkFightPlace(void) {
         XgBeastPlace p[MAX_PLACES];
         int story[MAX_PLACES];
         unsigned char allMet[MAX_PLACES];
+        int ordinary = 0;
         memset(p, 0, sizeof p);
         for (int i = 0; i < f->count; i++) {
             p[i].kind = f->p[i].kind;
             p[i].flags = f->p[i].flags;
+            ordinary += !(p[i].flags & 0x20);
             story[i] = f->p[i].story;
             allMet[i] = (unsigned char)f->p[i].allMet;
             /* from the last slot down, every other one a Gear; an empty one may have the Gear bit */
@@ -936,7 +938,34 @@ static void checkFightPlace(void) {
         }
         int got = xgBeastFightPlace(p, story, allMet, f->count);
         EXPECTF(got == f->want, "%s: place %d, not %d", f->label, got, f->want);
+        /* The same tie-breakers with only story events to choose from. */
+        if (ordinary == f->count) {
+            for (int i = 0; i < f->count; i++) p[i].flags |= 0x20;
+            got = xgBeastFightPlace(p, story, allMet, f->count);
+            EXPECTF(got == f->want, "%s (story events): place %d, not %d", f->label, got, f->want);
+        }
     }
+}
+
+static void checkFightGears(void) {
+    unsigned char config[0x20] = {0};
+    memset(config + 8, 0xFF, 8); /* the scene actors are gone */
+    config[12] = 0x7F;
+    EXPECT(xgBeastFightGears(config, 0x20) == -1);
+    EXPECT(xgBeastFightGears(config, 0x30) == -1); /* even a forced Gear party has nobody to fight */
+    config[15] = 0;
+    EXPECT(xgBeastFightGears(config, 0x20) == 0);
+    EXPECT(xgBeastFightGears(config, 0x30) == 1);
+    EXPECT(xgBeastFightGears(config, 0x10) == 0); /* an ordinary fight is unchanged */
+    config[1] = 0xC1;
+    EXPECT(xgBeastFightGears(config, 0xE1) == 0 && config[1] == 0xC1);
+    EXPECT(xgBeastFightGears(config, 0xF1) == 1 && config[1] == 0x81); /* forced Gears, still no escape */
+    config[15] = 0x80;
+    config[1] = 0;
+    EXPECT(xgBeastFightGears(config, 0) == 1);
+    config[1] = 0xC0;
+    EXPECT(xgBeastFightGears(config, 0xC0) == 0 && config[1] == 0xC0);
+    EXPECT(xgBeastFightGears(config, 0xE0) == 1 && config[1] == 0x80);
 }
 
 int main(void) {
@@ -950,6 +979,7 @@ int main(void) {
     checkBeastsRead();
     checkFieldPlaces();
     checkFightPlace();
+    checkFightGears();
     if (failures) return 1;
     printf("bestiary_datatest: %d checks passed\n", checks);
     return 0;

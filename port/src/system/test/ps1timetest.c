@@ -65,9 +65,10 @@ int settingsBool(const char* key, int def) {
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
 void settingsSetInt(const char* key, int value) { (void)key; (void)value; }
 int settingsSave(void) { return 1; }
-int speedupEnabled(void) { return 0; }
+static int testSpeedup, testEngine = ENGINE_ORIGINAL;
+int speedupEnabled(void) { return testSpeedup; }
 int netplayActive(void) { return 0; }
-int engineThis(void) { return ENGINE_ORIGINAL; }
+int engineThis(void) { return testEngine; }
 
 #define COUNT_OF(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -1029,6 +1030,19 @@ int main(void) {
         CHECK(costs[i].fn == &dummies[i]);
     }
     memset(costs, 0, sizeof(costs)); /* the cache empty again for any later case */
+
+    startStretch(0.0);
+    CHECK(ps1timeFrameRateOn() && ps1timeFrameRateActive());
+    testSpeedup = 1;
+    refresh();
+    CHECK(ps1timeFrameRateOn() && !ps1timeFrameRateActive());
+    testSpeedup = 0;
+    testEngine = ENGINE_ENHANCED;
+    refresh();
+    CHECK(ps1timeFrameRateOn() && !ps1timeFrameRateActive());
+    testEngine = ENGINE_ORIGINAL;
+    refresh();
+    CHECK(ps1timeFrameRateOn() && ps1timeFrameRateActive());
 
     if (caseLookup() || caseModelFile() || caseModeRange() || caseCharge() || caseClockBack() || caseVSyncRewind() ||
         caseInterrupt() || caseInterruptLog() || caseTimeReadLog() || caseGpuWait() || caseActivation(0) ||

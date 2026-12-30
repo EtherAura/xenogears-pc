@@ -506,6 +506,17 @@ int pcGauntletFightMusic(int index) {
     return R.state != PC_GAUNTLET_IDLE && index >= 0 && index < R.count ? R.fights[index].music : -1;
 }
 
+void pcGauntletAlone(unsigned char config[0x20]) {
+    /* The story's Rankar has 99999 HP and three scene actors, including
+     * Elly. Use the same set's 800-HP combat record for the standalone fight. */
+    if (config[0] == 11 && (config[1] & 0x20) && config[3] == 4 && config[8] == 0x80) {
+        config[8] = 0x84;
+        memset(config + 9, 0xFF, 3);
+    }
+    /* Use the selected party's own Gear flags and omit the story event. */
+    config[1] &= ~(0x10 | 0x20);
+}
+
 int pcGauntletCurrent(void) {
     return R.current;
 }

@@ -26,8 +26,8 @@ typedef struct {
 uint64_t stateAboutKey(const uint8_t header[256]);
 /* 0 and unknown facts when there is no complete description. */
 int stateAboutRead(const char* dir, uint64_t key, StateAbout* out);
-/* Read the key from the finished file. A save outside dir needs no write. */
-int stateAboutWrite(const char* dir, const char* path, const StateAbout* about);
+/* Use the writer's packed header key. A save outside dir needs no write. */
+int stateAboutWrite(const char* dir, const char* path, uint64_t key, const StateAbout* about);
 /* Drop descriptions that no state in dir still uses. */
 void stateAboutSweep(const char* dir);
 

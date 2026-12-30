@@ -28,6 +28,7 @@
 #include "gpu/shaders/prompt.glsl"
 #include "pc_perfectworks.h"
 #include "pc_pad.h"
+#include "pc_partylead.h"
 #include "pc_gameplay.h"
 #include "pc_arena.h"
 #include "pc_wide.h"
@@ -63,7 +64,28 @@ unsigned secondTextSwapPad(unsigned buttons) {
     if ((buttons & swapControl) == swapControl) swapTaken = swapControl;
     return swapTaken &= buttons;
 }
-void battleSpeedPad(unsigned buttons) { speedButtons = buttons; }
+static unsigned speedChord, peekChord;
+static int speedSteps, peeks, speedKeys;
+int battleSpeedKey(int scancode, int mod) {
+    if (scancode != SDL_SCANCODE_TAB || mod) return 0;
+    speedKeys++;
+    return 1;
+}
+unsigned battleSpeedPad(unsigned buttons) {
+    unsigned down = buttons & ~speedButtons;
+    speedButtons = buttons;
+    if (!(speedChord & down) || (buttons & speedChord) != speedChord) return 0;
+    speedSteps++;
+    return speedChord;
+}
+unsigned secondTextPad(unsigned buttons, unsigned stepped) {
+    static unsigned last;
+    unsigned down = buttons & ~last;
+    last = buttons;
+    if ((peekChord & stepped) || !(peekChord & down) || (buttons & peekChord) != peekChord) return 0;
+    peeks++;
+    return peekChord;
+}
 int secondTextKey(int scancode, int mod) {
     if (scancode != SDL_SCANCODE_T) return 0;
     if (mod & SDL_KMOD_CTRL) swapKeys++;
@@ -157,6 +179,12 @@ int uiVBlank(void) { int closed = testMenuClosed; testMenuClosed = 0; return clo
  * controller; otherwise the controller played last is pad 1 */
 static int testPad2Playing;
 int pcArenaPad2Playing(void) { return testPad2Playing; }
+static int testPartyPlaying, testPartyKeyboard, partyKeyboardQueries;
+int pcPartyPad2Playing(void) { return testPartyPlaying; }
+int pcPartyKeyboard2(void) {
+    partyKeyboardQueries++;
+    return testPartyKeyboard && padProfileDevice(0) != 0;
+}
 static int stickWalk, online, versus, arena, match, intro;
 int pcArenaPadsHeld(void) { return intro; }
 int pcGameplayStickWalk(void) { return stickWalk; }
@@ -1486,13 +1514,18 @@ static int photoInputs(uint8_t* first) {
         padVBlank();
         CHECK(first[2] == 0xff && first[3] == 0xff); /* no late Select */
     }
+    padSetKeyboardPort(1);
     keys[SDL_SCANCODE_BACKSPACE] = true;
     fixtureKeys = keys;
-    padSetKeyboardPort(1);
     padVBlank();
     CHECK(photoRequests == 4 && first[2] == 0xff && first[3] == 0xff); /* the other player's buttons */
     padSetKeyboardPort(0);
     photoModeSet(0);
+    padVBlank();
+    CHECK(photoRequests == 4 && first[2] == 0xff && first[3] == 0xff); /* still held across the move */
+    fixtureKeys = NULL;
+    padVBlank();
+    fixtureKeys = keys;
     padVBlank();
     CHECK(photoRequests == 4 && first[2] == 0xfe && first[3] == (uint8_t)~pcPadRegionalButtons(BTN_CIRCLE));
     fixtureKeys = NULL;
@@ -1981,6 +2014,63 @@ static int partyInputSamples(const uint8_t* first) {
 static unsigned padWord(const uint8_t* pad) {
     if (pad[0] || pad[1] != 0x41) return 0x10000;
     return ((unsigned)(uint8_t)~pad[2] << 8) | (uint8_t)~pad[3];
+}
+
+/* Both pads are connected. The party borrows the keyboard for a battle and
+ * returns it. Each time, only the physical key held across the move waits. */
+static int partyKeyboardRoute(const uint8_t* first, const uint8_t* second) {
+    bool keys[SDL_SCANCODE_COUNT] = {[SDL_SCANCODE_BACKSPACE] = true};
+    fixtureKeys = keys;
+    padVBlank();
+    CHECK(padWord(first) == 0x0100 && !padWord(second));
+    for (int port = 1; port >= 0; port--) {
+        const uint8_t* target = port ? second : first;
+        const uint8_t* other = port ? first : second;
+        testPartyKeyboard = port;
+        partyKeyboardQueries = 0;
+        padVBlank();
+        CHECK(partyKeyboardQueries == 1 && padKeyboardPort() == port);
+        CHECK(!padWord(first) && !padWord(second));
+        padVBlank();
+        CHECK(!padWord(first) && !padWord(second));
+        keys[SDL_SCANCODE_RSHIFT] = true; /* the other Select key */
+        padVBlank();
+        CHECK(padWord(target) == 0x0100 && !padWord(other));
+        keys[SDL_SCANCODE_RSHIFT] = false;
+        padVBlank();
+        CHECK(!padWord(first) && !padWord(second));
+        keys[SDL_SCANCODE_BACKSPACE] = false;
+        padVBlank();
+        keys[SDL_SCANCODE_BACKSPACE] = true;
+        padVBlank();
+        CHECK(padWord(target) == 0x0100 && !padWord(other));
+    }
+    fixtureKeys = NULL;
+    padVBlank();
+
+    /* With Select deferred for shortcuts, a move is no tap on pad 1. */
+    testSelectChord = true;
+    fixtureKeys = keys;
+    padVBlank();
+    CHECK(!padWord(first) && !padWord(second));
+    testPartyKeyboard = 1;
+    padVBlank();
+    CHECK(padKeyboardPort() == 1 && !padWord(first) && !padWord(second));
+    fixtureKeys = NULL;
+    padVBlank();
+    CHECK(!padWord(first) && !padWord(second));
+    testSelectChord = false;
+
+    /* The arena can take over an already routed keyboard on a load. */
+    padSetKeyboardPort(1);
+    testPartyKeyboard = 0;
+    padStateIo(&(XgState){.loading = 1});
+    padVBlank();
+    CHECK(padKeyboardPort() == 1);
+    padSetKeyboardPort(0);
+    padVBlank();
+    CHECK(padKeyboardPort() == 0);
+    return 0;
 }
 
 /* The intro can start or end in the middle of a hold. A button down
@@ -2498,9 +2588,8 @@ int main(int argc, char** argv) {
         padSetKey(5, 0, SDL_SCANCODE_V);
         CHECK(padKeyboardButtons(heldKeys) == 0x0020);
 
-        /* Live samples of the Battle arena's keyboard route, with no menu open
-         * and nothing but the keyboard: default Up stays held while the route
-         * goes to port 2 and back, and reaches only the port it is routed to. */
+        /* The Battle arena's keyboard route. Up waits for release on each
+         * change, then reaches only the port it is routed to. */
         CHECK(padKey(0, 0) == SDL_SCANCODE_UP);
         static bool liveKeys[SDL_SCANCODE_COUNT];
         liveKeys[SDL_SCANCODE_UP] = true;
@@ -2520,6 +2609,13 @@ int main(int argc, char** argv) {
         StartPAD();
         for (size_t i = 0; i < SDL_arraysize(routes); i++) {
             padSetKeyboardPort(routes[i].route);
+            if (i != 0) {
+                padVBlank();
+                CHECK(!padWord(first) && (routes[i].connected2 ? !padWord(second) : second[0] == 0xff));
+                liveKeys[SDL_SCANCODE_UP] = false;
+                padVBlank();
+                liveKeys[SDL_SCANCODE_UP] = true;
+            }
             memset(first, 0x5a, sizeof(first)); /* each sample writes a fresh packet */
             memset(second, 0x5a, sizeof(second));
             padVBlank();
@@ -2771,6 +2867,19 @@ int main(int argc, char** argv) {
             CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xff);
             CHECK(second[3] == (testVSyncCount == 2 ? 0xff : 0xdf));
         }
+        /* Even with a gamepad and a party request, the keyboard stays live
+         * on port 1 beside the script on port 2. */
+        SDL_JoystickID id = device("First gamepad", 0xc0de, 0x0001, "ps4");
+        CHECK(id != 0);
+        SDL_Joystick* j = SDL_OpenJoystick(id);
+        CHECK(j != NULL);
+        neutral(j);
+        testPartyPlaying = testPartyKeyboard = 1;
+        padVBlank();
+        CHECK(padProfileDevice(0) == id && padKeyboardPort() == 0);
+        CHECK(padWord(first) == 0x1000 && padWord(second) == 0x0020);
+        SDL_CloseJoystick(j);
+        CHECK(SDL_DetachVirtualJoystick(id));
         fixtureKeys = NULL;
         StopPAD();
         InitPAD(NULL, 0, NULL, 0);
@@ -3166,6 +3275,55 @@ int main(int argc, char** argv) {
         StartPAD();
         padVBlank();
         CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
+        /* A party place is player 2's. The receiver has never been played,
+         * so the first press takes pad 1 and keeps it, even across a load. */
+        testPartyPlaying = 1;
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(padProfileDevice(0) == xbox && padProfileDevice(1) == ps);
+        CHECK(first[3] == LOW(0x40) && !padWord(second));
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, false);
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, true);
+        CHECK(padProfileDevice(0) == xbox && !padWord(first) && second[3] == LOW(0x20));
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, false);
+        CHECK(!partyKeyboardRoute(first, second));
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, true);
+        CHECK(padProfileDevice(0) == xbox && padProfileDevice(1) == ps && second[3] == LOW(0x20));
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, false);
+
+        /* A reconnect forgets the first press. Even a button already down
+         * at reconnect leaves pad 1 open for the other controller. */
+        testPartyKeyboard = 1;
+        padVBlank();
+        CHECK(padKeyboardPort() == 1);
+        SDL_Event unplug = {.gdevice = {.type = SDL_EVENT_GAMEPAD_REMOVED, .which = xbox}};
+        CHECK(SDL_PushEvent(&unplug));
+        padVBlank();
+        CHECK(padProfileDevice(0) == 0 && padKeyboardPort() == 0);
+        CHECK(SDL_SetJoystickVirtualButton(xj, SDL_GAMEPAD_BUTTON_NORTH, true));
+        SDL_UpdateJoysticks();
+        notify(SDL_EVENT_GAMEPAD_ADDED, xbox);
+        padVBlank();
+        CHECK(padProfileDevice(0) == xbox && first[3] == LOW(0x10) && padKeyboardPort() == 1);
+        testPartyKeyboard = 0;
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_NORTH, false);
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, true);
+        CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox && first[3] == LOW(0x20));
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, false);
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(padProfileDevice(0) == ps && !padWord(first) && second[3] == LOW(0x40));
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, false);
+
+        /* A press on pad 1 itself also settles the choice. */
+        notify(SDL_EVENT_GAMEPAD_REMOVED, ps);
+        notify(SDL_EVENT_GAMEPAD_ADDED, ps);
+        padVBlank();
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, true);
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, false);
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox && second[3] == LOW(0x40));
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, false);
+        testPartyPlaying = 0;
+
         padSelectProfile(1); /* the settings menu shows the Xbox pad's profile */
         /* Its first press: pad 1 from this vblank, the press the game's, the menu's profile still its. */
         SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
@@ -3266,6 +3424,18 @@ int main(int argc, char** argv) {
         CHECK(first[0] == 0x00 && first[3] == LOW(0x40) && second[0] == 0xff);
         SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, false);
 
+        /* With one controller, loading into and out of a story battle
+         * connects and disconnects port 2 at the next vblank. */
+        testPartyPlaying = testPartyKeyboard = 1;
+        padStateIo(&(XgState){.loading = 1});
+        padVBlank();
+        CHECK(padKeyboardPort() == 1 && !padWord(first) && !padWord(second));
+        testPartyKeyboard = 0;
+        padStateIo(&(XgState){.loading = 1});
+        padVBlank();
+        CHECK(padKeyboardPort() == 0 && !padWord(first) && second[0] == 0xff);
+        testPartyPlaying = 0;
+
         /* Backspace starts the chord, then the controller adds R1. The game
          * sees a neutral packet even while R1 outlasts the Select hold. */
         enum { SELECT = 0x0100, R1 = 0x0008 };
@@ -3356,6 +3526,37 @@ int main(int argc, char** argv) {
         CHECK(first[2] == 0xff && first[3] == 0xff);
         swapControl = 0;
         testSelectChord = false;
+        /* An eligible peek shares a speed chord. Holding it, then releasing
+         * Select first, must not also show the other language. */
+        speedChord = peekChord = SELECT | 2;
+        chordKeys[SDL_SCANCODE_BACKSPACE] = chordKeys[SDL_SCANCODE_3] = true;
+        padVBlank();
+        padVBlank();
+        chordKeys[SDL_SCANCODE_BACKSPACE] = false;
+        padVBlank();
+        chordKeys[SDL_SCANCODE_3] = false;
+        padVBlank();
+        CHECK(speedSteps == 1 && peeks == 0);
+        speedChord = 0;
+        chordKeys[SDL_SCANCODE_BACKSPACE] = chordKeys[SDL_SCANCODE_3] = true;
+        padVBlank();
+        CHECK(speedSteps == 1 && peeks == 1);
+        peekChord = 0;
+        chordKeys[SDL_SCANCODE_BACKSPACE] = chordKeys[SDL_SCANCODE_3] = false;
+        padVBlank();
+        /* Tab belongs to the game while assigned to Cross. */
+        SDL_Event tab = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_TAB, .down = true}};
+        padSetKey(4, 1, SDL_SCANCODE_TAB);
+        chordKeys[SDL_SCANCODE_TAB] = true;
+        CHECK(SDL_PushEvent(&tab));
+        padVBlank();
+        CHECK(speedKeys == 0 && padWord(first) == BTN_CROSS);
+        chordKeys[SDL_SCANCODE_TAB] = false;
+        padSetKey(4, 1, SDL_SCANCODE_UNKNOWN);
+        padVBlank();
+        CHECK(SDL_PushEvent(&tab));
+        padVBlank();
+        CHECK(speedKeys == 1);
         /* Release Ctrl while T is still down. Repeats cannot start a peek. */
         chordKeys[SDL_SCANCODE_LCTRL] = chordKeys[SDL_SCANCODE_T] = true;
         SDL_Event t = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_T, .down = true,

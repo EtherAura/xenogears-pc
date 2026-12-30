@@ -369,15 +369,15 @@ static int hasEnemies(const uint8_t* c) {
 }
 
 int xgBeastFightPlace(const XgBeastPlace* places, const int* story, const unsigned char* allMet, int count) {
-    enum { KEYS = 4 };
+    enum { KEYS = 5 };
     int best = -1, bestKey[KEYS] = {0};
     for (int i = 0; i < count; i++) {
         const XgBeastPlace* p = &places[i];
-        if (p->flags & 0x20) continue;
         int enemies = 0;
         for (int k = 0; k < 8; k++) enemies += (p->types[k] & 0x7F) != 0x7F;
         /* the lower one goes first, the first key that differs decides */
-        const int key[KEYS] = {!allMet[i], enemies, p->kind == XG_PLACE_FIELD_SCRIPTED, story[i] < 0 ? INT_MAX : story[i]};
+        const int key[KEYS] = {p->flags & 0x20, !allMet[i], enemies, p->kind == XG_PLACE_FIELD_SCRIPTED,
+                               story[i] < 0 ? INT_MAX : story[i]};
         int k = 0;
         while (best >= 0 && k < KEYS && key[k] == bestKey[k]) k++;
         if (best >= 0 && (k == KEYS || key[k] > bestKey[k])) continue;
@@ -385,6 +385,18 @@ int xgBeastFightPlace(const XgBeastPlace* places, const int* story, const unsign
         memcpy(bestKey, key, sizeof bestKey);
     }
     return best;
+}
+
+int xgBeastFightGears(unsigned char config[0x20], int originalFlags) {
+    if (!hasEnemies(config)) return -1;
+    int story = originalFlags & 0x20;
+    if (!story && (originalFlags & 0x40)) return 0;
+    int gears = story && (originalFlags & 0x10);
+    for (int i = 8; i < 16; i++)
+        if ((config[i] & 0x80) && config[i] != 0xFF) gears = 1;
+    /* pcVersusBattleSetup checks 0x40 even when the match asks the party to ride. */
+    if (story && gears) config[1] &= ~0x40;
+    return gears;
 }
 
 /* Field section k (archive 04/B8+2n: sizes at +0x10C, offsets at +0x130,

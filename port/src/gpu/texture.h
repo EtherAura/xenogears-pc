@@ -237,6 +237,7 @@ struct SDL_Surface* texturePackReadPng(const char* path, int w, int h, int* scal
  * images go to it as they are (no crops, no recolouring on the CPU). */
 void texturePackSetGpu(int on);
 int texturePackEnabled(void);
+uint64_t textureVisiblePack(void); /* selection in the display copy, zero if none or hidden */
 int texturePackChosen(void); /* enabled, and the user's own pack (texture_pack), not the default library */
 /* Since the last call, did a draw fall back to the game's own picture
  * because a pack page was still decoding? Game thread only. */

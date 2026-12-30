@@ -9,6 +9,7 @@
  */
 
 #include "vk_internal.h"
+#include "split.h"
 #include "system/env.h"
 
 #if defined(__linux__) && !defined(__ANDROID__) && __has_include(<wayland-client.h>)
@@ -159,6 +160,12 @@ extern int battleSpeedHidden(void) __attribute__((weak));
 extern int pcGauntletClock(unsigned* vblanks, unsigned* best) __attribute__((weak));
 extern int pcArenaBattleIntroHidden(void) __attribute__((weak));
 extern int pcHeroMenuHidden(void) __attribute__((weak)); /* system/heromenu.c: the heroes' menu starts or ends */
+
+/* Some programs link the presenter without the comparison view. */
+extern SplitView splitView(void) __attribute__((weak));
+extern int splitColumn(const int32_t dest[4], const int32_t clip[4], int targetW) __attribute__((weak));
+extern int splitInputColumn(int column, const int32_t dest[4], int inputW) __attribute__((weak));
+extern int splitThickness(int targetH) __attribute__((weak));
 
 /* Optional presentation diagnostics. Queue acceptance alone does not
  * prove display progress. Record supported presentation-stage feedback and
@@ -517,8 +524,10 @@ static void observeFifoAcquire(uint64_t start, uint64_t end, uint64_t limitNs, V
     copyPresent.slowAcquireNs = end;
 }
 static int bufferedPresentation(void) {
-    return vk.copyPresent && vk.presentQueue && hostPresent.realtime && speedupEnabled() && interpolationEnabled() &&
-        presentationRate()>0 && !asyncPresent.disabled && !copyPresent.disabled;
+    /* Showing the two copies together pauses smoothing without changing the swapchain. */
+    return vk.copyPresent && vk.presentQueue && hostPresent.realtime && speedupEnabled() &&
+        interpolationSetting() && !interpolationStandsAside() && presentationRate()>0 &&
+        !asyncPresent.disabled && !copyPresent.disabled;
 }
 static int presentCopyReady(const PresentCopy* p) {
     return (!p->ticket || asyncPresent.collected >= p->ticket) &&
@@ -1313,13 +1322,18 @@ int presentLogging(void) {
 /* The window's pixel size changed (a resize, fullscreen): a new swapchain.
  * Wayland reports no size of its own (currentExtent 0xFFFFFFFF) and never
  * says the swapchain is out of date, so the window is the only witness. */
-static void checkWindowSize(void) {
+static void checkSwapchain(void) {
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(vk.window, &w, &h);
     if (w != vk.windowW || h != vk.windowH) {
         vk.windowW = w;
         vk.windowH = h;
         vk.swapchainStale = 1;
+    }
+    /* A failed rebuild can leave the stale flag set. Only a live swapchain
+     * needs immediate replacement. With none, wait out the retry delay. */
+    if (vk.swapchain != VK_NULL_HANDLE ? vk.swapchainStale : SDL_GetTicksNS() >= vk.swapchainRetryNs) {
+        recreateSwapchain();
     }
 }
 
@@ -1357,15 +1371,9 @@ static int acquireImage(VkSemaphore acquired, uint32_t* index, uint32_t vblank, 
     if (vk.surface == VK_NULL_HANDLE && !vk.surfaceLost) {
         return 0;
     }
-    checkWindowSize();
-    if (vk.swapchain == VK_NULL_HANDLE || vk.swapchainStale) {
-        if (vk.swapchain == VK_NULL_HANDLE && SDL_GetTicksNS() < vk.swapchainRetryNs) {
-            return 0;
-        }
-        recreateSwapchain();
-        if (vk.swapchain == VK_NULL_HANDLE) {
-            return 0;
-        }
+    checkSwapchain();
+    if (vk.swapchain == VK_NULL_HANDLE) {
+        return 0;
     }
     if (vk.testLeakAt != 0 && vblank >= vk.testLeakAt) {
         vk.testLeakAt = vk.testLeakEvery != 0 ? vblank + vk.testLeakEvery : 0;
@@ -1439,7 +1447,12 @@ static void watchPresent(int presented, uint32_t vblank) {
     if (vk.stallLimit < vk.stallBase * 16) {
         vk.stallLimit *= 2; /* recoveries that do not help: try less often */
     }
-    deviceIdle(DEVICE_IDLE_SUBMITTED); /* after the vblank's submission: nothing is open */
+    /* With no swapchain there are no presentation jobs to drain. Keep the
+     * retry deadline unless the guard replaces the surface itself. */
+    if (vk.swapchain != VK_NULL_HANDLE) {
+        deviceIdle(DEVICE_IDLE_SUBMITTED); /* after the vblank's submission: nothing is open */
+        vk.swapchainRetryNs = 0;
+    }
     if (surface) {
         destroySwapchain();
         vkDestroySurfaceKHR(vk.instance, vk.surface, NULL);
@@ -1448,7 +1461,6 @@ static void watchPresent(int presented, uint32_t vblank) {
         vk.swapchainRetryNs = 0;
     } else {
         vk.swapchainStale = 1;
-        vk.swapchainRetryNs = 0;
     }
 }
 
@@ -1622,11 +1634,40 @@ static VkPipeline prepareNearestPresent(FrameCtx* f, VkFormat format, int w, int
     return *pipeline;
 }
 
+typedef struct {
+    PresentConstants old;
+    int column;
+} SplitPicture;
+
+/* Draw the same display from VRAM over the left side. The first draw may
+ * have used the nearest pipeline and its lookup tables. */
+static void recordSplit(VkCommandBuffer cmd, VkPipeline pipeline, VkRect2D target, const SplitPicture* split) {
+    int column = split->column;
+    int w = (int)target.extent.width;
+    if (column < 0 || column >= w) return;
+    if (column > 0) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        bindPresentSets(cmd, frame());
+        VkRect2D left = target;
+        left.extent.width = (uint32_t)column;
+        vkCmdSetScissor(cmd, 0, 1, &left);
+        vkCmdPushConstants(cmd, vk.pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(split->old), &split->old);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+        vkCmdSetScissor(cmd, 0, 1, &target);
+    }
+    int width = splitThickness((int)target.extent.height);
+    VkClearAttachment white = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .clearValue.color.float32 = {1, 1, 1, 1}};
+    VkClearRect line = {.rect = target, .layerCount = 1};
+    line.rect.offset.x = column;
+    line.rect.extent.width = (uint32_t)(width < w - column ? width : w - column);
+    vkCmdClearAttachments(cmd, 1, &white, 1, &line);
+}
+
 /* The present pass into a w x h target, the settings menu over it. With a
  * shader preset (chain) its last pass draws the picture instead, and the
  * present pass only the note, over black, inside the note's rectangle. */
 static void recordPresentPass(VkCommandBuffer cmd, VkImageView view, VkPipeline pipeline, VkFormat format, int w,
-                              int h, const PresentConstants* pc, int chain, int overlays) {
+                              int h, const PresentConstants* pc, const SplitPicture* split, int chain, int overlays) {
     PresentConstants mapped;
     VkRect2D pictureRect;
     /* A capture already has a pipeline. Avoid setting up another just for the optional fast path. */
@@ -1674,6 +1715,7 @@ static void recordPresentPass(VkCommandBuffer cmd, VkImageView view, VkPipeline 
         vkCmdPushConstants(cmd, vk.pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(*pc), pc);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }
+    if (split && !chain) recordSplit(cmd, pipeline, scissor, split);
     if (overlays) overlaysRecord(cmd, w, h, format, pc->rgb24 && pc->enabled ? pc->dest : NULL);
     else overlaysRecordPicture(cmd, w, h, format);
     vkCmdEndRendering(cmd);
@@ -1902,7 +1944,8 @@ static void recordOutput(VkCommandBuffer cmd, VkImageView target, int tw, int th
 
 /* XG_DUMP_PRESENT: the same pass into the dump image, copied out for the host; w x h the
  * player's view (the dump image is that turned, with pre-rotation). */
-static void recordDumpPass(VkCommandBuffer cmd, const PresentConstants* pc, int chain, int w, int h, int rotated, int overlays) {
+static void recordDumpPass(VkCommandBuffer cmd, const PresentConstants* pc, const SplitPicture* split,
+                           int chain, int w, int h, int rotated, int overlays) {
     imageBarrier(cmd, vk.dumpImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                  VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -1910,10 +1953,10 @@ static void recordDumpPass(VkCommandBuffer cmd, const PresentConstants* pc, int 
     if (rotated) {
         ensureRotation(w, h, vk.dumpFormat);
         rotationTargetBarrier(cmd);
-        recordPresentPass(cmd, vk.rotView, vk.dumpPipeline, vk.dumpFormat, w, h, pc, chain, overlays);
+        recordPresentPass(cmd, vk.rotView, vk.dumpPipeline, vk.dumpFormat, w, h, pc, split, chain, overlays);
         recordOutput(cmd, vk.dumpView, vk.dumpW, vk.dumpH, 0, 0);
     } else {
-        recordPresentPass(cmd, vk.dumpView, vk.dumpPipeline, vk.dumpFormat, vk.dumpW, vk.dumpH, pc, chain, overlays);
+        recordPresentPass(cmd, vk.dumpView, vk.dumpPipeline, vk.dumpFormat, vk.dumpW, vk.dumpH, pc, split, chain, overlays);
     }
     gtStop(cmd, q);
     imageBarrier(cmd, vk.dumpImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -1981,7 +2024,7 @@ static int capture15(PresentConstants* pc, uint16_t* pixels, int w, int h, int o
     pc->osd[2] = 0;
     pc->filterMode = PRESENT_FILTER_NEAREST;
     barrierIfNeeded(cmd);
-    recordDumpPass(cmd, pc, 0, w, h, 0, overlays);
+    recordDumpPass(cmd, pc, NULL, 0, w, h, 0, overlays);
     vk.pictureOverride = picture;
     submitFrame(NULL, NULL);
     waitFrame(f);
@@ -2116,13 +2159,23 @@ void destroyPicturePrepass(void) {
     memset(&prepass, 0, sizeof(prepass));
 }
 
+static void chainLayout(PresentConstants* pc, int w, int h) {
+    pc->dest[0] = pc->dest[1] = pc->clip[0] = pc->clip[1] = 0;
+    pc->dest[2] = pc->clip[2] = w;
+    pc->dest[3] = pc->clip[3] = h;
+    pc->osd[2] = 0;
+    pc->fill = 0;
+    pc->picture = pc->codes = -1;
+}
+
 /* The shader chain's input: the picture as present.frag shows it, 1:1 at its
  * own size (the hi-res copy's, the wide picture's), no filter, no note. A
  * preset set to the PS1's resolution (present_shader_native, xg-6hu2) takes
  * the same picture averaged down to nativeW x nativeH, the size it has at 1x:
  * what an emulator core hands its presets, which CRT presets count their
  * scanlines and detect interlacing by. Movies are not reduced. */
-static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, int nativeW, int nativeH, int again) {
+static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, const SplitPicture* split,
+                              int nativeW, int nativeH, int again) {
     int pw = pc->disp[2], ph = pc->disp[3];
     int reduce = shaderChainWantsNative() && !pc->rgb24 && pc->src != 4 && nativeW > 0 && nativeH > 0 &&
                  (pw > nativeW || ph > nativeH);
@@ -2138,13 +2191,8 @@ static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, i
         vk.chainPicturePipeline = createPresentPipeline(VK_FORMAT_R8G8B8A8_UNORM, 0);
     }
     PresentConstants q = *pc;
-    q.dest[0] = q.dest[1] = q.clip[0] = q.clip[1] = 0;
-    q.dest[2] = q.clip[2] = pw;
-    q.dest[3] = q.clip[3] = ph;
-    q.osd[2] = 0;
+    chainLayout(&q, pw, ph);
     q.filterMode = reduce ? PRESENT_FILTER_SHARP : PRESENT_FILTER_NEAREST; /* sharp: each pixel the average of what it covers */
-    q.fill = 0;
-    q.picture = q.codes = -1;
     int timing = gtStart(cmd, GT_PRESENT); /* XG_GPU_TIMING: the chain's passes count as the present's */
     VkRenderingAttachmentInfo att = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     att.imageView = view;
@@ -2166,6 +2214,13 @@ static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, i
     vkCmdSetScissor(cmd, 0, 1, &scissor);
     vkCmdPushConstants(cmd, vk.pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
     vkCmdDraw(cmd, 3, 1, 0, 0);
+    if (split) {
+        /* One input, so even the divider goes through the preset. */
+        SplitPicture input = *split;
+        input.column = splitInputColumn(split->column, pc->dest, pw);
+        chainLayout(&input.old, pw, ph);
+        recordSplit(cmd, vk.chainPicturePipeline, scissor, &input);
+    }
     vkCmdEndRendering(cmd);
     shaderChainRun(cmd, vk.cur);
     gtStop(cmd, timing);
@@ -2295,7 +2350,8 @@ static void menuPictureUse(VkCommandBuffer cmd, FrameCtx* f, PresentConstants* p
     pc->disp[0] = pc->disp[1] = 0;
 }
 
-static int preparePicture(VkCommandBuffer cmd, FrameCtx* f, PresentConstants* pc, int nativeW, int nativeH, int again) {
+static int preparePicture(VkCommandBuffer cmd, FrameCtx* f, PresentConstants* pc, SplitPicture* split,
+                          int nativeW, int nativeH, int again) {
     /* TV colour's matrices (tvcolor.h) ride there too: present.frag applies
      * them where it draws the picture, a shader preset's input included.
      * Zero means off. Leave the first 16 bytes free if TV colour comes
@@ -2307,10 +2363,15 @@ static int preparePicture(VkCommandBuffer cmd, FrameCtx* f, PresentConstants* pc
         pc->tv = (int32_t)(tvAt / 4);
         f->spanUsed = tvAt + ((sizeof(tvBlock) + 15) & ~(size_t)15);
     }
+    if (split) {
+        split->old.tv = pc->tv;
+        split->old.osdBase = pc->osdBase;
+        split->old.osd[2] = pc->osd[2];
+    }
 
     barrierIfNeeded(cmd);
     int useChain = pc->src == 4 ? shaderChainUseReplacement() : shaderChainUse(pc->rgb24);
-    int chain = useChain && recordChainPicture(cmd, pc, nativeW, nativeH, again);
+    int chain = useChain && recordChainPicture(cmd, pc, split, nativeW, nativeH, again);
     if (!chain) {
         /* A photo can be the first enlargement. Filter inline if the display hasn't made the prepass. */
         if (again && !prepass.pipeline) pc->picture = pc->codes = -1;
@@ -2380,8 +2441,8 @@ uint8_t* gvkPictureTake(const GpuDisplay* d, uint32_t vblank, int times, int* w,
     int nativeW = pc.disp[2], nativeH = pc.disp[3];
     selectEnhancedPicture(&pc);
     moviePicture(cmd, f, d, vblank, &pc);
-    int chain = preparePicture(cmd, f, &pc, nativeW, nativeH, 1);
-    recordDumpPass(cmd, &pc, chain, size[0], size[1], 0, 0);
+    int chain = preparePicture(cmd, f, &pc, NULL, nativeW, nativeH, 1);
+    recordDumpPass(cmd, &pc, NULL, chain, size[0], size[1], 0, 0);
     vk.needBarrier = 1;
     vk.pictureOverride = picture;
     f->autoRecorded = 0; /* This submission's time includes the extra draw and readback. */
@@ -2415,8 +2476,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     int speedup = speedupEnabled();
     uint64_t fifoLimitNs = speedup ? 0 : radeonFifoLimitNs();
     if(vk.copyQueue && hostPresent.realtime && (speedup || (fifoLimitNs && copyPresent.fifoFallback))) {
-        checkWindowSize();
-        if(vk.swapchainStale || (vk.swapchain==VK_NULL_HANDLE && SDL_GetTicksNS()>=vk.swapchainRetryNs))recreateSwapchain();
+        checkSwapchain();
     }
     int copyAvailable = presentCopyAvailable();
     if (!copyAvailable || vk.presentMode != VK_PRESENT_MODE_FIFO_KHR) fifoLimitNs = 0;
@@ -2539,6 +2599,16 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     PresentConstants pc;
     uint32_t bits[OSD_WORDS];
     int words = presentConstants(d, w, h, &pc, bits, OSD_WORDS);
+    SplitView view = splitView ? splitView() : SPLIT_OFF;
+    SplitPicture comparison, *split = NULL;
+    if (view != SPLIT_OFF) {
+        comparison.old = pc; /* native display before selecting any replacement */
+        comparison.old.filterMode = PRESENT_FILTER_SHARP;
+        if (view == SPLIT_LINE && pc.enabled) {
+            comparison.column = splitColumn(pc.dest, pc.clip, w);
+            if (comparison.column >= 0) split = &comparison;
+        }
+    }
     int nativeW = pc.disp[2], nativeH = pc.disp[3]; /* the picture's size at 1x (recordChainPicture) */
     if (interpolated) {
         memcpy(pc.disp, interpolatedPc.disp, sizeof(pc.disp));
@@ -2549,6 +2619,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     if (!interpolated) selectEnhancedPicture(&pc);
     if (!interpolated) moviePicture(cmd, f, d, vblank, &pc);
     menuPictureUse(cmd, f, &pc);
+    if (view == SPLIT_OLD) pc = comparison.old;
     if (words > 0 && f->spanUsed + (size_t)words * 4 <= SPAN_BYTES) {
         memcpy(f->spans.map + f->spanUsed, bits, (size_t)words * 4);
         pc.osdBase = (int32_t)(f->spanUsed / 4);
@@ -2556,10 +2627,10 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     } else {
         pc.osd[2] = 0;
     }
-    int chain = preparePicture(cmd, f, &pc, nativeW, nativeH, 0);
+    int chain = preparePicture(cmd, f, &pc, split, nativeW, nativeH, 0);
     if (dump) {
         dump = ensureDumpTarget(vk.rotate & 1 ? h : w, vk.rotate & 1 ? w : h);
-        if (dump) recordDumpPass(cmd, &pc, chain, w, h, vk.rotate, 1);
+        if (dump) recordDumpPass(cmd, &pc, split, chain, w, h, vk.rotate, 1);
     }
     if (shown) {
         VkImage output=copy?copy->image:vk.swapchainImages[index];
@@ -2574,18 +2645,18 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
                                gpuHdrHighlightStrength() > 0;
             if (copy && copy->compactHdr) {
                 copy->hdr = outputConstants(1, pc.hdrHighlights);
-                recordPresentPass(cmd, outputView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain, 1);
+                recordPresentPass(cmd, outputView, vk.presentPipeline, vk.presentFormat, w, h, &pc, split, chain, 1);
             } else {
                 ensureRotation(w, h, vk.presentFormat);
                 rotationTargetBarrier(cmd);
-                recordPresentPass(cmd, vk.rotView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain, 1);
+                recordPresentPass(cmd, vk.rotView, vk.presentPipeline, vk.presentFormat, w, h, &pc, split, chain, 1);
                 gtStop(cmd, q);
                 q = gtStart(cmd, GT_ROTATE);
                 recordOutput(cmd, outputView, (int)vk.swapchainExtent.width, (int)vk.swapchainExtent.height,
                              vk.hdrActive, pc.hdrHighlights);
             }
         } else {
-            recordPresentPass(cmd, outputView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain, 1);
+            recordPresentPass(cmd, outputView, vk.presentPipeline, vk.presentFormat, w, h, &pc, split, chain, 1);
         }
         gtStop(cmd, q);
         imageBarrier(cmd, output, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -2748,6 +2819,7 @@ void gvkPresent(const GpuDisplay* d, uint32_t vblank) {
     hiRecoverImages();
     if (++vk.hiWideTrimClock>=60) {
         int rows=vk.hiWideRecentH;
+        vk.hiWideLastH=rows;
         vk.hiWideRecentH=vk.hiWideTrimClock=0;
         /* A unified heap gains no residency space from a second copy. */
         int separate=0;

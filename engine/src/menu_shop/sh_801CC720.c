@@ -1323,6 +1323,17 @@ u8 runShopBuyMenu(void) {
             redraw = 0;
         }
         switch (gMenuContext->m325_menuButton) {
+#ifdef PLATFORM_PC
+        case 9:
+        case 10: {
+            s32 next = pcListPage(top, shopStockCount > 8 ? shopStockCount - 8 : 0, gMenuContext->m325_menuButton);
+            if (next != top) {
+                top = next;
+                playMenuSoundEffect(1);
+            }
+            break;
+        }
+#endif
         case 4:
             if (total != 0) {
                 playMenuSoundEffect(2);
@@ -1788,6 +1799,17 @@ void runShopSellMenu(s32 count, u8* invIds, u8* invCounts, u8 category, u8 fromI
             redraw = 0;
         }
         switch (gMenuContext->m325_menuButton) {
+#ifdef PLATFORM_PC
+        case 9:
+        case 10: {
+            s32 next = pcListPage(top, n > 8 ? n - 8 : 0, gMenuContext->m325_menuButton);
+            if (next != top) {
+                top = next;
+                playMenuSoundEffect(1);
+            }
+            break;
+        }
+#endif
         case 4:
             if (total != 0) {
                 playMenuSoundEffect(2);

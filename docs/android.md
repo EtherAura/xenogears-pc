@@ -8,23 +8,19 @@ own disc images every time it starts.
 
 ## Requirements
 
-- Android 11 or later (downloads up to v2026.12.07.2: Android 13 or later) and
-  a GPU driver with Vulkan 1.3. Downloads newer than v2026.12.07.1 also run on
-  Vulkan 1.1 and 1.2 drivers that have shader demotion
-  (`VK_EXT_shader_demote_to_helper_invocation`), as many Adreno phones'
-  drivers do, and downloads newer than v2026.12.07.2 on those without it too,
-  as older Adreno phones' drivers are. Each says what a driver lacks when the
-  game cannot start.
-- Your discs as Redump `.cue`/`.bin` images: US (SLUS-00664) or Japanese
-  (SLPS-01160), each `.cue` beside its `.bin`. Downloads newer than
-  v2026.12.06.0 also read `.iso` and `.img` images. A 2048-byte `.iso` keeps
-  only part of each movie's sound, and the app fills the short gaps.
-  Downloads newer than v2026.12.07.2 also read `.chd` images (made with
-  `chdman createcd`) and PSP `.pbp` conversions, one disc or both discs in one
-  file. A PlayStation Store `.pbp` is encrypted, and the app cannot read it.
+- Android 11 or later and a driver for Vulkan 1.1 or later. If the game
+  cannot start, it tells you what the driver lacks.
+- Your own US or Japanese disc images. The app reads `.bin` directly, even
+  without a `.cue`. It also reads `.img`, `.iso`, `.chd` and unencrypted PSP
+  `.pbp` conversions (one or both discs in a `.pbp`). A 2048-byte `.iso`
+  loses some movie sound. Use the full `.bin` for complete audio.
 
-Each release has two APKs. Phones and tablets take the one whose name has
-`arm64-v8a`; the `x86_64` one is for emulators and x86 Chromebooks.
+On older phones such as the LG V20 (Adreno 530), try 1x or 2x Resolution.
+Large 3D battles can slow down. These phones lack the graphics features
+needed for HD-2D scene effects, Smooth edges and Motion smoothing.
+
+Choose `arm64-v8a` for most phones and tablets, or `x86_64` for
+64-bit x86 emulators and Chromebooks.
 
 ## Installing
 
@@ -32,67 +28,56 @@ Each release has two APKs. Phones and tablets take the one whose name has
    [release](https://github.com/EtherAura/xenogears-pc/releases).
 2. Check the download: its SHA-256 must be the one in the `.sha256` file.
    With the Android SDK's build tools you can also check who signed it:
-   `apksigner verify --print-certs <file>.apk` must report the certificate
+   `apksigner verify --print-certs game.apk` (use your APK’s name) must report the certificate
    SHA-256 digest
    `5dd2ee3620a373151c959f76a9bda01c0dd7c8066084e75f5ecdf73952912ffb`.
-   Every release is signed with this certificate.
-3. Open the APK on the device and follow the installer. If Android asks,
-   allow the app you opened it from to install apps; you can turn that off
-   again afterwards. Where Android blocks the installation, see below.
-4. Start the app. The first time, the system's folder picker asks for the
-   folder that holds your disc images. They are read where they are (also
-   from one folder down, as a folder per disc), nothing is copied, and the
-   app keeps access to that folder. Hidden files (names that start with a
-   dot, such as the copies Android keeps of deleted files) are left out, and
-   when the folder holds two copies of a disc, the first whole one by name is
-   used. A PlayStation BIOS image (a 512 KB
-   `.bin`) in the same folder is used too: its font draws the chapter names
-   of your saves on the memory card screens. Without one, the app asks for
-   one at the start; System > Discs and BIOS chooses another file, the
-   folder's, or none. The first start, and the first after an update of
-   the device's graphics driver, also prepares the graphics: "Preparing the
-   graphics…" shows until the first picture, a few seconds on most devices.
+3. Open the APK on the device and follow the installer. If asked,
+   allow the app you opened it from to install apps. You can turn that off
+   afterwards. If Android blocks the installation, see below.
+4. Start the app and choose the folder that holds your disc images. The
+   app keeps access and reads them in place. It checks that folder and one
+   level below, skips hidden files and folders, and looks for images of at
+   least 100 MB. For duplicate discs it prefers the first complete copy in
+   name order.
+5. With both releases in that folder, the app normally starts US Disc 1.
+   It can use the Japanese discs for voices and a second language. To start
+   the Japanese game directly, choose a folder with just the Japanese pair.
 
-The app can also check for new releases and install them itself, if you
-allow it when it first asks ([Updates](building.md#updates)). Android asks
-you once to let the app install apps. Obtainium can track the releases too:
-add `https://github.com/EtherAura/xenogears-pc` and take the `arm64-v8a` APK.
+A 512 KB PlayStation BIOS (`.bin`) in that folder supplies the font for
+save titles and some scrolling text. Without one, the app asks at startup.
+**System > Discs and BIOS** lets you choose another file or skip it.
+“Preparing the graphics…” can take a while on first use or after a driver
+update.
 
-To update, install the new APK over the old one. An APK signed with the same
-certificate keeps your saves, settings and save states; uninstalling deletes
-them. Memory cards > Backup in the menu writes the save folder to one `.zip` file
-you choose, and restores it.
+The app can check for new versions and install them with your permission
+([Updates](building.md#updates)). Android may ask for permission to install the update.
+
+Install the new APK over the old one to keep your saves and settings.
+Uninstalling deletes them. Before uninstalling, open **Memory cards >
+Backup** in Advanced mode. **Back up to a file** saves your memory cards,
+save states and settings in a `.zip`. Use **Restore from a file** to bring
+them back.
 
 ## When Android requires developer verification
 
-Google is introducing developer verification for apps on certified Android
-phones and tablets, in a few countries first and then worldwide. The
-developer of this app is not verified. Where the rule applies, Android shows
-that the installation is blocked. You can still install it in either of two
-ways.
-
-**The advanced flow.** A one-time setup on the device: turn on developer
-options in the system settings, confirm, restart, and come back after a
-one-day waiting period to confirm with your fingerprint, face or PIN. After
-that the installer warns that the app is from an unverified developer and
-offers to install it anyway. While the advanced flow is off, updates of the
-app fail too.
+If Android blocks installation because the developer is unverified, check
+Google’s instructions below. The advanced flow may require a waiting period.
 
 **ADB.** From your own computer, with USB debugging turned on in the
 device's developer options and the computer allowed on the device:
 
 ```sh
-adb install -r <file>.apk
+adb install -r game.apk
 ```
 
-Google states that ADB installs work as before and have no waiting period.
-`-r` installs over an existing installation and keeps its data.
-
-Google's own pages:
-[developer verification FAQ](https://developer.android.com/developer-verification/guides/faq)
-and [ADB](https://developer.android.com/tools/adb#move).
+Replace `game.apk` with the file you downloaded. The `-r` option keeps
+existing app data. See Google’s [developer verification FAQ](https://developer.android.com/developer-verification/guides/faq)
+and [ADB instructions](https://developer.android.com/tools/adb#move).
 
 ## Playing
+
+Where the guides say **F1**, tap the three bars at the top of the touch pad.
+For every setting, choose **Advanced** under **System > This menu > Settings mode**.
 
 The touch pad shows from your first touch and goes away while you use a
 controller or a keyboard. Controls > Touch pad sets its size and opacity (the
@@ -114,12 +99,14 @@ top center to open it), or hold **Select** and press **Circle** on a controller.
 to pause the game, add a frame and caption, pose characters, or try a look.
 In the Enhanced engine, drag on the picture to turn the camera and try
 ready-made looks and picture effects. Pictures go to the gallery.
+Photo mode and Second language are unavailable during online play.
 
 Set a **Second language** under **F1 → Language & text → Language** to show
 an **A/ア** button on the right edge of the touch pad (between **R1** and
-**Circle**) whenever someone speaks or a place name appears on the world map.
-Hold it to read the line in that language; let go to return. On a controller,
-hold **R2** to read and release to return. To swap the two languages, hold
+**Circle**) for supported dialogue in rooms and battles and for place names on the
+world map.
+Hold it to read the line in that language. Let go to return. On a controller,
+hold **R2**. To swap the two languages, hold
 **Select** and press **Triangle**
 ([Two languages at once](translations.md#two-languages-at-once)).
 
@@ -135,16 +122,12 @@ it (the default), or the Enhanced one, the port's own. On Android the app
 starts again to switch.
 
 With the original US discs you can enable casual-mode [Achievements](achievements.md)
-in **Game setup** or **System > Achievements**. This option is off by default.
-Sign-in uses non-suggestion username and hidden password keyboard modes; the
-sign-in key stays in the app's private internal storage and is left out of
-Memory cards > Backup and crash reports.
+under **System > Achievements**. This starts off. Your sign-in key stays
+in the app’s private storage and is left out of Memory cards > Backup and crash reports.
 
-If the game slows down on your phone, try **Phone performance** during setup
-or under **F1 > Presets > Phone performance**. It runs the Enhanced engine at
-1× resolution and keeps widescreen, 60 Hz and free cameras. It turns off HD
-art packs, HD-2D effects and shaders. You can switch back to the unchanged
-**Enhanced** preset at any time.
+If the game slows down, try **F1 > Presets > Phone performance**.
+It sets the Enhanced engine to 1x with widescreen, 60 Hz and free cameras.
+HD-2D effects and shaders are off. At 1x you lose the extra detail of art packs.
 
 ## Packs
 
@@ -154,13 +137,14 @@ over USB from a computer. See [Packs](packs.md) for what they are.
 
 ## If the app closes unexpectedly
 
-The next time you start it, the app shows a crash report before the game: your
+If the app recorded a crash, the next start shows a report with your
 device, what went wrong and the end of the game's log. Nothing is sent by
 itself. **Report form** copies the report and opens the bug report form in your
 browser with your version and device filled in: paste the report into
 **Output** and send it. Or **Copy** or **Share** the report and attach it to
 your [issue](https://github.com/EtherAura/xenogears-pc/issues) yourself.
-System > Report a problem in the menu opens the same screen from the game.
+Outside an online match, **System > Report a problem** opens the same
+screen when you choose **Make a report**.
 
 If no report appears, or the game closes at every start, touch and hold the
 app's icon and choose **Report a problem**: it shows how the app last closed
@@ -170,17 +154,14 @@ and the game's newest log, whether or not anything crashed.
 `Android/data/io.github.etheraura.xgport/files/logs/`: `last-run.log` is the
 newest, `previous-run.log` the one before it and `older-run.log` the oldest.
 Online matches have files of their own there, with `-netplay` before `.log`.
-Older downloads keep two logs, `last-run.log` and `previous-run.log`, in the
-`files` folder itself. A file manager or a computer over USB may reach these
+A file manager or a computer over USB may reach these
 folders, but some Android versions hide `Android/data` from file managers. If
 the device gives the app no such folder, the logs are in the app's internal
 storage, where other apps can't open them: use the report.
 
 **Before you post a log.** The report is usually enough, so prefer **Copy** or
 **Share**: from a long log it takes only the start and the end. A log file has
-more. Either can name your disc images. Network addresses are left out, but a
-log written by an older download can still hold the other player's after an
-online match. Read through the text before you post it.
+more. Either can name your disc images. Read through the text before you post it.
 
 **With a computer.** With ADB set up as for
 [installing](#when-android-requires-developer-verification), this prints the
@@ -193,7 +174,7 @@ adb logcat -d -s xenogears
 
 Without `-d` it goes on printing while you play. Those lines can also name the
 folder your discs are in and, after an online match, hold network addresses.
-This copies the log files to the computer:
+Where Android allows access, this copies the logs to the computer.
 
 ```sh
 adb pull /sdcard/Android/data/io.github.etheraura.xgport/files/logs

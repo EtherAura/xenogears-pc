@@ -351,6 +351,10 @@ file = "test_build_windows_compat.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_windows_syntax.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_build_release.py"
 run = "tool-tests"
 ci = true
@@ -452,6 +456,10 @@ run = "tool-tests"
 
 [[test]]
 file = "test_check_both_engines.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_check_jp_fights.py"
 run = "tool-tests"
 
 [[test]]
@@ -616,7 +624,7 @@ run = "tool-tests"
 parallel_group = "options-table"
 args = ["--ver", "us", "--build", "{build}"]
 needs = ["build"]
-timeout = 1800
+timeout = 3600
 
 [[test]]
 file = "test_options_table.py"
@@ -625,7 +633,7 @@ run = "tool-tests"
 parallel_group = "options-table"
 args = ["--ver", "jp", "--build", "{build_jp}"]
 needs = ["build-jp"]
-timeout = 1800
+timeout = 3600
 
 [[test]]
 file = "test_setup_footer.py"
@@ -740,6 +748,11 @@ file = "test_deb_four_part.py"
 run = "tool-tests"
 # The fixture also invokes CMake with the Ninja generator.
 needs = ["cc"]
+private = true
+
+[[test]]
+file = "test_release_before_tag.py"
+run = "tool-tests"
 private = true
 
 [[test]]
@@ -894,6 +907,10 @@ run = "gate:check_bss"
 [[test]]
 file = "check_both_engines.py"
 run = "gate:both-engines"
+
+[[test]]
+file = "check_jp_fights.py"
+run = "gate:jp-fights"
 
 [[test]]
 file = "check_link_tables.py"

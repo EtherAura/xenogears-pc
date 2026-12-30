@@ -6,7 +6,8 @@
  * rand() is scripted. Then the plans in a Gear, the whole way out of a plan given up on the Combo's or the
  * Special's place, and the presses that follow a plan: the item list's rows and columns, its target, its waits
  * and refusals, an attack's opponent with the cursor's way there, and an attack's hits on foot: the Deathblow or
- * the plain hits its AP pay for, a press that is lost and one that is never taken. */
+ * the plain hits its AP pay for, a press that is lost and one that is never taken. Finally the story party's
+ * hidden turns, changes of assignment on load, and a stalled turn given back to the player. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +15,7 @@
 #include "main/game_state.h"
 #include "battle/battle.h"
 #include "pc_arena.h"
+#include "pc_partylead.h"
 
 static int checks;
 #ifndef _WIN32
@@ -28,9 +30,12 @@ static void dumpLog(void); /* a failed check shows the COM's log */
 /* ---- the platform's answers ---- */
 
 static int comLevel;
+static int session, autoParty, turnPlace, leader;
 int pcArenaRosterSide(int entity) { return entity < 3 ? 0 : 1; }
-int pcVersusSession(void) { return PC_VERSUS_IN; }
-int pcComSide(int side) { return side == 0; }
+int pcVersusSession(void) { return session; }
+int pcComSide(int side) { return side == 0 && (session == PC_VERSUS_IN || autoParty); }
+int pcPartyTurnPlace(void) { return turnPlace; }
+int pcPartyLead(int place) { return place == turnPlace ? leader : PC_LEAD_YOU; }
 int pcComLevel(void) { return comLevel; }
 static int comShow; /* the COM's turns are shown, at a player's pace */
 int pcComShow(void) { return comShow; }
@@ -70,7 +75,11 @@ static int logHas(const char* text) {
 static int randScript[8];
 static int randCount;
 static int randAt;
-s32 rand(void) { return randAt < randCount ? randScript[randAt++] : 0; }
+static int randCalls;
+s32 rand(void) {
+    randCalls++;
+    return randAt < randCount ? randScript[randAt++] : 0;
+}
 
 /* ---- the battle's state and helpers ---- */
 
@@ -97,6 +106,12 @@ u8 battlePartyCharacterIds[3];
 u8 previousNewBattleInputButton[2]; /* the last two directions pressed, the later one second */
 
 static u8 slotMoves[11][4]; /* where the cursor goes from a slot by a direction (B_RIGHT..B_UP); reset(): it stays */
+static int blinkCalls;
+static u16 blinkMasks[2];
+void updateCharacterBlinkingTask(u16 mask) {
+    if (blinkCalls < 2) blinkMasks[blinkCalls] = mask;
+    blinkCalls++;
+}
 
 /* The test's own conventions: entity i is target bit i; ability place i is bit 15 - i of a learned mask. */
 u16 characterIdToTargetBitmask(u8 i) { return (u16)(1u << i); }
@@ -155,6 +170,11 @@ static void reset(int level) {
         memset(slotMoves[i], i, sizeof slotMoves[i]);
     }
     canExitGear = 0;
+    session = PC_VERSUS_IN;
+    autoParty = 0;
+    turnPlace = -1;
+    leader = PC_LEAD_YOU;
+    blinkCalls = randCalls = 0;
     comShow = 0;
     memset(logLines, 0, sizeof logLines);
     logCount = 0;
@@ -962,6 +982,293 @@ static int attackNeverTaken(void) {
     CHECK(pressWithin(ASKS) == B_CROSS);
     return 0;
 }
+
+/* ---- individual places of the story party ---- */
+
+#define M_CHI 4
+#define M_GEAR_ATTACK 0x10
+#define M_GEAR_CHI 0x13
+#define M_GEAR_TARGET 0x19
+
+static void story(int place) {
+    session = PC_VERSUS_IDLE;
+    turnPlace = place;
+    leader = PC_LEAD_COMPUTER;
+    comLevel = LEVEL_EASY;
+    comShow = 1; /* both settings should be ignored */
+}
+
+/* Two learned Deathblows tie at 6 AP. There is a useful item, a Gear to call and
+ * a damage Ether. The computer just hits the first of two equally weak enemies. */
+static int storyFoot(void) {
+    hitsReady(LEVEL_EASY, BIT_B | BIT_C, 7);
+    story(0);
+    member(1, 100, 1000);
+    healItems(3);
+    battleVar2->m0_entityMenus[0].m1C_isCommandEnabled[C_CALL_GEAR] = 0;
+    gameState.m16C0_abilities[0].m0_unlockedAbilitiesBitField[1] = 0x8000;
+    battleEntities.m0_entities[0].m0_base.m50_MP = 10;
+    battleEntities.m1058_partyBattleStats[0][0x16].m0_flags = F_ENEMIES;
+    battleEntities.m1058_partyBattleStats[0][0x16].m13_cost = 5;
+    battleVar2->m2DD_currentActiveBattleMenu = M_ATTACK;
+    battleVar2->m2E9_targetConfirmed = 0;
+    pcComTurnBegin(0);
+    CHECK(pcComTurnOn() && pcComTurnHidden());
+    CHECK(pressWithin(2) == B_CROSS);
+    CHECK(logHas("plans an attack"));
+    member(4, 250, 1000);
+    member(5, 250, 1000);
+    for (int i = 0; i < 3; i++) targetsPerPriority[i] = (u8)(3 + i);
+    slotMoves[3][B_UP] = 4;
+    slotMoves[3][B_RIGHT] = 5;
+    battleVar2->m2DD_currentActiveBattleMenu = M_TARGET;
+    battleVar2->m2E8_currentTarget = 3;
+    CHECK(pressWithin(1) == B_UP);
+    battleVar2->m2E8_currentTarget = 4;
+    CHECK(hit(1) == B_CROSS);
+    battleVar2->m2E9_targetConfirmed = 1;
+    battleVar2->m2DD_currentActiveBattleMenu = 100;
+    CHECK(hit(1) == B_CROSS);
+    CHECK(hit(1) == B_TRIANGLE);
+    CHECK(!battleVar2->m2D4_remainingAP && !logHas("Deathblow"));
+    CHECK(battleEffectBF.m12_counts[2] == 1 && battleEntities.m0_entities[0].m0_base.m50_MP == 10);
+    CHECK(randCalls == 0);
+    return 0;
+}
+
+static int storyGear(void) {
+    for (int infinity = 0; infinity <= 1; infinity++) {
+        infinityReady(infinity ? 4 : 2, 100, INFINITY_ALL);
+        story(0);
+        repairSpecial();
+        battleEntities.m0_entities[0].mA4_gear.m60_hp = 20;
+        D_800D2C0A.m0_fuelCosts[2] = 5; /* Square costs less than Triangle */
+        D_800D2C0A.m0_fuelCosts[4 * 3 + 1] = 40; /* at infinity, Triangle */
+        battleVar2->m2DD_currentActiveBattleMenu = M_GEAR_ATTACK;
+        CHECK(firstPress() == B_CROSS && pcComTurnHidden());
+        CHECK(logHas("plans an attack"));
+        battleVar2->m2DD_currentActiveBattleMenu = M_GEAR_TARGET;
+        battleVar2->m2E8_currentTarget = targetsPerPriority[0] = 3;
+        if (infinity) {
+            /* The target menu has already counted its empty first input. */
+            battleVar2->m2E7_gearAttackCount = battleVar2->m2D6_comboInputLength = 1;
+            battleVar2->m2CC_comboInput[0] = 0xFF;
+        }
+        CHECK(pressWithin(2) == (infinity ? B_TRIANGLE : B_SQUARE));
+        battleVar2->m2E9_targetConfirmed = 1;
+        battleVar2->m2E7_gearAttackCount++;
+        battleVar2->m2DD_currentActiveBattleMenu = 0x65;
+        CHECK(pressWithin(2) == B_CANCEL); /* even with fuel left */
+        CHECK(randCalls == 0);
+    }
+    return 0;
+}
+
+static int storyDefend(void) {
+    for (int inGear = 0; inGear <= 1; inGear++) {
+        reset(LEVEL_EASY);
+        story(0);
+        if (inGear) {
+            gear(100, 100, 5, 100);
+            gameState.m16C0_abilities[0].m0_unlockedAbilitiesBitField[3] = 0x8000;
+            battleEntities.m0_entities[0].m0_base.m50_MP = 10;
+            battleEntities.m2228_mechaBattleStats[0][GEAR_ETHER].m0_flags = F_ENEMIES;
+            battleEntities.m2228_mechaBattleStats[0][GEAR_ETHER].m13_cost = 5;
+        } else {
+            battleVar2->m2D4_remainingAP = 1;
+            battleVar2->m0_entityMenus[0].m1C_isCommandEnabled[C_TRIANGLE] = 1;
+        }
+        battleVar2->m2DD_currentActiveBattleMenu = inGear ? M_GEAR_ATTACK : M_ATTACK;
+        CHECK(firstPress() == B_LEFT);
+        CHECK(logHas("plans to defend"));
+        battleVar2->m2DD_currentActiveBattleMenu = inGear ? M_GEAR_CHARGE : M_DEFEND;
+        CHECK(pressWithin(2) == B_CROSS);
+        CHECK(randCalls == 0);
+    }
+    return 0;
+}
+
+/* Auto keeps the versus level, pace and random tie break, with either assignment. */
+static int gauntletAuto(void) {
+    for (int mode = 0; mode < 3; mode++) {
+        hitsReady(LEVEL_NORMAL, BIT_B | BIT_C, 6);
+        if (mode != 0) {
+            session = PC_VERSUS_IDLE;
+            autoParty = 1;
+            turnPlace = 0;
+            leader = mode == 1 ? PC_LEAD_YOU : PC_LEAD_COMPUTER;
+        }
+        comShow = 1;
+        randScript[1] = 1;
+        randCount = 2;
+        pcComTurnBegin(0);
+        CHECK(pcComTurnOn() && !pcComTurnHidden());
+        CHECK(pressWithin(40) == -1);
+        CHECK(pcComBattleButton(B_NONE) == B_SQUARE);
+        battleVar2->m2D4_remainingAP -= 2;
+        CHECK(pressWithin(30) == -1);
+        CHECK(pcComBattleButton(B_NONE) == B_TRIANGLE);
+        battleVar2->m2D4_remainingAP--;
+        CHECK(pressWithin(30) == -1);
+        CHECK(pcComBattleButton(B_NONE) == B_CROSS);
+        CHECK(randCalls == 2 && logHas("Deathblow 9"));
+        pcComTurnBegin(3);
+        CHECK(!pcComTurnOn());
+    }
+    return 0;
+}
+
+/* A turn saved with a player at the controls, resumed with the place assigned to the computer. */
+static void playerTurn(int place, int menu) {
+    reset(LEVEL_NORMAL);
+    story(place);
+    leader = PC_LEAD_YOU;
+    pcComTurnBegin(place);
+    leader = PC_LEAD_COMPUTER;
+    battleVar2->m2DD_currentActiveBattleMenu = (u8)menu;
+    battleVar2->m0_entityMenus[place].m3C_currentTarget = 3;
+    battleVar2->m2D4_remainingAP = 4;
+    previousNewBattleInputButton[0] = B_UP;
+    previousNewBattleInputButton[1] = B_LEFT;
+    battleVar2->m2F6_doublePressPending = 1;
+}
+
+static int storyTakeOver(void) {
+    for (int inGear = 0; inGear <= 1; inGear++) {
+        for (int shut = 0; shut <= 1; shut++) {
+            int place = inGear ? 2 : 1;
+            playerTurn(place, inGear ? M_GEAR_ESCAPE : M_ESCAPE);
+            if (inGear) {
+                apConfigArray[place].m1_gearState = 1;
+                battleEntities.m0_entities[place].mA4_gear.m38_fuel = 100;
+            }
+            battleVar2->m0_entityMenus[place].m1C_isCommandEnabled[C_ATTACK] = (u16)shut;
+            CHECK(!pcComTurnOn());
+            CHECK(pcComBattleButton(B_CROSS) == B_NONE);
+            CHECK(pcComTurnHidden() && pcComTurnOn());
+            CHECK(battleVar2->m2DD_currentActiveBattleMenu ==
+                  (inGear ? (shut ? M_GEAR_CHI : M_GEAR_ATTACK) : (shut ? M_CHI : M_ATTACK)));
+            CHECK(recordedAs(0xFF, 0xFF) && !battleVar2->m2F6_doublePressPending);
+            CHECK(blinkCalls == 1 && blinkMasks[0] == 0);
+            CHECK(pcComBattleButton(B_NONE) == (shut ? B_LEFT : B_CROSS));
+            CHECK(randCalls == 0);
+        }
+    }
+    return 0;
+}
+
+/* A list, its cursor, an attack target or a string belongs to the player through the next ring too. */
+static int storyKeepTurn(void) {
+    static const int menus[] = {M_ITEM, M_CHI, M_TARGET, M_GEAR_TARGET, 100, 0x65};
+    for (int i = 0; i < (int)(sizeof menus / sizeof menus[0]); i++) {
+        playerTurn(1, menus[i]);
+        battleVar1->mB7_openMenuType = i == 0 ? OPEN_ITEM : 0;
+        battleVar1->mC6_isTargetSelectionCursorVisible = i == 1;
+        battleVar2->m2E9_targetConfirmed = i >= 4;
+        CHECK(pcComBattleButton(B_CANCEL) == B_CANCEL);
+        CHECK(!pcComTurnOn() && !pcComTurnHidden());
+        CHECK(battleVar2->m2DD_currentActiveBattleMenu == menus[i]);
+        CHECK(recordedAs(B_UP, B_LEFT) && battleVar2->m2F6_doublePressPending);
+        battleVar1->mB7_openMenuType = battleVar1->mC6_isTargetSelectionCursorVisible = 0;
+        battleVar2->m2E9_targetConfirmed = 0;
+        battleVar2->m2DD_currentActiveBattleMenu = M_ITEM;
+        CHECK(pcComBattleButton(B_DOWN) == B_DOWN && !pcComTurnOn());
+        CHECK(blinkCalls == 0 && randCalls == 0);
+        pcComTurnBegin(1);
+        CHECK(pcComTurnOn() && pcComTurnHidden());
+    }
+    return 0;
+}
+
+static int storyGiveBack(void) {
+    for (int confirmed = 0; confirmed <= 1; confirmed++) {
+        reset(LEVEL_EASY);
+        story(0);
+        battleVar2->m2DD_currentActiveBattleMenu = M_ATTACK;
+        battleVar2->m2D4_remainingAP = 5;
+        CHECK(firstPress() == B_CROSS && pcComTurnHidden());
+        battleVar2->m2DD_currentActiveBattleMenu = M_TARGET;
+        battleVar2->m2E8_currentTarget = targetsPerPriority[0] = 4;
+        member(4, 100, 1000);
+        if (confirmed) {
+            CHECK(hit(1) == B_CROSS);
+            battleVar2->m2E9_targetConfirmed = 1;
+            battleVar2->m2DD_currentActiveBattleMenu = 100;
+        }
+        leader = confirmed ? PC_LEAD_YOU : PC_LEAD_PLAYER2;
+        CHECK(!pcComTurnOn() && !pcComTurnHidden()); /* before the pads are filtered */
+        CHECK(pcComBattleButton(B_SQUARE) == B_SQUARE);
+        CHECK(battleVar2->m2DD_currentActiveBattleMenu == (confirmed ? 100 : M_TARGET));
+        CHECK(battleVar2->m2D4_remainingAP == (confirmed ? 2 : 5));
+        CHECK(battleVar2->m2E8_currentTarget == 4 && battleVar2->m2E9_targetConfirmed == confirmed);
+        if (confirmed) {
+            CHECK(blinkCalls == 0);
+        } else {
+            CHECK(blinkCalls == 2 && blinkMasks[0] == 0 && blinkMasks[1] == characterIdToTargetBitmask(4));
+        }
+        leader = PC_LEAD_COMPUTER;
+        CHECK(pcComBattleButton(B_CANCEL) == B_CANCEL && !pcComTurnOn());
+        CHECK(randCalls == 0);
+    }
+    return 0;
+}
+
+/* The first five requests precede the plan. Attack then gets no answer.
+ * On request 1801 Cancel brings back the ring, with Escape closed. */
+static int storySilent(void) {
+    reset(LEVEL_EASY);
+    story(0);
+    battleVar2->m2DD_currentActiveBattleMenu = M_ATTACK;
+    battleVar2->m2D4_remainingAP = 6;
+    battleVar2->m0_entityMenus[0].m1C_isCommandEnabled[C_ESCAPE] = 1;
+    battleVar1->mCB_drawCommandRing = 0;
+    pcComTurnBegin(0);
+    CHECK(pressWithin(5) == -1);
+    battleVar1->mCB_drawCommandRing = 1;
+    CHECK(pcComBattleButton(B_NONE) == B_NONE);
+    CHECK(pcComBattleButton(B_NONE) == B_CROSS);
+    ringPress(B_CROSS);
+    CHECK(pressWithin(1800 - 7) == -1);
+    CHECK(pcComBattleButton(B_NONE) == B_CANCEL);
+    CHECK(logHas("the plan took too long"));
+    ringPress(B_CANCEL);
+    battleVar2->m2DD_currentActiveBattleMenu = M_COMBO;
+    CHECK(nextPress() == B_LEFT && battleVar2->m2DD_currentActiveBattleMenu == M_COMBO);
+    CHECK(nextPress() == B_LEFT && battleVar2->m2DD_currentActiveBattleMenu == M_DEFEND);
+    CHECK(nextPress() == B_CROSS && confirmedAt == M_DEFEND);
+    CHECK(battleVar2->m2DE_actionDone && randCalls == 0);
+    return 0;
+}
+
+/* The ring never moves to Defend. Even while cancelling and defending,
+ * every request counts up to the one that returns control to the player. */
+static int storyTimeout(void) {
+    int ask, left = 0;
+    reset(LEVEL_EASY);
+    story(0);
+    battleVar2->m2DD_currentActiveBattleMenu = M_ATTACK;
+    battleVar2->m0_entityMenus[0].m1C_isCommandEnabled[C_ESCAPE] = 1;
+    pcComTurnBegin(0);
+    CHECK(pcComBattleButton(0xE) == 0xE); /* pause */
+    battleVar2->m2E1_waitBeforeNextAttackInput = 1;
+    CHECK(pressWithin(10) == -1);
+    battleVar2->m2E1_waitBeforeNextAttackInput = 0;
+    for (ask = 12; ask < 3600; ask++) {
+        u8 b = pcComBattleButton(B_UP);
+        if (b == B_LEFT) left++;
+        else if (b != B_NONE) break;
+    }
+    CHECK(ask == 3600 && left > 12 && pcComTurnOn());
+    CHECK(pcComBattleButton(B_UP) == B_UP);
+    CHECK(!pcComTurnOn() && !pcComTurnHidden());
+    CHECK(battleVar2->m2DD_currentActiveBattleMenu == M_ATTACK);
+    CHECK(blinkCalls == 2 && blinkMasks[0] == 0 && blinkMasks[1] == characterIdToTargetBitmask(3));
+    CHECK(pcComBattleButton(B_CROSS) == B_CROSS && !pcComTurnOn());
+    pcComTurnBegin(0);
+    CHECK(pcComTurnOn() && pcComTurnHidden());
+    CHECK(pressWithin(2) == B_LEFT && randCalls == 0);
+    return 0;
+}
 #endif
 
 int main(void) {
@@ -969,6 +1276,12 @@ int main(void) {
     if (revive() || heal() || selfOnly() || combo() || defend() || gearRepair() || gearBooster() || gearCharge() ||
         gearDeathblow() || gearInfinity() || giveUps() || listRows() || listWaits() || listTarget() || listRefused() ||
         attackTarget() || attackWay() || attackHits() || attackLost() || attackNeverTaken()) {
+        return 1;
+    }
+    if (storyFoot() || storyGear() || storyDefend() || gauntletAuto()) {
+        return 1;
+    }
+    if (storyTakeOver() || storyKeepTurn() || storyGiveBack() || storySilent() || storyTimeout()) {
         return 1;
     }
 #endif

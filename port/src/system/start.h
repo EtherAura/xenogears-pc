@@ -1,6 +1,8 @@
 #ifndef PORT_SYSTEM_START_H
 #define PORT_SYSTEM_START_H
 
+#include "l10n.h"
+
 /* One isolated field start, applied after the disc's initial game state is
  * loaded. Variable indices are u16 slots in m1930_fieldVarsBackup; story,
  * entrance and disc are specified separately. No retail state blob is kept. */
@@ -46,6 +48,10 @@ int portStartVersus(int* table, int* config);
  * music the story has playing as its field is entered, where that field's
  * script plays none. */
 void portStartKeepMusic(int music);
+/* A scene, debug menu, PS1 state or card save waiting for its boot. */
+#define PORT_START_WAITING N_("Another start is already waiting.")
+int portStartWaiting(void);
+void portStartPrepare(void);
 int portRequestStart(const PortStartRequest* request);
 /* Extras > Debug menu: mode 0 on the next boot, without a scene to replay. */
 int portRequestDebugMenu(void);

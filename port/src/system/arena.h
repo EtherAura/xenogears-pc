@@ -148,6 +148,8 @@ void pcArenaSetStage(int value);
  * the formation asked for or running. */
 int pcVersusRequest(int table, int config);
 int pcVersusRequestMirror(void); /* a mirror match (include/pc_arena.h): player 2 commands a copy of the party */
+int pcVersusPartyRulesSetting(void);
+void pcVersusSetPartyRules(int on);
 int pcVersusGearsSetting(void); /* the party in its Gears (those who have one) */
 void pcVersusSetGears(int on);
 int pcVersusCallGearSetting(void);

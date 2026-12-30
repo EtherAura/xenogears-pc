@@ -111,10 +111,17 @@ int photoCanTurn(void) { return may.free || may.left || may.right; }
 int photoHide(void) { return hidden; }
 void photoSetHide(int who) { hidden = who == PHOTO_HIDE_PARTY || who == PHOTO_HIDE_ALL ? who : PHOTO_HIDE_NONE; }
 
+typedef struct {
+    unsigned picture;
+    int drawing, mirrored, flipY;
+} FigureFrame;
+
 static struct {
     PhotoLens lens;
     int count;
     PhotoFigure at[PHOTO_FIGURES]; /* from left to right */
+    unsigned picture;
+    FigureFrame frame[256]; /* before culling, by field actor number, map task or battle slot */
 } figures;
 static struct {
     int id;
@@ -125,7 +132,19 @@ static int posedCount;
 static PhotoPose everyone; /* XG_PHOTO_POSE: for whoever has no pose of their own */
 static int chosen = -1;    /* an id: it holds while the camera looks elsewhere */
 
+static FigureFrame* frameAt(int id) {
+    return (unsigned)id < sizeof figures.frame / sizeof *figures.frame ? &figures.frame[id] : NULL;
+}
+
+/* All three places prepare the sprites before Begin. A sprite that never
+ * makes it into that picture mustn't supply a later one's drawing. */
+void photoFigureFrame(int id, int drawing, int mirrored, int flipY) {
+    FigureFrame* frame = frameAt(id);
+    if (frame) *frame = (FigureFrame){figures.picture + 1, drawing, mirrored, flipY};
+}
+
 void photoFiguresBegin(const PhotoLens* lens) {
+    figures.picture++;
     figures.lens = *lens;
     figures.count = 0;
 }
@@ -146,6 +165,12 @@ static int posedAt(int id) {
 
 void photoFigureAdd(PhotoFigure f, const double feet[3], const double head[3]) {
     const PhotoLens* lens = &figures.lens;
+    const FigureFrame* frame = frameAt(f.id);
+    if (f.poses && frame && frame->picture == figures.picture) {
+        f.own = frame->drawing;
+        f.ownMirrored = frame->mirrored;
+        f.sheet.flipY = frame->flipY;
+    }
     if (!(feet[2] > 0) || !(head[2] > 0)) return;
     f.feet = seen(feet);
     f.head = seen(head);
@@ -255,7 +280,8 @@ void photoWishes(int scripted) {
     photoRange(-180, 180, PHOTO_NEAREST, PHOTO_FARTHEST);
     photoSetView(NULL);
     photoSetHide(PHOTO_HIDE_NONE);
-    figures.count = posedCount = 0;
+    memset(&figures, 0, sizeof figures);
+    posedCount = 0;
     chosen = -1;
     everyone = (PhotoPose){0};
     if (!scripted) return;

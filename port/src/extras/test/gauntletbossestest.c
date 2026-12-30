@@ -156,22 +156,32 @@ int xgBeastsRead(XgDisc* disc, XgBeast** out, int count) {
     }
     return count;
 }
+/* Room 42 on disc 2 starts battle 8 without a theme, then changes
+ * the music twice before starting battle 6. */
+static int scriptsOpen, walkFails;
 int xgFieldScriptRead(XgDisc* disc, int field, XgFieldScript* out) {
-    (void)disc;
-    (void)field;
-    (void)out;
-    return 0;
+    static uint8_t code[] = {0x71, 8, 0x80, 0x72, 17, 0x80, 0x75, 29, 0x80, 0xFE, 0x84, 6, 0x80};
+    if (!synthetic || testDiscNumber(disc) != 2 || field != 42) return 0;
+    *out = (XgFieldScript){.code = code, .codeSize = sizeof code};
+    scriptsOpen++;
+    return 1;
 }
 void xgFieldScriptFree(XgFieldScript* fs) {
     (void)fs;
+    scriptsOpen--;
 }
 int xgFieldEndsFlow(int op) {
     (void)op;
     return 1;
 }
 uint8_t* xgFieldScriptWalk(const XgFieldScript* fs) {
-    (void)fs;
-    return NULL;
+    if (walkFails) return NULL;
+    uint8_t* marks = calloc((size_t)fs->codeSize, 1);
+    if (marks != NULL) {
+        marks[0] = marks[3] = marks[6] = 3;
+        marks[9] = 4;
+    }
+    return marks;
 }
 const int* xgTablesFieldExits(int field) {
     (void)field;
@@ -599,6 +609,47 @@ static int checkOnFoot(void) {
     return 0;
 }
 
+static int checkStoryBattle(void) {
+    synthetic = 1;
+    testFieldCount = testBeastCount = 0;
+    testWorldCount = 0;
+    TestField* f = addField(2, 42, 80);
+    addScripted(f, 6, 68, 0xA0, 0x80, 0x81);
+    f->table[6 * 0x20 + 10] = 3; /* no record */
+    f->table[6 * 0x20 + 15] = 2;
+    addScripted(f, 7, 68, 0xA0, 0x80, 1); /* only actors */
+    addScripted(f, 8, 68, 0x80, 0x80, 1); /* no event: neither actor removed */
+    addBeast(1, 68, 0, "Other disc", 100, 600);
+    addBeast(2, 68, 0, "Stand-in", 99999, 601);
+    addBeast(2, 68, 1, "Shadow", 0, 602);
+    addBeast(2, 68, 2, "Keeper", 99999, 603);
+    XgGauntletScan* s = xgGauntletScanBegin();
+    CHECK(s != NULL);
+    PcGauntletBoss* list = NULL;
+    CHECK(xgGauntletScanResult(s, &list) == 2 && scriptsOpen == 0);
+    CHECK(list[0].config == 6 && !list[0].gear && !strcmp(list[0].name, "Keeper"));
+    CHECK(list[1].config == 8 && list[1].gear && !strcmp(list[1].name, "Stand-in"));
+    CHECK(!memcmp(list[1].table, f->table, sizeof f->table));
+    unsigned char expected[PC_GAUNTLET_TABLE];
+    memcpy(expected, f->table, sizeof expected);
+    expected[6 * 0x20 + 8] = expected[6 * 0x20 + 9] = 0xFF;
+    CHECK(!memcmp(list[0].table, expected, sizeof expected));
+
+    XgDisc* disc = s->discs[1];
+    CHECK(list[0].music == 29 && xgGauntletFieldMusic(disc, 42, 6) == list[0].music);
+    CHECK(list[1].music == -1 && xgGauntletFieldMusic(disc, 42, 8) == -1);
+    CHECK(xgGauntletFieldMusic(disc, 42, 7) == -1 && xgGauntletFieldMusic(s->discs[0], 42, 6) == -1);
+    CHECK(xgGauntletFieldMusic(disc, 42, -1) == -1 && scriptsOpen == 0);
+    walkFails = 1;
+    CHECK(xgGauntletFieldMusic(disc, 42, 6) == -1 && scriptsOpen == 0);
+    walkFails = 0;
+    xgGauntletScanFree(s);
+    free(list);
+    synthetic = 0;
+    testWorldCount = 1;
+    return 0;
+}
+
 int main(void) {
     if (checkRandomGrowFails() || checkFirstGrowFails()) return 1;
     if (checkNoDisc() || checkScan()) return 1;
@@ -607,7 +658,7 @@ int main(void) {
     free(bosses);
     if (failed) return 1;
     if (checkWorldCount(64) || checkWorldCount(65) || checkWorldCount(1024)) return 1;
-    if (checkLastBattles() || checkStrongBosses() || checkOnFoot() || failures) return 1;
+    if (checkLastBattles() || checkStrongBosses() || checkOnFoot() || checkStoryBattle() || failures) return 1;
     printf("gauntletbossestest: %d checks passed\n", checks);
     return 0;
 }

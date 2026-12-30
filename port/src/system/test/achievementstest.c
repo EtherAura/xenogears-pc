@@ -1481,6 +1481,40 @@ static void testDebugMenuAndResetIsolation(void) {
     EXPECT(waitAwardCount(4) == 1);
     EXPECT(EV.unlockedCount == 1 && EV.unlockedIds[0] == 102);
 
+    /* A direct slot load must restore the one saved hit. Two before
+     * Debug and three inside it must not advance or replace that hit. */
+    achievementsUnloadGame();
+    memset(&w, 0, sizeof w);
+    EXPECT(achievementsLoadGame(FAKE_DISC1_HASH, onWaitDone, &w) == 1 && waitAsync(&w) == 1 &&
+           w.result == ACHIEVEMENTS_OK);
+    memset(&EV, 0, sizeof EV);
+    fakeRam[0x1004] = 0;
+    achievementsVBlank(40);
+    fakeRam[0x1004] = 7;
+    achievementsVBlank(41);
+    XgState slot = {.mode = 0};
+    achievementsStateIo(&slot);
+    EXPECT(slot.hasChunk && slot.size);
+    achievementsVBlank(42);
+    stubDebugMenu = 1;
+    achievementsReset();
+    achievementsVBlank(43);
+    achievementsVBlank(44);
+    achievementsVBlank(45);
+    slot.mode = 1;
+    achievementsStateIo(&slot); /* verify while Debug is still active */
+    EXPECT(!EV.unlockedCount);
+    stubDebugMenu = 0;
+    slot.mode = 2;
+    achievementsStateIo(&slot);
+    achievementsStateLoaded();
+    free(slot.blob);
+    achievementsVBlank(46);
+    EXPECT(!EV.unlockedCount);
+    achievementsVBlank(47);
+    EXPECT(waitAwardCount(5) == 1);
+    EXPECT(EV.unlockedCount == 1 && EV.unlockedIds[0] == 102);
+
     achievementsShutdown();
     achievementsSetStandingStillForTest(-1);
 }
