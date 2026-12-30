@@ -341,6 +341,7 @@ XG_VK_HIRES_O0                    developer flag   the hi-res copy's four plain 
 XG_VK_HI_SHARED                   developer flag   share eligible hi-res draws and specialize native true-colour draws (with fragment interlock, Intel defaults to both and NVIDIA to specialization only)
 XG_VK_LAMP_PAIR_ONCE              developer flag   lamps light two views, and a single one, with one copy of the math (old Adreno drivers by default)
 XG_VK_MAILBOX_SPARE               developer flag   request a fourth SDR Wayland mailbox image when supported (on for proprietary NVIDIA on Linux at normal start)
+XG_VK_MIN_STORAGE                 developer flag   the device taken as one at the Vulkan 1.1 baseline of 4 storage images per stage: readonly set-0 images become sampled images and scene effects stay off (vk_compat.c), as on Adreno 530
 XG_VK_NATIVE_DIRECT               developer flag   overrides direct native VRAM and wide draws (on by default on Radeon)
 XG_VK_NO_COMPACT_HDR              developer flag   HDR presentation without the compact display strips (the full-size buffers, as before)
 XG_VK_NO_DEMOTE                   developer flag   the device taken as one without the demotion to a helper invocation: each shader's discard ends the invocation (vk_compat.c), as on a Vulkan 1.1 driver without VK_EXT_shader_demote_to_helper_invocation; with XG_VK_COMPAT=legacy, such a phone's whole way
@@ -348,6 +349,7 @@ XG_VK_NO_DIRECT                   developer flag   keeps every eligible primitiv
 XG_VK_NO_INTERLOCK                developer flag   no fragment shader interlock
 XG_VK_NO_LIGHT_PAIR               developer flag   no paired lighting: each view is lit by a draw of its own (on for Adreno 830 by default, 0 for paired lighting there)
 XG_VK_NO_MEMORY_BUDGET            developer flag   no memory budget extension
+XG_VK_NO_R16UI                    developer flag   the device taken as one without shaderStorageImageExtendedFormats / R16_UINT storage images: 1x VRAM uses R32_UINT and shaders rewrite r16ui to r32ui (vk_compat.c), as on Adreno 530
 XG_VK_NO_SPARSE_WIDE              developer flag   the wide hi-res copy without sparse backing (one whole allocation, as before)
 XG_VK_NO_TILE_IMAGE               developer flag   no tile image extension
 XG_VK_PIPELINE_CACHE              developer path   the Vulkan pipelines' cache file (none: no cache and no file; unset: cache/vulkan-pipelines.bin in the save folder, no file in a headless run); the safe start's marker and record lie beside it

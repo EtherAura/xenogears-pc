@@ -292,12 +292,14 @@ std::string packDefaultFolder(const char* key);
 std::string packFolder(const char* key);
 std::string packFieldFolder(const char* key);
 bool packUse(const char* key, const char* folder); // "" for the default, false leaves the pack alone
+const char* packTaker(const char* key, const char* folder); // whose folder that is: key's, or beetle_pack's
 void packSwitch(const char* key, bool on);         // off keeps the folder for on
 void packReload(const char* key);
 int packReloads();                                 // how often a pack was read again: what is kept of one is old
-bool packUnused(const char* key);                  // found, and no kind of picture comes from it
+bool packUnused(const char* key);                  // found, and no kind of picture comes from it (beetle_pack: not all)
 bool packFor(int kind, int appearance);            // a choice of Display > Textures and art has a pack to show (or needs none)
 void packUseForAll(const char* key);               // every kind it has pictures for comes from it
+bool packKeeps(const char* key);                   // that kind of picture's setting ("texture_style_hud"): a pack draws it now
 void packStatus(const char* key);                  // hint lines: found or not, and why it does not show
 // gametext.cpp: the game's text, for Language & text: its language, then a source for each kind of text and where
 // translations come from.

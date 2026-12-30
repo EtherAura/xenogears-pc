@@ -1250,6 +1250,27 @@ def sections(exe: Path) -> dict[str, tuple[int, int]]:
     return out
 
 
+def pe_module_sections(secs: dict, syms: list) -> dict[str, tuple[int, int]]:
+    """The Windows link keeps each module inside .data or .bss. Use the game's own bounds.
+    Older images have separate PE sections, also used by builds without the linker script."""
+    if any(re.fullmatch(r"xg(?:j?[oe])?(data|bss)_\w+", name) for name in secs):
+        return secs
+    bounds = {}
+    for name, addr, _, _ in syms:
+        m = re.fullmatch(r"__(start|stop)_(xg(?:j?[oe])?(data|bss)_\w+)", name)
+        if m:
+            bounds.setdefault((m[2], "." + m[3]), {})[m[1]] = addr
+    modules = {}
+    for (name, section), pair in bounds.items():
+        lo, hi = pair.get("start"), pair.get("stop")
+        start, end = secs.get(section, (0, 0))
+        if lo is None or hi is None or not start <= lo <= hi <= end:
+            raise SystemExit(f"state_schema: invalid bounds for {name} in {section}: {pair}")
+        if lo < hi:  # an empty input had no PE section
+            modules[name] = (lo, hi)
+    return modules
+
+
 def nm_tool(exe: Path) -> list[str]:
     """An nm that reads this image: the system's (binutils for every target), else MinGW's or LLVM's."""
     for tool in ("nm", "x86_64-w64-mingw32-nm", "llvm-nm"):
@@ -1879,6 +1900,9 @@ def main() -> int:
         report.enter_context(contextlib.redirect_stdout(io.StringIO()))
 
     secs = sections(exe)
+    syms = symbols(exe)
+    if is_pe(exe):
+        secs = pe_module_sections(secs, syms)
     # (one engine's of an image with both: its part's sections carry its tag, xgodata_<module>)
     tag = PART_TAGS[args.part] if args.part else ""
     modsec = []  # (lo, hi, module, kind)
@@ -1891,7 +1915,7 @@ def main() -> int:
         both = not args.part and any(re.match(r"xgj?[oe](data|bss)_", n) for n in secs)
         print(f"state_schema: {exe} has no xg{tag}data_/xg{tag}bss_ sections " +
               ("(an image with both engines: name one with --part)" if both else
-               "(not that engine's image?)" if args.part else "(a PE image without long section names?)"),
+               "(not that engine's image?)" if args.part else "(no module bounds?)"),
               file=sys.stderr)
         return 1
     comp_dir, ranges = None, None
@@ -2443,7 +2467,6 @@ def main() -> int:
         if len(seen) > 1:
             part_more[pname] = seen[1:]
 
-    syms = symbols(exe)
     if ranges is not None:  # one engine's of an image with both: the names its part of the image defines
         starts = [lo for lo, _ in ranges]
 

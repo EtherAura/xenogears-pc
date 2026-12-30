@@ -1,4 +1,4 @@
-"""Test SPIR-V header linkage, word counts, and unchanged output timestamps."""
+"""Test the two ways a shader's header gives it, word counts, and unchanged output timestamps."""
 
 import os
 from pathlib import Path
@@ -13,15 +13,13 @@ SCRIPT = Path(__file__).resolve().with_name("spv_header.py")
 
 class SpvHeaderTests(unittest.TestCase):
     def assert_branches(self, header, basename, word_count):
-        _, definitions = header.split("\n#ifdef XG_SPV_SHARED_DEFINITIONS\n")
-        definitions, shared = definitions.split("\n#elif defined(XG_SHARED_DATA)\n")
+        _, shared = header.split("\n#ifdef XG_SHARED_DATA\n")
         shared, local = shared.split("\n#else\n")
         local, _ = local.split("\n#endif\n")
 
         array = f"uint32_t xgSpv_fixture[{word_count}]"
         include = f'#include "{basename}"'
-        self.assertEqual(definitions.splitlines(), [f"const {array} =", include, "    ;"])
-        self.assertEqual(shared, f"extern const {array};")
+        self.assertEqual(shared.splitlines(), ['#include "xg_spv_words.h"', "#define xgSpv_fixture xgSpvWords.fixture"])
         self.assertEqual(local.splitlines(), [f"static const {array} =", include, "    ;"])
 
     def test_linkage_and_regeneration(self):

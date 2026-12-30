@@ -763,6 +763,10 @@ int sceneMakeNow(int now) {
         gpuLog("scene: the depth of field and the lighting are off: no hi-res copy");
         return 0;
     }
+    if (vk.storageLimit4) {
+        gpuLog("scene: the depth of field and the lighting need at least 8 storage images per stage: not available");
+        return 0;
+    }
     uint32_t families = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(vk.physical, &families, NULL);
     VkQueueFamilyProperties* props = calloc(families ? families : 1, sizeof(*props));

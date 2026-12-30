@@ -47,4 +47,15 @@ int spvCompatNewer(const uint32_t* words, size_t count);
  * capability and the extension. */
 uint32_t* spvCompatTerminate(const uint32_t* words, size_t count, size_t* outCount, char* why, size_t whySize);
 
+/* words (count of them, any version) for a device without shaderStorageImageExtendedFormats / R16_UINT storage
+ * images (e.g., Adreno 530 Vulkan 1.1): every R16ui OpTypeImage becomes R32ui, and StorageImageExtendedFormats
+ * capability is removed when no other extended storage image format remains. */
+uint32_t* spvCompatNoR16ui(const uint32_t* words, size_t count, size_t* outCount, char* why, size_t whySize);
+
+/* words (count of them, any version) for a device whose maxPerStageDescriptorStorageImages is 4 (the Vulkan 1.1
+ * baseline, e.g. Adreno 530): NonWritable storage image variables in set 0 whose binding is in bindingMask
+ * (bit b = binding b) become sampled images (Sampled=1, Format=Unknown) read with OpImageFetch Lod 0. */
+uint32_t* spvCompatSampledReadonly(const uint32_t* words, size_t count, uint32_t bindingMask, size_t* outCount,
+                                   char* why, size_t whySize);
+
 #endif /* PORT_GPU_SPIRV_COMPAT_H */

@@ -346,13 +346,19 @@ static const u16 ringRecords[][6] = {
     {18, 14, 0xC, 176, 128, 0x2002},  {18, 15, 0xD, 160, 112, 0x2001},  {18, 16, 0xE, 176, 96, 0x2000},
 };
 
-/* PW's JPN controls' battle pictures (xg-2nv9v; measured on PW 0.12.1's JPN controls files against the release):
- * its disc swaps, for its Japanese buttons, the attack pages' captions (sprites 0 and 3, 1 and 2: bottom and
- * right, left and top), each placed at its new button's place, a pair of labels (50 and 51) and the button
- * pictures (93 and 96, 94 and 95: cross and circle, triangle and square). The captions go with the port's own
- * prompts, which move the release's to the buttons in use (attackprompts.c, pwbRingLayouts): put back always.
- * The rest show the buttons as PW's while its Japanese buttons are in use, the release's while the US ones are.
- * The table: u32 sprites, a halfword offset each; a sprite: u32 pieces, 0x1C bytes each (+8 x, +10 y). */
+/* The battle pictures of a mod's disc that brings the Japanese buttons (xg-2nv9v, xg-xkt4b; measured on the mod's disc
+ * against the release). For its buttons its sprite table has
+ *   0 and 3, 1 and 2      the attack pages' captions exchanged (below and right of the buttons, left and above), each
+ *                         moved to its button's new place,
+ *   4, 5, 6               a Gear's three "fuel:" moved with them,
+ *   50 and 51             the words beside circle and cross in the Combo menu exchanged,
+ *   93 and 96, 94 and 95  the pressed buttons exchanged (cross and circle, triangle and square),
+ * and its picture other pixels where 7, 8 and 9 are cut, the next button of a Deathblow: four buttons with the Japanese
+ * one lit. The port exchanges the release's pictures itself for the buttons in use (gpu/texture_prompt.c,
+ * attackprompts.c, pwbRingLayouts), so the disc's own exchange goes back whichever are in use: with both, all of these
+ * named the other button. The release's pixels for 7 to 9 are not on the disc: they show the plain buttons, as they do
+ * on the release's own disc under the other control scheme.
+ * The table: u32 sprites, a halfword offset each; a sprite: u32 pieces, 0x1C bytes each (+0 u, +8 x, +10 y). */
 static u16* spriteOffset(u8* font, u32 sprite) {
     return (u16*)(font + 4 + 2 * sprite);
 }
@@ -365,47 +371,53 @@ static s16* spritePiece(u8* font, u32 sprite, u32 piece) {
     return (s16*)(font + *spriteOffset(font, sprite) + 4 + 0x1C * piece);
 }
 
-/* The sprite's top left (its pieces' least x and y). */
-static void spriteCorner(u8* font, u32 sprite, s32* x, s32* y) {
-    u32 i;
+static void swapSprites(u8* font, u32 a, u32 b) {
+    u16 t = *spriteOffset(font, a);
 
-    *x = 0x7FFF;
-    *y = 0x7FFF;
-    for (i = 0; i < spritePieces(font, sprite); i++) {
-        if (spritePiece(font, sprite, i)[4] < *x) *x = spritePiece(font, sprite, i)[4];
-        if (spritePiece(font, sprite, i)[5] < *y) *y = spritePiece(font, sprite, i)[5];
-    }
-}
-
-/* Sprites a and b change places; `placed`: each moved to the other's top left, as PW placed them. */
-static void swapSprites(u8* font, u32 a, u32 b, s32 placed) {
-    s32 ax, ay, bx, by;
-    u32 i;
-    u16 t;
-
-    spriteCorner(font, a, &ax, &ay);
-    spriteCorner(font, b, &bx, &by);
-    t = *spriteOffset(font, a);
     *spriteOffset(font, a) = *spriteOffset(font, b);
     *spriteOffset(font, b) = t;
-    for (i = 0; placed && i < spritePieces(font, a); i++) {
-        spritePiece(font, a, i)[4] += ax - bx;
-        spritePiece(font, a, i)[5] += ay - by;
+}
+
+/* The sprite moved so that its top left (its pieces' least x and y) is at x, y. */
+static void placeSprite(u8* font, u32 sprite, s32 x, s32 y) {
+    s32 left = 0x7FFF, top = 0x7FFF;
+    u32 i;
+
+    for (i = 0; i < spritePieces(font, sprite); i++) {
+        if (spritePiece(font, sprite, i)[4] < left) left = spritePiece(font, sprite, i)[4];
+        if (spritePiece(font, sprite, i)[5] < top) top = spritePiece(font, sprite, i)[5];
     }
-    for (i = 0; placed && i < spritePieces(font, b); i++) {
-        spritePiece(font, b, i)[4] += bx - ax;
-        spritePiece(font, b, i)[5] += by - ay;
+    for (i = 0; i < spritePieces(font, sprite); i++) {
+        spritePiece(font, sprite, i)[4] += x - left;
+        spritePiece(font, sprite, i)[5] += y - top;
     }
 }
 
 void pwbBattleSprites(u8* font) {
+    enum { CIRCLE_U = 208 }; /* where the picture has the pressed circle, in both releases */
+    /* the top left of 0 to 6 in the release */
+    static const s8 places[][2] = {{-32, -57}, {-21, -45}, {-30, -25}, {-45, -44}, {-20, -45}, {-32, -25}, {-70, -23}};
+    /* 7 to 9, the fierce, the weak and the strong attack's button: the plain cross, triangle and square */
+    static const u8 plain[] = {0x0C, 0x0E, 0x0D};
+    u32 i;
+
     if (font == NULL || !pcPadDiscButtonPictures() || *(u32*)font <= 96) return;
-    swapSprites(font, 0, 3, 1);
-    swapSprites(font, 1, 2, 1);
-    if (!pcPadUndoDiscButtons()) return;
-    swapSprites(font, 50, 51, 0);
-    swapSprites(font, 93, 96, 0);
-    swapSprites(font, 94, 95, 0);
+    /* A table whose pressed fierce attack is not the circle has the release's buttons already. */
+    if (spritePieces(font, 93) == 0 || spritePiece(font, 93, 0)[0] != CIRCLE_U) return;
+    swapSprites(font, 0, 3);
+    swapSprites(font, 1, 2);
+    swapSprites(font, 50, 51);
+    swapSprites(font, 93, 96);
+    swapSprites(font, 94, 95);
+    for (i = 0; i < sizeof(places) / sizeof(places[0]); i++) placeSprite(font, i, places[i][0], places[i][1]);
+    for (i = 0; i < sizeof(plain); i++) {
+        s16* next = spritePiece(font, 7 + i, 0);
+        const s16* button = spritePiece(font, plain[i], 0);
+
+        if (spritePieces(font, 7 + i) != 1 || spritePieces(font, plain[i]) != 1) continue;
+        memcpy(next, button, 8); /* all but its place on the screen */
+        memcpy(next + 6, button + 6, 0x1C - 12);
+    }
 }
 
 void pwbRingLayouts(void) {

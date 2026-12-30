@@ -5166,7 +5166,7 @@ def wizard_later_checks(exe: Path, work: Path, ver: str, check) -> None:
 # The setup's Preset row: each preset in a sentence (options.cpp presetText), the entry's under the cursor alone while
 # the list is open, as the help box does not scroll then: three lines of its narrowest size, 960x720.
 PRESET_TEXTS = {
-    "Faithful": "The PlayStation's picture, with a CRT television's colours.",
+    "Faithful": "The PlayStation's picture, with a CRT television's colours. A texture pack no longer shows.",
     "Enhanced (Normal Mode)": "Normal difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold.",
     "Enhanced (Hard Mode)": "Hard difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold.",
     "Enhanced (Normal Mode, Undub)": "Enhanced (Normal Mode) with Japanese battle voices, Japanese cutscene audio and "

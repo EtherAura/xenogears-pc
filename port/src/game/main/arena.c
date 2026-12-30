@@ -41,9 +41,7 @@ extern u8 battlingEntryWinsNeeded;
 extern u8 battlingEntryComLevel;
 extern u8 battlingResult;
 extern u8 battlingProgress[12]; /* BattlingKernelState, gameState + 0x2344 */
-#if !VERSION_JP
-extern s32 savedPartyIsOnGear[3];      /* who rides a Gear (US) */
-#endif
+extern s32 savedPartyIsOnGear[3];      /* who rides a Gear */
 extern u8 battleConfigs[0x220];
 extern u8 requestedBattleConfig;
 extern u8 battleTransitionEffect;
@@ -134,7 +132,7 @@ int pcArenaAbort(void) {
  * debug selector loads it (port/src/game/battle/versus.c). The battle's
  * checkpoint, as the retry setting's (port/src/game/main/retry.c) but put
  * back after every versus battle, whoever wins: gameState (the party's HP,
- * EP, items, Gears...), savedPartyIsOnGear (US) and the battle request. Nothing is
+ * EP, items, Gears...), savedPartyIsOnGear and the battle request. Nothing is
  * won or lost: the save stays as it was. */
 
 static s32 versus;  /* PC_VERSUS_IDLE, LEAVING or IN */
@@ -142,9 +140,7 @@ static s32 versusTable;
 static s32 versusConfig;
 static s32 versusMirror; /* a mirror match or party vs party (VERSUS_KIND_*: port/src/game/battle/mirror.c), 0 not */
 static GameState versusState;
-#if !VERSION_JP
 static s32 versusOnGear[3];
-#endif
 static u8 versusConfigs[sizeof(battleConfigs)];
 static u8 versusRequested;
 static u8 versusTransition;
@@ -184,9 +180,7 @@ int pcVersusCheckpoint(void) {
     }
     versus = PC_VERSUS_IN;
     __builtin_memcpy(&versusState, &gameState, sizeof(versusState));
-#if !VERSION_JP
     __builtin_memcpy(versusOnGear, savedPartyIsOnGear, sizeof(versusOnGear));
-#endif
     __builtin_memcpy(versusConfigs, battleConfigs, sizeof(versusConfigs));
     versusRequested = requestedBattleConfig;
     versusTransition = battleTransitionEffect;
@@ -201,9 +195,7 @@ void pcVersusRestore(void) {
         return;
     }
     __builtin_memcpy(&gameState, &versusState, sizeof(versusState));
-#if !VERSION_JP
     __builtin_memcpy(savedPartyIsOnGear, versusOnGear, sizeof(versusOnGear));
-#endif
     __builtin_memcpy(battleConfigs, versusConfigs, sizeof(versusConfigs));
     requestedBattleConfig = versusRequested;
     battleTransitionEffect = versusTransition;

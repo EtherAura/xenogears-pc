@@ -1542,22 +1542,23 @@ class ReleaseTests(unittest.TestCase):
                 self.installed(work / "windows-stage", "windows", extra=self.extra)
 
             with patch.object(release, "windows_builder", side_effect=builder):
-                stage = release.windows_executable(root, root / "mingw", root / "cache", "jp", audit=False, tables=False)
+                stage = release.windows_executable(root, root / "mingw", root / "cache", "jp", "v2026.12.08.1", audit=False,
+                                                   tables=False)
                 self.assertEqual(stage, root / "windows-stage")
-                self.assertEqual(ran[-1], ("bash", "/work/w/tree/tools/build_windows.sh", "--jp", "--dist", "--no-audit",
-                                           "--engine", "both", "/work/w/windows-stage"))
-                release.windows_executable(root, root / "mingw", root / "cache", "us", audit=True, tables=True)
-                self.assertEqual(ran[-1], ("bash", "/work/w/tree/tools/build_windows.sh", "--dist", "--write-tables",
-                                           "--engine", "both", "/work/w/windows-stage"))
+                self.assertEqual(ran[-1], ("bash", "/work/w/tree/tools/build_windows.sh", "--jp", "--dist", "--release",
+                                           "2026.12.08.1", "--no-audit", "--engine", "both", "/work/w/windows-stage"))
+                release.windows_executable(root, root / "mingw", root / "cache", "us", "v2026.12.08.1", audit=True, tables=True)
+                self.assertEqual(ran[-1], ("bash", "/work/w/tree/tools/build_windows.sh", "--dist", "--release",
+                                           "2026.12.08.1", "--write-tables", "--engine", "both", "/work/w/windows-stage"))
                 self.extra = ("xenogears-enhanced.exe",)
                 with self.assertRaisesRegex(release.ReleaseError, "the Windows builder left xenogears-enhanced.exe"):
-                    release.windows_executable(root, root / "mingw", root / "cache", "us", audit=True, tables=True)
+                    release.windows_executable(root, root / "mingw", root / "cache", "us", "v2026.12.08.1", audit=True, tables=True)
                 (root / "windows-stage/xenogears-enhanced.exe").unlink()
                 self.extra = ()
                 (root / "windows-stage/xenogears-enhanced.xgschema").unlink()
                 with patch.object(self, "installed"), \
                      self.assertRaisesRegex(release.ReleaseError, "Windows builder left no xenogears-enhanced.xgschema"):
-                    release.windows_executable(root, root / "mingw", root / "cache", "us", audit=True, tables=True)
+                    release.windows_executable(root, root / "mingw", root / "cache", "us", "v2026.12.08.1", audit=True, tables=True)
 
     def test_windows_executable_option_and_four_part_table_build(self):
         """The option reaches tools/build_windows.sh only on request. A build for tables can already be four parts."""
@@ -1568,14 +1569,15 @@ class ReleaseTests(unittest.TestCase):
                 build.mkdir(parents=True)
                 (build / "CMakeCache.txt").write_text(self.FOUR_PART_CACHE)
                 stage = self.installed(root / "windows-stage", "windows", extra=self.JP_SCHEMAS)
-                args = root, root / "mingw", root / "cache", "us"
+                args = root, root / "mingw", root / "cache", "us", "v2026.12.08.1"
                 with patch.object(release, "windows_builder") as builder:
                     self.assertEqual(release.windows_executable(*args, audit=True, tables=True,
                                                                 both_releases=requested), stage)
                     more = ["--both-releases"] if requested else []
                     builder.assert_called_once_with(root / "mingw", root, root / "cache", "bash",
-                                                    "/work/w/tree/tools/build_windows.sh", "--dist", "--write-tables",
-                                                    "--engine", "both", *more, "/work/w/windows-stage")
+                                                    "/work/w/tree/tools/build_windows.sh", "--dist", "--release",
+                                                    "2026.12.08.1", "--write-tables", "--engine", "both", *more,
+                                                    "/work/w/windows-stage")
                     (stage / self.JP_SCHEMAS[1]).unlink()
                     with self.assertRaisesRegex(release.ReleaseError, "left no xenogears-enhanced-jp.xgschema"):
                         release.windows_executable(*args, audit=True, tables=True, both_releases=requested)
@@ -1604,9 +1606,9 @@ class ReleaseTests(unittest.TestCase):
                 seen["linux"] = region
                 return [work / "tables" / f"{region}-both"]
 
-            def windows(work, mingw_, cache, region, *, audit, tables, both_releases=False):
+            def windows(work, mingw_, cache, region, tag, *, audit, tables, both_releases=False):
                 self.assertFalse(both_releases)
-                seen["windows"] = (region, audit, tables)
+                seen["windows"] = (region, tag, audit, tables)
                 build = self.both_build(work / "tree/build/pc" / f"win-{region}-dist", region, "windows")
                 if not self.half:
                     shutil.rmtree(build / "enhanced")
@@ -1647,7 +1649,7 @@ class ReleaseTests(unittest.TestCase):
                     (python / "bin/python3", "-E", "-s", "-B", "tools/extract.py", "jp", "--image", root / "jp.bin",
                      "--check-image"),
                     (python / "bin/python3", "-E", "-s", "-B", "tools/configure.py", "jp")])
-                self.assertEqual((seen["linux"], seen["windows"], seen["region"]), ("jp", ("jp", True, True), "jp"))
+                self.assertEqual((seen["linux"], seen["windows"], seen["region"]), ("jp", ("jp", "v2026.11.0", True, True), "jp"))
                 self.assertIs(seen["four_part"], False)  # one region, as before
                 self.assertEqual(seen["builds"], ["tables/jp-both", "tree/build/pc/win-jp-dist"])
                 record = {"version": 1, "file": "xenogears.exe", "sources": "d1",
@@ -2053,8 +2055,8 @@ class ReleaseTests(unittest.TestCase):
                 "--exe", f"/work/build/{region}-stage/bin/xenogears", "--build", f"/work/build/{region}-both",
                 "--ver", region, "--dist"])
             win.assert_called_once_with(mingw, work, cache, "bash", "/work/w/tree/tools/build_windows.sh",
-                                        *(["--jp"] if region == "jp" else []), "--dist", "--write-tables",
-                                        "--engine", "both", *options, "/work/w/windows-stage")
+                                        *(["--jp"] if region == "jp" else []), "--dist", "--release", tag[1:],
+                                        "--write-tables", "--engine", "both", *options, "/work/w/windows-stage")
             self.assertEqual({p.name for p in dest.iterdir()}, set(regions))
             for v in regions:
                 self.assertEqual((dest / v / "asm-layout.json").read_text(), f"{v} layout")
@@ -2436,7 +2438,7 @@ class ReleaseTests(unittest.TestCase):
         """A linked Windows build of both engines as build-windows-zip.sh's linked check reads it: caches, the
         executable, its map and part maps under their seal, the install's strip; with four the build around the
         four parts, the Japanese release's two builds inside it."""
-        game = "CMAKE_BUILD_TYPE:STRING=Release\nXG_DIST:BOOL=ON\n"
+        game = "CMAKE_BUILD_TYPE:STRING=Release\nXG_DIST:BOOL=ON\nXG_PE_TIMESTAMP:INTERNAL=1798588800\n"
         caches = {".": game + "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\n" + ("XG_BOTH_RELEASES:BOOL=ON\n" if four else ""),
                   "enhanced": game + "XG_VERSION:STRING=US\nXG_ENGINE:STRING=enhanced\nXG_ENGINE_PART:BOOL=ON\n"}
         if four:
@@ -2475,7 +2477,7 @@ class ReleaseTests(unittest.TestCase):
                     got = self.zip_lib("linked", self.linked_build(root / f"good{four}", four), "game", "us")
                     self.assertEqual(got.returncode, 0, got.stderr)
                     sealed = json.loads(got.stdout)
-                    self.assertEqual(sealed["strip"], ["/usr/bin/strip"])
+                    self.assertEqual(sealed["strip"], ["env", "SOURCE_DATE_EPOCH=1798588800", "/usr/bin/strip"])
                     expected = {"engine-original.o", "engine-enhanced.o"}
                     if four:
                         expected.update({"jp/engine-original.o", "jp-enhanced/engine-enhanced.o"})
@@ -2913,7 +2915,8 @@ class ReleaseTests(unittest.TestCase):
 
         def windows(builder, work, cache, *argv):
             self.assertEqual(argv, ("bash", "/work/w/tree/tools/build_windows.sh", *(["--jp"] if region == "jp" else []),
-                                    "--dist", "--no-audit", "--engine", "both", *options, "/work/w/windows-stage"))
+                                    "--dist", "--release", tag[1:], "--no-audit", "--engine", "both", *options,
+                                    "/work/w/windows-stage"))
             if both:
                 folder = work / "tree/build/pc/win-us-dist"
                 folder.mkdir(parents=True)
@@ -3246,9 +3249,9 @@ class ReleaseTests(unittest.TestCase):
             (mingw / release.MINGW_MARK).touch()
             built = []
 
-            def windows(work, mingw_, cache_, region, *, audit, tables, both_releases):
+            def windows(work, mingw_, cache_, region, tag, *, audit, tables, both_releases):
                 self.assertFalse(both_releases)
-                built.append((mingw_, region, audit, tables))
+                built.append((mingw_, region, tag, audit, tables))
                 return self.installed(work / "windows-stage", "windows", exe=self.bytes_.get("xenogears.exe", "xenogears.exe"))
 
             def run_once(out, reproduce=False):
@@ -3267,7 +3270,8 @@ class ReleaseTests(unittest.TestCase):
 
             self.bytes_ = {}
             said = run_once(root / "out")
-            self.assertEqual(built, [(mingw, "us", False, False)])  # no audit without the images; no tables written
+            # no audit without the images; no tables written
+            self.assertEqual(built, [(mingw, "us", "v2026.11.0", False, False)])
             made = hashlib.sha256(b"xenogears.exe").hexdigest()
             self.assertIn(f"xenogears.exe {made}: the bytes of the disc-backed build the original engine's tables were "
                           "made with", said)
@@ -3456,8 +3460,8 @@ with open(os.environ["STUB_LOG"], "a") as log:
                  "win-us-dist", both, "US and JP versions", four),
                 (("--both-releases", "--dist", "--no-audit"), self.ON, "US", "both", "win-us-dist", both,
                  "US and JP versions", four),
-                (("--dist",), self.OFF, "US", "both", "win-us-dist", "Building US, both engines (Release)",
-                 "US version", two),
+                (("--dist", "--release", "2026.12.08.1"), self.OFF, "US", "both", "win-us-dist",
+                 "Building US, both engines (Release)", "US version", two),
                 (("--jp",), self.OFF, "JP", "both", "win-jp", "Building JP, both engines (Release)", "JP version", two),
                 (("--engine", "original"), self.OFF, "US", "original", "win-us", "Building US, original engine (Release)",
                  "US version", "original netplay compat: 0xa1ull\n")):
@@ -3471,19 +3475,22 @@ with open(os.environ["STUB_LOG"], "a") as log:
                 self.assertIn(f"-DXG_VERSION={version}", configure)
                 self.assertIn(f"-DXG_ENGINE={engine}", configure)
                 self.assertIn(f"-DXG_WRITE_LINK_TABLES={'ON' if '--write-tables' in options else 'OFF'}", configure)
+                # The release that the executable's details name; none is passed as none, over one in the folder's cache.
+                self.assertIn(f"-DXG_PACKAGE_VERSION={'2026.12.08.1' if '--release' in options else ''}", configure)
                 self.assertEqual([args[:2] for args in rest], [["--build", build], ["--install", build]])
                 self.assertIn(f"{log} in {build}\n", result.stdout)
                 self.assertTrue(result.stdout.endswith("\n" + compat), result.stdout)
                 self.assertEqual(result.stderr, "")
                 text = (out / "README.txt").read_bytes().decode()
                 self.assertEqual(text.count("\n"), text.count("\r\n"))
-                self.assertTrue(text.startswith(f"Xenogears PC port, {readme}, Windows x86-64 (Release, "), text)
+                made = r"2026\.12\.08\.1" if "--release" in options else r"\S+, 20\d\d-\d\d-\d\d"
+                self.assertRegex(text, rf"\AXenogears PC port, {readme}, Windows x86-64 \(Release, {made}\)\r\n")
                 self.assertEqual("Xenogears (Japan) (Disc 1).cue" in text, flag == self.ON or version == "JP")
                 self.assertEqual("It also holds both releases, each with both engines" in text, flag == self.ON)
 
     def test_windows_builder_refusals(self):
-        """tools/build_windows.sh: --both-releases with --jp or one engine stops it, in either order, before any
-        helper or cmake runs and with the output folder as it was."""
+        """tools/build_windows.sh: --both-releases with --jp or one engine, or --release without --dist or a version,
+        stops it, in either order, before any helper or cmake runs and with the output folder as it was."""
         tree, out = self.windows_tree(), self.root / "out"
         out.mkdir()
         (out / "keep").write_text("kept")
@@ -3491,7 +3498,9 @@ with open(os.environ["STUB_LOG"], "a") as log:
         for options, message in ((("--jp", "--both-releases"), jp), (("--both-releases", "--jp"), jp),
                                  (("--both-releases", "--jp", "--dist", "--write-tables"), jp),
                                  (("--both-releases", "--engine", "original"), "not --engine original"),
-                                 (("--engine", "enhanced", "--both-releases"), "not --engine enhanced")):
+                                 (("--engine", "enhanced", "--both-releases"), "not --engine enhanced"),
+                                 (("--release", "2026.12.08.1"), "--release is for a --dist build"),
+                                 (("--dist", "--release", ""), "--release takes a version")):
             with self.subTest(options=options):
                 result = self.windows(tree, *options, str(out))
                 self.assertNotEqual(result.returncode, 0)

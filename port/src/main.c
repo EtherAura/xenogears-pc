@@ -53,6 +53,7 @@
 #include "system/android.h"
 #include "system/system.h"
 #include "gpu/gpu.h"
+#include "gpu/spv_pack.h"
 #include "system/l10n.h" /* N_: the notices (gpu.h presentNotice) */
 #include "ui/ui.h"
 #ifdef XG_UPDATER
@@ -661,6 +662,7 @@ int main(int argc, char** argv) {
      * rules and tiling scripts can tell the game apart from SDL's default
      * "SDL_App" (Krohnkite tiled it into a third of the screen, xg-kma). */
     SDL_SetAppMetadata("Xenogears", NULL, "xenogears");
+    shaderWordsStart(); /* on a thread beside all that comes before the GPU's start */
     if (!SDL_Init(SDL_INIT_VIDEO | gamepad)) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;

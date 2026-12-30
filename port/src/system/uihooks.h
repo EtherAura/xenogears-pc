@@ -89,6 +89,11 @@ void uiPhotoEnd(void);
  * state that is not trusted, whose own text is never shown. */
 void uiPlaceOfState(int mode, int room, const char* label, const char* safePlace, char* out, int size);
 
+/* ui/packs.cpp, at a start of the game (system/startnotes.c): the pictures still on Original take the Beetle PSX pack
+ * an older version was given, only at the first start that finds one (beetle_pack_given). 1: one of them did.
+ * resolution: Resolution's new factor where it was 1x, at which no pack shows; else 0. */
+int uiPackGiveOnce(int* resolution);
+
 #ifdef __cplusplus
 }
 #endif

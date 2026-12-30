@@ -49,6 +49,10 @@ endif()
 # (nothing in game code comes from a DLL).
 set(XG_WIN32_LAYOUT_OPTIONS)
 if(WIN32)
+    include("${CMAKE_CURRENT_LIST_DIR}/windows-modules.cmake")
+    xg_windows_timestamp()
+    # The executable and its LTO launcher are defined after the modules.
+    cmake_language(DEFER CALL xg_windows_link)
     set(XG_WIN32_LAYOUT_OPTIONS -mno-ms-bitfields)
     list(APPEND XG_GAME_OPTIONS ${XG_WIN32_LAYOUT_OPTIONS} -mcmodel=small)
     # kernel32's EnterCriticalSection is linked in by the C runtime: the

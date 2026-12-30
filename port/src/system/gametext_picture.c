@@ -542,12 +542,78 @@ int pcGameTextStatusLabels(const void* font, s32 labels[PC_STATUS_LABEL_COUNT]) 
     return 1;
 }
 
+/* The battle's sprites that name a button by what it does. Circle confirms in
+ * the JP release and Cross in the US one (Square and Triangle change places
+ * with them), so each release's table has its own under the same numbers:
+ *   0 to 3      the words below, left of, above and right of the attack
+ *               buttons: "3 points", "2 points", "1 point" and "cancel end"
+ *               in the US release, the other way round in the JP
+ *   4 to 6      a Gear's "fuel:" beside the left, the upper and the fierce
+ *               attack's button
+ *   7, 8, 9     the fierce, the weak and the strong attack's button, as the
+ *               next to press for a Deathblow
+ *   0x32, 0x33  the words beside Circle and Cross in the Combo menu: "Enter"
+ *               and "Return" in the JP release, the other way round in the US
+ *   0x5D, 0x5E, 0x5F  the same three buttons once pressed
+ *   0x60        the fourth one
+ * From a source with the other buttons, each is taken from the sprite that
+ * shows the button, or the word, the running code means; 0 to 9 stand where
+ * the disc has them. For 7 to 9 that is a plain button (0x0B Circle, 0x0C
+ * Cross, 0x0D Square, 0x0E Triangle): their own pictures are four buttons
+ * with one lit, and such a source has none with the running release's confirm
+ * button lit. The controls setting draws these three plain too
+ * (gpu/texture_prompt.c). */
+enum { BATTLE_SPRITES = 234, ATTACK_WORDS = 7, PLACED = 10, CIRCLE_WORD = 0x32, CROSS_WORD = 0x33 };
+static const struct {
+    uint8_t sprite, circle, cross; /* from which of the source's, where Circle confirms and where Cross does */
+} otherButtons[] = {
+    {0x00, 0x03, 0x03}, {0x01, 0x02, 0x02}, {0x02, 0x01, 0x01}, {0x03, 0x00, 0x00}, {0x07, 0x0B, 0x0C},
+    {0x08, 0x0D, 0x0E}, {0x09, 0x0E, 0x0D}, {0x32, 0x33, 0x33}, {0x33, 0x32, 0x32}, {0x5D, 0x60, 0x60},
+    {0x5E, 0x5F, 0x5F}, {0x5F, 0x5E, 0x5E}, {0x60, 0x5D, 0x5D},
+};
+
+/* A halfword of sprite k's first piece (0: its u in the picture, 8: its x on the screen); -1 without a piece. */
+static int firstPiece(const uint8_t* table, int size, int k, int at) {
+    const uint8_t* rec = NULL;
+    return recordLength(table, size, k, &rec) > 4 ? (int16_t)rd16(rec + 4 + at) : -1;
+}
+
+/* Whether a battle table is one for the other buttons: its pressed confirm
+ * button is where the disc's has the pressed cancel button, and the other way
+ * round. The tables tell, not the discs' regions: a gameplay mod's US disc can
+ * have the Japanese buttons (game/battle/pwb_battle.c takes them back). */
+static int hasOtherButtons(const uint8_t* disc, int discSize, const uint8_t* src, int srcSize) {
+    int confirm = firstPiece(disc, discSize, 0x5D, 0), cancel = firstPiece(disc, discSize, 0x60, 0);
+    return confirm != cancel && firstPiece(src, srcSize, 0x5D, 0) == cancel &&
+           firstPiece(src, srcSize, 0x60, 0) == confirm;
+}
+
+/* A sprite record's top left on the screen: its pieces' least x and y. */
+static void topLeft(const uint8_t* rec, int length, int at[2]) {
+    at[0] = at[1] = 0x7FFF;
+    for (int q = 4; q < length; q += 0x1C) {
+        for (int i = 0; i < 2; i++) {
+            int v = (int16_t)rd16(rec + q + 8 + 2 * i);
+            if (v < at[i]) at[i] = v;
+        }
+    }
+}
+
+/* A sprite record moved on the screen. */
+static void moveRecord(uint8_t* rec, int length, int dx, int dy) {
+    for (int q = 4; q < length; q += 0x1C) {
+        int x = rd16(rec + q + 8) + dx, y = rd16(rec + q + 10) + dy;
+        rec[q + 8] = (uint8_t)x, rec[q + 9] = (uint8_t)(x >> 8);
+        rec[q + 10] = (uint8_t)y, rec[q + 11] = (uint8_t)(y >> 8);
+    }
+}
+
 /* The disc's sprite table with the source's record wherever the two differ
  * and the source's shows other pixels (a word picture: the source's own),
  * the disc's where both only point at the same pixels elsewhere (the code
  * of the two releases asks for some sprites by other numbers: the battle's
- * button icons, its arrows). Measured US with JP: battle 33 of 234 from JP,
- * 13 kept; menu 1 of 385 from JP, 29 kept. */
+ * button icons, its arrows). Measured US with JP: battle 38 of 234 from JP
+ * (nine of them otherButtons), 11 kept; menu 1 of 385 from JP, 29 kept. */
 static uint8_t* fittedSprites(const uint8_t* disc, int discSize, const uint8_t* src, int srcSize,
                               const WordRect* a, int na, const WordRect* b, int nb,
                               GtImage* image, const uint8_t* srcImage, int srcImageSize, int* outSize) {
@@ -570,6 +636,13 @@ static uint8_t* fittedSprites(const uint8_t* disc, int discSize, const uint8_t* 
             gtSpriteFingerprint(src, srcSize) == UINT64_C(0xb514429d2eed1280) &&
             gtSpriteFingerprint(srcImage, srcImageSize) == UINT64_C(0xf5ff3953e7e65428) &&
             readStatusLabels(image, jpMenu, statusLabels);
+    int crossed = n == BATTLE_SPRITES && m == n && hasOtherButtons(disc, discSize, src, srcSize);
+    int circle = crossed && firstPiece(disc, discSize, 0x5D, 0) == 208; /* Circle's place in both atlases */
+    /* The JP code has the word beside Cross right after the button, the US one
+     * 4 pixels over it (their tables tell them apart: the JP one's Cross is
+     * further left). A US word is put as the US code has it: "Return" would
+     * end past the screen's edge. */
+    int nearer = crossed && firstPiece(disc, discSize, 0x0C, 8) < firstPiece(src, srcSize, 0x0C, 8);
     uint8_t* out = malloc(65536);
     if (out == NULL) return NULL;
     uint32_t o = 4 + 2 * n;
@@ -588,13 +661,21 @@ static uint8_t* fittedSprites(const uint8_t* disc, int discSize, const uint8_t* 
     int taken = 0;
     for (uint32_t k = 0; k < n; k++) {
         const uint8_t *dr = NULL, *sr = NULL;
+        uint32_t from = k;
+        for (size_t i = 0; crossed && i < sizeof(otherButtons) / sizeof(otherButtons[0]); i++) {
+            if (otherButtons[i].sprite == k) from = circle ? otherButtons[i].circle : otherButtons[i].cross;
+        }
         int dl = recordLength(disc, discSize, (int)k, &dr);
-        int sl = k < m ? recordLength(src, srcSize, (int)k, &sr) : 0;
+        int sl = from < m ? recordLength(src, srcSize, (int)from, &sr) : 0;
         const uint8_t* rec = dr;
         int length = dl;
-        if (sl > 0 && (dl != sl || memcmp(dr, sr, (size_t)dl)) &&
-            (atelierBattle || (germanMenu && statusGlyph[k]) || !sameRegions(sr, sl, a, na, b, nb) ||
-             (dl && !sameRegions(dr, dl, a, na, b, nb)))) {
+        int exchanged = from != k && k >= ATTACK_WORDS;
+        /* a button's picture has as many pieces as the disc's: the code that draws it counts on that */
+        if (exchanged && k != CIRCLE_WORD && k != CROSS_WORD && dl != sl) sl = 0;
+        if (sl > 0 && (exchanged || ((dl != sl || memcmp(dr, sr, (size_t)dl)) &&
+                                     (atelierBattle || (germanMenu && statusGlyph[k]) ||
+                                      !sameRegions(sr, sl, a, na, b, nb) ||
+                                      (dl && !sameRegions(dr, dl, a, na, b, nb)))))) {
             rec = sr, length = sl, taken++;
         }
         if (rec == NULL || o + (uint32_t)length > 65535) {
@@ -603,6 +684,13 @@ static uint8_t* fittedSprites(const uint8_t* disc, int discSize, const uint8_t* 
         }
         out[4 + 2 * k] = (uint8_t)o, out[5 + 2 * k] = (uint8_t)(o >> 8);
         memcpy(out + o, rec, (size_t)length);
+        if (crossed && k < PLACED && rec != dr && dl > 4) {
+            int have[2], want[2];
+            topLeft(rec, length, have);
+            topLeft(dr, dl, want);
+            moveRecord(out + o, length, want[0] - have[0], want[1] - have[1]);
+        }
+        if (nearer && k == CROSS_WORD) moveRecord(out + o, length, -4, 0);
         o += (uint32_t)length;
     }
     *outSize = (int)o;

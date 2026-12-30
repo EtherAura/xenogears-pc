@@ -9658,6 +9658,14 @@ void resetPictures() {
     }
 }
 
+// Every kind of picture on Original by choice: a chosen pack changes none of them.
+void originalPictures() {
+    resetPictures();
+    for (int kind : {PC_TEX_3D, PC_TEX_SPRITE, PC_TEX_HUD, PC_TEX_BATTLE_HUD, PC_TEX_TEXT, PC_TEX_ICON}) {
+        textureSetAppearance(kind, 0);
+    }
+}
+
 void unsetPictures() {
     for (const char* key : {"texture_style_3d", "texture_style_sprite", "texture_style_hud", "texture_style_battle_hud",
                             "texture_style_text", "texture_style_icon", "texture_filter_3d", "texture_filter_sprite",
@@ -9745,16 +9753,31 @@ void checkPackStatus(const std::string& scratch) {
         for (int kind = 0; kind < PC_TEX_CLASSES; ++kind) before[kind] = textureAppearance(kind);
         packUse(pack.key, pack.folder.c_str());
         for (int kind = 0; kind < PC_TEX_CLASSES; ++kind) after[kind] = textureAppearance(kind);
-        expect(std::equal(before, before + PC_TEX_CLASSES, after), "a new folder leaves every kind of picture as it was");
+        const std::string used = "Found, used for: " + pack.pictures + ".";
         help = packHelp(pack.label);
         is(help[status], at1x, "found, at 1x");
-        is(help[status + 1], unused, "found, at 1x and used by no picture");
-        is(help[status + 2], "Now: " + pack.folder, "its folder");
-        hiresSetUpscale(4);
-        is(packHelp(pack.label)[status], unused, "found, at 4x");
-        expect(packUnused(pack.key), "a found pack no picture uses can be given to all");
+        if (!strcmp(pack.key, "beetle_pack")) {
+            // It is picked to be seen: every kind that shows the original takes it at once.
+            is(help[status + 1], "Now: " + pack.folder, "its folder");
+            hiresSetUpscale(4);
+            is(packHelp(pack.label)[status], used, "found, at 4x");
+            expect(!packUnused(pack.key), "a Beetle PSX pack just picked is used for all pictures");
+            for (int kind : {PC_TEX_3D, PC_TEX_SPRITE, PC_TEX_HUD, PC_TEX_BATTLE_HUD, PC_TEX_TEXT, PC_TEX_ICON})
+                expect(textureAppearance(kind) == 5, "a Beetle PSX pack just picked is each kind's art");
+            expect(!strcmp(portraitPackSelected(), PORTRAIT_TEXTURE_PACK) &&
+                       !strcmp(portraitMenuPackSelected(), PORTRAIT_TEXTURE_PACK) &&
+                       !strcmp(portraitBattlePackSelected(), PORTRAIT_TEXTURE_PACK),
+                   "a Beetle PSX pack just picked gives every face");
+        } else {
+            expect(std::equal(before, before + PC_TEX_CLASSES, after),
+                   "a new folder leaves every kind of picture as it was");
+            is(help[status + 1], unused, "found, at 1x and used by no picture");
+            is(help[status + 2], "Now: " + pack.folder, "its folder");
+            hiresSetUpscale(4);
+            is(packHelp(pack.label)[status], unused, "found, at 4x");
+            expect(packUnused(pack.key), "a found pack no picture uses can be given to all");
+        }
         packUseForAll(pack.key);
-        const std::string used = "Found, used for: " + pack.pictures + ".";
         is(packHelp(pack.label)[status], used, "given to all pictures");
         expect(!packUnused(pack.key), "a pack in use is not offered again");
         textureReplacementsShow(0);
@@ -9799,6 +9822,66 @@ void checkPackStatus(const std::string& scratch) {
             expect(texturePackBeetleFirst() == 1, "Use it for all pictures gives a Beetle pack precedence over texture_pack");
             texturePackBeetleSetFirst(0);
             packSwitch("texture_pack", false);
+
+            // Some kinds only: its help names the others. Another folder leaves the player's choices as they are.
+            originalPictures();
+            textureSetAppearance(PC_TEX_3D, 5);
+            textureSetAppearance(PC_TEX_SPRITE, 5);
+            textureSetAppearance(PC_TEX_TEXT, 6);
+            packUse(pack.key, pack.folder.c_str());
+            expect(textureAppearance(PC_TEX_HUD) == 0 && textureAppearance(PC_TEX_TEXT) == 6 &&
+                       !strcmp(portraitPackSelected(), "original"),
+                   "a folder picked while a picture uses a pack leaves the others as they are");
+            help = packHelp(pack.label);
+            is(help[status], "Found, used for: 3D textures, Sprites.", "used by two kinds");
+            is(help[status + 1], "Not used for: HUD, Battle HUD, Text, Battle icons, " + portraits + ".",
+               "the kinds it is not used for");
+            is(help[status + 2], "Now: " + pack.folder, "its folder, below");
+            expect(packUnused(pack.key), "used by two kinds, it can be given to all");
+
+            // Art the player chose for a kind stays; the rest takes the pack.
+            originalPictures();
+            textureSetAppearance(PC_TEX_TEXT, 6);
+            packUse(pack.key, pack.folder.c_str());
+            expect(textureAppearance(PC_TEX_TEXT) == 6 && textureAppearance(PC_TEX_HUD) == 5 &&
+                       !strcmp(portraitPackSelected(), PORTRAIT_TEXTURE_PACK),
+                   "a kind with other art keeps it when a Beetle PSX pack is picked");
+            is(packHelp(pack.label)[status + 1], "Not used for: Text.", "the kind with other art is named");
+            // (Cel 8x for 3D textures is the port's own library: no picture uses this pack yet.)
+            originalPictures();
+            textureSetAppearance(PC_TEX_3D, 9);
+            packUse(pack.key, pack.folder.c_str());
+            expect(textureAppearance(PC_TEX_3D) == 9 && textureAppearance(PC_TEX_HUD) == 5 &&
+                       !strcmp(portraitPackSelected(), PORTRAIT_TEXTURE_PACK),
+                   "3D textures on Cel 8x keep it when a Beetle PSX pack is picked, the others take the pack");
+            is(packHelp(pack.label)[status + 1], "Not used for: 3D textures.", "3D textures on Cel 8x are named");
+
+            // The folder it was unpacked into: the pack is the folder in it.
+            originalPictures();
+            folder(packs + "unpacked/a-texture-replacements");
+            file(packs + "unpacked/read me.txt", "x");
+            file(packs + "unpacked/a-texture-replacements/1a2b3c-4d5e6f.png", "x");
+            packUse(pack.key, (packs + "unpacked").c_str());
+            set = settingsGet(pack.key);
+            expect(set && !strcmp(set, (packs + "unpacked/a-texture-replacements").c_str()),
+                   (std::string("a folder one too high is the pack's own: ") + (set ? set : "none")).c_str());
+            is(packHelp(pack.label)[status], used, "found one folder down");
+            resetPictures();
+
+            // Picked as the texture pack, it goes to its own row, and the texture pack stays.
+            packUse(pack.key, "");
+            const std::string textures = packs + "textures";
+            packUse("texture_pack", textures.c_str());
+            expect(!strcmp(packTaker("texture_pack", pack.folder.c_str()), pack.key) &&
+                       !strcmp(packTaker("texture_pack", (packs + "unpacked").c_str()), pack.key),
+                   "a Beetle PSX pack picked as the texture pack is known for one");
+            expect(!strcmp(packTaker("texture_pack", textures.c_str()), "texture_pack") &&
+                       !strcmp(packTaker("texture_pack", (packs + "nothing").c_str()), "texture_pack") &&
+                       !strcmp(packTaker("texture_pack", ""), "texture_pack") &&
+                       !strcmp(packTaker("ui_packs", pack.folder.c_str()), "ui_packs"),
+                   "no other folder is taken for one, and only the texture pack's row looks");
+            packSwitch("texture_pack", false);
+            packUse(pack.key, pack.folder.c_str());
             resetPictures();
         }
         if (!strcmp(pack.key, "portrait_packs")) {
@@ -16820,6 +16903,286 @@ void checkPreShaderLook() {
            "Pre-shader modifiers reset back to defaults");
 }
 
+#ifdef XG_UI_SEARCH_SHADER_PROBE
+int cardSide; // the largest picture the card makes, for how fine a Resolution it has room for (0: ask the card)
+extern "C" void __real_gvkHiLimits(int* maxDim, uint64_t* heapBytes);
+extern "C" void __wrap_gvkHiLimits(int* maxDim, uint64_t* heapBytes) {
+    if (cardSide == 0) return __real_gvkHiLimits(maxDim, heapBytes);
+    *maxDim = cardSide;
+    *heapBytes = 8ull << 30;
+}
+
+// settings.ini for the packs' first start: this program keeps none (XG_SETTINGS=none), so what a save would write is
+// kept here, or the save fails, as with a file that cannot be written.
+enum class Saves { NOWHERE, WRITTEN, REFUSED } saves = Saves::NOWHERE;
+std::map<std::string, std::string> disk, diskOnceGiven; // the last save's; the first save's that says it is done
+std::set<std::string> overridden; // the keys an XG_ variable sets for this run
+extern "C" int __real_settingsSave();
+extern "C" int __wrap_settingsSave() {
+    if (saves == Saves::NOWHERE) return __real_settingsSave();
+    if (saves == Saves::REFUSED) return 0;
+    disk.clear();
+    settingsEach([](void*, const char* key, const char* value) { disk[key] = value; }, nullptr);
+    if (diskOnceGiven.empty() && disk["beetle_pack_given"] == "1") diskOnceGiven = disk;
+    return 1;
+}
+extern "C" const char* __real_settingsOverride(const char* key);
+extern "C" const char* __wrap_settingsOverride(const char* key) {
+    return overridden.count(key) ? "original" : __real_settingsOverride(key);
+}
+
+const int packKinds[] = {PC_TEX_3D, PC_TEX_SPRITE, PC_TEX_HUD, PC_TEX_BATTLE_HUD, PC_TEX_TEXT, PC_TEX_ICON};
+const char* const higher = "Resolution is now 4x, so the pack shows";
+// The columns a card has room for, and the Resolution up to 4x that fits them (0: none above 1x).
+const struct { int side, wanted; } rooms[] = {{16384, 4}, {3072, 3}, {2048, 2}, {1024, 0}};
+
+std::string setTo(const char* key) { return settingsGet(key) ? settingsGet(key) : "(not set)"; }
+
+// Every kind of picture shows that: 0 the original, 5 a pack.
+bool allShow(int appearance) {
+    const char* set = appearance == 5 ? PORTRAIT_TEXTURE_PACK : "original";
+    return std::all_of(std::begin(packKinds), std::end(packKinds), [&](int kind) { return textureAppearance(kind) == appearance; }) &&
+           !strcmp(portraitPackSelected(), set) && !strcmp(portraitMenuPackSelected(), set) &&
+           !strcmp(portraitBattlePackSelected(), set);
+}
+
+bool noted(const char* what, const char* why) {
+    PresentNotice note{};
+    return presentNoticeGet(&note) && !strcmp(note.text, what) && !strcmp(note.why, why);
+}
+
+// Every picture on Original, with these folders ("": none was ever chosen) and that Resolution.
+void packsLeft(const std::string& beetle, const std::string& textures, int upscale) {
+    originalPictures();
+    hiresSetUpscale(upscale);
+    settingsUnset("beetle_pack_given");
+    beetle.empty() ? settingsUnset("beetle_pack") : settingsSet("beetle_pack", beetle.c_str());
+    textures.empty() ? settingsUnset("texture_pack") : settingsSet("texture_pack", textures.c_str());
+    texturePackReload();
+    diskOnceGiven.clear();
+}
+
+void packsGone() {
+    cardSide = 0;
+    packsLeft("none", "none", 1);
+    for (const char* key : {"beetle_pack_given", "beetle_pack_kept", "texture_pack_kept", "beetle_pack_order", "upscale"}) settingsUnset(key);
+    unsetPictures();
+    texturePackReload();
+}
+
+// At 1x no pack shows: Resolution goes up when a Beetle PSX pack is picked, and when one is given to the pictures.
+// (checkPackStatus made the packs.)
+void checkPackAt1x(const std::string& scratch) {
+    using namespace menu;
+    const std::string beetle = scratch + "/packs/beetle", textures = scratch + "/packs/textures";
+    const char* const way = "To change this: F1 > Display > Quality";
+    for (const auto& card : rooms) {
+        cardSide = card.side;
+        packsLeft("", "none", 1);
+        expect(packUse("beetle_pack", beetle.c_str()) && allShow(5) && hiresUpscale() == (card.wanted ? card.wanted : 1),
+               ("a pack picked at 1x, a card with room for " + std::to_string(card.side) + " columns: Resolution " +
+                std::to_string(hiresUpscale())).c_str());
+    }
+    cardSide = 16384;
+    packsLeft("", "none", 1);
+    presentNotice("-");
+    expect(packUse("beetle_pack", beetle.c_str()) && allShow(5) && hiresUpscale() == 4 && noted(higher, way),
+           "a pack picked at 1x shows at once, and a note says why Resolution is 4x");
+    for (int upscale : {(int)HIRES_UPSCALE_AUTO, (int)HIRES_UPSCALE_FIT, 2, 8}) {
+        packsLeft("", "none", upscale);
+        presentNotice("-");
+        expect(packUse("beetle_pack", beetle.c_str()) && hiresUpscale() == upscale && noted("-", ""), "any other Resolution stays");
+    }
+    hiresSetUpscale(1);
+    texturePackReload();
+    packUse("ui_packs", "");
+    expect(hiresUpscale() == 1 && noted("-", ""), "1x chosen after it stays");
+    packSwitch("beetle_pack", false);
+    expect(hiresUpscale() == 1 && noted("-", ""), "Off changes no Resolution");
+    packSwitch("beetle_pack", true);
+    expect(hiresUpscale() == 4 && noted(higher, way), "On again at 1x: seen again");
+    hiresSetUpscale(1);
+    originalPictures();
+    packUseForAll("beetle_pack");
+    expect(allShow(5) && hiresUpscale() == 4, "Use it for all pictures at 1x shows them");
+    hiresSetUpscale(1);
+    packSwitch("beetle_pack", false);
+    originalPictures();
+    expect(packUse("texture_pack", textures.c_str()) && hiresUpscale() == 1, "a pack no picture uses raises nothing");
+    packsGone();
+}
+
+// A Beetle PSX pack that an older version was given while pictures stayed on Original: the first start that finds it
+// switches them on, once.
+void checkPackOnce(const std::string& scratch) {
+    using namespace menu;
+    const std::string packs = scratch + "/packs/", beetle = packs + "beetle", textures = packs + "textures";
+    int raised = -1;
+    auto start = [&] {
+        raised = -1;
+        return uiPackGiveOnce(&raised);
+    };
+    cardSide = 16384;
+    saves = Saves::WRITTEN;
+
+    // Nobody chose a pack, or one of the port's own kind alone: nothing changes, and one chosen later is still new.
+    for (const std::string& other : {std::string("none"), std::string(), textures}) {
+        packsLeft("", other, 4);
+        expect(start() == 0 && raised == 0 && allShow(0) && setTo("beetle_pack_given") == "(not set)" &&
+                   setTo("texture_pack") == (other.empty() ? "(not set)" : other),
+               "a start without a Beetle PSX pack changes nothing");
+    }
+    packsLeft(packs + "gone", "none", 4);
+    expect(start() == 0 && allShow(0) && setTo("beetle_pack_given") == "(not set)", "nor does one whose folder is not there today");
+
+    // One chosen, every kind on Original.
+    packsLeft(beetle, "none", 4);
+    expect(allShow(0), "an older version left every picture on Original");
+    expect(start() == 1 && raised == 0 && allShow(5) && setTo("beetle_pack_given") == "1", "the first start switches all of them on");
+    expect(disk["beetle_pack_given"] == "1" && diskOnceGiven["texture_style_3d"] == "pack" &&
+               diskOnceGiven["texture_style_icon"] == "pack" && diskOnceGiven["battle_portrait_set"] == PORTRAIT_TEXTURE_PACK,
+           "settings.ini says that it is done only with all of it in there");
+    textureSetAppearance(PC_TEX_HUD, 0);
+    portraitPackSelect("original");
+    expect(start() == 0 && raised == 0 && textureAppearance(PC_TEX_HUD) == 0 && !strcmp(portraitPackSelected(), "original"),
+           "one set back to Original afterwards stays there");
+    // Only those on Original: a filter or other art is a choice.
+    packsLeft(beetle, "none", 4);
+    textureSetAppearance(PC_TEX_3D, 1);
+    textureSetAppearance(PC_TEX_TEXT, 6);
+    textureSetAppearance(PC_TEX_SPRITE, 5);
+    expect(start() == 1 && textureAppearance(PC_TEX_3D) == 1 && textureAppearance(PC_TEX_TEXT) == 6 &&
+               textureAppearance(PC_TEX_SPRITE) == 5 && textureAppearance(PC_TEX_HUD) == 5 &&
+               !strcmp(portraitBattlePackSelected(), PORTRAIT_TEXTURE_PACK),
+           "a kind with a filter or other art keeps it, the others take the pack");
+    packsLeft(beetle, "none", 4);
+    textureSetAppearance(PC_TEX_3D, 9);
+    expect(start() == 1 && textureAppearance(PC_TEX_3D) == 9 && textureAppearance(PC_TEX_HUD) == 5,
+           "3D textures on Cel 8x keep it, the others take the pack");
+    // What an XG_ variable sets is for this run, and says nothing of the player's choice.
+    packsLeft(beetle, "none", 1);
+    overridden = {"texture_style_hud", "portrait_set", "upscale"};
+    expect(start() == 1 && raised == 0 && hiresUpscale() == 1 && textureAppearance(PC_TEX_HUD) == 0 &&
+               !strcmp(portraitPackSelected(), "original") && textureAppearance(PC_TEX_ICON) == 5 &&
+               !strcmp(portraitMenuPackSelected(), PORTRAIT_TEXTURE_PACK),
+           "a kind or Resolution set by an XG_ variable is left alone");
+    packsLeft(beetle, "none", 4);
+    overridden = {"beetle_pack"};
+    expect(start() == 0 && allShow(0) && setTo("beetle_pack_given") == "(not set)", "a folder set by one switches nothing on");
+    packSwitch("beetle_pack", false);
+    expect(setTo("beetle_pack") == "none" && setTo("beetle_pack_kept") == "(not set)", "and Off does not keep it");
+    overridden.clear();
+
+    // A settings file that cannot be written: every start would do it again, so nothing changes.
+    for (const std::string& own : {beetle, std::string()}) {
+        const std::string other = own.empty() ? beetle : "none";
+        packsLeft(own, other, 1);
+        saves = Saves::REFUSED;
+        expect(start() == 0 && raised == 0 && allShow(0) && hiresUpscale() == 1 && setTo("texture_pack") == other &&
+                   setTo("beetle_pack") == (own.empty() ? "(not set)" : own) && setTo("beetle_pack_given") == "(not set)",
+               "a start that can save nothing changes nothing");
+        saves = Saves::WRITTEN;
+        expect(start() == 1 && raised == 4 && allShow(5) && disk["beetle_pack"] == beetle && diskOnceGiven["upscale"] == "4",
+               "the next that can switches them on");
+    }
+
+    // Where older versions showed nothing of it: chosen as the texture pack, or a folder too high.
+    packsLeft("", beetle, 4);
+    expect(start() == 1 && allShow(5) && setTo("beetle_pack") == beetle && setTo("texture_pack") == "(not set)",
+           "one chosen in the Texture pack row goes to its own");
+    packsLeft("none", beetle, 4);
+    settingsSet("beetle_pack_kept", (packs + "gone").c_str());
+    expect(start() == 1 && allShow(5) && setTo("beetle_pack") == beetle && setTo("texture_pack") == "(not set)" &&
+               setTo("beetle_pack_kept") == "(not set)",
+           "also where its own row was once switched off");
+    packsLeft("", beetle, 4);
+    textureSetFilter(PC_TEX_SPRITE, TEXTURE_FILTER_LINEAR); // (as a settings file from before the choices had names)
+    expect(textureAppearance(PC_TEX_SPRITE) == 1 && start() == 1 && textureAppearance(PC_TEX_SPRITE) == 1 &&
+               textureAppearance(PC_TEX_HUD) == 5,
+           "a kind with a filter alone keeps it as the folder goes there");
+    packsLeft(packs + "unpacked", "none", 4);
+    expect(start() == 1 && allShow(5) && setTo("beetle_pack") == packs + "unpacked/a-texture-replacements",
+           "one chosen a folder too high is found");
+    // One of our own too: the player chose the other for these pictures, so its pictures go first.
+    texturePackBeetleSetFirst(0);
+    settingsUnset("beetle_pack_order");
+    packsLeft(beetle, textures, 4);
+    expect(start() == 1 && allShow(5) && setTo("texture_pack") == textures && texturePackBeetleFirst() == 1,
+           "beside a texture pack, the pictures switched on are the Beetle PSX pack's");
+    packsLeft(beetle, textures, 4);
+    texturePackBeetleSetFirst(0);
+    expect(start() == 1 && allShow(5) && texturePackBeetleFirst() == 0 && setTo("beetle_pack_order") == "ours",
+           "an order the player chose stays");
+
+    // At 1x Resolution goes up with it.
+    for (const auto& card : rooms) {
+        cardSide = card.side;
+        packsLeft(beetle, "none", 1);
+        expect(start() == 1 && raised == card.wanted && hiresUpscale() == (card.wanted ? card.wanted : 1),
+               ("a card with room for " + std::to_string(card.side) + " columns: Resolution " + std::to_string(raised)).c_str());
+    }
+    cardSide = 16384;
+    packsLeft(beetle, "none", 1);
+    for (int kind : packKinds) textureSetAppearance(kind, 5);
+    for (auto select : {portraitPackSelect, portraitMenuPackSelect, portraitBattlePackSelect}) select(PORTRAIT_TEXTURE_PACK);
+    expect(start() == 0 && raised == 4 && hiresUpscale() == 4, "a pack in use for all of them, at 1x: Resolution alone");
+    hiresSetUpscale(1);
+    expect(start() == 0 && raised == 0 && hiresUpscale() == 1, "1x chosen afterwards stays");
+    for (int upscale : {(int)HIRES_UPSCALE_AUTO, (int)HIRES_UPSCALE_FIT, 2, 8}) {
+        packsLeft(beetle, "none", upscale);
+        expect(start() == 1 && raised == 0 && hiresUpscale() == upscale, "any other Resolution stays");
+    }
+
+    // Picked in the menu: that was the once.
+    packsLeft("", "none", 4);
+    packUse("beetle_pack", beetle.c_str());
+    textureSetAppearance(PC_TEX_HUD, 0);
+    hiresSetUpscale(1);
+    expect(start() == 0 && raised == 0 && textureAppearance(PC_TEX_HUD) == 0 && hiresUpscale() == 1,
+           "after a pack was picked in the menu, a start changes nothing");
+    saves = Saves::NOWHERE;
+    packsGone();
+}
+
+// The built-in presets leave the pictures a pack draws alone; Faithful gives them all back.
+void checkPackPresets(const std::string& scratch) {
+    using namespace menu;
+    const std::string beetle = scratch + "/packs/beetle";
+    opt::undo = {};
+    packsLeft(beetle, "none", 4);
+    textureSetAppearance(PC_TEX_HUD, 5);
+    portraitMenuPackSelect(PORTRAIT_TEXTURE_PACK);
+    textureSetAppearance(PC_TEX_SPRITE, 1);
+    for (const char* preset : {"Enhanced (Normal Mode)", "Enhanced (Hard Mode)", "Performance"}) {
+        if (!opt::applyPresetNamed(preset)) continue;
+        expect(textureAppearance(PC_TEX_HUD) == 5 && !strcmp(portraitMenuPackSelected(), PORTRAIT_TEXTURE_PACK),
+               (std::string(preset) + " leaves the pictures a pack draws").c_str());
+        expect(opt::activePreset() && !strcmp(opt::activePreset(), preset),
+               (std::string(preset) + " is the active one with them").c_str());
+    }
+    opt::applyPresetNamed("Enhanced (Normal Mode)");
+    expect(textureAppearance(PC_TEX_SPRITE) == 0, "Enhanced sets the others back to Original");
+    std::vector<std::string> list;
+    const char* based = opt::changedList(list);
+    expect(based && !strcmp(based, "Enhanced (Normal Mode)") &&
+               std::find(list.begin(), list.end(), "texture_style_hud=pack") != list.end() &&
+               std::find(list.begin(), list.end(), std::string("menu_portrait_set=") + PORTRAIT_TEXTURE_PACK) != list.end(),
+           "a problem report still names the pictures the pack draws");
+    for (const std::string& line : list) printf("  changed: %s\n", line.c_str());
+    opt::applyPresetNamed("Faithful");
+    expect(allShow(0) && opt::activePreset() && !strcmp(opt::activePreset(), "Faithful") && setTo("beetle_pack") == beetle,
+           "Faithful goes back to the game's own pictures, the pack's folder stays");
+    packUseForAll("beetle_pack");
+    texturePackBeetleSetRoot("");
+    opt::applyPresetNamed("Enhanced (Normal Mode)");
+    expect(allShow(0), "without a pack Enhanced is the original artwork, as before");
+    while (opt::undoLast() > 0) {
+    }
+    opt::undo = {};
+    packsGone();
+}
+#endif
+
 int main(int argc, char** argv) {
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_SETTINGS", "none", true);
     // Earlier menu frames can read and cache the input setting before the callback test.
@@ -16996,6 +17359,9 @@ int main(int argc, char** argv) {
         checkSetupVoices();
         checkChangedList();
         checkPreShaderLook();
+        checkPackAt1x(scratch);
+        checkPackOnce(scratch);
+        checkPackPresets(scratch);
     }
 #else
     (void)argc;

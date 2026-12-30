@@ -18,12 +18,30 @@ void autoResolutionRestart(AutoResolution* a) {
     a->total = a->mean = 0;
 }
 
+/* (since and failed stay: what the floor costs does not depend on the ceiling, and a fight's picture, 216 lines high, can
+ * have another one than the field's, 240 lines high.) */
 void autoResolutionCeiling(AutoResolution* a, int ceiling) {
     if (ceiling == a->ceiling) return;
     if (!a->constrained || a->limit > ceiling) a->limit = ceiling;
     a->ceiling = ceiling;
     a->count = a->over = a->headroom = 0;
     a->total = 0;
+}
+
+static void raiseToFloor(AutoResolution* a) {
+    if (a->limit >= a->floor || a->limit >= a->ceiling) return;
+    a->limit = a->floor < a->ceiling ? a->floor : a->ceiling;
+    a->constrained = a->limit < a->ceiling;
+    a->count = a->over = a->headroom = 0;
+    a->total = 0;
+}
+
+void autoResolutionFloor(AutoResolution* a, int floor, double frame) {
+    a->frame = frame;
+    if (floor == a->floor) return;
+    a->floor = floor;
+    a->since = a->failed = 0;
+    raiseToFloor(a);
 }
 
 /* Restarting sets a new-scale warm-up (60 vblanks), which also discards the
@@ -38,7 +56,9 @@ void autoResolutionSpeed(AutoResolution* a, int factor) {
 void autoResolutionSample(AutoResolution* a, int scale, double budget, double ms, unsigned frames) {
     if (scale < 1 || scale > 12 || !isfinite(budget) || budget <= 0 ||
         !isfinite(ms) || ms < 0 || frames == 0 || frames > 120) return;
-    if (a->factor > 1) budget /= a->factor; /* a video frame's budget shared by its game vblanks */
+    int kept = a->floor > 1 && scale <= a->floor;
+    double most = kept && a->frame > budget ? a->frame : budget;
+    if (a->factor > 1) budget /= a->factor, most /= a->factor; /* a video frame's budget shared by its game vblanks */
     if (scale != a->scale) {
         a->scale = scale;
         a->cooldown = 60; /* discard allocation/refill and shader warm-up */
@@ -53,24 +73,35 @@ void autoResolutionSample(AutoResolution* a, int scale, double budget, double ms
     a->count += frames;
     if (a->count < 30) return;
     a->mean = a->total / a->count;
-    if (a->mean > budget) {
+    if (a->floor > 1 && (scale >= a->floor || a->factor == 1)) a->since += a->count;
+    if (scale >= a->floor && a->since >= 3600) a->failed = 0;
+    if (a->mean > most) {
         a->over++;
         a->headroom = 0;
     } else {
         a->over = 0;
         double ratio = (scale + 1.0) / scale;
+        /* What the floor costs does not show below it: without a copy at 1x, 2x takes seven times as long, and on a
+         * chip that lowers its clock when it has little to do, no longer at all. So it is tried. */
+        int again = scale < a->floor && a->factor == 1 && (a->failed < 3 || a->since >= 3600);
         if (a->constrained && scale == a->limit && scale < a->ceiling &&
-            a->mean * ratio * ratio < budget * 0.7)
+            (again || a->mean * ratio * ratio < budget * 0.7))
             a->headroom += a->count;
         else a->headroom = 0;
     }
-    if (a->over >= 2 && scale > 1) {
+    /* (Not five seconds at a battle speed: it comes and goes with the fight's turns.) */
+    if (a->over >= (kept && a->factor == 1 && a->failed < 3 ? 10 : 2) && scale > 1) {
+        if (kept) {
+            if (a->factor == 1) a->failed++;
+            a->since = 0;
+        }
         a->limit = scale - 1;
         if (a->limit > a->ceiling) a->limit = a->ceiling;
         a->constrained = 1;
         a->over = a->headroom = 0;
     } else if (a->headroom >= 300) {
         a->limit = scale + 1;
+        if (a->limit == a->floor) a->since = 0;
         a->constrained = a->limit < a->ceiling;
         a->over = a->headroom = 0;
     }

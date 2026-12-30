@@ -59,19 +59,19 @@ handed out) is two games in one image. --build is its build folder; each
 engine's half of the image (where the executable's link map puts that engine's
 part, engine-<name>.o) is attributed with that engine's own objects (the build's
 for the Original, its enhanced/ for the Enhanced) and counted against the
-allowances on its own, as that engine's own executable would be; a run in
-neither half (the main that picks, the C runtime) has no object of ours. A
-Windows image's parts are placed down to their objects by the parts' own link
-maps (engine-<name>.o.map beside each part, bound to the image by the same
-sidecar).
+allowances on its own, as that engine's own executable would be. The shaders and
+the interface's catalogs, which the engines share (the xg_shared_data target's
+objects, port/src/shared, linked once outside every part), are counted on their
+own too, with those objects. A run in none of these (the main that picks, the C
+runtime) has no object of ours. A Windows image's parts are placed down to their
+objects by the parts' own link maps (engine-<name>.o.map beside each part, bound
+to the image by the same sidecar).
 
 With both releases as well (-DXG_BOTH_RELEASES=ON, a CMake true value) the image has four parts: the US
 release's two as above and the Japanese release's, engine-original.o from the build's jp/ and
 engine-enhanced.o from its jp-enhanced/ (tools/engine_part.py is_part), each attributed with its own build's
 objects and named in the report with its release. Both releases' module images (disc/us and disc/jp) are
-looked for. The parts' shared data (the xg_shared_data target's objects, linked once outside every part) may
-hold retail-looking bytes: a run there is allowed, and only there; any other run outside every part still
-fails as before.
+looked for.
 
 A build to hand out (port/CMakeLists.txt, -DXG_DIST=ON: release packages, the
 Android APK) is also checked for the folders of the machine that made it: its
@@ -102,7 +102,8 @@ ROOT = Path(__file__).resolve().parent.parent
 ALLOW = ROOT / "tools" / "payload_allow.txt"
 MIN_INFORMATIVE_BYTES = 4
 BATTLING_LABEL = b"PLAYER1 VS PLAYER2"
-BATTLING_SOURCE = ("port", "port/src/ui/l10n.cpp")
+# The menu's catalogs: l10n.cpp's own, or in an executable of parts the one copy they share.
+BATTLING_SOURCES = (("port", "port/src/ui/l10n.cpp"), ("port", "port/src/shared/l10n_shared.cpp"))
 
 # FreeBSD strips the symbols from .rodata. The first 16 hex digits and the
 # first few literal lengths tie with unrelated port objects on every window.
@@ -154,7 +155,7 @@ def cmake_flag_enabled(value: str) -> bool:
 US_PARTS = (("original", "us", "", "original"), ("enhanced", "us", "enhanced", "enhanced"))
 JP_PARTS = (("original-jp", "jp", engine_part.JP_PART_DIRS[0], "original"),
             ("enhanced-jp", "jp", engine_part.JP_PART_DIRS[1], "enhanced"))
-SHARED_SOURCE = "the parts' shared data (xg_shared_data)"
+SHARED_TARGET = "xg_shared_data"  # the parts' one copy of what they share (port/CMakeLists.txt)
 SHARED_LABEL = "shared data, outside the parts"
 
 
@@ -301,7 +302,7 @@ def objects(build: Path) -> list[tuple[str, str, Path, str]]:
     root = str(ROOT).lstrip("/") + "/"
     for d in sorted((build / "CMakeFiles").glob("*.dir")):
         target = d.name[:-4]
-        if not (target.startswith(("gen_", "game_")) or target in ("platform", "ui")):
+        if not (target.startswith(("gen_", "game_")) or target in ("platform", "ui", SHARED_TARGET)):
             continue  # tests and tools: not in the executable
         for o in sorted(list(d.rglob("*.o")) + list(d.rglob("*.obj"))):
             src = re.sub(r"\.(o|obj)$", "", str(o.relative_to(d)))
@@ -521,22 +522,23 @@ def audit() -> int:
     # Whose objects explain a run: the build's. An executable with both engines has two halves, each explained by
     # its own engine's objects (scopes: the engine's name, the address ranges of its part in the image, its
     # evidence); a run in neither half is explained by none (NONE).
-    # With both releases (four) four parts, each named with its release; the shared-data object, linked once
-    # outside every part, is a scope of its own (shared_scope) whose runs are allowed.
+    # With both releases (four) four parts, each named with its release. The parts' shared data, linked once
+    # outside every part, is a scope of its own, explained by its own objects.
     both = not a.sdl3 and cache_value(build, "XG_ENGINE") == "both"
     NONE: tuple[dict, dict, dict, set[str]] = ({}, {}, {}, set())
     scopes: list[tuple[str, list[tuple[int, int]] | None, tuple[dict, dict, dict, set[str]]]] = []
     part_texts: dict[str, tuple[str, Path]] = {}
-    shared_scope: int | None = None
     if both:
         image_map = build / ("xenogears.exe.map" if pe else "xenogears.map")
         if not image_map.is_file():
             raise ValueError(f"no link map of the executable with both engines: {image_map}")
         map_text = image_map.read_text(errors="replace")
         loaded = sorted((vma, vma + size) for _, size, vma, _, is_loaded in secs if is_loaded and vma)
+        shared = engine_part.shared_data_ranges(map_text, loaded)
+        shared_objs = [o for o in objs if o[3] == SHARED_TARGET]
         for part, release, folder, engine in engine_parts(build):
             ranges = engine_part.part_ranges(map_text, part, loaded)
-            its = objs if folder == build else objects(folder)
+            its = [o for o in (objs if folder == build else objects(folder)) if o[3] != SHARED_TARGET]
             if not ranges or not its:
                 if four:
                     raise ValueError(f"the {part} part ({release.upper()} release) is not in {image_map.name}, "
@@ -550,10 +552,9 @@ def audit() -> int:
             if pe or (mapped_elf and part_map.is_file()):
                 key = f"{folder.name}/engine-{engine}.o" if release == "jp" else f"engine-{engine}.o"
                 part_texts[key] = (part_map.read_text(errors="replace"), folder)
-        shared = engine_part.shared_data_ranges(map_text, loaded) if four else []
-        if shared:
-            shared_scope = len(scopes)
-            scopes.append((SHARED_LABEL, shared, NONE))
+        if not shared:
+            raise ValueError(f"no {SHARED_TARGET} in {image_map.name}: each part holds a copy of its own of what they share")
+        scopes.append((SHARED_LABEL, shared, evidence(build, shared_objs)))
     else:
         # SDL3 allowances require mapped bytes. Do not infer origins from symbols or windows.
         scopes.append(("", None, NONE if a.sdl3 else evidence(build, objs)))
@@ -739,13 +740,11 @@ def audit() -> int:
                 pieces = origins.pieces(address + start - offset, data[start:end])
         for lo, hi, key in pieces:
             first, stop = start + lo, start + hi
-            if which == shared_scope:
-                key = ("allowed", SHARED_SOURCE, "-")
             spans = [(first, stop, key)] if key else attribute(first, stop, sec, which)
             attrs: dict[tuple[str, str, str], int] = {}
             for left, right, k in spans:
                 nbytes = right - left
-                if k[:2] == BATTLING_SOURCE:
+                if k[:2] in BATTLING_SOURCES:
                     # The embedded translations repeat a reviewed menu label. Only deduct
                     # complete occurrences within this attributed span, after origin checks.
                     at = data.find(BATTLING_LABEL, left, right)
@@ -797,8 +796,7 @@ def audit() -> int:
     for (which, cat, src, sym), rs in sorted(per.items()):
         nbytes = sum(b for _, _, b in rs)
         kind = cat
-        note = ("the parts' one copy of what they share, outside every part" if src == SHARED_SOURCE else
-                "reviewed Battling menu label") if cat == "allowed" else ""
+        note = "reviewed Battling menu label" if cat == "allowed" else ""
         if cat in ("port", "src", "library"):
             e = entry_for(src, sym)
             if e is not None:

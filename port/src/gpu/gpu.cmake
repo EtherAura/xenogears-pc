@@ -5,9 +5,10 @@
 # has to reach the executable's link line from the `platform` object library.
 # The GLSL shaders in shaders/ are compiled with glslc into SPIR-V that the C
 # includes as word arrays (build/.../gpu_shaders/<name>.spv.inc), each through
-# its header (<name>.spv.h, tools/spv_header.py): the array xgSpv_<name>, one
-# copy for all the parts of an executable with both releases (XG_SHARED_DATA,
-# port/src/shared/spv_shared.c).
+# its header (<name>.spv.h, tools/spv_header.py): the array xgSpv_<name>. An
+# executable made of parts and an Android app hold them once (XG_SHARED_DATA,
+# port/src/shared/spv_shared.c), on most systems packed (XG_PACK_SHADERS,
+# tools/spv_pack.py) and unpacked at the start (spv_pack.c).
 #
 #   cmake --build build/pc/<you> --target gputest   # port/src/gpu/test: primitive tests
 #
@@ -254,24 +255,53 @@ xg_gpu_shader(hires.vert hires_wide_ordered.vert -DORDERED_LIST -DWIDE)
 add_custom_target(gpu_shaders DEPENDS ${XG_GPU_SHADER_INCS})
 add_dependencies(platform gpu_shaders)
 target_include_directories(platform PRIVATE "${XG_GPU_SHADER_OUT}")
-# Every shader's header, for their one copy (port/src/shared/spv_shared.c).
+# Every shader's header (the tests that go through all of them).
 set(xg_spv_all "/* Every shader's header (port/src/gpu/gpu.cmake; generated). */\n")
 foreach(name IN LISTS XG_GPU_SHADER_NAMES)
     string(APPEND xg_spv_all "#include \"${name}.spv.h\"\n")
 endforeach()
 file(GENERATE OUTPUT "${XG_GPU_SHADER_OUT}/xg_spv_all.h" CONTENT "${xg_spv_all}")
-# ... and their names as one list, XG_SPV_LIST(X): X(identifier, "file name") for each (the test below).
+# ... and their names as one list, XG_SPV_LIST(X): X(identifier, "file name") for each (the tests, and the pack below).
 set(xg_spv_list "/* Every shader by name (port/src/gpu/gpu.cmake; generated). */\n#define XG_SPV_LIST(X)")
 foreach(name IN LISTS XG_GPU_SHADER_NAMES)
     string(REPLACE "." "_" ident "${name}")
     string(APPEND xg_spv_list " \\\n    X(${ident}, \"${name}\")")
 endforeach()
 file(GENERATE OUTPUT "${XG_GPU_SHADER_OUT}/xg_spv_list.h" CONTENT "${xg_spv_list}\n")
+# The shaders as a program keeps them that keeps them once (XG_SHARED_DATA, port/CMakeLists.txt): their words as one
+# struct, which its code names, and what it carries, those words packed (XG_PACK_SHADERS, tools/spv_pack.py) or as
+# they are, the struct's initialiser (xg_spv_plain.inc).
+set(xg_spv_plain "/* Every shader's words, in XgSpvWords' order (port/src/gpu/gpu.cmake; generated). */\n")
+foreach(name IN LISTS XG_GPU_SHADER_NAMES)
+    string(APPEND xg_spv_plain "#include \"${name}.spv.inc\"\n,\n")
+endforeach()
+file(GENERATE OUTPUT "${XG_GPU_SHADER_OUT}/xg_spv_plain.inc" CONTENT "${xg_spv_plain}")
+set(XG_GPU_SHADER_WORDS "${XG_GPU_SHADER_OUT}/xg_spv_words.h")
+set(XG_GPU_SHADER_PACK "${XG_GPU_SHADER_OUT}/xg_spv_pack.inc")
+add_custom_command(
+    OUTPUT "${XG_GPU_SHADER_WORDS}"
+    COMMAND Python3::Interpreter "${XG_ROOT}/tools/spv_pack.py" words "${XG_GPU_SHADER_OUT}/xg_spv_list.h" "${XG_GPU_SHADER_WORDS}"
+    DEPENDS "${XG_GPU_SHADER_OUT}/xg_spv_list.h" ${XG_GPU_SHADER_INCS} "${XG_ROOT}/tools/spv_pack.py"
+    ${XG_LOCAL_STEP}
+    COMMENT "Declaring the shaders (tools/spv_pack.py)"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT "${XG_GPU_SHADER_PACK}"
+    COMMAND Python3::Interpreter "${XG_ROOT}/tools/spv_pack.py" pack "${XG_GPU_SHADER_OUT}/xg_spv_list.h" "${XG_GPU_SHADER_PACK}"
+    DEPENDS "${XG_GPU_SHADER_OUT}/xg_spv_list.h" ${XG_GPU_SHADER_INCS} "${XG_ROOT}/tools/spv_pack.py"
+    ${XG_LOCAL_STEP}
+    COMMENT "Packing the shaders (tools/spv_pack.py)"
+    VERBATIM
+)
+add_custom_target(gpu_shader_words DEPENDS "${XG_GPU_SHADER_WORDS}")
+add_custom_target(gpu_shader_pack DEPENDS "${XG_GPU_SHADER_PACK}")
+add_dependencies(gpu_shader_words gpu_shaders)
+add_dependencies(gpu_shader_pack gpu_shaders)
 
 # The wrapper header can stay identical when shader words change. Depend
 # on both outputs, even when a compiler cache rewrites the include paths.
-set_property(SOURCE src/gpu/vk.c src/gpu/vk_present.c src/gpu/vk_scene.c
-    src/shared/spv_shared.c src/gpu/test/spirvcompattest.c
+set_property(SOURCE src/gpu/vk.c src/gpu/vk_present.c src/gpu/vk_scene.c src/gpu/test/spirvcompattest.c
     APPEND PROPERTY OBJECT_DEPENDS ${XG_GPU_SHADER_INCS})
 
 # Every shader said in SPIR-V 1.3 for a Vulkan 1.1 or 1.2 device (spirv_compat.c, xg-mrj.3.5), and checked by
@@ -306,7 +336,8 @@ endif()
 
 # The texture packs without a GPU: texture.c and vram.c with the pack layer and the settings.
 set(XG_GPU_PACK_TEST_PORT src/gpu/texture.c src/gpu/vram.c src/gpu/texture_pack.c src/gpu/texture_beetle.c
-    src/gpu/texture_dump.c src/gpu/pngfast.c src/system/settings.c src/system/engine.c src/system/cputime.c)
+    src/gpu/texture_beetle_find.c src/gpu/texture_dump.c src/gpu/pngfast.c src/system/settings.c src/system/engine.c
+    src/system/cputime.c)
 xg_port_test(texturepacktest src/gpu/test/texturepacktest.c PORT ${XG_GPU_PACK_TEST_PORT} LIBS SDL3::SDL3)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(texturepacktest PRIVATE XG_TEST_PACK_DIR)

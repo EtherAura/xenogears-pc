@@ -4,7 +4,7 @@ plugins {
 
 // tools/build_android.sh passes these: SDL3's source (its Java glue), the native
 // libraries per ABI (jniLibs/<abi>/libSDL3.so, libxgloader.so, libxenogears-<region>.so,
-// libxenogears-enhanced-<region>.so) and the ABIs built.
+// libxenogears-enhanced-<region>.so, and their shaders, libxgshaders.so) and the ABIs built.
 // SDL3's source has no default: tools/build_android.sh unpacks the version tools/deps.json pins.
 def sdlSource = providers.gradleProperty('xg.sdlSource').orNull
 if (sdlSource == null) {

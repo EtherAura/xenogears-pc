@@ -951,6 +951,38 @@ def pe_verify_checks(base: Path, check, image: Path) -> None:
     verify_case(check, packed, other, "it was read from another image", "--stripped")
 
 
+def pe_module_checks(base: Path, check, old: dict) -> None:
+    """The same objects through the Windows module script, including an empty module."""
+    import state_schema as ss
+    w = base / "grouped"
+    w.mkdir()
+    (w / "link.cmake").write_text(f"""
+cmake_minimum_required(VERSION 3.25)
+include("{ROOT}/port/cmake/windows-modules.cmake")
+set(XG_LD x86_64-w64-mingw32-ld)
+set(XG_MODULES testmod empty)
+xg_windows_modules("test.ld")
+""")
+    subprocess.run(["cmake", "-P", "link.cmake"], cwd=w, check=True)
+    exe = w / "xenogears.exe"
+    subprocess.run(["x86_64-w64-mingw32-gcc", "-g", "-O0", "-o", exe, base / "thing.c", base / "konst.c",
+                    "-Wl,--gc-sections,--section-alignment,0x2000,-T,test.ld"], cwd=w, check=True)
+    run = subprocess.run([sys.executable, ROOT / "tools/state_schema.py", w, "--source", base, "--quiet"],
+                         capture_output=True, text=True)
+    check(run.returncode == 0, f"PE: grouped modules ({run.stderr})")
+    schema = json.load(gzip.open(w / "state_schema.json.gz", "rt"))
+    secs = ss.sections(exe)
+    check(not any(n.startswith("xg") for n in secs), "PE: no separate module sections")
+    check(schema["sections"].keys() == old["sections"].keys(), "PE: empty ranges stay out of the schema")
+    for name, (lo, hi) in schema["sections"].items():
+        start, end = secs["." + name.split(".")[1]]
+        a, b = old["sections"][name]
+        check(start <= lo < hi <= end and lo % 8192 == 0 and hi - lo == b - a,
+              f"PE: {name} has the same size and alignment inside its output section")
+    check({v["name"]: v["section"] for v in schema["variables"]} ==
+          {v["name"]: v["section"] for v in old["variables"]}, "PE: unchanged ownership of module data")
+
+
 def pe_header_checks(base: Path, check) -> None:
     """Cut the headers and the first long section name of the image with debug information."""
     import state_schema as ss
@@ -1444,6 +1476,7 @@ def main() -> int:
             check(verify_pe(w / "xenogears.xgschema").returncode == 0, "PE: --verify --stripped: the shipped image")
             pe_verify_checks(w, check, image)
             pe_header_checks(w, check)
+            pe_module_checks(d, check, pe)
             (w / "old.xgschema").write_bytes(sc.schema_file(json.dumps({**ship, "ro": pe["ro"]}).encode()))
             check("file offsets" in verify_pe(w / "old.xgschema").stderr,
                   "PE: --verify: the build's file offsets are refused for the stripped image")

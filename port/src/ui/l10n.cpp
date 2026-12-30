@@ -28,8 +28,8 @@ namespace skin {
 bool native(); // skin.cpp: the game's font is the menu's (else ImGui's own: Latin only)
 }
 
-// The built-in catalogs: this file's own, or with both releases in one executable the one copy all its parts
-// share (XG_SHARED_DATA, l10n_shared.cpp). At file scope: the shared copy has external linkage.
+// The built-in catalogs: this file's own, or in an executable made of parts the one copy they all share
+// (XG_SHARED_DATA, l10n_shared.cpp). At file scope: the shared copy has external linkage.
 #include "l10n_builtin.h"
 #include "l10n_catalogs.h"
 

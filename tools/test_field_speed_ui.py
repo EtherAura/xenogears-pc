@@ -1295,7 +1295,8 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
           and "Latency: 80 ms -> 40 ms" in faithful["lines"].split(";"),
           "registry: Faithful opens and previews Latency: 80 ms -> 40 ms", str(faithful))
     # What the preset is, in a sentence, before what it changes: its short text, or the only one it has.
-    check(faithful["lines"].split(";")[:2] == ["The PlayStation's picture, with a CRT television's colours.",
+    check(faithful["lines"].split(";")[:2] == ["The PlayStation's picture, with a CRT television's colours. "
+                                               "A texture pack no longer shows.",
                                                "Apply Faithful? It changes:"]
           and streaming["lines"].split(";")[:2] == [
               "More sound queued ahead (100 ms, growing up to 250 ms), so capture and streaming software and busy "

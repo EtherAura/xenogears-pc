@@ -457,6 +457,9 @@ void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const ch
             snprintf(what, sizeof what, T(N_("Vulkan could not start: the driver refused %s.")), f->lacks);
         }
         break;
+    case GPU_FAIL_DAMAGED:
+        snprintf(what, sizeof what, "%s: %s", T(N_("The file is damaged")), f->lacks);
+        break;
     default: /* (GPU_FAIL_NO_VULKAN) */
         if (f->version[0]) {
             snprintf(what, sizeof what, T(N_("The Vulkan driver offers version %s. Xenogears needs Vulkan 1.1 or later.")),
@@ -473,8 +476,8 @@ void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const ch
     const char* help = T(N_("A newer graphics driver may help."));
 #endif
 #undef T
-    if (f->kind == GPU_FAIL_NO_DEVICE && f->lacks[0]) {
-        snprintf(out, size, "%s", what); /* (a name asked for: no driver to blame) */
+    if ((f->kind == GPU_FAIL_NO_DEVICE && f->lacks[0]) || f->kind == GPU_FAIL_DAMAGED) {
+        snprintf(out, size, "%s", what); /* (a name asked for, or this program's own file: no driver to blame) */
     } else {
         snprintf(out, size, "%s\n\n%s", what, help);
     }

@@ -22,8 +22,10 @@ All start at Original. F1 > Display > Textures and art.
 
 3D textures: Original and Cel 8x (the field texture library).
 
-Sprites: Original, Linear, Edge and Cel 8x (the field sprite library). The
-Enhanced engine draws each pose from the library as one whole figure.
+Under Sprites, choose Original, Linear, Edge, Texture pack or Cel 8x (the
+field sprite library). The Enhanced engine draws each pose from the library
+as one whole figure. Cels and poses use the game's live palette unless the
+sprite pack supplies its own, with up to 256 colours including transparency.
 
 Battle HUD: Original, Edge, Upscaled 4x (the game's own art, enlarged) and
 Cel 4x (the HUD library).
@@ -74,14 +76,51 @@ Alpha below 64 is clear, 64 to 191 sets the PS1's semi-transparency flag,
 192 and up is opaque. `pack.ini` can give `name=` and `author=`. Movie frames
 go in `movies/d<disc>s<stream>/<frame>.png`, or an AV1 `d<disc>s<stream>.webm`.
 
+## Sprite pack palettes
+
+Put `palettes.tsv` in the sprite pack folder. Start each line with the part
+name from `parts.tsv` or `poses.tsv`, followed by 15 to 255 space-separated
+`RRGGBB` values. Parts that share a cel or pose key must use the same
+palette. To override it for one pose, put the colours on a single line
+starting with `palette` in its `.pose` file.
+
+Use an opaque greyscale `.indices.png`. Index 0 is transparent in the game
+and 1 is the first colour you listed. The game skips a picture if any index
+falls outside its palette.
+
 ## Beetle PSX HW packs
 
 Packs made for Beetle PSX HW work as well. Choose the pack's
-`<game>-texture-replacements` folder in F1 > Packs > Pack folders > Beetle PSX
-pack. It is drawn wherever F1 > Display > Textures and art is set to Texture
-pack (portraits: their Texture pack choice). Where both packs have a picture,
-ours is drawn first; Beetle pack first swaps them. Text pictures from Beetle
-packs (menu names, dialogue) don't match the port's and are not drawn.
+`<game>-texture-replacements` folder, or the folder you unpacked it into, in
+F1 > Packs > Pack folders > Beetle PSX pack. If no picture uses a pack yet,
+every kind of picture that shows the original uses this one from then on.
+Otherwise your choices stay: the pack is drawn wherever F1 > Display > Textures
+and art is set to Texture pack (portraits: their Texture pack choice), the row
+lists the kinds it is not used for, and **Use it for all pictures** gives it to
+those too. Where both packs have a picture, ours is drawn first; Beetle pack
+first swaps them. Text pictures from Beetle packs (menu names, dialogue) don't
+match the port's and are not drawn.
+
+The pack's pictures appear shortly after you load a save state or choose the
+pack during play. If they stay original, look at the row's status: Resolution
+must be above 1x, and the kind of picture must use the pack. Choosing the pack
+while Resolution is 1x raises it to 4x (2x on phones, less where the graphics
+card has no room for it). A note says so, and you can set it back in F1 >
+Display > Quality.
+
+At 1x a pack's pictures have as few pixels as the original ones and look like
+them. Resolution on Auto therefore stays at 2x or more while a pack is in use.
+It goes to 1x only when the graphics card can't keep the game at full speed at
+2x, for example in battles at a high battle speed, and comes back when the card
+has room again. To see the pack anyway, set Resolution to 2x or more yourself.
+
+If you chose the pack in an older version of the port and some pictures are
+still on Original, the first start after the update gives them the pack and
+says so. This happens once: a kind you set back to Original stays there.
+
+An Enhanced preset leaves the pictures a pack draws as they are. Faithful sets
+every kind of picture back to Original; choose **Use it for all pictures**
+again afterwards.
 
 ## Portrait sets
 

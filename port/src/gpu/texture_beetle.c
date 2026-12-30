@@ -24,15 +24,20 @@
  *   stays native. Alpha 0 is clear, 255 opaque, anything between STP.
  *
  * Tracking runs only while a Beetle pack is chosen (texture_pack.c turns it
- * on): what was uploaded before stays native until it is uploaded again.
- * After a state load, a texel keeps its owner only where VRAM still holds
- * what the owner sent (a load into the same room keeps its replacements).
+ * on). After a state load, a texel keeps its owner only where VRAM still
+ * holds what the owner sent (a load into the same room keeps its
+ * replacements). The rest of the state's VRAM, like all of it when a pack is
+ * chosen in the middle of play, came before anyone watched: its palettes are
+ * named from what VRAM holds, and the pack's uploads are looked for in it by
+ * their names, in the background ("what VRAM held before", below).
  */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "system/cores.h"
 #include "texture.h"
+#include "texture_beetle_find.h"
 
 #define SLOTS 8192 /* uploads owning texels at once (slot 0: none) */
 #define SLOT_BITS 13
@@ -47,6 +52,7 @@ typedef struct {
     uint16_t* data; /* the upload as sent (palettes are named from it) */
     uint64_t packGen;
     uint8_t hasPack;
+    uint8_t unseen; /* no upload: VRAM as it was before anyone watched (adopt) */
 } Slot;
 
 #define STASH_SLOTS 8
@@ -69,21 +75,6 @@ static int freeList[SLOTS], freeCount = -1;
 static int full; /* slots ran out: logged once */
 static BeetleStats stats;
 
-/* ---- the CRC-32 (IEEE 802.3, reflected 0xEDB88320: SDL_crc32) ---- */
-
-uint32_t beetleCrc(const uint16_t* words, size_t count) {
-#if SDL_BYTEORDER == SDL_BIG_ENDIAN
-    uint32_t crc = 0;
-    for (size_t i = 0; i < count; ++i) {
-        uint8_t b[2] = {(uint8_t)words[i], (uint8_t)(words[i] >> 8)};
-        crc = SDL_crc32(crc, b, 2);
-    }
-    return crc;
-#else
-    return SDL_crc32(0, words, count * 2);
-#endif
-}
-
 uint32_t hwVSyncCount(void) __attribute__((weak)); /* port/src/system/hw.c; standalone tests have none */
 static FILE* nameLog; /* beetle_pack_log */
 static void beetleNameLogUpload(uint32_t crc, int x, int y, int w, int h);
@@ -95,15 +86,40 @@ static void slotsInit(void) {
     for (int i = SLOTS - 1; i >= 1; --i) freeList[freeCount++] = i;
 }
 
+static int before; /* the slot of what VRAM held before anyone watched, 0 none */
+
+static void letGo(int s, uint32_t refs) {
+    if (!s || (slots[s].refs -= refs) != 0) return;
+    if (s == before) before = 0;
+    if (!slots[s].unseen) --stats.slots;
+    free(slots[s].data);
+    memset(&slots[s], 0, sizeof(slots[s]));
+    freeList[freeCount++] = s;
+}
+
 static void release(uint32_t o) {
-    int s = (int)OWN_SLOT(o);
-    if (!s) return;
-    if (--slots[s].refs == 0) {
-        free(slots[s].data);
-        memset(&slots[s], 0, sizeof(slots[s]));
-        freeList[freeCount++] = s;
-        --stats.slots;
+    letGo((int)OWN_SLOT(o), 1);
+}
+
+/* The palettes a small upload brings (a CLUT begins at a multiple of 16): the pack's pictures for them load first. */
+static void palettesArrived(int x, int w, int h, const uint16_t* src) {
+    if (w > 256 || h > 32) return;
+    for (int j = 0; j < h; ++j, src += w) {
+        for (int i = -x & 15; i + 16 <= w; i += 16) texturePackBeetlePalette(beetleCrc(src + i, 16));
+        if (w == 256 && !(x & 15)) texturePackBeetlePalette(beetleCrc(src, 256));
     }
+}
+
+/* A free slot holding a w x h upload's halfwords (rows `pitch` apart), no texel its own yet; 0 none left. */
+static int slotNew(uint32_t crc, int w, int h, const uint16_t* src, int pitch) {
+    if (freeCount < 0) slotsInit();
+    if (freeCount == 0) return 0;
+    uint16_t* data = malloc((size_t)w * (size_t)h * 2);
+    if (!data) return 0;
+    for (int y = 0; y < h; ++y) memcpy(data + (size_t)y * (size_t)w, src + (size_t)y * (size_t)pitch, (size_t)w * 2);
+    int s = freeList[--freeCount];
+    slots[s] = (Slot){.crc = crc, .w = w, .h = h, .data = data};
+    return s;
 }
 
 static void stashDrop(StoreStash* st) {
@@ -120,7 +136,14 @@ static void stashReset(void) {
     for (int i = 0; i < STASH_SLOTS; ++i) stashDrop(&stash[i]);
 }
 
+static void findEnd(void);
+static void findBegin(void);
+static void adopt(void);
+static void memosForget(void);
+
 void beetleTrackReset(void) {
+    findEnd();
+    before = 0;
     stashReset();
     if (own) {
         memset(own, 0, (size_t)VRAM_W * VRAM_H * sizeof(*own));
@@ -144,9 +167,15 @@ void beetleTrackEnable(int on) {
             on = 0;
         }
     }
-    if (!on) stashReset();
-    if (on && !tracking) beetleTrackReset();
+    if (!on) {
+        findEnd();
+        stashReset();
+    }
+    int began = on && !tracking;
+    if (began) beetleTrackReset();
     tracking = on && own != NULL;
+    if (began) adopt(); /* a pack chosen in the middle of play: VRAM is not empty then */
+    else if (on) findBegin(); /* another pack: what it holds of the old pictures */
 }
 
 int beetleTrackEnabled(void) {
@@ -239,26 +268,11 @@ void beetleTrackLoad(int x, int y, int w, int h, const uint16_t* src) {
             }
         }
     }
-    int s = 0;
-    if (freeCount > 0) {
-        s = freeList[--freeCount];
-        Slot* sl = &slots[s];
-        sl->data = malloc(n * 2);
-        if (!sl->data) {
-            freeList[freeCount++] = s;
-            s = 0;
-        } else {
-            memcpy(sl->data, src, n * 2);
-            sl->crc = crc;
-            beetleNameLogUpload(sl->crc, x, y, w, h);
-            sl->w = w;
-            sl->h = h;
-            sl->refs = 0;
-            sl->packGen = 0;
-            sl->hasPack = 0;
-            ++stats.slots;
-            ++stats.uploads;
-        }
+    int s = slotNew(crc, w, h, src, w);
+    if (s) {
+        beetleNameLogUpload(crc, x, y, w, h);
+        ++stats.slots;
+        ++stats.uploads;
     }
     if (!s && !full) {
         full = 1;
@@ -274,6 +288,8 @@ void beetleTrackLoad(int x, int y, int w, int h, const uint16_t* src) {
             release(o);
         }
     }
+    palettesArrived(x, w, h, src);
+    if (s) texturePackBeetleArrived(crc, w, h);
 }
 
 void beetleTrackFill(int x, int y, int w, int h) {
@@ -322,13 +338,242 @@ void beetleTrackStateLoaded(void) {
                 release(o);
             }
         }
+    adopt();
     textureBeetleReset();
+}
+
+/* ---- what VRAM held before ----
+ *
+ * The texels of a loaded state that nobody saw arrive, and all of VRAM when a
+ * pack is chosen in the middle of play, belong to one slot of their own: VRAM
+ * as it was then, each texel at its own place. It is no upload and has no
+ * replacement, but a palette in it has its name (that of its entries). A
+ * thread looks for the pack's uploads in it (texture_beetle_find.c); what it
+ * finds takes its texels over, wherever a VRAM copy has put them since, unless
+ * something newer has. An upload the game has drawn or written over since it
+ * arrived is not found: it stays native until it is uploaded again.
+ */
+
+#define FIND_AGAIN_MS 250 /* loads in quick succession (rewind, photo mode): the search waits for the last */
+#define FIND_PLACES 4096
+
+typedef struct {
+    BeetlePlace* places; /* what was found, the likelier first */
+    int count;
+    uint16_t* map;       /* [VRAM_H * VRAM_W]: the place owning a texel, + 1 */
+    uint32_t* palettes;  /* the pack's palettes VRAM holds */
+    int paletteCount;
+    uint64_t ns;
+} Finds;
+
+static SDL_Thread* finder;
+static SDL_AtomicInt findStop, findDone;
+static Finds finds;            /* the thread's until findDone */
+static const uint16_t* findIn; /* the thread's: findSlot's data, held by one reference */
+static int findSlot;           /* the slot being searched, 0 none */
+static int findWanted;
+static uint64_t findAt, adoptedAt;
+
+static int byArea(const void* a, const void* b) {
+    const BeetlePlace *p = a, *q = b;
+    int64_t d = (int64_t)q->w * q->h - (int64_t)p->w * p->h;
+    if (d) return d < 0 ? -1 : 1;
+    if (p->crc != q->crc) return p->crc < q->crc ? -1 : 1;
+    return p->y != q->y ? p->y - q->y : p->x - q->x;
+}
+
+static int byName(const void* a, const void* b) {
+    uint32_t p = *(const uint32_t*)a, q = *(const uint32_t*)b;
+    return p < q ? -1 : p > q;
+}
+
+static int findRun(void* unused) {
+    (void)unused;
+    SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+    uint64_t t0 = SDL_GetTicksNS();
+    BeetleShape *uploads = NULL, *palettes = NULL;
+    BeetlePlace* at = malloc(FIND_PLACES * sizeof(*at));
+    int uploadCount = 0, paletteCount = 0;
+    Finds f = {0};
+    if (at && texturePackBeetleShapes(&uploads, &uploadCount, &palettes, &paletteCount, &findStop)) {
+        /* the palettes first (a CLUT begins at a multiple of 16) */
+        int n = beetleFind(findIn, palettes, paletteCount, 16, at, FIND_PLACES, &findStop);
+        f.palettes = n > 0 ? malloc((size_t)n * sizeof(*f.palettes)) : NULL;
+        if (f.palettes) {
+            for (int i = 0; i < n; ++i) f.palettes[i] = at[i].crc;
+            qsort(f.palettes, (size_t)n, sizeof(*f.palettes), byName);
+            for (int i = 0; i < n; ++i)
+                if (!i || f.palettes[i] != f.palettes[i - 1]) f.palettes[f.paletteCount++] = f.palettes[i];
+        }
+        n = beetleFind(findIn, uploads, uploadCount, 1, at, FIND_PLACES, &findStop);
+        f.map = n > 0 ? calloc((size_t)VRAM_W * VRAM_H, sizeof(*f.map)) : NULL;
+        if (f.map) {
+            /* A 32-bit name can fit a rectangle by chance. One with a palette of its own beside it is the
+             * real one, so those choose first, then the larger. */
+            int likely = 0;
+            for (int i = 0; i < n; ++i)
+                if (texturePackBeetleAnyPalette(at[i].crc, f.palettes, f.paletteCount)) {
+                    BeetlePlace p = at[i];
+                    at[i] = at[likely];
+                    at[likely++] = p;
+                }
+            qsort(at, (size_t)likely, sizeof(*at), byArea);
+            qsort(at + likely, (size_t)(n - likely), sizeof(*at), byArea);
+            for (int i = 0; i < n; ++i)
+                for (int y = 0; y < at[i].h; ++y) {
+                    uint16_t* row = f.map + (size_t)(at[i].y + y) * VRAM_W + at[i].x;
+                    for (int x = 0; x < at[i].w; ++x)
+                        if (!row[x]) row[x] = (uint16_t)(i + 1);
+                }
+            f.places = at;
+            f.count = n;
+            at = NULL;
+        }
+    }
+    free(at);
+    free(uploads);
+    free(palettes);
+    f.ns = SDL_GetTicksNS() - t0;
+    finds = f;
+    SDL_SetAtomicInt(&findDone, 1);
+    return 0;
+}
+
+/* The thread's end (soon: it looks at findStop between two sizes) and its answer dropped. */
+static void findCollect(void) {
+    if (!finder) return;
+    SDL_WaitThread(finder, NULL);
+    finder = NULL;
+    letGo(findSlot, 1);
+    findSlot = 0;
+}
+
+static void findsFree(void) {
+    free(finds.places);
+    free(finds.map);
+    free(finds.palettes);
+    memset(&finds, 0, sizeof(finds));
+}
+
+static void findEnd(void) {
+    findWanted = 0;
+    if (!finder) return;
+    SDL_SetAtomicInt(&findStop, 1);
+    findCollect();
+    findsFree();
+}
+
+void beetleFindStop(void) {
+    findEnd();
+}
+
+static void findBegin(void) {
+    if (!before) return;
+    uint64_t now = SDL_GetTicksNS();
+    findWanted = 1;
+    findAt = adoptedAt && now - adoptedAt < 1000000000ull ? now + FIND_AGAIN_MS * 1000000ull : now;
+    adoptedAt = now;
+    if (finder && findSlot != before) SDL_SetAtomicInt(&findStop, 1); /* its picture of VRAM is an older one */
+}
+
+/* Every texel without an owner, and those a load before this one left to `before`: the slot is made
+ * anew, VRAM as it is now. Nothing when VRAM holds nothing unknown. */
+static void adopt(void) {
+    int unknown = 0;
+    for (int i = 0; i < VRAM_W * VRAM_H && !unknown; ++i) unknown = !own[i] && (&vramShadow[0][0])[i];
+    if (!unknown) return;
+    int s = slotNew(0, VRAM_W, VRAM_H, &vramShadow[0][0], VRAM_W);
+    if (!s) return;
+    slots[s].unseen = 1;
+    uint32_t taken = 0, moved = 0;
+    for (int y = 0; y < VRAM_H; ++y)
+        for (int x = 0; x < VRAM_W; ++x) {
+            uint32_t* at = &own[(size_t)y * VRAM_W + x];
+            int was = (int)OWN_SLOT(*at);
+            if (was && was != before) continue;
+            moved += was != 0;
+            ++taken;
+            *at = OWN(s, x, y);
+        }
+    slots[s].refs = taken;
+    if (moved) letGo(before, moved);
+    before = s;
+    findBegin();
+}
+
+/* The pack's uploads found in `before` take their texels over; their pictures begin to load. */
+static void findApply(void) {
+    int s = findSlot, *slot = calloc((size_t)finds.count + 1, sizeof(*slot));
+    if (!slot) return;
+    uint32_t moved = 0;
+    for (int k = -1; k < STASH_SLOTS; ++k) { /* VRAM's own texels, then the areas the game keeps in memory */
+        uint32_t* at = k < 0 ? own : stash[k].savedOwn;
+        size_t n = k < 0 ? (size_t)VRAM_W * VRAM_H : (size_t)stash[k].w * (size_t)stash[k].h;
+        for (size_t i = 0; at && i < n; ++i) {
+            if ((int)OWN_SLOT(at[i]) != s) continue;
+            int m = finds.map[at[i] >> SLOT_BITS];
+            if (!m) continue;
+            const BeetlePlace* p = &finds.places[m - 1];
+            if (!slot[m]) {
+                slot[m] = slotNew(p->crc, p->w, p->h, slots[s].data + (size_t)p->y * VRAM_W + p->x, VRAM_W);
+                if (!slot[m]) continue;
+                ++stats.slots;
+                ++stats.found;
+            }
+            at[i] = OWN(slot[m], (int)OWN_X(at[i]) - p->x, (int)OWN_Y(at[i]) - p->y);
+            ++slots[slot[m]].refs;
+            ++moved;
+        }
+    }
+    if (moved) {
+        letGo(s, moved);
+        memosForget(); /* what a request shows depends on its owners */
+    }
+    for (int i = 0; i < finds.paletteCount; ++i) texturePackBeetlePalette(finds.palettes[i]);
+    for (int i = 0; i < finds.count; ++i)
+        if (slot[i + 1]) texturePackBeetleArrived(finds.places[i].crc, finds.places[i].w, finds.places[i].h);
+    free(slot);
+}
+
+/* The game thread, before it asks whose a texel is: begins a search, takes its answer. */
+static void findPoll(void) {
+    if (finder && SDL_GetAtomicInt(&findDone)) {
+        int stopped = SDL_GetAtomicInt(&findStop);
+        SDL_WaitThread(finder, NULL);
+        finder = NULL;
+        if (!stopped) {
+            ++stats.searches;
+            stats.searchNs += finds.ns;
+            if (finds.map) findApply();
+        }
+        findsFree();
+        letGo(findSlot, 1);
+        findSlot = 0;
+    }
+    if (!findWanted || finder || SDL_GetTicksNS() < findAt) return;
+    findWanted = 0;
+    if (!before) return;
+    SDL_SetAtomicInt(&findStop, 0);
+    SDL_SetAtomicInt(&findDone, 0);
+    findSlot = before;
+    findIn = slots[before].data;
+    ++slots[before].refs; /* the data stays while the thread reads it */
+    finder = hostThreadCreate(findRun, "texture-pack-find", NULL);
+    if (!finder) {
+        letGo(findSlot, 1);
+        findSlot = 0;
+    }
+}
+
+int beetleFindPending(void) {
+    if (tracking && (finder || findWanted)) findPoll();
+    return finder != NULL || findWanted;
 }
 
 int beetleOwner(int x, int y, uint32_t* crc, int* w, int* h, int* ux, int* uy) {
     if (!tracking) return 0;
     uint32_t o = own[(size_t)(y & (VRAM_H - 1)) * VRAM_W + (x & (VRAM_W - 1))];
-    if (!o) return 0;
+    if (!o || slots[OWN_SLOT(o)].unseen) return 0;
     const Slot* s = &slots[OWN_SLOT(o)];
     *crc = s->crc;
     *w = s->w;
@@ -408,6 +653,10 @@ static size_t cropBytes;
 static uint64_t memoClock, compositeSerials;
 static uint64_t sampleRevision = UINT64_C(0x4000000000000000);
 
+static void memosForget(void) {
+    memset(memos, 0, sizeof(memos));
+}
+
 static unsigned cropHash(uint64_t loaded, int u, int v, int w, int h) {
     uint64_t k = loaded ^ ((uint64_t)(uint16_t)u | (uint64_t)(uint16_t)v << 16 |
                            (uint64_t)(uint16_t)w << 32 | (uint64_t)(uint16_t)h << 48) * 0x9E3779B97F4A7C15ull;
@@ -479,7 +728,7 @@ static const BeetleCrop* cropFor(const TexturePackImage* im, int ou, int ov, Tex
 }
 
 void textureBeetleReset(void) {
-    memset(memos, 0, sizeof(memos));
+    memosForget();
     for (int i = 0; i < COMPOSITES; ++i) free(composites[i].rgba);
     memset(composites, 0, sizeof(composites));
     compositeBytes = 0;
@@ -604,7 +853,7 @@ static int slotHasPack(int s, uint64_t images) {
     Slot* sl = &slots[s];
     if (sl->packGen != images) {
         sl->packGen = images;
-        sl->hasPack = (uint8_t)(texturePackBeetleHasUpload(sl->crc) != 0);
+        sl->hasPack = (uint8_t)(!sl->unseen && texturePackBeetleHasUpload(sl->crc) != 0);
     }
     return sl->hasPack;
 }
@@ -795,6 +1044,7 @@ static void walk(const DecodedTexture* d, Memo* m, uint64_t images) {
 
 int textureBeetleSample(const DecodedTexture* d, TextureRequest patch, TextureSample* out) {
     if (!tracking || !d) return 0;
+    if (finder || findWanted) findPoll();
     uint64_t images = texturePackBeetleGeneration();
     unsigned h = memoHash(d->request);
     Memo* m = &memos[h];
@@ -899,7 +1149,7 @@ void beetleNameLogPatch(TextureRequest patch, uint32_t vblank) {
             int vx, vy, sub;
             address(patch, x, y, &vx, &vy, &sub);
             int s = (int)OWN_SLOT(own[(size_t)vy * VRAM_W + vx]);
-            if (!s || s == last) continue;
+            if (!s || s == last || slots[s].unseen) continue;
             last = s;
             uint64_t key = ((uint64_t)slots[s].crc << 32 | (owned ? palette : 0xFFFFFFFFu)) ^
                            (uint64_t)(depth + 1) * 0x9E3779B97F4A7C15ull;

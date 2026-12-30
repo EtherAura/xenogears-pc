@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """A compiled shader's header (port/src/gpu/gpu.cmake): the SPIR-V that glslc wrote as a C word list
-(<name>.spv.inc) as one array, xgSpv_<id>, in one of three ways:
+(<name>.spv.inc) as one array, xgSpv_<id>, in one of two ways:
 
     tools/spv_header.py INC ID OUT_H
 
-  - a build of one part (the default): a static array of the file that includes the header, as before;
-  - a part of an executable of several (XG_SHARED_DATA: both releases' parts, port/CMakeLists.txt
-    XG_BOTH_RELEASES): only declared, with its size, so the parts share one copy instead of each holding
-    its own;
-  - that one copy (XG_SPV_SHARED_DEFINITIONS: port/src/shared/spv_shared.c, linked once, outside the parts).
+  - an executable of one engine (the default): a static array of the file that includes the header;
+  - a program that keeps the shaders once (XG_SHARED_DATA: an executable with both engines, with both
+    releases all four; an Android app's game libraries; port/CMakeLists.txt): its member of xgSpvWords,
+    which holds them as they are or is where the program unpacks them at its start (XG_PACK_SHADERS,
+    tools/spv_pack.py, port/src/gpu/spv_pack.c).
 
 The header is written only when its text changes.
 """
@@ -25,10 +25,8 @@ def main() -> int:
     words = inc.read_text(encoding="ascii").count("0x")
     name = f"xgSpv_{ident}"
     text = (f"/* {inc.name} as {name} (tools/spv_header.py; generated). */\n"
-            f"#ifdef XG_SPV_SHARED_DEFINITIONS\n"
-            f"const uint32_t {name}[{words}] =\n#include \"{inc.name}\"\n    ;\n"
-            f"#elif defined(XG_SHARED_DATA)\n"
-            f"extern const uint32_t {name}[{words}];\n"
+            f"#ifdef XG_SHARED_DATA\n"
+            f"#include \"xg_spv_words.h\"\n#define {name} xgSpvWords.{ident}\n"
             f"#else\n"
             f"static const uint32_t {name}[{words}] =\n#include \"{inc.name}\"\n    ;\n"
             f"#endif\n")

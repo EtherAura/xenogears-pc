@@ -5190,21 +5190,22 @@ const std::vector<Preset>& presets() {
                     "original framing, a CRT television's colours, original textures, sprites, HUD, text and "
                     "portraits (no packs or redraws), "
                     "no shader, no HD-2D effects, no motion smoothing, no free camera and no Speedup."),
-                 faithful(), false, N_("The PlayStation's picture, with a CRT television's colours.")});
+                 faithful(), false,
+                 N_("The PlayStation's picture, with a CRT television's colours. A texture pack no longer shows.")});
     p.push_back({N_("Enhanced (Normal Mode)"),
                  N_("Normal difficulty. 16:9 widescreen with expanded vertical framing, Auto resolution, 4x MSAA, "
-                    "CRT colours, original artwork, 60 Hz, HD-2D effects, free and battle cameras, first-person look, "
-                    "Speedup, bug fixes, battle retry and rewind. Random encounter rate is 25%. Random battles give "
-                    "4x EXP and gold. Story rewards stay the same. Deathblow practice is 4x in all battles. "
-                    "Enemy HP appears after you beat that type."),
+                    "CRT colours, original artwork (a pack in use stays), 60 Hz, HD-2D effects, free and battle "
+                    "cameras, first-person look, Speedup, bug fixes, battle retry and rewind. Random encounter rate "
+                    "is 25%. Random battles give 4x EXP and gold. Story rewards stay the same. Deathblow practice is "
+                    "4x in all battles. Enemy HP appears after you beat that type."),
                  enhanced(false, false), false,
                  N_("Normal difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold."), 12});
     p.push_back({N_("Enhanced (Hard Mode)"),
                  N_("Hard difficulty. 16:9 widescreen with expanded vertical framing, Auto resolution, 4x MSAA, "
-                    "CRT colours, original artwork, 60 Hz, HD-2D effects, free and battle cameras, first-person look, "
-                    "Speedup, bug fixes, battle retry and rewind. Random encounter rate is 25%. Random battles give "
-                    "4x EXP and gold. Story rewards stay the same. Deathblow practice is 4x in all battles. "
-                    "Enemy HP appears after you beat that type."),
+                    "CRT colours, original artwork (a pack in use stays), 60 Hz, HD-2D effects, free and battle "
+                    "cameras, first-person look, Speedup, bug fixes, battle retry and rewind. Random encounter rate "
+                    "is 25%. Random battles give 4x EXP and gold. Story rewards stay the same. Deathblow practice is "
+                    "4x in all battles. Enemy HP appears after you beat that type."),
                  enhanced(true, false), false,
                  N_("Hard difficulty, widescreen, 60 Hz and HD-2D. Fewer random battles (25%) with 4x EXP and gold."), 12});
     p.push_back({N_("Enhanced (Normal Mode, Undub)"),
@@ -5368,6 +5369,12 @@ Change ownVoice(const Spec& s) {
     return v != setupVoices.end() && v->second.given.holds() ? v->second.own : Change::now(s);
 }
 
+// Faithful goes back to the game's own pictures. The other built-in presets leave a kind of picture alone that a pack
+// draws now: they change how the picture looks, not whose art it is.
+bool leaves(int preset, const char* key) {
+    return strcmp(presets()[preset].name, "Faithful") != 0 && packKeeps(key);
+}
+
 // A preset's changes: each setting it sets that differs now. keepVoices: as the first setup applies it.
 std::vector<Change> changesOf(int preset, bool keepVoices = false) {
     if (preset >= (int)presets().size()) keepVoices = false; // (My setup's are the player's)
@@ -5381,7 +5388,8 @@ std::vector<Change> changesOf(int preset, bool keepVoices = false) {
     };
     if (preset < (int)presets().size()) {
         const Preset& p = presets()[preset];
-        for (const PresetValue& v : p.values) consider(findSpec(v.key), v.value, v.text);
+        for (const PresetValue& v : p.values)
+            if (!leaves(preset, v.key)) consider(findSpec(v.key), v.value, v.text);
         const int ms = p.initialGpuLimit(gvkDeviceDiscrete(), settingsGet("upscale_gpu_ms"));
         if (ms) consider(findSpec("upscale_gpu_ms"), ms, nullptr);
     } else {
@@ -5994,7 +6002,8 @@ const char* changedList(std::vector<std::string>& out) {
     const int active = activeOf((int)presets().size(), diffs);
     std::set<std::string> preset;
     if (active >= 0) {
-        for (const PresetValue& v : presets()[active].values) preset.insert(v.key);
+        for (const PresetValue& v : presets()[active].values)
+            if (!leaves(active, v.key)) preset.insert(v.key);
     }
     out.clear();
     for (const Spec& s : table()) {

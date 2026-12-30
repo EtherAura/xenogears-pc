@@ -108,8 +108,11 @@ void gpuShutdown(void);
 
 /* Why gpuInit failed (vk.c), for the message the player sees (main.c, xg-4w3us): its kind; the GPU it looked
  * at and that GPU's Vulkan version ("1.1"), or the loader's; and what is missing, in Vulkan's own names (a
- * version, a feature or an extension: not translated), or the call the driver refused (vkCreateDevice ...). */
-enum { GPU_FAIL_NONE, GPU_FAIL_NO_VULKAN, GPU_FAIL_NO_DEVICE, GPU_FAIL_UNSUITED, GPU_FAIL_REFUSED };
+ * version, a feature or an extension: not translated), or the call the driver refused (vkCreateDevice ...).
+ * GPU_FAIL_DAMAGED: the program's own file is damaged, lacks its name (spv_pack.h). */
+enum {
+    GPU_FAIL_NONE, GPU_FAIL_NO_VULKAN, GPU_FAIL_NO_DEVICE, GPU_FAIL_UNSUITED, GPU_FAIL_REFUSED, GPU_FAIL_DAMAGED
+};
 typedef struct {
     int kind;
     char device[256], version[16], lacks[160];
@@ -439,6 +442,7 @@ GpuOrderingStatus gpuOrderingStatus(void);
 enum { HIRES_UPSCALE_AUTO = 0, HIRES_UPSCALE_FIT = 13 };
 int hiresUpscale(void);          /* 1 exact (default), 2..12 fixed, or one of the modes above */
 void hiresSetUpscale(int v);
+int hiresFits(int n);           /* the finest fixed choice up to n that this device has room for (1: none) */
 int hiresGpuBudget(void);       /* Auto GPU budget in ms; 0 disabled (default), 1..50 */
 void hiresSetGpuBudget(int ms);
 void hiresToggleUpscale(void);   /* Shift+F4: exact 1x <-> the upscaled choice (auto at first), with a note */
@@ -606,6 +610,7 @@ void textureFreezeAppearances(void);
 void textureAppearanceReload(void); /* settings.ini's texture keys read again (the menu's Undo wrote them back) */
 int textureUsePack(int kind);
 int texturePackActive(void); /* the texture pack or a Beetle PSX HW pack is in use */
+int texturePacksDrawn(void); /* some kind of picture is drawn from a pack (hires.c's Auto) */
 int texturePackBeetleEnabled(void);
 int textureUseGlyphs(int kind);
 
@@ -707,13 +712,19 @@ void texturePackStats(TexturePackStats* out);
 /* A Beetle PSX HW replacement pack (texture_beetle.c; docs/BEETLE_PACKS.md): beetle_pack=<the
  * folder of '<upload>-<palette>.png' files> (none or empty: off), drawn wherever a category uses
  * the texture pack. beetle_pack_order: ours (default: our packs' images win where both have one)
- * or beetle. Its images share the pack cache (at least beetle_pack_cache_mb, default 512). */
+ * or beetle. Its images share the pack cache (at least beetle_pack_cache_mb, default 768, on Android 512). */
 typedef struct {
     int enabled, files, first;
     uint64_t loads, misses, invalid;
+    uint64_t again;     /* of the loads: of images read before, that had been thrown out of the cache */
+    uint64_t ahead;     /* images decoded as their uploads came, before anything drew them */
+    uint64_t aheadReady, aheadLate, aheadLeft; /* of those: ready at the first draw, not ready; at first without room */
     char message[256];
 } BeetlePackStats;
 const char* texturePackBeetleRoot(void);
+/* The folder of such a pack's files in `folder`: that folder, or one in it (a pack unpacks into a folder named after
+ * the game, the first by name if there are several); 0 when neither holds any. */
+int texturePackBeetleIn(const char* folder, char* out, size_t size);
 void texturePackBeetleSetRoot(const char* root);
 int texturePackBeetleFirst(void);
 void texturePackBeetleSetFirst(int first);

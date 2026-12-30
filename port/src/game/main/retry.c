@@ -11,7 +11,7 @@
  *     (m231A-m2320) and the disc (m1930[82]);
  *   - the save block overlayStateSaveBlock, where the field (saveFieldStateToSaveBlock:
  *     its actors and variables) or the world map (backupWorldmapStateForBattle)
- *     keeps itself for its return, and US savedPartyIsOnGear (who rides a Gear);
+ *     keeps itself for its return, and savedPartyIsOnGear (who rides a Gear);
  *   - the battle request: battleConfigs, requestedBattleConfig,
  *     battleTransitionEffect, battleInitVar1.
  * Nothing is written to a memory card: saves stay as they were.
@@ -39,7 +39,11 @@
 #include "pc_gameplay.h"
 
 extern u8 overlayStateSaveBlock[0x8000]; /* the save block (the PC's is 32 KB) */
-#if !VERSION_JP
+#if VERSION_JP
+/* A variable of the US release alone; the PC's Japanese version has it too (restoreFieldStateFromSaveBlock,
+ * src/field/f_800A19B0.c). Initialised, so that tools/pc_link.py takes it for defined here. */
+s32 savedPartyIsOnGear[3] = { 0 };
+#else
 extern s32 savedPartyIsOnGear[3];
 #endif
 extern u8 battleConfigs[0x220];
@@ -51,9 +55,7 @@ extern u8 victoryFanfarePlayed;
 
 static GameState savedState;
 static u8 savedBlock[sizeof(overlayStateSaveBlock)];
-#if !VERSION_JP
 static s32 savedOnGear[3];
-#endif
 static u8 savedConfigs[sizeof(battleConfigs)];
 static u8 savedConfig;
 static u8 savedTransition;
@@ -70,9 +72,7 @@ void pcRetryCheckpoint(void) {
     }
     __builtin_memcpy(&savedState, &gameState, sizeof(savedState));
     __builtin_memcpy(savedBlock, overlayStateSaveBlock, sizeof(savedBlock));
-#if !VERSION_JP
     __builtin_memcpy(savedOnGear, savedPartyIsOnGear, sizeof(savedOnGear));
-#endif
     __builtin_memcpy(savedConfigs, battleConfigs, sizeof(savedConfigs));
     savedConfig = requestedBattleConfig;
     savedTransition = battleTransitionEffect;
@@ -110,9 +110,7 @@ int pcRetryRestore(void) {
     retryArmed = 0;
     __builtin_memcpy(&gameState, &savedState, sizeof(savedState));
     __builtin_memcpy(overlayStateSaveBlock, savedBlock, sizeof(savedBlock));
-#if !VERSION_JP
     __builtin_memcpy(savedPartyIsOnGear, savedOnGear, sizeof(savedOnGear));
-#endif
     __builtin_memcpy(battleConfigs, savedConfigs, sizeof(savedConfigs));
     requestedBattleConfig = savedConfig;
     battleTransitionEffect = savedTransition;

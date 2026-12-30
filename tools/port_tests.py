@@ -212,7 +212,7 @@ GPU = {
     "scenepairgputest", "framesharetest", "widefiltertest",
     "orderedgputest", "cpueffecttest", "highrefreshtest", "autoresolutiontest", "interpolationgputest", "distortion-replay", "transitiontest",
     "distortiontest", "driverfiltergputest", "geometrytest", "glyphgputest", "gputest",
-    "moviepacktest", "pipelinecachegputest", "presentfiltertest", "presenttest", "promptgputest", "scene_effects_offtest", "scene_lamptest", "slangtest", "texturefiltertest",
+    "moviepacktest", "pipelinecachegputest", "preshadergputest", "presentfiltertest", "presenttest", "promptgputest", "scene_effects_offtest", "scene_lamptest", "slangtest", "texturefiltertest",
     "textureedgetest", "texturepackgputest", "portraitgputest", "texturetest", "verticaltest", "vulkandummytest",
     "xenogears",
 }
@@ -963,6 +963,7 @@ class Runner:
         d = self.scratch("autoresolution-settings", "autoresolution-write", "autoresolution-reload") / "settings.ini"
         self.run("autoresolution-write", b / "autoresolutiontest", "write", d, target="autoresolutiontest")
         self.run("autoresolution-reload", b / "autoresolutiontest", "read", d, target="autoresolutiontest")
+        self.run("autoresolution-policy", b / "autoresolutiontest", "--policy", self.scratch("autoresolution-policy"), target="autoresolutiontest")
 
         d = self.scratch("fit-resolution-settings", "fit-resolution-write", "fit-resolution-reload") / "settings.ini"
         self.run("fit-resolution-write", b / "autoresolutiontest", "write-fit", d, target="autoresolutiontest")

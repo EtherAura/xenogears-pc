@@ -18,7 +18,7 @@ unsigned char* pcPadDialogText(int slot);
  * strip and its battle's sprites, whether those buttons are in use or not. */
 int pcPadDiscButtonPictures(void);
 /* The disc's pictures of the face buttons are its Japanese buttons' (pcPadDiscButtonPictures) while the US
- * buttons are in use (the player's choice, pad.h padDiscControlsFollowed): the pictures go back in place. */
+ * buttons are in use (the player's choice, pad.h padDiscControlsFollowed): the menus' strip goes back in place. */
 int pcPadUndoDiscButtons(void);
 int pcPadIsGlyph(unsigned type, unsigned id);
 void pcPadPrintGlyph(unsigned short* out, int stride, int odd, int glyph);

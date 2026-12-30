@@ -4388,6 +4388,13 @@ msgstr "Favoritos"
 msgid "Cannot save this folder name."
 msgstr "Não foi possível salvar este nome de pasta."
 
+#: port/src/ui/sections.cpp
+msgid ""
+"This folder is a Beetle PSX pack. It is now set in the Beetle PSX pack row."
+msgstr ""
+"Esta pasta é um pacote do Beetle PSX. Ela agora está definida na linha "
+"Pacote do Beetle PSX."
+
 #: port/src/extras/shell.cpp port/src/extras/tablesview.cpp
 msgid "Export folder"
 msgstr "Pasta de exportação"
@@ -9546,20 +9553,20 @@ msgstr "Aprimorado (Modo Normal)"
 #: port/src/ui/options.cpp
 msgid ""
 "Normal difficulty. 16:9 widescreen with expanded vertical framing, Auto "
-"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
-"free and battle cameras, first-person look, Speedup, bug fixes, battle "
-"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
-"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
-"battles. Enemy HP appears after you beat that type."
+"resolution, 4x MSAA, CRT colours, original artwork (a pack in use stays), "
+"60 Hz, HD-2D effects, free and battle cameras, first-person look, Speedup, "
+"bug fixes, battle retry and rewind. Random encounter rate is 25%. Random "
+"battles give 4x EXP and gold. Story rewards stay the same. Deathblow "
+"practice is 4x in all battles. Enemy HP appears after you beat that type."
 msgstr ""
 "Dificuldade Normal. Tela 16:9 com enquadramento vertical ampliado, "
-"resolução automática, MSAA 4x, cores de TV CRT, arte original, 60 Hz, "
-"efeitos HD-2D, câmera livre e de batalha, visão em primeira pessoa, "
-"Aceleração, correções de bugs, repetição de batalhas e opção de rebobinar. "
-"A taxa de encontros aleatórios é de 25%. As batalhas aleatórias dão 4x mais "
-"EXP e ouro. As recompensas da história não mudam. Você aprende Deathblows "
-"4x mais rápido em todas as batalhas. O HP de cada tipo de inimigo aparece "
-"após a primeira vitória contra ele."
+"resolução automática, MSAA 4x, cores de TV CRT, arte original (um pacote em "
+"uso permanece), 60 Hz, efeitos HD-2D, câmera livre e de batalha, visão em "
+"primeira pessoa, Aceleração, correções de bugs, repetição de batalhas e "
+"opção de rebobinar. A taxa de encontros aleatórios é de 25%. As batalhas "
+"aleatórias dão 4x mais EXP e ouro. As recompensas da história não mudam. "
+"Você aprende Deathblows 4x mais rápido em todas as batalhas. O HP de cada "
+"tipo de inimigo aparece após a primeira vitória contra ele."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Hard Mode)"
@@ -9568,20 +9575,20 @@ msgstr "Aprimorado (Modo Difícil)"
 #: port/src/ui/options.cpp
 msgid ""
 "Hard difficulty. 16:9 widescreen with expanded vertical framing, Auto "
-"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
-"free and battle cameras, first-person look, Speedup, bug fixes, battle "
-"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
-"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
-"battles. Enemy HP appears after you beat that type."
+"resolution, 4x MSAA, CRT colours, original artwork (a pack in use stays), "
+"60 Hz, HD-2D effects, free and battle cameras, first-person look, Speedup, "
+"bug fixes, battle retry and rewind. Random encounter rate is 25%. Random "
+"battles give 4x EXP and gold. Story rewards stay the same. Deathblow "
+"practice is 4x in all battles. Enemy HP appears after you beat that type."
 msgstr ""
 "Dificuldade Difícil. Tela 16:9 com enquadramento vertical ampliado, "
-"resolução automática, MSAA 4x, cores de TV CRT, arte original, 60 Hz, "
-"efeitos HD-2D, câmera livre e de batalha, visão em primeira pessoa, "
-"Aceleração, correções de bugs, repetição de batalhas e opção de rebobinar. "
-"A taxa de encontros aleatórios é de 25%. As batalhas aleatórias dão 4x mais "
-"EXP e ouro. As recompensas da história não mudam. Você aprende Deathblows "
-"4x mais rápido em todas as batalhas. O HP de cada tipo de inimigo aparece "
-"após a primeira vitória contra ele."
+"resolução automática, MSAA 4x, cores de TV CRT, arte original (um pacote em "
+"uso permanece), 60 Hz, efeitos HD-2D, câmera livre e de batalha, visão em "
+"primeira pessoa, Aceleração, correções de bugs, repetição de batalhas e "
+"opção de rebobinar. A taxa de encontros aleatórios é de 25%. As batalhas "
+"aleatórias dão 4x mais EXP e ouro. As recompensas da história não mudam. "
+"Você aprende Deathblows 4x mais rápido em todas as batalhas. O HP de cada "
+"tipo de inimigo aparece após a primeira vitória contra ele."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode, Undub)"
@@ -11627,14 +11634,15 @@ msgstr ""
 msgid ""
 "A Beetle PSX HW replacement folder (<game>-texture-replacements, its "
 "<upload>-<palette>.png files). It applies where Display > Textures and art "
-"uses the texture pack (portraits: their Texture pack choice). Textures "
-"already in VRAM when it is chosen show it once the game loads them again."
+"uses the texture pack (portraits: their Texture pack choice). If no picture "
+"uses a pack yet, choosing this folder gives it to every one that shows the "
+"original."
 msgstr ""
 "Uma pasta de substituições do Beetle PSX HW (<game>-texture-replacements, "
 "com seus arquivos <upload>-<palette>.png). Ela vale onde Tela > Texturas e "
 "arte usa o pacote de texturas (retratos: a opção Pacote de texturas deles). "
-"As texturas que já estavam na VRAM quando ela é escolhida passam a "
-"mostrá-la quando o jogo as carregar de novo."
+"Se nenhuma imagem usa um pacote ainda, escolher esta pasta a aplica a todas "
+"as que mostram o original."
 
 #: port/src/ui/sections.cpp
 msgid "HUD packs"
@@ -15978,6 +15986,10 @@ msgid "In Lahan, a character appears only after reaching the door."
 msgstr "Em Lahan, um personagem só aparece quando chega à porta."
 
 #: port/src/ui/sections.cpp
+msgid "After a battle in which somebody used Call Gear, the game no longer freezes on the way back to the field."
+msgstr "Depois de uma batalha em que alguém usou Call Gear, o jogo não trava mais na volta ao campo."
+
+#: port/src/ui/sections.cpp
 msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
 "Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
@@ -17992,6 +18004,10 @@ msgid "Found, not shown: no picture uses it yet."
 msgstr "Encontrado, não exibido: nenhuma imagem o usa ainda."
 
 #: port/src/ui/packs.cpp
+msgid "Not used for: %s."
+msgstr "Não usado em: %s."
+
+#: port/src/ui/packs.cpp
 msgid "Found, used for: %s."
 msgstr "Encontrado, usado em: %s."
 
@@ -18459,8 +18475,12 @@ msgid "The Original engine with every extra off."
 msgstr "O motor Original com todos os extras desativados."
 
 #: port/src/ui/options.cpp
-msgid "The PlayStation's picture, with a CRT television's colours."
-msgstr "A imagem do PlayStation, com as cores de uma TV CRT."
+msgid ""
+"The PlayStation's picture, with a CRT television's colours. A texture pack "
+"no longer shows."
+msgstr ""
+"A imagem do PlayStation, com as cores de uma TV CRT. Um pacote de texturas "
+"deixa de aparecer."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -18772,6 +18792,26 @@ msgstr "O que mudou"
 #: port/src/system/startnotes.c
 msgid "What changed: F1 > System > Engine and updates"
 msgstr "O que mudou: F1 > Sistema > Motor e atualizações"
+
+#: port/src/system/startnotes.c
+msgid "To change this: F1 > Display > Textures and art"
+msgstr "Para mudar: F1 > Tela > Texturas e arte"
+
+#: port/src/system/startnotes.c port/src/ui/packs.cpp
+msgid "To change this: F1 > Display > Quality"
+msgstr "Para mudar: F1 > Tela > Qualidade"
+
+#: port/src/system/startnotes.c port/src/ui/packs.cpp
+#, c-format
+msgid "Resolution is now %dx, so the pack shows"
+msgstr "A resolução agora é %dx, para que o pacote apareça"
+
+#: port/src/system/startnotes.c
+msgid ""
+"Your texture pack is now on for the pictures that were still on Original"
+msgstr ""
+"Seu pacote de texturas agora também vale para as imagens que ainda estavam "
+"em Original"
 
 #: port/src/ui/options.cpp
 #: port/src/ui/sections.cpp

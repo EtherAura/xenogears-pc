@@ -2057,16 +2057,17 @@ static void recordPicturePrepass(VkCommandBuffer cmd, FrameCtx* f, PresentConsta
         return;
     }
     if (prepass.pipeline == VK_NULL_HANDLE) {
+        VkFormat fmt = vk.vram32 ? VK_FORMAT_R32_UINT : VK_FORMAT_R16_UINT;
         createImage16(&prepass.image, &prepass.memory, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, PICTURE_TARGET_W,
                       PICTURE_TARGET_H);
         VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image = prepass.image;
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        vi.format = VK_FORMAT_R16_UINT;
+        vi.format = fmt;
         vi.subresourceRange = colorRange;
         VK_CHECK(vkCreateImageView(vk.device, &vi, NULL, &prepass.view));
         prepass.pipeline = createPipeline(presentVertSpv, sizeof(presentVertSpv), presentPictureFragSpv,
-                                          sizeof(presentPictureFragSpv), 0, VK_FORMAT_R16_UINT);
+                                          sizeof(presentPictureFragSpv), 0, fmt);
     }
     if (pixels) {
         pc->picture = (int32_t)(f->spanUsed / 4);

@@ -67,7 +67,7 @@ static struct {
     PFN_vkGetSwapchainImagesKHR getSwapchainImages;
 } real;
 
-static GvkCompatPaths paths = {GVK_COMPAT_CORE, GVK_COMPAT_CORE, 0, 0};
+static GvkCompatPaths paths = {GVK_COMPAT_CORE, GVK_COMPAT_CORE, 0, 0, 0, 0};
 static int on;
 static VkDevice device;
 static uint32_t maxWidth, maxHeight, maxLayers; /* the device's framebuffer limits */
@@ -619,10 +619,37 @@ static VkResult VKAPI_CALL compatCreateShaderModule(VkDevice d, const VkShaderMo
         code = words;
         count = n;
     }
+    uint32_t* no16 = NULL;
+    if (paths.noR16ui) {
+        no16 = spvCompatNoR16ui(code, count, &n, why, sizeof why);
+        if (no16 == NULL) {
+            gpuLog("vulkan: a shader cannot drop R16_UINT storage images for this device (%s)", why);
+            free(words);
+            free(ended);
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+        code = no16;
+        count = n;
+    }
+    uint32_t* samp = NULL;
+    if (paths.sampledReadonlyMask) {
+        samp = spvCompatSampledReadonly(code, count, paths.sampledReadonlyMask, &n, why, sizeof why);
+        if (samp == NULL) {
+            gpuLog("vulkan: a shader cannot use sampled readonly images for this device (%s)", why);
+            free(no16);
+            free(words);
+            free(ended);
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+        code = samp;
+        count = n;
+    }
     VkShaderModuleCreateInfo c = *ci;
     c.pCode = code;
     c.codeSize = count * 4;
     VkResult r = real.createShaderModule(d, &c, a, module);
+    free(samp);
+    free(no16);
     free(words);
     free(ended);
     return r;
@@ -665,7 +692,8 @@ static PFN_vkVoidFunction compatFunction(const char* name) {
             if (IS("vkGetSwapchainImagesKHR")) return (PFN_vkVoidFunction)compatGetSwapchainImages;
         }
     }
-    if ((paths.spirv13 || paths.terminate) && IS("vkCreateShaderModule")) {
+    if ((paths.spirv13 || paths.terminate || paths.noR16ui || paths.sampledReadonlyMask) &&
+        IS("vkCreateShaderModule")) {
         return (PFN_vkVoidFunction)compatCreateShaderModule;
     }
     if (IS("vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)gvkCompatDeviceProcAddr;
@@ -702,12 +730,13 @@ const GvkCompatPaths* gvkCompatPaths(void) {
 }
 
 const char* gpuVulkanCompat(void) {
-    static char text[96];
+    static char text[128];
     if (!on) return "";
     static const char* const barriers[] = {"Vulkan 1.0 barriers", "VK_KHR_synchronization2", ""};
     static const char* const rendering[] = {"", "VK_KHR_dynamic_rendering", "", "render passes"};
     const char* parts[] = {rendering[paths.rendering], barriers[paths.sync2], paths.spirv13 ? "SPIR-V 1.3" : "",
-                           paths.terminate ? "no demotion" : ""};
+                           paths.terminate ? "no demotion" : "", paths.noR16ui ? "R32_UINT VRAM" : "",
+                           paths.sampledReadonlyMask ? "4 storage images" : ""};
     text[0] = '\0';
     for (size_t i = 0, n = 0; i < sizeof parts / sizeof parts[0]; i++) {
         if (!parts[i][0] || n >= sizeof text) continue;
@@ -719,7 +748,8 @@ const char* gpuVulkanCompat(void) {
 int gvkCompatBegin(VkDevice d, VkPhysicalDevice physical, const GvkCompatPaths* p) {
     paths = *p;
     device = d;
-    on = paths.sync2 != GVK_COMPAT_CORE || paths.rendering != GVK_COMPAT_CORE || paths.spirv13 || paths.terminate;
+    on = paths.sync2 != GVK_COMPAT_CORE || paths.rendering != GVK_COMPAT_CORE || paths.spirv13 || paths.terminate ||
+         paths.noR16ui || paths.sampledReadonlyMask != 0;
     if (!on) return 1;
     real.getDeviceProcAddr = vkGetDeviceProcAddr;
 #define REAL(field, name) real.field = (void*)realDevice(name)
@@ -759,9 +789,11 @@ int gvkCompatBegin(VkDevice d, VkPhysicalDevice physical, const GvkCompatPaths* 
     maxLayers = props.limits.maxFramebufferLayers ? props.limits.maxFramebufferLayers : 1;
     if (lock == NULL) lock = SDL_CreateMutex();
     static const char* const ways[] = {"Vulkan 1.0's", "the extension's", "the core's", "render passes"};
-    gpuLog("vulkan: compatibility: barriers %s, rendering %s, shaders in SPIR-V %s, discards %s", ways[paths.sync2],
+    gpuLog("vulkan: compatibility: barriers %s, rendering %s, shaders in SPIR-V %s, discards %s%s%s", ways[paths.sync2],
            paths.rendering == GVK_COMPAT_EMULATED ? ways[3] : ways[paths.rendering], paths.spirv13 ? "1.3" : "1.6",
-           paths.terminate ? "ending the invocation (no demotion to a helper)" : "demoting to a helper");
+           paths.terminate ? "ending the invocation (no demotion to a helper)" : "demoting to a helper",
+           paths.noR16ui ? ", R32_UINT VRAM" : "",
+           paths.sampledReadonlyMask ? ", <=4 storage images" : "");
     return 1;
 }
 

@@ -861,7 +861,7 @@ class FourPartGates(StandInBuilds):
 
     FOLDER = "build/pc/gates-four-part"
     CONFIGURE = (f"locked -S port -B {FOLDER} -G Ninja -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US -DXG_EXTRAS=ON "
-                 "-DXG_ENGINE=both -DXG_BOTH_RELEASES=ON -DXG_PIE=ON")
+                 "-DXG_ENGINE=both -DXG_BOTH_RELEASES=ON -DXG_PIE=ON -DXG_PACK_SHADERS=OFF")
     BUILD = f"locked --build {FOLDER} --target xenogears"
     OLD_CACHE = "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n"
     PARTS = {"original": "engine-original.o", "enhanced": "enhanced/engine-enhanced.o",

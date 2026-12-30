@@ -1,3 +1,35 @@
-/* Windows resources for xenogears.exe (port/CMakeLists.txt): the program icon and manifest. */
+/* Windows resources for xenogears.exe (port/CMakeLists.txt): the program icon, the manifest and the details that Explorer
+ * and the Task Manager show. XG_RC_NUMBERS and XG_RC_VERSION are the release's version, 0.0.0.0 in a build without one. */
 1 ICON "xenogears.ico"
 1 24 "xenogears.manifest" /* CREATEPROCESS_MANIFEST_RESOURCE_ID, RT_MANIFEST */
+
+#define TEXT_OF(x) #x
+#define TEXT(x) TEXT_OF(x)
+
+1 VERSIONINFO
+FILEVERSION XG_RC_NUMBERS
+PRODUCTVERSION XG_RC_NUMBERS
+FILEFLAGSMASK 0x3F /* VS_FFI_FILEFLAGSMASK */
+FILEFLAGS 0
+FILEOS 0x40004 /* VOS_NT_WINDOWS32 */
+FILETYPE 1 /* VFT_APP */
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0" /* English (US), Unicode */
+        BEGIN
+            VALUE "Comments", "https://github.com/EtherAura/xenogears-pc"
+            VALUE "FileDescription", "Xenogears port"
+            VALUE "FileVersion", TEXT(XG_RC_VERSION)
+            VALUE "InternalName", "xenogears"
+            VALUE "LegalCopyright", "Copyright (C) 2026 carl"
+            VALUE "OriginalFilename", "xenogears.exe"
+            VALUE "ProductName", "Xenogears port"
+            VALUE "ProductVersion", TEXT(XG_RC_VERSION)
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

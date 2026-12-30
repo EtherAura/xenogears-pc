@@ -132,8 +132,9 @@
 #   four-part   opt-in build of the one executable for both releases (-DXG_ENGINE=both
 #               -DXG_BOTH_RELEASES=ON: one xenogears with the US and the JP game, each with both
 #               engines), in $XG_FOUR_PART_BUILD (default build/pc/gates-four-part, configured
-#               on first use like the US one with -DXG_PIE=ON). Older default builds are
-#               reconfigured for PIE. Checks the link and verifies all four parts
+#               on first use like the US one with -DXG_PIE=ON, and with -DXG_PACK_SHADERS=OFF: its
+#               shaders lie in it as Windows keeps them, both-engines' are packed). Older default
+#               builds are reconfigured for PIE. Checks the link and verifies all four parts
 #               in the link map (tools/engine_part.py). Select with --only or require the gate
 #               by name, as android-compile (--no-tests does not leave it out). Skipped when
 #               an explicit build is missing
@@ -914,7 +915,7 @@ if opted_in four-part || opted_in payload-four-part || opted_in four-part-start 
     four_part_why="four-part did not pass (see that gate)"
     if [ -z "${XG_FOUR_PART_BUILD:-}" ]; then
         configure_default configure-four-part "$FOUR_PART_BUILD" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US \
-            -DXG_EXTRAS=ON -DXG_ENGINE=both -DXG_BOTH_RELEASES=ON -DXG_PIE=ON
+            -DXG_EXTRAS=ON -DXG_ENGINE=both -DXG_BOTH_RELEASES=ON -DXG_PIE=ON -DXG_PACK_SHADERS=OFF
     fi
     if [ ! -f "$FOUR_PART_BUILD/CMakeCache.txt" ] || [[ " ${recorded[*]} " == *" configure-four-part "* ]]; then
         four_part_why=$(no_build "$FOUR_PART_BUILD" -four-part)

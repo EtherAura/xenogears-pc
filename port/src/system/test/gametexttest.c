@@ -1367,6 +1367,178 @@ static void statusLabels(void) {
     CHECK(!pcGameTextStatusLabels(table, labels));
 }
 
+/* The battle's sprites that name a button, each with the source's sprite
+ * that is right where Circle confirms and where Cross does: the attack
+ * page's words around its buttons, the next presses (the fierce, the weak
+ * and the strong attack's button), the Combo menu's words beside Circle and
+ * Cross, the three pressed buttons and the fourth one. */
+enum { BATTLE_COUNT = 234, BATTLE_RECORD = 4 + 0x1C, BATTLE_TABLE = 4 + (2 + BATTLE_RECORD) * BATTLE_COUNT,
+       LAST_WORD = 6, LAST_PLACED = 9 };
+static const struct {
+    int sprite, circle, cross;
+} buttonSprites[] = {{0x00, 0x03, 0x03}, {0x01, 0x02, 0x02}, {0x02, 0x01, 0x01}, {0x03, 0x00, 0x00},
+                     {0x07, 0x0B, 0x0C}, {0x08, 0x0D, 0x0E}, {0x09, 0x0E, 0x0D}, {0x32, 0x33, 0x33},
+                     {0x33, 0x32, 0x32}, {0x5D, 0x60, 0x60}, {0x5E, 0x5F, 0x5F}, {0x5F, 0x5E, 0x5E},
+                     {0x60, 0x5D, 0x5D}};
+
+static int rightSprite(int k, int circle) {
+    for (size_t i = 0; i < sizeof(buttonSprites) / sizeof(buttonSprites[0]); i++) {
+        if (buttonSprites[i].sprite == k) return circle ? buttonSprites[i].circle : buttonSprites[i].cross;
+    }
+    return k;
+}
+
+/* A battle table of one piece a sprite. A piece says whose it is: v twice
+ * the sprite's number, h the table's. 0x5D and 0x60 are cut where the
+ * release that confirms with Circle, or with Cross, has them; `cross` is
+ * where 0x0C is drawn, which differs between the two releases' code. */
+static void battleTable(uint8_t table[BATTLE_TABLE], int number, int circle, int cross) {
+    memset(table, 0, BATTLE_TABLE);
+    put32(table, BATTLE_COUNT);
+    for (int k = 0; k < BATTLE_COUNT; k++) {
+        int at = 4 + 2 * BATTLE_COUNT + BATTLE_RECORD * k;
+        put16(table + 4 + 2 * k, (uint32_t)at);
+        put32(table + at, 1);
+        put16(table + at + 4, k == 0x5D ? (circle ? 208 : 244) : k == 0x60 ? (circle ? 244 : 208) : 16);
+        put16(table + at + 6, (uint32_t)(2 * k));
+        put16(table + at + 8, 1);
+        put16(table + at + 10, (uint32_t)number);
+        put16(table + at + 12, (uint32_t)(k == 0x0C ? cross : 3 * k + number));
+        put16(table + at + 14, (uint32_t)(5 * k + number));
+    }
+}
+
+/* A source's battle table with the other buttons: each sprite that names one
+ * is the source's for the button the running code means, the next presses
+ * where the disc has them, and the word beside Cross 4 pixels nearer where
+ * the disc's own is further from its button than the source's (the JP code
+ * with a US source). The attack page's words are the source's only where its
+ * picture has others (`redrawn`), and stand where the disc's do. A source
+ * with the same buttons keeps the numbers and its words their places. */
+static void otherButtonsTable(void) {
+    enum { US_CROSS = -44, JP_CROSS = -56 };
+    static const struct {
+        int circle, cross, sourceCircle, sourceCross, nearer;
+    } cases[] = {{1, JP_CROSS, 0, US_CROSS, 4}, /* the JP release with US pictures */
+                 {0, US_CROSS, 1, JP_CROSS, 0}, /* the US release with JP pictures */
+                 {1, US_CROSS, 0, US_CROSS, 0}, /* a US disc with the Japanese buttons, with US pictures */
+                 {0, US_CROSS, 0, US_CROSS, 0},
+                 {1, JP_CROSS, 1, JP_CROSS, 0}};
+    static uint8_t disc[BATTLE_TABLE], src[BATTLE_TABLE];
+    /* the column of the pictures that the pieces of 0 to 6 are cut from */
+    static uint8_t plain[2 * 2 * (LAST_WORD + 1)], drawn[sizeof(plain)];
+    memset(drawn, 1, sizeof(drawn));
+    for (size_t c = 0; c < 2 * sizeof(cases) / sizeof(cases[0]); c++) {
+        const int redrawn = c & 1, circle = cases[c / 2].circle, other = circle != cases[c / 2].sourceCircle;
+        const WordRect a = {4, 0, 1, sizeof(plain) / 2, plain};
+        const WordRect b = {4, 0, 1, sizeof(plain) / 2, redrawn ? drawn : plain};
+        battleTable(disc, 1, circle, cases[c / 2].cross);
+        battleTable(src, 2, cases[c / 2].sourceCircle, cases[c / 2].sourceCross);
+        int size = 0, wrong = 0;
+        uint8_t* out = fittedSprites(disc, BATTLE_TABLE, src, BATTLE_TABLE, &a, 1, &b, 1, NULL, NULL, 0, &size);
+        CHECK(out != NULL && size == BATTLE_TABLE);
+        for (int k = 0; k < BATTLE_COUNT && out != NULL; k++) {
+            int from = other ? rightSprite(k, circle) : k, taken = k <= LAST_WORD ? redrawn : from != k;
+            uint8_t want[BATTLE_RECORD];
+            memcpy(want, taken ? src + rd16(src + 4 + 2 * from) : disc + rd16(disc + 4 + 2 * k), BATTLE_RECORD);
+            if (other && k <= LAST_PLACED) memcpy(want + 12, disc + rd16(disc + 4 + 2 * k) + 12, 4);
+            if (other && k == 0x33) put16(want + 12, rd16(want + 12) - (uint32_t)cases[c / 2].nearer);
+            wrong += memcmp(out + rd16(out + 4 + 2 * k), want, BATTLE_RECORD) != 0;
+        }
+        if (wrong) printf("buttons: case %d: %d sprites are not the expected ones\n", (int)c, wrong);
+        CHECK(wrong == 0);
+        free(out);
+    }
+    /* A button of more pieces than the disc's is not taken: the drawing has room for as many as the disc has. */
+    battleTable(disc, 1, 0, US_CROSS);
+    battleTable(src, 2, 1, JP_CROSS);
+    put32(src + rd16(src + 4 + 2 * 0x0C), 2);
+    int size = 0;
+    uint8_t* out = fittedSprites(disc, BATTLE_TABLE, src, BATTLE_TABLE, NULL, 0, NULL, 0, NULL, NULL, 0, &size);
+    CHECK(out != NULL && size == BATTLE_TABLE);
+    CHECK(out && !memcmp(out + rd16(out + 4 + 2 * 7), disc + rd16(disc + 4 + 2 * 7), BATTLE_RECORD));
+    CHECK(out && !memcmp(out + rd16(out + 4 + 2 * 8) + 4, src + rd16(src + 4 + 2 * 0x0E) + 4, 8));
+    free(out);
+}
+
+static uint8_t* battleSprites(GtImage* im, int* size) {
+    int stored = 0;
+    uint8_t* member = gtImageMember(im, 0x0C, 3, 1, &stored);
+    uint8_t* sprites = member ? gtLzss(member, stored + GT_MEMBER_SLACK, size) : NULL;
+    free(member);
+    return sprites;
+}
+
+static void spriteCorner(const uint8_t* rec, int at[2]) {
+    at[0] = at[1] = 0x7FFF;
+    for (uint32_t i = 0; i < rd32(rec); i++) {
+        for (int c = 0; c < 2; c++) {
+            int v = (int16_t)rd16(rec + 4 + 0x1C * i + 8 + 2 * c);
+            if (v < at[c]) at[c] = v;
+        }
+    }
+}
+
+/* The same on real discs: `running`'s table with `source`'s pictures, which
+ * has the other buttons. `ownWords`: the source's attack page has words of
+ * its own (a translation), not the letters of both releases. */
+static void otherButtonsDisc(const char* dir, const char* name, GtImage* running, GtImage* source, int ownWords) {
+    char out[4096], path[4096];
+    const int jp = !strcmp(gtImageRegion(running), "JP");
+    retailImages[0] = running;
+    snprintf(out, sizeof(out), "%s/other-buttons-%s", dir, name);
+    snprintf(path, sizeof(path), "%s/pictures/battle/common/1/1.member", out);
+    SDL_RemovePath(path);
+    CHECK(gtPictureExport(source, NULL, out, 1) > 0);
+    size_t bytes = 0;
+    int size = 0, srcSize = 0;
+    uint8_t *file = SDL_LoadFile(path, &bytes), *disc = battleSprites(running, &size),
+            *src = battleSprites(source, &srcSize);
+    CHECK(file != NULL && bytes > 32 && disc != NULL && src != NULL);
+    for (int k = 0; k <= 0x60 && file != NULL && bytes > 32 && disc != NULL && src != NULL; k++) {
+        const uint8_t *fitted = file + 32, *have = fitted + rd16(fitted + 4 + 2 * k);
+        const uint8_t *own = disc + rd16(disc + 4 + 2 * k), *want = src + rd16(src + 4 + 2 * rightSprite(k, jp));
+        if (k > LAST_WORD && rightSprite(k, jp) == k) continue; /* no button */
+        if (k <= LAST_WORD && !ownWords) want = own;
+        uint32_t pieces = rd32(want);
+        CHECK(pieces > 0 && rd32(have) == pieces);
+        if (rd32(have) != pieces) continue;
+        int from[2], to[2];
+        spriteCorner(want, from);
+        spriteCorner(k <= LAST_PLACED ? own : want, to);
+        if (jp && k == 0x33) to[0] -= 4;
+        for (uint32_t at = 4; at < 4 + 0x1C * pieces; at += 0x1C) {
+            int x = (int16_t)rd16(want + at + 8) + to[0] - from[0], y = (int16_t)rd16(want + at + 10) + to[1] - from[1];
+            CHECK(!memcmp(have + at, want + at, 8) && !memcmp(have + at + 12, want + at + 12, 0x1C - 12));
+            CHECK((int16_t)rd16(have + at + 8) == x && (int16_t)rd16(have + at + 10) == y);
+            /* the JP code draws the words at 292 and 284 of the 320 pixels */
+            if (jp && !ownWords && (k == 0x32 || k == 0x33))
+                CHECK((k == 0x32 ? 292 : 284) + x + rd16(have + at + 4) < 320);
+        }
+    }
+    SDL_free(file);
+    free(disc);
+    free(src);
+    retailImages[0] = NULL;
+}
+
+/* The two releases' discs, each with the other's pictures, and the JP disc with a translated US one's. */
+static void otherButtonsDiscs(const char* dir, const char* usPath, const char* jpPath, const char* germanPath) {
+    char why[512];
+    GtImage* us = gtImageOpen(usPath, why, sizeof(why));
+    GtImage* jp = gtImageOpen(jpPath, why, sizeof(why));
+    GtImage* de = germanPath ? gtImageOpen(germanPath, why, sizeof(why)) : NULL;
+    CHECK(us != NULL && jp != NULL && (de != NULL) == (germanPath != NULL));
+    if (us != NULL && jp != NULL) {
+        otherButtonsDisc(dir, "us", us, jp, 0);
+        otherButtonsDisc(dir, "jp", jp, us, 0);
+    }
+    if (jp != NULL && de != NULL) otherButtonsDisc(dir, "jp-german", jp, de, 1);
+    if (us != NULL) gtImageClose(us);
+    if (jp != NULL) gtImageClose(jp);
+    if (de != NULL) gtImageClose(de);
+}
+
 /* A text image's pictures are kept against the running release's own
  * members (the snapshot's fingerprints, the fitted sprite tables). Without
  * this release's Disc 2 image, Disc 2 is left out and Disc 1's pictures are
@@ -1747,8 +1919,10 @@ int main(int argc, char** argv) {
     pictureBounds();
     picturePngs(argv[1]);
     statusLabels();
+    otherButtonsTable();
     for (int i = 2; i < argc && i <= 3; i++) roundTrip(argv[1], argv[i]); /* US disc 1, JP disc 1 */
     if (argc > 3) releaseTables(argv[2], argv[3]);
+    if (argc > 3) otherButtonsDiscs(argv[1], argv[2], argv[3], argc > 5 ? argv[5] : NULL);
     if (argc > 2) pictureExport(argv[1], argv[2], argc > 4 && strcmp(argv[4], "-") ? argv[4] : NULL);
     if (argc > 5) germanStatus(argv[1], argv[2], argv[3], argv[5]);
     snapshotCapacity();

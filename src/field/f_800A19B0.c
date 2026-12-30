@@ -2,6 +2,7 @@
 #include "common.h"
 #include "pc_retail_heap.h"
 #ifdef PLATFORM_PC
+#include "pc_gameplay.h"
 #include "pc_minigame.h"
 #include "pc_observe.h"
 #endif
@@ -843,6 +844,19 @@ void loadFieldStateFromSaveBlock(void) {
     fieldSaveBlockCursor += 0x800;
 }
 
+#if VERSION_JP && defined(PLATFORM_PC)
+/* What a room's script sets in the sprites once, on the way in: the pace, and the scale of the sprite's own offsets
+ * (the size on the screen is the script entity's, which comes back by itself). The Japanese release gives them back
+ * after a battle to whoever is there; the US release loses them where somebody has changed. */
+static void restorePartySpriteScale(SpriteActorCore* pSprite, SpriteActorState* before) {
+    pSprite->m20_object->m6_scale[0] = before->m24_scale[0];
+    pSprite->m20_object->m6_scale[1] = before->m24_scale[1];
+    pSprite->m20_object->m6_scale[2] = before->m24_scale[2];
+    pSprite->m82_entityScale = before->m2C_entityScale;
+    pSprite->m2C_scale = before->m2A_scale;
+}
+#endif
+
 void restoreFieldStateFromSaveBlock(void) {
     s32 i;
     s32 partyChanged;
@@ -868,12 +882,21 @@ void restoreFieldStateFromSaveBlock(void) {
 #else
     fieldSaveBlockCursor += 0x920;
 #endif
-#if !VERSION_JP
+#if !VERSION_JP || defined(PLATFORM_PC)
+    /* The Japanese release has neither this nor the test below: it puts the sprite states from before a battle on
+     * whoever is there after it, and after Call Gear in one begun on foot spriteActorRestoreState's loop may wait for
+     * a step of the walk that the Gear's animation lacks, for good. With the original-game bug fixes on, the PC's does
+     * as the US release does, and still gives back the room's size and pace. */
     for (i = 0; i < 3; i++) {
         if (savedPartyIsOnGear[i] != pKernelGameState->m22B1_isOnGear[i]) {
             partyChanged++;
         }
     }
+#if VERSION_JP
+    if (!pcGameplayOriginalBugFixes()) {
+        partyChanged = 0;
+    }
+#endif
 #endif
     for (i = 0; i < g_totalActors; i++) {
         pScript = D_800AFA54.mBC_actorArray[i].m4C_scriptEntity;
@@ -884,12 +907,17 @@ void restoreFieldStateFromSaveBlock(void) {
         pScript = (sFieldScriptEntity*)(i * sizeof(sFieldEntity) + (uptr)D_800AFA54.mBC_actorArray);
         pScript2 = ((sFieldEntity*)pScript)->m4C_scriptEntity;
         if (!(pScript2->m4_flags & 0x1000000)) {
-#if VERSION_JP
+#if VERSION_JP && !defined(PLATFORM_PC)
             spriteActorRestoreState(((sFieldEntity*)pScript)->m4_pVramSpriteSheet, fieldSaveBlockCursor);
 #else
             if (gearSwitchingEnabled == 0 || !(pScript2->m0_fieldScriptFlags & 0x600) || partyChanged == 0) {
                 spriteActorRestoreState(((sFieldEntity*)pScript)->m4_pVramSpriteSheet, fieldSaveBlockCursor);
             }
+#if VERSION_JP
+            else {
+                restorePartySpriteScale(((sFieldEntity*)pScript)->m4_pVramSpriteSheet, (SpriteActorState*)fieldSaveBlockCursor);
+            }
+#endif
 #endif
         }
         fieldSaveBlockCursor += 0x30 + sizeof(sFieldScriptEntity); /* the sprite state and the script entity */
@@ -1002,8 +1030,8 @@ void saveFieldStateToSaveBlock(void) {
     }
     __builtin_memcpy(fieldSaveBlockCursor, fieldVars, 0x800);
     fieldSaveBlockCursor += 0x800;
-#if !VERSION_JP
-    /* US only */
+#if !VERSION_JP || defined(PLATFORM_PC)
+    /* US only (and the PC, as above) */
     for (i = 0; i < 3; i++) {
         savedPartyIsOnGear[i] = pKernelGameState->m22B1_isOnGear[i];
     }

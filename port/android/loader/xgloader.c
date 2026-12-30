@@ -54,7 +54,10 @@
  *     mapped before it, and may repeat (the Android 16 emulator, xg-89ft.78:
  *     six starts of two apps between 0x78fb9c400000 and 0x78fb9f800000, two
  *     of them at the same address).
- *     XG_LOAD_ADDRESS, a developer's switch, asks for a fixed address instead;
+ *     XG_LOAD_ADDRESS, a developer's switch, asks for a fixed address instead.
+ *     The compiled shaders, which every game library uses, lie in a library of
+ *     their own, libxgshaders.so (port/CMakeLists.txt): the system's linker loads
+ *     it with the game library, outside the reservation;
  *   - runs the library's xenogearsMain (port/src/main.c) with the remaining
  *     arguments on a thread of its own, whose stack lies BELOW the library
  *     in the same reservation. The game switches to stacks of its own

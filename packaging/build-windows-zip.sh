@@ -62,8 +62,8 @@
 #    both. With --both-releases run tools/configure.py us jp once and pass
 #    --both-releases to tools/build_windows.sh, which must build all four parts.
 #    One build, the executable with both engines (xenogears.exe),
-#    installed into a stage, with SOURCE_DATE_EPOCH=0 throughout (the linker's
-#    and strip's PE time stamps), so the install's strip can be reproduced. The
+#    installed into a stage. Repeat the install's strip with the same epoch
+#    (the release date when SOURCE_DATE_EPOCH is unset or zero). The
 #    libraries are built into the private copy from the checked cache;
 # 5. the stage: exactly the files the install makes (the executable, the state
 #    schema of each engine in it, SDL3.dll, the licences of every library,
@@ -392,6 +392,11 @@ def linked(build, target, region):
     argv = re.findall(r'"([^"]*)"', found[0][:-len(destination)])
     if not argv or "$" in "".join(argv) or not os.path.isabs(argv[0]):
         fail(f"{target}: the install's strip command is not plain")
+    if target == "game":
+        epoch = cache_value(cache_text(build), "XG_PE_TIMESTAMP")
+        if not epoch or not re.fullmatch("[0-9]+", epoch):
+            fail("game: no PE timestamp for strip")
+        argv = ["env", f"SOURCE_DATE_EPOCH={epoch}", *argv]
     print(json.dumps(dict(want, strip=argv)))
 
 def strip_argv(sealed):
@@ -631,7 +636,7 @@ if [ -n "$BUILDER" ]; then
     inbuilder() {
         bwrap --die-with-parent --unshare-net --unshare-ipc --clearenv --ro-bind "$BUILDER" / --dev /dev --proc /proc \
             --tmpfs /tmp --tmpfs /work --bind "$WORK" /work/w --ro-bind "$CACHE" /work/cache \
-            --setenv HOME /tmp --setenv PATH /usr/bin:/bin --setenv LC_ALL C.UTF-8 --setenv SOURCE_DATE_EPOCH 0 \
+            --setenv HOME /tmp --setenv PATH /usr/bin:/bin --setenv LC_ALL C.UTF-8 --setenv SOURCE_DATE_EPOCH "$SOURCE_DATE_EPOCH" \
             --setenv XG_DEPS_CACHE /work/cache --setenv TMPDIR /work/w/tmp --setenv PYTHONDONTWRITEBYTECODE 1 \
             --setenv GIT_CEILING_DIRECTORIES /work/w --chdir /work/w/tree -- "$@" </dev/null
     }
@@ -658,7 +663,7 @@ for region in "${regions[@]}"; do
 done
 (cd "$TREE" && "$PY" -E -s -B tools/configure.py "${regions[@]}" </dev/null) || die "tools/configure.py ${regions[*]} failed"
 
-export SOURCE_DATE_EPOCH=0
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 export XG_DEPS_CACHE="$CACHE"
 unset TARBALL SDL3_TARBALL || true
 # One build: the executable with both engines. The Enhanced engine's build is inside it, in enhanced/.
@@ -668,9 +673,9 @@ regionflag=()
 [ "$BOTH" = 1 ] && regionflag=(--both-releases)
 tables=()
 [ -n "$TABLES_OUT" ] && tables=(--write-tables)
-log "Windows dist build of the executable with both engines (SOURCE_DATE_EPOCH=0)${BUILDER:+, in the builder}"
-inbuilder env XG_WIN_BUILD="$(inpath "$BUILD")" XG_DEPS_CACHE="$(inpath "$CACHE")" SOURCE_DATE_EPOCH=0 \
-    bash "$(inpath "$TREE/tools/build_windows.sh")" "${regionflag[@]}" --dist "${tables[@]}" --engine both \
+log "Windows dist build of the executable with both engines (version ${TAG#v})${BUILDER:+, in the builder}"
+inbuilder env XG_WIN_BUILD="$(inpath "$BUILD")" XG_DEPS_CACHE="$(inpath "$CACHE")" \
+    bash "$(inpath "$TREE/tools/build_windows.sh")" "${regionflag[@]}" --dist --release "${TAG#v}" "${tables[@]}" --engine both \
     "$(inpath "$STAGE")" || die "tools/build_windows.sh --dist failed"
 # A build of one release, or the US build around the four parts (XG_BOTH_RELEASES): its executable holds the
 # Japanese release's two engines too, its stage their two state schemas, and its audit reads both discs' images.

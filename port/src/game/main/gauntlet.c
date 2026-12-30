@@ -37,9 +37,7 @@
 #include "pc_gameplay.h"
 
 extern u8 overlayStateSaveBlock[0x8000]; /* the save block (the PC's is 32 KB) */
-#if !VERSION_JP
 extern s32 savedPartyIsOnGear[3];
-#endif
 extern u8 battleConfigs[0x220];
 extern u8 requestedBattleConfig;
 extern u8 battleTransitionEffect;
@@ -58,9 +56,7 @@ enum { TRANSITION_SHATTER = 0, TRANSITION_WAVE = 2 };
 
 static GameState origin;
 static u8 originBlock[sizeof(overlayStateSaveBlock)];
-#if !VERSION_JP
 static s32 originOnGear[3];
-#endif
 static u8 originConfigs[sizeof(battleConfigs)];
 static u8 originConfig;
 static u8 originTransition;
@@ -148,9 +144,7 @@ void pcGauntletBattleSetup(void) {
         originTaken = 1;
         __builtin_memcpy(&origin, &gameState, sizeof(origin));
         __builtin_memcpy(originBlock, overlayStateSaveBlock, sizeof(originBlock));
-#if !VERSION_JP
         __builtin_memcpy(originOnGear, savedPartyIsOnGear, sizeof(originOnGear));
-#endif
         originTransition = battleTransitionEffect;
         originInitVar1 = battleInitVar1;
     }
@@ -304,9 +298,7 @@ void pcGauntletCarry(GameState* g, const GameState* now, s32 recovery, u32 knock
 
 static void restoreOrigin(void) {
     __builtin_memcpy(overlayStateSaveBlock, originBlock, sizeof(originBlock));
-#if !VERSION_JP
     __builtin_memcpy(savedPartyIsOnGear, originOnGear, sizeof(originOnGear));
-#endif
     battleTransitionEffect = originTransition;
     battleInitVar1 = originInitVar1;
 }

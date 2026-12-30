@@ -1,6 +1,7 @@
 /*
- * The start's two notes (system/startnotes.h): how to open the settings, at a new player's first three starts until
- * the menu was opened, and "Updated to ..." at the first start of a newer release; in no other run. Each start here
+ * The start's notes (system/startnotes.h): how to open the settings, at a new player's first three starts until
+ * the menu was opened, "Updated to ..." at the first start of a newer release, and what a chosen texture pack was
+ * switched on for (ui/packs.cpp); in no other run. Each start here
  * reads its settings.ini anew (settings.c is included whole for that), and the notes go to a list instead of the
  * corner.
  */
@@ -31,6 +32,12 @@ unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...)
 }
 void presentNoticeEnd(unsigned number) { ended = number; }
 int uiPlayerInput(void) { return input; }
+static struct { int given, resolution, asked; } pack;
+int uiPackGiveOnce(int* resolution) {
+    pack.asked++;
+    *resolution = pack.resolution;
+    return pack.given;
+}
 
 static char iniPath[1024], releasePath[1024];
 
@@ -247,6 +254,47 @@ static void updated(void) {
     EXPECT(said("F1: settings") && settingsGet("version_seen") == NULL);
 }
 
+/* A texture pack was switched on for more pictures, or Resolution raised for it: said after the update, each with
+ * the way back. */
+static void packSwitched(void) {
+    static const char on[] = "Your texture pack is now on for the pictures that were still on Original",
+                      raised[] = "Resolution is now 4x, so the pack shows";
+    copyOf("2026.12.25.1");
+    profile("menu_note=0\nversion_seen=2026.12.24.1\n");
+    pack.asked = 0;
+    pack.given = 1;
+    pack.resolution = 4;
+    start();
+    EXPECT(pack.asked == 1 && posts == 3 && strcmp(posted[0].text, "Updated to 2026.12.25.1") == 0);
+    EXPECT(strcmp(posted[1].text, on) == 0 && posted[1].seconds == 10 &&
+           strcmp(posted[1].why, "To change this: F1 > Display > Textures and art") == 0);
+    EXPECT(strcmp(posted[2].text, raised) == 0 && posted[2].seconds == 10 &&
+           strcmp(posted[2].why, "To change this: F1 > Display > Quality") == 0);
+    static const struct { int given, resolution; const char* text; } one[] = {{1, 0, on}, {0, 4, raised}, {0, 0, NULL}};
+    for (size_t i = 0; i < sizeof one / sizeof one[0]; i++) {
+        process();
+        pack.given = one[i].given;
+        pack.resolution = one[i].resolution;
+        startNotesBegin();
+        startNotesPost(1);
+        startNotesPicture();
+        EXPECT(one[i].text != NULL ? said(one[i].text) : posts == 0);
+    }
+    /* A script plays: switched on as for a player, nothing said. A state, an extra or an online session: not now. */
+    pack.asked = 0;
+    pack.given = 1;
+    setVar("XG_UI_SCRIPT", "1");
+    start();
+    EXPECT(pack.asked == 1 && posts == 0);
+    setVar("XG_UI_SCRIPT", NULL);
+    process();
+    startNotesBegin();
+    startNotesPost(0);
+    EXPECT(pack.asked == 1 && posts == 0);
+    pack.given = pack.resolution = 0;
+    copyOf(NULL);
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: startnotestest FOLDER\n");
@@ -263,6 +311,7 @@ int main(int argc, char** argv) {
     oldPlayer();
     otherRuns();
     updated();
+    packSwitched();
     if (failures) {
         fprintf(stderr, "startnotestest: %d of %d checks failed\n", failures, checks);
         return 1;

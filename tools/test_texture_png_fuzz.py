@@ -18,9 +18,9 @@ LeakSanitizer cannot run: ASAN_OPTIONS=detect_leaks=0); every other option is st
 
 1. Compiles port/src/gpu/test/texturepngfuzz.c, which includes the real
    texture_pack.c, and links it with the real texture.c, vram.c,
-   texture_beetle.c, texture_dump.c, pngfast.c, settings.c, engine.c and
-   cputime.c (the texture-pack tests' set in port/src/gpu/gpu.cmake) and the
-   host SDL3, by the host C compiler with -fsanitize=address,undefined
+   texture_beetle.c, texture_beetle_find.c, texture_dump.c, pngfast.c,
+   settings.c, engine.c and cputime.c (the texture-pack tests' set in
+   port/src/gpu/gpu.cmake) and the host SDL3, by the host C compiler with -fsanitize=address,undefined
    -fno-sanitize-recover=all, in a temporary directory under TMPDIR (removed
    afterwards). -Wl,--wrap counts (and forwards) SDL_IOFromFile, SDL_CloseIO,
    SDL_LoadPNG_IO, pngDecodeStored and pngDecodeStoredGray, so each case
@@ -59,7 +59,8 @@ import test_pngfast_fuzz as pngfast  # its sanitizer environment, compiler looku
 ROOT = pngfast.ROOT
 SRC = ROOT / "port/src"
 HARNESS = SRC / "gpu/test/texturepngfuzz.c"
-SOURCES = [SRC / "gpu" / n for n in ("texture.c", "vram.c", "texture_beetle.c", "texture_dump.c", "pngfast.c")] + \
+SOURCES = [SRC / "gpu" / n for n in ("texture.c", "vram.c", "texture_beetle.c", "texture_beetle_find.c",
+                                     "texture_dump.c", "pngfast.c")] + \
           [SRC / "system" / n for n in ("settings.c", "engine.c", "cputime.c")]
 REPRO_DIR = ROOT / "work/texturepngfuzz"
 WRAPPED = ["SDL_IOFromFile", "SDL_CloseIO", "SDL_LoadPNG_IO", "pngDecodeStored", "pngDecodeStoredGray"]

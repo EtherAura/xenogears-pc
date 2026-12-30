@@ -276,6 +276,12 @@ int textureUsePack(int kind) {
     if(PC_TEX_IS_PORTRAIT(k))return portraitClassUsesTexturePack(kind); /* portrait_set=texture-pack */
     return (appearance[k]<0 && packChosen()) || appearance[k]==5 || mixPack[k] || (k==PC_TEX_3D && appearance[k]==9); /* 3D Cel 8x: the field texture library; the legacy default only a chosen pack */
 }
+/* Whether some kind of picture is drawn from a pack. */
+int texturePacksDrawn(void) {
+    for(int k=0;k<PC_TEX_CLASSES;k++)
+        if((PC_TEX_IS_PORTRAIT(k) && portraitPackClassEnabled(k)) || (textureUsePack(k) && texturePackActive()))return 1;
+    return 0;
+}
 int textureUseSpriteCel(int kind) {
     load();return filterClass(kind)==PC_TEX_SPRITE && appearance[PC_TEX_SPRITE]==9;
 }

@@ -121,8 +121,8 @@ SHARED_DATA_DIR = "xg_shared_data.dir"  # the parts' one copy of what they share
 
 
 def is_shared_data(obj: str) -> bool:
-    """Whether a link map's input object is one of the shared-data object's (XG_BOTH_RELEASES: linked into the
-    executable once, outside every part): an object of CMake's xg_shared_data target."""
+    """Whether a link map's input object is one of the shared-data object's (linked into the executable once,
+    outside every part): an object of CMake's xg_shared_data target."""
     return SHARED_DATA_DIR in Path(obj).parts
 
 

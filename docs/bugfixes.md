@@ -7,9 +7,9 @@ game, on the US and Japanese discs. It is off by default: off, every one of
 them behaves as on the PlayStation. The **Boss camera fix** is a separate
 switch, on by default.
 
-Each bug was reproduced in the original game first, and each fix is written
-for the port; no patch from another project is applied. A fix marked US is a
-bug of the US release only.
+Each bug was reproduced first, in the original game or in its own code as the
+port runs it, and each fix is written for the port; no patch from another
+project is applied. A fix marked US or Japanese is a bug of that release only.
 
 ## Battles
 
@@ -29,6 +29,11 @@ bug of the US release only.
 - **The first Deus attack** (**Boss camera fix**). The battle could stall
   during one attack, its camera waiting for a move that never came. The
   pending move now finishes first. Only that encounter's camera changes.
+- **Back to the field after Call Gear** (Japanese). On a map where Gears can
+  walk, a battle begun on foot in which somebody called a Gear could end in a
+  freeze: the field waited for a step of the walk that the Gear doesn't have.
+  Where the party was walking as the battle began, about one in four froze.
+  With the fixes on, the field always comes back.
 
 ## Field
 

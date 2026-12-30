@@ -235,6 +235,7 @@ int uiAskCrash(void) { abort(); }
 void uiAchievementsInit(void) {}
 void achievementsStartup(void) {}
 void coresPinGameThread(void) {}
+void shaderWordsStart(void) {}
 void hwGameStart(void) {}
 void kernelMain(void) { abort(); }
 void gameStackRun(void (*entry)(void)) {

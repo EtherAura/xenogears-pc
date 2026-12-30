@@ -21,12 +21,14 @@ with a Narrow focus range. Lamp halos, leaf shadows, light shafts and Keep
 contrast are Medium. Particles stay Subtle. All four presets turn on
 **Battle focus**, set **Reflections** to **Medium** and **True blacks** to
 **Deep**, and leave your matte and film grain settings unchanged. They use
-the original artwork and movies.
+the original artwork and movies, except for pictures that a [pack](packs.md)
+draws already.
 
 If you haven’t set **Auto GPU limit**, applying one of these presets sets
 a 12 ms target on a dedicated GPU. Integrated graphics keep their 8 ms
-target. Auto can lower the internal resolution in demanding scenes.
-Your own limit, including Off, takes precedence.
+target. Your own limit, including Off, takes precedence. Auto can lower the
+internal resolution in demanding scenes. While a [pack](packs.md) is in use it
+stays at 2x or more, as long as the game keeps its speed.
 
 ## Widescreen
 
@@ -116,6 +118,35 @@ For MiSTer FPGA, which takes filters of its own instead, there are
 [video filters and shadow masks](../shader-presets/mister) that come near the
 same looks. A saved preset you made from one of the nine setups can go to MiSTer
 FPGA too: [its page](../shader-presets/mister) says how.
+
+## Pre-shader look
+
+In **F1 > Display > Pre-shader look** you can give field sprites larger
+pixels and leave text sharp. These effects run before shaders, so a CRT
+shader still goes on top. Under F1 > Display > Quality, set Resolution to
+at least 2x or turn on Steady 3D (subpixel).
+
+Set each effect for all ten parts at once under **All elements**, or
+separately for 3D environments & models, field and battle sprites, dialogue,
+menu and battle portraits, the HUD, battle HUD, battle icons and text.
+
+**Pixelate** uses the PS1's grid at 1x (PS1). The 2x (Hi-Bit) and 4x grids
+divide each PS1 pixel into 2×2 or 4×4 pixels. **Blur** works with or without
+Pixelate. Nearest (Crisp) adds no blur. For a softer picture, try Bilinear
+or either strength of Soft blur.
+
+With Pixelate on and Blur set to Nearest (Crisp) for 3D environments &
+models, **3D edge snap** fits diagonal edges to the grid too. It turns off
+Smooth edges (MSAA) while the grid is coarser than the current resolution.
+
+**PS1 colour** brings back 15-bit colour with the PS1's 4×4 dither pattern
+on shaded areas. Subtle mixes it in halfway. Authentic (RGB555 + dither)
+applies it in full.
+
+Everything here starts off, leaving the picture exactly as before. Faithful
+and the four Enhanced presets turn it all off again. The other built-in
+presets keep your choices. The first time you use an option, the game may
+pause for a few seconds.
 
 ## TV colour
 

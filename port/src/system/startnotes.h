@@ -2,12 +2,18 @@
 #define PORT_SYSTEM_STARTNOTES_H
 
 /*
- * Two of the start's notes in the corner (gpu.h presentNoticeInTurn), after its
+ * The start's last notes in the corner (gpu.h presentNoticeInTurn), after its
  * others (main.c notice...):
  *   "Updated to <version>"  at the first start of a release (release.h) newer
  *                           than all that were started before (settings.ini's
  *                           version_seen), and where to read what is new
  *                           (ui/updates.cpp's row What changed);
+ *   "Your texture pack is   once, where an older version left pictures on
+ *   now on for ..."         Original though a pack was chosen: they took it
+ *                           (uihooks.h uiPackGiveOnce; also in a run nobody
+ *                           sits at, without the note). For 10 s;
+ *   "Resolution is now 4x,  with it, or alone: a pack in use shows above 1x
+ *   so the pack shows"      only. For 10 s;
  *   "F1: settings"          how to open the settings, or the controller's or
  *                           the touch pad's way for a player who has one. For
  *                           8 s from the game's first picture on, at a new

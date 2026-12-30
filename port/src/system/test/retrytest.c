@@ -15,7 +15,9 @@ static int checks;
 #ifndef _WIN32
 GameState gameState;
 u8 overlayStateSaveBlock[0x8000];
-#if !VERSION_JP
+#if VERSION_JP
+extern s32 savedPartyIsOnGear[3]; /* retry.c's */
+#else
 s32 savedPartyIsOnGear[3];
 #endif
 u8 battleConfigs[0x220];
@@ -28,11 +30,9 @@ int pcGauntletState(void) { return gauntletState; }
 static void fill(int seed) {
     memset(&gameState, seed, sizeof(gameState));
     memset(overlayStateSaveBlock, seed + 1, sizeof(overlayStateSaveBlock));
-#if !VERSION_JP
     savedPartyIsOnGear[0] = seed + 2;
     savedPartyIsOnGear[1] = seed + 6;
     savedPartyIsOnGear[2] = seed + 8;
-#endif
     memset(battleConfigs, seed + 3, sizeof(battleConfigs));
     requestedBattleConfig = seed + 4;
     battleTransitionEffect = seed + 5;
@@ -47,11 +47,9 @@ static int same(int seed) {
     memset(block, seed + 1, sizeof(block));
     memset(configs, seed + 3, sizeof(configs));
     return !memcmp(&g, &gameState, sizeof(g)) && !memcmp(block, overlayStateSaveBlock, sizeof(block)) &&
-#if !VERSION_JP
            savedPartyIsOnGear[0] == seed + 2 &&
            savedPartyIsOnGear[1] == seed + 6 &&
            savedPartyIsOnGear[2] == seed + 8 &&
-#endif
            !memcmp(configs, battleConfigs, sizeof(configs)) && requestedBattleConfig == (u8)(seed + 4) &&
            battleTransitionEffect == (u8)(seed + 5) && battleInitVar1 == (seed & 1);
 }

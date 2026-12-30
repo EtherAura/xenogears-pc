@@ -598,8 +598,7 @@ static DecRes decodeFile(int w, int h, int indexed, int limit) {
     return r;
 }
 static void decDone(DecRes* r) {
-    free(r->dec.rgba);
-    free(r->dec.indices);
+    decodedFree(&r->dec); /* (a large picture's memory is not malloc's) */
     memset(&r->dec, 0, sizeof(r->dec));
 }
 

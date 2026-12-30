@@ -173,6 +173,12 @@ static int loaded(void) {
     return !texturePackPreloadPending();
 }
 
+/* The pack read again, its pictures decoded as their uploads come (1) or at their first draw (0). */
+static void reload(int ahead) {
+    settingsSet("beetle_pack_ahead", ahead ? "1" : "0");
+    texturePackReload();
+}
+
 static int testPaletteHold(void) {
     static uint16_t sheet[64 * 144] = {42}, hud[64 * 144] = {43}, colors[4][256];
     const uint8_t* const inks[] = {RED, GREEN, BLUE, GREEN};
@@ -184,7 +190,7 @@ static int testPaletteHold(void) {
         CHECK(png(path, 1024, 1152, inks[i], NULL, 0));
         load(0, 470 + i, 256, 1, colors[i]);
     }
-    texturePackReload();
+    reload(0);
     load(768, 0, 64, 144, sheet);
     load(896, 0, 64, 144, hud);
     TextureRequest fixed = {896 / 64 | 1 << 7, 473 << 6, 0, 0, 0, 8, 8, 0, 0};
@@ -247,6 +253,335 @@ static int testPaletteHold(void) {
     CHECK(!memcmp(sample.rgba, BLUE, 4) && !memcmp(sample.rgba + 4 * 4 * sample.scale, GREEN, 4));
     restorePicture(0);
     CHECK(texturePackSample(textureCacheGet(step), step, 0, &sample)); /* no live hold began in the photo */
+    reload(1);
+    return 0;
+}
+
+/* The pictures of an upload are decoded when it comes, not when they are first drawn: the first draw has them,
+ * without a decode on the game thread. */
+static int testAhead(const char* scratch) {
+    enum { MANY = 24 }; /* 153 MB: more than the smallest budget (128 MB) */
+    static uint16_t sheet[64 * 204], small[16 * 16], colors[MANY][256], few[16];
+    char pack[3000], path[3400];
+    snprintf(pack, sizeof(pack), "%s/beetle-ahead", scratch);
+    CHECK(SDL_CreateDirectory(pack));
+    fillRandom(sheet, 64 * 204, 1);
+    fillRandom(small, 16 * 16, 1);
+    fillRandom(few, 16, 1);
+    uint32_t big = beetleCrc(sheet, 64 * 204);
+    for (int i = 0; i < MANY; ++i) { /* one sheet in many colours: 6.4 MB each once decoded */
+        fillRandom(colors[i], 256, 1);
+        snprintf(path, sizeof(path), "%s/%x-%x.png", pack, big, beetleCrc(colors[i], 256));
+        CHECK(png(path, 1024, 1632, i & 1 ? GREEN : RED, NULL, 0));
+    }
+    snprintf(path, sizeof(path), "%s/%x-%x.png", pack, beetleCrc(small, 256), beetleCrc(few, 16));
+    CHECK(png(path, 256, 64, BLUE, NULL, 0));
+    settingsSet("beetle_pack", pack);
+
+    TextureRequest screen = {960 / 64 | 1 << 7, 490 << 6, 0, 16, 84, 32, 24, 0, 0};
+    TextureRequest icon = {(uint16_t)(768 / 64), 489 << 6, 0, 0, 0, 64, 16, 0, 0};
+    TextureSample sample;
+    TexturePackStats st;
+    BeetlePackStats bs;
+    reload(1);
+    vblank = 1000;
+    load(960, 52, 64, 204, sheet);
+    load(768, 0, 16, 16, small);
+    load(0, 490, 256, 1, colors[0]);
+    load(0, 489, 16, 1, few);
+    CHECK(loaded());
+    texturePackBeetleStats(&bs);
+    CHECK(bs.ahead == MANY + 1 && bs.aheadReady == 0);
+    for (int i = 0; i < MANY; ++i) { /* each colour's first draw */
+        load(0, 490, 256, 1, colors[i]);
+        ++vblank;
+        CHECK(texturePackSample(textureCacheGet(screen), screen, 0, &sample));
+        CHECK(!memcmp(sample.rgba, i & 1 ? GREEN : RED, 4));
+    }
+    CHECK(texturePackSample(textureCacheGet(icon), icon, 0, &sample) && !memcmp(sample.rgba, BLUE, 4));
+    texturePackStats(&st);
+    texturePackBeetleStats(&bs);
+    CHECK(!st.gameThreadLoads && !st.pageNative && bs.aheadReady == MANY + 1 && !bs.aheadLate && !bs.aheadLeft);
+    /* The upload again: nothing is decoded twice. */
+    load(960, 52, 64, 204, sheet);
+    CHECK(loaded());
+    texturePackBeetleStats(&bs);
+    CHECK(bs.loads == MANY + 1);
+
+    /* Drawn at once, a small picture is decoded there as without the queue: never the original first. */
+    for (int i = 0; i < 20; ++i) {
+        reload(1);
+        load(768, 0, 16, 16, small);
+        CHECK(texturePackSample(textureCacheGet(icon), icon, 0, &sample) && !memcmp(sample.rgba, BLUE, 4));
+        CHECK(loaded());
+        texturePackBeetleStats(&bs);
+        CHECK(bs.loads == 1);
+    }
+    /* A big one drawn at once is decoded once, whichever queue it was in. */
+    for (int i = 0; i < 4; ++i) {
+        reload(1);
+        load(960, 52, 64, 204, sheet);
+        vblank += 100;
+        SDL_DelayNS((uint64_t)i * 1000000);
+        (void)texturePackBeetleGeneration();
+        (void)texturePackSample(textureCacheGet(screen), screen, 0, &sample);
+        CHECK(loaded());
+        vblank += 10;
+        CHECK(texturePackSample(textureCacheGet(screen), screen, 0, &sample) && !memcmp(sample.rgba, GREEN, 4));
+        texturePackBeetleStats(&bs);
+        CHECK(bs.loads == MANY);
+    }
+
+    /* More than the cache's budget holds: some are left for their draw, but not the colours that have come. */
+    int left = -1;
+    settingsSet("beetle_pack_cache_mb", "64");
+    for (int run = 0; run < 2; ++run) {
+        reload(1);
+        vblank += 10000;
+        if (run) load(0, 490, 256, 1, colors[left]);
+        load(960, 52, 64, 204, sheet);
+        CHECK(loaded());
+        texturePackBeetleStats(&bs);
+        texturePackStats(&st);
+        CHECK(bs.ahead + bs.aheadLeft == MANY && bs.aheadLeft > 0 && st.bytes <= 128u << 20 && !st.evictions);
+        for (int i = 0; !run && i < MANY && left < 0; ++i) { /* one the first run left out */
+            load(0, 490, 256, 1, colors[i]);
+            (void)texturePackSample(textureCacheGet(screen), screen, 0, &sample);
+            texturePackStats(&st);
+            if (st.pageNative) left = i;
+        }
+        CHECK(left >= 0);
+    }
+    CHECK(texturePackSample(textureCacheGet(screen), screen, 0, &sample));
+    texturePackStats(&st);
+    CHECK(!st.gameThreadLoads && !st.pageNative);
+    /* All of them drawn, twice over: those thrown out for the others are read again, and counted. */
+    texturePackBeetleStats(&bs);
+    CHECK(!bs.again);
+    for (int i = 0; i < 2 * MANY; ++i) {
+        load(0, 490, 256, 1, colors[i % MANY]);
+        vblank += 10;
+        (void)texturePackSample(textureCacheGet(screen), screen, 0, &sample);
+        CHECK(loaded());
+    }
+    texturePackStats(&st);
+    texturePackBeetleStats(&bs);
+    CHECK(bs.again >= MANY && bs.loads == MANY + bs.again && st.evictions >= bs.again && st.bytes <= 128u << 20);
+    settingsUnset("beetle_pack_cache_mb");
+    return 0;
+}
+
+/* Most of a battle sheet is empty. Its empty rows take no memory, and a picture counts with all its pixels only
+ * until it is decoded: many more pictures than the budget's pixels fit are all ready for their first draw. */
+static int testEmptyRows(const char* scratch) {
+    enum { MANY = 40, FIRST = 200, LAST = 400 }; /* 267 MB of pixels, 33 MB in the rows that show something */
+    static uint16_t sheet[64 * 204], colors[MANY][256];
+    static uint32_t px[1632][1024];
+    char pack[3000], path[3400];
+    snprintf(pack, sizeof(pack), "%s/beetle-empty", scratch);
+    CHECK(SDL_CreateDirectory(pack));
+    fillRandom(sheet, 64 * 204, 1);
+    uint32_t big = beetleCrc(sheet, 64 * 204);
+    for (int i = 0; i < MANY; ++i) {
+        uint8_t shown[4] = {(uint8_t)(i * 5), 7, 9, 255};
+        const uint8_t clear[4] = {255, 0, 255, 0};
+        for (int y = 0; y < 1632; ++y)
+            for (int x = 0; x < 1024; ++x) memcpy(&px[y][x], y >= FIRST && y < LAST && x >= y ? shown : clear, 4);
+        fillRandom(colors[i], 256, 1);
+        snprintf(path, sizeof(path), "%s/%x-%x.png", pack, big, beetleCrc(colors[i], 256));
+        CHECK(packPngAt(path, 1024, 1632, (uint8_t*)px));
+    }
+    settingsSet("beetle_pack", pack);
+    settingsSet("beetle_pack_cache_mb", "64"); /* the smallest: 128 MB */
+    TextureRequest screen = {960 / 64 | 1 << 7, 490 << 6, 0, 0, 52, 128, 204, 0, 0};
+    TextureSample sample;
+    TexturePackStats st;
+    BeetlePackStats bs;
+    reload(1);
+    vblank += 10000;
+    load(960, 52, 64, 204, sheet);
+    CHECK(loaded());
+    texturePackBeetleStats(&bs);
+    texturePackStats(&st);
+    CHECK(bs.ahead == MANY && bs.aheadLeft > 0 && !st.evictions && st.bytes < 40u << 20);
+    for (int round = 0; round < 2; ++round)
+        for (int i = 0; i < MANY; ++i) {
+            load(0, 490, 256, 1, colors[i]);
+            ++vblank;
+            CHECK(texturePackSample(textureCacheGet(screen), screen, 0, &sample) && sample.scale == 8);
+            const uint8_t *in = sample.rgba + ((size_t)300 * 1024 + 300) * 4, *left = in - 4;
+            CHECK(in[0] == i * 5 && in[1] == 7 && in[2] == 9 && in[3] == 255 && left[3] == 0);
+            CHECK(!sample.rgba[3] && !sample.rgba[((size_t)FIRST * 1024 - 1) * 4 + 3] &&
+                  !sample.rgba[((size_t)LAST * 1024 + 1023) * 4 + 3] && !sample.rgba[((size_t)1631 * 1024 + 1023) * 4 + 3]);
+        }
+    texturePackStats(&st);
+    texturePackBeetleStats(&bs);
+    CHECK(!st.gameThreadLoads && !st.pageNative && !st.evictions && bs.loads == MANY && !bs.again);
+
+    /* An upload that VRAM no longer needs by the time there is room is not taken up again. */
+    reload(1);
+    load(960, 52, 64, 204, sheet);
+    do {
+        (void)texturePackPreloadPending();
+        texturePackBeetleStats(&bs);
+    } while (!bs.aheadLeft); /* (the first are on their way) */
+    vblank += 10000;
+    CHECK(loaded());
+    texturePackBeetleStats(&bs);
+    CHECK(bs.ahead > 0 && bs.ahead < MANY);
+    settingsUnset("beetle_pack_cache_mb");
+    return 0;
+}
+
+/* VRAM as a state load puts it back: nobody saw it arrive. */
+static void put(int x, int y, int w, int h, const uint16_t* src) {
+    for (int j = 0; j < h; ++j) memcpy(&vramShadow[y + j][x], src + (size_t)j * (size_t)w, (size_t)w * 2);
+}
+static void stateLoaded(void) {
+    textureCacheReset();
+    beetleTrackStateLoaded();
+}
+
+/* After a state load, and with a pack chosen in the middle of play, the pack's pictures that VRAM already
+ * holds are found by their content. */
+static int testFound(const char* scratch) {
+    static uint16_t a[16 * 48], b[24 * 40], plain[8 * 8], palette[16], other[16], newer[16 * 48], keep[32 * 64];
+    char pack[3000], path[3400];
+    snprintf(pack, sizeof(pack), "%s/beetle-found", scratch);
+    CHECK(SDL_CreateDirectory(pack));
+    fillRandom(a, SDL_arraysize(a), 1);
+    fillRandom(b, SDL_arraysize(b), 1);
+    fillRandom(newer, SDL_arraysize(newer), 1);
+    fillRandom(palette, 16, 1);
+    fillRandom(other, 16, 1);
+    uint32_t p = beetleCrc(palette, 16);
+    snprintf(path, sizeof(path), "%s/%x-%x.png", pack, beetleCrc(a, SDL_arraysize(a)), p); /* 64x48 at 4x */
+    CHECK(png(path, 256, 192, RED, NULL, 0));
+    snprintf(path, sizeof(path), "%s/%x-%x.png", pack, beetleCrc(newer, SDL_arraysize(newer)), p);
+    CHECK(png(path, 256, 192, GREEN, NULL, 0));
+    snprintf(path, sizeof(path), "%s/%x-0.png", pack, beetleCrc(b, SDL_arraysize(b))); /* 24x40 at 15 bits, 2x */
+    CHECK(png(path, 48, 80, BLUE, NULL, 0));
+    /* (VRAM is full of it) */
+    snprintf(path, sizeof(path), "%s/%x-%x.png", pack, beetleCrc(plain, SDL_arraysize(plain)), p);
+    CHECK(png(path, 32, 8, GREEN, NULL, 0));
+
+    /* the names a draw at (x, y) needs: CLUT row 400 */
+    TextureRequest at = {(uint16_t)(704 / 64), 400 << 6, 0, 4, 0, 32, 32, 0, 0};       /* a at (705, 7) */
+    TextureRequest copied = {(uint16_t)(832 / 64), 400 << 6, 0, 0, 0, 64, 48, 0, 0};   /* and copied */
+    TextureRequest direct = {(uint16_t)(640 / 64 | 2 << 7), 0, 0, 3, 100, 24, 40, 0, 0}; /* b at (643, 100) */
+    TextureRequest written = {(uint16_t)(768 / 64), 400 << 6, 0, 0, 0, 64, 48, 0, 0};
+    TextureSample s;
+    BeetleStats stats;
+    uint32_t crc;
+    int ux, uy;
+    at.v = 7;
+
+    texturePackBeetleSetRoot("");
+    vramReset();
+    texturePackBeetleSetRoot(pack);
+    CHECK(!beetleFindPending()); /* VRAM was empty: nothing to look for */
+    beetleStats(&stats);
+    uint64_t found = stats.found, searches = stats.searches;
+    put(705, 7, 16, 48, a);
+    put(643, 100, 24, 40, b);
+    put(768, 0, 16, 48, a);
+    put(0, 400, 16, 1, palette);
+    put(16, 400, 16, 1, other);
+    stateLoaded();
+    CHECK(!owner(710, 20, &crc, &ux, &uy)); /* nobody saw it arrive */
+    /* the game goes on before the search is done: a copy, a new upload over one of them, an area put aside */
+    move(705, 7, 832, 0, 16, 48);
+    load(768, 0, 16, 48, newer);
+    uint16_t* aside = malloc(16 * 48 * 2);
+    CHECK(aside);
+    store(705, 7, 16, 48, aside);
+    /* (its palette is the state's) */
+    CHECK(texturePackSample(textureCacheGet(written), written, 0, &s) && s.rgba[1] == 255);
+    CHECK(loaded());
+    CHECK(owner(710, 20, &crc, &ux, &uy) && crc == beetleCrc(a, SDL_arraysize(a)) && ux == 5 && uy == 13);
+    CHECK(owner(833, 2, &crc, &ux, &uy) && crc == beetleCrc(a, SDL_arraysize(a)) && ux == 1 && uy == 2);
+    CHECK(owner(769, 2, &crc, &ux, &uy) && crc == beetleCrc(newer, SDL_arraysize(newer)) && ux == 1 && uy == 2);
+    CHECK(owner(643, 100, &crc, &ux, &uy) && crc == beetleCrc(b, SDL_arraysize(b)) && !ux && !uy);
+    CHECK(!owner(300, 300, &crc, &ux, &uy)); /* a plain area is no picture */
+    CHECK(texturePackSample(textureCacheGet(at), at, 0, &s) && s.scale == 4 && s.rgba[0] == 255 && s.v == 7);
+    CHECK(texturePackSample(textureCacheGet(copied), copied, 0, &s) && s.rgba[0] == 255);
+    CHECK(texturePackSample(textureCacheGet(direct), direct, 0, &s) && s.scale == 2 && s.rgba[2] == 255);
+    CHECK(texturePackSample(textureCacheGet(written), written, 0, &s) && s.rgba[1] == 255);
+    beetleStats(&stats);
+    CHECK(stats.found == found + 2 && stats.searches == searches + 1);
+    /* what the game had put aside comes back under its name */
+    fill(705, 7, 16, 48);
+    CHECK(!owner(710, 20, &crc, &ux, &uy));
+    load(705, 7, 16, 48, aside);
+    free(aside);
+    CHECK(owner(710, 20, &crc, &ux, &uy) && crc == beetleCrc(a, SDL_arraysize(a)) && ux == 5 && uy == 13);
+
+    /* Drawn over since it came: not that picture any more, unlike the one beside it. */
+    put(576, 256, 16, 48, a);
+    vramShadow[270][580] ^= 1;
+    put(592, 256, 16, 48, a);
+    stateLoaded();
+    CHECK(loaded());
+    CHECK(!owner(577, 257, &crc, &ux, &uy));
+    CHECK(owner(593, 257, &crc, &ux, &uy) && crc == beetleCrc(a, SDL_arraysize(a)) && ux == 1 && uy == 1);
+
+    /* Load after load (rewind): one search, for the last; nothing piles up. */
+    beetleStats(&stats);
+    searches = stats.searches;
+    int slots = stats.slots;
+    for (int i = 0; i < 200; ++i) {
+        fillRandom(keep, SDL_arraysize(keep), 0);
+        put(320, 0, 32, 64, keep);
+        put(705, 7, 16, 48, i & 1 ? a : newer);
+        stateLoaded();
+        (void)texturePackSample(textureCacheGet(copied), copied, 0, &s);
+    }
+    beetleStats(&stats);
+    CHECK(stats.slots <= slots + 2);
+    CHECK(loaded());
+    beetleStats(&stats);
+    CHECK(stats.searches <= searches + 2);
+    CHECK(owner(710, 20, &crc, &ux, &uy) && crc == beetleCrc(a, SDL_arraysize(a)));
+    CHECK(texturePackSample(textureCacheGet(at), at, 0, &s) && s.rgba[0] == 255);
+
+    /* The pack off, and chosen again in the middle of play: the same. */
+    texturePackBeetleSetRoot("");
+    CHECK(!beetleFindPending());
+    vramReset();
+    load(705, 7, 16, 48, a);
+    load(0, 400, 16, 1, palette);
+    texturePackBeetleSetRoot(pack);
+    CHECK(loaded());
+    CHECK(texturePackSample(textureCacheGet(at), at, 0, &s) && s.rgba[0] == 255);
+    /* Closed while it looks. */
+    put(643, 100, 24, 40, b);
+    stateLoaded();
+    (void)beetleFindPending();
+    texturePackBeetleSetRoot("");
+    CHECK(!beetleFindPending() && !beetleTrackEnabled());
+    texturePackBeetleSetRoot(pack);
+    return 0;
+}
+
+/* The folder of a pack's files, also when the one it was unpacked into is given. */
+static int testFolder(const char* scratch) {
+    char outer[3000], path[3400], inner[3400], got[3400];
+    snprintf(outer, sizeof(outer), "%s/unpacked", scratch);
+    snprintf(path, sizeof(path), "%s/notes", outer);
+    CHECK(SDL_CreateDirectory(path) && !texturePackBeetleIn(outer, got, sizeof(got)));
+    snprintf(path, sizeof(path), "%s/notes/read-me.png", outer);
+    CHECK(png(path, 8, 8, RED, NULL, 0) && !texturePackBeetleIn(outer, got, sizeof(got))); /* (no upload's name) */
+    for (int i = 0; i < 2; ++i) { /* the first by name, whichever was there first */
+        snprintf(inner, sizeof(inner), "%s/[%s] game-texture-replacements", outer, i ? "a" : "b");
+        snprintf(path, sizeof(path), "%s/1a2b3c-4d5e6f.png", inner);
+        CHECK(SDL_CreateDirectory(inner) && png(path, 8, 8, RED, NULL, 0));
+        CHECK(texturePackBeetleIn(outer, got, sizeof(got)) && !strcmp(got, inner));
+        CHECK(texturePackBeetleIn(inner, got, sizeof(got)) && !strcmp(got, inner));
+    }
+    CHECK(!texturePackBeetleIn(outer, got, strlen(inner)) && !texturePackBeetleIn("", got, sizeof(got)));
+    snprintf(path, sizeof(path), "%s/1a2b3c-4d5e6f.png", outer);
+    CHECK(png(path, 8, 8, RED, NULL, 0));
+    CHECK(texturePackBeetleIn(outer, got, sizeof(got)) && !strcmp(got, outer)); /* its own files come first */
     return 0;
 }
 
@@ -382,6 +717,7 @@ int main(int argc, char** argv) {
         beetleTrackStateLoaded();
         CHECK(!owner(514, 257, &crc, &ux, &uy));
         CHECK(owner(515, 257, &crc, &ux, &uy) && ux == 3 && uy == 1);
+        beetleTrackReset(); /* (and no more what the state's VRAM held) */
     }
 
     /* Palettes: named by the entries their owning uploads sent; 'missing' when any entry is unowned. */
@@ -476,7 +812,7 @@ int main(int argc, char** argv) {
         CHECK(named(path, sizeof(path), "%x-%x.png", bigCrc, p256));
         /* 1024x1632 (128x204 8-bit at 8x = 1.67M pixels, < 20 KB compressed PNG on disk). */
         CHECK(png(path, 1024, 1632, GREEN, NULL, 0));
-        texturePackReload();
+        reload(0);
         load(0, 481, 512, 1, Pw);
         load(960, 52, 64, 204, Big);
         uint16_t clut256 = (uint16_t)(481 << 6 | 16);
@@ -536,6 +872,10 @@ int main(int argc, char** argv) {
         CHECK(s.rgba[(1 * 64 + 12) * 4 + 2] == 255);                   /* beside it: T10's image */
     }
     if (testPaletteHold()) return 1;
+    if (testAhead(argv[1]) || testEmptyRows(argv[1]) || testFound(argv[1]) || testFolder(argv[1])) return 1;
+    settingsSet("beetle_pack", dir);
+    reload(1);
+    load(0, 480, 16, 1, P1);
     /* Precedence: the user's texture pack first (beetle_pack_order=ours), or the Beetle pack. */
     {
         char root[3200];

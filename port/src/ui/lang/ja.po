@@ -4218,6 +4218,11 @@ msgstr "ブックマーク"
 msgid "Cannot save this folder name."
 msgstr "このフォルダ名は保存できません。"
 
+#: port/src/ui/sections.cpp
+msgid ""
+"This folder is a Beetle PSX pack. It is now set in the Beetle PSX pack row."
+msgstr "これは Beetle PSX パックのフォルダです。「Beetle PSX パック」の行に設定しました。"
+
 #: port/src/extras/shell.cpp port/src/extras/tablesview.cpp
 msgid "Export folder"
 msgstr "書き出しフォルダ"
@@ -9069,13 +9074,14 @@ msgstr "強化版(ノーマル)"
 #: port/src/ui/options.cpp
 msgid ""
 "Normal difficulty. 16:9 widescreen with expanded vertical framing, Auto "
-"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
-"free and battle cameras, first-person look, Speedup, bug fixes, battle "
-"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
-"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
-"battles. Enemy HP appears after you beat that type."
+"resolution, 4x MSAA, CRT colours, original artwork (a pack in use stays), "
+"60 Hz, HD-2D effects, free and battle cameras, first-person look, Speedup, "
+"bug fixes, battle retry and rewind. Random encounter rate is 25%. Random "
+"battles give 4x EXP and gold. Story rewards stay the same. Deathblow "
+"practice is 4x in all battles. Enemy HP appears after you beat that type."
 msgstr ""
-"難易度ノーマル。縦の表示範囲を広げた 16:9 ワイド、解像度は自動、4x MSAA、ブラウン管テレビの色、オリジナルの画像、60 Hz、HD-2D "
+"難易度ノーマル。縦の表示範囲を広げた 16:9 ワイド、解像度は自動、4x "
+"MSAA、ブラウン管テレビの色、オリジナルの画像(使用中のパックはそのまま)、60 Hz、HD-2D "
 "のエフェクト、自由カメラと戦闘カメラ、ファーストパーソン視点、高速化、不具合修正、負けたらやり直し、巻きもどし。エンカウント率は 25% "
 "です。ランダムバトルの経験値とゴールドは 4 倍で、ストーリーバトルの報酬は変わりません。どのバトルでも必殺技の習得は 4 "
 "倍速です。一度倒した種類の敵だけ HP が表示されます。"
@@ -9087,13 +9093,14 @@ msgstr "強化版(ハード)"
 #: port/src/ui/options.cpp
 msgid ""
 "Hard difficulty. 16:9 widescreen with expanded vertical framing, Auto "
-"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
-"free and battle cameras, first-person look, Speedup, bug fixes, battle "
-"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
-"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
-"battles. Enemy HP appears after you beat that type."
+"resolution, 4x MSAA, CRT colours, original artwork (a pack in use stays), "
+"60 Hz, HD-2D effects, free and battle cameras, first-person look, Speedup, "
+"bug fixes, battle retry and rewind. Random encounter rate is 25%. Random "
+"battles give 4x EXP and gold. Story rewards stay the same. Deathblow "
+"practice is 4x in all battles. Enemy HP appears after you beat that type."
 msgstr ""
-"難易度ハード。縦の表示範囲を広げた 16:9 ワイド、解像度は自動、4x MSAA、ブラウン管テレビの色、オリジナルの画像、60 Hz、HD-2D "
+"難易度ハード。縦の表示範囲を広げた 16:9 ワイド、解像度は自動、4x "
+"MSAA、ブラウン管テレビの色、オリジナルの画像(使用中のパックはそのまま)、60 Hz、HD-2D "
 "のエフェクト、自由カメラと戦闘カメラ、ファーストパーソン視点、高速化、不具合修正、負けたらやり直し、巻きもどし。エンカウント率は 25% "
 "です。ランダムバトルの経験値とゴールドは 4 倍で、ストーリーバトルの報酬は変わりません。どのバトルでも必殺技の習得は 4 "
 "倍速です。一度倒した種類の敵だけ HP が表示されます。"
@@ -10945,13 +10952,13 @@ msgstr "前回の再読み込みから: PNG の読み込み %llu 件、見つか
 msgid ""
 "A Beetle PSX HW replacement folder (<game>-texture-replacements, its "
 "<upload>-<palette>.png files). It applies where Display > Textures and art "
-"uses the texture pack (portraits: their Texture pack choice). Textures "
-"already in VRAM when it is chosen show it once the game loads them again."
+"uses the texture pack (portraits: their Texture pack choice). If no picture "
+"uses a pack yet, choosing this folder gives it to every one that shows the "
+"original."
 msgstr ""
 "Beetle PSX HW 用の差し替えフォルダです(<game>-texture-replacements、その中の "
 "<upload>-<palette>.png ファイル)。「画面 > "
-"テクスチャと画像」でテクスチャパックを使うところに適用されます(顔グラフィックは「テクスチャパック」を選んだとき)。選んだときにすでに VRAM "
-"にあるテクスチャは、ゲームが読み込み直すと差し替わります。"
+"テクスチャと画像」でテクスチャパックを使うところに適用されます(顔グラフィックは「テクスチャパック」を選んだとき)。まだどの絵もパックを使っていなければ、このフォルダを選ぶと、オリジナルを表示しているすべての絵に使われます。"
 
 #: port/src/ui/sections.cpp
 msgid "HUD packs"
@@ -14887,6 +14894,10 @@ msgid "In Lahan, a character appears only after reaching the door."
 msgstr "ラハン村で、キャラクターがドアの前に来てから画面に表示されるようになります。"
 
 #: port/src/ui/sections.cpp
+msgid "After a battle in which somebody used Call Gear, the game no longer freezes on the way back to the field."
+msgstr "バトルでだれかがギアを呼んだあと、フィールドに戻るときにゲームが止まることがなくなります。"
+
+#: port/src/ui/sections.cpp
 msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
 "Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
@@ -16772,6 +16783,10 @@ msgid "Found, not shown: no picture uses it yet."
 msgstr "見つかりましたが、表示されていません: まだどの絵にも使われていません。"
 
 #: port/src/ui/packs.cpp
+msgid "Not used for: %s."
+msgstr "使われていない絵: %s。"
+
+#: port/src/ui/packs.cpp
 msgid "Found, used for: %s."
 msgstr "見つかりました。使用先: %s。"
 
@@ -17172,8 +17187,10 @@ msgid "The Original engine with every extra off."
 msgstr "追加機能をすべてオフにしたオリジナルエンジンです。"
 
 #: port/src/ui/options.cpp
-msgid "The PlayStation's picture, with a CRT television's colours."
-msgstr "PlayStation 本来の絵に、ブラウン管テレビの色合いを加えます。"
+msgid ""
+"The PlayStation's picture, with a CRT television's colours. A texture pack "
+"no longer shows."
+msgstr "PlayStation 本来の絵に、ブラウン管テレビの色合いを加えます。テクスチャパックは表示されなくなります。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -17450,6 +17467,24 @@ msgstr "変更点"
 #: port/src/system/startnotes.c
 msgid "What changed: F1 > System > Engine and updates"
 msgstr "変更点: F1 > システム > エンジンとアップデート"
+
+#: port/src/system/startnotes.c
+msgid "To change this: F1 > Display > Textures and art"
+msgstr "変更するには: F1 > 画面 > テクスチャと画像"
+
+#: port/src/system/startnotes.c port/src/ui/packs.cpp
+msgid "To change this: F1 > Display > Quality"
+msgstr "変更するには: F1 > 画面 > 画質"
+
+#: port/src/system/startnotes.c port/src/ui/packs.cpp
+#, c-format
+msgid "Resolution is now %dx, so the pack shows"
+msgstr "パックが表示されるように、解像度を %d 倍にしました"
+
+#: port/src/system/startnotes.c
+msgid ""
+"Your texture pack is now on for the pictures that were still on Original"
+msgstr "まだオリジナルのままだった絵に、テクスチャパックを使うようにしました"
 
 #: port/src/ui/options.cpp
 #: port/src/ui/sections.cpp

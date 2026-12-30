@@ -192,6 +192,8 @@ typedef struct {
     int rendering; /* GVK_COMPAT_CORE, _KHR (VK_KHR_dynamic_rendering) or _EMULATED */
     int spirv13;   /* shader modules said in SPIR-V 1.3 (spirv_compat.c) */
     int terminate; /* no demotion to a helper invocation: each discard ends the invocation (spvCompatTerminate) */
+    int noR16ui;   /* no R16_UINT storage images / extended formats: r16ui -> r32ui (spvCompatNoR16ui) */
+    uint32_t sampledReadonlyMask; /* set-0 readonly storage image bindings rewritten to sampled images (<=4 limit) */
 } GvkCompatPaths;
 /* The device made (before its functions are loaded) and how it takes them: 0 when the driver lacks a function
  * its extensions promise. All CORE, no SPIR-V 1.3 and the demotion: nothing is wrapped. */
@@ -312,6 +314,7 @@ typedef struct {
     HostBuffer staging;
     HostBuffer spans;
     VkDescriptorSet set, wideTailSet; /* same inputs, second part of the wide canvas as the draw target */
+    VkDescriptorSet drawSet, drawWideTailSet; /* storage-image draw/resolve set when storageLimit4 (else aliases set/wideTailSet) */
     size_t vertexUsed;
     size_t stagingUsed;
     size_t spanUsed;
@@ -582,7 +585,13 @@ typedef struct {
     size_t hiReadbackBytes;
 
     VkDescriptorSetLayout setLayout;
+    VkDescriptorSetLayout drawSetLayout;   /* when storageLimit4: bindings 0,2,3,4 as storage images for draw/resolve */
+    VkDescriptorSetLayout emptySetLayout;  /* when storageLimit4: empty set 1 placeholder for drawPipelineLayout */
     VkPipelineLayout pipelineLayout;
+    VkPipelineLayout drawPipelineLayout;   /* draw.frag / orderedDraw / orderedWide (aliases pipelineLayout normally) */
+    int vram32;        /* 1x VRAM/wide/scratch backed by VK_FORMAT_R32_UINT (no R16_UINT storage images) */
+    int storageLimit4; /* maxPerStageDescriptorStorageImages < 8: <=4 storage images per stage */
+    int splitDefault;  /* GPU_ORDERING_AUTO defaults to exact split batches (Adreno 5xx Vulkan 1.1) */
     VkDescriptorPool descriptorPool;
     VkPipeline drawPipeline;
     VkPipeline presentPipeline;
@@ -878,6 +887,7 @@ typedef struct {
     /* XG_VK_FAIL's steps (VK_FAIL_*), read once at gvkInit: their refusal acted out. */
     unsigned failTest;
     int hiPreDraw;      /* current hi-res draw/replay pass needs preShaderLook=true pipelines */
+    int shaderWords;    /* the compiled shaders are there to be made (gvkInit, spv_pack.h) */
 } GvkState;
 extern GvkState vk; /* vk.c */
 

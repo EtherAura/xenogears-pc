@@ -2009,19 +2009,45 @@ add_custom_command(OUTPUT "${XG_L10N_HEADER}"
 add_custom_target(ui_l10n DEPENDS "${XG_L10N_HEADER}")
 set_property(SOURCE src/ui/l10n.cpp src/shared/l10n_shared.cpp
     APPEND PROPERTY OBJECT_DEPENDS "${XG_L10N_HEADER}")
-# XG_SHARED_DATA (with XG_BOTH_RELEASES): what every part would otherwise hold its own copy of, the compiled
-# shaders (tools/spv_header.py) and the interface's catalogs (tools/l10n.py embed), kept once. The parts'
-# platform and menu only declare them; xg_shared_data defines them, linked into the executable once, outside
-# the parts (and into a part's own executable, which links alone).
-if(XG_BOTH_RELEASES)
+# XG_SHARED_DATA (in every executable made of parts, XG_ENGINE_PART): what every part would otherwise hold its
+# own copy of, the compiled shaders (tools/spv_header.py) and the interface's catalogs (tools/l10n.py embed),
+# kept once. The parts' platform and menu only declare them; xg_shared_data defines them, linked into the
+# executable once, outside the parts (and into a part's own executable, which links alone).
+# In an Android app, which carries a game library for each release and engine, the shaders alone are kept once,
+# in a library of their own (xgshaders, below). Without debug information, which would name the build folder:
+# each game library's build makes the same file (tools/build_android.sh compares them and packs one).
+# XG_PACK_SHADERS: that one copy of the shaders is packed (tools/spv_pack.py), a twentieth of its size, and the
+# engine that runs unpacks it at its start (src/gpu/spv_pack.c). Off, it lies in the program as it is: the default
+# for Windows, where virus scanners suspect a program that unpacks itself. The gates build both ways (tools/gates.sh).
+set(xg_pack_shaders ON)
+if(WIN32)
+    set(xg_pack_shaders OFF)
+endif()
+option(XG_PACK_SHADERS "the shaders kept once are packed, and unpacked at the start" ${xg_pack_shaders})
+if(XG_ENGINE_PART OR ANDROID)
     target_compile_definitions(platform PRIVATE XG_SHARED_DATA=1)
-    target_compile_definitions(ui PRIVATE XG_SHARED_DATA=1)
     # (port/src/shared: no source glob takes it into platform or ui, whose parts must not hold it)
-    add_library(xg_shared_data OBJECT src/shared/spv_shared.c src/shared/l10n_shared.cpp)
-    target_include_directories(xg_shared_data PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/ui" "${XG_GPU_SHADER_OUT}"
-        "${CMAKE_BINARY_DIR}/gen")
+    add_library(xg_shared_data OBJECT src/shared/spv_shared.c)
+    target_include_directories(xg_shared_data PRIVATE "${XG_GPU_SHADER_OUT}")
     target_compile_options(xg_shared_data PRIVATE ${XG_PIC_OPTIONS})
-    add_dependencies(xg_shared_data gpu_shaders ui_l10n)
+    add_dependencies(platform gpu_shader_words)
+    add_dependencies(xg_shared_data gpu_shader_words)
+    set_property(SOURCE src/gpu/vk.c src/gpu/vk_present.c src/gpu/vk_scene.c src/gpu/spv_pack.c
+        src/shared/spv_shared.c APPEND PROPERTY OBJECT_DEPENDS "${XG_GPU_SHADER_WORDS}")
+    if(XG_PACK_SHADERS)
+        target_compile_definitions(platform PRIVATE XG_PACK_SHADERS=1)
+        target_compile_definitions(xg_shared_data PRIVATE XG_PACK_SHADERS=1)
+        add_dependencies(xg_shared_data gpu_shader_pack)
+        set_property(SOURCE src/shared/spv_shared.c APPEND PROPERTY OBJECT_DEPENDS "${XG_GPU_SHADER_PACK}")
+    endif()
+    if(ANDROID)
+        target_compile_options(xg_shared_data PRIVATE -g0)
+    else()
+        target_compile_definitions(ui PRIVATE XG_SHARED_DATA=1)
+        target_sources(xg_shared_data PRIVATE src/shared/l10n_shared.cpp)
+        target_include_directories(xg_shared_data PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/ui" "${CMAKE_BINARY_DIR}/gen")
+        add_dependencies(xg_shared_data ui_l10n)
+    endif()
 endif()
 add_dependencies(ui ui_l10n)
 # Netplay's compatibility id (tools/netplay_compat.py): a hash of the sources that decide the game,
@@ -2261,6 +2287,11 @@ if(XG_SHARED)
             src/system/logaddress.c src/cd/container.c third_party/puff/puff.c ${XG_CHDR_SOURCES})
         target_include_directories(xgloader PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
         target_link_libraries(xgloader PRIVATE SDL3::SDL3 log dl)
+        # The compiled shaders, once for all the app's game libraries: libxgshaders.so, which each of them needs
+        # and the system's linker finds beside it.
+        add_library(xgshaders SHARED $<TARGET_OBJECTS:xg_shared_data>)
+        set_target_properties(xgshaders PROPERTIES LINKER_LANGUAGE C)
+        target_link_libraries(xenogears_game PRIVATE xgshaders)
     else()
         add_executable(xenogears src/launcher/launcher.c)
         target_link_libraries(xenogears PRIVATE xenogears_game)
@@ -2283,10 +2314,8 @@ elseif(XG_ENGINE STREQUAL "both")
     endif()
     set_source_files_properties("${XG_PART_OBJECT}" "${XG_OTHER_PART_OBJECT}" ${xg_more_parts}
         PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
-    if(XG_BOTH_RELEASES)
-        list(APPEND xg_more_parts $<TARGET_OBJECTS:xg_shared_data>) # the parts' one copy of what they share
-    endif()
-    add_executable(xenogears src/launcher/engines.c "${XG_PART_OBJECT}" "${XG_OTHER_PART_OBJECT}" ${xg_more_parts})
+    add_executable(xenogears src/launcher/engines.c "${XG_PART_OBJECT}" "${XG_OTHER_PART_OBJECT}" ${xg_more_parts}
+        $<TARGET_OBJECTS:xg_shared_data>) # (the parts' one copy of what they share)
     target_compile_options(xenogears PRIVATE ${XG_PIC_OPTIONS})
     if(XG_BOTH_RELEASES)
         target_compile_definitions(xenogears PRIVATE XG_BOTH_RELEASES=1)
@@ -2305,9 +2334,7 @@ else()
         # calls the part's entry: what the payload audit reads (tools/payloadcheck.py), not handed out.
         set(XG_PART_OBJECT "${CMAKE_BINARY_DIR}/engine-${XG_ENGINE_OWN}.o")
         target_sources(xenogears PRIVATE src/launcher/alone.c)
-        if(XG_BOTH_RELEASES)
-            target_sources(xenogears PRIVATE $<TARGET_OBJECTS:xg_shared_data>) # (kept out of the part itself)
-        endif()
+        target_sources(xenogears PRIVATE $<TARGET_OBJECTS:xg_shared_data>) # (kept out of the part itself)
         set_property(SOURCE src/launcher/alone.c APPEND PROPERTY COMPILE_DEFINITIONS XG_ENGINE_ENTRY=${XG_ENGINE_ENTRY})
         set_property(SOURCE src/launcher/alone.c APPEND PROPERTY COMPILE_OPTIONS ${XG_PIC_OPTIONS})
     endif()
@@ -2477,7 +2504,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # platform's fat LTO objects would let the linker inline/clone wrapped calls
     # (such as texture_pack.c -> enginePackDir) past -Wl,--wrap; link their plain code.
     target_link_options(ui_searchtest PRIVATE -fno-lto
-        -Wl,--wrap=shaderChainAvailable -Wl,--wrap=shaderChainEdit -Wl,--wrap=enginePackDir
+        -Wl,--wrap=shaderChainAvailable -Wl,--wrap=shaderChainEdit -Wl,--wrap=enginePackDir -Wl,--wrap=gvkHiLimits
+        -Wl,--wrap=settingsSave -Wl,--wrap=settingsOverride
         -Wl,--wrap=shaderChainSetPath -Wl,--wrap=shaderChainPasses -Wl,--wrap=SDL_ShowOpenFileDialog
         -Wl,--wrap=SDL_StartTextInput -Wl,--wrap=SDL_StartTextInputWithProperties -Wl,--wrap=SDL_StopTextInput
         -Wl,--wrap=regionalCaptionsAvailable
@@ -2585,12 +2613,21 @@ if(WIN32)
     if(XG_UPDATER)
         target_link_libraries(xenogears PRIVATE ole32) # COM on the thread that starts the setup (update_install.c)
     endif()
-    # The program icon and manifest (UTF-8 process code page, long paths).
+    # The program icon, the manifest (UTF-8 process code page, long paths) and the program's details, with the version
+    # of the release that the build is for (tools/build_windows.sh --release).
+    set(XG_RC_VERSION 0.0.0.0)
+    if(XG_PACKAGE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$")
+        set(XG_RC_VERSION "${XG_PACKAGE_VERSION}")
+    endif()
+    string(REGEX REPLACE "\\.0([0-9])" ".\\1" XG_RC_NUMBERS "${XG_RC_VERSION}") # (a number with a 0 before it is octal)
+    string(REPLACE "." "," XG_RC_NUMBERS "${XG_RC_NUMBERS}")
     enable_language(RC)
     target_sources(xenogears PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/xenogears.rc")
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/xenogears.rc" APPEND PROPERTY
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/xenogears.manifest"
                        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/xenogears.ico")
+    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/xenogears.rc" APPEND PROPERTY
+        COMPILE_DEFINITIONS XG_RC_NUMBERS=${XG_RC_NUMBERS} XG_RC_VERSION=${XG_RC_VERSION})
     install(TARGETS xenogears RUNTIME DESTINATION .)
     install(FILES $<TARGET_RUNTIME_DLLS:xenogears> DESTINATION .)
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/jukebox-font/LICENSE.txt"

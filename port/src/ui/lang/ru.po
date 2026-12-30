@@ -4368,6 +4368,13 @@ msgstr "Закладки"
 msgid "Cannot save this folder name."
 msgstr "Не удалось сохранить это имя папки."
 
+#: port/src/ui/sections.cpp
+msgid ""
+"This folder is a Beetle PSX pack. It is now set in the Beetle PSX pack row."
+msgstr ""
+"Эта папка — пакет Beetle PSX. Теперь она указана в строке «Пакет Beetle "
+"PSX»."
+
 #: port/src/extras/shell.cpp port/src/extras/tablesview.cpp
 msgid "Export folder"
 msgstr "Папка экспорта"
@@ -9486,20 +9493,20 @@ msgstr "Улучшенный (обычный режим)"
 #: port/src/ui/options.cpp
 msgid ""
 "Normal difficulty. 16:9 widescreen with expanded vertical framing, Auto "
-"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
-"free and battle cameras, first-person look, Speedup, bug fixes, battle "
-"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
-"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
-"battles. Enemy HP appears after you beat that type."
+"resolution, 4x MSAA, CRT colours, original artwork (a pack in use stays), "
+"60 Hz, HD-2D effects, free and battle cameras, first-person look, Speedup, "
+"bug fixes, battle retry and rewind. Random encounter rate is 25%. Random "
+"battles give 4x EXP and gold. Story rewards stay the same. Deathblow "
+"practice is 4x in all battles. Enemy HP appears after you beat that type."
 msgstr ""
 "Обычная сложность. Широкий экран 16:9 с расширенным обзором по высоте, "
 "автоматическое разрешение, 4x MSAA, цвета кинескопного телевизора, "
-"оригинальная графика, 60 Гц, эффекты HD-2D, свободная и боевая камеры, вид "
-"от первого лица, «Ускорение», исправления ошибок, повтор боёв и перемотка "
-"назад. Частота случайных боёв снижена до 25%. Эти бои дают в 4 раза больше "
-"EXP и золота. Награды за сюжетные бои не меняются. Во всех боях опыт "
-"смертельных ударов растёт в 4 раза быстрее. HP видны после первой победы "
-"над врагом этого типа."
+"оригинальная графика (используемый пакет остаётся), 60 Гц, эффекты HD-2D, "
+"свободная и боевая камеры, вид от первого лица, «Ускорение», исправления "
+"ошибок, повтор боёв и перемотка назад. Частота случайных боёв снижена до "
+"25%. Эти бои дают в 4 раза больше EXP и золота. Награды за сюжетные бои не "
+"меняются. Во всех боях опыт смертельных ударов растёт в 4 раза быстрее. HP "
+"видны после первой победы над врагом этого типа."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Hard Mode)"
@@ -9508,20 +9515,20 @@ msgstr "Улучшенный (сложный режим)"
 #: port/src/ui/options.cpp
 msgid ""
 "Hard difficulty. 16:9 widescreen with expanded vertical framing, Auto "
-"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
-"free and battle cameras, first-person look, Speedup, bug fixes, battle "
-"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
-"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
-"battles. Enemy HP appears after you beat that type."
+"resolution, 4x MSAA, CRT colours, original artwork (a pack in use stays), "
+"60 Hz, HD-2D effects, free and battle cameras, first-person look, Speedup, "
+"bug fixes, battle retry and rewind. Random encounter rate is 25%. Random "
+"battles give 4x EXP and gold. Story rewards stay the same. Deathblow "
+"practice is 4x in all battles. Enemy HP appears after you beat that type."
 msgstr ""
 "Высокая сложность. Широкий экран 16:9 с расширенным обзором по высоте, "
 "автоматическое разрешение, 4x MSAA, цвета кинескопного телевизора, "
-"оригинальная графика, 60 Гц, эффекты HD-2D, свободная и боевая камеры, вид "
-"от первого лица, «Ускорение», исправления ошибок, повтор боёв и перемотка "
-"назад. Частота случайных боёв снижена до 25%. Эти бои дают в 4 раза больше "
-"EXP и золота. Награды за сюжетные бои не меняются. Во всех боях опыт "
-"смертельных ударов растёт в 4 раза быстрее. HP видны после первой победы "
-"над врагом этого типа."
+"оригинальная графика (используемый пакет остаётся), 60 Гц, эффекты HD-2D, "
+"свободная и боевая камеры, вид от первого лица, «Ускорение», исправления "
+"ошибок, повтор боёв и перемотка назад. Частота случайных боёв снижена до "
+"25%. Эти бои дают в 4 раза больше EXP и золота. Награды за сюжетные бои не "
+"меняются. Во всех боях опыт смертельных ударов растёт в 4 раза быстрее. HP "
+"видны после первой победы над врагом этого типа."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode, Undub)"
@@ -11549,14 +11556,15 @@ msgstr ""
 msgid ""
 "A Beetle PSX HW replacement folder (<game>-texture-replacements, its "
 "<upload>-<palette>.png files). It applies where Display > Textures and art "
-"uses the texture pack (portraits: their Texture pack choice). Textures "
-"already in VRAM when it is chosen show it once the game loads them again."
+"uses the texture pack (portraits: their Texture pack choice). If no picture "
+"uses a pack yet, choosing this folder gives it to every one that shows the "
+"original."
 msgstr ""
 "Папка замен Beetle PSX HW (<game>-texture-replacements, файлы "
 "<upload>-<palette>.png в ней). Действует там, где «Экран > Текстуры и "
 "графика» использует пакет текстур (для портретов — при выборе «Пакет "
-"текстур»). Текстуры, которые в момент выбора уже были в VRAM, покажут "
-"замену, когда игра загрузит их заново."
+"текстур»). Если ни одно изображение ещё не использует пакет, выбор этой "
+"папки включает его для всех, где показан оригинал."
 
 #: port/src/ui/sections.cpp
 msgid "HUD packs"
@@ -15891,6 +15899,10 @@ msgid "In Lahan, a character appears only after reaching the door."
 msgstr "В Lahan персонаж появляется на экране, только когда подходит к двери."
 
 #: port/src/ui/sections.cpp
+msgid "After a battle in which somebody used Call Gear, the game no longer freezes on the way back to the field."
+msgstr "После боя, в котором кто-то выбрал Call Gear, игра больше не зависает при возвращении в локацию."
+
+#: port/src/ui/sections.cpp
 msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
 "Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
@@ -17900,6 +17912,10 @@ msgid "Found, not shown: no picture uses it yet."
 msgstr "Найдено, не показывается: пока не используется ни для одного изображения."
 
 #: port/src/ui/packs.cpp
+msgid "Not used for: %s."
+msgstr "Не используется для: %s."
+
+#: port/src/ui/packs.cpp
 msgid "Found, used for: %s."
 msgstr "Найдено, используется для: %s."
 
@@ -18366,8 +18382,12 @@ msgid "The Original engine with every extra off."
 msgstr "Движок «Оригинал», все дополнения выключены."
 
 #: port/src/ui/options.cpp
-msgid "The PlayStation's picture, with a CRT television's colours."
-msgstr "Изображение как на PlayStation, с цветами кинескопного телевизора."
+msgid ""
+"The PlayStation's picture, with a CRT television's colours. A texture pack "
+"no longer shows."
+msgstr ""
+"Изображение как на PlayStation, с цветами кинескопного телевизора. Пакет "
+"текстур больше не показывается."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -18677,6 +18697,26 @@ msgstr "Что изменилось"
 #: port/src/system/startnotes.c
 msgid "What changed: F1 > System > Engine and updates"
 msgstr "Что изменилось: F1 > Система > Движок и обновления"
+
+#: port/src/system/startnotes.c
+msgid "To change this: F1 > Display > Textures and art"
+msgstr "Изменить: F1 > Экран > Текстуры и графика"
+
+#: port/src/system/startnotes.c port/src/ui/packs.cpp
+msgid "To change this: F1 > Display > Quality"
+msgstr "Изменить: F1 > Экран > Качество"
+
+#: port/src/system/startnotes.c port/src/ui/packs.cpp
+#, c-format
+msgid "Resolution is now %dx, so the pack shows"
+msgstr "Разрешение теперь %dx, чтобы пакет был виден"
+
+#: port/src/system/startnotes.c
+msgid ""
+"Your texture pack is now on for the pictures that were still on Original"
+msgstr ""
+"Пакет текстур теперь включён и для изображений, у которых был выбран "
+"«Оригинал»"
 
 #: port/src/ui/options.cpp
 #: port/src/ui/sections.cpp

@@ -2,6 +2,7 @@
  * query lifecycle. GPU performance itself is measured separately in replays. */
 #include "common.h"
 #include "psyq.h"
+#include "pc_wide.h"
 #include "gpu/shaderchain.h"
 #include "gpu/vk_internal.h"
 #include "system/photo.h"
@@ -65,6 +66,75 @@ static int policy(void) {
     samples(&a, 1, 1, 300); CHECK(a.limit == 2); /* recovers from minimum */
     samples(&a, 2, 1, 359); CHECK(a.limit == 2);
     samples(&a, 2, 1, 1); CHECK(a.limit == 3);
+
+    /* A floor of 2 (12 ms budget, 16 ms a frame): it holds over the budget, and the way up from it is as before. */
+    autoResolutionReset(&a, 4); autoResolutionFloor(&a, 2, 16); CHECK(a.limit == 4 && !a.constrained);
+    samples(&a, 4, 100, 120); samples(&a, 3, 100, 120); CHECK(a.limit == 2);
+    samples(&a, 2, 16, 5010); CHECK(a.limit == 2);
+    samples(&a, 2, 3, 299); CHECK(a.limit == 2);
+    samples(&a, 2, 3, 1); CHECK(a.limit == 3);
+    samples(&a, 3, 12.5, 120); CHECK(a.limit == 2);
+    /* Below it only after five seconds without a break in which a frame was not enough, and back up with headroom. */
+    samples(&a, 2, 17, 60 + 270); samples(&a, 2, 12.5, 30); CHECK(a.limit == 2);
+    samples(&a, 2, 17, 299); CHECK(a.limit == 2);
+    samples(&a, 2, 17, 1); CHECK(a.limit == 1);
+    autoResolutionFloor(&a, 2, 16); samples(&a, 1, 15, 359); CHECK(a.limit == 1);
+    samples(&a, 1, 15, 1); CHECK(a.limit == 2); /* (what 2x costs shows only there) */
+    /* Without a floor the budget decides alone. A new floor takes the limit up at once. */
+    autoResolutionFloor(&a, 1, 16); samples(&a, 2, 12.5, 120); CHECK(a.limit == 1);
+    samples(&a, 1, 100, 100); autoResolutionFloor(&a, 2, 16); CHECK(a.limit == 2 && a.constrained && !a.over);
+    /* At a battle speed of 2 a game vblank has half a frame, and the floor goes after a second over it: a fight's
+     * speed is 1 again at every turn and every name, so five seconds at one speed are rare. */
+    autoResolutionSpeed(&a, 2); samples(&a, 2, 7.9, 960); CHECK(a.limit == 2);
+    samples(&a, 2, 8.1, 59); CHECK(a.limit == 2);
+    samples(&a, 2, 8.1, 1); CHECK(a.limit == 1);
+    /* The turns between do not take it up, five seconds in which it would fit a frame do. */
+    for (int turn = 0; turn < 20; ++turn) { /* (at the higher speed the budget decides, however long) */
+        autoResolutionSpeed(&a, 1); samples(&a, 1, 2.5, 180); CHECK(a.limit == 1);
+        autoResolutionSpeed(&a, 2); samples(&a, 1, 2.5, 600); CHECK(a.limit == 1);
+    }
+    autoResolutionSpeed(&a, 1); samples(&a, 1, 2.5, 359); CHECK(a.limit == 1);
+    samples(&a, 1, 2.5, 1); CHECK(a.limit == 2 && a.constrained);
+    /* Too slow at normal speed: tried twice more, then once a minute and for a second. */
+    autoResolutionReset(&a, 4); autoResolutionFloor(&a, 2, 16);
+    samples(&a, 4, 80, 120); samples(&a, 3, 45, 120); CHECK(a.limit == 2);
+    for (unsigned n = 1; n <= 3; ++n) {
+        samples(&a, 2, 20, 360); CHECK(a.limit == 1 && a.failed == n);
+        samples(&a, 1, 2.8, 360); CHECK(a.limit == (n < 3 ? 2 : 1));
+    }
+    samples(&a, 1, 5, 3300 + 240); CHECK(a.limit == 1); /* (a minute, five seconds of it in a row) */
+    samples(&a, 1, 5, 30); CHECK(a.limit == 2);
+    samples(&a, 2, 20, 119); CHECK(a.limit == 2);
+    samples(&a, 2, 20, 1); CHECK(a.limit == 1 && a.failed == 4);
+    /* The minute goes on after a blank screen (a room, a fight), and turns at a battle speed are not in it. */
+    for (int room = 0; room < 6; ++room) {
+        autoResolutionRestart(&a); samples(&a, 1, 5, 60 + 600);
+        autoResolutionSpeed(&a, 4); samples(&a, 1, 1.5, 600);
+        autoResolutionSpeed(&a, 1); CHECK(a.limit == 1);
+    }
+    samples(&a, 1, 5, 359); CHECK(a.limit == 1);
+    samples(&a, 1, 5, 1); CHECK(a.limit == 2);
+    /* It counts anew once it has lasted a minute ... */
+    samples(&a, 2, 15, 60 + 3570); CHECK(a.limit == 2 && a.failed == 4);
+    samples(&a, 2, 15, 30); CHECK(!a.failed);
+    samples(&a, 2, 20, 270); samples(&a, 2, 15, 30); CHECK(a.limit == 2); /* (five seconds again, not one) */
+    /* ... with another ceiling, and when it is turned off and on. */
+    a.failed = 3; autoResolutionCeiling(&a, 5); CHECK(a.limit == 2 && a.failed == 3);
+    a.failed = 3; autoResolutionFloor(&a, 1, 16); autoResolutionFloor(&a, 2, 16); CHECK(a.limit == 2 && !a.failed);
+    /* Left at a battle speed it does not count: fast fights in a row, normal speed between them. */
+    for (int fight = 0; fight < 6; ++fight) {
+        autoResolutionSpeed(&a, 4); samples(&a, 2, 7, 120); CHECK(a.limit == 1);
+        for (int turn = 0; turn < 10; ++turn) {
+            autoResolutionSpeed(&a, 1); samples(&a, 1, 6, 180); CHECK(a.limit == 1);
+            autoResolutionSpeed(&a, 4); samples(&a, 1, 1.5, 300); CHECK(a.limit == 1);
+        }
+        autoResolutionSpeed(&a, 1); samples(&a, 1, 6, 360); CHECK(a.limit == 2 && !a.failed);
+        samples(&a, 2, 6, 1200); CHECK(a.limit == 2);
+    }
+    /* A small window, or a device without the room: the ceiling holds. */
+    autoResolutionReset(&a, 1); autoResolutionFloor(&a, 2, 16); CHECK(a.limit == 1 && !a.constrained);
+    autoResolutionSpeed(&a, 2); CHECK(a.limit == 1);
+    autoResolutionCeiling(&a, 4); autoResolutionFloor(&a, 2, 16); CHECK(a.limit == 4);
     return 0;
 }
 
@@ -181,6 +251,9 @@ static int heldAuto(int device) {
         HiresPolicy after = hiresPolicy();
         CHECK(after.timingActive == before.timingActive);
         CHECK(!memcmp(&after.automatic, &before.automatic, sizeof(before.automatic)));
+        CHECK(!memcmp(&after.outside, &before.outside, sizeof(before.outside)) && after.kind == before.kind &&
+              after.outsideKept == before.outsideKept && after.menuFailed == before.menuFailed &&
+              after.fightCoarse == before.fightCoarse);
         CHECK(after.pending == before.pending && after.pendingFor == before.pendingFor);
         CHECK(after.failedAt == before.failedAt && after.bare == before.bare);
         CHECK(gvkHiScale() == n && vk.hiFailN == fail);
@@ -216,6 +289,164 @@ static int heldAuto(int device) {
         hiresSetUpscale(1);
         factorReads = 0;
     }
+    return 0;
+}
+
+/* So many vblanks of a card that takes `high` ms from 2x on and `low` below. */
+static AutoResolution cost(const GpuDisplay* view, double low, double high, int vblanks) {
+    for (int n = 0; n < vblanks; ++n) {
+        vk.hiN = hiresPolicy().automatic.limit > 0 ? hiresPolicy().automatic.limit : 3; /* (no device to make it) */
+        autoTime.scale = vk.hiN;
+        autoTime.readyFrames = 1;
+        autoTime.readyMs = vk.hiN > 1 ? high : low;
+        hiresVBlank(view, 960, 720);
+    }
+    return hiresPolicy().automatic;
+}
+
+/* A field too heavy for 2x: a menu or a fight has an Auto of its own, and leaves the field's alone. */
+static int ownFloor(const GpuDisplay* view) {
+    CHECK(textureSetAppearance(PC_TEX_HUD, 5));
+    hiresSetUpscale(HIRES_UPSCALE_AUTO);
+    pcWideSetMode(PC_WIDE_FIELD);
+    AutoResolution field = cost(view, 5, 20, 700);
+    CHECK(field.limit == 1 && field.failed == 1);
+    for (int visit = 0; visit < 3; ++visit) {
+        pcWideSetMode(PC_WIDE_MENU);
+        CHECK(cost(view, 0.5, 3, 1).limit == 2 && !hiresPolicy().pending); /* at once */
+        CHECK(cost(view, 0.5, 9, 100 + visit * 400).limit == 2);
+        pcWideSetMode(PC_WIDE_FIELD);
+        AutoResolution back = cost(view, 5, 20, 1);
+        CHECK(back.limit == 1 && back.failed == field.failed && back.since == field.since && !hiresPolicy().pending);
+        field = cost(view, 5, 20, 119);
+        CHECK(field.limit == 1);
+    }
+    /* So do fights, as long as the last one ended there. */
+    for (int fight = 0; fight < 3; ++fight) {
+        pcWideSetMode(PC_WIDE_BATTLE);
+        CHECK(cost(view, 0.5, 3, 1).limit == 2 && !hiresPolicy().pending);
+        CHECK(cost(view, 3, 14, 900).limit == 2);
+        pcWideSetMode(PC_WIDE_FIELD);
+        AutoResolution back = cost(view, 5, 20, 1);
+        CHECK(back.limit == 1 && back.failed == field.failed && back.since == field.since && !hiresPolicy().pending);
+        field = cost(view, 5, 20, 119);
+    }
+    /* One too slow at 2x has five seconds there. The next starts where the field is, and tries once a minute. */
+    for (int fight = 0; fight < 6; ++fight) {
+        static const int first[6] = {2, 1, 1, 2, 2, 1}, last[6] = {1, 1, 2, 2, 2, 1}, rest[6] = {100, 400, 4200, 100, 0, 0};
+        double at2 = fight < 2 || fight == 4 ? 40 : 14; /* (4 ends in the middle of its try) */
+        pcWideSetMode(PC_WIDE_BATTLE);
+        CHECK(cost(view, 3, at2, 1).limit == first[fight] && cost(view, 3, at2, 299).limit == first[fight]);
+        CHECK(cost(view, 3, at2, rest[fight]).limit == last[fight]);
+        pcWideSetMode(PC_WIDE_FIELD);
+        AutoResolution back = cost(view, 5, 20, 1);
+        CHECK(back.limit == 1 && back.failed == field.failed && back.since == field.since);
+        field = cost(view, 5, 20, 119);
+    }
+    /* A state loaded in a menu has no field to give back. */
+    pcWideSetMode(PC_WIDE_MENU);
+    CHECK(cost(view, 0.5, 3, 1).limit == 2);
+    hiresStateLoaded();
+    pcWideSetMode(PC_WIDE_FIELD);
+    CHECK(cost(view, 5, 10, 1).limit == 3);
+    /* At 2x the field's seconds over a frame do not count in the menu. */
+    CHECK(cost(view, 5, 20, 120 + 60 + 240).limit == 2 && hiresPolicy().automatic.over == 8);
+    pcWideSetMode(PC_WIDE_MENU);
+    CHECK(cost(view, 5, 20, 60).limit == 2 && hiresPolicy().automatic.over == 2 && cost(view, 1, 3, 200).limit == 2);
+    /* The pack goes off in the menu: the field stays at 1x. On again: 2x at once. */
+    pcWideSetMode(PC_WIDE_FIELD);
+    CHECK(cost(view, 5, 20, 400).limit == 1);
+    pcWideSetMode(PC_WIDE_MENU);
+    CHECK(cost(view, 0.5, 9, 10).limit == 2);
+    CHECK(textureSetAppearance(PC_TEX_HUD, 0));
+    cost(view, 0.5, 9, 10);
+    pcWideSetMode(PC_WIDE_FIELD);
+    CHECK(cost(view, 5, 20, 10).limit == 1 && hiresPolicy().automatic.floor == 1);
+    pcWideSetMode(PC_WIDE_MENU);
+    CHECK(cost(view, 5, 20, 10).limit == 1); /* (without a pack no Auto of its own) */
+    CHECK(textureSetAppearance(PC_TEX_HUD, 5));
+    CHECK(cost(view, 0.5, 3, 1).limit == 2);
+    /* A menu too slow at 2x itself: three times five seconds in all, then it starts where the field is. */
+    pcWideSetMode(PC_WIDE_FIELD);
+    CHECK(cost(view, 5, 20, 400).limit == 1);
+    for (int visit = 0; visit < 4; ++visit) {
+        pcWideSetMode(PC_WIDE_MENU);
+        CHECK(cost(view, 9, 40, 300).limit == (visit < 3 ? 2 : 1));
+        CHECK(cost(view, 9, 40, 100).limit == 1);
+        pcWideSetMode(PC_WIDE_FIELD);
+        CHECK(cost(view, 5, 20, 30).limit == 1);
+    }
+    /* From 2x on a fight has the field's Auto, and leaves it where it ended. */
+    hiresStateLoaded();
+    CHECK(cost(view, 1, 9, 1).limit == 3);
+    pcWideSetMode(PC_WIDE_BATTLE);
+    CHECK(cost(view, 5, 40, 1).limit == 3 && cost(view, 5, 40, 500).limit == 1);
+    pcWideSetMode(PC_WIDE_FIELD);
+    CHECK(cost(view, 1, 9, 1).limit == 1);
+    pcWideSetMode(PC_WIDE_KERNEL);
+    return 0;
+}
+
+/* At 1x nobody can tell a pack's pictures from the game's own, so Auto keeps to 2x while a kind of picture is drawn from
+ * one and the graphics card keeps the game's speed there. A folder that no kind uses changes nothing. */
+static int packFloor(const char* scratch) {
+    GpuDisplay view = {.w = 320, .h = 224, .enabled = 1, .clocks = 8, .rows = 1, .frameLines = 240};
+    char dir[1024], file[1100];
+    snprintf(dir, sizeof(dir), "%s/autoresolutiontest-pack", scratch);
+    snprintf(file, sizeof(file), "%s/1a2b3c-4d5e6f.png", dir);
+    CHECK(SDL_CreateDirectory(dir) && SDL_SaveFile(file, "", 0)); /* (only its name is read here) */
+    VkPhysicalDeviceLimits limits = vk.limits; /* (a device with room for any scale) */
+    int heaps = vk.memProps.memoryHeapCount;
+    vk.limits.maxImageDimension2D = vk.limits.maxFramebufferWidth = vk.limits.maxFramebufferHeight = 16384;
+    vk.limits.maxViewportDimensions[0] = vk.limits.maxViewportDimensions[1] = 16384;
+    vk.memProps.memoryHeapCount = 1;
+    vk.memProps.memoryHeaps[0] = (VkMemoryHeap){8ull << 30, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
+    hiresSetGpuBudget(12);
+    static const struct { int folder, uses, ms, limit; } cases[] = {
+        {0, 0, 14, 1}, {1, 0, 14, 1}, {1, 1, 14, 2}, {0, 1, 14, 1}, {1, 1, 14, 2}, {1, 1, 40, 1}};
+    for (int i = 0; i < (int)SDL_arraysize(cases); ++i) {
+        texturePackBeetleSetRoot(cases[i].folder ? dir : "none");
+        textureFreezeAppearances();
+        CHECK(textureSetAppearance(PC_TEX_HUD, cases[i].uses ? 5 : 0));
+        CHECK(texturePackBeetleEnabled() == cases[i].folder &&
+              texturePacksDrawn() == (cases[i].folder && cases[i].uses));
+        hiresSetUpscale(HIRES_UPSCALE_AUTO);
+        autoTime.available = 1;
+        for (int n = 0; n < 1200; ++n) { /* a card that takes this long at any scale */
+            vk.hiN = hiresPolicy().automatic.limit > 0 ? hiresPolicy().automatic.limit : 3; /* (no device to make it) */
+            autoTime.scale = vk.hiN;
+            autoTime.readyFrames = 1;
+            autoTime.readyMs = cases[i].ms;
+            hiresVBlank(&view, 960, 720);
+        }
+        CHECK(hiresPolicy().automatic.ceiling == 3 && hiresPolicy().automatic.limit == cases[i].limit);
+    }
+    /* Auto stands at 1x and the pack is picked: at 2x at once. */
+    CHECK(textureSetAppearance(PC_TEX_HUD, 0));
+    hiresVBlank(&view, 960, 720);
+    CHECK(hiresPolicy().automatic.limit == 1);
+    CHECK(textureSetAppearance(PC_TEX_HUD, 5));
+    hiresVBlank(&view, 960, 720);
+    CHECK(hiresPolicy().automatic.ceiling == 3 && hiresPolicy().automatic.limit == 2);
+    /* A window that asks for 1x: Auto takes 2x while the pack is in use. */
+    hiresSetUpscale(HIRES_UPSCALE_AUTO);
+    vk.hiN = 2;
+    hiresVBlank(&view, 320, 240);
+    CHECK(hiresPolicy().automatic.ceiling == 2 && hiresPolicy().automatic.limit == 2);
+    CHECK(textureSetAppearance(PC_TEX_HUD, 0));
+    hiresVBlank(&view, 320, 240);
+    CHECK(hiresPolicy().automatic.ceiling == 1 && hiresPolicy().automatic.limit == 1);
+    CHECK(!ownFloor(&view));
+    texturePackBeetleSetRoot("none");
+    vk.hiN = 0;
+    vk.limits = limits;
+    vk.memProps.memoryHeapCount = heaps;
+    autoTime = (GvkAutoTime){0};
+    hiresSetGpuBudget(0);
+    hiresSetUpscale(1);
+    factorReads = 0;
+    SDL_RemovePath(file);
+    SDL_RemovePath(dir);
     return 0;
 }
 
@@ -339,7 +570,8 @@ static int settledResize(const GpuDisplay* view) {
 }
 
 int main(int argc, char** argv) {
-    if (argc == 3) {
+    int policyOnly = argc >= 2 && !strcmp(argv[1], "--policy"); /* [scratch dir]: what needs no device */
+    if (argc == 3 && !policyOnly) {
         testSetEnv("XG_SETTINGS", argv[2]);
         int mode = strstr(argv[1], "-fit") ? HIRES_UPSCALE_FIT : HIRES_UPSCALE_AUTO;
         if (!strcmp(argv[1], "write") || !strcmp(argv[1], "write-fit")) {
@@ -358,7 +590,9 @@ int main(int argc, char** argv) {
     hiresSetGpuBudget(-1); hiresSetGpuBudget(51); CHECK(hiresGpuBudget() == 0);
     CHECK(!heldAuto(0));
     puts("Auto photo policy and player load passed");
-    if (argc == 2 && !strcmp(argv[1], "--policy")) return 0;
+    CHECK(!packFloor(argc == 3 ? argv[2] : SDL_GetBasePath()));
+    puts("Auto with a pack's pictures passed");
+    if (policyOnly) return 0;
     CHECK(SDL_Init(SDL_INIT_VIDEO)); CHECK(gpuInit(NULL));
     hiresSetPrecision(0);
     DRAWENV env; SetDefDrawEnv(&env, 0, 0, 320, 224); PutDrawEnv(&env);

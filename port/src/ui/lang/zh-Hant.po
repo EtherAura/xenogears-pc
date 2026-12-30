@@ -4196,6 +4196,11 @@ msgstr "書籤"
 msgid "Cannot save this folder name."
 msgstr "無法儲存此資料夾名稱。"
 
+#: port/src/ui/sections.cpp
+msgid ""
+"This folder is a Beetle PSX pack. It is now set in the Beetle PSX pack row."
+msgstr "此資料夾是 Beetle PSX 資源包，現已設定到「Beetle PSX 資源包」一列。"
+
 #: port/src/extras/shell.cpp port/src/extras/tablesview.cpp
 msgid "Export folder"
 msgstr "匯出資料夾"
@@ -9015,13 +9020,13 @@ msgstr "強化（標準模式）"
 #: port/src/ui/options.cpp
 msgid ""
 "Normal difficulty. 16:9 widescreen with expanded vertical framing, Auto "
-"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
-"free and battle cameras, first-person look, Speedup, bug fixes, battle "
-"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
-"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
-"battles. Enemy HP appears after you beat that type."
+"resolution, 4x MSAA, CRT colours, original artwork (a pack in use stays), "
+"60 Hz, HD-2D effects, free and battle cameras, first-person look, Speedup, "
+"bug fixes, battle retry and rewind. Random encounter rate is 25%. Random "
+"battles give 4x EXP and gold. Story rewards stay the same. Deathblow "
+"practice is 4x in all battles. Enemy HP appears after you beat that type."
 msgstr ""
-"標準難度。16:9 寬螢幕，擴展垂直視野，自動解析度，4x MSAA，CRT 電視色彩，原版美術，60 Hz，HD-2D "
+"標準難度。16:9 寬螢幕，擴展垂直視野，自動解析度，4x MSAA，CRT 電視色彩，原版美術（使用中的資源包保留），60 Hz，HD-2D "
 "特效，自由鏡頭與戰鬥鏡頭，第一人稱視角，加速，錯誤修正，戰敗後重試及倒帶。隨機遇敵率為 25%，隨機戰鬥的經驗值和金錢為原來的 4 "
 "倍。劇情戰鬥獎勵不變。所有戰鬥的必殺技習得速度均為原來的 4 倍。首次擊敗某類敵人後才會顯示這類敵人的 HP。"
 
@@ -9032,13 +9037,13 @@ msgstr "強化（困難模式）"
 #: port/src/ui/options.cpp
 msgid ""
 "Hard difficulty. 16:9 widescreen with expanded vertical framing, Auto "
-"resolution, 4x MSAA, CRT colours, original artwork, 60 Hz, HD-2D effects, "
-"free and battle cameras, first-person look, Speedup, bug fixes, battle "
-"retry and rewind. Random encounter rate is 25%. Random battles give 4x EXP "
-"and gold. Story rewards stay the same. Deathblow practice is 4x in all "
-"battles. Enemy HP appears after you beat that type."
+"resolution, 4x MSAA, CRT colours, original artwork (a pack in use stays), "
+"60 Hz, HD-2D effects, free and battle cameras, first-person look, Speedup, "
+"bug fixes, battle retry and rewind. Random encounter rate is 25%. Random "
+"battles give 4x EXP and gold. Story rewards stay the same. Deathblow "
+"practice is 4x in all battles. Enemy HP appears after you beat that type."
 msgstr ""
-"困難難度。16:9 寬螢幕，擴展垂直視野，自動解析度，4x MSAA，CRT 電視色彩，原版美術，60 Hz，HD-2D "
+"困難難度。16:9 寬螢幕，擴展垂直視野，自動解析度，4x MSAA，CRT 電視色彩，原版美術（使用中的資源包保留），60 Hz，HD-2D "
 "特效，自由鏡頭與戰鬥鏡頭，第一人稱視角，加速，錯誤修正，戰敗後重試及倒帶。隨機遇敵率為 25%，隨機戰鬥的經驗值和金錢為原來的 4 "
 "倍。劇情戰鬥獎勵不變。所有戰鬥的必殺技習得速度均為原來的 4 倍。首次擊敗某類敵人後才會顯示這類敵人的 HP。"
 
@@ -10862,12 +10867,13 @@ msgstr "自上次重新載入以來：已載入 %llu 個 PNG，%llu 個缺少，
 msgid ""
 "A Beetle PSX HW replacement folder (<game>-texture-replacements, its "
 "<upload>-<palette>.png files). It applies where Display > Textures and art "
-"uses the texture pack (portraits: their Texture pack choice). Textures "
-"already in VRAM when it is chosen show it once the game loads them again."
+"uses the texture pack (portraits: their Texture pack choice). If no picture "
+"uses a pack yet, choosing this folder gives it to every one that shows the "
+"original."
 msgstr ""
 "Beetle PSX HW 的替換資料夾（<game>-texture-replacements，其中的 <upload>-<palette>.png "
-"檔案）。它會套用在「顯示 > 材質與美術」使用材質包之處（頭像：依其「材質包」選項）。選用時已在 VRAM "
-"中的材質，要等遊戲再次載入後才會顯示替換內容。"
+"檔案）。它會套用在「顯示 > "
+"材質與美術」使用材質包之處（頭像：依其「材質包」選項）。如果目前沒有圖片使用資源包，選用此資料夾後，所有顯示原版的圖片都會使用它。"
 
 #: port/src/ui/sections.cpp
 msgid "HUD packs"
@@ -14727,6 +14733,10 @@ msgid "In Lahan, a character appears only after reaching the door."
 msgstr "在 Lahan，一名角色走到門口時才會出現在畫面中。"
 
 #: port/src/ui/sections.cpp
+msgid "After a battle in which somebody used Call Gear, the game no longer freezes on the way back to the field."
+msgstr "在有人使用過「Call Gear」的戰鬥結束後，返回場景時遊戲不會再當掉。"
+
+#: port/src/ui/sections.cpp
 msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
 "Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
@@ -16571,6 +16581,10 @@ msgid "Found, not shown: no picture uses it yet."
 msgstr "已找到，但未顯示：目前沒有圖片使用它。"
 
 #: port/src/ui/packs.cpp
+msgid "Not used for: %s."
+msgstr "未用於：%s。"
+
+#: port/src/ui/packs.cpp
 msgid "Found, used for: %s."
 msgstr "已找到，用於：%s。"
 
@@ -16959,8 +16973,10 @@ msgid "The Original engine with every extra off."
 msgstr "原版引擎，關閉所有額外功能。"
 
 #: port/src/ui/options.cpp
-msgid "The PlayStation's picture, with a CRT television's colours."
-msgstr "PlayStation 原版畫面，搭配 CRT 電視色彩。"
+msgid ""
+"The PlayStation's picture, with a CRT television's colours. A texture pack "
+"no longer shows."
+msgstr "PlayStation 原版畫面，搭配 CRT 電視色彩。材質包不再顯示。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -17232,6 +17248,24 @@ msgstr "更新內容"
 #: port/src/system/startnotes.c
 msgid "What changed: F1 > System > Engine and updates"
 msgstr "更新內容：F1 > 系統 > 引擎與更新"
+
+#: port/src/system/startnotes.c
+msgid "To change this: F1 > Display > Textures and art"
+msgstr "變更位置：F1 > 顯示 > 材質與美術"
+
+#: port/src/system/startnotes.c port/src/ui/packs.cpp
+msgid "To change this: F1 > Display > Quality"
+msgstr "變更位置：F1 > 顯示 > 畫質"
+
+#: port/src/system/startnotes.c port/src/ui/packs.cpp
+#, c-format
+msgid "Resolution is now %dx, so the pack shows"
+msgstr "為了顯示資源包，解析度已改為 %dx"
+
+#: port/src/system/startnotes.c
+msgid ""
+"Your texture pack is now on for the pictures that were still on Original"
+msgstr "材質包現在也用於仍設為「原版」的圖片"
 
 #: port/src/ui/options.cpp
 #: port/src/ui/sections.cpp

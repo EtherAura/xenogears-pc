@@ -274,6 +274,7 @@ int texturePackGpuKeeps(void); /* texturePackSetGpu's choice: samples are kept o
 typedef struct {
     int tracking, slots;
     uint64_t uploads, walks, walkNs, singles, composites, compositeReuses, compositeEvictions, paletteMissing, draws;
+    uint64_t searches, searchNs, found; /* VRAM looked through for the pack's uploads, and how many it held */
     size_t compositeBytes;
 } BeetleStats;
 void beetleTrackEnable(int on);
@@ -287,6 +288,12 @@ void beetleTrackFill(int x, int y, int w, int h);
 void beetleTrackReset(void);
 void beetleTrackStateLoaded(void);
 void beetleTrackHold(int on);
+/* What a state load or a pack chosen in mid-play finds in VRAM is looked through for the pack's
+ * uploads on a thread. beetleFindStop: ends it (before the pack's names go); beetleFindPending:
+ * whether it is still at it (takes a finished search's answer). */
+void beetleFindStop(void);
+int beetleFindPending(void);
+/* The CRC-32 (IEEE 802.3) of count halfwords, little-endian: an upload's or a palette's name. */
 uint32_t beetleCrc(const uint16_t* words, size_t count);
 /* The upload owning VRAM halfword (x, y): its slot (0 none), name, size and the place in it. */
 int beetleOwner(int x, int y, uint32_t* crc, int* w, int* h, int* ux, int* uy);
@@ -303,6 +310,10 @@ void beetleNameLogPatch(TextureRequest patch, uint32_t vblank);
  * (1 with *out, RGBA only; 0 none; -1 still loading), whether the pack holds any file for an
  * upload CRC, and a counter that moves when an image arrives or the pack is read again. */
 int texturePackBeetleHasUpload(uint32_t upload);
+/* An upload of w x h halfwords is in VRAM now: its pictures are decoded in the background, those with a palette
+ * that has come lately (texturePackBeetlePalette) first, so that its first draw need not wait for one. */
+void texturePackBeetleArrived(uint32_t upload, int w, int h);
+void texturePackBeetlePalette(uint32_t palette);
 int texturePackBeetleImage(uint32_t upload, uint32_t palette, int w, int h, TexturePackImage* out);
 uint64_t texturePackBeetleGeneration(void);
 int texturePackBeetleEnabled(void);

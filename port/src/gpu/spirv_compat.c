@@ -542,3 +542,382 @@ uint32_t* spvCompatTerminate(const uint32_t* words, size_t count, size_t* outCou
     *outCount = o;
     return out;
 }
+
+/* ---- R16ui -> R32ui without StorageImageExtendedFormats (Adreno 530, Vulkan 1.1) -------------------------- */
+
+enum {
+    OP_NAME = 5,
+    OP_TYPE_INT = 21,
+    OP_TYPE_IMAGE = 25,
+    OP_TYPE_POINTER = 32,
+    OP_CONSTANT = 43,
+    OP_LOAD = 61,
+    OP_IMAGE_TEXEL_POINTER = 60,
+    OP_IMAGE_FETCH = 95,
+    OP_IMAGE_READ = 98,
+    OP_IMAGE_QUERY_SIZE = 104,
+};
+enum { CAP_STORAGE_IMAGE_EXTENDED_FORMATS = 49 };
+enum { FMT_UNKNOWN = 0, FMT_R32UI = 33, FMT_R16UI = 38 };
+enum { DEC_NON_READABLE = 25, DEC_COHERENT = 23, DEC_VOLATILE = 21, DEC_BINDING = 33, DEC_DESCRIPTOR_SET = 34 };
+enum { SC_UNIFORM_CONSTANT = 0 };
+
+static int isCoreStorageFormat(uint32_t fmt) {
+    switch (fmt) {
+    case 0:  /* Unknown */
+    case 1:  /* Rgba32f */
+    case 2:  /* Rgba16f */
+    case 3:  /* R32f */
+    case 4:  /* Rgba8 */
+    case 5:  /* Rgba8Snorm */
+    case 21: /* Rgba32i */
+    case 22: /* Rgba16i */
+    case 23: /* Rgba8i */
+    case 24: /* R32i */
+    case 30: /* Rgba32ui */
+    case 31: /* Rgba16ui */
+    case 32: /* Rgba8ui */
+    case 33: /* R32ui */
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+uint32_t* spvCompatNoR16ui(const uint32_t* words, size_t count, size_t* outCount, char* why, size_t whySize) {
+    if (words == NULL || count < 5 || words[0] != SPV_MAGIC) return refuse(NULL, why, whySize, "not SPIR-V", 0);
+    uint32_t bound = words[3] ? words[3] : 1;
+    uint32_t* remap = calloc(bound, sizeof *remap);
+    unsigned char* drop = calloc(bound, 1);
+    if (!remap || !drop) {
+        free(remap); free(drop);
+        return refuse(NULL, why, whySize, "out of memory", 0);
+    }
+    typedef struct { uint32_t id, sampledType, dim, depth, arrayed, ms, sampled, fmt, acc, hasAcc; } SeenImg;
+    typedef struct { uint32_t id, sc, elem; } SeenPtr;
+    SeenImg seenImg[32];
+    size_t seenImgN = 0;
+    SeenPtr seenPtr[64];
+    size_t seenPtrN = 0;
+    int otherExtended = 0;
+
+    for (size_t i = 5; i < count;) {
+        const uint32_t* w = &words[i];
+        uint32_t n = w[0] >> 16, op = w[0] & 0xffff;
+        if (n == 0 || i + n > count) {
+            free(remap); free(drop);
+            return refuse(NULL, why, whySize, "an instruction at word %u runs past the end", (uint32_t)i);
+        }
+        if (op == OP_TYPE_IMAGE && n >= 9 && w[1] < bound) {
+            uint32_t fmt = (w[7] == 2 && w[8] == FMT_R16UI) ? FMT_R32UI : w[8];
+            if (w[7] == 2 && !isCoreStorageFormat(fmt)) otherExtended = 1;
+            uint32_t hasAcc = n >= 10, acc = hasAcc ? w[9] : 0;
+            uint32_t dupOf = 0;
+            for (size_t k = 0; k < seenImgN; k++) {
+                if (seenImg[k].sampledType == w[2] && seenImg[k].dim == w[3] && seenImg[k].depth == w[4] &&
+                    seenImg[k].arrayed == w[5] && seenImg[k].ms == w[6] && seenImg[k].sampled == w[7] &&
+                    seenImg[k].fmt == fmt && seenImg[k].hasAcc == hasAcc && seenImg[k].acc == acc) {
+                    dupOf = seenImg[k].id;
+                    break;
+                }
+            }
+            if (dupOf) {
+                remap[w[1]] = dupOf;
+                drop[w[1]] = 1;
+            } else if (seenImgN < sizeof(seenImg) / sizeof(seenImg[0])) {
+                seenImg[seenImgN++] = (SeenImg){w[1], w[2], w[3], w[4], w[5], w[6], w[7], fmt, acc, hasAcc};
+            }
+        } else if (op == OP_TYPE_POINTER && n == 4 && w[1] < bound && w[3] < bound) {
+            uint32_t elem = remap[w[3]] ? remap[w[3]] : w[3];
+            if (elem != w[3] || w[2] == SC_UNIFORM_CONSTANT) {
+                uint32_t dupOf = 0;
+                for (size_t k = 0; k < seenPtrN; k++) {
+                    if (seenPtr[k].sc == w[2] && seenPtr[k].elem == elem) {
+                        dupOf = seenPtr[k].id;
+                        break;
+                    }
+                }
+                if (dupOf) {
+                    remap[w[1]] = dupOf;
+                    drop[w[1]] = 1;
+                } else if (seenPtrN < sizeof(seenPtr) / sizeof(seenPtr[0])) {
+                    seenPtr[seenPtrN++] = (SeenPtr){w[1], w[2], elem};
+                }
+            }
+        }
+        i += n;
+    }
+
+    uint32_t* out = malloc(count * sizeof *out);
+    if (out == NULL) {
+        free(remap); free(drop);
+        return refuse(NULL, why, whySize, "out of memory", 0);
+    }
+    memcpy(out, words, 5 * sizeof *out);
+    size_t o = 5;
+    for (size_t i = 5; i < count;) {
+        const uint32_t* w = &words[i];
+        uint32_t n = w[0] >> 16, op = w[0] & 0xffff;
+        if (op == OP_CAPABILITY && n == 2 && w[1] == CAP_STORAGE_IMAGE_EXTENDED_FORMATS && !otherExtended) {
+            /* No extended storage image format remains in this module. */
+        } else if ((op == OP_TYPE_IMAGE || op == OP_TYPE_POINTER) && n >= 2 && w[1] < bound && drop[w[1]]) {
+            /* Duplicate type after R16ui -> R32ui coalescing; all uses remapped to the earlier id. */
+        } else if ((op == OP_NAME || op == OP_DECORATE) && n >= 2 && w[1] < bound && drop[w[1]]) {
+            /* Drop debug/decoration on removed duplicate type id. */
+        } else {
+            memcpy(&out[o], w, n * sizeof *w);
+            if (op == OP_TYPE_IMAGE && n >= 9 && w[7] == 2 && w[8] == FMT_R16UI) {
+                out[o + 8] = FMT_R32UI;
+            } else if (op == OP_TYPE_POINTER && n == 4 && w[3] < bound && remap[w[3]]) {
+                out[o + 3] = remap[w[3]];
+            } else if ((op == OP_VARIABLE || op == OP_LOAD || op == OP_TYPE_FUNCTION) && n >= 2) {
+                if (op == OP_TYPE_FUNCTION) {
+                    for (uint32_t k = 2; k < n; k++)
+                        if (w[k] < bound && remap[w[k]]) out[o + k] = remap[w[k]];
+                } else if (w[1] < bound && remap[w[1]]) {
+                    out[o + 1] = remap[w[1]];
+                }
+            }
+            o += n;
+        }
+        i += n;
+    }
+    free(remap);
+    free(drop);
+    *outCount = o;
+    return out;
+}
+
+/* ---- NonWritable set-0 storage images -> sampled images (maxPerStageDescriptorStorageImages == 4) --------- */
+
+uint32_t* spvCompatSampledReadonly(const uint32_t* words, size_t count, uint32_t bindingMask, size_t* outCount,
+                                   char* why, size_t whySize) {
+    if (words == NULL || count < 5 || words[0] != SPV_MAGIC) return refuse(NULL, why, whySize, "not SPIR-V", 0);
+    uint32_t bound = words[3] ? words[3] : 1;
+    uint32_t* varSet = calloc(bound, sizeof *varSet);
+    uint32_t* varBind = calloc(bound, sizeof *varBind);
+    unsigned char* flags = calloc(bound, 1); /* 1:hasSet 2:hasBind 4:nonWritable 8:convertVar 16:loadedFromConvert */
+    uint32_t* imgSampledType = calloc(bound, sizeof *imgSampledType);
+    unsigned char* imgIs2DStorage = calloc(bound, 1);
+    unsigned char* imgIs2DSampled = calloc(bound, 1);
+    uint32_t* ptrElem = calloc(bound, sizeof *ptrElem);
+    unsigned char* ptrIsUC = calloc(bound, 1);
+    uint32_t* varElemType = calloc(bound, sizeof *varElemType);
+    if (!varSet || !varBind || !flags || !imgSampledType || !imgIs2DStorage || !imgIs2DSampled || !ptrElem ||
+        !ptrIsUC || !varElemType) {
+        free(varSet); free(varBind); free(flags); free(imgSampledType); free(imgIs2DStorage); free(imgIs2DSampled);
+        free(ptrElem); free(ptrIsUC); free(varElemType);
+        return refuse(NULL, why, whySize, "out of memory", 0);
+    }
+
+    uint32_t intType = 0, uintType = 0, zeroConst = 0;
+    uint32_t convSampledType = 0;
+    uint32_t existingSampledImg = 0, existingSampledPtr = 0;
+    uint32_t firstOrigImgType = 0;
+    int anyConvert = 0;
+    size_t extra = 0;
+    const char* err = NULL;
+    uint32_t errAt = 0;
+
+    for (size_t i = 5; i < count;) {
+        const uint32_t* w = &words[i];
+        uint32_t n = w[0] >> 16, op = w[0] & 0xffff;
+        if (n == 0 || i + n > count) { err = "an instruction at word %u runs past the end"; errAt = (uint32_t)i; break; }
+        if (op == OP_DECORATE && n >= 3 && w[1] < bound) {
+            if (w[2] == DEC_DESCRIPTOR_SET && n >= 4) { varSet[w[1]] = w[3]; flags[w[1]] |= 1; }
+            else if (w[2] == DEC_BINDING && n >= 4) { varBind[w[1]] = w[3]; flags[w[1]] |= 2; }
+            else if (w[2] == DEC_NON_WRITABLE) { flags[w[1]] |= 4; }
+        } else if (op == OP_TYPE_INT && n == 4 && w[1] < bound && w[2] == 32) {
+            if (w[3] == 1 && !intType) intType = w[1];
+            else if (w[3] == 0 && !uintType) uintType = w[1];
+        } else if (op == OP_CONSTANT && n == 4 && w[2] < bound && w[3] == 0 &&
+                   (w[1] == intType || w[1] == uintType) && !zeroConst) {
+            zeroConst = w[2];
+        } else if (op == OP_TYPE_IMAGE && n >= 9 && w[1] < bound) {
+            imgSampledType[w[1]] = w[2];
+            if (w[3] == 1 && w[4] == 0 && w[5] == 0 && w[6] == 0) {
+                if (w[7] == 2) imgIs2DStorage[w[1]] = 1;
+                else if (w[7] == 1 && w[8] == FMT_UNKNOWN) imgIs2DSampled[w[1]] = 1;
+            }
+        } else if (op == OP_TYPE_POINTER && n == 4 && w[1] < bound && w[2] == SC_UNIFORM_CONSTANT) {
+            ptrIsUC[w[1]] = 1;
+            ptrElem[w[1]] = w[3];
+        } else if (op == OP_VARIABLE && n >= 4 && w[2] < bound && w[3] == SC_UNIFORM_CONSTANT) {
+            uint32_t v = w[2], pt = w[1];
+            if ((flags[v] & 7) == 7 && varSet[v] == 0 && varBind[v] < 32 &&
+                ((bindingMask >> varBind[v]) & 1u) != 0 && pt < bound && ptrIsUC[pt]) {
+                uint32_t et = ptrElem[pt];
+                if (et < bound && imgIs2DStorage[et]) {
+                    if (convSampledType != 0 && convSampledType != imgSampledType[et]) {
+                        err = "readonly storage images of differing sampled types at word %u";
+                        errAt = (uint32_t)i;
+                        break;
+                    }
+                    convSampledType = imgSampledType[et];
+                    if (!firstOrigImgType) firstOrigImgType = et;
+                    varElemType[v] = et;
+                    flags[v] |= 8;
+                    anyConvert = 1;
+                }
+            }
+        } else if (op == OP_LOAD && n >= 4 && w[2] < bound && w[3] < bound && (flags[w[3]] & 8)) {
+            flags[w[2]] |= 16;
+        } else if (op == OP_IMAGE_READ && n >= 5 && w[3] < bound && (flags[w[3]] & 16)) {
+            extra += (n == 5) ? 2 : 1;
+        } else if ((op == OP_IMAGE_WRITE || op == OP_IMAGE_QUERY_SIZE) && n >= 4 && w[1 + (op == OP_IMAGE_QUERY_SIZE ? 2 : 0)] < bound &&
+                   (flags[w[1 + (op == OP_IMAGE_QUERY_SIZE ? 2 : 0)]] & 16)) {
+            err = "converted readonly storage image used in write/query at word %u";
+            errAt = (uint32_t)i;
+            break;
+        } else if (op == OP_IMAGE_TEXEL_POINTER && n >= 4 && w[3] < bound && (flags[w[3]] & 8)) {
+            err = "converted readonly storage image used in OpImageTexelPointer at word %u";
+            errAt = (uint32_t)i;
+            break;
+        } else if (op == OP_FUNCTION_CALL && n >= 5) {
+            for (uint32_t k = 4; k < n; k++) {
+                if (w[k] < bound && (flags[w[k]] & (8 | 16))) {
+                    err = "converted readonly storage image passed to function at word %u";
+                    errAt = (uint32_t)i;
+                    break;
+                }
+            }
+            if (err) break;
+        }
+        i += n;
+    }
+
+    if (err) {
+        free(varSet); free(varBind); free(flags); free(imgSampledType); free(imgIs2DStorage); free(imgIs2DSampled);
+        free(ptrElem); free(ptrIsUC); free(varElemType);
+        return refuse(NULL, why, whySize, err, errAt);
+    }
+
+    if (!anyConvert) {
+        free(varSet); free(varBind); free(flags); free(imgSampledType); free(imgIs2DStorage); free(imgIs2DSampled);
+        free(ptrElem); free(ptrIsUC); free(varElemType);
+        uint32_t* copy = malloc(count * sizeof *copy);
+        if (copy == NULL) return refuse(NULL, why, whySize, "out of memory", 0);
+        memcpy(copy, words, count * sizeof *words);
+        *outCount = count;
+        return copy;
+    }
+
+    /* Reuse an existing matching sampled 2D image type and pointer if already present. */
+    for (uint32_t id = 1; id < bound; id++) {
+        if (imgIs2DSampled[id] && imgSampledType[id] == convSampledType) {
+            existingSampledImg = id;
+            break;
+        }
+    }
+    if (existingSampledImg) {
+        for (uint32_t id = 1; id < bound; id++) {
+            if (ptrIsUC[id] && ptrElem[id] == existingSampledImg) {
+                existingSampledPtr = id;
+                break;
+            }
+        }
+    }
+
+    uint32_t newBound = bound;
+    uint32_t sampledImgType = existingSampledImg ? existingSampledImg : newBound++;
+    uint32_t sampledPtrType = existingSampledPtr ? existingSampledPtr : newBound++;
+    int emitImgType = !existingSampledImg;
+    int emitPtrType = !existingSampledPtr;
+    uint32_t zeroType = intType ? intType : uintType;
+    int emitZeroConst = (zeroConst == 0);
+    if (emitZeroConst) {
+        if (!zeroType) {
+            free(varSet); free(varBind); free(flags); free(imgSampledType); free(imgIs2DStorage); free(imgIs2DSampled);
+            free(ptrElem); free(ptrIsUC); free(varElemType);
+            return refuse(NULL, why, whySize, "no 32-bit integer type for OpImageFetch Lod 0", 0);
+        }
+        zeroConst = newBound++;
+    }
+    extra += (emitImgType ? 9u : 0u) + (emitPtrType ? 4u : 0u) + (emitZeroConst ? 4u : 0u);
+
+    uint32_t* out = malloc((count + extra) * sizeof *out);
+    if (out == NULL) {
+        free(varSet); free(varBind); free(flags); free(imgSampledType); free(imgIs2DStorage); free(imgIs2DSampled);
+        free(ptrElem); free(ptrIsUC); free(varElemType);
+        return refuse(NULL, why, whySize, "out of memory", 0);
+    }
+    memcpy(out, words, 5 * sizeof *out);
+    size_t o = 5;
+    int emittedTypes = 0, emittedZero = 0;
+
+    for (size_t i = 5; i < count;) {
+        const uint32_t* w = &words[i];
+        uint32_t n = w[0] >> 16, op = w[0] & 0xffff;
+        if (op == OP_DECORATE && n == 3 && w[1] < bound && (flags[w[1]] & 8) &&
+            (w[2] == DEC_NON_WRITABLE || w[2] == DEC_NON_READABLE || w[2] == DEC_COHERENT || w[2] == DEC_VOLATILE)) {
+            /* Storage-image-only decorations are invalid on sampled images. */
+        } else if (op == OP_VARIABLE && n >= 4 && w[2] < bound && (flags[w[2]] & 8)) {
+            memcpy(&out[o], w, n * sizeof *w);
+            out[o + 1] = sampledPtrType;
+            o += n;
+        } else if (op == OP_LOAD && n >= 4 && w[3] < bound && (flags[w[3]] & 8)) {
+            memcpy(&out[o], w, n * sizeof *w);
+            out[o + 1] = sampledImgType;
+            o += n;
+        } else if (op == OP_IMAGE_READ && n >= 5 && w[3] < bound && (flags[w[3]] & 16)) {
+            if (n == 5) {
+                out[o++] = (7u << 16) | OP_IMAGE_FETCH;
+                out[o++] = w[1];
+                out[o++] = w[2];
+                out[o++] = w[3];
+                out[o++] = w[4];
+                out[o++] = 0x2u; /* ImageOperands::Lod */
+                out[o++] = zeroConst;
+            } else {
+                uint32_t mask = w[5] | 0x2u;
+                out[o++] = ((n + 1u) << 16) | OP_IMAGE_FETCH;
+                out[o++] = w[1];
+                out[o++] = w[2];
+                out[o++] = w[3];
+                out[o++] = w[4];
+                out[o++] = mask;
+                out[o++] = zeroConst;
+                for (uint32_t k = 6; k < n; k++) out[o++] = w[k];
+            }
+        } else {
+            memcpy(&out[o], w, n * sizeof *w);
+            o += n;
+            if (!emittedTypes &&
+                ((emitImgType && op == OP_TYPE_IMAGE && w[1] == firstOrigImgType) ||
+                 (!emitImgType && emitPtrType && op == OP_TYPE_IMAGE && w[1] == existingSampledImg))) {
+                if (emitImgType) {
+                    out[o++] = (9u << 16) | OP_TYPE_IMAGE;
+                    out[o++] = sampledImgType;
+                    out[o++] = convSampledType;
+                    out[o++] = 1; /* Dim2D */
+                    out[o++] = 0; /* Depth */
+                    out[o++] = 0; /* Arrayed */
+                    out[o++] = 0; /* MS */
+                    out[o++] = 1; /* Sampled = sampled image */
+                    out[o++] = FMT_UNKNOWN;
+                }
+                if (emitPtrType) {
+                    out[o++] = (4u << 16) | OP_TYPE_POINTER;
+                    out[o++] = sampledPtrType;
+                    out[o++] = SC_UNIFORM_CONSTANT;
+                    out[o++] = sampledImgType;
+                }
+                emittedTypes = 1;
+            }
+            if (emitZeroConst && !emittedZero && op == OP_TYPE_INT && w[1] == zeroType) {
+                out[o++] = (4u << 16) | OP_CONSTANT;
+                out[o++] = zeroType;
+                out[o++] = zeroConst;
+                out[o++] = 0;
+                emittedZero = 1;
+            }
+        }
+        i += n;
+    }
+
+    out[3] = newBound;
+    free(varSet); free(varBind); free(flags); free(imgSampledType); free(imgIs2DStorage); free(imgIs2DSampled);
+    free(ptrElem); free(ptrIsUC); free(varElemType);
+    *outCount = o;
+    return out;
+}

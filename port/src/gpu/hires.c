@@ -17,7 +17,10 @@
  *                      window at 16:9); 1 means the exact path. At most 4 on
  *                      a GPU without fragment shader interlock (each overlap
  *                      ends a batch there)
- *   upscale=auto       fit to the window, with optional GPU timing feedback
+ *   upscale=auto       fit to the window, with optional GPU timing feedback;
+ *                      at least 2 while a kind of picture is drawn from a
+ *                      pack (at 1 nobody can tell them from the game's own),
+ *                      unless the GPU cannot keep the game's speed there
  *   upscale_gpu_ms=0   optional budget in ms per video frame for Auto only;
  *                      1..50, unset: 8 on integrated GPUs and off elsewhere
  *   upscale=2..12      N fixed
@@ -88,6 +91,8 @@
 extern int battleSpeedFactor(void) __attribute__((weak));
 
 #define AUTO_SETTLE 30 /* vblanks a new auto N must last before it is made */
+#define AUTO_PACK_FLOOR 2 /* Auto's lowest N while a pack's pictures are drawn, */
+#define AUTO_FRAME_MS 16  /* unless the GPU takes longer than this, a whole video frame */
 #define KEEP_SHARE 90  /* % of an upload's pixels whose colour must match */
 
 static struct {
@@ -111,6 +116,8 @@ static struct {
     int autoStart; /* initial GPU-budgeted Auto limit, 0 for the window ceiling */
     int gpuMsDefault; /* upscale_gpu_ms unset: the device's default (hiresDeviceDefaults) */
     AutoResolution automatic;
+    AutoResolution outside; /* the field's, while a menu or a fight has one of its own (ownAuto) */
+    int kind, outsideKept, menuFailed, fightCoarse;
     int dump;
     uint32_t dumpRange[32][3];
     int dumpRanges;
@@ -263,13 +270,17 @@ void hiresGpuTimePause(void) {
     autoResolutionRestart(&hr.automatic);
     gvkGpuTimeEnable(0);
 }
+static void autoReset(void) {
+    hiresGpuTimePause();
+    autoResolutionReset(&hr.automatic, 0);
+    hr.outsideKept = hr.menuFailed = hr.fightCoarse = 0;
+}
 void hiresSetGpuBudget(int ms) {
     load();
     if (ms < 0 || ms > 50) return;
     hr.gpuMs = ms;
     hr.gpuMsDefault = 0; /* chosen: the device's default no longer applies */
-    hiresGpuTimePause();
-    autoResolutionReset(&hr.automatic, 0);
+    autoReset();
     settingsSetInt("upscale_gpu_ms", ms);
     settingsSave();
 }
@@ -280,8 +291,7 @@ void hiresSetUpscale(int v) {
         return;
     }
     hr.upscale = v;
-    hiresGpuTimePause();
-    autoResolutionReset(&hr.automatic, 0);
+    autoReset();
     if (settingsGet("geometry_precision") == NULL) {
         hr.precision = v != 1;
     }
@@ -640,6 +650,11 @@ static int limited(int n) {
                       upscaleFollowsWindow() ? 0 : hr.upscale, hr.failedAt);
 }
 
+int hiresFits(int n) {
+    load();
+    return limited(n);
+}
+
 static int photoScale(int n) {
     /* Even the previous scale can fail after a larger allocation. At
      * 1x keep a copy for the effects if the screen used one. */
@@ -690,6 +705,7 @@ static int wanted(const GpuDisplay* d, int W, int H) {
         const WideView* v = wideCurrentView();
         int lines = v->wide && (v->top || v->bottom) ? v->h : d->h;
         n = pc.dest[3] / lines;
+        if (n < AUTO_PACK_FLOOR && hr.upscale == HIRES_UPSCALE_AUTO && texturePacksDrawn()) n = AUTO_PACK_FLOOR;
     }
     n = limited(n);
     return n >= 2 ? n : copyAt1 ? 1 : 0;
@@ -705,7 +721,8 @@ int hiresStartupScale(void) {
 static HiresPolicy heldPolicy;
 
 HiresPolicy hiresPolicy(void) {
-    return (HiresPolicy){hr.automatic, hr.timingActive, hr.pending, hr.pendingFor, hr.failedAt, hr.bare};
+    return (HiresPolicy){hr.automatic, hr.outside, hr.kind, hr.outsideKept, hr.menuFailed, hr.fightCoarse,
+                         hr.timingActive, hr.pending, hr.pendingFor, hr.failedAt, hr.bare};
 }
 
 void hiresHold(int put) {
@@ -713,6 +730,11 @@ void hiresHold(int put) {
         heldPolicy = hiresPolicy();
     } else {
         hr.automatic = heldPolicy.automatic;
+        hr.outside = heldPolicy.outside;
+        hr.kind = heldPolicy.kind;
+        hr.outsideKept = heldPolicy.outsideKept;
+        hr.menuFailed = heldPolicy.menuFailed;
+        hr.fightCoarse = heldPolicy.fightCoarse;
         hr.timingActive = heldPolicy.timingActive;
         hr.pending = heldPolicy.pending;
         hr.pendingFor = heldPolicy.pendingFor;
@@ -722,6 +744,41 @@ void hiresHold(int put) {
     /* A put-back refilled the photo's own copy. Restore the device's
      * scale, failure limit and timing queries only on the screen pass. */
     if (!photo.active) gvkHiresHold(put);
+}
+
+/* What the field or the world map costs says nothing about a menu or a fight, and below the floor a pack's pictures look
+ * like the game's own. So a menu or a fight that starts there gets an Auto of its own, from the floor on, and the field's
+ * comes back as it was. A menu that has left the floor three times starts where the field is, and so does the fight after
+ * one that was too slow at the floor. Returns whether the limit is another now: that N is made at once, before the new
+ * screen has drawn anything. */
+static int ownAuto(int floor) {
+    int kind = pcWideGetMode(), limit = hr.automatic.limit;
+    int menu = kind == PC_WIDE_MENU, fight = kind == PC_WIDE_BATTLE || kind == PC_WIDE_BATTLING;
+    if (kind == hr.kind) return 0;
+    if (hr.outsideKept) {
+        if (hr.kind == PC_WIDE_MENU) hr.menuFailed = hr.automatic.failed;
+        else hr.fightCoarse = limit < floor || hr.automatic.since < 300; /* (or it ended in the middle of a try) */
+        hr.automatic = hr.outside;
+        hr.outsideKept = 0;
+        autoResolutionRestart(&hr.automatic);
+    }
+    hr.kind = kind;
+    if ((menu || fight) && hr.automatic.limit < floor) {
+        hr.outside = hr.automatic;
+        hr.outsideKept = 1;
+        unsigned failed = menu ? hr.menuFailed : 2 + hr.fightCoarse; /* a fight has one try of five seconds */
+        if (failed < 3) {
+            autoResolutionFloor(&hr.automatic, 1, AUTO_FRAME_MS); /* set anew, it takes the limit up */
+            autoResolutionFloor(&hr.automatic, floor, AUTO_FRAME_MS);
+        }
+        hr.automatic.failed = failed;
+        autoResolutionRestart(&hr.automatic);
+    } else if ((menu || fight) && floor > 1 && limit == floor) {
+        hr.automatic.over = 0; /* the field's seconds over a frame are not the menu's or the fight's */
+    }
+    if (hr.automatic.limit == limit) return 0;
+    gpuLog("hires: Auto: a new screen (%d): limit %dx -> %dx", kind, limit, hr.automatic.limit);
+    return 1;
 }
 
 void hiresVBlank(const GpuDisplay* d, int W, int H) {
@@ -735,7 +792,7 @@ void hiresVBlank(const GpuDisplay* d, int W, int H) {
     if (timing && !active)
         gpuWarnOnce("autotime", "hires: GPU timing unavailable; Auto uses window and device limits");
     int ceiling = want > 0 ? want : 1;
-    int limitChanged = 0;
+    int limitChanged = 0, kindChanged = 0;
     if (active != hr.timingActive) {
         if (hr.automatic.ceiling == 0) {
             autoResolutionReset(&hr.automatic, ceiling);
@@ -750,7 +807,10 @@ void hiresVBlank(const GpuDisplay* d, int W, int H) {
         hr.timingActive = active;
     }
     if (active) {
+        int floor = texturePacksDrawn() ? AUTO_PACK_FLOOR : 1;
+        kindChanged = ownAuto(floor);
         autoResolutionCeiling(&hr.automatic, ceiling);
+        autoResolutionFloor(&hr.automatic, floor, AUTO_FRAME_MS);
         /* hw.c's vblank set this frame's factor (battleSpeedVBlank) just
          * before this one, on this thread; the sample below is older. */
         autoResolutionSpeed(&hr.automatic, battleSpeedFactor != NULL ? battleSpeedFactor() : 1);
@@ -771,7 +831,7 @@ void hiresVBlank(const GpuDisplay* d, int W, int H) {
             want = n > 1 ? n : hr.precision || sceneWantsCopy() ? 1 : 0;
         }
     }
-    if (want != now && upscaleFollowsWindow() && now != 0 && want != 0) {
+    if (want != now && upscaleFollowsWindow() && now != 0 && want != 0 && !kindChanged) {
         /* A window being resized settles first. */
         if (want != hr.pending) {
             hr.pending = want;
@@ -1055,8 +1115,7 @@ void hiresDump(const GpuDisplay* d, uint32_t vblank, int frameWritten) {
 void hiresStateLoaded(void) {
     hr.effectScale = 0;
     gvkHiEffectReset();
-    hiresGpuTimePause();
-    autoResolutionReset(&hr.automatic, 0);
+    autoReset();
     tilesClear(&hr.detail);
     for (int i = 0; i < HI_STASH_SLOTS; i++) {
         hr.stash[i].used = 0;

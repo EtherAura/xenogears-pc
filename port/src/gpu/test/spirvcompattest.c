@@ -523,6 +523,59 @@ int main(void) {
                 if (spirvVal(ended, endedN, "vulkan1.3", sh->name) == 0) endedInvalid++;
                 if (spirvVal(out, outN, "vulkan1.1", sh->name) == 0) endedInvalid++;
             }
+            /* Also validate Adreno 530 / Vulkan 1.1 baseline transforms: R16ui -> R32ui and readonly -> sampled. */
+            size_t no16N = 0, sampN = 0;
+            uint32_t* no16 = spvCompatNoR16ui(out, outN, &no16N, why, sizeof why);
+            CHECK(no16 != NULL, "%s: noR16ui refused: %s", sh->name, why);
+            if (no16 != NULL) {
+                int leftR16 = 0, leftExtFmtCap = 0;
+                for (size_t k = 5; k < no16N; k += no16[k] >> 16) {
+                    uint32_t op = no16[k] & 0xffff, nw = no16[k] >> 16;
+                    if (op == 17 && nw == 2 && no16[k + 1] == 49) leftExtFmtCap++;
+                    if (op == 25 && nw >= 9 && no16[k + 7] == 2 && no16[k + 8] == 38) leftR16++;
+                }
+                CHECK(leftR16 == 0, "%s: %d R16ui storage image types left after spvCompatNoR16ui", sh->name, leftR16);
+                CHECK(leftExtFmtCap == 0, "%s: StorageImageExtendedFormats (49) still declared after spvCompatNoR16ui",
+                      sh->name);
+                if (validate && spirvVal(no16, no16N, "vulkan1.1", sh->name) == 0) endedInvalid++;
+                uint32_t mask = (1u << 0) | (1u << 2) | (1u << 5) | (1u << 6) | (1u << 7);
+                uint32_t* samp = spvCompatSampledReadonly(no16, no16N, mask, &sampN, why, sizeof why);
+                CHECK(samp != NULL, "%s: sampledReadonly refused: %s", sh->name, why);
+                if (samp != NULL) {
+                    if (validate && spirvVal(samp, sampN, "vulkan1.1", sh->name) == 0) endedInvalid++;
+                    /* Non-scene shaders must fit within Vulkan 1.1's 4 storage images per stage on set 0. */
+                    int coreShader = strncmp(sh->name, "draw", 4) == 0 || strncmp(sh->name, "hires", 5) == 0 ||
+                                     strncmp(sh->name, "present", 7) == 0 || strncmp(sh->name, "capture", 7) == 0 ||
+                                     strncmp(sh->name, "rotate", 6) == 0 || strcmp(sh->name, "ordered.comp") == 0;
+                    if (coreShader && strstr(sh->name, "depth") == NULL) {
+                        uint32_t bound = samp[3];
+                        unsigned char* isStorImg = calloc(bound, 1);
+                        unsigned char* isStorPtr = calloc(bound, 1);
+                        uint32_t* varSet = calloc(bound, sizeof *varSet);
+                        unsigned char* hasSet = calloc(bound, 1);
+                        int set0Stor = 0;
+                        for (size_t k = 5; k < sampN; k += samp[k] >> 16) {
+                            uint32_t op = samp[k] & 0xffff, nw = samp[k] >> 16;
+                            if (op == 71 && nw >= 4 && samp[k + 2] == 34 && samp[k + 1] < bound) {
+                                varSet[samp[k + 1]] = samp[k + 3];
+                                hasSet[samp[k + 1]] = 1;
+                            } else if (op == 25 && nw >= 9 && samp[k + 1] < bound && samp[k + 7] == 2) {
+                                isStorImg[samp[k + 1]] = 1;
+                            } else if (op == 32 && nw == 4 && samp[k + 1] < bound && samp[k + 2] == 0 &&
+                                       samp[k + 3] < bound && isStorImg[samp[k + 3]]) {
+                                isStorPtr[samp[k + 1]] = 1;
+                            } else if (op == 59 && nw >= 4 && samp[k + 2] < bound && samp[k + 3] == 0 &&
+                                       samp[k + 1] < bound && isStorPtr[samp[k + 1]]) {
+                                if (!hasSet[samp[k + 2]] || varSet[samp[k + 2]] == 0) set0Stor++;
+                            }
+                        }
+                        CHECK(set0Stor <= 4, "%s: %d set-0 storage images remain (> 4 baseline limit)", sh->name, set0Stor);
+                        free(isStorImg); free(isStorPtr); free(varSet); free(hasSet);
+                    }
+                }
+                free(samp);
+                free(no16);
+            }
         }
         free(out);
         free(ended);

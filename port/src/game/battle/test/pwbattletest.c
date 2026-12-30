@@ -16,6 +16,8 @@ static unsigned long long features;
 static int fixes;
 int pcPerfectWorks(int feature) { return (int)(features >> feature & 1); }
 int pcPerfectWorksFixes(void) { return fixes; }
+static int japanesePictures;
+int pcPadDiscButtonPictures(void) { return japanesePictures; }
 
 static int nextRand, draws;
 s32 rand(void) { ++draws; return nextRand; }
@@ -1253,6 +1255,78 @@ static int rings(void) {
     CHECK(ring18[55] == 0 && ring18[59] == 0x2002 && ring18[63] == 0x2001 && ring18[67] == 0x2000 && ring18[68] == 0xFFFF);
     return 0;
 }
+
+/* The battle's sprite table: 97 sprites of two pieces, a button of one. A piece's halfwords name its sprite; 4 and 5
+ * are its place on the screen. */
+enum { SPRITES = 97, PIECE = 0x1C, SPRITE = 4 + 2 * PIECE, FIRST_SPRITE = 200, CIRCLE_U = 208 };
+static u32 spriteTable[(FIRST_SPRITE + SPRITES * SPRITE) / 4];
+
+static s16* tablePiece(int sprite, int piece) {
+    return (s16*)((u8*)spriteTable + ((u16*)spriteTable)[2 + sprite] + 4 + PIECE * piece);
+}
+
+static int buttonPieces(int sprite) {
+    return (sprite >= 7 && sprite <= 0xE) || sprite >= 93 ? 1 : 2;
+}
+
+static void makeSprites(int confirmU) {
+    memset(spriteTable, 0, sizeof(spriteTable));
+    spriteTable[0] = SPRITES;
+    for (int k = 0; k < SPRITES; k++) {
+        ((u16*)spriteTable)[2 + k] = (u16)(FIRST_SPRITE + SPRITE * k);
+        spriteTable[(FIRST_SPRITE + SPRITE * k) / 4] = (u32)buttonPieces(k);
+        for (int i = 0; i < 2; i++) {
+            s16* piece = tablePiece(k, i);
+            for (int h = 0; h < PIECE / 2; h++) piece[h] = (s16)(100 * k + 20 * i + h);
+            piece[4] = (s16)(k - 40 + 8 * i);
+            piece[5] = (s16)(k - 50 - 3 * i);
+        }
+    }
+    tablePiece(93, 0)[0] = (s16)confirmU;
+}
+
+/* A mod's table for its Japanese buttons: the attack page's words, the Combo menu's and the pressed buttons change
+ * places again, 0 to 6 stand where the release has them, and the next presses show the release's plain buttons. */
+static int buttonPictures(void) {
+    static const s16 places[7][2] = {{-32, -57}, {-21, -45}, {-30, -25}, {-45, -44}, {-20, -45}, {-32, -25}, {-70, -23}};
+    static u32 before[sizeof(spriteTable) / sizeof(spriteTable[0])];
+    static const int pairs[][2] = {{0, 3}, {1, 2}, {50, 51}, {93, 96}, {94, 95}};
+
+    makeSprites(CIRCLE_U);
+    memcpy(before, spriteTable, sizeof(before));
+    japanesePictures = 0;
+    pwbBattleSprites((u8*)spriteTable);
+    CHECK(!memcmp(before, spriteTable, sizeof(before))); /* another disc */
+    japanesePictures = 1;
+    pwbBattleSprites(NULL);
+    spriteTable[0] = 96;
+    pwbBattleSprites((u8*)spriteTable);
+    CHECK(!memcmp(before + 1, spriteTable + 1, sizeof(before) - 4)); /* too short a table */
+    spriteTable[0] = SPRITES;
+    pwbBattleSprites((u8*)spriteTable);
+    for (int k = 0; k < SPRITES; k++) {
+        int from = k, plain = k == 7 ? 0xC : k == 8 ? 0xE : k == 9 ? 0xD : k;
+        for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
+            if (pairs[i][0] == k || pairs[i][1] == k) from = pairs[i][0] + pairs[i][1] - k;
+        }
+        CHECK(spriteTable[((u16*)spriteTable)[2 + k] / 4] == (u32)buttonPieces(k));
+        for (int i = 0; i < buttonPieces(k); i++) {
+            const s16* piece = tablePiece(k, i);
+            for (int h = 0; h < PIECE / 2; h++) {
+                int want = 100 * (plain != k ? plain : from) + 20 * i + h;
+                if (h == 4) want = k < 7 ? places[k][0] + 8 * i : from - 40 + 8 * i;
+                if (h == 5) want = k < 7 ? places[k][1] + 3 - 3 * i : from - 50 - 3 * i;
+                if (h == 0 && from == 93) want = CIRCLE_U;
+                CHECK(piece[h] == want);
+            }
+        }
+    }
+    memcpy(before, spriteTable, sizeof(before));
+    pwbBattleSprites((u8*)spriteTable);
+    CHECK(!memcmp(before, spriteTable, sizeof(before))); /* the release's buttons already */
+    japanesePictures = 0;
+    return 0;
+}
 #endif
 
 int main(void) {
@@ -1261,7 +1335,7 @@ int main(void) {
         onHitCures() || etherAndItemCures() || reviveCures() || practiceEffects() ||
         partyDisableLimits() || stockStatusDispatch() || stockStatusTimers() || speedUpExpiration() || lockedSpeedUp() ||
         footStatusExpiration() || nibbleStatusExpiration() || crits() || party() || divvy() || gears() ||
-        deus() || rings()) {
+        deus() || rings() || buttonPictures()) {
         return 1;
     }
 #endif

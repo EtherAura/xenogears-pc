@@ -55,7 +55,8 @@ void interpolationSets(void) {
                 w[b - 2] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
                 w[b - 2].dstSet = f->interpolationSet[s]; w[b - 2].dstBinding = (uint32_t)b;
                 w[b - 2].descriptorCount = 1;
-                w[b - 2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+                w[b - 2].descriptorType = (vk.storageLimit4 && (b == 2 || b >= 5)) ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+                                                                                   : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                 w[b - 2].pImageInfo = b == 2 ? &wide16 : b == 4 ? &source : b == 5 ? &unused16 : b == 6 ? &cache : b == 7 ? &move : &target;
             }
             if (s >= INTERP_FRAMES + 1) { vkUpdateDescriptorSets(vk.device,6,w,0,NULL); continue; }
@@ -106,7 +107,7 @@ static void interpolationPass(VkCommandBuffer cmd, VkDescriptorSet set, VkPipeli
 }
 
 int gvkInterpolationReady(void) {
-    if (!gvkHiReady()) return 0; /* the replay draws with the copy's pipelines (vk.c createHiPipelines) */
+    if (!gvkHiReady() || vk.storageLimit4) return 0; /* the replay draws with the copy's pipelines (vk.c createHiPipelines) */
     int n = vk.hiN ? vk.hiN : 1;
     if (vk.interpolationRetry && vk.interpolationFailedN == n) {
         --vk.interpolationRetry;

@@ -1013,7 +1013,8 @@ def c_array(name: str, data: bytes) -> str:
 class FourPartTests(unittest.TestCase):
     """An executable with both engines of both releases (XG_ENGINE=both, XG_BOTH_RELEASES): four parts, the US
     release's (the build, enhanced/) and the Japanese release's (jp/, jp-enhanced/), and the parts' shared data
-    linked once outside them. Synthetic objects only: each part holds one table of its own."""
+    linked once outside them, as in an executable with both engines of one release (two parts). Synthetic
+    objects only: each part holds one table of its own."""
 
     US_PARTS = (('', 'original', 'us_o', PAYLOAD), ('enhanced', 'enhanced', 'us_e', bytes(range(1, 17))))
     JP_PARTS = (('jp', 'original', 'jp_o', JP_PAYLOAD), ('jp-enhanced', 'enhanced', 'jp_e', bytes(range(2, 18))))
@@ -1035,8 +1036,9 @@ class FourPartTests(unittest.TestCase):
         subprocess.run(['cc', '-c', '-O0', str(source), '-o', str(obj)], check=True, capture_output=True)
         return obj
 
-    def link(self, four=True, missing=None, cache=None):
-        """The executable of parts and its link map; `missing`: a part's folder left out of the link."""
+    def link(self, four=True, missing=None, cache=None, shared=SHARED_PAYLOAD, source='spv_shared.c'):
+        """The executable of parts and its link map; `missing`: a part's folder left out of the link; `shared`:
+        what the parts' shared data holds, in port/src/shared/`source` (None: no shared data)."""
         inputs = []
         for sub, engine, name, content in self.US_PARTS + (self.JP_PARTS if four else ()):
             folder = self.build / sub if sub else self.build
@@ -1047,9 +1049,10 @@ class FourPartTests(unittest.TestCase):
                 inputs.append(str(part))
         inputs.append(str(self.compile(self.build / 'CMakeFiles/xenogears.dir/src/launcher/engines.c.o',
                                        'void entry(void) {}\n' + c_array('launcher_table', LAUNCHER_PAYLOAD))))
-        if four:
-            inputs.append(str(self.compile(self.build / 'CMakeFiles/xg_shared_data.dir/src/shared/spv_shared.c.o',
-                                           c_array('shared_table', SHARED_PAYLOAD))))
+        shutil.rmtree(self.build / 'CMakeFiles/xg_shared_data.dir', ignore_errors=True)
+        if source is not None:
+            inputs.append(str(self.compile(self.build / f'CMakeFiles/xg_shared_data.dir/src/shared/{source}.o',
+                                           c_array('shared_table', shared))))
         exe = self.build / 'xenogears'
         subprocess.run(['cc', '-nostdlib', '-no-pie', '-Wl,-e,entry', '-Wl,--build-id=none', f'-Wl,-Map,{exe}.map',
                         *inputs, '-o', str(exe)], check=True, capture_output=True)
@@ -1112,16 +1115,46 @@ class FourPartTests(unittest.TestCase):
         self.assertEqual(code, 1, log)
         self.assertIn('port/src/us_o.c [original, US release] (us_o_table)', log)
 
-    def test_shared_data_allowed_and_nothing_else_outside_the_parts(self):
-        exe = self.link()
-        code, log, _ = self.audit(exe, ABSENT, SHARED_PAYLOAD, '-v')
-        self.assertEqual(code, 0, log)
-        self.assertIn('allowed', log); self.assertIn('[shared data, outside the parts]', log)
-        self.assertIn('allowed 1/80', log)
-        code, log, _ = self.audit(exe, LAUNCHER_PAYLOAD, ABSENT)
-        self.assertEqual(code, 1, log)
-        self.assertIn('no object holds these bytes [outside every part]', log)
-        self.assertIn('other 1/80', log)
+    def test_shared_data_is_counted_with_its_own_objects(self):
+        for four, outside in ((True, 'outside every part'), (False, 'neither engine')):
+            with self.subTest(four=four):
+                self.allow.write_text('')
+                exe = self.link(four=four)
+                code, log, _ = self.audit(exe, SHARED_PAYLOAD, ABSENT)
+                self.assertEqual(code, 1, log)
+                self.assertIn('port/src/shared/spv_shared.c [shared data, outside the parts] (shared_table)', log)
+                self.assertIn('port 1/80, other 0/0', log)
+                # an allowance for a part's own object is none for the shared one
+                self.allow.write_text('port/src/us_o.c 80 # a part\n')
+                self.assertEqual(self.audit(exe, SHARED_PAYLOAD, ABSENT)[0], 1)
+                self.allow.write_text('port/src/shared/spv_shared.c 80 # synthetic shared table\n')
+                code, log, _ = self.audit(exe, SHARED_PAYLOAD, ABSENT)
+                self.assertEqual(code, 0, log)
+                self.assertIn('allowed 1/80', log)
+                code, log, _ = self.audit(exe, LAUNCHER_PAYLOAD, ABSENT)
+                self.assertEqual(code, 1, log)
+                self.assertIn(f'no object holds these bytes [{outside}]', log)
+                self.assertIn('other 1/80', log)
+
+    def test_reviewed_label_in_the_shared_catalogs(self):
+        label = P.BATTLING_LABEL
+        for four in (True, False):
+            with self.subTest(four=four):
+                exe = self.link(four=four, shared=b'\0' + label + b'\0', source='l10n_shared.cpp')
+                code, log, _ = self.audit(exe, label, ABSENT, '-v')
+                self.assertEqual(code, 0, log)
+                self.assertIn('port/src/shared/l10n_shared.cpp [shared data, outside the parts]', log)
+                self.assertIn(f'allowed 1/{len(label)}', log)
+                self.assertIn('reviewed Battling menu label', log)
+                exe = self.link(four=four, shared=b'\0' + label + b'\0')    # the same bytes in the shaders
+                self.assertEqual(self.audit(exe, label, ABSENT)[0], 1)
+
+    def test_parts_with_copies_of_their_own_stop(self):
+        for four in (True, False):
+            with self.subTest(four=four):
+                code, log, _ = self.audit(self.link(four=four, source=None), ABSENT, ABSENT)
+                self.assertEqual(code, 2, log)
+                self.assertIn('no xg_shared_data in xenogears.map', log)
 
     def test_missing_japanese_part_stops(self):
         exe = self.link(missing='jp-enhanced')

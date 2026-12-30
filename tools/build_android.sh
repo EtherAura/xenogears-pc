@@ -49,8 +49,10 @@
 # Outputs under build/android: sdl3-<abi> (SDL3 built for the ABI),
 # <abi>-<region> and <abi>-<region>-enhanced (the port's CMake builds of each
 # engine, -DXG_SHARED=ON), jniLibs/<abi> (what the APK packs: libSDL3.so,
-# libc++_shared.so, libxgloader.so, libxenogears-<region>.so and
-# libxenogears-enhanced-<region>.so; each game library passes tools/payloadcheck.py),
+# libc++_shared.so, libxgloader.so, libxenogears-<region>.so,
+# libxenogears-enhanced-<region>.so and libxgshaders.so, the compiled shaders all of
+# them use: every game library's build makes the same one, which is checked; the game
+# libraries and the shaders' pass tools/payloadcheck.py),
 # apk-assets/<abi>/schemas/<abi> (each game library's state schema, <library>.xgschema:
 # port/CMakeLists.txt XG_STATE_SCHEMA; only its ABI's APK carries it, as
 # assets/schemas/<abi>/, where the game reads it), gradle/ (Gradle's outputs, one run
@@ -341,6 +343,7 @@ check_native() {
     echo "== $b/$lib"
     # Use the unstripped library for symbol attribution and verify the matching portable schema.
     "$PY" tools/payloadcheck.py $DIST_CHECK --build "$b" --exe "$b/$lib" || return
+    "$PY" tools/payloadcheck.py $DIST_CHECK --build "$b" --exe "$b/libxgshaders.so" || return
     "$PY" tools/state_schema.py --verify "$b/${lib%.so}.xgschema" --image "$b/$lib" --portable
 }
 
@@ -370,11 +373,24 @@ if [ "$audit_status" = 1 ]; then
     echo "build_android.sh: native payload or state schema audit failed" >&2
     exit 1
 fi
+# An ABI's game libraries share one libxgshaders.so (port/CMakeLists.txt xgshaders). Each was linked against its
+# own build's: the APK packs one only when they are the same file.
+declare -A shaders=()
+for i in "${!native_libs[@]}"; do
+    b=${native_builds[i]}
+    abi=${native_abis[i]}
+    [ -n "${shaders[$abi]:-}" ] || shaders[$abi]="$b/libxgshaders.so"
+    if ! cmp "${shaders[$abi]}" "$b/libxgshaders.so" >&2; then
+        echo "build_android.sh: $abi: the game libraries' builds made different shaders (above); nothing packed" >&2
+        exit 1
+    fi
+done
 for i in "${!native_libs[@]}"; do
     b=${native_builds[i]}
     lib=${native_libs[i]}
     abi=${native_abis[i]}
     cp -f "$b/$lib" "$b/libxgloader.so" "$OUT/jniLibs/$abi/"
+    cp -f "${shaders[$abi]}" "$OUT/jniLibs/$abi/"
     cp -f "$b/${lib%.so}.xgschema" "$OUT/apk-assets/$abi/schemas/$abi/"
 done
 [ "$NATIVE_ONLY" = 1 ] && exit 0

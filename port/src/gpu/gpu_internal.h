@@ -487,7 +487,8 @@ void gvkPrepareWideCapture(int columns, int rows, int pictureW, int pictureH);
 
 /* hires.c */
 typedef struct {
-    AutoResolution automatic;
+    AutoResolution automatic, outside;
+    int kind, outsideKept, menuFailed, fightCoarse;
     int timingActive, pending, pendingFor, failedAt, bare;
 } HiresPolicy;
 HiresPolicy hiresPolicy(void);

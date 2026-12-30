@@ -321,18 +321,19 @@ def windows_builder(mingw: Path, work: Path, cache: Path, *command) -> None:
     run("bwrap", "--die-with-parent", "--unshare-net", "--unshare-ipc", "--clearenv", "--ro-bind", mingw, "/",
         "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/work", "--bind", work, "/work/w",
         "--ro-bind", cache, "/work/cache", "--setenv", "HOME", "/tmp", "--setenv", "PATH", "/usr/bin:/bin",
-        "--setenv", "LC_ALL", "C.UTF-8", "--setenv", "SOURCE_DATE_EPOCH", "0", "--setenv", "XG_DEPS_CACHE", "/work/cache",
+        "--setenv", "LC_ALL", "C.UTF-8", "--setenv", "SOURCE_DATE_EPOCH", os.environ.get("SOURCE_DATE_EPOCH") or "0",
+        "--setenv", "XG_DEPS_CACHE", "/work/cache",
         "--setenv", "TMPDIR", "/work/w/tmp", "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
         "--setenv", "GIT_CEILING_DIRECTORIES", "/work/w", "--chdir", "/work/w/tree", "--", *command)
 
 
-def windows_executable(work: Path, mingw: Path, cache: Path, region: str, *, audit: bool, tables: bool,
+def windows_executable(work: Path, mingw: Path, cache: Path, region: str, tag: str, *, audit: bool, tables: bool,
                        both_releases: bool = False) -> Path:
-    """The Windows executable with both engines, built in work/tree by tools/build_windows.sh
+    """The Windows executable of the release tag with both engines, built in work/tree by tools/build_windows.sh
     --dist --engine both in the Windows builder (with the payload audit, or without for a tree that has no disc
     images; with each engine's link tables written, or not), installed into work/windows-stage; that folder, which
     must hold the executable and each engine's state schema, and no executable of one engine."""
-    options = [*(["--jp"] if region == "jp" else []), "--dist", *([] if audit else ["--no-audit"]),
+    options = [*(["--jp"] if region == "jp" else []), "--dist", "--release", tag[1:], *([] if audit else ["--no-audit"]),
                *(["--write-tables"] if tables else []), "--engine", "both"]
     if both_releases:
         options.append("--both-releases")
@@ -995,7 +996,7 @@ def build_free(args, cache: Path, ubuntu: Path, mingw: Path, tag: str) -> None:
                     missing = f" ({config}/facts.json)" if four_part else ""
                     raise ReleaseError(f"the tables hold no Windows tables for {part_region}{missing} "
                                        "(--only linux builds Linux alone)")
-            stages["windows"] = windows_executable(work, mingw, cache, region, audit=False, tables=False,
+            stages["windows"] = windows_executable(work, mingw, cache, region, tag, audit=False, tables=False,
                                                    both_releases=four_part)
             made = sha256(stages["windows"] / EXECUTABLE["windows"])
             verdicts += compare(made, tables, digest, args.reproduce,
@@ -1063,7 +1064,7 @@ def build_tables(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag
         digest = release_inputs.tree_digest(tree)
         extract_and_configure(work, tree, python, images)
         builds = linux_tables(work, tree, ubuntu, tag, digest, region=args.region, both_releases=args.both_releases)
-        stage = windows_executable(work, mingw, cache, args.region, audit=True, tables=True,
+        stage = windows_executable(work, mingw, cache, args.region, tag, audit=True, tables=True,
                                    both_releases=args.both_releases)
         folder = tree / "build/pc" / WINDOWS_BUILD.format(region=args.region)
         made = sha256(stage / EXECUTABLE["windows"])

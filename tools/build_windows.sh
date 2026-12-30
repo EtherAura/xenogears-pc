@@ -2,7 +2,7 @@
 # The Windows build of the PC port (x86-64, MinGW-w64 cross-compiled on
 # Linux) and its folder to run from, in one command.
 #
-#   tools/build_windows.sh [--jp] [--debug] [--dist [--no-audit]] [--write-tables]
+#   tools/build_windows.sh [--jp] [--debug] [--dist [--release VERSION] [--no-audit]] [--write-tables]
 #                          [--engine original|enhanced|both] [--both-releases] [OUTDIR]
 #
 # One executable with both engines by default (--engine both; docs/ENGINE_PLAN.md,
@@ -29,11 +29,15 @@
 # own (build/pc/win-<ver>-dist, or -enhanced-dist for the Enhanced alone, so a
 # development build is not rebuilt), and tools/payloadcheck.py --dist must pass
 # the executable before anything is installed into OUTDIR. Its link and strip
-# write no time into the PE headers (SOURCE_DATE_EPOCH, 0 unless set), so two
+# date the PE headers from SOURCE_DATE_EPOCH or --release (otherwise 0), so two
 # builds of one tree are the same bytes. --no-audit leaves the payload audit
 # out, for a checkout without the disc images (packaging/build_release.py's
 # build from a release's link tables, which compares the executable with the
 # audited one the tables record instead).
+#
+# --release: the release that a --dist build is for (its tag without the v), for the details that Windows shows of
+# the executable (port/cmake/xenogears.rc) and for README.txt. Without it the details' version is 0.0.0.0, and
+# README.txt names the commit and the day.
 #
 # --write-tables: the build also writes its link tables (port/CMakeLists.txt
 # XG_WRITE_LINK_TABLES; tools/link_tables.py gathers them), one set for each
@@ -94,12 +98,14 @@ AUDIT=1
 TABLES=OFF
 ENGINE=both
 RELEASES=OFF
+RELEASE=
 while [ $# -gt 0 ]; do
     case "$1" in
         --jp) VER=JP ;;
         --debug) TYPE=Debug ;;
         --dist) DIST=1 ;;
         --no-audit) AUDIT=0 ;;
+        --release) shift; RELEASE="${1:-}"; [ -n "$RELEASE" ] || { echo "--release takes a version" >&2; exit 1; } ;;
         --write-tables) TABLES=ON ;;
         --engine) shift; case "${1:-}" in
                       original|enhanced|both) ENGINE="$1" ;;
@@ -114,11 +120,12 @@ while [ $# -gt 0 ]; do
 done
 ver="$(echo "$VER" | tr 'A-Z' 'a-z')"
 [ "$AUDIT" = 1 ] || [ "$DIST" = 1 ] || { echo "--no-audit is for a --dist build" >&2; exit 1; }
+[ -z "$RELEASE" ] || [ "$DIST" = 1 ] || { echo "--release is for a --dist build" >&2; exit 1; }
 if [ "$RELEASES" = ON ]; then
     [ "$VER" = US ] || { echo "--both-releases is the US build around both releases' parts: not with --jp" >&2; exit 1; }
     [ "$ENGINE" = both ] || { echo "--both-releases needs both engines (--engine both), not --engine $ENGINE" >&2; exit 1; }
 fi
-# A build to hand out: no link or strip time in its PE headers (xg-4oq.13).
+# A build to hand out: keep the clock out of the libraries as well.
 [ "$DIST" = 1 ] && export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 suffix=
 dist=OFF
@@ -151,7 +158,8 @@ version="$VER"
 [ "$RELEASES" = ON ] && version="US and JP" && what="both engines of both releases"
 log "Building $version, $what ($TYPE) in $BUILD"
 cmake -S "$ROOT/port" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE="$TYPE" -DXG_VERSION="$VER" -DXG_ENGINE="$ENGINE" \
-    -DXG_BOTH_RELEASES="$RELEASES" -DXG_DIST="$dist" -DXG_WRITE_LINK_TABLES="$TABLES" -DPython3_EXECUTABLE="$PY" \
+    -DXG_BOTH_RELEASES="$RELEASES" -DXG_DIST="$dist" -DXG_PACKAGE_VERSION="$RELEASE" -DXG_WRITE_LINK_TABLES="$TABLES" \
+    -DPython3_EXECUTABLE="$PY" \
     --toolchain "$ROOT/port/cmake/mingw-w64-x86_64.cmake" >/dev/null
 cmake --build "$BUILD"
 if [ "$DIST" = 1 ] && [ "$AUDIT" = 1 ]; then
@@ -179,6 +187,8 @@ if [ "$VER" = JP ]; then disc="Xenogears (Japan) (Disc 1)"; else disc="Xenogears
 rev="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 dirty="$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | head -1 || true)"
 [ -n "$dirty" ] && rev="$rev+changes"
+made="$rev, $(date +%Y-%m-%d)"
+[ -z "$RELEASE" ] || made="$RELEASE" # (so that a release's files are the same whatever day they are built on)
 # What the README says of the engines in this executable.
 case "$ENGINE" in
     both) engines="  $EXE holds both engines: the Original (the game as shipped) and
@@ -199,7 +209,7 @@ if [ "$RELEASES" = ON ]; then
   \"Xenogears (Japan) (Disc 1).cue\", or choose that disc in the disc setup."
 fi
 sed 's/$/\r/' > "$OUT/README.txt" <<EOF
-Xenogears PC port, $versions, Windows x86-64 ($TYPE, $rev, $(date +%Y-%m-%d))
+Xenogears PC port, $versions, Windows x86-64 ($TYPE, $made)
 
 Run
   $EXE "C:\\path\\to\\$disc.cue"

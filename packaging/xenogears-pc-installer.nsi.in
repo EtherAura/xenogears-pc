@@ -66,8 +66,12 @@
 
 Unicode true
 ManifestDPIAware true
-SetCompressor /SOLID lzma
-SetCompressorDictSize 64
+; Nothing in the setup is compressed, so that virus scanners see the files in it as they are: they took one compressed
+; setup of ours after another for malware, whatever was in it.
+SetCompress off
+; Nor does it hold the files' times (an installed file has the time of its install), so that two builds of one release
+; give the same setup.
+SetDateSave off
 RequestExecutionLevel admin
 
 !include "MUI2.nsh"

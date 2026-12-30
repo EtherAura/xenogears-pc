@@ -72,6 +72,10 @@ file = "test_spv_header.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_spv_pack.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_retail_watch.py"
 run = "tool-tests"
 

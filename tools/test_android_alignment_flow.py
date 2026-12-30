@@ -296,7 +296,7 @@ class AndroidBuilder:
         # Keep host binutils off PATH. Stand-ins in bin can override these links.
         commands = root / "commands"
         commands.mkdir()
-        for name in ("bash", "cat", "cp", "dirname", "grep", "ls", "mkdir", "mktemp", "mv", "python3",
+        for name in ("bash", "cat", "cmp", "cp", "dirname", "grep", "ls", "mkdir", "mktemp", "mv", "python3",
                      "realpath", "rm", "rmdir", "touch"):
             (commands / name).symlink_to(shutil.which(name))
         self.put("bin/gcc", "#!/bin/sh\nexit 1\n", executable=True)
@@ -350,7 +350,8 @@ shift 3
 if [ "$1" = xenogears_game ]; then
     grep -q -- '-DXG_DIST=ON' "$build/options"
     region=${build##*-}
-    touch "$build/libxenogears-$region.so" "$build/libxenogears-$region.xgschema" "$build/libxgloader.so"
+    touch "$build/libxenogears-$region.so" "$build/libxenogears-$region.xgschema" "$build/libxgloader.so" \
+        "$build/libxgshaders.so"
 else
     test ! -f "$build/libxgloader.so"
     grep -q -- '-DXG_DIST=OFF' "$build/options"
@@ -365,6 +366,8 @@ import time
 from pathlib import Path
 
 assert sys.argv[1] == "--dist"
+if Path(sys.argv[-1]).name == "libxgshaders.so":
+    sys.exit(0)
 region = Path(sys.argv[-1]).stem.rsplit("-", 1)[1]
 other = {"us": "jp", "jp": "us"}[region]
 Path("payload-" + region).touch()
@@ -453,6 +456,7 @@ print("Signer certificate SHA-256 digest: fixture")
         builder.put("bin/cmake", """\
 #!/usr/bin/env python3
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -467,8 +471,9 @@ mode = {("ON", "OFF"): "test", ("OFF", "ON"): "dist"}[opts["XG_UPDATER_TEST"], o
 mode += " " + opts["ANDROID_ABI"]
 prefix = {"original": "", "enhanced": "enhanced-"}[opts["XG_ENGINE"]]
 stem = "libxenogears-" + prefix + opts["XG_VERSION"].lower()
-for name in (stem + ".so", stem + ".xgschema", "libxgloader.so"):
-    (build / name).write_text(mode + " " + name)
+for name in (stem + ".so", stem + ".xgschema", "libxgloader.so", "libxgshaders.so"):
+    other = " of another build" if (build.name, name) == (os.environ.get("OTHER_SHADERS"), "libxgshaders.so") else ""
+    (build / name).write_text(mode + " " + name + other)
 """, executable=True)
         builder.put("tools/payloadcheck.py", """\
 import sys
@@ -585,7 +590,9 @@ class APKStaging(AndroidBuild):
                 result = self.builder.run(*args)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 mode = ("test" if "--updater-test" in args else "dist") + " x86_64"
-                jni = {"libSDL3.so": "", "libc++_shared.so": "", "libxgloader.so": mode + " libxgloader.so"}
+                jni = {"libSDL3.so": "", "libc++_shared.so": "", "libxgloader.so": mode + " libxgloader.so",
+                       "libxgshaders.so": mode + " libxgshaders.so"}
+                self.assertIn("payload libxgshaders.so", result.stdout.splitlines())
                 schemas = {}
                 for game in selected:
                     lib = f"libxenogears-{game}.so"
@@ -605,6 +612,14 @@ class APKStaging(AndroidBuild):
         for folder in ("jniLibs/x86_64", "apk-assets/x86_64/schemas/x86_64"):
             for path in (self.builder.root / "build/android" / folder).glob("libxenogears-*"):
                 self.assertEqual(path.read_text(), "dist x86_64 " + path.name)
+
+    def test_game_libraries_with_different_shaders_are_not_packed(self):
+        result = self.builder.run("--release", OTHER_SHADERS="x86_64-jp-enhanced")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("x86_64: the game libraries' builds made different shaders", result.stderr)
+        self.assertFalse((self.builder.root / "gradle-inputs.json").exists(), "Gradle ran with one set of shaders")
+        self.assertEqual(sorted(path.name for path in (self.out / "jniLibs/x86_64").glob("libxg*")), [])
+        self.assertEqual(list((self.out / "jniLibs/x86_64").glob("libxenogears*")), [])
 
     def assemble_both(self, *args, run="new", properties=None, **env):
         log = self.builder.put("calls.jsonl")

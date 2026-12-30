@@ -13,9 +13,7 @@
 /* Shared globals and stubs for the six main/ files. */
 GameState gameState;
 u8 overlayStateSaveBlock[0x8000];
-#if !VERSION_JP
 s32 savedPartyIsOnGear[3];
-#endif
 u8 battleConfigs[0x220];
 u8 requestedBattleConfig, battleTransitionEffect, battleInitVar0, battleInitVar1;
 u16 D_8006F94E;

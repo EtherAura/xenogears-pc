@@ -11,6 +11,9 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 #endif
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +22,7 @@
 #include "pack_text.h"
 #include "pngfast.h"
 #include "texture.h"
+#include "texture_beetle_find.h"
 #include "pose_motion.h"
 #include "system/settings.h"
 #include "system/cputime.h"
@@ -42,7 +46,10 @@ typedef struct {
     uint64_t serial;  /* this use of the slot: a finished load for an earlier one is dropped */
     unsigned room;    /* a page: the room (roomSerial) whose preload queued it, 0 none */
     int nativeSeen;   /* a page: drawn as the original while loading (counted once) */
+    int ahead;        /* a Beetle pack's image whose upload has come, not drawn yet (aheadQueue) */
+    uint32_t at;      /* the vblank it was last asked for */
     size_t bytes;
+    size_t mapped;    /* rgba is pixelsNew's: its size there, 0 from malloc */
     uint8_t *rgba, *indices;
 } Entry;
 static Entry entries[PACK_SLOTS];
@@ -206,12 +213,22 @@ void texturePackSetVariant(int variant) { packVariant = (variant == 1 || variant
 static char beetleDir[PATH_BYTES];
 static struct { uint32_t upload, palette; char* name; }* beetleNames;
 static size_t beetleCap, beetleCount;
+static uint8_t* beetleMet; /* beside beetleNames: decoded once already */
 static uint32_t* beetleUploads;
 static size_t beetleUploadCap, beetleUploadCount;
 static int beetleUploadHasZero;
+/* beside beetleNames, by its indices: each picture's width << 16 | height once its file's header has been
+ * read (beetleSize; 0 not yet, 1 no usable file), and the indices ordered by upload */
+static SDL_AtomicInt* beetleSizes;
+static int* beetleOrder;
+static struct { uint32_t palette, came; }* beetlePalettes; /* the pack's palettes, and when VRAM last got one (beetlePaletteClock) */
+static size_t beetlePaletteCap, beetlePaletteCount;
+static uint32_t beetlePaletteClock;
 static int beetleFirstSetting; /* beetle_pack_order=beetle: its images before ours */
 static BeetlePackStats bstats;
 static uint64_t beetleGeneration;
+/* What became of its pictures since the log's last line about them (beetleTell). */
+static struct { int loaded, again, native, out; uint32_t first, last; } beetleBurst;
 
 const char* texturePackVersion(void) {
 #if defined(VERSION_JP)
@@ -257,12 +274,40 @@ static void unchain(Entry* e) {
     while (*at && *at != idx) at = &chain[*at - 1];
     if (*at == idx) *at = chain[idx - 1];
 }
+/* A Beetle pack's picture: zeroed memory of which only the pages that are written to take room. Most of a
+ * battle sheet is empty (a fight's, 550 MB of pixels, hold 110 MB that show something). */
+#ifdef _WIN32
+#define PIXELS_MAPPED (1024u * 1024u) /* from this size on (Windows' heap gives such a block pages of its own) */
+#else
+#define PIXELS_MAPPED (256u * 1024u)
+#endif
+static uint8_t* pixelsNew(size_t bytes, size_t* mapped) {
+    *mapped=0;
+    if (bytes<PIXELS_MAPPED) return calloc(1,bytes);
+#ifdef _WIN32
+    void* p=calloc(1,bytes);
+    if (!p) return NULL;
+#else
+    void* p=mmap(NULL,bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+    if (p==MAP_FAILED) return NULL;
+#ifdef MADV_NOHUGEPAGE
+    madvise(p,bytes,MADV_NOHUGEPAGE); /* (a huge page would hold many empty rows) */
+#endif
+#endif
+    *mapped=bytes; return p;
+}
+static void pixelsFree(uint8_t* p, size_t mapped) {
+#ifndef _WIN32
+    if (p && mapped) { munmap(p,mapped); return; }
+#endif
+    (void)mapped; free(p);
+}
 /* No slot below freeHint is free (touched 0, not pending: what drop leaves). */
 static int freeHint;
 static void drop(Entry* e) {
     if (e->touched) { unchain(e); --stats.entries; }
     stats.bytes -= e->bytes;
-    free(e->rgba); free(e->indices); memset(e,0,sizeof(*e));
+    pixelsFree(e->rgba,e->mapped); free(e->indices); memset(e,0,sizeof(*e));
     if (e - entries < freeHint) freeHint = (int)(e - entries);
 }
 void texturePackSetGpu(int on) { gpuKeeps = on != 0; }
@@ -363,18 +408,25 @@ static void metadata(void) {
     }
 }
 static void beetleNamesFree(void);
+static void beetleTell(int now);
 void texturePackShutdown(void) {
     texturePackReport();   /* the counters go with the entries (libgpu.c's quit) */
+    beetleTell(1);
     loaderStop();
     if (bstats.enabled && (cpuTimingFromEnv() || settingsGet("beetle_pack_log"))) {
         BeetleStats b; beetleStats(&b);
-        fprintf(stderr,"beetle pack: %llu images loaded, %llu missing, %llu invalid; %llu uploads named, %d owning texels; "
-                "%llu request walks (%.1f ms in all): %llu one image, %llu composites made, %llu kept (%llu evicted, %zu MB now), %llu without a palette name; %llu draws\n",
-                (unsigned long long)bstats.loads,(unsigned long long)bstats.misses,(unsigned long long)bstats.invalid,
+        fprintf(stderr,"beetle pack: %llu images loaded (%llu again), %llu missing, %llu invalid; %llu uploads named, %d owning texels; "
+                "%llu request walks (%.1f ms in all): %llu one image, %llu composites made, %llu kept (%llu evicted, %zu MB now), %llu without a palette name; %llu draws; "
+                "%llu images decoded as their uploads came, %llu of them before their first draw, %llu during it, %llu at first without room (cache budget); "
+                "VRAM looked through %llu times (%.1f ms in all), %llu uploads found\n",
+                (unsigned long long)bstats.loads,(unsigned long long)bstats.again,(unsigned long long)bstats.misses,(unsigned long long)bstats.invalid,
                 (unsigned long long)b.uploads,b.slots,(unsigned long long)b.walks,b.walkNs*1e-6,(unsigned long long)b.singles,
                 (unsigned long long)b.composites,(unsigned long long)b.compositeReuses,(unsigned long long)b.compositeEvictions,b.compositeBytes>>20,
-                (unsigned long long)b.paletteMissing,(unsigned long long)b.draws);
+                (unsigned long long)b.paletteMissing,(unsigned long long)b.draws,
+                (unsigned long long)bstats.ahead,(unsigned long long)bstats.aheadReady,(unsigned long long)bstats.aheadLate,(unsigned long long)bstats.aheadLeft,
+                (unsigned long long)b.searches,b.searchNs*1e-6,(unsigned long long)b.found);
     }
+    beetleFindStop();
     beetleNamesFree(); beetleDir[0]=0; memset(&bstats,0,sizeof(bstats)); beetleBytes=0;
     beetleTrackEnable(0); beetleNameLogOpen(NULL);
     posesClear();
@@ -891,6 +943,7 @@ void texturePackReload(void) {
         if (s && strlen(s) < sizeof(root)) snprintf(root,sizeof(root),"%s",s);
         else if (s) fprintf(stderr,"texture pack: root path too long\n");
     }
+    beetleTell(1);
     loaderStop();   /* its finished loads would name entries dropped here */
     cropsReset();
     animatedFree();
@@ -1055,8 +1108,10 @@ static Entry* oldest(Entry* keep) {
     }
     return out?out:busy;
 }
-/* A decoded replacement: RGBA, or an index map (its RGBA buffer is made later, entryRgba). */
-typedef struct { uint8_t *rgba, *indices; int scale; } Decoded;
+/* A decoded replacement: RGBA, or an index map (its RGBA buffer is made later, entryRgba). mapped: pixelsNew's;
+ * kept: the bytes its rows with something in them take (a Beetle pack's; 0: all). */
+typedef struct { uint8_t *rgba, *indices; int scale; size_t mapped, kept; } Decoded;
+static void decodedFree(Decoded* d) { pixelsFree(d->rgba,d->mapped); free(d->indices); }
 /* Decode one replacement file for a w x h texture (any thread: no shared state). An index
  * map stored uncompressed as 8-bit grey (pngfast) is read straight into indices; anything
  * else goes through texturePackReadPng. 1 when usable; *found 0 when the file is absent. */
@@ -1140,11 +1195,15 @@ static int decodeBeetle(const char* path, int w, int h, Decoded* out, int* found
         step*=2;
     }
     int s2=scale/step, ow=w*s2, oh=h*s2;
-    out->rgba=malloc((size_t)ow*oh*4);
+    out->rgba=pixelsNew((size_t)ow*oh*4,&out->mapped);
     if (!out->rgba) { SDL_DestroySurface(image); return 0; }
     for (int y=0;y<oh;++y) {
         const uint8_t* row=(const uint8_t*)image->pixels+(size_t)y*step*image->pitch;
         uint8_t* dst=out->rgba+(size_t)y*ow*4;
+        uint8_t shown=0;
+        for (int x=0;x<ow;++x) shown|=row[(size_t)x*step*4+3];
+        if (!shown) continue; /* clear all along: nothing looks at a clear pixel's colour, the row stays unwritten */
+        out->kept+=(size_t)ow*4;
         if (step==1) {
             memcpy(dst,row,(size_t)ow*4);
             for (int x=0;x<ow;++x) {
@@ -1161,6 +1220,7 @@ static int decodeBeetle(const char* path, int w, int h, Decoded* out, int* found
     }
     SDL_DestroySurface(image);
     out->scale=s2;
+    if (!out->mapped || !out->kept) out->kept=out->mapped?4096:(size_t)ow*oh*4;
     return 1;
 #else
     SDL_CloseIO(io); return 0;
@@ -1175,14 +1235,35 @@ static void cacheRoom(Entry* keep, size_t bytes) {
         for (int i=0;i<PACK_SLOTS;++i) if (&entries[i]!=keep && entries[i].bytes &&
             (!victim || entries[i].touched<victim->touched)) victim=&entries[i];
         if (!victim) break;
-        ++stats.evictions; drop(victim);
+        ++stats.evictions; beetleBurst.out+=victim->indexed==BEETLE_KIND; drop(victim);
     }
 }
+static size_t beetleIndex(uint32_t upload, uint32_t palette);
+static uint32_t vblankNow(void);
+/* A picture is in: counted for the log, and whether it had been decoded before. */
+static void beetleCame(const Entry* e) {
+    size_t at=beetleIndex((uint32_t)e->texel,(uint32_t)e->palette);
+    if (!beetleBurst.loaded++) beetleBurst.first=vblankNow();
+    beetleBurst.last=vblankNow();
+    if (at>=beetleCap) return;
+    beetleBurst.again+=beetleMet[at]; bstats.again+=beetleMet[at]; beetleMet[at]=1;
+}
+/* One line once no more have come for a second, or after ten: a pack whose pictures are read again and again shows. */
+static void beetleTell(int now) {
+    if (!beetleBurst.loaded || (!now && vblankNow()-beetleBurst.last<60 && vblankNow()-beetleBurst.first<600)) return;
+    fprintf(stderr,"beetle pack: %d pictures read at vblanks %u-%u (room %d), %d of them again; %d drawn as the original until then; %d thrown out; %zu of %zu MB used\n",
+            beetleBurst.loaded,beetleBurst.first,beetleBurst.last,gpuTextureField(),beetleBurst.again,beetleBurst.native,beetleBurst.out,
+            stats.bytes>>20,cacheBudget()>>20);
+    memset(&beetleBurst,0,sizeof(beetleBurst));
+}
 static void install(Entry* e, Decoded* dec) {
-    size_t count=(size_t)e->w*e->h*dec->scale*dec->scale, bytes=count*(isIndexMap(e->indexed)?1:4);
-    if (e->indexed==BEETLE_KIND) { ++bstats.loads; ++beetleGeneration; }
+    size_t count=(size_t)e->w*e->h*dec->scale*dec->scale, bytes=dec->kept?dec->kept:count*(isIndexMap(e->indexed)?1:4);
+    if (e->indexed==BEETLE_KIND) {
+        ++bstats.loads; beetleGeneration+=!e->ahead; /* (one not drawn yet changes no picture) */
+        beetleCame(e);
+    }
     cacheRoom(e,bytes);
-    e->rgba=dec->rgba; e->indices=dec->indices; e->scale=dec->scale;
+    e->rgba=dec->rgba; e->mapped=dec->mapped; e->indices=dec->indices; e->scale=dec->scale;
     e->bytes=bytes; stats.bytes+=bytes; ++stats.loads;
     e->revision=e->loaded=newRevision();
 }
@@ -1207,17 +1288,22 @@ static void invalid(const char* path, uint64_t key) {
  * at its field load, its cels with them). A page drawn while still loading is drawn as the
  * original, except in a room's first frames (roomFirstFrames): there its draw waits for the
  * loader, or decodes it there and then when no loader has started it (pageWait), within
- * ROOM_WAIT_NS a room, so a room entered does not show its native textures first (xg-hbc.27). */
+ * ROOM_WAIT_NS a room, so a room entered does not show its native textures first (xg-hbc.27).
+ * Last of all go a Beetle pack's images whose uploads have come and which nothing has drawn yet
+ * (aheadQueue): a fight's screens are uploaded seconds before they are first drawn. */
 #define ASYNC_FROM (1024 * 1024)       /* file bytes above which a replacement loads in the background */
 #define BEETLE_ASYNC_PIXELS (1024u * 1024u) /* decoded pixels above which a Beetle PNG loads in the background */
 #define LOADER_THREADS 2         /* a room's dozen 4 MB pages in half the time; the decodes are I/O and copies */
+#define AHEAD_THREADS 2          /* more, at most, once a Beetle pack's images are queued (three of eight cores in all) */
+enum { QUEUE_CELS, QUEUE_PAGES, QUEUE_AHEAD }; /* Job.page */
 #define ROOM_FIRST_VBLANKS 60    /* a room's first frames: this many vblanks from its first page draw */
 typedef struct Job {
     struct Job* next; int slot, page, state; /* state 0 queued, 1 decoding, 2 done (jobLock) */
+    int sizes; uint32_t palette; /* a Beetle pack: only the sizes of upload key's files, no image; or the image's palette */
     uint64_t serial; uint64_t key; int w, h, indexed, limit, ok, found; size_t estimate; Decoded dec; char path[PATH_BYTES+32+80];
 } Job;
-static SDL_Mutex* jobLock; static SDL_Condition *jobWake, *jobFinished; static SDL_Thread* loaders[LOADER_THREADS];
-static Job *pagesTodo, *celsTodo, *jobsDone; static SDL_AtomicInt jobsReady; static int loaderQuit;
+static SDL_Mutex* jobLock; static SDL_Condition *jobWake, *jobFinished; static SDL_Thread* loaders[LOADER_THREADS+AHEAD_THREADS];
+static Job *pagesTodo, *celsTodo, *aheadTodo, *jobsDone; static SDL_AtomicInt jobsReady; static int loaderQuit;
 static uint64_t serials;
 static int pageLoading, drewLoading;
 int texturePackDrewLoading(void) {
@@ -1229,17 +1315,19 @@ int texturePackDrewLoading(void) {
 static int lookupDraw; /* texturePackSample's look-ups: a page drawn now (pageDrawnLoading) */
 uint32_t hwVSyncCount(void) __attribute__((weak)); /* port/src/system/hw.c; standalone tests have none */
 int pcPhotoDrawing(void) __attribute__((weak)); /* port/src/system/photo.c */
+static void beetleSizesRead(uint32_t upload);
 static int loaderMain(void* unused) {
     (void)unused;
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
     SDL_LockMutex(jobLock);
     for (;;) {
-        while (!pagesTodo && !celsTodo && !loaderQuit) SDL_WaitCondition(jobWake,jobLock);
+        while (!pagesTodo && !celsTodo && !aheadTodo && !loaderQuit) SDL_WaitCondition(jobWake,jobLock);
         if (loaderQuit) break;
-        Job** from=pagesTodo?&pagesTodo:&celsTodo;
+        Job** from=pagesTodo?&pagesTodo:celsTodo?&celsTodo:&aheadTodo;
         Job* j=*from; *from=j->next; j->state=1;
         SDL_UnlockMutex(jobLock);
-        j->ok=decodeImage(j->path,j->w,j->h,j->indexed,j->limit,&j->dec,&j->found);
+        if (j->sizes) beetleSizesRead((uint32_t)j->key);
+        else j->ok=decodeImage(j->path,j->w,j->h,j->indexed,j->limit,&j->dec,&j->found);
         SDL_LockMutex(jobLock);
         j->state=2; j->next=jobsDone; jobsDone=j; SDL_AddAtomicInt(&jobsReady,1);
         SDL_BroadcastCondition(jobFinished);
@@ -1247,33 +1335,37 @@ static int loaderMain(void* unused) {
     SDL_UnlockMutex(jobLock);
     return 0;
 }
-/* estimate: the bytes a preloaded cel will take, counted against the cache budget until the job is back;
- * page: a big replacement (the pages' queue, ahead of the cels') */
-static int enqueue(Entry* e, const char* path, size_t estimate, int page) {
+static int loadersStart(int want) {
     if (!jobLock) { jobLock=SDL_CreateMutex(); jobWake=SDL_CreateCondition(); jobFinished=SDL_CreateCondition(); }
     if (!jobLock || !jobWake || !jobFinished) return 0;
     int running=0;
-    for (int i=0;i<LOADER_THREADS;++i) {
+    for (int i=0;i<want;++i) {
         if (!loaders[i]) loaders[i]=hostThreadCreate(loaderMain,"texture-pack-loader",NULL);
         running+=loaders[i]!=NULL;
     }
-    if (!running) return 0;
+    return running;
+}
+/* estimate: the bytes a preloaded cel will take, counted against the cache budget until the job is back;
+ * page: its queue (the pages' goes first, then the cels', then what nothing has drawn yet) */
+static int enqueue(Entry* e, const char* path, size_t estimate, int page) {
+    if (!loadersStart(LOADER_THREADS)) return 0;
     Job* j=calloc(1,sizeof(*j)); if (!j) return 0;
     int decLimit = e->limit;
     if (e->indexed == 4) { int ps = 0; if (spriteCelPalette(e->texel, &ps) && ps > 0) decLimit = ps; }
     j->slot=(int)(e-entries); j->serial=e->serial; j->key=e->texel; j->w=e->w; j->h=e->h; j->indexed=e->indexed; j->limit=decLimit;
-    j->estimate=estimate; j->page=page; preloadPending+=estimate;
+    j->estimate=estimate; j->page=page; preloadPending+=estimate; j->palette=(uint32_t)e->palette;
     snprintf(j->path,sizeof(j->path),"%s",path);
     SDL_LockMutex(jobLock);
-    Job** tail=page?&pagesTodo:&celsTodo; while (*tail) tail=&(*tail)->next; *tail=j;   /* in order: a room's pages as asked */
+    Job** tail=page==QUEUE_AHEAD?&aheadTodo:page?&pagesTodo:&celsTodo; while (*tail) tail=&(*tail)->next; *tail=j;   /* in order: a room's pages as asked */
     SDL_SignalCondition(jobWake); SDL_UnlockMutex(jobLock);
     e->pending=1; return 1;
 }
 static void jobInstall(Entry* e, Job* j, int gameThread) {
     e->pending=0;
     if (j->ok) {
-        install(e,&j->dec); j->dec.rgba=j->dec.indices=NULL;
-        if (j->page) { ++stats.pageLoads; if (gameThread) ++stats.pageSync; else ++stats.pageLoader; }
+        install(e,&j->dec); memset(&j->dec,0,sizeof(j->dec));
+        if (j->page==QUEUE_AHEAD) ++bstats.ahead;
+        else if (j->page) { ++stats.pageLoads; if (gameThread) ++stats.pageSync; else ++stats.pageLoader; }
         if (gameThread) ++stats.gameThreadLoads;
     }
     else if (j->found) { invalid(j->path,j->key); if (j->indexed==BEETLE_KIND) { ++bstats.invalid; ++beetleGeneration; } }
@@ -1286,24 +1378,30 @@ static void lockJobsForLoad(void) {
     SDL_LockMutex(jobLock);
     cpuTimeBlocked(0);
 }
+static void aheadQueue(uint32_t upload, int w, int h);
+static void aheadRetry(void);
+static int sizesPending; /* jobs that only read files' sizes */
 static void poll(void) {
+    beetleTell(0);
     if (!SDL_GetAtomicInt(&jobsReady)) return;
     lockJobsForLoad(); Job* done=jobsDone; jobsDone=NULL; SDL_SetAtomicInt(&jobsReady,0); SDL_UnlockMutex(jobLock);
     while (done) {
         Job* j=done; done=j->next;
+        if (j->sizes) { --sizesPending; aheadQueue((uint32_t)j->key,j->w,j->h); free(j); continue; }
         Entry* e=&entries[j->slot];
         preloadPending-=j->estimate<=preloadPending?j->estimate:preloadPending;
         if (e->pending && e->serial==j->serial) jobInstall(e,j,0);
-        free(j->dec.rgba); free(j->dec.indices); free(j);
+        decodedFree(&j->dec); free(j);
     }
+    aheadRetry();
 }
 static void loaderStop(void) {
     if (!jobLock) return;
     SDL_LockMutex(jobLock); loaderQuit=1; SDL_BroadcastCondition(jobWake); SDL_UnlockMutex(jobLock);
-    for (int i=0;i<LOADER_THREADS;++i) if (loaders[i]) { SDL_WaitThread(loaders[i],NULL); loaders[i]=NULL; }
+    for (int i=0;i<LOADER_THREADS+AHEAD_THREADS;++i) if (loaders[i]) { SDL_WaitThread(loaders[i],NULL); loaders[i]=NULL; }
     loaderQuit=0;
-    for (Job* l[3]={pagesTodo,celsTodo,jobsDone}, **p=l; p<l+3; ++p) while (*p) { Job* j=*p; *p=j->next; free(j->dec.rgba); free(j->dec.indices); free(j); }
-    pagesTodo=celsTodo=jobsDone=NULL; SDL_SetAtomicInt(&jobsReady,0); preloadPending=0;
+    for (Job* l[4]={pagesTodo,celsTodo,aheadTodo,jobsDone}, **p=l; p<l+4; ++p) while (*p) { Job* j=*p; *p=j->next; decodedFree(&j->dec); free(j); }
+    pagesTodo=celsTodo=aheadTodo=jobsDone=NULL; SDL_SetAtomicInt(&jobsReady,0); preloadPending=0; sizesPending=0;
 }
 /* A room's first frames (pages drawn while loading are waited for): ROOM_FIRST_VBLANKS from its first
  * texture pack draw (roomDrawnNow), while its waits stay within ROOM_WAIT_NS. */
@@ -1334,7 +1432,7 @@ static void pageWait(Entry* e) {
         found->ok=decodeImage(found->path,found->w,found->h,found->indexed,found->limit,&found->dec,&found->found);
         preloadPending-=found->estimate<=preloadPending?found->estimate:preloadPending;
         jobInstall(e,found,1);
-        free(found->dec.rgba); free(found->dec.indices); free(found);
+        decodedFree(&found->dec); free(found);
     } else {
         /* decoding on a loader (or done, not installed yet): until it is back, or the room's bound */
         for (;;) {
@@ -1365,7 +1463,7 @@ static void pageDrawnLoading(Entry* e) {
     }
     pageLoading = 1;
     if (!e->nativeSeen) {
-        e->nativeSeen=1; ++stats.pageNative;
+        e->nativeSeen=1; ++stats.pageNative; beetleBurst.native+=e->indexed==BEETLE_KIND;
         if (e->indexed==BEETLE_KIND && hwVSyncCount) e->native.first=e->native.last=hwVSyncCount();
         if (spriteLogOn()) fprintf(stderr,"texture pack: page %016" PRIx64 " drawn as the original while loading at vblank %u\n",e->texel,hwVSyncCount?hwVSyncCount():0);
     }
@@ -1394,6 +1492,7 @@ static Entry* entryNew(uint64_t texel, uint64_t palette, int indexed, int w, int
     return e;
 }
 /* The pack file of a key, 1 when it is there (*info its stat). */
+static size_t beetleIndex(uint32_t upload, uint32_t palette);
 static const char* beetleName(uint32_t upload, uint32_t palette);
 static int packFile(char* path, size_t size, uint64_t texel, uint64_t palette, int indexed, SDL_PathInfo* info) {
     if (indexed==BEETLE_KIND) {
@@ -1413,16 +1512,183 @@ static int packFile(char* path, size_t size, uint64_t texel, uint64_t palette, i
     return packPngFile(path,size,base,sub,key,".indices",info)>0 ||
            packPngFile(path,size,base,sub,key,"",info)>0;
 }
-/* Peek a Beetle PNG's decoded pixel count from IHDR (24 bytes): large battle sheets compress
- * well below ASYNC_FROM on disk yet decode to 6-13 MB of RGBA and would hitch the game thread. */
-static uint64_t beetlePngPixels(const char* path) {
+/* A Beetle pack's picture's pixels, from its file's header, read once (any thread; the names change only while no
+ * loader runs): large battle sheets compress well below ASYNC_FROM on disk yet decode to 6-13 MB of RGBA and would
+ * hitch the game thread. Width << 16 | height, 0 when the file is no such picture. */
+static uint32_t beetleSize(size_t at) {
+    uint32_t size=(uint32_t)SDL_GetAtomicInt(&beetleSizes[at]);
+    if (size) return size==1?0:size;
+    char path[PATH_BYTES+300];
+    snprintf(path,sizeof(path),"%s/%s",beetleDir,beetleNames[at].name);
     SDL_IOStream* io=SDL_IOFromFile(path,"rb");
-    if (!io) return 0;
     uint8_t head[24];
-    int ok=SDL_ReadIO(io,head,sizeof(head))==sizeof(head) && !memcmp(head,"\x89PNG\r\n\x1a\n",8) &&
-           be32(head+8)==13 && !memcmp(head+12,"IHDR",4);
-    SDL_CloseIO(io);
-    return ok ? (uint64_t)be32(head+16)*be32(head+20) : 0;
+    size=1;
+    if (io && SDL_ReadIO(io,head,sizeof(head))==sizeof(head) && !memcmp(head,"\x89PNG\r\n\x1a\n",8) &&
+        be32(head+8)==13 && !memcmp(head+12,"IHDR",4)) {
+        uint32_t w=be32(head+16), h=be32(head+20);
+        if (w && h && w<=0xFFFF && h<=0xFFFF) size=w<<16|h;
+    }
+    if (io) SDL_CloseIO(io);
+    SDL_SetAtomicInt(&beetleSizes[at],(int)size);
+    return size==1?0:size;
+}
+static uint64_t beetlePixels(uint32_t size) { return (uint64_t)(size>>16)*(size&0xFFFF); }
+/* The first of an upload's files in beetleOrder (they lie side by side). */
+static size_t beetleFirst(uint32_t upload) {
+    size_t low=0, high=beetleOrder?beetleCount:0;
+    while (low<high) {
+        size_t mid=(low+high)/2;
+        if (beetleNames[beetleOrder[mid]].upload<upload) low=mid+1; else high=mid;
+    }
+    return low;
+}
+static int beetleOf(size_t at, uint32_t upload) { return beetleOrder && at<beetleCount && beetleNames[beetleOrder[at]].upload==upload; }
+static void beetleSizesRead(uint32_t upload) {
+    for (size_t i=beetleFirst(upload);beetleOf(i,upload);++i) beetleSize((size_t)beetleOrder[i]);
+}
+/* What a picture of pw x ph pixels makes of an upload of w x h halfwords: its texels a halfword (4 or 2 with a
+ * palette, 1 at 15 bits; 0: it is none of that upload) and its scale. */
+static int beetleDepth(uint32_t size, uint32_t palette, int w, int h, int* scale) {
+    int pw=(int)(size>>16), ph=(int)(size&0xFFFF);
+    *scale=h>0 && ph%h==0?ph/h:0;
+    if (*scale<1 || *scale>16 || (*scale&(*scale-1))) return 0;
+    for (int texels=palette?4:1;texels>=(palette?2:1);texels/=2) if (pw==w*texels**scale) return texels;
+    return 0;
+}
+/* The scale a picture of w x h texels is kept at (decodeBeetle): at most 8x, 4096 a side and 4M pixels; 0: too big at 1x. */
+static int beetleKept(int w, int h, int scale) {
+    for (;scale>8 || (uint64_t)w*scale>4096 || (uint64_t)h*scale>4096 || (uint64_t)w*h*scale*scale>4096u*1024u;scale/=2)
+        if (scale==1) return 0;
+    return scale;
+}
+
+/* ---- a Beetle pack's images before their first draw ----
+ * An upload the pack has pictures for has come: they are decoded on the loader threads, so that the
+ * first draw finds them (a fight's sheets come about four seconds before their first draw; the ring
+ * of a Gear fight alone turns through fifty pictures of 7 MB). Which of them the game will draw shows
+ * in the palettes it sends, so a picture whose palette has come goes before the others, the latest
+ * palette first. Nothing drawn or sent lately makes way for them. */
+#define AHEAD_FILES 1024  /* of one upload */
+#define AHEAD_LATELY 600  /* vblanks */
+#define AHEAD_RESTS 16
+static int aheadOn=1;     /* beetle_pack_ahead=0 (XG_BEETLE_PACK_AHEAD, debug): only at the first draw */
+/* The last uploads that had pictures without room. Until one is decoded it counts with all its pixels, most of which
+ * take none (pixelsNew): once those before them are in, there is room for more (aheadRetry). */
+static struct { uint32_t upload, came; int w, h; } aheadRest[AHEAD_RESTS];
+static int aheadRests;
+static uint32_t vblankNow(void) { return hwVSyncCount?hwVSyncCount():0; }
+static size_t beetlePaletteSlot(uint32_t palette) {
+    size_t k=(size_t)((palette*0x9E3779B97F4A7C15ull)>>32)&(beetlePaletteCap-1);
+    while (beetlePalettes[k].palette && beetlePalettes[k].palette!=palette) k=(k+1)&(beetlePaletteCap-1);
+    return k;
+}
+static size_t aheadRoom(uint32_t now) {
+    size_t most=(size_t)SDL_GetSystemRAM()*1024u*1024u/12, limit=cacheBudget(), used=preloadPending;
+    if (most && most<limit) limit=most;
+    for (int i=0;i<PACK_SLOTS;++i) if (entries[i].bytes && now-entries[i].at<AHEAD_LATELY) used+=entries[i].bytes;
+    return used<limit?limit-used:0;
+}
+typedef struct { int name, w, scale; uint32_t came; size_t bytes; } AheadFile;
+static int aheadLatest(const void* a, const void* b) {
+    const AheadFile *p=a, *q=b;
+    return p->came!=q->came?(p->came>q->came?-1:1):p->name-q->name;
+}
+static int aheadQueueFrom(uint32_t upload, int w, int h, int again) { /* 1: some had no room */
+    static AheadFile want[AHEAD_FILES];
+    int count=0, left=0; uint32_t now=vblankNow();
+    for (size_t i=beetleFirst(upload);beetleOf(i,upload) && count<AHEAD_FILES;++i) {
+        int at=beetleOrder[i], scale; uint32_t palette=beetleNames[at].palette, size=beetleSize((size_t)at);
+        int texels=beetleDepth(size,palette,w,h,&scale);
+        if (texels) scale=beetleKept(w*texels,h,scale);
+        if (!texels || !scale) continue; /* (its draw says what is wrong with the file) */
+        Entry* e=entryFind(upload,palette,BEETLE_KIND,w*texels,h,0);
+        if (e) { if (!again) { e->touched=++useClock; e->at=now; } continue; }
+        want[count++]=(AheadFile){at,w*texels,scale,palette && beetlePaletteCap?beetlePalettes[beetlePaletteSlot(palette)].came:UINT32_MAX,
+                                  (size_t)w*texels*h*scale*scale*4};
+    }
+    if (!count) return 0;
+    qsort(want,(size_t)count,sizeof(want[0]),aheadLatest);
+    size_t room=aheadRoom(now);
+    loadersStart(SDL_clamp(SDL_GetNumLogicalCPUCores()*3/8,LOADER_THREADS,LOADER_THREADS+AHEAD_THREADS));
+    for (int i=0;i<count;++i) {
+        if (want[i].bytes>room) { left=1; bstats.aheadLeft+=!again; continue; }
+        char path[PATH_BYTES+300];
+        snprintf(path,sizeof(path),"%s/%s",beetleDir,beetleNames[want[i].name].name);
+        Entry* e=entryNew(upload,beetleNames[want[i].name].palette,BEETLE_KIND,want[i].w,h,0);
+        e->at=now;
+        if (!enqueue(e,path,want[i].bytes,QUEUE_AHEAD)) { drop(e); return 0; }
+        e->ahead=1; room-=want[i].bytes;
+    }
+    return left;
+}
+static void aheadQueue(uint32_t upload, int w, int h) {
+    int n=0;
+    for (int i=0;i<aheadRests;++i) if (aheadRest[i].upload!=upload) aheadRest[n++]=aheadRest[i];
+    aheadRests=n;
+    if (!aheadQueueFrom(upload,w,h,0)) return;
+    if (aheadRests==AHEAD_RESTS) memmove(aheadRest,aheadRest+1,(size_t)--aheadRests*sizeof(aheadRest[0]));
+    aheadRest[aheadRests].upload=upload; aheadRest[aheadRests].came=vblankNow();
+    aheadRest[aheadRests].w=w; aheadRest[aheadRests++].h=h;
+}
+/* All that was queued is in: the rest of what came lately, the latest upload first. */
+static void aheadRetry(void) {
+    if (!aheadRests || preloadPending) return;
+    int n=0; uint32_t now=vblankNow();
+    for (int i=0;i<aheadRests;++i) if (now-aheadRest[i].came<AHEAD_LATELY) aheadRest[n++]=aheadRest[i];
+    aheadRests=n;
+    for (int i=n;i--;)
+        if (!aheadQueueFrom(aheadRest[i].upload,aheadRest[i].w,aheadRest[i].h,1)) {
+            --aheadRests; memmove(aheadRest+i,aheadRest+i+1,(size_t)(aheadRests-i)*sizeof(aheadRest[0]));
+        }
+}
+void texturePackBeetleArrived(uint32_t upload, int w, int h) {
+    if (!aheadOn || !texturePackBeetleHasUpload(upload)) return;
+    poll();
+    int known=1;
+    for (size_t i=beetleFirst(upload);beetleOf(i,upload);++i) known&=SDL_GetAtomicInt(&beetleSizes[beetleOrder[i]])!=0;
+    if (known) { aheadQueue(upload,w,h); return; }
+    Job* j=loadersStart(LOADER_THREADS)?calloc(1,sizeof(*j)):NULL;
+    if (!j) return;
+    j->slot=-1; j->sizes=1; j->page=QUEUE_AHEAD; j->key=upload; j->w=w; j->h=h; ++sizesPending;
+    SDL_LockMutex(jobLock); j->next=aheadTodo; aheadTodo=j; SDL_SignalCondition(jobWake); SDL_UnlockMutex(jobLock);
+}
+void texturePackBeetlePalette(uint32_t palette) {
+    if (!palette || !beetlePaletteCap) return;
+    size_t k=beetlePaletteSlot(palette);
+    if (!beetlePalettes[k].palette) return;
+    beetlePalettes[k].came=++beetlePaletteClock;
+    if (!preloadPending) return;
+    SDL_LockMutex(jobLock);
+    Job *first=NULL, **last=&first;
+    for (Job** at=&aheadTodo;*at;) {
+        Job* j=*at;
+        if (j->sizes || j->palette!=palette) { at=&j->next; continue; }
+        *at=j->next; *last=j; last=&j->next;
+    }
+    *last=aheadTodo; aheadTodo=first;
+    SDL_UnlockMutex(jobLock);
+}
+/* The first draw of an image queued as its upload came. When no loader has finished it, one the draw would have
+ * decoded there and then without the queue is decoded so now (1), and a big one goes before all that nothing draws. */
+static int aheadDrawn(Entry* e) {
+    e->ahead=0;
+    if (!e->pending) { bstats.aheadReady+=entryLoaded(e); return 0; }
+    ++bstats.aheadLate;
+    size_t k=beetleFirst((uint32_t)e->texel);
+    while (beetleOf(k,(uint32_t)e->texel) && beetleNames[beetleOrder[k]].palette!=(uint32_t)e->palette) ++k;
+    int small=!beetleOf(k,(uint32_t)e->texel) || beetlePixels(beetleSize((size_t)beetleOrder[k]))<=BEETLE_ASYNC_PIXELS;
+    lockJobsForLoad();
+    Job *j=NULL;
+    for (Job** at=&aheadTodo;*at;at=&(*at)->next) if ((*at)->slot==(int)(e-entries) && (*at)->serial==e->serial) { j=*at; *at=j->next; break; }
+    if (j && !small) {
+        Job** tail=&pagesTodo; while (*tail) tail=&(*tail)->next;
+        j->next=NULL; j->page=QUEUE_PAGES; *tail=j;
+    }
+    SDL_UnlockMutex(jobLock);
+    if (!small) return 0;
+    if (j) { preloadPending-=j->estimate<=preloadPending?j->estimate:preloadPending; free(j); }
+    e->pending=0; e->serial=++serials; /* (a loader's result, if it was at it, is dropped) */
+    return 1;
 }
 static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, int h, int limit) {
     poll();
@@ -1432,13 +1698,15 @@ static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, in
     int title=lookupDraw && roomField==490 && indexed==0 && limit==0;
     Entry* e=entryFind(texel,palette,indexed,w,h,limit);
     if (e) {
-        e->touched=++useClock;
-        if (e->pending && isPage && lookupDraw && !title) pageDrawnLoading(e);
-        if (!e->pending || (indexed!=4 && !title)) return e;
-        /* A cel or title strip already queued but not ready: decode here and drop the loader's result. */
-        if (indexed==4) ++stats.celLate;
-        e->pending=0; e->serial=++serials;
-    } else e=entryNew(texel,palette,indexed,w,h,limit);
+        e->touched=++useClock; e->at=vblankNow();
+        if (!e->ahead || !aheadDrawn(e)) {
+            if (e->pending && isPage && lookupDraw && !title) pageDrawnLoading(e);
+            if (!e->pending || (indexed!=4 && !title)) return e;
+            /* A cel or title strip already queued but not ready: decode here and drop the loader's result. */
+            if (indexed==4) ++stats.celLate;
+            e->pending=0; e->serial=++serials;
+        }
+    } else { e=entryNew(texel,palette,indexed,w,h,limit); e->at=vblankNow(); }
     char path[sizeof(dir)+80]; SDL_PathInfo info;
     if (!packFile(path,sizeof(path),texel,palette,indexed,&info)) { /* Negative cache; explicit reload retries. */
         ++stats.misses; if (indexed==BEETLE_KIND) ++bstats.misses;
@@ -1449,7 +1717,8 @@ static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, in
         }
         return e;
     }
-    int page=isPage && (info.size>ASYNC_FROM || (indexed==BEETLE_KIND && beetlePngPixels(path)>BEETLE_ASYNC_PIXELS));
+    int page=isPage && (info.size>ASYNC_FROM ||
+                        (indexed==BEETLE_KIND && beetlePixels(beetleSize(beetleIndex((uint32_t)texel,(uint32_t)palette)))>BEETLE_ASYNC_PIXELS));
     /* a page drawn first in a room's first frames is decoded here (its draw would show the original) */
     int here=page && (pageSyncAlways || title || (lookupDraw && roomFirstFrames()));
     if (page && !here && enqueue(e,path,0,1)) { if (lookupDraw) pageDrawnLoading(e); return e; }
@@ -1684,7 +1953,7 @@ void pcSpritePackPreload(int field, int npc) {
 }
 int texturePackPreloadPending(void) {
     poll(); posePoll();
-    int n=0;
+    int n=beetleFindPending()+sizesPending; /* (first: what it finds is queued) */
     for (int i=0;i<PACK_SLOTS;++i) n+=entries[i].touched && entries[i].pending;   /* cels and pages */
     for (int i=0;i<POSE_SLOTS;++i) n+=poses[i].state==3;
     return n;
@@ -2029,16 +2298,92 @@ int texturePackBeetleHasUpload(uint32_t upload) {
         if (beetleUploads[k]==upload) return 1;
     return 0;
 }
-static const char* beetleName(uint32_t upload, uint32_t palette) {
-    if (!beetleCount) return NULL;
+/* The name's place in beetleNames; beetleCap: the pack has none. */
+static size_t beetleIndex(uint32_t upload, uint32_t palette) {
+    if (!beetleCount) return beetleCap;
     for (uint32_t j=beetleSlot(upload,palette); beetleNames[j].name; j=(j+1)&(uint32_t)(beetleCap-1))
-        if (beetleNames[j].upload==upload && beetleNames[j].palette==palette) return beetleNames[j].name;
-    return NULL;
+        if (beetleNames[j].upload==upload && beetleNames[j].palette==palette) return j;
+    return beetleCap;
+}
+static const char* beetleName(uint32_t upload, uint32_t palette) {
+    size_t j=beetleIndex(upload,palette);
+    return j<beetleCap?beetleNames[j].name:NULL;
+}
+static int byUpload(const void* a, const void* b) {
+    const __typeof__(*beetleNames) *p=&beetleNames[*(const int*)a], *q=&beetleNames[*(const int*)b];
+    if (p->upload!=q->upload) return p->upload<q->upload?-1:1;
+    return p->palette<q->palette?-1:p->palette>q->palette;
+}
+/* The folder has been read: what is kept beside its names. */
+static void beetleNamesRead(void) {
+    if (!beetleCount) return;
+    beetleSizes=calloc(beetleCap,sizeof(*beetleSizes));
+    beetleMet=calloc(beetleCap,1);
+    beetleOrder=malloc(beetleCount*sizeof(*beetleOrder));
+    size_t cap=64; while (cap<beetleCount*2) cap*=2;
+    beetlePalettes=calloc(cap,sizeof(*beetlePalettes));
+    if (!beetleSizes || !beetleMet || !beetleOrder || !beetlePalettes) { beetleNamesFree(); return; }
+    beetlePaletteCap=cap;
+    size_t n=0;
+    for (size_t i=0;i<beetleCap;++i) if (beetleNames[i].name) {
+        beetleOrder[n++]=(int)i;
+        uint32_t palette=beetleNames[i].palette;
+        if (!palette) continue;
+        size_t k=beetlePaletteSlot(palette);
+        if (!beetlePalettes[k].palette) { beetlePalettes[k].palette=palette; ++beetlePaletteCount; }
+    }
+    qsort(beetleOrder,n,sizeof(*beetleOrder),byUpload);
+}
+/* The sizes an upload can have, in halfwords and rows, that a picture is a picture of. */
+static int beetleShapes(uint32_t upload, uint32_t palette, uint32_t size, BeetleShape out[10]) {
+    int n=0, pw=(int)(size>>16), ph=(int)(size&0xFFFF);
+    for (int scale=1;size && scale<=16;scale*=2)
+        for (int texels=palette?4:1;texels>=(palette?2:1);texels/=2) {
+            int w=pw/(scale*texels), h=ph/scale;
+            if (w*scale*texels==pw && h*scale==ph && w>=1 && w<=VRAM_W && h>=1 && h<=VRAM_H) out[n++]=(BeetleShape){upload,w,h};
+        }
+    return n;
+}
+int texturePackBeetleShapes(BeetleShape** uploads, int* uploadCount, BeetleShape** palettes, int* paletteCount, SDL_AtomicInt* stop) {
+    *uploads=malloc((beetleCount+1)*10*sizeof(**uploads)); *uploadCount=0;
+    *palettes=malloc((beetlePaletteCount+1)*2*sizeof(**palettes)); *paletteCount=0;
+    if (!beetleOrder || !*uploads || !*palettes) return 0;
+    for (size_t i=0;i<beetleCount;) {
+        uint32_t upload=beetleNames[beetleOrder[i]].upload;
+        BeetleShape shapes[10]; int count=-1;
+        for (;beetleOf(i,upload);++i) { /* every picture of the upload has to fit it */
+            if (SDL_GetAtomicInt(stop)) return 0;
+            uint32_t size=beetleSize((size_t)beetleOrder[i]);
+            BeetleShape own[10]; int n=beetleShapes(upload,beetleNames[beetleOrder[i]].palette,size,own), kept=0;
+            if (!n) continue;
+            if (count<0) { memcpy(shapes,own,sizeof(own)); count=n; continue; }
+            for (int a=0;a<count;++a) for (int b=0;b<n;++b) if (shapes[a].w==own[b].w && shapes[a].h==own[b].h) { shapes[kept++]=shapes[a]; break; }
+            count=kept;
+        }
+        for (int a=0;a<count;++a) (*uploads)[(*uploadCount)++]=shapes[a];
+    }
+    for (size_t k=0;k<beetlePaletteCap;++k) if (beetlePalettes[k].palette) {
+        (*palettes)[(*paletteCount)++]=(BeetleShape){beetlePalettes[k].palette,16,1};
+        (*palettes)[(*paletteCount)++]=(BeetleShape){beetlePalettes[k].palette,256,1};
+    }
+    return *uploadCount>0;
+}
+int texturePackBeetleAnyPalette(uint32_t upload, const uint32_t* palettes, int count) {
+    for (size_t i=beetleFirst(upload);beetleOf(i,upload);++i) {
+        uint32_t palette=beetleNames[beetleOrder[i]].palette;
+        if (!palette) return 1;
+        int low=0, high=count;
+        while (low<high) { int mid=(low+high)/2; if (palettes[mid]<palette) low=mid+1; else high=mid; }
+        if (low<count && palettes[low]==palette) return 1;
+    }
+    return 0;
 }
 static void beetleNamesFree(void) {
     for (size_t i=0;i<beetleCap;++i) SDL_free(beetleNames[i].name);
     free(beetleNames); beetleNames=NULL; beetleCap=beetleCount=0;
     free(beetleUploads); beetleUploads=NULL; beetleUploadCap=beetleUploadCount=0; beetleUploadHasZero=0;
+    free(beetleSizes); beetleSizes=NULL; free(beetleMet); beetleMet=NULL; free(beetleOrder); beetleOrder=NULL; aheadRests=0;
+    free(beetlePalettes); beetlePalettes=NULL; beetlePaletteCap=beetlePaletteCount=0;
 }
 /* A file name the core asks for: hex digits, no leading zero (0 is "0"), either case. */
 static int beetleHex(const char* s, size_t n, uint32_t* out) {
@@ -2051,18 +2396,45 @@ static int beetleHex(const char* s, size_t n, uint32_t* out) {
     }
     *out=v; return 1;
 }
-static SDL_EnumerationResult SDLCALL beetleScan(void* user, const char* dirname, const char* name) {
-    (void)user;
+static int beetleNamed(const char* dirname, const char* name, uint32_t* upload, uint32_t* palette) {
     size_t n=strlen(name);
     const char* dash=strchr(name,'-');
+    if (n<=4 || SDL_strcasecmp(name+n-4,".png") || !dash ||
+        !beetleHex(name,(size_t)(dash-name),upload) || !beetleHex(dash+1,(size_t)(name+n-4-dash-1),palette)) return 0;
+    char path[PATH_BYTES+300]; SDL_PathInfo info;
+    snprintf(path,sizeof(path),"%s%s",dirname,name);
+    return SDL_GetPathInfo(path,&info) && info.type==SDL_PATHTYPE_FILE;
+}
+static SDL_EnumerationResult SDLCALL beetleScan(void* user, const char* dirname, const char* name) {
+    (void)user;
     uint32_t upload, palette;
-    if (n>4 && !SDL_strcasecmp(name+n-4,".png") && dash &&
-        beetleHex(name,(size_t)(dash-name),&upload) && beetleHex(dash+1,(size_t)(name+n-4-dash-1),&palette)) {
-        char path[PATH_BYTES+300]; SDL_PathInfo info;
-        snprintf(path,sizeof(path),"%s%s",dirname,name);
-        if (SDL_GetPathInfo(path,&info) && info.type==SDL_PATHTYPE_FILE) beetleAdd(upload,palette,name);
-    }
+    if (beetleNamed(dirname,name,&upload,&palette)) beetleAdd(upload,palette,name);
     return SDL_ENUM_CONTINUE;
+}
+/* A pack unpacks into a folder of its own, named after the game: chosen one folder too high, it is found in there. */
+typedef struct { int files; char inner[PATH_BYTES]; } BeetleProbe;
+static SDL_EnumerationResult SDLCALL beetleProbe(void* user, const char* dirname, const char* name) {
+    uint32_t upload, palette;
+    if (!beetleNamed(dirname,name,&upload,&palette)) return SDL_ENUM_CONTINUE;
+    ((BeetleProbe*)user)->files=1; return SDL_ENUM_SUCCESS;
+}
+static SDL_EnumerationResult SDLCALL beetleProbeInner(void* user, const char* dirname, const char* name) {
+    BeetleProbe *found=user, inner={0};
+    char path[PATH_BYTES];
+    int n=snprintf(path,sizeof(path),"%s%s",dirname,name);
+    if (n<0 || (size_t)n>=sizeof(path) || !isDirectory(path)) return SDL_ENUM_CONTINUE;
+    SDL_EnumerateDirectory(path,beetleProbe,&inner);
+    if (inner.files && (!found->files || strcmp(path,found->inner)<0)) { found->files=1; memcpy(found->inner,path,(size_t)n+1); }
+    return SDL_ENUM_CONTINUE;
+}
+int texturePackBeetleIn(const char* folder, char* out, size_t size) {
+    BeetleProbe found={0};
+    if (!folder || !*folder || strlen(folder)>=sizeof(found.inner)) return 0;
+    SDL_EnumerateDirectory(folder,beetleProbe,&found);
+    if (found.files) snprintf(found.inner,sizeof(found.inner),"%s",folder);
+    else SDL_EnumerateDirectory(folder,beetleProbeInner,&found);
+    if (!found.files || strlen(found.inner)>=size) return 0;
+    snprintf(out,size,"%s",found.inner); return 1;
 }
 static void beetleReload(void) {
     static int described;
@@ -2070,9 +2442,11 @@ static void beetleReload(void) {
         described=1;
         settingsDescribe("beetle_pack","Beetle PSX HW replacement folder (<game>-texture-replacements: <upload>-<palette>.png files) drawn where a category uses the texture pack; none or empty: off");
         settingsDescribe("beetle_pack_order","ours (default: our texture pack's images win where both have one) or beetle");
-        settingsDescribe("beetle_pack_cache_mb","With a Beetle pack: the pack images' memory at least (64..4096, default 512)");
+        settingsDescribe("beetle_pack_cache_mb","With a Beetle pack: the pack images' memory in MB at least (64..4096, default 768, on Android 512)");
+        settingsDescribe("beetle_pack_ahead","A Beetle pack's pictures are decoded as their uploads come (1, default) or at their first draw (0, debug)");
         settingsDescribe("beetle_pack_log","Debug: append each Beetle pack name the draws meet (as the core's dump names it) to this file");
     }
+    beetleFindStop();
     beetleNamesFree();
     memset(&bstats,0,sizeof(bstats)); ++beetleGeneration;
     beetleBytes=0;
@@ -2083,6 +2457,8 @@ static void beetleReload(void) {
     beetleFirstSetting=order && !SDL_strcasecmp(order,"beetle");
     bstats.first=beetleFirstSetting;
     beetleNameLogOpen(settingsGet("beetle_pack_log"));
+    const char* ahead=settingsGet("beetle_pack_ahead");
+    aheadOn=!(ahead && !strcmp(ahead,"0"));
     if (!beetleDir[0]) {
         snprintf(bstats.message,sizeof(bstats.message),"Off");
         beetleTrackEnable(0); textureBeetleReset(); return;
@@ -2096,6 +2472,7 @@ static void beetleReload(void) {
         beetleDir[0]=0; beetleTrackEnable(0); textureBeetleReset(); return;
     }
     SDL_EnumerateDirectory(beetleDir,beetleScan,NULL);
+    beetleNamesRead();
     bstats.files=(int)beetleCount;
     long mb=settingsInt("beetle_pack_cache_mb",BEETLE_CACHE_MB);
     beetleBytes=(size_t)(mb<64?64:mb>4096?4096:mb)*1024u*1024u;
@@ -2153,6 +2530,9 @@ int texturePackBeetleImage(uint32_t upload, uint32_t palette, int w, int h, Text
     }
     if (e->pending) return -1;
     if (!entryLoaded(e)) return 0;
+#ifdef _WIN32 /* an empty page that is read gets memory of its own here */
+    { size_t all=(size_t)e->w*e->h*e->scale*e->scale*4; stats.bytes+=all-e->bytes; e->bytes=all; }
+#endif
     out->rgba=e->rgba; out->w=e->w; out->h=e->h; out->scale=e->scale; out->revision=e->loaded;
     return 1;
 }

@@ -1716,8 +1716,15 @@ void packRow(const char* key, int tag, const char* reload = nullptr) {
                          unused ? tr("Use it for all pictures") : nullptr});
     ImGui::PushID(key);
     if (folderField(key, buf, sizeof text.text, tag, "Use")) {
-        if (packUse(key, buf)) message.text[0] = '\0';
-        else message.set(true, "Cannot save this folder name.");
+        const char* taker = packTaker(key, buf);
+        if (!packUse(taker, buf)) {
+            message.set(true, "Cannot save this folder name.");
+        } else if (taker == key) {
+            message.text[0] = '\0';
+        } else {
+            message.set(false, "This folder is a Beetle PSX pack. It is now set in the Beetle PSX pack row.");
+            text.loaded = false; // (this row's own folder is the one it was)
+        }
     }
     // Off and On: where every value ends, sharing the line cleanly with Reload when both fit.
     static const char* const names[] = {N_("Off"), N_("On")};
@@ -2030,7 +2037,7 @@ void packsSection() {
         int first=texturePackBeetleFirst();
         int v=opt::valueChoice("beetle_pack_order",first);
         if (v!=first) texturePackBeetleSetFirst(v);
-        hint("A Beetle PSX HW replacement folder (<game>-texture-replacements, its <upload>-<palette>.png files). It applies where Display > Textures and art uses the texture pack (portraits: their Texture pack choice). Textures already in VRAM when it is chosen show it once the game loads them again.");
+        hint("A Beetle PSX HW replacement folder (<game>-texture-replacements, its <upload>-<palette>.png files). It applies where Display > Textures and art uses the texture pack (portraits: their Texture pack choice). If no picture uses a pack yet, choosing this folder gives it to every one that shows the original.");
         BeetlePackStats beetle;
         texturePackBeetleStats(&beetle);
         if (beetle.enabled) {
@@ -3529,6 +3536,10 @@ void gameplaySection() {
         hint("In Lahan, a character appears only after reaching the door.");
         hint("With fixes on, loading a save in the Nisan shop late in the story offers the same stock as walking in. "
              "Off keeps the original's earlier stock until you leave the shop.");
+#ifdef VERSION_JP
+        hint("After a battle in which somebody used Call Gear, the game "
+             "no longer freezes on the way back to the field.");
+#endif
     }
     // Detected features, including those shared with translations.
     if (gameplayModOnDisc()) {
@@ -6332,8 +6343,8 @@ void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance) {
     props((VkPhysicalDevice)physical, &p);
     // A device below 1.3 (vk_compat.c): how it takes the renderer's 1.3 calls, for a player's report.
     const char* compat = gpuVulkanCompat();
-    char device[320];
-    snprintf(device, sizeof(device), "%.160s, Vulkan %u.%u.%u%s%.80s", p.deviceName,
+    char device[384];
+    snprintf(device, sizeof(device), "%.160s, Vulkan %u.%u.%u%s%.127s", p.deviceName,
              VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion),
              compat[0] ? "; " : "", compat);
     PFN_vkGetPhysicalDeviceProperties2 props2 =

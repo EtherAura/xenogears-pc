@@ -247,7 +247,8 @@ gpu/shaderchain.c * host shader presets
 gpu/texture.c * host decoded texture cache (reset on load)
 gpu/texture_dump.c * host texture dumps
 gpu/texture_filter.c * host settings
-gpu/texture_beetle.c * host Beetle PSX HW pack upload names (kept on load where VRAM still matches), memos and composites
+gpu/texture_beetle.c * host Beetle PSX HW pack upload names (kept on load where VRAM still matches, looked for in the rest), memos and composites
+gpu/texture_beetle_find.c * host that search's CRC-32 tables
 gpu/texture_glyph.c * host glyph texture cache (reset on load)
 gpu/texture_pack.c * host texture packs
 gpu/portrait_pack.c * host independent portrait library, selection and derived cache
