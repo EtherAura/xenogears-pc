@@ -153,6 +153,8 @@ Function UpdatePage
   ${Else}
     ${NSD_Check} $UpdatesKeep
   ${EndIf}
+  ; Going back skips the page's leave function. Remember the choice before the controls are destroyed.
+  ${NSD_OnBack} UpdatePageLeave
   nsDialogs::Show
 FunctionEnd
 
