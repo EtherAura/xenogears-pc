@@ -296,8 +296,14 @@ static s32 drawImage(OTag* ot, s32 used, const u16* img, s32 stride, s32 width, 
     return pcHudTextDraw(ot, tiles[D_800CCB04.m30_battleOddOrEven], used, TILES, img, stride, width, x, y, 0, texClass);
 }
 
+/* Names, statuses and readouts share the Battle HUD look. Keep the
+ * general text setting when the HUD needs no filtered image. */
+static int infoTextClass(void) {
+    return pcPreLookSampled(PC_TEX_BATTLE_HUD) ? PC_TEX_BATTLE_HUD : PC_TEX_TEXT;
+}
+
 static s32 drawText(OTag* ot, s32 used, const u16* img, s32 width, s32 x, s32 y) {
-    return drawImage(ot, used, img, STRIDE, width, x, y, PC_TEX_TEXT);
+    return drawImage(ot, used, img, STRIDE, width, x, y, infoTextClass());
 }
 
 /* A readout's digits, the value's then the maximum's, most significant first. */
@@ -338,8 +344,8 @@ static s32 hpWidthOf(const Row* r) {
  * slash in slash; the tiles used so far, updated. */
 static s32 drawHp(OTag* ot, s32 odd, s32 used, const Readout* r, POLY_FT4 (*slash)[2], s32 x, s32 y) {
     s32 k;
+    int texClass = infoTextClass();
 
-    int texClass = pcPreLookSampled(PC_TEX_BATTLE_HUD) ? PC_TEX_BATTLE_HUD : PC_TEX_TEXT;
     for (k = 0; k < r->hpCount + r->maxCount; k++) {
         const u16* img = itemLabelsIds[r->digits[k]].m0_image;
         if (img != NULL) {

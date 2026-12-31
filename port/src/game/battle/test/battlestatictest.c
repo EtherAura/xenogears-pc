@@ -19,6 +19,7 @@
 #include "pc_perfectworks.h"
 #include "pc_pwbattle.h"
 #include "pc_turnorder.h"
+#include "pc_wide.h"
 
 u8 pcScratchpad[0x400];
 GameState gameState;
@@ -349,11 +350,16 @@ void pcTextureClass(void* p, int cls) { (void)p, (void)cls; }
 void pcSkipHiPrim(void* p) { (void)p; }
 void pcNativeTexelPrim(void* p) { (void)p; }
 void pcBattleHudGlyphPrim(void* p) { (void)p; }
+static int sampleHud, sampleText, hudImages, textImages;
 void pcHostImagePrim(void* p, const void* rgba, int w, int h, int scale, int texClass, int dx, unsigned int flags,
                      unsigned long long rev) {
-    (void)p, (void)rgba, (void)w, (void)h, (void)scale, (void)texClass, (void)dx, (void)flags, (void)rev;
+    (void)p, (void)rgba, (void)w, (void)h, (void)scale, (void)dx, (void)flags, (void)rev;
+    hudImages += texClass == PC_TEX_BATTLE_HUD;
+    textImages += texClass == PC_TEX_TEXT;
 }
-int pcPreLookSampled(int kind) { return (void)kind, 0; }
+int pcPreLookSampled(int kind) {
+    return (kind == PC_TEX_BATTLE_HUD && sampleHud) || (kind == PC_TEX_TEXT && sampleText);
+}
 void AddPrim(void* ot, void* p) { (void)ot, (void)p; }
 
 #include "../com.c"
@@ -383,6 +389,22 @@ void pcVersusGameText(u8* out, const u8* s, s32 max) {
     names.partyCount++;
     out[0] = (u8)(PARTY_MARK | character);
     out[1] = 0;
+}
+
+/* The same cached name and six digits (100/100) must change filters together. */
+static void enemyInfoFilters(void) {
+    u16 digit[HP_STRIDE * ROWS] = {1};
+    itemLabelsIds[0].m0_image = itemLabelsIds[1].m0_image = digit;
+    for (int mask = 0; mask < 4; mask++) {
+        sampleHud = mask & 1;
+        sampleText = mask & 2;
+        hudImages = textImages = 0;
+        pcBattleEnemyInfo();
+        CHECK(hudImages == (sampleHud ? 7 : 0));
+        CHECK(textImages == (sampleText && !sampleHud ? 7 : 0));
+    }
+    sampleHud = sampleText = 0;
+    itemLabelsIds[0].m0_image = itemLabelsIds[1].m0_image = NULL;
 }
 
 /* The same enemy has EP and a different name index in the versus view. */
@@ -1767,6 +1789,7 @@ int main(void) {
     lastDrawn = INT_MIN;
     pcBattleEnemyInfo();
     CHECK(lastDrawn == g_playTimeInVsync);
+    enemyInfoFilters();
     enemyWindow();
     whoActsNext();
     enemyNames();
