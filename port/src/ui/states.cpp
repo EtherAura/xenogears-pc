@@ -1,4 +1,4 @@
-// F1 > Save states (port/src/system/savestate.h, rewind.h; xg-htn.34.10,
+// F1 > Saves (port/src/system/savestate.h, rewind.h; xg-htn.34.10,
 // xg-dv76): the slots as a scrolling grid of pictures, each chosen to load it,
 // save to it or delete it; a save to the next free slot; the undo of the last
 // load and of the last save over a slot; the gamepad's buttons; and rewind's
@@ -834,7 +834,7 @@ bool drawStatePrompt() {
         ImGui::PopStyleColor();
         if (isSigned) {
             ImGui::PushStyleColor(ImGuiCol_Text, skin::textDimmed);
-            textLines("You can remove accepted devices later in F1 > Save states > Accepted devices.");
+            textLines("You can remove accepted devices later in F1 > Saves > Accepted devices.");
             ImGui::PopStyleColor();
         }
         ImGui::Spacing();
@@ -936,7 +936,7 @@ bool statesPreview(std::vector<PreviewLine>& lines) {
 }
 
 void statesSection() {
-    opt::group("Save states");
+    opt::group(N_("Save states"));
     const char* why = nullptr;
     if (!stateLoadAvailable(&why)) {
         if (opt::row("Save states")) {

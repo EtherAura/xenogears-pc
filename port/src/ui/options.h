@@ -241,6 +241,8 @@ void offers(const char* name, const char* about = nullptr);
 void searchWords(const char* words);
 // Destination for the following Extras rows on this page (a viewer and its settings).
 void extrasDestination(const char* target);
+// Older scripts can open the card controls inside Saves through the same route as Search.
+void jumpToCards();
 // Request opening Extras directly at `target` (e.g. "jukebox", "gallery").
 void jumpToExtras(const char* target);
 // The page is being indexed for the Search page, or read for the section
@@ -253,7 +255,7 @@ bool filtering();
 // their descriptions. What a page does after its rows (its popups, a preview) is for the first time only.
 bool rowsOnly();
 
-// The section list shows what is in the section under its cursor (menu.h SectionPreview): a line
+// Full help shows what is in the section under the cursor (menu.h SectionPreview): a line
 // for each category its page lists, with the value of its main setting, in purple when a setting of
 // the category differs from its default. The page's own code says it, in a pass like the index's:
 // every row returns false, so nothing is drawn, read from the disk or asked.

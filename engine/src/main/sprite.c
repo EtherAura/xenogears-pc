@@ -886,6 +886,22 @@ void submitSpriteActorToRendering(SpriteActorCore* actor, OTag* ot) {
 
 /* ==== sprite.c ==== */
 
+/* The game levels each edge after projection. Different widths then give
+ * neighbouring cells different heights for the same corner. Keep the
+ * original projection for the display copy, keyed by the final packet
+ * word. The integer drawing and the game's ordering table stay intact. */
+static void levelShadowCorner(s16* x, s16* y, s16 level) {
+    if (*y != level && gtePrecisionEnabled()) {
+        GtePrecise vertex;
+        u32 word = (u16)*x | ((u32)(u16)*y << 16);
+        if (gtePrecisionLookup(x, word, &vertex)) {
+            vertex.word = (u16)*x | ((u32)(u16)level << 16);
+            gtePrecisionRecord(x, &vertex);
+        }
+    }
+    *y = level;
+}
+
 /* Noah: renderSpriteSquishedShadow (kernel copy) - flattened black shadow quads. */
 void renderSpriteSquishedShadow(SpriteActorCore* actor, OTag* ot) {
     MATRIX m;
@@ -985,8 +1001,12 @@ void renderSpriteSquishedShadow(SpriteActorCore* actor, OTag* ot) {
                     prim->b0 = 0;
                     RotAverage4(&shadowQuadCorners[0], &shadowQuadCorners[1], &shadowQuadCorners[2], &shadowQuadCorners[3],
                                 &prim->x0, &prim->x1, &prim->x3, &prim->x2, &p, &flag);
-                    prim->y0 = prim->y1 = y = (s16)(prim->y0 + prim->y1) / 2;
-                    prim->y2 = prim->y3 = y = (s16)(prim->y2 + prim->y3) / 2;
+                    y = (s16)(prim->y0 + prim->y1) / 2;
+                    levelShadowCorner(&prim->x0, &prim->y0, y);
+                    levelShadowCorner(&prim->x1, &prim->y1, y);
+                    y = (s16)(prim->y2 + prim->y3) / 2;
+                    levelShadowCorner(&prim->x2, &prim->y2, y);
+                    levelShadowCorner(&prim->x3, &prim->y3, y);
                     prim->tpage = subs[i].mA_tpage;
                     prim->clut = subs[i].mC_clut;
                     prim->u0 = subs[i].m4_texcoordX;

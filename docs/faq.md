@@ -36,9 +36,11 @@ Press `F1` in the game. On Android, tap the three bars on the touch pad. The con
 
 In setup, **Accessibility → Interface messages** turns the corner messages and hints on or off. During play, use **F1 → System → This menu → Interface messages**. Dialogue and subtitles have separate settings.
 
-The game pauses while the menu is open. A preview pane beside the section list shows what each section holds, with settings you have changed shown in purple. On desktop, the mouse starts off in the menu and your first click or scroll asks once whether to turn it on (**F1 → Controls → Mouse → Mouse in F1 menu** changes it later).
+The game pauses while the menu is open. Highlight any of the 11 sections to see its description at the lower right. Press `Select` on a controller or `H` on a keyboard for full help. On desktop, the mouse starts off in the menu and your first click or scroll asks once whether to turn it on (**F1 → Controls → Mouse → Mouse in F1 menu** changes it later).
 
-**F1 → Presets** changes several settings at once. During the same run, **Undo** reverses the last preset or reset, keeping any settings you changed since. To find one setting, open **F1 → Search** (or press `Ctrl+F`): it searches names and descriptions, and lists common wishes before you type. **Only changed** lists every setting you have changed, and pressing `Start` on a controller (or `Delete` on a keyboard) resets a setting to its default. **F1 → System → This menu → Settings mode** switches between **Simple** (the settings most players change) and **Advanced** (all of them). **F1 → Hotkeys** lists the menu keys and the in-game shortcuts that are currently active.
+Look in **Display** for scene effects, **Controls** for the camera and the hotkeys, and **Gameplay** for battle settings. **Saves** puts save states, memory cards and the save folder on one page.
+
+**F1 → Presets** changes several settings at once. During the same run, **Undo** reverses the last preset or reset, keeping any settings you changed since. To find one setting, open **F1 → Search** (or press `Ctrl+F`): it searches names and descriptions, and lists common wishes before you type. **Only changed** lists every setting you have changed, and pressing `Start` on a controller (or `Delete` on a keyboard) resets a setting to its default. **F1 → System → This menu → Settings mode** switches between **Simple** (the settings most players change) and **Advanced** (all of them). **F1 → Controls → Hotkeys** lists the menu keys and the in-game shortcuts that are currently active.
 
 In **Advanced** mode, open **F1 → System → This menu**. **Show setup at launch** opens setup before the game starts. **Remember menu position** makes F1 return to the last row you used during this session. Turn it off to start at the section list each time. Search still finds these settings by their old names, **Startup menu** and **Menu opens**.
 
@@ -58,19 +60,19 @@ On a Steam Deck with SteamOS 3.8 or later, take the `steamdeck-x86_64` download.
 
 If you raised the resolution, try **F1 → Presets → Performance**. It sets Resolution to 2x and turns off Smooth edges and HD-2D effects. **Phone performance** uses 1x and the Enhanced engine with widescreen and 60 Hz.
 
-Press `F10` to see how each change affects frame times. Under **F1 → Display → Quality**, lower **Resolution** or turn off **Smooth edges (MSAA)**. In Enhanced, set **F1 → Effects → HD-2D preset** to **Off**. Some effects, including Reflections, have separate switches. If **Steady 3D (subpixel)** is on, switch to **Advanced** mode, open **Geometry details** on the **Quality** page and try turning off **Close surface gaps**. If you use Motion smoothing, keep **F1 → Gameplay → 60 Hz & motion → Motion display rate** at or below your screen’s refresh rate.
+Press `F10` to see how each change affects frame times. Under **F1 → Display → Quality**, lower **Resolution** or turn off **Smooth edges (MSAA)**. In Enhanced, set **F1 → Display → Effects → HD-2D preset** to **Off**. Some effects, including Reflections, have separate switches. If **Steady 3D (subpixel)** is on, switch to **Advanced** mode, open **Geometry details** on the **Quality** page and try turning off **Close surface gaps**. If you use Motion smoothing, keep **F1 → Gameplay → 60 Hz & motion → Motion display rate** at or below your screen’s refresh rate.
 
 ## Can I bring my PS1 or emulator save and move it back?
 
-Yes. The port reads and writes standard raw PlayStation memory cards such as `.mcd` and `.mcr`. Open **F1 → Memory cards** to select a card image or import and export a single `.mcs` save. Use the same disc region as the save. You can take the resulting card or save back to an emulator or a PlayStation with a memory-card reader. [Memory cards](gameplay.md#memory-cards)
+Yes. The port reads and writes standard raw PlayStation memory cards such as `.mcd` and `.mcr`. In **F1 → Saves**, use **Memory cards** to choose a card image, load a save or import and export a single `.mcs` save. Use the same disc region as the save. You can take the resulting card or save back to an emulator or a PlayStation with a memory-card reader. [Memory cards](gameplay.md#memory-cards)
 
-For save states, open **F1 → Save states** on the device that made the state. Choose a slot and **Share save state...** (Android has **Share** and **Save as file**). On the other device choose **Bring in a save state...** and select the `.xgs` file. Use the same disc region. A different engine may require a restart.
+For save states, open **F1 → Saves** on the device that made the state. Choose a slot and **Share save state...** (Android has **Share** and **Save as file**). On the other device choose **Bring in a save state...** and select the `.xgs` file. Use the same disc region. A different engine may require a restart.
 
 Only load states from sources you trust. **Load once** can ask again next time. **Always accept this device** remembers the device. Some older states can’t be shared, and **This version only** needs the build that saved it. To share with strangers or move from an emulator, use a memory-card save. [Save states and rewind](gameplay.md#save-states-and-rewind)
 
 ## Where are my settings and saves? Can the game be portable?
 
-**F1 → Memory cards → Save folder** shows the folder for settings and saves. On desktop you can open it there. The usual locations are `%APPDATA%\xenogears\` on Windows and `~/.local/share/xenogears/` on Linux and FreeBSD. On Android use **Memory cards → Backup** in **Advanced** mode.
+**F1 → Saves → Save folder** shows the folder for settings and saves. On desktop you can open it there. The usual locations are `%APPDATA%\xenogears\` on Windows and `~/.local/share/xenogears/` on Linux and FreeBSD. On Android use **Saves → Backup** in **Advanced** mode.
 
 For a portable desktop copy, put an empty `portable.txt` beside the program in a folder you can write to, or tick **Portable** in the Windows setup. Settings and saves then go in `userdata` beside the game. **Reset all to defaults** under **F1 → Presets** resets settings and keeps your saves. [Where your files are](gameplay.md#where-your-files-are)
 
@@ -84,9 +86,9 @@ Select a translation from your patched images under **F1 → Language & text →
 
 ## Can I keep the PS1 look, reduce flashes or speed up transitions?
 
-Use the Original engine with the default display settings for the PS1 look. In the Enhanced engine you can control effects such as **Depth of field** and **Glow** individually under **F1 → Effects**. [Display defaults](display.md#defaults-and-keys)
+Use the Original engine with the default display settings for the PS1 look. In the Enhanced engine you can control effects such as **Depth of field** and **Glow** individually under **F1 → Display**. [Display defaults](display.md#defaults-and-keys)
 
-Under **F1 → Battles → In battle**, **Disable battle flashes** removes the full-screen flashes at battle entry and during attacks. In **Advanced** mode under **F1 → Gameplay → Speed**, **Speedup transitions** shortens waits when opening and closing the game menu, moving between rooms or entering a battle; **Field speed** and **Battle speed** each have their own setting there too. [Gameplay options](gameplay.md#other-settings)
+Under **F1 → Gameplay → In battle**, **Disable battle flashes** removes the full-screen flashes at battle entry and during attacks. In **Advanced** mode under **F1 → Gameplay → Speed**, **Speedup transitions** shortens waits when opening and closing the game menu, moving between rooms or entering a battle; **Field speed** and **Battle speed** each have their own setting there too. [Gameplay options](gameplay.md#other-settings)
 
 ## What did AI assist with, and how do you check accuracy?
 

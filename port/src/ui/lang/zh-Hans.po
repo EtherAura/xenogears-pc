@@ -6639,8 +6639,9 @@ msgid "The heroes could not be read from the disc."
 msgstr "无法从光盘读取角色数据。"
 
 #: port/src/ui/arena_saves.cpp
-msgid "No saves of this game on the memory cards (F1 > Memory cards)."
-msgstr "记忆卡上没有本游戏的存档（F1 > 记忆卡）。"
+msgid ""
+"No saves of this game on the memory cards (F1 > Saves > Memory cards)."
+msgstr "记忆卡上没有本游戏的存档（F1 > 存档 > 记忆卡）。"
 
 #: port/src/ui/arena_saves.cpp
 msgid "Memory card save"
@@ -7162,7 +7163,7 @@ msgid ""
 "there is no translated track."
 msgstr "“日语翻译”字幕轨的语言，包括声音字幕和歌词。“界面语言”跟随 F1 的语言，没有翻译字幕轨时使用英语。"
 
-#: port/src/ui/gametext.cpp
+#: port/src/ui/gametext.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Battle text"
 msgstr "战斗文本"
 
@@ -7509,8 +7510,8 @@ msgstr "由 COM 操控你的队伍战斗，你在一旁观看。它的通关不�
 
 #: port/src/ui/gauntlet.cpp
 msgid ""
-"A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record."
-msgstr "已开启金手指（F1 > 战斗 > 金手指）：通关不会计入记录。"
+"A cheat is on (F1 > Gameplay > Cheats): a clear is not kept as a record."
+msgstr "已开启金手指（F1 > 玩法 > 金手指）：通关不会计入记录。"
 
 #: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
@@ -7569,7 +7570,7 @@ msgstr "上一轮挑战在最后一战之前结束。"
 msgid "Display"
 msgstr "显示"
 
-#: port/src/ui/menu.cpp
+#: port/src/ui/photo_look.cpp port/src/ui/sections.cpp
 msgid "Effects"
 msgstr "特效"
 
@@ -7581,21 +7582,17 @@ msgstr "音频"
 msgid "Controls"
 msgstr "操作"
 
-#: port/src/ui/menu.cpp
+#: port/src/extras/shell.cpp
 msgid "Camera"
 msgstr "镜头"
 
-#: port/src/ui/menu.cpp
+#: port/src/ui/sections.cpp
 msgid "Hotkeys"
 msgstr "快捷键"
 
 #: port/src/ui/menu.cpp
 msgid "Gameplay"
 msgstr "玩法"
-
-#: port/src/ui/menu.cpp port/src/ui/sections.cpp
-msgid "Battles"
-msgstr "战斗"
 
 #: port/src/ui/menu.cpp
 msgid "Language & text"
@@ -7605,11 +7602,11 @@ msgstr "语言与文本"
 msgid "Packs"
 msgstr "资源包"
 
-#: port/src/ui/menu.cpp port/src/ui/sections.cpp
+#: port/src/extras/treasure.cpp port/src/ui/sections.cpp
 msgid "Memory cards"
 msgstr "记忆卡"
 
-#: port/src/ui/menu.cpp port/src/ui/states.cpp
+#: port/src/ui/states.cpp
 msgid "Save states"
 msgstr "即时存档"
 
@@ -7634,38 +7631,20 @@ msgid "Language"
 msgstr "语言"
 
 #: port/src/ui/menu.cpp
-msgid ""
-"The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art "
-"and movies."
-msgstr "画面比例、画质、着色器、电视色彩、HDR，以及重绘美术和影片。"
-
-#: port/src/ui/menu.cpp
-msgid ""
-"Depth of field, light, shadows, fog and colour for the scene. Enhanced "
-"engine only."
-msgstr "为画面加上景深、光照与阴影、雾气和色彩效果。仅限增强引擎。"
+msgid "Picture, shaders, HDR, redrawn art, movies and HD-2D effects."
+msgstr "图像、着色器、HDR、重绘美术、影片和 HD-2D 特效。"
 
 #: port/src/ui/menu.cpp
 msgid "Volume, headphone sound and the Japanese voices."
 msgstr "音量、耳机音效和日语配音。"
 
 #: port/src/ui/menu.cpp
-msgid ""
-"Controller, button and key bindings, vibration, mouse, and a touch pad on "
-"touchscreens."
-msgstr "控制器、按键绑定、振动、鼠标，以及触屏上的虚拟手柄。"
+msgid "Controller, keyboard, hotkeys, vibration, mouse, touch pad and camera."
+msgstr "控制器、键盘、快捷键、振动、鼠标、虚拟手柄和镜头。"
 
 #: port/src/ui/menu.cpp
-msgid "Free camera, battle camera, first-person view and the camera stick."
-msgstr "自由镜头、战斗镜头、第一人称视角和镜头摇杆。"
-
-#: port/src/ui/menu.cpp
-msgid "The keys and buttons that work in this menu and in the game."
-msgstr "本菜单和游戏中可用的按键。"
-
-#: port/src/ui/menu.cpp
-msgid "Speed, 60 Hz and motion smoothing, and fixes to the original game."
-msgstr "游戏速度、60 Hz 与动态平滑，以及对原版游戏的修正。"
+msgid "Speed, motion smoothing, fixes, difficulty, battles and cheats."
+msgstr "速度、动态平滑、修正、难度、战斗和金手指。"
 
 #: port/src/ui/menu.cpp
 msgid "Menu and game language, translations, text speed and subtitles."
@@ -7678,9 +7657,8 @@ msgid ""
 msgstr "替换素材的文件夹：纹理、HUD、头像、精灵、字形和影片。"
 
 #: port/src/ui/menu.cpp
-msgid ""
-"Save or load the game anywhere: 30 slots with pictures, and an undo."
-msgstr "随时随地保存和读取游戏：30个带截图的槽位，还可撤销。"
+msgid "Save states, rewind, memory cards and the save folder."
+msgstr "即时存档、倒带、记忆卡和存档文件夹。"
 
 #: port/src/ui/menu.cpp
 msgid ""
@@ -8471,8 +8449,8 @@ msgid "Preview pane"
 msgstr "预览窗格"
 
 #: port/src/ui/options.cpp
-msgid "Shows what is in a section beside the list, before you open it."
-msgstr "打开分类之前，先在列表旁显示其内容。"
+msgid "Shows a short description beside the section list."
+msgstr "在分类列表旁显示简短说明。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Dark mode"
@@ -10010,6 +9988,18 @@ msgid "Text: PS1 colour"
 msgstr "文字：PS1 色彩"
 
 #: port/src/ui/options.cpp
+msgid "Battle text: Pixelate"
+msgstr "战斗文本：像素化"
+
+#: port/src/ui/options.cpp
+msgid "Battle text: Blur"
+msgstr "战斗文本：模糊"
+
+#: port/src/ui/options.cpp
+msgid "Battle text: PS1 colour"
+msgstr "战斗文本：PS1 色彩"
+
+#: port/src/ui/options.cpp
 msgid "Pixelate"
 msgstr "像素化"
 
@@ -10050,6 +10040,12 @@ msgid ""
 "Matches the element's active Pixelate grid and runs before Display > "
 "Shaders."
 msgstr "匹配该元素当前的像素化网格，并在“显示 > 着色器”之前运行。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Battle HUD covers HP, damage numbers and the command ring. Battle text covers "
+"names, lists, messages and Enemy info."
+msgstr "“战斗 HUD”包括 HP、伤害数字和指令环。“战斗文本”包括名称、列表、消息和敌人信息。"
 
 #: port/src/ui/options.cpp
 msgid "3D edge snap"
@@ -11891,10 +11887,6 @@ msgid "The keys and buttons that navigate this menu."
 msgstr "用于操作本菜单的按键。"
 
 #: port/src/ui/sections.cpp
-msgid "In the game"
-msgstr "游戏中"
-
-#: port/src/ui/sections.cpp
 msgid "Shortcuts"
 msgstr "快捷操作"
 
@@ -11949,13 +11941,13 @@ msgstr "下一个和上一个即时存档槽位"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"save a state to the selected slot, and load it (Save states > Save state "
-"buttons on)"
-msgstr "将即时存档保存到所选槽位，以及读取它（“即时存档 > 即时存档按键”开启时）"
+"save a state to the selected slot, and load it (Saves > Save state buttons "
+"on)"
+msgstr "将即时存档保存到所选槽位，以及读取它（“存档 > 即时存档按键”开启时）"
 
 #: port/src/ui/sections.cpp
-msgid "held: rewind (Save states > Rewind on)"
-msgstr "按住：倒带（“即时存档 > 倒带”开启时）"
+msgid "held: rewind (Saves > Rewind on)"
+msgstr "按住：倒带（“存档 > 倒带”开启时）"
 
 #: port/src/ui/sections.cpp
 msgid "the game's own soft reset"
@@ -12079,7 +12071,7 @@ msgid ""
 "replaces the whole card and keeps the current contents as another backup."
 msgstr "在镜像旁保留记忆卡最近的十个早期版本。恢复时会替换整张记忆卡，并把当前内容另存为一份备份。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/menu.cpp port/src/ui/sections.cpp
 msgid "Saves"
 msgstr "存档"
 
@@ -13212,10 +13204,6 @@ msgstr "选择 BIOS"
 #: port/src/ui/sections.cpp
 msgid "Memory cards become available once a disc image is selected."
 msgstr "选择光盘镜像后，记忆卡才可使用。"
-
-#: port/src/ui/sections.cpp
-msgid "Save states become available once the game is running."
-msgstr "游戏运行后，即时存档才可使用。"
 
 #: port/src/ui/sections.cpp
 msgid "Extras become available once a disc image is selected."
@@ -14784,9 +14772,8 @@ msgstr "仅在它是你自己制作或来自你信任的人时再读取。特制
 
 #: port/src/ui/states.cpp
 msgid ""
-"You can remove accepted devices later in F1 > Save states > Accepted "
-"devices."
-msgstr "你以后可以在 F1 > 即时存档 > 已接受的设备 中移除已接受的设备。"
+"You can remove accepted devices later in F1 > Saves > Accepted devices."
+msgstr "你以后可以在 F1 > 存档 > 已接受的设备 中移除已接受的设备。"
 
 #: port/src/ui/states.cpp
 msgid "Do not load"
@@ -15926,14 +15913,14 @@ msgid ""
 "\n"
 "One save state loads only in the version that made it: it was saved during "
 "a movie, a prompt or a memory card access, or before save states carried "
-"over to later versions. It is kept; F1 > Save states can delete it.\n"
+"over to later versions. It is kept; F1 > Saves can delete it.\n"
 "\n"
 "Memory card saves are not affected."
 msgstr ""
 "应用的版本已更改（从 %s 到 %s）。\n"
 "\n"
 "有 1 个即时存档只能在建立它的版本中读取：它是在影片、游戏提问或访问记忆卡期间保存的，或是在即时存档能沿用到后续版本之前保存的。它会保留；可在“F1 "
-"> 即时存档”中删除。\n"
+"> 存档”中删除。\n"
 "\n"
 "记忆卡存档不受影响。"
 
@@ -15944,8 +15931,7 @@ msgid ""
 "\n"
 "%d save states load only in the versions that made them: they were saved "
 "during a movie, a prompt or a memory card access, or before save states "
-"carried over to later versions. They are kept; F1 > Save states can delete "
-"them.\n"
+"carried over to later versions. They are kept; F1 > Saves can delete them.\n"
 "\n"
 "Memory card saves are not affected."
 msgstr ""
@@ -15953,7 +15939,7 @@ msgstr ""
 "\n"
 "有 %d "
 "个即时存档只能在建立它们的版本中读取：它们是在影片、游戏提问或访问记忆卡期间保存的，或是在即时存档能沿用到后续版本之前保存的。它们会保留；可在“F1 "
-"> 即时存档”中删除。\n"
+"> 存档”中删除。\n"
 "\n"
 "记忆卡存档不受影响。"
 
@@ -16784,10 +16770,6 @@ msgstr "在高分辨率下会损失一些性能。"
 msgid "Dialogue portraits: %s"
 msgstr "对话头像：%s"
 
-#: port/src/ui/menu.cpp
-msgid "Difficulty, encounters, EXP and gold, help in battle, and cheats."
-msgstr "难度、随机遇敌、经验值和金钱、战斗辅助，以及金手指。"
-
 #: port/src/ui/options.cpp
 msgid "EXP from random battles"
 msgstr "随机战斗经验值"
@@ -17103,8 +17085,8 @@ msgstr "仅限原版引擎"
 #: port/src/ui/sections.cpp
 msgid ""
 "Original plays as the PlayStation did. Enhanced moves at 60 frames per "
-"second and adds the Effects page and the free camera."
-msgstr "“原版”以与 PlayStation 相同的方式运行。“增强”支持每秒 60 帧的流畅表现，并新增“特效”页面和自由镜头。"
+"second and adds HD-2D effects and a free camera."
+msgstr "“原版”的运行方式与 PlayStation 相同。“增强”以每秒 60 帧运行，并加入 HD-2D 特效和自由镜头。"
 
 #: port/src/ui/sections.cpp
 msgid "PS1 resolution, with Steady 3D (subpixel) in the displayed picture."
@@ -17435,12 +17417,6 @@ msgstr ""
 "无法访问时则向项目网站（exodus.agartha.digital）请求；不会发送任何与你有关的信息。有新版本时会在角落显示提示，也会显示在“F1 "
 "> 系统 > 引擎与更新”中，可在那里更改此设置。"
 
-#: port/src/ui/menu.cpp
-msgid ""
-"The game's own saves: two cards, their backups, saves to import or export, "
-"and the save folder."
-msgstr "游戏自身的存档：两张记忆卡及其备份、可导入和导出的存档，以及存档文件夹。"
-
 #: port/src/ui/sections.cpp
 msgid ""
 "The higher, the more work for the graphics card: the first setting to lower "
@@ -17490,8 +17466,36 @@ msgid ""
 msgstr "当“带文字的战斗图像”和“带文字的菜单图像”开启时，也会使用补丁镜像中带文字的图像。"
 
 #: port/src/ui/sections.cpp
-msgid "The saves on this card: choose one to export it under Single save."
-msgstr "这张记忆卡上的存档：选择一个即可在“单个存档”下导出。"
+msgid "Load..."
+msgstr "读取..."
+
+#: port/src/ui/sections.cpp
+msgid "Load this save?"
+msgstr "要读取这个存档吗？"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Undo the last load (Shift+F8) takes you back to the game you are playing "
+"now."
+msgstr "选择“撤销上次读取”（Shift+F8）即可回到当前的游戏进度。"
+
+#: port/src/ui/card_load.h port/src/ui/sections.cpp
+msgid "Start the game first."
+msgstr "请先启动游戏。"
+
+#: port/src/ui/sections.cpp
+msgid "The card changed. Choose the save again."
+msgstr "记忆卡已发生变化。请重新选择存档。"
+
+#: port/src/ui/card_load.h
+msgid "This is not a complete save of this game."
+msgstr "这不是本游戏的完整存档。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The saves on this card. Choose one to load it now or export it under Single "
+"save."
+msgstr "选择这张记忆卡上的存档，可立即读取，也可在“单个存档”下导出。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -17699,24 +17703,24 @@ msgid "close"
 msgstr "关闭"
 
 #: port/src/ui/sections.cpp
-msgid "first-person look (Camera > View > First-person look on)"
-msgstr "第一人称视角（“镜头 > 视角 > 第一人称视角”开启时）"
+msgid "first-person look (Controls > View > First-person look on)"
+msgstr "第一人称视角（“操作 > 视角 > 第一人称视角”开启时）"
 
 #: port/src/ui/sections.cpp
-msgid "photo mode (Camera > Photo mode on)"
-msgstr "拍照模式（“镜头 > 拍照模式”开启时）"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"turn, tilt, zoom and return to the game's view (Camera > View > Free camera "
-"or Battle camera)"
-msgstr "转动、俯仰、缩放和返回游戏视角（镜头 > 视角 > 自由镜头或战斗镜头）"
+msgid "photo mode (Controls > View > Photo mode on)"
+msgstr "拍照模式（“操作 > 视角 > 拍照模式”开启时）"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"turn, tilt, zoom and return to the game's view in battles (Camera > View > "
-"Battle camera)"
-msgstr "战斗中转动、俯仰、缩放和返回游戏视角（镜头 > 视角 > 战斗镜头）"
+"turn, tilt, zoom and return to the game's view (Controls > View > Free "
+"camera or Battle camera)"
+msgstr "转动、俯仰、缩放和返回游戏视角（操作 > 视角 > 自由镜头或战斗镜头）"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"turn, tilt, zoom and return to the game's view in battles (Controls > View "
+"> Battle camera)"
+msgstr "战斗中转动、俯仰、缩放和返回游戏视角（操作 > 视角 > 战斗镜头）"
 
 #: port/src/ui/sections.cpp
 msgid ""

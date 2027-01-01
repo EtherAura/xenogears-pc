@@ -327,17 +327,17 @@ void checkMenuReopen() {
             settingsSetInt("menu_reopen", reopen);
             resetSearchTestMenu();
             pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
-            expect(searchTestToggleFrame(window) == STATES, "fresh menu starts at States");
+            expect(searchTestToggleFrame(window) == SAVES, "fresh menu starts at Saves");
             pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
             searchTestToggleFrame(window);
 
-            // Two fresh R1 presses step through Cards to Display on the full arc.
-            for (int section : {CARDS, DISPLAY}) {
+            // Two fresh R1 presses step through Display to Audio on the full arc.
+            for (int section : {DISPLAY, AUDIO}) {
                 pushKey(window, SDL_SCANCODE_E, SDLK_E, true);
                 searchTestToggleFrame(window);
                 pushKey(window, SDL_SCANCODE_E, SDLK_E, false);
                 expect(searchTestToggleFrame(window) == section,
-                       section == CARDS ? "R1 selects Cards" : "Display is selected before closing");
+                       section == DISPLAY ? "R1 selects Display" : "Audio is selected before closing");
             }
 
             pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
@@ -346,9 +346,9 @@ void checkMenuReopen() {
             expect(searchTestToggleFrame(window) == -1, "menu stays closed after F1 release");
             pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
             if (reopen) {
-                expect(searchTestToggleFrame(window) == DISPLAY, "F1 reopens at Display with menu_reopen=1");
+                expect(searchTestToggleFrame(window) == AUDIO, "F1 reopens at Audio with menu_reopen=1");
             } else {
-                expect(searchTestToggleFrame(window) == STATES, "F1 reopens at States with menu_reopen=0");
+                expect(searchTestToggleFrame(window) == SAVES, "F1 reopens at Saves with menu_reopen=0");
             }
             pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
             searchTestToggleFrame(window);
@@ -410,17 +410,17 @@ void checkCategorySectionShortcut() {
         };
         expect(qualityOpen(), "Display Quality is open before pressing E");
 
-        // R1 from inside Display > Quality advances to Effects' category list and closes Quality.
-        expect(press(SDL_SCANCODE_E, SDLK_E) == EFFECTS && !opt::inSubmenu(DISPLAY) && !opt::inSubmenu(EFFECTS),
-               "R1 from inside Display Quality opens Effects at its category list");
+        // R1 from inside Display > Quality advances to Audio's category list and closes Quality.
+        expect(press(SDL_SCANCODE_E, SDLK_E) == AUDIO && !opt::inSubmenu(DISPLAY) && !opt::inSubmenu(AUDIO),
+               "R1 from inside Display Quality opens Audio at its category list");
 
-        // L1 from inside Display > Quality steps back to Memory cards (a page without categories).
+        // L1 from inside Display > Quality steps back to Saves (a page without categories).
         showSetupSection(DISPLAY);
         draw();
         opt::openCategory(DISPLAY, "Quality");
         draw();
-        expect(press(SDL_SCANCODE_Q, SDLK_Q) == CARDS && !opt::inSubmenu(DISPLAY) && !opt::inSubmenu(CARDS),
-               "L1 from inside Display Quality opens Memory cards");
+        expect(press(SDL_SCANCODE_Q, SDLK_Q) == SAVES && !opt::inSubmenu(DISPLAY) && !opt::inSubmenu(SAVES),
+               "L1 from inside Display Quality opens Saves");
 
         // R1 from inside System > About passes the Extras by and lands on Search.
         showSetupSection(SYSTEM);
@@ -436,7 +436,7 @@ void checkCategorySectionShortcut() {
     });
 }
 
-// An open category's header shows "< 3/8 >" for the mode's visible categories; clicking < or >
+// An open category's header shows "< 3/12 >" for the mode's visible categories; clicking < or >
 // steps like L2/R2, the end arrow is dim, stepping past an end plays sfx::BUZZ, and a long
 // section title shortens before the count in a 4:3 window.
 void checkCategoryHeader() {
@@ -470,25 +470,25 @@ void checkCategoryHeader() {
         bool prevDim = false, nextDim = false;
         float titleRight = 0, countLeft = 0;
         bool ok = searchTestCategoryHeader(&title, &count, &prev, &next, &prevDim, &nextDim, &titleRight, &countLeft);
-        expect(ok && count == "1/9" && prevDim && !nextDim,
-               ("Display Picture shows 1/9 with dim < and live > (got '" + count + "')").c_str());
+        expect(ok && count == "1/13" && prevDim && !nextDim,
+               ("Display Picture shows 1/13 with dim < and live > (got '" + count + "')").c_str());
 
-        // Stepping before 1/9 with L2 key (1) or clicking < plays sfx::BUZZ and stays at 1/9.
+        // Stepping before 1/13 with L2 key (1) or clicking < plays sfx::BUZZ and stays at 1/13.
         unsigned beforePlays = sfx::plays();
         press(SDL_SCANCODE_1, SDLK_1);
         expect(sfx::plays() == beforePlays + 1 && sfx::last() == sfx::BUZZ &&
                    opt::submenuTitle(DISPLAY) && strcmp(opt::submenuTitle(DISPLAY), tr("display\004Picture")) == 0,
-               "stepping past 1/9 with L2 plays BUZZ and stays on Picture");
+               "stepping past 1/13 with L2 plays BUZZ and stays on Picture");
         if (ok) {
             beforePlays = sfx::plays();
             clickAt(window, prev, draw);
             expect(sfx::plays() == beforePlays + 1 && sfx::last() == sfx::BUZZ,
-                   "clicking dim < at 1/9 plays BUZZ");
+                   "clicking dim < at 1/13 plays BUZZ");
             int step = 1;
             for (const char* category : {"HDR", "Quality"}) {
                 clickAt(window, next, draw);
                 draw();
-                const std::string wanted = std::to_string(++step) + "/9";
+                const std::string wanted = std::to_string(++step) + "/13";
                 ok = searchTestCategoryHeader(&title, &count, &prev, &next, &prevDim, &nextDim, &titleRight, &countLeft);
                 expect(ok && count == wanted && !prevDim && !nextDim &&
                            opt::submenuTitle(DISPLAY) && strcmp(opt::submenuTitle(DISPLAY), tr(category)) == 0,
@@ -499,31 +499,31 @@ void checkCategoryHeader() {
                    ("legend inside a category shows section (" + searchTestLegendText() + ")").c_str());
         }
 
-        // At 9/9 (Performance): > is dim and stepping past it plays BUZZ.
-        opt::openCategory(DISPLAY, "Performance");
+        // At 13/13 (Atmosphere and colour): > is dim and stepping past it plays BUZZ.
+        opt::openCategory(DISPLAY, "Atmosphere and colour");
         draw();
         draw();
         ok = searchTestCategoryHeader(&title, &count, &prev, &next, &prevDim, &nextDim, &titleRight, &countLeft);
-        expect(ok && count == "9/9" && !prevDim && nextDim,
-               ("Display Performance shows 9/9 with dim > (got '" + count + "')").c_str());
+        expect(ok && count == "13/13" && !prevDim && nextDim,
+               ("Display Atmosphere and colour shows 13/13 with dim > (got '" + count + "')").c_str());
         beforePlays = sfx::plays();
         press(SDL_SCANCODE_3, SDLK_3);
         expect(sfx::plays() == beforePlays + 1 && sfx::last() == sfx::BUZZ,
-               "stepping past 9/9 with R2 plays BUZZ");
+               "stepping past 13/13 with R2 plays BUZZ");
         if (ok) {
             beforePlays = sfx::plays();
             clickAt(window, next, draw);
             expect(sfx::plays() == beforePlays + 1 && sfx::last() == sfx::BUZZ,
-                   "clicking dim > at 9/9 plays BUZZ");
+                   "clicking dim > at 13/13 plays BUZZ");
         }
 
-        // Simple hides Performance, so Display has 8 categories (Quality is 3/8).
+        // Simple hides Performance, so Display has 12 categories (Quality is 3/12).
         settingsSet("menu_mode", "simple");
         opt::openCategory(DISPLAY, "Quality");
         draw();
         draw();
         ok = searchTestCategoryHeader(&title, &count, &prev, &next, &prevDim, &nextDim, &titleRight, &countLeft);
-        expect(ok && count == "3/8", ("Simple mode Display Quality shows 3/8 (got '" + count + "')").c_str());
+        expect(ok && count == "3/12", ("Simple mode Display Quality shows 3/12 (got '" + count + "')").c_str());
 
         // 4:3 window (960x720) with a long section and category name in EN, DE, RU: title shortens before the count.
         settingsSet("menu_mode", "advanced");
@@ -602,7 +602,7 @@ void checkStepsPassExtras() {
             settingsSet("menu_mode", mode);
             opt::opened(false);
             resetSearchTestMenu();
-            expect(press(SDL_SCANCODE_F1, SDLK_F1) == STATES && !pageOpen(), "F1 opens the list");
+            expect(press(SDL_SCANCODE_F1, SDLK_F1) == SAVES && !pageOpen(), "F1 opens the list");
             // From the list's first section backwards, and forwards again.
             for (int section : {PRESETS, SEARCH, EXTRAS, SYSTEM}) {
                 expect(press(SDL_SCANCODE_Q, SDLK_Q) == section && !pageOpen(),
@@ -760,7 +760,7 @@ void checkCategoryHeaderBackRestoresTile() {
                    "Down moves to another live row inside the category");
 
             // Back is drawn directly on the left of the header; restrict to the left half
-            // so the category header's right-aligned "< 3/8 >" (also in textHint) is excluded.
+            // so the category header's right-aligned "< 3/12 >" (also in textHint) is excluded.
             ImRect back(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
             const ImU32 color = ImGui::GetColorU32(skin::textHint);
             const float midX = pane->Rect().GetCenter().x;
@@ -1013,8 +1013,8 @@ struct StatesPage {
         stateSelectSlot(3);
         menu::resetSearchTestMenu();
         tap(SDL_SCANCODE_F1, SDLK_F1);
-        menu::showSetupSection(menu::STATES);
-        expect(draw() == menu::STATES, "enter Save states in the F1 pane");
+        menu::showSetupSection(menu::SAVES);
+        expect(draw() == menu::SAVES, "enter Save states in the F1 pane");
         for (int i = 0; i < 3; ++i) draw(); // Let the cursor settle on the selected slot.
         expect(saysSave(text(), 4), "Save states offers slot 4 with slots 1 to 3 filled");
     }
@@ -1029,7 +1029,7 @@ struct StatesPage {
         pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
         const std::string first = text();
         pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
-        expect(draw() == menu::STATES, "F1 opens the menu at Save states again");
+        expect(draw() == menu::SAVES, "F1 opens the menu at Save states again");
         return first;
     }
     void openBox() const {
@@ -1331,7 +1331,7 @@ void checkOtherVersionsStates() {
             return oneLine(shown).find(line) != std::string::npos;
         };
         auto ask = [&] {
-            opt::jump.section = STATES;
+            opt::jump.section = SAVES;
             opt::jump.label = row;
             opt::jump.scroll = true;
             page.draw();
@@ -1417,7 +1417,7 @@ void checkStatesReopen() {
         expect(stateSelectedSlot() == 1, "F9 wraps back to the first slot");
         page.tap(SDL_SCANCODE_F9, SDLK_F9, SDL_KMOD_LSHIFT);
         page.reopen();
-        showSetupSection(STATES);
+        showSetupSection(SAVES);
         for (int i = 0; i < 30; ++i) page.draw();
         ImGuiWindow* pane = GImGui->NavWindow;
         expect(pane && pane->Scroll.y > 0 && pane->InnerRect.Contains(
@@ -1870,8 +1870,8 @@ void checkSingleSaveBrowse() {
             draw();
         };
         tap(SDL_SCANCODE_F1, SDLK_F1);
-        showSetupSection(CARDS);
-        expect(draw() == CARDS, "show Memory cards for Single save's filter");
+        showSetupSection(SAVES);
+        expect(draw() == SAVES, "show Memory cards for Single save's filter");
         showSetupSection(PACKS);
         expect(draw() == PACKS, "show Packs for the single saves' Browse");
 
@@ -1964,9 +1964,9 @@ void checkFailedDialog() {
         expect(height() == before, "Pack folders has its old height after the next Browse");
 
         // Memory cards: Single save's own field, and Export to..., which has the desktop's dialog alone.
-        showSetupSection(CARDS);
+        showSetupSection(SAVES);
         draw();
-        expect(draw() == CARDS, "show Memory cards for the failed dialog");
+        expect(draw() == SAVES, "show Memory cards for the failed dialog");
         pane = GImGui->NavWindow;
         constexpr int singleSave = 20, exportTo = 21;
         for (int tag : {singleSave, exportTo}) {
@@ -1984,6 +1984,28 @@ void checkFailedDialog() {
         if (previousMode) settingsSet("menu_mode", previousMode->c_str());
         else settingsUnset("menu_mode");
     });
+}
+
+// The cursor on a setting's row, as from a result of the Search.
+template <typename Draw>
+void jumpToRow(const menu::opt::Entry& row, Draw draw) {
+    using namespace menu;
+    opt::jump = {};
+    opt::jump.pending = true;
+    opt::jump.section = row.section;
+    opt::jump.submenu = row.submenu;
+    opt::jump.group = row.group;
+    opt::jump.label = row.label;
+    opt::jump.part = row.part;
+    for (int i = 0; i < 4; ++i) draw();
+}
+
+// Save folder has a table of its own after the card controls. Save states above them can add tables.
+ImGuiID cardControlsTable(ImGuiWindow* pane) {
+    const auto& page = menu::opt::pg;
+    expect(page.section == menu::SAVES && page.group == "Memory cards" && page.tables >= 2,
+           "Memory cards is the last group on Saves");
+    return ImHashStr(("##rows" + std::to_string(page.tables - 2)).c_str(), 0, pane->GetID("saves"));
 }
 
 // The Image row: a file chosen for one slot goes into it at once with the other slot shown, and the row itself says
@@ -2049,9 +2071,9 @@ void checkImageRowAnswers() {
         insert(0, one);
         insert(1, two);
         tap(SDL_SCANCODE_F1, SDLK_F1);
-        showSetupSection(CARDS);
+        showSetupSection(SAVES);
         draw();
-        expect(draw() == CARDS && holds(0, one) && holds(1, two), "show Memory cards with an image in each slot");
+        expect(draw() == SAVES && holds(0, one) && holds(1, two), "show Memory cards with an image in each slot");
         ImGuiContext& g = *GImGui;
         ImGuiWindow* pane = g.NavWindow;
         expect(pane && pane->ParentWindow, "Memory cards has a focused pane for its images");
@@ -2111,7 +2133,7 @@ void checkImageRowAnswers() {
             expect(draw() == SEARCH && g.NavWindow == pane, "show Search for the Image row");
             std::string rows;
             for (const auto& result : opt::searchTestMatches) {
-                if (result.section == CARDS) rows += (rows.empty() ? "" : ", ") + std::string(result.label);
+                if (result.section == SAVES && result.group == "Memory cards") rows += (rows.empty() ? "" : ", ") + std::string(result.label);
             }
             expectPath(rows, "Image", "card1 finds the Image row alone of Memory cards");
 
@@ -2139,11 +2161,11 @@ void checkImageRowAnswers() {
             // The whole page: the field's own Insert, refused, then an Import's result and the Insert's again.
             browseForSlot1();
             choose(bad);
-            showSetupSection(CARDS);
+            showSetupSection(SAVES);
             searchTestShowCard(0);
             before = height();
-            expect(draw() == CARDS && g.NavWindow == pane, "show Memory cards for a refused Insert");
-            const ImGuiID table = ImHashStr("##rows0", 0, pane->GetID("cards"));
+            expect(draw() == SAVES && g.NavWindow == pane, "show Memory cards for a refused Insert");
+            const ImGuiID table = cardControlsTable(pane);
             auto press = [&](const char* field, const char* button) {
                 const ImGuiID id = ImHashStr(tr(button), 0, ImHashStr(field, 0, table));
                 ImGui::SetNavID(id, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
@@ -2263,14 +2285,14 @@ void checkCardPickByName() {
         const std::string wantA = a + " A";
 
         tap(SDL_SCANCODE_F1, SDLK_F1);
-        showSetupSection(CARDS);
+        showSetupSection(SAVES);
         draw();
-        expect(draw() == CARDS, "show Memory cards for its saves");
+        expect(draw() == SAVES, "show Memory cards for its saves");
         ImGuiContext& g = *GImGui;
         ImGuiWindow* pane = g.NavWindow;
         expect(pane && pane->ParentWindow, "Memory cards has a focused pane");
         if (pane) {
-            const ImGuiID rows = ImHashStr("##rows0", 0, pane->GetID("cards"));
+            const ImGuiID rows = cardControlsTable(pane);
             auto press = [&](ImGuiID id, const std::string& what) {
                 ImGui::SetNavID(id, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
                 draw();
@@ -2451,14 +2473,13 @@ void checkImportReplace() {
                "put saves A and B on the card and in its image file");
 
         tap(SDL_SCANCODE_F1, SDLK_F1);
-        showSetupSection(CARDS);
-        draw();
-        expect(draw() == CARDS, "show Memory cards for Replace");
+        jumpToRow({SAVES, "", "", "Memory cards", "Backups", "", "", ""}, draw);
+        expect(draw() == SAVES, "show Memory cards for Replace");
         ImGuiContext& g = *GImGui;
         ImGuiWindow* pane = g.NavWindow;
         expect(pane && pane->ParentWindow, "Memory cards has a focused pane for Replace");
         if (dealt && pane) {
-            const ImGuiID rows = ImHashStr("##rows0", 0, pane->GetID("cards"));
+            const ImGuiID rows = cardControlsTable(pane);
             const StatesPage page{window, {}}; // for its text()
             // Before each press that may write: the fixture's card is the one shown, and no other is in a slot.
             auto onFixture = [&](const std::string& press, const std::string& expected) {
@@ -2525,7 +2546,7 @@ void checkImportReplace() {
             if (onFixture("Restore selected backup", image)) {
                 press(pane, ImHashStr(tr("Restore selected backup"), 0, rows), "Restore selected backup");
             }
-            checkDialogCancel(page, joystick, pane, CARDS, "Restore card", keptCard);
+            checkDialogCancel(page, joystick, pane, SAVES, "Restore card", keptCard);
             if (modalOpen("Restore card")) {
                 ImGuiWindow* question = ImGui::GetTopMostPopupModal();
                 press(question, question->GetID(tr("Cancel")), "Cancel");
@@ -2550,12 +2571,12 @@ void checkImportReplace() {
             snprintf(opt::query, sizeof opt::query, ".mcs");
             draw();
             draw();
-            const ImGuiID found = ImHashStr("##rows0", 0, ImHashStr("cards", 0, pane->GetID("##descriptions")));
+            const ImGuiID found = ImHashStr("##rows0", 0, ImHashStr("saves", 0, pane->GetID("##descriptions")));
             press(pane, ImHashStr(tr("Import"), 0, ImHashStr("mcs", 0, found)), "Import among Search's results");
             expect(modalOpen("Replace"), "Import among Search's results asks about the save of that name");
             if (modalOpen("Replace")) {
                 ImGuiWindow* question = ImGui::GetTopMostPopupModal();
-                expect(question->PopupId == ImHashStr("Replace", 0, pane->GetID("cards")), "the first drawing asks it");
+                expect(question->PopupId == ImHashStr("Replace", 0, pane->GetID("saves")), "the first drawing asks it");
                 press(question, question->GetID(tr("Keep the one on the card")), "Keep the one on the card over Search");
             }
             const std::string kept1 = searchTestCardMessage(false), text = page.text();
@@ -2564,16 +2585,14 @@ void checkImportReplace() {
                    "the answer closes the question, and Search shows its message once");
             expectSameCard("after Keep the one on the card in Search");
             snprintf(opt::query, sizeof opt::query, "%s", previousQuery.c_str());
-            showSetupSection(CARDS);
-            draw();
-            draw();
+            jumpToRow({SAVES, "", "", "Memory cards", "Saves", "", "", ""}, draw);
 
             const int row = 0;
             const ImGuiID rowOfA = ImHashStr(a.c_str(), 0, ImHashData(&row, sizeof row, ImHashStr("saves", 0, rows)));
             press(pane, rowOfA, "the row of A");
             expect(searchTestSavePath(0).find(a + ".mcs") != std::string::npos, "choosing the row picks A before Import");
             importFrom(incoming);
-            checkDialogCancel(page, joystick, pane, CARDS, "Replace", [&](const std::string& what) {
+            checkDialogCancel(page, joystick, pane, SAVES, "Replace", [&](const std::string& what) {
                 keptCard(what);
                 expect(searchTestCardMessage(false) == tr("Nothing imported"), (what + " reports nothing imported").c_str());
             });
@@ -3055,7 +3074,10 @@ void checkRowBoxes() {
             bool simple = false;
         };
         const PageCheck pages[] = {
-            {CARDS, nullptr, "Memory cards", {"Image", "Backups", "Saves", "Single save", "Save folder"}, true, false},
+            {SAVES, nullptr, "Saves",
+             {"New save", "Last load", "Last save", "Image", "Backups", "Saves", "Single save", "Save folder"}, true, false},
+            {SAVES, nullptr, "Saves (Simple)",
+             {"New save", "Last load", "Last save", "Image", "Backups", "Saves", "Single save", "Save folder"}, true, true},
             {DISPLAY, "Shaders", "Display > Shaders", {"Shader folder", "Shader"}, true, false},
             {DISPLAY, "Shaders", "Display > Shaders (Simple)", {"Shader folder"}, false, true},
             {DISPLAY, "Performance", "Display > Performance > Diagnostics", {"Performance log", "Diagnostic ZIP", "Underruns"}, false, false},
@@ -3069,12 +3091,12 @@ void checkRowBoxes() {
             {AUDIO, "Japanese audio", "Audio > Japanese audio", {"Japanese Disc 1", "Japanese Disc 2"}, true, false},
 #endif
             {GAMEPLAY, "60 Hz & motion", "Gameplay > 60 Hz & motion", {"60 Hz fields"}, false, false},
-            {EFFECTS, nullptr, "Effects", {engineThis() == ENGINE_ORIGINAL ? "Engine" : "HD-2D preset"}, false, false},
+            {DISPLAY, "Effects", "Display > Effects", {engineThis() == ENGINE_ORIGINAL ? "Engine" : "HD-2D preset"}, false, false},
             {CONTROLS, "Vibration", "Controls > Vibration", {"Vibration strength"}, false, false},
-            {BATTLES, "Difficulty", "Battles > Difficulty", {"Reset difficulty"}, false, false},
-            {BATTLES, "Encounters and rewards", "Battles > Encounters and rewards", {"Reset rewards"}, false, false},
-            {BATTLES, "Cheats", "Battles > Cheats", {"Turn cheats off"}, false, false},
-            {STATES, nullptr, "Save states", {"New save", "Last load", "Last save"}, false, false},
+            {CONTROLS, "Camera stick", "Controls > Camera stick", {"Horizontal speed", "Vertical speed"}, false, false},
+            {GAMEPLAY, "Difficulty", "Gameplay > Difficulty", {"Reset difficulty"}, false, false},
+            {GAMEPLAY, "Encounters and rewards", "Gameplay > Encounters and rewards", {"Reset rewards"}, false, false},
+            {GAMEPLAY, "Cheats", "Gameplay > Cheats", {"Turn cheats off"}, false, false},
         };
 
         auto near = [](float a, float b, float tol = 1.0f) { return fabsf(a - b) <= tol; };
@@ -4142,9 +4164,9 @@ void checkTouchScroll() {
             if (capturing()) cancel();
 
             // Button bindings' own description fits in the help box now that key lines are no longer appended to it;
-            // open Battles > Difficulty, which overflows both the pane and the help box at 480x240.
-            showSetupSection(BATTLES);
-            opt::openCategory(BATTLES, "Difficulty");
+            // open Gameplay > Difficulty, which overflows both the pane and the help box at 480x240.
+            showSetupSection(GAMEPLAY);
+            opt::openCategory(GAMEPLAY, "Difficulty");
             draw(2);
             pane = g.NavWindow;
             for (bool description : {false, true}) {
@@ -4171,10 +4193,10 @@ void checkTouchScroll() {
             scroll(heading);
             expect(!pane->StateStorage.GetBool(heading), "scrolling over the licence does not toggle it");
 
-            showSetupSection(CAMERA);
-            opt::openCategory(CAMERA, "Camera stick");
+            showSetupSection(CONTROLS);
+            opt::openCategory(CONTROLS, "Camera stick");
             draw(2);
-            const ImGuiID camera = ImHashStr("##rows0", 0, pane->GetID("camera"));
+            const ImGuiID camera = ImHashStr("##rows0", 0, pane->GetID("controls"));
             const ImGuiID slider = ImHashStr("##camera_turn_speed", 0, camera);
             focus(slider);
             const ImVec2 point = rect().GetCenter();
@@ -4501,15 +4523,15 @@ void checkSliderClose() {
         pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
         expect(draw() != -1, "F1 opens settings for a slider drag");
         pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
-        showSetupSection(CAMERA);
-        opt::openCategory(CAMERA, "Camera stick");
+        showSetupSection(CONTROLS);
+        opt::openCategory(CONTROLS, "Camera stick");
         draw();
         draw();
         ImGuiContext& g = *GImGui;
         ImGuiWindow* pane = g.NavWindow;
-        expect(pane && opt::inCategory(CAMERA), "show Camera stick for a mouse drag");
+        expect(pane && opt::inCategory(CONTROLS), "show Camera stick for a mouse drag");
         if (pane) {
-            const ImGuiID camera = ImHashStr("##rows0", 0, pane->GetID("camera"));
+            const ImGuiID camera = ImHashStr("##rows0", 0, pane->GetID("controls"));
             const ImGuiID slider = ImHashStr("##camera_turn_speed", 0, camera);
             ImGui::SetNavID(slider, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
             draw();
@@ -4561,7 +4583,7 @@ void checkSliderClose() {
             expect(draw() == -1 && !uiIsOpen() && unchanged(), "finish closing at the dragged speed");
 
             pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
-            expect(draw() == CAMERA && unchanged(), "reopen Camera at the dragged speed");
+            expect(draw() == CONTROLS && unchanged(), "reopen Controls at the dragged speed");
             pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
             draw();
             const ImVec2 fresh = drag(-rect.GetWidth() * 0.2f);
@@ -4611,15 +4633,15 @@ void checkHiddenSliderArrows() {
         for (ImGuiKey key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight}) {
             // A horizontal move can clear focus. Start every case on the first slider at the top.
             settingsSetInt("encounter_rate", 100);
-            showSetupSection(BATTLES);
-            opt::openCategory(BATTLES, "Encounters and rewards");
+            showSetupSection(GAMEPLAY);
+            opt::openCategory(GAMEPLAY, "Encounters and rewards");
             draw(5);
             const MenuTouch mouse{window, std::string("Random encounters ") + ImGui::GetKeyName(key) + " - "};
             ImGuiWindow* pane = g.NavWindow;
-            mouse.check(pane && opt::inCategory(BATTLES) && pane->ScrollMax.y > 0,
+            mouse.check(pane && opt::inCategory(GAMEPLAY) && pane->ScrollMax.y > 0,
                         "open scrollable Encounters and rewards");
             if (!pane) continue;
-            const ImGuiID table = ImHashStr("##rows0", 0, pane->GetID("battles"));
+            const ImGuiID table = ImHashStr("##rows0", 0, pane->GetID("gameplay"));
             auto slider = [&](int row) {
                 if (row == ENCOUNTERS) return ImHashStr("##encounter_rate", 0, table);
                 const int id = 100 + row - RANDOM_EXP; // (sections.cpp's PushID)
@@ -4730,10 +4752,10 @@ void checkSliderSteps() {
             draw();
         };
 
-        // Battles > Difficulty: Enemy HP (25..400%, step 10, landing on multiples, 25 reachable).
-        opt::openCategory(BATTLES, "Difficulty");
-        auto drawBattles = [&] { return drawSliderPage([&] { drawSection(BATTLES); }); };
-        const ImGuiID battlesTable = ImHashStr("##rows0", 0, drawBattles()->GetID("battles"));
+        // Gameplay > Difficulty: Enemy HP (25..400%, step 10, landing on multiples, 25 reachable).
+        opt::openCategory(GAMEPLAY, "Difficulty");
+        auto drawBattles = [&] { return drawSliderPage([&] { drawSection(GAMEPLAY); }); };
+        const ImGuiID battlesTable = ImHashStr("##rows0", 0, drawBattles()->GetID("gameplay"));
         const int hpStat = 0;
         const ImGuiID hpId = ImHashStr("##enemy_stat", 0, ImHashData(&hpStat, sizeof hpStat, battlesTable));
         pcGameplaySetEnemyMultiplier(0, 100);
@@ -4752,9 +4774,9 @@ void checkSliderSteps() {
         tap(drawBattles, hpId, ImGuiKey_RightArrow);
         expect(pcGameplayEnemyMultiplier(0) == 30, "Enemy HP steps up from 25% to 30%");
 
-        // Battles > Encounters and rewards: Random EXP (0..1000%, step 25).
-        opt::openCategory(BATTLES, "Encounters and rewards");
-        const ImGuiID rewardsTable = ImHashStr("##rows0", 0, drawBattles()->GetID("battles"));
+        // Gameplay > Encounters and rewards: Random EXP (0..1000%, step 25).
+        opt::openCategory(GAMEPLAY, "Encounters and rewards");
+        const ImGuiID rewardsTable = ImHashStr("##rows0", 0, drawBattles()->GetID("gameplay"));
         const int expReward = 100;
         const ImGuiID expId = ImHashStr("##reward", 0, ImHashData(&expReward, sizeof expReward, rewardsTable));
         pcGameplaySetRewardMultiplier(0, 103);
@@ -4764,9 +4786,9 @@ void checkSliderSteps() {
         tap(drawBattles, expId, ImGuiKey_LeftArrow);
         expect(pcGameplayRewardMultiplier(0) == 100, "Random EXP snaps down from 103% to 100%");
 
-        // Battles > In battle: Deathblow learning (0..1000%, step 25).
-        opt::openCategory(BATTLES, "In battle");
-        const ImGuiID inBattleTable = ImHashStr("##rows0", 0, drawBattles()->GetID("battles"));
+        // Gameplay > In battle: Deathblow learning (0..1000%, step 25).
+        opt::openCategory(GAMEPLAY, "In battle");
+        const ImGuiID inBattleTable = ImHashStr("##rows0", 0, drawBattles()->GetID("gameplay"));
         const ImGuiID dbId = ImHashStr("##deathblow_learning", 0, inBattleTable);
         pcGameplaySetDeathblowLearning(100);
         tap(drawBattles, dbId, ImGuiKey_RightArrow);
@@ -4933,22 +4955,22 @@ void checkTitleHeadings() {
                 return menuText(window);
             };
             // (ImGui logs a heading as "--- its words")
-            std::string text = page(STATES);
-            expect(!has(text, "--- Save states") && has(text, "New save") && has(text, "--- Rewind"),
-                   (which + "Save states has no heading of its own name, and Rewind's").c_str());
-            text = page(CARDS);
-            expect(!has(text, "--- ") && has(text, "Card in"), (which + "Memory cards has no heading").c_str());
+            std::string text = page(SAVES);
+            expect(has(text, "--- Save states") && has(text, "New save") && has(text, "--- Rewind") &&
+                       has(text, "--- Memory cards") && has(text, "Card in") &&
+                       text.find("New save") < text.find("--- Rewind") && text.find("--- Rewind") < text.find("--- Memory cards"),
+                   (which + "Saves shows Save states, Rewind and Memory cards in order").c_str());
             text = page(PRESETS);
             expect(!has(text, "--- Presets") && has(text, "--- Reset"),
                    (which + "Presets has no heading of its own name, and Reset's").c_str());
 
             snprintf(opt::query, sizeof opt::query, simple ? "save folder" : "backups");
             text = page(SEARCH);
-            expect(has(text, "Memory cards") && !has(text, "Memory cards > "),
+            expect(has(text, "Saves > Memory cards") && !has(text, "Memory cards > "),
                    (which + "a result on Memory cards has the page's name once").c_str());
             snprintf(opt::query, sizeof opt::query, simple ? "interface language" : "rewind_seconds");
             text = page(SEARCH);
-            expect(has(text, simple ? "Language & text > Language" : "Save states > Rewind"),
+            expect(has(text, simple ? "Language & text > Language" : "Saves > Rewind"),
                    (which + "a result in another group still names it").c_str());
         }
         opt::opened(false);
@@ -5071,7 +5093,7 @@ void checkArcWheel() {
             pushKey(window, code, key, false);
             return draw();
         };
-        expect(press(SDL_SCANCODE_F1, SDLK_F1) == STATES && searchTestArcTop() == 0, "F1 starts at the top");
+        expect(press(SDL_SCANCODE_F1, SDLK_F1) == SAVES && searchTestArcTop() == 0, "F1 starts at the top");
         const MenuTouch touch{window, "F1 arc - "};
         auto wheel = [&](float notches) {
             SDL_Event event = wheelEvent(window, notches);
@@ -5126,17 +5148,17 @@ void checkArcWheel() {
         touch.check(wheel(SECTION_COUNT) == 0, "return to the first command");
 
         touch.check(wheel(-0.75f) == 0, "leave a fraction before changing page");
-        touch.check(press(SDL_SCANCODE_E, SDLK_E) == CARDS, "change page with a fraction pending");
+        touch.check(press(SDL_SCANCODE_E, SDLK_E) == DISPLAY, "change page with a fraction pending");
         touch.check(wheel(-0.25f) == 0, "changing page drops the fraction");
         touch.check(wheel(-0.5f) == 0, "leave a fraction before closing");
         touch.check(press(SDL_SCANCODE_F1, SDLK_F1) == -1, "close F1 with a fraction pending");
-        touch.check(press(SDL_SCANCODE_F1, SDLK_F1) == CARDS, "resume F1 at Cards");
+        touch.check(press(SDL_SCANCODE_F1, SDLK_F1) == DISPLAY, "resume F1 at Display");
         touch.check(wheel(-0.25f) == 0, "resuming drops the fraction");
         touch.check(wheel(-0.5f) == 0, "leave a fraction before opening a pane");
         ImGuiWindow* arc = GImGui->NavWindow;
-        showSetupSection(CARDS);
-        touch.check(draw() == CARDS && GImGui->NavWindow != arc, "open the selected pane");
-        touch.check(press(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE) == CARDS && GImGui->NavWindow == arc, "return to the arc");
+        showSetupSection(DISPLAY);
+        touch.check(draw() == DISPLAY && GImGui->NavWindow != arc, "open the selected pane");
+        touch.check(press(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE) == DISPLAY && GImGui->NavWindow == arc, "return to the arc");
         touch.check(wheel(-0.25f) == 0, "opening a pane drops the fraction");
         touch.check(wheel(-0.5f) == 0, "leave a fraction before opening help");
         press(SDL_SCANCODE_H, SDLK_H);
@@ -5541,20 +5563,6 @@ void checkHeldMenuArrow() {
         expect(draw() == section && stepped, "held keyboard Down repeats through commands at ages 32 and 36");
         resetSearchTestMenu();
     });
-}
-
-// The cursor on a setting's row, as from a result of the Search.
-template <typename Draw>
-void jumpToRow(const menu::opt::Entry& row, Draw draw) {
-    using namespace menu;
-    opt::jump = {};
-    opt::jump.pending = true;
-    opt::jump.section = row.section;
-    opt::jump.submenu = row.submenu;
-    opt::jump.group = row.group;
-    opt::jump.label = row.label;
-    opt::jump.part = row.part;
-    for (int i = 0; i < 4; ++i) draw();
 }
 
 // The press that binds Start or Select is only that, held or let go: it resets nothing and opens no help. Pressed again it does.
@@ -6363,7 +6371,7 @@ void checkSearchHeldR1() {
         const auto* r1 = ImGui::GetKeyData(ImGuiKey_GamepadR1);
         draw();
         pushKey(window, SDL_SCANCODE_E, SDLK_E, true);
-        expect(draw() == CARDS && r1->Down, "E holds R1 before Search");
+        expect(draw() == DISPLAY && r1->Down, "E holds R1 before Search");
         pressSearchShortcut(window);
         expect(draw() == SEARCH && ImGui::GetIO().WantTextInput && !r1->Down,
                "starting text capture releases the held R1 in ImGui");
@@ -7025,10 +7033,10 @@ void checkClosingConfirmations(const StatesPage& page, SDL_Joystick* joystick, i
                 check(page.draw() == -1 && !uiIsOpen() && kept(), "the result survives the close");
                 if (!reset) {
                     pushKey(page.window, SDL_SCANCODE_F1, SDLK_F1, true);
-                    check(page.draw() == STATES && !ImGui::GetKeyData(key)->Down && kept(),
+                    check(page.draw() == SAVES && !ImGui::GetKeyData(key)->Down && kept(),
                           "the first frame back has no queued press");
                     pushKey(page.window, SDL_SCANCODE_F1, SDLK_F1, false);
-                    check(page.draw() == STATES && g.OpenPopupStack.empty() && !searchTestClosing() && kept(),
+                    check(page.draw() == SAVES && g.OpenPopupStack.empty() && !searchTestClosing() && kept(),
                           "reopening takes no choice");
                     if (confirmed) page.tap(SDL_SCANCODE_F1, SDLK_F1);
                 }
@@ -7046,7 +7054,7 @@ void checkHeldBackAfterReset() {
         auto draw = [&] { return searchTestToggleFrame(window); };
         page.tap(SDL_SCANCODE_F1, SDLK_F1);
         ImGuiWindow* commands = GImGui->NavWindow;
-        expect(draw() == STATES && commands, "F1 opens the commands for Reset");
+        expect(draw() == SAVES && commands, "F1 opens the commands for Reset");
         const SDL_JoystickID device = SDL_GetJoystickID(joystick);
         const int port = padProfileDevice(0) == device ? 0 : 1;
         const bool registered = padProfileDevice(port) == device;
@@ -7368,8 +7376,8 @@ void checkEngineRow() {
     withEngines([](const StatesPage& keys, SDL_Joystick*) {
         using namespace menu;
         using Pages = std::vector<std::pair<int, std::string>>;
-        const Pages pages = {{EFFECTS, ""}, {EFFECTS, "Depth of field"}, {EFFECTS, "Lighting and shadows"},
-                             {EFFECTS, "Atmosphere and colour"}, {CAMERA, "camera\004View"}};
+        const Pages pages = {{DISPLAY, "Effects"}, {DISPLAY, "Depth of field"}, {DISPLAY, "Lighting and shadows"},
+                             {DISPLAY, "Atmosphere and colour"}, {CONTROLS, "camera\004View"}};
         const auto says = [&](const char* text) { return words(keys).find(text) != std::string::npos; };
         for (const char* mode : {"simple", "advanced"}) {
             settingsSet("menu_mode", mode);
@@ -7400,7 +7408,7 @@ void checkEngineRow() {
             }
 
             for (const auto& [section, category] : pages) {
-                const std::string where = std::string(mode) + ", " + (section == CAMERA ? "Camera > View" : category) + ": ";
+                const std::string where = std::string(mode) + ", " + (section == CONTROLS ? "Controls > View" : category) + ": ";
                 const auto kept = [&](int setting, const char* what) {
                     expect(!modalOpen("##engine-ask") && engines.restarts == 0 && engineSetting() == setting, (where + what).c_str());
                 };
@@ -7413,7 +7421,7 @@ void checkEngineRow() {
                 engineSetSetting(ENGINE_ORIGINAL);
                 openPage(keys, section, category.c_str());
                 expect(says("Engine | Original [ Switch to Enhanced... ]"), (where + "the engine that runs and the way to the other").c_str());
-                expect(says(section == CAMERA ? "Battle camera works, Free camera on the world map only"
+                expect(says(section == CONTROLS ? "Battle camera works, Free camera on the world map only"
                                               : "The Enhanced engine draws these effects"),
                        (where + "its description says what the engine means there").c_str());
                 ask(offer, starts);
@@ -7441,7 +7449,7 @@ void checkEngineRow() {
         // In an online session a restart would end it: the choice is kept for the next launch, or taken back.
         engineSetSetting(ENGINE_ORIGINAL);
         engines.online = true;
-        openPage(keys, EFFECTS, "");
+        openPage(keys, DISPLAY, "Effects");
         for (int i = 0; i < 2; ++i) {
             expect(says("Engine | Original [ Switch to Enhanced ]"), "online: the button asks nothing");
             keys.confirm();
@@ -7455,7 +7463,7 @@ void checkEngineRow() {
 
         // The settings before a game: Start hands over to the choice by itself, so it is not for the next launch.
         openPreGameSettings();
-        openResult(keys, EFFECTS, "", "HD-2D preset");
+        openResult(keys, DISPLAY, "Effects", "HD-2D preset");
         expect(says("Engine | Original [ Switch to Enhanced ]"), "before a game the button asks nothing");
         keys.confirm();
         expect(!modalOpen("##engine-ask") && engines.restarts == 0 && engineSetting() == ENGINE_ENHANCED &&
@@ -7466,8 +7474,8 @@ void checkEngineRow() {
         engines.restarts = 0;
 
         // A search result greyed there opens its page with the cursor on the Engine row, which says why.
-        openResult(keys, EFFECTS, "Lighting and shadows", "Glow");
-        expect(opt::inCategory(EFFECTS) && opt::currentRow == 0 && says("The Enhanced engine draws these effects"),
+        openResult(keys, DISPLAY, "Lighting and shadows", "Glow");
+        expect(opt::inCategory(DISPLAY) && opt::currentRow == 0 && says("The Enhanced engine draws these effects"),
                "from Search to a greyed effect: the cursor is on the Engine row");
     });
 
@@ -7510,7 +7518,7 @@ void checkEngineNotes() {
 #endif
         settingsSet("menu_mode", "advanced");
 
-        openPage(keys, CAMERA, "camera\004View");
+        openPage(keys, CONTROLS, "camera\004View");
         keys.tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // from Engine to Free camera,
         expect(says("Turn and tilt the camera") && !says(engine), "Original: Free camera works there, on the world map");
         keys.tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // and to Battle camera
@@ -7548,7 +7556,7 @@ void checkEngineNotes() {
         expect(says("| PS1 frame rate | Original engine only |"), "Enhanced: there is nothing to choose in PS1 frame rate");
         openPage(keys, GAMEPLAY, "60 Hz & motion");
         expect(says("| 20 and 15 fps rooms |") && !says("engine only"), "Enhanced: the 60 Hz rows have their choices");
-        openPage(keys, CAMERA, "camera\004View");
+        openPage(keys, CONTROLS, "camera\004View");
         keys.tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // from Free camera to Battle camera
         expect(says("Turn and tilt the camera in battles") && !says(engine), "Enhanced: Battle camera works");
         keys.tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // and to Wall transparency
@@ -7565,7 +7573,7 @@ void checkEngineNotes() {
     engines.running = ENGINE_ORIGINAL;
     opt::invalidateSearchIndex();
     frame(SEARCH, "Wall transparency", false);
-    expect(matched(CAMERA, "camera\004View", "Wall transparency"), "Search finds a row of the Enhanced engine");
+    expect(matched(CONTROLS, "camera\004View", "Wall transparency"), "Search finds a row of the Enhanced engine");
     bool indexed = false;
     for (const auto& row : opt::entries) {
         indexed |= row.text.find("Only the Enhanced engine has this") != std::string::npos ||
@@ -7942,7 +7950,7 @@ ComboProbe* comboProbe;
 bool observingComboItems;
 std::string* focusedComboItem;
 
-// The preset sits above the categories, reached directly and from Search.
+// The preset starts Display > Effects, reached directly and from Search.
 void checkEffectsPreset() {
     using namespace menu;
     withEngines([](const StatesPage& keys, SDL_Joystick* joystick) {
@@ -7971,29 +7979,31 @@ void checkEffectsPreset() {
             for (const char* key : allEffects) sceneSetLevel(key, allEffectsSets(key, 2));
             ComboProbe preset{"##all_effects"};
             comboProbe = &preset;
-            openPage(keys, EFFECTS, "");
+            openPage(keys, DISPLAY, "Effects");
             comboProbe = nullptr;
-            const auto& cats = opt::lastCategories[EFFECTS];
-            expect(cats.size() == 3 && cats.front().id == "Depth of field" && preset.preview == "Medium",
-                   "Medium is on the Effects page above the three detail categories");
+            const auto& cats = opt::lastCategories[DISPLAY];
+            expect(cats.size() == 13 && cats[9].id == "Effects" && cats[10].id == "Depth of field" &&
+                       cats[11].id == "Lighting and shadows" && cats[12].id == "Atmosphere and colour" &&
+                       preset.preview == "Medium",
+                   "Medium is on Display with the three detail categories last");
             tap(confirm);
             tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
             tap(confirm);
-            expect(!opt::inSubmenu(EFFECTS) && allEffectsLevel(sceneLevelSetting) == 3,
-                   "the controller selects Strong directly on Effects");
+            expect(opt::inCategory(DISPLAY) && allEffectsLevel(sceneLevelSetting) == 3,
+                   "the controller selects Strong in Display > Effects");
             sceneSetLevel("lighting", 0);
             comboProbe = &preset;
-            openResult(keys, EFFECTS, "", "HD-2D preset");
+            openResult(keys, DISPLAY, "Effects", "HD-2D preset");
             comboProbe = nullptr;
-            expect(!opt::inSubmenu(EFFECTS) && opt::currentRow == 0 && preset.preview == "Custom",
-                   "Search focuses the Custom preset on the Effects page");
+            expect(opt::inCategory(DISPLAY) && opt::currentRow == 0 && preset.preview == "Custom",
+                   "Search focuses the Custom preset in Display > Effects");
         }
         for (const auto& [key, value] : previous) sceneSetLevel(key.c_str(), value);
     });
     for (const char* term : {"HD-2D preset", "all effects"}) {
         frame(SEARCH, term, false);
-        expect(opt::firstMatch.section == EFFECTS && opt::firstMatch.group.empty() && opt::firstMatch.label == "HD-2D preset",
-               (std::string("Search finds the Effects root by ") + term).c_str());
+        expect(opt::firstMatch.section == DISPLAY && opt::firstMatch.group == "Effects" && opt::firstMatch.label == "HD-2D preset",
+               (std::string("Search finds Display > Effects by ") + term).c_str());
     }
     frame(SEARCH, "", false);
 }
@@ -10297,13 +10307,13 @@ void checkPackChoices(const std::string& scratch) {
 void checkSaveStateShortcuts(bool clipped) {
     using namespace menu;
     frame(SEARCH, "Shift+F9");
-    expect(matched(STATES, "Save states", "New save"),
+    expect(matched(SAVES, "Save states", "New save"),
            clipped ? "clipped index: Shift+F9 -> New save" : "ordinary index: Shift+F9 -> New save");
     frame(SEARCH, "Shift+F8");
-    expect(matched(STATES, "Save states", "Last load"),
+    expect(matched(SAVES, "Save states", "Last load"),
            clipped ? "clipped index: Shift+F8 includes Last load" : "ordinary index: Shift+F8 includes Last load");
     frame(SEARCH, "Shift+F7");
-    expect(matched(STATES, "Save states", "Last save"),
+    expect(matched(SAVES, "Save states", "Last save"),
            clipped ? "clipped index: Shift+F7 includes Last save" : "ordinary index: Shift+F7 includes Last save");
 }
 
@@ -10386,21 +10396,21 @@ void checkRewindSearch(bool clipped) {
     rewindStats(&stats);
     expect(!simpleSettings() && !stats.on, (index + "Advanced settings with Rewind off").c_str());
 
-    // Count keys across all States groups and submenus, including rows with several keys.
+    // Count keys across all Saves groups and submenus, including rows with several keys.
     std::map<std::string, int> counts;
     for (const auto& entry : opt::entries) {
-        if (entry.section != STATES) continue;
+        if (entry.section != SAVES) continue;
         for (const auto* spec : opt::specsOf(entry.keys.c_str())) ++counts[spec->key];
     }
     auto check = [&](const char* key, const char* group, const char* label, const char* shortcut = nullptr) {
-        const std::string destination = std::string(" -> States > ") + group + " > " + label;
-        const auto* row = opt::entryFor(STATES, "", group, label);
+        const std::string destination = std::string(" -> Saves > ") + group + " > " + label;
+        const auto* row = opt::entryFor(SAVES, "", group, label);
         expect(counts[key] == 1 && row && row->keys == key, (index + "one " + key + destination).c_str());
 
         const char* query = shortcut ? shortcut : key;
         frame(SEARCH, query);
         const auto& result = opt::firstMatch;
-        expect(result.set && result.section == STATES && result.submenu.empty() &&
+        expect(result.set && result.section == SAVES && result.submenu.empty() &&
                    result.group == group && result.label == label,
                (index + query + destination).c_str());
     };
@@ -10454,7 +10464,7 @@ void checkRewindRowReset() {
     opt::changedOnly = true;
     opt::rowsNow.clear(); // Earlier search frames did not call finishPage.
     withFrame(SEARCH, "rewind_", false, [&] {
-        expect(matched(STATES, "Rewind", "Rewind smoothness") && matched(STATES, "Rewind", "Compare threads"),
+        expect(matched(SAVES, "Rewind", "Rewind smoothness") && matched(SAVES, "Rewind", "Compare threads"),
                "Only changed shows both rewind choices before reset");
         float lanesY = -FLT_MAX;
         for (const auto& row : opt::rowsNow) {
@@ -10465,9 +10475,9 @@ void checkRewindRowReset() {
         expect(opt::rowsNow.empty(), "Reset clears the frame's row records");
     });
     withFrame(SEARCH, nullptr, false, [&] {
-        expect(!matched(STATES, "Rewind", "Compare threads") && !lanes->isChanged(),
+        expect(!matched(SAVES, "Rewind", "Compare threads") && !lanes->isChanged(),
                "Only changed drops Compare threads after reset");
-        expect(matched(STATES, "Rewind", "Rewind smoothness") && interval->value() == 1,
+        expect(matched(SAVES, "Rewind", "Rewind smoothness") && interval->value() == 1,
                "Only changed keeps Rewind smoothness at its chosen interval");
         opt::finishPage(-FLT_MAX, false);
     });
@@ -10495,16 +10505,16 @@ void checkSaveStateSearch() {
            "Save state buttons is changed and Rewind is at its default");
     opt::changedOnly = true;
     frame(SEARCH, "on a gamepad"); // (both rows' words)
-    expect(opt::entryFor(STATES, "", "Save states", "Save state buttons") &&
-               opt::entryFor(STATES, "", "Rewind", "Rewind"),
+    expect(opt::entryFor(SAVES, "", "Save states", "Save state buttons") &&
+               opt::entryFor(SAVES, "", "Rewind", "Rewind"),
            "Only changed keeps Save state buttons and Rewind indexed");
-    expect(matched(STATES, "Save states", "Save state buttons"), "Only changed finds Save state buttons");
-    expect(!matched(STATES, "Rewind", "Rewind"), "Only changed excludes Rewind");
+    expect(matched(SAVES, "Save states", "Save state buttons"), "Only changed finds Save state buttons");
+    expect(!matched(SAVES, "Rewind", "Rewind"), "Only changed excludes Rewind");
 
     opt::changedOnly = false;
     frame(SEARCH);
-    expect(matched(STATES, "Save states", "Save state buttons"), "Every setting finds Save state buttons");
-    expect(matched(STATES, "Rewind", "Rewind"), "Every setting finds Rewind");
+    expect(matched(SAVES, "Save states", "Save state buttons"), "Every setting finds Save state buttons");
+    expect(matched(SAVES, "Rewind", "Rewind"), "Every setting finds Rewind");
 
     if (previousButtons) settingsSet("state_buttons", previousButtons->c_str());
     else settingsUnset("state_buttons");
@@ -10526,7 +10536,7 @@ void checkCardSearch() {
     auto cardCounts = [](const auto& rows) {
         std::map<std::string, int> counts;
         for (const auto& row : rows) {
-            if (row.section == CARDS) ++counts[row.label];
+            if (row.section == SAVES && row.group == "Memory cards") ++counts[row.label];
         }
         return counts;
     };
@@ -10537,7 +10547,7 @@ void checkCardSearch() {
     expect(!simpleSettings() && opt::indexReady, "Advanced rebuilt the Search index for cards");
     expect(cardCounts(opt::entries) == expected, "Advanced indexes each Memory cards row once");
     expect(cardCounts(opt::searchTestMatches) == expected, "Every setting finds each Memory cards row once");
-    const auto* image = opt::entryFor(CARDS, "", "Memory cards", "Image");
+    const auto* image = opt::entryFor(SAVES, "", "Memory cards", "Image");
     const auto* imageSpec = image ? opt::findSpec(image->keys.c_str()) : nullptr;
     expect(imageSpec && (imageSpec->key == "card1" || imageSpec->key == "card2"),
            "Image is indexed under a memory card slot");
@@ -10555,22 +10565,24 @@ void checkCardSearch() {
     expect(!opt::indexReady, "Switching to Simple invalidates the Advanced index");
     frame(SEARCH, "cards");
     expect(simpleSettings() && opt::indexReady, "Simple rebuilt the Search index for cards");
-    expect(std::any_of(opt::entries.begin(), opt::entries.end(), [](const auto& row) { return row.section != CARDS; }),
+    expect(std::any_of(opt::entries.begin(), opt::entries.end(), [](const auto& row) { return row.section != SAVES; }),
            "Simple Search still indexes other sections");
     expect(cardCounts(opt::entries) == expected, "Simple Search indexes every Memory cards row");
     expect(cardCounts(opt::searchTestMatches) == expected, "Simple Search finds every Memory cards row for cards");
 
     opt::rowsNow.clear(); // Search frames do not call finishPage.
-    frame(CARDS);
-    int rows = 0, keyless = 0, images = 0;
-    for (const auto& row : opt::rowsNow) {
-        if (row.plain) continue;
-        ++rows;
-        if (row.specs.empty()) ++keyless;
-        if (row.specs.size() == 1 && row.specs.front() == imageSpec) ++images;
+    frame(SAVES);
+    // Memory cards closes the page. Its second row, Image, is the only setting among its six rows.
+    std::vector<const opt::RowRecord*> drawn;
+    for (const auto& row : opt::rowsNow)
+        if (!row.plain) drawn.push_back(&row);
+    bool cards = drawn.size() > expected.size();
+    for (size_t i = 0; cards && i < expected.size(); ++i) {
+        const auto& specs = drawn[drawn.size() - expected.size() + i]->specs;
+        cards = i == 1 ? specs.size() == 1 && specs.front() == imageSpec : specs.empty();
     }
-    expect(rows == 6 && keyless == 5 && images == 1,
-           "The Simple Memory cards pane draws five keyless rows, Save folder too, and the selected slot's Image");
+    expect(cards,
+           "The Simple Memory cards group draws five keyless rows, Save folder too, and the selected slot's Image");
 
     if (previousMode) settingsSet("menu_mode", previousMode->c_str());
     else settingsUnset("menu_mode");
@@ -10587,7 +10599,7 @@ void checkStateButtons() {
     constexpr char key[] = "state_buttons";
     auto findsButtons = [&](const char* query) {
         frame(SEARCH, query);
-        const auto* row = opt::entryFor(STATES, "", "Save states", "Save state buttons");
+        const auto* row = opt::entryFor(SAVES, "", "Save states", "Save state buttons");
         if (!row || row->keys != key) return false;
         for (const auto& result : opt::searchTestMatches) {
             if (result.section == row->section && result.submenu.empty() &&
@@ -10595,8 +10607,8 @@ void checkStateButtons() {
         }
         return false;
     };
-    expect(findsButtons(key), "state_buttons finds States > Save states > Save state buttons");
-    expect(findsButtons("Select+R1"), "Select+R1 finds States > Save states > Save state buttons");
+    expect(findsButtons(key), "state_buttons finds Saves > Save states > Save state buttons");
+    expect(findsButtons("Select+R1"), "Select+R1 finds Saves > Save states > Save state buttons");
 
     const auto* buttons = opt::findSpec(key);
     expect(buttons && buttons->get && buttons->set, "Save state buttons has spec callbacks");
@@ -10651,11 +10663,11 @@ void checkWrappedLabelsAndOldNames() {
         {"subpixel geometry", DISPLAY, "Quality", "Steady 3D (subpixel)"},
         {"perspective textures", DISPLAY, "Quality", "Straight textures (perspective)"},
         {"texture swim", DISPLAY, "Quality", "Straight textures (perspective)"},
-        {"random exp", BATTLES, "Encounters and rewards", "EXP from random battles"},
-        {"random gold", BATTLES, "Encounters and rewards", "Gold from random battles"},
-        {"scripted", BATTLES, "Encounters and rewards", "EXP from story battles"},
-        {"scripted exp", BATTLES, "Encounters and rewards", "EXP from story battles"},
-        {"scripted gold", BATTLES, "Encounters and rewards", "Gold from story battles"},
+        {"random exp", GAMEPLAY, "Encounters and rewards", "EXP from random battles"},
+        {"random gold", GAMEPLAY, "Encounters and rewards", "Gold from random battles"},
+        {"scripted", GAMEPLAY, "Encounters and rewards", "EXP from story battles"},
+        {"scripted exp", GAMEPLAY, "Encounters and rewards", "EXP from story battles"},
+        {"scripted gold", GAMEPLAY, "Encounters and rewards", "Gold from story battles"},
     };
     for (const auto& check : oldNames) {
         frame(SEARCH, check.query);
@@ -10831,7 +10843,7 @@ void checkSpeedCostsAndPerformanceMsaa() {
     const auto* gaps = opt::entryFor(DISPLAY, "geometry", "Quality", "Close surface gaps");
     expect(gaps && gaps->about.find("Costs some speed at high resolutions.") != std::string::npos,
            "Close surface gaps carries its cost sentence");
-    const auto* effects = opt::entryFor(EFFECTS, "", "", "HD-2D preset");
+    const auto* effects = opt::entryFor(DISPLAY, "", "Effects", "HD-2D preset");
     expect(effects && effects->about.find("Subtle costs as much as Strong") != std::string::npos,
            "The HD-2D preset carries its cost sentence");
 
@@ -10871,9 +10883,10 @@ void checkArrangement() {
          {"GPU budget (A)", "Large surfaces (A)", "Performance overlay (A)",
           "Performance log (A)", "Diagnostic ZIP (A)", "Audio queue (A)", "Audio target (A)", "Underruns (A)",
           "GPU ordering (A)", "CPU wait (A)", "Display lock (A)", "Lock tolerance (A)"}},
-        {EFFECTS, "Depth of field", {"Depth of field", "Focus range (A)", "Dialogue focus", "Battle focus", "Tilt-shift", "Bokeh"}},
-        {EFFECTS, "Lighting and shadows", {}},
-        {EFFECTS, "Atmosphere and colour",
+        {DISPLAY, "Effects", {"HD-2D preset"}},
+        {DISPLAY, "Depth of field", {"Depth of field", "Focus range (A)", "Dialogue focus", "Battle focus", "Tilt-shift", "Bokeh"}},
+        {DISPLAY, "Lighting and shadows", {}},
+        {DISPLAY, "Atmosphere and colour",
          {"Fog", "Colour grade", "Adapt to the area (A)", "Vignette", "Keep contrast (A)", "True blacks",
           "Matte environments", "Matte characters", "Film grain environments", "Film grain characters",
           "Metal sheen", "Water glints", "Reflections", "Particles", "Particle size (A)", "Footstep dust", "Particles by place"}},
@@ -10882,22 +10895,25 @@ void checkArrangement() {
          {"Control scheme", "Auto-run", "Page through equipment", "Comfort buttons", "Party change (experimental)",
           "Controller profile (A)", "Button symbols", "Menu shortcut", "Treasure shortcut", "Background input (A)",
           "Left stick as D-pad", "Stick dead zone (A)"}},
+        {CONTROLS, "Hotkeys", {"Menu controls", "Shortcuts"}},
         {CONTROLS, "Vibration", {}},
         {CONTROLS, "Touch pad", {}},
         {CONTROLS, "Mouse", {}},
+        {CONTROLS, "camera\004View", {}},
+        {CONTROLS, "Camera stick", {}},
         {GAMEPLAY, "Speed", {"Battle speed", "Field speed", "Speedup", "Speedup transitions (A)", "PS1 frame rate (A)"}},
         {GAMEPLAY, "60 Hz & motion", {}},
         {GAMEPLAY, "Fixes", {}},
-        {BATTLES, "Difficulty",
+        {GAMEPLAY, "Difficulty",
          {"Difficulty", "Retry lost battles", "Enemy HP (A)", "Enemy attack (A)", "Enemy ether (A)",
           "Enemy defence (A)", "Enemy ether defence (A)", "Enemy agility (A)", "Reset difficulty (A)"}},
-        {BATTLES, "Encounters and rewards",
+        {GAMEPLAY, "Encounters and rewards",
          {"Random encounters", "EXP from random battles", "Gold from random battles", "EXP from story battles (A)",
           "Gold from story battles (A)", "Reset rewards (A)"}},
-        {BATTLES, "In battle",
+        {GAMEPLAY, "In battle",
          {"Enemy info", "Turn order", "Turns shown", "Deathblow learning", "Deathblow hints", "Uninterrupted combos",
           "Disable battle flashes"}},
-        {BATTLES, "Cheats",
+        {GAMEPLAY, "Cheats",
          {"Invincible party", "Infinite EP", "Infinite Gear fuel", "Items not used up", "One-hit kills",
           "Turn cheats off"}},
         {LANGUAGE, "Language", {"Interface language", "Game text language", "Second language"}},
@@ -10914,11 +10930,11 @@ void checkArrangement() {
           "Pack movies"}},
         {PACKS, "Memory", {"Sprite preload (A)", "Pack GPU memory (A)"}},
         {PACKS, "For pack makers", {}},
-        {CARDS, "Memory cards", {"Card in", "Image", "Backups", "Saves", "Single save", "Save folder"}},
-        {STATES, "Save states", {"New save", "Import", "Last load", "Last save", "Save state buttons"}},
-        {STATES, "Rewind",
+        {SAVES, "Save states", {"New save", "Import", "Last load", "Last save", "Save state buttons"}},
+        {SAVES, "Rewind",
          {"Rewind", "How far back", "Rewind smoothness (A)", "Rewind memory (A)", "Compare threads (A)"}},
-        {STATES, "Accepted devices", {"This device", "Accepted devices"}},
+        {SAVES, "Accepted devices", {"This device", "Accepted devices"}},
+        {SAVES, "Memory cards", {"Card in", "Image", "Backups", "Saves", "Single save", "Save folder"}},
         {SYSTEM, "Engine and updates", {"Engine", "Check for updates"}},
         {SYSTEM, "Achievements", {"Achievements", "Account"}},
         {SYSTEM, "This menu",
@@ -10984,11 +11000,11 @@ void checkArrangement() {
         if (!twice.empty()) printf("  twice: %s\n", twice.c_str());
 
         frame(SEARCH, "turn order");
-        expect(matched(BATTLES, "In battle", "Turn order"), (which + "Search finds Turn order").c_str());
-        expect(matched(BATTLES, "In battle", "Turns shown"), (which + "Search finds Turns shown").c_str());
+        expect(matched(GAMEPLAY, "In battle", "Turn order"), (which + "Search finds Turn order").c_str());
+        expect(matched(GAMEPLAY, "In battle", "Turns shown"), (which + "Search finds Turns shown").c_str());
         for (const char* term : {"hints", "deathblow", "skills"}) {
             frame(SEARCH, term);
-            expect(matched(BATTLES, "In battle", "Deathblow hints"),
+            expect(matched(GAMEPLAY, "In battle", "Deathblow hints"),
                    (which + "Search finds Deathblow hints by " + term).c_str());
         }
         for (const char* term : {"music", "battle", "song"}) {
@@ -11098,18 +11114,18 @@ void checkCleanupEdges() {
         settingsSet("menu_mode", "simple");
         opt::invalidateSearchIndex();
         frame(SEARCH, "photo");
-        expect(matched(CAMERA, "camera\004View", "Photo mode"), "Simple Search finds Camera > View > Photo mode");
-        expect(matched(CAMERA, "camera\004View", "Photo size"), "Simple Search finds Camera > View > Photo size");
+        expect(matched(CONTROLS, "camera\004View", "Photo mode"), "Simple Search finds Controls > View > Photo mode");
+        expect(matched(CONTROLS, "camera\004View", "Photo size"), "Simple Search finds Controls > View > Photo size");
         frame(SEARCH, "New save");
-        expect(matched(STATES, "Save states", "New save"), "Simple Search finds Save states > New save");
+        expect(matched(SAVES, "Save states", "New save"), "Simple Search finds Saves > Save states > New save");
         frame(SEARCH, "Save state buttons");
-        expect(matched(STATES, "Save states", "Save state buttons"), "Simple Search finds Save states > Save state buttons");
+        expect(matched(SAVES, "Save states", "Save state buttons"), "Simple Search finds Saves > Save states > Save state buttons");
         frame(SEARCH, "Rewind");
-        expect(matched(STATES, "Rewind", "Rewind"), "Simple Search finds Save states > Rewind");
+        expect(matched(SAVES, "Rewind", "Rewind"), "Simple Search finds Saves > Rewind");
         frame(SEARCH, "Single save");
-        expect(matched(CARDS, "Memory cards", "Single save"), "Simple Search finds Memory cards > Single save");
+        expect(matched(SAVES, "Memory cards", "Single save"), "Simple Search finds Saves > Memory cards > Single save");
         frame(SEARCH, "Backups");
-        expect(matched(CARDS, "Memory cards", "Backups"), "Simple Search finds Memory cards > Backups");
+        expect(matched(SAVES, "Memory cards", "Backups"), "Simple Search finds Saves > Memory cards > Backups");
         if (prevMode) settingsSet("menu_mode", prevMode->c_str());
         else settingsUnset("menu_mode");
         snprintf(opt::query, sizeof opt::query, "%s", prevQuery.c_str());
@@ -12414,13 +12430,13 @@ void checkSearch() {
             expect(!matched(DISPLAY, "Textures and art", row), (std::string("resolution excludes ") + row).c_str());
         frame(SEARCH, "threshold");
     }
-    printEntry(CARDS, "Card in");
+    printEntry(SAVES, "Card in");
     printEntry(PACKS, "Texture pack");
     printEntry(DISPLAY, "Movie shader");
     frame(SEARCH, "memory card slot");
-    expect(matched(CARDS, "Memory cards", "Card in"), "ordinary index: memory card slot -> Card in");
+    expect(matched(SAVES, "Memory cards", "Card in"), "ordinary index: memory card slot -> Card in");
     frame(SEARCH, "previous card versions");
-    expect(matched(CARDS, "Memory cards", "Backups"), "ordinary index: previous card versions -> Backups");
+    expect(matched(SAVES, "Memory cards", "Backups"), "ordinary index: previous card versions -> Backups");
     frame(SEARCH, "system's sound driver");
     expect(matched(AUDIO, "Sound", "Output"), "ordinary index: system's sound driver -> Output");
     frame(SEARCH, "queue may grow");
@@ -12519,10 +12535,10 @@ void checkSearch() {
     compilerAvailable = 0;
 #endif
 
-    frame(CARDS);
+    frame(SAVES);
     expect(!searchTestImportReady() && searchTestImportCount() == 1,
            baseline ? "lane tip has no import left for the visible row" : "visible Single save consumes the import");
-    frame(CARDS);
+    frame(SAVES);
     expect(searchTestImportCount() == 1, "visible Single save consumes the import exactly once");
     finishSearchTestImport();
     if (!baseline) checkCardSearch();
@@ -12556,44 +12572,44 @@ void checkSearch() {
            baseline ? "clipped lane tip: threshold misses Stick dead zone" : "clipped index: threshold -> Stick dead zone");
     for (const char* term : {"size", "photo"}) {
         frame(SEARCH, term);
-        expect(matched(CAMERA, "camera\004View", "Photo size"), "size and photo each find Camera > View > Photo size");
+        expect(matched(CONTROLS, "camera\004View", "Photo size"), "size and photo each find Controls > View > Photo size");
     }
     frame(SEARCH, "battle camera");
-    expect(matched(CAMERA, "camera\004View", "Battle camera"), "battle camera -> Camera > View > Battle camera");
+    expect(matched(CONTROLS, "camera\004View", "Battle camera"), "battle camera -> Controls > View > Battle camera");
     for (const char* word : {"photo", "picture"}) {
         frame(SEARCH, word);
-        expect(matched(CAMERA, "camera\004View", "Photo mode"),
-               (std::string(word) + " -> Camera > View > Photo mode").c_str());
+        expect(matched(CONTROLS, "camera\004View", "Photo mode"),
+               (std::string(word) + " -> Controls > View > Photo mode").c_str());
     }
     frame(SEARCH, "L2 zoom R3");
-    expect(matched(CAMERA, "camera\004View", "Free camera") && matched(CAMERA, "camera\004View", "Battle camera"),
+    expect(matched(CONTROLS, "camera\004View", "Free camera") && matched(CONTROLS, "camera\004View", "Battle camera"),
            "L2 zoom R3 finds the zoom and reset controls on both camera rows");
     frame(SEARCH, "sensitivity");
-    expect(matched(CAMERA, "Camera stick", "Horizontal speed") != baseline,
+    expect(matched(CONTROLS, "Camera stick", "Horizontal speed") != baseline,
            baseline ? "clipped lane tip: sensitivity misses Horizontal speed" : "clipped index: sensitivity -> Horizontal speed");
-    expect(matched(CAMERA, "Camera stick", "Vertical speed") != baseline,
+    expect(matched(CONTROLS, "Camera stick", "Vertical speed") != baseline,
            baseline ? "clipped lane tip: sensitivity misses Vertical speed" : "clipped index: sensitivity -> Vertical speed");
     frame(SEARCH, "horizontal speed");
-    expect(matched(CAMERA, "Camera stick", "Horizontal speed"), "horizontal speed -> Horizontal speed");
+    expect(matched(CONTROLS, "Camera stick", "Horizontal speed"), "horizontal speed -> Horizontal speed");
     // Every term must match: each of these rows holds only one of the two.
-    expect(!matched(CAMERA, "Camera stick", "Vertical speed"), "horizontal speed excludes Vertical speed");
-    expect(!matched(CAMERA, "Camera stick", "Invert horizontal"), "horizontal speed excludes Invert horizontal");
+    expect(!matched(CONTROLS, "Camera stick", "Vertical speed"), "horizontal speed excludes Vertical speed");
+    expect(!matched(CONTROLS, "Camera stick", "Invert horizontal"), "horizontal speed excludes Invert horizontal");
     // Terms match in any order; leading, trailing and repeated spaces add no empty terms.
     frame(SEARCH, "  speed   horizontal  ");
-    expect(matched(CAMERA, "Camera stick", "Horizontal speed"),
+    expect(matched(CONTROLS, "Camera stick", "Horizontal speed"),
            "reversed, extra-spaced speed horizontal -> Horizontal speed");
-    expect(!matched(CAMERA, "Camera stick", "Vertical speed"),
+    expect(!matched(CONTROLS, "Camera stick", "Vertical speed"),
            "reversed, extra-spaced query still excludes Vertical speed");
     // Each term is a substring, so partial words match.
     frame(SEARCH, "horiz spee");
-    expect(matched(CAMERA, "Camera stick", "Horizontal speed"), "partial horiz spee -> Horizontal speed");
+    expect(matched(CONTROLS, "Camera stick", "Horizontal speed"), "partial horiz spee -> Horizontal speed");
     frame(SEARCH, "invert");
-    expect(matched(CAMERA, "Camera stick", "Invert horizontal"), "invert -> Invert horizontal");
+    expect(matched(CONTROLS, "Camera stick", "Invert horizontal"), "invert -> Invert horizontal");
     frame(SEARCH, "camera_invert_x");
-    expect(matched(CAMERA, "Camera stick", "Invert horizontal"), "camera_invert_x -> Invert horizontal");
+    expect(matched(CONTROLS, "Camera stick", "Invert horizontal"), "camera_invert_x -> Invert horizontal");
     frame(SEARCH, "Camera_Invert_X");
-    expect(matched(CAMERA, "Camera stick", "Invert horizontal"), "mixed-case Camera_Invert_X matches Invert horizontal");
-    expect(!matched(CAMERA, "Camera stick", "Invert vertical"), "Camera_Invert_X excludes Invert vertical");
+    expect(matched(CONTROLS, "Camera stick", "Invert horizontal"), "mixed-case Camera_Invert_X matches Invert horizontal");
+    expect(!matched(CONTROLS, "Camera stick", "Invert vertical"), "Camera_Invert_X excludes Invert vertical");
     frame(SEARCH, "qzxv-no-such-setting");
     expect(opt::matches == 0, "nonsense query has no matches");
 
@@ -12616,8 +12632,8 @@ void checkSearch() {
 
 // F1's list in its order; Back, Reset and Quit follow.
 constexpr int listSections[] = {
-    menu::STATES,   menu::CARDS,   menu::DISPLAY,  menu::EFFECTS, menu::AUDIO,  menu::CONTROLS, menu::CAMERA, menu::HOTKEYS,
-    menu::GAMEPLAY, menu::BATTLES, menu::LANGUAGE, menu::PACKS,   menu::SYSTEM, menu::EXTRAS,   menu::SEARCH, menu::PRESETS};
+    menu::SAVES, menu::DISPLAY, menu::AUDIO,  menu::CONTROLS, menu::GAMEPLAY, menu::LANGUAGE,
+    menu::PACKS, menu::SYSTEM,  menu::EXTRAS, menu::SEARCH,   menu::PRESETS};
 static_assert(IM_COUNTOF(listSections) == menu::SECTION_COUNT);
 constexpr int listEntries = menu::SECTION_COUNT + 3;
 
@@ -12737,7 +12753,7 @@ struct SectionList : StatesPage {
         }
         return -1;
     }
-    // What the box shows of a section, read in a frame as the list reads it (with Preview pane off it reads none).
+    // Read the section summary as full help does, with a running ImGui frame.
     menu::SectionPreview preview(int section) const {
         static int wanted;
         static menu::SectionPreview shown;
@@ -12778,9 +12794,8 @@ std::string legendMisplaced(const Drawn& screen, float bottom) {
     return any ? "" : "no legend";
 }
 
-// Wherever the list's cursor and its scrolling are, the boxes beside it are clear of its names, its arrow and the legend,
-// where a page's own boxes end (panel: both of those), and stay in their place; each line in the upper one is inside it,
-// its value off its name. Empty: so it is, on every one of its entries. left: the boxes' left edge (0: none are drawn).
+// Only the description box belongs beside the list, clear of its names, cursor and legend.
+// Check every entry against the same help area as an open page. A narrow list may hide it.
 std::string previewMisplaced(const SectionList& list, int entries, float& left, ImRect& panel) {
     using namespace menu;
     const float u = skin::unit(), pitch = skin::rowHeight();
@@ -12797,14 +12812,15 @@ std::string previewMisplaced(const SectionList& list, int entries, float& left, 
     float reach = 0; // how far right the list's names go
     const int first = SectionList::entry();
     for (int i = 0; i < entries; ++i, list.down()) {
-        const int at = SectionList::entry(), section = list.draw();
+        const int at = SectionList::entry();
+        list.draw();
         const std::string on = " (on entry " + std::to_string(at) + ")";
         if (at != (first + i) % entries) return "Down skips an entry" + on;
         const Drawn now = SectionList::drawn();
         if (const std::string wrong = legendMisplaced(now, help.Max.y); !wrong.empty()) return wrong + on;
         const size_t boxes = now.boxes.size();
         if (left < 0) left = boxes ? now.boxes[0].at.Min.x : 0;
-        if (boxes != (left == 0 ? 0u : at < SECTION_COUNT ? 2u : 1u)) return "a box too many or too few" + on;
+        if (boxes != (left == 0 ? 0u : 1u)) return "a box too many or too few" + on;
         for (size_t n = 0; n < (boxes ? now.boxes[0].letters : now.letters.size()); ++n) {
             const ImRect& letter = now.letters[n].at;
             if (!boxes && letter.Min.y > help.Max.y) break; // the legend
@@ -12819,22 +12835,12 @@ std::string previewMisplaced(const SectionList& list, int entries, float& left, 
         const ImRect& lower = now.boxes[boxes - 1].at;
         if (lower.Min.x != left || lower.Min.y != help.Min.y || lower.Max.x != help.Max.x || lower.Max.y != help.Max.y)
             return "the help box is elsewhere" + on;
-        if (boxes < 2) continue;
-        const ImRect& upper = now.boxes[0].at;
-        if (upper.Min.x != left || upper.Min.y != sheet.Min.y || upper.Max.x != sheet.Max.x || upper.Max.y != sheet.Max.y)
-            return "the upper box is elsewhere" + on;
-        std::map<int, std::vector<ImRect>> lines;
-        for (size_t n = now.boxes[0].letters; n < now.boxes[1].letters; ++n) {
-            const ImRect& letter = now.letters[n].at;
-            if (!upper.Contains(letter)) return "a line leaves its box" + on;
-            std::vector<ImRect>& line = lines[(int)((letter.GetCenter().y - upper.Min.y - 4 * u) / pitch)];
-            if (!line.empty() && letter.Min.x < line.back().Max.x - u) return "a value is over its name" + on;
-            line.push_back(letter);
-        }
-        if (lines.empty()) return "a box without its title" + on;
-        const bool full = upper.Max.y - upper.Min.y - 4 * u - (lines.size() + 1) * pitch < 2 * u;
-        if (lines.size() < sectionPreview(section).lines.size() + 1 && !(full && lines.rbegin()->second.size() == 3))
-            return "lines are missing without \"...\"" + on;
+        const auto& children = SectionList::screen()->DC.ChildWindows;
+        if (children.empty()) return "no description" + on;
+        const Drawn description(*children.back()->DrawList);
+        if (description.letters.empty()) return "an empty description box" + on;
+        for (const auto& letter : description.letters)
+            if (!lower.Contains(letter.at)) return "text outside the description box" + on;
     }
     // A trailing narrow glyph ("i") leaves its right side-bearing between its drawn ink (`reach`) and
     // CalcTextSize() that previewLeft() measures (up to ~0.25 * pitch).
@@ -13107,8 +13113,12 @@ void checkPreviewPlace() {
                     list.draw();
                     pane(SECTION_COUNT + 1, "before a game");
                 }
+                settingsSet("menu_mode", "simple");
                 list.open();
-                pane(listEntries, "in a game");
+                pane(listEntries, "in a game (Simple)");
+                settingsSet("menu_mode", "advanced");
+                list.open();
+                pane(listEntries, "in a game (Advanced)");
                 opt::findSpec("aspect")->setText("16:9");
                 page("a section");
                 list.openPage(DISPLAY);
@@ -13138,8 +13148,10 @@ void checkPreviewKeys() {
         settingsSetInt("menu_mouse", 1);
         const SectionList list{{window, {}}};
         list.open();
-        expect(SectionList::entry() == 0 && list.draw() == STATES, "F1 starts on Save states");
+        expect(SectionList::entry() == 0 && list.draw() == SAVES, "F1 starts on Saves");
         const unsigned saved = settingsRevision();
+        opt::previewed.assign(1, {});
+        opt::previewed[0].name = "none read";
         bool order = true, still = true, closed = true;
         auto walk = [&](void (SectionList::*step)() const, int by) {
             for (int i = 1; i <= listEntries; ++i) {
@@ -13157,6 +13169,8 @@ void checkPreviewKeys() {
         expect(order, "Up and Down go from entry to entry, around both ends");
         expect(still && closed, "a section looked at moves no cursor and opens nothing");
         expect(settingsRevision() == saved, "a section looked at changes no setting");
+        expect(opt::previewed.size() == 1 && opt::previewed[0].name == "none read",
+               "Showing descriptions reads no page of settings");
 
         order = true;
         for (int i = 1; i <= SECTION_COUNT; ++i) {
@@ -13170,36 +13184,36 @@ void checkPreviewKeys() {
         expect(order, "L1 and R1 go from section to section");
 
         list.down();
-        list.down();
         list.key(SDL_SCANCODE_LEFT, SDLK_LEFT);
         list.key(SDL_SCANCODE_RIGHT, SDLK_RIGHT);
-        expect(SectionList::entry() == 2, "Left and Right stay on the list");
-        const char* const display = "The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art and movies.";
+        expect(SectionList::entry() == 1, "Left and Right stay on the list");
+        const char* const display = "Picture, shaders, HDR, redrawn art, movies and HD-2D effects.";
         expect(list.says(tr(display)), "the help box says what Display is for");
         list.help();
         expect(SectionList::page().rfind("Display|" + std::string(display), 0) == 0, "H opens that as a full page");
         list.escape();
         list.draw();
-        expect(SectionList::page().empty() && SectionList::entry() == 2, "Escape closes it, the cursor on Display");
+        expect(SectionList::page().empty() && SectionList::entry() == 1, "Escape closes it, the cursor on Display");
         clickAt(window, SectionList::drawn().boxes.back().at.GetCenter(), [&] { list.draw(); });
         expect(!SectionList::page().empty(), "a click on the help box opens it too");
         list.escape();
         list.down();
-        expect(SectionList::page().empty() && SectionList::entry() == 3, "Down goes on from Display after it");
+        expect(SectionList::page().empty() && SectionList::entry() == 2, "Down goes on from Display after it");
         list.up();
-        clickAt(window, SectionList::drawn().boxes.front().at.GetCenter(), [&] { list.draw(); });
+        const ImRect description = SectionList::drawn().boxes.front().at;
+        clickAt(window, ImVec2(description.GetCenter().x, description.Min.y / 2), [&] { list.draw(); });
         list.down();
-        expect(GImGui->OpenPopupStack.empty() && SectionList::entry() == 3, "a click on the upper box does nothing");
+        expect(GImGui->OpenPopupStack.empty() && SectionList::entry() == 2, "a click above the description does nothing");
         list.up();
 
         list.confirm();
         list.draw();
         expect(list.draw() == DISPLAY && GImGui->NavWindow && GImGui->NavWindow != SectionList::screen(), "Enter opens Display's page");
         list.escape();
-        expect(SectionList::entry() == 2, "Escape comes back to the list");
+        expect(SectionList::entry() == 1, "Escape comes back to the list");
         const char* const commands[] = {"Back to the game.", "Start the game again from the beginning. Asks first.",
                                         "Leave the game. Asks first."};
-        for (int i = 0; i < 3; ++i) list.up(); // to Quit
+        for (int i = 0; i < 2; ++i) list.up(); // to Quit
         for (int i = 2; i >= 0; --i, list.up()) expect(list.says(tr(commands[i])), commands[i]);
         expect(SectionList::entry() == SECTION_COUNT - 1, "Up goes from Back to Presets");
         list.escape();
@@ -13289,12 +13303,11 @@ void checkPreviewValues() {
                 const std::string at = std::string(mode) + " " + sectionNames[section] + ": ";
                 list.openPage(section);
                 std::vector<std::string> categories;
-                if (section == EFFECTS) categories.push_back("HD-2D preset"); // its own line above the categories
                 for (const auto& category : opt::lastCategories[section]) {
                     if (category.rows > 0) categories.push_back(category.id);
                 }
                 list.escape();
-                const SectionPreview plain = sectionPreview(section);
+                const SectionPreview plain = list.preview(section);
                 bool same = SectionList::entry() == place && plain.changed == 0 && plain.lines.size() == categories.size();
                 for (size_t i = 0; same && i < categories.size(); ++i) {
                     same = plain.lines[i].name == tr(categories[i].c_str()) && !plain.lines[i].changed;
@@ -13358,38 +13371,43 @@ void checkPreviewLists() {
         l10nSetLanguage(0); // English
         settingsUnset("present_shader_dir"); // (a changed setting, as main() has it)
         // How many changed, then the lines: name=value, a * for purple.
-        auto shows = [](int section, const std::string& wanted) {
-            const SectionPreview& shown = sectionPreview(section);
+        const SectionList list{page};
+        auto shows = [&](int section, const std::string& wanted) {
+            const SectionPreview shown = list.preview(section);
             std::string all = std::to_string(shown.changed);
             for (const PreviewLine& line : shown.lines) all += "|" + line.name + "=" + line.value + (line.changed ? "*" : "");
             if (all != wanted) printf("  %s\n", all.c_str());
             return all == wanted;
         };
-        const SectionList list{page};
+        auto readSaves = [&] {
+            list.open();
+            list.help();
+            for (int i = 0; i < STATE_SLOTS; ++i) list.draw(); // (a slot a frame at the slowest)
+        };
+        const std::string cards = "|Slot 1=No card in this slot|Slot 2=No card in this slot";
         // The newest state in slot 1, none in slot 3.
         std::error_code error;
         std::filesystem::copy_file(stateFile(3), stateFile(1), std::filesystem::copy_options::overwrite_existing, error);
         SDL_RemovePath(stateFile(3).c_str());
-        list.open();
-        for (int i = 0; i < STATE_SLOTS; ++i) list.draw(); // (a slot a frame at the slowest)
-        expect(!error && shows(STATES, "0|Slot 1=Made-up state 3|Slot 2=Made-up state 2"),
-               "Save states lists the filled slots, the newest first");
+        readSaves();
+        expect(!error && shows(SAVES, "0|Slot 1=Made-up state 3|Slot 2=Made-up state 2" + cards),
+               "Saves help lists the filled slots, the newest first, and both memory cards");
         for (int slot = 1; slot <= 2; ++slot) SDL_RemovePath(stateFile(slot).c_str());
-        list.open();
-        for (int i = 0; i < STATE_SLOTS; ++i) list.draw();
+        readSaves();
         std::string empty = "0";
         for (int slot = 1; slot <= STATE_SLOTS; ++slot) empty += "|Slot " + std::to_string(slot) + "=Empty";
-        expect(shows(STATES, empty), "Save states with no state lists every slot, empty");
-        list.down();
-        expect(shows(CARDS, "0|Slot 1=No card in this slot|Slot 2=No card in this slot"), "Memory cards lists its two slots");
+        expect(shows(SAVES, empty + cards), "Saves help with no state lists all empty slots and both memory cards");
+        list.escape();
 
         // The mock-up's settings.
         list.down();
-        const int before = sectionPreview(SEARCH).changed; // (the checks' own settings)
+        const int before = list.preview(SEARCH).changed; // (the checks' own settings)
         opt::findSpec("aspect")->setText("16:9");
         opt::findSpec("upscale")->set(0, 5);
         list.draw();
-        const std::string others = "|Textures and art=Original|Pre-shader look=Defaults|Shaders=Off|Movies=Same as the filter|TV colour=Off|Performance=Defaults";
+        const std::string others = "|Textures and art=Original|Pre-shader look=Defaults|Shaders=Off|Movies=Same as the filter"
+                                   "|TV colour=Off|Performance=Defaults|Effects=Off|Depth of field=Off"
+                                   "|Lighting and shadows=Off|Atmosphere and colour=Off";
         expect(shows(DISPLAY, "2|Picture=16:9 wide*|HDR=Off|Quality=5x*" + others),
                "Display with its shape and sharpness changed");
         const std::string all = std::to_string(before + 2), active = opt::activePreset() ? opt::activePreset() : "Custom";
@@ -13416,7 +13434,7 @@ void checkPreviewLists() {
                "the others are counted once it is at its default");
         for (const char* key : {"aspect", "scene_msaa", "texture_anisotropy"}) restoreSetting(*opt::findSpec(key));
         list.draw();
-        expect(sectionPreview(DISPLAY).changed == 0 && shows(EXTRAS, "0"), "nothing is counted once each is");
+        expect(list.preview(DISPLAY).changed == 0 && shows(EXTRAS, "0"), "nothing is counted once each is");
         l10nSetLanguage(language);
     });
 }
@@ -13444,9 +13462,9 @@ void checkPreviewSetting() {
         };
         list.open();
         const Drawn shown = SectionList::drawn();
-        expect(menuPreview() && shown.boxes.size() == 2, "the pane shows until Preview pane is Off");
-        if (shown.boxes.size() != 2) return;
-        const float left = shown.boxes[0].at.Min.x, bottom = shown.boxes[1].at.Max.y;
+        expect(menuPreview() && shown.boxes.size() == 1, "the pane shows until Preview pane is Off");
+        if (shown.boxes.size() != 1) return;
+        const float left = shown.boxes[0].at.Min.x, bottom = shown.boxes[0].at.Max.y;
         const int before = list.preview(SYSTEM).changed; // (Remember menu position, which this check sets)
 
         choose(false);
@@ -13479,7 +13497,7 @@ void checkPreviewSetting() {
             list.draw();
             return said && SectionList::page().empty() && SectionList::entry() == entry;
         };
-        expect(opens(2, "Display|The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art and movies.|\n|Picture=") &&
+        expect(opens(1, "Display|Picture, shaders, HDR, redrawn art, movies and HD-2D effects.|\n|Picture=") &&
                    opens(listEntries - 1, "Quit|Leave the game. Asks first."),
                "Off: H opens the full page of a section, with its categories, and of a command");
 
@@ -13488,13 +13506,20 @@ void checkPreviewSetting() {
         SDL_RemovePath(stateFile(1).c_str());
         settingsSetInt("menu_preview", 1);
         for (int i = 0; i < STATE_SLOTS; ++i) list.draw();
-        expect(sectionPreview(STATES).lines.size() == 2, "Off: no save slot is read (one deleted meanwhile is not listed)");
         SDL_RemovePath(stateFile(2).c_str());
+        list.help();
+        for (int i = 0; i < STATE_SLOTS; ++i) list.draw();
+        const std::string saved = SectionList::page();
+        expect(saved.find("Made-up state 3") != std::string::npos && saved.find("Made-up state 1") == std::string::npos &&
+                   saved.find("Made-up state 2") == std::string::npos,
+               "Neither pane setting reads save slots before full help opens");
+        SDL_RemovePath(stateFile(3).c_str());
         for (int i = 0; i < 40; ++i) list.draw();
-        expect(sectionPreview(STATES).lines.size() == 2, "On: the save slots are read once");
+        expect(SectionList::page() == saved, "Full help reads the save slots once");
+        list.escape();
         settingsSetInt("menu_preview", 0);
         choose(true);
-        expect(menuPreview() && SectionList::entry() == system && SectionList::drawn().boxes.size() == 2,
+        expect(menuPreview() && SectionList::entry() == system && SectionList::drawn().boxes.size() == 1,
                "On: the pane is there when the list is back");
 
         bool named = false;
@@ -13711,7 +13736,7 @@ struct ShadersPage {
     void reopen() const {
         tap(SDL_SCANCODE_F1, SDLK_F1);
         const bool page = menu::menuReopen();
-        expect(page ? shown() : draw() == menu::STATES,
+        expect(page ? shown() : draw() == menu::SAVES,
                page ? "F1 opens the menu at Shaders again" : "F1 opens the menu on the commands again");
     }
     // Open Recommended's list and press what `label` names on the line of saved entry `entry`.
@@ -14756,7 +14781,7 @@ void checkPurpleValues() {
         list.escape();
         restoreSetting(*opt::findSpec("texture_anisotropy"));
 
-        openCategory(CAMERA, "Camera stick");
+        openCategory(CONTROLS, "Camera stick");
         check("Camera stick", "camera_turn_speed", false, "nv", "a slider off the cursor is white");
         check("Camera stick", "camera_turn_speed", true, "Vn", "a changed slider's number is purple, its name white");
         restoreSetting(*opt::findSpec("camera_turn_speed"));
@@ -14922,6 +14947,11 @@ void checkHelpRows() {
                 for (const auto& c : opt::lastCategories[section]) {
                     if (c.rows > 0) shown.push_back(c.id);
                 }
+                if (section == DISPLAY) {
+                    expect(!shown.empty() && shown.front() == "display\004Picture" &&
+                               std::count(shown.begin(), shown.end(), "Effects") == 1,
+                           "Display starts with Picture and includes Effects as a category in both engines");
+                }
                 for (size_t i = 0; i < shown.size(); ++i, ++categories) {
                     const ImGuiID cursor = g.NavId;
                     list.help();
@@ -14980,19 +15010,19 @@ void checkHelpEntries() {
     settingsSet("menu_mode", "advanced");
     settingsSetInt("menu_reopen", 0);
     withMenuWindow([](SDL_Window* window) {
-        const char* const names[listEntries] = {"Save states", "Memory cards", "Display",  "Effects", "Audio",  "Controls", "Camera",
-                                                "Hotkeys",     "Gameplay",     "Battles",  "Language & text", "Packs", "System", "Extras",
-                                                "Search",      "Presets",      "Back",     "Restart game", "Quit"};
+        const char* const names[listEntries] = {"Saves", "Display", "Audio", "Controls", "Gameplay", "Language & text",
+                                                "Packs", "System", "Extras", "Search", "Presets",
+                                                "Back", "Restart game", "Quit"};
         const SectionList list{{window, {}}};
         opt::findSpec("aspect")->setText("16:9");
         std::string shown[listEntries];
         for (int pane : {1, 0}) {
             settingsSetInt("menu_preview", pane);
             list.open();
-            for (int i = 0; i < STATE_SLOTS; ++i) list.draw(); // (a slot a frame at the slowest)
             std::string wrong;
             for (int i = 0; i < listEntries; ++i, list.down()) {
                 list.help();
+                if (i == 0) for (int slot = 0; slot < STATE_SLOTS; ++slot) list.draw(); // one slot per frame at the slowest
                 const HelpPage* page = searchTestHelpPage();
                 bool ok = page && page->page == names[i] && page->name.empty() && !page->changed && !page->lines.empty();
                 const std::string sentence = ok ? page->lines[0].name : "";
@@ -15006,10 +15036,10 @@ void checkHelpEntries() {
                     }
                     ok = shown[i] == beside;
                 }
-                ok &= SectionList::page() == shown[i] || (!pane && listSections[i] == SYSTEM); // (Preview pane is one of its settings)
+                ok &= SectionList::page() == shown[i] || (!pane && i < SECTION_COUNT && listSections[i] == SYSTEM); // (Preview pane is one of its settings)
                 size_t purple = 0;
                 for (const auto& letter : Drawn(*SectionList::helpText()->DrawList).letters) purple += letter.purple;
-                if (i == 2) ok &= purple == strlen("1changed") + strlen("16:9wide");
+                if (i == 1) ok &= purple == strlen("1changed") + strlen("16:9wide");
                 list.help();
                 list.draw();
                 ok &= !searchTestHelpPage() && SectionList::entry() == i && (!pane || (!sentence.empty() && list.says(sentence.c_str())));
@@ -15096,10 +15126,10 @@ void checkHelpKeys() {
             row(DISPLAY, "Quality", resolution.label);
         };
         const std::pair<const char*, std::function<void()>> places[] = {
-            {"the list", [&] { list.open(); list.down(); list.down(); }},
+            {"the list", [&] { list.open(); list.down(); }},
             {"a page's categories", [&] { list.open(); list.openPage(DISPLAY); }},
             {"an option", option},
-            {"a save slot", [&] { list.open(); list.openPage(STATES); }},
+            {"a save slot", [&] { list.open(); list.openPage(SAVES); }},
         };
         for (const auto& [name, go] : places) {
             go();
@@ -15216,7 +15246,7 @@ void checkHelpKeys() {
                 toggle();
                 const int section = list.draw();
                 expect(open && closed && uiIsOpen() && !searchTestHelpPage() &&
-                           (reopen ? section == DISPLAY && opt::inCategory(DISPLAY) && g.NavId == cursor : section == STATES),
+                           (reopen ? section == DISPLAY && opt::inCategory(DISPLAY) && g.NavId == cursor : section == SAVES),
                        (std::string(with == 0 ? "F1" : with == 1 ? "Guide" : "L3+R3") +
                         " closes the menu from the full page, and opens it without" + (reopen ? " where it was" : "")).c_str());
             }
@@ -15314,7 +15344,7 @@ void checkHelpKeys() {
         expect(!g.OpenPopupStack.empty(), "it stays open");
         list.escape();
         speed.set(0, speed.fallback() + 10);
-        row(CAMERA, "Camera stick", speed.label);
+        row(CONTROLS, "Camera stick", speed.label);
         ImGui::ActivateItemByID(g.NavId);
         GImGui->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
         list.draw();
@@ -15460,7 +15490,7 @@ void checkLegendAndHelpBox() {
         SDL_SetWindowSize(window, 1920, 1080);
         list.key(SDL_SCANCODE_DOWN, SDLK_DOWN);
         list.open();
-        list.openPage(STATES);
+        list.openPage(SAVES);
         for (int i = 0; i < 4; ++i) list.draw();
         const std::string statesLegend = searchTestLegendText();
         expect(has(statesLegend, ": choose") && has(statesLegend, ": back") && has(statesLegend, ": section") &&
@@ -15643,29 +15673,34 @@ void checkMouseOffPrompt() {
     });
 }
 
-// Hotkeys > This menu and In the game: accurate rows, dynamic settings.ini keys, no false rows,
-// and only the Enhanced engine shows the first-person shortcut.
+// Controls > Hotkeys, this menu's (Menu controls) and the game's (Shortcuts): accurate rows, dynamic settings.ini
+// keys, no false rows, and only the Enhanced engine shows the first-person shortcut.
 void checkHotkeysPage() {
     using namespace menu;
     const KeepSettings keep{"menu_mode", "perf_overlay_key", "speed_key", "present_shader_next_key",
                             "effects_compare_key", "treasure_shortcut"};
     settingsSet("menu_mode", "advanced");
-    auto drawCategoryText = [](const char* category) {
-        opt::openCategory(HOTKEYS, category);
+    bool inOrder = true;
+    // One of the page's two rows, its table with it.
+    auto drawRowText = [&](const char* row) {
+        opt::openCategory(CONTROLS, "Hotkeys");
         ImGui::NewFrame();
         ImGui::SetNextWindowSize(ImVec2(800, 650));
         ImGui::Begin("Settings");
         ImGui::LogToBuffer();
-        drawSection(HOTKEYS);
+        drawSection(CONTROLS);
         const std::string text = spaced(GImGui->LogBuffer.c_str());
         ImGui::LogFinish();
         ImGui::End();
         ImGui::EndFrame();
-        return text;
+        const size_t menu = text.find("Menu controls"), game = text.find("Shortcuts");
+        inOrder &= menu != std::string::npos && game != std::string::npos && menu < game;
+        if (!inOrder) return text;
+        return strcmp(row, "Shortcuts") == 0 ? text.substr(game) : text.substr(menu, game - menu);
     };
     auto has = [](const std::string& text, const char* needle) { return text.find(needle) != std::string::npos; };
 
-    const std::string menuText = drawCategoryText("This menu");
+    const std::string menuText = drawRowText("Menu controls");
     expect(has(menuText, "F1; Guide or both stick clicks") &&
                has(menuText, "open or close this menu (the game pauses)") &&
                has(menuText, "back one level; from the list of sections, close this menu (Start does that too, only there)") &&
@@ -15677,18 +15712,18 @@ void checkHotkeysPage() {
                has(menuText, "the whole description of what the cursor is on, as a page") &&
                has(menuText, "Ctrl+F") && has(menuText, "search the settings") &&
                !has(menuText, "at an option's start") && !has(menuText, "gold:"),
-           ("Hotkeys > This menu has every accurate row and no false rows (" + menuText + ")").c_str());
+           ("Hotkeys > Menu controls has every accurate row and no false rows (" + menuText + ")").c_str());
 
     settingsUnset("perf_overlay_key");
     settingsUnset("speed_key");
     settingsUnset("present_shader_next_key");
     settingsUnset("effects_compare_key");
     settingsSetInt("treasure_shortcut", 1);
-    const std::string gameText = drawCategoryText("In the game");
+    const std::string gameText = drawRowText("Shortcuts");
     expect(has(gameText, "Select+Cross") && has(gameText, "show or hide this area's items"),
            "Hotkeys lists Select+Cross when Treasure shortcut is enabled");
     settingsSetInt("treasure_shortcut", 0);
-    expect(!has(drawCategoryText("In the game"), "Select+Cross"),
+    expect(!has(drawRowText("Shortcuts"), "Select+Cross"),
            "Hotkeys hides Select+Cross when Treasure shortcut is disabled");
     expect(has(gameText, "Space") && has(gameText, "toggle Battle speed and Field speed together") &&
                !has(gameText, "(perf_overlay_key)") && !has(gameText, "(present_shader_next_key") &&
@@ -15698,17 +15733,17 @@ void checkHotkeysPage() {
                has(gameText, "present_shader_next_key") && has(gameText, "present_shader_prev_key") &&
                has(gameText, "perf_overlay_key") && has(gameText, "perf_log_key") &&
                has(gameText, "replacements_ab_key"),
-           ("Hotkeys > In the game lists Space, moves settings.ini names to the end, and includes Shift+F2 (" + gameText + ")").c_str());
-    expect(has(gameText, "P, Select+Circle") && has(gameText, "photo mode (Camera > Photo mode on)"),
-           "Hotkeys > In the game lists Photo mode for both engines");
+           ("Hotkeys > Shortcuts lists Space, moves settings.ini names to the end, and includes Shift+F2 (" + gameText + ")").c_str());
+    expect(has(gameText, "P, Select+Circle") && has(gameText, "photo mode (Controls > View > Photo mode on)"),
+           "Hotkeys > Shortcuts lists Photo mode for both engines");
     expect(has(gameText, "T, R2") && has(gameText, "Ctrl+T, Select+Triangle") &&
                has(gameText, "text_swap_key") && has(gameText, "text_swap_button"),
-           "Hotkeys > In the game lists the second language's hold and swap separately");
+           "Hotkeys > Shortcuts lists the second language's hold and swap separately");
     const bool enhanced = engineThis() == ENGINE_ENHANCED;
     expect(has(gameText, "V, L2+L3") == enhanced && has(gameText, "J/L, I/K, U/O, Home") &&
                has(gameText, "L2, R3") && has(gameText, "R3 resets the view") &&
                has(gameText, "Battle camera") && has(gameText, "Free camera") == enhanced,
-           "Hotkeys > In the game lists the battle camera keys for both engines and V for Enhanced");
+           "Hotkeys > Shortcuts lists the battle camera keys for both engines and V for Enhanced");
 
     expect(has(gameText, "Shift+F12") == enhanced && has(gameText, "hold to hide scene effects") == enhanced,
            "Only Enhanced offers the live effects comparison");
@@ -15753,13 +15788,13 @@ void checkHotkeysPage() {
     settingsSet("perf_overlay_key", "F9");
     settingsSet("speed_key", "G");
     settingsSet("present_shader_next_key", "Ctrl+N");
-    const std::string customText = drawCategoryText("In the game");
+    const std::string customText = drawRowText("Shortcuts");
     expect(has(customText, "| Ctrl+N, Ctrl+F5 |") && has(customText, "| G | toggle Battle speed") &&
                has(customText, "| F9 | performance overlay") && has(customText, "Ctrl+F12") == enhanced,
-           ("Hotkeys > In the game prints live reconfigured settings.ini hotkeys (" + customText + ")").c_str());
+           ("Hotkeys > Shortcuts prints live reconfigured settings.ini hotkeys (" + customText + ")").c_str());
 
     // Disabled, rebound, or game-bound keys leave out what is off or unavailable
-    // in both Hotkeys > In the game and Second language's help.
+    // in both Hotkeys > Shortcuts and Second language's help.
     {
         const KeepSettings keepMore{"battle_speed_key", "battle_speed_button", "field_speed_key", "field_speed_button",
                                     "text_second_key", "text_second_button", "text_swap_key", "text_swap_button",
@@ -15792,21 +15827,21 @@ void checkHotkeysPage() {
         settingsSet("battle_speed_button", "none");
         settingsSet("field_speed_key", "none");
         settingsSet("field_speed_button", "l1+r1");
-        const std::string speedText = drawCategoryText("In the game");
+        const std::string speedText = drawRowText("Shortcuts");
         expect(!has(speedText, "toggle Battle speed and Field speed together") &&
                    has(speedText, "| Tab | in a battle: battle speed") &&
                    !has(speedText, "Select+R2") &&
                    has(speedText, "| L1+R1 | on the field and the world map: field speed"),
-               ("Hotkeys > In the game reflects battle/field speed button settings and omits off speed_key (" +
+               ("Hotkeys > Shortcuts reflects battle/field speed button settings and omits off speed_key (" +
                 speedText + ")")
                    .c_str());
 
         settingsSet("battle_speed_key", "none");
         settingsSet("field_speed_button", "none");
-        const std::string speedOffText = drawCategoryText("In the game");
+        const std::string speedOffText = drawRowText("Shortcuts");
         expect(!has(speedOffText, "in a battle: battle speed") &&
                    !has(speedOffText, "on the field and the world map: field speed"),
-               ("Hotkeys > In the game omits disabled battle and field speed rows (" + speedOffText + ")").c_str());
+               ("Hotkeys > Shortcuts omits disabled battle and field speed rows (" + speedOffText + ")").c_str());
 
         // Second language help follows custom and disabled controls.
         settingsSet("text_second_key", "G");
@@ -15835,7 +15870,7 @@ void checkHotkeysPage() {
         if (r2 >= 0 && l2 >= 0) {
             padSetKey(r2, 0, SDL_SCANCODE_T);
             padSetKey(l2, 0, SDL_SCANCODE_P);
-            const std::string boundGameText = drawCategoryText("In the game");
+            const std::string boundGameText = drawRowText("Shortcuts");
             const std::string boundHelp = readSecondHelp();
             expect(has(boundGameText, "| Select+Circle | photo mode") &&
                        !has(boundGameText, "P, Select+Circle") &&
@@ -15843,40 +15878,122 @@ void checkHotkeysPage() {
                        !has(boundGameText, "T, R2") &&
                        has(boundGameText, "| Select+Triangle | swap the two languages") &&
                        !has(boundGameText, "Ctrl+T"),
-                   ("Hotkeys > In the game omits game-bound P and T (" + boundGameText + ")").c_str());
+                   ("Hotkeys > Shortcuts omits game-bound P and T (" + boundGameText + ")").c_str());
             expect(has(boundHelp, "hold R2:") && !has(boundHelp, "T, R2") &&
                        has(boundHelp, "Press Select+Triangle to swap") && !has(boundHelp, "Ctrl+T"),
                    ("Second language help omits game-bound T (" + boundHelp + ")").c_str());
             // When R is bound to a game button, rewind falls back to End (rewindkey.c).
             padSetKey(r2, 0, SDL_SCANCODE_R);
-            const std::string rewindFallbackText = drawCategoryText("In the game");
+            const std::string rewindFallbackText = drawRowText("Shortcuts");
             expect(has(rewindFallbackText, "| End, Select+L2 | held: rewind") &&
                        !has(rewindFallbackText, "| R, Select+L2 |") &&
                        !has(rewindFallbackText, "| F10, Select+L2 |"),
-                   ("Hotkeys > In the game shows End for rewind when R is bound to a game button (" +
+                   ("Hotkeys > Shortcuts shows End for rewind when R is bound to a game button (" +
                     rewindFallbackText + ")")
                        .c_str());
             padSetKey(l2, 0, SDL_SCANCODE_END);
-            const std::string rewindPadOnlyText = drawCategoryText("In the game");
+            const std::string rewindPadOnlyText = drawRowText("Shortcuts");
             expect(has(rewindPadOnlyText, "| Select+L2 | held: rewind") &&
                        !has(rewindPadOnlyText, "| R, Select+L2 |") &&
                        !has(rewindPadOnlyText, "| End, Select+L2 |") &&
                        !has(rewindPadOnlyText, "| F10, Select+L2 |"),
-                   ("Hotkeys > In the game shows only Select+L2 for rewind when R and End are bound (" +
+                   ("Hotkeys > Shortcuts shows only Select+L2 for rewind when R and End are bound (" +
                     rewindPadOnlyText + ")")
                        .c_str());
             padSetKey(r2, 0, origR2);
             padSetKey(l2, 0, origL2);
-            const std::string rewindDefaultText = drawCategoryText("In the game");
+            const std::string rewindDefaultText = drawRowText("Shortcuts");
             expect(has(rewindDefaultText, "| R, Select+L2 | held: rewind") &&
                        !has(rewindDefaultText, "| End, Select+L2 |") &&
                        !has(rewindDefaultText, "| F10, Select+L2 |"),
-                   ("Hotkeys > In the game restores R for rewind when R is unbound (" + rewindDefaultText + ")")
+                   ("Hotkeys > Shortcuts restores R for rewind when R is unbound (" + rewindDefaultText + ")")
                        .c_str());
         }
     }
 
-    opt::clearSubmenu(HOTKEYS);
+    expect(inOrder, "Controls > Hotkeys lists this menu's keys, then the game's");
+    opt::clearSubmenu(CONTROLS);
+}
+
+// No row of Controls > Hotkeys takes the cursor: Up and Down scroll it by a page, and the description (and the full
+// page of the help) is of the table in view.
+void checkHotkeysDescription() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode", "menu_font_scale", "menu_scale"};
+    settingsSet("menu_mode", "simple"); // (both rows are there too)
+    settingsUnset("menu_font_scale");
+    settingsUnset("menu_scale");
+    withMenuWindow([](SDL_Window* window) {
+        const SectionList list{{window, {}}};
+        auto settle = [&] {
+            for (int i = 0; i < 60; ++i) list.draw();
+        };
+        const int previousLanguage = l10nLanguage();
+        for (const auto& [width, height] : {std::pair(1920, 1080), std::pair(1280, 800), std::pair(960, 720)}) {
+            SDL_SetWindowSize(window, width, height);
+            for (int code = 0; code < l10nLanguageCount(); ++code) {
+                const std::string language = l10nLanguageCode(code);
+                if (language != "en" && language != "de" && language != "ja") continue;
+                l10nSetLanguage(code);
+                const std::string size = language + " at " + std::to_string(width) + "x" + std::to_string(height);
+                const std::string menuKeys = tr("The keys and buttons that navigate this menu.");
+                const std::string gameKeys = tr("Hotkeys and button chords that work while the game runs.");
+                list.open();
+                list.openPage(CONTROLS);
+                opt::openCategory(CONTROLS, "Hotkeys");
+                settle();
+                const ImGuiWindow* page = GImGui->NavWindow;
+                expect(page && page->Scroll.y == 0 && page->ScrollMax.y > 0 && searchTestHelpBoxText() == menuKeys,
+                       ("Hotkeys opens with this menu's keys and their description (" + size + ")").c_str());
+                if (!page) continue;
+                // Down to the end: this menu's keys, then the game's.
+                int pages = 0;
+                bool right = true, game = false;
+                while (page->Scroll.y < page->ScrollMax.y - 1 && pages < 20) {
+                    list.down();
+                    settle();
+                    const std::string text = searchTestHelpBoxText();
+                    right &= text == gameKeys || (!game && text == menuKeys);
+                    game |= text == gameKeys;
+                    ++pages;
+                }
+                expect(right && game && pages < 20,
+                       ("Hotkeys scrolled to its end describes the game's shortcuts (" + size + ")").c_str());
+                list.help();
+                settle();
+                const HelpPage* full = searchTestHelpPage();
+                expect(full && full->name == tr("Shortcuts"), ("H opens the shortcuts' help there (" + size + ")").c_str());
+                list.escape();
+                settle();
+                // Back at the top: this menu's again.
+                for (int i = 0; i < pages + 1; ++i) {
+                    list.up();
+                    settle();
+                }
+                expect(page->Scroll.y == 0 && searchTestHelpBoxText() == menuKeys,
+                       ("Hotkeys back at its top describes this menu's keys (" + size + ")").c_str());
+                // From Search, whose query had the cursor: the shortcuts, scrolled to, and their description. Search is
+                // a short page then, and the tables of this one are new: the same place again once it is laid out.
+                opt::opened(false);
+                list.openPage(SEARCH);
+                settle();
+                float at[2];
+                bool theirs = true;
+                for (float& y : at) {
+                    jumpToRow({CONTROLS, "", "", "Hotkeys", "Shortcuts", "", "", ""}, [&] { list.draw(); });
+                    settle();
+                    y = page->Scroll.y;
+                    theirs &= opt::inCategory(CONTROLS) && searchTestHelpBoxText() == gameKeys;
+                }
+                expect(theirs, ("Hotkeys opened from Search at the shortcuts describes them (" + size + ")").c_str());
+                expect(at[0] > 0 && fabsf(at[0] - at[1]) < 1,
+                       ("and has them in view (" + size + ": " + std::to_string(at[0]) + ", " + std::to_string(at[1]) + ")").c_str());
+            }
+        }
+        l10nSetLanguage(previousLanguage);
+        opt::opened(false);
+        resetSearchTestMenu();
+    });
 }
 
 // Bound menu keys (Backspace for Select, Space mapped to R2) must count for
@@ -16185,7 +16302,7 @@ void checkRequestExtras() {
         for (int reopen : {1, 0}) {
             settingsSetInt("menu_reopen", reopen);
             resetSearchTestMenu();
-            expect(f1() == STATES && !searchTestOpened(), "F1 starts at the list");
+            expect(f1() == SAVES && !searchTestOpened(), "F1 starts at the list");
             showSetupSection(DISPLAY);
             expect(draw() == DISPLAY && searchTestOpened(), "open the Display pane before the arena");
             uiRequestExtras("gallery");
@@ -16199,7 +16316,7 @@ void checkRequestExtras() {
             uiRequestExtras("gallery");
             expect(arena(), "an open arena keeps its original target");
             expect(f1() == -1 && !uiTextSwapBlocked(), "closing the requested page leaves no request");
-            expect(f1() == (reopen ? DISPLAY : STATES) && searchTestOpened() == (reopen != 0) &&
+            expect(f1() == (reopen ? DISPLAY : SAVES) && searchTestOpened() == (reopen != 0) &&
                        searchTestExtrasTarget().empty(),
                    reopen ? "F1 resumes Display after the arena" : "F1 returns to the list after the arena");
             expect(f1() == -1, "close F1 before the next request");
@@ -16209,7 +16326,7 @@ void checkRequestExtras() {
         resetSearchTestMenu();
         uiRequestExtras("battle-arena");
         uiRequestBacklog();
-        expect(draw() == STATES && !searchTestOpened() && searchTestExtrasTarget().empty() &&
+        expect(draw() == SAVES && !searchTestOpened() && searchTestExtrasTarget().empty() &&
                    ImGui::FindWindowByName("##backlog") != nullptr,
                "the backlog opens first without the Extras target");
         uiRequestBacklog();
@@ -16219,7 +16336,7 @@ void checkRequestExtras() {
         searchTestOpenAs(false, false, true);
         expect(searchTestExtrasTarget().empty(), "a question leaves the waiting target alone");
         expect(arena(), "the next ordinary frame opens the waiting arena page");
-        expect(f1() == -1 && f1() == STATES && !searchTestOpened(), "a fresh F1 still starts at the list");
+        expect(f1() == -1 && f1() == SAVES && !searchTestOpened(), "a fresh F1 still starts at the list");
         resetSearchTestMenu();
     });
 }
@@ -16408,7 +16525,7 @@ void checkSaveStatesHints() {
         const auto readRow = [&](const char* label) -> std::string {
             HelpPage page;
             HelpRow row;
-            row.section = STATES;
+            row.section = SAVES;
             row.group = "Save states";
             row.label = label;
             ImGui_ImplSDL3_NewFrame();
@@ -16430,7 +16547,7 @@ void checkSaveStatesHints() {
         stateButtonsSet(0);
         list.open();
         list.key(SDL_SCANCODE_DOWN, SDLK_DOWN);
-        list.openPage(STATES);
+        list.openPage(SAVES);
         for (int i = 0; i < 4; ++i) list.draw();
         const std::string kbGridHelp = searchTestHelpBoxText();
         expect(!menuUsesPad(), "keyboard input puts Save states in keyboard mode");
@@ -16453,7 +16570,7 @@ void checkSaveStatesHints() {
         // 2. Gamepad + state_buttons=1: intro + Select+R1/Select+L1, no F7-F9, no "Turn on Save state buttons".
         stateButtonsSet(1);
         list.open();
-        list.openPage(STATES);
+        list.openPage(SAVES);
         for (int i = 0; i < 4; ++i) list.draw();
         list.tap({"D-pad right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true});
         for (int i = 0; i < 4; ++i) list.draw();
@@ -16481,7 +16598,7 @@ void checkSaveStatesHints() {
         // 3. Gamepad + state_buttons=0: intro + prompt to turn on Save state buttons for Select+R1/Select+L1, no F7-F9.
         stateButtonsSet(0);
         list.open();
-        list.openPage(STATES);
+        list.openPage(SAVES);
         for (int i = 0; i < 4; ++i) list.draw();
         list.tap({"D-pad right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true});
         for (int i = 0; i < 4; ++i) list.draw();
@@ -16519,13 +16636,13 @@ void checkSaveStatesHints() {
             ImGui::EndFrame();
         };
         searchInPad("Shift+F9");
-        expect(menuUsesPad() && matched(STATES, "Save states", "New save"),
+        expect(menuUsesPad() && matched(SAVES, "Save states", "New save"),
                "Search rebuilt in gamepad mode still indexes Shift+F9 -> New save");
         searchInPad("Shift+F8");
-        expect(matched(STATES, "Save states", "Last load"),
+        expect(matched(SAVES, "Save states", "Last load"),
                "Search rebuilt in gamepad mode still indexes Shift+F8 -> Last load");
         searchInPad("Shift+F7");
-        expect(matched(STATES, "Save states", "Last save"),
+        expect(matched(SAVES, "Save states", "Last save"),
                "Search rebuilt in gamepad mode still indexes Shift+F7 -> Last save");
 
         opt::opened(false);
@@ -16698,13 +16815,13 @@ void checkTouchPolish() {
             draw(2);
             const MenuTouch touch{window, "touch slider - "};
             ImGuiContext& g = *GImGui;
-            showSetupSection(BATTLES);
-            opt::openCategory(BATTLES, "Difficulty");
+            showSetupSection(GAMEPLAY);
+            opt::openCategory(GAMEPLAY, "Difficulty");
             draw(3);
             ImGuiWindow* pane = g.NavWindow;
-            expect(pane != nullptr && pane->ScrollMax.y > 0.0f, "Battles > Difficulty scrolls at 480x240");
+            expect(pane != nullptr && pane->ScrollMax.y > 0.0f, "Gameplay > Difficulty scrolls at 480x240");
             if (pane) {
-                const ImGuiID tableId = ImHashStr("##rows0", 0, pane->GetID("battles"));
+                const ImGuiID tableId = ImHashStr("##rows0", 0, pane->GetID("gameplay"));
                 const int stat0 = 0;
                 const ImGuiID statScope = ImHashData(&stat0, sizeof(stat0), tableId);
                 const ImGuiID slider = ImHashStr("##enemy_stat", 0, statScope);
@@ -16732,11 +16849,11 @@ void checkTouchPolish() {
                        "vertical touch drag restores the slider's original value");
 
                 // Horizontal touch drag on a slider still adjusts it cleanly.
-                showSetupSection(CAMERA);
-                opt::openCategory(CAMERA, "Camera stick");
+                showSetupSection(CONTROLS);
+                opt::openCategory(CONTROLS, "Camera stick");
                 draw(3);
                 pane = g.NavWindow;
-                const ImGuiID camTable = ImHashStr("##rows0", 0, pane->GetID("camera"));
+                const ImGuiID camTable = ImHashStr("##rows0", 0, pane->GetID("controls"));
                 const ImGuiID turnSlider = ImHashStr("##camera_turn_speed", 0, camTable);
                 ImGui::SetNavID(turnSlider, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
                 draw(2);
@@ -16808,13 +16925,13 @@ void checkTouchPolish() {
                 draw(2);
                 expect(g.OpenPopupStack.empty(), "Escape closes the touch-opened combo");
 
-                // Single-action row: Battles > Difficulty > Reset difficulty
+                // Single-action row: Gameplay > Difficulty > Reset difficulty
                 pcGameplaySetEnemyMultiplier(0, 200);
-                showSetupSection(BATTLES);
-                opt::openCategory(BATTLES, "Difficulty");
+                showSetupSection(GAMEPLAY);
+                opt::openCategory(GAMEPLAY, "Difficulty");
                 draw(3);
                 pane = g.NavWindow;
-                const ImGuiID bTable = ImHashStr("##rows0", 0, pane->GetID("battles"));
+                const ImGuiID bTable = ImHashStr("##rows0", 0, pane->GetID("gameplay"));
                 const ImGuiID resetBtn = ImHashStr(tr("Reset difficulty"), 0, bTable);
                 ImGui::SetNavID(resetBtn, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
                 draw(2);
@@ -16828,13 +16945,13 @@ void checkTouchPolish() {
                 expect(pcGameplayEnemyMultiplier(0) == 100,
                        "touch tap on single-action row label activates its sole enabled button");
 
-                // Slider row: Camera > Camera stick > Horizontal speed (focuses without jumping value)
+                // Slider row: Controls > Camera stick > Horizontal speed (focuses without jumping value)
                 padSetCameraTurnSpeed(100);
-                showSetupSection(CAMERA);
-                opt::openCategory(CAMERA, "Camera stick");
+                showSetupSection(CONTROLS);
+                opt::openCategory(CONTROLS, "Camera stick");
                 draw(3);
                 pane = g.NavWindow;
-                const ImGuiID cTable = ImHashStr("##rows0", 0, pane->GetID("camera"));
+                const ImGuiID cTable = ImHashStr("##rows0", 0, pane->GetID("controls"));
                 const ImGuiID invX = ImHashStr("##camera_invert_x", 0, cTable);
                 const ImGuiID speedId = ImHashStr("##camera_turn_speed", 0, cTable);
                 ImGui::SetNavID(speedId, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
@@ -17411,7 +17528,7 @@ void checkTouchSubmenu() {
 
 void checkPreShaderLook() {
     using namespace menu;
-    // Display > Pre-shader look exposes All elements + all 10 independent visual element classes,
+    // Display > Pre-shader look exposes All elements + all 11 independent visual element classes,
     // defaults everything off (including pre_3d_edge_snap), gives every repeated row a scoped
     // title for preset/reset confirmations, supports Search jumps, and round-trips preset + undo.
     const char* keys[] = {
@@ -17425,6 +17542,7 @@ void checkPreShaderLook() {
         "pre_pixelate_battle_hud", "pre_blur_battle_hud", "pre_ps1_color_battle_hud",
         "pre_pixelate_icon", "pre_blur_icon", "pre_ps1_color_icon",
         "pre_pixelate_text", "pre_blur_text", "pre_ps1_color_text",
+        "pre_pixelate_battle_text", "pre_blur_battle_text", "pre_ps1_color_battle_text",
         "pre_3d_edge_snap",
     };
     std::set<std::string> scopedTitles;
@@ -17437,7 +17555,7 @@ void checkPreShaderLook() {
             if (sp->title) scopedTitles.insert(sp->title);
         }
     }
-    expect(scopedTitles.size() == 30, "all 30 per-element Pixelate/Blur/PS1 colour rows have unique confirmation titles");
+    expect(scopedTitles.size() == 33, "all 33 per-element Pixelate/Blur/PS1 colour rows have unique confirmation titles");
     expect(texturePreEdgeSnap3d() == 0, "pre_3d_edge_snap defaults to Off (0)");
 
     opt::opened(false);
@@ -17446,11 +17564,13 @@ void checkPreShaderLook() {
                opt::entryOf("pre_pixelate_portrait") != nullptr && opt::entryOf("pre_3d_edge_snap") != nullptr,
            "Pre-shader look rows are indexed under Display > Pre-shader look");
     for (auto [term, label] : {std::pair{"blur", "Blur"}, {"pixelate", "Pixelate"}, {"dither", "PS1 colour"}}) {
-        const std::string query = std::string("battle portraits ") + term;
-        frame(SEARCH, query.c_str());
-        expect(opt::firstMatch.set && opt::firstMatch.submenu == "pre-elements" &&
-                   opt::firstMatch.part == "Battle portraits" && opt::firstMatch.label == label,
-               (query + " opens the requested effect, not another one for the same element").c_str());
+        for (const char* element : {"Battle portraits", "Battle text"}) {
+            const std::string query = std::string(element) + " " + term;
+            frame(SEARCH, query.c_str());
+            expect(opt::firstMatch.set && opt::firstMatch.submenu == "pre-elements" &&
+                       opt::firstMatch.part == element && opt::firstMatch.label == label,
+                   (query + " opens the requested effect, not another one for the same element").c_str());
+        }
     }
     // Search jump to Battle sprites Pixelate opens Display > Pre-shader look.
     const opt::Entry* batEntry = opt::entryOf("pre_pixelate_battle_sprite");
@@ -17477,12 +17597,17 @@ void checkPreShaderLook() {
                opt::changed("pre_ps1_color_battle_sprite") && opt::changed("pre_3d_edge_snap"),
            "Pre-shader modifiers report changed state independently per class");
 
-    // The four full Enhanced presets smooth portraits and the battle HUD. Undo restores the custom values for each class.
-    const auto portraits = [](int blur) {
+    // The four full Enhanced presets smooth portraits and the battle HUD and leave text crisp, a battle's too. Undo
+    // restores the custom values for each class.
+    const auto smoothed = [](int blur) {
         return texturePreBlur(PC_TEX_PORTRAIT) == blur && texturePreBlur(PC_TEX_MENU_PORTRAIT) == blur &&
                texturePreBlur(PC_TEX_BATTLE_PORTRAIT) == blur && texturePreBlur(PC_TEX_BATTLE_HUD) == blur;
     };
-    for (int kind : {PC_TEX_PORTRAIT, PC_TEX_MENU_PORTRAIT, PC_TEX_BATTLE_PORTRAIT, PC_TEX_BATTLE_HUD})
+    const auto allText = [](int blur) {
+        return texturePreBlur(PC_TEX_TEXT) == blur && texturePreBlur(PC_TEX_BATTLE_TEXT) == blur;
+    };
+    for (int kind : {PC_TEX_PORTRAIT, PC_TEX_MENU_PORTRAIT, PC_TEX_BATTLE_PORTRAIT, PC_TEX_BATTLE_HUD, PC_TEX_TEXT,
+                     PC_TEX_BATTLE_TEXT})
         textureSetPreBlur(kind, PRE_BLUR_SOFT);
     for (const char* preset : {"Enhanced (Normal Mode)", "Enhanced (Hard Mode)", "Enhanced (Normal Mode, Undub)",
                                "Enhanced (Hard Mode, Undub)", "Faithful", "Crisp Widescreen", "Performance",
@@ -17499,13 +17624,15 @@ void checkPreShaderLook() {
         expect(texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_OFF && texturePreBlur(PC_TEX_SPRITE) == PRE_BLUR_NEAREST &&
                    texturePrePs1Color(PC_TEX_BATTLE_SPRITE) == PRE_PS1_COLOR_OFF && texturePreEdgeSnap3d() == 0,
                (std::string(preset) + " preset clears sprite and 3D modifiers and edge snap").c_str());
-        expect(portraits(enhanced ? PRE_BLUR_BILINEAR : PRE_BLUR_NEAREST) && texturePreBlur(PC_TEX_TEXT) == PRE_BLUR_NEAREST,
-               (std::string(preset) + " sets portrait and Battle HUD filters and leaves text crisp").c_str());
+        expect(smoothed(enhanced ? PRE_BLUR_BILINEAR : PRE_BLUR_NEAREST),
+               (std::string(preset) + " sets portrait and Battle HUD filters").c_str());
+        expect(allText(PRE_BLUR_NEAREST), (std::string(preset) + " leaves text and Battle text crisp").c_str());
         expect(opt::undoLast() > 0, (std::string("Undo restores previous Pre-shader look state after ") + preset).c_str());
         expect(texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_1X && texturePreBlur(PC_TEX_SPRITE) == PRE_BLUR_SOFT &&
                    texturePrePs1Color(PC_TEX_BATTLE_SPRITE) == PRE_PS1_COLOR_AUTHENTIC && texturePreEdgeSnap3d() == 1,
                (std::string("Undo restored every custom Pre-shader look modifier after ") + preset).c_str());
-        expect(portraits(PRE_BLUR_SOFT), (std::string("Undo restores portrait filters after ") + preset).c_str());
+        expect(smoothed(PRE_BLUR_SOFT) && allText(PRE_BLUR_SOFT),
+               (std::string("Undo restores portrait, Battle HUD and text filters after ") + preset).c_str());
     }
     // Non-visual presets (frame rate only, audio only) keep custom Pre-shader look settings intact.
     for (const char* preset : {"Enhanced 60 Hz", "Streaming"}) {
@@ -17514,7 +17641,8 @@ void checkPreShaderLook() {
         expect(texturePrePixelate(PC_TEX_3D) == PRE_PIXELATE_1X && texturePreBlur(PC_TEX_SPRITE) == PRE_BLUR_SOFT &&
                    texturePrePs1Color(PC_TEX_BATTLE_SPRITE) == PRE_PS1_COLOR_AUTHENTIC && texturePreEdgeSnap3d() == 1,
                (std::string(preset) + " preset keeps custom Pre-shader look modifiers intact").c_str());
-        expect(portraits(PRE_BLUR_SOFT), (std::string(preset) + " preserves custom portrait filters").c_str());
+        expect(smoothed(PRE_BLUR_SOFT) && allText(PRE_BLUR_SOFT),
+               (std::string(preset) + " preserves custom portrait, Battle HUD and text filters").c_str());
         if (opt::undoCount() > 0) opt::undoLast();
     }
 
@@ -17523,6 +17651,91 @@ void checkPreShaderLook() {
     expect(!opt::changed("pre_pixelate_3d") && !opt::changed("pre_blur_sprite") &&
                !opt::changed("pre_ps1_color_battle_sprite") && !opt::changed("pre_3d_edge_snap"),
            "Pre-shader modifiers reset back to defaults");
+
+    // A battle's words had Text's look before Battle text had settings: a settings.ini and a My setup from then give
+    // all of Battle text that look, crisp beside a smooth Battle HUD too, until a look is changed.
+    const auto older = [&](const char* hud, const char* text) {
+        for (const char* k : keys) settingsUnset(k);
+        if (hud) settingsSet("pre_blur_battle_hud", hud);
+        if (text) settingsSet("pre_blur_text", text);
+        textureAppearanceReload();
+    };
+    const auto battleText = [](int pixelate, int blur, bool own) {
+        return texturePrePixelate(PC_TEX_BATTLE_TEXT) == pixelate && texturePreBlur(PC_TEX_BATTLE_TEXT) == blur &&
+               (settingsGet("pre_blur_battle_text") != nullptr) == own;
+    };
+    older(nullptr, nullptr);
+    expect(battleText(PRE_PIXELATE_OFF, PRE_BLUR_NEAREST, false), "Battle text starts without a look");
+    older("bilinear", nullptr);
+    expect(battleText(PRE_PIXELATE_OFF, PRE_BLUR_NEAREST, false) && texturePreBlur(PC_TEX_BATTLE_HUD) == PRE_BLUR_BILINEAR,
+           "older settings: Battle text is crisp beside a smooth Battle HUD");
+    older("bilinear", "soft");
+    expect(battleText(PRE_PIXELATE_OFF, PRE_BLUR_SOFT, false), "older settings: Battle text looks as Text does");
+    settingsSet("pre_pixelate_text", "2x");
+    textureAppearanceReload();
+    expect(battleText(PRE_PIXELATE_2X, PRE_BLUR_SOFT, false), "older settings: Battle text has all of Text's look");
+    textureSetPreBlur(PC_TEX_TEXT, PRE_BLUR_NEAREST);
+    textureSetPrePixelate(PC_TEX_TEXT, PRE_PIXELATE_OFF);
+    textureSetPreBlur(PC_TEX_BATTLE_HUD, PRE_BLUR_NEAREST);
+    expect(battleText(PRE_PIXELATE_2X, PRE_BLUR_SOFT, true), "a change of Text or Battle HUD leaves Battle text as it was");
+    textureAppearanceReload();
+    expect(battleText(PRE_PIXELATE_2X, PRE_BLUR_SOFT, true), "and so it is at the next start");
+    older("bilinear", "soft");
+    textureSetPreBlur(PC_TEX_BATTLE_TEXT, PRE_BLUR_NEAREST);
+    textureAppearanceReload();
+    expect(battleText(PRE_PIXELATE_OFF, PRE_BLUR_NEAREST, true) && texturePreBlur(PC_TEX_TEXT) == PRE_BLUR_SOFT,
+           "Battle text switched off beside a smooth Text stays off");
+    older("bilinear", "soft");
+    expect(opt::applyPresetNamed("Crisp Widescreen") && battleText(PRE_PIXELATE_OFF, PRE_BLUR_NEAREST, true) &&
+               opt::undoLast() > 0 && battleText(PRE_PIXELATE_OFF, PRE_BLUR_SOFT, false),
+           "Undo gives Battle text back the look older settings had");
+    older("nearest", "nearest");
+    settingsSet("pre_blur_battle_text", "bilinear");
+    textureAppearanceReload();
+    expect(battleText(PRE_PIXELATE_OFF, PRE_BLUR_BILINEAR, true) && texturePreBlur(PC_TEX_TEXT) == PRE_BLUR_NEAREST &&
+               texturePreBlur(PC_TEX_BATTLE_HUD) == PRE_BLUR_NEAREST,
+           "a look set for Battle text stays, whatever Text and Battle HUD have");
+
+    // An Enhanced preset chosen before Battle text had settings: still the one in use, its text crisp.
+    for (int i = 0; i < (int)opt::presets().size(); i++) {
+        const std::string preset = opt::presets()[i].name;
+        if (preset.find("Enhanced (") != 0) continue;
+        older(nullptr, nullptr);
+        opt::undo = {};
+        opt::applyChanges(i, opt::changesOf(i));
+        const size_t left = opt::changesOf(i).size();
+        for (const char* k : {"pre_pixelate_battle_text", "pre_blur_battle_text", "pre_ps1_color_battle_text"})
+            settingsUnset(k);
+        textureAppearanceReload();
+        expect(battleText(PRE_PIXELATE_OFF, PRE_BLUR_NEAREST, false) && smoothed(PRE_BLUR_BILINEAR) &&
+                   opt::changesOf(i).size() == left,
+               (preset + " from before Battle text's settings is the one in use, with crisp Battle text").c_str());
+        opt::undoLast();
+    }
+
+    const std::string mineBefore = settingsGet("preset_mine") ? settingsGet("preset_mine") : "";
+    for (const char* text : {"nearest", "soft"}) {
+        older("bilinear", text);
+        opt::saveMine();
+        std::string saved = settingsGet("preset_mine");
+        for (const char* effect : {"pre_pixelate", "pre_blur", "pre_ps1_color"}) {
+            const size_t at = saved.find(std::string(";") + effect + "_battle_text=");
+            expect(at != std::string::npos, "My setup keeps Battle text's look");
+            if (at != std::string::npos) saved.erase(at, saved.find(';', at + 1) - at);
+        }
+        settingsSet("preset_mine", saved.c_str()); // as an older one is
+        const int mine = (int)opt::presets().size();
+        expect(opt::changesOf(mine).empty(), "a My setup from before Battle text's settings is the one in use");
+        for (int kind : {PC_TEX_TEXT, PC_TEX_BATTLE_HUD, PC_TEX_BATTLE_TEXT}) textureSetPreBlur(kind, PRE_BLUR_SOFT_STRONG);
+        opt::applyChanges(mine, opt::changesOf(mine));
+        expect(texturePreBlur(PC_TEX_BATTLE_TEXT) == (strcmp(text, "soft") ? PRE_BLUR_NEAREST : PRE_BLUR_SOFT) &&
+                   texturePreBlur(PC_TEX_BATTLE_HUD) == PRE_BLUR_BILINEAR && opt::changesOf(mine).empty(),
+               "that My setup gives Battle text Text's look");
+    }
+    mineBefore.empty() ? settingsUnset("preset_mine") : settingsSet("preset_mine", mineBefore.c_str());
+    for (const char* k : keys) settingsUnset(k);
+    textureAppearanceReload();
+    opt::undo = {};
 }
 
 #ifdef XG_UI_SEARCH_SHADER_PROBE
@@ -17970,6 +18183,7 @@ int main(int argc, char** argv) {
         checkLegendAndHelpBox();
         checkMouseOffPrompt();
         checkHotkeysPage();
+        checkHotkeysDescription();
         checkBoundMenuKeyHolds();
         checkScrollToBlockTarget();
         checkHelpSetup();

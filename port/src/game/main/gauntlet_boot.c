@@ -12,6 +12,7 @@
 #include "pc_gameplay.h"
 
 void decodeCharacterCodes(u16* codes, u8* out, u32 count);
+void decodeCharacterNames(void);
 int cardSaveBlockChecksumOk(const u8* block); /* card/savecheck.h uses the host C headers */
 void pcVersusRebuildGearStats(MenuContext_330* ctx, u8 gearId, u8 pilot);
 extern s16 battleScriptGameStateVars[20]; /* main (game_init.c clears 20; a save keeps the first 16) */
@@ -129,8 +130,14 @@ static int restoreSave(const u8* block, s32* playTime) {
     if (valid) {
         loadGearParts(&items, bundle);
         restoreSaveGameData(&save, &items);
-        if (playTime != NULL) *playTime = save.m0_summary.m0_playTime;
-        for (i = 0; i < 31; i++) pcGauntletDecodeName(gameState.m0_names[i], gameState.m0_names[i]);
+        if (playTime != NULL) {
+            *playTime = save.m0_summary.m0_playTime;
+            /* Continue reuses one buffer across names. Keep even the bytes
+             * after a short name's terminator identical in gameState. */
+            decodeCharacterNames();
+        } else {
+            for (i = 0; i < 31; i++) pcGauntletDecodeName(gameState.m0_names[i], gameState.m0_names[i]);
+        }
         __builtin_memcpy(battleScriptGameStateVars, gameState.m2324_battleScriptVars,
                          sizeof gameState.m2324_battleScriptVars);
         freeGearParts(&items);

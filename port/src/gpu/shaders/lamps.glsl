@@ -812,7 +812,7 @@ void lampShadow(ivec2 t) {
     if (b >= 0 && block[b + LAMP_SLOT + 1].w != 0.0)
         imageStore(tempA, t, fixtureTerms(t, b, g, block[b + LAMP_SLOT + 1]));
     if (b < 0 || code <= 0.0) {
-        imageStore(shadowImg, t, vec4(was.r, 0.0, was.b, 0.0));
+        imageStore(shadowImg, t, vec4(was.r, 0.0, was.b, was.a));
         imageStore(tempC, t, vec4(0.0, 0.0, 0.0, code));
         return;
     }
@@ -874,7 +874,7 @@ void lampShadow(ivec2 t) {
         }
     }
     lampS = clamp(lampS, 0.0, 1.0);
-    imageStore(shadowImg, t, vec4(was.r, lampS, was.b, 0.0));
+    imageStore(shadowImg, t, vec4(was.r, lampS, was.b, was.a));
 
     vec3 poolVal = vec3(0.0);
     if (block[b + LAMP_SLOT].z > 0.0 && (pc.flags & DEBUG) == 0) {

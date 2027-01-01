@@ -166,7 +166,7 @@ XG_LIGHT_GAIN                     developer number the light's gain
 XG_LIGHT_RANGE_GROUPS             developer flag   0: Keep contrast measures the picture with one compute group, as before (64 groups by default)
 XG_LLVM_BIN                       tool      path   android_symbolize.py: the folder of llvm-symbolizer and llvm-objcopy, before the newest NDK's
 XG_LOAD_ADDRESS                   developer int    the Android loader: a fixed address for the game library (hexadecimal, 0x optional); unset or 0: the system's choice
-XG_LOAD_SAVE                      developer text   [<vblank>:]<card>.<number> start from a save on card 1 or 2 at boot or once at the given vblank
+XG_LOAD_SAVE                      developer text   [<vblank>:]<card>.<number> start from a save on card 1 or 2 by title number or first block (b1 to b15)
 XG_LTO_CACHE                      tool      text   yield.sh: a test build's folder for what its links have optimised (relative: in the build)
 XG_MALIOC                         tool      path   check_mali_shaders.py: Arm's Mali Offline Compiler (malioc), before work/tools' copy
 XG_MENU_WIDE_LOG                  developer flag   the menu's parts on screen logged (wide-screen work)

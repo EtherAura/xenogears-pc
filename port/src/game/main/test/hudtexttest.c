@@ -44,7 +44,7 @@ void pcTextureTextPrim(void* ot, void* p) {
 
 static int wideCalls, wideDx, wideFlags;
 static int skipHiCalls, hostCalls, hostW, hostH, hostScale, hostClass, hostDx, preSampled;
-static u8 hostRgbaBuf[256 * PC_HUDTEXT_ROWS * 4];
+static u8 hostRgbaBuf[256 * (PC_HUDTEXT_ROWS + 2) * 4];
 static const u8* hostRgba;
 static void* hostPrim;
 void AddPrim(void* ot, void* p) {
@@ -65,7 +65,7 @@ void pcHostImagePrim(void* p, const void* rgba, int w, int h, int scale, int tex
     }
     hostW = w; hostH = h; hostScale = scale; hostClass = texClass; hostDx = dx;
 }
-int pcPreLookSampled(int kind) { return kind == PC_TEX_TEXT ? preSampled == 1 : kind == PC_TEX_BATTLE_HUD && preSampled == 2; }
+int pcPreLookSampled(int kind) { return kind == PC_TEX_TEXT ? preSampled == 1 : kind == PC_TEX_BATTLE_TEXT && preSampled == 2; }
 void pcWidePrim(void* p, int dx, unsigned int flags) {
     (void)p;
     wideCalls++;
@@ -245,20 +245,44 @@ static int hostImage(void) {
     skipHiCalls = hostCalls = 0;
     s32 n = pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 8, 10, 20, 40, PC_TEX_TEXT);
     CHECK(n > 0 && hostCalls == 1 && skipHiCalls == n);
-    CHECK(hostW == 12 && hostH == PC_HUDTEXT_ROWS && hostScale == 1 && hostClass == PC_TEX_TEXT && hostDx == 40);
+    /* the line's 12 x 13 pixels and a clear one on every side */
+    CHECK(hostW == 14 && hostH == PC_HUDTEXT_ROWS + 2 && hostScale == 1 && hostClass == PC_TEX_TEXT && hostDx == 40);
     CHECK(hostRgba != NULL);
-    /* (0,0) clear, (2,1) white body, (3,1) dark outline, (4,1) red body */
-    CHECK(hostRgba[3] == 0);
-    CHECK(hostRgba[(1 * hostW + 2) * 4 + 0] == 0xF8 && hostRgba[(1 * hostW + 2) * 4 + 3] == 0xFF);
-    CHECK(hostRgba[(1 * hostW + 3) * 4 + 0] == 0x08 && hostRgba[(1 * hostW + 3) * 4 + 3] == 0xFF);
-    CHECK(hostRgba[(1 * hostW + 4) * 4 + 0] == 0xF8 && hostRgba[(1 * hostW + 4) * 4 + 2] == 0x00 &&
-          hostRgba[(1 * hostW + 4) * 4 + 3] == 0xFF);
+    {
+        const POLY_F4* q = hostPrim;
+        CHECK(q->x0 == 9 && q->y0 == 19 && q->x3 == 9 + 14 && q->y3 == 19 + PC_HUDTEXT_ROWS + 2);
+    }
+    /* (2,1) white body, (3,1) dark outline, (4,1) red body; the rest clear */
+    CHECK(hostRgba[(2 * hostW + 3) * 4 + 0] == 0xF8 && hostRgba[(2 * hostW + 3) * 4 + 3] == 0xFF);
+    CHECK(hostRgba[(2 * hostW + 4) * 4 + 0] == 0x08 && hostRgba[(2 * hostW + 4) * 4 + 3] == 0xFF);
+    CHECK(hostRgba[(2 * hostW + 5) * 4 + 0] == 0xF8 && hostRgba[(2 * hostW + 5) * 4 + 2] == 0x00 &&
+          hostRgba[(2 * hostW + 5) * 4 + 3] == 0xFF);
+    {
+        int filled = 0;
+        for (int i = 0; i < hostW * hostH; i++) filled += hostRgba[i * 4 + 3] != 0;
+        CHECK(filled == 3);
+    }
+
+    /* letters on every side of the line: none of them on the image's edge */
+    for (s32 i = 0; i < PC_HUDTEXT_ROWS; i++) {
+        put(image, PC_HUDTEXT_STRIDE, 0, i, 1);
+        put(image, PC_HUDTEXT_STRIDE, 11, i, 1);
+    }
+    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 8, 10, 20, 40, PC_TEX_TEXT) > 0);
+    for (int y = 0; y < hostH; y++) {
+        for (int x = 0; x < hostW; x++) {
+            int side = x == 0 || y == 0 || x == hostW - 1 || y == hostH - 1;
+            if (side) CHECK(hostRgba[(y * hostW + x) * 4 + 3] == 0);
+            else if (x == 1 || x == hostW - 2) CHECK(hostRgba[(y * hostW + x) * 4 + 3] == 0xFF);
+        }
+    }
+    n = pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 8, 10, 20, 40, PC_TEX_TEXT);
     preSampled = 2;
     hostCalls = skipHiCalls = 0;
     CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 8, 10, 20, 40, PC_TEX_TEXT) == n);
     CHECK(hostCalls == 0 && skipHiCalls == 0);
-    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 8, 10, 20, 40, PC_TEX_BATTLE_HUD) == n);
-    CHECK(hostCalls == 1 && skipHiCalls == n && hostClass == PC_TEX_BATTLE_HUD);
+    CHECK(pcHudTextDraw(ot, tiles, 0, MAX, image, PC_HUDTEXT_STRIDE, 8, 10, 20, 40, PC_TEX_BATTLE_TEXT) == n);
+    CHECK(hostCalls == 1 && skipHiCalls == n && hostClass == PC_TEX_BATTLE_TEXT);
     preSampled = 0;
     return 0;
 }

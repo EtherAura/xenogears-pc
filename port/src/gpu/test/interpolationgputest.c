@@ -1665,6 +1665,55 @@ static int fullPackReplay(void) {
     return 0;
 }
 
+/* A box of the scene, x pixels in, and a line of text as wide as a texture page, always in the same place. */
+static void lineFrame(int x) {
+    static POLY_F4 box;
+    DRAWENV env; SetDefDrawEnv(&env, 0, 0, 320, 224); env.tpage = GetTPage(0, 0, 640, 0); PutDrawEnv(&env);
+    pcInterpolationFrameBegin(8, 0, 0, 320, 224);
+    RECT rect = {0, 0, 320, 224}; ClearImage(&rect, 0, 0, 0);
+    SetPolyF4(&box); setRGB0(&box, 248, 0, 0);
+    box.x0 = box.x2 = x; box.x1 = box.x3 = x + 20;
+    box.y0 = box.y1 = 40; box.y2 = box.y3 = 60;
+    pcInterpolationObject(&owner, &box); pcInterpolationModel(&box); pcInterpolationPrim(&box);
+    DrawPrim(&box); pcInterpolationObject(NULL, NULL);
+    SPRT line; SetSprt(&line); SetShadeTex(&line, 1);
+    line.x0 = 30; line.y0 = 80; line.u0 = line.v0 = 0; line.w = 256; line.h = 13; line.clut = GetClut(960, 480);
+    pcTextureClass(&line, PC_TEX_TEXT); DrawPrim(&line);
+    pcInterpolationFrameEnd(); interpolationPacketsDone();
+}
+
+/* A blurred line's picture has clear texels round it, so it is wider than a texture page: the scene still gets pictures
+ * between two frames, with the line in them as it is in the frames. */
+static int wideLineReplay(void) {
+    interpolationSetEnabled(1);
+    display.y = 0;
+    base += 1000;
+    uint16_t letters[13 * 64], palette[16] = {0, 31, 0x7fff};
+    for (int i = 0; i < 13 * 64; ++i) letters[i] = i % 3 ? 0x1021 : 0x2101;
+    RECT image = {640, 0, 64, 13}, paletteRect = {960, 480, 16, 1};
+    LoadImage(&image, (u32*)letters);
+    LoadImage(&paletteRect, (u32*)palette);
+    textureSetPreBlur(PC_TEX_TEXT, PRE_BLUR_BILINEAR);
+    const size_t row = (size_t)pictureW * 3, line = (size_t)(79 * 4) * row, rows = 15 * 4;
+    lineFrame(20); lineFrame(20); CHECK(shot(100));
+    uint8_t* shown = malloc(rows * row); CHECK(shown);
+    memcpy(shown, picture + line, rows * row);
+    CHECK(shown[6 * 4 * row + 40 * 4 * 3] || shown[6 * 4 * row + 41 * 4 * 3]);
+    lineFrame(30); CHECK(shot(102));
+    int before, after, wide = 0; double alpha;
+    const InterpFrame* f = interpolationPicture(&display, base + 103, &before, &after, &alpha);
+    CHECK(f && alpha == .5);
+    for (int i = 0; i < f->drawCount; ++i) wide += f->vertices[f->draws[i].first].sample[2] == (260u | 17u << 16);
+    CHECK(wide == 1);
+    CHECK(shot(103));
+    CHECK(picture[(size_t)(50 * 4) * row + 43 * 4 * 3] > 240 && !picture[(size_t)(50 * 4) * row + 22 * 4 * 3]);
+    CHECK(!memcmp(shown, picture + line, rows * row));
+    free(shown);
+    textureSetPreBlur(PC_TEX_TEXT, PRE_BLUR_NEAREST);
+    interpolationSetEnabled(0);
+    return 0;
+}
+
 /* What the scene's effects keep in the room lies, in the picture between two frames, where a frame drawn there has
  * it: the clouds' and the leaves' shadows (and their drift), the glints on the open sea round it, the light the sea
  * throws on a hull, the light shafts, the firelight's rhythm, the ambient particles and the footstep dust. The eye
@@ -2619,6 +2668,7 @@ int main(int argc, char** argv) {
     if (!failed) failed = sceneMsaaReplay();
     if (!failed) failed = sceneAnisoReplay();
     if (!failed) failed = fullPackReplay();
+    if (!failed) failed = wideLineReplay();
     if (!failed) failed = roomBetween(w);
     if (!failed) failed = stillScene(w);
     free(picture); gpuShutdown(); SDL_DestroyWindow(w); SDL_Quit();

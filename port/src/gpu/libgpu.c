@@ -927,11 +927,11 @@ static void walk(const OTag* p, const void* uiTag) {
                 traceWords((const uint32_t*)(p + 1), len);
             }
             /* pcWidePrim's treatment of this packet, for its wide copy. */
-            gp0SetPacket(wp);
+            gp0SetPacket(wp, p);
             interpolationPacket(p);
             gp0Write((const uint32_t*)(p + 1), len);
             if (wp != NULL) {
-                gp0SetPacket(NULL);
+                gp0SetPacket(NULL, NULL);
             }
         }
         if (isEnd(tag)) {
@@ -1044,12 +1044,12 @@ void DrawPrim(void* p) {
         traceWords((const uint32_t*)((OTag*)p + 1), ((P_TAG*)p)->len);
         fputc('\n', traceFile);
     }
-    gp0SetPacket(wp);
+    gp0SetPacket(wp, NULL);
     interpolationPacket(p);
     gp0Write((const uint32_t*)((OTag*)p + 1), ((P_TAG*)p)->len);
     interpolationPacket(NULL);
     if (wp != NULL) {
-        gp0SetPacket(NULL);
+        gp0SetPacket(NULL, NULL);
     }
     queued('P');
 }

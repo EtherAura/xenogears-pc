@@ -34,6 +34,8 @@ void interpolationDraw(const HiVertex* vertices, int count, int texClass,
  * palette of `palette`) in place of a lookup, one face per actor. */
 void interpolationPoseDraw(const HiVertex* vertices, int count, int wide, int shiftX, int shiftY,
                            const DecodedTexture* palette, const TextureSample* sample);
+/* A sample's most texels each way: a texture page, and the clear ones a line of text has round it (gp0.c RUN_MARGIN). */
+#define INTERP_SAMPLE_SIDE 260
 /* Same as interpolationPoseDraw for an explicit texture class (e.g. host RGBA HUD/portrait). */
 void interpolationSampleDraw(const HiVertex* vertices, int count, int texClass, int wide, int shiftX, int shiftY,
                              const DecodedTexture* palette, const TextureSample* sample);

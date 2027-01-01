@@ -39,6 +39,28 @@ static void viewParams(SceneParams* p, int room, int focus, int shift) {
     sceneParams(p);
 }
 
+static int fieldShadowContact(void) {
+    int shadows = sceneShadows();
+    SceneParams p;
+    sceneSetShadows(2);
+    pcSceneFigure(0, 0, 100);
+    viewParams(&p, 17, 100, 0);
+    CHECK(p.light.fieldContact > 0 && p.light.fieldContact < 18);
+    sceneHideEffects(1);
+    CHECK(sceneFieldContact() == 0);
+    sceneHideEffects(0);
+    pcScenePlace(PC_SCENE_BATTLE);
+    pcSceneFigure(0, 0, 100);
+    viewParams(&p, 0x10000, 100, 0);
+    CHECK(p.light.fieldContact == 0);
+    sceneSetShadows(0);
+    pcSceneFigure(0, 0, 100);
+    viewParams(&p, 17, 100, 0);
+    CHECK(p.light.fieldContact == 0);
+    sceneSetShadows(shadows);
+    return 0;
+}
+
 static void battleView(SceneParams* p, uint32_t vb, unsigned subjects, const int depth[11], int camera) {
     testVblank = vb;
     pcSceneBattleFocus(subjects, depth);
@@ -1699,6 +1721,7 @@ int main(void) {
     testSetEnv("XG_SCALE", "fit");
     testSetEnv("XG_PRESENT_FILTER", "nearest");
     CHECK(photoMeasures() == 0);
+    CHECK(fieldShadowContact() == 0);
     CHECK(battleFocus() == 0);
     CHECK(battleReach() == 0);
     CHECK(triedEffects() == 0);

@@ -569,6 +569,7 @@ typedef struct {
     float sun[3];  /* towards the room's sun, in view space */
     int figures;   /* the actors' ground points (view space) the characters' shadows start from */
     float figure[SCENE_FIGURES][3];
+    float fieldContact; /* soft contact radius in view units, zero retains the original oval */
     /* Fog: the most of a pixel's colour the haze takes, and how quickly it
      * thickens past the focus (0: no fog). The colour grade's amount (0: none). */
     float fogMost, fogDensity, grade;
@@ -709,6 +710,7 @@ void hiresPreModifierChanged(int rasterChanged);
 const float* sceneUp(void);
 /* The field number for reflection texture matching, or -1 when disabled or outside a field. */
 int sceneReflectionField(void);
+float sceneFieldContact(void);
 /* Whether the scene being drawn is a battle (PC_SCENE_BATTLE). */
 int sceneIsBattle(void);
 /* A visible additive battle sprite in coordinates before the drawing offset. */
@@ -825,9 +827,11 @@ void gp0VramChanging(VRect r);
 void gp0ClearImage(int x, int y, int w, int h, uint32_t rgb);
 /* Fill a rectangle inside VRAM on the device (the CPU copy is the caller's). */
 void gp0Fill(VRect r, uint32_t rgb);
-/* The packet being fed (pcWidePrim's treatment, or NULL), for the wide copy. */
+/* The packet being fed: pcWidePrim's treatment of it (or NULL), for the wide
+ * copy, and its tag in the ordering table being drawn (NULL: DrawPrim's), for
+ * the letters after a letter (gp0.c textRunAt). */
 struct WidePacket;
-void gp0SetPacket(const struct WidePacket* p);
+void gp0SetPacket(const struct WidePacket* p, const void* tag);
 void gp0SceneRaster(int enabled);
 void gp0ProbeVBlank(uint32_t vblank);
 /* Fill a rectangle of the wide target. */

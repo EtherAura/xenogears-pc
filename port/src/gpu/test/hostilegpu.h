@@ -320,6 +320,7 @@ void sceneWalkEnd(void) {}
 int sceneMetalSheen(void) { return 0; }
 int sceneWaterGlints(void) { return 0; }
 int sceneReflectionField(void) { return -1; }
+float sceneFieldContact(void) { return 0; }
 const float* sceneUp(void) { return NULL; }
 int sceneLampHalos(void) { return 0; }
 int sceneLampShadows(void) { return 0; }

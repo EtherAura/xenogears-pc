@@ -78,24 +78,17 @@ void portRequestSoftReset(void); /* options.c: the game's checkSoftReboot does t
 namespace menu {
 
 const char* const sectionNames[SECTION_COUNT] = {
-    N_("Display"),       N_("Effects"),      N_("Audio"),   N_("Controls"), N_("Camera"),
-    N_("Hotkeys"),       N_("Gameplay"),     N_("Battles"), N_("Language & text"), N_("Packs"),
-    N_("Memory cards"),  N_("Save states"),  N_("System"),  N_("Extras"),   N_("Search"),
-    N_("Presets")};
-// What each is for, below the preview beside the list (drawPreview): true in Simple settings too.
+    N_("Display"), N_("Audio"),  N_("Controls"), N_("Gameplay"), N_("Language & text"), N_("Packs"),
+    N_("Saves"),   N_("System"), N_("Extras"),   N_("Search"),   N_("Presets")};
+// What each is for, in the description beside the list (drawPreview).
 const char* const listLines[SECTION_COUNT] = {
-    N_("The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art and movies."),
-    N_("Depth of field, light, shadows, fog and colour for the scene. Enhanced engine only."),
+    N_("Picture, shaders, HDR, redrawn art, movies and HD-2D effects."),
     N_("Volume, headphone sound and the Japanese voices."),
-    N_("Controller, button and key bindings, vibration, mouse, and a touch pad on touchscreens."),
-    N_("Free camera, battle camera, first-person view and the camera stick."),
-    N_("The keys and buttons that work in this menu and in the game."),
-    N_("Speed, 60 Hz and motion smoothing, and fixes to the original game."),
-    N_("Difficulty, encounters, EXP and gold, help in battle, and cheats."),
+    N_("Controller, keyboard, hotkeys, vibration, mouse, touch pad and camera."),
+    N_("Speed, motion smoothing, fixes, difficulty, battles and cheats."),
     N_("Menu and game language, translations, text speed and subtitles."),
     N_("Folders of replacement art: textures, HUD, portraits, sprites, letters and movies."),
-    N_("The game's own saves: two cards, their backups, saves to import or export, and the save folder."),
-    N_("Save or load the game anywhere: 30 slots with pictures, and an undo."),
+    N_("Save states, rewind, memory cards and the save folder."),
 #ifdef XG_UPDATER
     N_("Engine, updates, this menu's size, discs and BIOS, version information."),
 #else
@@ -483,18 +476,27 @@ void runStep(Step& s) {
             }
             return;
         }
-        // A section by (the start of) its English name; earlier names too:
-        // saves, cards (Memory cards), states (Save states), text (Language & text), about (System).
+        // A section by the start of its English name, or an older script's destination.
+        auto named = [&](const char* name) { return SDL_strcasecmp(s.arg, name) == 0; };
+        if (named("cards") || named("memory cards")) {
+            opt::clearSubmenu(st.section);
+            opt::jumpToCards();
+            return;
+        }
         for (int i = 0; i < SECTION_COUNT; i++) {
-            if (SDL_strncasecmp(s.arg, sectionNames[i], strlen(s.arg)) == 0 ||
-                (i == CARDS && (SDL_strcasecmp(s.arg, "cards") == 0 || SDL_strcasecmp(s.arg, "saves") == 0 ||
-                                SDL_strcasecmp(s.arg, "memory cards") == 0)) ||
-                (i == STATES && (SDL_strcasecmp(s.arg, "states") == 0 || SDL_strcasecmp(s.arg, "save states") == 0)) ||
-                (i == LANGUAGE && SDL_strcasecmp(s.arg, "text") == 0) ||
-                (i == SYSTEM && SDL_strcasecmp(s.arg, "about") == 0)) {
+            const char* category = nullptr;
+            if (i == DISPLAY && named("effects")) category = "Effects";
+            if (i == CONTROLS && named("camera")) category = NC_("camera", "View");
+            if (i == CONTROLS && named("hotkeys")) category = "Hotkeys";
+            if (i == GAMEPLAY && named("battles")) category = "Difficulty";
+            if (category || SDL_strncasecmp(s.arg, sectionNames[i], strlen(s.arg)) == 0 ||
+                (i == SAVES && (named("states") || named("save states"))) ||
+                (i == LANGUAGE && named("text")) || (i == SYSTEM && named("about"))) {
                 opt::clearSubmenu(st.section);
                 st.section = i;
-                st.enterContent = true; /* opened, the cursor on its first control */
+                opt::clearSubmenu(i);
+                if (category) opt::openCategory(i, category);
+                st.enterContent = true;
                 st.opened = true;
                 break;
             }
@@ -1181,7 +1183,7 @@ ImVector<float> groupTops; // screen y of each group heading's block (markGroupB
 SettingsPaging settingsPaging;
 
 bool settingsPageKeys() {
-    return st.section != EXTRAS && st.section != PRESETS && st.section != STATES && st.section != SEARCH;
+    return st.section != EXTRAS && st.section != PRESETS && st.section != SAVES && st.section != SEARCH;
 }
 
 bool settingsPagingAllowed() {
@@ -1423,9 +1425,8 @@ Layout layout(int totalEntries) {
         }
         floorY = std::max(floorY, 0.0f);
     }
-    // Up to 580 x 340 game pixels. Root shows the commands' arc and, beside it, what is in the
-    // section under the cursor (drawPreview; user the arc alone until then);
-    // entering any section or submenu switches to a full-width screen.
+    // Up to 580 x 340 game pixels. The section list leaves room for its description.
+    // Entering any section or submenu switches to a full-width screen.
     const float fs = skin::fontScale();
     const int footH = std::max(17, (int)ceilf(13.0f * fs) + 4), edge = 8, gap = 8;
     const int arcReserve = std::max(24, (int)ceilf(13.0f * fs) + 11);
@@ -1678,17 +1679,12 @@ void settingsClickRestore(ImGuiWindow* content) {
 // function below over the same pieces: the commands' arc, or a page's pane across the panel
 // with its header bar and scroll bar, the help box under it, the message boxes and the legend.
 
-// The commands' arc in a running game: the two sections used while playing first (Save states,
-// Memory cards), then the others as the enum has them. Before a game (the setup screen's
-// Settings) the enum's own order: there is nothing to save or load yet.
+// During play, put Saves first. Before a game, keep the enum order.
 void arcOrder(bool game, int* order) {
     int n = 0;
-    if (game) {
-        order[n++] = STATES;
-        order[n++] = CARDS;
-    }
+    if (game) order[n++] = SAVES;
     for (int i = 0; i < SECTION_COUNT; i++) {
-        if (!game || (i != STATES && i != CARDS)) order[n++] = i;
+        if (!game || i != SAVES) order[n++] = i;
     }
 }
 
@@ -2013,7 +2009,7 @@ void noPane() {
     st.currentBlockTall = false;
 }
 
-// The left edge of the preview's boxes: clear of every name wherever the list's scrolling can put it, so
+// The left edge of the description: clear of every name wherever the list's scrolling can put it, so
 // that it moves neither with the cursor nor with the list (the balls and the arrows reach less far).
 template <typename Name> float previewLeft(const Arc& arc, const Layout& L, Name name) {
     const int vis = std::min(arc.entries, L.visibleCommands), maxTop = arc.entries - vis;
@@ -2027,17 +2023,13 @@ template <typename Name> float previewLeft(const Arc& arc, const Layout& L, Name
     return right + 18 * L.u;
 }
 
-std::string cutText(const char* text, float room); // below, as the next two
-void previewBox(ImDrawList* dl, const ImRect& box, float u, const char* name, const SectionPreview& shown);
+std::string cutText(const char* text, float room); // below
 bool readingFrame();
 
-// Beside the commands' arc, only to look at: the cursor never goes to it. For the section under the
-// cursor, a box where its page's will be with what is in it (previewBox), and what it is for in the
-// help box below; for a command the help box alone, with what it does. Sets helpText; returns the help
-// box's place, an empty one with Preview pane off (menuPreview) or no room beside the arc: nothing is
-// drawn, no page is read for it, and Select still opens the full page of the help.
+// The description is all the list draws beside its commands. Select or H opens the full help
+// even with Preview pane off or too little room for the description.
 template <typename Name>
-ImRect drawPreview(const Arc& arc, const Layout& L, ImDrawList* dl, Name name) {
+ImRect drawPreview(const Arc& arc, const Layout& L, Name name) {
     const float u = L.u;
     if (st.previewEntry < arc.sections || st.previewEntry >= arc.entries) st.previewEntry = arc.place[st.section];
     const int at = st.previewEntry;
@@ -2056,8 +2048,6 @@ ImRect drawPreview(const Arc& arc, const Layout& L, ImDrawList* dl, Name name) {
     }
     const float left = previewLeft(arc, L, name);
     if (!menuPreview() || L.sheet.Max.x - left < 120 * u) return ImRect();
-    if (at < arc.sections)
-        previewBox(dl, ImRect(left, L.sheet.Min.y, L.sheet.Max.x, L.sheet.Max.y), u, name(at), sectionPreview(arc.order[at]));
     const float helpL = std::max(left, L.help.Min.x);
     const float helpR = L.help.Max.x;
     if (helpR - helpL >= 100.0f * u) return ImRect(helpL, L.help.Min.y, helpR, L.help.Max.y);
@@ -2683,8 +2673,7 @@ void drawSettingsScreen() {
     searchKeys();
     int commandFocus = arcCursor(arc, pad, leavePage);
 
-    // The commands' arc shows when the menu opens, with what is in the section under its cursor
-    // beside it (drawPreview); a section or one of its submenus is a full-width screen instead.
+    // The list shows a description beside it. A section or submenu uses the full width.
     const bool showPane = st.opened || opt::inSubmenu(st.section);
     Layout L = layout(arc.entries);
     st.pane = L.sheet;
@@ -2715,7 +2704,7 @@ void drawSettingsScreen() {
             }
         };
         drawArc(arc, L, dl, commandFocus, name, command, leavePage);
-        help = drawPreview(arc, L, dl, name);
+        help = drawPreview(arc, L, name);
         title = name(st.previewEntry);
         if (st.previewEntry < arc.sections) section = arc.order[st.previewEntry];
     }
@@ -3521,7 +3510,7 @@ int searchTestMenuFrame(SDL_Window* window) {
     if (!st.open) {
         // Start at the running game's settings arc, after the opening animation.
         st.open = true;
-        st.section = STATES;
+        st.section = SAVES;
         st.shownSection = -1;
         st.arrowEntry = -1;
         st.focusSections = true;
@@ -3722,8 +3711,7 @@ std::string cutText(const char* text, float room) {
 }
 
 // The lines of a box as drawn between x0 and x1 (drawLine): a name whole, on more lines where it is too
-// long for one, its value beside the last, or under it without room there. That is room for all of it
-// (whole), else for the number of "2 changed": the rest is cut. What is indented stands a letter in.
+// long for one, its value beside the last, or under it without room there. What is indented stands a letter in.
 float lineLeft(const PreviewLine& line, float x0) {
     return line.indent ? x0 + 12 * skin::unit() : x0;
 }
@@ -3732,14 +3720,13 @@ float valueRoom(const PreviewLine& line, float x0, float x1) {
     return x1 - lineLeft(line, x0) - ImGui::CalcTextSize(line.name.c_str()).x - 8 * skin::unit();
 }
 
-std::vector<PreviewLine> drawnLines(const std::vector<PreviewLine>& lines, float x0, float x1, bool whole) {
+std::vector<PreviewLine> drawnLines(const std::vector<PreviewLine>& lines, float x0, float x1) {
     std::vector<PreviewLine> rows;
     for (const PreviewLine& line : lines) {
         textEachLine(line.name.c_str(), line.name.c_str() + line.name.size(), lineCut(x1 - lineLeft(line, x0)),
                      [&](const char* a, const char* b) { rows.push_back({std::string(a, b), "", false, 0, line.indent}); });
         rows.back() = {rows.back().name, line.value, line.changed, line.count, line.indent};
-        const std::string least = whole ? line.value : line.count > 0 ? std::to_string(line.count) : "";
-        if (least.empty() || ImGui::CalcTextSize(least.c_str()).x <= valueRoom(rows.back(), x0, x1)) continue;
+        if (line.value.empty() || ImGui::CalcTextSize(line.value.c_str()).x <= valueRoom(rows.back(), x0, x1)) continue;
         rows.back().value.clear();
         rows.push_back({"", line.value, line.changed, line.count});
     }
@@ -3755,28 +3742,6 @@ void drawLine(ImDrawList* dl, const PreviewLine& line, float x0, float x1, float
     if (line.count > 0 && value != line.value) value = std::to_string(line.count);
     dl->AddText(ImVec2(x1 - ImGui::CalcTextSize(value.c_str()).x, y), ImGui::GetColorU32(ImGuiCol_Text), value.c_str());
     skin::popOptionText();
-}
-
-// The preview's box: the section's name and how many of its settings differ from their defaults, then
-// what is in it (menu.h SectionPreview), as many lines as fit.
-void previewBox(ImDrawList* dl, const ImRect& box, float u, const char* name, const SectionPreview& shown) {
-    skin::box(dl, box.Min, box.Max);
-    char count[64] = "";
-    if (shown.changed > 0) snprintf(count, sizeof count, tr("%d changed"), shown.changed);
-    std::vector<PreviewLine> lines{{name, count, true, shown.changed}};
-    lines.insert(lines.end(), shown.lines.begin(), shown.lines.end());
-    const float x0 = box.Min.x + 16 * u, x1 = box.Max.x - 12 * u, pitch = skin::rowHeight();
-    std::vector<PreviewLine> rows = drawnLines(lines, x0, x1, false);
-    const size_t fit = (size_t)fmaxf(1.0f, floorf((box.GetHeight() - (kListTop + 2) * u) / pitch));
-    if (rows.size() > fit) {
-        rows.resize(fit);
-        rows.back() = {"...", ""};
-    }
-    float y = box.Min.y + kListTop * u;
-    for (const PreviewLine& row : rows) {
-        drawLine(dl, row, x0, x1, y);
-        y += pitch;
-    }
 }
 
 // The full page of the help (helpBox opens it): all there is to say of what the cursor is on, in one box from
@@ -3812,7 +3777,7 @@ bool readingFrame() {
 
     const float headH = std::max(16.0f * u, pitch), top = box.Min.y + headH + kListTop * u;
     const float x0 = box.Min.x + kListText * u, x1 = box.Max.x - 12 * u;
-    const std::vector<PreviewLine> rows = drawnLines(page.lines, x0, x1, true);
+    const std::vector<PreviewLine> rows = drawnLines(page.lines, x0, x1);
     const int fit = std::max(1, (int)((box.Max.y - kListTop * u - top) / pitch)); // whole rows, as the game's lists
     ImGui::SetCursorScreenPos(ImVec2(box.Min.x + 12 * u, top));
     ImGui::SetNextWindowContentSize(ImVec2(0, rows.size() * pitch));
@@ -3917,6 +3882,10 @@ void followCursor() {
     st.lastContentNav = 0;
 }
 
+void scrollAtOnce() {
+    smooth.snap = true;
+}
+
 float scale() {
     return st.unit > 0 ? st.unit : 1.0f;
 }
@@ -3937,10 +3906,16 @@ std::string OptionHelp::finish() {
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMousePosValid() &&
         (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
         y = io.MousePos.y;
+    } else if (window->DC.NavLayersActiveMaskNext == 0) {
+        // Nothing on the page takes the cursor (Controls > Hotkeys), which may still be on the last
+        // page's control: the row this one has scrolled to.
+        if (window->Scroll.y != pageScroll)
+            y = window->Scroll.y > 0 ? window->InnerRect.GetCenter().y : window->InnerRect.Min.y;
     } else if (g.NavWindow && g.NavId && g.NavCursorVisible &&
                ImGui::IsWindowChildOf(g.NavWindow, window, false, false)) {
         y = ImGui::WindowRectRelToAbs(g.NavWindow, g.NavWindow->NavRectRel[g.NavLayer]).GetCenter().y;
     }
+    pageScroll = window->Scroll.y;
     if (y != -FLT_MAX) {
         selected = 0;
         while (selected + 1 < rows.size() && rows[selected + 1].y <= y) ++selected;
@@ -4116,7 +4091,11 @@ ImGuiID descScrollActiveId() {
 }
 
 bool lookAvailable() {
-    return st.open && !st.setup && !st.preGameSettings && !st.backlog && !st.second && !st.ask;
+    return gameRunning() && !st.backlog && !st.second && !st.ask;
+}
+
+bool gameRunning() {
+    return st.open && !st.setup && !st.preGameSettings;
 }
 
 bool takeDebugMenuReturn() {
@@ -4205,7 +4184,7 @@ bool menuPreview() {
     static bool described;
     if (!described) {
         described = true;
-        settingsDescribe("menu_preview", "menu_preview: 1 (default) shows what is in a section beside the F1 menu's "
+        settingsDescribe("menu_preview", "menu_preview: 1 (default) shows the description beside the F1 menu's "
                                          "section list; 0 leaves the list alone");
     }
     return settingsBool("menu_preview", 1) != 0;
@@ -4244,7 +4223,7 @@ void openPreGameSettings() {
 }
 
 void hint(const char* fmt, ...) {
-    if (opt::previewing()) return; // (the section list's pass over a page: opt::previewPage)
+    if (opt::previewing()) return; // (full help for a section: opt::previewPage)
     va_list ap;
     va_start(ap, fmt);
     char text[4096];

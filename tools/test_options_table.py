@@ -63,7 +63,7 @@ Checks:
   TV colour  Display indexes the nine rows under a root heading in Advanced; Simple shows TV colour
              and Television only. Search jumps to and focuses each row. The prior layout fails the new route
              checks while neighboring rows keep their membership and routes.
-  Battles  The enemy stats and the rewards appear directly in Difficulty and in Encounters and
+  Gameplay  The enemy stats and the rewards appear directly in Difficulty and in Encounters and
            rewards in Advanced. Search focuses all twelve rows, including the resets. Simple shows
            Random EXP and gold only.
            A compiled prior layout checks membership, order and sensitivity to the extra submenu.
@@ -498,7 +498,7 @@ bool selectable(const char* label, bool selected, ImGuiSelectableFlags, ImVec2) 
     if (cardDefaultProbe && strstr(label, "-SAVE-"))
         cardSaveRows.push_back(std::string(label) + ":" + (selected ? "1" : "0"));
     if (clickCardControl(label)) return true;
-    if (label != std::string(menu::sectionNames[menu::CAMERA]) + " > Camera stick") return false;
+    if (label != std::string(menu::sectionNames[menu::CONTROLS]) + " > Camera stick") return false;
     ++cameraHeadingOffers;
     return clickCameraHeading;
 }
@@ -705,6 +705,7 @@ std::string packFolder(const char*) { return {}; }
 std::string packFieldFolder(const char*) { return {}; }
 // (Of menu.cpp, not linked either: its own text, for a stub returns 0 here too, and Second language names its keys.)
 @CONTROL_KEYS@
+@SECTION_DATA@
 #ifdef MODE_PROBE
 void textLines(const char* text) {
     if (reportPanes) printf("pane_text\t%s\n", text);
@@ -1053,7 +1054,6 @@ static int drawEveryCategory(int section) {
     return rows;
 }
 namespace menu {
-@SECTION_DATA@
 SDL_Window* window() { return presentWindow(); }
 }
 
@@ -1094,8 +1094,8 @@ static int hotkeysProbe() {
         nativePad = layout == 2;
         havePad = layout < 2;
         hotkeyCells.clear();
-        menu::opt::sectionSubmenu[menu::HOTKEYS] = "This menu"; // (its category)
-        menu::hotkeysSection();
+        menu::opt::sectionSubmenu[menu::CONTROLS] = "Hotkeys"; // (the category)
+        menu::controlsSection();
         for (size_t i = 1; i < hotkeyCells.size(); i += 2) {
             const auto& action = hotkeyCells[i];
             if (!std::count(std::begin(actions), std::end(actions), action)) continue;
@@ -1442,7 +1442,7 @@ static int searchRecoveryProbe() {
         finishPage(-FLT_MAX, false);
         int section = -1;
         const bool pending = takeJump(&section);
-        printf("\t%d\t%d\n", pending, section == CAMERA);
+        printf("\t%d\t%d\n", pending, section == CONTROLS);
     };
 
     opened(false);
@@ -1497,7 +1497,7 @@ static void cameraHeadingProbe() {
     recordRowFocus = true;
     if (pending) drawSection(section);
     recordRowFocus = false;
-    printf("camera_heading\t%d\t%d\t%d\n", broadMatches, matches, pending && section == CAMERA);
+    printf("camera_heading\t%d\t%d\t%d\n", broadMatches, matches, pending && section == CONTROLS);
 }
 
 static void retainedPanes() {
@@ -1506,7 +1506,7 @@ static void retainedPanes() {
         setup.noDisc = strcmp(context, "no disc") == 0;
         statesAvailable = strcmp(context, "running") == 0;
         cardInUse = strcmp(context, "restricted") == 0;
-        for (int section : {STATES, CARDS, EXTRAS}) {
+        for (int section : {SAVES, EXTRAS}) {
             opt::rowsNow.clear();
             extrasFallbackCalls = 0;
             printf("pane\t%s\t%s\n", context, sectionNames[section]);
@@ -1536,7 +1536,7 @@ static int cardImagePathProbe() {
         cardClick = click;
         cardText.clear();
         opt::rowsNow.clear();
-        drawSection(CARDS);
+        drawSection(SAVES);
         printf("card_image_frame\t%s\t%d", phase, cardClick == nullptr);
         for (const auto& value : cardText) printf("\t%s", value.c_str());
         printf("\n");
@@ -1549,15 +1549,16 @@ static int cardImagePathProbe() {
 
 static int cardImageSearchProbe(char** words) {
     using namespace menu;
+    SearchWindow window; // (a page opened by Search looks at it for a few frames more)
     seedCardProbe();
     // Build the index on Slot 1, then change slots through Card in with the menu still open.
-    sectionSearchProbe(CARDS, "", "initial", 2, words);
+    sectionSearchProbe(SAVES, "", "initial", 2, words);
     for (const char* slot : {"Slot 2", "Slot 1"}) {
         cardClick = slot;
         opt::rowsNow.clear();
-        drawSection(CARDS);
+        drawSection(SAVES);
         printf("card_switch\t%s\t%d\t%d\n", slot, cardClick == nullptr, cardSlot);
-        sectionSearchProbe(CARDS, "", slot, 2, words);
+        sectionSearchProbe(SAVES, "", slot, 2, words);
     }
     return 0;
 }
@@ -1570,7 +1571,7 @@ static void cardRestoreProbe(CardRestoreCase kind) {
     auto frame = [](const char* phase, const char* click) {
         cardClick = click;
         opt::rowsNow.clear();
-        drawSection(CARDS);
+        drawSection(SAVES);
         printf("card_frame\t%s\t%d\t%d\t%zu\n", phase, cardClick == nullptr,
                restorePopup, restoreCalls.size());
         cardClick = nullptr;
@@ -1618,7 +1619,7 @@ static void cardRestoreSwitchProbe() {
     auto frame = [](const char* phase, const char* click) {
         cardClick = click;
         opt::rowsNow.clear();
-        drawSection(CARDS);
+        drawSection(SAVES);
         printf("card_switch_frame\t%s\t%d\t%d\t%zu\t%d\t%d\n", phase, cardClick == nullptr,
                restorePopup, restoreCalls.size(), cardSlot, restoreSlot);
         cardClick = nullptr;
@@ -1648,7 +1649,7 @@ static void cardRestoreOutcomeProbe(bool succeeds, bool inSearch = false) {
         cardClick = click;
         cardText.clear();
         opt::rowsNow.clear();
-        drawSection(searchInput ? SEARCH : CARDS);
+        drawSection(searchInput ? SEARCH : SAVES);
         int okShown = 0, failShown = 0;
         for (const auto& text : cardText) {
             okShown += text == "Synthetic restore";
@@ -1711,7 +1712,7 @@ static int cardImportProbe() {
         cardClick = label;
         cardText.clear();
         opt::rowsNow.clear();
-        drawSection(CARDS);
+        drawSection(SAVES);
         printf("card_import\tclick\t%s\t%d\t%d\n", label, cardClick == nullptr, cardSlot);
         cardClick = nullptr;
     };
@@ -1739,7 +1740,7 @@ static int cardDefaultPickProbe() {
         cardClick = click;
         cardSaveRows.clear();
         opt::rowsNow.clear();
-        drawSection(CARDS);
+        drawSection(SAVES);
         printf("card_default_frame\t%s\t%d\t%zu\t%zu", phase, cardClick == nullptr,
                cardSetCalls.size(), cardExportCalls.size());
         for (const auto& row : cardSaveRows) printf("\t%s", row.c_str());
@@ -1765,7 +1766,7 @@ static int cardSlotExportProbe() {
     auto frame = [](const char* phase, const char* click) {
         cardClick = click;
         opt::rowsNow.clear();
-        drawSection(CARDS);
+        drawSection(SAVES);
         printf("card_slot_export_frame\t%s\t%d\t%d\t%zu\n", phase, cardClick == nullptr,
                cardSlot, cardExportCalls.size());
         cardClick = nullptr;
@@ -1798,7 +1799,7 @@ static int typedPathProbe(const char* field, const char* text, const char* actio
     }
     auto draw = [&] {
         opt::rowsNow.clear();
-        drawSection(card ? CARDS : SEARCH);
+        drawSection(card ? SAVES : SEARCH);
     };
     startFolder = "/start/";
     opt::opened(false);
@@ -1923,7 +1924,7 @@ static int modeProbe(int click) {
     printf("picture_search\t%d\t%d\n", matches,
            pending && section == DISPLAY && sectionSubmenu[DISPLAY] == "display\004Picture");
     for (const Entry& e : entries)
-        printf("route\t%d\t%s\t%s\t%s\n", e.section, e.submenu.c_str(), e.label.c_str(), e.keys.c_str());
+        printf("route\t%s\t%s\t%s\t%s\n", sectionNames[e.section], e.submenu.c_str(), e.label.c_str(), e.keys.c_str());
     search("other disc2");
     pending = takeJump(&section);
     printf("disc_search\t%d\t%d\n", matches, pending && section == SYSTEM && sectionSubmenu[SYSTEM] == "Discs and BIOS");
@@ -1954,7 +1955,7 @@ static int modeProbe(int click) {
     clearSubmenu(SYSTEM);
     // Every settings section has rows in both modes (Simple: its Simple ones; the retained panes: below).
     for (int s = 0; s < SECTION_COUNT; s++) {
-        if (s == SEARCH || s == STATES || s == CARDS || s == EXTRAS) continue;
+        if (s == SEARCH || s == SAVES || s == EXTRAS) continue;
         rowsNow.clear();
         if (s == PRESETS) drawSection(s); // (a page of its own, no categories)
         const size_t rows = s == PRESETS ? rowsNow.size() : (size_t)drawEveryCategory(s);
@@ -1994,7 +1995,7 @@ int main(int argc, char** argv) {
     if (argc > 2 && strcmp(argv[1], "--tv-colour") == 0)
         return sectionSearchProbe(menu::DISPLAY, "performance", "tv", argc - 2, argv + 2);
     if (argc > 2 && strcmp(argv[1], "--battle-rewards") == 0)
-        return sectionSearchProbe(menu::BATTLES, "multipliers", "battle", argc - 2, argv + 2);
+        return sectionSearchProbe(menu::GAMEPLAY, "multipliers", "battle", argc - 2, argv + 2);
     if (argc == 2 && strcmp(argv[1], "--no-disc-hotkeys") == 0) return hotkeysProbe();
     if (argc == 2 && strcmp(argv[1], "--card-image-path") == 0) return cardImagePathProbe();
     if (argc == 4 && strcmp(argv[1], "--card-image-search") == 0) return cardImageSearchProbe(argv + 2);
@@ -2169,11 +2170,8 @@ int main(int argc, char** argv) {
         const Entry& e = entries[i];
         std::string items;
         for (const std::string& it : entriesOf[i]) items += (items.empty() ? "" : "|") + clean(it);
-        std::string section = e.section == menu::AUDIO ? "Audio" :
-                              e.section == menu::CONTROLS ? "Controls" :
-                              e.section == menu::BATTLES ? "Battles" : std::to_string(e.section);
-        printf("row\t%s\t%s\t%s\t%s\t%s\t%s\n", section.c_str(), clean(e.submenu).c_str(), clean(e.group).c_str(),
-               clean(e.label).c_str(), clean(e.keys).c_str(), items.c_str());
+        printf("row\t%s\t%s\t%s\t%s\t%s\t%s\n", menu::sectionNames[e.section], clean(e.submenu).c_str(),
+               clean(e.group).c_str(), clean(e.label).c_str(), clean(e.keys).c_str(), items.c_str());
     }
     for (const Spec& s : table()) {
         std::string names, values;
@@ -2206,19 +2204,19 @@ SKIN_DATA = re.search(r"^const char\* const menuPointerNames\[MENU_POINTER_COUNT
                       (UI / "skin.cpp").read_text(encoding="utf-8"), re.M)
 CONTROL_KEYS = re.search(r"^std::string controlKeysText\(.*?^\}$",
                          (UI / "menu.cpp").read_text(encoding="utf-8"), re.M | re.S)
-fx.TEMPLATES["table"] = TABLE_FX.replace(
-    "@SKIN_DATA@", SKIN_DATA.group(0) if SKIN_DATA else "#error no menuPointerNames").replace(
-    "@CONTROL_KEYS@", CONTROL_KEYS.group(0) if CONTROL_KEYS else "#error no controlKeysText")
-fx.SOURCES["table"] = [OPTIONS, SECTIONS]
 SECTION_DATA = re.search(r"^const char\* const sectionNames\[SECTION_COUNT\] = \{[^}]*\};",
                          (UI / "menu.cpp").read_text(encoding="utf-8"), re.M)
+fx.TEMPLATES["table"] = TABLE_FX.replace(
+    "@SKIN_DATA@", SKIN_DATA.group(0) if SKIN_DATA else "#error no menuPointerNames").replace(
+    "@CONTROL_KEYS@", CONTROL_KEYS.group(0) if CONTROL_KEYS else "#error no controlKeysText").replace(
+    "@SECTION_DATA@", SECTION_DATA.group(0) if SECTION_DATA else "#error no sectionNames")
+fx.SOURCES["table"] = [OPTIONS, SECTIONS]
 # This private helper has the same name in sections.cpp and states.cpp.
 fx.TEMPLATES["mode"] = (
     "#define MODE_PROBE\n#define beginModal statesBeginModal\n"
     f'#include "{UI / "states.cpp"}"\n'
     "#undef beginModal\n"
-) + fx.TEMPLATES["table"].replace(
-    "@SECTION_DATA@", SECTION_DATA.group(0) if SECTION_DATA else "#error no sectionNames")
+) + fx.TEMPLATES["table"]
 fx.SOURCES["mode"] = [OPTIONS, SECTIONS, UI / "gametext.cpp"]
 
 # discFormat, when a case sets it, is a catalog's translation of the disc lists' label.
@@ -4073,6 +4071,8 @@ def controls_checks(rec: Records, ver: str, check) -> None:
         ("", "Controller", "Background input", "pad_background"),
         ("", "Controller", "Left stick as D-pad", "pad_stick_dpad"),
         ("", "Controller", "Stick dead zone", "pad_stick_deadzone"),
+        ("", "Hotkeys", "Menu controls", ""),
+        ("", "Hotkeys", "Shortcuts", ""),
         ("", "Vibration", "Vibration", "vibration"),
         ("", "Vibration", "Vibration strength", "vibration_strength"),
         ("", "Touch pad", "Touch pad", "touch_pad"),
@@ -4084,6 +4084,18 @@ def controls_checks(rec: Records, ver: str, check) -> None:
         ("touch-buttons", "Touch pad", "Shortcut position", ""),
         ("touch-buttons", "Touch pad", "Shortcut action", ""),
         ("touch-buttons", "Touch pad", "Reset touch buttons", ""),
+        ("", "camera\x04View", "Free camera", "free_camera"),
+        ("", "camera\x04View", "Battle camera", "battle_camera"),
+        ("", "camera\x04View", "Wall transparency", "free_camera_wall_transparency"),
+        ("", "camera\x04View", "First-person look", "first_person_look"),
+        ("", "camera\x04View", "First-person move", "first_person_navigation"),
+        ("", "camera\x04View", "Photo mode", "photo_mode"),
+        ("", "camera\x04View", "Photo size", "photo_size"),
+        ("", "Camera stick", "Invert horizontal", "camera_invert_x"),
+        ("", "Camera stick", "Invert vertical", "camera_invert_y"),
+        ("", "Camera stick", "Horizontal speed", "camera_turn_speed"),
+        ("", "Camera stick", "Vertical speed", "camera_tilt_speed"),
+        ("", "Camera stick", "Right stick dead zone", "camera_stick_deadzone"),
     ], "Controls index: neighboring rows keep their membership and routes", repr(neighbors))
     # Off (0) is the release's own buttons, a disc's own disc_controls 1: the names say which, and no Off or On.
     schemes = ["US: Cross confirms", "Japanese: Circle confirms"]
@@ -5326,7 +5338,7 @@ def card_image_search_checks(exe: Path, work: Path, check) -> None:
         check(images == [["", "Memory cards", "Image", active]],
               f"Image Search {phase}: only {active} is indexed", repr(images))
         check([row for row in jumps if row[0] == active] == [[active, "1", "1", "1", "0", "", "Memory cards", "Image"]],
-              f"Image Search {phase}: {active} finds one row and Enter opens Cards > Memory cards > Image", repr(jumps))
+              f"Image Search {phase}: {active} finds one row and Enter opens Saves > Memory cards > Image", repr(jumps))
         check([row[:3] for row in jumps if row[0] == idle] == [[idle, "0", "0"]],
               f"Image Search {phase}: {idle} gives no match or jump", repr(jumps))
     focus = [line[1:] for line in lines if line[0] == "row_focus"]
@@ -5996,7 +6008,7 @@ def search_recovery_checks(exe: Path, work: Path, check) -> None:
         ("recovered", ["1", "1", "1", "camera_invert_y", "1", "1"]),
     ):
         observed = [frame[1:] for frame in frames if frame[0] == phase]
-        check(observed == [expected], f"Search recovery {phase}: matches, rows, Camera heading and Enter jump",
+        check(observed == [expected], f"Search recovery {phase}: matches, rows, Controls > Camera stick heading and Enter jump",
               repr(observed))
 
 
@@ -6035,7 +6047,7 @@ def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: 
             raise fx.Broken(f"{exe.parent.name}: battle rewards probe exit {p.returncode}\n"
                             f"{p.stdout[-1600:]}{p.stderr[-800:]}")
         check(fx.keys(ini) == profile,
-              f"Battles {'Simple' if simple else 'Advanced'} ({exe.parent.name}): browsing preserves saved settings")
+              f"Gameplay {'Simple' if simple else 'Advanced'} ({exe.parent.name}): browsing preserves saved settings")
         lines = [line.split("\t") for line in p.stdout.splitlines()]
         return ([line[1:] for line in lines if line[0] == "battle-index"],
                 [line[1:] for line in lines if line[0] == "battle-search"],
@@ -6058,9 +6070,9 @@ def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: 
     def route_checks(result, check):
         rows, jumps, focus = result
         check([row for row in rows if moved(row)] == index_rows(""),
-              "Battles index: both groups' rows and their resets appear once in order on the root page", repr(rows))
+              "Gameplay index: both groups' rows and their resets appear once in order on the root page", repr(rows))
         check(jumps == search_rows("") and focus == expected_focus,
-              "Battles Search: every moved row receives focus on the root page", repr((jumps, focus)))
+              "Gameplay Search: every moved row receives focus on the root page", repr((jumps, focus)))
 
     advanced = probe(exe, False)
     route_checks(advanced, check)
@@ -6070,12 +6082,12 @@ def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: 
           and [jump[:4] for jump in simple[1]] == [[query, *(["1", "1", "1"] if label in shown else ["0", "0", "0"])]
                                                    for _, label, _, query, _ in BATTLE_MULTIPLIER_ROWS]
           and simple[2] == [focus for focus, row in zip(expected_focus, BATTLE_MULTIPLIER_ROWS) if row[1] in shown],
-          "Battles Simple: only EXP and gold from random battles show, and Search jumps only to them", repr(simple))
+          "Gameplay Simple: only EXP and gold from random battles show, and Search jumps only to them", repr(simple))
     specs = [(rec.specs[key]["label"], key, rec.specs[key]["default"])
              for key in sorted(keys) if key in rec.specs and rec.specs[key]["tracked"]]
     check(specs == sorted(((label, key, "100") for _, label, key, _, _ in BATTLE_MULTIPLIER_ROWS if key),
                           key=lambda spec: spec[1]),
-          "Battles settings: same tracked keys, labels and defaults", repr(specs))
+          "Gameplay settings: same tracked keys, labels and defaults", repr(specs))
 
     # Restore the old wrapper around the two groups' rows in a compiled copy.
     source = SECTIONS.read_text(encoding="utf-8")
@@ -6103,11 +6115,11 @@ def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: 
     missed = []
     route_checks(old, lambda ok, what, detail: None if ok else missed.append(what.split(":")[0]))
     check([row for row in old[0] if moved(row)] == index_rows("multipliers")
-          and missed == ["Battles index", "Battles Search"],
+          and missed == ["Gameplay index", "Gameplay Search"],
           "control old-battle-rewards: prior submenu builds, runs and fails both new route checks", repr(missed))
     neighbors = [row for row in old[0] if not moved(row)]
     check(bool(neighbors) and advanced[0] == [["" if moved(row) else row[0], *row[1:]] for row in old[0]],
-          "Battles index: neighboring rows retain their position, membership and paths", repr(neighbors))
+          "Gameplay index: neighboring rows retain their position, membership and paths", repr(neighbors))
 
 
 def pause_mode_readback_checks(exe: Path, work: Path, check) -> None:
@@ -6187,8 +6199,7 @@ SIMPLE_LEFT_OUT = {
     ("", "Right stick dead zone", "camera_stick_deadzone"), ("", "Dark mode", "menu_dark"),
     ("", "Menu translation files", ""), ("", "Settings file", ""),
 }
-SETTINGS_SECTIONS = {"Display", "Effects", "Audio", "Controls", "Camera", "Hotkeys", "Gameplay", "Battles",
-                     "Language & text", "Packs", "System", "Presets"}
+SETTINGS_SECTIONS = {"Display", "Audio", "Controls", "Gameplay", "Language & text", "Packs", "System", "Presets"}
 BINDINGS_CHECK = "Controls > Button bindings once, both keys, the gamepad's box and one Default keys, no capture, reset, bind or INI change"
 
 
@@ -6216,7 +6227,7 @@ def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
                   "Search heading activation requests focus once for camera_invert_y only",
                   repr((heading, focus)))
         routes = [tuple(line[2:]) for line in lines if line[0] == "route"]
-        presets = [tuple(line[2:]) for line in lines if line[0] == "route" and line[1] == "15"]  # (menu.h PRESETS)
+        presets = [tuple(line[2:]) for line in lines if line[0] == "route" and line[1] == "Presets"]
         check(sorted(presets) == sorted(PRESETS_ROUTES),
               f"mode {case}: Presets lists every preset, the save button and Reset all", repr(presets))
         sections = {line[1]: int(line[2]) for line in lines if line[0] == "section"}
@@ -6281,20 +6292,18 @@ def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
                 pane.append(line[1])
         if advanced_panes is None:
             advanced_panes = panes
+        running = panes.get(("running", "Saves"), [])
+        restricted = panes.get(("restricted", "Saves"), [])
         check(panes == advanced_panes
-              and "New save" in panes.get(("running", "Save states"), [])
-              and "Card in" in panes.get(("running", "Memory cards"), [])
+              and [row for row in running if row in ("New save", "Card in", "Save folder")]
+                  == ["New save", "Card in", "Save folder"]
               and panes.get(("running", "Extras")) == ["1"],
-              f"mode {case}: retained gameplay panes and section navigation", repr(panes))
-        check("Save states" in panes.get(("restricted", "Save states"), [])
-              and "New save" not in panes.get(("restricted", "Save states"), [])
-              and "Default image disabled=0" in panes.get(("running", "Memory cards"), [])
-              and "Default image disabled=1" in panes.get(("restricted", "Memory cards"), [])
-              # (without a disc the Memory cards page still has the save folder)
-              and all(panes.get(("no disc", name)) == [message, *rows_left, "0"] for name, message, rows_left in (
-                  ("Save states", "Save states become available once the game is running.", []),
-                  ("Memory cards", "Memory cards become available once a disc image is selected.", ["Save folder"]),
-                  ("Extras", "Extras become available once a disc image is selected.", []))),
+              f"mode {case}: Saves shows states, cards and folder in order, Extras opens", repr(panes))
+        check("Save states" in restricted and "New save" not in restricted
+              and "Default image disabled=0" in running and "Default image disabled=1" in restricted
+              and panes.get(("no disc", "Saves")) == [
+                  "Memory cards become available once a disc image is selected.", "Save folder", "0"]
+              and panes.get(("no disc", "Extras")) == ["Extras become available once a disc image is selected.", "0"],
               f"mode {case}: retained pane availability guards", repr(panes))
         visible = "0" if after else "1"  # Pause when minimised: fine-tuning (Text speed shows in both)
         check(rows.get("text_search") == ["1", "1"] and rows.get("picture_search") == [visible, visible]
@@ -6389,7 +6398,7 @@ def main() -> int:
                 ("equip_pages", "Page through equipment", "--equip-pages", controller),
                 ("menu_comfort", "Comfort buttons", "--menu-comfort", controller),
                 ("party_change_anywhere", "Party change (experimental)", "--party-change", controller),
-                ("deathblow_hints", "Deathblow hints", "--deathblow-hints", ("Battles", "In battle", ("Off", "On"))),
+                ("deathblow_hints", "Deathblow hints", "--deathblow-hints", ("Gameplay", "In battle", ("Off", "On"))),
                 ("battle_music", "Random battle music", "--battle-music",
                  ("Audio", "Sound", ("The game's", "Keep the area's song")))):
             off, on = names
@@ -6442,7 +6451,7 @@ def main() -> int:
                 check(saved == want and reloaded == [shown, want, want, f"{key}={want}", shown],
                       f"{label}: {name} saves {want} starting from {before} and a fresh process shows {shown}",
                       f"saved: {saved}; reload: {reloaded}")
-        battle_rows = [r["keys"] for r in rec.rows if r["section"] == "Battles" and r["group"] == "In battle"]
+        battle_rows = [r["keys"] for r in rec.rows if r["section"] == "Gameplay" and r["group"] == "In battle"]
         check(any(a == ["deathblow_learning"] and b == ["deathblow_hints"]
                   for a, b in zip(battle_rows, battle_rows[1:])),
               "Deathblow hints sits directly below Deathblow learning", repr(battle_rows))
@@ -6547,7 +6556,7 @@ def main() -> int:
         else:
             # Camera stick's rows (Simple ones among them) in a submenu that does not say SIMPLE.
             i = source.index(stick)
-            j = source.index("    opt::endPage();\n}", i)
+            j = source.index("\n}", i) + 1  # end of cameraRows()
             copy = work / "stranded-simple-sections.cpp"
             copy.write_text(source[:i] + '    if (opt::beginSubmenu("stick", N_("Camera stick"))) {\n' + source[i:j]
                             + "        opt::endSubmenu();\n    }\n" + source[j:], encoding="utf-8")

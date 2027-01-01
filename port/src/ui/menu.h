@@ -46,20 +46,15 @@ inline void setFrameTiming(ImGuiIO& io, float vblank) {
 }
 
 // The sections (Search finds a row in any of them). The commands' arc lists them in this order
-// before a game runs; in one, Save states and Memory cards come first (menu.cpp arcOrder).
+// before a game runs; in one, Saves comes first (menu.cpp arcOrder).
 enum Section {
     DISPLAY,
-    EFFECTS,
     AUDIO,
     CONTROLS,
-    CAMERA,
-    HOTKEYS,
     GAMEPLAY,
-    BATTLES,
     LANGUAGE,
     PACKS,
-    CARDS,
-    STATES,
+    SAVES,
     SYSTEM,
     EXTRAS,
     SEARCH,
@@ -74,7 +69,7 @@ extern const char* const sectionNames[SECTION_COUNT];
 void sectionsOpened(bool keepPlace = false);
 void drawSection(int section);   // inside the content pane
 bool simpleSettings();
-// What is in a section, for the box beside the section list (menu.cpp drawPreview): how many of its
+// What is in a section, for full help on the section list (menu.cpp readingFrame): how many of its
 // rows differ from their defaults, and a line for each of its categories (options.h previewPage), its
 // filled save slots, its memory cards or the preset in use.
 struct PreviewLine {
@@ -137,6 +132,7 @@ void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance); 
 float scale();                   // window pixels per game pixel (sizes are in game pixels times this)
 void bindingsReset();           // bindings were put back: a key or button held now is no press of what it means from here on
 void followCursor();            // the page's layout changed under the cursor: scroll to it as after a move
+void scrollAtOnce();            // where the page is scrolled to this frame, it is in the next, without a glide
 // touchpad.cpp: the touch pad (system/touch.h) over the game, w x h the target in pixels.
 void touchpadDraw(ImDrawList* d, float w, float h);
 // pwsubs.cpp: Perfect Works Build's movie subtitles (cd/pwsubs.h) over the movie's picture (its display area
@@ -204,7 +200,7 @@ bool enteredSection();
 // menu_reopen: the menu opens where it was left earlier in this run (else on the commands' arc).
 bool menuReopen();
 void setMenuReopen(bool on);
-// menu_preview: what is in a section shows beside the section list (menu.cpp drawPreview).
+// menu_preview: show the section description beside the list (menu.cpp drawPreview).
 bool menuPreview();
 void setMenuPreview(bool on);
 bool padHeld(const char* button); // a PS1 button ("select", "square", "confirm"...) held: its keys, gamepads, touch pad
@@ -244,7 +240,7 @@ public:
     void begin();
     std::string finish();
     const HelpRow& row() const { return at; } // the row under the cursor
-    void reset() { selected = 0; maxScroll = 0; at = {}; }
+    void reset() { selected = 0; maxScroll = 0; pageScroll = 0; at = {}; }
     bool draw(const std::string& text, ImVec2 min, ImVec2 max, float unit, float rightStick);
     float overflow() const { return maxScroll; }
 
@@ -257,6 +253,7 @@ private:
     std::vector<Block> rows;
     ImGuiWindow* window = nullptr;
     size_t selected = 0;
+    float pageScroll = 0; // the pane's, when finish() last chose a row
     HelpRow at;
     std::string previousText;
     float scroll = 0, maxScroll = 0;
@@ -283,6 +280,7 @@ std::string shaderInUseName(); // Off without one
 // returns false. lookAvailable: a game picture is behind the menu (not the setup screen).
 void lookAtPicture();
 bool lookAvailable();
+bool gameRunning(); // also true at the title, false in Settings opened before starting a game
 bool takeDebugMenuReturn(); // the Extras hub restores the cursor to Debug menu after Cancel
 bool shaderLookFrame();
 // movies.cpp: the Packs section's movie pack row, and the row of how Discovery writes its PNGs.
@@ -387,7 +385,7 @@ bool achievementsBadgeHasTextureForTest(const char* key);
 // found (cd.h cdSwapTakeMissing): its opening, and each of its frames (true to close).
 void discQuestionOpened();
 bool drawDiscQuestion();
-// states.cpp: the Save states section's rows (system/savestate.h).
+// states.cpp: the Save states rows in Saves (system/savestate.h).
 void statesSection();
 void statesOpened(); // the menu opened: no box, question or line of an earlier visit, the slots read again
 void statePromptOpened();

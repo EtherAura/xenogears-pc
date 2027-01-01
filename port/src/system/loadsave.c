@@ -72,15 +72,15 @@ int loadSaveRequest(const CardGameSave* save) {
     return 1;
 }
 
-/* XG_LOAD_SAVE uses the title's No. on the selected card, as pcArenaPackSave
- * does. The first boot can precede the game's own card initialisation. */
-static int envStart(int card, int number, int running) {
+/* A title need not have a No. (Japanese saves can show the play time).
+ * Only an explicit b selects by first block, the same key as the card menu. */
+static int envStart(int card, int number, int byBlock, int running) {
     static CardGameSave saves[2 * (CARD_BLOCKS - 1)];
     cardImagesInit();
     int count = cardGameSaves(saves, (int)(sizeof saves / sizeof saves[0]), cardGameRegion());
     for (int i = 0; i < count; i++) {
         const CardGameSave* save = &saves[i];
-        if (save->card != card - 1 || save->number != number) continue;
+        if (save->card != card - 1 || (byBlock ? save->block : save->number) != number) continue;
         const char* why = NULL;
         if (running) {
             if (loadSaveRequest(save)) return 1;
@@ -91,7 +91,8 @@ static int envStart(int card, int number, int running) {
         fprintf(stderr, "XG_LOAD_SAVE: %s\n", why ? why : "the save changed");
         return 0;
     }
-    fprintf(stderr, "XG_LOAD_SAVE: no save No.%02d of this game on card %d\n", number, card);
+    fprintf(stderr, "XG_LOAD_SAVE: no save %s%02d of this game on card %d\n",
+            byBlock ? "at block " : "No.", number, card);
     return 0;
 }
 
@@ -111,7 +112,7 @@ static int decimal(const char** text, uint32_t* out) {
 
 static struct {
     uint32_t at;
-    int card, number;
+    int card, number, byBlock;
 } timed;
 
 int loadSaveEnv(void) {
@@ -119,16 +120,20 @@ int loadSaveEnv(void) {
     if (!s) return 0;
     uint32_t at = 0, card, number;
     int later = strchr(s, ':') != NULL;
-    if ((later && (!decimal(&s, &at) || *s++ != ':')) ||
-        !decimal(&s, &card) || card < 1 || card > 2 || *s++ != '.' ||
-        !decimal(&s, &number) || !number || number > INT_MAX || *s) {
-        fprintf(stderr, "XG_LOAD_SAVE: expected [<vblank>:]<card>.<number> (card 1 or 2, positive save number)\n");
+    int valid = (!later || (decimal(&s, &at) && *s++ == ':')) &&
+                decimal(&s, &card) && card >= 1 && card <= 2 && *s++ == '.';
+    int byBlock = valid && *s == 'b';
+    if (byBlock) s++;
+    if (!valid || !decimal(&s, &number) || !number || number > INT_MAX || *s ||
+        (byBlock && number >= CARD_BLOCKS)) {
+        fprintf(stderr, "XG_LOAD_SAVE: expected [<vblank>:]<card>.<number> (card 1 or 2, positive save number or b1 to b15)\n");
         return 0;
     }
     if (later) {
         timed.at = at;
         timed.card = card;
         timed.number = number;
+        timed.byBlock = byBlock;
         return 0;
     }
     int waiting = portStartWaiting();
@@ -136,14 +141,14 @@ int loadSaveEnv(void) {
         fprintf(stderr, "XG_LOAD_SAVE: %s\n", waiting ? PORT_START_WAITING : "Not in an online session's window.");
         return 0;
     }
-    return envStart(card, number, 0);
+    return envStart(card, number, byBlock, 0);
 }
 
 void loadSaveVBlank(uint32_t vblank) {
     if (!timed.card || vblank < timed.at) return;
     int card = timed.card;
     timed.card = 0; /* A refusal or a restart that winds the clock back is final. */
-    envStart(card, timed.number, 1);
+    envStart(card, timed.number, timed.byBlock, 1);
 }
 
 int loadSavePending(void) {

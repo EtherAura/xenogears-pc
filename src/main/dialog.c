@@ -1023,6 +1023,7 @@ void updateAndRenderTextForDialogWindow(DialogWindow18* w, void* ot, s32 buf) {
             w->m28_perLineBuffer[line].m0_sprt[buf][1].y0 = w->m6_y + w->m14_lineHeight * i;
             w->m28_perLineBuffer[line].m0_sprt[buf][1].w = (w->m28_perLineBuffer[line].m58_widthDiv4 - 0x40) * 4;
             PC_ONLY(pcTextureClass(&w->m28_perLineBuffer[line].m0_sprt[buf][1], PC_TEX_TEXT));
+            PC_ONLY(pcTextLinePrim(&w->m28_perLineBuffer[line].m0_sprt[buf][1], -1));
             addSPRT(ot, &w->m28_perLineBuffer[line].m0_sprt[buf][1]);
         }
         line++;
@@ -1045,6 +1046,7 @@ void updateAndRenderTextForDialogWindow(DialogWindow18* w, void* ot, s32 buf) {
                 w->m28_perLineBuffer[line].m0_sprt[buf][0].w = w->m28_perLineBuffer[line].m58_widthDiv4 * 4;
             }
             PC_ONLY(pcTextureClass(&w->m28_perLineBuffer[line].m0_sprt[buf][0], PC_TEX_TEXT));
+            PC_ONLY(if (w->m28_perLineBuffer[line].m58_widthDiv4 > 0x40) pcTextLinePrim(&w->m28_perLineBuffer[line].m0_sprt[buf][0], 1));
             addSPRT(ot, &w->m28_perLineBuffer[line].m0_sprt[buf][0]);
         }
         line++;

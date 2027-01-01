@@ -861,7 +861,8 @@ static int texture(InterpFrame* f, HiVertex* v, int count, int kind, uint64_t* m
          * the same upload hundreds of times in complex Gear/story scenes. */
     }
 sampled:
-    if (sample.scale < 1 || sample.scale > 8 || sample.w < 1 || sample.h < 1 || sample.w > 256 || sample.h > 256) {
+    if (sample.scale < 1 || sample.scale > 8 || sample.w < 1 || sample.h < 1 || sample.w > INTERP_SAMPLE_SIDE ||
+        sample.h > INTERP_SAMPLE_SIDE) {
         interpolationReject("replacement-size"); return 0;
     }
     size_t pixels = (size_t)sample.w * sample.h * sample.scale * sample.scale;

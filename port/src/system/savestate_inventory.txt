@@ -208,6 +208,7 @@ gpu/gp0.c wideSceneDraw derived only inside a wide draw
 gpu/gp0.c spanBuf derived per-primitive scratch
 gpu/gp0.c stepBuf derived per-primitive scratch
 gpu/gp0.c stepMap derived per-primitive scratch
+gpu/gp0.c textRun derived the letters drawn as one picture (textRunAt), found and spent inside one ordering table
 gpu/gp0.c exactBreaks host batch statistics (XG_BATCH_LOG)
 gpu/gp0.c exactCleared host batch statistics (XG_BATCH_LOG)
 gpu/gp0.c exactOn host the XG_BATCH_EXACT switch

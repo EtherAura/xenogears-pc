@@ -864,6 +864,9 @@ std::vector<Spec>& table() {
         {"pre_pixelate_text", "pre_blur_text", "pre_ps1_color_text",
          N_("Text: Pixelate"), N_("Text: Blur"), N_("Text: PS1 colour"),
          "font, letters, dialogue", PC_TEX_TEXT},
+        {"pre_pixelate_battle_text", "pre_blur_battle_text", "pre_ps1_color_battle_text",
+         N_("Battle text: Pixelate"), N_("Battle text: Blur"), N_("Battle text: PS1 colour"),
+         "battle, font, letters, enemy names, item list, dialogue", PC_TEX_BATTLE_TEXT},
     };
     for (const auto& c : preClasses) {
         add(c.pixKey, N_("Pixelate"), [](int kind) { return texturePrePixelate(kind); },
@@ -890,6 +893,11 @@ std::vector<Spec>& table() {
             .describe({N_("Off uses the Colour setting as is; Subtle mixes half with PS1 15-bit RGB555; Authentic applies full RGB555 with 4x4 dither on shaded draws."),
                        N_("Matches the element's active Pixelate grid and runs before Display > Shaders.")})
             .arg = c.kind;
+        if (c.kind != PC_TEX_BATTLE_HUD && c.kind != PC_TEX_BATTLE_TEXT) continue;
+        for (size_t i = t.size() - 3; i < t.size(); i++) // these three
+            t[i].about.insert(t[i].about.begin(),
+                              N_("Battle HUD covers HP, damage numbers and the command ring. Battle text covers names, "
+                                 "lists, messages and Enemy info."));
     }
     add("pre_3d_edge_snap", N_("3D edge snap"), [](int) { return texturePreEdgeSnap3d(); },
         [](int, int v) { textureSetPreEdgeSnap3d(v); }, 0)
@@ -997,7 +1005,7 @@ std::vector<Spec>& table() {
     // (The player's own: no built-in preset sets it.)
     add("menu_preview", N_("Preview pane"), [](int) { return menuPreview() ? 1 : 0; },
         [](int, int v) { setMenuPreview(v != 0); }, 1).inSimple()
-        .describe({N_("Shows what is in a section beside the list, before you open it.")});
+        .describe({N_("Shows a short description beside the section list.")});
     static const char* const darkHints[] = {N_("This menu's windows in the game's own half-clear grey."),
                                             N_("This menu's windows darker than the game's grey.")};
     add("menu_dark", N_("Dark mode"), [](int) { return skin::darkWindows() ? 1 : 0; },
@@ -1841,7 +1849,7 @@ std::vector<Spec>& table() {
         [](int, int v) { rewindSetLanes(v); }, 4, threadCounts, 3, intervalValues)
         .describe({N_("More threads can speed up rewind captures on CPUs with spare cores.")})
         .mine = false;
-    // The memory cards in the slots and the discs (images chosen; Memory cards, System > Discs and BIOS).
+    // The memory cards in the slots and the discs (images chosen; Saves, System > Discs and BIOS).
     known("card1", N_("Image"));
     known("card2", N_("Image"));
     known("disc2", N_("Other disc")).inSimple();
@@ -2197,6 +2205,7 @@ struct {
     bool pending, scroll;
     int section;
     std::string submenu, submenuLabel, group, label, part, extrasTarget;
+    int settle = 0; // frames its page's layout may still change in
 } jump;
 
 std::string groupKey(int section, const std::string& group) {
@@ -2612,7 +2621,7 @@ const Entry* entryFor(int section, const std::string& submenu, const std::string
     return nullptr;
 }
 
-// The group has its page's own name (Save states, Memory cards, Presets): the page's title says it already.
+// The group has its page's own name (Presets): the page's title says it already.
 bool titleGroup() {
     return pg.section >= 0 && pg.group == sectionNames[pg.section];
 }
@@ -3470,11 +3479,21 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
         rowsNow.push_back({ImGui::GetCursorScreenPos().y, ImGui::GetCursorScreenPos().x, specs, nameless});
         if (!nameless) markRow({pg.section, pg.submenu, pg.group, label, keyList, pg.part});
     }
-    bool target = !nameless && mode == MODE_NORMAL && jump.scroll && jump.section == pg.section &&
-                  jump.submenu == pg.submenu && jump.part == pg.part && jump.label == label;
+    const bool found = !nameless && mode == MODE_NORMAL && (jump.scroll || jump.settle > 0) && jump.section == pg.section &&
+                       jump.submenu == pg.submenu && jump.part == pg.part && jump.label == label;
+    const bool target = found && jump.scroll;
     if (target) {
         ImGui::SetScrollHereY(0.25f);
         jump.scroll = false;
+        jump.settle = 3;
+    } else if (found) {
+        // The page's length and its tables' columns were not known in the first frame. The menu scrolls to the
+        // control that took the cursor; a page without one (Controls > Hotkeys) is scrolled here.
+        --jump.settle;
+        if (ImGui::GetCurrentWindow()->DC.NavLayersActiveMask == 0) {
+            ImGui::SetScrollHereY(0.25f);
+            scrollAtOnce();
+        }
     }
     const ImVec2 labelStart = ImGui::GetCursorScreenPos();
     const float col0Width = ImGui::GetContentRegionAvail().x;
@@ -4359,6 +4378,10 @@ void extrasDestination(const char* target) {
     pg.extrasTarget = target;
 }
 
+void jumpToCards() {
+    jump = {true, false, SAVES, "", "", "Memory cards", cdDiscSectorCount() ? "Card in" : "Save folder", "", ""};
+}
+
 void jumpToExtras(const char* target) {
     jump = {true, false, EXTRAS, "", "", "", "", "", target != nullptr ? target : ""};
     sfx::play(sfx::CHOOSE);
@@ -4373,7 +4396,7 @@ bool takeJump(int* section, std::string* extrasTarget) {
     if (jump.section == EXTRAS) jump.part.clear();
     // The Original engine can show the preset but cannot change it. Focus the
     // switch above it so navigation doesn't skip to the next category instead.
-    if (jump.section == EFFECTS && jump.group.empty() && jump.label == "HD-2D preset" && engineThis() == ENGINE_ORIGINAL)
+    if (jump.section == DISPLAY && jump.group == "Effects" && jump.label == "HD-2D preset" && engineThis() == ENGINE_ORIGINAL)
         jump.label = "Engine";
     *section = jump.section;
     if (extrasTarget != nullptr) *extrasTarget = jump.extrasTarget;
@@ -4777,6 +4800,9 @@ struct Preset {
     {"pre_pixelate_text", 0, nullptr},                   \
     {"pre_blur_text", 0, nullptr},                       \
     {"pre_ps1_color_text", 0, nullptr},                  \
+    {"pre_pixelate_battle_text", 0, nullptr},            \
+    {"pre_blur_battle_text", 0, nullptr},                \
+    {"pre_ps1_color_battle_text", 0, nullptr},           \
     {"pre_3d_edge_snap", 0, nullptr}
 
 // faithfulValues: each is the table's default too, except where a comment says why not.
@@ -5350,6 +5376,10 @@ static_assert(enhancedSets("pre_blur_portrait", PRE_BLUR_BILINEAR) &&
                   enhancedSets("pre_blur_menu_portrait", PRE_BLUR_BILINEAR) &&
                   enhancedSets("pre_blur_battle_portrait", PRE_BLUR_BILINEAR),
               "the four Enhanced presets use Bilinear on portraits");
+static_assert(enhancedSets("pre_blur_battle_hud", PRE_BLUR_BILINEAR) &&
+                  enhancedSets("pre_blur_battle_text", PRE_BLUR_NEAREST) &&
+                  enhancedSets("pre_blur_text", PRE_BLUR_NEAREST),
+              "the four Enhanced presets use Bilinear on a battle's HUD, and leave its text and other text crisp");
 static_assert(enhancedSets("true_blacks", 2), "the Enhanced presets use Deep for True blacks");
 static_assert(enhancedSets("depth_of_field_battle", 1) && enhancedSets("reflections", 2),
               "the Enhanced presets enable Battle focus and Medium reflections");
@@ -5626,8 +5656,19 @@ std::vector<Change> changesOf(int preset, bool keepVoices = false) {
         const int budget = p.initialGpuLimit(gvkDeviceDiscrete(), settingsGet("upscale_gpu_ms"));
         if (budget) consider(findSpec("upscale_gpu_ms"), budget, nullptr);
     } else {
-        // Old My setup snapshots stored one level for the whole picture.
         const auto saved = mine();
+        const auto savedLevel = [&saved](const std::string& key) { // -1: not one of its settings
+            for (const auto& item : saved)
+                if (item.first == key) return atoi(item.second.c_str());
+            return -1;
+        };
+        // One saved before Battle text had settings: Text's look, as for an older settings.ini (texture_filter.c
+        // followBattleText).
+        if (savedLevel("pre_blur_text") >= 0 && savedLevel("pre_blur_battle_text") < 0) {
+            for (const std::string effect : {"pre_pixelate_", "pre_blur_", "pre_ps1_color_"})
+                consider(findSpec((effect + "battle_text").c_str()), std::max(savedLevel(effect + "text"), 0), nullptr);
+        }
+        // Old My setup snapshots stored one level for the whole picture.
         for (const auto& kv : saved) {
             if (kv.first == "matte" || kv.first == "film_grain") {
                 for (const char* suffix : {"_environments", "_characters"}) {

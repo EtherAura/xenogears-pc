@@ -120,7 +120,7 @@ layout(constant_id = 4) const bool USE_LAMPS = false;
 layout(set = 0, binding = 0, r32ui) uniform uimage2D color;
 layout(set = 0, binding = 1, r32ui) uniform uimage2D depth;
 layout(set = 0, binding = 2, rgba16f) uniform image2D base;    // rgb: mean light, a: its brightness
-layout(set = 0, binding = 3, rgba16f) uniform image2D glow;    // the glow's source, then the glow
+layout(set = 0, binding = 3, rgba16f) uniform image2D glow;    // rgb: glow source, then glow. a: filtered field shadow
 layout(set = 0, binding = 4, rgba16f) uniform image2D geo;     // xyz: normal (view space), a: depth code
 #if defined(PAIR_COMPOSITE) && defined(ONE_VIEW)
 #define otherColor color
@@ -135,7 +135,7 @@ layout(set = 0, binding = 5, rgba16f) uniform image2D tempA;
 layout(set = 0, binding = 6, rgba16f) uniform image2D tempB;
 layout(set = 0, binding = 7, rgba16f) uniform image2D tempC;
 layout(set = 0, binding = 8, rgba16f) uniform image2D terms;   // r: top light, g: shade, b: depth code, a: cast shadow
-layout(set = 0, binding = 9, rgba16f) uniform image2D shadowImg; // r: cast shadow, b: depth code
+layout(set = 0, binding = 9, rgba16f) uniform image2D shadowImg; // r: cast shadow, g: lamp, b: depth code, a: field character
 // The quarter grid.
 layout(set = 0, binding = 10, rgba16f) uniform image2D quarterA;     // the surroundings' brightness
 layout(set = 0, binding = 11, rgba16f) uniform image2D quarterB;
@@ -931,6 +931,12 @@ void glowDown(ivec2 t) {
     imageStore(glow, t, vec4((sum / total * GLOW_SHARE.x + wide) * GLOW_GAIN, 0.0));
 }
 
+// The field's original oval is replaced in the display copy only. The
+// ground point's spare component holds the soft contact radius in view units.
+bool fieldShadows(int b) {
+    return b >= 0 && block[b].w > 0.0 && block[b + 1].x > 0.0 && block[b + 2].w > 0.0;
+}
+
 // The scenery's cast shadows: from each PS1 pixel's middle, steps toward the
 // sun; a step that lands behind what the depth image holds there (by less
 // than a thickness) is in shadow, darker the nearer the caster. Figures cast
@@ -939,6 +945,7 @@ void shadowMarch(ivec2 t) {
     vec4 receiver = imageLoad(geo, t);
     float code = receiver.a;
     float occ = 0.0;
+    float contact = 0.0;
     int b = int(pc.lens.w);
     if (code != 0.0 && b >= 0) {
         float z = abs(code);
@@ -969,8 +976,19 @@ void shadowMarch(ivec2 t) {
             }
         }
         occ *= backdropFade(z);
+        if (code > 0.0 && fieldShadows(b)) {
+            int count = min(int(block[b + 1].x), MAX_FIGURES);
+            for (int k = 0; k < count; k++) {
+                vec4 foot = block[b + 2 + k];
+                vec3 d = p - foot.xyz;
+                float r2 = foot.w * foot.w;
+                float dist2 = dot(d, d);
+                if (foot.z > 1.0 && dist2 < r2)
+                    contact = max(contact, 1.0 - smoothstep(0.12 * r2, r2, dist2));
+            }
+        }
     }
-    imageStore(shadowImg, t, vec4(occ, 0.0, code, 0.0));
+    imageStore(shadowImg, t, vec4(occ, 0.0, code, contact));
 }
 
 // The characters' shadows: each figure pixel belongs to the actor whose ground
@@ -1034,8 +1052,11 @@ void silhouettes(ivec2 t) {
 #endif
         // The darker of this and the scenery's shadow there (pass 14), so a
         // faded end never lightens a wall's shadow it falls in.
-        float was = imageLoad(shadowImg, g).r;
-        imageStore(shadowImg, g, vec4(max(was, backdropFade(rc) * fade), 0.0, rc, 0.0));
+        vec4 was = imageLoad(shadowImg, g);
+        float coverage = backdropFade(rc) * fade;
+        if (fieldShadows(b)) was.a = max(was.a, coverage);
+        else was.r = max(was.r, coverage);
+        imageStore(shadowImg, g, was);
     }
 }
 
@@ -1045,7 +1066,7 @@ void castBlur(ivec2 t, ivec2 axis, bool second) {
     vec4 own = second ? imageLoad(tempB, t) : imageLoad(shadowImg, t);
     if (own.b != 0.0) {
         float z = abs(own.b);
-        vec2 sum = vec2(0.0);
+        vec3 sum = vec3(0.0);
         float total = 0.0;
         for (int d = -2; d <= 2; d++) {
             ivec2 s = t + axis * d;
@@ -1053,10 +1074,10 @@ void castBlur(ivec2 t, ivec2 axis, bool second) {
             vec4 v = second ? imageLoad(tempB, s) : imageLoad(shadowImg, s);
             if (v.b == 0.0 || (v.b > 0.0) != (own.b > 0.0)) continue;
             float w = exp(-float(d * d) / 2.0) * exp(-abs(abs(v.b) - z) / (0.02 * z));
-            sum += v.rg * w;
+            sum += v.rga * w;
             total += w;
         }
-        if (total > 0.0) own.rg = sum / total;
+        if (total > 0.0) own.rga = sum / total;
     }
     if (second) {
         // The shadow and the surface terms use the same depth (geo.a).
@@ -1065,14 +1086,19 @@ void castBlur(ivec2 t, ivec2 axis, bool second) {
         bool surface = pc.strength.x > 0.0 || pc.strength.y > 0.0 || (pc.flags & ALL) != 0;
         vec2 light = surface ? imageLoad(terms, t).rg : vec2(0.0);
         float castShadow = own.r;
+        bool field = fieldShadows(int(pc.lens.w));
 #ifndef NO_LAMPS
         int b = int(pc.lens.w);
         float lamp = b >= 0 ? block[b + LAMP_SLOT].y : 0.0;
         if (lamp > 0.0) {
             float sun = block[b].w;
-            castShadow = max(own.r * sun, own.g * lamp) / max(sun, lamp);
+            castShadow = max(own.r * sun, field ? 0.0 : own.g * lamp) / max(sun, lamp);
         }
 #endif
+        // Contact, sun and lamp share one coverage. The glow pass has
+        // finished, so its unused alpha can carry it through the filtered read.
+        if (field && max(own.a, own.g) > 0.0)
+            imageStore(glow, t, vec4(imageLoad(glow, t).rgb, max(own.a, own.g)));
         imageStore(terms, t, vec4(light, own.b, castShadow));
     } else imageStore(tempB, t, own);
 }
@@ -2355,7 +2381,16 @@ uint compositeWord(vec2 at, uint word, uint raw) {
         }
         pool *= BOUNCE_GAIN;
     }
-    vec3 halo = all || pc.strength.w > 0.0 ? textureLod(glowLayer, uv, 0.0).rgb : vec3(0.0);
+    bool showGlow = all || pc.strength.w > 0.0;
+    bool fieldShadow = code > 0.0 && fieldShadows(b);
+    vec4 spread = showGlow || fieldShadow ? textureLod(glowLayer, uv, 0.0) : vec4(0.0);
+    vec3 halo = showGlow ? spread.rgb : vec3(0.0);
+    if (fieldShadow && spread.a > 0.0) {
+        // The field oval's palette entry 0x98c6 subtracts six 5-bit
+        // steps per channel. Apply it once, before lighting and grading.
+        vec3 shaded = max(ownColour(word) - vec3((6.0 / 31.0) * spread.a), vec3(0.0));
+        c = shaded * shaded;
+    }
     float cloudDark = !CLEAR_PAIR && b >= 0 ? block[b + CLOUD_SLOT].x : 0.0;
 #ifndef NO_LEAVES
     // Leaves take the clouds' place and wait for the finished picture (leafed, below). None where nothing is drawn, nor

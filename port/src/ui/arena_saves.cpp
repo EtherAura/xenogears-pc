@@ -327,7 +327,7 @@ void partyListHint() {
     if (B->heroesChosen) {
         hint("Any characters at any level, with equipment and a Gear that fit. No memory card save is needed.");
     } else if (B->selected < 0) {
-        if (B->saves.empty()) hint("No saves of this game on the memory cards (F1 > Memory cards).");
+        if (B->saves.empty()) hint("No saves of this game on the memory cards (F1 > Saves > Memory cards).");
         else hint("Choose a save: the members come as it has them (levels, equipment, abilities), with its items.");
         hint("Ready-made heroes need no save.");
     } else {
@@ -820,7 +820,7 @@ static const uint8_t* saveBlockPicker(int browser) {
         skin::endCombo();
     }
     ImGui::EndDisabled();
-    if (B->saves.empty()) hint("No saves of this game on the memory cards (F1 > Memory cards).");
+    if (B->saves.empty()) hint("No saves of this game on the memory cards (F1 > Saves > Memory cards).");
     return B->selected < 0 ? nullptr : B->saves[B->selected].block.data();
 }
 

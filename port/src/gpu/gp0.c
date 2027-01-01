@@ -25,6 +25,8 @@
 #include <string.h>
 #include <math.h>
 
+#include "common.h"
+#include "psyq.h"
 #include "gpu_internal.h"
 #include "scene_reflections.h"
 #include "texture.h"
@@ -155,6 +157,8 @@ static struct {
     int flatUvValid; uint32_t flatUvMin, flatUvMax;
     const PVertex* spriteCellQuad; /* only while drawing an authenticated sprite cell */
     int poseSkip; /* a part its actor's pose replaced in the copy (spritePose) */
+    const OTag* chain; /* the packet's tag in the ordering table being drawn; NULL: a packet drawn alone */
+    int textRun;       /* a letter, or a line of them, the copy shows as one picture (textRunAt) */
     TextureSample sample;
     TexturePackMip packMips;
     int sampled, filter;
@@ -447,8 +451,9 @@ void gp0ProbeVBlank(uint32_t vblank) {
     }
 }
 
-void gp0SetPacket(const WidePacket* p) {
+void gp0SetPacket(const WidePacket* p, const void* tag) {
     gp.pkt = p;
+    gp.chain = tag;
     texturePackSetVariant(p && (p->flags & PC_WIDE_TEX_L) ? 1 : p && (p->flags & PC_WIDE_TEX_R) ? 2 : 0);
 }
 
@@ -791,13 +796,11 @@ static VRect vramWrites(VRect box) {
 
 static int readsThisFrame(uint32_t tex, uint32_t uvMin, uint32_t uvMax);
 
-/* Battle readouts and wheel words are still glyphs for pack lookup,
- * discovery and native texel sampling. Override only the pre-shader look. */
+/* The battle HUD's numbers and words are still glyphs for pack lookup,
+ * discovery and native texel sampling. Only their pre-shader look is the
+ * HUD's, not that of the battle's other text. */
 static uint32_t packetPreModeBits(int kind) {
-    if (PC_TEX_IS_TEXT(kind) && gp.pkt && (gp.pkt->flags & PC_WIDE_BATTLE_HUD_GLYPH)) {
-        uint32_t hud = texturePreModeBits(PC_TEX_BATTLE_HUD);
-        if (hud) return hud;
-    }
+    if (PC_TEX_IS_TEXT(kind) && gp.pkt && (gp.pkt->flags & PC_WIDE_BATTLE_HUD_GLYPH)) kind = PC_TEX_BATTLE_HUD;
     return texturePreModeBits(kind);
 }
 
@@ -814,7 +817,7 @@ static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi
             for(int i=0;i<reads->n;i++)vramFlushCpuWrites(reads->r[i]);
     }
     if ((tex & 0xff9fu) == 0x8180u) return;
-    if (!(mode & DRAW_TEXTURED) || !gvkHiScale() || gp.poseSkip) return;
+    if (!(mode & DRAW_TEXTURED) || !gvkHiScale() || gp.poseSkip || gp.textRun) return;
     int kind = gp.pkt && gp.pkt->classified ? gp.pkt->texClass : PC_TEX_3D;
     uint32_t preBits = packetPreModeBits(kind);
     if (preBits) {
@@ -1275,7 +1278,7 @@ static void triangleReads(ReadSet* reads, const PVertex* a, const PVertex* b, co
 static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t tex,
                           const GtePrecise* projected, unsigned piece, const float* given) {
     scenePolygon(v, count, mode, tex, given); /* every polygon comes by here whole, recorded or not */
-    if (!interpolationRecording(gp.wide) || interpolationCaptureSample() || gp.poseSkip) return;
+    if (!interpolationRecording(gp.wide) || interpolationCaptureSample() || gp.poseSkip || gp.textRun) return;
     if (gp.pkt && ((gp.pkt->geometry == PC_GEOMETRY_ONLY && !gvkHiScale()) ||
                    (gp.pkt->geometry == PC_GEOMETRY_HIDE && gvkHiScale() && hiresPrecision()))) return;
     int kind = gp.pkt && gp.pkt->classified ? gp.pkt->texClass : PC_TEX_3D;
@@ -1370,7 +1373,7 @@ static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t t
 
 static void recordQuad(float x0, float y0, float x1, float y1, float u0, float v0, float du, float dv,
                        const PVertex* c, uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi, unsigned piece) {
-    if ((mode & DRAW_FILL) || !interpolationRecording(gp.wide)) return;
+    if ((mode & DRAW_FILL) || !interpolationRecording(gp.wide) || gp.textRun) return;
     HiVertex o[6];
     hiVertex(&o[0], x0, y0, u0, v0, c->r, c->g, c->b, mode, tex, lo, hi);
     hiVertex(&o[1], x1, y0, u0 + du, v0, c->r, c->g, c->b, mode, tex, lo, hi);
@@ -1714,7 +1717,7 @@ static int probeSolid = -1;
 
 static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uint32_t mode, uint32_t tex,
                        uint32_t uvMin, uint32_t uvMax, unsigned perimeter) {
-    if (gp.poseSkip) return; /* its actor's pose is drawn instead */
+    if (gp.poseSkip || gp.textRun) return; /* its actor's pose, its word's picture is drawn instead */
     const PVertex* p[3] = {a, b, c};
     HiVertex o[3];
     /* Opaque geometry separates actual cracks from texture cutout borders
@@ -1779,6 +1782,7 @@ int gp0SealTriangle(const HiVertex src[3], HiVertex out[21], unsigned perimeter,
  * texel (u0, v0) at its corner, one texel per 1x pixel. */
 static void hiQuad(float x0, float y0, float x1, float y1, float u0, float v0, float du, float dv, const PVertex* c,
                    uint32_t mode, uint32_t tex, uint32_t uvMin, uint32_t uvMax) {
+    if (gp.textRun && (mode & DRAW_TEXTURED)) return; /* its line's picture is drawn instead */
     float u1 = u0 + du, v1 = v0 + dv;
     HiVertex o[6];
     float r = (float)c->r, g = (float)c->g, b = (float)c->b;
@@ -4256,6 +4260,308 @@ static void hostImageQuad(void) {
     }
 }
 
+/* ---- letters as one picture ------------------------------------------------------
+ *
+ * The game draws a letter or a digit as a quad of its own. In the battle's font
+ * its cell ends where its ink does, and the cells of a word touch or overlap. A
+ * blurring look (pre-shader Bilinear, Soft) mixes each texel with the ones
+ * beside it, and a letter by itself has none past its cell: the outline is cut
+ * off square there, and where two letters meet both fade, and what lies under
+ * the word shows between them. So the copy gets the letters of a word as the
+ * one picture they make at 1x, clear texels all round, in the place of the
+ * first (textRunDraw); the others then draw their 1x pixels alone. The word is
+ * found by looking ahead in the ordering table: letters one after the other,
+ * drawn alike, that touch. The words among the interface's artwork are marked
+ * (pcLetterPrim). A line of a message is drawn as one strip, or as two where it
+ * goes on in the next texture page (pcTextLinePrim): a strip is a picture by
+ * itself, which has the other part's texels past the seam and ends there. Other
+ * looks never come here. */
+#define TEXT_RUN_FIRST 2 /* gp.textRun at the letter that draws the picture; 1 at the others */
+#define RUN_LETTERS 128
+#define RUN_MARGIN 2 /* a blur reaches a texel past the ink, and a letter drawn smaller lies up to one off */
+#define RUN_SIDE INTERP_SAMPLE_SIDE /* the picture's most texels each way */
+_Static_assert(RUN_SIDE >= 256 + 2 * RUN_MARGIN, "a strip as wide as a texture page has its margins");
+
+typedef struct {
+    double x, y, ax, ay, bx, by; /* vertex 0 (a strip's corner), and a texel's step along u and along v, in the game's pixels */
+    double depth;                /* its view depth, where the GTE gave it a place between pixels; else 0 */
+    int u, v;                    /* vertex 0's texel */
+    TextureRequest cell;         /* its texels */
+    int column, row;             /* vertex 0 in the first letter's texels, from its own vertex 0 */
+    int across, down;            /* 1, or -1 for a letter mirrored against the first */
+    VRect box;                   /* the cell, there */
+} RunLetter;
+
+static struct {
+    const uint32_t* letters[RUN_LETTERS]; /* their commands, in the order they are drawn */
+    int count, next;
+    int drawn; /* 0: a run that needs no picture, its letters drawn as ever */
+    RunLetter first;
+    int left, top, w, h; /* the picture; the texel at the first letter's vertex 0 */
+    int from, to;        /* the columns drawn: up to the seam where a line goes on */
+    uint64_t revision;
+    uint8_t rgba[RUN_SIDE * RUN_SIDE * 4];
+} textRun;
+
+/* Whether artwork stands for a letter's texels (prepareTexture's order): it
+ * is finer than they are, and so is a blur of it. */
+static int runArtwork(TextureRequest cell, int kind) {
+    TextureSample art;
+    if (textureHudScale(kind)) return 1;
+    const DecodedTexture* d = textureCacheGet(textureRequestSnap(cell));
+    if (textureUsePack(kind) && texturePackSample(d, cell, TEXTURE_FILTER_NEAREST, &art)) return 1;
+    int cel = textureCelScale(kind);
+    if (cel && textureCelSample(d, cell, cel, &art)) return 1;
+    return textureUseGlyphs(kind) && textureGlyphCompose(textureCacheGet(cell), &art);
+}
+
+static int runIsStrip(const uint32_t* words) {
+    return (words[0] >> 26) == (0x64 >> 2);
+}
+
+/* The cell of a quad: upright, on a parallelogram that is not seen at an angle. */
+static int runQuad(const uint32_t* words, RunLetter* l) {
+    if ((words[0] >> 26) != (0x2C >> 2)) return 0;
+    PVertex v[4] = {{0}};
+    GtePrecise at[4];
+    int precise = hiresPrecision() != 0;
+    for (int k = 0; k < 4; k++) {
+        const uint32_t* xy = &words[1 + 2 * k];
+        v[k].x = sext11(xy[0]);
+        v[k].y = sext11(xy[0] >> 16);
+        v[k].u = (int)(xy[1] & 0xFF);
+        v[k].v = (int)((xy[1] >> 8) & 0xFF);
+        precise = precise && gtePrecisionLookup(xy, xy[0], &at[k]) && v[k].x == (s16)xy[0] && v[k].y == (s16)(xy[0] >> 16);
+    }
+    int du = v[1].u - v[0].u, dv = v[2].v - v[0].v;
+    if (!du || !dv || v[2].u != v[0].u || v[3].u != v[1].u || v[1].v != v[0].v || v[3].v != v[2].v ||
+        triangleTooLarge(v) || triangleTooLarge(v + 1)) return 0;
+    double x[4], y[4];
+    for (int k = 0; k < 4; k++) {
+        x[k] = precise ? at[k].x : v[k].x;
+        y[k] = precise ? at[k].y : v[k].y;
+        if (precise && fabs(at[k].z - at[0].z) * 4096 > at[0].z) return 0;
+    }
+    if (fabs(x[3] - x[2] - x[1] + x[0]) > 1.0 / 64 || fabs(y[3] - y[2] - y[1] + y[0]) > 1.0 / 64) return 0;
+    *l = (RunLetter){.x = x[0], .y = y[0], .ax = (x[1] - x[0]) / du, .ay = (y[1] - y[0]) / du,
+                     .bx = (x[2] - x[0]) / dv, .by = (y[2] - y[0]) / dv, .depth = precise ? at[0].z : 0,
+                     .u = v[0].u, .v = v[0].v};
+    if (fabs(l->ax * l->by - l->ay * l->bx) < 1e-6) return 0;
+
+    /* A font quad's far end is one texel past its cell; mirrored, that is the
+     * cell's low side. */
+    TextureRequest other;
+    l->cell = (TextureRequest){(uint16_t)(words[4] >> 16), (uint16_t)(words[2] >> 16), gp.texWindow, du > 0 ? v[0].u : v[1].u,
+                               dv > 0 ? v[0].v : v[2].v, abs(du), abs(dv), 0, 0};
+    if (texturePromptRemap(l->cell, &other)) return 0;
+    l->cell.u += portraitTrimLow(v, 0);
+    l->cell.v += portraitTrimLow(v, 1);
+    return 1;
+}
+
+/* The cell of a rectangle, its texels one per pixel and none past its page. */
+static int runStrip(const uint32_t* words, RunLetter* l) {
+    int u = (int)(words[2] & 0xFF), v = (int)(words[2] >> 8 & 0xFF), w = (int)(words[3] & 0x3FF), h = (int)(words[3] >> 16 & 0x1FF);
+    if ((gp.e1 & 0x3000) || !w || !h || u + w > 256 || v + h > 256) return 0;
+    *l = (RunLetter){.x = sext11(words[1]), .y = sext11(words[1] >> 16), .ax = 1, .by = 1, .u = u, .v = v,
+                     .cell = {(uint16_t)(gp.e1 & 0x9FF), (uint16_t)(words[2] >> 16), gp.texWindow, u, v, w, h, 0, 0}};
+    TextureRequest other;
+    return !texturePromptRemap(l->cell, &other);
+}
+
+/* Texels in the picture being drawn change under it: its own steps draw it. */
+static int runReadsDrawn(TextureRequest cell) {
+    ReadSet reads = {0};
+    textureReads(&reads, cell.tpage, cell.clut, cell.u, cell.u + cell.w - 1, cell.v, cell.v + cell.h - 1);
+    for (int i = 0; i < reads.n; i++)
+        if (rectsOverlap(reads.r[i], (VRect){gp.clipX0, gp.clipY0, gp.clipX1, gp.clipY1})) return 1;
+    return 0;
+}
+
+/* The letter a command draws, or the line of them: native 4- or 8-bit texels. 0: something else. */
+static int runLetter(const uint32_t* words, int kind, RunLetter* l) {
+    if (!(runIsStrip(words) ? runStrip(words, l) : runQuad(words, l)) || (l->cell.tpage >> 7 & 3) > 1) return 0;
+    return !runReadsDrawn(l->cell) && !runArtwork(l->cell, kind);
+}
+
+/* Where a letter stands in the first one's texels: 0 when it is not a whole
+ * number of them away, or not of its size and depth. */
+static int runPlace(const RunLetter* a, RunLetter* l) {
+    const double same = 1.0 / 4096;
+    l->across = fabs(l->ax - a->ax) < same && fabs(l->ay - a->ay) < same ? 1 :
+                fabs(l->ax + a->ax) < same && fabs(l->ay + a->ay) < same ? -1 : 0;
+    l->down = fabs(l->bx - a->bx) < same && fabs(l->by - a->by) < same ? 1 :
+              fabs(l->bx + a->bx) < same && fabs(l->by + a->by) < same ? -1 : 0;
+    if (!l->across || !l->down || fabs(l->depth - a->depth) * 4096 > a->depth) return 0;
+    double det = a->ax * a->by - a->ay * a->bx, dx = l->x - a->x, dy = l->y - a->y;
+    double column = (dx * a->by - dy * a->bx) / det, row = (a->ax * dy - a->ay * dx) / det;
+    if (fabs(column) > 1024 || fabs(row) > 1024) return 0;
+    l->column = (int)lround(column);
+    l->row = (int)lround(row);
+    if (fabs(column - l->column) > 1.0 / 32 || fabs(row - l->row) > 1.0 / 32) return 0;
+    int u0 = l->cell.u - l->u, u1 = u0 + l->cell.w - 1, v0 = l->cell.v - l->v, v1 = v0 + l->cell.h - 1;
+    l->box = (VRect){l->column + (l->across > 0 ? u0 : -u1), l->row + (l->down > 0 ? v0 : -v1),
+                     l->column + (l->across > 0 ? u1 : -u0), l->row + (l->down > 0 ? v1 : -v0)};
+    return 1;
+}
+
+/* Lay a letter's texels into the picture, over the ones before it, as the 1x
+ * draws do. cut: its ink reaches the edge of its cell; clear: it has a clear
+ * texel. 0, nothing laid: a semi-transparent one that would cover ink, which
+ * blends twice there at 1x. */
+static int runLay(const RunLetter* l, int semi, int* cut, int* clear) {
+    const DecodedTexture* d = textureCacheGet(textureRequestSnap(l->cell));
+    if (!d || !d->rgba) return 0;
+    for (int lay = !semi; lay < 2; lay++) {
+        for (int j = 0; j < l->cell.h; j++) {
+            const uint8_t* from = d->rgba + 4 * ((size_t)(l->cell.v + j - d->request.v) * d->request.w + (l->cell.u - d->request.u));
+            int y = textRun.top + l->row + l->down * (l->cell.v + j - l->v);
+            for (int i = 0; i < l->cell.w; i++, from += 4) {
+                if (!from[3]) { *clear = 1; continue; }
+                int x = textRun.left + l->column + l->across * (l->cell.u + i - l->u);
+                uint8_t* to = textRun.rgba + 4 * ((size_t)y * textRun.w + x);
+                if (!lay) {
+                    if (to[3]) return 0;
+                    continue;
+                }
+                if (!i || !j || i == l->cell.w - 1 || j == l->cell.h - 1) *cut = 1;
+                memcpy(to, from, 4);
+            }
+        }
+    }
+    return 1;
+}
+
+/* The texels past a strip's seam at its left (side -1) or right (1), where its
+ * line goes on in the texture page there. 0: it ends on that side. */
+static int runBeside(const RunLetter* l, int side, RunLetter* b) {
+    int page = (l->cell.tpage & 15) + side;
+    if (!(gp.pkt->flags & (side < 0 ? PC_WIDE_LINE_ON_LEFT : PC_WIDE_LINE_ON_RIGHT)) || (l->cell.tpage & 0x180) ||
+        page < 0 || page > 15 || (side < 0 ? l->cell.u : 256 - l->cell.u - l->cell.w)) return 0;
+    *b = *l;
+    b->column = side < 0 ? -RUN_MARGIN : l->cell.w;
+    b->cell.tpage = (uint16_t)(l->cell.tpage + side);
+    b->cell.u = b->u = side < 0 ? 256 - RUN_MARGIN : 0;
+    b->cell.w = RUN_MARGIN;
+    return !runReadsDrawn(b->cell);
+}
+
+/* The run that starts at this letter. 0: it is none, or none that needs a
+ * picture: with clear texels round every letter each is right by itself, and
+ * a cell of ink alone is no letter but a piece of something. */
+static int runBuild(const uint32_t* words) {
+    RunLetter letter[RUN_LETTERS];
+    const int kind = gp.pkt->texClass, semi = (words[0] >> 25) & 1;
+    if (!runLetter(words, kind, &letter[0]) || !runPlace(&letter[0], &letter[0])) return 0;
+    VRect box = letter[0].box;
+    if (box.x1 - box.x0 + 1 > RUN_SIDE - 2 * RUN_MARGIN || box.y1 - box.y0 + 1 > RUN_SIDE - 2 * RUN_MARGIN) return 0;
+    int n = 1;
+    const OTag* tag = !runIsStrip(words) && gp.chain && (const uint32_t*)(gp.chain + 1) == words ? gp.chain : NULL;
+    while (tag && n < RUN_LETTERS && (*tag & OT_LINK_MASK) != OT_LINK_MASK) {
+        tag = (const OTag*)OT_NEXT(*tag);
+        if (!tag || *tag >> 56 != 9) break;
+        const uint32_t* next = (const uint32_t*)(tag + 1);
+        const WidePacket* p = widePacket(tag);
+        RunLetter* l = &letter[n];
+        if (next[0] != words[0] || !p || memcmp(p, gp.pkt, sizeof(*p)) || (semi && (next[4] ^ words[4]) & 0x600000u) ||
+            !runLetter(next, kind, l) || !runPlace(&letter[0], l)) break;
+        int joins = 0;
+        for (int i = n - 1; i >= 0 && !joins; i--) { /* less than two clear texels apart */
+            const VRect *a = &letter[i].box, *b = &l->box;
+            joins = b->x0 - a->x1 <= 2 && a->x0 - b->x1 <= 2 && b->y0 - a->y1 <= 2 && a->y0 - b->y1 <= 2;
+        }
+        VRect grown = {l->box.x0 < box.x0 ? l->box.x0 : box.x0, l->box.y0 < box.y0 ? l->box.y0 : box.y0,
+                       l->box.x1 > box.x1 ? l->box.x1 : box.x1, l->box.y1 > box.y1 ? l->box.y1 : box.y1};
+        if (!joins || grown.x1 - grown.x0 + 1 > RUN_SIDE - 2 * RUN_MARGIN ||
+            grown.y1 - grown.y0 + 1 > RUN_SIDE - 2 * RUN_MARGIN) break;
+        box = grown;
+        textRun.letters[n++] = next;
+    }
+    textRun.first = letter[0];
+    textRun.left = RUN_MARGIN - box.x0;
+    textRun.top = RUN_MARGIN - box.y0;
+    textRun.w = box.x1 - box.x0 + 1 + 2 * RUN_MARGIN;
+    textRun.h = box.y1 - box.y0 + 1 + 2 * RUN_MARGIN;
+    size_t texels = (size_t)textRun.w * textRun.h;
+    memset(textRun.rgba, 0, texels * 4);
+    int cut = 0, clear = 0;
+    textRun.count = 0;
+    while (textRun.count < n && runLay(&letter[textRun.count], semi, &cut, &clear)) textRun.count++;
+    textRun.from = 0;
+    textRun.to = textRun.w;
+    for (int side = -1; side <= 1; side += 2) {
+        RunLetter beside;
+        if (!runBeside(&letter[0], side, &beside) || !runLay(&beside, 0, &cut, &clear)) continue;
+        if (side < 0) textRun.from = RUN_MARGIN;
+        else textRun.to = textRun.w - RUN_MARGIN;
+    }
+    textRun.next = 1;
+    textRun.drawn = cut && (clear || textRun.count > 1);
+    if (!textRun.drawn) return 0;
+    uint64_t hash = UINT64_C(0xcbf29ce484222325);
+    for (size_t i = 0; i < texels; i++) {
+        uint32_t texel;
+        memcpy(&texel, textRun.rgba + i * 4, 4);
+        hash = (hash ^ texel) * UINT64_C(0x100000001b3);
+    }
+    textRun.revision = hash ? hash : 1;
+    return 1;
+}
+
+/* gp.textRun for the textured quad or rectangle about to be drawn. */
+static int textRunAt(void) {
+    const uint32_t* words = gp.cmdAddr[0];
+    const WidePacket* p = gp.pkt;
+    if (!p || !p->classified || !(PC_TEX_IS_TEXT(p->texClass) || (p->flags & PC_WIDE_LETTER)) || !gvkHiScale() ||
+        !((packetPreModeBits(p->texClass) >> DRAW_MOD_BLUR_SHIFT) & 3u)) {
+        textRun.count = 0;
+        return 0;
+    }
+    if (textRun.next < textRun.count && textRun.letters[textRun.next] == words) {
+        textRun.next++;
+        return textRun.drawn;
+    }
+    textRun.count = 0;
+    /* A window without a mask, which a scene can leave set (texture animations), changes no texel. */
+    const int last = runIsStrip(words) ? 3 : 8;
+    if ((gp.texWindow & 0x3FF) || gp.checkMask || probeSolid > 0 || gp.cmdAddr[last] != words + last || p->geometry || p->interfaceArt ||
+        p->fade || (p->flags & (PC_WIDE_ONLY | PC_WIDE_EXTEND | PC_WIDE_TEX_L | PC_WIDE_TEX_R)) ||
+        interpolationCaptureSample() || interpolationGeometryPacket()) return 0;
+    return runBuild(words) ? TEXT_RUN_FIRST : 0;
+}
+
+/* The run's picture, laid from its first letter's vertex 0. */
+static void textRunDraw(const PVertex* v, uint32_t mode, int kind) {
+    const RunLetter* l = &textRun.first;
+    double x = v->precise ? v->preciseX : v->x, y = v->precise ? v->preciseY : v->y;
+    float left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+    HiVertex o[6];
+    mode = nativeTexelMode(mode, kind, v->precise);
+    for (int k = 0; k < 4; k++) {
+        int u = k & 1 ? textRun.to : textRun.from, w = k & 2 ? textRun.h : 0;
+        double i = u - textRun.left, j = w - textRun.top;
+        HiVertex* p = &o[k == 3 ? 5 : k];
+        hiVertex(p, (float)(x + preciseSnap(i * l->ax + j * l->bx)), (float)(y + preciseSnap(i * l->ay + j * l->by)),
+                 (float)u, (float)w, (float)v->r, (float)v->g, (float)v->b, mode, 0, 0, uvWord(textRun.w - 1, textRun.h - 1));
+        if (v->precise && hiresPerspective()) p->w = v->depth / 4096.0f;
+        sceneVertexZ(p, v);
+        left = fminf(left, p->x); right = fmaxf(right, p->x);
+        top = fminf(top, p->y); bottom = fmaxf(bottom, p->y);
+    }
+    o[3] = o[1];
+    o[4] = o[2];
+    VRect box = {(int)floorf(left) - 1, (int)floorf(top) - 1, (int)ceilf(right) + 1, (int)ceilf(bottom) + 1};
+    if (!batchAddHi(box, &(ReadSet){0})) return;
+    TextureSample sample = {.rgba = textRun.rgba, .revision = textRun.revision, .w = textRun.w, .h = textRun.h, .scale = 1};
+    gvkHiDrawTexture(o, 6, gp.wide, &sample, textureFilter(kind));
+    if (interpolationRecording(gp.wide)) {
+        DecodedTexture picture = {0};
+        picture.request.w = textRun.w;
+        picture.request.h = textRun.h;
+        interpolationSampleDraw(o, 6, kind, gp.wide, gp.wideShift, gp.wideShiftY, &picture, &sample);
+    }
+}
+
 static void polygon(void) {
     if (gp.pkt && gp.pkt->hostImage && (gp.cmd[0] >> 24) == 0x28 && gp.pkt->geometry == PC_GEOMETRY_ONLY) {
         hostImageQuad();
@@ -4465,7 +4771,10 @@ static void polygon(void) {
         verticalPolygonBands(v, n, textured, mode, tpage, clut, given);
         widePolygonSides(v, n, textured, mode, tpage, clut, 0, given);
     }
-    gp.poseSkip = 0;
+    /* The light pass combines contact and cast shadow. Keep the original
+     * primitive in VRAM, and in the copy if no scene pass was started. */
+    gp.poseSkip = gp.sceneOn && gp.pkt && gp.pkt->geometry == PC_GEOMETRY_FIELD_SHADOW &&
+                  sceneFieldContact() > 0;
     if (quad && textured && gp.pkt && gp.pkt->poseGroup && gp.pkt->classified && PC_TEX_IS_SPRITE(gp.pkt->texClass) &&
         gvkHiScale() && textureUseSpriteCel(gp.pkt->texClass) && textureSpriteCelEnabled())
         gp.poseSkip = spritePose(widePoseGroup(gp.pkt->poseGroup), mode, &v[0]);
@@ -4488,6 +4797,7 @@ static void polygon(void) {
             }
         }
     }
+    if (gp.textRun == TEXT_RUN_FIRST) textRunDraw(v, mode, kind);
     /* Retail skips only the oversized half of a quad. Capture the other
      * triangle too. A topology change holds just this face in replay. */
     if (!allInvalid) {
@@ -4772,6 +5082,8 @@ static void rectCommand(void) {
         mode |= DRAW_SEMI | ((gp.e1 >> 5) & 3) << DRAW_SEMI_SHIFT;
     }
     mode |= (gp.setMask ? DRAW_SET_MASK : 0) | (gp.checkMask ? DRAW_CHECK_MASK : 0);
+    if (gp.textRun == TEXT_RUN_FIRST)
+        textRunDraw(&(PVertex){.x = p.x, .y = p.y, .r = c.r, .g = c.g, .b = c.b}, mode, gp.pkt->texClass);
     rectangle(p.x, p.y, w, h, u, v, &c, mode, tpage, clut, 0);
 }
 
@@ -5368,6 +5680,7 @@ static void execute(void) {
          * by word (polylineWord). */
         int polylineStart = op >= 0x40 && op < 0x60 && (op & 0x08);
         gp.replayed = 0;
+        gp.textRun = (op >= 0x2C && op < 0x30) || (op >= 0x64 && op < 0x68) ? textRunAt() : 0;
         packetProjectionChecked = packetProjectionValid = 0;
         memset(&gp.wideUv, 0, sizeof(gp.wideUv));
         gvkHiFacesBegin();

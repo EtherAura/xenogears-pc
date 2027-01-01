@@ -6683,8 +6683,9 @@ msgid "The heroes could not be read from the disc."
 msgstr "ディスクからキャラクターのデータを読めませんでした。"
 
 #: port/src/ui/arena_saves.cpp
-msgid "No saves of this game on the memory cards (F1 > Memory cards)."
-msgstr "メモリーカードにこのゲームのセーブがありません(F1 > メモリーカード)。"
+msgid ""
+"No saves of this game on the memory cards (F1 > Saves > Memory cards)."
+msgstr "メモリーカードにこのゲームのセーブがありません(F1 > セーブ > メモリーカード)。"
 
 #: port/src/ui/arena_saves.cpp
 msgid "Memory card save"
@@ -7208,7 +7209,7 @@ msgid ""
 msgstr ""
 "「日本語の訳」トラックの言語です。音の字幕とうたのことばも含みます。「設定画面の言語」はF1の言語に従い、訳がない言語では英語になります。"
 
-#: port/src/ui/gametext.cpp
+#: port/src/ui/gametext.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Battle text"
 msgstr "バトルの文字"
 
@@ -7556,8 +7557,8 @@ msgstr "COM があなたのパーティで戦い、あなたは観戦します�
 
 #: port/src/ui/gauntlet.cpp
 msgid ""
-"A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record."
-msgstr "チートがオンのため(F1 > バトル > チート)、クリアしても記録には残りません。"
+"A cheat is on (F1 > Gameplay > Cheats): a clear is not kept as a record."
+msgstr "チートがオンのため(F1 > ゲームプレイ > チート)、クリアしても記録には残りません。"
 
 #: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
@@ -7618,7 +7619,7 @@ msgstr "前回の挑戦は最後の戦いの前に終わりました。"
 msgid "Display"
 msgstr "画面"
 
-#: port/src/ui/menu.cpp
+#: port/src/ui/photo_look.cpp port/src/ui/sections.cpp
 msgid "Effects"
 msgstr "エフェクト"
 
@@ -7630,21 +7631,17 @@ msgstr "サウンド"
 msgid "Controls"
 msgstr "操作"
 
-#: port/src/ui/menu.cpp
+#: port/src/extras/shell.cpp
 msgid "Camera"
 msgstr "カメラ"
 
-#: port/src/ui/menu.cpp
+#: port/src/ui/sections.cpp
 msgid "Hotkeys"
 msgstr "ホットキー"
 
 #: port/src/ui/menu.cpp
 msgid "Gameplay"
 msgstr "ゲームプレイ"
-
-#: port/src/ui/menu.cpp port/src/ui/sections.cpp
-msgid "Battles"
-msgstr "バトル"
 
 #: port/src/ui/menu.cpp
 msgid "Language & text"
@@ -7654,11 +7651,11 @@ msgstr "言語とテキスト"
 msgid "Packs"
 msgstr "パック"
 
-#: port/src/ui/menu.cpp port/src/ui/sections.cpp
+#: port/src/extras/treasure.cpp port/src/ui/sections.cpp
 msgid "Memory cards"
 msgstr "メモリーカード"
 
-#: port/src/ui/menu.cpp port/src/ui/states.cpp
+#: port/src/ui/states.cpp
 msgid "Save states"
 msgstr "ステートセーブ"
 
@@ -7683,38 +7680,20 @@ msgid "Language"
 msgstr "言語"
 
 #: port/src/ui/menu.cpp
-msgid ""
-"The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art "
-"and movies."
-msgstr "アスペクト比、画質、シェーダー、テレビの色、HDR、描き直した画像、ムービーの設定です。"
-
-#: port/src/ui/menu.cpp
-msgid ""
-"Depth of field, light, shadows, fog and colour for the scene. Enhanced "
-"engine only."
-msgstr "場面にピントの奥行き、光と影、フォグ、色合いを加えます。強化エンジンのみです。"
+msgid "Picture, shaders, HDR, redrawn art, movies and HD-2D effects."
+msgstr "絵、シェーダー、HDR、描き直した画像、ムービー、HD-2D エフェクトの設定です。"
 
 #: port/src/ui/menu.cpp
 msgid "Volume, headphone sound and the Japanese voices."
 msgstr "音量、ヘッドホン向けの音、日本語版の音声の設定です。"
 
 #: port/src/ui/menu.cpp
-msgid ""
-"Controller, button and key bindings, vibration, mouse, and a touch pad on "
-"touchscreens."
-msgstr "コントローラー、ボタンとキーの割り当て、振動、マウス、タッチ画面用のタッチパッドです。"
+msgid "Controller, keyboard, hotkeys, vibration, mouse, touch pad and camera."
+msgstr "コントローラー、キーボード、ホットキー、振動、マウス、タッチパッド、カメラの設定です。"
 
 #: port/src/ui/menu.cpp
-msgid "Free camera, battle camera, first-person view and the camera stick."
-msgstr "自由カメラ、戦闘カメラ、ファーストパーソン視点、カメラのスティック操作です。"
-
-#: port/src/ui/menu.cpp
-msgid "The keys and buttons that work in this menu and in the game."
-msgstr "このメニューとゲームで使えるキーとボタンの一覧です。"
-
-#: port/src/ui/menu.cpp
-msgid "Speed, 60 Hz and motion smoothing, and fixes to the original game."
-msgstr "ゲームの速さ、60 Hz と動きの補間、原作の不具合修正の設定です。"
+msgid "Speed, motion smoothing, fixes, difficulty, battles and cheats."
+msgstr "速さ、動きの補間、修正、難易度、バトル、チートの設定です。"
 
 #: port/src/ui/menu.cpp
 msgid "Menu and game language, translations, text speed and subtitles."
@@ -7727,9 +7706,8 @@ msgid ""
 msgstr "差し替え素材のフォルダ: テクスチャ、HUD、顔グラフィック、スプライト、文字、ムービー。"
 
 #: port/src/ui/menu.cpp
-msgid ""
-"Save or load the game anywhere: 30 slots with pictures, and an undo."
-msgstr "どこでもセーブとロードができます。画像付きのスロットが 30 個あり、取り消しもできます。"
+msgid "Save states, rewind, memory cards and the save folder."
+msgstr "ステートセーブ、巻きもどし、メモリーカード、セーブフォルダです。"
 
 #: port/src/ui/menu.cpp
 msgid ""
@@ -8523,8 +8501,8 @@ msgid "Preview pane"
 msgstr "プレビューパネル"
 
 #: port/src/ui/options.cpp
-msgid "Shows what is in a section beside the list, before you open it."
-msgstr "セクションの内容を、開く前に一覧の横に表示します。"
+msgid "Shows a short description beside the section list."
+msgstr "セクション一覧の横に短い説明を表示します。"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Dark mode"
@@ -10075,6 +10053,18 @@ msgid "Text: PS1 colour"
 msgstr "文字：PS1 カラー"
 
 #: port/src/ui/options.cpp
+msgid "Battle text: Pixelate"
+msgstr "バトルの文字：ピクセル化"
+
+#: port/src/ui/options.cpp
+msgid "Battle text: Blur"
+msgstr "バトルの文字：ぼかし"
+
+#: port/src/ui/options.cpp
+msgid "Battle text: PS1 colour"
+msgstr "バトルの文字：PS1 カラー"
+
+#: port/src/ui/options.cpp
 msgid "Pixelate"
 msgstr "ピクセル化"
 
@@ -10115,6 +10105,12 @@ msgid ""
 "Matches the element's active Pixelate grid and runs before Display > "
 "Shaders."
 msgstr "この要素のピクセル化格子に合わせて「画面 > シェーダー」より前で処理されます。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Battle HUD covers HP, damage numbers and the command ring. Battle text covers "
+"names, lists, messages and Enemy info."
+msgstr "HP、ダメージの数字、コマンドリングは「バトルの HUD」、名前、リスト、メッセージ、敵の情報は「バトルの文字」に含まれます。"
 
 #: port/src/ui/options.cpp
 msgid "3D edge snap"
@@ -11999,10 +11995,6 @@ msgid "The keys and buttons that navigate this menu."
 msgstr "このメニューを動かすキーとボタンです。"
 
 #: port/src/ui/sections.cpp
-msgid "In the game"
-msgstr "ゲーム中"
-
-#: port/src/ui/sections.cpp
 msgid "Shortcuts"
 msgstr "ショートカット"
 
@@ -12057,13 +12049,13 @@ msgstr "次と前のスロット"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"save a state to the selected slot, and load it (Save states > Save state "
-"buttons on)"
-msgstr "選んだスロットにセーブ、ロード(ステートセーブ > ステートセーブのボタン がオン)"
+"save a state to the selected slot, and load it (Saves > Save state buttons "
+"on)"
+msgstr "選んだスロットにセーブ、ロード(セーブ > ステートセーブのボタン がオン)"
 
 #: port/src/ui/sections.cpp
-msgid "held: rewind (Save states > Rewind on)"
-msgstr "押し続けると巻きもどし(ステートセーブ > 巻きもどし がオン)"
+msgid "held: rewind (Saves > Rewind on)"
+msgstr "押し続けると巻きもどし(セーブ > 巻きもどし がオン)"
 
 #: port/src/ui/sections.cpp
 msgid "the game's own soft reset"
@@ -12190,7 +12182,7 @@ msgid ""
 msgstr ""
 "カードの以前の版を、イメージの隣に最近の 10 個まで保存します。「戻す」はカード全体を置き換え、今の内容も別のバックアップとして残します。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/menu.cpp port/src/ui/sections.cpp
 msgid "Saves"
 msgstr "セーブ"
 
@@ -13341,10 +13333,6 @@ msgstr "BIOS を選ぶ"
 #: port/src/ui/sections.cpp
 msgid "Memory cards become available once a disc image is selected."
 msgstr "メモリーカードは、ディスクイメージを選ぶと使えるようになります。"
-
-#: port/src/ui/sections.cpp
-msgid "Save states become available once the game is running."
-msgstr "ステートセーブは、ゲームが動き始めると使えるようになります。"
 
 #: port/src/ui/sections.cpp
 msgid "Extras become available once a disc image is selected."
@@ -14945,9 +14933,8 @@ msgstr "自分で作ったものか信用できる相手から受け取ったも
 
 #: port/src/ui/states.cpp
 msgid ""
-"You can remove accepted devices later in F1 > Save states > Accepted "
-"devices."
-msgstr "許可した機器はあとから F1 > ステートセーブ > 許可した機器 で外せます。"
+"You can remove accepted devices later in F1 > Saves > Accepted devices."
+msgstr "許可した機器はあとから F1 > セーブ > 許可した機器 で外せます。"
 
 #: port/src/ui/states.cpp
 msgid "Do not load"
@@ -16104,14 +16091,14 @@ msgid ""
 "\n"
 "One save state loads only in the version that made it: it was saved during "
 "a movie, a prompt or a memory card access, or before save states carried "
-"over to later versions. It is kept; F1 > Save states can delete it.\n"
+"over to later versions. It is kept; F1 > Saves can delete it.\n"
 "\n"
 "Memory card saves are not affected."
 msgstr ""
 "アプリのバージョンが変わりました(%s から %s へ)。\n"
 "\n"
 "ステート 1 個は、それを作ったバージョンでしかロードできません: "
-"ムービー、確認画面、メモリーカードへのアクセスの途中でセーブしたか、ステートがあとのバージョンでも使えるようになる前のものです。ステートは残してあります。F1 > ステートセーブ で消せます。\n"
+"ムービー、確認画面、メモリーカードへのアクセスの途中でセーブしたか、ステートがあとのバージョンでも使えるようになる前のものです。ステートは残してあります。F1 > セーブ で消せます。\n"
 "\n"
 "メモリーカードのセーブに影響はありません。"
 
@@ -16122,15 +16109,14 @@ msgid ""
 "\n"
 "%d save states load only in the versions that made them: they were saved "
 "during a movie, a prompt or a memory card access, or before save states "
-"carried over to later versions. They are kept; F1 > Save states can delete "
-"them.\n"
+"carried over to later versions. They are kept; F1 > Saves can delete them.\n"
 "\n"
 "Memory card saves are not affected."
 msgstr ""
 "アプリのバージョンが変わりました(%s から %s へ)。\n"
 "\n"
 "ステート %d 個は、それを作ったバージョンでしかロードできません: "
-"ムービー、確認画面、メモリーカードへのアクセスの途中でセーブしたか、ステートがあとのバージョンでも使えるようになる前のものです。ステートは残してあります。F1 > ステートセーブ で消せます。\n"
+"ムービー、確認画面、メモリーカードへのアクセスの途中でセーブしたか、ステートがあとのバージョンでも使えるようになる前のものです。ステートは残してあります。F1 > セーブ で消せます。\n"
 "\n"
 "メモリーカードのセーブに影響はありません。"
 
@@ -16987,10 +16973,6 @@ msgstr "高解像度では少し処理が重くなります。"
 msgid "Dialogue portraits: %s"
 msgstr "会話の顔グラフィック: %s"
 
-#: port/src/ui/menu.cpp
-msgid "Difficulty, encounters, EXP and gold, help in battle, and cheats."
-msgstr "難易度、エンカウント、経験値とゴールド、バトルの補助、チートの設定です。"
-
 #: port/src/ui/options.cpp
 msgid "EXP from random battles"
 msgstr "ランダムバトルの経験値"
@@ -17320,8 +17302,9 @@ msgstr "オリジナルエンジンのみ"
 #: port/src/ui/sections.cpp
 msgid ""
 "Original plays as the PlayStation did. Enhanced moves at 60 frames per "
-"second and adds the Effects page and the free camera."
-msgstr "「オリジナル」は PlayStation と同じように動きます。「強化」は毎秒 60 フレームで動き、「エフェクト」ページと自由カメラが加わります。"
+"second and adds HD-2D effects and a free camera."
+msgstr ""
+"「オリジナル」は PlayStation と同じように動きます。「強化」は毎秒 60 フレームで動き、HD-2D エフェクトと自由カメラが加わります。"
 
 #: port/src/ui/sections.cpp
 msgid "PS1 resolution, with Steady 3D (subpixel) in the displayed picture."
@@ -17661,12 +17644,6 @@ msgstr ""
 "から取得できないときは、プロジェクトのサイト(exodus.agartha.digital)から取得します。あなたについての情報は何も送りません。新しい"
 "バージョンは画面のすみのおしらせと F1 > システム > エンジンとアップデート に表示されます。この設定はそこで変えられます。"
 
-#: port/src/ui/menu.cpp
-msgid ""
-"The game's own saves: two cards, their backups, saves to import or export, "
-"and the save folder."
-msgstr "ゲーム本来のセーブ: カード 2 枚とそのバックアップ、セーブの取り込みと書き出し、セーブフォルダ。"
-
 #: port/src/ui/sections.cpp
 msgid ""
 "The higher, the more work for the graphics card: the first setting to lower "
@@ -17716,8 +17693,36 @@ msgid ""
 msgstr "「バトルの文字入りの絵」と「メニューの文字入りの絵」がオンのときは、パッチを当てたイメージの言葉の絵も使います。"
 
 #: port/src/ui/sections.cpp
-msgid "The saves on this card: choose one to export it under Single save."
-msgstr "このカードのセーブです: 一つ選ぶと、「単体のセーブ」で書き出せます。"
+msgid "Load..."
+msgstr "ロード..."
+
+#: port/src/ui/sections.cpp
+msgid "Load this save?"
+msgstr "このセーブをロードしますか?"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Undo the last load (Shift+F8) takes you back to the game you are playing "
+"now."
+msgstr "「最後のロードを取り消す」(Shift+F8)で今のゲームに戻れます。"
+
+#: port/src/ui/card_load.h port/src/ui/sections.cpp
+msgid "Start the game first."
+msgstr "先にゲームを起動してください。"
+
+#: port/src/ui/sections.cpp
+msgid "The card changed. Choose the save again."
+msgstr "カードが変わりました。もう一度セーブを選んでください。"
+
+#: port/src/ui/card_load.h
+msgid "This is not a complete save of this game."
+msgstr "このゲームの完全なセーブではありません。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The saves on this card. Choose one to load it now or export it under Single "
+"save."
+msgstr "このカードのセーブを選ぶと、すぐにロードしたり「単体のセーブ」で書き出したりできます。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -17929,24 +17934,24 @@ msgid "close"
 msgstr "閉じる"
 
 #: port/src/ui/sections.cpp
-msgid "first-person look (Camera > View > First-person look on)"
-msgstr "ファーストパーソン視点(カメラ > 視点 > ファーストパーソン視点 がオン)"
+msgid "first-person look (Controls > View > First-person look on)"
+msgstr "ファーストパーソン視点(操作 > 視点 > ファーストパーソン視点 がオン)"
 
 #: port/src/ui/sections.cpp
-msgid "photo mode (Camera > Photo mode on)"
-msgstr "フォトモード(カメラ > フォトモードがオンのとき)"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"turn, tilt, zoom and return to the game's view (Camera > View > Free camera "
-"or Battle camera)"
-msgstr "回転、上下、ズーム、ゲームの視点にもどる(カメラ > 視点 > 自由カメラ または 戦闘カメラ)"
+msgid "photo mode (Controls > View > Photo mode on)"
+msgstr "フォトモード(操作 > 視点 > フォトモードがオンのとき)"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"turn, tilt, zoom and return to the game's view in battles (Camera > View > "
-"Battle camera)"
-msgstr "戦闘中の回転、上下、ズーム、ゲームの視点にもどる(カメラ > 視点 > 戦闘カメラ)"
+"turn, tilt, zoom and return to the game's view (Controls > View > Free "
+"camera or Battle camera)"
+msgstr "回転、上下、ズーム、ゲームの視点にもどる(操作 > 視点 > 自由カメラ または 戦闘カメラ)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"turn, tilt, zoom and return to the game's view in battles (Controls > View "
+"> Battle camera)"
+msgstr "戦闘中の回転、上下、ズーム、ゲームの視点にもどる(操作 > 視点 > 戦闘カメラ)"
 
 #: port/src/ui/sections.cpp
 msgid ""

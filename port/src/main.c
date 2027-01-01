@@ -561,7 +561,7 @@ int main(int argc, char** argv) {
              "       xenogears --ps1-state-info FILE\n"
              "--setup: choose, verify and save the starting and other disc\n"
              "--menu: open the pre-game menu (presets, settings, discs, BIOS) before starting\n"
-             "--state FILE: start the game from a save state (F1 > Save states)\n"
+             "--state FILE: start the game from a save state (F1 > Saves)\n"
              "--ps1-state FILE: start at the entrance of the room in a PS1 save state\n"
              "--ps1-state-info FILE: inspect a PS1 emulator's save state\n"
              "No image argument: XG_DISC, saved disc, then the local build default");

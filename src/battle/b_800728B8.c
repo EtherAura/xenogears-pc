@@ -219,7 +219,8 @@ void battleRenderPolyArray(POLY_FT4* p, s32 count, s32 oddOrEven) {
 }
 
 #ifdef PLATFORM_PC
-/* The turn counter is also drawn on its own in a mirror match. */
+/* The HUD's numbers and their labels: letters that follow the Battle HUD look.
+ * The turn counter is also drawn on its own in a mirror match. */
 void pcBattleRenderDigits(POLY_FT4* p, s32 count, s32 oddOrEven) {
     s32 k;
     for (k = 0; k < count; ++k) pcBattleHudGlyphPrim(&p[k * 2 + oddOrEven]);
@@ -478,6 +479,8 @@ void battleRenderPlayerPortraits(void) {
                                battleAbs(p->y2 - p->y0) < battleAbs((s32)p->v2 - (s32)p->v0))) {
                     pcTextureClass(p, PC_TEX_HUD);
                     pcNativeTexelPrim(p);
+                } else {
+                    pcBattleHudGlyphPrim(p); /* "Time" */
                 }
             }
         }
@@ -488,10 +491,10 @@ void battleRenderPlayerPortraits(void) {
         if (battleVar1->mCC_drawApFuel[i]) {
             switch (battleVar0->m835C_apFuelLabels[i].m1E1_barMode) {
             case 1:
-                battleRenderPolyArray(battleVar0->m835C_apFuelLabels[i].m0_apLabel[0], battleVar0->m835C_apFuelLabels[i].m1E2_apLabelLength, battleVar0->m835C_apFuelLabels[i].m1E0_oddOrEven);
+                pcBattleRenderDigits(battleVar0->m835C_apFuelLabels[i].m0_apLabel[0], battleVar0->m835C_apFuelLabels[i].m1E2_apLabelLength, battleVar0->m835C_apFuelLabels[i].m1E0_oddOrEven);
                 break;
             case 2:
-                battleRenderPolyArray(battleVar0->m835C_apFuelLabels[i].mA0_fuelLabel[0], battleVar0->m835C_apFuelLabels[i].m1E3_fuelLabelLength, battleVar0->m835C_apFuelLabels[i].m1E0_oddOrEven);
+                pcBattleRenderDigits(battleVar0->m835C_apFuelLabels[i].mA0_fuelLabel[0], battleVar0->m835C_apFuelLabels[i].m1E3_fuelLabelLength, battleVar0->m835C_apFuelLabels[i].m1E0_oddOrEven);
                 break;
             }
             pcBattleRenderDigits(battleVar0->m6008_apFuelDigits[i][0], battleVar1->mEC_apFuelDigitCounts[i], battleVar1->m99_oddOrEven[i]);
@@ -546,6 +549,11 @@ void battleRenderCommandRing(void) {
                     if ((p->tpage & 0x19F) == 15 && p->clut == GetClut(176, 497) &&
                         p->u0 >= 143 && p->u0 <= 244 && p->v0 >= 216 && p->v0 <= 241) {
                         pcTextureClass(p, PC_TEX_BATTLE_HUD);
+                        /* So are the prompts' words: "1 point" and "cancel end"
+                         * below the wheel's parts, "fuel:" under its arm. */
+                        if ((p->v0 >= 233 && p->u0 < 232) || (p->v0 == 225 && p->u0 == 208)) {
+                            pcLetterPrim(p);
+                        }
                     } else if ((p->tpage & 0x19F) == 0x8F && p->clut == GetClut(0, 502) &&
                                p->u0 >= 80 && p->u0 <= 117 && p->v0 >= 140 && p->v0 <= 141) {
                         /* The point/cancel prompts share this command array.
@@ -684,15 +692,13 @@ void renderOpenMenu(void) {
 #ifdef PLATFORM_PC
     if (battleVar1->mB7_openMenuType) {
         s32 k, odd;
-        /* Columns 2 and 3 carry costs/counts, 14-17 current and max EP.
-         * Keep names and descriptions on their own Text setting. */
+        /* The names and descriptions, and the costs, counts and EP beside
+         * them (2, 3, 14-17): all of a list is battle text. */
         for (odd = 0; odd < 2; odd++) {
             for (k = 0; k < 18; k++) {
-                POLY_FT4* p = &battleVar0->mA230_menuPanel->m0_polys[k][odd];
-                if (k == 2 || k == 3 || k >= 14) pcBattleHudGlyphPrim(p);
-                else pcTextureClass(p, PC_TEX_TEXT);
+                pcTextureClass(&battleVar0->mA230_menuPanel->m0_polys[k][odd], PC_TEX_TEXT);
             }
-            pcBattleHudGlyphPrim(&battleVar0->mA230_menuPanel->m5A0_mpSlash[odd]);
+            pcTextureClass(&battleVar0->mA230_menuPanel->m5A0_mpSlash[odd], PC_TEX_TEXT);
         }
     }
 #endif
@@ -769,7 +775,7 @@ void battleDrawOverallUI(void) {
         PC_ONLY(battleClassifyPolyArray(pBattleRenderStruct2->m1720_frame, pBattleRenderStruct2->m5D70_count[4], pBattleRenderStruct2->m5D83_oddOrEven[0], PC_TEX_HUD));
         battleRenderPolyArray(pBattleRenderStruct2->m1720_frame, pBattleRenderStruct2->m5D70_count[4], pBattleRenderStruct2->m5D83_oddOrEven[0]);
         if (++pBattleRenderStruct2->m5DA2_blinkTimer < 15) {
-            battleRenderPolyArray(pBattleRenderStruct2->m4CE0_statusGlyphs, pBattleRenderStruct2->m5DA1_count, pBattleRenderStruct2->m5DA0_oddOrEven);
+            pcBattleRenderDigits(pBattleRenderStruct2->m4CE0_statusGlyphs, pBattleRenderStruct2->m5DA1_count, pBattleRenderStruct2->m5DA0_oddOrEven);
         } else if (pBattleRenderStruct2->m5DA2_blinkTimer >= 21) {
             pBattleRenderStruct2->m5DA2_blinkTimer = 0;
         }
@@ -831,7 +837,7 @@ void renderDeathBlowFlashPolys(void) {
         { int k; for (k = 0; k < pBattleRenderStruct2->m5D70_count[0x11]; ++k) pcTextureClass(&(pBattleRenderStruct2->m5640_comboInputIcons)[k * 2 + pBattleRenderStruct2->m5D83_oddOrEven[0xD]], PC_TEX_ICON); }
 #endif
         battleRenderPolyArray(pBattleRenderStruct2->m5640_comboInputIcons, pBattleRenderStruct2->m5D70_count[0x11], pBattleRenderStruct2->m5D83_oddOrEven[0xD]);
-        pcBattleRenderDigits(pBattleRenderStruct2->m5C80_fuelCosts, pBattleRenderStruct2->m5D70_count[0x12], pBattleRenderStruct2->m5D83_oddOrEven[0xE]);
+        battleRenderPolyArray(pBattleRenderStruct2->m5C80_fuelCosts, pBattleRenderStruct2->m5D70_count[0x12], pBattleRenderStruct2->m5D83_oddOrEven[0xE]);
     }
 }
 

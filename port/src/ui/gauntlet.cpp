@@ -413,7 +413,7 @@ void gauntletPage(void (*resumeGame)()) {
     if (com) hint("The COM fights with your party while you watch. Its clears are not kept as records.");
     bool cheats = false;
     for (int i = 0; i < PC_CHEAT_COUNT; i++) cheats = cheats || pcGameplayCheatSetting(i) != 0;
-    if (cheats) hint("A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record.");
+    if (cheats) hint("A cheat is on (F1 > Gameplay > Cheats): a clear is not kept as a record.");
     hint("When you leave the gauntlet, play resumes where you were.");
     int last = pcGauntletLastResult();
     if (last >= 0) hint(last ? "The last run was cleared." : "The last run ended before its last fight.");

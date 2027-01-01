@@ -1768,6 +1768,9 @@ static WidePacket* packetSlot(void* prim) {
     return &wd.val[h];
 }
 
+/* The marks that go with a packet's texture class, not with its place in the wide picture. */
+#define LOOK_FLAGS (PC_WIDE_BATTLE_HUD_GLYPH | PC_WIDE_LETTER | PC_WIDE_LINE_ON_LEFT | PC_WIDE_LINE_ON_RIGHT)
+
 void pcWidePrimTex2D(void* prim, int dx, unsigned int flags, int texDx, int texDy) {
     if (!wideActive()) return;
     WidePacket* p = packetSlot(prim);
@@ -1775,7 +1778,7 @@ void pcWidePrimTex2D(void* prim, int dx, unsigned int flags, int texDx, int texD
     /* XG_WIDE_NOSHIFT keeps 2D where the 4:3 picture has it; scratch pieces
      * (PC_WIDE_BELOW) are placed with dx, not laid out. */
     p->dx = wd.noShift && !(flags & PC_WIDE_BELOW) ? 0 : dx;
-    p->flags = flags | (p->flags & PC_WIDE_BATTLE_HUD_GLYPH);
+    p->flags = flags | (p->flags & LOOK_FLAGS);
     p->texDx = texDx;
     p->texDy = texDy;
 }
@@ -1795,7 +1798,7 @@ void pcTextureClass(void* prim, int kind) {
     if (p) {
         p->texClass = kind;
         p->classified = 1;
-        p->flags &= ~PC_WIDE_BATTLE_HUD_GLYPH;
+        p->flags &= ~LOOK_FLAGS;
     }
 }
 
@@ -1805,6 +1808,16 @@ void pcBattleHudGlyphPrim(void* prim) {
     p->texClass = wd.kind == PC_WIDE_BATTLE ? PC_TEX_BATTLE_TEXT : PC_TEX_TEXT;
     p->classified = 1;
     p->flags |= PC_WIDE_BATTLE_HUD_GLYPH;
+}
+
+void pcLetterPrim(void* prim) {
+    WidePacket* p = packetSlot(prim);
+    if (p) p->flags |= PC_WIDE_LETTER;
+}
+
+void pcTextLinePrim(void* prim, int on) {
+    WidePacket* p = packetSlot(prim);
+    if (p) p->flags |= on < 0 ? PC_WIDE_LINE_ON_LEFT : PC_WIDE_LINE_ON_RIGHT;
 }
 
 void pcTextureInterface(void* prim) {

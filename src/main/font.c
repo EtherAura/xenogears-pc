@@ -440,7 +440,7 @@ void setupTotalDamageDisplayPoly(Font* font, s32 glyphIndex, s32 x, s32 y, OTag*
             setXYWH(p, px + x, py + y, w, h);
             setUVWH(p, u, v, w, h);
             PC_ONLY(pcGlyphTile(p->tpage, u, v, w, h));
-            PC_ONLY(pcTextureClass(p, PC_TEX_TEXT));
+            PC_ONLY(pcBattleHudGlyphPrim(p)); /* "total damage", as the number under it */
             AddPrim(ot, p);
         }
     }

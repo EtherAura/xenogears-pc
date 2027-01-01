@@ -53,7 +53,7 @@ The app can check for new versions and install them with your permission
 ([Updates](building.md#updates)). Android may ask for permission to install the update.
 
 Install the new APK over the old one to keep your saves and settings.
-Uninstalling deletes them. Before uninstalling, open **Memory cards >
+Uninstalling deletes them. Before uninstalling, open **Saves >
 Backup** in Advanced mode. **Back up to a file** saves your memory cards,
 save states and settings in a `.zip`. Use **Restore from a file** to bring
 them back.
@@ -84,7 +84,7 @@ controller or a keyboard. Controls > Touch pad sets its size and opacity (the
 pad shows over the menu while you change them) and its layout: Buttons, or
 Buttons and sticks, which adds a left stick that moves as the D-pad does.
 
-In **Camera → View**, set **Battle camera** to **Right stick**. With the
+In **Controls → View**, set **Battle camera** to **Right stick**. With the
 Buttons and sticks layout, either engine shows a right stick during battles.
 Use it to turn and tilt the camera. Hold **L2** and move it up or down to
 zoom. Tap the button over the stick to reset the view, even while holding
@@ -106,7 +106,7 @@ button. Choosing an action already in use swaps the two positions. **Off**
 hides the button. **Reset touch buttons** restores the original button
 assignments and shortcuts.
 
-Turn on **Photo mode** under **F1 → Camera → View** to add a **Photo**
+Turn on **Photo mode** under **F1 → Controls → View** to add a **Photo**
 button to the touch pad's hotkeys row (tap the four-squares button at the
 top center to open it), or hold **Select** and press **Circle** on a controller. Tap it
 to pause the game, add a frame and caption, pose characters, or try a look.
@@ -136,7 +136,7 @@ starts again to switch.
 
 With the original US discs you can enable casual-mode [Achievements](achievements.md)
 under **System > Achievements**. This starts off. Your sign-in key stays
-in the app’s private storage and is left out of Memory cards > Backup and crash reports.
+in the app’s private storage and is left out of Saves > Backup and crash reports.
 
 If the game slows down, try **F1 > Presets > Phone performance**.
 It sets the Enhanced engine to 1x with widescreen, 60 Hz and free cameras.

@@ -2799,7 +2799,7 @@ void renderCharShadows(OTag* ot, s32 oddOrEven) {
                     PC_ONLY(pcInterpolationKeyType(e, e->m8_2dSprite, 0x10000, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven], PC_INTERP_SHADOW));
                     addPrim(ot + otz, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven]);
                     /* Enhanced (xg-rgcf.5.2): where the shadow lies, for the display copy's cast shadows */
-                    pcSceneFigure(m.t[0], m.t[1], m.t[2]);
+                    pcSceneFieldShadow(&((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven], m.t[0], m.t[1], m.t[2]);
                 }
                 }
             }

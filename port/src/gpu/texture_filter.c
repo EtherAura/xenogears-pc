@@ -24,11 +24,11 @@ static const char* const labels[PC_TEX_CLASSES]={
     NULL,"Menu portraits",NULL,"Battle sprites"
 };
 static const char* const preSlugs[PC_TEX_CLASSES]={
-    "3d","sprite","hud","text","portrait","battle_portrait","icon","battle_hud",NULL,"menu_portrait",NULL,"battle_sprite"
+    "3d","sprite","hud","text","portrait","battle_portrait","icon","battle_hud","battle_text","menu_portrait",NULL,"battle_sprite"
 };
 static const char* const preLabels[PC_TEX_CLASSES]={
     "3D environments & models","Field sprites","HUD","Text","Dialogue portraits","Battle portraits",
-    "Battle icons","Battle HUD",NULL,"Menu portraits",NULL,"Battle sprites"
+    "Battle icons","Battle HUD","Battle text","Menu portraits",NULL,"Battle sprites"
 };
 static const char* const pixelateNames[PRE_PIXELATE_COUNT]={"off","1x","2x","4x"};
 static const char* const blurNames[PRE_BLUR_COUNT]={"nearest","bilinear","soft","soft_strong"};
@@ -41,6 +41,7 @@ static int interfaceFilter;
 static int prePixelate[PC_TEX_CLASSES],preBlur[PC_TEX_CLASSES],prePs1Color[PC_TEX_CLASSES];
 static int preEdgeSnap3d=0;
 static int preAnyActive=0, preEverActive=0;
+static int battleTextFollows; /* its look is Text's (followBattleText) */
 /* Smooth motion / scene raster refresh (weak so standalone CPU tests link without them). */
 extern void hiresPreRasterWillChange(void) __attribute__((weak));
 extern void hiresPreModifierChanged(int rasterChanged) __attribute__((weak));
@@ -88,8 +89,7 @@ static int filterClass(int k) {
            k==PC_TEX_BATTLE_SPRITE?PC_TEX_SPRITE:k;
 }
 static int preClass(int k) {
-    return k==PC_TEX_BATTLE_TEXT?PC_TEX_TEXT:
-           k==PC_TEX_MENU_THUMB_PORTRAIT?PC_TEX_MENU_PORTRAIT:k;
+    return k==PC_TEX_MENU_THUMB_PORTRAIT?PC_TEX_MENU_PORTRAIT:k;
 }
 static int textUsesGlyphs(void) {return textureUseGlyphs(PC_TEX_TEXT);}
 static int readChoice(const char* key,const char* const* list,int count) {
@@ -99,6 +99,27 @@ static int readChoice(const char* key,const char* const* list,int count) {
 }
 static int readFilter(const char* key) {
     return readChoice(key, names, TEXTURE_FILTER_COUNT);
+}
+
+/* A battle's words had Text's look before Battle text had settings. Without
+ * any of its three keys all of it has that look, never the Battle HUD's: the
+ * Enhanced presets smooth the HUD beside crisp text. */
+static const char* const battleTextKeys[]={"pre_pixelate_battle_text","pre_blur_battle_text","pre_ps1_color_battle_text"};
+static void followBattleText(void) {
+    battleTextFollows=!settingsGet(battleTextKeys[0]) && !settingsGet(battleTextKeys[1]) && !settingsGet(battleTextKeys[2]);
+    if(!battleTextFollows)return;
+    prePixelate[PC_TEX_BATTLE_TEXT]=prePixelate[PC_TEX_TEXT];
+    preBlur[PC_TEX_BATTLE_TEXT]=preBlur[PC_TEX_TEXT];
+    prePs1Color[PC_TEX_BATTLE_TEXT]=prePs1Color[PC_TEX_TEXT];
+}
+/* Before the first change of any look: what Battle text shows becomes its own
+ * setting, so that a change of Text leaves it alone. */
+static void keepBattleText(void) {
+    if(!battleTextFollows)return;
+    battleTextFollows=0;
+    settingsSet(battleTextKeys[0],pixelateNames[prePixelate[PC_TEX_BATTLE_TEXT]]);
+    settingsSet(battleTextKeys[1],blurNames[preBlur[PC_TEX_BATTLE_TEXT]]);
+    settingsSet(battleTextKeys[2],ps1ColorNames[prePs1Color[PC_TEX_BATTLE_TEXT]]);
 }
 
 static void readSettings(void) {
@@ -138,6 +159,7 @@ static void readSettings(void) {
             parseStyle(k,settingsGet(choiceKeys[k]));
         }
     }
+    followBattleText();
     settingsDescribe(preEdgeSnapKey,"Snap 3D polygon edges to the 3D pixelation grid when 3D pixelate is active with Nearest (Ink-Snap): 0 off (default), 1 on");
     preEdgeSnap3d=settingsBool(preEdgeSnapKey,0)!=0;
     recomputePreAnyActive();
@@ -330,6 +352,7 @@ void textureSetPrePixelate(int kind, int mode) {
     load(); int k = preClass(kind);
     if (k < 0 || k >= PC_TEX_CLASSES || !preSlugs[k] || mode < 0 || mode >= PRE_PIXELATE_COUNT) return;
     if (prePixelate[k] == mode) return;
+    keepBattleText();
     int oldRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], preBlur[PC_TEX_3D], preEdgeSnap3d);
     int newRaster = k == PC_TEX_3D ? pre3dRasterOf(mode, preBlur[PC_TEX_3D], preEdgeSnap3d) : oldRaster;
     int rasterChanged = oldRaster != newRaster;
@@ -349,6 +372,7 @@ void textureSetPreBlur(int kind, int mode) {
     load(); int k = preClass(kind);
     if (k < 0 || k >= PC_TEX_CLASSES || !preSlugs[k] || mode < 0 || mode >= PRE_BLUR_COUNT) return;
     if (preBlur[k] == mode) return;
+    keepBattleText();
     int oldRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], preBlur[PC_TEX_3D], preEdgeSnap3d);
     int newRaster = k == PC_TEX_3D ? pre3dRasterOf(prePixelate[PC_TEX_3D], mode, preEdgeSnap3d) : oldRaster;
     int rasterChanged = oldRaster != newRaster;
@@ -368,6 +392,7 @@ void textureSetPrePs1Color(int kind, int mode) {
     load(); int k = preClass(kind);
     if (k < 0 || k >= PC_TEX_CLASSES || !preSlugs[k] || mode < 0 || mode >= PRE_PS1_COLOR_COUNT) return;
     if (prePs1Color[k] == mode) return;
+    keepBattleText();
     prePs1Color[k] = mode;
     recomputePreAnyActive();
     char key[64]; snprintf(key, sizeof(key), "pre_ps1_color_%s", preSlugs[k]);
@@ -394,6 +419,7 @@ void textureSetAllPrePixelate(int mode) {
     int any = 0;
     for (int k = 0; k < PC_TEX_CLASSES; ++k) if (preSlugs[k] && prePixelate[k] != mode) { any = 1; break; }
     if (!any) return;
+    keepBattleText();
     int oldRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], preBlur[PC_TEX_3D], preEdgeSnap3d);
     int newRaster = pre3dRasterOf(mode, preBlur[PC_TEX_3D], preEdgeSnap3d);
     int rasterChanged = oldRaster != newRaster;
@@ -414,6 +440,7 @@ void textureSetAllPreBlur(int mode) {
     int any = 0;
     for (int k = 0; k < PC_TEX_CLASSES; ++k) if (preSlugs[k] && preBlur[k] != mode) { any = 1; break; }
     if (!any) return;
+    keepBattleText();
     int oldRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], preBlur[PC_TEX_3D], preEdgeSnap3d);
     int newRaster = pre3dRasterOf(prePixelate[PC_TEX_3D], mode, preEdgeSnap3d);
     int rasterChanged = oldRaster != newRaster;
@@ -434,6 +461,7 @@ void textureSetAllPrePs1Color(int mode) {
     int any = 0;
     for (int k = 0; k < PC_TEX_CLASSES; ++k) if (preSlugs[k] && prePs1Color[k] != mode) { any = 1; break; }
     if (!any) return;
+    keepBattleText();
     for (int k = 0; k < PC_TEX_CLASSES; ++k) {
         if (!preSlugs[k]) continue;
         prePs1Color[k] = mode;

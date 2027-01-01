@@ -202,6 +202,9 @@ const char* pcWideOptOut(int kind, int id);
 #define PC_WIDE_TEX_L 0x100
 #define PC_WIDE_TEX_R 0x200
 #define PC_WIDE_BATTLE_HUD_GLYPH 0x400 /* independent of aspect, set by pcBattleHudGlyphPrim */
+#define PC_WIDE_LETTER 0x800 /* independent of aspect, set by pcLetterPrim */
+#define PC_WIDE_LINE_ON_LEFT 0x1000 /* independent of aspect, set by pcTextLinePrim */
+#define PC_WIDE_LINE_ON_RIGHT 0x2000
 void pcWideFlags(void* prim, unsigned int flags);
 /* Expanded vertical framing: what the game parks outside its own picture (a
  * text window it keeps above the top row) stays unseen in the added rows.
@@ -235,9 +238,17 @@ void pcWidePrimTex2D(void* prim, int dx, unsigned int flags, int texDx, int texD
 #define PC_TEX_IS_PORTRAIT(kind) ((kind) == PC_TEX_PORTRAIT || (kind) == PC_TEX_BATTLE_PORTRAIT || (kind) == PC_TEX_MENU_PORTRAIT || (kind) == PC_TEX_MENU_THUMB_PORTRAIT)
 #define PC_TEX_PORTRAIT_SIZE(kind) (((kind) == PC_TEX_BATTLE_PORTRAIT || (kind) == PC_TEX_MENU_THUMB_PORTRAIT) ? 24 : (kind) == PC_TEX_MENU_PORTRAIT ? 48 : 64)
 void pcTextureClass(void* prim, int kind);
-/* A readout or command word keeps its Text artwork and native texel walk,
- * with Battle HUD taking precedence for enabled pre-shader effects. */
+/* A number or word of the battle HUD keeps its Text artwork and native texel
+ * walk, and takes the Battle HUD's pre-shader look instead of Battle text's. */
 void pcBattleHudGlyphPrim(void* prim);
+/* A letter of a word in interface artwork rather than the font: a blurring
+ * pre-shader look takes it with the letters beside it, as it does text
+ * (gp0.c). Call it after pcTextureClass, which takes the mark away. */
+void pcLetterPrim(void* prim);
+/* A part of a line of text that takes two texture pages: the line goes on at
+ * its right (on 1) or its left (on -1), so a blurring look mixes its texels at
+ * that end with the other part's. Call it after pcTextureClass, as above. */
+void pcTextLinePrim(void* prim, int on);
 /* Use the interface filter for this packet's artwork. Its texture class
  * still selects replacement art and upscaling. */
 void pcTextureInterface(void* prim);

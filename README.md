@@ -37,7 +37,7 @@ Use images of your own PlayStation discs and a graphics driver with **Vulkan 1.1
 
 The port reads game data from your images. No game data is included, and the port does not bypass disc copy protection.
 The extras are optional, and default settings preserve the PlayStation presentation.
-Under **F1 > Battles > Encounters and rewards**, **Random encounters** goes from 0% (off) to 400%. The default is 100%. Story battles still happen. See [Gameplay](docs/gameplay.md) and the [FAQ](docs/faq.md) for other options and supported patches.
+Under **F1 > Gameplay > Encounters and rewards**, **Random encounters** goes from 0% (off) to 400%. The default is 100%. Story battles still happen. See [Gameplay](docs/gameplay.md) and the [FAQ](docs/faq.md) for other options and supported patches.
 GitHub CI covers checks that need no game data; full builds and retail checks run locally.
 
 <a id="original-work"></a>

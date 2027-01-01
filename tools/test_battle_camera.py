@@ -47,7 +47,10 @@ def hooks(enhanced):
         *(["pcBattleSceneSave();", "pcBattle60SceneEnd();"] if enhanced else []),
     ]
     yield "battle/b_80089B50.c", "battleHandleInput", [
-        "newPadButtonForDialogs = newPadButtonForDialogs2;",
+        "newPadButtonForDialogs = battleIsPaused && !isControllerConnected(1) "
+        "? newPadButtonForDialogs & 0x800 : newPadButtonForDialogs2;",
+        "newPadButtonForDialogs = (newPadButtonForDialogs2 & ~0x800) | (newPadButtonForDialogs & 0x800);",
+        "newPadButtonForDialogs &= 0x800;",
         "newPadButtonForDialogs = pcBattleCameraButtons(newPadButtonForDialogs);",
         "pad = newPadButtonForField;",
     ]

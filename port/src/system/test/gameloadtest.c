@@ -72,6 +72,7 @@ s32 freeHeap(void* p) {
 static const u8 codes[0x144 * 2] = {[2 * 5 + 1] = 0x31, [2 * 0x120] = 0x91, [2 * 0x120 + 1] = 0x45};
 static const u8 pilotName[] = {0x31, 0x91, 0x45, 0};
 static const u8 gearName[] = {0x91, 0x45, 0x31, 0};
+static u8 continuedNames[sizeof gameState.m0_names];
 
 static void initNames(void) {
     static u16 font[7] = {[2] = 0x80};
@@ -142,6 +143,7 @@ static void makeSave(u8* block, u16 field) {
         gameState.m16C0_abilities[i].m17_energyPerTurn = 5;
     }
     memcpy(gameState.m0_names[0], pilotName, sizeof pilotName);
+    gameState.m0_names[1][0] = 0x31; /* shorter than the name before it */
     memcpy(gameState.m0_names[30], gearName, sizeof gearName);
     gameState.m978_gears[19] = (GameStateGear){
         .m2_frame = 1, .m8_armor = 2, .m3_engine = 3, .m9_accessorySlots = {0, 0, 4},
@@ -168,6 +170,9 @@ static void makeSave(u8* block, u16 field) {
 #else
     buildSaveSummary(&save.m0_summary, 0, 1);
 #endif
+    /* The menu just ran the same decoder as Continue, including the bytes
+     * after the terminator that are part of a save state's gameState. */
+    memcpy(continuedNames, gameState.m0_names, sizeof continuedNames);
     memcpy(block + CARD_SAVE_DATA, &save, sizeof save);
     checksum(block);
 }
@@ -216,6 +221,7 @@ static void roomLoad(void) {
     EXPECT(gameState.m1924_gold == 123456 && gameState.m1930_fieldVarsBackup[511] == 0xCAFE);
     EXPECT(!memcmp(gameState.m0_names[0], pilotName, sizeof pilotName));
     EXPECT(!memcmp(gameState.m0_names[30], gearName, sizeof gearName));
+    EXPECT(!memcmp(gameState.m0_names, continuedNames, sizeof continuedNames));
     for (int i = 0; i < 16; i++) EXPECT(battleScriptGameStateVars[i] == i + 100);
     EXPECT(battleScriptGameStateVars[16] == 0x5555);
     EXPECT(g_playTimeInVsync == 654321 && portGameId() == SAVE_ID && portGameCleared());

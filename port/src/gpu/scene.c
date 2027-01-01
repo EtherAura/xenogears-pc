@@ -121,6 +121,7 @@
 #include "gpu_internal.h"
 #include "interpolation.h"
 #include "outdoor_fields.h"
+#include "pc_geometry.h"
 #include "pc_photo.h"
 #include "pc_scene.h"
 #include "pc_wide.h"
@@ -1117,6 +1118,16 @@ const float* sceneUp(void) { return sc.viewArmed ? sc.up : NULL; }
 
 int sceneIsBattle(void) { return sc.place == PC_SCENE_BATTLE; }
 
+/* The original 48-unit oval is scaled to 36 in the field. Leave a
+ * smaller contact with a soft edge where the single cast shadow starts.
+ * No replacement on paintings, without a view, or in comparisons. */
+float sceneFieldContact(void) {
+    if (sc.place != PC_SCENE_FIELD || !sc.viewArmed || sc.screenZ <= 0 || !sc.sceneFigureCount ||
+        hideEffects || !sceneShadows() || (sc.haveLightGain && sc.lightGain <= 0) || fieldPainted(sc.sunRoomId))
+        return 0;
+    return 12.0f * sc.viewScale;
+}
+
 void sceneBattleSpark(const SceneVertex v[4], int blend, int r, int g, int b) {
     battleSpark(&sc.hits, v, blend, r, g, b);
 }
@@ -1503,6 +1514,7 @@ void sceneParams(SceneParams* p) {
             l->figure[k][i] = (sc.matrix[i][0] * r[0] + sc.matrix[i][1] * r[1] + sc.matrix[i][2] * r[2]) / 4096.0f + sc.trans[i];
     }
     l->figures = sc.sceneFigureCount;
+    l->fieldContact = sceneFieldContact();
     l->glare = glareAmount[glare];
     l->dustSize = DUST_SIZE * DUST_HEIGHT * sc.viewScale;
     l->dustCover = DUST_COVER;
@@ -1631,19 +1643,28 @@ static void scriptedEase(void) {
 /* The longest a frame takes, in vblanks (a 15 Hz room): older points are stale. */
 #define FIGURE_STALE 4u
 
-void pcSceneFigure(int x, int y, int z) {
+static int registerFigure(int x, int y, int z) {
     uint32_t vblank = hwVSyncCount();
     /* Points given long before (no scene registered since: a menu, a
      * movie) are not this frame's. */
     if (vblank - sc.figureVblank > FIGURE_STALE) sc.figureCount = 0;
     sc.figureVblank = vblank;
-    if (sc.figureCount >= SCENE_FIGURES) return;
     for (int k = 0; k < sc.figureCount; k++)
-        if (sc.figureRoom[k][0] == (float)x && sc.figureRoom[k][1] == (float)y && sc.figureRoom[k][2] == (float)z) return;
+        if (sc.figureRoom[k][0] == (float)x && sc.figureRoom[k][1] == (float)y && sc.figureRoom[k][2] == (float)z) return 1;
+    if (sc.figureCount >= SCENE_FIGURES) return 0;
     sc.figureRoom[sc.figureCount][0] = (float)x;
     sc.figureRoom[sc.figureCount][1] = (float)y;
     sc.figureRoom[sc.figureCount][2] = (float)z;
     sc.figureCount++;
+    return 1;
+}
+
+void pcSceneFigure(int x, int y, int z) {
+    registerFigure(x, y, z);
+}
+
+void pcSceneFieldShadow(void* prim, int x, int y, int z) {
+    if (registerFigure(x, y, z)) pcGeometryPrim(prim, PC_GEOMETRY_FIELD_SHADOW);
 }
 
 /* The room's sun from this view: SUN_ELEVATION above the ground, from the

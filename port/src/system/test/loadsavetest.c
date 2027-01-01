@@ -400,7 +400,7 @@ static int switchStarts(void) {
         ".", "1", "1.", ".7", ":1.7", "5:", "5:.7", "5:1.", "5::1.7", "0.7", "3.7", "1.0",
         "-1.7", "+2.7", "1.-7", "1.+7", "-5:1.7", "+5:1.7", " 1.7", "1. 7", "5: 1.7", "1.7 ",
         "1.7\n", "1.7x", "1.7.2", "5:1.7:2", "4294967296:1.7", "4294967297.7", "1.2147483648",
-        "1.4294967303", "18446744073709551616:1.7"
+        "1.4294967303", "18446744073709551616:1.7", "1.b", "1.b0", "1.b16", "5:2.b-1", "2.b1x"
     };
     frame = UINT32_MAX;
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
@@ -409,6 +409,7 @@ static int switchStarts(void) {
         EXPECTF(!opens && !lists && !reads && !portStartWaiting() && !stateBusy(), "read for '%s'", bad[i]);
     }
     CHECK(!fromEnv("1.1") && opens == 1 && lists == 1 && !reads); /* not the block number */
+    CHECK(!fromEnv("1.b7") && opens == 1 && lists == 1 && !reads); /* not the title number */
     CHECK(!fromEnv("2.7") && lists == 1 && !reads);
     CHECK(!fromEnv("4294967295:1.2147483647")); /* both upper bounds are valid */
     frame = UINT32_MAX - 1;
@@ -455,6 +456,15 @@ static int switchStarts(void) {
     stateWriteFinish(1);
     EXPECT(!parks && !resets && !captures && !SDL_GetPathInfo(undo, NULL));
 
+    /* A Japanese title can show the play time without a save number. */
+    b = fixture(&save, 0, 1, 43);
+    memcpy(b + 4, "00:10", 5);
+    memcpy(original, b, sizeof original);
+    CHECK(!fromEnv("1.1") && !reads);
+    CHECK(fromEnv("1.b1") && reads == 1 && loadSavePending());
+    portStartPrepare();
+    enter(1, 43);
+
     /* The refusal applies at the specified VBlank, even zero, and is final. */
     fixture(&save, 1, 2, 0x400);
     CHECK(!fromEnv("0:2.7") && !opens && !lists && !reads);
@@ -466,7 +476,7 @@ static int switchStarts(void) {
     stateVBlankPoint();
     EXPECT(opens == 1 && lists == 1 && !reads && !stateBusy() && !portStartWaiting() && !parks);
 
-    CHECK(!fromEnv("25:2.7") && !opens && !lists && !reads);
+    CHECK(!fromEnv("25:2.b1") && !opens && !lists && !reads);
     frame = 24;
     stateVBlankPoint();
     EXPECT(!opens && !lists && !reads && !stateBusy() && !portStartWaiting());

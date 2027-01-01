@@ -291,19 +291,13 @@ static s32 collectStatuses(sBattleEntity* e, u8* ids) {
 }
 
 /* A rendered line (stride halfwords a row) as TILE runs at x, y; the tiles
- * used so far, updated. */
-static s32 drawImage(OTag* ot, s32 used, const u16* img, s32 stride, s32 width, s32 x, s32 y, int texClass) {
-    return pcHudTextDraw(ot, tiles[D_800CCB04.m30_battleOddOrEven], used, TILES, img, stride, width, x, y, 0, texClass);
-}
-
-/* Names, statuses and readouts share the Battle HUD look. Keep the
- * general text setting when the HUD needs no filtered image. */
-static int infoTextClass(void) {
-    return pcPreLookSampled(PC_TEX_BATTLE_HUD) ? PC_TEX_BATTLE_HUD : PC_TEX_TEXT;
+ * used so far, updated. Names, statuses and readouts are all battle text. */
+static s32 drawImage(OTag* ot, s32 used, const u16* img, s32 stride, s32 width, s32 x, s32 y) {
+    return pcHudTextDraw(ot, tiles[D_800CCB04.m30_battleOddOrEven], used, TILES, img, stride, width, x, y, 0, PC_TEX_BATTLE_TEXT);
 }
 
 static s32 drawText(OTag* ot, s32 used, const u16* img, s32 width, s32 x, s32 y) {
-    return drawImage(ot, used, img, STRIDE, width, x, y, infoTextClass());
+    return drawImage(ot, used, img, STRIDE, width, x, y);
 }
 
 /* A readout's digits, the value's then the maximum's, most significant first. */
@@ -344,17 +338,15 @@ static s32 hpWidthOf(const Row* r) {
  * slash in slash; the tiles used so far, updated. */
 static s32 drawHp(OTag* ot, s32 odd, s32 used, const Readout* r, POLY_FT4 (*slash)[2], s32 x, s32 y) {
     s32 k;
-    int texClass = infoTextClass();
 
     for (k = 0; k < r->hpCount + r->maxCount; k++) {
         const u16* img = itemLabelsIds[r->digits[k]].m0_image;
         if (img != NULL) {
-            used = drawImage(ot, used, img, HP_STRIDE, HP_CELL, x, y, texClass);
+            used = drawImage(ot, used, img, HP_STRIDE, HP_CELL, x, y);
         }
         x += HP_CELL;
         if (k == r->hpCount - 1) {
             battleSetupStringInPolyFT4Large(0x71, slash, (s16)(x + HP_SLASH_DX), (s16)(y + HP_SLASH_DY));
-            pcBattleHudGlyphPrim(&slash[0][odd]);
             battleRenderPolyArray(slash[0], 1, odd);
             x += HP_SLASH;
         }
@@ -1035,6 +1027,10 @@ static void linkFrame(OTag* ot) {
     }
     battleRenderPolyArray(frame.m0_corners[0], frame.m5A0_cornerCount, odd);
     for (i = 0; i < 2; i++) {
+        pcTextureClass(&frame.m280_leftEdge[i][odd], PC_TEX_HUD);
+        pcTextureClass(&frame.m320_rightEdge[i][odd], PC_TEX_HUD);
+        pcTextureClass(&frame.m140_topEdge[i][odd], PC_TEX_HUD);
+        pcTextureClass(&frame.m1E0_bottomEdge[i][odd], PC_TEX_HUD);
         AddPrim(ot, &frame.m280_leftEdge[i][odd]);
         AddPrim(ot, &frame.m320_rightEdge[i][odd]);
         AddPrim(ot, &frame.m140_topEdge[i][odd]);

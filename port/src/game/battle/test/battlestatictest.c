@@ -346,20 +346,19 @@ void pcWidePrim(void* p, int dx, unsigned int flags) {
     drawn.moved += dx != 0;
     drawn.whole += flags == PC_WIDE_NOEXTEND;
 }
-void pcTextureClass(void* p, int cls) { (void)p, (void)cls; }
+static int hudPieces;
+void pcTextureClass(void* p, int cls) { (void)p; hudPieces += cls == PC_TEX_HUD; }
 void pcSkipHiPrim(void* p) { (void)p; }
 void pcNativeTexelPrim(void* p) { (void)p; }
-void pcBattleHudGlyphPrim(void* p) { (void)p; }
-static int sampleHud, sampleText, hudImages, textImages;
+static int sampledKinds, images, otherImages, hudGlyphs;
+void pcBattleHudGlyphPrim(void* p) { (void)p; hudGlyphs++; }
 void pcHostImagePrim(void* p, const void* rgba, int w, int h, int scale, int texClass, int dx, unsigned int flags,
                      unsigned long long rev) {
     (void)p, (void)rgba, (void)w, (void)h, (void)scale, (void)dx, (void)flags, (void)rev;
-    hudImages += texClass == PC_TEX_BATTLE_HUD;
-    textImages += texClass == PC_TEX_TEXT;
+    if (texClass == PC_TEX_BATTLE_TEXT) images++;
+    else otherImages++;
 }
-int pcPreLookSampled(int kind) {
-    return (kind == PC_TEX_BATTLE_HUD && sampleHud) || (kind == PC_TEX_TEXT && sampleText);
-}
+int pcPreLookSampled(int kind) { return sampledKinds >> kind & 1; }
 void AddPrim(void* ot, void* p) { (void)ot, (void)p; }
 
 #include "../com.c"
@@ -391,19 +390,28 @@ void pcVersusGameText(u8* out, const u8* s, s32 max) {
     out[1] = 0;
 }
 
-/* The same cached name and six digits (100/100) must change filters together. */
+/* The box's frame is the interface's artwork all round: its sides take the look of its corners. */
+static void enemyFrame(void) {
+    static OTag ot[4];
+    hudPieces = 0;
+    frame.m5A0_cornerCount = 4;
+    linkFrame(ot);
+    CHECK(hudPieces == 4 + 2 * 4);
+}
+
+/* The same cached name and six digits (100/100) must change filters together, with Battle text and nothing else. */
 static void enemyInfoFilters(void) {
+    static const int kinds[] = {PC_TEX_BATTLE_TEXT, PC_TEX_BATTLE_HUD, PC_TEX_TEXT};
     u16 digit[HP_STRIDE * ROWS] = {1};
     itemLabelsIds[0].m0_image = itemLabelsIds[1].m0_image = digit;
-    for (int mask = 0; mask < 4; mask++) {
-        sampleHud = mask & 1;
-        sampleText = mask & 2;
-        hudImages = textImages = 0;
+    for (int mask = 0; mask < 8; mask++) {
+        sampledKinds = images = otherImages = hudGlyphs = 0;
+        for (int k = 0; k < 3; k++) sampledKinds |= (mask >> k & 1) << kinds[k];
         pcBattleEnemyInfo();
-        CHECK(hudImages == (sampleHud ? 7 : 0));
-        CHECK(textImages == (sampleText && !sampleHud ? 7 : 0));
+        CHECK(images == (mask & 1 ? 7 : 0));
+        CHECK(otherImages == 0 && hudGlyphs == 0); /* the slash too */
     }
-    sampleHud = sampleText = 0;
+    sampledKinds = 0;
     itemLabelsIds[0].m0_image = itemLabelsIds[1].m0_image = NULL;
 }
 
@@ -1790,6 +1798,7 @@ int main(void) {
     pcBattleEnemyInfo();
     CHECK(lastDrawn == g_playTimeInVsync);
     enemyInfoFilters();
+    enemyFrame();
     enemyWindow();
     whoActsNext();
     enemyNames();

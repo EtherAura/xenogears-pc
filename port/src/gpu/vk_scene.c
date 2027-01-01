@@ -1542,7 +1542,8 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p, int lampHaloMade,
         }
     }
     for (int k = 0; k < count; k++) {
-        b[8 + 4 * k] = p->figure[k][0]; b[9 + 4 * k] = p->figure[k][1]; b[10 + 4 * k] = p->figure[k][2]; b[11 + 4 * k] = 0;
+        b[8 + 4 * k] = p->figure[k][0]; b[9 + 4 * k] = p->figure[k][1]; b[10 + 4 * k] = p->figure[k][2];
+        b[11 + 4 * k] = p->fieldContact;
     }
     if (p->particles > 0) {
         float* q = (float*)(ctx->spans.map + at + LIGHT_BLOCK_BYTES); /* light.comp PART_SLOT */

@@ -5,7 +5,7 @@
  * which packs it, makes a portable slot's trailer (stateportable.h) and
  * writes the file (statefile.h). A save over a slot keeps the state it
  * replaced (slot<n>.replaced.xgs, "before the last save") until the next such
- * save. The slot list (F1 > Save states, the corner note) reads the files'
+ * save. The slot list (F1 > Saves, the corner note) reads the files'
  * headers here.
  */
 
@@ -1237,14 +1237,14 @@ int stateUpdateNote(const char* before, const char* now, char* out, size_t size,
         snprintf(out, size,
                  T(N_("The app's version changed (%s to %s).\n\nOne save state loads only in the version that made "
                       "it: it was saved during a movie, a prompt or a memory card access, or before save states "
-                      "carried over to later versions. It is kept; F1 > Save states can delete it.\n\nMemory card "
+                      "carried over to later versions. It is kept; F1 > Saves can delete it.\n\nMemory card "
                       "saves are not affected.")),
                  before, now);
     } else if (only > 1) {
         snprintf(out, size,
                  T(N_("The app's version changed (%s to %s).\n\n%d save states load only in the versions that made "
                       "them: they were saved during a movie, a prompt or a memory card access, or before save states "
-                      "carried over to later versions. They are kept; F1 > Save states can delete them.\n\nMemory card "
+                      "carried over to later versions. They are kept; F1 > Saves can delete them.\n\nMemory card "
                       "saves are not affected.")),
                  before, now, only);
     }

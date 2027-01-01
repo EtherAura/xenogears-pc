@@ -7,7 +7,8 @@ English | [日本語](display-ja.md)
 Lahan at 16:9 and six times the PS1 resolution, with Expanded vertical framing.
 
 Press F1 to open settings. By default, you can also press Guide or click
-both sticks together. Changed values show in purple. On desktop, click or scroll to enable the mouse when asked.
+both sticks together. The settings list shows changed values in purple.
+On desktop, click or scroll to enable the mouse when asked.
 To see more settings, choose **Advanced** under **F1 > System > This
 menu > Settings mode**. Changes go in `settings.ini`. Some need a restart.
 
@@ -27,7 +28,8 @@ See **F1 > Display > HDR > HDR output**.
 **These presets change gameplay too.** They set random encounters to 25%,
 give 4x EXP and gold in random battles and 4x Deathblow practice in all
 battles, and turn on Comfort buttons. The Undub choices need Japanese
-discs. To change just the picture, use **Display** and **Effects**.
+discs. To change just the picture, open **F1 > Display**. Scene
+effects follow the picture settings on the same page.
 
 All four open fullscreen with Advanced menus. Press F1, the Guide button
 or both sticks together for settings. Circle confirms. The game uses the
@@ -145,7 +147,7 @@ The same looks are also there as
 [slang preset files](../shader-presets/slang) for PS1 and PS2 emulators that
 load them. A slang preset you saved yourself can go there too: with it chosen in
 Recommended, Export slang preset writes it as a `.slangp` file into
-`slang-presets` in the save folder (F1 > Memory cards > Save folder).
+`slang-presets` in the save folder (F1 > Saves > Save folder).
 
 For MiSTer FPGA, which takes filters of its own instead, there are
 [video filters and shadow masks](../shader-presets/mister) that come near the
@@ -160,9 +162,13 @@ shader still goes on top. Under F1 > Display > Quality, set Resolution to
 at least 2x or turn on Steady 3D (subpixel).
 
 **All pixelation**, **All blur** and **All PS1 colour** each apply to all
-ten parts of the picture. Open **Customize by element** to adjust them
+eleven parts of the picture. Open **Customize by element** to adjust them
 separately for 3D environments & models, field and battle sprites, dialogue,
-menu and battle portraits, the HUD, battle HUD, battle icons and text.
+menu and battle portraits, the HUD, battle HUD, battle icons, text and
+battle text.
+
+In a battle, **Battle HUD** covers HP, damage numbers and the command ring.
+**Battle text** covers names, lists, messages and Enemy info.
 
 **Pixelate** uses the PS1's grid at 1x (PS1). The 2x (Hi-Bit) and 4x grids
 divide each PS1 pixel into 2×2 or 4×4 pixels. **Blur** works with or without
@@ -180,8 +186,8 @@ applies it in full.
 
 These effects start off. The four Enhanced presets set **Blur** to
 **Bilinear** for dialogue, menu and battle portraits and for the Battle HUD.
-Battle portraits include enemies in the turn order. Battle HUD includes
-the numbers and command ring labels. The other effects here stay off.
+Battle portraits include enemies in the turn order. Battle text stays crisp,
+and the other effects here stay off.
 To keep faces sharp, choose **Nearest (Crisp)** for the portraits. Faithful, Crisp Widescreen, Performance and Phone performance
 turn all these effects off. Enhanced 60 Hz and Streaming keep your choices.
 
@@ -197,7 +203,7 @@ green. Faithful and the four Enhanced presets select Consumer TV.
 
 ## Photo mode
 
-Turn on **F1 > Camera > View > Photo mode**. In a room, battle or on the
+Turn on **F1 > Controls > View > Photo mode**. In a room, battle or on the
 world map, press P, hold Select and press Circle, or tap Photo on the
 touch pad. The game pauses and hides menus and dialogue. Add a frame or
 caption, try a filter or pose a character. The Original engine keeps the
@@ -212,7 +218,7 @@ play.
 
 The scene effects below, from Depth of field to Leaf shadows, need the
 **Enhanced** engine. Choose it under
-**F1 > System > Engine and updates > Engine**. **F1 > Effects > HD-2D
+**F1 > System > Engine and updates > Engine**. **F1 > Display > Effects > HD-2D
 preset** changes many effects together. **Medium** matches the
 Enhanced presets. It sets Depth of field and Tilt-shift to Strong, Particles
 to Subtle, Metal sheen to Off and the other grouped effects to Medium.
@@ -230,20 +236,20 @@ bring them back. Resolution, art packs and the interface stay the same.
 In fields, battles and on the world map, scenery and characters behind
 and in front of the party soften, while dialogue, portraits and the HUD
 stay sharp. The blur starts gently at both edges of the sharp range and
-grows with distance. In **F1 > Effects > Depth of field**, set **Depth of
+grows with distance. In **F1 > Display > Depth of field**, set **Depth of
 field** to Off, Subtle, Medium or Strong. **Focus range** sets how much
 stays sharp (Narrow, Normal or Wide).
 
 In fields, while someone speaks, the focus moves to them and the sharp
 range narrows a little, so the room around them softens. It eases in and
-back out over half a second. F1 > Effects > Depth of field > Dialogue focus
+back out over half a second. F1 > Display > Depth of field > Dialogue focus
 (On by default) turns it off.
 
 In a scripted shot, where the game holds the camera and nobody is
 speaking, the characters stay sharp and only the scenery softens: the
 focus is then where the script aims the camera, not on them.
 
-Enable **Battle focus** in F1 > Effects > Depth of field to keep the fighter
+Enable **Battle focus** in F1 > Display > Depth of field to keep the fighter
 taking a turn and their targets sharp. A giant stays sharp from its nearest
 edge to its farthest, except where part of it comes right up to the camera.
 The focus moves over about a fifth of a second. Between turns or when the target
@@ -258,7 +264,7 @@ faintly at first and most at the edge, so the scene looks like a
 miniature. It adds to the depth of field: where both blur, the stronger
 shows. Dialogue,
 portraits and the HUD stay sharp.
-F1 > Effects > Depth of field > Tilt-shift
+F1 > Display > Depth of field > Tilt-shift
 (Off, Subtle, Medium, Strong).
 
 ## Lighting and glow
@@ -270,13 +276,13 @@ overhangs get shade, and bright spots such as lamps and fires light what is
 near them. Glow makes bright areas glow softly. Both are made from the
 picture the game draws and its depth. Dialogue, portraits and the HUD stay
 unchanged.
-F1 > Effects > Lighting and shadows > Lighting and Glow (each Off, Subtle,
+F1 > Display > Lighting and shadows > Lighting and Glow (each Off, Subtle,
 Medium, Strong).
 
 With Lighting on, the characters take it too: each is lit as if it were
 round, brighter on the side toward the sun with a thin warm edge there and
 darker on the far side, gets shade at its feet in a corner, and what is near
-white on it glows. F1 > Effects > Lighting and shadows > Character light
+white on it glows. F1 > Display > Lighting and shadows > Character light
 (On by default) turns it off.
 
 With Lighting, Glow, Lamp halos or Lamp shadows on, fires, torches and lamps
@@ -285,7 +291,7 @@ could pass for a flame). The light they throw on what is around them and their
 glow rise and fall, each fire in its own rhythm, while windows, the sky and
 white or blue lights stay steady. They keep their painted brightness under the
 lighting's shade and fog, and so does a flame drawn see-through over a wall.
-F1 > Effects > Lighting and shadows > Firelight
+F1 > Display > Lighting and shadows > Firelight
 (On by default) turns it off.
 
 ## Lamp halos
@@ -293,9 +299,9 @@ F1 > Effects > Lighting and shadows > Firelight
 Indoors, at night and in battles, a small soft halo hangs in the air round
 lamps, lit windows and fires. What stands nearer the camera than the lamp
 hides it, and the black around a cut-away room gets none. A fire's halo
-flickers with it (F1 > Effects > Lighting and shadows > Firelight). Dialogue,
+flickers with it (F1 > Display > Lighting and shadows > Firelight). Dialogue,
 portraits and the HUD are not touched.
-F1 > Effects > Lighting and shadows > Lamp
+F1 > Display > Lighting and shadows > Lamp
 halos (Off, Subtle, Medium, Strong).
 
 ## Shadows
@@ -308,7 +314,7 @@ cast through the picture's depth; each character's sprite is laid on the
 ground away from the sun, beside the game's own shadow under it, darkest at
 the feet and fading toward the head's end. Painted
 lights such as windows and lamps stay as bright as they are painted.
-F1 > Effects > Lighting and shadows > Shadows (Off, Subtle, Medium, Strong).
+F1 > Display > Lighting and shadows > Shadows (Off, Subtle, Medium, Strong).
 
 ## Lamp shadows
 
@@ -318,7 +324,7 @@ more light reaches it. A fire's shadows flicker with it. Where the ground is
 painted dark, the lamp also lights a pool on it, which the shadow cuts.
 Gears cast none of these. Dialogue, portraits and the HUD are not touched.
 F1 >
-Effects > Lighting and shadows > Lamp shadows (Off, Subtle, Medium, Strong).
+Display > Lighting and shadows > Lamp shadows (Off, Subtle, Medium, Strong).
 
 ## Fog and colour grade
 
@@ -330,12 +336,12 @@ highlights a little warm, with a touch more colour and contrast. In fields
 outdoors by day and in battles the sky keeps the game's own colour: no haze
 lies over it, and its clouds take no warm tint. Dialogue, portraits and the
 HUD are not touched.
-F1 > Effects > Atmosphere and colour > Fog and Colour
+F1 > Display > Atmosphere and colour > Fog and Colour
 grade (each Off, Subtle, Medium, Strong).
 
 Colour grade also leans gently into each place's own colour, read from the
 scenery itself: a sandy place a little warmer, a green one a little greener,
-a dark one a little bluer in its shadows, characters included. F1 > Effects >
+a dark one a little bluer in its shadows, characters included. F1 > Display >
 Atmosphere and colour > Adapt to the area (On by default) turns that off.
 
 ## Particles
@@ -346,19 +352,19 @@ how bright the place is. Each stays at its place in the room as the camera
 moves, behind the scenery and the characters in front of it, and as blurred
 as the depth of field makes things at its distance. Dialogue, portraits and
 the HUD are not touched.
-In **F1 > Effects > Atmosphere and colour > Particles**, choose Subtle,
+In **F1 > Display > Atmosphere and colour > Particles**, choose Subtle,
 Medium or Strong to show the **Particle size** setting (Small, Medium,
 Large).
 
 With Particles on, characters also kick up dust where they walk on sand, dirt
 or a dusty floor, more when they run: soft clouds a step paler than the
-ground, lingering a moment, none on grass, water or snow. F1 > Effects >
+ground, lingering a moment, none on grass, water or snow. F1 > Display >
 Atmosphere and colour > Footstep dust (On by default) turns it off.
 
 Some places can have particles of their own instead: snow over the world map's
 snowfields, fireflies in the forests at night, sand on the wind in the desert
 and spray round a ship at sea. In fields a short list says which; on the world
-map the snow is told by its colour. F1 > Effects > Atmosphere and colour >
+map the snow is told by its colour. F1 > Display > Atmosphere and colour >
 Particles by place (Off by default) turns it on, with Particles on.
 
 ## Vignette
@@ -366,7 +372,7 @@ Particles by place (Off by default) turns it on, with Particles on.
 In fields, battles and on the world map, the picture's edges a little
 darker, drawing the eye to the middle: up to 12, 22 or 35% darker at the
 corners. Dialogue, portraits and the HUD are not touched.
-F1 > Effects > Atmosphere
+F1 > Display > Atmosphere
 and colour > Vignette (Off, Subtle, Medium, Strong).
 
 ## Keep contrast
@@ -377,12 +383,12 @@ measures the darkest and brightest parts of each picture, as the game drew it
 and as it is shown, and brings the shown ones back toward the game's own:
 part of the way (Subtle, Medium) or all of it (Strong), easing as the scene
 changes. With every effect off it does nothing.
-F1 > Effects > Atmosphere and colour >
+F1 > Display > Atmosphere and colour >
 Keep contrast (Off, Subtle, Medium, Strong).
 
 ## True blacks
 
-In Enhanced, open F1 > Effects > Atmosphere and colour > **True blacks**,
+In Enhanced, open F1 > Display > Atmosphere and colour > **True blacks**,
 next to Keep contrast. The default is **Off**. Choose **Gentle** to deepen
 the darkest shadows while keeping more detail, or **Deep** to lower them
 by one full step on the PS1 colour scale. The effect fades out towards the
@@ -406,7 +412,7 @@ and leaves it out when the matte is off. Choose Off for a smooth finish, or
 set Subtle, Medium or Strong for grain independent of matte. Older Film grain
 settings apply to both layers until changed.
 
-Open F1 > Effects > Atmosphere and colour in Enhanced. These effects run
+Open F1 > Display > Atmosphere and colour in Enhanced. These effects run
 after Keep contrast and leave dialogue, portraits and the HUD unchanged.
 
 ## Bokeh
@@ -416,14 +422,14 @@ in the blurred parts of the picture open into soft six-sided discs, as small
 lights do through a camera's lens. Only what stands out of its surroundings
 does: a bright wall or sky makes none, and neither do the characters.
 F1 >
-Effects > Depth of field > Bokeh (Off, Subtle, Medium, Strong).
+Display > Depth of field > Bokeh (Off, Subtle, Medium, Strong).
 
 ## Metal sheen
 
 Gears, ships and the other models the game lights itself take a highlight
 from the room's sun, as metal does. Painted scenery and the characters are
 not touched.
-F1 > Effects > Atmosphere and colour > Metal sheen (Off, Subtle,
+F1 > Display > Atmosphere and colour > Metal sheen (Off, Subtle,
 Medium, Strong).
 
 ## Water glints
@@ -443,11 +449,11 @@ Dialogue, portraits and the HUD are not touched. When GPU ordering (F1 >
 Display > Performance > GPU ordering: Auto, Split batches, Ordered fallback)
 uses the ordered compute fallback, only the sea sparkles and throws light.
 F1 >
-Effects > Atmosphere and colour > Water glints (Off, Subtle, Medium, Strong).
+Display > Atmosphere and colour > Water glints (Off, Subtle, Medium, Strong).
 
 ## Reflections
 
-In the Enhanced engine, open **F1 > Effects > Atmosphere and colour >
+In the Enhanced engine, open **F1 > Display > Atmosphere and colour >
 Reflections** and choose Off, Subtle, Medium or Strong. It starts off.
 More than two hundred rooms and scenes have something that reflects. Try
 Strong in the Lahan tavern and walk past the furniture. The boards pick up
@@ -467,7 +473,7 @@ along the sun's way, and gentle sunbeams slant down from the top of the
 picture over the scenery. Out in the open (at sea, up in the sky, in the
 desert and the snow, on the world map) there are none. Dialogue, portraits
 and the HUD are not touched.
-F1 > Effects > Lighting and shadows > Light shafts
+F1 > Display > Lighting and shadows > Light shafts
 (Off, Subtle, Medium, Strong).
 
 ## Sun glare
@@ -478,7 +484,7 @@ with a few faint lens rings across it, as a camera facing the light would
 see. It shows only as far as sky or far scenery shows on that side: a wall or
 a cliff there blocks it. In fields it is fainter over the sky, which stays
 blue. Dialogue, portraits and the HUD are not touched.
-F1 > Effects > Lighting and
+F1 > Display > Lighting and
 shadows > Sun glare (Off, Subtle, Medium, Strong).
 
 ## Cloud shadows
@@ -489,7 +495,7 @@ keep their places on the ground as the camera moves and slant across walls;
 where a cloud and a cast shadow meet, the darker of the two shows. Rooms,
 caves and scenes at night get none. Dialogue, portraits and the HUD are not
 touched.
-F1 > Effects > Lighting and shadows > Cloud shadows (Off, Subtle,
+F1 > Display > Lighting and shadows > Cloud shadows (Off, Subtle,
 Medium, Strong).
 
 ## Leaf shadows
@@ -499,7 +505,7 @@ clouds': sharp patches that sway and drift slowly, from the same sun as the
 shadows. They keep their places on the ground as the camera moves; where one
 meets a cast shadow, the darker of the two shows. Dialogue, portraits and the
 HUD are not touched.
-F1 > Effects > Lighting and shadows > Leaf shadows (Off,
+F1 > Display > Lighting and shadows > Leaf shadows (Off,
 Subtle, Medium, Strong).
 
 ## Smoothed motion

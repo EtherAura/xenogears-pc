@@ -89,7 +89,7 @@ typedef struct {
     int charX;
     uint32_t groundRgb, tileRgb;
     float sunShadow, lampHalo, lampShadow, lampPool, lampFlicker, flickerTime;
-    float top, fixtureGain;
+    float top, fixtureGain, fieldContact;
     int figureLight, noFeet;
     int room, outside;
 } Case;
@@ -177,7 +177,7 @@ static int renderCase(const Case* c, Picture* out) {
         .on = 1, .up = {0, -1, 0}, .screenZ = SCREEN, .centerX = W / 2, .centerY = HORIZON,
         .focus = 100, .shadow = c->sunShadow, .sun = {0.7071068f, -0.7071068f, 0}, /* sun from right -> sun shadow left */
         .figures = !c->noFeet, .figure = {{((float)c->charX + (c->mode == 4 && c->charX == 48 ? 0.5f : 0.0f) - (float)(W / 2)) * fz / (float)SCREEN, (float)FLOOR, fz}},
-        .top = c->top, .figureLight = c->figureLight,
+        .top = c->top, .figureLight = c->figureLight, .fieldContact = c->fieldContact,
         .fixtureRoom = c->room ? c->room : 315, .fixtureScale = 1, .fixtureGain = c->fixtureGain,
         .lampHalo = c->lampHalo, .lampShadow = c->lampShadow, .lampPool = c->lampPool,
         .lampHeight = 22.0f * fz / (float)SCREEN,
@@ -229,6 +229,33 @@ int main(void) {
     for (int k = 0; k < LAMP_PASS_COUNT; ++k) CHECK(vk.scene.lamp[k] != VK_NULL_HANDLE);
 
     static Picture base, lit, alt, mid, again;
+
+    /* A field actor on a flat floor. At the foot the soft contact and
+     * silhouette coincide: even together they take at most the original
+     * six steps of 5-bit colour. Compare two different floor colours. */
+    for (int i = 0; i < 2; ++i) {
+        Case field = {.mode = 9, .charX = 42, .groundRgb = i ? 0xB8B0A8 : 0x706860,
+                      .sunShadow = 0.45f, .fieldContact = 16.0f, .noFeet = 1};
+        CHECK(renderCase(&field, &base) == 0);
+        field.noFeet = 0;
+        CHECK(renderCase(&field, &lit) == 0);
+        CHECK(renderCase(&field, &again) == 0);
+        CHECK(!memcmp(&lit, &again, sizeof lit));
+        int peak[3] = {0};
+        for (int y = 38 * N; y < 50 * N; ++y) {
+            for (int x = 20 * N; x < 60 * N; ++x) {
+                int at = y * W * N + x;
+                for (int k = 0; k < 3; ++k) {
+                    int a = (base.pixels[at] >> (8 * k)) & 255;
+                    int b = (lit.pixels[at] >> (8 * k)) & 255;
+                    if (a - b > peak[k]) peak[k] = a - b;
+                }
+            }
+        }
+        for (int k = 0; k < 3; ++k) CHECK(peak[k] >= 47 && peak[k] <= 50);
+        CHECK(meanLuma(&lit, 28, 42, 34, 46) < meanLuma(&base, 28, 42, 34, 46));
+        CHECK(meanLuma(&lit, 55, 42, 61, 46) == meanLuma(&base, 55, 42, 61, 46));
+    }
 
     /* 1. Lamp with spill casts shadow away from the lamp (to the right of charX=42). */
     Case c1 = {.mode = 0, .charX = 42, .groundRgb = 0x504840, .lampShadow = 0.0f};

@@ -3,7 +3,7 @@ English | [日本語](gameplay-ja.md)
 # Gameplay
 
 Presets can change the defaults below.
-**F1 > Hotkeys** lists your active shortcuts.
+**F1 > Controls > Hotkeys** lists your active shortcuts.
 
 ![F1 > Gameplay > Speed](img/gameplay-menu.png)
 
@@ -26,11 +26,11 @@ first). Online play stays at 1x.
 
 ## Battles
 
-![F1 > Battles > Difficulty](img/gameplay-menu-battles.png)
+![F1 > Gameplay > Difficulty](img/gameplay-menu-battles.png)
 
-Under **F1 > Battles**, **Difficulty** offers Normal, Hard and Retry lost
-battles. In Advanced settings you can adjust six enemy stats (25% to 400%
-on top of Normal or Hard). Changes apply to the next fight.
+Open **F1 > Gameplay** for battle settings. **Difficulty** offers Normal,
+Hard and Retry lost battles. In Advanced settings you can adjust six enemy
+stats (25% to 400% on top of Normal or Hard). Changes apply to the next fight.
 **Encounters and rewards** sets the random encounter rate and EXP and gold
 (0% to 1000%, separately for random and story fights in Advanced settings).
 **In battle** includes Enemy info, Turn order, Deathblow learning and hints,
@@ -49,8 +49,8 @@ and statuses at the bottom center of the battle in up to two columns.
 Hidden and defeated enemies stay off the list. When you target a single
 enemy, only that enemy appears. With **HP once beaten**, HP stays hidden until you've
 beaten that kind of enemy. Here is the same enemy at Normal and at Hard.
-F1 > Battles > In battle > Enemy info
-(Off, Always, HP once beaten) and F1 > Battles > Difficulty > Difficulty
+F1 > Gameplay > In battle > Enemy info
+(Off, Always, HP once beaten) and F1 > Gameplay > Difficulty > Difficulty
 (Normal, Hard). Versus matches use **Opponent's HP and EP** instead.
 
 ![The turn order shows party members and enemies in the column on the right](img/gameplay-turn-order.png)
@@ -75,24 +75,24 @@ falls asleep or is knocked out. In a few boss fights, a script restarts
 everyone's wait once, which can also change the order. You never see what
 an enemy will do. Turn order is off in versus battles and online. In Practice
 battle, it shows your party's turns.
-F1 > Battles > In battle > Turn order and Turns shown.
+F1 > Gameplay > In battle > Turn order and Turns shown.
 
 ![EXP at 100% and 400%](img/gameplay-rewards.png)
 
 The same battle with EXP from random battles at 100% and 400%.
-F1 > Battles > Encounters and rewards > EXP from random battles.
+F1 > Gameplay > Encounters and rewards > EXP from random battles.
 
 ![Retry or Game over](img/gameplay-retry.webp)
 
-**F1 > Battles > Difficulty > Retry lost battles** lets you retry a fight
+**F1 > Gameplay > Difficulty > Retry lost battles** lets you retry a fight
 that would end your game, with the items, HP and Gears you started with.
 You can change Difficulty before choosing Retry. Scripted losses still happen.
 
 Random encounters: a slider from 0% (off) to 400% (100% is the original rate).
-Story battles still happen. F1 > Battles > Encounters and rewards > Random
+Story battles still happen. F1 > Gameplay > Encounters and rewards > Random
 encounters.
 
-**F1 > Battles > Cheats**. All start off. **Invincible party** prevents
+**F1 > Gameplay > Cheats**. All start off. **Invincible party** prevents
 damage and knockouts on foot and in Gears. **One-hit kills** defeats an
 enemy with a damaging hit in random or all battles. These two leave
 scripted defeats alone. **Infinite EP** and **Infinite Gear fuel** keep
@@ -122,11 +122,19 @@ Use raw 128 KB PlayStation memory card images (`.mcd`, `.mcr`, `.mc`,
 or Japanese (`BISLPS-01160...`).
 
 The default cards are `card1.mcd` and `card2.mcd` in your save folder.
-**F1 > Memory cards** lets you change either card, list its saves, import
-and export individual saves (`.mcs`), and restore up to ten earlier versions
+**F1 > Saves** shows save states first, then memory cards and the save
+folder. Under **Memory cards**, you can change either card, list its saves,
+import and export individual saves (`.mcs`), and restore up to ten earlier versions
 of each card from `<image>.backups/`. You can also import individual saves
 with a 54-byte header. Convert other formats such as `.gme`, `.vmp` or
 `.psv` to a raw image or `.mcs` first.
+
+**Load a save from anywhere.** Choose a save in the list and press **Load...**.
+Confirm with **Load** to resume from that save without going back to the
+title screen. The game you were playing is kept. To return to it, press
+Shift+F8 or choose **Undo the last load** under **F1 > Saves > Last load**.
+If the save needs the other disc, set up that disc's image first. You
+can't load a card save during an online session.
 
 The command line manages cards without starting the game:
 
@@ -144,21 +152,21 @@ variables, set the card paths.
 
 ## Save states and rewind
 
-![F1 > Save states](img/gameplay-states.png)
+![F1 > Saves > Save states](img/gameplay-states.png)
 
 There are 30 slots, each with a picture. F7 saves, even during an attack.
 F8 loads. F9 moves to the next slot and Shift+F9 to the previous one. Shift+F8 undoes the last load.
 Shift+F7 undoes the last save over a slot. The state it replaced is kept
 until the next such save. Memory cards are never changed by a state.
 
-In **F1 > Save states**, each slot shows its location. New states also
-show the chapter and active party's levels when available.
+In **F1 > Saves**, each save state slot shows its location. New states
+also show the chapter and active party's levels when available.
 Choose one to load it, save to it or delete it. New save takes the first empty
 slot, or the oldest when all are full. On a gamepad, with Save state buttons on
 there, Select+R1 saves to the selected slot and Select+L1 loads it.
 
 **Sharing between devices.** To move a portable slot to another device, open
-F1 > Save states, pick the slot, and choose **Share save state...** (on
+F1 > Saves, pick the slot, and choose **Share save state...** (on
 Android, **Share** or **Save as file**). This writes one self-contained `.xgs`
 file. On the other device, **Bring in a save state...** copies it into
 an empty slot without loading it. Both devices need the same disc region.
@@ -175,7 +183,7 @@ folder. The shared `.xgs` file leaves it out.
 **Trust and safety.** The first time you load a signed state from another
 device, check the device and version reported by the file. Choose **Do not
 load**, **Load once** or **Always accept this device**. Remove devices
-under **F1 > Save states > Accepted devices**.
+under **F1 > Saves > Accepted devices**.
 
 Your own states can resume at the exact moment you saved. After a restart
 on some systems, or on a different device or version, the game may resume
@@ -196,8 +204,9 @@ memory card save (`.mcs`).
 ![Rewind](img/clip-rewind.webp)
 
 Hold R or Select + L2 to rewind. Release to play from there. If R is
-already assigned, try End. **F1 > Hotkeys** shows which key is available.
-**F1 > Save states > Rewind** starts off. Turn it on and choose
+already assigned, try End. **F1 > Controls > Hotkeys** shows which key is
+available.
+**F1 > Saves > Rewind** starts off. Turn it on and choose
 **How far back** to set the duration. The default is 30 seconds.
 The four Enhanced presets above keep up to two minutes with a 1 GB limit,
 capturing every other frame.
@@ -222,9 +231,9 @@ Photos and exports can go elsewhere.
 |---|---|
 | Windows | `%APPDATA%\xenogears\` |
 | Linux and FreeBSD | `$XDG_DATA_HOME/xenogears/` (usually `~/.local/share/xenogears/`) |
-| Android | Private app storage. **Before uninstalling**, use **F1 > Memory cards > Backup** to save a ZIP elsewhere. Uninstalling removes your saves. |
+| Android | Private app storage. **Before uninstalling**, use **F1 > Saves > Backup** to save a ZIP elsewhere. Uninstalling removes your saves. |
 
-**F1 > Memory cards > Save folder** shows the location. On desktop you
+**F1 > Saves > Save folder** shows the location. On desktop you
 can open it here. To repeat setup without losing saves, choose **Run
 the setup again...** under **F1 > System > Discs and BIOS > Setup** or
 start with `--setup`. To start fresh on desktop, quit and rename the save
@@ -381,7 +390,7 @@ hides the button. **Reset touch buttons** restores the original button
 assignments and shortcuts.
 
 With the Enhanced engine (F1 → System → Engine and updates → Engine), turn on
-**First-person look** under **F1 → Camera → View**. In a field or while
+**First-person look** under **F1 → Controls → View**. In a field or while
 travelling the world map on foot, in a Gear or aboard the Yggdrasil, press
 **V**, or hold **L2** and click **L3**. Look with the right stick, **J/L** and
 **I/K**, or a right mouse drag.
@@ -396,7 +405,7 @@ Dialogue, scripted shots and fixed-view rooms use the game camera.
 world map with either engine and in fields with the Enhanced engine.
 Scenes and rooms with a fixed camera keep the game's view.
 
-Under **F1 → Camera → View**, set **Battle camera** to **Right stick** for
+Under **F1 → Controls → View**, set **Battle camera** to **Right stick** for
 battles on foot and in Gears with either engine. You can turn all the way
 around where the arena allows it. Elsewhere the camera slows to a stop
 before it would reveal an unfinished edge. Attacks and other scripted
@@ -412,7 +421,7 @@ Hold **L2** and move it up or down to zoom. On a keyboard, use **J/L** to
 turn, **I/K** to tilt and **U/O** to zoom. **R3** or **Home** resets the
 view even if you're holding the stick. Let it centre before moving again.
 
-Turn on **Photo mode** under **F1 → Camera → View** in either engine.
+Turn on **Photo mode** under **F1 → Controls → View** in either engine.
 It starts off. In a room, in battle or on the world map, press **P**
 unless it's bound to a game button, or hold **Select** and press **Circle**.
 On the touch pad, tap the four squares, then **Photo**. The game pauses

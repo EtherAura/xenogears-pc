@@ -236,13 +236,15 @@ void kernelMain(void) {
     rect.w = 0x180;
     rect.h = 0x1E0;
     ClearImage(&rect, 0, 0, 0);
-    if (portBypassBootSplash()) {
-        /* When the boot logo and splash movie are skipped after a soft reset,
+    if (portBypassBootSplash() || loadSaveBootMode() >= 0) {
+        /* A card start also skips the logo and the splash. A 24-bit movie
+         * uses 480 VRAM words per row. The clear above covers only 384.
+         * When the boot logo and splash movie are skipped,
          * neither showBootLogo()'s PutDispEnv(0,0,320,224) nor moviePlaybackLoop()'s
          * wider clear runs. Clear all 1024x512 of VRAM and reset the draw/display
          * environment to (0,0,320,224) while the display is still masked so neither
          * stale VRAM pixels nor initFontSystem()'s offscreen CLUT uploads can flash
-         * before the title screen fades in. */
+         * before the next screen fades in. */
         DRAWENV clearDraw;
         DISPENV clearDisp;
         s32 qx;

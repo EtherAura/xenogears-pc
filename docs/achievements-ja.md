@@ -28,7 +28,7 @@ RetroAchievements のアカウント、プレイ開始時のインターネッ�
 
 パスワードはサインイン時に HTTPS で `retroachievements.org` へ送信し、保存しません。ユーザー名とサインインキーは[セーブフォルダー](gameplay-ja.md#where-your-files-are)の `achievements.key` に保存します（Linux、FreeBSD、Android では所有者のみアクセス可）。アチーブメントをオフにしてもキーは残ります。削除するには **F1 → システム → アチーブメント** で **サインアウト（Sign out）** を選びます。キーが残っていると表示されたら、もう一度サインアウトしてください。アカウントや獲得済みのアチーブメントはそのままです。
 
-- Android の **メモリーカード（Memory cards） → バックアップ（Backup）** では、保存時も復元時も `achievements.key`、未送信の獲得記録（`achievements-pending.txt`）、バッジ画像（`achievements-badges/`）を除外します。
+- Android の **セーブ（Saves） → バックアップ（Backup）** では、保存時も復元時も `achievements.key`、未送信の獲得記録（`achievements-pending.txt`）、バッジ画像（`achievements-badges/`）を除外します。
 - アチーブメントのログにはサインイン情報を記録しません。レポートは共有する前に中身を確認してください。
 - **ポータブル版** ではポータブル用のセーブフォルダー（通常は `userdata/`）にキーを保存します。共有する前にサインアウトしてください。未送信の獲得記録にもユーザー名が含まれます。
 - **Android** では自動バックアップを無効にしたアプリ専用の内部ストレージにキーを保存します。サインイン画面はキーボードに予測候補を出さないよう求め、パスワードを隠します。

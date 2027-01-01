@@ -1,6 +1,6 @@
 /*
  * Per-element pre-shader pixelate, blur and PS1 colour modifiers (xg-l9341):
- *   - 10 independent asset classes (incl. PC_TEX_BATTLE_SPRITE auto-promotion),
+ *   - 11 independent asset classes (incl. PC_TEX_BATTLE_SPRITE auto-promotion),
  *     all-off defaults (incl. pre_3d_edge_snap = 0), and restart persistence;
  *   - All 8 vertical and horizontal 1px dark-ink phases at 8x->1x (Nearest,
  *     Bilinear, Soft), speckle rejection, 2x and 4x pixelation oracles;
@@ -11,6 +11,8 @@
  *     untextured draws, Authentic semi-transparent blend5 (123 vs 127), and
  *     untextured true-colour preservation when only Pixelate/Blur is active;
  *   - Per-class independence within one frame and 3D coarse edge snap;
+ *   - A word's letters, each a quad of its own, blurred as the one picture they make,
+ *     and a message's line, drawn as one strip or two;
  *   - 256-colour owned-palette sprite pack loading (parts.tsv + palettes.tsv
  *     without npcs.tsv, .pose fixture, OOB index rejection, coherent hit-flash
  *     vs sparse non-flash, uniform STP preservation, texturePackFind palette);
@@ -33,6 +35,7 @@
 #include "gpu/vk_internal.h"
 #include "gpu/shaderchain.h"
 #include "gpu/texture.h"
+#include "gte_pc.h"
 #include "system/settings.h"
 #include "xg_spv_list.h"
 #include "test/env.h"
@@ -110,6 +113,314 @@ static int writeRgbaPng(const char* path, int w, int h, const uint8_t* rgba) {
     return ok;
 }
 
+/* 8f. The game's letters: each a quad of its own, its cell as large as its ink. A word of them must come out as the one
+ * picture they make, drawn from one quad with clear texels round it: no letter cut at its cell, no gap between two. */
+typedef struct {
+    int w, h;
+    const char* ink; /* '.' clear, '#' the outline, 'o' the fill */
+} LetterShape;
+static const LetterShape letterShapes[] = {
+    {6, 7, ".####."
+           "#oooo#"
+           "####o#"
+           ".#oo#."
+           "#o####"
+           "#oooo#"
+           "######"},
+    {6, 7, ".####."
+           "#oooo#"
+           "#o##o#"
+           "#oooo#"
+           ".###o#"
+           "#ooo#."
+           "####.."},
+    {3, 7, ".##" /* the left half of a round letter: its right half is the same cell mirrored */
+           "#oo"
+           "#o#"
+           "#o#"
+           "#o#"
+           "#oo"
+           ".##"},
+};
+typedef struct {
+    int shape, x, y, flipX, flipY;
+} Letter;
+#define LETTERS_V 96 /* the letters' row in the texture page, side by side */
+#define WORD_V 108   /* and the word's, as one picture with WORD_EDGE clear texels round it */
+#define WORD_W 40
+#define WORD_H 12
+#define WORD_EDGE 2
+
+static int shapeU(int shape) {
+    int u = 4;
+    while (shape-- > 0) u += letterShapes[shape].w;
+    return u;
+}
+
+static void loadWord(const Letter* letter, int n) {
+    static uint16_t page[WORD_V - LETTERS_V + WORD_H][64];
+    uint8_t word[WORD_H][WORD_W] = {{0}};
+    memset(page, 0, sizeof(page));
+    for (int v = 0; v < 8; ++v) /* red all about the letters, for a look that reads past one */
+        for (int u = 0; u < 32; ++u) page[v][u >> 2] |= (uint16_t)(1 << (u & 3) * 4);
+    for (int s = 0; s < 3; ++s)
+        for (int i = 0; i < letterShapes[s].w * letterShapes[s].h; ++i) {
+            char c = letterShapes[s].ink[i];
+            int u = shapeU(s) + i % letterShapes[s].w, shift = (u & 3) * 4;
+            uint16_t* at = &page[i / letterShapes[s].w][u >> 2];
+            *at = (uint16_t)((*at & ~(15 << shift)) | (c == '#' ? 3 : c == 'o' ? 4 : 0) << shift);
+        }
+    for (int k = 0; k < n; ++k) {
+        const LetterShape* s = &letterShapes[letter[k].shape];
+        for (int i = 0; i < s->w * s->h; ++i) {
+            int x = i % s->w, y = i / s->w;
+            if (s->ink[i] == '.') continue;
+            if (letter[k].flipX) x = s->w - 1 - x;
+            if (letter[k].flipY) y = s->h - 1 - y;
+            word[WORD_EDGE + letter[k].y + y][WORD_EDGE + letter[k].x + x] = s->ink[i] == '#' ? 3 : 4;
+        }
+    }
+    for (int y = 0; y < WORD_H; ++y)
+        for (int x = 0; x < WORD_W; ++x)
+            page[WORD_V - LETTERS_V + y][x >> 2] |= (uint16_t)(word[y][x] << (x & 3) * 4);
+    RECT at = {640, 256 + LETTERS_V, 64, WORD_V - LETTERS_V + WORD_H}, paletteAt = {976, 484, 16, 1};
+    uint16_t palette[16] = {0, 0x001f, 0x7c00, 0x0842, 0x7fff}; /* red, blue, a dark outline, a white fill */
+    LoadImage(&at, page[0]);
+    LoadImage(&paletteAt, palette);
+}
+
+/* How a word is drawn: its corner, and pixels per texel (whole pixels at 1, else as the GTE places them). */
+enum { WORD_TEXT, WORD_READOUT, WORD_ARTWORK }; /* the font's, the battle display's in the font, among the wheel's own artwork */
+typedef struct {
+    double x, y, scale;
+    int from, tinted;
+} WordLook;
+
+/* A cell from (x0, y0) to (x1, y1) of the word, vertex 0 with texel (u0, v0). */
+static void letterQuad(POLY_FT4* p, const WordLook* look, int x0, int y0, int x1, int y1, int u0, int v0, int u1, int v1) {
+    int precise = look->scale != 1;
+    double x[2] = {look->x + x0 * look->scale, look->x + x1 * look->scale};
+    double y[2] = {look->y + y0 * look->scale, look->y + y1 * look->scale};
+    makeQuad(p, 0, 0, 0, 0, GetTPage(0, 0, 640, 256), GetClut(976, 484), u0, v0, u1 - u0, v1 - v0);
+    if (look->tinted) {
+        SetShadeTex(p, 0);
+        setRGB0(p, 128, 64, 40);
+    }
+    int16_t* corner[4] = {&p->x0, &p->x1, &p->x2, &p->x3};
+    for (int k = 0; k < 4; ++k) {
+        GtePrecise at = {.x = x[k & 1], .y = y[k >> 1], .z = 1000, .valid = 1};
+        corner[k][0] = (int16_t)SDL_floor(at.x);
+        corner[k][1] = (int16_t)SDL_floor(at.y);
+        memcpy(&at.word, corner[k], 4);
+        if (precise) gtePrecisionRecord(corner[k], &at);
+    }
+    pcTextureClass(p, look->from == WORD_ARTWORK ? PC_TEX_BATTLE_HUD : PC_TEX_TEXT);
+    if (look->from == WORD_READOUT) pcBattleHudGlyphPrim(p);
+    if (look->from == WORD_ARTWORK) pcLetterPrim(p);
+}
+
+static void drawLetters(const Letter* letter, int n, const WordLook* look) {
+    static POLY_FT4 quad[16];
+    OTag table;
+    ClearOTagR(&table, 1);
+    for (int k = n - 1; k >= 0; --k) { /* the packet added last is drawn first */
+        const LetterShape* s = &letterShapes[letter[k].shape];
+        int x0 = letter[k].x, x1 = x0 + s->w, y0 = letter[k].y, y1 = y0 + s->h, u = shapeU(letter[k].shape), v = LETTERS_V;
+        /* A mirrored part has its corners swapped and starts one texel early (font.c). */
+        int fx = letter[k].flipX, fy = letter[k].flipY;
+        letterQuad(&quad[k], look, fx ? x1 : x0, fy ? y1 : y0, fx ? x0 : x1, fy ? y0 : y1, u - fx, v - fy, u - fx + s->w, v - fy + s->h);
+        if (n > 1) AddPrim(&table, &quad[k]);
+    }
+    if (n > 1) DrawOTag(&table);
+    else DrawPrim(&quad[0]);
+}
+
+static void drawWordPicture(const WordLook* look) {
+    POLY_FT4 quad;
+    letterQuad(&quad, look, -WORD_EDGE, -WORD_EDGE, WORD_W - WORD_EDGE, WORD_H - WORD_EDGE, 0, WORD_V, WORD_W, WORD_V + WORD_H);
+    DrawPrim(&quad);
+}
+
+/* The most any channel differs between two places of the copy, w x h native pixels at scale 8. */
+static int copyDifference(int xa, int ya, int xb, int yb, int w, int h) {
+    static uint32_t a[64 * 16 * 64], b[64 * 16 * 64];
+    int most = 0;
+    if (!gvkHiRead(0, a, xa * 8, ya * 8, w * 8, h * 8) || !gvkHiRead(0, b, xb * 8, yb * 8, w * 8, h * 8)) return 256;
+    for (int i = 0; i < w * h * 64; ++i)
+        for (int shift = 0; shift < 24; shift += 8) {
+            int d = abs((int)(a[i] >> shift & 255) - (int)(b[i] >> shift & 255));
+            if (d > most) most = d;
+        }
+    return most;
+}
+
+void SetDrawMode(DR_MODE* p, s32 dfe, s32 dtd, s32 tpage, RECT* tw); /* prim.c; the game headers that name it are not a test's */
+
+static int checkWords(void) {
+    static const Letter whole[] = {
+        {0, 0, 0, 0, 0}, {1, 6, 0, 0, 0},  /* side by side */
+        {2, 12, 0, 0, 0}, {2, 15, 0, 1, 0}, /* one round letter of two halves */
+        {0, 17, 1, 0, 0},                   /* over the last one's edge */
+        {1, 24, 0, 0, 0},                   /* one clear texel on */
+        {2, 30, 0, 1, 1},
+    };
+    static const Letter alone[] = {{1, 0, 0, 0, 0}};
+    static const Letter apart[] = {{0, 0, 0, 0, 0}, {1, 8, 0, 0, 0}, {2, 20, 1, 0, 0}};
+    static const struct {
+        const Letter* letter;
+        int n, window;
+    } words[] = {{whole, 7, 0}, {alone, 1, 0}, {apart, 3, 0}, {whole, 7, 1}};
+    /* Original, Linear, Edge, and artwork that has none of these letters. */
+    static const int styles[2][4] = {{0, 1, 2, 6}, {0, 1, 2, 9}};
+    POLY_F4 ground;
+    SetPolyF4(&ground);
+    setRGB0(&ground, 200, 96, 16);
+    setXYWH(&ground, 30, 90, 60, 80);
+    pcWideSetMode(PC_WIDE_BATTLE);
+    for (int w = 0; w < 4; ++w) {
+        loadWord(words[w].letter, words[w].n);
+        /* A window's offset without a mask, as some stages leave it: it moves no texel. */
+        DR_MODE window;
+        RECT offset = {0, words[w].window ? 240 : 0, 256, 256};
+        SetDrawMode(&window, 1, 1, GetTPage(0, 0, 640, 256), &offset);
+        DrawPrim(&window);
+        for (int at = 0; at < 4 * 2 * 2 * 3 * 4; ++at) {
+            int blur = at % 4, fractions = at / 8 % 2, style = at / 48;
+            WordLook look = {40, 100, 1, at / 16 % 3, at / 4 % 2};
+            /* On the copy's 1/256 grid, and no sample on a texel's middle, where Soft changes one of its taps. */
+            if (fractions) look = (WordLook){40 + 77 / 256.0, 100 + 159 / 256.0, 0.8125, look.from, look.tinted};
+            int artwork = look.from == WORD_ARTWORK;
+            CHECK(textureSetAppearance(artwork ? PC_TEX_BATTLE_HUD : PC_TEX_TEXT, styles[artwork][style]));
+            hiresSetPrecision(fractions);
+            resetAllPre();
+            textureSetPreBlur(look.from == WORD_TEXT ? PC_TEX_BATTLE_TEXT : PC_TEX_BATTLE_HUD, blur);
+            DrawPrim(&ground);
+            drawLetters(words[w].letter, words[w].n, &look);
+            look.y += 32; /* the 1x picture's 4x4 dither falls the same */
+            drawWordPicture(&look);
+            /* Nearest, letters between pixels keep to their own cells' edges: rounded each for itself, there is no one
+             * picture. So do the filters of the texture styles, which leave no half-clear pixels to show. */
+            int most = blur || (!fractions && (style == 0 || style == 3)) ? copyDifference(36, 96, 36, 128, 44, 16) : 0;
+            if (most > 1) fprintf(stderr, "word %d, look %d: %d apart\n", w, at, most);
+            CHECK(most <= 1);
+            /* The 1x picture is the game's own whatever the look. */
+            uint16_t letters[44 * 16], picture[44 * 16];
+            RECT from = {36, 96, 44, 16};
+            StoreImage(&from, (u32*)letters);
+            from.y = 128;
+            StoreImage(&from, (u32*)picture);
+            DrawSync(0);
+            CHECK(fractions || !memcmp(letters, picture, sizeof(letters)));
+        }
+    }
+    DR_MODE none;
+    RECT page = {0, 0, 256, 256};
+    SetDrawMode(&none, 1, 1, GetTPage(0, 0, 640, 256), &page);
+    DrawPrim(&none);
+    CHECK(textureSetAppearance(PC_TEX_TEXT, 0));
+    CHECK(textureSetAppearance(PC_TEX_BATTLE_HUD, 0));
+    hiresSetPrecision(0);
+    pcWideSetMode(PC_WIDE_FIELD);
+    return 0;
+}
+
+/* 8g. A line of a message: a strip of the picture the printer wrote its letters into, up to its edges, or two strips
+ * where it goes on in the next texture page (the right one drawn first). Both must come out as the same line with clear
+ * texels round it. */
+#define LINE_W 40
+#define LINE_H 13
+#define LINE_SEAM 24 /* the left strip's width */
+#define LINE_V 180   /* the strips' row in both pages, red all about them; below, the line with WORD_EDGE clear texels */
+#define LINE_PICTURE_V (LINE_V + LINE_H + 4)
+
+static int lineInk(int x, int y) {
+    return (x * 7 + y * 5) % 11 < 5 ? 3 : (x + y) % 5 == 0 ? 4 : 0;
+}
+
+static void loadLine(int strips) {
+    static uint16_t page[LINE_PICTURE_V - LINE_V + 4 + LINE_H + 2 * WORD_EDGE][128];
+    memset(page, 0, sizeof(page));
+    memset(page, 0x11, (LINE_H + 8) * sizeof(page[0]));
+    for (int y = 0; y < LINE_H; ++y)
+        for (int x = 0; x < LINE_W; ++x) {
+            int u = (strips == 1 ? 256 : 256 - LINE_SEAM) + x, shift = (u & 3) * 4;
+            uint16_t* at = &page[4 + y][u >> 2];
+            *at = (uint16_t)((*at & ~(15 << shift)) | lineInk(x, y) << shift);
+            u = WORD_EDGE + x;
+            page[LINE_PICTURE_V - LINE_V + 4 + WORD_EDGE + y][u >> 2] |= (uint16_t)(lineInk(x, y) << (u & 3) * 4);
+        }
+    RECT at = {640, 256 + LINE_V - 4, 128, sizeof(page) / sizeof(page[0])};
+    LoadImage(&at, page[0]);
+}
+
+static void drawLine(int x, int y, int strips, int tinted) {
+    RECT whole = {0, 0, 256, 256};
+    for (int k = strips - 1; k >= 0; --k) {
+        int right = strips == 1 || k == 1, from = k ? LINE_SEAM : 0;
+        DR_MODE mode;
+        SetDrawMode(&mode, 1, 0, GetTPage(0, 0, right ? 704 : 640, 256), &whole); /* a sprite has no dither: nor may its picture */
+        DrawPrim(&mode);
+        SPRT p;
+        SetSprt(&p);
+        SetShadeTex(&p, !tinted);
+        setRGB0(&p, 128, 64, 40);
+        p.x0 = (int16_t)(x + from);
+        p.y0 = (int16_t)y;
+        p.u0 = (uint8_t)(right ? 0 : 256 - LINE_SEAM);
+        p.v0 = LINE_V;
+        p.w = (uint16_t)(strips == 1 ? LINE_W : k ? LINE_W - LINE_SEAM : LINE_SEAM);
+        p.h = LINE_H;
+        p.clut = (uint16_t)GetClut(976, 484);
+        pcTextureClass(&p, PC_TEX_TEXT);
+        if (strips == 2) pcTextLinePrim(&p, k ? -1 : 1);
+        DrawPrim(&p);
+    }
+}
+
+static int checkLines(void) {
+    static const int styles[] = {0, 1, 2, 6}; /* Original, Linear, Edge, and artwork that has none of this */
+    enum { W = LINE_W + 8, H = LINE_H + 8 };
+    POLY_F4 ground;
+    SetPolyF4(&ground);
+    setRGB0(&ground, 200, 96, 16);
+    setXYWH(&ground, 30, 90, 60, 80);
+    resetAllPre();
+    for (int at = 0; at < 4 * 2 * 4 * 2; ++at) {
+        int blur = at % 4, tinted = at / 4 % 2, style = at / 8 % 4, strips = at / 32 + 1;
+        CHECK(textureSetAppearance(PC_TEX_TEXT, styles[style]));
+        textureSetPreBlur(PC_TEX_TEXT, blur);
+        loadLine(strips);
+        DrawPrim(&ground);
+        drawLine(40, 100, strips, tinted);
+        POLY_FT4 quad;
+        makeQuad(&quad, 40 - WORD_EDGE, 132 - WORD_EDGE, LINE_W + 2 * WORD_EDGE, LINE_H + 2 * WORD_EDGE, GetTPage(0, 0, 640, 256),
+                 GetClut(976, 484), 0, LINE_PICTURE_V, LINE_W + 2 * WORD_EDGE, LINE_H + 2 * WORD_EDGE);
+        if (tinted) {
+            SetShadeTex(&quad, 0);
+            setRGB0(&quad, 128, 64, 40);
+        }
+        pcTextureClass(&quad, PC_TEX_TEXT);
+        DrawPrim(&quad);
+        int most = blur || style == 0 || style == 3 ? copyDifference(36, 96, 36, 128, W, H) : 0;
+        if (most > 1) fprintf(stderr, "line of %d, look %d: %d apart\n", strips, at, most);
+        CHECK(most <= 1);
+        uint16_t line[W * H], picture[W * H];
+        RECT from = {36, 96, W, H};
+        StoreImage(&from, (u32*)line);
+        from.y = 128;
+        StoreImage(&from, (u32*)picture);
+        DrawSync(0);
+        CHECK(!memcmp(line, picture, sizeof(line)));
+    }
+    DR_MODE dither;
+    RECT whole = {0, 0, 256, 256};
+    SetDrawMode(&dither, 1, 1, GetTPage(0, 0, 640, 256), &whole);
+    DrawPrim(&dither);
+    CHECK(textureSetAppearance(PC_TEX_TEXT, 0));
+    resetAllPre();
+    return 0;
+}
+
 #ifdef XG_HAVE_GLSLANG
 static int surfaceDiffers(SDL_Surface* a, SDL_Surface* b) {
     if (!a || !b || a->w != b->w || a->h != b->h) return 0;
@@ -158,7 +469,9 @@ static int checkRestart(const char* scratch) {
     CHECK(texturePreBlur(PC_TEX_BATTLE_HUD) == PRE_BLUR_SOFT);
     CHECK(texturePrePs1Color(PC_TEX_ICON) == PRE_PS1_COLOR_AUTHENTIC);
     CHECK(texturePreBlur(PC_TEX_TEXT) == PRE_BLUR_SOFT_STRONG);
-    CHECK(texturePreBlur(PC_TEX_BATTLE_TEXT) == PRE_BLUR_SOFT_STRONG);
+    CHECK(texturePreBlur(PC_TEX_BATTLE_TEXT) == PRE_BLUR_BILINEAR);
+    CHECK(texturePrePixelate(PC_TEX_BATTLE_TEXT) == PRE_PIXELATE_4X);
+    CHECK(texturePrePs1Color(PC_TEX_BATTLE_TEXT) == PRE_PS1_COLOR_OFF);
     CHECK(texturePreEdgeSnap3d() == 1);
     SDL_Quit();
 
@@ -1049,8 +1362,8 @@ int main(int argc, char** argv) {
     /* 8d. Host RGBA image quads (pcHostImagePrim + pcSkipHiPrim):
      *     - 3x opaque Battle portrait (enemy turn picture) blurs under Battle portraits Soft blur
      *       and pixelates cleanly under 1x without changing native 1x VRAM;
-     *     - 1x transparent Text bitmap (Enemy info name/digits) blurs softly over background under
-     *       Text Soft blur while pcSkipHiPrim keeps the flat TILE out of the hi-res copy. */
+     *     - 1x transparent Battle text bitmap (Enemy info name/digits) blurs softly over background under
+     *       Battle text Soft blur while pcSkipHiPrim keeps the flat TILE out of the hi-res copy. */
     resetAllPre();
     {
         static uint8_t port3x[16 * 3 * 16 * 3 * 4];
@@ -1073,8 +1386,8 @@ int main(int argc, char** argv) {
         RECT hclr = {160, 140, 64, 32};
         ClearImage(&hclr, 0, 0, 0);
         textureSetPreBlur(PC_TEX_BATTLE_PORTRAIT, PRE_BLUR_SOFT_STRONG);
-        textureSetPreBlur(PC_TEX_TEXT, PRE_BLUR_SOFT_STRONG);
-        CHECK(pcPreLookSampled(PC_TEX_BATTLE_PORTRAIT) && pcPreLookSampled(PC_TEX_TEXT));
+        textureSetPreBlur(PC_TEX_BATTLE_TEXT, PRE_BLUR_SOFT_STRONG);
+        CHECK(pcPreLookSampled(PC_TEX_BATTLE_PORTRAIT) && pcPreLookSampled(PC_TEX_BATTLE_TEXT) && !pcPreLookSampled(PC_TEX_TEXT));
 
         OTag hot;
         ClearOTagR(&hot, 1);
@@ -1095,7 +1408,7 @@ int main(int argc, char** argv) {
         setlen(&tq, 5); setcode(&tq, 0x28); setRGB0(&tq, 128, 128, 128);
         setXYWH(&tq, 190, 144, 16, 12);
         AddPrim(&hot, &tq);
-        pcHostImagePrim(&tq, txt1x, 16, 12, 1, PC_TEX_TEXT, 0, 0, 9002);
+        pcHostImagePrim(&tq, txt1x, 16, 12, 1, PC_TEX_BATTLE_TEXT, 0, 0, 9002);
 
         DrawOTag(&hot);
         gvkBarrier();
@@ -1162,16 +1475,19 @@ int main(int argc, char** argv) {
         }
     }
 
-    /* 8e. A command word/digit and ordinary text share a native red-blue
-     * glyph. Only the marked glyph follows the Battle HUD filter. */
+    /* 8e. A command word/digit and a battle's other text share a native
+     * red-blue glyph. The marked glyph follows the Battle HUD's filter, the
+     * other Battle text's, and neither that of the text outside battles. */
     pcWideSetMode(PC_WIDE_BATTLE);
     LoadImage(&natRect, natTex);
     LoadImage(&palRect, pal);
-    for (int pass = 0; pass < 4; ++pass) {
+    for (int pass = 0; pass < 6; ++pass) {
         resetAllPre();
-        if (pass == 1) textureSetPreBlur(PC_TEX_BATTLE_HUD, PRE_BLUR_BILINEAR);
+        if (pass == 1 || pass == 5) textureSetPreBlur(PC_TEX_BATTLE_HUD, PRE_BLUR_BILINEAR);
         if (pass == 2) textureSetPreBlur(PC_TEX_BATTLE_HUD, PRE_BLUR_SOFT);
-        if (pass == 3) textureSetPreBlur(PC_TEX_TEXT, PRE_BLUR_BILINEAR);
+        if (pass == 3 || pass == 5) textureSetPreBlur(PC_TEX_BATTLE_TEXT, PRE_BLUR_BILINEAR);
+        if (pass == 4) textureSetPreBlur(PC_TEX_TEXT, PRE_BLUR_BILINEAR);
+        const int hudSmooth = pass == 1 || pass == 2 || pass == 5, textSmooth = pass == 3 || pass == 5;
         POLY_FT4 glyph, label;
         makeQuad(&glyph, 164, 144, 8, 8, tp, clut, 0, 16, 8, 8);
         pcBattleHudGlyphPrim(&glyph);
@@ -1185,13 +1501,30 @@ int main(int argc, char** argv) {
         DrawPrim(&label);
         uint32_t a = hiPixel(164 * 8 + 31, 148 * 8);
         uint32_t b = hiPixel(180 * 8 + 31, 148 * 8);
-        if (pass == 0 || pass == 3) CHECK(a == b);
-        if (pass != 0) CHECK(chanR(a) > 50 && chanB(a) > 50);
-        if (pass != 3) CHECK(chanR(b) > 220 && chanB(b) == 0);
+        if (hudSmooth) CHECK(chanR(a) > 50 && chanB(a) > 50);
+        else CHECK(chanR(a) > 220 && chanB(a) == 0);
+        if (textSmooth) CHECK(chanR(b) > 50 && chanB(b) > 50);
+        else CHECK(chanR(b) > 220 && chanB(b) == 0);
+        if (hudSmooth == textSmooth) CHECK(a == b);
     }
     pcWideSetMode(PC_WIDE_FIELD);
 
-    /* 9. Save distinct non-default settings across all 10 classes + pre_3d_edge_snap=1 for restart pass. */
+    /* 8f. A word is one picture; a cell of ink alone is a piece of something and keeps its square edge. */
+    CHECK(checkWords() == 0);
+    CHECK(checkLines() == 0);
+    pcWideSetMode(PC_WIDE_BATTLE);
+    resetAllPre();
+    textureSetPreBlur(PC_TEX_BATTLE_TEXT, PRE_BLUR_BILINEAR);
+    LoadImage(&natRect, natTex);
+    LoadImage(&palRect, pal);
+    makeQuad(&q, 164, 144, 8, 8, tp, clut, 0, 16, 8, 8);
+    pcTextureClass(&q, PC_TEX_TEXT);
+    uint32_t beside = hiPixel(164 * 8 - 1, 148 * 8);
+    DrawPrim(&q);
+    CHECK(hiPixel(164 * 8 - 1, 148 * 8) == beside && hiPixel(164 * 8, 148 * 8) == 0x0000ffu);
+    pcWideSetMode(PC_WIDE_FIELD);
+
+    /* 9. Save distinct non-default settings across all 11 classes + pre_3d_edge_snap=1 for restart pass. */
     resetAllPre();
     textureSetPrePixelate(PC_TEX_3D, PRE_PIXELATE_1X);
     textureSetPreBlur(PC_TEX_3D, PRE_BLUR_BILINEAR);
@@ -1211,6 +1544,8 @@ int main(int argc, char** argv) {
     textureSetPreBlur(PC_TEX_BATTLE_HUD, PRE_BLUR_SOFT);
     textureSetPrePs1Color(PC_TEX_ICON, PRE_PS1_COLOR_AUTHENTIC);
     textureSetPreBlur(PC_TEX_TEXT, PRE_BLUR_SOFT_STRONG);
+    textureSetPrePixelate(PC_TEX_BATTLE_TEXT, PRE_PIXELATE_4X);
+    textureSetPreBlur(PC_TEX_BATTLE_TEXT, PRE_BLUR_BILINEAR);
     textureSetPreEdgeSnap3d(1);
 
     printf("pre-shader GPU modifiers: %d checks passed\n", checks);

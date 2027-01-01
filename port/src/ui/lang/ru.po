@@ -6967,8 +6967,10 @@ msgid "The heroes could not be read from the disc."
 msgstr "Не удалось прочитать героев с диска."
 
 #: port/src/ui/arena_saves.cpp
-msgid "No saves of this game on the memory cards (F1 > Memory cards)."
-msgstr "На картах памяти нет сохранений этой игры (F1 > Карты памяти)."
+msgid ""
+"No saves of this game on the memory cards (F1 > Saves > Memory cards)."
+msgstr ""
+"На картах памяти нет сохранений этой игры (F1 > Сохранения > Карты памяти)."
 
 #: port/src/ui/arena_saves.cpp
 msgid "Memory card save"
@@ -7550,7 +7552,7 @@ msgstr ""
 "«Язык интерфейса» следует языку F1, а где переведённой дорожки нет, "
 "используется английский."
 
-#: port/src/ui/gametext.cpp
+#: port/src/ui/gametext.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Battle text"
 msgstr "Текст боя"
 
@@ -7918,9 +7920,10 @@ msgstr ""
 
 #: port/src/ui/gauntlet.cpp
 msgid ""
-"A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record."
+"A cheat is on (F1 > Gameplay > Cheats): a clear is not kept as a record."
 msgstr ""
-"Включён чит (F1 > Бои > Читы): пройденная серия не попадает в рекорды."
+"Включён чит (F1 > Игровой процесс > Читы): пройденная серия не попадает в "
+"рекорды."
 
 #: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
@@ -7989,7 +7992,7 @@ msgstr "Последняя серия закончилась до своего �
 msgid "Display"
 msgstr "Экран"
 
-#: port/src/ui/menu.cpp
+#: port/src/ui/photo_look.cpp port/src/ui/sections.cpp
 msgid "Effects"
 msgstr "Эффекты"
 
@@ -8001,21 +8004,17 @@ msgstr "Звук"
 msgid "Controls"
 msgstr "Управление"
 
-#: port/src/ui/menu.cpp
+#: port/src/extras/shell.cpp
 msgid "Camera"
 msgstr "Камера"
 
-#: port/src/ui/menu.cpp
+#: port/src/ui/sections.cpp
 msgid "Hotkeys"
 msgstr "Горячие клавиши"
 
 #: port/src/ui/menu.cpp
 msgid "Gameplay"
 msgstr "Игровой процесс"
-
-#: port/src/ui/menu.cpp port/src/ui/sections.cpp
-msgid "Battles"
-msgstr "Бои"
 
 #: port/src/ui/menu.cpp
 msgid "Language & text"
@@ -8025,11 +8024,11 @@ msgstr "Язык и текст"
 msgid "Packs"
 msgstr "Пакеты"
 
-#: port/src/ui/menu.cpp port/src/ui/sections.cpp
+#: port/src/extras/treasure.cpp port/src/ui/sections.cpp
 msgid "Memory cards"
 msgstr "Карты памяти"
 
-#: port/src/ui/menu.cpp port/src/ui/states.cpp
+#: port/src/ui/states.cpp
 msgid "Save states"
 msgstr "Сохранённые состояния"
 
@@ -8054,41 +8053,21 @@ msgid "Language"
 msgstr "Язык"
 
 #: port/src/ui/menu.cpp
-msgid ""
-"The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art "
-"and movies."
+msgid "Picture, shaders, HDR, redrawn art, movies and HD-2D effects."
 msgstr ""
-"Формат, чёткость, ролики, HDR, цвета телевизора, шейдеры и новая графика."
-
-#: port/src/ui/menu.cpp
-msgid ""
-"Depth of field, light, shadows, fog and colour for the scene. Enhanced "
-"engine only."
-msgstr ""
-"Свет, тени, туман, цвет и глубина резкости. Только движок «Улучшенный»."
+"Изображение, шейдеры, HDR, перерисованная графика, ролики и эффекты HD-2D."
 
 #: port/src/ui/menu.cpp
 msgid "Volume, headphone sound and the Japanese voices."
 msgstr "Громкость, звук для наушников и японская озвучка."
 
 #: port/src/ui/menu.cpp
-msgid ""
-"Controller, button and key bindings, vibration, mouse, and a touch pad on "
-"touchscreens."
-msgstr ""
-"Контроллер, клавиши, вибрация, мышь и геймпад для сенсорных экранов."
+msgid "Controller, keyboard, hotkeys, vibration, mouse, touch pad and camera."
+msgstr "Контроллер, клавиатура, горячие клавиши, вибрация, мышь, сенсорный геймпад и камера."
 
 #: port/src/ui/menu.cpp
-msgid "Free camera, battle camera, first-person view and the camera stick."
-msgstr "Свободная камера, камера в бою, вид от первого лица и стик камеры."
-
-#: port/src/ui/menu.cpp
-msgid "The keys and buttons that work in this menu and in the game."
-msgstr "Клавиши и кнопки для этого меню и для игры."
-
-#: port/src/ui/menu.cpp
-msgid "Speed, 60 Hz and motion smoothing, and fixes to the original game."
-msgstr "Скорость, 60 Гц, сглаживание движения и исправления ошибок игры."
+msgid "Speed, motion smoothing, fixes, difficulty, battles and cheats."
+msgstr "Скорость, сглаживание движения, исправления, сложность, бои и читы."
 
 #: port/src/ui/menu.cpp
 msgid "Menu and game language, translations, text speed and subtitles."
@@ -8101,10 +8080,9 @@ msgid ""
 msgstr "Папки для замены текстур, HUD, портретов, спрайтов, букв и роликов."
 
 #: port/src/ui/menu.cpp
-msgid ""
-"Save or load the game anywhere: 30 slots with pictures, and an undo."
+msgid "Save states, rewind, memory cards and the save folder."
 msgstr ""
-"Сохранение и загрузка где угодно: 30 слотов с картинками и отмена."
+"Сохранённые состояния, перемотка назад, карты памяти и папка сохранений."
 
 #: port/src/ui/menu.cpp
 msgid ""
@@ -8923,9 +8901,8 @@ msgid "Preview pane"
 msgstr "Панель предпросмотра"
 
 #: port/src/ui/options.cpp
-msgid "Shows what is in a section beside the list, before you open it."
-msgstr ""
-"Показывает рядом со списком, что есть в разделе, ещё до его открытия."
+msgid "Shows a short description beside the section list."
+msgstr "Показывает краткое описание рядом со списком разделов."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Dark mode"
@@ -10603,6 +10580,18 @@ msgid "Text: PS1 colour"
 msgstr "Текст: Цвет PS1"
 
 #: port/src/ui/options.cpp
+msgid "Battle text: Pixelate"
+msgstr "Текст боя: Пикселизация"
+
+#: port/src/ui/options.cpp
+msgid "Battle text: Blur"
+msgstr "Текст боя: Размытие"
+
+#: port/src/ui/options.cpp
+msgid "Battle text: PS1 colour"
+msgstr "Текст боя: Цвет PS1"
+
+#: port/src/ui/options.cpp
 msgid "Pixelate"
 msgstr "Пикселизация"
 
@@ -10643,6 +10632,12 @@ msgid ""
 "Matches the element's active Pixelate grid and runs before Display > "
 "Shaders."
 msgstr "Совпадает с активной сеткой пикселизации этого элемента и выполняется до Экран > Шейдеры."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Battle HUD covers HP, damage numbers and the command ring. Battle text covers "
+"names, lists, messages and Enemy info."
+msgstr "«HUD боя» — это HP, числа урона и кольцо команд. «Текст боя» — имена, списки, сообщения и сведения о врагах."
 
 #: port/src/ui/options.cpp
 msgid "3D edge snap"
@@ -12730,10 +12725,6 @@ msgid "The keys and buttons that navigate this menu."
 msgstr "Клавиши и кнопки для навигации по этому меню."
 
 #: port/src/ui/sections.cpp
-msgid "In the game"
-msgstr "В игре"
-
-#: port/src/ui/sections.cpp
 msgid "Shortcuts"
 msgstr "Сочетания клавиш"
 
@@ -12790,17 +12781,17 @@ msgstr "следующий и предыдущий слот состояния"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"save a state to the selected slot, and load it (Save states > Save state "
-"buttons on)"
+"save a state to the selected slot, and load it (Saves > Save state buttons "
+"on)"
 msgstr ""
 "сохранить состояние в выбранный слот и загрузить его (когда включено "
-"«Сохранённые состояния > Кнопки состояний»)"
+"«Сохранения > Кнопки состояний»)"
 
 #: port/src/ui/sections.cpp
-msgid "held: rewind (Save states > Rewind on)"
+msgid "held: rewind (Saves > Rewind on)"
 msgstr ""
-"при удержании: перемотка назад (когда включено «Сохранённые состояния > "
-"Перемотка назад»)"
+"при удержании: перемотка назад (когда включено «Сохранения > Перемотка "
+"назад»)"
 
 #: port/src/ui/sections.cpp
 msgid "the game's own soft reset"
@@ -12939,7 +12930,7 @@ msgstr ""
 "Восстановление заменяет всю карту, а текущее содержимое сохраняет как ещё "
 "одну резервную копию."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/menu.cpp port/src/ui/sections.cpp
 msgid "Saves"
 msgstr "Сохранения"
 
@@ -14215,10 +14206,6 @@ msgstr "Выбрать BIOS"
 #: port/src/ui/sections.cpp
 msgid "Memory cards become available once a disc image is selected."
 msgstr "Карты памяти станут доступны, когда будет выбран образ диска."
-
-#: port/src/ui/sections.cpp
-msgid "Save states become available once the game is running."
-msgstr "Сохранённые состояния станут доступны, когда игра будет запущена."
 
 #: port/src/ui/sections.cpp
 msgid "Extras become available once a disc image is selected."
@@ -15965,9 +15952,10 @@ msgstr "Загружайте его только если вы создали е
 
 #: port/src/ui/states.cpp
 msgid ""
-"You can remove accepted devices later in F1 > Save states > Accepted "
-"devices."
-msgstr "Принятые устройства можно убрать позже в F1 > Сохранённые состояния > Принятые устройства."
+"You can remove accepted devices later in F1 > Saves > Accepted devices."
+msgstr ""
+"Принятые устройства можно убрать позже в F1 > Сохранения > Принятые "
+"устройства."
 
 #: port/src/ui/states.cpp
 msgid "Do not load"
@@ -17166,7 +17154,7 @@ msgid ""
 "\n"
 "One save state loads only in the version that made it: it was saved during "
 "a movie, a prompt or a memory card access, or before save states carried "
-"over to later versions. It is kept; F1 > Save states can delete it.\n"
+"over to later versions. It is kept; F1 > Saves can delete it.\n"
 "\n"
 "Memory card saves are not affected."
 msgstr ""
@@ -17175,7 +17163,7 @@ msgstr ""
 "Одно сохранённое состояние загружается только в той версии, которая его "
 "создала: оно сохранено во время ролика, вопроса игры или обращения к карте "
 "памяти либо до того, как состояния стали переноситься в следующие версии. "
-"Оно остаётся; удалить его можно в F1 > Сохранённые состояния.\n"
+"Оно остаётся; удалить его можно в F1 > Сохранения.\n"
 "\n"
 "Сохранения на картах памяти не затронуты."
 
@@ -17186,8 +17174,7 @@ msgid ""
 "\n"
 "%d save states load only in the versions that made them: they were saved "
 "during a movie, a prompt or a memory card access, or before save states "
-"carried over to later versions. They are kept; F1 > Save states can delete "
-"them.\n"
+"carried over to later versions. They are kept; F1 > Saves can delete them.\n"
 "\n"
 "Memory card saves are not affected."
 msgstr ""
@@ -17196,7 +17183,7 @@ msgstr ""
 "Сохранённых состояний, которые загружаются только в создавших их версиях: "
 "%d. Они сохранены во время ролика, вопроса игры или обращения к карте "
 "памяти либо до того, как состояния стали переноситься в следующие версии. "
-"Они остаются; удалить их можно в F1 > Сохранённые состояния.\n"
+"Они остаются; удалить их можно в F1 > Сохранения.\n"
 "\n"
 "Сохранения на картах памяти не затронуты."
 
@@ -18138,10 +18125,6 @@ msgstr "Слегка снижает быстродействие при высо
 msgid "Dialogue portraits: %s"
 msgstr "Портреты в диалогах: %s"
 
-#: port/src/ui/menu.cpp
-msgid "Difficulty, encounters, EXP and gold, help in battle, and cheats."
-msgstr "Сложность, случайные бои, EXP и золото, помощь в бою и читы."
-
 #: port/src/ui/options.cpp
 msgid "EXP from random battles"
 msgstr "EXP за случайные бои"
@@ -18514,10 +18497,11 @@ msgstr "Только движок «Оригинал»"
 #: port/src/ui/sections.cpp
 msgid ""
 "Original plays as the PlayStation did. Enhanced moves at 60 frames per "
-"second and adds the Effects page and the free camera."
+"second and adds HD-2D effects and a free camera."
 msgstr ""
-"«Оригинал» работает так же, как PlayStation. «Улучшенный» идёт на 60 кадрах "
-"в секунду и добавляет раздел «Эффекты» и свободную камеру."
+"В режиме «Оригинал» игра работает как на PlayStation. В режиме «Улучшенный» "
+"она идёт с частотой 60 кадров в секунду, появляются эффекты HD-2D и "
+"свободная камера."
 
 #: port/src/ui/sections.cpp
 msgid "PS1 resolution, with Steady 3D (subpixel) in the displayed picture."
@@ -18909,14 +18893,6 @@ msgstr ""
 "версия показывается в уведомлении в углу и в F1 > Система > Движок и "
 "обновления — там же это можно изменить."
 
-#: port/src/ui/menu.cpp
-msgid ""
-"The game's own saves: two cards, their backups, saves to import or export, "
-"and the save folder."
-msgstr ""
-"Сохранения самой игры: две карты, их резервные копии, импорт и экспорт, а "
-"также папка сохранений."
-
 #: port/src/ui/sections.cpp
 msgid ""
 "The higher, the more work for the graphics card: the first setting to lower "
@@ -18970,10 +18946,39 @@ msgstr ""
 "включены «Надписи-картинки в бою» и «Надписи-картинки в меню»."
 
 #: port/src/ui/sections.cpp
-msgid "The saves on this card: choose one to export it under Single save."
+msgid "Load..."
+msgstr "Загрузить..."
+
+#: port/src/ui/sections.cpp
+msgid "Load this save?"
+msgstr "Загрузить это сохранение?"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Undo the last load (Shift+F8) takes you back to the game you are playing "
+"now."
 msgstr ""
-"Сохранения на этой карте: выберите одно, чтобы экспортировать его в строке "
-"«Отдельное сохранение»."
+"Команда «Отменить последнюю загрузку» (Shift+F8) вернёт вас к текущей игре."
+
+#: port/src/ui/card_load.h port/src/ui/sections.cpp
+msgid "Start the game first."
+msgstr "Сначала запустите игру."
+
+#: port/src/ui/sections.cpp
+msgid "The card changed. Choose the save again."
+msgstr "Карта изменилась. Выберите сохранение ещё раз."
+
+#: port/src/ui/card_load.h
+msgid "This is not a complete save of this game."
+msgstr "Сохранение неполное или из другой игры."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The saves on this card. Choose one to load it now or export it under Single "
+"save."
+msgstr ""
+"Выберите сохранение на карте, чтобы сразу загрузить его или экспортировать "
+"в строке «Отдельное сохранение»."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -19223,28 +19228,30 @@ msgid "close"
 msgstr "закрыть"
 
 #: port/src/ui/sections.cpp
-msgid "first-person look (Camera > View > First-person look on)"
-msgstr "вид от первого лица (когда включено «Камера > Вид > Вид от первого лица»)"
+msgid "first-person look (Controls > View > First-person look on)"
+msgstr ""
+"вид от первого лица (когда включено «Управление > Вид > Вид от первого "
+"лица»)"
 
 #: port/src/ui/sections.cpp
-msgid "photo mode (Camera > Photo mode on)"
-msgstr "фоторежим (когда включён «Камера > Фоторежим»)"
+msgid "photo mode (Controls > View > Photo mode on)"
+msgstr "фоторежим (когда включён «Управление > Вид > Фоторежим»)"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"turn, tilt, zoom and return to the game's view (Camera > View > Free camera "
-"or Battle camera)"
+"turn, tilt, zoom and return to the game's view (Controls > View > Free "
+"camera or Battle camera)"
 msgstr ""
-"поворот, наклон, масштаб и возврат к виду игры (Камера > Вид > Свободная "
-"камера или Камера в бою)"
+"поворот, наклон, масштаб и возврат к виду игры (Управление > Вид > "
+"Свободная камера или Камера в бою)"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"turn, tilt, zoom and return to the game's view in battles (Camera > View > "
-"Battle camera)"
+"turn, tilt, zoom and return to the game's view in battles (Controls > View "
+"> Battle camera)"
 msgstr ""
-"поворот, наклон, масштаб и возврат к виду игры в бою (Камера > Вид > Камера "
-"в бою)"
+"поворот, наклон, масштаб и возврат к виду игры в бою (Управление > Вид > "
+"Камера в бою)"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -19602,7 +19609,7 @@ msgstr "показать или скрыть предметы этой обла�
 
 #: port/src/extras/treasure.cpp port/src/ui/options.cpp
 msgid "Show unfound item names"
-msgstr "Показывать названия ненайденных предметов"
+msgstr "Названия вместо «?»"
 
 #: port/src/ui/options.cpp
 msgid "Treasure and the field list show ? until you find an item. Turn this on to see its name in advance."
@@ -19610,4 +19617,4 @@ msgstr "В разделе «Сокровища» и в списке на пол�
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Show setup at launch"
-msgstr "Показывать настройки при запуске"
+msgstr "Настройки при запуске"

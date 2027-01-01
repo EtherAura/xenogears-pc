@@ -55,7 +55,7 @@ keeps the key. To remove it, choose **Sign out** under
 **F1 → System → Achievements**. If the game says the key is still there,
 choose **Sign out** again. You keep your account and earned achievements.
 
-- On Android, **Memory cards → Backup** skips `achievements.key`, unsent unlocks
+- On Android, **Saves → Backup** skips `achievements.key`, unsent unlocks
   (`achievements-pending.txt`) and badge pictures (`achievements-badges/`)
   when saving and restoring.
 - The game leaves sign-in details out of achievement logs. Check reports

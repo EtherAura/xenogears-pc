@@ -33,6 +33,7 @@ extern "C" void pcFirstPersonNavigationSet(int on);
 #include "imgui_internal.h" // FocusItem: the browser's cursor on its first entry
 #include "all_effects.h"
 #include "browse_path.h"
+#include "card_load.h"
 #include "buildrev.h"
 #include "diagnostics.h"
 #include "hotkey.h"
@@ -65,6 +66,7 @@ extern "C" {
 #include "system/env.h"
 #include "system/gamedata.h"
 #include "system/keyname.h"
+#include "system/loadsave.h"
 #include "system/netplay.h"
 #include "system/openurl.h"
 #include "system/perfectworks.h"
@@ -1048,6 +1050,8 @@ void frameTimingRows() {
     if (opt::dependentRow("display_lock_tolerance", settingsInt("display_lock", 0) == 0)) displayLockHint();
 }
 
+void effectsRows();
+
 void displaySection() {
     opt::beginPage("display", DISPLAY);
     opt::categories(); // its groups listed, one opened at a time
@@ -1475,6 +1479,7 @@ void displaySection() {
             {N_("Battle HUD"), "pre_pixelate_battle_hud", "pre_blur_battle_hud", "pre_ps1_color_battle_hud", PC_TEX_BATTLE_HUD},
             {N_("Battle icons"), "pre_pixelate_icon", "pre_blur_icon", "pre_ps1_color_icon", PC_TEX_ICON},
             {N_("Text"), "pre_pixelate_text", "pre_blur_text", "pre_ps1_color_text", PC_TEX_TEXT},
+            {N_("Battle text"), "pre_pixelate_battle_text", "pre_blur_battle_text", "pre_ps1_color_battle_text", PC_TEX_BATTLE_TEXT},
         };
         auto uniformValue = [&](int (*get)(int)) {
             int first = get(preClasses[0].kind);
@@ -1588,6 +1593,7 @@ void displaySection() {
         opt::endSubmenu();
     }
 
+    effectsRows();
     opt::endPage();
 }
 
@@ -1628,9 +1634,7 @@ void enhancedEngineRow(const char* about) {
 
 // ---- Effects (HD-2D scene lighting, depth of field and atmosphere: gpu/scene.c) --------
 
-void effectsSection() {
-    opt::beginPage("effects", EFFECTS);
-
+void effectsRows() {
     // The reasons the scene effects give when they show nothing (port/src/gpu/scene.c),
     // named here for the catalogs (tools/l10n.py reads the UI's sources); hint() shows
     // them through tr().
@@ -1646,8 +1650,7 @@ void effectsSection() {
 
     const char* const drawnBy = N_("The Enhanced engine draws these effects; the Original engine is running.");
 
-    // A regular row above the categories. Only the section preview needs a group name.
-    opt::group(opt::previewing() ? N_("HD-2D preset") : "");
+    opt::group(N_("Effects"));
     const int matched = allEffectsLevel(sceneLevelSetting);
     if (opt::previewing()) {
         std::string keys;
@@ -1666,7 +1669,6 @@ void effectsSection() {
     }
     opt::searchWords("all effects");
 
-    opt::categories();
     opt::group(N_("Depth of field"));
     enhancedEngineRow(drawnBy);
     if (opt::specRow("depth_of_field", engineThis() != ENGINE_ENHANCED) && sceneDofStatus() != nullptr)
@@ -1720,8 +1722,6 @@ void effectsSection() {
     opt::dependentRow("particle_size", engineThis() != ENGINE_ENHANCED || sceneParticles() == 0);
     opt::dependentRow("particles_footsteps", sceneParticles() == 0);
     opt::dependentRow("particles_place", engineThis() != ENGINE_ENHANCED || sceneParticles() == 0);
-
-    opt::endPage();
 }
 
 // ---- Packs ------------------------------------------------------------------------------
@@ -2840,6 +2840,9 @@ void menuShortcutRows(bool wizard) {
     }
 }
 
+void hotkeyRows();
+void cameraRows();
+
 void controlsSection() {
     opt::beginPage("controls", CONTROLS);
     opt::categories(); // its groups listed, one opened at a time
@@ -2936,6 +2939,7 @@ void controlsSection() {
     if (opt::plain()) {
         bindingsEditor();
     }
+    hotkeyRows();
 
     opt::group(N_("Vibration"));
     opt::specRow("vibration");
@@ -2991,17 +2995,15 @@ void controlsSection() {
     opt::dependentRow("mouse_target", !mouse);
     opt::dependentRow("mouse_camera", !mouse);
 
-
     if (touchRowsWanted()) touchRows(); // (its own Touch pad group)
+    cameraRows();
     opt::endPage();
     if (!opt::rowsOnly()) capturePopup();
 }
 
 // ---- Camera -----------------------------------------------------------------------------------
 
-void cameraSection() {
-    opt::beginPage("camera", CAMERA);
-    opt::categories(); // its groups listed, one opened at a time
+void cameraRows() {
     opt::group(NC_("camera", "View"));
     if (opt::previewing())
         opt::mainValue(tr(pcFreeCameraEnabled() ? N_("Free camera") : pcBattleCameraMode() ? N_("Battle camera")
@@ -3054,14 +3056,12 @@ void cameraSection() {
              "is the D-pad's). Default: 20%%.");
         overrideNote("camera_stick_deadzone");
     }
-    opt::endPage();
 }
 
 // ---- Hotkeys ----------------------------------------------------------------------------------
 
-void hotkeysSection() {
-    opt::beginPage("hotkeys", HOTKEYS, true);
-    opt::categories(); // its groups listed, one opened at a time
+void hotkeyRows() {
+    opt::group(N_("Hotkeys"), opt::STACKED);
     auto padLabel = [](const char* button) {
         if (skin::native()) return skin::actionGlyph(button);
         const char* label = padActionLabel(button);
@@ -3119,7 +3119,6 @@ void hotkeysSection() {
             ImGui::EndTable();
         }
     };
-    opt::group(N_("This menu"));
     if (row("Menu controls", nullptr, opt::SIMPLE)) {
         std::string shortcut = tr("F1; Guide or both stick clicks");
         int mode = padMenuShortcut();
@@ -3145,7 +3144,6 @@ void hotkeysSection() {
         drawHotkeyTable("menu_hotkeys", menuKeys);
         hint("The keys and buttons that navigate this menu.");
     }
-    opt::group(N_("In the game"));
     if (row("Shortcuts", nullptr, opt::SIMPLE)) {
         const Hotkey shaderNextHk = parseHotkey(settingsGet("present_shader_next_key"), "Shift+F5");
         const Hotkey shaderPrevHk = parseHotkey(settingsGet("present_shader_prev_key"), "Ctrl+F5");
@@ -3212,8 +3210,8 @@ void hotkeysSection() {
         gameKeys.push_back({"F8", N_("load the selected slot's state")});
         gameKeys.push_back({"Shift+F8", N_("undo the last load")});
         gameKeys.push_back({"F9, Shift+F9", N_("the next and the previous save state slot")});
-        gameKeys.push_back({"Select+R1, Select+L1", N_("save a state to the selected slot, and load it (Save states > Save state buttons on)")});
-        gameKeys.push_back({rewindKeys.c_str(), N_("held: rewind (Save states > Rewind on)")});
+        gameKeys.push_back({"Select+R1, Select+L1", N_("save a state to the selected slot, and load it (Saves > Save state buttons on)")});
+        gameKeys.push_back({rewindKeys.c_str(), N_("held: rewind (Saves > Rewind on)")});
         if (overlayHk.key != SDL_SCANCODE_UNKNOWN)
             gameKeys.push_back({overlayKey.text, N_("performance overlay")});
         if (logHk.key != SDL_SCANCODE_UNKNOWN)
@@ -3230,7 +3228,7 @@ void hotkeysSection() {
             gameKeys.push_back({fieldSpeedKeys.c_str(), N_("on the field and the world map: field speed 1x, 2x, 4x (Gameplay > Field speed on)")});
         gameKeys.push_back({"Square", N_("in the game's own menu: sort the items, take the strongest weapon (Controls > Comfort buttons on)")});
         gameKeys.push_back({backlogKeys, N_("the dialogue backlog: the text shown so far (Language & text > Dialogue backlog on)")});
-        gameKeys.push_back({photoKeys, N_("photo mode (Camera > Photo mode on)")});
+        gameKeys.push_back({photoKeys, N_("photo mode (Controls > View > Photo mode on)")});
         if (settingsBool("treasure_shortcut", 0))
             gameKeys.push_back({"Select+Cross", N_("show or hide this area's items")});
         if (!secondKeys.empty())
@@ -3240,12 +3238,12 @@ void hotkeysSection() {
         if (engineThis() == ENGINE_ENHANCED) {
             if (compareHk.key != SDL_SCANCODE_UNKNOWN)
                 gameKeys.push_back({compareKey.text, N_("hold to hide scene effects")});
-            gameKeys.push_back({firstPersonKeys, N_("first-person look (Camera > View > First-person look on)")});
+            gameKeys.push_back({firstPersonKeys, N_("first-person look (Controls > View > First-person look on)")});
         }
         if (!camKeys.empty()) {
             gameKeys.push_back({camKeys.c_str(), engineThis() == ENGINE_ENHANCED
-                ? N_("turn, tilt, zoom and return to the game's view (Camera > View > Free camera or Battle camera)")
-                : N_("turn, tilt, zoom and return to the game's view in battles (Camera > View > Battle camera)")});
+                ? N_("turn, tilt, zoom and return to the game's view (Controls > View > Free camera or Battle camera)")
+                : N_("turn, tilt, zoom and return to the game's view in battles (Controls > View > Battle camera)")});
         }
         gameKeys.push_back({"L2, R3", N_("hold L2 and move the right stick up or down to zoom. R3 resets the view.")});
         drawHotkeyTable("game_hotkeys", gameKeys);
@@ -3259,7 +3257,6 @@ void hotkeysSection() {
         ImGui::PopStyleColor();
         hint("Hotkeys and button chords that work while the game runs.");
     }
-    opt::endPage();
 }
 
 // ---- Saves: memory cards (the save states: states.cpp) ------------------------------------
@@ -3292,6 +3289,87 @@ int backupCount, backupPick = -1, backupSlot = -1;
 char backupImage[1024], restoreName[32], restoreImage[1024];
 int restoreSlot;
 bool restoreAsk;
+CardLoadSelection loadChoice, loadQuestion;
+
+// loadSaveCan may read a disc image. Check once per selection and once
+// more on Load..., even when the player leaves this page open for a while.
+bool cardLoadButton(const CardSave* row, bool busy) {
+    const Card& card = cards[cardSlot];
+    const bool running = gameRunning();
+    static CardLoadContext last{};
+    const CardLoadContext now{ImGui::GetFrameCount(), settingsRevision(), netplayBusy() != 0, opt::filtering()};
+    auto check = [&] {
+        CardGameSave saves[2 * (CARD_BLOCKS - 1)];
+        const bool selected = running && !busy && row;
+        const int count = selected ? cardGameSaves(saves, IM_COUNTOF(saves), 0) : 0;
+        loadChoice.load = CardLoad::choice(cardSlot, row, saves, count, cardGameRegion(), running, busy, loadSaveCan);
+        if (selected) loadChoice.remember(cardSlot, card, *row);
+        else loadChoice.slot = -1;
+    };
+    if (busy || !running || !now.follows(last) || !loadChoice.matches(cardSlot, card, row)) check();
+    last = now;
+    markPagingRow();
+    if (opt::actionRow({{tr("Load..."), !loadChoice.load.enabled()}}) == 0) {
+        check();
+        if (loadChoice.load.enabled()) {
+            loadQuestion = loadChoice;
+            return true;
+        }
+    }
+    if (loadChoice.load.why) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        wrappedText("%s", tr(card.present ? loadChoice.load.why : N_("No card in this slot")));
+        ImGui::PopStyleColor();
+    }
+    return false;
+}
+
+void confirmCardLoad() {
+    const int slot = loadQuestion.slot;
+    const Card& card = cards[slot];
+    CardSave rows[CARD_BLOCKS];
+    const int n = card.present ? cardListSaves(card.data, rows, CARD_BLOCKS) : 0;
+    for (int i = 0; i < n; ++i) {
+        if (!loadQuestion.matches(slot, card, &rows[i])) continue;
+        const CardGameSave* save = &loadQuestion.load.save;
+        if (cardBusy(slot)) {
+            cardMsg.set(true, "The game is using this card; try again in a moment.");
+        } else if (!gameRunning()) {
+            cardMsg.set(true, "Start the game first.");
+        } else if (loadSaveRequest(save)) {
+            sfx::play(sfx::CHOOSE);
+            closeMenu();
+        } else {
+            const char* why = nullptr;
+            loadSaveCan(save, &why);
+            cardMsg.set(true, "%s", tr(why ? why : N_("Could not load this save")));
+            loadChoice.slot = -1;
+        }
+        return;
+    }
+    cardPick[slot][0] = '\0';
+    cardMsg.set(true, "The card changed. Choose the save again.");
+}
+
+void cardLoadPopup(bool ask) {
+    if (ask) ImGui::OpenPopup("##card-load");
+    if (!beginModal("##card-load")) return;
+    wrappedText("%s", tr("Load this save?"));
+    char disc[128], time[256];
+    loadQuestion.load.details(disc, sizeof disc, time, sizeof time, tr);
+    wrappedText("%s  %s", loadQuestion.load.save.title, disc);
+    wrappedText("%s", time);
+    wrappedText("%s", tr("Undo the last load (Shift+F8) takes you back to the game you are playing now."));
+    // A click hides the cursor. Let Enter and the pad answer the question
+    // even when the player opened it with the mouse.
+    if (ImGui::IsWindowAppearing()) ImGui::SetNavCursorVisible(true);
+    const int pick = dialogButtons({{tr("Load"), false, true}, {tr("Cancel")}});
+    if (pick >= 0 || dialogCancelPressed()) {
+        if (pick == 0) confirmCardLoad();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
 
 #ifdef XG_UI_SEARCH_TEST
 int searchTestImports;
@@ -3366,7 +3444,8 @@ bool insertImage(int slot, const char* path) {
 }
 
 void cardsSection() {
-    cardImagesInit(); // read by now unless the game has not reached its card code yet
+    const bool indexing = opt::indexing();
+    if (!indexing) cardImagesInit(); // unless the game has reached its card code already
     static const char* const slots[] = {"Slot 1", "Slot 2"};
     opt::group(N_("Memory cards"));
     opt::setPathCols(opt::pathCols(N_("Browse..."), {N_("Insert"), N_("Import")}));
@@ -3379,16 +3458,16 @@ void cardsSection() {
         }
         hint("The memory card slot this page shows.");
     }
-    if (cardMsg.text[0] != '\0') imageMsg.text[0] = '\0'; // set after it (insertImage): one result is shown at a time
+    if (!indexing && cardMsg.text[0] != '\0') imageMsg.text[0] = '\0'; // one result at a time (insertImage)
     Card* c = &cards[cardSlot];
     auto& savePath = savePaths[cardSlot];
-    bool busy = cardBusy(cardSlot);
+    bool busy = !indexing && cardBusy(cardSlot);
     char msg[1200];
 
     if (opt::settingRow(cardSlot == 0 ? "card1" : "card2")) {
     opt::stackIfTooWide({tr("Browse..."), tr("Insert"), tr("Default image"), tr("No card")});
-    pathText(c->present ? c->path : NULL, "No card in this slot");
-    if (imagePath[cardSlot][0] == '\0' && c->present) {
+    pathText(!indexing && c->present ? c->path : NULL, "No card in this slot");
+    if (!indexing && imagePath[cardSlot][0] == '\0' && c->present) {
         snprintf(imagePath[cardSlot], sizeof(imagePath[cardSlot]), "%s", c->path);
     }
     // A file chosen for the other slot goes into that slot now, not when Card in next shows it: the game may
@@ -3402,7 +3481,7 @@ void cardsSection() {
                   "Insert")) {
         insertImage(cardSlot, imagePath[cardSlot]);
     }
-    const int cardAction = opt::actionRow({{tr("Default image")}, {tr("No card")}});
+    const int cardAction = indexing ? -1 : opt::actionRow({{tr("Default image")}, {tr("No card")}});
     if (cardAction == 0 && insertImage(cardSlot, "")) {
         snprintf(imagePath[cardSlot], sizeof(imagePath[cardSlot]), "%s", cards[cardSlot].path);
     } else if (cardAction == 1) {
@@ -3423,7 +3502,7 @@ void cardsSection() {
     const bool backupsShown = row("Backups");
     if (backupsShown) {
     opt::stackIfTooWide({tr("Restore selected backup"), tr("Refresh backups")});
-    if (backupSlot != cardSlot || strcmp(backupImage, c->path) != 0) {
+    if (!indexing && (backupSlot != cardSlot || strcmp(backupImage, c->path) != 0)) {
         backupSlot = cardSlot;
         snprintf(backupImage, sizeof(backupImage), "%s", c->path);
         backupCount = cardListBackups(cardSlot, backups, CARD_BACKUPS);
@@ -3462,8 +3541,8 @@ void cardsSection() {
         ImGui::EndTable();
     }
     markPagingRow();
-    const int backupAction = opt::actionRow({{tr("Restore selected backup"), busy || !c->present || backupPick < 0},
-                                             {tr("Refresh backups")}});
+    const int backupAction = indexing ? -1 :
+        opt::actionRow({{tr("Restore selected backup"), busy || !c->present || backupPick < 0}, {tr("Refresh backups")}});
     if (backupAction == 0) {
         restoreSlot = cardSlot;
         snprintf(restoreName, sizeof(restoreName), "%s", backups[backupPick].name);
@@ -3477,21 +3556,21 @@ void cardsSection() {
     } // Backups
 
     CardSave saves[CARD_BLOCKS];
-    int n = c->present ? cardListSaves(c->data, saves, CARD_BLOCKS) : -2;
+    int n = !indexing && c->present ? cardListSaves(c->data, saves, CARD_BLOCKS) : -2;
     auto& pick = cardPick[cardSlot];
     int picked = -1; // its row now
     for (int i = 0; i < n && picked < 0 && pick[0] != '\0'; i++) {
         if (strcmp(saves[i].name, pick) == 0) picked = i;
     }
-    if (picked < 0) {
+    if (!indexing && picked < 0) {
         pick[0] = '\0'; // no longer on the card
     }
-    if (row("Saves")) {
-    if (n == -2) {
-        opt::plainValue("-", true);
-    } else if (n < 0) {
+    const bool savesShown = row("Saves");
+    bool loadAsk = false;
+    if (savesShown) {
+    if (n == -1) {
         opt::plainValue(tr("Not formatted (the game formats it when it saves)"), true);
-    } else {
+    } else if (n >= 0) {
         char summary[128];
         snprintf(summary, sizeof summary, tr("%d save%s, %d free block%s"), n, n == 1 ? "" : "s", cardFreeBlocks(c->data),
                  cardFreeBlocks(c->data) == 1 ? "" : "s");
@@ -3511,6 +3590,7 @@ void cardsSection() {
                 ImGui::PushID(i);
                 markPagingRow();
                 if (skin::selectable(saves[i].name, picked == i, ImGuiSelectableFlags_SpanAllColumns)) {
+                    loadChoice.slot = -1;
                     picked = i;
                     snprintf(pick, sizeof(pick), "%s", saves[i].name);
                     char* pref = userFolder();
@@ -3526,20 +3606,25 @@ void cardsSection() {
             ImGui::EndTable();
         }
     }
-    hint("The saves on this card: choose one to export it under Single save.");
+    if (!indexing) loadAsk = cardLoadButton(picked < 0 ? nullptr : &saves[picked], busy);
+    hint("The saves on this card. Choose one to load it now or export it under Single save.");
+    if (busy) {
+        warning("The game is using this card right now: go back to the game and try again in a moment.");
+    }
     } // Saves
 
     const bool singleSaveShown = row("Single save");
     if (singleSaveShown) {
     opt::stackIfTooWide({tr("Browse..."), tr("Import"), tr("Export to this file"), tr("Export to...")});
-    ImGui::BeginDisabled(busy || !c->present || n < 0);
+    ImGui::BeginDisabled(indexing || busy || !c->present || n < 0);
     // The field's own button imports from it; Export writes to it (or asks for a file).
     if (pathField("mcs", savePath, sizeof(savePath), 20, false, importFilters, IM_COUNTOF(importFilters), "Import",
                   false) && !pendingImport.bytes) { // a late picker answer cannot change an open question
         importSave(cardSlot, savePath, false);
     }
     const bool chosen = pick[0] != '\0';
-    const int saveAction = opt::actionRow({{tr("Export to this file"), !chosen}, {tr("Export to..."), !chosen}});
+    const int saveAction = indexing ? -1 :
+        opt::actionRow({{tr("Export to this file"), !chosen}, {tr("Export to..."), !chosen}});
     if (saveAction == 0 && chosen) {
         exportSave(cardSlot, pick);
     } else if (saveAction == 1 && chosen &&
@@ -3552,12 +3637,15 @@ void cardsSection() {
     ImGui::EndDisabled();
     dialogFailureLine(21);
     hint("Choose a save under Saves to export it as an .mcs file; Import puts an .mcs save from the file on this card.");
-    if (busy) {
+    if (busy && !savesShown) {
         warning("The game is using this card right now: go back to the game and try again in a moment.");
     }
     } // Single save
-    if (opt::indexing()) return;
-    if (backupsShown || singleSaveShown) cardMsg.draw();
+    if (indexing) return;
+    if (backupsShown || singleSaveShown || savesShown) cardMsg.draw();
+    // Search may show Saves only in its second pass, under its own popup IDs.
+    opt::plain(); // (the table closed: the popups outside it)
+    if (savesShown) cardLoadPopup(loadAsk);
     if (opt::rowsOnly()) return;
 
     // An export chosen in the desktop's dialog (its answer may come later): the save it was asked for,
@@ -3571,7 +3659,6 @@ void cardsSection() {
         }
     }
 
-    opt::plain(); // (the table closed: the popups outside it)
     if (restoreAsk) {
         ImGui::OpenPopup("Restore card");
         restoreAsk = false;
@@ -3645,23 +3732,28 @@ void saveFolderRow() {
     }
 }
 
-void cardsPageSection() {
-    opt::beginPage("cards", CARDS);
-    cardsSection();
-    saveFolderRow();
+void savesSection(bool noDisc) {
+    opt::beginPage("saves", SAVES);
+    if (noDisc) {
+        if (!opt::indexing() && !opt::filtering()) {
+            markBlock();
+            textLines("Memory cards become available once a disc image is selected.");
+        }
+        opt::group(N_("Memory cards"));
+    } else {
+        statesSection(); // Save states, Rewind and Accepted devices
+        cardsSection();
+    }
+    saveFolderRow(); // available even before a disc has been chosen
 #ifdef __ANDROID__
-    androidBackupRows();
+    if (!noDisc) androidBackupRows();
 #endif
     opt::endPage();
 }
 
-void statesPageSection() {
-    opt::beginPage("states", STATES);
-    statesSection(); // states.cpp: the Save states group and the Rewind group
-    opt::endPage();
-}
-
 // ---- Gameplay -----------------------------------------------------------------------------------
+
+void battlesRows();
 
 void gameplaySection() {
     opt::beginPage("gameplay", GAMEPLAY);
@@ -3717,14 +3809,13 @@ void gameplaySection() {
         if (opt::specRow("perfect_works_original_words") && perfectWorksOriginalWords() && !pcWordPicturesRelease())
             hint("Your unpatched US disc was not found beside these discs: Perfect Works' words stay.");
     }
+    battlesRows();
     opt::endPage();
 }
 
 // ---- Battles ------------------------------------------------------------------------------------
 
-void battlesSection() {
-    opt::beginPage("battles", BATTLES);
-    opt::categories(); // its groups listed, one opened at a time
+void battlesRows() {
     opt::group(N_("Difficulty"));
     opt::specRow("difficulty");
     opt::specRow("battle_retry");
@@ -3818,8 +3909,6 @@ void battlesSection() {
         }
         hint("Cheats apply to the party in battle, and never in a versus match. Online, both players use the host's.");
     }
-
-    opt::endPage();
 }
 
 // ---- Language and text --------------------------------------------------------------------------
@@ -3887,8 +3976,7 @@ void languageSection() {
 void engineRow(int* engine) {
     if (!opt::settingRow("engine")) return;
     *engine = opt::valueChoice("engine", *engine);
-    hint("Original plays as the PlayStation did. Enhanced moves at 60 frames per second and adds the Effects page "
-         "and the free camera.");
+    hint("Original plays as the PlayStation did. Enhanced moves at 60 frames per second and adds HD-2D effects and a free camera.");
     hint("Enhanced may change timing, pictures and loading on purpose. Memory card saves are shared; save states "
          "and rewinds belong to the engine that made them.");
     hint("Running: the %s engine.", tr(engineTitle(engineThis())));
@@ -5048,9 +5136,10 @@ bool drawDiscQuestion() {
     return done;
 }
 
-// What the section list shows of the section under its cursor (sectionPreview), kept between frames.
+// Full help for the section under the cursor (sectionPreview), kept between frames.
 static struct {
     SectionPreview shown;
+    size_t slotLines = 0; // the slots in Saves precede the two memory cards
     int section = -1;  // shown's
     bool again = true; // to be read again: the menu opened, or some save slots are still to be read
     unsigned settings = 0; // settingsRevision, l10nSerial and ImGui's frame count when it was read
@@ -5065,6 +5154,7 @@ void sectionsOpened(bool keepPlace) {
     cap.active = false;
     touchKeptOpen = false;
     backupSlot = -1;
+    loadChoice.slot = -1;
     pendingImport = {}; // reopening the menu dismisses any question left open
     cardMsg.text[0] = imageMsg.text[0] = biosMsg.text[0] = discMsg.text[0] = aspectMsg.text[0] = '\0';
     regionalMsg[0].text[0] = regionalMsg[1].text[0] = '\0';
@@ -6139,7 +6229,7 @@ bool setupStart() {
 namespace {
 
 bool simpleGameplayPane(int section) {
-    return section == STATES || section == CARDS || section == EXTRAS;
+    return section == SAVES || section == EXTRAS;
 }
 
 // Search draws each section filtered. Extras contributes links to its viewers
@@ -6152,26 +6242,14 @@ void drawPage(int section) {
     case DISPLAY:
         displaySection();
         break;
-    case EFFECTS:
-        effectsSection();
-        break;
     case AUDIO:
         audioSection();
         break;
     case CONTROLS:
         controlsSection();
         break;
-    case CAMERA:
-        cameraSection();
-        break;
-    case HOTKEYS:
-        hotkeysSection();
-        break;
     case GAMEPLAY:
         gameplaySection();
-        break;
-    case BATTLES:
-        battlesSection();
         break;
     case LANGUAGE:
         languageSection();
@@ -6179,29 +6257,8 @@ void drawPage(int section) {
     case PACKS:
         packsSection();
         break;
-    case CARDS:
-        if (setup.noDisc) {
-            if (!opt::indexing() && !opt::filtering()) {
-                markBlock();
-                textLines("Memory cards become available once a disc image is selected.");
-            }
-            opt::beginPage("cards", CARDS); // (the save folder is there without a card)
-            opt::group(N_("Memory cards"));
-            saveFolderRow();
-            opt::endPage();
-        } else {
-            cardsPageSection();
-        }
-        break;
-    case STATES:
-        if (setup.noDisc) {
-            if (!opt::indexing() && !opt::filtering()) {
-                markBlock();
-                textLines("Save states become available once the game is running.");
-            }
-        } else {
-            statesPageSection();
-        }
+    case SAVES:
+        savesSection(setup.noDisc);
         break;
     case SYSTEM:
         systemSection();
@@ -6318,14 +6375,18 @@ const SectionPreview& sectionPreview(int section) {
         return out;
     }
     std::vector<PreviewLine> slots; // the save slots as listed until all are read again
-    if (section == STATES && listed.section == STATES) slots = std::move(out.lines);
+    if (section == SAVES && listed.section == SAVES) {
+        slots = std::move(out.lines);
+        slots.resize(listed.slotLines);
+    }
+    listed.slotLines = 0;
     listed.again = false;
     listed.section = section;
     listed.settings = settingsRevision();
     listed.language = l10nSerial();
     listed.frame = frame;
     out = {};
-    if (section == EXTRAS || (setup.noDisc && (section == CARDS || section == STATES))) return out;
+    if (section == EXTRAS || (setup.noDisc && section == SAVES)) return out;
     if (section == SEARCH || section == PRESETS) {
         out.changed = opt::resetAllCount(); // the whole menu's
         if (section == PRESETS) {
@@ -6334,16 +6395,14 @@ const SectionPreview& sectionPreview(int section) {
         }
         return out;
     }
-    if (section == CARDS) {
-        cardLines(out.lines);
-        return out;
-    }
     opt::filterSimple(simpleSettings() && !simpleGameplayPane(section));
     opt::previewPage(drawPage, section, out);
     opt::filterSimple(false);
-    if (section == STATES) {
+    if (section == SAVES) {
         listed.again = !statesPreview(slots);
+        listed.slotLines = slots.size();
         out.lines = std::move(slots);
+        cardLines(out.lines);
     }
     return out;
 }

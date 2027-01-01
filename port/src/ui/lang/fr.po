@@ -7076,9 +7076,11 @@ msgid "The heroes could not be read from the disc."
 msgstr "Les héros n'ont pas pu être lus sur le disque."
 
 #: port/src/ui/arena_saves.cpp
-msgid "No saves of this game on the memory cards (F1 > Memory cards)."
+msgid ""
+"No saves of this game on the memory cards (F1 > Saves > Memory cards)."
 msgstr ""
-"Aucune sauvegarde de ce jeu sur les cartes mémoire (F1 > Cartes mémoire)."
+"Aucune sauvegarde de ce jeu sur les cartes mémoire (F1 > Sauvegardes > "
+"Cartes mémoire)."
 
 #: port/src/ui/arena_saves.cpp
 msgid "Memory card save"
@@ -7671,7 +7673,7 @@ msgstr ""
 "des sons et les paroles des chansons. Langue de l'interface suit la langue "
 "de F1, l'anglais là où il n'y a pas de piste traduite."
 
-#: port/src/ui/gametext.cpp
+#: port/src/ui/gametext.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Battle text"
 msgstr "Texte de combat"
 
@@ -8047,10 +8049,10 @@ msgstr ""
 
 #: port/src/ui/gauntlet.cpp
 msgid ""
-"A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record."
+"A cheat is on (F1 > Gameplay > Cheats): a clear is not kept as a record."
 msgstr ""
-"Une triche est activée (F1 > Combats > Triches) : une série réussie n'est "
-"pas conservée dans les résultats."
+"Une triche est activée (F1 > Jouabilité > Triches) : une série réussie "
+"n'est pas conservée dans les résultats."
 
 #: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
@@ -8119,7 +8121,7 @@ msgstr "La dernière série s'est arrêtée avant son dernier combat."
 msgid "Display"
 msgstr "Affichage"
 
-#: port/src/ui/menu.cpp
+#: port/src/ui/photo_look.cpp port/src/ui/sections.cpp
 msgid "Effects"
 msgstr "Effets"
 
@@ -8131,21 +8133,17 @@ msgstr "Audio"
 msgid "Controls"
 msgstr "Commandes"
 
-#: port/src/ui/menu.cpp
+#: port/src/extras/shell.cpp
 msgid "Camera"
 msgstr "Caméra"
 
-#: port/src/ui/menu.cpp
+#: port/src/ui/sections.cpp
 msgid "Hotkeys"
 msgstr "Raccourcis"
 
 #: port/src/ui/menu.cpp
 msgid "Gameplay"
 msgstr "Jouabilité"
-
-#: port/src/ui/menu.cpp port/src/ui/sections.cpp
-msgid "Battles"
-msgstr "Combats"
 
 #: port/src/ui/menu.cpp
 msgid "Language & text"
@@ -8155,11 +8153,11 @@ msgstr "Langue et texte"
 msgid "Packs"
 msgstr "Packs"
 
-#: port/src/ui/menu.cpp port/src/ui/sections.cpp
+#: port/src/extras/treasure.cpp port/src/ui/sections.cpp
 msgid "Memory cards"
 msgstr "Cartes mémoire"
 
-#: port/src/ui/menu.cpp port/src/ui/states.cpp
+#: port/src/ui/states.cpp
 msgid "Save states"
 msgstr "Sauvegardes d'état"
 
@@ -8184,44 +8182,21 @@ msgid "Language"
 msgstr "Langue"
 
 #: port/src/ui/menu.cpp
-msgid ""
-"The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art "
-"and movies."
-msgstr ""
-"Format, netteté, shaders, couleurs TV, HDR, vidéos et graphismes redessinés."
-
-#: port/src/ui/menu.cpp
-msgid ""
-"Depth of field, light, shadows, fog and colour for the scene. Enhanced "
-"engine only."
-msgstr ""
-"Profondeur de champ, lumière, ombres, brouillard, couleur. Moteur Amélioré "
-"uniquement."
+msgid "Picture, shaders, HDR, redrawn art, movies and HD-2D effects."
+msgstr "Image, shaders, HDR, graphismes redessinés, vidéos et effets HD-2D."
 
 #: port/src/ui/menu.cpp
 msgid "Volume, headphone sound and the Japanese voices."
 msgstr "Volume, son au casque et voix japonaises."
 
 #: port/src/ui/menu.cpp
-msgid ""
-"Controller, button and key bindings, vibration, mouse, and a touch pad on "
-"touchscreens."
+msgid "Controller, keyboard, hotkeys, vibration, mouse, touch pad and camera."
+msgstr "Manette, clavier, raccourcis, vibrations, souris, manette tactile et caméra."
+
+#: port/src/ui/menu.cpp
+msgid "Speed, motion smoothing, fixes, difficulty, battles and cheats."
 msgstr ""
-"Manette, boutons et touches, souris, vibrations, manette tactile sur écran "
-"tactile."
-
-#: port/src/ui/menu.cpp
-msgid "Free camera, battle camera, first-person view and the camera stick."
-msgstr "Caméra libre, caméra de combat, vue subjective et stick de caméra."
-
-#: port/src/ui/menu.cpp
-msgid "The keys and buttons that work in this menu and in the game."
-msgstr "Les touches et les boutons de ce menu et du jeu."
-
-#: port/src/ui/menu.cpp
-msgid "Speed, 60 Hz and motion smoothing, and fixes to the original game."
-msgstr ""
-"Vitesse, 60 Hz, lissage du mouvement et corrections du jeu d'origine."
+"Vitesse, lissage du mouvement, corrections, difficulté, combats et triches."
 
 #: port/src/ui/menu.cpp
 msgid "Menu and game language, translations, text speed and subtitles."
@@ -8237,10 +8212,9 @@ msgstr ""
 "vidéos."
 
 #: port/src/ui/menu.cpp
-msgid ""
-"Save or load the game anywhere: 30 slots with pictures, and an undo."
+msgid "Save states, rewind, memory cards and the save folder."
 msgstr ""
-"Sauvegardez ou chargez partout : 30 emplacements avec image et annulation."
+"Sauvegardes d'état, rembobinage, cartes mémoire et dossier de sauvegarde."
 
 #: port/src/ui/menu.cpp
 msgid ""
@@ -9066,9 +9040,8 @@ msgid "Preview pane"
 msgstr "Volet d'aperçu"
 
 #: port/src/ui/options.cpp
-msgid "Shows what is in a section beside the list, before you open it."
-msgstr ""
-"Affiche à côté de la liste le contenu d'une section, sans avoir à l'ouvrir."
+msgid "Shows a short description beside the section list."
+msgstr "Affiche une courte description à côté de la liste des sections."
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Dark mode"
@@ -10776,6 +10749,18 @@ msgid "Text: PS1 colour"
 msgstr "Texte: Couleurs PS1"
 
 #: port/src/ui/options.cpp
+msgid "Battle text: Pixelate"
+msgstr "Texte de combat: Pixelliser"
+
+#: port/src/ui/options.cpp
+msgid "Battle text: Blur"
+msgstr "Texte de combat: Flou"
+
+#: port/src/ui/options.cpp
+msgid "Battle text: PS1 colour"
+msgstr "Texte de combat: Couleurs PS1"
+
+#: port/src/ui/options.cpp
 msgid "Pixelate"
 msgstr "Pixelliser"
 
@@ -10816,6 +10801,12 @@ msgid ""
 "Matches the element's active Pixelate grid and runs before Display > "
 "Shaders."
 msgstr "Suit la grille Pixelliser active de cet élément et s'exécute avant Affichage > Shaders."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Battle HUD covers HP, damage numbers and the command ring. Battle text covers "
+"names, lists, messages and Enemy info."
+msgstr "« HUD de combat » comprend les HP, les chiffres de dégâts et l'anneau de commandes. « Texte de combat » comprend les noms, les listes, les messages et Infos des ennemis."
 
 #: port/src/ui/options.cpp
 msgid "3D edge snap"
@@ -12946,10 +12937,6 @@ msgid "The keys and buttons that navigate this menu."
 msgstr "Les touches et les boutons qui servent à naviguer dans ce menu."
 
 #: port/src/ui/sections.cpp
-msgid "In the game"
-msgstr "En jeu"
-
-#: port/src/ui/sections.cpp
 msgid "Shortcuts"
 msgstr "Raccourcis"
 
@@ -13007,15 +12994,15 @@ msgstr "l'emplacement de sauvegarde d'état suivant et le précédent"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"save a state to the selected slot, and load it (Save states > Save state "
-"buttons on)"
+"save a state to the selected slot, and load it (Saves > Save state buttons "
+"on)"
 msgstr ""
 "sauvegarder un état dans l'emplacement sélectionné, et le charger "
-"(Sauvegardes d'état > États à la manette activé)"
+"(Sauvegardes > États à la manette activé)"
 
 #: port/src/ui/sections.cpp
-msgid "held: rewind (Save states > Rewind on)"
-msgstr "maintenu : rembobinage (Sauvegardes d'état > Rembobinage activé)"
+msgid "held: rewind (Saves > Rewind on)"
+msgstr "maintenu : rembobinage (Sauvegardes > Rembobinage activé)"
 
 #: port/src/ui/sections.cpp
 msgid "the game's own soft reset"
@@ -13157,7 +13144,7 @@ msgstr ""
 "image. Restaurer remplace la carte entière et garde le contenu actuel comme "
 "une copie de secours de plus."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/menu.cpp port/src/ui/sections.cpp
 msgid "Saves"
 msgstr "Sauvegardes"
 
@@ -14462,11 +14449,6 @@ msgid "Memory cards become available once a disc image is selected."
 msgstr ""
 "Les cartes mémoire deviennent disponibles une fois une image disque "
 "sélectionnée."
-
-#: port/src/ui/sections.cpp
-msgid "Save states become available once the game is running."
-msgstr ""
-"Les sauvegardes d'état deviennent disponibles une fois le jeu lancé."
 
 #: port/src/ui/sections.cpp
 msgid "Extras become available once a disc image is selected."
@@ -16241,9 +16223,10 @@ msgstr "Ne la chargez que si vous l'avez créée vous-même ou reçue d'une pers
 
 #: port/src/ui/states.cpp
 msgid ""
-"You can remove accepted devices later in F1 > Save states > Accepted "
-"devices."
-msgstr "Vous pourrez retirer les appareils acceptés plus tard dans F1 > Sauvegardes d'état > Appareils acceptés."
+"You can remove accepted devices later in F1 > Saves > Accepted devices."
+msgstr ""
+"Vous pourrez retirer les appareils acceptés plus tard dans F1 > Sauvegardes "
+"> Appareils acceptés."
 
 #: port/src/ui/states.cpp
 msgid "Do not load"
@@ -17458,7 +17441,7 @@ msgid ""
 "\n"
 "One save state loads only in the version that made it: it was saved during "
 "a movie, a prompt or a memory card access, or before save states carried "
-"over to later versions. It is kept; F1 > Save states can delete it.\n"
+"over to later versions. It is kept; F1 > Saves can delete it.\n"
 "\n"
 "Memory card saves are not affected."
 msgstr ""
@@ -17467,7 +17450,7 @@ msgstr ""
 "Une sauvegarde d'état ne se charge que dans la version qui l'a créée : elle "
 "a été faite pendant une vidéo, une question du jeu ou un accès à la carte "
 "mémoire, ou avant que les versions suivantes ne reprennent les états. Elle "
-"est conservée ; F1 > Sauvegardes d'état permet de la supprimer.\n"
+"est conservée ; F1 > Sauvegardes permet de la supprimer.\n"
 "\n"
 "Les sauvegardes de carte mémoire ne sont pas concernées."
 
@@ -17478,8 +17461,7 @@ msgid ""
 "\n"
 "%d save states load only in the versions that made them: they were saved "
 "during a movie, a prompt or a memory card access, or before save states "
-"carried over to later versions. They are kept; F1 > Save states can delete "
-"them.\n"
+"carried over to later versions. They are kept; F1 > Saves can delete them.\n"
 "\n"
 "Memory card saves are not affected."
 msgstr ""
@@ -17488,7 +17470,7 @@ msgstr ""
 "%d sauvegardes d'état ne se chargent que dans les versions qui les ont "
 "créées : elles ont été faites pendant une vidéo, une question du jeu ou un "
 "accès à la carte mémoire, ou avant que les versions suivantes ne reprennent "
-"les états. Elles sont conservées ; F1 > Sauvegardes d'état permet de les "
+"les états. Elles sont conservées ; F1 > Sauvegardes permet de les "
 "supprimer.\n"
 "\n"
 "Les sauvegardes de carte mémoire ne sont pas concernées."
@@ -18445,10 +18427,6 @@ msgstr "Coûte un peu de performances à haute résolution."
 msgid "Dialogue portraits: %s"
 msgstr "Portraits de dialogue : %s"
 
-#: port/src/ui/menu.cpp
-msgid "Difficulty, encounters, EXP and gold, help in battle, and cheats."
-msgstr "Difficulté, rencontres, EXP et or, aide en combat et triches."
-
 #: port/src/ui/options.cpp
 msgid "EXP from random battles"
 msgstr "EXP combats aléatoires"
@@ -18825,10 +18803,10 @@ msgstr "Moteur Original uniquement"
 #: port/src/ui/sections.cpp
 msgid ""
 "Original plays as the PlayStation did. Enhanced moves at 60 frames per "
-"second and adds the Effects page and the free camera."
+"second and adds HD-2D effects and a free camera."
 msgstr ""
 "Original fonctionne comme sur PlayStation. Amélioré tourne à 60 images par "
-"seconde et ajoute la page Effets et la caméra libre."
+"seconde et ajoute des effets HD-2D et une caméra libre."
 
 #: port/src/ui/sections.cpp
 msgid "PS1 resolution, with Steady 3D (subpixel) in the displayed picture."
@@ -19223,14 +19201,6 @@ msgstr ""
 "une note dans un coin et dans F1 > Système > Moteur et mises à jour, où ce "
 "choix peut être modifié."
 
-#: port/src/ui/menu.cpp
-msgid ""
-"The game's own saves: two cards, their backups, saves to import or export, "
-"and the save folder."
-msgstr ""
-"Les sauvegardes du jeu : deux cartes, leurs copies de secours, import et "
-"export, et le dossier de sauvegarde."
-
 #: port/src/ui/sections.cpp
 msgid ""
 "The higher, the more work for the graphics card: the first setting to lower "
@@ -19284,10 +19254,39 @@ msgstr ""
 "combat avec texte et Images de menu avec texte sont activés."
 
 #: port/src/ui/sections.cpp
-msgid "The saves on this card: choose one to export it under Single save."
+msgid "Load..."
+msgstr "Charger..."
+
+#: port/src/ui/sections.cpp
+msgid "Load this save?"
+msgstr "Charger cette sauvegarde ?"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Undo the last load (Shift+F8) takes you back to the game you are playing "
+"now."
 msgstr ""
-"Les sauvegardes de cette carte : choisissez-en une pour l'exporter dans "
-"Sauvegarde unique."
+"« Annuler le dernier chargement » (Maj+F8) vous ramène à la partie en cours."
+
+#: port/src/ui/card_load.h port/src/ui/sections.cpp
+msgid "Start the game first."
+msgstr "Lancez d'abord le jeu."
+
+#: port/src/ui/sections.cpp
+msgid "The card changed. Choose the save again."
+msgstr "La carte a changé. Choisissez à nouveau la sauvegarde."
+
+#: port/src/ui/card_load.h
+msgid "This is not a complete save of this game."
+msgstr "Ce n'est pas une sauvegarde complète de ce jeu."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The saves on this card. Choose one to load it now or export it under Single "
+"save."
+msgstr ""
+"Choisissez une sauvegarde sur cette carte pour la charger maintenant ou "
+"l'exporter dans « Sauvegarde unique »."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -19540,27 +19539,27 @@ msgid "close"
 msgstr "fermer"
 
 #: port/src/ui/sections.cpp
-msgid "first-person look (Camera > View > First-person look on)"
-msgstr "vue subjective (Caméra > Vue > Vue subjective activé)"
+msgid "first-person look (Controls > View > First-person look on)"
+msgstr "vue subjective (Commandes > Vue > Vue subjective activé)"
 
 #: port/src/ui/sections.cpp
-msgid "photo mode (Camera > Photo mode on)"
-msgstr "mode photo (Caméra > Mode photo activé)"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"turn, tilt, zoom and return to the game's view (Camera > View > Free camera "
-"or Battle camera)"
-msgstr ""
-"pivoter, incliner, zoomer et revenir à la vue du jeu (Caméra > Vue > Caméra "
-"libre ou Caméra de combat)"
+msgid "photo mode (Controls > View > Photo mode on)"
+msgstr "mode photo (Commandes > Vue > Mode photo activé)"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"turn, tilt, zoom and return to the game's view in battles (Camera > View > "
-"Battle camera)"
+"turn, tilt, zoom and return to the game's view (Controls > View > Free "
+"camera or Battle camera)"
 msgstr ""
-"pivoter, incliner, zoomer et revenir à la vue du jeu en combat (Caméra > "
+"pivoter, incliner, zoomer et revenir à la vue du jeu (Commandes > Vue > "
+"Caméra libre ou Caméra de combat)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"turn, tilt, zoom and return to the game's view in battles (Controls > View "
+"> Battle camera)"
+msgstr ""
+"pivoter, incliner, zoomer et revenir à la vue du jeu en combat (Commandes > "
 "Vue > Caméra de combat)"
 
 #: port/src/ui/sections.cpp

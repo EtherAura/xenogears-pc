@@ -77,17 +77,20 @@ static s32 drawLayer(OTag* ot, TILE* tiles, s32 used, s32 max, const u16* image,
 }
 
 /* One host quad per name, status or digit. A full roster can exceed 64
- * before DrawOTag consumes the list. Match the packet's 8-bit image pool. */
-enum { HUDTEXT_HOST_SLOTS = 256, HUDTEXT_HOST_MAX_W = 256 };
+ * before DrawOTag consumes the list. Match the packet's 8-bit image pool.
+ * Letters reach the image's sides: a clear pixel all round lets a blurred
+ * outline fade out there instead of ending on the quad's edge. */
+enum { HUDTEXT_HOST_SLOTS = 256, HUDTEXT_HOST_EDGE = 1, HUDTEXT_HOST_MAX_W = 256 };
 static POLY_F4 hudTextHostQuads[HUDTEXT_HOST_SLOTS];
 static u32 hudTextHostNext;
 static unsigned long long hudTextHostRev;
 
 static int drawHostImage(OTag* ot, const u16* image, s32 stride, s32 end, s32 x, s32 y, s32 wideDx, int texClass) {
-    s32 w = end > HUDTEXT_HOST_MAX_W ? HUDTEXT_HOST_MAX_W : end;
+    s32 w = end > HUDTEXT_HOST_MAX_W - 2 * HUDTEXT_HOST_EDGE ? HUDTEXT_HOST_MAX_W - 2 * HUDTEXT_HOST_EDGE : end;
+    s32 across = w + 2 * HUDTEXT_HOST_EDGE, down = PC_HUDTEXT_ROWS + 2 * HUDTEXT_HOST_EDGE;
     s32 row, px, any = 0;
     u32 slot;
-    u8 rgba[HUDTEXT_HOST_MAX_W * PC_HUDTEXT_ROWS * 4];
+    u8 rgba[HUDTEXT_HOST_MAX_W * (PC_HUDTEXT_ROWS + 2 * HUDTEXT_HOST_EDGE) * 4];
     POLY_F4* q;
 
     if (w <= 0) return 0;
@@ -98,13 +101,12 @@ static int drawHostImage(OTag* ot, const u16* image, s32 stride, s32 end, s32 x,
     }
     if (!any) return 0;
     slot = hudTextHostNext++ & (HUDTEXT_HOST_SLOTS - 1);
+    __builtin_memset(rgba, 0, across * down * 4);
     for (row = 0; row < PC_HUDTEXT_ROWS; row++) {
         for (px = 0; px < w; px++) {
             s32 v = (image[row * stride + (px >> 2)] >> ((px & 3) * 4)) & 3;
-            u8* p = rgba + (row * w + px) * 4;
-            if (v == 0) {
-                p[0] = p[1] = p[2] = p[3] = 0;
-            } else {
+            u8* p = rgba + ((row + HUDTEXT_HOST_EDGE) * across + px + HUDTEXT_HOST_EDGE) * 4;
+            if (v != 0) {
                 u16 c = fontPalettes[v];
                 p[0] = colour(c, 0);
                 p[1] = colour(c, 5);
@@ -117,9 +119,9 @@ static int drawHostImage(OTag* ot, const u16* image, s32 stride, s32 end, s32 x,
     setlen(q, 5);
     setcode(q, 0x28);
     setRGB0(q, 0x80, 0x80, 0x80);
-    setXYWH(q, x, y, w, PC_HUDTEXT_ROWS);
+    setXYWH(q, x - HUDTEXT_HOST_EDGE, y - HUDTEXT_HOST_EDGE, across, down);
     AddPrim(ot, q);
-    pcHostImagePrim(q, rgba, w, PC_HUDTEXT_ROWS, 1, texClass, wideDx, 0, ++hudTextHostRev);
+    pcHostImagePrim(q, rgba, across, down, 1, texClass, wideDx, 0, ++hudTextHostRev);
     return 1;
 }
 

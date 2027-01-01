@@ -25,7 +25,7 @@
  * Its own settings (System section; settings.ini, XG_<KEY> overrides):
  *   menu_scale       the whole panel's size in percent (50 to 200)
  *   menu_font_scale  the font size in percent (75 to 150)
- *   menu_preview  1 (default): what is in a section shows beside the list;
+ *   menu_preview  1 (default): a short description beside the list;
  *               0: the list alone
  *   menu_dark   1: its windows a darker half-clear grey; 0 (default): the
  *               game's own grey
@@ -41,10 +41,8 @@
  * The commands' arc lists the sections, then Back, Restart game and Quit. Back
  * returns to the game; Restart game is its soft reset (Start+Select+L1+R1: back
  * to the boot screen); Quit leaves the game. The last two each ask once first
- * (progress since the last save is lost). Beside the arc a box shows what is in
- * the section under the cursor (unless menu_preview is 0): its categories, each
- * with the value of its main setting (options.h previewPage), its save slots or
- * its memory cards.
+ * (progress since the last save is lost). The lower box describes the section under
+ * the cursor (unless menu_preview is 0). Select or H shows the details.
  *
  * In it the PS1 buttons work as in the game, through their keys and gamepad
  * inputs (Controls; key_<button>, pad_<button>): the D-pad moves, the game's
