@@ -15,6 +15,7 @@ static u16 animation[3][32];
 static const int sidesOf[3] = {2, 4, 8}, tables[3] = {1, 3, 5};
 
 Vec2s16 tpageLocationTable[8];
+u8 isWorldMapOverlayLoaded;
 int pcWideView, pcVerticalCull;
 u32 gteCfc2(int reg) { return reg == 24 ? 160 << 16 : reg == 25 ? 112 << 16 : 512; }
 /* Never used: the made-up animations only show drawings. */
@@ -103,6 +104,17 @@ static void turns(void) {
         figureStand(&a, PERSON, 0);
         EXPECT(a.m34_currentSpriteFrame == fourth[STEPS - 1] && a.mAC_x2_facing && a.m3C_x3_flipX);
     }
+    /* A world map turn advances by 0x100. On the sector boundary
+     * the next drawing is already due, with the same animation wait. */
+    isWorldMapOverlayLoaded = 1;
+    for (start = 0; start < 8; start++) {
+        SpriteActorCore a = person(2, start);
+        SpriteActorCore next = person(2, (start + 1) & 7);
+        setSpriteActorAngle(&a, (s16)(start * 0x200 + 0x100));
+        EXPECTF(look(&a) == look(&next), "world map turn from %d", start);
+        EXPECT(a.m9E_wait == 5 && a.mA8_x16_bytecodeStep == STEPS);
+    }
+    isWorldMapOverlayLoaded = 0;
 }
 
 static void poses(void) {

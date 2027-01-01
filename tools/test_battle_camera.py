@@ -26,15 +26,18 @@ def hooks(enhanced):
     yield CAMERA, "renderBattleScene", [
         f"lookAtNoDivide({MATRIX}, &battleCameraEye, &battleCameraAt, &battleCameraUp);",
         "cam->m20_renderingMatrix.t[2] += battleSceneRenderingMatrixOffset.vz;",
-        *(["if (!pcBattle60Defer)"] if enhanced else []),
-        "pcBattleDrawScene(battleCameraEye, battleCameraAt);",
+        *(["if (!pcBattle60Defer)",
+           "pcBattleDrawScene(battleCameraEye, battleCameraAt, pcBattle60EyeD, pcBattle60AtD);"]
+          if enhanced else ["pcBattleDrawScene(battleCameraEye, battleCameraAt);"]),
     ]
     yield CAMERA, "pcBattleDrawScene", [
         "if (pcBattleCameraView(&eye, &at, &view, &target))", "pcBattleCameraKeep(m);",
         "hwClockHold(1);", "lookAtNoDivide(m, &view, &target, &battleCameraUp);", "hwClockHold(0);",
         *(f"m->t[{i}] += battleSceneRenderingMatrixOffset.v{axis};" for i, axis in enumerate("xyz")),
         "eye = view;", "at = target;",
-        *(["currentRenderingMatrix = *m;", "pcBattle60DrawnEye = eye;", "pcBattle60DrawnAt = at;"]
+        *(["currentRenderingMatrix = *m;", "pcBattleCameraViewPrecise(eyeD, atD, viewD, targetD);",
+           "gtePrecisionViewOffset(viewOff);", "gtePrecisionViewOffset(NULL);",
+           "pcBattle60DrawnEye = eye;", "pcBattle60DrawnAt = at;"]
           if enhanced else []),
         "battleDrawEnv(m, 0, 0, battleBssBlock.m8C54_currentOT, battleBssBlock.m8C84_oddOrEven, &eye, &at, 0x1000);",
     ]
@@ -64,8 +67,17 @@ def hooks(enhanced):
         yield "battle/b_800A8B0C.c", "renderMechasBattle", ["pcBattle60SceneAfterStep();"]
         yield CAMERA, "pcBattle60SceneAfterStep", [
             "if (!pcBattle60Defer) return;", "pcBattle60Defer = 0;",
+            *(f"{vec}D[{i}] = pcBattle60MidD(pcBattle60{vec.title()}D[{i}], (double){vec}.v{axis});"
+              for vec in ("eye", "at") for i, axis in enumerate("xyz")),
             "currentRenderingMatrix = battleCameraBlock.m20_renderingMatrix;",
-            "at = pcBattle60At;", "pcBattleDrawScene(eye, at);",
+            "eye = pcBattle60Eye;", "at = pcBattle60At;",
+            "eyeD[k] = pcBattle60EyeD[k];", "atD[k] = pcBattle60AtD[k];",
+            "pcBattleDrawScene(eye, at, eyeD, atD);",
+        ]
+        yield CAMERA, "pcBattle60SceneEnd", [
+            "pcBattle60Defer = 0;", "gtePrecisionViewOffset(NULL);",
+            "if (pcBattle60Restore)", f"{MATRIX[1:]} = pcBattle60Matrix;",
+            "currentRenderingMatrix = pcBattle60Current;", "pcBattle60Restore = 0;",
         ]
         yield FRAME, "pcBattleSceneSave", [
             "const MATRIX* drawn = pcBattleCameraDrawn();",

@@ -66,6 +66,7 @@ static RECT* currentNpcSpriteUploadRect;
 static u16* currentNpcSpriteUploadDataPtr;
 extern s32 fieldDrawEnvsInitialized;
 extern u8 isBattleOverlayLoaded;
+extern u8 isWorldMapOverlayLoaded;
 extern u8 battleScriptLoaderTaskCreationInProgress;
 extern u8 initFieldVar4;
 extern u8 initFieldVar5;
@@ -395,7 +396,10 @@ void setSpriteActorAngle(SpriteActorCore* actor, s16 angle) {
             s32 u = (angle + 0x500) & 0xFFF;
             s32 sec = u >> 9;
             s32 prevSec = -1;
-            if (actor->m54_frameTable != NULL && actor->mA8_xB_frame != 0x3F) {
+            /* The world map turns by 0x100 per tick, landing exactly on
+             * sector edges. Holding the previous direction there delays
+             * the saved animation by a tick. */
+            if (!isWorldMapOverlayLoaded && actor->m54_frameTable != NULL && actor->mA8_xB_frame != 0x3F) {
                 if (prevFacing == 0 && prevDir >= 0 && prevDir <= 4) {
                     prevSec = prevDir;
                 } else if (prevFacing == 1 && prevDir >= 1 && prevDir <= 3) {

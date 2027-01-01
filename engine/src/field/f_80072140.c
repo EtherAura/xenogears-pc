@@ -63,6 +63,7 @@ extern s32 dialogWindowFlag2;
 void updateCamera(void);
 void renderObjects(void);
 static void pcFieldShiftBegin(s32 which); /* Enhanced, xg-hbc.19.3 (below) */
+VECTOR pcFieldFollowerDraw(s32 i, const sFieldScriptEntity* se); /* f_8008083C.c */
 void pcFieldSpriteSteps(s32 second);
 void executeSpriteBytecode2(SpriteActorCore* actor);
 static s32 pcFieldSecondDue; /* xg-hbc.19.3: the native frame's second sprite step is still to take */
@@ -2296,14 +2297,24 @@ static void pcFieldShiftBegin(s32 which) {
     s32 i;
     s32 n;
     pcFieldShifting = 0;
-    if (pcFieldSubFrames() == 1) return;
+    if (which != 1 && pcFieldSubFrames() == 1) return;
     n = g_totalActors < PC_FIELD_SCRIPT_ACTORS ? g_totalActors : PC_FIELD_SCRIPT_ACTORS;
     for (i = 0; i < n; i++) {
         sFieldEntity* e = &fieldSceneState.m290_actorArray[i];
         sFieldScriptEntity* se = e->m4C_scriptEntity;
-        VECTOR b;
+        VECTOR b = {0};
         pcFieldShiftKept[i].on = 0;
-        if (se == NULL || (se->m4_flags & 0x2000) || !pcFieldScriptBack(i, &b)) continue;
+        if (se == NULL || (se->m4_flags & 0x2000)) continue;
+        pcFieldScriptBack(i, &b);
+        if (which == 1 && (e->m58_flags & 0x60) == 0x40 && (se->m0_fieldScriptFlags & 0x1000000)) {
+            /* Follow the full trail only while drawing, then put the sprite
+             * back before its bytecode runs. Culling still uses the game matrix. */
+            VECTOR draw = pcFieldFollowerDraw(i, se);
+            b.vx -= draw.vx - se->m20_position.vx;
+            b.vy -= draw.vy - se->m20_position.vy;
+            b.vz -= draw.vz - se->m20_position.vz;
+        }
+        if ((b.vx | b.vy | b.vz) == 0) continue;
         pcFieldShiftKept[i].on = 1;
         pcFieldShifting = 1;
         pcFieldPicShift[i][0] = pcFieldWholeShift(se->m20_position.vx, b.vx); /* the oracle's drawn position */
@@ -2998,9 +3009,10 @@ void renderCharShadows(OTag* ot, s32 oddOrEven) {
                         int hadBase = gtePrecisionViewOffsetGet(baseOff);
                         int precShadow = gtePrecisionEnabled();
                         if (precShadow) {
-                            double px = (double)se->m20_position.vx / 65536.0;
-                            double py = (double)se->m20_position.vy / 65536.0;
-                            double pz = (double)se->m20_position.vz / 65536.0;
+                            VECTOR draw = pcFieldFollowerDraw(i, se);
+                            double px = (double)draw.vx / 65536.0;
+                            double py = (double)draw.vy / 65536.0;
+                            double pz = (double)draw.vz / 65536.0;
                             double dx = px - (double)m.t[0], dy = py - (double)m.t[1], dz = pz - (double)m.t[2];
                             double shadowOff[3];
                             s32 k;

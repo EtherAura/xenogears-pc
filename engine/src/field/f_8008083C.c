@@ -653,6 +653,9 @@ void pcFieldPreviewRestore(void) {
  * Show only the fraction reached since the last native tick. */
 s32 pcFieldSubFrames(void);
 s32 pcFieldSubIndex(void);
+static s32 pcFieldPreviewStep(s32 from, s32 to, s32 k, s32 n) {
+    return from + (s32)((((long long)to - from) * k) / n);
+}
 static void pcFieldPreviewPosition(s32 index, sFieldEntity* e, sFieldScriptEntity* se, SpriteActorCore* sp) {
     s32 n = pcFieldSubFrames();
     s32 k = pcFieldSubIndex();
@@ -661,11 +664,50 @@ static void pcFieldPreviewPosition(s32 index, sFieldEntity* e, sFieldScriptEntit
     for (c = 0; c < 3; c++) {
         s32 from = (&pcPreviewActors[index].script.m20_position.vx)[c];
         s32 to = (&se->m20_position.vx)[c];
-        s32 at = from + (s32)((((long long)to - from) * k) / n);
+        s32 at = pcFieldPreviewStep(from, to, k, n);
         (&se->m20_position.vx)[c] = at;
         (&sp->m0_position.vx)[c] = at;
         e->mC_matrix.t[c] = at >> 16;
     }
+}
+
+/* updatePartyFollowLeader leaves the cursor one slot past the point it
+ * copied. Use that point's fractions only for the picture. In a preview,
+ * interpolate both ends exactly as pcFieldPreviewPosition did, and only
+ * use the result if the integer trail still explains the actor's position.
+ * A script may have moved the actor, or a loaded save may lack the trail. */
+VECTOR pcFieldFollowerDraw(s32 i, const sFieldScriptEntity* se) {
+    s32 party, slot, c;
+    VECTOR draw;
+    const SVECTOR* point;
+    if (!(se->m0_fieldScriptFlags & 0x1000000) || i == op9DVar1.mE8_playerControlledActor ||
+        op9DVar1.m1CA_playerIsntPartyLeader != 0) return se->m20_position;
+    party = findCharacterInParty(se->mE4_playableCharacterId);
+    if (party <= 0) return se->m20_position;
+    slot = (partyToFollowStructMapping[party] + 1) & 0x1F;
+    if (!pcFollowExactValid[slot]) return se->m20_position;
+    point = &followDataTable[slot].m8_pos;
+    draw = pcFollowExactPos[slot];
+    if ((draw.vx >> 16) != point->vx || (draw.vy >> 16) != point->vy || (draw.vz >> 16) != point->vz)
+        return se->m20_position;
+    if (pcPreviewValid && pcFieldOffTick() && i >= 0 && i < pcPreviewCount && pcFieldSubIndex() > 0) {
+        s32 k = pcFieldSubIndex(), n = pcFieldSubFrames();
+        s32 prev = (pcPreviewFollowMap[party] + 1) & 0x1F;
+        VECTOR from = pcPreviewActors[i].script.m20_position;
+        VECTOR exact = pcPreviewFollowExactPos[prev];
+        if (!pcPreviewFollowExactValid[prev] || (exact.vx & ~0xFFFF) != from.vx ||
+            (exact.vy & ~0xFFFF) != from.vy || (exact.vz & ~0xFFFF) != from.vz) exact = from;
+        for (c = 0; c < 3; c++) {
+            s32 to = (&point->vx)[c] * 65536;
+            if (pcFieldPreviewStep((&from.vx)[c], to, k, n) != (&se->m20_position.vx)[c])
+                return se->m20_position;
+            (&draw.vx)[c] = pcFieldPreviewStep((&exact.vx)[c], (&draw.vx)[c], k, n);
+        }
+    } else if ((draw.vx & ~0xFFFF) != se->m20_position.vx || (draw.vy & ~0xFFFF) != se->m20_position.vy ||
+               (draw.vz & ~0xFFFF) != se->m20_position.vz) {
+        return se->m20_position;
+    }
+    return draw;
 }
 
 /* The field leaves its frame loop (menu, battle, exit, pause): the native frame
@@ -915,18 +957,10 @@ void updatePartyFollowLeader(void) {
             pEntity->mC_matrix.t[0] = followDataTable[slot].m8_pos.vx;
             pEntity->mC_matrix.t[1] = followDataTable[slot].m8_pos.vy;
             pEntity->mC_matrix.t[2] = followDataTable[slot].m8_pos.vz;
-            if (pcFollowExactValid[slot] &&
-                (pcFollowExactPos[slot].vx >> 16) == pEntity->mC_matrix.t[0] &&
-                (pcFollowExactPos[slot].vy >> 16) == pEntity->mC_matrix.t[1] &&
-                (pcFollowExactPos[slot].vz >> 16) == pEntity->mC_matrix.t[2]) {
-                pScript->m20_position.vx = pSprite->m0_position.vx = pcFollowExactPos[slot].vx;
-                pScript->m20_position.vy = pSprite->m0_position.vy = pcFollowExactPos[slot].vy;
-                pScript->m20_position.vz = pSprite->m0_position.vz = pcFollowExactPos[slot].vz;
-            } else {
-                pScript->m20_position.vx = pSprite->m0_position.vx = pEntity->mC_matrix.t[0] << 16;
-                pScript->m20_position.vy = pSprite->m0_position.vy = pEntity->mC_matrix.t[1] << 16;
-                pScript->m20_position.vz = pSprite->m0_position.vz = pEntity->mC_matrix.t[2] << 16;
-            }
+            /* Script and sprite logic take the native whole-unit trail (xg-vz2y3). */
+            pScript->m20_position.vx = pSprite->m0_position.vx = pEntity->mC_matrix.t[0] << 16;
+            pScript->m20_position.vy = pSprite->m0_position.vy = pEntity->mC_matrix.t[1] << 16;
+            pScript->m20_position.vz = pSprite->m0_position.vz = pEntity->mC_matrix.t[2] << 16;
         }
         pcFieldPreviewPosition((s32)(pEntity - D_800AFB10), pEntity, pScript, pSprite); /* Enhanced (xg-hbc.19.3) */
         pSprite->m84_maxY = followDataTable[partyToFollowStructMapping[partyPosition]].m10_maxY;
