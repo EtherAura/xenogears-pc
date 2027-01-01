@@ -1485,7 +1485,8 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p, int lampHaloMade,
     /* Footstep dust (light.comp DUST_SLOT, xg-rgcf.5.23). */
     float* du = b + 4 * (8 + SCENE_FIGURES);
     int puffs = p->dustCount < 0 ? 0 : p->dustCount > SCENE_DUST ? SCENE_DUST : p->dustCount;
-    du[0] = (float)puffs; du[1] = p->dustSize; du[2] = p->dustCover; du[3] = 0;
+    du[0] = (float)puffs; du[1] = p->dustSize; du[2] = p->dustCover;
+    du[3] = p->fieldContact; /* shared contact radius, independent of each foot's height */
     for (int k = 0; k < puffs; k++) {
         float* q = du + 4 + 8 * k;
         q[0] = p->dust[k][0]; q[1] = p->dust[k][1]; q[2] = p->dust[k][2]; q[3] = p->dust[k][3];
@@ -1541,10 +1542,7 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p, int lampHaloMade,
             fixturesInView(b + 4 * FIXTURE_SLOT, lights, p->fixtureScale, p->roomRot, p->roomTrans);
         }
     }
-    for (int k = 0; k < count; k++) {
-        b[8 + 4 * k] = p->figure[k][0]; b[9 + 4 * k] = p->figure[k][1]; b[10 + 4 * k] = p->figure[k][2];
-        b[11 + 4 * k] = p->fieldContact;
-    }
+    memcpy(b + 8, p->figure, (size_t)count * sizeof(p->figure[0]));
     if (p->particles > 0) {
         float* q = (float*)(ctx->spans.map + at + LIGHT_BLOCK_BYTES); /* light.comp PART_SLOT */
         for (int i = 0; i < 3; i++) {

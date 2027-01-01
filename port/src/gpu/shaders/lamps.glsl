@@ -469,6 +469,7 @@ void lampPick() {
         return;
     }
     vec3 F = block[b + 2 + figIdx].xyz;
+    vec3 feet = shadowFeet(b, figIdx);
     int slot = b + LAMP_SLOT + 2 + 2 * figIdx;
     if (F.z <= 1.0) {
         if (i == 0u) {
@@ -479,7 +480,7 @@ void lampPick() {
     }
     vec3 up = pc.view.xyz;
     vec3 cardX = normalize(vec3(1.0, 0.0, 0.0) - up.x * up);
-    float scale = F.z / pc.view.w;
+    float scale = feet.z / pc.view.w;
 
     // 1. Measure sprite height H (8 columns x 32 rows = 256 samples across 64 threads).
     float maxH = 0.0;
@@ -487,15 +488,15 @@ void lampPick() {
         int col = s & 7, row = s >> 3;
         float colOff = (float(col) - 3.5) * 3.5; // -12.25 .. +12.25 PS1 px at the foot
         float upPx = 1.5 + float(row) * 3.0;     // 1.5 .. 94.5 PS1 px above the foot
-        vec3 samplePt = F + (colOff * scale) * cardX + (upPx * scale) * up;
+        vec3 samplePt = feet + (colOff * scale) * cardX + (upPx * scale) * up;
         if (samplePt.z <= 1.0) continue;
         ivec2 px = ivec2(floor(samplePt.xy * pc.view.w / samplePt.z + pc.lens.xy));
         if (px.x < 0 || px.y < 0 || px.x >= pc.work.x || px.y >= pc.work.y) continue;
         float code = imageLoad(geo, px).a;
-        if (code < 0.0 && abs(-code - F.z) <= FIGURE_DEPTH * F.z) {
+        if (code < 0.0 && abs(-code - feet.z) <= FIGURE_DEPTH * feet.z) {
             vec3 p = place(middleAt(px), -code);
-            float h = dot(p - F, up);
-            float w = abs(dot(p - F, cardX));
+            float h = dot(p - feet, up);
+            float w = abs(dot(p - feet, cardX));
             if (h > 0.0 && h <= FIGURE_HEIGHT * scale && w <= FIGURE_WIDTH * scale) maxH = max(maxH, h);
         }
     }
@@ -829,6 +830,7 @@ void lampShadow(ivec2 t) {
             if (str <= 0.0) continue;
             vec3 F = block[b + 2 + k].xyz;
             if (F.z <= 1.0) continue;
+            vec3 feet = shadowFeet(b, k);
             float H = block[b + LAMP_SLOT + 3 + 2 * k].y;
             if (H <= 0.0) continue;
             vec3 relL = lampData.xyz - F;
@@ -859,12 +861,12 @@ void lampShadow(ivec2 t) {
                 float bH = Hl * X / (D + X);
                 float bw = ls * (D / (D + X));
                 if (bH < 0.0 || bH > FIGURE_HEIGHT * scale || abs(bw) > FIGURE_WIDTH * scale) continue;
-                vec3 Sp = F + bw * cardX + bH * up;
+                vec3 Sp = feet + bw * cardX + bH * up;
                 if (Sp.z <= 1.0) continue;
                 ivec2 sp = ivec2(floor(Sp.xy * pc.view.w / Sp.z + pc.lens.xy));
                 if (sp.x < 0 || sp.y < 0 || sp.x >= pc.work.x || sp.y >= pc.work.y) continue;
                 float sc = imageLoad(geo, sp).a;
-                if (sc < 0.0 && abs(-sc - F.z) <= FIGURE_DEPTH * F.z) {
+                if (sc < 0.0 && abs(-sc - feet.z) <= FIGURE_DEPTH * feet.z) {
                     float f = mix(1.0, FIGURE_FADE_TO, clamp(max(bH / (LAMP_FADE_H * H), X / (LAMP_FADE_LEN * H)), 0.0, 1.0));
                     f *= 1.0 - smoothstep(0.7, 1.0, X / reach);
                     tapSum += f * wTap;

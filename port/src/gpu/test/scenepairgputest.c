@@ -43,9 +43,17 @@ static int fieldShadowContact(void) {
     int shadows = sceneShadows();
     SceneParams p;
     sceneSetShadows(2);
-    pcSceneFigure(0, 0, 100);
+    pcSceneFieldShadow(NULL, 0, 10, 100, -14);
+    pcSceneFieldShadow(NULL, 40, 10, 100, 10);
+    pcSceneFieldShadow(NULL, 40, 10, 100, -8);
     viewParams(&p, 17, 100, 0);
     CHECK(p.light.fieldContact > 0 && p.light.fieldContact < 18);
+    CHECK(p.light.figures == 2);
+    CHECK(p.light.figure[0][1] == 10 && p.light.figure[0][3] == 24);
+    CHECK(p.light.figure[1][3] == 0);
+    pcSceneFieldShadow(NULL, 0, 10, 100, 10);
+    viewParams(&p, 17, 100, 0);
+    CHECK(p.light.figures == 1 && p.light.figure[0][3] == 0);
     sceneHideEffects(1);
     CHECK(sceneFieldContact() == 0);
     sceneHideEffects(0);

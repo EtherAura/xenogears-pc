@@ -412,11 +412,13 @@ static struct Scene {
     int figureCount;
     uint32_t figureVblank; /* the last point's */
     float figureRoom[SCENE_FIGURES][3];
+    float figureLift[SCENE_FIGURES]; /* feet above this ground point, in room units */
     /* The points the scene pcSceneDepth registered took: those given since
      * the registration before (a frame's sprites are drawn before its table
      * is walked, a vblank or more apart in a 30 or 20 Hz room or a battle). */
     int sceneFigureCount;
     float sceneFigure[SCENE_FIGURES][3];
+    float sceneLift[SCENE_FIGURES];
     /* Where the room's origin lies on the map (pcSceneOrigin: the world map's
      * moves with the player), given for the next scene and the scene's. */
     float originGiven[2], origin[2];
@@ -1512,6 +1514,7 @@ void sceneParams(SceneParams* p) {
         const float* r = sc.sceneFigure[k];
         for (int i = 0; i < 3; i++)
             l->figure[k][i] = (sc.matrix[i][0] * r[0] + sc.matrix[i][1] * r[1] + sc.matrix[i][2] * r[2]) / 4096.0f + sc.trans[i];
+        l->figure[k][3] = sc.sceneLift[k] * sc.viewScale;
     }
     l->figures = sc.sceneFigureCount;
     l->fieldContact = sceneFieldContact();
@@ -1643,28 +1646,35 @@ static void scriptedEase(void) {
 /* The longest a frame takes, in vblanks (a 15 Hz room): older points are stale. */
 #define FIGURE_STALE 4u
 
-static int registerFigure(int x, int y, int z) {
+static int registerFigure(int x, int y, int z, float lift) {
     uint32_t vblank = hwVSyncCount();
     /* Points given long before (no scene registered since: a menu, a
      * movie) are not this frame's. */
     if (vblank - sc.figureVblank > FIGURE_STALE) sc.figureCount = 0;
     sc.figureVblank = vblank;
-    for (int k = 0; k < sc.figureCount; k++)
-        if (sc.figureRoom[k][0] == (float)x && sc.figureRoom[k][1] == (float)y && sc.figureRoom[k][2] == (float)z) return 1;
+    for (int k = 0; k < sc.figureCount; k++) {
+        if (sc.figureRoom[k][0] == (float)x && sc.figureRoom[k][1] == (float)y && sc.figureRoom[k][2] == (float)z) {
+            /* An actor on the ground still makes contact under a jumping one. */
+            sc.figureLift[k] = fminf(sc.figureLift[k], lift);
+            return 1;
+        }
+    }
     if (sc.figureCount >= SCENE_FIGURES) return 0;
     sc.figureRoom[sc.figureCount][0] = (float)x;
     sc.figureRoom[sc.figureCount][1] = (float)y;
     sc.figureRoom[sc.figureCount][2] = (float)z;
+    sc.figureLift[sc.figureCount] = lift;
     sc.figureCount++;
     return 1;
 }
 
 void pcSceneFigure(int x, int y, int z) {
-    registerFigure(x, y, z);
+    registerFigure(x, y, z, 0);
 }
 
-void pcSceneFieldShadow(void* prim, int x, int y, int z) {
-    if (registerFigure(x, y, z)) pcGeometryPrim(prim, PC_GEOMETRY_FIELD_SHADOW);
+void pcSceneFieldShadow(void* prim, int x, int groundY, int z, int actorY) {
+    float lift = fmaxf(0, (float)groundY - (float)actorY);
+    if (registerFigure(x, groundY, z, lift)) pcGeometryPrim(prim, PC_GEOMETRY_FIELD_SHADOW);
 }
 
 /* The room's sun from this view: SUN_ELEVATION above the ground, from the
@@ -1724,6 +1734,7 @@ void pcSceneDepth(const void* mainOt, int mainCount, const void* groundOt, int g
     /* The actors' points given since the last registration are this scene's. */
     sc.sceneFigureCount = hwVSyncCount() - sc.figureVblank > FIGURE_STALE ? 0 : sc.figureCount;
     memcpy(sc.sceneFigure, sc.figureRoom, (size_t)sc.sceneFigureCount * sizeof(sc.sceneFigure[0]));
+    memcpy(sc.sceneLift, sc.figureLift, (size_t)sc.sceneFigureCount * sizeof(sc.sceneLift[0]));
     sc.figureCount = 0;
     sc.place = sc.placeGiven; /* for this scene only, as the view */
     sc.placeGiven = PC_SCENE_FIELD;

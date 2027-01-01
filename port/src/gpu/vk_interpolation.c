@@ -923,10 +923,10 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                     lit.placeOrigin[0] += a * (to->placeOrigin[0] - lit.placeOrigin[0]);
                     lit.placeOrigin[1] += a * (to->placeOrigin[1] - lit.placeOrigin[1]);
                 }
-                /* The actors' ground points move with them; their order is the actors'. */
+                /* Blend each actor's ground point and height above it together. */
                 if (to->figures == lit.figures)
                     for (int k = 0; k < lit.figures; k++)
-                        for (int i = 0; i < 3; i++) lit.figure[k][i] += a * (to->figure[k][i] - lit.figure[k][i]);
+                        for (int i = 0; i < 4; i++) lit.figure[k][i] += a * (to->figure[k][i] - lit.figure[k][i]);
             }
         }
         if (!vk.interpolationSpans) vk.interpolationSpans = malloc(SPAN_BYTES);

@@ -61,8 +61,9 @@ void pcSceneBackdrop(void* prim);
  * shadow under it: the shadows lay the actor's sprite on the ground from
  * there. Call it for each such actor in the frame, before pcSceneDepth. */
 void pcSceneFigure(int x, int y, int z);
-/* Register the field's ground point and its original oval together. */
-void pcSceneFieldShadow(void* prim, int x, int y, int z);
+/* Register the field's original oval, its ground point and the actor's
+ * current height coordinate (room Y increases downwards). */
+void pcSceneFieldShadow(void* prim, int x, int groundY, int z, int actorY);
 
 /* Where the room's origin lies on the map, in 4096ths of a room unit, for a
  * scene whose origin moves (the world map's follows the player): what lies on

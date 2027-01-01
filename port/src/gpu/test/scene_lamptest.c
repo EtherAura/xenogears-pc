@@ -86,7 +86,7 @@ typedef struct {
                * 8: same 0x31 triangle in PC_SCENE_FIELD (control: seen as flame),
                * 9: ground and character only,
                * 10: a wide white lamp with its spill */
-    int charX;
+    int charX, liftPixels;
     uint32_t groundRgb, tileRgb;
     float sunShadow, lampHalo, lampShadow, lampPool, lampFlicker, flickerTime;
     float top, fixtureGain, fieldContact;
@@ -169,8 +169,8 @@ static int renderCase(const Case* c, Picture* out) {
         piece(8, 12, 44, 40, fz, fz, 0x989080, 0);
         piece(14, 16, 38, 36, fz, fz, 0xFFFFFF, 0);
     }
-    /* Character sprite centered at c->charX, standing from y=22..footY. */
-    piece(c->charX - 4, 22, c->charX + 4, footY, -fz, -fz, 0x964632, 0);
+    /* A jump raises the sprite while its ground point stays put. */
+    piece(c->charX - 4, 22 - c->liftPixels, c->charX + 4, footY - c->liftPixels, -fz, -fz, 0x964632, 0);
 
     SceneParams scene = {0};
     scene.light = (LightParams){
@@ -184,6 +184,7 @@ static int renderCase(const Case* c, Picture* out) {
         .lampFlicker = c->lampFlicker, .flickerTime = c->flickerTime,
         .flickerSpeed = 1.8f, .flickerIrregular = 0.6f,
     };
+    scene.light.figure[0][3] = (float)c->liftPixels * fz / (float)SCREEN;
     if (c->room) {
         /* Raise the lamps out of direct lighting range. Moving the first
          * lamp across the floor now isolates the change in shade. */
@@ -255,6 +256,18 @@ int main(void) {
         for (int k = 0; k < 3; ++k) CHECK(peak[k] >= 47 && peak[k] <= 50);
         CHECK(meanLuma(&lit, 28, 42, 34, 46) < meanLuma(&base, 28, 42, 34, 46));
         CHECK(meanLuma(&lit, 55, 42, 61, 46) == meanLuma(&base, 55, 42, 61, 46));
+
+        /* The ground dot stays below a jump. From there to the shadow's
+         * tip the floor darkens continuously, with no second shadow. */
+        field.liftPixels = 20;
+        field.noFeet = 1;
+        CHECK(renderCase(&field, &base) == 0);
+        field.noFeet = 0;
+        CHECK(renderCase(&field, &lit) == 0);
+        for (int x = 23; x <= 42; ++x)
+            CHECK(meanLuma(&lit, x, 43, x + 1, 45) < meanLuma(&base, x, 43, x + 1, 45));
+        CHECK(meanLuma(&lit, 8, 42, 14, 46) == meanLuma(&base, 8, 42, 14, 46));
+        CHECK(meanLuma(&lit, 44, 43, 46, 45) < meanLuma(&base, 44, 43, 46, 45));
     }
 
     /* 1. Lamp with spill casts shadow away from the lamp (to the right of charX=42). */
@@ -268,6 +281,19 @@ int main(void) {
     double leftAfter = meanLuma(&lit, 28, 40, 38, 48);
     CHECK(rightBefore - rightAfter > 20.0);
     CHECK(leftBefore - leftAfter < 2.0);
+
+    /* Use a lamp with enough spill to stay lit as the sprite moves.
+     * Its shadow starts directly below the sprite with or without sun. */
+    for (int sun = 0; sun <= 1; ++sun) {
+        Case jump = {.mode = 7, .charX = 42, .groundRgb = 0x504840, .tileRgb = 0x504840,
+                     .lampShadow = 0.6f, .liftPixels = 20, .noFeet = 1,
+                     .sunShadow = sun ? 0.45f : 0, .fieldContact = sun ? 6.0f : 0};
+        CHECK(renderCase(&jump, &base) == 0);
+        jump.noFeet = 0;
+        CHECK(renderCase(&jump, &lit) == 0);
+        for (int x = 42; x <= 55; ++x)
+            CHECK(meanLuma(&lit, x, 43, x + 1, 45) < meanLuma(&base, x, 43, x + 1, 45));
+    }
 
     /* 2. Flat yellow bar without spill is not a lamp: changes nothing. */
     Case c2 = {.mode = 1, .charX = 42, .groundRgb = 0x181410, .lampShadow = 0.0f, .lampPool = 0.0f};

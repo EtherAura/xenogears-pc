@@ -339,7 +339,7 @@ const vec3 AREA_LEAN = vec3(0.08, 0.075, 0.5);
 const float AREA_MOST = 0.25;
 // Footstep dust (xg-rgcf.5.23): the puffs' place in the block (x: how many,
 // y: a puff's radius when born, in characters' heights, z: how much it covers
-// at most; then two vec4s each: xyz the ground point in view space, w its age
+// at most, w: the field's foot contact radius; then two vec4s each: xyz the ground point in view space, w its age
 // 0..1; x how strong, y a seed, z a Gear's sole radius or zero; scene.c
 // dustStep), at most DUST_MAX.
 const int DUST_SLOT = 8 + MAX_FIGURES;
@@ -931,10 +931,16 @@ void glowDown(ivec2 t) {
     imageStore(glow, t, vec4((sum / total * GLOW_SHARE.x + wide) * GLOW_GAIN, 0.0));
 }
 
-// The field's original oval is replaced in the display copy only. The
-// ground point's spare component holds the soft contact radius in view units.
+// The field's original oval is replaced in the display copy only.
 bool fieldShadows(int b) {
-    return b >= 0 && block[b].w > 0.0 && block[b + 1].x > 0.0 && block[b + 2].w > 0.0;
+    return b >= 0 && block[b].w > 0.0 && block[b + 1].x > 0.0 && block[b + DUST_SLOT].w > 0.0;
+}
+
+// Read the silhouette relative to the sprite's feet, even in the air.
+// Sun and lamps both cast it from the original ground point at the dot.
+vec3 shadowFeet(int b, int k) {
+    vec4 foot = block[b + 2 + k];
+    return foot.xyz + pc.view.xyz * foot.w;
 }
 
 // The scenery's cast shadows: from each PS1 pixel's middle, steps toward the
@@ -978,10 +984,11 @@ void shadowMarch(ivec2 t) {
         occ *= backdropFade(z);
         if (code > 0.0 && fieldShadows(b)) {
             int count = min(int(block[b + 1].x), MAX_FIGURES);
+            float radius = block[b + DUST_SLOT].w;
+            float r2 = radius * radius;
             for (int k = 0; k < count; k++) {
                 vec4 foot = block[b + 2 + k];
                 vec3 d = p - foot.xyz;
-                float r2 = foot.w * foot.w;
                 float dist2 = dot(d, d);
                 if (foot.z > 1.0 && dist2 < r2)
                     contact = max(contact, 1.0 - smoothstep(0.12 * r2, r2, dist2));
@@ -991,9 +998,9 @@ void shadowMarch(ivec2 t) {
     imageStore(shadowImg, t, vec4(occ, 0.0, code, contact));
 }
 
-// The characters' shadows: each figure pixel belongs to the actor whose ground
-// point is nearest (across the screen and in depth) and below it; it is laid
-// on the ground from there as if the sprite turned to face the sun: its
+// The characters' shadows: each figure pixel belongs to the actor whose feet
+// are nearest (across the screen and in depth) and below it. Lay the pose
+// on the ground as if the sprite turned to face the sun: its
 // offset across the sprite runs across the sun, its height along the sun's
 // way, shortened by the sun's height. Darkest at the feet, fading toward the
 // head's end, as under a soft light: by how far along the sun's way the ground
@@ -1016,7 +1023,7 @@ void silhouettes(ivec2 t) {
     int best = -1;
     float bestScore = 1.0e9, bw = 0.0, bh = 0.0;
     for (int k = 0; k < count; k++) {
-        vec3 f = block[b + 2 + k].xyz;
+        vec3 f = shadowFeet(b, k);
         if (f.z <= 1.0) continue;
         vec3 d = p - f;
         float scale = f.z / pc.view.w; // view units per PS1 pixel at the foot

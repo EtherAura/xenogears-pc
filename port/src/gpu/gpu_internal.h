@@ -568,7 +568,7 @@ typedef struct {
     float shadow;  /* how dark a full shadow makes what it falls on (0: no shadows) */
     float sun[3];  /* towards the room's sun, in view space */
     int figures;   /* the actors' ground points (view space) the characters' shadows start from */
-    float figure[SCENE_FIGURES][3];
+    float figure[SCENE_FIGURES][4]; /* xyz ground point, w height of the feet above it, in view units */
     float fieldContact; /* soft contact radius in view units, zero retains the original oval */
     /* Fog: the most of a pixel's colour the haze takes, and how quickly it
      * thickens past the focus (0: no fog). The colour grade's amount (0: none). */

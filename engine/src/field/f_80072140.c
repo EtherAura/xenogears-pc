@@ -3040,8 +3040,9 @@ void renderCharShadows(OTag* ot, s32 oddOrEven) {
                     otz >>= gDepthDivider;
                     PC_ONLY(pcInterpolationKeyType(e, e->m8_2dSprite, 0x10000, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven], PC_INTERP_SHADOW));
                     addPrim(ot + otz, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven]);
-                    /* Enhanced (xg-rgcf.5.2): where the shadow lies, for the display copy's cast shadows */
-                    pcSceneFieldShadow(&((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven], m.t[0], m.t[1], m.t[2]);
+                    /* The oval stays on the floor. The actor's matrix includes this subframe's jump. */
+                    pcSceneFieldShadow(&((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven],
+                                       m.t[0], m.t[1], m.t[2], e->mC_matrix.t[1]);
                 }
                 }
             }
