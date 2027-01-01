@@ -30,6 +30,7 @@
 #include "gpu_internal.h"
 #include "scene_reflections.h"
 #include "texture.h"
+#include "pose_key.h"
 #include "portrait_pack.h"
 #include "interpolation.h"
 #include "shaders/prompt.glsl"
@@ -3772,16 +3773,6 @@ static int poseItemOrder(const void* x, const void* y) {
     for (int i = 0; i < 8; i++) if (l[i] != r[i]) return l[i] < r[i] ? -1 : 1;
     return 0;
 }
-static uint64_t fnvBytes(uint64_t h, const void* data, size_t n) {
-    const uint8_t* p = data;
-    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * UINT64_C(0x100000001b3);
-    return h;
-}
-static uint64_t fnvLE(uint64_t h, uint64_t value, int bytes) {
-    for (int i = 0; i < bytes; i++) h = (h ^ (uint8_t)(value >> (8 * i))) * UINT64_C(0x100000001b3);
-    return h;
-}
-
 /* The group's pose key (0: none can be named), its reference part in g->ref.
  * dump: also print every part's key items (XG_TEXTURE_LOG=2, for poses the
  * library lacks), with the unrounded a, b. */
@@ -3833,15 +3824,6 @@ static uint64_t spritePoseKey(PoseGroup* g, FILE* dump) {
     return h;
 }
 
-/* In-between drawings: when an actor's pose changes from A to B, the
- * library's A-to-B drawing (its key spritePoseTween(A, B); its corners in
- * B's reference frame) stands for B over the first half of B's hold, the
- * hold measured as A's (ordering tables drawn, widePoseTime): a walk
- * cycle of n poses shows 2n drawings at the game's own timing. */
-static uint64_t spritePoseTween(uint64_t a, uint64_t b) {
-    uint64_t h = fnvBytes(UINT64_C(0xcbf29ce484222325), "xgtween1", 8);
-    return fnvLE(fnvLE(h, a, 8), b, 8);
-}
 /* The pose key omits translation. Track the bottom centre in the actor's
  * own coordinates, so a step reused on the return half of a stance follows
  * that half's travel. Never carry screen positions across a camera move. */
@@ -3857,6 +3839,8 @@ static PoseAnchor poseAnchor(const PoseGroup* g, const SpritePose* p) {
 typedef struct {
     const void* actor;
     uint64_t cur, prev;
+    uint64_t turnFrom;
+    unsigned view, turnMirror;
     unsigned changed, hold, seen;
     int scene;
     PoseAnchor anchor, start;
@@ -3886,16 +3870,50 @@ static double poseTravelLimit(const SpritePose* pose, unsigned ticks) {
 
 static const SpritePose* spritePoseTimed(PoseGroup* g, uint64_t key, const SpritePose* pose, int scene) {
     unsigned now = widePoseTime(), slot = POSE_ACTORS, oldest = 0;
+    PoseActor* previous = NULL;
     for (unsigned i = 0; i < POSE_ACTORS; i++) {
-        if (poseActors[i].actor == g->actor) { slot = i; break; }
+        PoseActor* p = &poseActors[i];
+        if (p->actor == g->actor) {
+            if (p->view == g->view) slot = i;
+            else if (scene && p->scene == scene && now - p->seen == 1) previous = p;
+        }
         if (poseActors[i].seen < poseActors[oldest].seen) oldest = i;
     }
     g->poseDx = g->poseDy = 0;
+    g->turnMirror = 0;
     PoseAnchor here = scene ? poseAnchor(g, pose) : (PoseAnchor){0};
     PoseActor* a = &poseActors[slot == POSE_ACTORS ? oldest : slot];
+    /* Keep walking histories separate by view. An explicit turn is a
+     * four-picture sequence, even after a long idle. It belongs to the
+     * destination's frame and never interpolates the old part geometry. */
+    if (previous && here.sx && here.sy && previous->anchor.sy == here.sy &&
+        fabs(previous->anchor.sx) == fabs(here.sx)) {
+        const SpritePose* first = texturePoseTurn(previous->cur, key, 0);
+        if (first) {
+            /* Leaving a mirrored side for straight ahead/back: the target
+             * itself no longer mirrors the drawing. Entering a mirrored
+             * side already reflects it through the target's part frame. */
+            g->turnMirror = (previous->view & 8) && !(g->view & 8);
+            *a = (PoseActor){.actor = g->actor, .view = g->view, .cur = key, .changed = now, .seen = now,
+                             .scene = scene, .anchor = here, .turnFrom = previous->cur, .turnMirror = g->turnMirror};
+            return first;
+        }
+    }
     if (slot == POSE_ACTORS || now - a->seen > 8 || a->scene != scene) {
-        *a = (PoseActor){.actor = g->actor, .cur = key, .changed = now, .seen = now, .scene = scene, .anchor = here};
+        *a = (PoseActor){.actor = g->actor, .view = g->view, .cur = key, .changed = now, .seen = now, .scene = scene, .anchor = here};
         return pose;
+    }
+    if (a->turnFrom) {
+        unsigned phase = now - a->changed;
+        if (a->cur == key && phase < 3 && now - a->seen <= 1 && a->anchor.sx == here.sx && a->anchor.sy == here.sy) {
+            const SpritePose* quarter = texturePoseTurn(a->turnFrom, key, phase);
+            if (quarter) {
+                a->seen = now;
+                g->turnMirror = a->turnMirror;
+                return quarter;
+            }
+        }
+        a->turnFrom = 0;
     }
     if (a->cur != key) {
         unsigned elapsed = now - a->changed;
@@ -3951,6 +3969,18 @@ static const SpritePose* spritePoseTimed(PoseGroup* g, uint64_t key, const Sprit
     return first && tween ? tween : pose;
 }
 
+/* Reflect in the actor's local x=0 plane. Its reference part can be
+ * offset from the feet and its projected x axis need not be horizontal. */
+static void poseMirrorTurn(const PosePart* r, PoseFrame* f) {
+    PoseFrame local;
+    if (!poseSpaceFrame(r, &local) || !local.ax || local.bx || local.ay) return;
+    double shift = 2 * local.ox / local.ax;
+    f->ox -= shift * f->ax;
+    f->oy -= shift * f->ay;
+    f->ax = -f->ax;
+    f->ay = -f->ay;
+}
+
 /* Standalone GPU tests can lack the pack layer or the game settings. */
 int textureReplacementsShown(void) __attribute__((weak));
 int pcGameplayBattle60(void) __attribute__((weak));
@@ -3977,10 +4007,22 @@ static int spritePose(PoseGroup* g, uint32_t mode, const PVertex* colour) {
         g->key = spritePoseKey(g, NULL);
         int scene = poseMotionScene();
         const SpritePose* pose = g->key ? texturePoseGet(g->key) : NULL;
-        int cells = !pose && g->key && scene;
-        if (cells) pose = texturePoseFromCells(g);
-        g->pose = pose ? spritePoseTimed(g, g->key, pose, scene) : NULL;
-        if (cells && g->pose == pose) g->pose = NULL; /* leave the endpoint's part quads intact */
+        /* Filtering each limb in isolation clamps the taps at the edge of
+         * its rectangle, even where another limb continues the picture.
+         * Share motion's sprite-space composite, even at native cadence.
+         * Only feed assembled cells to the motion tracker in 60 Hz scenes. */
+        int kind = gp.pkt->texClass;
+        int filter = !pose && g->n > 1 && (texturePreBlur(kind) != PRE_BLUR_NEAREST ||
+                                           texturePrePixelate(kind) != PRE_PIXELATE_OFF);
+        if (pose) {
+            g->pose = spritePoseTimed(g, g->key, pose, scene);
+        } else if (g->key && (scene || filter) && (pose = texturePoseFromCells(g))) {
+            g->pose = scene ? spritePoseTimed(g, g->key, pose, scene) : pose;
+            if (g->pose == pose) {
+                if (!filter) g->pose = NULL; /* preserve the original part quads */
+                else if (g->nativeCells) g->pose = g->nativeCells;
+            }
+        }
         if (log) fprintf(stderr, "sprite pose: %d parts key %016llx %s\n", g->n, (unsigned long long)g->key,
                          g->pose ? "drawn" : pose ? "cells" : g->key ? "not in the library" : "unnamed");
         if ((log > 1 && !g->pose && g->key) || log > 2) spritePoseKey(g, stderr);
@@ -3995,6 +4037,7 @@ static int spritePose(PoseGroup* g, uint32_t mode, const PVertex* colour) {
     const PosePart* r = &g->part[g->ref];
     PoseFrame f;
     if (!poseFrame(r, &f)) return 1;
+    if (g->turnMirror) poseMirrorTurn(r, &f);
     f.ox += g->poseDx * f.ax + g->poseDy * f.bx;
     f.oy += g->poseDx * f.ay + g->poseDy * f.by;
     double tl[2] = {f.ox + s->a[0] * f.ax + s->b[0] * f.bx, f.oy + s->a[0] * f.ay + s->b[0] * f.by};

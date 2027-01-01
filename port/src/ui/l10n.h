@@ -21,7 +21,7 @@
  * "Language:" is the code, "X-Language-Name:" the name shown (in that
  * language). tools/l10n.py extracts the English strings and checks catalogs.
  *
- *   ui_language        (settings.ini; F1 > Language & text) auto or a catalog
+ *   ui_language        (settings.ini; F1 > Language) auto or a catalog
  *                      code. Unset or auto follows system language preferences,
  *                      with the build's language as fallback (US en, JP ja).
  *                      XG_UI_LANGUAGE overrides it until changed in the menu.

@@ -23,7 +23,7 @@ what's in progress, what's locked and what's waiting to sync. You also get a
 notice when you earn one.
 
 You can keep your display language and choose a translation under
-**F1 → Language & text → Language** ([Translations and mods](translations.md)).
+**F1 → Language** ([Translations and mods](translations.md)).
 Start from the original US discs. Japanese discs (SLPS-01160) are
 unsupported. If a patched disc isn't recognised, the game asks for the
 original US discs.

@@ -789,10 +789,7 @@ void submitSpriteActorToRendering(SpriteActorCore* actor, OTag* ot) {
                 setlen(p, 9);
                 pcTextureClass(p, PC_TEX_SPRITE); /* a sprite with its own matrix, as the flat ones below */
                 pcSpriteInterpolationPrim(actor, p, i);
-                /* Separate pose-motion timelines per 8-way camera viewing direction so
-                 * turning the camera snaps crisply between angles instead of morphing. */
-                pcSpritePosePart((const u8*)actor + ((actor->mA8_x11 & 7u) | ((actor->mAC_x2_facing & 1u) << 3)),
-                                 p, &p->x0, &p->x1, &p->x2, sub[i].mA_tpage, sub[i].mC_clut,
+                pcSpritePosePart(actor, p, &p->x0, &p->x1, &p->x2, sub[i].mA_tpage, sub[i].mC_clut,
                                  sub[i].m4_texcoordX, sub[i].m5_texcoordY, sub[i].m6_width, sub[i].m7_height);
                 *(u32*)&p->r0 = sub[i].m10_colorAndCode;
                 p->tpage = sub[i].mA_tpage;
@@ -850,7 +847,8 @@ void submitSpriteActorToRendering(SpriteActorCore* actor, OTag* ot) {
                               (s32*)&p->x0, (s32*)&p->x1, (s32*)&p->x3, (s32*)&p->x2, &depth, &flag);
                 /* Whole-pose replacements are keyed to the original layout.
                  * Packet vertices 0, 1 and 2 are corners 0, 1 and 3. */
-                pcSpritePoseSpace(p, (s16)(currentSpriteCharacterSize[0].vx - armShift), currentSpriteCharacterSize[0].vy,
+                pcSpritePoseSpace(p, (actor->mA8_x11 & 7u) | ((actor->mAC_x2_facing & 1u) << 3),
+                                  (s16)(currentSpriteCharacterSize[0].vx - armShift), currentSpriteCharacterSize[0].vy,
                                   (s16)(currentSpriteCharacterSize[1].vx - armShift), currentSpriteCharacterSize[1].vy,
                                   (s16)(currentSpriteCharacterSize[3].vx - armShift), currentSpriteCharacterSize[3].vy);
                 u = sub[i].m4_texcoordX;

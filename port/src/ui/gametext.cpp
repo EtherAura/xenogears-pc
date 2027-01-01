@@ -1,4 +1,4 @@
-// F1 > Language & text: the game's text (port/src/system/gametext.h, xg-htn.35.22):
+// F1 > Language: the game's text (port/src/system/gametext.h, xg-htn.35.22):
 // a source per category (dialogue, battle, menus, names and items), as the
 // user chose: the disc's, the other release's (Japanese text on the US
 // build, English on the JP build) or a text pack, with where it comes from;
@@ -723,7 +723,7 @@ void gameTextRows() {
     hint("Use the same name to update a saved pair. You can also save a single disc.");
     hint("A translation patch (PPF, xdelta...) applied to your own image: the game keeps running from your verified "
          "image; the patched one is only read for its text, window sizes and font, chosen as Text image in "
-         "Language & text > Individual text settings. A patch's own code (a variable-width font, other window sizes) "
+         "Language > Individual text settings. A patch's own code (a variable-width font, other window sizes) "
          "does not apply. Texts and fields the patch changed beyond text keep the disc's.");
     hint("The patched image's word pictures are used too while Battle pictures with text and Menu pictures with text "
          "are on.");
@@ -751,7 +751,7 @@ void gameTextRows() {
         ImGui::PopStyleColor();
     }
     hint("A pack is the game's text as UTF-8 files (field.txt, kernel.txt, menu.txt, battle.txt, world.txt) in %s, "
-         "made from your own discs for your own use: edit it, then choose it in Language & text > Individual text "
+         "made from your own discs for your own use: edit it, then choose it in Language > Individual text "
          "settings. Tags such as <wait> and <name 0> stand for the game's codes; <g:N> for a glyph with no known "
          "character.",
          gtPackDir() != nullptr ? gtPackDir() : tr("the save folder's packs folder"));

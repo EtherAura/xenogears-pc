@@ -302,7 +302,7 @@ bool packFor(int kind, int appearance);            // a choice of Display > Text
 void packUseForAll(const char* key);               // every kind it has pictures for comes from it
 bool packKeeps(const char* key);                   // that kind of picture's setting ("texture_style_hud"): a pack draws it now
 void packStatus(const char* key);                  // hint lines: found or not, and why it does not show
-// gametext.cpp: the game's text, for Language & text: its language, then a source for each kind of text and where
+// gametext.cpp: the game's text, for Language: its language, then a source for each kind of text and where
 // translations come from.
 void gameTextLanguageRow();
 void gameTextRows();

@@ -21,6 +21,9 @@
  * The player's camera settings (pad.c: camera_invert_x/y, camera_turn_speed, camera_tilt_speed,
  * camera_stick_deadzone) reach it through padCameraInput: TURN_SPEED and TILT_SPEED in pad.h are
  * their 100%.
+ * XG_FREECAM_EASE_TURN=1 keeps the field turn filter running across a change
+ * of direction. A full reversal then crosses zero after six vblanks. The
+ * room's own camera, recentering, tilt and zoom keep their usual response.
  *
  * XG_FREECAM=pitch,zoom[,turn] (tests) turns it on regardless of the setting and starts it at
  * that pitch (degrees), zoom (times the game's distance) and turn (degrees from the game's
@@ -85,7 +88,7 @@ extern s32 fieldMapNumber;
 #define BLEND_TIME 0.4      /* seconds between the game's camera and the free one */
 
 static struct {
-    int read, forced, enabled;
+    int read, forced, enabled, easeTurn;
     CameraMotion motion;
     int motionField;
     double turn, pitch, zoom;      /* the free camera: turn from the game's heading, pitch (moving with the game's), zoom of the game's distance */
@@ -214,6 +217,7 @@ int pcFreeCameraEnabled(void) {
     if (settingsPinned("free_camera")) return 0; /* online, including test overrides */
     if (!fc.read) {
         fc.read = 1;
+        fc.easeTurn = envFlag("XG_FREECAM_EASE_TURN");
         settingsDescribe("free_camera", "free_camera: 1: a third-person camera on the world map and in fields (there the Enhanced engine only), turned, tilted "
                                         "with the right stick, zoomed with L2 + stick up/down, or J/L, I/K, U/O; R3 or Home recentres");
         const char* s = envText("XG_FREECAM");
@@ -572,7 +576,7 @@ void pcFieldCamera(VECTOR* eye, VECTOR* at) {
         fc.zoom = fc.forced ? fc.startZoom : 1;
     }
     if (free) {
-        cameraSmooth(&fc.motion, ticks, &turn, &tilt, &zoom);
+        cameraSmoothAxes(&fc.motion, ticks, &turn, &tilt, &zoom, fc.easeTurn);
         if (turn || tilt || zoom) fc.recentring = 0;
         if (fc.recentring) {   /* back to the game's view, eased */
             double k = 1 - exp(-dt * 8);

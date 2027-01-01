@@ -82,7 +82,7 @@ Yes. Patch your own discs with Perfect Works Build `0.11.4` or `0.12.1` and choo
 
 ## Can I use a fan translation or hear the Japanese voices?
 
-Select a translation from your patched images under **F1 → Language & text → Language → Game text language**. The [translations guide](translations.md) lists tested patches and which movies they change. In **Advanced** desktop setup, **Discs and languages** offers **Movie language**. For Japanese voices in the US game, put your original Japanese discs in the same folder to see **Battle voices** too. Set a **Second language** under **Language** and hold `T` or R2 to read a line in that language outside online play.
+Select a translation from your patched images under **F1 → Language → Game text language**. The [translations guide](translations.md) lists tested patches and which movies they change. In **Advanced** desktop setup, **Discs and languages** offers **Movie language**. For Japanese voices in the US game, put your original Japanese discs in the same folder to see **Battle voices** too. Set a **Second language** under **Language** and hold `T` or R2 to read a line in that language outside online play.
 
 ## Can I keep the PS1 look, reduce flashes or speed up transitions?
 

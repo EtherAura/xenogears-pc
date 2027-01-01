@@ -3227,7 +3227,7 @@ void hotkeyRows() {
         if (!fieldSpeedKeys.empty())
             gameKeys.push_back({fieldSpeedKeys.c_str(), N_("on the field and the world map: field speed 1x, 2x, 4x (Gameplay > Field speed on)")});
         gameKeys.push_back({"Square", N_("in the game's own menu: sort the items, take the strongest weapon (Controls > Comfort buttons on)")});
-        gameKeys.push_back({backlogKeys, N_("the dialogue backlog: the text shown so far (Language & text > Dialogue backlog on)")});
+        gameKeys.push_back({backlogKeys, N_("the dialogue backlog: the text shown so far (Language > Dialogue backlog on)")});
         gameKeys.push_back({photoKeys, N_("photo mode (Controls > View > Photo mode on)")});
         if (settingsBool("treasure_shortcut", 0))
             gameKeys.push_back({"Select+Cross", N_("show or hide this area's items")});
@@ -3911,7 +3911,7 @@ void battlesRows() {
     }
 }
 
-// ---- Language and text --------------------------------------------------------------------------
+// ---- Language -----------------------------------------------------------------------------------
 
 void interfaceLanguageRow();
 const char* interfaceLanguageWords(char* words, size_t size);
@@ -5690,7 +5690,7 @@ void setupWizardStep1() {
 }
 
 // The movies' language at the first setup, so nobody has to hunt for it in F1 afterwards (the same
-// settings as Audio > Japanese audio > Cutscene audio and Language and text > Subtitles): the voices,
+// settings as Audio > Japanese audio > Cutscene audio and Language > Subtitles): the voices,
 // and the port's captions with them. In the US version the Japanese voices are read from the player's
 // Japanese discs (cd/regional.h), so those choices are a check: offered once a Japanese disc is found,
 // configured or beside the starting disc, and a disc still missing is named. The search reads folders

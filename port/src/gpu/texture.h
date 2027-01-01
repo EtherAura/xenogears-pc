@@ -142,6 +142,8 @@ static inline const uint32_t* textureApplyClutPolicy(const uint32_t* base, int s
 }
 /* The pose with this key (gp0.c spritePoseKey), or NULL; cached, missing ones too. */
 const SpritePose* texturePoseGet(uint64_t key);
+/* Only complete, authored turns can cross camera directions. */
+const SpritePose* texturePoseTurn(uint64_t from, uint64_t to, unsigned phase);
 /* Progress through a transition on the actor's own clock. startWeight
  * scales the previous anchor's offset in the destination's sprite space.
  * Longer pauses are holds, not slow motion. */
@@ -161,16 +163,17 @@ typedef struct {
 } PosePart;
 typedef struct {
     const void* actor;
+    unsigned view, turnMirror;
     int n, overflow;
     PosePart part[POSE_PARTS];
     int computed, ref, drawn[2];
     uint64_t key;
     const SpritePose* pose;
+    const SpritePose* nativeCells; /* whole native picture at its original sampling density */
     float poseDx, poseDy; /* transition offset in the current reference part's texels */
 } PoseGroup;
-/* A borrowed motion endpoint for a sprite drawn as separate cel parts.
- * Its original frames continue to use the part quads. */
-const SpritePose* texturePoseFromCells(const PoseGroup* group);
+/* A borrowed composite for motion or for sampling across part boundaries. */
+const SpritePose* texturePoseFromCells(PoseGroup* group);
 PoseGroup* widePoseGroup(int group); /* WidePacket.poseGroup */
 unsigned widePoseSerial(void);        /* tables drawn, including photos (cache lifetime) */
 unsigned widePoseTime(void);          /* the game's tables (pose hold times) */

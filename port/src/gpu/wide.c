@@ -2043,12 +2043,13 @@ void pcSpritePosePart(const void* actor, void* prim, const void* v0, const void*
     p->poseGroup = poseGroupCount;
 }
 
-void pcSpritePoseSpace(void* prim, int x0, int y0, int x1, int y1, int x2, int y2) {
+void pcSpritePoseSpace(void* prim, unsigned view, int x0, int y0, int x1, int y1, int x2, int y2) {
     if (!prim || !poseGroupCount) return;
     WidePacket* p = packetSlot(prim);
     if (!p || p->poseGroup != poseGroupCount) return;
     PoseGroup* g = &poseGroups[poseGroupCount - 1];
     if (!g->n) return;
+    g->view = view;
     PosePart* part = &g->part[g->n - 1];   /* the part pcSpritePosePart registered for this packet */
     part->sx[0] = (int16_t)x0; part->sy[0] = (int16_t)y0;
     part->sx[1] = (int16_t)x1; part->sy[1] = (int16_t)y1;

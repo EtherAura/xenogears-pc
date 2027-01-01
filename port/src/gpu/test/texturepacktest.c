@@ -7,6 +7,7 @@
 #include <string.h>
 #include "test/env.h"
 #include "pack_fixture.h"
+#include "gpu/pose_key.h"
 #include "system/settings.h"
 static int checks;
 #define CHECK_DETAIL SDL_GetError()
@@ -671,6 +672,38 @@ int main(int argc, char** argv) {
         }
         texturePackPoseCache(&bytes,&peak,&limit);
         CHECK(bytes>original && peak>=bytes && bytes<=limit);
+        /* field_sprite_tween.tween_keys(1,2). A partial set stays on
+         * the original midpoint path, even with Q1 available. */
+        uint64_t m=spritePoseTween(1,2), q1=spritePoseTween(1,m), q3=spritePoseTween(m,2);
+        CHECK(m==UINT64_C(0xea1c108fcf9334f9) && q1==UINT64_C(0xaee9546877f6a071) &&
+              q3==UINT64_C(0xfc2693cbe9b5683e));
+        CHECK(stripPose(sprites,m,32) && stripPose(sprites,q1,28));
+        CHECK(texturePoseGet(m) && texturePoseGet(q1));
+        CHECK(!texturePoseTurn(1,2,0)); /* missing from the room's index */
+        const char turns[]="doll 1 16 16 8 -1\ndoll 2 16 16 8 -1\n"
+                           "doll aee9546877f6a071 16 16 8 -1\ndoll ea1c108fcf9334f9 16 16 8 -1\n"
+                           "doll fc2693cbe9b5683e 16 16 8 -1\n";
+        snprintf(file,sizeof(file),"%s/poses.tsv",sprites);
+        CHECK(rawFile(file,turns,sizeof(turns)-1));
+        texturePackReload();
+        CHECK(texturePoseGet(1) && texturePoseGet(2) && texturePoseGet(m) && texturePoseGet(q1));
+        CHECK(!texturePoseTurn(1,2,0)); /* do not start a partial turn */
+        CHECK(texturePoseStep(1,2,m,1,4,&weight)!=texturePoseGet(q1) && weight==0.5f);
+        CHECK(texturePoseStep(1,2,m,2,4,&weight)==texturePoseGet(m));
+        CHECK(stripPose(sprites,q3,36));
+        texturePackReload();
+        CHECK(texturePoseGet(1) && texturePoseGet(2) && texturePoseGet(m));
+        const uint64_t keys[]={q1,m,q3};
+        for (unsigned i=0; i<3; ++i) CHECK(texturePoseTurn(1,2,i)==texturePoseGet(keys[i]));
+        CHECK(!texturePoseTurn(1,2,3) && !texturePoseTurn(2,1,0));
+        for (unsigned i=1; i<12; ++i) {
+            const SpritePose* sample=texturePoseStep(1,2,m,i,12,&weight);
+            CHECK(sample && weight>=0 && (i<3 ? weight>0 : weight==0));
+            if (!(i%3)) CHECK(sample==texturePoseGet(keys[i/3-1]));
+            if (!(i%2)) CHECK(sample==texturePoseStep(1,2,m,i/2,6,&weight));
+            for (unsigned j=1; j<i; ++j) CHECK(sample!=texturePoseStep(1,2,m,j,12,&weight));
+        }
+        CHECK(texturePoseStep(1,2,m,2,3,&weight)==texturePoseGet(m));
         /* Two names can share a drawing. Match any common part and
          * keep the synthetic samples out of normal library lookups. */
         const char owners[]="other 1 16 16 8 -1\ndoll 1 16 16 8 -1\ndoll 2 16 16 8 -1\nstranger 3 16 16 8 -1\n"
@@ -702,6 +735,7 @@ int main(int argc, char** argv) {
         CHECK(!texturePoseGet(body.key));
         const SpritePose* assembled=texturePoseFromCells(&body);
         CHECK(assembled && assembled->w==16 && assembled->h==10 && assembled->scale==8);
+        CHECK(!body.nativeCells);
         CHECK(assembled->indices[0]==3 && assembled->indices[63]==7 &&
               assembled->indices[64]==7 && assembled->indices[127]==3);
         CHECK(!texturePoseGet(body.key) && texturePoseFromCells(&body)==assembled);
@@ -742,6 +776,10 @@ int main(int argc, char** argv) {
             const SpritePose* p=texturePoseFromCells(&native);
             CHECK(p && p->w==4 && p->h==10 && p->indices[8]==2 && p->indices[7]==0);
             CHECK(!texturePoseGet(native.key) && texturePoseFromCells(&native)==p);
+            const SpritePose* sample=native.nativeCells;
+            CHECK(sample && sample->scale==1 && sample->w==8 && sample->h==14);
+            CHECK(sample && sample->a[0]==-2 && sample->b[0]==-2 && sample->indices[2*8+3]==2);
+            CHECK(sample && !sample->indices[0] && !sample->indices[13*8+7]);
         }
         CHECK(!texturePoseGet(23) && !texturePoseGet(24));
         CHECK(texturePoseStep(20,21,23,1,4,&weight) && weight==0.75f);

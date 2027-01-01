@@ -597,6 +597,47 @@ static void testScriptedSweep(void) {
     }
 }
 
+/* A hard left/right sweep in Citan's house used to go from full speed to
+ * -1/128 speed in one picture. Check the field orbit itself, including the
+ * two-vblank path and the point where a script takes the camera back. */
+static void testEasedTurn(void) {
+    double samples[24];
+    CHECK(testSetEnv("XG_FREECAM_EASE_TURN", "1") == 0);
+    for (int ticks = 1; ticks <= 2; ticks++) {
+        resetField("");
+        memset(&wc, 0, sizeof wc);
+        wc.zoom = 1;
+        for (int i = 0; i < 30; i++) motionFrame(1, 0, 1);
+        double previous = 0;
+        for (int i = 0; i < 48; i += ticks) {
+            double before = fc.turn;
+            int world = motionFrame(ticks, i < 16 ? 1 : i < 32 ? -1 : 0, 1);
+            double speed = (fc.turn - before) * 60 / (TURN_SPEED * ticks);
+            if (i == 16) CHECK(world <= 0 && speed > 0.9);
+            if (ticks == 1) {
+                CHECK(fabs(speed - previous) < 0.31);
+                if (i >= 16 && i <= 28) CHECK(speed < previous);
+                if (i == 21) CHECK(speed > 0);
+                if (i == 22) CHECK(speed < 0);
+                if (i % 2) samples[i / 2] = fc.turn;
+            } else {
+                CHECK(fabs(fc.turn - samples[i / 2]) < 1e-9);
+            }
+            previous = speed;
+        }
+        CHECK(fabs(fc.turn) < 1e-9);
+        for (int i = 0; i < 16; i += ticks) motionFrame(ticks, 1, 1);
+        motionFrame(ticks, -1, 1);
+        double heading = fc.turn;
+        fieldSceneState.mB4_cameraInterpolationMode = 1;
+        motionFrame(ticks, 0, 1);
+        fieldSceneState.mB4_cameraInterpolationMode = 0;
+        motionFrame(ticks, 0, 1);
+        CHECK(fc.turn == heading);
+    }
+    CHECK(testSetEnv("XG_FREECAM_EASE_TURN", "0") == 0);
+}
+
 static void testMotion(void) {
     testOrbit();
     testScriptedSweep();
@@ -606,6 +647,7 @@ static void testMotion(void) {
     const double units = TURN_SPEED * 4096 / (60 * 2 * M_PI);
     fieldMapNumber = -1;
     settingsSetInt("free_camera", 1);
+    testEasedTurn();
     for (int ticks = 1; ticks <= 2; ticks++) {
         resetField("");
         memset(&wc, 0, sizeof wc);

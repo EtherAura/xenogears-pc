@@ -7596,10 +7596,6 @@ msgid "Gameplay"
 msgstr "遊戲玩法"
 
 #: port/src/ui/menu.cpp
-msgid "Language & text"
-msgstr "語言與文字"
-
-#: port/src/ui/menu.cpp
 msgid "Packs"
 msgstr "資源包"
 
@@ -11978,9 +11974,8 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"the dialogue backlog: the text shown so far (Language & text > Dialogue "
-"backlog on)"
-msgstr "對話回顧：至今顯示過的文字（「語言與文字 > 對話回顧」開啟時）"
+"the dialogue backlog: the text shown so far (Language > Dialogue backlog on)"
+msgstr "對話回顧：至今顯示過的文字（「語言 > 對話回顧」開啟時）"
 
 #: port/src/ui/sections.cpp
 msgid "Hotkeys and button chords that work while the game runs."
@@ -16632,12 +16627,12 @@ msgstr "僅降低 3D 場景的解析度，以減輕較慢顯示卡的負擔。�
 msgid ""
 "A pack is the game's text as UTF-8 files (field.txt, kernel.txt, menu.txt, "
 "battle.txt, world.txt) in %s, made from your own discs for your own use: "
-"edit it, then choose it in Language & text > Individual text settings. Tags "
-"such as <wait> and <name 0> stand for the game's codes; <g:N> for a glyph "
-"with no known character."
+"edit it, then choose it in Language > Individual text settings. Tags such "
+"as <wait> and <name 0> stand for the game's codes; <g:N> for a glyph with "
+"no known character."
 msgstr ""
 "文字包是將遊戲文字存成 UTF-8 檔案（field.txt、kernel.txt、menu.txt、battle.txt、world.txt），位於 "
-"%s，以你自己的光碟製作、供你自己使用：編輯後於「語言與文字 > 個別文字設定」中選用即可。<wait>、<name 0> "
+"%s，以你自己的光碟製作、供你自己使用：編輯後於「語言 > 個別文字設定」中選用即可。<wait>、<name 0> "
 "等標籤代表遊戲的控制碼；<g:N> 代表沒有已知對應字元的字符。"
 
 #: port/src/ui/gametext.cpp
@@ -16668,14 +16663,12 @@ msgstr "放不進去的文字（少數場景的腳本在兩個版本間有差異
 msgid ""
 "A translation patch (PPF, xdelta...) applied to your own image: the game "
 "keeps running from your verified image; the patched one is only read for "
-"its text, window sizes and font, chosen as Text image in Language & text > "
+"its text, window sizes and font, chosen as Text image in Language > "
 "Individual text settings. A patch's own code (a variable-width font, other "
 "window sizes) does not apply. Texts and fields the patch changed beyond "
 "text keep the disc's."
 msgstr ""
-"套用在你自己映像檔上的翻譯修正檔（PPF、xdelta...）：遊戲仍從你已驗證的映像檔執行；修正過的映像檔只用來讀取其文字、視窗大小與字型，並在「語言"
-"與文字 > 個別文字設定」中以「文字映像檔」選用。修正檔本身的程式碼（可變寬度字型、其他視窗大小）不會生效。修正檔在文字之外另有變更的文字與場景，會保留"
-"光碟的內容。"
+"套用在你自己映像檔上的翻譯修正檔（PPF、xdelta...）：遊戲仍從你已驗證的映像檔執行；修正過的映像檔只用來讀取其文字、視窗大小與字型，並在「語言 > 個別文字設定」中以「文字映像檔」選用。修正檔本身的程式碼（可變寬度字型、其他視窗大小）不會生效。修正檔在文字之外另有變更的文字與場景，會保留光碟的內容。"
 
 #: port/src/extras/gallery.cpp
 msgid ""

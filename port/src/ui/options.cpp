@@ -1169,7 +1169,7 @@ std::vector<Spec>& table() {
     static const char* const subtitles[] = {N_("Off"), N_("US dialogue"), N_("Japanese translation"), N_("Text pack")};
     add("cutscene_subtitles", N_("Subtitles"), [](int) { return regionalSubtitlesEnabled(); },
         [](int, int v) { regionalSetSubtitles(v); }, 0, subtitles, 4).inSimple();
-    // The movies' own source images (Language and text > Subtitles).
+    // The movies' own source images (Language > Subtitles).
     known("movie_video", N_("Subtitles"));
     known("movie_image1", N_("Subtitles"));
     known("movie_image2", N_("Subtitles"));

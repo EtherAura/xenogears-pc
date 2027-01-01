@@ -78,7 +78,7 @@ void portRequestSoftReset(void); /* options.c: the game's checkSoftReboot does t
 namespace menu {
 
 const char* const sectionNames[SECTION_COUNT] = {
-    N_("Display"), N_("Audio"),  N_("Controls"), N_("Gameplay"), N_("Language & text"), N_("Packs"),
+    N_("Display"), N_("Audio"),  N_("Controls"), N_("Gameplay"), N_("Language"), N_("Packs"),
     N_("Saves"),   N_("System"), N_("Extras"),   N_("Search"),   N_("Presets")};
 // What each is for, in the description beside the list (drawPreview).
 const char* const listLines[SECTION_COUNT] = {
@@ -491,7 +491,7 @@ void runStep(Step& s) {
             if (i == GAMEPLAY && named("battles")) category = "Difficulty";
             if (category || SDL_strncasecmp(s.arg, sectionNames[i], strlen(s.arg)) == 0 ||
                 (i == SAVES && (named("states") || named("save states"))) ||
-                (i == LANGUAGE && named("text")) || (i == SYSTEM && named("about"))) {
+                (i == LANGUAGE && (named("text") || named("language & text"))) || (i == SYSTEM && named("about"))) {
                 opt::clearSubmenu(st.section);
                 st.section = i;
                 opt::clearSubmenu(i);

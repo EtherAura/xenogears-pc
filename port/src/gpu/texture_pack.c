@@ -22,6 +22,7 @@
 #include "pack_text.h"
 #include "pngfast.h"
 #include "texture.h"
+#include "pose_key.h"
 #include "texture_beetle_find.h"
 #include "pose_motion.h"
 #include "system/settings.h"
@@ -466,7 +467,7 @@ typedef struct {
     unsigned used;     /* widePoseSerial() at its last draw */
     int state;         /* 0 empty, 1 loaded, 2 missing, 3 queued for a pose loader */
     size_t bytes;
-    SpritePose pose;
+    SpritePose pose, nativeCells;
     PoseJob* job;      /* state 3 */
     PoseFlow* flow[2];
     int motion;        /* 0 unchecked, -1 cut, 1 direct, 2 through a drawing */
@@ -2673,9 +2674,10 @@ const SpritePose* texturePoseGet(uint64_t key) {
 
 /* A walk can lose every redrawn cell for several steps. Keep tracking the
  * actor through those poses using its own native indices. Assemble in the
- * key's reference frame, borrowing each cell for one copy only. The result
- * is for motion only: actual endpoints still draw their original quads. */
-const SpritePose* texturePoseFromCells(const PoseGroup* g) {
+ * key's reference frame, borrowing each cell for one copy only. Filtered
+ * endpoints can also draw the composite. It is never a library hit. */
+const SpritePose* texturePoseFromCells(PoseGroup* g) {
+    g->nativeCells=NULL;
     PoseSlot* s=poseFind(g->key);
     if (!s || s->state!=2 || s->noCells || g->n<1 || g->n>POSE_PARTS || g->ref<0 || g->ref>=g->n) return NULL;
     const PosePart* ref=&g->part[g->ref];
@@ -2683,6 +2685,7 @@ const SpritePose* texturePoseFromCells(const PoseGroup* g) {
     if (!sx || !sy || ref->cell.w<1 || ref->cell.w>256 || ref->cell.h<1 || ref->cell.h>256) return NULL;
     int x[POSE_PARTS], y[POSE_PARTS], dx[POSE_PARTS], dy[POSE_PARTS];
     int left=0, top=0, right=0, bottom=0;
+    int allNative=1;
     uint64_t keys[POSE_PARTS];
     for (int i=0; i<g->n; ++i) {
         const PosePart* part=&g->part[i];
@@ -2700,13 +2703,23 @@ const SpritePose* texturePoseFromCells(const PoseGroup* g) {
         right=SDL_max(right,x[i]+SDL_max(0,dx[i])); bottom=SDL_max(bottom,y[i]+SDL_max(0,dy[i]));
         uint64_t key=textureTexelKey(r);
         keys[i]=key && cellKnown(key) ? key : 0;
+        if (keys[i]) allNative=0;
     }
-    if (s->pose.indices) { s->used=poseNow(); return &s->pose; }
+    if (s->pose.indices) {
+        if (s->nativeCells.indices) g->nativeCells=&s->nativeCells;
+        s->used=poseNow();
+        return &s->pose;
+    }
     int w=right-left, h=bottom-top;
     if (w>MOTION_MAX || h>MOTION_MAX) { s->noCells=1; return NULL; }
     size_t area=(size_t)w*h*MOTION_SCALE*MOTION_SCALE;
-    if (area>1024*1024 || poseBytes+posePendingBytes+area>poseLimit) return NULL;
-    uint8_t* pixels=calloc(area,1);
+    /* A native endpoint keeps one sample per source texel. Treating the
+     * repeated 8x motion indices as a redraw would shrink a bilinear tap
+     * to 1/8 of its normal width. Clear padding gives the silhouette a
+     * transparent neighbour even when the last texel contains ink. */
+    size_t extra=allNative ? (size_t)(w+4)*(h+4) : 0;
+    if (area>1024*1024 || poseBytes+posePendingBytes+area+extra>poseLimit) return NULL;
+    uint8_t* pixels=calloc(area+extra,1);
     if (!pixels) return NULL;
     /* sprite.c prepends each packet to the ordering table. Paint the
      * last submitted part first so the frontmost parts stay in front. */
@@ -2750,15 +2763,45 @@ const SpritePose* texturePoseFromCells(const PoseGroup* g) {
         }
     }
     s->pose=(SpritePose){w,h,MOTION_SCALE,{left,right,left},{top,top,bottom},pixels,newRevision(),commonPal,commonPalSize};
-    s->bytes+=area; poseBytes+=area;
+    if (extra) {
+        uint8_t* native=pixels+area;
+        for (int y=0;y<h;++y)
+            for (int x=0;x<w;++x)
+                native[(y+2)*(w+4)+x+2]=pixels[(y*w*MOTION_SCALE+x)*MOTION_SCALE];
+        s->nativeCells=(SpritePose){w+4,h+4,1,{left-2,right+2,left-2},{top-2,top-2,bottom+2},native,newRevision(),NULL,0};
+        g->nativeCells=&s->nativeCells;
+    }
+    s->bytes+=area+extra; poseBytes+=area+extra;
     if (poseBytes>posePeak) posePeak=poseBytes;
     s->used=poseNow();
     return &s->pose;
 }
 
-/* texturePoseGet has already looked up the transition. Its slot owns
- * the samples even on a cached miss. No generated image masquerades as
- * an authored drawing and no pointers to the other slots are retained. */
+static int motionDrawing(const SpritePose* p, const SpritePose* end) {
+    return p && motionCel(p) && (p->a[1]<p->a[0])==(end->a[1]<end->a[0]) &&
+           (p->b[2]<p->b[0])==(end->b[2]<end->b[0]);
+}
+
+/* The three drawings live in the destination's reference frame. Never
+ * synthesize flow across a change of view, including a mirror flip. */
+const SpritePose* texturePoseTurn(uint64_t from, uint64_t to, unsigned phase) {
+    if (phase >= 3 || !from || !to || from == to) return NULL;
+    uint64_t mid = spritePoseTween(from, to);
+    /* Avoid filesystem probes on ordinary turns in indexed packs. */
+    if (spritePoseCount && !poseSamePart(mid, to)) return NULL;
+    const SpritePose* dest = texturePoseGet(to);
+    if (!dest || !motionCel(dest)) return NULL;
+    const SpritePose* m = texturePoseGet(mid);
+    if (!motionDrawing(m, dest)) return NULL;
+    const SpritePose* q1 = texturePoseGet(spritePoseTween(from, mid));
+    if (!motionDrawing(q1, dest)) return NULL;
+    const SpritePose* q3 = texturePoseGet(spritePoseTween(mid, to));
+    if (!motionDrawing(q3, dest)) return NULL;
+    return phase == 0 ? q1 : phase == 1 ? m : q3;
+}
+
+/* Each in-between owns the two flows on either side of it. A missing
+ * midpoint can own a direct flow. Never retain pointers to other slots. */
 const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
                                   float* startWeight) {
     PoseSlot* s=poseFind(tween);
@@ -2775,20 +2818,36 @@ const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, un
             if (!motionRelated(a,b)) return NULL;
         }
         int authored=s->state==1 && !motionRepeated(mid,b);
-        if (authored && (!motionCel(mid) || (mid->a[1]<mid->a[0])!=(b->a[1]<b->a[0]) ||
-                         (mid->b[2]<mid->b[0])!=(b->b[2]<b->b[0]))) return NULL;
+        if (authored && !motionDrawing(mid,b)) return NULL;
         s->motion=authored?2:1;
     }
     s->used=poseNow();
-    int leg=0;
-    if (s->motion==2) {
+    int leg=0, section=-1;
+    if (s->motion==2 && ticks>=4) {
+        /* Loading an optional drawing can evict a previous pose. Hold
+         * both endpoints through the lookups and any flow allocation. */
+        prev->used=dest->used=s->used;
+        uint64_t first=spritePoseTween(from,tween), last=spritePoseTween(tween,to);
+        const SpritePose* q1=texturePoseGet(first);
+        const SpritePose* q3=q1?texturePoseGet(last):NULL;
+        if (motionDrawing(q1,b) && motionDrawing(q3,b)) {
+            const SpritePose* path[]={a,q1,mid,q3,b};
+            section=4*step/ticks;
+            step=4*step%ticks;
+            if (!step) { *startWeight=0; return path[section]; }
+            a=path[section]; b=path[section+1];
+            s=poseFind(section<2?first:last);
+            leg=section%2;
+        }
+    }
+    if (section<0 && s->motion==2) {
         unsigned half=(ticks+1)/2;
         if (step==half) { *startWeight=0; return mid; }
         if (step<half) { b=mid; ticks=half; }
         else { leg=1; a=mid; step-=half; ticks-=half; }
     }
     float t=(float)step/ticks;
-    *startWeight=leg?0:1-t;
+    *startWeight=(section>0 || leg)?0:1-t;
     PoseFlow* flow=s->flow[leg];
     if (flow) for (PosePhase* f=flow->phases; f; f=f->next)
         if (f->step*ticks==step*f->ticks) return &f->pose;
@@ -2809,12 +2868,16 @@ const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, un
     }
     const SpritePose* src = t<0.5f?a:b;
     motionDraw(f->pixels,w,h,flow->grid,src,t);
-    /* The middle drawing already names its foot in B's frame. The caller
+    /* The authored drawings name their feet in B's frame. The caller
      * supplies A's travel separately for each actor and facing. */
     const SpritePose* end=&dest->pose;
     float sx=end->a[1]<end->a[0]?-1:1, sy=end->b[2]<end->b[0]?-1:1;
     float x=(end->a[0]+end->a[1])*0.5f, y=end->b[2];
-    if (s->motion==2) {
+    if (section>=0) {
+        const SpritePose* left=section?a:end;
+        x=(1-t)*(left->a[0]+left->a[1])*0.5f+t*(b->a[0]+b->a[1])*0.5f;
+        y=(1-t)*left->b[2]+t*b->b[2];
+    } else if (s->motion==2) {
         float weight=leg?1-t:t;
         x+=weight*((mid->a[0]+mid->a[1])*0.5f-x);
         y+=weight*(mid->b[2]-y);

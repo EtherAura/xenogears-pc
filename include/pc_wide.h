@@ -262,8 +262,9 @@ void pcSpritePosePart(const void* actor, void* prim, const void* v0, const void*
                       unsigned tpage, unsigned clut, int u, int v, int w, int h);
 /* The same part's vertices 0, 1 and 2 in sprite space, before projection
  * (exact integers): the pose is named from these, so a frame whose
- * projections the GTE precision table no longer holds still finds it. */
-void pcSpritePoseSpace(void* prim, int x0, int y0, int x1, int y1, int x2, int y2);
+ * projections the GTE precision table no longer holds still finds it.
+ * view has the facing index in bits 0..2 and the mirror flag in bit 3. */
+void pcSpritePoseSpace(void* prim, unsigned view, int x0, int y0, int x1, int y1, int x2, int y2);
 void pcTextureClassDefault(void* prim, int kind);
 /* HUD/menu submitter: tag an unclassified packet HUD, then AddPrim. */
 void pcTextureHudPrim(void* ot, void* prim);

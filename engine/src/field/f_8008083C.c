@@ -637,13 +637,12 @@ void pcFieldPreviewRestore(void) {
     fieldSceneState.m10C_camera2Tan = pcPreviewTans[1];
     cameraDeltaTan = pcPreviewTans[2];
 }
-/* A party member following the leader takes its trail point whole each native
- * frame; a frame between (the next native frame's first part) puts it only the
- * part of the way the frame has reached from where the tick left it (it jumped
- * a whole step on the frame between and held on the tick). */
+/* Followers take a whole trail point. Grounded walkers can also have a
+ * whole step here, after the walk mesh and actor collisions resolved it.
+ * Show only the fraction reached since the last native tick. */
 s32 pcFieldSubFrames(void);
 s32 pcFieldSubIndex(void);
-static void pcFieldPreviewFollower(s32 index, sFieldEntity* e, sFieldScriptEntity* se, SpriteActorCore* sp) {
+static void pcFieldPreviewPosition(s32 index, sFieldEntity* e, sFieldScriptEntity* se, SpriteActorCore* sp) {
     s32 n = pcFieldSubFrames();
     s32 k = pcFieldSubIndex();
     s32 c;
@@ -651,7 +650,7 @@ static void pcFieldPreviewFollower(s32 index, sFieldEntity* e, sFieldScriptEntit
     for (c = 0; c < 3; c++) {
         s32 from = (&pcPreviewActors[index].script.m20_position.vx)[c];
         s32 to = (&se->m20_position.vx)[c];
-        s32 at = from + (s32)(((long long)(to - from) * k) / n);
+        s32 at = from + (s32)((((long long)to - from) * k) / n);
         (&se->m20_position.vx)[c] = at;
         (&sp->m0_position.vx)[c] = at;
         e->mC_matrix.t[c] = at >> 16;
@@ -667,8 +666,13 @@ void pcFieldPreviewSettle(void) {
     pcFieldNativeFrameEnd();
 }
 
+static void pcFieldMove(s32 index, sFieldEntity* pEntity, sFieldScriptEntity* pScript, u8* stride);
+
 void updateScriptAndMoveEntities(void) {
     s32 i;
+    u8 stride[PC_PREVIEW_ACTORS] = {0};
+    s32 preview = pcPreviewValid && pcFieldOffTick() && pcFieldSubFrames() == 2 &&
+                  g_totalActors == pcPreviewCount && D_800AFB10 == pcPreviewArray;
     sFieldEntity* pEntity;
     sFieldScriptEntity* pScript;
 
@@ -711,7 +715,8 @@ void updateScriptAndMoveEntities(void) {
                 if (!culled) {
                     pScript->m14_currentTriangleFlag = getWalkmeshTriangleFlag(pScript);
                     updateEntityEventCode2(i, pEntity, pScript);
-                    updateEntityEventCode3(i, pEntity, pScript);
+                    if (preview) pcFieldMove(i, pEntity, pScript, &stride[i]);
+                    else updateEntityEventCode3(i, pEntity, pScript);
                 }
             } else if ((pScript->m4_flags & 0x1000000) && !(pScript->m0_fieldScriptFlags & 0x10000)) {
                 if (pScript->mE8_currentAnimationId != pScript->mEA_forcedAnimation) {
@@ -750,6 +755,13 @@ void updateScriptAndMoveEntities(void) {
             }
         }
     }
+    if (preview) {
+        for (i = 0; i < pcPreviewCount; i++) {
+            if (!stride[i]) continue;
+            pEntity = &D_800AFB10[i];
+            pcFieldPreviewPosition(i, pEntity, pEntity->m4C_scriptEntity, pEntity->m4_pVramSpriteSheet);
+        }
+    }
     if (fieldDebugDisable == 0) {
         logFieldRenderingEvent("MOV CHECK2");
     }
@@ -768,7 +780,6 @@ void updateScriptAndMoveEntities(void) {
  * g_playerControlledActor (mE8, the player actor) and D_800B234E (m1CA) are read through
  * the FieldBss_800B2184 aggregate (the first test then loads &m1CA into a
  * register like retail); partyToFollowStructMapping stays a plain symbol. */
-static void pcFieldPreviewFollower(s32 index, sFieldEntity* e, sFieldScriptEntity* se, SpriteActorCore* sp);
 void updatePartyFollowLeader(void) {
     s32 i;
     sFieldEntity* e;
@@ -894,7 +905,7 @@ void updatePartyFollowLeader(void) {
         pScript->m20_position.vx = pSprite->m0_position.vx = pEntity->mC_matrix.t[0] << 16;
         pScript->m20_position.vy = pSprite->m0_position.vy = pEntity->mC_matrix.t[1] << 16;
         pScript->m20_position.vz = pSprite->m0_position.vz = pEntity->mC_matrix.t[2] << 16;
-        pcFieldPreviewFollower((s32)(pEntity - D_800AFB10), pEntity, pScript, pSprite); /* Enhanced (xg-hbc.19.3) */
+        pcFieldPreviewPosition((s32)(pEntity - D_800AFB10), pEntity, pScript, pSprite); /* Enhanced (xg-hbc.19.3) */
         pSprite->m84_maxY = followDataTable[partyToFollowStructMapping[partyPosition]].m10_maxY;
         pScript->m104_rotation = pScript->m106_currentRotation = followDataTable[partyToFollowStructMapping[partyPosition]].m14_rotation;
         partyToFollowStructMapping[partyPosition] = (partyToFollowStructMapping[partyPosition] - 1) & 0x1F;
@@ -1219,6 +1230,10 @@ u32 pcSlideEdgeStack[4] = { 0x800A17E8, 1, 0x17E, 0x801E86A8 };
 u32 pcSlideEdgeStack[4] = { 0x800A2258, 1, 0x17E, 0x801E86A8 };
 #endif
 void updateEntityEventCode3(s32 index, sFieldEntity* pEntity, sFieldScriptEntity* pScript) {
+    pcFieldMove(index, pEntity, pScript, NULL);
+}
+
+static void pcFieldMove(s32 index, sFieldEntity* pEntity, sFieldScriptEntity* pScript, u8* stride) {
     VECTOR step;
     SVECTOR buf[2];
     SpriteActorCore* pSprite;
@@ -1264,7 +1279,23 @@ void updateEntityEventCode3(s32 index, sFieldEntity* pEntity, sFieldScriptEntity
     frozen = rotation & 0x8000;
     if (!frozen || moveMask || (pScript->m0_fieldScriptFlags & 0x40800)) {
         if (!(rotation & 0x8000)) {
+            /* A half stride can climb a ledge or enter a corner that the
+             * full stride rejects. This flickers on every other picture.
+             * In a two-vblank room resolve an ordinary grounded walk at
+             * its native speed, then halve the accepted displacement.
+             * Keep jumps, moving platforms, Gears and external impulses
+             * on their own time scales. The tick restores the snapshot. */
+            s32 scale = pSprite->mAC_x7_timeScale;
+            if (stride && (pEntity->m58_flags & 0x40) &&
+                !(pScript->m4_flags & 0x82000) && !(pScript->m0_fieldScriptFlags & 0x41800) &&
+                pScript->m74_touchedActor == 0xFF && !pScript->m40_externalStep.vx &&
+                !pScript->m40_externalStep.vy && !pScript->m40_externalStep.vz &&
+                scale > 0 && scale == 2 * (u16)pScript->m76_timeScale) {
+                pSprite->mAC_x7_timeScale = scale / 2;
+                *stride = 1;
+            }
             updateEntityEventCode3Sub1(pSprite, (s16)rotation, pEntity);
+            if (stride && *stride) pSprite->mAC_x7_timeScale = scale;
             step.vx = pSprite->mC_step.vx;
             step.vy = pSprite->mC_step.vy;
             step.vz = pSprite->mC_step.vz;

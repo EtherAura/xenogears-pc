@@ -125,6 +125,7 @@ XG_FPS_ADDR                       tool      int    redux_examples/fps_hook.lua: 
 XG_FPS_QUIT_AFTER                 tool      int    redux_examples/fps_hook.lua: quit after this many seconds
 XG_FPS_WINDOW                     tool      int    redux_examples/fps_hook.lua: the averaging window
 XG_FREECAM                        developer text   pitch,zoom[,turn]: the free camera on whatever the setting, starting there (tests)
+XG_FREECAM_EASE_TURN              developer flag   ease the field free camera through a reversal of the turn direction
 XG_FREECAM_FADE                   developer flag   the free camera's fade back to the game's (on unless 0)
 XG_FREECAM_FIXED                  developer flag   the free camera in fixed-camera rooms (on unless 0)
 XG_FREECAM_LIMITS                 developer flag   the free camera's per-room pitch limits

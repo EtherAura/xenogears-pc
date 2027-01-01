@@ -19,7 +19,7 @@ See also [Perfect Works Build](#perfect-works-build).
    it found or **Another translation...** to enter paths. **Advanced**
    setup also offers **Movie language** and subtitles. In the US game,
    add your Japanese discs to see **Battle voices**.
-3. To change languages during play, open **F1 → Language & text → Language**.
+3. To change languages during play, open **F1 → Language**.
    **Game text language** lists the disc language, the other release if
    found, saved images and installed text packs. **Interface language**
    changes F1 and Extras.
@@ -29,7 +29,7 @@ the selected folder to use the other language or Japanese audio.
 With both Disc 1 images present the app normally starts the US game.
 
 To register a translation later, switch to **Advanced** under **F1 → System
-→ This menu → Settings mode**. Open **F1 → Language & text → Translation
+→ This menu → Settings mode**. Open **F1 → Language → Translation
 sources → Text images**, enter the paths and a name, then choose
 **Remember these images**. You can save several pairs, or just one disc.
 Choose the saved name under **Game text language**.
@@ -126,7 +126,7 @@ tests used the Original engine on Linux x86-64.
 
 ## Two languages at once
 
-Open **F1 → Language & text → Language** and choose **Second language**
+Open **F1 → Language** and choose **Second language**
 under **Game text language**. It starts off. Choose your game disc’s
 language, the other release’s disc image, a text pack or a patched pair saved under **Text
 images**. The game and the second language share one pair of text images,
@@ -217,7 +217,7 @@ the Perfect Works discs' folder, the folder above it or a folder beside theirs.
 <a id="names"></a>
 ## Names
 
-Open **F1 → Language & text → Names**. Under **Party members**, choose a
+Open **F1 → Language → Names**. Under **Party members**, choose a
 spelling for any of the nine playable characters. For example, if you started
 on a US disc and switched the text to Japanese, choose **Japanese (フェイ)** for
 Fei to see his name in Japanese. You can keep playing from the same save. The
@@ -257,7 +257,7 @@ disc.** A US patch’s movies won’t play over a Japanese game.
 | Chinese · 737 J2C 1.21 | None: the movies are the discs' own. |
 | Russian · RGR Studio, Megera's edition | None: the movies are the discs' own. [RGdb's entry](https://rgdb.info/base/rus-01632) |
 
-**F1 → Language & text → Subtitles** lists every saved
+**F1 → Language → Subtitles** lists every saved
 translation whose movies have subtitles, marked **(in the picture)**. Choose
 one to watch its movies with another game text language, or **Off** for the
 original movies. A separate subtitle track plays over the original movies,

@@ -8,8 +8,9 @@
  * so 30 Hz and 60 Hz float steps agree bit-for-bit). Integrate the same
  * filter over all the vblanks in a frame: at 30 Hz a frame travels as far
  * as two at 60 Hz, even on a tap. The weights sum to one, so neither
- * steady speed nor a tap's total travel changes. Reverse immediately
- * instead of drifting the wrong way. */
+ * steady speed nor a tap's total travel changes. By default an opposite
+ * input cancels the tail. For an eased turn keep both signs in the same
+ * filter so velocity passes through zero without a one-frame stop. */
 enum { CAMERA_MOTION_TAPS = 12, CAMERA_MOTION_SUM = 512 };
 
 typedef struct {
@@ -26,7 +27,7 @@ static inline void cameraResetInput(int* waitNeutral, int recenter, float* turn,
     }
 }
 
-static inline float cameraAxis(float prev[CAMERA_MOTION_TAPS], float input, int ticks) {
+static inline float cameraAxis(float prev[CAMERA_MOTION_TAPS], float input, int ticks, int easeReverse) {
     static const double weights[CAMERA_MOTION_TAPS + 1] = {
         4.0, 12.0, 25.0, 42.0, 60.0, 74.0, 78.0, 74.0, 60.0, 42.0, 25.0, 12.0, 4.0
     };
@@ -34,7 +35,7 @@ static inline float cameraAxis(float prev[CAMERA_MOTION_TAPS], float input, int 
     if (!isfinite(input)) input = 0;
     double history = 0;
     for (int j = 0; j < CAMERA_MOTION_TAPS; j++) history += prev[j];
-    if (input * history < 0) {
+    if (!easeReverse && input * history < 0) {
         for (int j = 0; j < CAMERA_MOTION_TAPS; j++) prev[j] = 0;
     }
     double sum = 0;
@@ -47,10 +48,14 @@ static inline float cameraAxis(float prev[CAMERA_MOTION_TAPS], float input, int 
     return (float)(sum / ((double)CAMERA_MOTION_SUM * ticks));
 }
 
+static inline void cameraSmoothAxes(CameraMotion* motion, int ticks, float* turn, float* tilt, float* zoom, int easeTurn) {
+    *turn = cameraAxis(motion->turn, *turn, ticks, easeTurn);
+    *tilt = cameraAxis(motion->tilt, *tilt, ticks, 0);
+    *zoom = cameraAxis(motion->zoom, *zoom, ticks, 0);
+}
+
 static inline void cameraSmooth(CameraMotion* motion, int ticks, float* turn, float* tilt, float* zoom) {
-    *turn = cameraAxis(motion->turn, *turn, ticks);
-    *tilt = cameraAxis(motion->tilt, *tilt, ticks);
-    *zoom = cameraAxis(motion->zoom, *zoom, ticks);
+    cameraSmoothAxes(motion, ticks, turn, tilt, zoom, 0);
 }
 
 #endif

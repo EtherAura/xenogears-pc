@@ -46,7 +46,7 @@ static void quarterPoses(void) {
             int w = pass == 2 && i >= 4 ? -4 : 4;
             OTag packet = 0;
             pcSpritePosePart(&actor, &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
-            pcSpritePoseSpace(&packet, x, y, x + w, y, x, y + 4);
+            pcSpritePoseSpace(&packet, 0, x, y, x + w, y, x, y + 4);
             PoseGroup* g = widePoseGroup(1);
             const SpritePose* shown = spritePoseTimed(g, i < 4 ? 1 : 2, i < 4 ? &a : &b, pass != 3);
             if (i >= 4) {
@@ -59,13 +59,48 @@ static void quarterPoses(void) {
             if (i == 5) {
                 wideHold(1); gp0Hold(1);
                 pcSpritePosePart(&actor, &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
-                pcSpritePoseSpace(&packet, x, y, x + w, y, x, y + 4);
+                pcSpritePoseSpace(&packet, 0, x, y, x + w, y, x, y + 4);
                 EXPECT(spritePoseTimed(widePoseGroup(1), 2, &b, pass != 3) == shown);
                 widePacketsDone();
             }
         }
     }
     gpuSteps = gpuTween = NULL;
+}
+
+/* Walks stay on their own view. Only a complete authored turn joins
+ * views, including after a long idle and through a horizontal mirror. */
+static void turnPoses(void) {
+    static const SpritePose poses[2] = {{.revision=1}, {.revision=2}};
+    static const SpritePose frames[3] = {{.revision=3}, {.revision=4}, {.revision=5}};
+    static int actors[7];
+    hostileChanged = "authored facing changes";
+    for (int pass = 0; pass < 7; pass++) {
+        gpuTurn = pass == 3 ? NULL : frames;
+        int hold = pass == 0 ? 16 : 56;
+        for (int i = 0; i < hold + 6; i++) {
+            int dest = i >= hold, age = i - hold;
+            int mirror = pass == 1 ? !dest : pass == 2 && dest;
+            int scene = pass == 4 ? 0 : pass == 5 && dest ? PC_WIDE_BATTLE : PC_WIDE_FIELD;
+            OTag packet = 0;
+            pcSpritePosePart(&actors[pass], &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
+            pcSpritePoseSpace(&packet, (dest ? 2 : 1) | (mirror << 3), 2, 0, mirror ? -2 : 6, 0, 2, 4);
+            PoseGroup* g = widePoseGroup(1);
+            if (pass != 6 || i != hold - 1) {
+                const SpritePose* shown = spritePoseTimed(g, dest + 1, &poses[dest], scene);
+                int active = pass < 3 && dest && age < 3;
+                EXPECT(shown == (active ? &frames[age] : &poses[dest]));
+                EXPECT(g->turnMirror == (active && pass == 1));
+                if (g->turnMirror) {
+                    PoseFrame f = {10, 11, 2, 1, 0, 2};
+                    poseMirrorTurn(&g->part[0], &f);
+                    EXPECT(f.ox == 2 && f.oy == 7 && f.ax == -2 && f.ay == -1);
+                }
+            }
+            widePacketsDone();
+        }
+    }
+    gpuTurn = NULL;
 }
 
 static int smoothScene;
@@ -95,7 +130,7 @@ static void scenePoses(void) {
                 OTag packet = 0;
                 int next = i >= ticks, x = next ? 4 : 0;
                 pcSpritePosePart(&actors[ticks], &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
-                pcSpritePoseSpace(&packet, x, 0, x + 4, 0, x, 4);
+                pcSpritePoseSpace(&packet, 0, x, 0, x + 4, 0, x, 4);
                 PoseGroup* g = widePoseGroup(1);
                 const SpritePose* shown = spritePoseTimed(g, next ? 2 : 1, next ? &b : &a, poseMotionScene());
                 int moving = next && ticks <= POSE_MOTION_TICKS && i + 1 < ticks * 2;
@@ -115,7 +150,7 @@ static void scenePoses(void) {
             OTag packet = 0;
             int y = i < ticks ? 0 : shift;
             pcSpritePosePart(&jumpers[j], &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
-            pcSpritePoseSpace(&packet, 0, y, 4, y, 0, y+4);
+            pcSpritePoseSpace(&packet, 0, 0, y, 4, y, 0, y+4);
             PoseGroup* g = widePoseGroup(1);
             const SpritePose* shown = spritePoseTimed(g, y ? 2 : 1, y ? &end : &a, poseMotionScene());
             int moving = j == 0 && y && i+1 < 2*ticks;
@@ -130,7 +165,7 @@ static void scenePoses(void) {
     for (int i = 0; i < 18; ++i) {
         OTag packet = 0;
         pcSpritePosePart(&walker, &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
-        pcSpritePoseSpace(&packet, 0, 0, 4, 0, 0, 4);
+        pcSpritePoseSpace(&packet, 0, 0, 0, 4, 0, 0, 4);
         int second = i % 9 >= 6;
         const SpritePose* shown = spritePoseTimed(widePoseGroup(1), second ? 2 : 1, second ? &b : &a, poseMotionScene());
         if (i >= 15) EXPECT(shown == (i == 17 ? &b : &frames[i - 15]));
@@ -244,6 +279,7 @@ static void run(void) {
 int main(void) {
     heldPoses();
     quarterPoses();
+    turnPoses();
     scenePoses();
     hostileMemory(gpuPackets, sizeof gpuPackets);
     hostileMemory(gpuPixels, sizeof gpuPixels);

@@ -44,7 +44,7 @@ void pcTextureClass(void* prim, int kind) {}
 void pcSceneFigure(int x, int y, int z) {}
 void pcSpritePosePart(const void* actor, void* prim, const void* v0, const void* v1, const void* v2,
                       unsigned tpage, unsigned clut, int u, int v, int w, int h) {}
-void pcSpritePoseSpace(void* prim, int x0, int y0, int x1, int y1, int x2, int y2) {}
+void pcSpritePoseSpace(void* prim, unsigned view, int x0, int y0, int x1, int y1, int x2, int y2) {}
 
 static void draw(int bits) {
     static POLY_FT4 prim[3];

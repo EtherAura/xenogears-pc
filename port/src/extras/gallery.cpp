@@ -603,8 +603,8 @@ std::string clock(int frames) {
     return buf;
 }
 
-// The movies' subtitles, as the game's cutscenes show them (F1 > Language &
-// text > Subtitles): the settings' track and sound level until
+// The movies' subtitles, as the game's cutscenes show them (F1 > Language >
+// Subtitles): the settings' track and sound level until
 // one is chosen here, then that one for this session (as a viewer's Stock /
 // Enhanced), never written to settings.ini. Song lyrics and the invented
 // language follow the settings.

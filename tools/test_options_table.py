@@ -6199,7 +6199,7 @@ SIMPLE_LEFT_OUT = {
     ("", "Right stick dead zone", "camera_stick_deadzone"), ("", "Dark mode", "menu_dark"),
     ("", "Menu translation files", ""), ("", "Settings file", ""),
 }
-SETTINGS_SECTIONS = {"Display", "Audio", "Controls", "Gameplay", "Language & text", "Packs", "System", "Presets"}
+SETTINGS_SECTIONS = {"Display", "Audio", "Controls", "Gameplay", "Language", "Packs", "System", "Presets"}
 BINDINGS_CHECK = "Controls > Button bindings once, both keys, the gamepad's box and one Default keys, no capture, reset, bind or INI change"
 
 

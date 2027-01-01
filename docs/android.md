@@ -114,7 +114,7 @@ In the Enhanced engine, drag on the picture to turn the camera and try
 ready-made looks and picture effects. Pictures go to the gallery.
 Photo mode and Second language are unavailable during online play.
 
-Set a **Second language** under **F1 → Language & text → Language** to show
+Set a **Second language** under **F1 → Language** to show
 an **A/ア** button on the right edge of the touch pad (between **R1** and
 **Circle**) for supported dialogue in rooms and battles and for place names on the
 world map.

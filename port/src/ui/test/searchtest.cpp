@@ -4968,9 +4968,13 @@ void checkTitleHeadings() {
             text = page(SEARCH);
             expect(has(text, "Saves > Memory cards") && !has(text, "Memory cards > "),
                    (which + "a result on Memory cards has the page's name once").c_str());
-            snprintf(opt::query, sizeof opt::query, simple ? "interface language" : "rewind_seconds");
+            snprintf(opt::query, sizeof opt::query, "interface language");
             text = page(SEARCH);
-            expect(has(text, simple ? "Language & text > Language" : "Saves > Rewind"),
+            expect(has(text, "| Interface language |") && !has(text, "Language > Language"),
+                   (which + "a result in the group Language has the page's name once").c_str());
+            snprintf(opt::query, sizeof opt::query, simple ? "text speed" : "rewind_seconds");
+            text = page(SEARCH);
+            expect(has(text, simple ? "Language > Text speed and backlog" : "Saves > Rewind"),
                    (which + "a result in another group still names it").c_str());
         }
         opt::opened(false);
@@ -15010,7 +15014,7 @@ void checkHelpEntries() {
     settingsSet("menu_mode", "advanced");
     settingsSetInt("menu_reopen", 0);
     withMenuWindow([](SDL_Window* window) {
-        const char* const names[listEntries] = {"Saves", "Display", "Audio", "Controls", "Gameplay", "Language & text",
+        const char* const names[listEntries] = {"Saves", "Display", "Audio", "Controls", "Gameplay", "Language",
                                                 "Packs", "System", "Extras", "Search", "Presets",
                                                 "Back", "Restart game", "Quit"};
         const SectionList list{{window, {}}};

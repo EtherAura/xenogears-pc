@@ -1,4 +1,4 @@
-/* Chest item messages (Language & text). Recognise the successful pickup in
+/* Chest item messages (F1 > Language). Recognise the successful pickup in
  * the actor's interaction script, independently of room, item and language.
  * The game runs the entire script, including the sound, animation, saved mark
  * and inventory change. Only the instruction opening this window is optional. */

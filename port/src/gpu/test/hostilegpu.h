@@ -428,7 +428,11 @@ uint64_t textureTexelKey(TextureRequest r) { return r.tpage; }
 static uint64_t gpuTweenKey;
 static const SpritePose* gpuTween;
 const SpritePose* texturePoseGet(uint64_t key) { return key == gpuTweenKey ? gpuTween : NULL; }
-const SpritePose* texturePoseFromCells(const PoseGroup* group) { (void)group; return NULL; }
+const SpritePose* texturePoseFromCells(PoseGroup* group) { (void)group; return NULL; }
+static const SpritePose* gpuTurn;
+const SpritePose* texturePoseTurn(uint64_t from, uint64_t to, unsigned phase) {
+    return gpuTurn && from == 1 && to == 2 && phase < 3 ? gpuTurn + phase : NULL;
+}
 static const SpritePose* gpuSteps;
 const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
                                   float* startWeight) {
