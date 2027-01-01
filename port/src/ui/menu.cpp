@@ -2157,7 +2157,7 @@ int paneHeader(const ImRect& pane, float u, float headH, const PaneTitle& t, boo
         titleMaxX = stepX - 8 * u;
     }
     std::string text = t.title;
-    if (t.subTitle != nullptr) {
+    if (t.subTitle != nullptr && strcmp(t.subTitle, t.title) != 0) { // (the same name once: Language's category Language)
         text += std::string(" > ") + t.subTitle;
         if (hx + ImGui::CalcTextSize(text.c_str()).x > titleMaxX) text = t.subTitle;
     }

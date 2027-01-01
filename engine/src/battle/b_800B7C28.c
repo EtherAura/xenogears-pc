@@ -19,6 +19,7 @@
 #include "pollhost.h"
 #include "stack.h"
 #include "gte.h"
+#include "gte_pc.h"
 #include "pc_game.h"
 #include "pc_host.h"
 
@@ -1847,6 +1848,7 @@ void createMechaLoadingTask(s32 arg0) {
 }
 
 /* battle camera init (mode vars, setBattleCameraMode(0)) - Noah initBattle3dRendering part */
+static s32 pcBattleSmoothInit;
 void resetBattleCameraMode(void) {
     battleIR0 = 0x200;
     allEntitiesToFitInView = -1;
@@ -1854,6 +1856,7 @@ void resetBattleCameraMode(void) {
     battleCameraModeInterpolation = 1;
     setBattleCameraMode(0);
     pcBattleCameraReset();
+    pcBattleSmoothInit = 0;
 }
 
 /* look-at matrix from eye/at/up (VectorNormal/OuterProduct12) - Noah lookAtNoDivide-like */
@@ -1904,18 +1907,93 @@ static s32 pcBattle60Defer;       /* the scene waits for the Gears' step */
 static s32 pcBattle60Restore;     /* the rendering matrices are the picture's until the frame ends */
 static SVECTOR pcBattle60Eye;     /* the camera before the step */
 static SVECTOR pcBattle60At;
+static double pcBattle60EyeD[3];  /* double-precision camera before the step */
+static double pcBattle60AtD[3];
+static double pcBattleSmoothEye[3]; /* display-only sub-unit chase filter */
+static double pcBattleSmoothAt[3];
 static MATRIX pcBattle60Matrix;   /* the game's rendering matrices */
 static MATRIX pcBattle60Current;
 SVECTOR pcBattle60DrawnEye;       /* what the frame was drawn from (the oracle's BR line) */
 SVECTOR pcBattle60DrawnAt;
 extern MATRIX currentRenderingMatrix;
 
+static void pcBattleSmoothSync(void) {
+    pcBattleSmoothEye[0] = (double)battleCameraEye.vx;
+    pcBattleSmoothEye[1] = (double)battleCameraEye.vy;
+    pcBattleSmoothEye[2] = (double)battleCameraEye.vz;
+    pcBattleSmoothAt[0] = (double)battleCameraAt.vx;
+    pcBattleSmoothAt[1] = (double)battleCameraAt.vy;
+    pcBattleSmoothAt[2] = (double)battleCameraAt.vz;
+    pcBattleSmoothInit = 1;
+}
+
+static void pcBattleSmoothAdvance(void) {
+    double gameEye[3];
+    double gameAt[3];
+    double tgtEye[3];
+    double tgtAt[3];
+    double gain;
+    s32 k;
+    gameEye[0] = (double)battleCameraEye.vx;
+    gameEye[1] = (double)battleCameraEye.vy;
+    gameEye[2] = (double)battleCameraEye.vz;
+    gameAt[0] = (double)battleCameraAt.vx;
+    gameAt[1] = (double)battleCameraAt.vy;
+    gameAt[2] = (double)battleCameraAt.vz;
+    tgtEye[0] = (double)battleCameraBlock.m4_eyeTarget.vx;
+    tgtEye[1] = (double)battleCameraBlock.m4_eyeTarget.vy;
+    tgtEye[2] = (double)battleCameraBlock.m4_eyeTarget.vz;
+    tgtAt[0] = (double)battleCameraBlock.mC_atTarget.vx;
+    tgtAt[1] = (double)battleCameraBlock.mC_atTarget.vy;
+    tgtAt[2] = (double)battleCameraBlock.mC_atTarget.vz;
+    if (!pcBattleSmoothInit || battleCameraModeInterpolation != 1 || battleIR0 <= 0 || battleIR0 >= 4096) {
+        pcBattleSmoothSync();
+        return;
+    }
+    for (k = 0; k < 3; k++) {
+        double de = gameEye[k] - pcBattleSmoothEye[k];
+        double da = gameAt[k] - pcBattleSmoothAt[k];
+        if (de > 64.0 || de < -64.0 || da > 64.0 || da < -64.0) {
+            pcBattleSmoothSync();
+            return;
+        }
+    }
+    gain = (double)battleIR0 / 4096.0;
+    for (k = 0; k < 3; k++) {
+        double dE = tgtEye[k] - pcBattleSmoothEye[k];
+        double dA = tgtAt[k] - pcBattleSmoothAt[k];
+        pcBattleSmoothEye[k] += dE * gain;
+        pcBattleSmoothAt[k] += dA * gain;
+        /* Settle cleanly onto game integer target on still shots. */
+        if (gameEye[k] == tgtEye[k] && (tgtEye[k] - pcBattleSmoothEye[k]) < 0.015625 &&
+            (tgtEye[k] - pcBattleSmoothEye[k]) > -0.015625)
+            pcBattleSmoothEye[k] = tgtEye[k];
+        if (gameAt[k] == tgtAt[k] && (tgtAt[k] - pcBattleSmoothAt[k]) < 0.015625 &&
+            (tgtAt[k] - pcBattleSmoothAt[k]) > -0.015625)
+            pcBattleSmoothAt[k] = tgtAt[k];
+    }
+}
+
 s32 pcBattle60CameraStep(void); /* b_800A8B0C.c */
 void pcBattle60SceneBegin(void) {
+    s32 k;
     pcBattle60Defer = pcGameplayBattle60() && pcBattle60CameraStep();
     pcBattle60Restore = 0;
     pcBattle60Eye = battleCameraEye;
     pcBattle60At = battleCameraAt;
+    if (pcBattleSmoothInit) {
+        for (k = 0; k < 3; k++) {
+            pcBattle60EyeD[k] = pcBattleSmoothEye[k];
+            pcBattle60AtD[k] = pcBattleSmoothAt[k];
+        }
+    } else {
+        pcBattle60EyeD[0] = (double)battleCameraEye.vx;
+        pcBattle60EyeD[1] = (double)battleCameraEye.vy;
+        pcBattle60EyeD[2] = (double)battleCameraEye.vz;
+        pcBattle60AtD[0] = (double)battleCameraAt.vx;
+        pcBattle60AtD[1] = (double)battleCameraAt.vy;
+        pcBattle60AtD[2] = (double)battleCameraAt.vz;
+    }
     pcBattle60DrawnEye = battleCameraEye;
     pcBattle60DrawnAt = battleCameraAt;
 }
@@ -1924,13 +2002,21 @@ static s16 pcBattle60Mid(s16 a, s16 b) {
     if (d > 0x800 || d < -0x800) return b; /* a cut: drawn where it is */
     return (s16)(a + d / 2);
 }
+static double pcBattle60MidD(double a, double b) {
+    double d = b - a;
+    if (d > 2048.0 || d < -2048.0) return b;
+    return 0.5 * (a + b);
+}
 
 /* Draw from copies: the camera and its targets still belong to the game's
  * scripts. On a deferred frame the game's matrix here is the halfway view
  * and battleRender has already set currentRenderingMatrix. */
-static void pcBattleDrawScene(SVECTOR eye, SVECTOR at) {
+static void pcBattleDrawScene(SVECTOR eye, SVECTOR at, const double eyeD[3], const double atD[3]) {
     MATRIX* m = &battleCameraBlock.m20_renderingMatrix;
     SVECTOR view, target;
+    double viewD[3] = {eyeD[0], eyeD[1], eyeD[2]};
+    double targetD[3] = {atD[0], atD[1], atD[2]};
+    double viewOff[3];
 
     if (pcBattleCameraView(&eye, &at, &view, &target)) {
         pcBattleCameraKeep(m);
@@ -1944,6 +2030,13 @@ static void pcBattleDrawScene(SVECTOR eye, SVECTOR at) {
         at = target;
         currentRenderingMatrix = *m;
     }
+    pcBattleCameraViewPrecise(eyeD, atD, viewD, targetD);
+    if (gtePrecisionEnabled() &&
+        pcBattleViewOffset(viewOff, m, viewD, targetD, &battleCameraUp, &battleSceneRenderingMatrixOffset)) {
+        gtePrecisionViewOffset(viewOff);
+    } else {
+        gtePrecisionViewOffset(NULL);
+    }
     pcBattle60DrawnEye = eye;
     pcBattle60DrawnAt = at;
     if (renderBattleSceneDisabled == 0) {
@@ -1955,6 +2048,8 @@ static void pcBattleDrawScene(SVECTOR eye, SVECTOR at) {
 void pcBattle60SceneAfterStep(void) {
     SVECTOR eye;
     SVECTOR at;
+    double eyeD[3], atD[3];
+    s32 k;
 
     if (!pcBattle60Defer) return;
     pcBattle60Defer = 0;
@@ -1962,6 +2057,12 @@ void pcBattle60SceneAfterStep(void) {
     at = battleCameraAt;
     if (eye.vx != pcBattle60Eye.vx || eye.vy != pcBattle60Eye.vy || eye.vz != pcBattle60Eye.vz ||
         at.vx != pcBattle60At.vx || at.vy != pcBattle60At.vy || at.vz != pcBattle60At.vz) {
+        eyeD[0] = pcBattle60MidD(pcBattle60EyeD[0], (double)eye.vx);
+        eyeD[1] = pcBattle60MidD(pcBattle60EyeD[1], (double)eye.vy);
+        eyeD[2] = pcBattle60MidD(pcBattle60EyeD[2], (double)eye.vz);
+        atD[0] = pcBattle60MidD(pcBattle60AtD[0], (double)at.vx);
+        atD[1] = pcBattle60MidD(pcBattle60AtD[1], (double)at.vy);
+        atD[2] = pcBattle60MidD(pcBattle60AtD[2], (double)at.vz);
         eye.vx = pcBattle60Mid(pcBattle60Eye.vx, eye.vx);
         eye.vy = pcBattle60Mid(pcBattle60Eye.vy, eye.vy);
         eye.vz = pcBattle60Mid(pcBattle60Eye.vz, eye.vz);
@@ -1981,12 +2082,17 @@ void pcBattle60SceneAfterStep(void) {
     } else {
         eye = pcBattle60Eye;
         at = pcBattle60At;
+        for (k = 0; k < 3; k++) {
+            eyeD[k] = pcBattle60EyeD[k];
+            atD[k] = pcBattle60AtD[k];
+        }
     }
-    pcBattleDrawScene(eye, at);
+    pcBattleDrawScene(eye, at, eyeD, atD);
 }
 /* Once the frame is drawn: the game's rendering matrices back. */
 void pcBattle60SceneEnd(void) {
     pcBattle60Defer = 0;
+    gtePrecisionViewOffset(NULL);
     if (pcBattle60Restore) {
         battleCameraBlock.m20_renderingMatrix = pcBattle60Matrix;
         currentRenderingMatrix = pcBattle60Current;
@@ -2005,7 +2111,7 @@ void renderBattleScene(void) {
     cam->m20_renderingMatrix.t[1] += battleSceneRenderingMatrixOffset.vy;
     cam->m20_renderingMatrix.t[2] += battleSceneRenderingMatrixOffset.vz;
     if (!pcBattle60Defer) {
-        pcBattleDrawScene(battleCameraEye, battleCameraAt);
+        pcBattleDrawScene(battleCameraEye, battleCameraAt, pcBattle60EyeD, pcBattle60AtD);
     }
 }
 
@@ -2118,6 +2224,7 @@ void updateBattleCamera(void) {
         }
 #endif
     }
+    pcBattleSmoothAdvance();
     {
         /* unused0-2 only reserve retail's frame slots (temp40 at sp+0x40,
          * squareVector at sp+0x60; sp+0x10 is reused from the blocks above) */

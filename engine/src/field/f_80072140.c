@@ -872,6 +872,175 @@ static s32 pcFieldDrawPrecise; /* this frame draws a precise view (updateAndRend
 static MATRIX pcDrawView;       /* that view, before setProjectionMatrixForField composes it */
 static double pcDrawExactT[3];  /* the drawn view's exact translation (pcFieldLookAtPrecise) */
 static double pcDrawOffset[3];  /* what the composed matrices' translation lacks of it (gtePrecisionViewOffset) */
+/* Display-only smoothing for the follow camera's dead-zone boundary (pcFieldCamAxis)
+ * and fractional DIP/Scale/SCRZ eye curves; never modifies fieldSceneState. */
+static double pcDrawDeadOff[6];
+static double pcDrawDeadVel[6];
+static s32 pcDrawPrevRaw[6];
+static s32 pcDrawSmoothInit;
+static double pcDrawParamOff[3];
+static s32 pcDrawParamActive;
+static double pcFieldAngleSinF(double ang) {
+    s32 a0 = (s32)ang;
+    double f;
+    if (ang < (double)a0) a0--;
+    f = ang - (double)a0;
+    return (double)getAngleSin(a0) + ((double)getAngleSin(a0 + 1) - (double)getAngleSin(a0)) * f;
+}
+static double pcFieldAngleCosF(double ang) {
+    s32 a0 = (s32)ang;
+    double f;
+    if (ang < (double)a0) a0--;
+    f = ang - (double)a0;
+    return (double)getAngleCos(a0) + ((double)getAngleCos(a0 + 1) - (double)getAngleCos(a0)) * f;
+}
+static s32 pcFieldAddClamped(s32 base, double delta) {
+    double v = (double)base + delta;
+    if (v > 2147483647.0) return 2147483647;
+    if (v < -2147483648.0) return -2147483647 - 1;
+    return (s32)(v >= 0.0 ? v + 0.5 : v - 0.5);
+}
+static void pcFieldDrawSmoothReset(void) {
+    s32 k;
+    for (k = 0; k < 6; k++) {
+        pcDrawDeadOff[k] = 0.0;
+        pcDrawDeadVel[k] = 0.0;
+        pcDrawPrevRaw[k] = 0;
+    }
+    pcDrawSmoothInit = 0;
+    for (k = 0; k < 3; k++) pcDrawParamOff[k] = 0.0;
+    pcDrawParamActive = 0;
+}
+static void pcFieldDrawSmoothApply(VECTOR* eye, VECTOR* at) {
+    s32 n = pcFieldSubFrames();
+    s32 mode = fieldSceneState.mB4_cameraInterpolationMode;
+    s32 k;
+    if (n <= 1 || pcFieldFrameIndex <= 1 || g_updateAllEntitiesSub2Var0 != 0 ||
+        fieldSceneState.m1A8_cameraShakeEnabled != 0 || (mode != 0 && mode != 2)) {
+        pcFieldDrawSmoothReset();
+        return;
+    }
+    {
+        s32 raw[6];
+        s32 tgt[6];
+        int freeOn = pcFreeCameraActive();
+        raw[0] = fieldSceneState.m0_cameraEye.vx;
+        raw[1] = fieldSceneState.m0_cameraEye.vy;
+        raw[2] = fieldSceneState.m0_cameraEye.vz;
+        raw[3] = fieldSceneState.m10_cameraAt.vx;
+        raw[4] = fieldSceneState.m10_cameraAt.vy;
+        raw[5] = fieldSceneState.m10_cameraAt.vz;
+        tgt[0] = fieldSceneState.m30_cameraEye2.vx;
+        tgt[1] = fieldSceneState.m30_cameraEye2.vy;
+        tgt[2] = fieldSceneState.m30_cameraEye2.vz;
+        tgt[3] = fieldSceneState.m40_cameraAt2.vx;
+        tgt[4] = fieldSceneState.m40_cameraAt2.vy;
+        tgt[5] = fieldSceneState.m40_cameraAt2.vz;
+        if (!pcDrawSmoothInit) {
+            for (k = 0; k < 6; k++) {
+                pcDrawPrevRaw[k] = raw[k];
+                pcDrawDeadOff[k] = 0.0;
+                pcDrawDeadVel[k] = 0.0;
+            }
+            pcDrawSmoothInit = 1;
+        } else {
+            for (k = 0; k < 6; k++) {
+                s32 step = raw[k] - pcDrawPrevRaw[k];
+                double dstep = (double)step;
+                double astep = dstep < 0.0 ? -dstep : dstep;
+                pcDrawPrevRaw[k] = raw[k];
+                if (astep > (double)(24 << 16)) {
+                    pcDrawDeadOff[k] = 0.0;
+                    pcDrawDeadVel[k] = 0.0;
+                    continue;
+                }
+                if (step != 0) {
+                    if (pcDrawDeadVel[k] == 0.0 && astep < (double)(4 << 16)) {
+                        pcDrawDeadOff[k] -= 0.5 * dstep;
+                    }
+                    pcDrawDeadVel[k] = dstep;
+                    pcDrawDeadOff[k] *= 0.72;
+                    if (pcDrawDeadOff[k] > -256.0 && pcDrawDeadOff[k] < 256.0) {
+                        pcDrawDeadOff[k] = 0.0;
+                    }
+                } else if (pcDrawDeadVel[k] != 0.0) {
+                    double rem = (double)(tgt[k] - raw[k]) - pcDrawDeadOff[k];
+                    double v = pcDrawDeadVel[k] * 0.65;
+                    if (v * rem > 0.0) {
+                        if ((v > 0.0 && v > rem) || (v < 0.0 && v < rem)) v = rem;
+                        pcDrawDeadOff[k] += v;
+                        if (pcDrawDeadOff[k] > (double)(4 << 16)) pcDrawDeadOff[k] = (double)(4 << 16);
+                        if (pcDrawDeadOff[k] < -(double)(4 << 16)) pcDrawDeadOff[k] = -(double)(4 << 16);
+                    }
+                    pcDrawDeadVel[k] = (v > -256.0 && v < 256.0) ? 0.0 : v;
+                }
+            }
+        }
+        if (freeOn) {
+            eye->vx = pcFieldAddClamped(eye->vx, pcDrawDeadOff[3]);
+            eye->vy = pcFieldAddClamped(eye->vy, pcDrawDeadOff[4]);
+            eye->vz = pcFieldAddClamped(eye->vz, pcDrawDeadOff[5]);
+            at->vx = pcFieldAddClamped(at->vx, pcDrawDeadOff[3]);
+            at->vy = pcFieldAddClamped(at->vy, pcDrawDeadOff[4]);
+            at->vz = pcFieldAddClamped(at->vz, pcDrawDeadOff[5]);
+        } else {
+            eye->vx = pcFieldAddClamped(eye->vx, pcDrawDeadOff[0]);
+            eye->vy = pcFieldAddClamped(eye->vy, pcDrawDeadOff[1]);
+            eye->vz = pcFieldAddClamped(eye->vz, pcDrawDeadOff[2]);
+            at->vx = pcFieldAddClamped(at->vx, pcDrawDeadOff[3]);
+            at->vy = pcFieldAddClamped(at->vy, pcDrawDeadOff[4]);
+            at->vz = pcFieldAddClamped(at->vz, pcDrawDeadOff[5]);
+        }
+    }
+    /* Fractional DIP / Scale / SCRZ eye smoothness during scripted zoom/tilt. */
+    if (!pcFreeCameraActive() && ((fieldSceneState.m158_op99Var7 & 0x19) != 0 || pcDrawParamActive)) {
+        double want[3];
+        s32 div = fieldSceneState.m108_op99Var6;
+        double alpha;
+        want[0] = want[1] = want[2] = 0.0;
+        if ((fieldSceneState.m158_op99Var7 & 0x19) != 0) {
+            double dipF = (fieldSceneState.m158_op99Var7 & 8) ? (double)fieldSceneState.m184_OP_A4Var1 / 65536.0
+                                                               : (double)fieldSceneState.m17C_sceneDIP;
+            double scrzF = (fieldSceneState.m158_op99Var7 & 0x10) ? (double)fieldSceneState.m194_OP_B6Var2 / 65536.0
+                                                                  : (double)fieldSceneState.m178_sceneSCRZ;
+            double scaleF = (fieldSceneState.m158_op99Var7 & 1) ? (double)fieldSceneState.m1A0_op9DVar3 / 65536.0
+                                                                : (double)fieldSceneState.m17E_sceneScale;
+            double ang = dipF * (double)0x5B / 8.0 + (double)0xC00;
+            double dyExact = (-pcFieldAngleSinF(ang) * scrzF * 32.0 / 65536.0) * scaleF * 16.0;
+            double dzExact = (pcFieldAngleCosF(ang) * scrzF * 32.0 / 65536.0) * scaleF * 16.0;
+            double dyInt = (double)(((-(getAngleSin((fieldSceneState.m17C_sceneDIP * 0x5B >> 3) + 0xC00) *
+                                        fieldSceneState.m178_sceneSCRZ * 0x20) >> 16) *
+                                     fieldSceneState.m17E_sceneScale * 16));
+            double dzInt = (double)(((getAngleCos((fieldSceneState.m17C_sceneDIP * 0x5B >> 3) + 0xC00) *
+                                      fieldSceneState.m178_sceneSCRZ * 0x20 >> 16) *
+                                     fieldSceneState.m17E_sceneScale * 16));
+            double ddy = dyExact - dyInt;
+            double ddz = dzExact - dzInt;
+            if (ddy > -(double)(64 << 16) && ddy < (double)(64 << 16) &&
+                ddz > -(double)(64 << 16) && ddz < (double)(64 << 16)) {
+                MATRIX rm;
+                createRotationMatrix(&fieldSceneState.m164_cameraRotationBetweenEyeAndAt, &rm);
+                want[0] = ((double)rm.m[0][1] * (-ddy) + (double)rm.m[0][2] * (-ddz)) / 4096.0;
+                want[1] = ddy;
+                want[2] = ((double)rm.m[2][1] * (-ddy) + (double)rm.m[2][2] * (-ddz)) / 4096.0;
+            }
+        }
+        if (div < 1) div = 1;
+        alpha = 1.0 / (double)(div * n);
+        if (alpha > 0.5) alpha = 0.5;
+        pcDrawParamActive = 0;
+        for (k = 0; k < 3; k++) {
+            pcDrawParamOff[k] += (want[k] - pcDrawParamOff[k]) * alpha;
+            if (pcDrawParamOff[k] > -256.0 && pcDrawParamOff[k] < 256.0 && want[k] == 0.0) {
+                pcDrawParamOff[k] = 0.0;
+            }
+            if (pcDrawParamOff[k] != 0.0) pcDrawParamActive = 1;
+        }
+        eye->vx = pcFieldAddClamped(eye->vx, pcDrawParamOff[0]);
+        eye->vy = pcFieldAddClamped(eye->vy, pcDrawParamOff[1]);
+        eye->vz = pcFieldAddClamped(eye->vz, pcDrawParamOff[2]);
+    }
+}
 static int pcSameMatrix(const MATRIX* a, const MATRIX* b) {
     s32 i, j;
     for (i = 0; i < 3; i++) {
@@ -893,6 +1062,9 @@ static void pcFieldDrawRecord(const VECTOR* eye, const VECTOR* at) {
                          (double)pcFieldCamCarry[0] - pcFieldCamCarry[3],
                          (double)pcFieldCamCarry[1] - pcFieldCamCarry[4],
                          pcFieldSubIndex() + 1, pcFieldSubFrames());
+        pcFieldDrawSmoothApply(&pcDrawCam[0].eye, &pcDrawCam[0].at);
+    } else {
+        pcFieldDrawSmoothReset();
     }
     pcDrawCam[0].game = g_updateAllEntitiesSub2Var0 != 0 ? fieldSceneState.m110_cameraMatrix : g_cameraMatrix2;
     pcDrawCam[0].valid = 1;
@@ -1471,7 +1643,51 @@ void renderObjects(void) {
         if (direct) {
             double delta[3][4];
             pcFieldObjectDelta(delta, view, &e->mC_matrix, &proj);
+            /* Enhanced: preserve 16.16 fractional actor position on moving 3D props. */
+            if (i < g_totalActors && e->m4C_scriptEntity != NULL) {
+                const sFieldScriptEntity* se = e->m4C_scriptEntity;
+                double frac[3];
+                s32 r, k;
+                frac[0] = (double)se->m20_position.vx / 65536.0 - (double)(s16)e->mC_matrix.t[0];
+                frac[1] = (double)se->m20_position.vy / 65536.0 - (double)(s16)e->mC_matrix.t[1];
+                frac[2] = (double)se->m20_position.vz / 65536.0 - (double)(s16)e->mC_matrix.t[2];
+                for (k = 0; k < 3; k++) {
+                    if (frac[k] < -1.5 || frac[k] > 1.5) frac[k] = 0.0;
+                }
+                if (frac[0] != 0.0 || frac[1] != 0.0 || frac[2] != 0.0) {
+                    for (r = 0; r < 3; r++) {
+                        delta[r][3] += view[r][0] * frac[0] + view[r][1] * frac[1] + view[r][2] * frac[2];
+                    }
+                }
+            }
             gtePrecisionObjectOffset(delta);
+        } else if (i < g_totalActors && e->m4C_scriptEntity != NULL && gtePrecisionEnabled() &&
+                   !(e->m58_flags & 3) &&
+                   (e->m4C_scriptEntity->m12C_x0 <= 3 ||
+                    (e->m4C_scriptEntity->m128_attachedMechaBone == 0xFFFF && e->m4C_scriptEntity->m75_parentActorId == 0xFF))) {
+            const sFieldScriptEntity* se = e->m4C_scriptEntity;
+            const MATRIX* baseM = (se->m12C_x0 >= 1 && se->m12C_x0 <= 3) ? &fieldSceneState.m1E4_projectionMatrix : &world;
+            double frac[3];
+            s32 r, k;
+            frac[0] = (double)se->m20_position.vx / 65536.0 - (double)(s16)e->mC_matrix.t[0];
+            frac[1] = (double)se->m20_position.vy / 65536.0 - (double)(s16)e->mC_matrix.t[1];
+            frac[2] = (double)se->m20_position.vz / 65536.0 - (double)(s16)e->mC_matrix.t[2];
+            for (k = 0; k < 3; k++) {
+                if (frac[k] < -1.5 || frac[k] > 1.5) frac[k] = 0.0;
+            }
+            if (frac[0] != 0.0 || frac[1] != 0.0 || frac[2] != 0.0) {
+                double propOff[3];
+                double baseOff[3];
+                int hadBase = gtePrecisionViewOffsetGet(baseOff);
+                for (r = 0; r < 3; r++) {
+                    propOff[r] = (hadBase ? baseOff[r] : 0.0) +
+                                 ((double)baseM->m[r][0] * frac[0] +
+                                  (double)baseM->m[r][1] * frac[1] +
+                                  (double)baseM->m[r][2] * frac[2]) / 4096.0;
+                }
+                gtePrecisionViewOffset(propOff);
+                direct = 2;
+            }
         }
         gte_SetRotMatrix(&proj);
         gte_SetTransMatrix(&proj);
@@ -1497,7 +1713,7 @@ void renderObjects(void) {
                                                        : pCurrentFieldRenderingContext->m40D0_secondaryOT);
             pcInterpolationObject(0, 0);
         }
-        if (direct) gtePrecisionViewOffset(pcDrawOffset);
+        if (direct) gtePrecisionViewOffset(pcFieldDrawPrecise ? pcDrawOffset : NULL);
         if (pcWideCull != 0 && i >= g_totalActors) {
             /* PC: a room whose wall stops short of its floor gets the wall's
              * mirror image in the wide picture (port/src/game/field/wide.c). */
@@ -1580,6 +1796,11 @@ extern s32 fieldDrawEnvsInitialized;
 void pcFieldSpriteSteps(s32 second) {
     s32 i;
     s32 n = fieldDrawEnvsInitialized + 1;
+    /* Enhanced (xg-wj8l): second half runs from fieldPerFrameReset/pcFieldSubAdvance
+     * after updateAndRenderField turned pcGameplaySpritePrecise off; keep both
+     * halves on identical arithmetic in 20/15 fps rooms. */
+    s32 prevPrecise = pcGameplaySpritePrecise();
+    pcGameplaySetSpritePrecise(pcFieldSubFrames() > 2);
     n = second ? n / 2 : n - n / 2;
     for (i = 0; i < g_totalActors; i++) {
         sFieldEntity* e = &fieldSceneState.m290_actorArray[i];
@@ -1601,6 +1822,7 @@ void pcFieldSpriteSteps(s32 second) {
             }
         }
     }
+    pcGameplaySetSpritePrecise(prevPrecise);
 }
 
 /* Enhanced (xg-hbc.19.3): the sprite tasks (effect sprites, save points;
@@ -2357,6 +2579,12 @@ void updateAndRenderField(void) {
     if (!pcPhotoDrawing())
         renderCompass();
     gtePrecisionViewOffset(pcFieldDrawPrecise ? pcDrawOffset : NULL); /* Enhanced (xg-ugy.9): the world drawn from the camera */
+    if (pcFieldDrawPrecise && (fieldSceneState.m158_op99Var7 & 0x10) &&
+        (fieldSceneState.m194_OP_B6Var2 >> 16) == fieldSceneState.m178_sceneSCRZ) {
+        gtePrecisionScreen((double)fieldSceneState.m194_OP_B6Var2 / 65536.0);
+    } else {
+        gtePrecisionScreen(0.0);
+    }
     STACK_SWITCH(PSX_SCRATCH(0x1F8003FC));
     pcFieldShiftBegin(0); /* Enhanced: scripted moves drawn through the tick (xg-hbc.19.3) */
     renderObjects();
@@ -2376,6 +2604,7 @@ void updateAndRenderField(void) {
     PC_ONLY(pcPhotoFieldShown());
     drawWideImageSprites();
     gtePrecisionViewOffset(NULL);
+    gtePrecisionScreen(0.0);
     if (fieldDebugDisable == 0) {
         renderFieldDebugText();
         logFieldRenderingEvent("FntPrint  ");
@@ -2770,12 +2999,13 @@ void renderCharShadows(OTag* ot, s32 oddOrEven) {
                         int precShadow = gtePrecisionEnabled();
                         if (precShadow) {
                             double px = (double)se->m20_position.vx / 65536.0;
-                            double py = (double)m.t[1];
+                            double py = (double)se->m20_position.vy / 65536.0;
                             double pz = (double)se->m20_position.vz / 65536.0;
-                            double dx = px - (double)m.t[0], dz = pz - (double)m.t[2];
+                            double dx = px - (double)m.t[0], dy = py - (double)m.t[1], dz = pz - (double)m.t[2];
                             double shadowOff[3];
                             s32 k;
                             if (dx < -1.5 || dx > 1.5) px = (double)m.t[0];
+                            if (dy < -1.5 || dy > 1.5) py = (double)m.t[1];
                             if (dz < -1.5 || dz > 1.5) pz = (double)m.t[2];
                             for (k = 0; k < 3; k++) {
                                 double exact = ((double)fieldSceneState.m1E4_projectionMatrix.m[k][0] * px +

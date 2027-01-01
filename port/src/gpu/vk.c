@@ -11027,7 +11027,7 @@ void hiMsaaDraw(VkCommandBuffer cmd, VkPipeline pipeline, VkDescriptorSet target
  *   2  nothing, and it ends up covered: an opaque face;
  *   3  only whether a face covers it already: a seam strip;
  *   0  its colour, mask bit or coverage: blended, mask-checked, a smooth
- *      text edge (the overlay filter, sample[3]'s 4), a sprite or the HUD
+ *      text or cel-sprite edge (sample[3]'s 4 or 5), a sprite or the HUD
  *      (they keep the pixel's coverage). The lists. Also a triangle
  *      rasterised away from its pixels (rasterShift; a live batch's are 0
  *      here, a replay's may not be): the scratch image's pixel is the

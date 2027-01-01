@@ -15,6 +15,7 @@ static int checks, failures;
 #include "test/check.h"
 
 void renderSpriteActor(SpriteActorCore* actor, OTag* ot);
+s32 fieldDrawEnvsInitialized;
 u8 isBattleOverlayLoaded, isWorldMapOverlayLoaded;
 u8 *shapeTransfertTableCurrentEntry, *shapeTransfertTableEnd;
 static int mirrored, facing, flip, transforms, pictures, shadows;
@@ -29,10 +30,12 @@ void spriteCallback_render2_updateMatrix(SpriteActorCore* actor) {
     observe(actor);
     transforms++;
 }
+void pcSpriteInterpolationBase(const double* offset) {}
 void pcSpriteInterpolationPrim(void* actor, void* primitive, unsigned part) {
     observe(actor);
     pictures++;
 }
+int pcGameplayField60(void) { return 0; }
 void pcInterpolationKeyType(const void* owner, const void* resource, unsigned part, void* primitive, int kind) {
     observe(owner);
     shadows++;
@@ -45,6 +48,7 @@ void pcSceneFigure(int x, int y, int z) {}
 void pcSpritePosePart(const void* actor, void* prim, const void* v0, const void* v1, const void* v2,
                       unsigned tpage, unsigned clut, int u, int v, int w, int h) {}
 void pcSpritePoseSpace(void* prim, unsigned view, int x0, int y0, int x1, int y1, int x2, int y2) {}
+void pcSpritePoseTiming(const void* actor, unsigned holdTables) {}
 
 static void draw(int bits) {
     static POLY_FT4 prim[3];

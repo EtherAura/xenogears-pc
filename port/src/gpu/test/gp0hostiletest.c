@@ -171,6 +171,27 @@ static void scenePoses(void) {
         if (i >= 15) EXPECT(shown == (i == 17 ? &b : &frames[i - 15]));
         widePacketsDone();
     }
+    /* Slice 3: exact bytecode timing via pcSpritePoseTiming overrides a long
+     * idle (> POSE_MOTION_TICKS) immediately on the very first step frame. */
+    static int idler;
+    for (int i = 0; i < POSE_MOTION_TICKS + 10; ++i) {
+        OTag packet = 0;
+        pcSpritePosePart(&idler, &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
+        pcSpritePoseSpace(&packet, 0, 0, 0, 4, 0, 0, 4);
+        EXPECT(spritePoseTimed(widePoseGroup(1), 1, &a, poseMotionScene()) == &a);
+        widePacketsDone();
+    }
+    for (int i = 0; i < 4; ++i) {
+        OTag packet = 0;
+        pcSpritePosePart(&idler, &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
+        pcSpritePoseSpace(&packet, 0, 4, 0, 8, 0, 4, 4);
+        pcSpritePoseTiming(&idler, 4);
+        PoseGroup* g = widePoseGroup(1);
+        const SpritePose* shown = spritePoseTimed(g, 2, &b, poseMotionScene());
+        EXPECT(shown == (i < 3 ? &frames[i] : &b));
+        EXPECT(g->poseStepped == 1 && g->poseTicks == 4 && g->poseStep == (uint16_t)(i + 1));
+        widePacketsDone();
+    }
     pcWideSetMode(PC_WIDE_MENU);
     EXPECT(poseMotionScene() == 0);
     pcWideSetMode(old);

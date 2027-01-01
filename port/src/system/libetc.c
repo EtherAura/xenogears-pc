@@ -66,6 +66,16 @@ void etcSoftReset(void) {
     flipMark = 0;
 }
 
+/* Save states (savestate.h): clear any live VSync(2) between-frame callback and
+ * poll/flip bookkeeping from the interrupted run so the loaded state never draws
+ * the previous scene over itself on the next VSync(2) wait (xg-wj8l). */
+void etcStateLoaded(void) {
+    betweenDraw = NULL;
+    pollRun = 0;
+    pollCount = 0;
+    flipMark = 0;
+}
+
 void ResetCallback(void) {
     hwSafePoint();
     if (started) {

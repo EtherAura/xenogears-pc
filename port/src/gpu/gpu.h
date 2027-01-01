@@ -593,9 +593,11 @@ int sceneTrySettling(void);
 #define TEXTURE_FILTER_LINEAR 1
 #define TEXTURE_FILTER_EDGE 2
 #define TEXTURE_FILTER_COUNT 3
-/* Not a choice: the display copy's filter for an Enhanced text overlay with
- * smooth edges (textureGlyphSmooth): its outer edge blends by coverage. */
+/* Not choices: internal display-copy filters for smooth-edged overlays
+ * (textureGlyphSmooth) and footprint-filtered scaled cel sprites; their outer
+ * edges blend by coverage via textCover. */
 #define TEXTURE_FILTER_TEXT_SMOOTH 3
+#define TEXTURE_FILTER_CEL_SMOOTH 4
 int textureFilter(int kind);
 int textureTurnPortraitFilter(void);
 void textureSetFilter(int kind, int filter);

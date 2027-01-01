@@ -1203,6 +1203,82 @@ int main(int argc, char** argv) {
         DrawPrim(&q);
         uint32_t flashPx = hiPixel(320 + 24, 400 + 16);
         CHECK(chanR(flashPx) == 255 && chanG(flashPx) == 255 && chanB(flashPx) == 255);
+
+        /* Slice 1: Cel 8x minification (4x display = 2:1) integrates 1-texel ink lines
+         * and anti-aliases diagonal transparent silhouettes via textCover without halos. */
+        {
+            uint16_t edgeTex[2 * 8];
+            for (int y = 0; y < 8; ++y) { edgeTex[y * 2 + 0] = 0x1111; edgeTex[y * 2 + 1] = 0x2222; }
+            RECT edgeRect = {640, 336, 2, 8}; /* ty=256, v=80 */
+            LoadImage(&edgeRect, edgeTex);
+            TextureRequest er = {(uint16_t)stp, (uint16_t)sclut, 0, 0, 80, 8, 8, 0, 0};
+            const DecodedTexture* edp = textureCacheGet(er);
+            CHECK(edp != NULL);
+            DecodedTexture ed = *edp;
+            char partsAppend[256];
+            snprintf(partsAppend, sizeof(partsAppend), "edge8x %016" PRIx64 " 8 8 4\n", ed.texelKey);
+            FILE* pf = fopen(partsPath, "ab");
+            CHECK(pf != NULL);
+            if (pf) { fputs(partsAppend, pf); fclose(pf); }
+            char palAppend[256];
+            int epos = snprintf(palAppend, sizeof(palAppend), "edge8x 14c8be 101010");
+            for (int i = 3; i <= 15; ++i) epos += snprintf(palAppend + epos, sizeof(palAppend) - (size_t)epos, " 203040");
+            epos += snprintf(palAppend + epos, sizeof(palAppend) - (size_t)epos, "\n");
+            FILE* plf = fopen(palPath, "ab");
+            CHECK(plf != NULL);
+            if (plf) { fputs(palAppend, plf); fclose(plf); }
+            static uint8_t edgePng[64 * 64 * 4];
+            for (int y = 0; y < 64; ++y) {
+                for (int x = 0; x < 64; ++x) {
+                    /* Vertical outer ink edge at odd cel x=17 (straddles display px dx=8),
+                     * interior 1-px ink line at x=24 (straddles dx=12), solid cyan elsewhere,
+                     * diagonal transparent cutout x + y < 48. */
+                    uint8_t idx = 0;
+                    if (x >= 17 && x < 48 && y >= 8 && y < 56) {
+                        if (x + y < 48) idx = 0;
+                        else if (x == 17 || x == 24) idx = 2; /* 1-cel-texel dark ink lines */
+                        else idx = 1;                         /* bright cyan fill */
+                    }
+                    uint8_t* p = edgePng + (y * 64 + x) * 4;
+                    p[0] = p[1] = p[2] = idx;
+                    p[3] = 255;
+                }
+            }
+            CHECK(packPng(spriteRoot, &ed, 1, 64, 64, edgePng));
+            texturePackReload();
+            /* Restore non-flash CLUT so owned palette applies. */
+            uint16_t normPal[16] = {0, 0x001f, 0x03e0, 0x7c00, 0x7fff};
+            LoadImage(&sprPalRect, normPal);
+            hiresSetUpscale(4);
+            CHECK(gvkHiConfigure(4, HIRES_COLOR_RAW) == 4);
+            RECT bgRect = {60, 50, 8, 8};
+            ClearImage(&bgRect, 240, 20, 20);
+            makeQuad(&q, 60, 50, 8, 8, stp, sclut, 0, 80, 8, 8);
+            pcTextureClass(&q, PC_TEX_SPRITE);
+            DrawPrim(&q);
+            /* At 4x display, 1 display px covers 2x2 cel texels:
+             * - dx = 12 covers cel x=[24,26): half ink (0x10), half cyan (0x14,0xc8,0xbe) -> (0x12,0x6c,0x67).
+             * - dx = 8  covers cel x=[16,18): half clear, half ink -> textCover=0.5 over red (240,20,20).
+             * - dx = 16 covers cel x=[32,34): pure cyan body.
+             * - Diagonal x + y == 48 crosses display pixels with partial textCover over red (240,20,20). */
+            uint32_t inkPx = hiPixel(60 * 4 + 12, 50 * 4 + 18);
+            uint32_t edgePx = hiPixel(60 * 4 + 8, 50 * 4 + 18);
+            uint32_t bodyPx = hiPixel(60 * 4 + 16, 50 * 4 + 18);
+            CHECK(chanR(inkPx) == 0x12 && chanG(inkPx) == 0x6c && chanB(inkPx) == 0x67);
+            CHECK(chanR(edgePx) > 100 && chanR(edgePx) < 155 && chanG(edgePx) < 30);
+            CHECK(chanR(bodyPx) == 0x14 && chanG(bodyPx) == 0xc8 && chanB(bodyPx) == 0xbe);
+            int smoothDiag = 0;
+            for (int dy = 4; dy < 20; ++dy) {
+                for (int dx = 8; dx < 24; ++dx) {
+                    uint32_t px = hiPixel(60 * 4 + dx, 50 * 4 + dy);
+                    int r = chanR(px), g = chanG(px), b = chanB(px);
+                    if (r > 40 && r < 220 && g > 40 && g < 185 && b > 40 && b < 180) smoothDiag++;
+                }
+            }
+            CHECK(smoothDiag >= 4);
+            hiresSetUpscale(8);
+            CHECK(gvkHiConfigure(8, HIRES_COLOR_RAW) == 8);
+        }
     }
 
     /* 8. Crossed 2x2 upstream pre-effect x downstream .slangp shader stacking (#19):

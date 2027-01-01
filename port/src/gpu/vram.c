@@ -47,8 +47,36 @@ static uint32_t stamps[VRAM_H][VRAM_W];
 static struct { uint32_t lo, hi; uint8_t zero, valid; } stampTiles[TILES_Y][TILES_X];
 static TileSet stampedTiles;
 static uint32_t stampClock = 1;
+#define VRAM_PIXELS ((size_t)VRAM_W * VRAM_H)
+typedef struct {
+    uint32_t count, value;
+} StampRun;
+_Static_assert(sizeof(StampRun) == 8, "StampRun layout");
+/* Cached RLE of stamps[][] for save states and rewind captures: rebuilt on
+ * save only when stamps changed, stored on the heap so saving and rewind's
+ * listing copy it cleanly without racing the game thread. */
+static struct {
+    StampRun* data;
+    size_t count, cap;
+    int dirty;
+} stampsRle = {.dirty = 1};
 #define PAGE_SLOTS 96 /* every logical page: 32 texture pages at three depths */
 static struct PageInfo* pageCache[PAGE_SLOTS];
+
+static void keepStampTile(int ty, int tx);
+static void keepStampTiles(VRect r);
+
+static void vramStampsClear(void) {
+    memset(stamps, 0, sizeof(stamps));
+    tilesClear(&stampedTiles);
+    memset(stampTiles, 0, sizeof(stampTiles));
+    stampsRle.dirty = 1;
+    for (int i = 0; i < PAGE_SLOTS; ++i) {
+        free(pageCache[i]);
+        pageCache[i] = NULL;
+    }
+    vramLayoutSerial++;
+}
 
 void vramReset(void) {
     vramOwnedReset();
@@ -58,7 +86,6 @@ void vramReset(void) {
     tilesClear(&renderedTiles);
     memset(generations, 0, sizeof(generations));
     memset(blocks, 0, sizeof(blocks));
-    memset(stampTiles, 0, sizeof(stampTiles));
     generation = 0;
     memset(uploads, 0, sizeof(uploads));
     uploadNext = 0;
@@ -66,11 +93,11 @@ void vramReset(void) {
     captureAge = 0;
     memset(captureSize, 0, sizeof(captureSize));
     memset(capturePixels, 0, sizeof(capturePixels));
-    memset(stamps, 0, sizeof(stamps));
-    tilesClear(&stampedTiles);
     stampClock = 1;
-    for (int i = 0; i < PAGE_SLOTS; ++i) { free(pageCache[i]); pageCache[i] = NULL; }
-    vramLayoutSerial++;
+    free(stampsRle.data);
+    stampsRle.data = NULL;
+    stampsRle.count = stampsRle.cap = 0;
+    vramStampsClear();
 }
 
 void vramStampClock(uint32_t vblank) {
@@ -87,10 +114,12 @@ static void stampSummaryDrop(VRect r) {
 }
 
 static void stamp(VRect r) {
+    keepStampTiles(r);
     for (int y = r.y0; y <= r.y1; ++y)
         for (int x = r.x0; x <= r.x1; ++x) stamps[y][x] = stampClock;
     tilesAdd(&stampedTiles, r);
     stampSummaryDrop(r);
+    stampsRle.dirty = 1;
 }
 
 /* The lowest and highest stamp under s, or 0 if any pixel there has none:
@@ -155,12 +184,14 @@ static void unstamp(VRect r) {
         if (!bits) continue;
         for (int tx = r.x0 >> TILE_SHIFT; tx <= r.x1 >> TILE_SHIFT; ++tx) {
             if (!(bits & (1ull << tx))) continue;
+            keepStampTile(ty, tx);
             int x0 = tx * 16 > r.x0 ? tx * 16 : r.x0, x1 = tx * 16 + 15 < r.x1 ? tx * 16 + 15 : r.x1;
             int y0 = ty * 16 > r.y0 ? ty * 16 : r.y0, y1 = ty * 16 + 15 < r.y1 ? ty * 16 + 15 : r.y1;
             for (int y = y0; y <= y1; ++y) memset(&stamps[y][x0], 0, (size_t)(x1 - x0 + 1) * sizeof(uint32_t));
             stampTiles[ty][tx].valid = 0;
             if (x0 == tx * 16 && x1 == tx * 16 + 15 && y0 == ty * 16 && y1 == ty * 16 + 15)
                 stampedTiles.rows[ty] &= ~(1ull << tx);
+            stampsRle.dirty = 1;
         }
     }
 }
@@ -995,6 +1026,9 @@ static void snapshot(XgState* s) {
 static struct {
     int on;
     TileSet drawn, rendered, cpuWritten;
+    TileSet stampedTiles, stampSaved;
+    uint32_t stampClock;
+    uint32_t (*stamps)[VRAM_W];
     uint64_t generations[TILES_Y][TILES_X], generation;
     __typeof__(blocks) blocks;
     __typeof__(uploads) uploads;
@@ -1003,12 +1037,35 @@ static struct {
     uint64_t captureAge;
 } kept;
 
+static void keepStampTile(int ty, int tx) {
+    if (!kept.on) return;
+    if (kept.stampSaved.rows[ty] & (1ull << tx)) return;
+    if (kept.stamps == NULL) {
+        kept.stamps = malloc(sizeof(stamps));
+        if (kept.stamps == NULL) return;
+    }
+    int x0 = tx << TILE_SHIFT, y0 = ty << TILE_SHIFT;
+    for (int row = 0; row < (1 << TILE_SHIFT); ++row)
+        memcpy(&kept.stamps[y0 + row][x0], &stamps[y0 + row][x0], (1 << TILE_SHIFT) * sizeof(uint32_t));
+    kept.stampSaved.rows[ty] |= 1ull << tx;
+}
+
+static void keepStampTiles(VRect r) {
+    if (!kept.on) return;
+    for (int ty = r.y0 >> TILE_SHIFT; ty <= r.y1 >> TILE_SHIFT; ++ty)
+        for (int tx = r.x0 >> TILE_SHIFT; tx <= r.x1 >> TILE_SHIFT; ++tx)
+            keepStampTile(ty, tx);
+}
+
 void beetleTrackHold(int on) __attribute__((weak)); /* texture_beetle.c; standalone tests have none */
 void vramBookkeepingKeep(void) {
     if (beetleTrackHold) beetleTrackHold(1); /* nothing the picture between does is a Beetle pack upload */
     kept.drawn = drawnTiles;
     kept.rendered = renderedTiles;
     kept.cpuWritten = cpuWritten;
+    kept.stampedTiles = stampedTiles;
+    tilesClear(&kept.stampSaved);
+    kept.stampClock = stampClock;
     memcpy(kept.generations, generations, sizeof(generations));
     kept.generation = generation;
     memcpy(kept.blocks, blocks, sizeof(blocks));
@@ -1036,6 +1093,28 @@ void vramBookkeepingPutBack(void) {
     uploadNext = kept.uploadNext;
     memcpy(captures, kept.captures, sizeof(captures));
     captureAge = kept.captureAge;
+    int restoredStamps = 0;
+    for (int ty = 0; ty < TILES_Y; ++ty) {
+        for (uint64_t bits = kept.stampSaved.rows[ty]; bits; bits &= bits - 1) {
+            int tx = __builtin_ctzll(bits);
+            int x0 = tx << TILE_SHIFT, y0 = ty << TILE_SHIFT;
+            for (int row = 0; row < (1 << TILE_SHIFT); ++row)
+                memcpy(&stamps[y0 + row][x0], &kept.stamps[y0 + row][x0], (1 << TILE_SHIFT) * sizeof(uint32_t));
+            stampTiles[ty][tx].valid = 0;
+            restoredStamps = 1;
+        }
+    }
+    tilesClear(&kept.stampSaved);
+    stampedTiles = kept.stampedTiles;
+    stampClock = kept.stampClock;
+    if (restoredStamps) {
+        stampsRle.dirty = 1;
+        for (int i = 0; i < PAGE_SLOTS; ++i) {
+            free(pageCache[i]);
+            pageCache[i] = NULL;
+        }
+        vramLayoutSerial++;
+    }
 }
 
 /* ---- the keep around a picture between ----
@@ -1283,21 +1362,179 @@ void vramStateIo(XgState* s) {
     if (xgStateLoading(s)) {
         tilesClear(&drawnTiles);
         tilesClear(&cpuWritten);
-        memset(stamps, 0, sizeof(stamps));
-        tilesClear(&stampedTiles);
-        memset(stampTiles, 0, sizeof(stampTiles)); /* their summaries were of the stamps just dropped */
         /* the newest generation per block, from the loaded tiles' (vramBlockGeneration) */
         memset(blocks, 0, sizeof(blocks));
         for (int y = 0; y < TILES_Y; y++)
             for (int x = 0; x < TILES_X; x++)
                 if (generations[y][x] > blocks[y >> VRAM_BLOCK_SHIFT][x >> VRAM_BLOCK_SHIFT])
                     blocks[y >> VRAM_BLOCK_SHIFT][x >> VRAM_BLOCK_SHIFT] = generations[y][x];
-        for (int i = 0; i < PAGE_SLOTS; ++i) {
-            free(pageCache[i]);
-            pageCache[i] = NULL;
-        }
-        vramLayoutSerial++;
+        /* Default to cleared upload stamps; trailing vramStampsStateIo restores
+         * them when present and leaves them cleared for older states. */
+        vramStampsClear();
     }
+}
+
+static int stampPushRun(uint32_t value, uint32_t count) {
+    if (stampsRle.count == stampsRle.cap) {
+        size_t cap = stampsRle.cap ? stampsRle.cap * 2 : 1024;
+        if (cap > VRAM_PIXELS) cap = VRAM_PIXELS;
+        StampRun* p = realloc(stampsRle.data, cap * sizeof(*p));
+        if (!p) return 0;
+        stampsRle.data = p;
+        stampsRle.cap = cap;
+    }
+    stampsRle.data[stampsRle.count++] = (StampRun){count, value};
+    return 1;
+}
+
+/* Encode stamps[VRAM_H][VRAM_W] into maximal merged runs; all-zero VRAM encodes
+ * as 0 runs so the stream depends solely on stamps[][] and never on stale bits
+ * left in stampedTiles. */
+static int stampEncode(void) {
+    if (!stampsRle.dirty) return 1;
+    uint64_t any = 0;
+    for (int ty = 0; ty < TILES_Y; ++ty) any |= stampedTiles.rows[ty];
+    if (!any) {
+        stampsRle.count = 0;
+        stampsRle.dirty = 0;
+        return 1;
+    }
+    stampsRle.count = 0;
+    uint32_t runVal = 0, runCount = 0;
+    for (int ty = 0; ty < TILES_Y; ++ty) {
+        if (!stampedTiles.rows[ty]) {
+            uint32_t band = (uint32_t)((1 << TILE_SHIFT) * VRAM_W);
+            if (runCount && runVal == 0) {
+                runCount += band;
+            } else {
+                if (runCount && !stampPushRun(runVal, runCount)) {
+                    stampsRle.count = 0;
+                    return 0;
+                }
+                runVal = 0;
+                runCount = band;
+            }
+            continue;
+        }
+        int y0 = ty << TILE_SHIFT;
+        for (int y = y0; y < y0 + (1 << TILE_SHIFT); ++y) {
+            const uint32_t* row = stamps[y];
+            for (int x = 0; x < VRAM_W;) {
+                uint32_t v = row[x];
+                int x0 = x++;
+                while (x < VRAM_W && row[x] == v) ++x;
+                uint32_t len = (uint32_t)(x - x0);
+                if (runCount && runVal == v) {
+                    runCount += len;
+                } else {
+                    if (runCount && !stampPushRun(runVal, runCount)) {
+                        stampsRle.count = 0;
+                        return 0;
+                    }
+                    runVal = v;
+                    runCount = len;
+                }
+            }
+        }
+    }
+    if (runCount && !stampPushRun(runVal, runCount)) {
+        stampsRle.count = 0;
+        return 0;
+    }
+    if (stampsRle.count == 1 && stampsRle.data[0].value == 0) {
+        stampsRle.count = 0;
+    }
+    stampsRle.dirty = 0;
+    return 1;
+}
+
+static int stampDecode(const StampRun* buf, size_t runs) {
+    size_t total = 0;
+    for (size_t i = 0; i < runs; ++i) {
+        uint32_t c = buf[i].count;
+        if (c == 0 || c > VRAM_PIXELS - total) return 0;
+        total += c;
+    }
+    if (total != VRAM_PIXELS) return 0;
+
+    uint32_t* dst = &stamps[0][0];
+    tilesClear(&stampedTiles);
+    size_t pos = 0;
+    for (size_t i = 0; i < runs; ++i) {
+        uint32_t c = buf[i].count;
+        uint32_t v = buf[i].value;
+        if (v == 0) {
+            memset(dst + pos, 0, (size_t)c * sizeof(uint32_t));
+        } else {
+            for (uint32_t k = 0; k < c; ++k) dst[pos + k] = v;
+            size_t end = pos + c - 1;
+            int y0 = (int)(pos / VRAM_W), x0 = (int)(pos % VRAM_W);
+            int y1 = (int)(end / VRAM_W), x1 = (int)(end % VRAM_W);
+            if (y0 == y1) {
+                tilesAdd(&stampedTiles, (VRect){x0, y0, x1, y0});
+            } else {
+                tilesAdd(&stampedTiles, (VRect){x0, y0, VRAM_W - 1, y0});
+                if (y1 > y0 + 1) tilesAdd(&stampedTiles, (VRect){0, y0 + 1, VRAM_W - 1, y1 - 1});
+                tilesAdd(&stampedTiles, (VRect){0, y1, x1, y1});
+            }
+        }
+        pos += c;
+    }
+    memset(stampTiles, 0, sizeof(stampTiles));
+    stampsRle.dirty = 1;
+    for (int i = 0; i < PAGE_SLOTS; ++i) {
+        free(pageCache[i]);
+        pageCache[i] = NULL;
+    }
+    vramLayoutSerial++;
+    return 1;
+}
+
+/* Optional trailing part preserving texture upload stability across state
+ * loads, rewind restores and Photo Mode put-backs. Older states end before
+ * this part and leave upload stamps cleared. */
+void vramStampsStateIo(XgState* s) {
+    if (XG_STATE_HAVE(xgStateAtEnd) && xgStateAtEnd(s)) {
+        if (XG_STATE_HAVE(xgStateLoading) && xgStateLoading(s)) vramStampsClear();
+        return;
+    }
+    int saving = XG_STATE_HAVE(xgStateSaving) ? xgStateSaving(s) : !(XG_STATE_HAVE(xgStateLoading) && xgStateLoading(s));
+    int loading = XG_STATE_HAVE(xgStateLoading) ? xgStateLoading(s) : 0;
+    uint32_t clock = stampClock ? stampClock : 1;
+    xgStateIo(s, "clock", &clock, sizeof(clock));
+    XG_STATE_RANGE(s, clock, 1, UINT32_MAX);
+    size_t saveRuns = 0;
+    if (saving && stampEncode()) saveRuns = stampsRle.count;
+    size_t runs = xgStateLenMost(s, "runCount", saveRuns, VRAM_PIXELS);
+    StampRun empty = {0, 0};
+    if (saving) {
+        xgStateIo(s, "runs", runs ? (void*)stampsRle.data : (void*)&empty, runs * sizeof(StampRun));
+        return;
+    }
+    if (!loading) {
+        xgStateIo(s, "runs", &empty, runs * sizeof(StampRun));
+        return;
+    }
+    if (runs == 0) {
+        xgStateIo(s, "runs", &empty, 0);
+        vramStampsClear();
+        stampClock = clock;
+        return;
+    }
+    StampRun* buf = runs <= SIZE_MAX / sizeof(StampRun) ? malloc(runs * sizeof(StampRun)) : NULL;
+    if (!buf) {
+        if (XG_STATE_HAVE(xgStateRefuse)) xgStateRefuse(s, "runs");
+        vramStampsClear();
+        stampClock = clock;
+        return;
+    }
+    xgStateIo(s, "runs", buf, runs * sizeof(StampRun));
+    if (!stampDecode(buf, runs)) {
+        xgStateStrange("runs");
+        vramStampsClear();
+    }
+    free(buf);
+    stampClock = clock;
 }
 
 /* The display's pixels as the snapshot has them (savestate.c's thumbnail). */

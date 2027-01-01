@@ -893,6 +893,8 @@ static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi
          * native path, not the enhanced copy (the compass dial lost its
          * one-texel crosshair there). */
         if(!gp.sampled && !gp.filter && !preBlur && !hudScale && !celScale && !glyphs && !(textureUsePack(kind) && texturePackActive())) return;
+        if(gp.sampled && gp.sample.scale > 1 && gp.filter == TEXTURE_FILTER_NEAREST)
+            gp.filter = TEXTURE_FILTER_CEL_SMOOTH;
     }
     if(!gp.sampled && celScale) {
         gp.sampled=textureCelSample(d,gp.glyphSource.w ? gp.glyphSource : patch,celScale,&gp.sample);
@@ -3881,6 +3883,7 @@ static const SpritePose* spritePoseTimed(PoseGroup* g, uint64_t key, const Sprit
     }
     g->poseDx = g->poseDy = 0;
     g->turnMirror = 0;
+    g->poseStepped = 0;
     PoseAnchor here = scene ? poseAnchor(g, pose) : (PoseAnchor){0};
     PoseActor* a = &poseActors[slot == POSE_ACTORS ? oldest : slot];
     /* Keep walking histories separate by view. An explicit turn is a
@@ -3931,6 +3934,9 @@ static const SpritePose* spritePoseTimed(PoseGroup* g, uint64_t key, const Sprit
                 a->length[i] = (uint8_t)elapsed;
             }
         }
+        /* Exact bytecode hold length overrides the measured guess from frame 1,
+         * even after a long idle (>POSE_MOTION_TICKS) or alternating stride lengths. */
+        if (scene && now - a->seen == 1 && g->hintHold > 0) a->hold = g->hintHold;
         a->prev = a->cur;
         a->cur = key;
         a->changed = now;
@@ -3945,6 +3951,11 @@ static const SpritePose* spritePoseTimed(PoseGroup* g, uint64_t key, const Sprit
      * speed of the next walk, and a single draw has no spare interval. */
     int step = a->hold >= 2 && a->hold <= POSE_MOTION_TICKS && age < a->hold - 1 &&
                here.sx && here.sy && here.sx == a->start.sx && here.sy == a->start.sy;
+    if (a->prev && a->hold >= 2 && a->hold <= POSE_MOTION_TICKS && age == a->hold - 1 &&
+        here.sx && here.sy && here.sx == a->start.sx && here.sy == a->start.sy) {
+        g->poseFrom = a->prev; g->poseTo = key; g->poseTween = spritePoseTween(a->prev, key);
+        g->poseStep = (uint16_t)a->hold; g->poseTicks = (uint16_t)a->hold; g->poseStepped = 1;
+    }
     if (!a->prev || !(first || step)) return pose;
     uint64_t tk = spritePoseTween(a->prev, key);
     const SpritePose* tween = texturePoseGet(tk);
@@ -3955,10 +3966,12 @@ static const SpritePose* spritePoseTimed(PoseGroup* g, uint64_t key, const Sprit
         float weight;
         double limit = poseTravelLimit(pose, a->hold);
         const SpritePose* q = fabs(dx) <= limit && fabs(dy) <= limit ?
-            texturePoseStep(a->prev, key, tk, age + 1, a->hold, &weight) : NULL;
+            texturePoseStepAsync(a->prev, key, tk, age + 1, a->hold, &weight) : NULL;
         if (q) {
             g->poseDx = (float)(dx * weight * (pose->a[1] < pose->a[0] ? -1 : 1));
             g->poseDy = (float)(dy * weight * (pose->b[2] < pose->b[0] ? -1 : 1));
+            g->poseFrom = a->prev; g->poseTo = key; g->poseTween = tk;
+            g->poseStep = (uint16_t)(age + 1); g->poseTicks = (uint16_t)a->hold; g->poseStepped = 1;
             if (log) fprintf(stderr, "sprite pose: in-between %016llx -> %016llx drawn %u/%u at %.3f,%.3f\n",
                              (unsigned long long)a->prev, (unsigned long long)key, age + 1, a->hold, g->poseDx, g->poseDy);
             return q;
@@ -4066,12 +4079,18 @@ static int spritePose(PoseGroup* g, uint32_t mode, const PVertex* colour) {
     TextureSample keep = gp.sample;
     int sampled = gp.sampled, filter = gp.filter;
     int poseKind = gp.pkt && gp.pkt->classified ? gp.pkt->texClass : PC_TEX_SPRITE;
-    gp.sample = sample; gp.sampled = 1; gp.filter = textureFilter(poseKind);
+    int poseFilter = textureFilter(poseKind);
+    if (sample.scale > 1 && poseFilter == TEXTURE_FILTER_NEAREST)
+        poseFilter = TEXTURE_FILTER_CEL_SMOOTH;
+    gp.sample = sample; gp.sampled = 1; gp.filter = poseFilter;
     hiEmit(o, 6);
     gp.sample = keep; gp.sampled = sampled; gp.filter = filter;
     if (interpolationRecording(gp.wide) && !interpolationCaptureSample()) {
         const DecodedTexture* d = textureCacheGet(r->cell);
-        if (d && d->rgba) interpolationPoseDraw(o, 6, gp.wide, gp.wideShift, gp.wideShiftY, d, &sample);
+        InterpPoseStep pstep = {g->poseFrom, g->poseTo, g->poseTween, g->poseStep, g->poseTicks,
+                                g->poseStepped, (uint8_t)poseFilter};
+        if (d && d->rgba) interpolationPoseDraw(o, 6, gp.wide, gp.wideShift, gp.wideShiftY, d, &sample,
+                                                g->poseStepped ? &pstep : NULL);
     }
     return 1;
 }

@@ -131,6 +131,22 @@ int main(void) {
     vramBookkeepingPutBack(); /* vramKeepBegin failed */
     EXPECT(!vramBookkeepingHeld());
     sameHints(&before);
+
+    /* Upload stamps and stampClock must also be restored across a picture between. */
+    vramStampClock(42);
+    vramMarkUploaded(between, 0);
+    EXPECT(vramStamp(between.x0, between.y0) == 43);
+    vramBookkeepingKeep();
+    vramStampClock(99);
+    vramMarkDrawn(between);
+    EXPECT(vramStamp(between.x0, between.y0) == 0);
+    vramMarkUploaded(native, 0);
+    EXPECT(vramStamp(native.x0, native.y0) == 100);
+    vramBookkeepingPutBack();
+    EXPECT(vramStamp(between.x0, between.y0) == 43);
+    EXPECT(vramStamp(native.x0, native.y0) == 0);
+    EXPECT(stampClock == 43);
+
     gpuShutdown();
     printf("vrambetweentest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

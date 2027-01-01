@@ -190,6 +190,7 @@ void gteCopySxy(void* dst, const void* src) {
  * camera, so the upscaled picture follows a camera that moves by fractions evenly. */
 static double viewOffset[3][4];
 static int viewOffsetOn;
+static double screenDist;
 void gtePrecisionViewOffset(const double* offset) {
     viewOffsetOn = offset != NULL;
     for (int k = 0; k < 3; k++) viewOffset[k][3] = offset ? offset[k] : 0;
@@ -199,6 +200,8 @@ int gtePrecisionViewOffsetGet(double offset[3]) {
     for (int k = 0; k < 3; k++) offset[k] = viewOffset[k][3];
     return 1;
 }
+void gtePrecisionScreen(double h) { screenDist = h > 0.0 ? h : 0.0; }
+double gtePrecisionScreenGet(void) { return screenDist; }
 
 void gtePrecisionObjectOffset(const double delta[3][4]) {
     memcpy(viewOffset, delta, sizeof viewOffset);
@@ -222,4 +225,5 @@ void precisionStateLoaded(void) {
     epoch = 1;
     pendingDraws = 0;
     viewOffsetOn = 0;
+    screenDist = 0.0;
 }

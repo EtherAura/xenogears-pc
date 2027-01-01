@@ -9,6 +9,7 @@
 #include "psyq.h"
 #include "pc_camera.h"
 #include "gte.h"
+#include "gte_pc.h"
 #include "main/memory.h"
 #include "main/filesystem.h"
 #include "worldmap/worldmap.h"
@@ -2101,7 +2102,11 @@ void drawWorldmapGround(void* ot, POLY_FT3* prims, VECTOR* pos) {
     s16 vis;
     u32* cell;
     sWorldmapScratch* s = WM_SCRATCH;
+    double groundBaseOff[3];
+    int groundHadBase = 0;
+    int groundPrecise = 0;
 
+    groundBaseOff[0] = groundBaseOff[1] = groundBaseOff[2] = 0.0;
     for (j = 0; j < 0x40; j++) {
         s->m288_clut[j] = worldmapGroundCluts[j];
     }
@@ -2110,6 +2115,18 @@ void drawWorldmapGround(void* ot, POLY_FT3* prims, VECTOR* pos) {
     }
     s->m350_groundModelMatrix = streamingMatrixIdentity;
     CompMatrix(&worldmapMainMatrix2, &s->m350_groundModelMatrix, &s->m370_groundMatrix);
+    groundPrecise = gtePrecisionEnabled();
+    if (groundPrecise) {
+        double gx = -((double)(pos->vx & 0xFFF) / 4096.0);
+        double gz = (double)(pos->vz & 0xFFF) / 4096.0;
+        double groundOff[3];
+        groundHadBase = gtePrecisionViewOffsetGet(groundBaseOff);
+        for (i = 0; i < 3; i++) {
+            groundOff[i] = groundBaseOff[i] +
+                ((double)worldmapMainMatrix2.m[i][0] * gx + (double)worldmapMainMatrix2.m[i][2] * gz) / 4096.0;
+        }
+        gtePrecisionViewOffset(groundOff);
+    }
     SetRotMatrix(&s->m370_groundMatrix);
     SetTransMatrix(&s->m370_groundMatrix);
     s->m318_groundOrigin.vx = -((pos->vx >> 12) & 0x7FF) - 0x1000;
@@ -2154,6 +2171,9 @@ void drawWorldmapGround(void* ot, POLY_FT3* prims, VECTOR* pos) {
     pcWorldmapGroundChunk(-1, NULL);
     /* The wide picture's margins (port/src/game/worldmap/wide.c). */
     pcWideWorldmapGround(ot, pos);
+    if (groundPrecise) {
+        gtePrecisionViewOffset(groundHadBase ? groundBaseOff : NULL);
+    }
 }
 
 void drawWorldmapGroundCell(u32* cell, void* ot, POLY_FT3* prims, SVECTOR* start) {

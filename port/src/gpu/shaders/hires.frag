@@ -883,7 +883,7 @@ uint preShaderSample(vec2 at, ivec2 lo, ivec2 hi, int scale, uint modPix, uint m
 #endif
 
 #ifdef XG_PRE_LOOK
-uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, uint modPix, uint modBlur, out bool clear) {
+uint filteredPixel(vec2 at, vec2 uvDx, vec2 uvDy, float stepScale, ivec2 lo, ivec2 hi, uint modPix, uint modBlur, out bool clear) {
     int scale = int((vSample.w >> 8) & 127u);
     // Precedence: explicit Pixelate or Blur replaces Edge/Smooth text sampling
     // (including when the pixelation grid matches source scale), whereas PS1
@@ -892,7 +892,7 @@ uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, uint modPix, uint modBlur, out b
         return preShaderSample(at, lo, hi, scale, modPix, modBlur, clear);
     }
 #else
-uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, out bool clear) {
+uint filteredPixel(vec2 at, vec2 uvDx, vec2 uvDy, float stepScale, ivec2 lo, ivec2 hi, out bool clear) {
     int scale = int((vSample.w >> 8) & 127u);
 #endif
     if ((vSample.w & 255u) == 3u && scale == 1) {
@@ -944,6 +944,52 @@ uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, out bool clear) {
         clear = textCover < 1.0/64.0;
         ivec3 color = cover > 0.0 ? ivec3(floor(rgb/cover + 0.5)) : ivec3(0);
         return pack8(color) | ((nearest >> 24) == 128u ? MASK : 0u);
+    }
+    if ((vSample.w & 255u) == 5u && scale > 1) {
+        // Scaled cel sprites (TEXTURE_FILTER_CEL_SMOOTH): 4x4 stratified box
+        // integration across the fragment's actual texel footprint. Eliminates
+        // ink/highlight shimmer under minification (e.g. 8x cel art at 2x..6x
+        // or perspective distance) and produces smooth subpixel silhouettes
+        // via textCover without darkening borders or blurring 1:1 fills.
+        vec2 dX = uvDx * (float(scale) * stepScale);
+        vec2 dY = uvDy * (float(scale) * stepScale);
+        vec2 span = abs(dX) + abs(dY);
+        float footMax = max(span.x, span.y);
+        if (isnan(footMax) || isinf(footMax) || footMax <= 0.0) {
+            dX = vec2(0.0);
+            dY = vec2(0.0);
+        } else if (footMax > 6.0) {
+            float clampScale = 6.0 / footMax;
+            dX *= clampScale;
+            dY *= clampScale;
+        }
+        vec2 center = at * float(scale);
+        int taps = filterLimit(4);
+        float invTaps = 1.0 / float(taps);
+        vec3 rgb = vec3(0.0);
+        float cover = 0.0, stpCover = 0.0;
+        float total = float(taps * taps);
+        float nudge = boundaryNudge(scale);
+        for (int y = 0; y < taps; ++y) {
+            float oy = (float(y) + 0.5) * invTaps - 0.5;
+            for (int x = 0; x < taps; ++x) {
+                float ox = (float(x) + 0.5) * invTaps - 0.5;
+                vec2 tapPos = center + ox * dX + oy * dY + nudge;
+                uint tap = samplePixel(ivec2(floor(tapPos)), lo, hi, scale, true);
+                uint alpha = tap >> 24;
+                if (alpha != 0u) {
+                    rgb += vec3(rgb8(tap));
+                    cover += 1.0;
+                    if (alpha == 128u) stpCover += 1.0;
+                }
+            }
+        }
+        textCover = cover / total;
+        clear = textCover < 1.0 / 64.0;
+        ivec3 color = cover > 0.0 ? ivec3(floor(rgb / cover + 0.5)) : ivec3(0);
+        uint stpBit = ((nearest >> 24) != 0u) ? (((nearest >> 24) == 128u) ? MASK : 0u)
+                                              : (stpCover * 2.0 >= cover && cover > 0.0 ? MASK : 0u);
+        return pack8(color) | stpBit;
     }
     if ((vSample.w & 255u) != 2u) { // nearest, or already scaled edge pixels
         // Where the copy's pixel pitch is a multiple of a texel's fraction
@@ -1353,10 +1399,10 @@ void main() {
                 word = anisotropicPixel(uvAt, uvDx, uvDy, lo, hi, (sampleFlags & 255u) - 1u, clear);
             } else if (sampleFlags != 0u) {
 #ifdef XG_PRE_LOOK
-                word = filteredPixel(uvAt, lo, hi, (mode >> DRAW_MOD_PIX_SHIFT) & 3u,
+                word = filteredPixel(uvAt, uvDx, uvDy, step, lo, hi, (mode >> DRAW_MOD_PIX_SHIFT) & 3u,
                                      (mode >> DRAW_MOD_BLUR_SHIFT) & 3u, clear);
 #else
-                word = filteredPixel(uvAt,lo,hi,clear);
+                word = filteredPixel(uvAt, uvDx, uvDy, step, lo, hi, clear);
 #endif
             } else if ((tpage & ~0x60u) == 0x8180u) {
                 uint c = promptTexel(clut,uint(uv.x),uint(uv.y));

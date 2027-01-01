@@ -226,12 +226,14 @@ void battleSpeedStateIo(XgState* s);
 void achievementsStateIo(XgState* s);
 void storyEndStateIo(XgState* s);
 void gametextLinesStateIo(XgState* s);
+void vramStampsStateIo(XgState* s);
 
 /* Before a save: the device's drawing read back into the CPU copy of VRAM,
  * owed texture-cache walks done (gp0.c; output-identical). */
 void gp0StateFlush(void);
 /* After a load, in this order (savestate.c loadedHooks). */
 void precisionStateLoaded(void);
+void etcStateLoaded(void);
 void mouseStateLoaded(void);
 void mouseBattleStateLoaded(void);
 void rumbleGameStateLoaded(void);

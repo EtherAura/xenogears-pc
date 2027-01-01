@@ -519,6 +519,13 @@ typedef struct {
 } PcPreviewActor;
 static PcPreviewActor pcPreviewActors[PC_PREVIEW_ACTORS];
 static sFollowStruct pcPreviewFollow[32];
+/* Enhanced: preserve full 16.16 leader positions alongside followDataTable's
+ * integer m8_pos so field party followers glide smoothly instead of stepping
+ * by whole world units. Verified against m8_pos on read. */
+static VECTOR pcFollowExactPos[32];
+static u8 pcFollowExactValid[32];
+static VECTOR pcPreviewFollowExactPos[32];
+static u8 pcPreviewFollowExactValid[32];
 static s32 pcPreviewFollowMap[3];
 static u32 pcPreviewSlide[4];
 static u32 pcPreviewSeed;
@@ -561,6 +568,8 @@ void pcFieldPreviewKeep(void) {
         if (k->objectPtr != NULL) k->object = *a->m20_object;
     }
     __builtin_memcpy(pcPreviewFollow, followDataTable, sizeof pcPreviewFollow);
+    __builtin_memcpy(pcPreviewFollowExactPos, pcFollowExactPos, sizeof pcPreviewFollowExactPos);
+    __builtin_memcpy(pcPreviewFollowExactValid, pcFollowExactValid, sizeof pcPreviewFollowExactValid);
     __builtin_memcpy(pcPreviewFollowMap, partyToFollowStructMapping, sizeof pcPreviewFollowMap);
     __builtin_memcpy(pcPreviewSlide, pcSlideEdgeStack, sizeof pcPreviewSlide);
     pcPreviewSeed = portRandSeed();
@@ -608,6 +617,8 @@ void pcFieldPreviewRestore(void) {
         }
     }
     __builtin_memcpy(followDataTable, pcPreviewFollow, sizeof pcPreviewFollow);
+    __builtin_memcpy(pcFollowExactPos, pcPreviewFollowExactPos, sizeof pcPreviewFollowExactPos);
+    __builtin_memcpy(pcFollowExactValid, pcPreviewFollowExactValid, sizeof pcPreviewFollowExactValid);
     __builtin_memcpy(partyToFollowStructMapping, pcPreviewFollowMap, sizeof pcPreviewFollowMap);
     __builtin_memcpy(pcSlideEdgeStack, pcPreviewSlide, sizeof pcPreviewSlide);
     srand(pcPreviewSeed);
@@ -899,12 +910,24 @@ void updatePartyFollowLeader(void) {
         pSprite->mC_step.vx = (&followDataTable[partyToFollowStructMapping[partyPosition]].m20_stepAndNormal[0])->vx;
         pSprite->mC_step.vy = (&followDataTable[partyToFollowStructMapping[partyPosition]].m20_stepAndNormal[0])->vy;
         pSprite->mC_step.vz = (&followDataTable[partyToFollowStructMapping[partyPosition]].m20_stepAndNormal[0])->vz;
-        pEntity->mC_matrix.t[0] = followDataTable[partyToFollowStructMapping[partyPosition]].m8_pos.vx;
-        pEntity->mC_matrix.t[1] = followDataTable[partyToFollowStructMapping[partyPosition]].m8_pos.vy;
-        pEntity->mC_matrix.t[2] = followDataTable[partyToFollowStructMapping[partyPosition]].m8_pos.vz;
-        pScript->m20_position.vx = pSprite->m0_position.vx = pEntity->mC_matrix.t[0] << 16;
-        pScript->m20_position.vy = pSprite->m0_position.vy = pEntity->mC_matrix.t[1] << 16;
-        pScript->m20_position.vz = pSprite->m0_position.vz = pEntity->mC_matrix.t[2] << 16;
+        {
+            s32 slot = partyToFollowStructMapping[partyPosition];
+            pEntity->mC_matrix.t[0] = followDataTable[slot].m8_pos.vx;
+            pEntity->mC_matrix.t[1] = followDataTable[slot].m8_pos.vy;
+            pEntity->mC_matrix.t[2] = followDataTable[slot].m8_pos.vz;
+            if (pcFollowExactValid[slot] &&
+                (pcFollowExactPos[slot].vx >> 16) == pEntity->mC_matrix.t[0] &&
+                (pcFollowExactPos[slot].vy >> 16) == pEntity->mC_matrix.t[1] &&
+                (pcFollowExactPos[slot].vz >> 16) == pEntity->mC_matrix.t[2]) {
+                pScript->m20_position.vx = pSprite->m0_position.vx = pcFollowExactPos[slot].vx;
+                pScript->m20_position.vy = pSprite->m0_position.vy = pcFollowExactPos[slot].vy;
+                pScript->m20_position.vz = pSprite->m0_position.vz = pcFollowExactPos[slot].vz;
+            } else {
+                pScript->m20_position.vx = pSprite->m0_position.vx = pEntity->mC_matrix.t[0] << 16;
+                pScript->m20_position.vy = pSprite->m0_position.vy = pEntity->mC_matrix.t[1] << 16;
+                pScript->m20_position.vz = pSprite->m0_position.vz = pEntity->mC_matrix.t[2] << 16;
+            }
+        }
         pcFieldPreviewPosition((s32)(pEntity - D_800AFB10), pEntity, pScript, pSprite); /* Enhanced (xg-hbc.19.3) */
         pSprite->m84_maxY = followDataTable[partyToFollowStructMapping[partyPosition]].m10_maxY;
         pScript->m104_rotation = pScript->m106_currentRotation = followDataTable[partyToFollowStructMapping[partyPosition]].m14_rotation;
@@ -930,6 +953,8 @@ void initFollowStructForPlayer(s32 index) {
         followDataTable[partyToFollowStructMapping[0]].m8_pos.vx = pScript->m20_position.vx >> 16;
         followDataTable[partyToFollowStructMapping[0]].m8_pos.vy = pScript->m20_position.vy >> 16;
         followDataTable[partyToFollowStructMapping[0]].m8_pos.vz = pScript->m20_position.vz >> 16;
+        pcFollowExactPos[partyToFollowStructMapping[0]] = pScript->m20_position;
+        pcFollowExactValid[partyToFollowStructMapping[0]] = 1;
         followDataTable[partyToFollowStructMapping[0]].m12_animationId = pScript->mE8_currentAnimationId;
         followDataTable[partyToFollowStructMapping[0]].m40_currentTriangleFlag = pScript->m14_currentTriangleFlag;
         followDataTable[partyToFollowStructMapping[0]].m0_flags = pScript->m0_fieldScriptFlags;

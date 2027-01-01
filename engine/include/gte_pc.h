@@ -68,6 +68,9 @@ void gteCopySxy(void* dst, const void* src);
  * field sets it around the world it draws from the camera (not the compass, not the UI). */
 void gtePrecisionViewOffset(const double* offset);
 int gtePrecisionViewOffsetGet(double offset[3]);
+/* Fractional projection screen distance H for the shadow coordinates only (<= 0 clears). */
+void gtePrecisionScreen(double h);
+double gtePrecisionScreenGet(void);
 /* A field mesh can also lose rotation precision. This local-space correction
  * lasts until gtePrecisionViewOffset restores the ordinary translation. */
 void gtePrecisionObjectOffset(const double delta[3][4]);

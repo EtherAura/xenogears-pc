@@ -312,6 +312,7 @@ static int motion(void) {
             }
             double angle = heading();
             if (i <= 12) CHECK(angle > before);
+            else if (i <= 15 || (i == 16 && ticks == 2)) CHECK(angle > before); /* C1 braking through zero */
             else if (i <= 34) CHECK(angle < before);
             else CHECK(angle == before);
             before = angle;
@@ -485,6 +486,20 @@ int main(int argc, char** argv) {
     screen = PC_WIDE_BATTLE;
     CHECK(!gearSound() && !orbit() && !forest() && !edges() && !scripts() && !pitchAndZoom() && !motion());
     CHECK(!photo());
+    /* Slice 4: double-precision battle orbit + subpixel view offset. */
+    {
+        pcBattleCameraReset();
+        frames(2, 1, 0.05f, 0.0f, 0.0f);
+        double inEye[3] = {0.0, -300.0, -1000.0}, inAt[3] = {0.0, 0.0, 0.0};
+        double outEye[3], outAt[3], off[3];
+        CHECK(pcBattleCameraViewPrecise(inEye, inAt, outEye, outAt));
+        CHECK(fabs(outEye[0] - inEye[0]) > 1e-4 && fabs(outEye[0] - inEye[0]) < 1.0);
+        SVECTOR up = {0, -4096, 0, 0}, zeroOff = {0, 0, 0, 0};
+        MATRIX m = {.m = {{4096, 0, 0}, {0, 4096, 0}, {0, 0, 4096}}, .t = {0, 300, 1000}};
+        double fracEye[3] = {0.35, -300.25, -1000.5}, fracAt[3] = {0.35, -300.25, 0.0};
+        CHECK(pcBattleViewOffset(off, &m, fracEye, fracAt, &up, &zeroOff));
+        CHECK(fabs(off[0] + 0.35) < 1e-4 && fabs(off[1] - 0.25) < 1e-4 && fabs(off[2] - 0.5) < 1e-4);
+    }
     frames(60, 1, 1, 0, 0);
     CHECK(view(&eye));
     settingsPin("battle_camera", "0");

@@ -149,7 +149,7 @@ void pcBattleCameraStep(int mode, int arena) {
 
     int old = camera.blend;
     if (mode == 1) {
-        cameraSmooth(&camera.motion, ticks, &turn, &tilt, &zoom);
+        cameraSmoothBraked(&camera.motion, ticks, &turn, &tilt, &zoom);
         camera.blend = old + ticks;
         if (camera.blend > BLEND_VBLANKS) camera.blend = BLEND_VBLANKS;
         if (turn || tilt || zoom) camera.recentring = 0;
@@ -174,17 +174,30 @@ void pcBattleCameraStep(int mode, int arena) {
             limits.right = 20;
         }
         camera.limits = limits;
-        camera.turn = turnView(camera.turn, turn * 2.2 * dt, limits);
+        {
+            double prevTurn = camera.turn;
+            double stepTurn = turn * 2.2 * dt;
+            camera.turn = turnView(prevTurn, stepTurn, limits);
+            if (stepTurn != 0.0 && camera.turn == prevTurn) {
+                memset(camera.motion.turn, 0, sizeof camera.motion.turn);
+            }
+        }
         if (tilt) {
             double x = battleCameraEye.vx - battleCameraAt.vx;
             double y = battleCameraEye.vy - battleCameraAt.vy;
             double z = battleCameraEye.vz - battleCameraAt.vz;
-            camera.tilt = limitTilt(camera.tilt + tilt * 1.1 * dt, atan2(-y, hypot(x, z)));
+            double want = camera.tilt + tilt * 1.1 * dt;
+            camera.tilt = limitTilt(want, atan2(-y, hypot(x, z)));
+            if (camera.tilt != want) memset(camera.motion.tilt, 0, sizeof camera.motion.tilt);
         }
         double far = limits.distance ? limits.distance / 100.0 : 1.4;
         /* The floor of arena 30 clips out at the closest zoom. */
         double closest = arena == 30 ? 0.4 : 0.3;
-        camera.zoom = clamp(camera.zoom * exp(zoom * 0.9 * dt), closest, far);
+        {
+            double want = camera.zoom * exp(zoom * 0.9 * dt);
+            camera.zoom = clamp(want, closest, far);
+            if (camera.zoom != want) memset(camera.motion.zoom, 0, sizeof camera.motion.zoom);
+        }
         /* Interpolate the remaining arc from the last picture. Scaling the
          * wrapped turn directly jumps if the stick crosses 180 during a fade. */
         if (camera.blend == BLEND_VBLANKS) camera.drawnTurn = camera.turn;
@@ -203,25 +216,101 @@ void pcBattleCameraStep(int mode, int arena) {
 
 static s16 coordinate(double v) { return (s16)lround(clamp(v, INT16_MIN, INT16_MAX)); }
 
-static int playerView(const SVECTOR* eye, const SVECTOR* at, SVECTOR* out) {
+static int playerViewDouble(const double eye[3], const double at[3], double out[3]) {
     if (!camera.blend || (!camera.drawnTurn && !camera.tilt && camera.zoom == 1) ||
         hwWorldCurrent() || !pcBattleCameraMode()) return 0;
-    double x = eye->vx - at->vx, y = eye->vy - at->vy, z = eye->vz - at->vz;
+    double x = eye[0] - at[0], y = eye[1] - at[1], z = eye[2] - at[2];
     double horiz = hypot(x, z), dist = hypot(horiz, y);
-    if (dist == 0) return 0;
+    if (dist < 1e-6) return 0;
     double pitch = atan2(-y, horiz), heading = atan2(z, x) + camera.drawnTurn;
     double blend = (double)camera.blend / BLEND_VBLANKS;
     pitch += limitTilt(camera.tilt, pitch) * blend;
     dist *= 1 + (camera.zoom - 1) * blend;
-    SVECTOR view = {
-        coordinate(at->vx + dist * cos(pitch) * cos(heading)),
-        coordinate(at->vy - dist * sin(pitch)),
-        coordinate(at->vz + dist * cos(pitch) * sin(heading)),
-        eye->pad
+    double view[3] = {
+        at[0] + dist * cos(pitch) * cos(heading),
+        at[1] - dist * sin(pitch),
+        at[2] + dist * cos(pitch) * sin(heading)
     };
+    if (fabs(view[0] - at[0]) < 1e-6 && fabs(view[1] - at[1]) < 1e-6 && fabs(view[2] - at[2]) < 1e-6) return 0;
+    out[0] = view[0]; out[1] = view[1]; out[2] = view[2];
+    return 1;
+}
+
+static int playerView(const SVECTOR* eye, const SVECTOR* at, SVECTOR* out) {
+    double inEye[3] = {eye->vx, eye->vy, eye->vz}, inAt[3] = {at->vx, at->vy, at->vz}, vD[3];
+    if (!playerViewDouble(inEye, inAt, vD)) return 0;
+    SVECTOR view = {coordinate(vD[0]), coordinate(vD[1]), coordinate(vD[2]), eye->pad};
     if (view.vx == at->vx && view.vy == at->vy && view.vz == at->vz) return 0;
     if (view.vx == eye->vx && view.vy == eye->vy && view.vz == eye->vz) return 0;
     *out = view;
+    return 1;
+}
+
+int pcBattleCameraViewPrecise(const double inEye[3], const double inAt[3], double outEye[3], double outAt[3]) {
+    double view[3] = {inEye[0], inEye[1], inEye[2]};
+    double target[3] = {inAt[0], inAt[1], inAt[2]};
+    int changed = playerViewDouble(inEye, inAt, view);
+    if (pcPhotoDrawing() && !hwWorldCurrent()) {
+        photoAllow(engineThis() == ENGINE_ENHANCED, 0, 0);
+        if (photoFree()) {
+            double e[3] = {view[0], view[1], view[2]}, a[3] = {target[0], target[1], target[2]};
+            if (photoLook(e, a, e, a)) {
+                double d = hypot(hypot(e[0] - a[0], e[2] - a[2]), e[1] - a[1]);
+                if (d > 1e-6) {
+                    view[0] = e[0]; view[1] = e[1]; view[2] = e[2];
+                    target[0] = a[0]; target[1] = a[1]; target[2] = a[2];
+                    changed = 1;
+                }
+            }
+        }
+    }
+    outEye[0] = view[0]; outEye[1] = view[1]; outEye[2] = view[2];
+    outAt[0] = target[0]; outAt[1] = target[1]; outAt[2] = target[2];
+    return changed;
+}
+
+static int battleUnit3(const double v[3], double out[3]) {
+    double n = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (n < 1e-9) return 0;
+    out[0] = v[0] / n; out[1] = v[1] / n; out[2] = v[2] / n;
+    return 1;
+}
+
+static void battleCross3(const double a[3], const double b[3], double out[3]) {
+    double r[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    out[0] = r[0]; out[1] = r[1]; out[2] = r[2];
+}
+
+/* Subpixel view-space translation offset for lookAtNoDivide: carries fractional
+ * eye/target coordinates plus 4.12 rotation-rounding cancellation at the target
+ * into gtePrecisionViewOffset without mutating the native integer matrix. */
+int pcBattleViewOffset(double viewOff[3], const MATRIX* m, const double eye[3], const double at[3],
+                       const SVECTOR* up, const SVECTOR* offset) {
+    if (!viewOff || !m || !eye || !at || !up) return 0;
+    double d[3] = {at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+    double u[3] = {(double)up->vx, (double)up->vy, (double)up->vz};
+    double rows[3][3];
+    if (!battleUnit3(d, rows[2])) return 0;
+    battleCross3(u, rows[2], rows[0]);
+    if (!battleUnit3(rows[0], rows[0])) return 0;
+    battleCross3(rows[2], rows[0], rows[1]);
+    if (!battleUnit3(rows[1], rows[1])) return 0;
+    double offVec[3] = {
+        offset ? (double)offset->vx : 0.0,
+        offset ? (double)offset->vy : 0.0,
+        offset ? (double)offset->vz : 0.0
+    };
+    for (int r = 0; r < 3; r++) {
+        double t = offVec[r], correction = 0.0;
+        for (int c = 0; c < 3; c++) {
+            double rot = m->m[r][c] / 4096.0;
+            t -= rot * eye[c];
+            correction += (rows[r][c] - rot) * d[c];
+        }
+        double delta = (t + correction) - (double)m->t[r];
+        if (!isfinite(delta) || fabs(delta) > 64.0) return 0;
+        viewOff[r] = delta;
+    }
     return 1;
 }
 

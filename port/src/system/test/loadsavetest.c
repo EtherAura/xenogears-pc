@@ -207,6 +207,7 @@ void memorySoftReset(void) {}
 void etcSoftReset(void) {}
 void apiSoftReset(void) {}
 void precisionStateLoaded(void) {}
+void etcStateLoaded(void) {}
 void pcGameplaySetSpritePrecise(int on) { EXPECT(!on); }
 void retailMemForget(void) {}
 int pcWideSetMode(int kind) { EXPECT(kind == PC_WIDE_KERNEL); return 0; }

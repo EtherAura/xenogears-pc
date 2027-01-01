@@ -150,6 +150,11 @@ const SpritePose* texturePoseTurn(uint64_t from, uint64_t to, unsigned phase);
 #define POSE_MOTION_TICKS 32
 const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
                                   float* startWeight);
+/* Non-blocking variant for the game thread: computes new motion fields on the
+ * pose loader pool (returning NULL until ready) and draws cached fields live. */
+const SpritePose* texturePoseStepAsync(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
+                                       float* startWeight);
+int texturePoseMotionPending(void);
 
 /* Enhanced field sprites: one actor's part quads, in one ordering table
  * (pcSpritePosePart, reset with the packets at each DrawOTag); gp0.c draws
@@ -171,6 +176,10 @@ typedef struct {
     const SpritePose* pose;
     const SpritePose* nativeCells; /* whole native picture at its original sampling density */
     float poseDx, poseDy; /* transition offset in the current reference part's texels */
+    unsigned hintHold;    /* bytecode-known hold duration in widePoseTime() tables (0 = measure) */
+    uint64_t poseFrom, poseTo, poseTween;
+    uint16_t poseStep, poseTicks;
+    uint8_t poseStepped;
 } PoseGroup;
 /* A borrowed composite for motion or for sampling across part boundaries. */
 const SpritePose* texturePoseFromCells(PoseGroup* group);

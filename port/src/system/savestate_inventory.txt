@@ -288,9 +288,10 @@ gpu/vram.c queue derived scratch of a stability scan
 gpu/vram.c renderedTiles state
 gpu/vram.c saving derived a save's VRAM, made aside
 gpu/vram.c slot derived scratch of a stability scan
-gpu/vram.c stampClock derived the vblank clock for stamps (set each vblank)
-gpu/vram.c stampedTiles derived cleared on load
-gpu/vram.c stamps derived upload stamps (texture stability): cleared on load
+gpu/vram.c stampClock state the vblank clock for upload stamps (vramStampsStateIo)
+gpu/vram.c stampedTiles derived rebuilt from stamps on load
+gpu/vram.c stamps state upload stamps for texture stability (RLE-encoded in vramStampsStateIo)
+gpu/vram.c stampsRle derived cached RLE encoding of stamps, rebuilt on save when dirty
 gpu/vram.c uploadNext state
 gpu/vram.c uploads state
 gpu/vram.c vramLayoutSerial derived counts VRAM resets and state loads (memos in texture.c and gp0.c invalidate on it)
@@ -298,7 +299,7 @@ gpu/vram.c vramShadow state taken as after a full readback (the device's drawn t
 gpu/vram.c blocks derived the newest generation per block of tiles, rebuilt from generations on load
 gpu/vram.c owned state the CPU-owned tile hints (draw where the CPU reads): they choose the drawing path, which the texture cache's walks follow (xg-hbc.21); on is a setting
 gpu/vram.c savings derived the snapshot a save or rewind capture takes of the CPU copy
-gpu/vram.c stampTiles derived per-tile stamp summaries, dropped on load with the stamps
+gpu/vram.c stampTiles derived per-tile stamp summaries, dropped on load
 gpu/wide.c kindWhy derived text a view's reason points at
 gpu/wide.c last host environment switches
 gpu/wide.c movieFrame derived location of the replacement logo during the title transition, cleared on reset and load
@@ -367,6 +368,7 @@ gte/precision.c epoch derived reset on load
 gte/precision.c pendingDraws derived reset on load
 gte/precision.c viewOffset derived the field's drawn view's fraction, set for each draw (xg-ugy.9)
 gte/precision.c viewOffsetOn derived reset on load, set for each draw
+gte/precision.c screenDist derived fractional projection screen distance H, reset on load (precisionStateLoaded)
 main.c * host entry (kernelEntry: the host stack's jmp_buf)
 mdec/libpress.c cmdActive state
 mdec/libpress.c cmdEndAt state
@@ -800,3 +802,4 @@ gpu/vk_pipelinecache.c * host Vulkan: the pipelines' cache, its file and the thr
 gpu/vk_safestart.c * host Vulkan: the safe start's marker and record (files beside the pipelines' cache, never in a state)
 gpu/vk_interpolation.c * host Vulkan: smooth motion's capture images and replay sets
 gpu/vk_compat.c * host Vulkan below 1.3 (xg-mrj.3.5): the device's ways, its render passes and framebuffers, the views they are made of
+game/main/interpolation.c * host transient camera fractional view offset around sprite interpolation anchors

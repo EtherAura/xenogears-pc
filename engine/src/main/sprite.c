@@ -657,11 +657,13 @@ static void pcSpritePrecisionBegin(PcSpritePrecision* saved, const SpriteActorCo
         off[r] = exact - (double)mt[r];
     }
     gtePrecisionViewOffset(off);
+    pcSpriteInterpolationBase(base);
     saved->active = 1;
 }
 
 static void pcSpritePrecisionEnd(const PcSpritePrecision* saved) {
     if (saved->active) {
+        pcSpriteInterpolationBase(NULL);
         gtePrecisionViewOffset(saved->hadPrev ? saved->prev : NULL);
     }
 }
@@ -791,6 +793,13 @@ void submitSpriteActorToRendering(SpriteActorCore* actor, OTag* ot) {
                 pcSpriteInterpolationPrim(actor, p, i);
                 pcSpritePosePart(actor, p, &p->x0, &p->x1, &p->x2, sub[i].mA_tpage, sub[i].mC_clut,
                                  sub[i].m4_texcoordX, sub[i].m5_texcoordY, sub[i].m6_width, sub[i].m7_height);
+                if (i == 0 && actor->m9E_wait > 0 && !isWorldMapOverlayLoaded) {
+                    u32 waitStep = isBattleOverlayLoaded ? 1u :
+                        (fieldDrawEnvsInitialized >= 0 && fieldDrawEnvsInitialized < 4 ? (u32)(fieldDrawEnvsInitialized + 1) : 1u);
+                    u32 tablesPerTick = isBattleOverlayLoaded ? 1u : (pcGameplayField60() ? waitStep : 1u);
+                    u32 holdTables = (((u32)actor->m9E_wait + waitStep - 1u) / waitStep) * tablesPerTick;
+                    pcSpritePoseTiming(actor, holdTables);
+                }
                 *(u32*)&p->r0 = sub[i].m10_colorAndCode;
                 p->tpage = sub[i].mA_tpage;
                 p->clut = sub[i].mC_clut;

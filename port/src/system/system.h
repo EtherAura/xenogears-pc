@@ -26,6 +26,7 @@ void hwSetVideoStandard(int pal);
 /* libetc.c: the vblank interrupt's LIBETC part (counter and callbacks). */
 void etcVBlank(void);
 void etcSoftReset(void);      /* LIBETC's state as the PS1's cleared BSS leaves it */
+void etcStateLoaded(void);    /* clear live between-frame draw and poll bookkeeping on state load */
 
 /* libapi.c: release the events left open by the previous boot. */
 void apiSoftReset(void);

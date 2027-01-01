@@ -726,6 +726,35 @@ static void testMotion(void) {
         settingsSetInt("free_camera", 1);
         CHECK(motionFrame(ticks, 0, 1) == 0 && fc.turn == 0 && wc.tilt == 0 && wc.zoom == 1);
     }
+    /* First-person stick aiming eases via CameraMotion while mouse stays crisp. */
+    {
+        int savedMode = wideMode, savedEnabled = pcFirstPersonEnabled();
+        wideMode = PC_WIDE_WORLDMAP;
+        pcFirstPersonSet(1);
+        pcFirstPersonEnd();
+        CHECK(pcFirstPersonToggle() == 1);
+        stickTurn = stickTilt = stickZoom = 0;
+        stickRecenter = 0;
+        pcFirstPersonWorldFrame(0, 768, 0, 0);
+        double yaw0 = look.yaw;
+        stickTurn = 1.0f;
+        vblank += 1;
+        pcFirstPersonWorldFrame(0, 768, 0, 0);
+        double d1 = look.yaw - yaw0;
+        CHECK(d1 > 0 && d1 < TURN_SPEED / 60.0 * 0.1);
+        double yaw1 = look.yaw;
+        vblank += 1;
+        pcFirstPersonWorldFrame(0, 768, 0, 0);
+        CHECK(look.yaw - yaw1 > d1);
+        stickTurn = 0;
+        pcFirstPersonMouse(10, 0);
+        double yaw2 = look.yaw;
+        pcFirstPersonWorldFrame(0, 768, 0, 0); /* 0 vblanks elapsed: mouse still immediate */
+        CHECK(look.yaw > yaw2 + 0.01);
+        pcFirstPersonEnd();
+        pcFirstPersonSet(savedEnabled);
+        wideMode = savedMode;
+    }
 }
 
 int main(int argc, char** argv) {

@@ -47,6 +47,15 @@ typedef struct {
 } InterpOp;
 
 typedef struct {
+    uint64_t from, to, tween;
+    uint16_t step, ticks;
+    uint16_t palSize;
+    uint32_t palOffset; /* word offset into InterpFrame.pixels for RGBA palette */
+    uint8_t active;
+    uint8_t filter;
+} InterpPoseMeta;
+
+typedef struct {
     uint64_t object, face, material;
     uint32_t first, count;
     int kind; /* host coverage provenance, never native draw behaviour */
@@ -55,6 +64,7 @@ typedef struct {
     int outside; /* wholly outside the view (interpFrameEdgeDraw) */
     unsigned gear, bone, gearFirst;
     float anchor[3];
+    InterpPoseMeta pose;
 } InterpDraw;
 
 typedef struct {
@@ -153,6 +163,7 @@ int interpFramesCompatible(const InterpFrame* before, const InterpFrame* after);
 const char* interpFramesMismatch(const InterpFrame* before, const InterpFrame* after);
 /* Local incompatibilities hold just this authored face/pose. */
 const char* interpDrawMismatch(const InterpFrame* before, const InterpFrame* after, uint32_t draw);
+const InterpDraw* interpDrawPartner(const InterpFrame* after, const InterpDraw* draw);
 int interpFramesMove(const InterpFrame* before, const InterpFrame* after);
 uint32_t interpFramesMotionKinds(const InterpFrame* before, const InterpFrame* after);
 /* The before frame's draw order and discrete attributes, with identified

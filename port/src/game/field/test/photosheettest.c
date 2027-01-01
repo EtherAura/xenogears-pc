@@ -19,6 +19,7 @@ void SetGeomScreen(s32 h);
 void SetGeomOffset(s32 x, s32 y);
 
 s16 rcossin_tbl[0x1000 * 2];
+s32 fieldDrawEnvsInitialized;
 u8 isBattleOverlayLoaded, isWorldMapOverlayLoaded;
 u8 *shapeTransfertTableCurrentEntry, *shapeTransfertTableEnd;
 extern Vec2s16 tpageLocationTable[8];
@@ -44,12 +45,15 @@ static void upload(u16* vram) {
     }
 }
 
+void pcSpriteInterpolationBase(const double* offset) {}
 void pcSpriteInterpolationPrim(void* actor, void* primitive, unsigned part) {}
+int pcGameplayField60(void) { return 0; }
 int pcGameplayFeiRunArmOffset(const struct SpriteActorCore* actor) { return 0; }
 void pcTextureClass(void* prim, int kind) {}
 void pcSpritePosePart(const void* actor, void* prim, const void* v0, const void* v1, const void* v2,
                       unsigned tpage, unsigned clut, int u, int v, int w, int h) {}
 void pcSpritePoseSpace(void* prim, unsigned view, int x0, int y0, int x1, int y1, int x2, int y2) {}
+void pcSpritePoseTiming(const void* actor, unsigned holdTables) {}
 /* Nothing is allocated: the person below has all its parts. */
 void* allocateHeap(s32 size, s32 mode) { return NULL; }
 void freeHeap(void* data) {}

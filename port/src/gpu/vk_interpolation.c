@@ -751,6 +751,58 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
         if (!vk.interpolationVertices) vk.interpolationVertices = malloc(INTERP_MAX_VERTICES * sizeof(HiVertex));
         int count = interpFrameVertices(f, interpolationFrame(after), alpha, vk.interpolationVertices, INTERP_MAX_VERTICES);
         if (!count) { interpolationReport("native", "replay-vertices", vblank, alpha); return 0; }
+        /* >60 Hz sub-vblank cel sprite pose stepping: when a cel actor steps
+         * from step s0 to s0+1 across this vblank, request the intermediate
+         * sub-phase from the cached motion field without stalling. */
+        enum { MAX_SUB_POSES = 32 };
+        struct {
+            const SpritePose* pose;
+            uint32_t palOffset, origSample0, origSample3, spanOffset;
+            uint16_t palSize;
+            int64_t kept;
+            uint8_t filter;
+        } subPoses[MAX_SUB_POSES];
+        unsigned subPoseCount = 0;
+        if (vk.hiN && !f->capture && !f->frozen) {
+            for (uint32_t di = 0; di < f->drawCount && subPoseCount < MAX_SUB_POSES; ++di) {
+                const InterpDraw* dx = &f->draws[di];
+                if (!dx->pose.active || !dx->placement || dx->count != 6 || dx->pose.palSize == 0 || dx->pose.palSize > 256)
+                    continue;
+                const InterpDraw* dy = interpDrawPartner(current, dx);
+                if (!dy || !dy->pose.active || dy->pose.tween != dx->pose.tween ||
+                    dy->pose.ticks != dx->pose.ticks || dy->pose.step != dx->pose.step + 1) continue;
+                unsigned ticks = dx->pose.ticks;
+                unsigned subTicks = ticks * 4 <= POSE_MOTION_TICKS ? ticks * 4
+                                  : ticks * 2 <= POSE_MOTION_TICKS ? ticks * 2 : ticks;
+                if (subTicks <= ticks) continue;
+                unsigned subStep = (unsigned)lround(((double)dx->pose.step + alpha) * (double)subTicks / (double)ticks);
+                if (!subStep || subStep >= subTicks ||
+                    subStep * ticks == dx->pose.step * subTicks ||
+                    subStep * ticks == dy->pose.step * subTicks) continue;
+                float dummyW = 0;
+                const SpritePose* sub = texturePoseStepAsync(dx->pose.from, dx->pose.to, dx->pose.tween,
+                                                             subStep, subTicks, &dummyW);
+                HiVertex* v0 = &vk.interpolationVertices[dx->first];
+                int refW = (int)(v0->sample[2] & 0xffffu), refH = (int)(v0->sample[2] >> 16);
+                if (!sub || !sub->indices || sub->w != refW || sub->h != refH) continue;
+                unsigned si = subPoseCount++;
+                subPoses[si].pose = sub;
+                subPoses[si].palOffset = dx->pose.palOffset;
+                subPoses[si].palSize = dx->pose.palSize;
+                subPoses[si].origSample0 = v0->sample[0];
+                subPoses[si].origSample3 = v0->sample[3];
+                subPoses[si].kept = -1;
+                subPoses[si].spanOffset = 0;
+                subPoses[si].filter = dx->pose.filter;
+                uint32_t s3 = (uint32_t)(dx->pose.filter + 1) | ((uint32_t)sub->scale << 8) |
+                              INTERP_SAMPLE_RESIDENT | INTERP_SAMPLE_INDEXED | INTERP_SAMPLE_PALETTE |
+                              ((uint32_t)(dx->pose.palSize - 1) << 24);
+                for (uint32_t k = 0; k < 6; ++k) {
+                    v0[k].sample[0] = 0x80000000u | si;
+                    v0[k].sample[3] = s3;
+                }
+            }
+        }
         interpolationWalkTexels(f, vk.interpolationVertices, count);
         for (int i = 0; i < count; i += 3) {
             HiVertex* v = &vk.interpolationVertices[i];
@@ -931,7 +983,19 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
             packOffsets[i] = (uint32_t)offset;
             ++packCount;
         }
-        if (frame()->vertexUsed+vb > frameVertexBytes || frame()->spanUsed+pb+sb+lb > SPAN_BYTES) {
+        size_t subBytes = 0;
+        for (unsigned si = 0; si < subPoseCount; ++si) {
+            const SpritePose* sub = subPoses[si].pose;
+            TextureSample subSample = {.revision = sub->revision, .w = sub->w, .h = sub->h,
+                                       .scale = sub->scale, .indices = sub->indices, .keep = 1};
+            size_t spx = (size_t)sub->w * sub->h * sub->scale * sub->scale;
+            subPoses[si].kept = resPlace(&subSample, spx, RES_IMAGE);
+            if (subPoses[si].kept >= 0) {
+                ++packCount;
+                subBytes += (size_t)(1u + subPoses[si].palSize) * 4u;
+            }
+        }
+        if (frame()->vertexUsed+vb > frameVertexBytes || frame()->spanUsed+pb+sb+lb+subBytes > SPAN_BYTES) {
             if(vk.presentAcquired)return 0;
             submitFrame(NULL,NULL);
         }
@@ -939,7 +1003,7 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
         if (packCount) resFlush(ctx);
         uint32_t base = (uint32_t)(ctx->spanUsed/4);
         size_t mb = (size_t)f->mipCount * sizeof(uint32_t);
-        if (ctx->spanUsed + pb + sb + lb + mb > SPAN_BYTES) mb = 0;
+        if (ctx->spanUsed + pb + sb + lb + subBytes + mb > SPAN_BYTES) mb = 0;
         uint32_t mipBase = base + f->pixelCount + spanCount;
         if (nativeBatch) for (int i=0;i<count;i+=3) {
             const HiVertex* v=vk.interpolationVertices+i;
@@ -954,10 +1018,30 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
         if (sb) memcpy(ctx->spans.map+ctx->spanUsed+pb,vk.interpolationSpans,sb);
         if (mb) memcpy(ctx->spans.map+ctx->spanUsed+pb+sb,f->mipWords,mb);
         ctx->spanUsed += pb+sb+mb;
+        for (unsigned si = 0; si < subPoseCount; ++si) {
+            if (subPoses[si].kept < 0) continue;
+            size_t need = (size_t)(1u + subPoses[si].palSize) * 4u;
+            if (ctx->spanUsed + need > SPAN_BYTES) { subPoses[si].kept = -1; continue; }
+            uint32_t* dst = (uint32_t*)(ctx->spans.map + ctx->spanUsed);
+            subPoses[si].spanOffset = (uint32_t)(ctx->spanUsed / 4u);
+            dst[0] = (uint32_t)subPoses[si].kept;
+            memcpy(dst + 1, f->pixels + subPoses[si].palOffset, (size_t)subPoses[si].palSize * 4u);
+            ctx->spanUsed += need;
+        }
         unsigned mipTriangles = 0, baseOnlyTriangles = 0;
         for (int i = 0; i < count; i++) {
             HiVertex* v = &vk.interpolationVertices[i];
             if (v->sample[3] && !(v->sample[3]&INTERP_SAMPLE_CAPTURE)) {
+                if (subPoseCount && (v->sample[0] & 0x80000000u) && (v->sample[3] & INTERP_SAMPLE_PALETTE)) {
+                    unsigned si = v->sample[0] & 0x7fffffffu;
+                    if (si < subPoseCount && subPoses[si].kept >= 0) {
+                        v->sample[0] = subPoses[si].spanOffset;
+                    } else if (si < subPoseCount) {
+                        v->sample[0] = subPoses[si].origSample0 + base;
+                        v->sample[3] = subPoses[si].origSample3;
+                    }
+                    continue;
+                }
                 if (!(v->sample[3] & INTERP_SAMPLE_RESIDENT)) v->sample[0] += base;
                 else if (v->sample[3] & INTERP_SAMPLE_PALETTE) {
                     uint32_t header = v->sample[0];

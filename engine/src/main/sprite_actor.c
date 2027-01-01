@@ -347,9 +347,11 @@ void setAnimationBundle(SpriteActorCore* actor, AnimationBundle* bundle) {
 
 void setSpriteActorAngle(SpriteActorCore* actor, s16 angle) {
     s32 prevDir;
+    s32 prevFacing;
 
     actor->m80_angle = angle;
     prevDir = actor->mA8_x11;
+    prevFacing = actor->mAC_x2_facing;
     if ((angle + 0x400) & 1) {
         actor->mAC_x2_facing = 1;
     } else {
@@ -386,7 +388,29 @@ void setSpriteActorAngle(SpriteActorCore* actor, s16 angle) {
         actor->mA8_x11 = angle;
         break;
     case 2:
-        angle = ((angle + 0x500) >> 9) & 7;
+        {
+            /* Enhanced: small +-48-unit (~4.2 deg) dead-band around 8-way
+             * sector edges stops boundary chatter during smooth camera orbits
+             * and analog movement while keeping fresh animations & big turns instant. */
+            s32 u = (angle + 0x500) & 0xFFF;
+            s32 sec = u >> 9;
+            s32 prevSec = -1;
+            if (actor->m54_frameTable != NULL && actor->mA8_xB_frame != 0x3F) {
+                if (prevFacing == 0 && prevDir >= 0 && prevDir <= 4) {
+                    prevSec = prevDir;
+                } else if (prevFacing == 1 && prevDir >= 1 && prevDir <= 3) {
+                    prevSec = (prevDir ^ 3) + 5;
+                }
+            }
+            if (prevSec >= 0 && sec != prevSec) {
+                s32 center = prevSec * 512 + 256;
+                s32 diff = ((u - center + 0x800) & 0xFFF) - 0x800;
+                if (diff >= -(256 + 48) && diff < (256 + 48)) {
+                    sec = prevSec;
+                }
+            }
+            angle = (s16)sec;
+        }
         if (angle < 5) {
             actor->m54_frameTable = (u16*)(((u16*)actor->m58_startOfCurrentAnimation)[angle + 2] + (sptr)&((u16*)actor->m58_startOfCurrentAnimation)[angle + 2]);
             actor->mAC_x2_facing = 0;

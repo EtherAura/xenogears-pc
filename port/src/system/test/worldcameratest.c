@@ -1,5 +1,6 @@
 /* The game's world camera owns the target heading. R3 undoes only the
  * right-stick turns it accepted, leaving scripted and shoulder turns alone. */
+#include <math.h>
 #include "worldmap/worldmap.h"
 #include "pc_camera.h"
 #include "system/settings.h"
@@ -98,6 +99,22 @@ int main(void) {
     CHECK(step(60, 1) == target);
     back = 1;
     CHECK(step(60, -1) == target);
+    /* Slice 4: world-map subpixel Mode1 & Mode2 view offsets preserve fractions. */
+    {
+        double off[3];
+        MATRIX id = {.m = {{4096, 0, 0}, {0, 4096, 0}, {0, 0, 4096}}, .t = {0, 0, 500}};
+        double eye1[3] = {0.25, -0.5, -500.75}, at1[3] = {0.25, -0.5, 0.0};
+        CHECK(pcWorldViewOffsetMode1(off, &id, 0.0, 0.0, 0.0, 0.0, eye1, at1));
+        CHECK(fabs(off[0] + 0.25) < 1e-4 && fabs(off[1] - 0.5) < 1e-4 && fabs(off[2] - 0.75) < 1e-4);
+        /* Mode1 orbit eye reconstruction with fractional distance. */
+        double atOrbit[3] = {0.0, 0.0, 0.0}, eyeInt[3] = {0.0, 0.0, -500.0};
+        CHECK(pcWorldViewOffsetMode1(off, &id, 0.0, 0.0, 0.0, 500.375, eyeInt, atOrbit));
+        CHECK(fabs(off[2] - 0.375) < 1e-4);
+        /* Mode2 look-at (z x up = x): up = (0, -4096, 0), forward = (0, 0, +1) -> x = (+1, 0, 0). */
+        SVECTOR up = {0, -4096, 0, 0};
+        CHECK(pcWorldViewOffsetMode2(off, &id, eye1, at1, &up));
+        CHECK(fabs(off[0] + 0.25) < 1e-4 && fabs(off[1] - 0.5) < 1e-4 && fabs(off[2] - 0.75) < 1e-4);
+    }
     printf("world camera: %d checks passed\n", checks);
     return 0;
 }

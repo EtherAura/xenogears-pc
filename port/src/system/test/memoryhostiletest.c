@@ -25,6 +25,8 @@ PortModule portModules[] = {
 };
 const int portModuleCount = 3;
 void slowdownModeEntry(int mode) { (void)mode; }
+static int spritePrecise;
+void pcGameplaySetSpritePrecise(int on) { spritePrecise = on != 0; }
 
 /* The game's own memory, less than a copy long. */
 static uint8_t game[4096];
@@ -44,7 +46,12 @@ static void fill(int v) {
 int main(void) {
     hostileMemory(game, sizeof game);
     portModulesInit();
+    spritePrecise = 1;
+    portResetGameMode(2);
+    EXPECT(spritePrecise == 0);
+    spritePrecise = 1;
     portResetGameMode(1);
+    EXPECT(spritePrecise == 0);
 
     /* Same-build raw save and rewind inside the gear shop: bit-identical and restorable. */
     convertedLoad = 0;

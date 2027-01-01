@@ -15059,6 +15059,60 @@ void checkHelpEntries() {
     l10nSetLanguage(language);
 }
 
+// A title says the same name once, not "Language > Language": for the page of a category called as its section is, for the full
+// page of its help, and for that of a setting called as its category is (Subtitles). By the words shown: in Russian, Audio's
+// category Sound has Audio's name.
+void checkNameOnce() {
+    using namespace menu;
+    const KeepSettings keep{"menu_mode", "menu_reopen", "ui_language"};
+    const int language = l10nIsAutomatic() ? (int)L10N_AUTOMATIC : l10nLanguage();
+    settingsSet("menu_mode", "advanced");
+    settingsSetInt("menu_reopen", 0);
+    withMenuWindow([](SDL_Window* window) {
+        const SectionList list{{window, {}}};
+        for (const char* code : {"en", "de", "ja", "ru"}) {
+            for (int i = 0; i < l10nLanguageCount(); ++i)
+                if (strcmp(l10nLanguageCode(i), code) == 0) l10nSetLanguage(i);
+            std::string wrong;
+            auto title = [&](const char* where, const char* first, const char* second = nullptr) {
+                std::string shown, wanted = tr(first);
+                if (second != nullptr) wanted = wanted + " > " + tr(second);
+                searchTestCategoryHeader(&shown, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+                if (shown != wanted) wrong += (wrong.empty() ? "" : ", ") + std::string(where) + " \"" + shown + "\"";
+            };
+            auto help = [&](const char* where, const char* first, const char* second = nullptr) {
+                list.help();
+                if (!searchTestHelpPage()) wrong += std::string(wrong.empty() ? "" : ", ") + where + " does not open";
+                title(where, first, second);
+                list.help();
+            };
+            list.open();
+            list.openPage(LANGUAGE);
+            title("the page", "Language");
+            help("the help of the category Language", "Language");
+            list.key(SDL_SCANCODE_RIGHT, SDLK_RIGHT);
+            help("the help of the category Subtitles", "Language", "Subtitles");
+            list.confirm();
+            list.draw();
+            title("the category Subtitles", "Language", "Subtitles");
+            help("the help of the setting Subtitles", "Subtitles");
+            list.key(SDL_SCANCODE_1, SDLK_1); // the category before it
+            list.draw();
+            title("the category Language", "Language");
+            help("the help of the setting Interface language", "Language", "Interface language");
+            list.openPage(AUDIO);
+            list.confirm();
+            list.draw();
+            title("Audio's first category", "Audio", strcmp(tr("Audio"), tr("Sound")) == 0 ? nullptr : "Sound");
+            expect(wrong.empty(), (std::string(code) + ": a title says the same name once" +
+                                   (wrong.empty() ? "" : ", wrong: " + wrong)).c_str());
+            opt::opened(false);
+            resetSearchTestMenu();
+        }
+    });
+    l10nSetLanguage(language);
+}
+
 // F1's list and pages with the keys and a gamepad's buttons, held as long as a check likes.
 struct HelpKeys : SectionList {
     SDL_Joystick* joystick;
@@ -18183,6 +18237,7 @@ int main(int argc, char** argv) {
         checkPurpleValues();
         checkHelpRows();
         checkHelpEntries();
+        checkNameOnce();
         checkHelpKeys();
         checkLegendAndHelpBox();
         checkMouseOffPrompt();
@@ -18296,6 +18351,7 @@ int main(int argc, char** argv) {
     checkPurpleValues();
     checkHelpRows();
     checkHelpEntries();
+    checkNameOnce();
     checkHelpKeys();
     checkBoundMenuKeyHolds();
     checkHelpSetup();

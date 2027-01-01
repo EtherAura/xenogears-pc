@@ -874,6 +874,27 @@ int main(void) {
         adaptive = 1;
         CHECK(interpPrepareRate(unchangedRates[i],75,1,&adaptive) == unchangedRates[i] && !adaptive);
     }
+    /* Slice 3: stationary cel sprite stepping pose phase triggers Smooth Motion. */
+    {
+        InterpFrame pa = {0}, pb = {0};
+        HiVertex tri[3] = {{.x = 10, .y = 10, .w = 1}, {.x = 20, .y = 10, .w = 1}, {.x = 10, .y = 20, .w = 1}};
+        pa.valid = pb.valid = pa.cleared = pb.cleared = 1;
+        pa.scene = pb.scene = 1; pa.w = pb.w = 320; pa.h = pb.h = 224;
+        pa.viewW = pb.viewW = 320; pa.viewH = pb.viewH = 224;
+        CHECK(interpFrameDraw(&pa, tri, 3, 42, 0xFFFu, 100));
+        interpFramePlacement(&pa, 50.0f, 60.0f, 200.0f);
+        pa.draws[0].kind = PC_INTERP_SPRITE;
+        pa.draws[0].pose = (InterpPoseMeta){.from = 1, .to = 2, .tween = 99, .step = 1, .ticks = 4, .active = 1};
+        CHECK(interpFrameDraw(&pb, tri, 3, 42, 0xFFFu, 101));
+        interpFramePlacement(&pb, 50.0f, 60.0f, 200.0f);
+        pb.draws[0].kind = PC_INTERP_SPRITE;
+        pb.draws[0].pose = (InterpPoseMeta){.from = 1, .to = 2, .tween = 99, .step = 2, .ticks = 4, .active = 1};
+        CHECK((interpFramesMotionKinds(&pa, &pb) & (1u << PC_INTERP_SPRITE)) != 0u);
+        CHECK(interpDrawPartner(&pb, &pa.draws[0]) == &pb.draws[0]);
+        pb.draws[0].pose.step = 1;
+        CHECK(interpFramesMotionKinds(&pa, &pb) == 0u);
+        interpFrameFree(&pa); interpFrameFree(&pb);
+    }
     interpFrameFree(&a); interpFrameFree(&b);
     printf("Interpolation snapshots and pacing: %d checks passed\n", checks);
     return 0;

@@ -461,6 +461,17 @@ typedef struct PosePhase {
     uint8_t pixels[];
 } PosePhase;
 typedef struct { PoseGrid grid; PosePhase* phases; } PoseFlow;
+typedef struct MotionJob {
+    struct MotionJob* next;
+    int slot, leg, w, h;
+    uint64_t serial;
+    SDL_AtomicInt cancel;
+    SpritePose a, b;
+    uint8_t *aIndices, *bIndices;
+    uint32_t aPal[256], bPal[256];
+    PoseGrid grid;
+    int ok;
+} MotionJob;
 typedef struct PoseJob { struct PoseJob* next; int slot; uint64_t serial, key; size_t estimate; SDL_AtomicInt cancel; PoseRead r; } PoseJob;
 typedef struct {
     uint64_t key, touched, serial;
@@ -470,6 +481,7 @@ typedef struct {
     SpritePose pose, nativeCells;
     PoseJob* job;      /* state 3 */
     PoseFlow* flow[2];
+    MotionJob* motionJob[2];
     int motion;        /* 0 unchecked, -1 cut, 1 direct, 2 through a drawing */
     int noCells;       /* missing pose that cannot be assembled for motion */
 } PoseSlot;
@@ -481,6 +493,8 @@ static uint64_t poseClock, poseSerials, poseRoomMark;
 static unsigned poseRoom;                     /* rooms preloaded so far (partPoseRoom) */
 static SDL_Mutex* poseLock; static SDL_Condition* poseWake; static SDL_Thread* poseThreads[POSE_THREADS];
 static PoseJob *poseTodo, **poseTodoTail=&poseTodo, *poseDone; static SDL_AtomicInt poseReady; static int poseQuit;
+static MotionJob *motionTodo, **motionTodoTail=&motionTodo, *motionDone;
+static SDL_AtomicInt motionReady, motionInFlight;
 unsigned widePoseSerial(void) __attribute__((weak)); /* wide.c; standalone GPU tests have none */
 static unsigned poseNow(void) { return widePoseSerial ? widePoseSerial() : 0; }
 static int poseHeld(const PoseSlot* s, unsigned now) { return s->bytes && now-s->used<2; }
@@ -491,17 +505,23 @@ static PoseSlot* poseFind(uint64_t key) {
 }
 static void poseFreeMotion(PoseSlot* s) {
     size_t bytes=0;
-    for (int i=0; i<2; ++i) if (s->flow[i]) {
-        PosePhase* phase=s->flow[i]->phases;
-        while (phase) {
-            PosePhase* next=phase->next;
-            bytes+=sizeof(*phase)+(size_t)phase->pose.w*phase->pose.h*MOTION_SCALE*MOTION_SCALE;
-            free(phase);
-            phase=next;
+    for (int i=0; i<2; ++i) {
+        if (s->motionJob[i]) {
+            SDL_SetAtomicInt(&s->motionJob[i]->cancel,1);
+            s->motionJob[i]=NULL;
         }
-        bytes+=sizeof(PoseFlow);
-        free(s->flow[i]);
-        s->flow[i]=NULL;
+        if (s->flow[i]) {
+            PosePhase* phase=s->flow[i]->phases;
+            while (phase) {
+                PosePhase* next=phase->next;
+                bytes+=sizeof(*phase)+(size_t)phase->pose.w*phase->pose.h*MOTION_SCALE*MOTION_SCALE;
+                free(phase);
+                phase=next;
+            }
+            bytes+=sizeof(PoseFlow);
+            free(s->flow[i]);
+            s->flow[i]=NULL;
+        }
     }
     s->bytes-=bytes;
     poseBytes-=bytes;
@@ -727,20 +747,37 @@ static void poseInstall(PoseSlot* s, PoseRead* r) {
     if (poseBytes+posePendingBytes>poseLimit) poseEvict(poseBytes+posePendingBytes-poseLimit);
     if (poseBytes>posePeak) posePeak=poseBytes;
 }
+static int motionRoom(size_t need);
 static int SDLCALL poseLoaderMain(void* unused) {
     (void)unused;
+    MotionScratch* scratch=NULL;
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
     SDL_LockMutex(poseLock);
     for (;;) {
-        while (!poseTodo && !poseQuit) SDL_WaitCondition(poseWake,poseLock);
+        while (!poseTodo && !motionTodo && !poseQuit) SDL_WaitCondition(poseWake,poseLock);
         if (poseQuit) break;
-        PoseJob* j=poseTodo; poseTodo=j->next; if (!poseTodo) poseTodoTail=&poseTodo;
-        SDL_UnlockMutex(poseLock);
-        if (!SDL_GetAtomicInt(&j->cancel)) poseRead(j->key,&j->r);   /* drawn meanwhile: decoded on the game thread */
-        SDL_LockMutex(poseLock);
-        j->next=poseDone; poseDone=j; SDL_AddAtomicInt(&poseReady,1);
+        if (poseTodo) {
+            PoseJob* j=poseTodo; poseTodo=j->next; if (!poseTodo) poseTodoTail=&poseTodo;
+            SDL_UnlockMutex(poseLock);
+            if (!SDL_GetAtomicInt(&j->cancel)) poseRead(j->key,&j->r);   /* drawn meanwhile: decoded on the game thread */
+            SDL_LockMutex(poseLock);
+            j->next=poseDone; poseDone=j; SDL_AddAtomicInt(&poseReady,1);
+        } else if (motionTodo) {
+            MotionJob* mj=motionTodo; motionTodo=mj->next; if (!motionTodo) motionTodoTail=&motionTodo;
+            SDL_UnlockMutex(poseLock);
+            if (!SDL_GetAtomicInt(&mj->cancel)) {
+                if (!scratch) scratch=malloc(sizeof(*scratch));
+                if (scratch) {
+                    motionTrack(mj->grid,&mj->a,&mj->b,mj->w,mj->h,scratch);
+                    mj->ok=1;
+                }
+            }
+            SDL_LockMutex(poseLock);
+            mj->next=motionDone; motionDone=mj; SDL_AddAtomicInt(&motionReady,1);
+        }
     }
     SDL_UnlockMutex(poseLock);
+    free(scratch);
     return 0;
 }
 static void posesStop(void) {
@@ -750,17 +787,43 @@ static void posesStop(void) {
     poseQuit=0;
     for (PoseJob* l[2]={poseTodo,poseDone}, **p=l; p<l+2; ++p) while (*p) { PoseJob* j=*p; *p=j->next; free(j->r.indices); free(j->r.ownPalette); free(j); }
     poseTodo=poseDone=NULL; poseTodoTail=&poseTodo; SDL_SetAtomicInt(&poseReady,0); posePendingBytes=0;
+    for (MotionJob* ml[2]={motionTodo,motionDone}, **mp=ml; mp<ml+2; ++mp) while (*mp) { MotionJob* mj=*mp; *mp=mj->next; free(mj->aIndices); free(mj->bIndices); free(mj); }
+    motionTodo=motionDone=NULL; motionTodoTail=&motionTodo; SDL_SetAtomicInt(&motionReady,0); SDL_SetAtomicInt(&motionInFlight,0);
 }
-/* The finished decodes, installed (game thread). */
+/* The finished decodes and motion fields, installed (game thread). */
 static void posePoll(void) {
-    if (!poseLock || !SDL_GetAtomicInt(&poseReady)) return;
-    SDL_LockMutex(poseLock); PoseJob* done=poseDone; poseDone=NULL; SDL_SetAtomicInt(&poseReady,0); SDL_UnlockMutex(poseLock);
-    while (done) {
-        PoseJob* j=done; done=j->next;
-        posePendingBytes-=j->estimate<=posePendingBytes?j->estimate:posePendingBytes;
-        PoseSlot* s=&poses[j->slot];
-        if (s->state==3 && s->job==j && s->serial==j->serial) { poseInstall(s,&j->r); if (s->state==1) ++stats.poseLoader; }
-        free(j->r.indices); free(j->r.ownPalette); free(j);
+    if (!poseLock) return;
+    if (SDL_GetAtomicInt(&poseReady)) {
+        SDL_LockMutex(poseLock); PoseJob* done=poseDone; poseDone=NULL; SDL_SetAtomicInt(&poseReady,0); SDL_UnlockMutex(poseLock);
+        while (done) {
+            PoseJob* j=done; done=j->next;
+            posePendingBytes-=j->estimate<=posePendingBytes?j->estimate:posePendingBytes;
+            PoseSlot* s=&poses[j->slot];
+            if (s->state==3 && s->job==j && s->serial==j->serial) { poseInstall(s,&j->r); if (s->state==1) ++stats.poseLoader; }
+            free(j->r.indices); free(j->r.ownPalette); free(j);
+        }
+    }
+    if (SDL_GetAtomicInt(&motionReady)) {
+        SDL_LockMutex(poseLock); MotionJob* mdone=motionDone; motionDone=NULL; SDL_SetAtomicInt(&motionReady,0); SDL_UnlockMutex(poseLock);
+        while (mdone) {
+            MotionJob* mj=mdone; mdone=mj->next;
+            SDL_AddAtomicInt(&motionInFlight,-1);
+            PoseSlot* s=&poses[mj->slot];
+            if (s->serial==mj->serial && s->motionJob[mj->leg]==mj) {
+                s->motionJob[mj->leg]=NULL;
+                if (mj->ok && !s->flow[mj->leg] && motionRoom(sizeof(PoseFlow))) {
+                    PoseFlow* flow=malloc(sizeof(*flow));
+                    if (flow) {
+                        memcpy(flow->grid,mj->grid,sizeof(flow->grid));
+                        flow->phases=NULL;
+                        s->flow[mj->leg]=flow;
+                        s->bytes+=sizeof(PoseFlow); poseBytes+=sizeof(PoseFlow); motionBytes+=sizeof(PoseFlow);
+                        if (poseBytes>posePeak) posePeak=poseBytes;
+                    }
+                }
+            }
+            free(mj->aIndices); free(mj->bIndices); free(mj);
+        }
     }
 }
 /* The pose loaders, started with the first poses queued; the number running. */
@@ -2800,10 +2863,44 @@ const SpritePose* texturePoseTurn(uint64_t from, uint64_t to, unsigned phase) {
     return phase == 0 ? q1 : phase == 1 ? m : q3;
 }
 
+/* Queue an immutable copy of endpoints A and B to build the motion field on
+ * poseThreads without stalling the game thread or holding pointers to cache slots. */
+static int motionQueueJob(PoseSlot* s, int leg, const SpritePose* a, const SpritePose* b, int w, int h) {
+    if (s->motionJob[leg] || !posesStart()) return 0;
+    size_t szA=(size_t)a->w*a->h*MOTION_SCALE*MOTION_SCALE;
+    size_t szB=(size_t)b->w*b->h*MOTION_SCALE*MOTION_SCALE;
+    MotionJob* mj=calloc(1,sizeof(*mj));
+    if (!mj) return 0;
+    mj->aIndices=malloc(szA);
+    mj->bIndices=malloc(szB);
+    if (!mj->aIndices || !mj->bIndices) { free(mj->aIndices); free(mj->bIndices); free(mj); return 0; }
+    memcpy(mj->aIndices,a->indices,szA);
+    memcpy(mj->bIndices,b->indices,szB);
+    mj->slot=(int)(s-poses); mj->leg=leg; mj->w=w; mj->h=h; mj->serial=s->serial;
+    mj->a=*a; mj->a.indices=mj->aIndices;
+    mj->b=*b; mj->b.indices=mj->bIndices;
+    if (a->palette && a->paletteSize>0 && a->paletteSize<=256) {
+        memcpy(mj->aPal,a->palette,(size_t)a->paletteSize*sizeof(uint32_t));
+        mj->a.palette=mj->aPal;
+    } else { mj->a.palette=NULL; mj->a.paletteSize=0; }
+    if (b->palette && b->paletteSize>0 && b->paletteSize<=256) {
+        memcpy(mj->bPal,b->palette,(size_t)b->paletteSize*sizeof(uint32_t));
+        mj->b.palette=mj->bPal;
+    } else { mj->b.palette=NULL; mj->b.paletteSize=0; }
+    s->motionJob[leg]=mj;
+    SDL_AddAtomicInt(&motionInFlight,1);
+    SDL_LockMutex(poseLock);
+    *motionTodoTail=mj; motionTodoTail=&mj->next;
+    SDL_SignalCondition(poseWake);
+    SDL_UnlockMutex(poseLock);
+    return 1;
+}
+
 /* Each in-between owns the two flows on either side of it. A missing
  * midpoint can own a direct flow. Never retain pointers to other slots. */
-const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
-                                  float* startWeight) {
+static const SpritePose* poseStepCore(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
+                                      float* startWeight, int async) {
+    posePoll();
     PoseSlot* s=poseFind(tween);
     if (!s || (s->state!=1 && s->state!=2) || s->motion<0 ||
         !step || step>=ticks || ticks>POSE_MOTION_TICKS) return NULL;
@@ -2857,17 +2954,22 @@ const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, un
     size_t area=(size_t)w*h*MOTION_SCALE*MOTION_SCALE;
     size_t bytes=sizeof(PosePhase)+area+(flow?0:sizeof(PoseFlow));
     if (area>1024*1024 || !motionRoom(bytes)) return NULL;
+    if (!flow) {
+        if (async && motionQueueJob(s,leg,a,b,w,h)) return NULL;
+        if (async && s->motionJob[leg]) return NULL;
+        if (s->motionJob[leg]) { SDL_SetAtomicInt(&s->motionJob[leg]->cancel,1); s->motionJob[leg]=NULL; }
+    }
     PosePhase* f=malloc(sizeof(*f)+area);
     if (!f) return NULL;
     if (!flow) {
         flow=malloc(sizeof(*flow));
         if (!flow) { free(f); return NULL; }
         flow->phases=NULL;
-        motionTrack(flow->grid,a,b,w,h);
+        motionTrack(flow->grid,a,b,w,h,NULL);
         s->flow[leg]=flow;
     }
     const SpritePose* src = t<0.5f?a:b;
-    motionDraw(f->pixels,w,h,flow->grid,src,t);
+    motionDraw(f->pixels,w,h,flow->grid,a,b,t);
     /* The authored drawings name their feet in B's frame. The caller
      * supplies A's travel separately for each actor and facing. */
     const SpritePose* end=&dest->pose;
@@ -2889,6 +2991,18 @@ const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, un
     s->bytes+=bytes; poseBytes+=bytes; motionBytes+=bytes;
     if (poseBytes>posePeak) posePeak=poseBytes;
     return &f->pose;
+}
+const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
+                                  float* startWeight) {
+    return poseStepCore(from,to,tween,step,ticks,startWeight,0);
+}
+const SpritePose* texturePoseStepAsync(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
+                                       float* startWeight) {
+    return poseStepCore(from,to,tween,step,ticks,startWeight,1);
+}
+int texturePoseMotionPending(void) {
+    posePoll();
+    return SDL_GetAtomicInt(&motionInFlight) > 0;
 }
 
 /* The library is keyed by the cell a part was packed from (the primitive's

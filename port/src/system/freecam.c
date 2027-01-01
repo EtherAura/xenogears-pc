@@ -308,6 +308,7 @@ int pcFirstPersonFixedRoom(int field) {
 
 static struct {
     int toggle, active, mode, navigation, field, actor;
+    CameraMotion motion;
     double yaw, pitch, mouseX, mouseY;
     uint32_t vblank;
     s16 lastBearing;
@@ -317,6 +318,7 @@ static struct {
 void pcFirstPersonEnd(void) {
     look.active = look.toggle = 0;
     look.mouseX = look.mouseY = 0;
+    look.motion = (CameraMotion){0};
 }
 int pcFirstPersonEnabled(void) { return settingsBool("first_person_look", 0); }
 
@@ -355,6 +357,7 @@ static void firstPersonBegin(int actor, s16 facing) {
     look.yaw = (facing & 0xfff) * (M_PI / 2048);
     look.pitch = 0;
     look.vblank = hwVSyncCount();
+    look.motion = (CameraMotion){0};
 }
 
 static void firstPersonAim(void) {
@@ -362,15 +365,21 @@ static void firstPersonAim(void) {
     int recenter;
     padCameraInput(&turn, &tilt, &zoom, &recenter);
     uint32_t now = hwVSyncCount();
-    double dt = fmin(now - look.vblank, 4) / 60.0;
+    uint32_t elapsed = now - look.vblank;
+    if (elapsed >= 30) look.motion = (CameraMotion){0};
+    int ticks = elapsed > 4 ? 4 : (int)elapsed;
+    double dt = ticks / 60.0;
     look.vblank = now;
+    if (ticks > 0) cameraSmoothBraked(&look.motion, ticks, &turn, &tilt, &zoom);
     float mouseX = look.mouseX, mouseY = look.mouseY;
     padCameraMouse(&mouseX, &mouseY);   /* camera_invert_x/y, camera_turn_speed/tilt_speed */
     look.yaw = wrap(look.yaw + turn * TURN_SPEED * dt + mouseX * 0.004);
     /* The world's sky gradient is a band above the horizon. Keep it covering
      * the view even with the ship's pitch added as the player climbs. */
     double up = look.mode == PC_WIDE_WORLDMAP ? M_PI / 9 : M_PI / 3;
-    look.pitch = clampd(look.pitch + tilt * TILT_SPEED * dt - mouseY * 0.004, -M_PI / 3, up);
+    double wantPitch = look.pitch + tilt * TILT_SPEED * dt - mouseY * 0.004;
+    look.pitch = clampd(wantPitch, -M_PI / 3, up);
+    if (look.pitch != wantPitch) memset(look.motion.tilt, 0, sizeof look.motion.tilt);
     look.mouseX = look.mouseY = 0;
 }
 
@@ -592,8 +601,10 @@ void pcFieldCamera(VECTOR* eye, VECTOR* at) {
         fc.turn = wrap(fc.turn + turn * TURN_SPEED * dt);
         if (!turnBand(gHeading, gPitch, fc.turn, fc.zoom, &lo, &hi)) {
             if (!wasOpen && hi - lo > wasWidth) ;                               /* turning back out of a refused heading */
-            else if (wasOpen || turn) fc.turn = was;                            /* the room refuses that heading */
-            else fc.turn -= fc.turn * (1 - exp(-dt * 8));                       /* L1/R1 turned the game into one */
+            else if (wasOpen || turn) {                                         /* the room refuses that heading */
+                fc.turn = was;
+                memset(fc.motion.turn, 0, sizeof fc.motion.turn);
+            } else fc.turn -= fc.turn * (1 - exp(-dt * 8));                     /* L1/R1 turned the game into one */
         }
         fc.zoom = clampd(fc.zoom * exp(zoom * ZOOM_SPEED * dt), ZOOM_MIN, ZOOM_MAX);
         turnBand(gHeading, gPitch, fc.turn, fc.zoom, &lo, &hi);
@@ -785,7 +796,7 @@ static struct {
 } wc = {.zoom = 1, .start = 1}, heldWc;
 
 static void stopMotion(void) {
-    fc.motion = wc.motion = (CameraMotion){0};
+    fc.motion = wc.motion = look.motion = (CameraMotion){0};
     wc.turnRemainder = 0;
 }
 
@@ -872,8 +883,14 @@ void pcWorldCameraFrame(void) {
         wc.turn = (int)lround(delta);
         wc.turnRemainder = delta - wc.turn;
     } else if (ticks) wc.turnRemainder = 0;
-    wc.tilt = fmax(WORLD_TILT_MIN, fmin(WORLD_TILT_MAX, wc.tilt + tilt * TILT_SPEED * dt));
-    wc.zoom = fmax(WORLD_ZOOM_MIN, fmin(WORLD_ZOOM_MAX, wc.zoom * exp(zoom * ZOOM_SPEED * dt)));
+    {
+        double wantTilt = wc.tilt + tilt * TILT_SPEED * dt;
+        wc.tilt = fmax(WORLD_TILT_MIN, fmin(WORLD_TILT_MAX, wantTilt));
+        if (wc.tilt != wantTilt) memset(wc.motion.tilt, 0, sizeof wc.motion.tilt);
+        double wantZoom = wc.zoom * exp(zoom * ZOOM_SPEED * dt);
+        wc.zoom = fmax(WORLD_ZOOM_MIN, fmin(WORLD_ZOOM_MAX, wantZoom));
+        if (wc.zoom != wantZoom) memset(wc.motion.zoom, 0, sizeof wc.motion.zoom);
+    }
 }
 
 int pcWorldCameraTurn(void) {
@@ -892,3 +909,85 @@ int pcWorldCameraActive(void) { return fabs(wc.tilt) > 1e-4 || fabs(wc.zoom - 1)
 s16 pcWorldCameraPitch(s16 game) { return (s16)(game - lround(wc.tilt * 4096 / (2 * M_PI))); }
 
 s32 pcWorldCameraDistance(s32 game) { return (s32)(game * wc.zoom); }
+
+double pcWorldCameraPitchPrecise(double game) { return game - wc.tilt * (4096.0 / (2.0 * M_PI)); }
+
+double pcWorldCameraDistancePrecise(double game) { return game * wc.zoom; }
+
+/* Subpixel view-space translation offset for setupWorldmapMatrix1
+ * (R = Rz(-roll) * Rx(-pitch) * Ry(-yaw), eye/at in world units).
+ * When distUnits > 0 and the reconstructed orbit eye agrees with `eye` within
+ * rounding tolerance, uses the exact double-precision orbit position. */
+int pcWorldViewOffsetMode1(double viewOff[3], const MATRIX* m, double pitch, double yaw, double roll,
+                           double distUnits, const double eye[3], const double at[3]) {
+    if (!viewOff || !m || !eye || !at) return 0;
+    const double k = 2.0 * M_PI / 4096.0;
+    double e[3] = {eye[0], eye[1], eye[2]};
+    if (distUnits > 0.0) {
+        double px = pitch * k, py = yaw * k;
+        double orbit[3] = {
+            at[0] - distUnits * cos(px) * sin(py),
+            at[1] + distUnits * sin(px),
+            at[2] - distUnits * cos(px) * cos(py)
+        };
+        if (fabs(orbit[0] - e[0]) <= 2.5 && fabs(orbit[1] - e[1]) <= 2.5 && fabs(orbit[2] - e[2]) <= 2.5) {
+            e[0] = orbit[0]; e[1] = orbit[1]; e[2] = orbit[2];
+        }
+    }
+    double sx = sin(-pitch * k), cx = cos(-pitch * k);
+    double sy = sin(-yaw * k), cy = cos(-yaw * k);
+    double sz = sin(-roll * k), cz = cos(-roll * k);
+    /* Rx(-pitch) * Ry(-yaw) */
+    double rxry[3][3] = {
+        { cy,          0.0,  sy },
+        { sx * sy,      cx, -sx * cy },
+        { -cx * sy,     sx,  cx * cy }
+    };
+    /* Rz(-roll) * (Rx * Ry) */
+    double rows[3][3];
+    for (int c = 0; c < 3; c++) {
+        rows[0][c] = cz * rxry[0][c] - sz * rxry[1][c];
+        rows[1][c] = sz * rxry[0][c] + cz * rxry[1][c];
+        rows[2][c] = rxry[2][c];
+    }
+    double d[3] = {at[0] - e[0], at[1] - e[1], at[2] - e[2]};
+    for (int r = 0; r < 3; r++) {
+        double t = 0.0, correction = 0.0;
+        for (int c = 0; c < 3; c++) {
+            double rot = m->m[r][c] / 4096.0;
+            t -= rot * e[c];
+            correction += (rows[r][c] - rot) * d[c];
+        }
+        double delta = (t + correction) - (double)m->t[r];
+        if (!isfinite(delta) || fabs(delta) > 64.0) return 0;
+        viewOff[r] = delta;
+    }
+    return 1;
+}
+
+/* Subpixel view-space translation offset for setupWorldmapMatrix2
+ * (z = norm(at - eye), x = norm(z x up), y = norm(z x x)). */
+int pcWorldViewOffsetMode2(double viewOff[3], const MATRIX* m, const double eye[3], const double at[3],
+                           const SVECTOR* up) {
+    if (!viewOff || !m || !eye || !at || !up) return 0;
+    double d[3] = {at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+    double u[3] = {(double)up->vx, (double)up->vy, (double)up->vz};
+    double rows[3][3];
+    if (!unit3(d, rows[2])) return 0;
+    cross3(rows[2], u, rows[0]);
+    if (!unit3(rows[0], rows[0])) return 0;
+    cross3(rows[2], rows[0], rows[1]);
+    if (!unit3(rows[1], rows[1])) return 0;
+    for (int r = 0; r < 3; r++) {
+        double t = 0.0, correction = 0.0;
+        for (int c = 0; c < 3; c++) {
+            double rot = m->m[r][c] / 4096.0;
+            t -= rot * eye[c];
+            correction += (rows[r][c] - rot) * d[c];
+        }
+        double delta = (t + correction) - (double)m->t[r];
+        if (!isfinite(delta) || fabs(delta) > 64.0) return 0;
+        viewOff[r] = delta;
+    }
+    return 1;
+}

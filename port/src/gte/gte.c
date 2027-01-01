@@ -380,7 +380,9 @@ static void precisionProjected(u32 sxy2, const s64 row[3], s64 sx, s64 sy, int s
         double off[3] = {0, 0, 0};
         gtePrecisionOffsetAt(off, local);
         p->z = (double)row[2] / 4096.0 + off[2];
-        double ratio = (double)h / p->z;
+        double hs = gtePrecisionScreenGet();
+        double hUse = (hs > 0.0 && hs - (double)h >= -1.5 && hs - (double)h <= 1.5) ? hs : (double)h;
+        double ratio = hUse / p->z;
         p->x = (double)ofx / 65536.0 + ((double)row[0] / 4096.0 + off[0]) * ratio;
         p->y = (double)ofy / 65536.0 + ((double)row[1] / 4096.0 + off[1]) * ratio;
         p->valid = preciseNear(p);

@@ -19,6 +19,7 @@
 #include "pc_game.h"
 #include "pc_scene.h"
 #include "pc_host.h"
+#include "gte_pc.h"
 
 extern sWorldmapState* gWorldmapState;
 extern sWorldmapModel* worldmapModels;
@@ -83,6 +84,7 @@ extern s32 worldmapMatrixMode;
 extern sWorldmapCameraState worldmapCameraVector;
 extern MATRIX worldmapMainMatrix2;
 extern VECTOR worldmapRadarPosition3;
+extern s32 worldmapCameraVar0;
 
 /* Enhanced (xg-rgcf.5.3): the world map's scene for the display copy's effects
  * (include/pc_scene.h). One table, m70_OT, drawn from [0x3FF] down; the
@@ -713,6 +715,21 @@ static s32 pcWm60MidEye(s32 a, s32 b, s32 offset) {
     if (d > 0x400 || d < -0x400 || offset > 0x400000 || offset < -0x400000) return b;
     return (((a + b) << 11) + offset + 0x800) >> 12;
 }
+/* Display-only double-precision halfway camera coordinates and angles. */
+static s32 pcWm60ExactActive;
+static double pcWm60EyeD[3], pcWm60AtD[3];
+static double pcWm60PitchD, pcWm60YawD, pcWm60RollD;
+
+static double pcWm60MidAngleD(s32 a, s32 b) {
+    s32 d = ((b - a + 0x800) & 0xFFF) - 0x800;
+    if (d > 0x400 || d < -0x400) return (double)b;
+    return (double)a + 0.5 * (double)d;
+}
+static double pcWm60MidEyeD(s32 a, s32 b, s32 offset) {
+    s32 d = b - a;
+    if (d > 0x400 || d < -0x400 || offset > 0x400000 || offset < -0x400000) return (double)b;
+    return 0.5 * ((double)a + (double)b) + (double)offset / 4096.0;
+}
 /* A world position (20.12, wrapping round the map). */
 static void pcWm60MidWorldJump(const VECTOR* a, const VECTOR* b, VECTOR* out, s32 shift, s32 jump);
 static void pcWm60MidWorld(const VECTOR* a, const VECTOR* b, VECTOR* out, s32 shift) {
@@ -793,8 +810,12 @@ static void pcWm60Halfway(const PcWm60State* a, const PcWm60State* b) {
         for (j = 0; j < 9; j++) m[j] = (s16)pcWm60Mid(a->modelRot[i][j], b->modelRot[i][j], 0x800);
     }
     if (pcWm60CameraLive) {
+        pcWm60ExactActive = 0;
         goto marks; /* the camera moved every frame: drawn as it is */
     }
+    pcWm60PitchD = pcWm60MidAngleD(a->rotation.vx, b->rotation.vx);
+    pcWm60YawD = pcWm60MidAngleD(a->rotation.vy, b->rotation.vy);
+    pcWm60RollD = pcWm60MidAngleD(a->rotation.vz, b->rotation.vz);
     worldmapRotation.vx = pcWm60MidAngle(a->rotation.vx, b->rotation.vx);
     worldmapRotation.vy = pcWm60MidAngle(a->rotation.vy, b->rotation.vy);
     worldmapRotation.vz = pcWm60MidAngle(a->rotation.vz, b->rotation.vz);
@@ -805,6 +826,13 @@ static void pcWm60Halfway(const PcWm60State* a, const PcWm60State* b) {
     pcWm60MidWorld(&a->radar3, &b->radar3, &r3, 0);
     ox = r3.vx - b->radar3.vx;
     oz = r3.vz - b->radar3.vz;
+    pcWm60EyeD[0] = pcWm60MidEyeD(a->camera.m0_eye.vx, b->camera.m0_eye.vx, ox);
+    pcWm60EyeD[1] = pcWm60MidEyeD(a->camera.m0_eye.vy, b->camera.m0_eye.vy, 0);
+    pcWm60EyeD[2] = pcWm60MidEyeD(a->camera.m0_eye.vz, b->camera.m0_eye.vz, -oz);
+    pcWm60AtD[0] = pcWm60MidEyeD(a->camera.m8_target.vx, b->camera.m8_target.vx, ox);
+    pcWm60AtD[1] = pcWm60MidEyeD(a->camera.m8_target.vy, b->camera.m8_target.vy, 0);
+    pcWm60AtD[2] = pcWm60MidEyeD(a->camera.m8_target.vz, b->camera.m8_target.vz, -oz);
+    pcWm60ExactActive = 1;
     worldmapCameraVector.m0_eye.vx = pcWm60MidEye(a->camera.m0_eye.vx, b->camera.m0_eye.vx, ox);
     worldmapCameraVector.m0_eye.vy = pcWm60MidEye(a->camera.m0_eye.vy, b->camera.m0_eye.vy, 0);
     worldmapCameraVector.m0_eye.vz = pcWm60MidEye(a->camera.m0_eye.vz, b->camera.m0_eye.vz, -oz);
@@ -934,6 +962,7 @@ void pcWm60RenderBegin(void) {
     s32 i;
     s32 j;
     s32 n;
+    pcWm60ExactActive = 0;
     if (!pcWm60Active) return;
     pcWm60Capture(&pcWm60Full);
     if (!(pcWm60Frame & 1)) {
@@ -972,6 +1001,8 @@ void pcWm60RenderBegin(void) {
 }
 /* ... and the game's values back. */
 void pcWm60RenderEnd(void) {
+    pcWm60ExactActive = 0;
+    gtePrecisionViewOffset(NULL);
     if (!pcWm60Active) return;
     pcWm60Put(&pcWm60Full);
     if (!(pcWm60Frame & 1) && !pcWm60Event) {
@@ -1391,6 +1422,38 @@ s32 worldmap_taskGround_update(s32 index) {
         worldmapGroundMatrix();
     }
     PC_ONLY(pcPhotoWorldBegin(&photo));
+    if (gtePrecisionEnabled() && leader < 0 && !pcPhotoDrawing()) {
+        double eyeD[3], atD[3], viewOff[3];
+        int ok = 0;
+        if (pcWm60ExactActive) {
+            eyeD[0] = pcWm60EyeD[0]; eyeD[1] = pcWm60EyeD[1]; eyeD[2] = pcWm60EyeD[2];
+            atD[0] = pcWm60AtD[0]; atD[1] = pcWm60AtD[1]; atD[2] = pcWm60AtD[2];
+        } else {
+            eyeD[0] = (double)worldmapCameraVector.m0_eye.vx;
+            eyeD[1] = (double)worldmapCameraVector.m0_eye.vy;
+            eyeD[2] = (double)worldmapCameraVector.m0_eye.vz;
+            atD[0] = (double)worldmapCameraVector.m8_target.vx;
+            atD[1] = (double)worldmapCameraVector.m8_target.vy;
+            atD[2] = (double)worldmapCameraVector.m8_target.vz;
+            if (worldmapMatrixMode == 0 && currentWorldmapMode < 8) {
+                atD[1] = (double)worldmapRadarPosition3.vy / 4096.0;
+            }
+        }
+        if (worldmapMatrixMode == 0) {
+            double pitchD = pcWorldCameraPitchPrecise(pcWm60ExactActive ? pcWm60PitchD : (double)worldmapRotation.vx);
+            double yawD = pcWm60ExactActive ? pcWm60YawD : (double)worldmapRotation.vy;
+            double rollD = pcWm60ExactActive ? pcWm60RollD : (double)worldmapRotation.vz;
+            double distD = currentWorldmapMode < 8
+                ? (pcWorldCameraActive() ? pcWorldCameraDistancePrecise((double)worldmapCameraVar0) : (double)worldmapCameraVar0) / 4096.0
+                : 0.0;
+            ok = pcWorldViewOffsetMode1(viewOff, &worldmapMainMatrix2, pitchD, yawD, rollD, distD, eyeD, atD);
+        } else {
+            ok = pcWorldViewOffsetMode2(viewOff, &worldmapMainMatrix2, eyeD, atD, &worldmapCameraVector.m10_up);
+        }
+        gtePrecisionViewOffset(ok ? viewOff : NULL);
+    } else {
+        gtePrecisionViewOffset(NULL);
+    }
     portWorldmapSweepRender(pcWm60Frame, !offTick); /* XG_SWEEP_LOG: the picture's values */
     if (!offTick) {
         if (pcWm60On()) pcWm60ParticlesBefore();
@@ -1417,6 +1480,7 @@ s32 worldmap_taskGround_update(s32 index) {
     drawWorldmapSkyCloudBand();
     drawWorldmapSkyGradient();
     drawWorldmapClouds();
+    gtePrecisionViewOffset(NULL);
     pcWmEyeFrame = leader >= 0 ? PC_SCENE_FOCUS_CENTRE : 0;
     if (pcPhotoDrawing()) {
         pcWmPhotoDepth();

@@ -611,7 +611,7 @@ static uint64_t hashContent(const uint8_t* p, size_t bytes) {
     return h ^ (h >> 29);
 }
 /* interpolationPoseDraw: the sample texture() takes instead of a lookup. */
-static struct { int on; const DecodedTexture* d; TextureSample s; } poseOverride;
+static struct { int on; const DecodedTexture* d; TextureSample s; InterpPoseStep step; } poseOverride;
 
 const TextureSample* interpolationPackPage(unsigned index) {
     return &ip.pages[index].sample;
@@ -799,6 +799,8 @@ static int texture(InterpFrame* f, HiVertex* v, int count, int kind, uint64_t* m
         d = poseOverride.d; sample = poseOverride.s;
         filter = !gvkHiScale() ? TEXTURE_FILTER_NEAREST :
                  kind == PC_TEX_BATTLE_PORTRAIT ? textureTurnPortraitFilter() : textureFilter(kind);
+        if (gvkHiScale() && kind != PC_TEX_BATTLE_PORTRAIT && sample.scale > 1 && filter == TEXTURE_FILTER_NEAREST)
+            filter = TEXTURE_FILTER_CEL_SMOOTH;
         goto sampled;
     }
     int u = (int16_t)v[0].uvMin, vv = (int16_t)(v[0].uvMin >> 16);
@@ -833,6 +835,9 @@ static int texture(InterpFrame* f, HiVertex* v, int count, int kind, uint64_t* m
             ? TEXTURE_FILTER_NEAREST : filter;
         int sampled = PC_TEX_IS_PORTRAIT(kind) && !textureUsePack(kind) ? portraitPackClassSample(enhanced,patch,kind,&sample) :
             (textureUsePack(kind)?texturePackSample(enhanced,patch,sampleFilter,&sample):textureUseSpriteCel(kind)?textureSpriteCelSample(enhanced,patch,sampleFilter,&sample):0);
+        int spriteCelSampled = !PC_TEX_IS_PORTRAIT(kind) && !textureUsePack(kind) && textureUseSpriteCel(kind) && sampled;
+        if (spriteCelSampled && sample.scale > 1 && filter == TEXTURE_FILTER_NEAREST)
+            filter = TEXTURE_FILTER_CEL_SMOOTH;
         pack = sampled && textureUsePack(kind);
         packPalette = enhanced;
         int hudScale=textureHudScale(kind);
@@ -850,8 +855,9 @@ static int texture(InterpFrame* f, HiVertex* v, int count, int kind, uint64_t* m
         if (sampled) nativeRevision = 0;
         else if (enhanced && enhanced->rgba) {
             nativeRevision = enhanced->revision;
-            sample=(TextureSample){enhanced->rgba,enhanced->revision,enhanced->request.u,enhanced->request.v,
-                enhanced->request.w,enhanced->request.h,1,NULL,0};
+            sample=(TextureSample){.rgba = enhanced->rgba, .revision = enhanced->revision,
+                .u = enhanced->request.u, .v = enhanced->request.v,
+                .w = enhanced->request.w, .h = enhanced->request.h, .scale = 1};
         }
         aniso = (pack || !sampled) && footprints && kind == PC_TEX_3D && filter <= TEXTURE_FILTER_LINEAR &&
             texturePrePixelate(kind) == PRE_PIXELATE_OFF && texturePreBlur(kind) < PRE_BLUR_SOFT &&
@@ -1136,6 +1142,30 @@ void interpolationDrawPolygons(const HiVertex* vertices, int count, int kind,
         if (ip.packet && ip.packet->placement)
             interpFramePlacement(f, ip.packet->anchor[0] + f->x + shiftX - f->viewX,
                                  ip.packet->anchor[1] + f->y + shiftY - f->viewY, ip.packet->anchor[2]);
+        if (poseOverride.on && poseOverride.step.active && poseOverride.s.indices) {
+            uint32_t palWords[256];
+            int palSz = 0;
+            if (poseOverride.s.palette && poseOverride.s.paletteSize > 0 && poseOverride.s.paletteSize <= 256) {
+                palSz = poseOverride.s.paletteSize;
+                memcpy(palWords, poseOverride.s.palette, (size_t)palSz * sizeof(uint32_t));
+            } else if (poseOverride.d && poseOverride.d->paletteSize > 0 && poseOverride.d->paletteSize <= 256) {
+                palSz = poseOverride.d->paletteSize;
+                for (int pi = 0; pi < palSz; ++pi) palWords[pi] = interpColor15(poseOverride.d->palette[pi]);
+            }
+            uint32_t palOff = 0;
+            if (palSz > 0 && interpFrameWords(f, palWords, (uint32_t)palSz, &palOff)) {
+                InterpDraw* d = &f->draws[f->drawCount - 1];
+                d->pose.from = poseOverride.step.from;
+                d->pose.to = poseOverride.step.to;
+                d->pose.tween = poseOverride.step.tween;
+                d->pose.step = poseOverride.step.step;
+                d->pose.ticks = poseOverride.step.ticks;
+                d->pose.palSize = (uint16_t)palSz;
+                d->pose.palOffset = palOff;
+                d->pose.active = 1;
+                d->pose.filter = poseOverride.step.filter;
+            }
+        }
     }
 }
 void interpolationDraw(const HiVertex* vertices, int count, int kind,
@@ -1146,12 +1176,19 @@ void interpolationSampleDraw(const HiVertex* vertices, int count, int texClass, 
                              const DecodedTexture* palette, const TextureSample* sample) {
     if (!palette || !sample) return;
     poseOverride.on = 1; poseOverride.d = palette; poseOverride.s = *sample;
+    poseOverride.step = (InterpPoseStep){0};
     interpolationDraw(vertices, count, texClass, wide, shiftX, shiftY, 15);
     poseOverride.on = 0;
 }
 void interpolationPoseDraw(const HiVertex* vertices, int count, int wide, int shiftX, int shiftY,
-                           const DecodedTexture* palette, const TextureSample* sample) {
-    interpolationSampleDraw(vertices, count, PC_TEX_SPRITE, wide, shiftX, shiftY, palette, sample);
+                           const DecodedTexture* palette, const TextureSample* sample,
+                           const InterpPoseStep* step) {
+    if (!palette || !sample) return;
+    poseOverride.on = 1; poseOverride.d = palette; poseOverride.s = *sample;
+    poseOverride.step = step ? *step : (InterpPoseStep){0};
+    interpolationDraw(vertices, count, PC_TEX_SPRITE, wide, shiftX, shiftY, 15);
+    poseOverride.on = 0;
+    poseOverride.step = (InterpPoseStep){0};
 }
 void interpolationClear(VRect r, uint32_t rgb) {
     interpolationSourceChanging(r);

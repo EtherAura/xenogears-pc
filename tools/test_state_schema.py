@@ -832,7 +832,8 @@ def converter_name_checks(base, check):
     raw = {
         "system/hw.c": "now", "card/image.c": "flagNew hash", "cd/drive.c": "speed",
         "system/quit_at.c": "queued at", "gpu/moviepack.c": "playing disc stream want",
-        "cd/movievideo.c": "movie", "gpu/gp0.c": "loadBuf", "gpu/wide.c": "wd.packets wide.rows",
+        "cd/movievideo.c": "movie", "gpu/gp0.c": "loadBuf", "gpu/vram.c": "clock runCount runs",
+        "gpu/wide.c": "wd.packets wide.rows",
         "system/gametext.c": "used count bytes texts lineCount entries", "system/gametext_font.c": "count glyphs",
         "system/storyend.c": "copySize bytes",
     }

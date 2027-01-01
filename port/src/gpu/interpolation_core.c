@@ -510,6 +510,9 @@ static const InterpDraw* partner(const InterpFrame* b, const InterpDraw* x) {
     const InterpDraw* y = findAnchor(b, x->object);
     return y && y->placement ? y : NULL;
 }
+const InterpDraw* interpDrawPartner(const InterpFrame* after, const InterpDraw* draw) {
+    return after && draw ? partner(after, draw) : NULL;
+}
 const char* interpDrawMismatch(const InterpFrame* a, const InterpFrame* b, uint32_t index) {
     if (!a || !b || index >= a->drawCount) return "missing-face";
     const InterpDraw* x = &a->draws[index];
@@ -587,7 +590,11 @@ uint32_t interpFramesMotionKinds(const InterpFrame* a, const InterpFrame* b) {
         const InterpDraw* y = partner(b, x);
         if (interpDrawMismatch(a, b, i) || (x->outside && y->outside)) continue;
         if (x->placement) {
-            if (memcmp(x->anchor, y->anchor, sizeof(x->anchor)) && (unsigned)x->kind < 32) kinds |= 1u << x->kind;
+            int poseMoved = x->pose.active && y->pose.active &&
+                            x->pose.tween == y->pose.tween && x->pose.ticks == y->pose.ticks &&
+                            x->pose.step != y->pose.step;
+            if ((memcmp(x->anchor, y->anchor, sizeof(x->anchor)) || poseMoved) && (unsigned)x->kind < 32)
+                kinds |= 1u << x->kind;
             continue;
         }
         for (uint32_t k = 0; k < x->count; k++) {

@@ -265,6 +265,9 @@ void pcSpritePosePart(const void* actor, void* prim, const void* v0, const void*
  * projections the GTE precision table no longer holds still finds it.
  * view has the facing index in bits 0..2 and the mirror flag in bit 3. */
 void pcSpritePoseSpace(void* prim, unsigned view, int x0, int y0, int x1, int y1, int x2, int y2);
+/* Enhanced: exact bytecode hold length of the actor's current sprite frame,
+ * in widePoseTime() ordering tables (0 when unknown or script-driven). */
+void pcSpritePoseTiming(const void* actor, unsigned holdTables);
 void pcTextureClassDefault(void* prim, int kind);
 /* HUD/menu submitter: tag an unclassified packet HUD, then AddPrim. */
 void pcTextureHudPrim(void* ot, void* prim);

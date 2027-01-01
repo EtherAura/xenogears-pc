@@ -45,6 +45,7 @@ void pcInterpolationKey(const void* owner, const void* resource, unsigned part, 
 void pcInterpolationKeyType(const void* owner, const void* resource, unsigned part, void* primitive, int kind);
 int pcInterpolationBuilding(void);
 void pcInterpolationPlacement(const void* owner, const void* resource, unsigned part, void* primitive, float x, float y, float z);
+void pcSpriteInterpolationBase(const double* offset);
 void pcSpriteInterpolationPrim(void* actor, void* primitive, unsigned part);
 #endif
 #endif

@@ -330,6 +330,16 @@ static int softResetDropsBetween(void) {
     printf("Soft reset between: draw count %d, wait delta %d\n", betweenDraws, waits - beforeWaits);
     CHECK(count == start + 2 && waits == beforeWaits + 2);
     CHECK(betweenDraws == 0);
+
+    /* Loading a save state must also clear any live VSync(2) between-frame draw
+     * registered by the interrupted run (xg-wj8l). */
+    pcVSyncBetween(countBetween);
+    etcStateLoaded();
+    start = count;
+    beforeWaits = waits;
+    VSync(2);
+    CHECK(count == start + 2 && waits == beforeWaits + 2);
+    CHECK(betweenDraws == 0);
     return 0;
 }
 

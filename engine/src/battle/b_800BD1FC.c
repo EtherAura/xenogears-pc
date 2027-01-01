@@ -13,6 +13,7 @@
 #include "field_mecha/mecha.h"
 #include "pc_speedup.h"
 #include "psyq.h"
+#include "gte_pc.h"
 #include "main/sprite.h"
 #include "main/task.h"
 #include "main/memory.h"
@@ -934,6 +935,7 @@ void battleRender(void) {
     uploadCharacterSprites();
     execSpritesCallbacksList1();
     pcPhotoBattleShown();
+    gtePrecisionViewOffset(NULL);
     /* Sprite scripts (including 0xBC) read the game's matrix. */
     if (pcBattleCameraEnd(&battleCameraBlock.m20_renderingMatrix)) {
         setCurrentRenderingMatrix(&battleCameraBlock.m20_renderingMatrix);

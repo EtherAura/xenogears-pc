@@ -193,10 +193,14 @@ static const char* const gameModeOverlays[7] = {
  * PS1's `jalr` there is where Beetle and Redux logs mark a mode start). */
 static int gameModeNow = -1; /* the mode bootGame started last (a save state's label) */
 void portDebugMenuOnMode(int prevMode, int mode) __attribute__((weak)); /* system/options.c */
+void pcGameplaySetSpritePrecise(int on) __attribute__((weak)); /* gameplay.c: cleared at every mode start (xg-wj8l) */
 
 void portResetGameMode(int mode) {
     int prev = gameModeNow;
     gameModeNow = mode;
+    if (pcGameplaySetSpritePrecise != NULL) {
+        pcGameplaySetSpritePrecise(0);
+    }
     memset(loadedModules, 0, sizeof loadedModules);
     moduleChanges++;
     slowdownModeEntry(mode);

@@ -386,8 +386,8 @@ void interpolationDrawPolygons(const HiVertex* v, int n, int kind, int wide, int
     (void)v, (void)n, (void)kind, (void)wide, (void)dx, (void)dy, (void)piece, (void)footprints, (void)gear;
 }
 void interpolationPoseDraw(const HiVertex* v, int n, int wide, int dx, int dy, const DecodedTexture* palette,
-                           const TextureSample* sample) {
-    (void)v, (void)n, (void)wide, (void)dx, (void)dy, (void)palette, (void)sample;
+                           const TextureSample* sample, const InterpPoseStep* step) {
+    (void)v, (void)n, (void)wide, (void)dx, (void)dy, (void)palette, (void)sample, (void)step;
 }
 void interpolationSampleDraw(const HiVertex* v, int n, int kind, int wide, int dx, int dy,
                              const DecodedTexture* palette, const TextureSample* sample) {
@@ -440,6 +440,10 @@ const SpritePose* texturePoseStep(uint64_t from, uint64_t to, uint64_t tween, un
         return NULL;
     *startWeight = 1.0f - (float)step / ticks;
     return &gpuSteps[step - 1];
+}
+const SpritePose* texturePoseStepAsync(uint64_t from, uint64_t to, uint64_t tween, unsigned step, unsigned ticks,
+                                       float* startWeight) {
+    return texturePoseStep(from, to, tween, step, ticks, startWeight);
 }
 int textureFilter(int kind) { return (void)kind, 0; }
 int textureTurnPortraitFilter(void) { return 0; }

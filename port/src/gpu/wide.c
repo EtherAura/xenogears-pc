@@ -2057,6 +2057,12 @@ void pcSpritePoseSpace(void* prim, unsigned view, int x0, int y0, int x1, int y1
     part->space = 1;
 }
 
+void pcSpritePoseTiming(const void* actor, unsigned holdTables) {
+    if (!actor || !poseGroupCount || !holdTables) return;
+    PoseGroup* g = &poseGroups[poseGroupCount - 1];
+    if (g->actor == actor) g->hintHold = holdTables;
+}
+
 /* The cache protects the last two actual draws, even across a put-back. */
 static unsigned poseCacheSerial;
 static unsigned poseSerial, heldPoseSerial;

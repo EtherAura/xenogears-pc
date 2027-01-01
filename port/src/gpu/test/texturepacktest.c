@@ -786,6 +786,76 @@ int main(int argc, char** argv) {
         CHECK(!texturePoseStep(20,22,24,1,4,&weight));
         native.part[1].sx[1]=1; /* empty UV with a nonempty edge */
         CHECK(!texturePoseFromCells(&native));
+        /* Slice 2: 256-colour owned-palette RGB tracking across a 7-texel limb swing
+         * (beyond old +-4 reach) with perceptually matching shading indices, plus
+         * async motionTrack offload on poseThreads. */
+        {
+            char ppath[3400], ipath[3400];
+            char palLine[4096];
+            int pl = snprintf(palLine, sizeof(palLine), "size 32 16\nquad 0 0 32 0 0 16\npalette");
+            for (int c = 1; c <= 255; ++c) {
+                uint32_t rgb = 0x102030;
+                if (c == 1) rgb = 0x181818;      /* dark cel outline */
+                else if (c == 20) rgb = 0x3058b0; /* stationary torso blue */
+                else if (c == 50) rgb = 0xf0c090; /* skin shade A */
+                else if (c == 51) rgb = 0xecbe92; /* near-identical skin shade B */
+                pl += snprintf(palLine + pl, sizeof(palLine) - (size_t)pl, " %06x", rgb);
+            }
+            pl += snprintf(palLine + pl, sizeof(palLine) - (size_t)pl, "\n");
+            for (int k = 0; k < 2; ++k) {
+                uint64_t pk = 30u + (uint64_t)k;
+                snprintf(ppath, sizeof(ppath), "%s/%s/poses/%016" PRIx64 ".pose", sprites, texturePackVersion(), pk);
+                CHECK(rawFile(ppath, palLine, (size_t)pl));
+                uint8_t* rgba = calloc((size_t)(32 * 8) * (16 * 8) * 4, 1);
+                CHECK(rgba != NULL);
+                int limbX = k == 0 ? 11 * 8 : 18 * 8; /* +7 native texels = +56 cel px */
+                uint8_t limbIdx = k == 0 ? 50 : 51;
+                for (int y = 0; y < 16 * 8; ++y) {
+                    for (int x = 0; x < 32 * 8; ++x) {
+                        uint8_t idx = 0;
+                        /* Stationary torso at x in [48..88), y in [16..120). */
+                        if (x >= 48 && x < 88 && y >= 16 && y < 120)
+                            idx = (x == 48 || x == 87) ? 1 : 20;
+                        /* Swinging limb at y in [32..96), 4 native texels (32 cel px) wide. */
+                        if (x >= limbX && x < limbX + 32 && y >= 32 && y < 96)
+                            idx = (x == limbX || x == limbX + 31) ? 1 : limbIdx;
+                        uint8_t* q = rgba + (size_t)(y * 32 * 8 + x) * 4;
+                        q[0] = q[1] = q[2] = idx; q[3] = 255;
+                    }
+                }
+                snprintf(ipath, sizeof(ipath), "%s/%s/poses/%016" PRIx64 ".indices.png", sprites, texturePackVersion(), pk);
+                CHECK(packPngAt(ipath, 32 * 8, 16 * 8, rgba));
+                free(rgba);
+            }
+            const char owners2[] = "other 1 16 16 8 -1\ndoll 1 16 16 8 -1\ndoll 2 16 16 8 -1\nstranger 3 16 16 8 -1\n"
+                                   "doll 5 16 16 8 -1\ndoll 6 80 50 8 -1\ndoll 7 78 52 8 -1\n"
+                                   "hero 1e 32 16 8 -1\nhero 1f 32 16 8 -1\n";
+            snprintf(file, sizeof(file), "%s/poses.tsv", sprites);
+            CHECK(rawFile(file, owners2, sizeof(owners2) - 1));
+            texturePackReload();
+            CHECK(texturePoseGet(30) && texturePoseGet(31));
+            CHECK(!texturePoseGet(32) && !texturePoseGet(33));
+            /* Sync tracking: limb moves from x=88..120 (pad+16 = 104..136) to x=144..176 (pad+16 = 160..192);
+             * at t=0.5 its left edge must sit strictly between the endpoints around x=132. */
+            const SpritePose* mid30 = texturePoseStep(30, 31, 32, 2, 4, &weight);
+            CHECK(mid30 != NULL && weight == 0.5f);
+            int skinXSum = 0, skinCount = 0;
+            int row = (mid30->h - 8) * 8;
+            for (int x = 0; x < mid30->w * 8; ++x) {
+                uint8_t idx = mid30->indices[row * mid30->w * 8 + x];
+                if (idx == 50 || idx == 51) { skinXSum += x; skinCount++; }
+            }
+            int meanSkin = skinCount ? skinXSum / skinCount - (mid30->w - 32) * 4 : -1;
+            CHECK(skinCount > 16 && meanSkin > 112 && meanSkin < 152);
+            /* Async path: queues MotionJob on poseThreads without blocking, then serves once ready. */
+            const SpritePose* asyncFirst = texturePoseStepAsync(30, 31, 33, 1, 4, &weight);
+            if (!asyncFirst) {
+                for (int wait = 0; wait < 2000 && texturePoseMotionPending(); ++wait) SDL_Delay(1);
+                CHECK(!texturePoseMotionPending());
+                asyncFirst = texturePoseStepAsync(30, 31, 33, 1, 4, &weight);
+            }
+            CHECK(asyncFirst != NULL && weight == 0.75f);
+        }
         texturePackPoseCache(&bytes,&peak,&limit);
         CHECK(bytes>original && peak>=bytes && bytes<=limit);
         settingsSet("sprite_preload","1"); settingsSet("sprite_packs","none"); texturePackReload();

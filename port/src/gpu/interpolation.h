@@ -31,9 +31,17 @@ void interpolationDrawPolygons(const HiVertex* vertices, int count, int texClass
 void interpolationDraw(const HiVertex* vertices, int count, int texClass,
                        int wide, int shiftX, int shiftY, unsigned piece);
 /* A field sprite's pose (gp0.c spritePose): this sample (coloured with the
- * palette of `palette`) in place of a lookup, one face per actor. */
+ * palette of `palette`) in place of a lookup, one face per actor. Optional
+ * `step` carries the active cel transition phase for >60 Hz sub-vblank replay. */
+typedef struct {
+    uint64_t from, to, tween;
+    uint16_t step, ticks;
+    uint8_t active;
+    uint8_t filter;
+} InterpPoseStep;
 void interpolationPoseDraw(const HiVertex* vertices, int count, int wide, int shiftX, int shiftY,
-                           const DecodedTexture* palette, const TextureSample* sample);
+                           const DecodedTexture* palette, const TextureSample* sample,
+                           const InterpPoseStep* step);
 /* A sample's most texels each way: a texture page, and the clear ones a line of text has round it (gp0.c RUN_MARGIN). */
 #define INTERP_SAMPLE_SIDE 260
 /* Same as interpolationPoseDraw for an explicit texture class (e.g. host RGBA HUD/portrait). */

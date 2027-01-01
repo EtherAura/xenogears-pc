@@ -718,6 +718,7 @@ static const Part parts[] = {
     {"gametext", gametextStateIo}, {"gametextfont", gametextFontStateIo}, {"moviepack", moviePackStateIo},
     {"battlespeed", battleSpeedStateIo}, {"achievements", achievementsStateIo},
     {"storyend", storyEndStateIo}, {"gametextlines", gametextLinesStateIo},
+    {"vramstamps", vramStampsStateIo},
 };
 
 /* The stack protector's guard value: random per process. Linux's C libraries
@@ -1151,6 +1152,7 @@ int stateLateBodyOwed(void) {
 
 static void loadedHooks(uint64_t dumpFrames) {
     precisionStateLoaded();
+    etcStateLoaded();
     /* The field frame a load interrupts never reaches the end that switches the sprites' extra precision off,
      * and another mode's state would run with it until the next field frame. A field state keeps it as it is:
      * it may go on inside a frame, from a script's wait (OPX_DF) before that frame's sprite steps, and

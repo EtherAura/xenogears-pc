@@ -233,6 +233,7 @@ void pcGameplaySetSpritePrecise(int on) {
     spritePrecise = on != 0;
 }
 void precisionStateLoaded(void) { noteHook("precision"); }
+void etcStateLoaded(void) { noteHook("etc"); }
 void mouseStateLoaded(void) { noteHook("mouse"); }
 void mouseBattleStateLoaded(void) { noteHook("mouse-battle"); }
 void rumbleGameStateLoaded(void) { noteHook("rumble"); }
@@ -250,8 +251,8 @@ static void checkLoadHooks(int mode, int before, int after) {
     const int priorFailures = failures;
     const uint64_t dumpFrames = hookDumpFrames + 600;
     const char* order = mode == FIELD_MODE
-        ? "precision mouse mouse-battle rumble wide-room spu gpu dump retail achievements"
-        : "precision sprites-off mouse mouse-battle rumble wide-room spu gpu dump retail achievements";
+        ? "precision etc mouse mouse-battle rumble wide-room spu gpu dump retail achievements"
+        : "precision etc sprites-off mouse mouse-battle rumble wide-room spu gpu dump retail achievements";
     gameMode = mode;
     pcGameplaySetSpritePrecise(before);
     hookOrder[0] = '\0';

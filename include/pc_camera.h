@@ -16,6 +16,11 @@ void pcBattleCameraReset(void);
 void pcBattleCameraStep(int mode, int arena);
 /* 1 replaces both points for drawing. 0 leaves the outputs untouched. */
 int pcBattleCameraView(const SVECTOR* eye, const SVECTOR* at, SVECTOR* outEye, SVECTOR* outAt);
+/* Double-precision orbit/tilt/zoom + photo view and GTE shadow view offset for
+ * subpixel-smooth battle rendering (Enhanced display copy; native matrix unchanged). */
+int pcBattleCameraViewPrecise(const double inEye[3], const double inAt[3], double outEye[3], double outAt[3]);
+int pcBattleViewOffset(double viewOff[3], const MATRIX* m, const double eye[3], const double at[3],
+                       const SVECTOR* up, const SVECTOR* offset);
 int pcBattleCameraPhotoTurn(void); /* both turns together, in 4096ths, for the photo's sprites */
 /* Keep the game's matrix just before drawing with the player's. End exchanges
  * the drawn matrix for the kept one before scripts run. Drawn still has the
@@ -65,6 +70,12 @@ int pcWorldCameraTurn(void);
 int pcWorldCameraActive(void);
 s16 pcWorldCameraPitch(s16 game);
 s32 pcWorldCameraDistance(s32 game);
+double pcWorldCameraPitchPrecise(double game);
+double pcWorldCameraDistancePrecise(double game);
+int pcWorldViewOffsetMode1(double viewOff[3], const MATRIX* m, double pitch, double yaw, double roll,
+                           double distUnits, const double eye[3], const double at[3]);
+int pcWorldViewOffsetMode2(double viewOff[3], const MATRIX* m, const double eye[3], const double at[3],
+                           const SVECTOR* up);
 /* Phase 2b, the scenery between the free camera and the party, drawn half transparent:
  * renderObjects sets pcSceneryScope while it submits the room's meshes (the main ordering
  * table, not the ground's) so port/src/game/main/render.c records their primitives; then

@@ -585,8 +585,14 @@ void drawWorldmapTrackMarks(void) {
     sWorldmapTrackMark* mark;
     POLY_FT4* p;
     MarkScratch* sp;
+    double baseOff[3];
+    int hadBase;
+    int precMarks;
 
     if (worldmapTrackMarkIndex != 0) {
+        baseOff[0] = baseOff[1] = baseOff[2] = 0.0;
+        hadBase = gtePrecisionViewOffsetGet(baseOff);
+        precMarks = gtePrecisionEnabled();
         sp = (MarkScratch*)PSX_SCRATCH(0x1F800000);
         sp->mA0_vertices[0].vx = -16;
         sp->mA0_vertices[0].vz = 16;
@@ -644,6 +650,21 @@ void drawWorldmapTrackMarks(void) {
             sp->mF0_local.t[2] = (z0 - sp->m70_position.vz) >> 12;
             sp->mF0_local.t[1] = sp->m70_position.vy >> 12;
             gte_CompMatrix(&sp->m130_camera, &sp->mF0_local, &sp->m110_final);
+            if (precMarks) {
+                double fx = (double)(sp->m70_position.vx - x0) / 4096.0;
+                double fy = (double)sp->m70_position.vy / 4096.0;
+                double fz = (double)(z0 - sp->m70_position.vz) / 4096.0;
+                double markOff[3];
+                s32 k;
+                for (k = 0; k < 3; k++) {
+                    double exact = ((double)sp->m130_camera.m[k][0] * fx +
+                                    (double)sp->m130_camera.m[k][1] * fy +
+                                    (double)sp->m130_camera.m[k][2] * fz) / 4096.0 +
+                                   (double)sp->m130_camera.t[k] + (hadBase ? baseOff[k] : 0.0);
+                    markOff[k] = exact - (double)sp->m110_final.t[k];
+                }
+                gtePrecisionViewOffset(markOff);
+            }
             gte_SetRotMatrix(&sp->m110_final);
             gte_SetTransMatrix(&sp->m110_final);
             gte_ldv3(&sp->mA0_vertices[0], &sp->mA0_vertices[1], &sp->mA0_vertices[2]);
@@ -674,6 +695,9 @@ void drawWorldmapTrackMarks(void) {
                     p++;
                 }
             }
+        }
+        if (precMarks) {
+            gtePrecisionViewOffset(hadBase ? baseOff : NULL);
         }
         worldmapTrackMarkIndex = 0;
     }

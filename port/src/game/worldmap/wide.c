@@ -789,7 +789,7 @@ void pcWorldmapCloudPrecision(const MATRIX* local, const MATRIX* projected, int 
      * and Z in world space moves nearby cloud layers up and down as the
      * 60 Hz camera takes its half steps. Keep the orbit and the clouds'
      * fractional drift in the draw's high-resolution projection. */
-    distance = (pcWorldCameraActive() ? pcWorldCameraDistance(worldmapCameraVar0) : worldmapCameraVar0) * unit;
+    distance = (pcWorldCameraActive() ? pcWorldCameraDistancePrecise((double)worldmapCameraVar0) : (double)worldmapCameraVar0) * unit;
     x = local->t[0] + ((position->vx - worldmapRadarPosition3.vx) & 4095) * unit;
     y = local->t[1] + (position->vy & 4095) * unit - worldmapRadarPosition3.vy * unit;
     z = local->t[2] - ((position->vz - worldmapRadarPosition3.vz) & 4095) * unit;
